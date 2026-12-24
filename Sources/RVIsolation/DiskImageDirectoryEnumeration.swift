@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVIsolationCore
 import Synchronization
 
 func directoryReadMayContinue(_ mayContinue: Bool) -> Bool {
@@ -58,7 +59,7 @@ func readDirectoryNamesStoppingForDetachReserve(
     return readDirectoryEntries(dir, mayContinue: mayContinue)
 }
 
-/// Same stop, on a directory fd. `fdopendir` consumes a duplicate so the
+/// Same stop, on a directory fd. `fdopendir` takes a duplicate over, so the
 /// caller's fd stays open. The duplicate is taken on the caller.
 func readDirectoryNames(
     _ dirfd: Int32,
@@ -66,14 +67,12 @@ func readDirectoryNames(
 ) -> [String]? {
     if directoryReadMayContinue(mayContinue()) == false { return nil }
     let opened = diskImageValueWithinCopyClock(duplicating: dirfd) { copy -> DirectoryAddress? in
-        if lseek(copy, 0, SEEK_SET) < 0 {
-            close(copy)
-            return nil
-        }
-        guard let dir = fdopendir(copy) else {
-            close(copy)
-            return nil
-        }
+        guard lseek(copy, 0, SEEK_SET) >= 0,
+            let own = OwnedDescriptor(diskImageDuplicateDescriptor(copy)),
+            let dir = fdopendir(own.raw)
+        else { return nil }
+        // `closedir` closes it.
+        _ = own.release()
         return DirectoryAddress(dir)
     }
     guard let opened, let dir = opened else { return nil }

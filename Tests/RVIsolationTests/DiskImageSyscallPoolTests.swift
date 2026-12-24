@@ -6,26 +6,33 @@ import Glibc
 import Foundation
 import Synchronization
 import Testing
+import RVIsolationCore
 @testable import RVIsolation
 
-/// Counts closes of a worker-owned descriptor and records its number.
-private final class DescriptorLedger: Sendable {
-    private let state = Mutex((closes: 0, descriptor: Int32(-1)))
+/// A pipe whose write end the test hands to the pool. The read end sees the
+/// end of the stream only once every descriptor on the write end is closed,
+/// so it proves the pool closed its duplicate without naming a number that
+/// another test may have reused.
+private struct WatchedPipe: ~Copyable {
+    let reader: OwnedDescriptor
+    var writer: OwnedDescriptor?
 
-    func record(_ fd: Int32) {
-        state.withLock { $0.descriptor = fd }
+    init() throws {
+        var ends: [Int32] = [-1, -1]
+        try #require(pipe(&ends) == 0)
+        for end in ends { _ = fcntl(end, F_SETFD, FD_CLOEXEC) }
+        _ = fcntl(ends[0], F_SETFL, O_NONBLOCK)
+        guard let reader = OwnedDescriptor(ends[0]) else { throw POSIXError(.EBADF) }
+        self.reader = reader
+        writer = OwnedDescriptor(ends[1])
     }
 
-    func noteClose() {
-        state.withLock { $0.closes += 1 }
+    /// Poll it with `eventually`: a child another test spawns holds a copy of
+    /// the write end from its fork to its exec.
+    var everyWriterIsClosed: Bool {
+        var byte: UInt8 = 0
+        return read(reader.raw, &byte, 1) == 0
     }
-
-    var closes: Int { state.withLock { $0.closes } }
-    var descriptor: Int32 { state.withLock { $0.descriptor } }
-}
-
-private func descriptorIsOpen(_ fd: Int32) -> Bool {
-    fd >= 0 && fcntl(fd, F_GETFD) != -1
 }
 
 /// Polls `condition` for up to `seconds`; used only to observe a worker
@@ -132,57 +139,50 @@ struct DiskImageSyscallPoolTests {
         #expect(pool.threadsStarted == 2)
     }
 
-    /// The worker owns the duplicate and closes it exactly once when the
-    /// call completes before the stop.
-    @Test func completedCallClosesTheDuplicateExactlyOnce() throws {
+    /// The worker closes the duplicate, and only that one, before the caller
+    /// has its answer.
+    @Test func completedCallClosesTheDuplicate() throws {
         let pool = DiskImageSyscallPool(maxIdle: 2, maxWedged: 2)
-        let fd = open("/", O_RDONLY | O_CLOEXEC)
+        var pipe = try WatchedPipe()
+        let fd = pipe.writer?.raw ?? -1
         try #require(fd >= 0)
-        defer { close(fd) }
-        let ledger = DescriptorLedger()
         let result = diskImageWaitForStat(duplicating: fd, allowance: 1, liveDeadline: { nil }, pool: pool) { copy in
-            ledger.record(copy)
-            var status = stat()
-            let ok = fstat(copy, &status) == 0
-            if close(copy) == 0 { ledger.noteClose() }
-            return ok
+            copy != fd && fcntl(copy, F_GETFD) != -1
         }
         #expect(result == true)
-        #expect(ledger.descriptor != fd)
-        #expect(ledger.closes == 1)
-        #expect(descriptorIsOpen(fd))
+        let closedTooMuch = pipe.everyWriterIsClosed
+        #expect(closedTooMuch == false)
+        pipe.writer = nil
+        let closed = eventually { pipe.everyWriterIsClosed }
+        #expect(closed)
     }
 
     /// An abandoned call leaves the duplicate open for the worker, which
-    /// closes it exactly once when its call finally returns.
+    /// closes it when its call finally returns.
     @Test func abandonedCallLeavesTheDuplicateToTheWorker() throws {
         let pool = DiskImageSyscallPool(maxIdle: 2, maxWedged: 2)
-        let fd = open("/", O_RDONLY | O_CLOEXEC)
+        var pipe = try WatchedPipe()
+        let fd = pipe.writer?.raw ?? -1
         try #require(fd >= 0)
-        let ledger = DescriptorLedger()
         let entered = DispatchSemaphore(value: 0)
         let gate = DispatchSemaphore(value: 0)
-        let done = DispatchSemaphore(value: 0)
-        let result = diskImageWaitForStat(duplicating: fd, allowance: 0.05, liveDeadline: { nil }, pool: pool) { copy in
-            ledger.record(copy)
+        let result = diskImageWaitForStat(duplicating: fd, allowance: 0.05, liveDeadline: { nil }, pool: pool) { _ in
             entered.signal()
             gate.wait()
-            if close(copy) == 0 { ledger.noteClose() }
-            done.signal()
             return true
         }
         #expect(result == nil)
         entered.wait()
-        close(fd)
-        #expect(descriptorIsOpen(ledger.descriptor))
-        #expect(ledger.closes == 0)
+        pipe.writer = nil
+        let closedUnderTheWorker = pipe.everyWriterIsClosed
+        #expect(closedUnderTheWorker == false)
         gate.signal()
-        done.wait()
-        #expect(ledger.closes == 1)
+        let closed = eventually { pipe.everyWriterIsClosed }
+        #expect(closed)
         #expect(eventually { pool.wedgedCount == 0 })
     }
 
-    /// A refused call never hands the duplicate to a body.
+    /// A refused call never hands the duplicate to a body, and closes it.
     @Test func refusedDuplicatingCallDoesNotRunTheBody() throws {
         let pool = DiskImageSyscallPool(maxIdle: 1, maxWedged: 1)
         let gate = DispatchSemaphore(value: 0)
@@ -190,17 +190,19 @@ struct DiskImageSyscallPoolTests {
             gate.wait()
             return true
         } == nil)
-        let fd = open("/", O_RDONLY | O_CLOEXEC)
+        var pipe = try WatchedPipe()
+        let fd = pipe.writer?.raw ?? -1
         try #require(fd >= 0)
-        defer { close(fd) }
-        let ledger = DescriptorLedger()
-        let result = diskImageWaitForStat(duplicating: fd, allowance: 1, liveDeadline: { nil }, pool: pool) { copy in
-            ledger.record(copy)
-            close(copy)
+        let ran = Mutex(false)
+        let result = diskImageWaitForStat(duplicating: fd, allowance: 1, liveDeadline: { nil }, pool: pool) { _ in
+            ran.withLock { $0 = true }
             return true
         }
         #expect(result == nil)
-        #expect(ledger.descriptor == -1)
+        #expect(ran.withLock { $0 } == false)
+        pipe.writer = nil
+        let closed = eventually { pipe.everyWriterIsClosed }
+        #expect(closed)
         gate.signal()
         #expect(eventually { pool.wedgedCount == 0 })
     }

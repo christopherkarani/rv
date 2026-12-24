@@ -44,7 +44,7 @@ one-shot door used by tests and the executor.
 |---|---|---|
 | Plans and backends | `IsolationApply` (`IsolationBackendFamily`), `SeatbeltProfile`, `SealedSeatbeltProfile` (what a launch accepts: the profile with the control-path deny last), `LandlockApply`, `LandlockRuleset`, `landlock_apply.c`, `landlock_confine.c`, `socket_filter.c`, `proxy_connector.c` (the MCP server cage, compiled into `rv-isolation-exec`), `MicroVMLaunch` (`MicroVMGuest`), `MicroVMPlaceholders` (`MicroVMControlLayout`), `ProtectedWorkspacePaths` (the protected workspace path catalog, symlinked into `Packages/rv-microvm`) | Turning an `IsolationPlan` (RVDomain) into OS rules and starting the process. Landlock compiles but Linux launches refuse before exec. |
 | Linux box | `LinuxWallChoice` (pure: facts to wall), `LinuxHostProbe` (KVM, Landlock ABI, user namespaces), `LinuxAgentCage` (pure: the agent profile of the `--confine` cage), `LinuxAgentCageLaunch`, `FirecrackerMachine` (pure: `--config-file` JSON, no network card), `FirecrackerProcess` | Which wall a Linux machine gets (`rv doctor`'s Box line) and the two Linux walls. The workspace host does not launch them yet (piece 8.1). |
-| Process primitives (`Sources/RVIsolationCore`) | `SpawnPrimitives`, `ProcessGroupRecovery` (`PidFD`), `ProcessTable` (`LibprocProcessTable`, `ListedPIDs`, `ProcFSProcessTable`, pure `ProcFSParse`), `GatewayPeer`, `SecretGatewayBinary`, `ActionApprovalAsk`, `FileDigest`, `DirectHTTP`, `StderrWriter` | A module of its own that RVIsolation imports; it never imports RVIsolation. Descriptor and spawn helpers, process-group cleanup, and kernel process reads for group recovery and the gateway's peer check: libproc on macOS, `/proc` on Linux. Also which client holds a gateway connection, the approval interface a caged process's request goes through, digests, and `DirectHTTP`, which sends one synchronous request with no cookies, cache or redirects, and returns the first status (audit forwarding, OAuth). |
+| Process primitives (`Sources/RVIsolationCore`) | `SpawnPrimitives`, `OwnedDescriptor`, `ProcessGroupRecovery` (`PidFD`), `ProcessTable` (`LibprocProcessTable`, `ListedPIDs`, `ProcFSProcessTable`, pure `ProcFSParse`), `GatewayPeer`, `SecretGatewayBinary`, `ActionApprovalAsk`, `FileDigest`, `DirectHTTP`, `StderrWriter` | A module of its own that RVIsolation imports; it never imports RVIsolation. Descriptor and spawn helpers, process-group cleanup, and kernel process reads for group recovery and the gateway's peer check: libproc on macOS, `/proc` on Linux. Also which client holds a gateway connection, the approval interface a caged process's request goes through, digests, and `DirectHTTP`, which sends one synchronous request with no cookies, cache or redirects, and returns the first status (audit forwarding, OAuth). |
 | Spawning | `LaunchSpec` (pure: one launch, decided), `SessionSupervisor` (free functions, not a type), `RuntimeTerminal`, `LocalTerminalMode`, `TerminalStream` | `posix_spawn` under Seatbelt, ending the run's process group, ptys, the contained environment. |
 | Workspace session | `WorkspaceSessionSupervisor`, `WorkspaceCloseState`, `WorkspaceSessionLifecycle`, `WorkspaceLifecycleLog`, `WorkspaceOwnerLock`, `PreparedWorkspaceLaunch`, `WorkspaceTerminalSession` | One open workspace: runtimes in it, close, abandon. |
 | Private copy (macOS) | `WorkspaceInodeBoundary`, `WorkspaceBoundaryEstablish`, `WorkspaceTreeCopy`, `WorkspacePublishPlan`, `DiskHold`, `DiskImage*`, `WorkspaceDisk*`, `WorkspaceMountFacts`, `WorkspaceFilesystemMetadata` | The disk-image volume the agent writes to, and publishing it back. |
@@ -105,6 +105,18 @@ backend's form covers every catalog path.
 Owner-set private ranges (`allowed_ips`) are `EgressAllowedIPs` (RVDomain),
 keyed per allowlisted host in `EgressHostPolicy`; the verdict carries them and
 `EgressProxy.externalAnswerAdmitted` judges the one resolved answer set.
+
+**Open a file, folder or socket.** Wrap the call in `OwnedDescriptor` at
+once and unwrap it with `guard let`; it closes when its scope ends, on every
+path, and closing never changes `errno`. Pass `.raw` to a call, never store it.
+Return the `OwnedDescriptor` itself when the caller keeps it, `close()` when a
+writer must know its bytes landed, and `release()` only for something that
+takes the number over (`fdopendir`, a spawn). Under the cancel clock use
+`diskImageOpenPathWithinCopyClock` or `openatOutcomeWithinCopyClock`: their
+`ClockedOpen` keeps "failed" apart from "may still open". A body that gets a
+duplicate (`duplicating:`) borrows it and closes nothing. Preflight's
+`raw-descriptors` counts the closes still written by hand; the count only goes
+down.
 
 **Change when the next disk image may attach.** `DiskHold` (is one waited
 for), `DiskListing` (what `hdiutil info` said) and `ParkedPath.mayClear` (the

@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVIsolationCore
 import Synchronization
 
 /// Records how large a single xattr get or set was. A user attribute is
@@ -96,9 +97,7 @@ func copyXattrsObservingClock(
 func removeXattr(_ fd: Int32, _ name: String) -> Bool {
     let label = name
     let ok = diskImagePerformWithinCopyClock(duplicating: fd) { copy in
-        let removed = label.withCString { xattrRemove(copy, $0) == 0 }
-        close(copy)
-        return removed
+        label.withCString { xattrRemove(copy, $0) == 0 }
     }
     return ok == true
 }
@@ -168,21 +167,14 @@ func readXattrWindow(_ fd: Int32, _ name: String, offset: Int, length: Int) -> [
     // Inner nil: a finished failure. Outer nil: the copy clock.
     let bytes = diskImageValueWithinCopyClock(duplicating: fd) { copy -> [UInt8]? in
         let needed = label.withCString { xattrValueSize(copy, $0) }
-        if needed < 0 || needed > limit {
-            close(copy)
-            return nil
-        }
-        if needed == 0 {
-            close(copy)
-            return []
-        }
+        if needed < 0 || needed > limit { return nil }
+        if needed == 0 { return [] }
         var buffer = [UInt8](repeating: 0, count: limit)
         let got = buffer.withUnsafeMutableBytes { raw in
             label.withCString { item in
                 xattrValue(copy, item, raw.baseAddress, limit)
             }
         }
-        close(copy)
         guard got == needed, got >= 0 else { return nil }
         return Array(buffer.prefix(got))
     }
@@ -208,11 +200,7 @@ func copyXattrBytesObservingClock(
 }
 
 func listXattrNames(_ fd: Int32) -> [String]? {
-    let sized = diskImageValueWithinCopyClock(duplicating: fd) { copy -> Int in
-        let count = xattrListSize(copy)
-        close(copy)
-        return count
-    }
+    let sized = diskImageValueWithinCopyClock(duplicating: fd) { xattrListSize($0) }
     guard let needed = sized else { return nil }
     guard needed > 0 else { return [] }
     // Inner nil: a finished failure. Outer nil: the copy clock.
@@ -221,7 +209,6 @@ func listXattrNames(_ fd: Int32) -> [String]? {
         let count = buffer.withUnsafeMutableBufferPointer { raw in
             xattrList(copy, raw.baseAddress, needed)
         }
-        close(copy)
         guard count > 0 else { return count == 0 ? [] : nil }
         let bytes = buffer.map { UInt8(bitPattern: $0) }
         let limit = min(count, bytes.count)
@@ -247,21 +234,14 @@ func readXattr(_ fd: Int32, _ name: String) -> [UInt8]? {
     // Inner nil: a finished failure. Outer nil: the copy clock.
     let bytes = diskImageValueWithinCopyClock(duplicating: fd) { copy -> [UInt8]? in
         let needed = label.withCString { xattrValueSize(copy, $0) }
-        if needed < 0 {
-            close(copy)
-            return nil
-        }
-        if needed == 0 {
-            close(copy)
-            return []
-        }
+        if needed < 0 { return nil }
+        if needed == 0 { return [] }
         var buffer = [UInt8](repeating: 0, count: needed)
         let read = buffer.withUnsafeMutableBytes { raw in
             label.withCString { item in
                 xattrValue(copy, item, raw.baseAddress, needed)
             }
         }
-        close(copy)
         guard read == needed else { return nil }
         return buffer
     }
@@ -272,13 +252,11 @@ func writeXattr(_ fd: Int32, _ name: String, _ value: [UInt8]) -> Bool {
     let label = name
     let payload = value
     let ok = diskImagePerformWithinCopyClock(duplicating: fd) { copy in
-        let wrote = payload.withUnsafeBytes { raw in
+        payload.withUnsafeBytes { raw in
             label.withCString { item in
                 xattrWrite(copy, item, raw.baseAddress, payload.count) == 0
             }
         }
-        close(copy)
-        return wrote
     }
     return ok == true
 }
@@ -294,9 +272,7 @@ private func xattrByteCountWithinCopyClock(_ fd: Int32, _ name: String) -> Clock
     let label = name
     // A failed duplicate is a finished failure (-1), not a stop.
     let count = diskImageValueWithinCopyClock(duplicating: fd, duplicateFailed: -1) { copy -> Int in
-        let size = label.withCString { xattrValueSize(copy, $0) }
-        close(copy)
-        return size
+        label.withCString { xattrValueSize(copy, $0) }
     }
     return count.map(ClockedXattrSize.bytes) ?? .stopped
 }
@@ -313,39 +289,38 @@ func copyResourceForkObservingClock(
     else { return namedForkCopyStarts(pathResolved: false) }
     let sourceFork = sourcePath + "/..namedfork/rsrc"
     let destinationFork = destinationPath + "/..namedfork/rsrc"
-    guard let src = diskImageOpenPathWithinCopyClock(sourceFork, O_RDONLY | O_CLOEXEC) else {
-        return false
-    }
-    if src < 0 {
+    let sourceFile: OwnedDescriptor
+    switch diskImageOpenPathWithinCopyClock(sourceFork, O_RDONLY | O_CLOEXEC) {
+    case .opened(let fork):
+        sourceFile = fork
+    case .failed:
         // No source fork. The destination is an existing saved inode on
         // the publish path: clear its fork instead of resurrecting it.
-        guard let stale = diskImageOpenPathWithinCopyClock(
-            destinationFork,
-            O_RDWR | O_CLOEXEC
-        ) else { return false }
-        if stale < 0 { return true }
-        defer { close(stale) }
-        guard let staleSize = descriptorSize(stale) else { return false }
-        if staleSize == 0 { return true }
-        return diskImageFtruncateWithinCopyClock(stale, 0) == true
+        switch diskImageOpenPathWithinCopyClock(destinationFork, O_RDWR | O_CLOEXEC) {
+        case .failed: return true
+        case .stopped: return false
+        case .opened(let stale):
+            guard let staleSize = descriptorSize(stale.raw) else { return false }
+            if staleSize == 0 { return true }
+            return diskImageFtruncateWithinCopyClock(stale.raw, 0) == true
+        }
+    case .stopped:
+        return false
     }
-    defer { close(src) }
-    guard let dst = diskImageOpenPathWithinCopyClock(
+    guard let destinationFile = diskImageOpenPathWithinCopyClock(
         destinationFork,
         O_RDWR | O_CREAT | O_CLOEXEC,
         mode_t(0o600)
-    ) else { return false }
-    guard dst >= 0 else { return false }
-    defer { close(dst) }
+    ).descriptor() else { return false }
     // A shrunk fork must not keep its stale tail bytes.
-    guard diskImageFtruncateWithinCopyClock(dst, 0) == true else { return false }
+    guard diskImageFtruncateWithinCopyClock(destinationFile.raw, 0) == true else { return false }
     let copied = copyFileLeavingDetachReserve(
-        from: src,
-        to: dst,
+        from: sourceFile.raw,
+        to: destinationFile.raw,
         mayContinue: { _ in mayContinue() },
         copyXattr: { _, _ in true }
     )
-    if let size = descriptorSize(dst) {
+    if let size = descriptorSize(destinationFile.raw) {
         trace.noteFork(Int(size))
     }
     return copied
@@ -357,7 +332,6 @@ func pathForFileDescriptor(_ fd: Int32) -> String? {
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
         // Darwin's pointer overlay. The variadic C `fcntl` is unavailable in Swift.
         let got = fcntl(copy, F_GETPATH, &buffer) == 0
-        close(copy)
         guard got else { return nil }
         let count = buffer.firstIndex(of: 0) ?? buffer.count
         return String(decoding: buffer[..<count].map { UInt8(bitPattern: $0) }, as: UTF8.self)

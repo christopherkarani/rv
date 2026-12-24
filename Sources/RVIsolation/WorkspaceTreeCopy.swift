@@ -2,6 +2,7 @@
 import Darwin
 import Foundation
 import RVDomain
+import RVIsolationCore
 import Synchronization
 
 func collectTree(root: Int32, checkDevice: UInt64) -> [String: TreeEntry]? {
@@ -25,41 +26,6 @@ func collectPublishTree(root: Int32, checkDevice: UInt64) -> (entries: [String: 
     return (entries, special ?? [])
 }
 
-/// One duplicating tree syscall on the copy clock with the tree's live
-/// stop. `nil` is the clock; a failed duplicate returns `duplicateFailed`.
-private func treeSyscallValue<Value: Sendable>(
-    _ fd: Int32,
-    allowance: TimeInterval?,
-    duplicateFailed: Value? = nil,
-    abandoned: @escaping @Sendable (Value) -> Void = { _ in },
-    _ body: @escaping @Sendable (Int32) -> Value
-) -> Value? {
-    diskImageValue(
-        duplicateFailed: duplicateFailed,
-        abandoned: abandoned,
-        performDuplicating: {
-            diskImageWaitForStat(
-                duplicating: fd,
-                allowance: allowance,
-                liveDeadline: { treeSyscallLiveStop() },
-                $0
-            )
-        },
-        body
-    )
-}
-
-private func treeSyscallLiveStop() -> Date? {
-    let now = Date()
-    if blockingWorkIsCancelled() {
-        CooperativeLaunchStop.noteCancel(now: now)
-    }
-    return diskImageTreeCopyStop(
-        deadline: CooperativeLaunchStop.cancelClock?.deadline,
-        now: now
-    )
-}
-
 enum ClockedStat {
     case value(stat)
     case failed
@@ -67,17 +33,12 @@ enum ClockedStat {
 }
 
 func fstatatObservingCopyClock(_ dirfd: Int32, _ name: String) -> ClockedStat {
-    let allowance = diskImageTreeSyscallAllowance(
-        deadline: CooperativeLaunchStop.cancelClock?.deadline
-    )
-    if let allowance, allowance <= 0 { return .stopped }
-    let observed = treeSyscallValue(dirfd, allowance: allowance, duplicateFailed: .failed) {
+    let observed = diskImageValueWithinCopyClock(duplicating: dirfd, duplicateFailed: .failed) {
         copy -> ClockedStat in
         var status = stat()
         let stated = name.withCString {
             fstatat(copy, $0, &status, AT_SYMLINK_NOFOLLOW) == 0
         }
-        close(copy)
         return stated ? .value(status) : .failed
     }
     return observed ?? .stopped
@@ -92,45 +53,25 @@ func fstatatWithinCopyClock(_ dirfd: Int32, _ name: String) -> stat? {
 /// with the call possibly still in flight on a parked worker. Callers
 /// that mutate the saved tree must fence the workspace rename on nil.
 func fchmodWithinCopyClock(_ fd: Int32, _ mode: mode_t) -> Bool? {
-    let allowance = diskImageTreeSyscallAllowance(
-        deadline: CooperativeLaunchStop.cancelClock?.deadline
-    )
-    if let allowance, allowance <= 0 { return nil }
-    return diskImageWaitForStat(
-        duplicating: fd,
-        allowance: allowance,
-        liveDeadline: { treeSyscallLiveStop() }
-    ) { copy in
-        let changed = fchmod(copy, mode) == 0
-        close(copy)
-        return changed
+    diskImagePerformWithinCopyClock(duplicating: fd) { copy in
+        fchmod(copy, mode) == 0
     }
 }
 
 func fstatWithinCopyClock(_ fd: Int32) -> stat? {
-    let allowance = diskImageTreeSyscallAllowance(
-        deadline: CooperativeLaunchStop.cancelClock?.deadline
-    )
-    if let allowance, allowance <= 0 { return nil }
-    let stated = treeSyscallValue(fd, allowance: allowance) { copy -> stat? in
+    let stated = diskImageValueWithinCopyClock(duplicating: fd) { copy -> stat? in
         var status = stat()
         let ok = fstat(copy, &status) == 0
-        close(copy)
         return ok ? status : nil
     }
     return stated ?? nil
 }
 
 private func ownersIgnoredWithinCopyClock(_ dirfd: Int32) -> Bool? {
-    let allowance = diskImageTreeSyscallAllowance(
-        deadline: CooperativeLaunchStop.cancelClock?.deadline
-    )
-    if let allowance, allowance <= 0 { return nil }
     // A failed duplicate or fstatfs is `false`; only the clock is nil.
-    return treeSyscallValue(dirfd, allowance: allowance, duplicateFailed: false) { copy -> Bool in
+    return diskImageValueWithinCopyClock(duplicating: dirfd, duplicateFailed: false) { copy -> Bool in
         var status = statfs()
         let stated = fstatfs(copy, &status) == 0
-        close(copy)
         return stated && status.f_flags & UInt32(MNT_IGNORE_OWNERSHIP) != 0
     }
 }
@@ -142,23 +83,16 @@ private func ownersIgnoredWithinCopyClock(_ dirfd: Int32) -> Bool? {
 /// another way in the next walk (publish would take the difference for
 /// the agent's removals).
 func holdsLinkedWorktreeMarkerWithinCopyClock(_ dirfd: Int32) -> Bool? {
-    let allowance = diskImageTreeSyscallAllowance(
-        deadline: CooperativeLaunchStop.cancelClock?.deadline
-    )
-    if let allowance, allowance <= 0 { return nil }
-    let answer = treeSyscallValue(dirfd, allowance: allowance) { copy -> Bool? in
-        defer { close(copy) }
-        let marker = BoxGuestPlan.gitMarkerName.withCString {
+    let answer = diskImageValueWithinCopyClock(duplicating: dirfd) { copy -> Bool? in
+        guard let marker = OwnedDescriptor(BoxGuestPlan.gitMarkerName.withCString {
             openat(copy, $0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        }
-        guard marker >= 0 else { return errno == ELOOP || errno == ENOENT ? false : nil }
-        defer { close(marker) }
+        }) else { return errno == ELOOP || errno == ENOENT ? false : nil }
         let limit = BoxGuestPlan.maximumGitMarkerBytes
         var status = stat()
-        guard fstat(marker, &status) == 0 else { return nil }
+        guard fstat(marker.raw, &status) == 0 else { return nil }
         guard status.st_mode & S_IFMT == S_IFREG, status.st_size <= limit else { return false }
         var buffer = [UInt8](repeating: 0, count: limit + 1)
-        let count = read(marker, &buffer, buffer.count)
+        let count = read(marker.raw, &buffer, buffer.count)
         guard count >= 0 else { return nil }
         guard count <= limit else { return false }
         return BoxGuestPlan.isLinkedWorktreeMarker(buffer.prefix(count))
@@ -167,14 +101,9 @@ func holdsLinkedWorktreeMarkerWithinCopyClock(_ dirfd: Int32) -> Bool? {
 }
 
 func readlinkWithinCopyClock(_ dirfd: Int32, _ name: String) -> String? {
-    let allowance = diskImageTreeSyscallAllowance(
-        deadline: CooperativeLaunchStop.cancelClock?.deadline
-    )
-    if let allowance, allowance <= 0 { return nil }
-    let text = treeSyscallValue(dirfd, allowance: allowance) { copy -> String? in
+    let text = diskImageValueWithinCopyClock(duplicating: dirfd) { copy -> String? in
         var buffer = [CChar](repeating: 0, count: 4096)
         let count = name.withCString { readlinkat(copy, $0, &buffer, buffer.count - 1) }
-        close(copy)
         guard count >= 0, count < buffer.count - 1 else { return nil }
         return String(
             decoding: buffer.prefix(count).map { UInt8(bitPattern: $0) },
@@ -185,80 +114,19 @@ func readlinkWithinCopyClock(_ dirfd: Int32, _ name: String) -> String? {
 }
 
 func symlinkWithinCopyClock(_ dirfd: Int32, _ name: String, _ target: String) -> Bool? {
-    let allowance = diskImageTreeSyscallAllowance(
-        deadline: CooperativeLaunchStop.cancelClock?.deadline
-    )
-    if let allowance, allowance <= 0 { return nil }
-    return diskImageWaitForStat(
-        duplicating: dirfd,
-        allowance: allowance,
-        liveDeadline: { treeSyscallLiveStop() }
-    ) { copy in
-        let linked = name.withCString { item in
+    diskImagePerformWithinCopyClock(duplicating: dirfd) { copy in
+        name.withCString { item in
             target.withCString { link in
                 symlinkat(link, copy, item) == 0
             }
         }
-        close(copy)
-        return linked
     }
 }
 
 func mkdiratWithinCopyClock(_ dirfd: Int32, _ name: String, _ mode: mode_t) -> Bool? {
-    let allowance = diskImageTreeSyscallAllowance(
-        deadline: CooperativeLaunchStop.cancelClock?.deadline
-    )
-    if let allowance, allowance <= 0 { return nil }
-    return diskImageWaitForStat(
-        duplicating: dirfd,
-        allowance: allowance,
-        liveDeadline: { treeSyscallLiveStop() }
-    ) { copy in
-        let created = name.withCString { mkdirat(copy, $0, mode) == 0 }
-        close(copy)
-        return created
+    diskImagePerformWithinCopyClock(duplicating: dirfd) { copy in
+        name.withCString { mkdirat(copy, $0, mode) == 0 }
     }
-}
-
-/// `-1` with `stopped == true` means the copy clock returned while the
-/// open may still be inside `openat`: with `O_CREAT` the file can still
-/// appear after the caller moves on. `-1` with `stopped == false` is a
-/// finished failure. A zero allowance never starts the open, so it is
-/// a finished failure for fencing purposes: nothing is parked.
-func openatOutcomeWithinCopyClock(
-    _ dirfd: Int32,
-    _ name: String,
-    _ flags: Int32,
-    _ mode: mode_t = 0
-) -> (fd: Int32, stopped: Bool) {
-    let allowance = diskImageTreeSyscallAllowance(
-        deadline: CooperativeLaunchStop.cancelClock?.deadline
-    )
-    if let allowance, allowance <= 0 { return (-1, false) }
-    // A descriptor the worker opens after the clock stopped is closed by
-    // the worker (the old holder closed it in deinit). A failed duplicate
-    // is a finished failure.
-    let opened = treeSyscallValue(
-        dirfd,
-        allowance: allowance,
-        duplicateFailed: -1,
-        abandoned: { fd in if fd >= 0 { close(fd) } }
-    ) { copy -> Int32 in
-        let fd = name.withCString { openat(copy, $0, flags, mode) }
-        close(copy)
-        return fd
-    }
-    guard let opened else { return (-1, true) }
-    return (opened >= 0 ? opened : -1, false)
-}
-
-func openatWithinCopyClock(
-    _ dirfd: Int32,
-    _ name: String,
-    _ flags: Int32,
-    _ mode: mode_t = 0
-) -> Int32 {
-    openatOutcomeWithinCopyClock(dirfd, name, flags, mode).fd
 }
 
 private func readTree(
@@ -288,20 +156,18 @@ private func readTree(
         let bytes = stamp.kind == .regular ? UInt64(status.st_size) : 0
         entries[relative] = TreeEntry(stamp: stamp, mode: modeBits(status.st_mode), bytes: bytes)
         if stamp.kind == .directory {
-            let child = openatWithinCopyClock(
+            guard let child = openatWithinCopyClock(
                 fd,
                 name,
                 O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-            )
-            guard child >= 0 else { return false }
+            ) else { return false }
             let ok = readTree(
-                fd: child,
+                fd: child.raw,
                 prefix: relative,
                 expectedDevice: expectedDevice,
                 into: &entries,
                 special: &special
             )
-            close(child)
             if ok == false { return false }
         }
     }
@@ -336,30 +202,22 @@ func copyTree(
             guard mkdiratWithinCopyClock(destination, name, 0o700) == true else {
                 return false
             }
-            let childSource = openatWithinCopyClock(
+            guard let childSource = openatWithinCopyClock(
                 source,
                 name,
                 O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-            )
-            let childDest = openatWithinCopyClock(
+            ), let childDest = openatWithinCopyClock(
                 destination,
                 name,
                 O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-            )
-            guard childSource >= 0, childDest >= 0 else {
-                if childSource >= 0 { close(childSource) }
-                if childDest >= 0 { close(childDest) }
-                return false
-            }
+            ) else { return false }
             let copied = copyTree(
-                from: childSource,
-                to: childDest,
+                from: childSource.raw,
+                to: childDest.raw,
                 expectDevice: expectDevice,
                 isWorkspaceRoot: false
             )
-            let modeOK = copied && fchmodWithinCopyClock(childDest, mode) == true
-            close(childSource)
-            close(childDest)
+            let modeOK = copied && fchmodWithinCopyClock(childDest.raw, mode) == true
             if modeOK == false { return false }
         case .symlink:
             guard let target = readlinkWithinCopyClock(source, name) else {
@@ -372,35 +230,22 @@ func copyTree(
             if status.st_nlink > 1 {
                 return false
             }
-            let input = openatWithinCopyClock(
+            guard let input = openatWithinCopyClock(
                 source,
                 name,
                 O_RDONLY | O_NOFOLLOW | O_CLOEXEC
-            )
-            guard input >= 0 else {
-                return false
-            }
-            guard let again = fstatWithinCopyClock(input), again.st_nlink <= 1 else {
-                close(input)
-                return false
-            }
+            ), let again = fstatWithinCopyClock(input.raw), again.st_nlink <= 1 else { return false }
             // Owner-only while bytes and xattrs land: `fsetxattr` checks the
             // inode mode, not the descriptor, so a 0444 create cannot take
             // `com.apple.provenance`. The fchmod below sets the real mode.
-            let output = openatWithinCopyClock(
+            guard let output = openatWithinCopyClock(
                 destination,
                 name,
                 O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_WRONLY,
                 0o600
-            )
-            guard output >= 0 else {
-                close(input)
-                return false
-            }
-            let copied = copyFileDataObservingCancelClock(from: input, to: output)
-            let modeOK = copied && fchmodWithinCopyClock(output, mode) == true
-            close(input)
-            close(output)
+            ) else { return false }
+            let copied = copyFileDataObservingCancelClock(from: input.raw, to: output.raw)
+            let modeOK = copied && fchmodWithinCopyClock(output.raw, mode) == true
             if modeOK == false { return false }
         }
     }
@@ -461,18 +306,8 @@ func renameatWithinCopyClock(
     _ dirfd: Int32,
     _ body: @escaping @Sendable (Int32) -> Int32
 ) -> Bool? {
-    let allowance = diskImageTreeSyscallAllowance(
-        deadline: CooperativeLaunchStop.cancelClock?.deadline
-    )
-    if let allowance, allowance <= 0 { return nil }
-    return diskImageWaitForStat(
-        duplicating: dirfd,
-        allowance: allowance,
-        liveDeadline: { treeSyscallLiveStop() }
-    ) { copy in
-        let renamed = body(copy) == 0
-        close(copy)
-        return renamed
+    diskImagePerformWithinCopyClock(duplicating: dirfd) { copy in
+        body(copy) == 0
     }
 }
 
@@ -484,18 +319,8 @@ func sameInode(_ stamp: WorkspaceInodeStamp, _ status: stat) -> Bool {
 }
 
 func unlinkatWithinCopyClock(_ dirfd: Int32, _ name: String, _ flags: Int32) -> Bool? {
-    let allowance = diskImageTreeSyscallAllowance(
-        deadline: CooperativeLaunchStop.cancelClock?.deadline
-    )
-    if let allowance, allowance <= 0 { return nil }
-    return diskImageWaitForStat(
-        duplicating: dirfd,
-        allowance: allowance,
-        liveDeadline: { treeSyscallLiveStop() }
-    ) { copy in
-        let removed = name.withCString { unlinkat(copy, $0, flags) == 0 }
-        close(copy)
-        return removed
+    diskImagePerformWithinCopyClock(duplicating: dirfd) { copy in
+        name.withCString { unlinkat(copy, $0, flags) == 0 }
     }
 }
 

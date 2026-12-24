@@ -52,7 +52,6 @@ enum WorkspaceFilesystemMetadata {
         let ignored = diskImageValueWithinCopyClock(duplicating: descriptor) { copy -> Bool in
             var info = statfs()
             let stated = fstatfs(copy, &info) == 0
-            close(copy)
             return stated && info.f_flags & UInt32(MNT_IGNORE_OWNERSHIP) != 0
         }
         return ignored == true

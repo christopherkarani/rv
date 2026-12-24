@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVIsolationCore
 
 /// Bounds on one `rv workspace upload` or `download`.
 public struct WorkspaceTransferLimits: Sendable, Equatable {
@@ -205,22 +206,18 @@ public struct WorkspaceDownloadRequest: Sendable {
 /// only below a destination it creates, and removes it on failure.
 public enum WorkspaceTransfer {
     public static func upload(_ request: WorkspaceUploadRequest) -> Result<WorkspaceTransferSummary, WorkspaceTransferRefusal> {
-        switch prepareUpload(request) {
-        case .failure(let refusal):
-            return .failure(refusal)
-        case .success(let prepared):
-            defer { prepared.release() }
-            return copyUpload(prepared, limits: request.limits)
+        do throws(WorkspaceTransferRefusal) {
+            return copyUpload(try prepareUpload(request), limits: request.limits)
+        } catch {
+            return .failure(error)
         }
     }
 
     public static func download(_ request: WorkspaceDownloadRequest) -> Result<WorkspaceTransferSummary, WorkspaceTransferRefusal> {
-        switch prepareDownload(request) {
-        case .failure(let refusal):
-            return .failure(refusal)
-        case .success(let prepared):
-            defer { prepared.release() }
-            return copyDownload(prepared, limits: request.limits)
+        do throws(WorkspaceTransferRefusal) {
+            return copyDownload(try prepareDownload(request), limits: request.limits)
+        } catch {
+            return .failure(error)
         }
     }
 
@@ -343,8 +340,8 @@ func fstatOf(_ fd: Int32) -> stat? {
     return fstat(fd, &info) == 0 ? info : nil
 }
 
-func openDirectoryAt(_ parent: Int32, _ name: String) -> Int32 {
-    name.withCString { openat(parent, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
+func openDirectoryAt(_ parent: Int32, _ name: String) -> OwnedDescriptor? {
+    OwnedDescriptor(name.withCString { openat(parent, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) })
 }
 
 /// Entry names of an open directory as raw bytes, `.`/`..` dropped.
@@ -358,13 +355,9 @@ enum DirectoryListing {
 /// Entry names of an open directory as raw bytes, `.`/`..` dropped, at
 /// most `limit` of them.
 func directoryNames(_ fd: Int32, limit: Int = .max) -> DirectoryListing {
-    let copy = dup(fd)
-    guard copy >= 0 else { return .failed(errno) }
-    guard let stream = fdopendir(copy) else {
-        let code = errno
-        close(copy)
-        return .failed(code)
-    }
+    guard let copy = OwnedDescriptor(duplicating: fd), let stream = fdopendir(copy.raw) else { return .failed(errno) }
+    // `closedir` closes it.
+    _ = copy.release()
     defer { closedir(stream) }
     var names: [[UInt8]] = []
     while true {
@@ -489,11 +482,9 @@ private struct TreePlanner {
         }
         if let refusal = admit(info, path: []) { return refusal }
         guard NodeKind(info) == .directory else { return checkSelection() }
-        let fd = openDirectoryAt(parent, name)
-        guard fd >= 0 else { return .io(display([]), errno) }
-        defer { close(fd) }
-        guard let opened = fstatOf(fd), NodeIdentity(opened) == NodeIdentity(info) else { return .changed(display([])) }
-        if let refusal = planDirectory(fd, path: []) { return refusal }
+        guard let directory = openDirectoryAt(parent, name) else { return .io(display([]), errno) }
+        guard let opened = fstatOf(directory.raw), NodeIdentity(opened) == NodeIdentity(info) else { return .changed(display([])) }
+        if let refusal = planDirectory(directory.raw, path: []) { return refusal }
         return checkSelection()
     }
 
@@ -570,13 +561,11 @@ private struct TreePlanner {
             }
             if let refusal = admit(info, path: childPath) { return refusal }
             guard NodeKind(info) == .directory else { continue }
-            let child = openDirectoryAt(fd, name)
-            guard child >= 0 else { return .io(display(childPath), errno) }
-            defer { close(child) }
-            guard let opened = fstatOf(child), NodeIdentity(opened) == NodeIdentity(info) else {
+            guard let child = openDirectoryAt(fd, name) else { return .io(display(childPath), errno) }
+            guard let opened = fstatOf(child.raw), NodeIdentity(opened) == NodeIdentity(info) else {
                 return .changed(display(childPath))
             }
-            if let refusal = planDirectory(child, path: childPath) { return refusal }
+            if let refusal = planDirectory(child.raw, path: childPath) { return refusal }
         }
         return nil
     }
@@ -585,15 +574,15 @@ private struct TreePlanner {
     /// no rules (the walk refuses it as an entry anyway), an oversized one
     /// refuses the transfer.
     private func readGitignore(_ directory: Int32) -> (text: String?, oversized: Bool) {
-        let fd = ".gitignore".withCString { openat(directory, $0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
-        guard fd >= 0 else { return (nil, false) }
-        defer { close(fd) }
-        guard let info = fstatOf(fd), NodeKind(info) == .file else { return (nil, false) }
+        guard let file = OwnedDescriptor(
+            ".gitignore".withCString { openat(directory, $0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) })
+        else { return (nil, false) }
+        guard let info = fstatOf(file.raw), NodeKind(info) == .file else { return (nil, false) }
         guard info.st_size <= Self.maxGitignoreBytes else { return (nil, true) }
         var bytes: [UInt8] = []
         var buffer = [UInt8](repeating: 0, count: 16 * 1024)
         while bytes.count <= Self.maxGitignoreBytes {
-            let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            let count = buffer.withUnsafeMutableBytes { read(file.raw, $0.baseAddress, $0.count) }
             if count < 0, errno == EINTR { continue }
             guard count > 0 else { break }
             bytes += buffer.prefix(count)
@@ -605,48 +594,46 @@ private struct TreePlanner {
 
 // MARK: - Prepared transfers
 
-struct PreparedTransfer {
-    let sourceParent: Int32
+struct PreparedTransfer: ~Copyable {
+    let sourceParent: OwnedDescriptor
     let sourceName: String
-    let destinationParent: Int32
+    let destinationParent: OwnedDescriptor
     /// Nil: the top is merged into `destinationParent` itself (upload to `.`).
     let destinationName: String?
     let destinationDevice: UInt64
     /// Displayed in refusals about destination entries.
     let destinationLabel: [String]
     let plan: TransferPlan
+}
 
-    func release() {
-        close(sourceParent)
-        close(destinationParent)
+/// An open directory and what `fstat` said about it then.
+private struct PinnedDirectory: ~Copyable {
+    let descriptor: OwnedDescriptor
+    let info: stat
+
+    init(_ descriptor: consuming OwnedDescriptor, display: String) throws(WorkspaceTransferRefusal) {
+        guard let info = fstatOf(descriptor.raw) else { throw .io(display, errno) }
+        self.descriptor = descriptor
+        self.info = info
     }
 }
 
 /// Opens a resolved absolute directory one component at a time from `/`
 /// with `O_NOFOLLOW`, so a component swapped for a symlink after
 /// `realpath` refuses (`changed`) instead of being followed.
-private func openDirectoryNoFollow(_ path: String, display: String) -> Result<(fd: Int32, info: stat), WorkspaceTransferRefusal> {
-    var current = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-    guard current >= 0 else { return .failure(.io(display, errno)) }
+private func openDirectoryNoFollow(_ path: String, display: String) throws(WorkspaceTransferRefusal) -> PinnedDirectory {
+    guard var current = OwnedDescriptor(open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)) else { throw .io(display, errno) }
     for part in path.split(separator: "/") {
-        let next = String(part).withCString { openat(current, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
-        let code = errno
-        close(current)
-        guard next >= 0 else {
-            switch code {
-            case ENOENT: return .failure(.missing(display))
-            case ELOOP, ENOTDIR: return .failure(.changed(display))
-            default: return .failure(.io(display, code))
+        guard let next = openDirectoryAt(current.raw, String(part)) else {
+            switch errno {
+            case ENOENT: throw .missing(display)
+            case ELOOP, ENOTDIR: throw .changed(display)
+            case let code: throw .io(display, code)
             }
         }
         current = next
     }
-    guard let info = fstatOf(current) else {
-        let code = errno
-        close(current)
-        return .failure(.io(display, code))
-    }
-    return .success((current, info))
+    return try PinnedDirectory(current, display: display)
 }
 
 /// Identities of the open directory and every directory above it, found
@@ -655,76 +642,44 @@ private func openDirectoryNoFollow(_ path: String, display: String) -> Result<(f
 /// ancestor and refuses.
 private func ancestorIdentities(_ fd: Int32) -> Set<NodeIdentity>? {
     var chain = Set<NodeIdentity>()
-    var current = dup(fd)
+    guard var current = OwnedDescriptor(duplicating: fd) else { return nil }
     for _ in 0..<4096 {
-        guard current >= 0, let info = fstatOf(current) else { break }
-        guard chain.insert(NodeIdentity(info)).inserted else {
-            close(current)
-            return chain
-        }
-        let parent = "..".withCString { openat(current, $0, O_RDONLY | O_DIRECTORY | O_CLOEXEC) }
-        close(current)
+        guard let info = fstatOf(current.raw) else { return nil }
+        guard chain.insert(NodeIdentity(info)).inserted else { return chain }
+        guard let parent = OwnedDescriptor(
+            "..".withCString { openat(current.raw, $0, O_RDONLY | O_DIRECTORY | O_CLOEXEC) })
+        else { return nil }
         current = parent
     }
-    if current >= 0 { close(current) }
     return nil
 }
 
-private func openResolvedDirectory(_ path: String, display: String) -> Result<(fd: Int32, info: stat), WorkspaceTransferRefusal> {
-    let fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-    guard fd >= 0 else {
-        return .failure(errno == ENOENT ? .missing(display) : .io(display, errno))
+private func openResolvedDirectory(_ path: String, display: String) throws(WorkspaceTransferRefusal) -> PinnedDirectory {
+    guard let directory = OwnedDescriptor(open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) else {
+        throw errno == ENOENT ? .missing(display) : .io(display, errno)
     }
-    guard let info = fstatOf(fd) else {
-        let code = errno
-        close(fd)
-        return .failure(.io(display, code))
-    }
-    return .success((fd, info))
+    return try PinnedDirectory(directory, display: display)
 }
 
 extension WorkspaceTransfer {
-    private static func prepareUpload(_ request: WorkspaceUploadRequest) -> Result<PreparedTransfer, WorkspaceTransferRefusal> {
-        let source: (parent: String, name: String)
-        switch hostParentAndName(request.source) {
-        case .failure(let refusal): return .failure(refusal)
-        case .success(let value): source = value
-        }
-        let destination: [String]
-        switch workspaceComponents(request.destination ?? source.name) {
-        case .failure(let refusal): return .failure(refusal)
-        case .success(let value): destination = value
-        }
-        if isGitDirectoryName(source.name) { return .failure(.gitDirectory(escaped(request.source))) }
+    private static func prepareUpload(_ request: WorkspaceUploadRequest) throws(WorkspaceTransferRefusal) -> PreparedTransfer {
+        let source = try hostParentAndName(request.source).get()
+        let destination = try workspaceComponents(request.destination ?? source.name).get()
+        if isGitDirectoryName(source.name) { throw .gitDirectory(escaped(request.source)) }
         if destination.contains(where: isGitDirectoryName) {
-            return .failure(.gitDirectory(escaped(destination.joined(separator: "/"))))
+            throw .gitDirectory(escaped(destination.joined(separator: "/")))
         }
         guard let realParent = realpathString(source.parent) else {
-            return .failure(errno == ENOENT ? .missing(escaped(request.source)) : .io(escaped(request.source), errno))
+            throw errno == ENOENT ? .missing(escaped(request.source)) : .io(escaped(request.source), errno)
         }
-        if let approved = request.approvedParent, approved != realParent {
-            return .failure(.changed(escaped(source.parent)))
-        }
+        if let approved = request.approvedParent, approved != realParent { throw .changed(escaped(source.parent)) }
         let sourceDisplay = escaped(request.source)
         // Pinned once, by descriptor; every check below and the copy use it.
-        let parent: (fd: Int32, info: stat)
-        switch openDirectoryNoFollow(realParent, display: escaped(realParent)) {
-        case .failure(let refusal): return .failure(refusal)
-        case .success(let value): parent = value
-        }
-        let (topInfo, code) = lstatAt(parent.fd, source.name)
-        guard let top = topInfo else {
-            close(parent.fd)
-            return .failure(code == ENOENT ? .missing(sourceDisplay) : .io(sourceDisplay, code))
-        }
-        if NodeKind(top) == .symlink {
-            close(parent.fd)
-            return .failure(.symlink(sourceDisplay))
-        }
-        guard var chain = ancestorIdentities(parent.fd) else {
-            close(parent.fd)
-            return .failure(.io(escaped(realParent), errno))
-        }
+        let parent = try openDirectoryNoFollow(realParent, display: escaped(realParent))
+        let (topInfo, code) = lstatAt(parent.descriptor.raw, source.name)
+        guard let top = topInfo else { throw code == ENOENT ? .missing(sourceDisplay) : .io(sourceDisplay, code) }
+        if NodeKind(top) == .symlink { throw .symlink(sourceDisplay) }
+        guard var chain = ancestorIdentities(parent.descriptor.raw) else { throw .io(escaped(realParent), errno) }
         let topIdentity = NodeIdentity(top)
         chain.insert(topIdentity)
         let sourcePath = joined(realParent, source.name)
@@ -734,214 +689,123 @@ extension WorkspaceTransfer {
         for root in roots {
             let inside = root.lexicallyContains(sourcePath) || (root.identity.map(chain.contains) ?? false)
             let holds = sourceNode.lexicallyContains(root.path) || root.chain.contains(topIdentity)
-            if inside || holds {
-                close(parent.fd)
-                return .failure(.protectedSource(sourceDisplay))
-            }
+            if inside || holds { throw .protectedSource(sourceDisplay) }
         }
-        if NodeKind(top) == .file, destination.isEmpty {
-            close(parent.fd)
-            return .failure(.unsafePath("."))
-        }
+        if NodeKind(top) == .file, destination.isEmpty { throw .unsafePath(".") }
         var planner = TreePlanner(
             limits: request.limits, gitignore: request.gitignore, label: [source.name],
             device: UInt64(truncatingIfNeeded: top.st_dev), refuseHardLinks: true,
             forbidden: Set(roots.compactMap(\.identity))
         )
-        if let refusal = planner.planTop(parent: parent.fd, name: source.name) {
-            close(parent.fd)
-            return .failure(refusal)
-        }
+        if let refusal = planner.planTop(parent: parent.descriptor.raw, name: source.name) { throw refusal }
         for entry in planner.plan.entries where isProtectedWorkspacePath(destination + entry.path) {
-            close(parent.fd)
-            return .failure(.protectedDestination(escaped((destination + entry.path).joined(separator: "/"))))
+            throw .protectedDestination(escaped((destination + entry.path).joined(separator: "/")))
         }
         request.afterPlan?()
-        if let refusal = stillAt(realParent, parent.info) {
-            close(parent.fd)
-            return .failure(refusal)
-        }
+        try requireStillAt(realParent, parent.info)
 
-        let workspace: (fd: Int32, info: stat)
-        switch openResolvedDirectory(workspaceNode.path, display: escaped(request.workspace)) {
-        case .failure(let refusal):
-            close(parent.fd)
-            return .failure(refusal)
-        case .success(let value): workspace = value
-        }
+        let workspace = try openResolvedDirectory(workspaceNode.path, display: escaped(request.workspace))
         let device = UInt64(truncatingIfNeeded: workspace.info.st_dev)
         // Walk (and create) the directories above the destination now, so
         // a symlink or file on the way refuses before anything is copied.
-        switch descend(workspace.fd, through: destination.dropLast(), device: device) {
-        case .failure(let refusal):
-            close(parent.fd)
-            close(workspace.fd)
-            return .failure(refusal)
-        case .success(let fd):
-            close(workspace.fd)
-            return .success(PreparedTransfer(
-                sourceParent: parent.fd, sourceName: source.name,
-                destinationParent: fd, destinationName: destination.last,
-                destinationDevice: device, destinationLabel: Array(destination.dropLast()),
-                plan: planner.plan
-            ))
-        }
+        let destinationParent = try descend(
+            workspace.descriptor.raw, through: destination.dropLast(), device: device, create: true)
+        return PreparedTransfer(
+            sourceParent: parent.descriptor, sourceName: source.name,
+            destinationParent: destinationParent, destinationName: destination.last,
+            destinationDevice: device, destinationLabel: Array(destination.dropLast()),
+            plan: planner.plan
+        )
     }
 
-    private static func prepareDownload(_ request: WorkspaceDownloadRequest) -> Result<PreparedTransfer, WorkspaceTransferRefusal> {
-        let source: [String]
-        switch workspaceComponents(request.source) {
-        case .failure(let refusal): return .failure(refusal)
-        case .success(let value): source = value
-        }
-        if source.contains(where: isGitDirectoryName) {
-            return .failure(.gitDirectory(escaped(source.joined(separator: "/"))))
-        }
-        let destination: (parent: String, name: String)
-        switch hostParentAndName(request.destination) {
-        case .failure(let refusal): return .failure(refusal)
-        case .success(let value): destination = value
-        }
+    private static func prepareDownload(_ request: WorkspaceDownloadRequest) throws(WorkspaceTransferRefusal) -> PreparedTransfer {
+        let source = try workspaceComponents(request.source).get()
+        if source.contains(where: isGitDirectoryName) { throw .gitDirectory(escaped(source.joined(separator: "/"))) }
+        let destination = try hostParentAndName(request.destination).get()
         let destinationDisplay = escaped(request.destination)
         guard let realParent = realpathString(destination.parent) else {
-            return .failure(errno == ENOENT ? .missing(escaped(destination.parent)) : .io(escaped(destination.parent), errno))
+            throw errno == ENOENT ? .missing(escaped(destination.parent)) : .io(escaped(destination.parent), errno)
         }
-        if let approved = request.approvedParent, approved != realParent {
-            return .failure(.changed(escaped(destination.parent)))
-        }
+        if let approved = request.approvedParent, approved != realParent { throw .changed(escaped(destination.parent)) }
         // Pinned once, by descriptor; the protected-root check walks up from
         // this descriptor, and the copy writes only below it.
-        let parent: (fd: Int32, info: stat)
-        switch openDirectoryNoFollow(realParent, display: escaped(realParent)) {
-        case .failure(let refusal): return .failure(refusal)
-        case .success(let value): parent = value
-        }
-        guard let chain = ancestorIdentities(parent.fd) else {
-            close(parent.fd)
-            return .failure(.io(escaped(realParent), errno))
-        }
+        let parent = try openDirectoryNoFollow(realParent, display: escaped(realParent))
+        guard let chain = ancestorIdentities(parent.descriptor.raw) else { throw .io(escaped(realParent), errno) }
         let workspaceNode = ResolvedNode(request.workspace)
         let destinationPath = joined(realParent, destination.name)
         for root in request.protectedRoots.map(ResolvedNode.init) + [workspaceNode]
         where root.lexicallyContains(destinationPath) || (root.identity.map(chain.contains) ?? false) {
-            close(parent.fd)
-            return .failure(.protectedDestination(destinationDisplay))
+            throw .protectedDestination(destinationDisplay)
         }
 
-        let workspace: (fd: Int32, info: stat)
-        switch openResolvedDirectory(workspaceNode.path, display: escaped(request.workspace)) {
-        case .failure(let refusal):
-            close(parent.fd)
-            return .failure(refusal)
-        case .success(let value): workspace = value
-        }
+        let workspace = try openResolvedDirectory(workspaceNode.path, display: escaped(request.workspace))
         let device = UInt64(truncatingIfNeeded: workspace.info.st_dev)
         // The source's parent, reached by descriptor without following links.
-        let sourceParent: Int32
+        let sourceParent: OwnedDescriptor
         let sourceName: String
         if let last = source.last {
-            switch descend(workspace.fd, through: source.dropLast(), device: device, create: false) {
-            case .failure(let refusal):
-                close(workspace.fd)
-                close(parent.fd)
-                return .failure(refusal)
-            case .success(let fd):
-                sourceParent = fd
-                sourceName = last
-            }
-            close(workspace.fd)
+            sourceParent = try descend(
+                workspace.descriptor.raw, through: source.dropLast(), device: device, create: false)
+            sourceName = last
         } else {
             // `.`: the workspace root, opened again through its parent.
             let url = URL(fileURLWithPath: workspaceNode.path)
-            close(workspace.fd)
-            switch openResolvedDirectory(url.deletingLastPathComponent().path, display: escaped(request.workspace)) {
-            case .failure(let refusal):
-                close(parent.fd)
-                return .failure(refusal)
-            case .success(let value): sourceParent = value.fd
-            }
+            let above = try openResolvedDirectory(
+                url.deletingLastPathComponent().path, display: escaped(request.workspace))
+            sourceParent = above.descriptor
             sourceName = url.lastPathComponent
         }
         var planner = TreePlanner(
             limits: request.limits, gitignore: request.gitignore, label: source, device: device, refuseHardLinks: false
         )
-        if let refusal = planner.planTop(parent: sourceParent, name: sourceName) {
-            close(sourceParent)
-            close(parent.fd)
-            return .failure(refusal)
-        }
+        if let refusal = planner.planTop(parent: sourceParent.raw, name: sourceName) { throw refusal }
         let offenders = protectedDownloadEntries(planner.plan, topName: destination.name)
-        if offenders.isEmpty == false {
-            close(sourceParent)
-            close(parent.fd)
-            return .failure(.protectedEntries(offenders))
-        }
-        let (existing, code) = lstatAt(parent.fd, destination.name)
+        if offenders.isEmpty == false { throw .protectedEntries(offenders) }
+        let (existing, code) = lstatAt(parent.descriptor.raw, destination.name)
         guard existing == nil, code == ENOENT else {
-            close(sourceParent)
-            close(parent.fd)
-            return .failure(existing != nil ? .destinationExists(destinationDisplay) : .io(destinationDisplay, code))
+            throw existing != nil ? .destinationExists(destinationDisplay) : .io(destinationDisplay, code)
         }
         request.afterPlan?()
-        if let refusal = stillAt(realParent, parent.info) {
-            close(sourceParent)
-            close(parent.fd)
-            return .failure(refusal)
-        }
-        return .success(PreparedTransfer(
+        try requireStillAt(realParent, parent.info)
+        let destinationDevice = UInt64(truncatingIfNeeded: parent.info.st_dev)
+        return PreparedTransfer(
             sourceParent: sourceParent, sourceName: sourceName,
-            destinationParent: parent.fd, destinationName: destination.name,
-            destinationDevice: UInt64(truncatingIfNeeded: parent.info.st_dev),
+            destinationParent: parent.descriptor, destinationName: destination.name,
+            destinationDevice: destinationDevice,
             destinationLabel: [realParent == "/" ? "" : escaped(realParent)], plan: planner.plan
-        ))
+        )
     }
 
     /// Opens `components` below `root` one directory at a time, never
     /// following a link, staying on `device`; `create` makes missing ones.
     private static func descend(
-        _ root: Int32, through components: ArraySlice<String>, device: UInt64, create: Bool = true
-    ) -> Result<Int32, WorkspaceTransferRefusal> {
-        var current = dup(root)
-        guard current >= 0 else { return .failure(.io(".", errno)) }
+        _ root: Int32, through components: ArraySlice<String>, device: UInt64, create: Bool
+    ) throws(WorkspaceTransferRefusal) -> OwnedDescriptor {
+        guard var current = OwnedDescriptor(duplicating: root) else { throw .io(".", errno) }
         var walked: [String] = []
         for name in components {
             walked.append(name)
             let display = escaped(walked.joined(separator: "/"))
-            var (found, code) = lstatAt(current, name)
+            var (found, code) = lstatAt(current.raw, name)
             if found == nil, code == ENOENT, create {
-                if name.withCString({ mkdirat(current, $0, 0o755) }) != 0, errno != EEXIST {
-                    let failure = errno
-                    close(current)
-                    return .failure(.io(display, failure))
+                if name.withCString({ mkdirat(current.raw, $0, 0o755) }) != 0, errno != EEXIST {
+                    throw .io(display, errno)
                 }
-                (found, code) = lstatAt(current, name)
+                (found, code) = lstatAt(current.raw, name)
             }
-            guard let info = found else {
-                close(current)
-                return .failure(code == ENOENT ? .missing(display) : .io(display, code))
-            }
+            guard let info = found else { throw code == ENOENT ? .missing(display) : .io(display, code) }
             switch NodeKind(info) {
-            case .symlink:
-                close(current)
-                return .failure(.symlink(display))
-            case .file, .special:
-                close(current)
-                return .failure(.destinationConflict(display))
-            case .directory:
-                break
+            case .symlink: throw .symlink(display)
+            case .file, .special: throw .destinationConflict(display)
+            case .directory: break
             }
-            let next = openDirectoryAt(current, name)
-            close(current)
-            guard next >= 0 else { return .failure(.io(display, errno)) }
-            guard let opened = fstatOf(next), NodeIdentity(opened) == NodeIdentity(info),
+            guard let next = openDirectoryAt(current.raw, name) else { throw .io(display, errno) }
+            guard let opened = fstatOf(next.raw), NodeIdentity(opened) == NodeIdentity(info),
                 UInt64(truncatingIfNeeded: opened.st_dev) == device
-            else {
-                close(next)
-                return .failure(.otherDevice(display))
-            }
+            else { throw .otherDevice(display) }
             current = next
         }
-        return .success(current)
+        return current
     }
 
     /// Entries that would land on a control or run-later path of the new
@@ -959,15 +823,15 @@ extension WorkspaceTransfer {
 
     /// The pinned directory must still be what its resolved path names, or
     /// the tree around it moved while the transfer was planned.
-    private static func stillAt(_ resolved: String, _ pinned: stat) -> WorkspaceTransferRefusal? {
-        switch openDirectoryNoFollow(resolved, display: escaped(resolved)) {
-        case .failure(.io(let path, let code)):
-            return .io(path, code)
-        case .failure:
-            return .changed(escaped(resolved))
-        case .success(let reopened):
-            close(reopened.fd)
-            return NodeIdentity(reopened.info) == NodeIdentity(pinned) ? nil : .changed(escaped(resolved))
+    private static func requireStillAt(_ resolved: String, _ pinned: stat) throws(WorkspaceTransferRefusal) {
+        let display = escaped(resolved)
+        do throws(WorkspaceTransferRefusal) {
+            let reopened = try openDirectoryNoFollow(resolved, display: display)
+            guard NodeIdentity(reopened.info) == NodeIdentity(pinned) else { throw .changed(display) }
+        } catch .io(let path, let code) {
+            throw .io(path, code)
+        } catch {
+            throw .changed(display)
         }
     }
 

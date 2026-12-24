@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVIsolationCore
 import Synchronization
 
 /// How quickly a stop that arms during a call (the shared cancel clock
@@ -37,7 +38,8 @@ func diskImageWaitForStat(
 /// `diskImageWaitForStat` on a duplicate of `fd` taken here, on the caller.
 /// A worker that duplicated `fd` itself could start after the caller
 /// stopped waiting and closed it, then act on whatever reused that number.
-/// `body` owns the copy and must close it. A failed duplicate is a finished
+/// `body` borrows the copy; the worker closes it when `body` returns, also
+/// long after the caller stopped waiting. A failed duplicate is a finished
 /// failure; zero allowance takes no duplicate and starts nothing.
 func diskImageWaitForStat(
     duplicating fd: Int32,
@@ -51,8 +53,12 @@ func diskImageWaitForStat(
     guard copy >= 0 else { return false }
     let started = Date()
     // A refused call never reaches `body`, so the copy is still ours.
-    guard let call = pool.submit({ body(copy) }) else {
-        close(copy)
+    let work: @Sendable () -> Bool = {
+        guard let copy = OwnedDescriptor(copy) else { return false }
+        return body(copy.raw)
+    }
+    guard let call = pool.submit(work) else {
+        _ = OwnedDescriptor(copy)
         return nil
     }
     return pool.wait(for: call, recheck: diskImageLiveStopRecheck) {
@@ -71,7 +77,7 @@ func diskImagePerformWithinCopyClock(_ body: @escaping @Sendable () -> Bool) -> 
 }
 
 /// `diskImagePerformWithinCopyClock` on a caller-side duplicate of `fd`;
-/// see `diskImageWaitForStat(duplicating:)`. `body` owns the copy.
+/// see `diskImageWaitForStat(duplicating:)`. `body` borrows the copy.
 func diskImagePerformWithinCopyClock(
     duplicating fd: Int32,
     _ body: @escaping @Sendable (Int32) -> Bool
@@ -249,7 +255,7 @@ func diskImageValueWithinCancelClock<Value: Sendable>(
 }
 
 /// `diskImagePerformWithinCopyClock(duplicating:)` for a call that produces
-/// a value. `body` owns the copy and must close it. `nil` is the copy clock.
+/// a value. `body` borrows the copy. `nil` is the copy clock.
 /// A failed duplicate never runs `body`; it returns `duplicateFailed`, which
 /// is `nil` unless the caller tells a finished failure from a stop.
 func diskImageValueWithinCopyClock<Value: Sendable>(
@@ -372,20 +378,95 @@ private func diskImageDirectoryPresence(
     return presence ?? .stopped
 }
 
-/// One `open` of a path. `nil` is the copy clock: the caller does not close
-/// a descriptor the worker may still be creating. `-1` is a finished failure.
+/// What became of an `open` on the copy clock.
+enum ClockedOpen: ~Copyable {
+    case opened(OwnedDescriptor)
+    /// The call finished without a descriptor, for this `errno`.
+    case failed(Int32)
+    case stopped(ClockStop)
+
+    enum ClockStop {
+        /// The clock was already due, so nothing is in flight.
+        case notStarted
+        /// The clock stopped the wait. The worker can still be inside the
+        /// call: with `O_CREAT` the file can still appear, so the caller
+        /// must not unlink the path or act as if it were free.
+        case mayStillOpen
+    }
+
+    /// For a caller that treats every way of not opening alike.
+    consuming func descriptor() -> OwnedDescriptor? {
+        switch consume self {
+        case .opened(let descriptor): return descriptor
+        case .failed: return nil
+        case .stopped: return nil
+        }
+    }
+}
+
+/// One `open` on the copy clock. `perform` starts it and passes on `late`,
+/// which closes a descriptor that arrives after the clock stopped.
+private func clockedOpen(
+    _ perform: (_ late: @escaping @Sendable (Result<Int32, OpenFailure>) -> Void) -> Result<Int32, OpenFailure>?
+) -> ClockedOpen {
+    let allowance = diskImageCopyClockAllowance()
+    if let allowance, allowance <= 0 { return .stopped(.notStarted) }
+    let finished = perform { late in
+        if case .success(let descriptor) = late { _ = OwnedDescriptor(descriptor) }
+    }
+    switch finished {
+    case nil: return .stopped(.mayStillOpen)
+    case .failure(let failure)?: return .failed(failure.code)
+    case .success(let raw)?:
+        guard let descriptor = OwnedDescriptor(raw) else { return .failed(EIO) }
+        return .opened(descriptor)
+    }
+}
+
+private struct OpenFailure: Error {
+    var code: Int32
+
+    /// The result of an `open`, read before anything else sets `errno`.
+    static func result(_ descriptor: Int32) -> Result<Int32, OpenFailure> {
+        descriptor >= 0 ? .success(descriptor) : .failure(OpenFailure(code: errno == 0 ? EIO : errno))
+    }
+}
+
 func diskImageOpenPathWithinCopyClock(
     _ path: String,
     _ flags: Int32,
     _ mode: mode_t = 0
-) -> Int32? {
-    // A stop leaks a descriptor the worker opens late instead of closing a
-    // number the caller cannot see (the default `abandoned` does nothing),
-    // as the hand-written holder did.
-    let target = path
-    return diskImageValueWithinCopyClock {
-        target.withCString { open($0, flags, mode) }
+) -> ClockedOpen {
+    clockedOpen { late in
+        diskImageValueWithinCopyClock(abandoned: late) {
+            OpenFailure.result(path.withCString { open($0, flags, mode) })
+        }
     }
+}
+
+/// `openat` below `directory`. A failed duplicate of it is `.failed(EIO)`.
+func openatOutcomeWithinCopyClock(
+    _ directory: Int32,
+    _ name: String,
+    _ flags: Int32,
+    _ mode: mode_t = 0
+) -> ClockedOpen {
+    clockedOpen { late in
+        diskImageValueWithinCopyClock(
+            duplicating: directory, duplicateFailed: .failure(OpenFailure(code: EIO)), abandoned: late
+        ) { copy in
+            OpenFailure.result(name.withCString { openat(copy, $0, flags, mode) })
+        }
+    }
+}
+
+func openatWithinCopyClock(
+    _ directory: Int32,
+    _ name: String,
+    _ flags: Int32,
+    _ mode: mode_t = 0
+) -> OwnedDescriptor? {
+    openatOutcomeWithinCopyClock(directory, name, flags, mode).descriptor()
 }
 
 /// `ftruncate` on a duplicate of `fd`. The duplicate shares the open file
@@ -395,9 +476,7 @@ func diskImageOpenPathWithinCopyClock(
 /// treated as "may have truncated", never as a finished failure.
 func diskImageFtruncateWithinCopyClock(_ fd: Int32, _ length: off_t) -> Bool? {
     diskImagePerformWithinCopyClock(duplicating: fd) { copy in
-        let truncated = ftruncate(copy, length) == 0
-        close(copy)
-        return truncated
+        ftruncate(copy, length) == 0
     }
 }
 
@@ -503,16 +582,11 @@ func diskImageReadFDToEndWithinCopyClock(_ fd: Int32) -> Data? {
     }
 }
 
-/// `open` plus read of one path. `nil` from the open does not close a
-/// descriptor the worker may still be creating and does not unlink the path.
+/// `open` plus read of one path.
 /// A stop during `read` is `nil`, not the bytes gathered so far.
 func diskImageReadWholeFileWithinCopyClock(_ path: String) -> Data? {
-    guard let opened = diskImageOpenPathWithinCopyClock(path, O_RDONLY | O_CLOEXEC) else {
-        return nil
-    }
-    guard opened >= 0 else { return nil }
-    defer { close(opened) }
-    return diskImageReadFDToEndWithinCopyClock(opened)
+    guard let file = diskImageOpenPathWithinCopyClock(path, O_RDONLY | O_CLOEXEC).descriptor() else { return nil }
+    return diskImageReadFDToEndWithinCopyClock(file.raw)
 }
 
 /// `unlink` off the caller. `nil` is not a missing file. A finished `false`
@@ -623,7 +697,6 @@ func diskImageReadWithinCopyClock(_ fd: Int32, maxCount: Int) -> DiskImageIOResu
             return read(copy, base, raw.count)
         }
         let errnoValue = count < 0 ? errno : 0
-        close(copy)
         let kept = count > 0 ? Array(bytes.prefix(count)) : []
         return DiskImageIOResult(count: count, errnoValue: errnoValue, bytes: kept)
     }
@@ -645,7 +718,6 @@ func diskImageWriteWithinCopyClock(
             return write(copy, start, count)
         }
         let errnoValue = wrote < 0 ? errno : 0
-        close(copy)
         return DiskImageIOResult(count: wrote, errnoValue: errnoValue, bytes: [])
     }
 }

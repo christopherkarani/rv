@@ -1763,6 +1763,45 @@ def check_long_signatures(rebaseline: bool) -> list[str]:
     return errs + [LONG_SIGNATURES_HELP] if errs else []
 
 
+# ─── raw-descriptors: a descriptor closes itself ────────────────────────────
+#
+# A hand-written close is one more exit path to remember: a guard added above
+# it leaks the descriptor, and a second close on the same number can hit a file
+# another thread just opened. OwnedDescriptor closes once, when its scope ends.
+
+RAW_CLOSE = re.compile(r"(?<![\w.])(?:(?:Darwin|Glibc)\.)?(?:close|closeOwnedSocket)\(\s*[\w($]")
+RAW_CLOSE_DECLARATION = re.compile(r"\bfunc\s+$")
+RAW_DESCRIPTORS_HELP = """
+  a descriptor is closed by hand; let its owner close it:
+    bad:  let fd = open(path, O_RDONLY | O_CLOEXEC)
+          guard fd >= 0 else { return nil }
+          guard fstat(fd, &info) == 0 else { close(fd); return nil }
+    good: guard let file = OwnedDescriptor(open(path, O_RDONLY | O_CLOEXEC)),
+              fstat(file.raw, &info) == 0
+          else { return nil }
+  A writer that must know its bytes landed: `guard file.close() else { … }`.
+  Example: BoxFileRead.openRegular in Sources/RVIsolation/BoxHomecomingScan.swift."""
+
+
+def raw_closes(code: str) -> int:
+    return sum(1 for m in RAW_CLOSE.finditer(code)
+               if not RAW_CLOSE_DECLARATION.search(code[max(0, m.start() - 16):m.start()]))
+
+
+def check_raw_descriptors(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for module in ("RVIsolation", "RVIsolationCore"):
+        for p in swift_files(SOURCES / module):
+            if p.name == "OwnedDescriptor.swift":
+                continue
+            n = raw_closes(_code_only(p.read_text(encoding="utf-8", errors="replace")))
+            if n:
+                counts[rel(p)] = n
+    errs = ratchet("raw-descriptors", "descriptors closed by hand per file (RVIsolation, RVIsolationCore)",
+                   counts, 0, rebaseline, admit_new=False)
+    return errs + [RAW_DESCRIPTORS_HELP] if errs else []
+
+
 # ─── ignored-params: a parameter decides something or is not there ──────────
 #
 # `_ = image` in a body says the caller's argument does nothing, while the
@@ -2143,6 +2182,7 @@ CHECKS = {
     "stringly-id": check_stringly_id,
     "flag-soup": check_flag_soup,
     "long-signatures": check_long_signatures,
+    "raw-descriptors": check_raw_descriptors,
     "ignored-params": lambda _rebaseline: check_ignored_params(),
     "cli-style": check_cli_style,
     "no-rank-int": check_no_rank_int,

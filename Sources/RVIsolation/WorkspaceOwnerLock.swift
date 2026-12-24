@@ -2,6 +2,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import RVIsolationCore
 import Synchronization
 
 /// In-process occupancy for one canonical project path.
@@ -72,8 +73,9 @@ final class WorkspaceOwnerLock: Sendable {
     let device: UInt64
     let inode: UInt64
 
-    private struct LockState {
-        var fd: Int32
+    private struct LockState: ~Copyable {
+        /// Nil once released.
+        var file: OwnedDescriptor?
         var token: UUID?
     }
 
@@ -81,8 +83,8 @@ final class WorkspaceOwnerLock: Sendable {
         state.withLock { $0.token }
     }
 
-    private init(fd: Int32, path: String, token: UUID?, device: UInt64, inode: UInt64) {
-        self.state = Mutex(LockState(fd: fd, token: token))
+    private init(file: consuming OwnedDescriptor, path: String, token: UUID?, device: UInt64, inode: UInt64) {
+        self.state = Mutex(LockState(file: file, token: token))
         self.path = path
         self.device = device
         self.inode = inode
@@ -123,44 +125,38 @@ final class WorkspaceOwnerLock: Sendable {
         if create {
             flags |= O_CREAT
         }
-        let fd = path.withCString { open($0, flags, 0o600) }
-        if fd < 0 {
+        guard let file = OwnedDescriptor(path.withCString { open($0, flags, 0o600) }) else {
             if errno == ENOENT { return .missing }
             if errno == ELOOP || errno == ENOTDIR { return .mismatched }
             return .unavailable
         }
+        let fd = file.raw
         if fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 {
-            close(fd)
             return .unavailable
         }
         let operation = LOCK_EX | LOCK_NB
         if flock(fd, operation) != 0 {
-            let error = errno
-            close(fd)
-            if error == EWOULDBLOCK || error == EAGAIN { return .busy }
+            if errno == EWOULDBLOCK || errno == EAGAIN { return .busy }
             return .unavailable
         }
         if fchmod(fd, 0o600) != 0 {
             _ = flock(fd, LOCK_UN)
-            close(fd)
             return .unavailable
         }
         var status = stat()
         if fstat(fd, &status) != 0 {
             _ = flock(fd, LOCK_UN)
-            close(fd)
             return .unavailable
         }
         let kind = status.st_mode & S_IFMT
         if kind != S_IFREG {
             _ = flock(fd, LOCK_UN)
-            close(fd)
             return .mismatched
         }
         let token = readToken(fd)
         return .acquired(
             WorkspaceOwnerLock(
-                fd: fd,
+                file: file,
                 path: path,
                 token: token,
                 device: UInt64(status.st_dev),
@@ -177,16 +173,16 @@ final class WorkspaceOwnerLock: Sendable {
         // Held across the write so `release` cannot close the descriptor
         // mid-write and recycle its number under us.
         state.withLock { state in
-            guard state.fd >= 0 else { return false }
+            guard let fd = state.file?.raw else { return false }
             let text = Data((newToken.uuidString + "\n").utf8)
-            if lseek(state.fd, 0, SEEK_SET) < 0 { return false }
-            if ftruncate(state.fd, 0) != 0 { return false }
+            if lseek(fd, 0, SEEK_SET) < 0 { return false }
+            if ftruncate(fd, 0) != 0 { return false }
             let bytes = [UInt8](text)
             var offset = 0
             while offset < bytes.count {
                 let count = bytes.withUnsafeBytes { buffer -> Int in
                     guard let base = buffer.baseAddress else { return -1 }
-                    return write(state.fd, base.advanced(by: offset), bytes.count - offset)
+                    return write(fd, base.advanced(by: offset), bytes.count - offset)
                 }
                 if count > 0 {
                     offset += count
@@ -195,7 +191,7 @@ final class WorkspaceOwnerLock: Sendable {
                 if count < 0, errno == EINTR { continue }
                 return false
             }
-            if fsync(state.fd) != 0 { return false }
+            if fsync(fd) != 0 { return false }
             guard fsyncParent() else { return false }
             state.token = newToken
             return true
@@ -203,33 +199,28 @@ final class WorkspaceOwnerLock: Sendable {
     }
 
     func release() {
-        let fd = state.withLock { state -> Int32 in
-            let fd = state.fd
-            state.fd = -1
-            return fd
+        state.withLock { state in
+            // A duplicate in a child would keep the lock past the close.
+            if let fd = state.file?.raw { _ = flock(fd, LOCK_UN) }
+            state.file = nil
         }
-        guard fd >= 0 else { return }
-        _ = flock(fd, LOCK_UN)
-        close(fd)
     }
 
     private func fsyncParent() -> Bool {
         let parent = (path as NSString).deletingLastPathComponent
-        let directory = parent.withCString { open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC) }
-        guard directory >= 0 else { return false }
-        defer { close(directory) }
-        return fsync(directory) == 0
+        guard let directory = OwnedDescriptor(parent.withCString { open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC) })
+        else { return false }
+        return fsync(directory.raw) == 0
     }
 
     /// Reads the token without taking the lock. A live owner keeps `flock`.
     static func token(at path: String) -> UUID? {
-        let fd = path.withCString { open($0, O_RDONLY | O_CLOEXEC | O_NOFOLLOW) }
-        if fd < 0 { return nil }
-        defer { close(fd) }
+        guard let file = OwnedDescriptor(path.withCString { open($0, O_RDONLY | O_CLOEXEC | O_NOFOLLOW) })
+        else { return nil }
         var status = stat()
-        if fstat(fd, &status) != 0 { return nil }
+        if fstat(file.raw, &status) != 0 { return nil }
         if (status.st_mode & S_IFMT) != S_IFREG { return nil }
-        return readToken(fd)
+        return readToken(file.raw)
     }
 
     private static func readToken(_ fd: Int32) -> UUID? {
