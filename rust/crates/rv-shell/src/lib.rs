@@ -14,6 +14,7 @@ mod find;
 mod inline;
 mod peel;
 mod pieces;
+mod programs;
 mod scope;
 mod walk;
 mod words;
@@ -21,7 +22,7 @@ mod words;
 use std::path::PathBuf;
 
 pub use find::found;
-pub use peel::is_rv;
+pub use programs::is_rv;
 pub use rv_core::Unread;
 pub use words::{START, TEMP, TOP};
 

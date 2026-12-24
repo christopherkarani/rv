@@ -9,6 +9,7 @@ use crate::scope::Scope;
 use crate::words::{self, Expanded, UNKNOWN};
 use crate::{
     Joint, Limits, Reading, Redirect, RedirectKind, Run, Unread, Word, inline, peel, pieces,
+    programs,
 };
 
 /// Values a `for` loop is followed through before the variable is unknown.
@@ -155,7 +156,7 @@ impl Reader {
         let mut at = 0;
         self.reading.runs.retain(|run| {
             at += 1;
-            at <= count || sense && (asked || peel::makes_sense(run, known))
+            at <= count || sense && (asked || programs::makes_sense(run, known))
         });
         self.reading.unread = unread;
     }
@@ -506,7 +507,7 @@ impl Reader {
             found.words.splice(0..1, words);
         }
         if let Some(name) = found.words.first_mut() {
-            peel::lower_case(name);
+            programs::lower_case(name);
         }
         let called = found
             .words
@@ -561,12 +562,13 @@ impl Reader {
         }
         let known = peeled.also.is_empty() && peeled.evals.is_empty() && scripts.is_empty();
         if known && code.is_none() && called.is_none() {
-            for (text, asked) in peel::may_run(&peeled.words) {
+            for (text, asked) in programs::may_run(&peeled.words) {
                 self.guess(text, asked);
             }
         }
         let search = code.is_none() && called.is_none() && !self.in_arguments;
-        let started = search.then(|| peel::may_start(&peeled.words, self.limits.known)).flatten();
+        let started =
+            search.then(|| programs::may_start(&peeled.words, self.limits.known)).flatten();
         let in_arguments = std::mem::replace(&mut self.in_arguments, started.is_some());
         let files = does.files.into_iter().map(|file| (vec![Word::plain(":")], vec![file]));
         let also = peeled.also.drain(..).chain(started);
