@@ -11,20 +11,13 @@ import RVService
 /// Each round trip blocks in `recv` under the connection's lock, so it runs
 /// on a thread of its own (`BlockingIO`), never on the cooperative pool.
 struct UnixSocketServiceTransport: ServiceTransport {
-    private let socketPath: String
     private let connection: UnixServiceConnection
     /// The socket is the uid-derived one (`UnixSocketPath.ClientSocket`).
     private let ownerRuntimeSocket: Bool
 
     init(socketPath: String, ownerRuntimeSocket: Bool = false) {
-        self.socketPath = socketPath
         self.connection = UnixServiceConnection(socketPath: socketPath)
         self.ownerRuntimeSocket = ownerRuntimeSocket
-    }
-
-    /// The same socket over a connection (and lock) of its own.
-    func longPollChannel() -> any ServiceTransport {
-        UnixSocketServiceTransport(socketPath: socketPath, ownerRuntimeSocket: ownerRuntimeSocket)
     }
 
     /// The production socket, resolved exactly like the C hook

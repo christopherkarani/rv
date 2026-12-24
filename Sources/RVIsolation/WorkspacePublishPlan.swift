@@ -47,15 +47,6 @@ enum WorkspacePublishOutcome: Equatable, Sendable {
 }
 
 extension WorkspacePublishOutcome {
-    /// True when the publish was refused only because the agent's tree holds
-    /// an escaping symlink: a policy decision about content, not evidence of
-    /// tampering or a read failure. Only then is the volume worth keeping.
-    var isContentPolicyRejection: Bool {
-        guard case .rejected(let rejections) = self, rejections.isEmpty == false else {
-            return false
-        }
-        return rejections.allSatisfy { $0.reason == .symlinkEscapesWorkspace }
-    }
 }
 
 extension WorkspacePublishRejection.Reason {

@@ -146,6 +146,43 @@ struct PolicyRevisionLogTests {
         )
     }
 
+    /// A reset drops history, so it takes a log no save can continue, and
+    /// the document the owner was shown.
+    @Test func reinitializeOnlyDropsALogNoSaveCanContinue() throws {
+        let root = try isolatedRevisionLogDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TypedRuleStore(baseDirectory: root)
+        #expect(try store.machineLogCondition() == .intact)
+        let first = PolicyDocument(rules: [denyRule(pattern: "v1", branch: "main")])
+        let second = PolicyDocument(rules: [denyRule(pattern: "v1", branch: "main"), allowDiscardRule()])
+        try store.saveMachine(first)
+        let log = RVPolicyPaths.policyRevisionLogFile(inConfigDir: root)
+        let tip = RVPolicyPaths.policyRevisionLogTipFile(inConfigDir: root)
+        let sealed = (try Data(contentsOf: log), try Data(contentsOf: tip))
+        try store.saveMachine(second)
+        #expect(try store.machineLogCondition() == .intact)
+        #expect(throws: TypedRuleStoreError.headChanged) { try store.reinitializeMachineLog() }
+
+        // The second save wrote the file and the list, and stopped before the seal.
+        try sealed.0.write(to: log)
+        try sealed.1.write(to: tip)
+        #expect(try store.machineLogCondition() == .interruptedSave)
+        #expect(throws: TypedRuleStoreError.headChanged) { try store.reinitializeMachineLog() }
+
+        try FileManager.default.removeItem(at: tip)
+        #expect(try store.machineLogCondition() == .damaged)
+        #expect(throws: TypedRuleStoreError.headChanged) {
+            try store.reinitializeMachineLog(sealing: PolicyRevisionIdentity.hash(first), by: .testOwner)
+        }
+        #expect(try store.machineLogCondition() == .damaged)
+        try store.reinitializeMachineLog()
+        #expect(try store.machineLogCondition() == .intact)
+        #expect(try store.machineHistory().map(\.document) == [second])
+
+        try FileManager.default.removeItem(at: store.machineRevisionsURL)
+        #expect(try store.machineLogCondition() == .missing)
+    }
+
     @Test func reinitializeRefusesUnparseablePolicy() throws {
         let root = try isolatedRevisionLogDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

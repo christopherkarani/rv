@@ -234,6 +234,27 @@ enum MachineRevisionLog {
         return .sealTail(toml: tail.toml, recordedAtMs: ms(of: tail.recordedAt))
     }
 
+    // MARK: - Condition
+
+    /// What a verified chain and its display log say together: an intact
+    /// history, one save cut short that the next save completes
+    /// (`reconcile`), or a display log that no longer describes the chain.
+    static func condition(
+        _ chain: VerifiedChain,
+        display entries: [PolicyRevision],
+        liveTOML: String?
+    ) -> MachineLogCondition {
+        do {
+            try checkDisplay(chain, matches: entries)
+            return .intact
+        } catch .logMissing {
+            return .missing
+        } catch {
+            if case .sealTail = reconcile(chain, display: entries, liveTOML: liveTOML) { return .interruptedSave }
+            return .damaged
+        }
+    }
+
     // MARK: - Append
 
     /// Seals `toml` as the next head record and reseals the tip, encoding

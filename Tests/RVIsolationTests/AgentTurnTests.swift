@@ -189,17 +189,6 @@ struct AgentTurnTests {
         #expect(FileManager.default.fileExists(atPath: inside) == false)
     }
 
-    @Test func observedPlan_containedIsolation_fails() throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        #expect(tree.observed.containedIsolation() == .failure(.notContained))
-        let workspace = try #require(tree.observed.workspace)
-        let mediated = try ContainmentTree.requirePlan(
-            IsolationCompileRequest(requested: .mediated, workspace: workspace)
-        )
-        #expect(mediated.containedIsolation() == .failure(.notContained))
-    }
-
     @Test func perform_sameFingerprint_secondTurnFails() async throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }

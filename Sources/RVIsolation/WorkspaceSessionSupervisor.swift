@@ -1142,17 +1142,6 @@ final class WorkspaceSessionSupervisor: Sendable {
         preparedLaunches.description(for: id, now: now)
     }
 
-    /// Explicitly invalidates one prepared launch. Idempotent. Takes the
-    /// lifecycle lock (ordering: lifecycle, then store) so removal is
-    /// mutually exclusive with the spawn-commit check: an invalidation
-    /// racing dispatch either lands before the commit check (dispatch
-    /// fails) or after the spawn commits (too late, correctly).
-    func invalidatePreparedLaunch(_ id: PreparedLaunchID) {
-        state.withLock { _ in
-            preparedLaunches.remove(id)
-        }
-    }
-
     /// Derives spawn-commit executable verification from the retained
     /// prepared record. Custom selections re-measure the exact retained
     /// executable path against the authorized digest; named selections

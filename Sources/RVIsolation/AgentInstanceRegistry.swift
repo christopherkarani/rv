@@ -273,56 +273,6 @@ final class AgentInstanceRegistry: Sendable {
         return revoke(id, reason: reason) { true }
     }
 
-    /// Creates a delegated child of a live parent through the registry.
-    ///
-    /// The parent must be active right now: dead parents delegate nothing.
-    /// Authority only narrows — a widened request returns nil. The child gets
-    /// a distinct fresh instance id, its own runtime binding, an explicit
-    /// parent reference with its authority snapshot, and no parent
-    /// credential material (instances carry none). The child is announced,
-    /// not active: its own runtime establishment activates it.
-    func delegateChild(
-        from parent: AgentInstanceID,
-        authority: AgentAuthority,
-        runtimeSessionID: RuntimeSessionID,
-        executableEvidence: ExecutableEvidence,
-        assurance: ExecutableAssurance,
-        groupLeader: RuntimeChildIdentity,
-        workloadProcess: RuntimeChildIdentity?,
-        mintedAt: Date = Date()
-    ) -> AgentInstance? {
-        let parentInstance = state.withLock { state -> AgentInstance? in
-            guard let live = state.byInstance[parent], live.validity == .active else {
-                return nil
-            }
-            guard state.byRuntime[runtimeSessionID] == nil else { return nil }
-            return live.instance
-        }
-        guard let parentInstance,
-            let child = parentInstance.makeDelegatedChild(
-                authority: authority,
-                runtimeSessionID: runtimeSessionID,
-                executableEvidence: executableEvidence,
-                assurance: assurance,
-                groupLeader: groupLeader,
-                workloadProcess: workloadProcess,
-                mintedAt: mintedAt
-            )
-        else {
-            return nil
-        }
-        guard announce(child) else { return nil }
-        // The announce above performs journal I/O outside the lock. Re-check
-        // liveness after it: a parent that died mid-delegation delegates
-        // nothing, so the just-announced child is revoked and refused.
-        let parentAlive = state.withLock { $0.byInstance[parent]?.validity == .active }
-        guard parentAlive else {
-            _ = finishRuntime(runtimeSessionID, reason: .cancelled)
-            return nil
-        }
-        return child
-    }
-
     private func journalRecord(
         _ instance: AgentInstance,
         kind: AgentInstanceJournalRecord.Kind,

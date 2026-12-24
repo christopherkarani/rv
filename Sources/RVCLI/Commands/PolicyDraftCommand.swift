@@ -71,6 +71,7 @@ struct PolicyDraftCommand: AsyncParsableCommand, CommandUsage {
         } catch let error as PolicyCeilingError {
             try ctx.failError("refused: \(error.refusal)")
         } catch {
+            try PolicyLogRefusal.stop(on: error)
             try ctx.failError("failed")
         }
         ctx.writeStdout(result.text + "\n")

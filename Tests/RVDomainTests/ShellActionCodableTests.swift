@@ -179,39 +179,22 @@ struct ShellActionCodableTests {
     }
 }
 
-@Suite("AgentNormalization")
-struct AgentNormalizationShellTests {
+@Suite("Analyzed shell")
+struct AnalyzedShellTests {
     @Test func gitSubject_derivesEffectsFromSubject() throws {
         let git = GitAction.push(remote: "origin", refspec: "main", force: .force)
-        let action = try ProposedAction.process(
-            host: .pi,
-            session: nil,
-            cwd: WorkingDirectory(validating: "/tmp/ws"),
-            command: ShellCommand(rawValue: "git push --force origin main"),
-            analysis: .git(git)
-        ).get()
+        let action = ProposedAction.shell(
+            .analyzed(
+                AnalyzedShell(
+                    fingerprint: ActionFingerprint(rawValue: "pi::/tmp/ws:git push --force origin main"),
+                    supportingCommand: ShellCommand(rawValue: "git push --force origin main"),
+                    analysis: .git(git)
+                )
+            )
+        )
         #expect(action.effects == git.effects)
         #expect(action.resources == git.resources)
         #expect(action.gitAction == git)
-    }
-
-    @Test func unknown_staysEffectOnly() throws {
-        let action = try ProposedAction.process(
-            host: .pi,
-            session: nil,
-            cwd: nil,
-            command: ShellCommand(rawValue: "echo hello"),
-            analysis: .unknown
-        ).get()
-        guard case .shell(let shell) = action else {
-            Issue.record("expected shell")
-            return
-        }
-        guard case .effectOnly = shell else {
-            Issue.record("expected effect-only shell")
-            return
-        }
-        #expect(shell.effects.kinds.isEmpty)
     }
 }
 

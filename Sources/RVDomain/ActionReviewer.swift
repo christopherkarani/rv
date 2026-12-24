@@ -1,21 +1,3 @@
-public struct ReviewerProviderID: RawRepresentable, Hashable, Sendable, Equatable, Codable {
-    public var rawValue: String
-
-    public init(rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        rawValue = try container.decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(rawValue)
-    }
-}
-
 public enum RiskLevel: String, Sendable, Equatable, Codable {
     case low
     case medium
@@ -256,11 +238,4 @@ public struct ActionReview: Sendable, Equatable, Codable {
         case rationale
         case rationaleCategory
     }
-}
-
-/// Provider-independent reviewer. Implementations live outside RVPolicy / RVEngine;
-/// bind happens in `ReviewBind`.
-public protocol ActionReviewer: Sendable {
-    var providerID: ReviewerProviderID { get }
-    func review(_ request: ReviewRequest) async throws -> ActionReview
 }
