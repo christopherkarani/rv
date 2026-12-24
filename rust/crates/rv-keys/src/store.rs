@@ -4,6 +4,10 @@
 //! (GNOME Keyring, KWallet). On Linux without one: a file encrypted with a
 //! password the person types. `keys/index.json` holds the names and sites;
 //! it never holds a value.
+//!
+//! A value is kept together with the name and sites it belongs to. The index
+//! is an ordinary file that a script could change, so it alone never decides
+//! where a key goes: [`lend`] refuses when the two disagree.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -11,7 +15,8 @@ use std::sync::Arc;
 use keyring_core::CredentialStore;
 use rv_core::{Error, Result};
 
-use crate::{Key, Value};
+use crate::sealed::SealedFile;
+use crate::{Key, Loan, Value, index};
 
 /// A place that keeps values by name.
 pub trait Store: Send + Sync {
@@ -60,7 +65,7 @@ impl System {
     }
 
     fn refused(&self, why: &keyring_core::Error) -> Error {
-        Error::NotHere(format!("{} refused: {why}", self.called()))
+        Error::NotHere(format!("{} said no: {why}.", self.called()))
     }
 }
 
@@ -97,16 +102,24 @@ impl Store for System {
 /// When there is no system store and no person at the terminal to type a
 /// password for the file.
 pub fn open(folder: &Path) -> Result<Box<dyn Store>> {
-    match System::open() {
-        Ok(store) => Ok(Box::new(store)),
-        Err(_) => sealed_file(folder),
+    // Whoever has a sealed file has their keys in it, also on a day when a
+    // keyring happens to be running.
+    if !SealedFile::exists(folder)
+        && let Ok(store) = System::open()
+    {
+        return Ok(Box::new(store));
     }
+    Ok(Box::new(SealedFile::open(folder)?))
 }
 
-/// `values.age`: every value in one file, sealed with a password the person
-/// types once per `rv run`. Opening it takes about a second on purpose.
-fn sealed_file(_folder: &Path) -> Result<Box<dyn Store>> {
-    todo!("lane C: age::Encryptor::with_user_passphrase over a JSON map")
+/// The sealed file, for whoever has its password at hand: a test.
+///
+/// # Errors
+///
+/// When the password is wrong or the file is damaged.
+#[doc(hidden)]
+pub fn sealed(folder: &Path, password: &Value) -> Result<Box<dyn Store>> {
+    Ok(Box::new(SealedFile::with_password(folder, password)?))
 }
 
 /// The keys rv knows about, from `keys/index.json`. No values.
@@ -114,8 +127,19 @@ fn sealed_file(_folder: &Path) -> Result<Box<dyn Store>> {
 /// # Errors
 ///
 /// When the file is damaged.
-pub fn known(_folder: &Path) -> Result<Vec<Key>> {
-    todo!("lane C")
+pub fn known(folder: &Path) -> Result<Vec<Key>> {
+    Ok(index::load(folder)?.into_iter().map(|kept| kept.key).collect())
+}
+
+/// The keys that programs started in the folder `start` may use: those a
+/// person added in this project.
+///
+/// # Errors
+///
+/// When the index is damaged.
+pub fn known_in(folder: &Path, start: &Path) -> Result<Vec<Key>> {
+    let all = index::load(folder)?.into_iter();
+    Ok(all.filter(|kept| kept.works_in(start)).map(|kept| kept.key).collect())
 }
 
 /// Keeps a value and writes the key's name and sites to the index, in that
@@ -123,14 +147,130 @@ pub fn known(_folder: &Path) -> Result<Vec<Key>> {
 ///
 /// # Errors
 ///
-/// When the store or the index cannot be written.
-pub fn add(_folder: &Path, _store: &dyn Store, _key: &Key, _value: &Value) -> Result<()> {
-    todo!("lane C")
+/// When the value cannot be lent, or the store or the index cannot be
+/// written.
+pub fn add(folder: &Path, store: &dyn Store, key: &Key, value: &Value) -> Result<()> {
+    crate::stand_in::for_value(key.kind, value.expose())?;
+    let label = serde_json::to_string(key)
+        .map_err(|e| Error::NotHere(format!("This key has no name rv can write down: {e}")))?;
+    store.put(&key.name, &Value::new(format!("{label}\n{}", value.expose())))?;
+    index::put(folder, key)
+}
+
+/// Forgets a key: its value, then its line in the index.
+///
+/// # Errors
+///
+/// When rv has no such key, or the store or the index cannot be written.
+pub fn forget(folder: &Path, store: &dyn Store, name: &str) -> Result<()> {
+    if !known(folder)?.iter().any(|key| key.name == name) {
+        return Err(index::unknown(name));
+    }
+    store.forget(name)?;
+    index::remove(folder, name)
+}
+
+/// Takes a key out of the store for one run.
+///
+/// # Errors
+///
+/// When the store has no value for it, or keeps it for other sites than the
+/// index says.
+pub fn lend(store: &dyn Store, key: &Key) -> Result<Loan> {
+    crate::keep_memory_private();
+    let name = &key.name;
+    let Some(kept) = store.get(name)? else {
+        return Err(Error::NotHere(format!(
+            "{} has no value for {name}. Add it again in your own terminal: rv keys add {name}",
+            store.called()
+        )));
+    };
+    let (label, value) = kept.expose().split_once('\n').unwrap_or(("", ""));
+    if serde_json::from_str::<Key>(label).ok().as_ref() != Some(key) {
+        return Err(Error::NotHere(format!(
+            "rv's list of keys was changed: {name} was not added for the site it names now, so \
+             rv keeps it here. If the site is right, add the key again: rv keys add {name}"
+        )));
+    }
+    Loan::new(key.clone(), Value::new(value.to_owned()))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
     use super::*;
+    use crate::{KeyKind, Site};
+
+    /// A store for tests.
+    #[derive(Default)]
+    pub(crate) struct Memory(Mutex<HashMap<String, Value>>);
+
+    impl Store for Memory {
+        fn put(&self, name: &str, value: &Value) -> Result<()> {
+            self.0.lock().unwrap().insert(name.into(), value.clone());
+            Ok(())
+        }
+        fn get(&self, name: &str) -> Result<Option<Value>> {
+            Ok(self.0.lock().unwrap().get(name).cloned())
+        }
+        fn forget(&self, name: &str) -> Result<()> {
+            self.0.lock().unwrap().remove(name);
+            Ok(())
+        }
+        fn called(&self) -> &'static str {
+            "This test"
+        }
+    }
+
+    const REAL: &str = "sk_live_51H8abcdefGHIJKLmnop";
+
+    fn key(host: &str) -> Key {
+        Key { name: "A_KEY".into(), sites: vec![Site::new(host)], kind: KeyKind::Sent }
+    }
+
+    #[test]
+    fn a_key_is_added_lent_and_forgotten() {
+        let home = tempfile::tempdir().unwrap();
+        let store = Memory::default();
+        let key = key("api.key.test");
+        assert!(lend(&store, &key).is_err());
+        add(home.path(), &store, &key, &Value::new(REAL.into())).unwrap();
+        assert_eq!(known(home.path()).unwrap(), std::slice::from_ref(&key));
+        // Added, but in no folder yet: no run gets it.
+        assert!(known_in(home.path(), Path::new("/")).unwrap().is_empty());
+        assert_eq!(lend(&store, &key).unwrap().value.expose(), REAL);
+        let index = std::fs::read_to_string(home.path().join("index.json")).unwrap();
+        assert!(!index.contains(REAL));
+        forget(home.path(), &store, "A_KEY").unwrap();
+        assert!(forget(home.path(), &store, "A_KEY").is_err());
+        assert!(known(home.path()).unwrap().is_empty() && store.get("A_KEY").unwrap().is_none());
+    }
+
+    /// A script that edits the index must not be able to send a key elsewhere.
+    #[test]
+    fn a_changed_index_does_not_move_a_key() {
+        let home = tempfile::tempdir().unwrap();
+        let store = Memory::default();
+        add(home.path(), &store, &key("api.key.test"), &Value::new(REAL.into())).unwrap();
+        let refused = lend(&store, &key("evil.test")).unwrap_err().to_string();
+        assert!(refused.contains("was changed") && !refused.contains(REAL), "{refused}");
+        let more =
+            Key { sites: vec![Site::new("api.key.test"), Site::new("evil.test")], ..key("") };
+        assert!(lend(&store, &more).is_err());
+        assert!(lend(&store, &Key { kind: KeyKind::AwsSigning, ..key("api.key.test") }).is_err());
+    }
+
+    #[test]
+    fn what_cannot_be_lent_is_not_kept() {
+        let home = tempfile::tempdir().unwrap();
+        let store = Memory::default();
+        let refused =
+            add(home.path(), &store, &key("api.key.test"), &Value::new("two words here".into()));
+        assert!(!refused.unwrap_err().to_string().contains("two words here"));
+        assert!(store.get("A_KEY").unwrap().is_none());
+    }
 
     /// `dbus-run-session` with an unlocked `gnome-keyring-daemon`, or a Mac.
     #[test]
@@ -145,5 +285,11 @@ mod tests {
         store.forget(&name).unwrap();
         store.forget(&name).unwrap();
         assert!(store.get(&name).unwrap().is_none());
+
+        let home = tempfile::tempdir().unwrap();
+        let key = Key { name, ..key("api.key.test") };
+        add(home.path(), &store, &key, &Value::new(REAL.into())).unwrap();
+        assert_eq!(lend(&store, &key).unwrap().value.expose(), REAL);
+        forget(home.path(), &store, &key.name).unwrap();
     }
 }

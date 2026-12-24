@@ -1,6 +1,11 @@
 //! A stand-in for a real API: TLS, its own certificate authority, and a
 //! habit of repeating the key it was sent.
 
+#![allow(dead_code, reason = "every test file uses a part of this")]
+
+pub mod raw;
+pub mod setup;
+
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -21,15 +26,15 @@ pub struct Api {
     pub heard: Arc<Mutex<Vec<String>>>,
 }
 
-/// Starts the API on a thread of its own. It lives until the test ends.
-pub fn api() -> Api {
+/// A TLS server's settings for this host, and the root it proves itself with.
+pub fn certified(host: &str) -> (Arc<rustls::ServerConfig>, CertificateDer<'static>) {
     let mut params = rcgen::CertificateParams::default();
     params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
     let root_key = rcgen::KeyPair::generate().unwrap();
     let root = params.self_signed(&root_key).unwrap().der().clone();
     let issuer = rcgen::Issuer::new(params, root_key);
     let key = rcgen::KeyPair::generate().unwrap();
-    let leaf = rcgen::CertificateParams::new(vec![HOST.to_owned()])
+    let leaf = rcgen::CertificateParams::new(vec![host.to_owned()])
         .unwrap()
         .signed_by(&key, &issuer)
         .unwrap();
@@ -43,6 +48,12 @@ pub fn api() -> Api {
             PrivateKeyDer::try_from(key.serialize_der()).unwrap(),
         )
         .unwrap();
+    (Arc::new(config), root)
+}
+
+/// Starts the API on a thread of its own. It lives until the test ends.
+pub fn api() -> Api {
+    let (config, root) = certified(HOST);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let address = listener.local_addr().unwrap();
@@ -51,7 +62,7 @@ pub fn api() -> Api {
     std::thread::spawn(move || {
         tokio::runtime::Runtime::new().unwrap().block_on(async move {
             let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+            let acceptor = tokio_rustls::TlsAcceptor::from(config);
             loop {
                 let (stream, _) = listener.accept().await.unwrap();
                 stream.set_nodelay(true).unwrap();

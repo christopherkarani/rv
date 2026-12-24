@@ -260,10 +260,15 @@ process end with the log written, took 0.46 ms.
 
 1. `rv keys add STRIPE_SECRET_KEY` asks for the value on the terminal and puts
    it in the Keychain, or the Secret Service on Linux. `keys/index.json` gets
-   the name and the one site it may go to. It never gets the value.
-2. `rv run npm test` reads the value and makes a stand-in with the same length
-   and the same beginning (`sk_live_…`), so programs that check the shape are
-   content.
+   the name, the sites it may go to and the project it was added in. It never
+   gets the value. The value is kept together with its name and sites, so an
+   edit to the index cannot send a key elsewhere.
+2. `rv run npm test` lends the keys that were added in this project: its Git
+   repository, or the folder itself without one. Another project gets a key
+   when a person runs `rv keys add` there and says yes; the value is not typed
+   again. A key added in the home folder works everywhere. rv makes a stand-in
+   for each, with the same length and the issuer's beginning (`sk_live_…`), so
+   programs that check the shape are content.
 3. It starts the key swap on `127.0.0.1` with a password only this run knows,
    and a certificate authority made for this run. That authority may only vouch
    for the key's own sites, and its private key never touches the disk.
@@ -273,12 +278,17 @@ process end with the log written, took 0.46 ms.
    headers, Basic sign-in and the address. A connection to any other site is
    passed through unread, so the stand-in arrives there and is worthless.
 6. The answer is scrubbed on the way back, streaming answers included. A real
-   value that the API echoes becomes the stand-in again.
+   value that the API echoes becomes the stand-in again. The last word of a
+   chunk waits for the next chunk, because it may be the beginning of a value.
+   Any word waits, not only a matching one: otherwise a program that has its own
+   text repeated could learn the key letter by letter.
 7. The program ends, the swap ends, and the stand-in means nothing.
 
 What the swap refuses: a site whose real certificate is not valid, a request
 whose `Host` header names another site than the connection, a compressed answer
-it cannot look into, and callers without the password.
+it cannot look into, and callers without the password. rv's own trust in a
+certificate comes from the system's list. It ignores `SSL_CERT_FILE` and its
+like, which an agent can set.
 
 An AWS secret key is never sent; it signs. For those the swap checks which
 service and region the request names and signs again with the real pair, using
@@ -286,10 +296,11 @@ Amazon's own `aws-sigv4` library.
 
 **One gap on a Mac.** Programs written in Go (`gh`, `terraform`, the Stripe
 CLI) ask macOS which certificates to trust and ignore the environment variables.
-For those rv offers a second door: a plain local address such as
-`http://127.0.0.1:PORT/stripe`, which many tools take through a `…_BASE_URL`
-variable. The table of those variables already exists for 32 providers in
-`Sources/RVIsolation/Resources/providers/providers.json`. A Go tool without such
+For those rv offers a second door: a plain local address,
+`http://127.0.0.1:PORT/<this run's password>/api.stripe.com`, which many tools
+take through a `…_BASE_URL` variable. `rv run` sets that variable for the keys
+it knows, unless the person has set it. The table is the Swift rv's, with 32
+providers: `Sources/RVIsolation/Resources/providers/providers.json`. A Go tool without such
 a variable works in a box, where rv controls the certificates, and not under
 `rv run` on a Mac.
 

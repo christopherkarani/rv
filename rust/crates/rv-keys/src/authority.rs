@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, GeneralSubtree, IsCa,
@@ -23,9 +24,20 @@ pub(crate) struct Authority {
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// From yesterday, for a clock that is a little slow, for a year. Apple's
+/// programs refuse a certificate that says it is good for much longer.
+fn valid_now(params: &mut CertificateParams) {
+    let now = SystemTime::now();
+    params.not_before = (now - DAY).into();
+    params.not_after = (now + 365 * DAY).into();
+}
+
 impl Authority {
     pub(crate) fn new(hosts: impl IntoIterator<Item = String>) -> Result<Self, Failure> {
         let mut params = CertificateParams::default();
+        valid_now(&mut params);
         params.distinguished_name.push(DnType::CommonName, "rv, this run only");
         params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
         params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
@@ -47,6 +59,7 @@ impl Authority {
         }
         let key = KeyPair::generate()?;
         let mut params = CertificateParams::new(vec![host.to_owned()])?;
+        valid_now(&mut params);
         // Python 3.13 and later refuse a certificate that does not say which
         // authority signed it.
         params.use_authority_key_identifier_extension = true;

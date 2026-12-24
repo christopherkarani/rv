@@ -9,6 +9,12 @@
 //! The real value leaves only over a connection whose certificate the system
 //! trusts for that exact host, so a program that connects elsewhere and
 //! claims to be talking to `api.stripe.com` gets an error, not the key.
+//!
+//! There are two doors. Most programs come through the first: they take the
+//! proxy and the run's certificate from their environment. The second is a
+//! plain address on this machine, `http://127.0.0.1:PORT/<password>/<host>/…`,
+//! for programs that ask the system which certificates to trust, as those
+//! written in Go do on a Mac. Both lead to the same code.
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -18,10 +24,13 @@ use rustls::pki_types::CertificateDer;
 use rv_core::{Error, Result};
 use tokio::sync::oneshot;
 
-use crate::Loan;
 use crate::authority::Authority;
+use crate::{Loan, Site, trust};
 
+mod connect;
 mod serve;
+mod socket;
+mod upstream;
 
 /// One use of a key, for the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +47,8 @@ pub struct Use {
     pub status: Option<u16>,
     /// How many times the answer held the real value.
     pub scrubbed: usize,
+    /// Why rv kept the keys to itself, when it did.
+    pub refused: Option<String>,
 }
 
 /// Told about every use of a key.
@@ -67,6 +78,9 @@ struct Shared {
     authority: Authority,
     outside: Arc<rustls::ClientConfig>,
     addresses: HashMap<String, SocketAddr>,
+    /// Where the proxy itself listens.
+    address: SocketAddr,
+    password: String,
     /// The full `Proxy-Authorization` value a client must send.
     welcome: String,
     on_use: OnUse,
@@ -89,20 +103,20 @@ impl Proxy {
         let (outside, bundle) = trusted(world.more_roots, &authority.certificate)
             .map_err(|e| failed("set up secure connections", &e))?;
         let password = password().map_err(|e| failed("make a password", &e))?;
-        let welcome = serve::basic("rv", &password);
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .and_then(|l| l.set_nonblocking(true).map(|()| l))
+            .map_err(|e| failed("open a port", &e))?;
+        let address = listener.local_addr().map_err(|e| failed("open a port", &e))?;
         let shared = Arc::new(Shared {
             loans,
             authority,
             outside,
             addresses: world.addresses,
-            welcome,
+            address,
+            password: password.clone(),
+            welcome: serve::basic("rv", &password),
             on_use,
         });
-
-        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .and_then(|l| l.set_nonblocking(true).map(|()| l))
-            .map_err(|e| failed("open a port", &e))?;
-        let address = listener.local_addr().map_err(|e| failed("open a port", &e))?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -137,6 +151,13 @@ impl Proxy {
         format!("http://rv:{}@{}", self.password, self.address)
     }
 
+    /// The second door to a site: a plain address that works without this
+    /// run's certificate, and only for sites a lent key belongs to.
+    #[must_use]
+    pub fn door(&self, site: &Site) -> String {
+        format!("http://{}/{}/{site}", self.address, self.password)
+    }
+
     /// This run's password, for a box that connects on the agent's behalf.
     #[must_use]
     pub fn password(&self) -> &str {
@@ -164,35 +185,33 @@ impl Drop for Proxy {
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 
+/// What rv trusts for its own connections, and the certificates file for the
+/// program. The two differ on purpose: see [`trust`].
 fn trusted(
     more: Vec<CertificateDer<'static>>,
     own: &str,
 ) -> std::result::Result<(Arc<rustls::ClientConfig>, String), Failure> {
-    use base64::Engine as _;
-
+    let mut trusted = trust::by_this_computer();
+    trusted.extend(more);
     let mut roots = rustls::RootCertStore::empty();
-    let mut bundle = String::new();
-    for certificate in rustls_native_certs::load_native_certs().certs.into_iter().chain(more) {
-        let encoded = base64::engine::general_purpose::STANDARD.encode(&certificate);
-        if roots.add(certificate).is_ok() {
-            bundle.push_str("-----BEGIN CERTIFICATE-----\n");
-            for (i, c) in encoded.chars().enumerate() {
-                if i > 0 && i % 64 == 0 {
-                    bundle.push('\n');
-                }
-                bundle.push(c);
-            }
-            bundle.push_str("\n-----END CERTIFICATE-----\n");
-        }
+    trusted.retain(|certificate| roots.add(certificate.clone()).is_ok());
+    if roots.is_empty() {
+        return Err("this computer has no list of certificates to trust".into());
     }
-    bundle.push_str(own);
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
         .with_no_client_auth();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok((Arc::new(config), bundle))
+
+    let theirs = trust::by_the_environment();
+    trusted.extend(
+        theirs.into_iter().filter(|c| rustls::RootCertStore::empty().add(c.clone()).is_ok()),
+    );
+    trusted.sort_by(|a, b| a.as_ref().cmp(b.as_ref()));
+    trusted.dedup();
+    Ok((Arc::new(config), trust::as_text(&trusted) + own))
 }
 
 fn password() -> std::result::Result<String, getrandom::Error> {

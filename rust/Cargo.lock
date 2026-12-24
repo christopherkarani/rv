@@ -2546,7 +2546,6 @@ name = "rv-keys"
 version = "0.1.0"
 dependencies = [
  "age",
- "aho-corasick",
  "apple-native-keyring-store",
  "aws-credential-types",
  "aws-sigv4",
@@ -2558,12 +2557,15 @@ dependencies = [
  "hyper-util",
  "keyring-core",
  "rcgen",
+ "rustix",
  "rustls",
  "rustls-native-certs",
  "rv-core",
  "rv-testkit",
+ "security-framework",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-rustls",
  "zbus-secret-service-keyring-store",

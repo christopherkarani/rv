@@ -14,89 +14,13 @@
 
 mod support;
 
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::process::{Command, Output};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
-use rv_keys::proxy::{Outside, Proxy, Use};
-use rv_keys::{Key, KeyKind, Loan, Site, Value, session_environment};
-use support::{Api, HOST, api};
-
-const REAL: &str = "sk_live_51H8abcdefGHIJKLmnop";
-
-struct Setup {
-    api: Api,
-    loan: Loan,
-    proxy: Proxy,
-    trusted: PathBuf,
-    uses: Arc<Mutex<Vec<Use>>>,
-}
-
-fn setup(name: &str) -> Setup {
-    let api = api();
-    let key = Key {
-        name: "EXAMPLE_KEY".into(),
-        sites: vec![Site { host: HOST.into(), port: 443 }],
-        kind: KeyKind::Sent,
-    };
-    let loan = Loan::new(key, Value::new(REAL.into())).unwrap();
-    let uses = Arc::new(Mutex::new(Vec::new()));
-    let sink = Arc::clone(&uses);
-    let world = Outside {
-        more_roots: vec![api.root.clone()],
-        addresses: HashMap::from([
-            (format!("{HOST}:443"), api.address),
-            ("other.test:443".to_owned(), api.address),
-        ]),
-    };
-    let on_use = Arc::new(move |one| sink.lock().unwrap().push(one));
-    let proxy = Proxy::start(vec![loan.clone()], on_use, world).unwrap();
-    let trusted = std::env::temp_dir().join(format!("rv-{name}-{}.pem", std::process::id()));
-    std::fs::write(&trusted, proxy.trusted()).unwrap();
-    Setup { api, loan, proxy, trusted, uses }
-}
-
-impl Setup {
-    fn run(&self, program: &str, args: &[&str]) -> Option<Output> {
-        let mut command = Command::new(program);
-        // The machine's own proxy settings must not leak into the test.
-        for (name, _) in std::env::vars() {
-            let lower = name.to_ascii_lowercase();
-            if lower.contains("proxy") || lower.contains("cert") || lower.contains("ca_bundle") {
-                command.env_remove(name);
-            }
-        }
-        command.envs(session_environment(
-            std::slice::from_ref(&self.loan),
-            &self.proxy.url(),
-            &self.trusted,
-        ));
-        let output = command.args(args).output();
-        if output.is_err() {
-            println!("{program} is not here, skipped");
-        }
-        output.ok()
-    }
-
-    fn curl(&self, args: &[&str]) -> String {
-        let args = [&["-sS", "--max-time", "20", "-i"], args].concat();
-        let output = self.run("curl", &args).unwrap_or_else(|| panic!("this test needs curl"));
-        let text = [output.stdout, output.stderr].concat();
-        String::from_utf8_lossy(&text).into_owned()
-    }
-
-    fn heard(&self) -> String {
-        self.api.heard.lock().unwrap().join("\n")
-    }
-}
-
-impl Drop for Setup {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.trusted);
-    }
-}
+use rv_keys::proxy::{Outside, Proxy};
+use rv_keys::{Key, Loan, Site};
+use support::setup::{REAL, setup};
+use support::{HOST, api};
 
 fn address(path: &str) -> String {
     format!("https://{HOST}{path}")
@@ -104,7 +28,7 @@ fn address(path: &str) -> String {
 
 #[test]
 fn the_api_gets_the_key_and_the_program_never_does() {
-    let setup = setup("bearer");
+    let setup = setup();
     let header = format!("Authorization: Bearer {}", setup.loan.stand_in);
     let shown = setup.curl(&["-H", &header, &address("/v1/charges")]);
     assert!(setup.heard().contains(&format!("Bearer {REAL}")), "{}", setup.heard());
@@ -117,7 +41,7 @@ fn the_api_gets_the_key_and_the_program_never_does() {
 
 #[test]
 fn basic_sign_in_the_address_and_streams_work_too() {
-    let setup = setup("forms");
+    let setup = setup();
     let user = format!("{}:", setup.loan.stand_in);
     let shown = setup.curl(&["-u", &user, &address("/v1/basic")]);
     assert!(shown.contains("200 OK"), "{shown}");
@@ -135,7 +59,7 @@ fn basic_sign_in_the_address_and_streams_work_too() {
 
 #[test]
 fn an_answer_rv_cannot_read_is_not_passed_on() {
-    let setup = setup("zipped");
+    let setup = setup();
     let shown = setup.curl(&[&address("/zipped")]);
     assert!(shown.contains("502") && shown.contains("compressed"), "{shown}");
 }
@@ -144,7 +68,7 @@ fn an_answer_rv_cannot_read_is_not_passed_on() {
 /// agree, or the key stays home.
 #[test]
 fn the_key_goes_to_its_own_host_only() {
-    let setup = setup("elsewhere");
+    let setup = setup();
     let header = format!("Authorization: Bearer {}", setup.loan.stand_in);
 
     // Another host: passed through unread, so the API sees the stand-in. The
@@ -163,7 +87,7 @@ fn the_key_goes_to_its_own_host_only() {
 /// cannot prove it is that host.
 #[test]
 fn an_impostor_does_not_get_the_key() {
-    let mut setup = setup("impostor");
+    let mut setup = setup();
     let impostor = api();
     let address_of = impostor.address.to_string();
     let proxy = Proxy::start(
@@ -179,8 +103,7 @@ fn an_impostor_does_not_get_the_key() {
         Outside::default(),
     )
     .unwrap();
-    setup.proxy = proxy;
-    std::fs::write(&setup.trusted, setup.proxy.trusted()).unwrap();
+    setup.use_proxy(proxy);
     let header = format!("Authorization: Bearer {}", setup.loan.stand_in);
     let to = format!("{HOST}:443:{address_of}");
     let shown = setup.curl(&["--connect-to", &to, "-H", &header, &address("/x")]);
@@ -190,7 +113,7 @@ fn an_impostor_does_not_get_the_key() {
 
 #[test]
 fn strangers_on_this_machine_are_turned_away() {
-    let setup = setup("stranger");
+    let setup = setup();
     let url = format!("http://{}", setup.proxy.address());
     let shown = setup.curl(&["-x", &url, &address("/x")]);
     assert!(shown.contains("407"), "{shown}");
@@ -200,7 +123,7 @@ fn strangers_on_this_machine_are_turned_away() {
 /// proxies and certificates.
 #[test]
 fn common_clients_work_unchanged() {
-    let setup = setup("clients");
+    let setup = setup();
     let url = address("/v1/hello");
     let python = "import os,sys,urllib.request as u\n\
                   r=u.Request(sys.argv[1],headers={'Authorization':'Bearer '+os.environ['EXAMPLE_KEY']})\n\
