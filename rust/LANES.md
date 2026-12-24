@@ -312,12 +312,13 @@ commands will appear in it over time.
 
 ## Lane E: the box, and shipping
 
-**Goal.** `rv claude` on the owner's Mac: a box starts, Claude signs in by
-itself, work comes home after a yes.
+**Goal.** `rv claude` on the owner's Mac: one word starts Claude in a box on a
+copy of the project, Claude signs in there once, and the work comes home by
+itself when it ends.
 
 **Files.**
 - `crates/rv-box/**`
-- `crates/rv-cli/src/screens/boxed.rs`
+- `crates/rv-cli/src/screens/boxed.rs` and `boxed/**`
 - `rust/release/**` (new): building, signing, the installer
 
 **First, before anything else.** One boot of the pinned `msb` on a real Mac with
@@ -329,27 +330,28 @@ runner-up.
 
 **Work.**
 
-1. `readiness`: the hypervisor, and `msb` and `libkrunfw` present, signed and at
-   the pinned version.
-2. `ProjectCopy::make` with clones, `hide_keys` for `.env` files. Reference for
+1. `readiness`: the hypervisor, the length of the path, and `msb` and `libkrunfw`
+   with the pinned hashes. rv gets both at the first start.
+2. `ProjectCopy::make` with clones, stand-ins in `.env` files. Reference for
    the cases: `Tests/RVIsolationTests/BoxCopySecretMaskTests.swift`.
 3. `rv claude`: copy, loans, swap, box, end. The box has at most the memory and
    processors the computer can spare. Ctrl-C ends the agent, not rv.
 4. The guard inside: `rv-linux` is mounted at the installed place, and the
    agent's hook in the home volume is written by that rv, inside the box, before
    the agent starts.
-5. The image without Claude and Antigravity in it, and their makers' own
-   installers run inside the box the first time, into the home volume. See
-   "Rules for what we ship" in ARCHITECTURE.md.
-6. `home.rs`: what changed, what needs a second look, bringing it home. Commits
-   come as a bundle made inside the box.
-7. What happens when the terminal closes or the Mac sleeps in the middle: the
-   copy stays, and `rv claude` offers it next time.
-8. Shipping: the Mac program, two static Linux programs, `msb` and
-   `libkrunfw`, signed and notarised with this repository's scripts in
-   `Scripts/`. The installer writes to `~/.rv2` and links `~/.local/bin/rv2`. An
-   update renames the new file over the old one and never writes into it. The
-   source offer for `libkrunfw` goes with the download.
+5. The official Node.js image, and the makers' own installers run inside the box
+   the first time, into the agent's home. See "Rules for what we ship" in
+   ARCHITECTURE.md.
+6. `home.rs`: what changed, and bringing it home without a review. Only files
+   that would run by themselves wait. Commits come as objects that the person's
+   own `git` fetches and checks.
+7. What happens when the terminal closes or rv is killed: a second rv ends the
+   box and brings the work home, or the next start does.
+8. Shipping: the Mac program and two static Linux programs, with the scripts in
+   `rust/release/`: `build.sh`, `sign-macos.sh`, `pack.sh`, `install.sh`, and
+   `test.sh` for the last two. The installer writes to `~/.rv2` and links
+   `~/.local/bin/rv2`. An update renames the new file over the old one and never
+   writes into it.
 
 **Depends on.** `rv_keys::{Loan, Proxy, session_environment}`, which work now.
 `rv_undo::Keeper` for coming home; until lane D lands, test against a stub.
@@ -363,9 +365,11 @@ runner-up.
   link out of the project, a Git hook, `.envrc`, a file that both sides
   changed, a name that differs only in upper and lower case.
 - A project of 4,000 files is copied and compared in under 1 s on a Mac.
-- No file under the copy holds a value from the original's `.env`.
+- No file under the copy holds a key from the original's `.env`.
 
 **On a Mac, and on a Linux machine with KVM.**
+`python3 rust/release/mac-check/check.py` checks all of this but the lid and the
+sign-in, without anybody at the keyboard.
 
 - Start to prompt in under 5 s the second time. Write the number down.
 - Inside: `git reset --hard` shows the stop card; `curl https://example.com`

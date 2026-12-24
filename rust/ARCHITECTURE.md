@@ -22,8 +22,8 @@ Correct this list if it is wrong. Everything else follows from it.
    the real key in on its way to the one API it belongs to, and takes it out of
    whatever comes back.
 4. **Box.** `rv claude` (also `codex`, `opencode`, `pi`, `agy`) runs the agent
-   in its own small machine, on a copy of the project, with stand-in keys. It
-   asks before it brings work home.
+   in its own small machine, on a copy of the project, with stand-in keys. The
+   work comes home when the agent ends, and `rv undo` takes it back.
 5. **Log.** Every decision is written down on this computer. `rv log`,
    `rv why` and `rv test` read it and explain it.
 
@@ -61,7 +61,7 @@ There is one program, `rv`. It has no daemon.
  │  claude + its own rv    │───────────▶ │ key swap     │
  │  /work = project copy   │             └──────────────┘
  └───────────┬─────────────┘
-             │ at the end: a list, your yes, then copy home (undo keeps
+             │ at the end the work comes home by itself (undo keeps
              ▼ what it replaces)
         your project
 ```
@@ -81,23 +81,23 @@ Three rules hold it together.
 
 ## 3. The crates
 
-Ten small crates. "Now" counts the lines in `src` today, comments included.
-"Done" is my estimate when the lanes finish. The Swift rv is 340,000 lines.
+Ten small crates. The lines are those in `src`, with comments and with the tests
+that sit there. The Swift rv is 340,000 lines.
 
-| Crate | Its one job | Stands on | Now | Done |
-|---|---|---|---|---|
-| `rv-core` | The shared words: call, verdict, stop card, paths, config, errors, hiding credentials in text | serde, thiserror | 830 | 1,200 |
-| `rv-shell` | Shell text in, a list of commands out | brush-parser | 1,500 | 1,900 |
-| `rv-guard` | A call in, run or stop out | fancy-regex, memchr | 1,500 | 3,300 |
-| `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 270 | 1,300 |
-| `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 225 | 1,300 |
-| `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 1,320 | 2,300 |
-| `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`) | 410 | 1,600 |
-| `rv-log` | One JSON line per decision | serde_json, jiff | 250 | 300 |
-| `rv-cli` | The `rv` command and its screens | clap, anstream | 670 | 2,000 |
-| `rv-testkit` | Reads the Swift rv's corpora for the tests. Not shipped | serde_json | 280 | 300 |
+| Crate | Its one job | Stands on | Lines |
+|---|---|---|---|
+| `rv-core` | The shared words: call, verdict, stop card, paths, config, errors, hiding credentials in text | serde, thiserror | 1,970 |
+| `rv-shell` | Shell text in, a list of commands out | brush-parser | 4,350 |
+| `rv-guard` | A call in, run or stop out | fancy-regex, memchr | 6,180 |
+| `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 2,690 |
+| `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 5,700 |
+| `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 4,430 |
+| `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`), your own `git` | 5,760 |
+| `rv-log` | One JSON line per decision | serde_json, jiff | 400 |
+| `rv-cli` | The `rv` command and its screens | clap, anstream | 4,760 |
+| `rv-testkit` | Reads the Swift rv's corpora for the tests. Not shipped | serde_json | 280 |
 
-About 15,000 lines when done, plus tests.
+About 36,500 lines.
 
 Who may use whom: `rv-core` uses nobody. `rv-shell` uses `rv-core`. `rv-guard`
 and `rv-undo` use both. `rv-box` uses `rv-keys` and `rv-undo`. `rv-cli` uses
@@ -113,8 +113,11 @@ rv_undo::losses(&reading, start, home)   -> Vec<Loss>     // pure, no disk
 Keeper::keep(..) / put_back(id)                           // the disk half
 Loan::new(key, value)                    -> Loan          // makes the stand-in
 Proxy::start(loans, on_use, outside)     -> Proxy         // the key swap; dropping it ends it
-Engine::run(&boot, &proxy)               -> ExitStatus    // the box
-home::changes(&copy) / bring_home(..)
+Proxy::start_for_box(loans, on_use, outside) -> Proxy     // it also answers the box's name questions
+Run::begin(&paths)                       -> Run           // one box's folder, which outlives a crash
+Engine::start_command(&boot, &proxy, names) -> Command    // the box
+ProjectCopy::make(project, folder)       -> (ProjectCopy, Vec<Loan>)  // without its keys
+Homecoming::look(&copy) / .land(&copy, &landing) -> Landed            // all but what would run by itself
 Log::at(folder).add(&entry) / newest(..)
 ```
 
@@ -306,29 +309,47 @@ a variable works in a box, where rv controls the certificates, and not under
 
 ## 8. The life of a box
 
-1. **Can it run here?** Apple Silicon, or Linux with KVM. If not, rv says why
-   in one sentence and offers to start the agent with the guard alone. It never
-   does that silently.
-2. **Two copies of the project** are made: one the box works on, one nobody
-   touches. Comparing them later shows exactly what the box did.
-3. **Keys come out of the copy.** Values in `.env` files are replaced by
-   stand-ins. The key swap from section 7 starts.
-4. **The box starts** with `msb run`: the project copy at `/work`, the agent's
-   own home volume, and one way out. Every TCP connection goes through the key
-   swap. If it is gone, connections fail.
-5. **You sign in to Claude inside the box**, with Claude's own `/login`. The
-   login stays in that home volume. rv never reads it, and the guard stops
-   agents outside from reading it.
-6. **The guard also runs inside**, as the static Linux build of rv, mounted
+1. **Can it run here?** Apple Silicon with macOS 14, or Linux with KVM. If not,
+   rv says why in one sentence. `rv doctor` says it too.
+2. **The first start gets the rest.** `msb` and `libkrunfw` come from their
+   maker's release and must have the hashes written in rv, on every start. The
+   image is the official `node` one, named by its hash. What arrived before a
+   lost connection or Ctrl-C is kept, and the next start goes on from there.
+3. **Two copies of the project** are made: one the box works on, one nobody
+   touches. Comparing them later shows exactly what the box did. On APFS and
+   Btrfs a copy is a clone and takes no space. Folders that a build fills again,
+   and other checkouts inside the project, stay out, and are never read as
+   deleted.
+4. **Keys come out of the copy.** Values in `.env` files are replaced by
+   stand-ins, or left empty when rv does not know where they may go. A file that
+   is a key itself stays out. The key swap from section 7 starts.
+5. **The box starts** with `msb run`: the project copy at `/work`, the agent's
+   own home, and one way out. `msb` holds the rules outside the virtual machine,
+   so root inside could not change them, and the agent is not root. Only TCP
+   leaves, and only through rv. If rv is gone, connections fail.
+6. **The agent installs and signs in inside**, with its maker's installer and
+   its own `/login`, once: one home per agent is kept for all boxes. rv never
+   reads the login, and the guard stops agents outside from reading it.
+7. **The guard also runs inside**, as the static Linux build of rv, mounted
    read-only. A box protects your computer, but a lent GitHub key can still
-   delete a repository, so the stop list still matters there.
-7. **The agent ends, and rv shows what changed.** Things that need a second look
-   start unpicked: files you changed too, links out of the project, and files
-   that something on your computer runs by itself, such as Git hooks and
-   `.envrc`.
-8. **You say yes.** Undo first keeps what will be replaced. Files are copied
-   home. Commits come home as a Git bundle, which is data. The box's `.git`
-   folder never comes home, because its hooks and settings can start programs.
+   delete a repository, so the stop list still matters there. What it stopped is
+   written down by the box, so rv judges each such command again outside before
+   it says so.
+8. **The agent ends, the box ends, and then the work comes home**, all of it and
+   without a question. Undo first keeps what will be replaced, and `rv undo`
+   puts the whole landing back. Two kinds wait:
+   - A file that both sides changed is not overwritten. The box's version comes
+     home beside it, as `notes.md.from-box`.
+   - A file that something on this computer would run by itself (Git hooks,
+     `.husky`, `.envrc`, editor tasks, agents' settings) is held in
+     `~/.rv2/held`. rv asks about it on a terminal, and says where it is.
+   Commits come home as objects that your `git` fetches and checks. The box's
+   `.git` folder never does, because its hooks and settings can start programs.
+9. **Nothing is lost when something dies.** A second rv waits beside each box,
+   in a session of its own. When the first one ends without finishing, because
+   it was killed or its window closed, the second ends the box, brings the work
+   home and leaves word for the next `rv`. When both are gone, the next start
+   does it. Until then the copy stays, and `rv uninstall` refuses.
 
 ### Why microsandbox, and why as a program
 
@@ -338,21 +359,37 @@ and its licence is Apache-2.0. It calls itself beta. rv runs its `msb` program
 instead of linking its Rust library. The library would add 629 crates to rv and
 still needs `msb` beside it.
 
-I built `msb` 0.8.7 from source and gave it rv's exact command line. It accepted
-every option, and rejected wrong ones, and then failed only because its kernel
-file was not installed. No box has booted yet, because this machine has no KVM.
+`msb` 0.8.7 accepts rv's exact command line and rejects wrong ones; a test asks
+the real one. By hand it booted on a real Mac in 14 s the first time and in 4 to
+5 s after that.
 
 microsandbox can swap keys too, but it does not scrub answers and cannot sign
 for AWS. So rv keeps one key swap of its own, the same for `rv run` and for
 boxes.
 
+### Names
+
+With `msb` alone, a box can ask any name server, and a name is enough to carry a
+key out. So every name question is sent to rv, by a rule outside the virtual
+machine, and TCP to the ports of name servers (53, 853) is closed. rv answers
+with a made-up address from `198.18.0.0/15` and asks nobody. When the box then
+connects to that address, rv knows which name it meant and looks it up itself,
+at that moment, and refuses names that lead to this computer or its network.
+
+What is left: whoever may reach the internet may tell it things. A connection to
+`<anything>.example.com` still makes rv look that name up. It goes through rv,
+and what the box can tell are stand-ins and your source code, not your keys.
+
 ### What rv ships for it
 
-`msb` and `libkrunfw` go into `~/.rv2/lib`. Both must be signed on a Mac with
-your Developer ID, `msb` with the hypervisor entitlement. `libkrunfw` contains a
-Linux kernel (GPL-2.0) inside a small library (LGPL-2.1). Shipping it as its own
-file with an offer of the source is allowed, and does not touch rv's licence.
-The notice must say so.
+The Linux rv, and nothing else. rv does not pass on `msb`, `libkrunfw` (a Linux
+kernel under GPL-2.0 in a library under LGPL-2.1), the image or an agent: this
+computer gets each from its maker. So there is no source to offer and nothing of
+theirs to sign.
+
+A socket's path may be 104 bytes long on a Mac, and `msb` puts its sockets 52
+below `~/.rv2/box`. That fits every user name of up to 35 letters. With a longer
+one rv says so and guards the agent without a box.
 
 ## 9. Files on disk
 
@@ -361,13 +398,14 @@ One folder, readable only by you.
 | Path | What | Who writes it |
 |---|---|---|
 | `~/.rv2/bin/rv` | the program | the installer |
-| `~/.rv2/lib/` | `msb`, `libkrunfw`, the Linux rv for boxes | the installer |
+| `~/.rv2/lib/` | the Linux rv for boxes; `msb` and `libkrunfw` | the installer; the first `rv claude` |
 | `~/.rv2/config.json` | which extra packs are on. Nothing else | `rv protect` |
 | `~/.rv2/log/2026-12.jsonl` | one line per decision, credentials taken out | every hook |
 | `~/.rv2/undo/<id>/` | one kept copy | every hook |
 | `~/.rv2/keys/index.json` | key names and sites, never values | `rv keys` |
 | `~/.rv2/keys/values.age` | only on Linux without a keyring: values sealed with your password | `rv keys` |
-| `~/.rv2/box/` | images, home volumes, project copies | `rv claude` |
+| `~/.rv2/box/` | the image, one home per agent, the copies of running boxes | `rv claude` |
+| `~/.rv2/held/<id>/` | files from a box that would run by themselves here | `rv claude` |
 
 The log is JSON lines, one file a month. Several agents can write at once,
 because one short append is whole on every system we support. `grep` reads it.
@@ -443,16 +481,17 @@ the API allows.
 
 **The box** is a real virtual machine, so it holds against an agent that
 attacks. Its limits: it can use the internet, so it can send your source code
-out. Name lookups go through `msb` and not through rv, which is a slow way out
-that leaves no trace in our log. And what comes home is code you will run.
+out. A key that was once committed is in the project's history, and the history
+is in the copy. rv knows a value in a file by its name or its shape; one that has
+neither goes in as it is. And what comes home is code you will run.
 
 **The log** can be edited by anyone who can write your files. It is a record,
 not evidence.
 
 ## 13. The open source we stand on
 
-Everything linked into rv has a permissive licence. I checked all 272 crates
-behind the Mac program and all 294 behind the Linux one.
+Everything linked into rv has a permissive licence. I checked all 286 crates
+behind the Mac program and all 307 behind the Linux one.
 
 | For | Pick | Version, last release | Licence | Why | Runner-up | We switch when |
 |---|---|---|---|---|---|---|
@@ -464,6 +503,8 @@ behind the Mac program and all 294 behind the Linux one.
 | Key store | keyring-core, with the Mac and Secret Service stores | 1.1.0, 2026 | MIT/Apache | One interface, both systems, no C | calling `security` and `secret-tool` | |
 | Sealed key file | age | 0.13.0, Dec 2026 | MIT/Apache | A known format that other tools can open | | |
 | Box | microsandbox, as a program | 0.8.7, Dec 2026 | Apache-2.0 | Real VM on Mac and Linux, no daemon, no Docker | Apple's `container` on Mac with Firecracker on Linux: two systems instead of one | It fails to boot reliably on your Mac, or the project goes quiet |
+| Hashes of what rv downloads | sha2 | 0.11.3, 2026 | MIT/Apache | The usual one, pure Rust | aws-lc-rs, which is linked already | |
+| Terminal, files, signals | rustix, and tokio's signals | 1.1, 2026 | MIT/Apache | System calls without `unsafe` in rv | nix | |
 | Free copies | reflink-copy | 0.1.34, Dec 2026 | MIT/Apache | Clones on APFS, Btrfs, XFS | plain copies | |
 | Git | your own `git` | | not linked | Same answers you get | gix 0.91.0 (large, still incomplete for this) | |
 | Command line | clap | 4.6.10, 2026 | MIT/Apache | Help, suggestions, completions | lexopt (tiny) | |
@@ -481,9 +522,9 @@ hakoniwa: LGPL-3. clonefile: MPL-2.0.
 
 ### Rules for what we ship
 
-The box image carries only programs whose licence lets us pass them on. The
-others are installed inside the box, on first start, by their makers' own
-installers, into the home volume. That also keeps them up to date.
+The box image is the official one of Node.js, and comes from there. The agents
+are installed inside the box, on first start, by their makers' own installers,
+into the agent's home. That also keeps them up to date.
 
 ## 14. Where it runs
 
@@ -563,7 +604,9 @@ None of this could be tried here:
 
 - anything on a real Mac: the time to start a signed program, Keychain prompts,
   what Go programs and Apple's own `curl` trust, APFS clones;
-- booting any box, on either system, or signing in to Claude inside one;
+- a box that rv itself started. On a Mac
+  `python3 rust/release/mac-check/check.py` starts some and checks each promise
+  of section 8. Signing in, and a computer that sleeps, stay for a person;
 - a real agent calling the hook, as opposed to its recorded requests, and
   whether each agent treats the exit code 2 of a missing rv as a stop;
 - real APIs, as opposed to a local server.
@@ -571,8 +614,8 @@ None of this could be tried here:
 ## 16. Risks, worst first
 
 1. **The box does not boot reliably on a Mac.** It is one young project
-   (0.8.7, beta) and I could not run it. The first task of lane E is one boot on
-   your Mac, before anything is built on it.
+   (0.8.7, beta). It booted by hand on one Mac; `mac-check` is the test for the
+   others.
 2. **The hook line disappears** from an agent's settings, by an update or by
    another tool, and nobody notices. The agent then runs everything. `rv` alone
    on the command line shows which agents are guarded, and `rv doctor` checks

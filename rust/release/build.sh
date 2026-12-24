@@ -57,7 +57,10 @@ for name in "${names[@]}"; do
   rm -rf "$folder"
   mkdir -p "$folder/bin" "$folder/lib"
   cp "$(binary_of "$name")" "$folder/bin/rv"
-  cp "$(binary_of "$guard")" "$folder/lib/rv-linux"
-  chmod 755 "$folder/bin/rv" "$folder/lib/rv-linux"
+  if [ "$name" = "$guard" ]; then
+    ln "$folder/bin/rv" "$folder/lib/rv-linux" # Once on the disk and in the package.
+  else
+    cp "$(binary_of "$guard")" "$folder/lib/rv-linux"
+  fi
   echo "built $folder"
 done

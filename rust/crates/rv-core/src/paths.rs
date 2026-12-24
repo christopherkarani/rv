@@ -102,14 +102,14 @@ impl Paths {
         self.root.join("keys")
     }
 
-    /// Box images, disks and the copies of projects inside boxes.
+    /// The boxes' image, the agents' homes and the copies of projects.
     #[must_use]
     pub fn boxes(&self) -> PathBuf {
         self.root.join("box")
     }
 
-    /// What rv ships beside itself: `msb`, `libkrunfw` and `rv-linux`, the
-    /// guard for the inside of a box.
+    /// The programs beside rv: `rv-linux`, the guard for the inside of a box,
+    /// and `msb` with its `libkrunfw`, which the first box gets.
     #[must_use]
     pub fn helpers(&self) -> PathBuf {
         self.root.join("lib")
