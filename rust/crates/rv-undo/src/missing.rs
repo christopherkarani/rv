@@ -66,6 +66,7 @@ impl Missing {
                 2 => (format!("{name} and one more"), "were"),
                 count => (format!("{name} and {} more", grouped(count - 1)), "were"),
             };
+            let many = group.count > 1;
             match group.why {
                 Why::TooBig => format!(
                     "{name} {was} not kept: too big ({}). rv keeps up to {} before a command.",
@@ -80,18 +81,29 @@ impl Missing {
                     "{name} {was} not kept: copying took longer than {} seconds.",
                     budget.time.as_secs()
                 ),
-                Why::Unreadable => format!("{name} {was} not kept: rv may not read it."),
+                Why::Unreadable => {
+                    format!(
+                        "{name} {was} not kept: rv may not read {}.",
+                        if many { "them" } else { "it" }
+                    )
+                }
                 Why::NotAFile => {
                     format!("{name} {was} not kept: a socket, a pipe or a device is no file.")
                 }
                 Why::ChangedMeanwhile => format!(
                     "{name} changed while rv copied it, so the copy may be half old and half new."
                 ),
-                Why::HoldsKeys => format!(
-                    "{name} {was} not kept: it holds keys, and the command only changes it."
+                Why::HoldsKeys if many => format!(
+                    "{name} were not kept: they hold keys, and the command only changes them."
                 ),
+                Why::HoldsKeys => {
+                    format!("{name} was not kept: it holds keys, and the command only changes it.")
+                }
+                Why::Rebuilt if many => {
+                    format!("{name} were not kept: they are large, and your tools make them again.")
+                }
                 Why::Rebuilt => {
-                    format!("{name} {was} not kept: it is large, and your tools make it again.")
+                    format!("{name} was not kept: it is large, and your tools make it again.")
                 }
                 Why::DiskFull => format!("{name} {was} not kept: the disk is almost full."),
             }

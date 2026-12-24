@@ -41,7 +41,7 @@ impl World {
         let home = folder.path().canonicalize().unwrap().join("home");
         let project = home.join("project");
         std::fs::create_dir_all(&project).unwrap();
-        let keeper = Keeper::at(home.join(".rv2/undo")).with_home(&home).started_in(&home);
+        let keeper = Keeper::at(home.join(".rv2/undo")).with_home(&home);
         Self { folder, home, project, keeper }
     }
 
@@ -130,8 +130,17 @@ impl World {
 
     pub fn keep_in(&self, folder: &Path, command: &str, budget: Budget) -> Option<Copy> {
         let losses = self.losses(folder, command);
-        let copy = self.keeper.keep(&self.id(), Host::Claude, command, &losses, budget);
-        copy.unwrap()
+        let keeper = self.keeper.clone().started_in(folder);
+        keeper.keep(&self.id(), Host::Claude, command, &losses, budget).unwrap()
+    }
+
+    /// The same for a command that also reaches files outside the project.
+    /// These worlds are in a temporary folder themselves, where such files do
+    /// not count.
+    pub fn keep_outside(&self, command: &str) -> Option<Copy> {
+        let losses = self.losses(&self.project, command);
+        let keeper = self.keeper.clone().started_in(&self.home);
+        keeper.keep(&self.id(), Host::Claude, command, &losses, Budget::default()).unwrap()
     }
 
     /// An id no copy has yet.

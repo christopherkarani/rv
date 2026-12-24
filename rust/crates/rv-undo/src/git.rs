@@ -125,8 +125,9 @@ impl Git {
             settings: Vec::new(),
         };
         // The one call that reads the user's own settings; it starts nothing.
-        let mut command = git.command(&["config", "-z", "--list"]);
+        let mut command = git.bare_command();
         command.env_remove("GIT_CONFIG_GLOBAL").env_remove("GIT_CONFIG_NOSYSTEM");
+        command.args(["-c", "safe.directory=*", "config", "-z", "--list"]);
         let listed = ask(&mut command, None, deadline).map_err(|why| {
             format!("Git did not answer, so rv could not ask it what would be lost: {why}")
         })?;
@@ -225,6 +226,16 @@ impl Git {
     }
 
     fn command(&self, words: &[&str]) -> Command {
+        let mut command = self.bare_command();
+        for setting in ALWAYS.iter().copied().chain(self.off.iter().map(String::as_str)) {
+            command.args(["-c", setting]);
+        }
+        command.args(words);
+        command
+    }
+
+    /// Git without the settings that switch things off.
+    fn bare_command(&self) -> Command {
         let mut command = Command::new(&self.program);
         command.env_clear();
         for (name, value) in [
@@ -248,10 +259,6 @@ impl Git {
             command.env("HOME", home);
         }
         command.current_dir(&self.within).args(["--no-optional-locks", "--no-pager"]);
-        for setting in ALWAYS.iter().copied().chain(self.off.iter().map(String::as_str)) {
-            command.args(["-c", setting]);
-        }
-        command.args(words);
         command
     }
 }

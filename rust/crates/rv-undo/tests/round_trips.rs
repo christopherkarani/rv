@@ -146,7 +146,9 @@ fn a_merge_and_a_rebase_in_progress_come_back() {
 fn a_second_working_folder_comes_back() {
     let world = World::new();
     world.run("git worktree add -q ../second -b second && echo work > ../second/a.txt");
-    let copy = world.does("git worktree remove --force ../second").unwrap();
+    let command = "git worktree remove --force ../second";
+    let copy = world.keep_outside(command).unwrap();
+    world.run(command);
     assert!(world.undo(&copy).left.is_empty());
     let second = world.home.join("second");
     let status = world.try_run_in(&second, "git status --porcelain && cat a.txt");

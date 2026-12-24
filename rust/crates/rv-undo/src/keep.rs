@@ -348,11 +348,14 @@ impl Keeping {
             missing.push((above.to_owned(), Is::NoFolder));
         }
         // The outermost folder that is there tells where all of them are.
-        let there =
-            missing.last().and_then(|(p, _)| p.parent()).and_then(|p| p.canonicalize().ok());
-        let (Some(there), Some((outer, _))) = (there, missing.last().cloned()) else {
-            return Ok(());
-        };
+        let Some((outer, _)) = missing.last().cloned() else { return Ok(()) };
+        let Some(above) = outer.parent() else { return Ok(()) };
+        if !above.is_dir() {
+            // A file is in the way of the folder that is to come.
+            self.take(above, Fate::Deleted, None)?;
+        }
+        let there = above.canonicalize();
+        let Ok(there) = there else { return Ok(()) };
         let Some(base) = outer.parent().map(Path::to_owned) else { return Ok(()) };
         for (path, is) in missing.into_iter().rev() {
             let Ok(below) = path.strip_prefix(&base) else { continue };

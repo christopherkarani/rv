@@ -236,7 +236,8 @@ impl Keeping {
         folders: bool,
         projects: bool,
     ) -> Result<()> {
-        let Some(git) = self.git(within) else { return Ok(()) };
+        let git = self.git(within).filter(|git| git.place.top.is_some());
+        let Some(git) = git else { return Ok(()) };
         // Folders go too when they are named.
         let folders = folders || !only.is_empty();
         let mut words = vec!["ls-files", "-z", "--others", "--directory"];
