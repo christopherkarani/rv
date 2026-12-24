@@ -253,6 +253,36 @@ struct LaunchPayloadParseTests {
         }
     }
 
+    @Test func aProfileTheHostDoesNotKnowIsLookedUpOnceMore() throws {
+        let current = resourcePolicy
+        func parse(
+            id: String?, hook: String? = nil, reload: (@Sendable () -> RuntimeResourcePolicy?)?
+        ) throws(WorkspaceControlCode) -> LaunchRuntimePayload {
+            try LaunchRuntimePayload.parse(
+                LaunchFields(executable: "/bin/sh", resourceProfileID: id, hook: hook),
+                resourcePolicy: .empty, reloading: reload, project: "/proj"
+            )
+        }
+        #expect(try parse(id: "shell", reload: { current }).resourceProfile?.id == "shell")
+        // Nothing to look in, or still unknown: refused as before.
+        #expect(throws: WorkspaceControlCode.resourceProfileUnavailable) { try parse(id: "shell", reload: nil) }
+        #expect(throws: WorkspaceControlCode.resourceProfileUnavailable) { try parse(id: "shell", reload: { nil }) }
+        #expect(throws: WorkspaceControlCode.resourceProfileUnavailable) { try parse(id: "nope", reload: { current }) }
+        // The second look's own refusal is the answer.
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try parse(id: "shell", hook: "not a tag", reload: { current })
+        }
+        // Any other refusal, or no profile asked for, never reads the policy again.
+        let reads = Mutex(0)
+        let counted: @Sendable () -> RuntimeResourcePolicy? = {
+            reads.withLock { $0 += 1 }
+            return current
+        }
+        #expect(throws: WorkspaceControlCode.invalidRequest) { try parse(id: nil, hook: "not a tag", reload: counted) }
+        #expect(try parse(id: nil, reload: counted).resourceProfile == nil)
+        #expect(reads.withLock { $0 } == 0)
+    }
+
     @Test func launchParseGatesProfileOnProject() {
         #expect(throws: WorkspaceControlCode.resourceProfileUnavailable) {
             try LaunchRuntimePayload.parse(

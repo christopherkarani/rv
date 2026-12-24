@@ -107,7 +107,7 @@ Available checks:
   long-signatures       RVIsolation functions with 10+ parameters only go down (ratchet)
   raw-descriptors       RVIsolation descriptors closed by hand only go down (OwnedDescriptor)
   ignored-params        No RVIsolation function throws a parameter away with _ = name
-  bool-params           RVIsolation functions with 3+ Bool parameters only go down (ratchet)
+  bool-params           isolation functions and inits with 3+ Bool parameters only go down (ratchet)
   result-returns        RVIsolation functions returning Result only go down; throw a typed error (ratchet)
 EOF
 }

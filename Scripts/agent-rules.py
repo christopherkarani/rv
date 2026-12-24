@@ -1535,6 +1535,7 @@ def check_rule_name_sniff(rebaseline: bool) -> list[str]:
 # caller. One that returns an optional is a finding its caller folds in.
 
 FUNC_NAME = re.compile(r"\bfunc\s+(\w+)\s*(?:<[^(]*>)?\s*\(")
+INIT_NAME = re.compile(r"\b(init)\b[?!]?\s*(?:<[^(]*>)?\s*\(")
 FUNC_TAIL = re.compile(
     r"\s*(?:async\b\s*)?(?:(?:re)?throws\b\s*(?:\([^)]*\)\s*)?)?(?:->\s*(?P<ret>(?:(?!\b(?:func|var|let|init|case)\b)[^{}])*?)\s*)?\{")
 
@@ -1572,10 +1573,11 @@ def _parameters(text: str) -> list[tuple[str, str]]:
     return found
 
 
-def swift_functions(code: str):
+def swift_functions(code: str, declared: re.Pattern = FUNC_NAME):
     """(name, parameters, return type, body, body offset) of each function with a body in
-    `code` (from `_code_only`), signatures over several lines included."""
-    for m in FUNC_NAME.finditer(code):
+    `code` (from `_code_only`), signatures over several lines included. With
+    INIT_NAME, the same of each initialiser."""
+    for m in declared.finditer(code):
         close = _closing(code, m.end() - 1, "()")
         tail = FUNC_TAIL.match(code, close + 1)
         if tail:
@@ -1859,9 +1861,10 @@ BOOL_PARAMETER = re.compile(r"(?:inout\s+)?Bool\b(?!.*->)")
 
 
 def function_lines(path: Path, matches) -> list[int]:
-    """The line of each function in `path` that `matches(parameters, returns)`."""
+    """The line of each function and initialiser in `path` that `matches(parameters, returns)`."""
     code = _code_only(path.read_text(encoding="utf-8", errors="replace"))
-    return [_line_of(code, offset) for _, parameters, returns, _, offset in swift_functions(code)
+    return [_line_of(code, offset) for declared in (FUNC_NAME, INIT_NAME)
+            for _, parameters, returns, _, offset in swift_functions(code, declared)
             if matches(parameters, returns)]
 
 
@@ -1869,7 +1872,7 @@ def check_bool_params(rebaseline: bool) -> list[str]:
     def matches(parameters, _returns) -> bool:
         return sum(1 for _, kind in parameters if BOOL_PARAMETER.match(kind)) >= BOOL_PARAMS
     return _module_ratchet(
-        "bool-params", "functions with 3+ Bool parameters per isolation module (only goes down)",
+        "bool-params", "functions and inits with 3+ Bool parameters per isolation module (only goes down)",
         _sites(ISOLATION_MODULES, lambda path, _lines: function_lines(path, matches)), rebaseline,
         "name the states in one enum, like DiskHold in Sources/RVIsolation/DiskHold.swift")
 
@@ -1883,7 +1886,7 @@ def check_result_returns(rebaseline: bool) -> list[str]:
     return _module_ratchet(
         "result-returns", "functions returning Result per isolation module (only goes down)",
         _sites(ISOLATION_MODULES, lambda path, _lines: function_lines(
-            path, lambda _parameters, returns: returns.startswith("Result<"))), rebaseline,
+            path, lambda _parameters, returns: returns.removeprefix("Swift.").startswith("Result<"))), rebaseline,
         f"declare `throws(YourError) -> Value`; {SWIFT_GUIDE}#typed-throws")
 
 
