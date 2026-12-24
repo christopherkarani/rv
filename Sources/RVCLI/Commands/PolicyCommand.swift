@@ -12,6 +12,7 @@ struct Policy: AsyncParsableCommand {
         subcommands: [
             Show.self, List.self, PolicyDraftCommand.self, Validate.self, Export.self, Apply.self,
             PolicyRollbackCommand.self, PolicyCheck.self, PolicyCeilingCommand.self, PolicyStatusCommand.self,
+            PolicyResetLogCommand.self,
         ],
         defaultSubcommand: Show.self
     )
@@ -146,7 +147,7 @@ struct Policy: AsyncParsableCommand {
             do {
                 revisions = try PolicyListRun.load(home: home, workspace: workspace, repo: repo)
             } catch {
-                try ctx.failError("invalid policy file")
+                try ctx.fail(PolicyRollbackRun.failure(error, revision: 0, repo: repo, command: "policy list"))
             }
             let text: String
             if ctx.explicitRobot {
@@ -339,6 +340,7 @@ struct Policy: AsyncParsableCommand {
                 } catch TypedRuleStoreError.documentTooLarge {
                     try CommandContext.failError("refused: \(PolicySaveRefusal.tooLarge)")
                 } catch {
+                    try PolicyLogRefusal.stop(on: error)
                     try CommandContext.failError("write failed")
                 }
                 try await PolicyLoadWait.confirm(

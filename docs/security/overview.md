@@ -838,9 +838,8 @@ a hook call can reach ends in the call running
 
 No remote model is called. The judge is a local CoreML model **[C23]**.
 On macOS 26 with Apple's on-device Foundation Models available,
-`rv policy draft` and an action reviewer use that framework; elsewhere
-`rv policy draft` uses a local fallback compiler **[C185]**. The reviewer
-runner is referenced only by tests (not verified further). No update check was found in the sources.
+`rv policy draft` uses that framework; elsewhere it uses a local
+fallback compiler **[C185]**. No update check was found in the sources.
 
 ### What is logged
 
@@ -1219,7 +1218,7 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C182 | Sources/RVHistory/AuditLedger.swift:15-23; Sources/RVHistory/AuditCursor.swift:49; Sources/RVHistory/AuditOCSF.swift:49; Sources/RVCLI/Commands/AuditForward.swift:141 |
 | C183 | Sources/RVCLI/Commands/AuditForward.swift:49-71; Sources/RVCLI/Commands/AuditForward.swift:174-176; Sources/RVCLI/Commands/AuditForward.swift:194-201; Sources/RVCLI/Commands/AuditForward.swift:343-363 |
 | C184 | install.sh:71; install.sh:545 |
-| C185 | Sources/RVPolicy/FoundationModelsActionReviewer.swift:131-138; Sources/RVPolicy/FoundationModelsEnglishCompiler.swift:173-180; Sources/RVCLI/Commands/PolicyDraftCommand.swift:35; Sources/RVPolicy/EnglishCompileChain.swift:3-22 |
+| C185 | Sources/RVPolicy/FoundationModelsEnglishCompiler.swift:173-180; Sources/RVCLI/Commands/PolicyDraftCommand.swift:35; Sources/RVPolicy/EnglishCompileChain.swift:3-22 |
 | C186 | Sources/RVSecrets/SecretGateway.swift:796; Sources/RVSecrets/URLSessionStreamingTransport.swift:590 |
 | C187 | Sources/RVMCP/MCPApprovalKey.swift:46-49; Sources/RVMCPCustodianCore/ApprovalKeychain.swift:261-271; Sources/RVMCPCustodianCore/ApprovalKeychain.swift:488 |
 | C188 | Sources/RVMCPCustodianCore/ApprovalKeychain.swift:544-549 |

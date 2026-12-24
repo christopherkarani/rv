@@ -213,7 +213,7 @@ enum BoxDoneRender {
 
     static func notTheBox(_ project: String) -> String {
         "  \(Glyph.stopped.rawValue) \(DisplayedText.field(project)) isn't the box rv opened there, so rv changed nothing.\n"
-            + "  \(Glyph.next.rawValue) rv workspace status\n"
+            + "  \(Glyph.next.rawValue) see your boxes: rv box list\n"
     }
 
     /// Work a stopped `rv box done` already set aside.
@@ -251,7 +251,7 @@ enum BoxDoneRender {
         var text = "  \(Glyph.stopped.rawValue) Nothing came home: \(refusal.reason)\n"
         let dropped = trash.map { "  Dropped work is in \(DisplayedText.field($0.path)).\n" } ?? ""
         guard let image = refusal.retainedImage.map(DisplayedText.field) else {
-            return text + dropped + "  \(Glyph.next.rawValue) see where the box stands: rv workspace status\n"
+            return text + dropped + "  \(Glyph.next.rawValue) see where the box stands: rv box list\n"
         }
         text += "  The box is closed, and your project is as it was outside it. The box's work is in a disk image: \(image)\n"
             + "  It sits in the temporary folder, which macOS may clean, so copy out what you need soon.\n"

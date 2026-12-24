@@ -22,7 +22,6 @@ enum BoxStartFailure {
 
     static let doctor = "rv doctor"
     private static let leftovers = "clear what it left: rv box tidy"
-    private static let status = "rv workspace status"
 
     /// The trust-pin refusal (v4 Contained). `rv repair` does not exist
     /// yet, so the fix is `rv doctor`, which names the root-owned step.
@@ -67,10 +66,10 @@ enum BoxStartFailure {
         Entry(prefix: "the workspace host was refused", refusal: trustPin),
         Entry(prefix: "the workspace host this start launched is still mounting or recovering", refusal: BoxRefusal(
             mark: .setup, why: "The box is still starting in the background.",
-            fix: "run rv box again once it is ready: rv workspace status")),
+            fix: "run rv box again once it is ready: rv box list")),
         Entry(prefix: "the workspace host is still mounting or recovering", refusal: BoxRefusal(
             mark: .setup, why: "The box is still starting in the background.",
-            fix: "run rv box again once it is ready: rv workspace status")),
+            fix: "run rv box again once it is ready: rv box list")),
         Entry(prefix: "the workspace host did not answer", refusal: BoxRefusal(
             why: "The box helper started but never answered, so rv stopped it.", fix: leftovers)),
         Entry(prefix: "workspace host did not become ready and was stopped", refusal: BoxRefusal(
@@ -78,7 +77,7 @@ enum BoxStartFailure {
         Entry(prefix: "workspace host did not become ready in time; the host this start launched was stopped",
               refusal: BoxRefusal(why: "The box took too long to start, so rv stopped it.", fix: leftovers)),
         Entry(prefix: "workspace host did not become ready", refusal: BoxRefusal(
-            why: "The box is taking longer than usual to start.", fix: "check on it: rv workspace status")),
+            why: "The box is taking longer than usual to start.", fix: "check on it: rv box list")),
         Entry(prefix: "workspace host executable is missing", refusal: BoxRefusal(
             why: "The box helper (rv-workspace-host) is missing from this install.", fix: "reinstall rv, then: rv doctor")),
         Entry(prefix: "workspace host failed to start", refusal: BoxRefusal(
@@ -92,23 +91,30 @@ enum BoxStartFailure {
         Entry(prefix: "home directory cannot be a workspace root", refusal: BoxRefusal(
             why: "Your home folder can't be a box: the box could read all of it.", fix: BoxPlan.elsewhere)),
         Entry(prefix: "workspace host is not reachable", refusal: BoxRefusal(
-            why: "The box helper started but rv can't reach it.", fix: "check on it: rv workspace status")),
+            why: "The box helper started but rv can't reach it.", fix: "check on it: rv box list")),
         Entry(prefix: "stale endpoint", refusal: BoxRefusal(
-            why: "The box helper's address is out of date.", fix: "check again: rv workspace status")),
+            why: "The box helper's address is out of date.", fix: "check again: rv box list")),
 
         // Recovery the box needs before it can open again.
         Entry(prefix: "recovery blocked: publicationConflict", refusal: BoxRefusal(
             why: "This box's last changes clash with the project and were kept apart.",
-            fix: "see both copies: rv workspace status")),
+            fix: "see it: rv box list")),
         Entry(prefix: "recovery blocked: missingVolume", refusal: BoxRefusal(
-            why: "This box's volume is gone after a logout or restart, but its last changes are kept in a disk image.",
-            fix: "restore the project and keep that image: rv workspace abandon")),
+            why: "This box lost its disk in a logout or restart. Its last changes are safe in a disk image.",
+            fix: "put the folder back and keep that image: rv box close")),
+        // rv lost track of which run owned the box (its host died without
+        // an end, 22 Dec 2026, ~/rv_test). Once no box helper serves the
+        // folder, closing it puts the person's files back and keeps the
+        // box's copy as a disk image (`WorkspaceRecovery.abandon`).
+        Entry(prefix: "recovery blocked: ambiguousOwnership", refusal: BoxRefusal(
+            why: "rv lost track of this box's last session. Your files are safe, and so is the box's copy.",
+            fix: "put your files back and keep the box's copy as a disk image: rv box close")),
         Entry(prefix: "recovery blocked", refusal: BoxRefusal(
             why: "This box's last session can't be recovered safely, so rv left both copies alone.",
-            fix: "see why: rv workspace status")),
+            fix: "see what rv found: rv doctor")),
         Entry(prefix: "workspace recovery is required", refusal: BoxRefusal(
             why: "This box's last session never finished and must be recovered first.",
-            fix: "see what it needs: rv workspace status")),
+            fix: "see it: rv box list")),
 
         // Launch (`WorkspaceCommandRun.text(WorkspaceClientFailure)`).
         // rv writes the box's profile on every start, so a profile that
@@ -121,20 +127,20 @@ enum BoxStartFailure {
             fix: "see your keys: rv keys")),
         Entry(prefix: "incompatible workspace protocol", refusal: BoxRefusal(
             why: "The running box helper is from another rv version.",
-            fix: "close it, then run rv box again: rv workspace close")),
+            fix: "close it, then run rv box again: rv box close")),
         Entry(prefix: "unauthorized workspace client", refusal: trustPin),
         Entry(prefix: "workspace is closing", refusal: BoxRefusal(
-            mark: .setup, why: "This box is closing.", fix: "run rv box again in a moment: rv workspace status")),
+            mark: .setup, why: "This box is closing.", fix: "run rv box again in a moment: rv box list")),
         Entry(prefix: "workspace is closed", refusal: BoxRefusal(
-            mark: .setup, why: "This box just closed.", fix: "run rv box again in a moment: rv workspace status")),
+            mark: .setup, why: "This box just closed.", fix: "run rv box again in a moment: rv box list")),
         Entry(prefix: "workspace runtime limit reached", refusal: BoxRefusal(
             why: "This box already runs as many agents as it can.", fix: "see what runs there: rv box list")),
         Entry(prefix: "workspace host client queue is overloaded", refusal: BoxRefusal(
-            why: "The box helper is too busy to take this start.", fix: "run rv box again in a moment: rv workspace status")),
+            why: "The box helper is too busy to take this start.", fix: "run rv box again in a moment: rv box list")),
         Entry(prefix: "workspace host timed out", refusal: BoxRefusal(
-            why: "The box helper did not answer in time.", fix: "check on it: rv workspace status")),
+            why: "The box helper did not answer in time.", fix: "check on it: rv box list")),
         Entry(prefix: "workspace host disconnected", refusal: BoxRefusal(
-            why: "The box helper hung up while the box was starting.", fix: "check on it: rv workspace status")),
+            why: "The box helper hung up while the box was starting.", fix: "check on it: rv box list")),
         Entry(prefix: "workspace host rejected the request", refusal: BoxRefusal(
             why: "The box helper did not understand this start.", fix: doctor)),
         Entry(prefix: "invalid workspace request", refusal: BoxRefusal(
@@ -158,13 +164,13 @@ enum BoxStartFailure {
             why: "This box already runs an agent that was started with an owner review, and rv box can't attach to it.",
             fix: "see what runs there: rv box list")),
         Entry(prefix: "runtime teardown failed", refusal: BoxRefusal(
-            why: "An earlier agent in this box did not stop cleanly.", fix: "check on it: rv workspace status")),
+            why: "An earlier agent in this box did not stop cleanly.", fix: "check on it: rv box list")),
         Entry(prefix: "runtime not found", refusal: BoxRefusal(
             why: "The agent quit before its terminal opened.", fix: "run rv box again; if it repeats: rv doctor")),
         Entry(prefix: "runtime has no terminal", refusal: BoxRefusal(
             why: "The agent started without a terminal.", fix: "run rv box again; if it repeats: rv doctor")),
         Entry(prefix: "terminal input is owned by another client", refusal: BoxRefusal(
-            why: "Another window is already typing into this box.", fix: "use that window, or close it: rv workspace close")),
+            why: "Another window is already typing into this box.", fix: "use that window, or close it: rv box close")),
         Entry(prefix: "terminal subscriber limit reached", refusal: BoxRefusal(
             why: "Too many windows are watching this box.", fix: "close one, then run rv box again: rv box list")),
         Entry(prefix: "terminal input was partially written", refusal: BoxRefusal(

@@ -30,8 +30,6 @@ Sources/RVPolicy/ManagedPolicy.swift 3 | managed MCP default with no rule (unkno
 Sources/RVPolicy/PlainEnglishRuleCompiler+Preview.swift 1 | checks a model's verdict against allow cue words; not a verdict
 Sources/RVPolicy/PlainEnglishRuleCompiler.swift 1 | compiles the owner's own allow rule
 Sources/RVPolicy/PolicyWorkspace.swift 1 | changeLiveRule refuses to remove an owner allow rule (returns nil, writes nothing); matches a verdict, never produces one
-Sources/RVPolicy/RulePinStore.swift 1 | the polarity of a rule the owner pinned
-Sources/RVPolicy/ShadowReviewRunner.swift 1 | hardAllow stays allow live; shadow review output cannot change it
 Sources/RVService/JudgePoolPort.swift 1 | enumeration of judge actions; not a verdict
 Sources/RVService/PackProbe.swift 1 | label for a pack's own allow example in a probe failure; not a verdict
 Sources/RVTUI/PacksRenderer.swift 1 | UI emphasis colour for an enabled pack; not a verdict

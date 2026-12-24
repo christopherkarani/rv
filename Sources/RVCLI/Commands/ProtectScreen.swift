@@ -197,6 +197,7 @@ enum ProtectRuleFlow {
             try ConfigChangeRefusal.fail(command: command, unrecorded)
         } catch {
             steps.abandon()
+            try PolicyLogRefusal.stop(on: error)
             try CommandContext.fail(ink.error("The policy file can't be written. Nothing changed.", commands: ["rv doctor"]))
         }
         let saved: PolicyDocumentRule
@@ -301,6 +302,7 @@ enum ProtectRuleFlow {
             try ConfigChangeRefusal.fail(command: command, unrecorded)
         } catch {
             steps.abandon()
+            try PolicyLogRefusal.stop(on: error)
             try CommandContext.fail(ink.error("The policy file can't be written. Nothing changed.", commands: ["rv doctor"]))
         }
         guard removed != nil else {

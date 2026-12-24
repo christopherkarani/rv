@@ -609,11 +609,11 @@ struct BoxPlanTests {
         #expect(BoxPlan.hostRefusal(trustText).text
             == "✕ Boxes can't open on this Mac: the box helper's trust pin doesn't match this rv.\n  > see the fix (it needs an administrator): rv doctor\n")
         #expect(BoxPlan.hostRefusal(WorkspaceCommandRun.hostNotReachableText).text
-            == "✕ The box helper started but rv can't reach it.\n  > check on it: rv workspace status\n")
+            == "✕ The box helper started but rv can't reach it.\n  > check on it: rv box list\n")
         #expect(BoxPlan.hostRefusal(timedOutText).text
-            == "✕ The box is taking longer than usual to start.\n  > check on it: rv workspace status\n")
+            == "✕ The box is taking longer than usual to start.\n  > check on it: rv box list\n")
         #expect(BoxPlan.hostRefusal(startingText).text
-            == "◐ The box is still starting in the background.\n  > run rv box again once it is ready: rv workspace status\n")
+            == "◐ The box is still starting in the background.\n  > run rv box again once it is ready: rv box list\n")
         #expect(BoxPlan.hostRefusal("runtime resource profile 'main' is unavailable for this project").text
             == "✕ The settings rv keeps for this folder's box are out of date.\n  > run rv box again; if it repeats: rv doctor\n")
     }

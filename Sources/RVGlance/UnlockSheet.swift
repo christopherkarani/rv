@@ -76,8 +76,8 @@ public struct UnlockSheet: Sendable, Equatable {
 
     public init(_ item: UIUnlockItemDTO, challengeID: UUID? = nil, now: Date) {
         let agent = item.host?.rawValue ?? "the agent"
-        // The words are worked out here from the code, the way `rv wait`
-        // works them out, never taken from the reply.
+        // The words are worked out here from the code, never
+        // taken from the reply.
         let code = AllowOnceUnlockCode(validating: item.code)
         let words = code.map(CheckWords.line(for:)) ?? "unavailable"
         codeHash = item.codeHash
