@@ -242,7 +242,7 @@ def run_row(row: dict, here: str, values: dict, out: Path) -> dict:
         datetime.datetime.now().astimezone().isoformat(timespec="seconds"), platform.platform())
     try:
         # A proof has its own time limit, so it must not spend it in the build queue.
-        env = {"RV_BUILD_SLOTS": "0", **os.environ, **extra}
+        env = {**os.environ, "RV_BUILD_SLOTS": "0", **extra}
         result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, env=env,
                                 timeout=proof.get("timeout", 900), stdin=subprocess.DEVNULL)
         text, code = result.stdout + result.stderr, result.returncode
