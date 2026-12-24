@@ -223,8 +223,11 @@ pub struct KeptFile {
     pub was_at: PathBuf,
     /// What it was.
     pub kind: Kind,
-    /// How many files and links it holds, itself included.
+    /// How many files, links and folders were kept, itself included.
     pub entries: u64,
+    /// How many of them are folders.
+    #[serde(default)]
+    pub folders: u64,
     /// Set for Git's own notes about a merge or rebase in progress: the
     /// place in [`Copy::git`] they belong to.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -164,9 +164,10 @@ enum Pending {
 #[derive(Default)]
 struct Scan {
     pending: Option<Pending>,
-    /// The words of this command so far, so that `-p` is read by the program
-    /// it belongs to: `docker exec db mysql -pX`, `sh -c "mysql -pX"`.
-    words: Vec<String>,
+    /// Which of [`TELLING`] this command holds so far, so that `-p` is read by
+    /// the program it belongs to: `docker exec db mysql -pX`, `sh -c "mysql
+    /// -pX"`.
+    words: Vec<&'static str>,
     /// The word before this one, as it was written. `Bearer` makes the next
     /// one a secret.
     previous: String,
@@ -176,6 +177,8 @@ struct Scan {
 
 const SEPARATORS: [&str; 5] = ["&&", "||", ";", "|", "&"];
 const USER_FLAGS: [&str; 4] = ["-u", "--user", "-U", "--proxy-user"];
+/// Words that change how a later one is read, with those of [`MYSQL`].
+const TELLING: [&str; 6] = ["configure", "docker", "login", "podman", "redis-cli", "sshpass"];
 const MYSQL: [&str; 9] = [
     "mysql",
     "mysqldump",
@@ -235,7 +238,9 @@ impl Scan {
         if self.has(&["configure"]) && is_secret_name(quoted.body) {
             self.pending = Some(Pending::Value);
         }
-        self.words.push(quoted.body.rsplit('/').next().unwrap_or("").to_owned());
+        let name = quoted.body.rsplit('/').next().unwrap_or("");
+        let telling = TELLING.iter().chain(&MYSQL).find(|word| **word == name);
+        self.words.extend(telling.filter(|word| !self.has(&[**word])));
         if word.ends_with([';', '|']) || word.ends_with("&&") {
             self.words.clear();
         }
@@ -243,7 +248,7 @@ impl Scan {
     }
 
     fn has(&self, any: &[&str]) -> bool {
-        self.words.iter().any(|word| any.contains(&word.as_str()))
+        self.words.iter().any(|word| any.contains(word))
     }
 
     fn hide(&mut self, quoted: &Quoted<'_>) -> String {

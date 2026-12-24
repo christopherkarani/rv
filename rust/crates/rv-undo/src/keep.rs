@@ -315,7 +315,7 @@ impl Keeping {
             Kind::File
         };
         let of = self.files.len();
-        self.files.push(KeptFile { was_at: path.clone(), kind, entries: 0, of_git });
+        self.files.push(KeptFile { was_at: path.clone(), kind, entries: 0, folders: 0, of_git });
         self.seen.insert(path.clone());
         if kind == Kind::Folder {
             self.whole.insert(path.clone());
@@ -371,6 +371,7 @@ impl Keeping {
                 was_at: path,
                 kind: Kind::Nothing,
                 entries: 1,
+                folders: 0,
                 of_git: None,
             });
             self.write(&Item { of, at: PathBuf::new(), is })?;
@@ -390,13 +391,20 @@ impl Keeping {
     ) -> Result<usize> {
         let of = of.unwrap_or_else(|| {
             let was_at = was_at.to_owned();
-            self.files.push(KeptFile { was_at, kind: Kind::Nothing, entries: 0, of_git });
+            self.files.push(KeptFile {
+                was_at,
+                kind: Kind::Nothing,
+                entries: 0,
+                folders: 0,
+                of_git,
+            });
             self.files.len() - 1
         });
         if let Some(file) = self.files.get_mut(of)
             && matches!(is, Is::Folder { .. })
         {
             file.kind = Kind::Folder;
+            file.folders += 1;
         }
         self.count(of);
         self.write(&Item { of, at: at.to_owned(), is })?;
@@ -516,6 +524,9 @@ impl Keeping {
                 is: Is::Folder { looks: Looks::of(&path, &meta) },
             })?;
             self.count(of);
+            if let Some(file) = self.files.get_mut(of) {
+                file.folders += 1;
+            }
             for entry in entries.flatten() {
                 let (path, name): (PathBuf, OsString) = (entry.path(), entry.file_name());
                 let Ok(meta) = entry.metadata() else { continue };

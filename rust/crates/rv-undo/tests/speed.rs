@@ -31,7 +31,10 @@ fn twenty_thousand_small_files_are_kept_in_time() {
     let (time, copy) = best.min_by_key(|(time, _)| *time).unwrap();
     eprintln!("20,000 files, {} MB: kept in {time:?}", copy.bytes >> 20);
     assert_eq!(copy.missing, Vec::<String>::new());
-    assert_eq!(copy.files.iter().map(|f| f.entries).sum::<u64>(), 20_201);
+    assert_eq!(
+        copy.files.iter().map(|f| (f.entries, f.folders)).collect::<Vec<_>>(),
+        [(20_201, 201)]
+    );
     assert!(time < Duration::from_secs(2), "{time:?}");
     world.run("rm -rf many");
     let start = Instant::now();

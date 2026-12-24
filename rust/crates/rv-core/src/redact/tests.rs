@@ -409,9 +409,9 @@ fn longest_common(text: &str, key: &str) -> usize {
 
 #[test]
 fn nearly_all_random_keys_are_hidden() {
-    for length in [20, 24, 32, 40, 64] {
+    for length in [20, 24, 32, 40, 64, 344, 2_000] {
         let mut random = Seeded(length as u64);
-        let trials = 2_000;
+        let trials = if length > 100 { 100 } else { 2_000 };
         let hidden = (0..trials)
             .filter(|_| {
                 let key = random.string(length, LETTERS);
@@ -468,12 +468,29 @@ fn any_text_is_read_without_harm() {
         // again when a log is read back.
         assert!(command(&once).len() <= once.len() + 64, "{text:?}");
     }
-    // The longest command the guard reads takes no time to speak of.
-    let start = std::time::Instant::now();
-    for text in
-        ["a".repeat(65_536), "\"".repeat(65_536), "a=b?token=".repeat(6_000), "://".repeat(20_000)]
-    {
-        let _ = command(&text);
+    // Twice as much text takes about twice as long: an agent that waits too
+    // long for the hook runs the command.
+    for piece in [
+        "a",
+        "\"",
+        "a=b?token=",
+        "://",
+        "word ",
+        "-x ",
+        "-p ",
+        "mysql ",
+        "TOKEN=abc ",
+        "aB1",
+        "{\"a\":",
+        "x = f(a, b)\n",
+        "eyJ/",
+        "sk-a",
+        "' ",
+        "-H ",
+        "a@b:c ",
+    ] {
+        let start = std::time::Instant::now();
+        let _ = command(&piece.repeat(300_000 / piece.len()));
+        assert!(start.elapsed().as_secs() < 3, "{piece:?} takes {:?}", start.elapsed());
     }
-    assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
 }

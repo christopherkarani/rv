@@ -153,16 +153,20 @@ fn looks_like_key(run: &[u8]) -> bool {
     has(u8::is_ascii_uppercase) && has(u8::is_ascii_lowercase) && is_varied(run) && !is_words(run)
 }
 
-/// About as varied as random letters of this length are.
+/// About as varied as random letters of this length are. There are only 62
+/// different ones, so past 128 letters nothing gets more varied.
 #[allow(clippy::cast_precision_loss, reason = "lengths of words")]
 fn is_varied(run: &[u8]) -> bool {
     let length = run.len() as f64;
-    let bits: f64 = (0..=u8::MAX)
-        .map(|byte| run.iter().filter(|b| **b == byte).count() as f64 / length)
-        .filter(|share| *share > 0.0)
-        .map(|share| -share * share.log2())
-        .sum();
-    bits >= 0.72 * length.log2()
+    let mut counts = [0_usize; 256];
+    for byte in run {
+        if let Some(count) = counts.get_mut(usize::from(*byte)) {
+            *count += 1;
+        }
+    }
+    let shares = counts.iter().filter(|count| **count > 0).map(|count| *count as f64 / length);
+    let bits: f64 = shares.map(|share| -share * share.log2()).sum();
+    bits >= 0.72 * length.min(128.0).log2()
 }
 
 /// Whether more than half of it reads like words, as in
