@@ -33,7 +33,10 @@ struct BoxCopySecretMaskTests {
         // rv knows OpenAI's gateway, so the swap can be registered.
         #expect(openai.gateway?.upstream.hasPrefix("https://api.openai.com") == true)
         #expect(manifest.swaps.first { $0.name == "STRIPE_WEBHOOK_SECRET" }?.gateway == nil)
-        #expect(manifest.unmask(env) == Self.env)
+        let unmasked = manifest.swaps.reduce(env) {
+            $0.replacingOccurrences(of: $1.placeholder.text, with: $1.value)
+        }
+        #expect(unmasked == Self.env)
         #expect(manifest.summary?.contains("in the box copy (.env)") == true)
         #expect(manifest.summary?.contains("non-HTTPS") == true)
     }

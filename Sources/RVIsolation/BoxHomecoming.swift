@@ -198,11 +198,6 @@ public struct BoxHomePlan: Equatable, Sendable {
     public var steps: [BoxHomeStep]
     public var keptFiles: Int
     public var droppedFiles: Int
-
-    /// Files whose box version goes to the trash.
-    public var trashed: Int {
-        steps.filter { if case .trash = $0 { true } else { false } }.count
-    }
 }
 
 /// The functional core of `rv box done`: what changed, how it groups, and

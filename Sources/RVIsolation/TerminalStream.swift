@@ -148,35 +148,6 @@ func terminalWriteOutcome(written: Int, hardFailure: Bool) -> TerminalWriteOutco
     return .failed
 }
 
-enum TerminalClientAdmit: Equatable, Sendable {
-    case accept(queued: Int)
-    case overflow
-}
-
-enum ClientTerminalFramePlan: Equatable, Sendable {
-    case store(queued: Int)
-    case overflow
-}
-
-/// A frame that does not fit becomes one overflow notice. Weight 0 still fits.
-func planClientTerminalFrame(queued: Int, incoming: Int, limit: Int) -> ClientTerminalFramePlan {
-    switch admitClientTerminalBytes(queued: queued, incoming: incoming, limit: limit) {
-    case .accept(let sum):
-        return .store(queued: sum)
-    case .overflow:
-        return .overflow
-    }
-}
-
-/// The client keeps at most one replay plus one subscriber queue. The frame
-/// that does not fit is an overflow, not a dropped stream failure.
-func admitClientTerminalBytes(queued: Int, incoming: Int, limit: Int) -> TerminalClientAdmit {
-    guard incoming >= 0, limit > 0, queued >= 0 else { return .overflow }
-    let (sum, overflowed) = queued.addingReportingOverflow(incoming)
-    if overflowed || sum > limit { return .overflow }
-    return .accept(queued: sum)
-}
-
 enum TerminalBytesCodec {
     static func encode(_ data: Data) -> String {
         data.base64EncodedString()
