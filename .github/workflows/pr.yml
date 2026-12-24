@@ -340,11 +340,11 @@ jobs:
       # Main only, whatever the tests said: the build is still good to
       # restore.
       - name: Record file times of the built sources (main)
-        if: ${{ !cancelled() && (github.event_name == 'push' || github.head_ref == 'claude/project-thread-b7snsk') }}
+        if: ${{ !cancelled() && github.event_name == 'push' }}
         run: Scripts/ci-source-mtimes.py save .build/source-mtimes.json
 
       - name: Save SwiftPM build
-        if: ${{ !cancelled() && (github.event_name == 'push' || github.head_ref == 'claude/project-thread-b7snsk') }}
+        if: ${{ !cancelled() && github.event_name == 'push' }}
         uses: actions/cache/save@v4
         with:
           path: |
@@ -633,12 +633,14 @@ jobs:
       # Timing-sensitive tests (Scripts/ci-timing-tests.txt) are skipped
       # here and run in the non-blocking step below. A failed test gets one
       # more run alone (Scripts/ci-retry-failed.py).
-      # Eight tests at a time, as in macos-full.yml: Swift Testing starts every
-      # test of a product at once, and a deadline then waits behind them all.
+      # Eight tests at a time on a hosted Mac's three cores, as in
+      # macos-full.yml. Not on the self-hosted one: it has cores to spare,
+      # and eight at a time took twice as long there.
       - name: Darwin Swift (XPC / CLI)
-        env:
-          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "8"
         run: |
+          if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
+            export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=8
+          fi
           set -o pipefail
           skip="injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof|$(Scripts/ci-timing-tests.sh pattern)"
           failed=''

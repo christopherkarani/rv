@@ -324,7 +324,10 @@ struct HookAdmissionTests {
         let waiting = Task { await gate.enter(until: Self.far) }
         while gate.load.waiting < 1 { await Task.yield() }
         clock.withLock { $0 = $0.advanced(by: .seconds(3)) }
-        #expect(gate.load.running == 1) // reading the load reclaims and hands over
+        // Reading the load reclaims and hands over. A call counts as waiting
+        // a moment before it is parked; it then takes the slot as it parks.
+        while gate.load.running < 1 { await Task.yield() }
+        #expect(gate.abandoned == 1)
         let lease = try #require(await waiting.value.lease)
         gate.release(lease)
         #expect(gate.load.running == 0)
