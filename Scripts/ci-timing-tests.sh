@@ -9,14 +9,15 @@
 #   pattern  print the list as one regex, for `swift test --skip` in the
 #            blocking runs and `--filter` in the non-blocking one
 #   check    fail if a listed name is not a suite + function in Tests/
-#            (a free @Test function is listed as TestModule.function)
+#            (a free @Test function is listed as TestModule.function).
+#            RV_TEST_LIST=Scripts/good-tests.txt checks that list instead.
 #   run      run COMMAND (a `swift test --filter "$(... pattern)"`) and
 #            always exit 0; a failure becomes a ::warning annotation and
 #            the failing tests are printed at the end of the step
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-LIST="$ROOT/Scripts/ci-timing-tests.txt"
+LIST="${RV_TEST_LIST:-$ROOT/Scripts/ci-timing-tests.txt}"
 
 names() {
   grep -Ev '^[[:space:]]*(#|$)' "$LIST" | sed 's/[[:space:]]*$//'
@@ -43,7 +44,7 @@ case "${1:-}" in
         files="$(grep -rlE "(struct|class|enum|extension) $suite\b" "$ROOT/Tests" 2>/dev/null)"
       fi
       if [[ -z "$files" ]] || ! grep -qE "func $test\b" $files; then
-        printf 'ci-timing-tests: %s is listed but not found in Tests/ (renamed or removed? update Scripts/ci-timing-tests.txt)\n' "$name" >&2
+        printf 'ci-timing-tests: %s is listed but not found in Tests/ (renamed or removed? update %s)\n' "$name" "$LIST" >&2
         status=1
       fi
     done < <(names)

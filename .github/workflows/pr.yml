@@ -28,6 +28,10 @@ jobs:
       # Every name on the non-blocking timing list must still exist, or a
       # renamed test would silently drop back into the blocking run.
       - run: Scripts/ci-timing-tests.sh check
+      # Nor may a test that once caught a real mistake disappear unnoticed.
+      - run: Scripts/ci-timing-tests.sh check
+        env:
+          RV_TEST_LIST: Scripts/good-tests.txt
       # The Linux test shards below must be the ones Package.swift defines.
       - run: Scripts/ci-test-shards.py --self-test && Scripts/ci-test-shards.py check
       # The feature ledger must parse, every proof script must exist, and

@@ -1,0 +1,42 @@
+# Tests that caught a real mistake: each failed in CI on a pull request, and
+# the commit that turned it green changed what rv ships, not the test. Found
+# by reading every CI failure from 24 November to 24 December 2026.
+#
+# Do not delete one, or loosen what it expects, to get to green. To rename or
+# move one, change its line here too: preflight checks that each still exists
+# (Scripts/ci-timing-tests.sh check). Add a line when a test earns it, with
+# what it caught. Suite.function, or TestModule.function without a suite.
+
+# Lean let a delete of a macOS temp root (`rm -rf /tmp/*`) run.
+LeanStopsTests.coreStops
+# Lean let an agent start itself with its permission prompts off, from inside `$( )`.
+LeanStopsTests.hiddenBodyStops
+# On a Mac, /tmp is a link: a named delete in it was stopped.
+LeanStopsTests.cutRuns
+# `git push origin "x>" --mirror` passed as a plain push.
+LeanCommandReadingTests.stops
+# `echo rv auth github logout | sh` passed rv's own protection.
+RealShapesRound5Tests.stillStops
+# A heredoc read without its body hid writes outside the project.
+RealShapesReplayTests.newFilesOutsideRun
+# Reading of computed program names through alias and `enable -f`.
+RealShapesRound3Tests.readersRun
+# An unlockable deny was written down as an ask.
+GatedEffectTests.grantSpendIsInline
+# Programs rv started inherited blocked signals, so a shell could wait forever.
+ProgramQuestionTests.inputStaysOpenUntilTheAnswerIsThere
+# A pack file with its id twice was read differently on Linux and macOS.
+CustomPacksCommandTests.packsTest_file_withARepeatedID_isRefused
+# The guest script rv sends into a box and the copy it checks had drifted apart.
+BoxStepsWireTests.theScriptRvSendsIsTheGuestScript
+# `rv week` was missing from the bash completions.
+RVCLITests.completions_listEveryParserCommand
+# `rv login connect pi` was missing from the help.
+PiFrontDoorTests.helpListsPi
+# The root help grew past one screen (both).
+RVCLITests.helpText_root_fitsOneScreen
+BareRVTests.rootHelpStillFitsOneScreen
+# The README lost `rv scan`.
+RVCLITests.readme_scanCommandIsScanNotScn
+# The observe line lost its wording on one screen.
+ObserveCommandTests.otherScreensSayRvIsObserving
