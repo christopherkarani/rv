@@ -72,7 +72,10 @@ pub(super) fn started(run: &Run) -> Option<Started> {
         .collect();
     let first = words.first()?;
     let from = |at: usize| words.get(at..).unwrap_or(&[]).to_vec();
-    if let Some(tool) = by_path(first) {
+    // The reader may have taken `npx -y` off already.
+    let is_package = run.under.last().is_some_and(|wrapper| RUNNERS.contains(&&**wrapper));
+    let tool = if is_package { by_package(first) } else { None };
+    if let Some(tool) = tool.or_else(|| by_path(first)) {
         return Some(Started { tool, args: from(1) });
     }
     if !starts_others(&base(first).to_ascii_lowercase()) {

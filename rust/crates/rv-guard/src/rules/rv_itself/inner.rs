@@ -106,6 +106,10 @@ fn texts(run: &Run) -> Vec<String> {
                 .extend(args.iter().map(|w| unescaped(&w.text)).filter(|text| text.contains('\n')));
         }
     }
+    if program == "screen" || run.under.iter().any(|wrapper| wrapper == "screen") {
+        // `screen -X stuff 'rv2 uninstall\n'`: screen makes the line break.
+        found.extend(args.iter().map(|w| unescaped(&w.text)).filter(|text| text.contains('\n')));
+    }
     if matches!(program, "osascript" | "gdb" | "expect") {
         found.extend(args.iter().flat_map(|w| tools::strings(&w.text)));
         found.extend(

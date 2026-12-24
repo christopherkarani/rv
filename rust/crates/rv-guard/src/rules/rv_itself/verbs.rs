@@ -98,15 +98,18 @@ pub(super) fn weakens(run: &Run) -> Option<String> {
     let args = run.args();
     let texts: Vec<&str> = args.iter().map(|w| w.text.trim()).collect();
     let first = run.words.first();
+    const ON_A_TERMINAL: [&str; 4] = ["script", "expect", "tmux", "screen"];
     if first.is_some_and(words::is_rv) && !starts_something(&texts) {
-        return command(&texts);
+        let is_shown = run.under.iter().any(|wrapper| ON_A_TERMINAL.contains(&&**wrapper));
+        let is_menu = texts.is_empty() && is_shown;
+        return if is_menu { Some(String::new()) } else { command(&texts) };
     }
     if !(words::starts_others(run.program()) || first.is_some_and(words::is_rv)) {
         return None;
     }
     // `tmux new rv uninstall`, `rv run -- rv uninstall`, `chrt 10 rv …`: what
     // comes after a program that may start another one.
-    let on_a_terminal = matches!(run.program(), "script" | "expect" | "tmux" | "screen");
+    let on_a_terminal = ON_A_TERMINAL.contains(&run.program());
     args.iter().enumerate().filter(|(_, word)| words::is_rv(word)).find_map(|(at, _)| {
         let rest = texts.get(at + 1..).unwrap_or(&[]);
         // The Swift rv alone opens a menu that can turn it off.

@@ -261,6 +261,11 @@ fn a_link_is_the_file_it_leads_to() {
     for command in ["echo x > notes/config.json", "rm notes/bin/rv", "echo x > plain.json"] {
         assert_eq!(world.shell(command), ["rv:own-files"], "{command}");
     }
+    // This takes the link away, and nothing else.
+    for command in ["rm notes", "rm -rf notes", "mv plain.json x.json", "rm readme.txt"] {
+        assert_eq!(world.shell(command), [""; 0], "{command}");
+    }
+    assert_eq!(world.shell("rm -rf notes/"), ["rv:own-files"]);
     assert_eq!(world.writes("plain.json"), ["rv:own-files"]);
     assert_eq!(world.writes("notes/new.json"), ["rv:own-files"]);
     assert_eq!(world.shell("cat readme.txt"), ["core.secrets:env"]);

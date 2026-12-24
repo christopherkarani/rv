@@ -38,11 +38,20 @@ pub(crate) struct Name {
 }
 
 impl Name {
-    /// A word of a command.
-    pub(crate) fn of_word(text: &str, run: &Run, call: &ToolCall, around: &Around) -> Self {
+    /// A word of a command, and whether that takes the file away.
+    pub(super) fn of_word(
+        text: &str,
+        goes: bool,
+        run: &Run,
+        call: &ToolCall,
+        around: &Around,
+    ) -> Self {
+        // `rm link/` goes for what the link leads to, `rm link` does not.
+        let goes = goes && !text.ends_with('/');
         let text = known_variables(text, around);
         if let Some(place) = places::of_word(&text, run, call, around) {
-            return Self::of_place(&place, around);
+            let looked_up = if goes { disk::itself(&place) } else { disk::file(&place) };
+            return Self::new(looked_up, around);
         }
         let parts: Vec<String> = split(Path::new(&text));
         let known = parts.iter().rposition(|p| p.contains(['$', '`', '…']));
@@ -53,7 +62,10 @@ impl Name {
 
     /// A full path.
     pub(crate) fn of_place(place: &Path, around: &Around) -> Self {
-        let (places, id) = disk::file(place);
+        Self::new(disk::file(place), around)
+    }
+
+    fn new((places, id): (Names, Option<Id>), around: &Around) -> Self {
         let homes = disk::folder(&around.home);
         let below = |parts: &Vec<String>| {
             homes.iter().find_map(|home| parts.strip_prefix(home.as_slice())).map(<[_]>::to_vec)

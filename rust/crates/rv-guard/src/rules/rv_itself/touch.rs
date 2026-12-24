@@ -5,7 +5,7 @@
 //! a list of programs. A program that is not in the tables may do anything
 //! ([`How::Unknown`]); each rule decides what that means for its place.
 
-use rv_core::ToolCall;
+use rv_core::{CallKind, ToolCall};
 use rv_shell::{RedirectKind, Run, Word};
 
 use super::spots::Name;
@@ -106,6 +106,11 @@ fn touches(run: &Run, call: &ToolCall, around: &Around) -> Vec<Touch> {
     }
     let from = found.0.len();
     programs::touches(run, call, around, &mut found);
+    if let CallKind::Shell(text) = &call.kind
+        && run.under.iter().any(|wrapper| matches!(&**wrapper, "docker" | "podman"))
+    {
+        mounts(text, &mut found);
+    }
     for patch in patches(run) {
         patched(patch, &mut found);
     }
@@ -117,13 +122,39 @@ fn touches(run: &Run, call: &ToolCall, around: &Around) -> Vec<Touch> {
         }
     }
     let named = |(text, how, deep): (String, How, bool)| Touch {
-        name: Name::of_word(&text, run, call, around),
+        name: Name::of_word(&text, how == How::Removes, run, call, around),
         text,
         how,
         deep,
     };
     // No rule minds a look at a name.
     found.0.into_iter().filter(|(_, how, _)| *how != How::Looks).map(named).collect()
+}
+
+/// The folders of this computer that a container gets. The reader follows
+/// `docker run … cmd` into the container and leaves its options behind, so
+/// they are looked up in the text.
+fn mounts(text: &str, found: &mut Touches) {
+    let mut words = text.split_whitespace().map(|word| word.replace(['"', '\''], ""));
+    while let Some(word) = words.next() {
+        let (option, value) = match word.split_once('=') {
+            Some((option, value)) => (option.to_owned(), Some(value.to_owned())),
+            None => (word, None),
+        };
+        if !matches!(&*option, "-v" | "--volume" | "--mount") {
+            continue;
+        }
+        let Some(value) = value.or_else(|| words.next()) else { break };
+        let source = if option == "--mount" {
+            let named = |part: &str| {
+                part.strip_prefix("source=").or(part.strip_prefix("src=")).map(str::to_owned)
+            };
+            value.split(',').find_map(named)
+        } else {
+            value.split(':').next().map(str::to_owned)
+        };
+        found.add(&source.unwrap_or_default(), How::Unknown, true);
+    }
 }
 
 /// The patches a command applies, when they are written out in it.

@@ -49,13 +49,24 @@ pub(super) fn file(place: &Path) -> (Names, Option<Id>) {
     file
 }
 
+/// The same for a file that goes. When it is a link, only the link goes, and
+/// what it leads to stays.
+pub(super) fn itself(place: &Path) -> (Names, Option<Id>) {
+    let is_link = std::fs::symlink_metadata(place).is_ok_and(|there| there.is_symlink());
+    if is_link { (in_its_folder(place), None) } else { file(place) }
+}
+
 fn look_up(place: &Path) -> (Names, Option<Id>) {
     let there = std::fs::symlink_metadata(place);
     if there.as_ref().is_ok_and(Metadata::is_symlink) {
         let names = distinct(split(place), split(&places::real(place)));
         return (names, std::fs::metadata(place).ok().map(|there| id_of(&there)));
     }
-    let names = match (place.parent(), split(place).last()) {
+    (in_its_folder(place), there.ok().map(|there| id_of(&there)))
+}
+
+fn in_its_folder(place: &Path) -> Names {
+    match (place.parent(), split(place).last()) {
         (Some(parent), Some(name)) => {
             let inside = |folder: &Vec<String>| {
                 let mut parts = folder.clone();
@@ -65,8 +76,7 @@ fn look_up(place: &Path) -> (Names, Option<Id>) {
             folder(parent).iter().map(inside).collect()
         }
         _ => folder(place),
-    };
-    (names, there.ok().map(|there| id_of(&there)))
+    }
 }
 
 /// Which file a place is.
