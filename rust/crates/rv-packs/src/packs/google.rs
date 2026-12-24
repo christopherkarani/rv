@@ -2,7 +2,8 @@
 
 use rv_shell::Word;
 
-use crate::{Grammar, Pack, Rule, Style, Tool, on, rule};
+use crate::sql::{Dialect, Loss, loses};
+use crate::{Call, Grammar, Pack, Rule, Style, Tool, on, rule};
 
 pub(crate) const PACK: Pack = Pack {
     id: "google",
@@ -35,16 +36,25 @@ const BQ: Grammar = Grammar::new(
     "--project_id= --location= --dataset_id= --job_id= --format= --api= --bigqueryrc= \
      --credential_file= --apilog= --trace= --max_rows_per_request= --headless -q|--quiet",
 )
-.commands(&[(
-    "rm",
-    "-d|--dataset -t|--table -r|--recursive -f|--force -j|--job -m|--model --transfer_config \
-     --reservation --capacity_commitment --reservation_assignment --reservation_group --routine \
-     --connection --migration_workflow --row_access_policy --target_table=",
-)]);
+.commands(&[
+    (
+        "rm",
+        "-d|--dataset -t|--table -r|--recursive -f|--force -j|--job -m|--model \
+         --transfer_config --reservation --capacity_commitment --reservation_assignment \
+         --reservation_group --routine --connection --migration_workflow --row_access_policy \
+         --target_table=",
+    ),
+    ("query", "--dry_run --destination_table= -n|--max_rows= --parameter= --label="),
+]);
 
 /// `gs://bucket/folder/**` and `gs://bucket/*`.
 fn is_everything(word: &Word) -> bool {
     word.text.ends_with("/**") || word.text.ends_with("/*")
+}
+
+fn drops(call: &Call) -> bool {
+    let does = |loss| call.words().iter().any(|word| loses(&word.text, Dialect::Mysql, loss));
+    does(Loss::Whole) || does(Loss::Rows)
 }
 
 const GONE_FOR_GOOD: &str = "https://cloud.google.com/storage/docs/gsutil/commands/rm \"Object \
@@ -243,6 +253,7 @@ const TABLES: &[Rule] =
              --migration_workflow|--row_access_policy",
             ),
             on("truncate"),
+            on("query").unless("--dry_run").when(drops),
         ])
         .instead("bq cp DATASET.TABLE DATASET.COPY", "keeps a copy first")
         .source(
@@ -253,5 +264,12 @@ const TABLES: &[Rule] =
             "bq rm -f -t shop.orders",
             "bq --project_id=my-app rm shop.orders",
             "bq truncate shop.orders",
+            "bq query --use_legacy_sql=false 'DROP TABLE shop.orders'",
         ])
-        .runs(&["bq ls shop", "bq rm -m shop.model", "bq show shop.orders", "bq query rm"])];
+        .runs(&[
+            "bq query --dry_run 'DROP TABLE shop.orders'",
+            "bq ls shop",
+            "bq rm -m shop.model",
+            "bq show shop.orders",
+            "bq query rm",
+        ])];

@@ -47,6 +47,7 @@ mod grammar;
 mod index;
 mod packs;
 mod rule;
+mod sql;
 
 use rv_shell::Run;
 
@@ -66,6 +67,7 @@ pub static PACKS: &[Pack] = &[
     packs::aws::PACK,
     packs::google::PACK,
     packs::azure::PACK,
+    packs::databases::PACK,
 ];
 
 /// A rule that a command matches.
