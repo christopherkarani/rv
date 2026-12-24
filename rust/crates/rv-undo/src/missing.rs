@@ -19,6 +19,8 @@ pub(crate) enum Why {
 #[derive(Debug)]
 struct Group {
     why: Why,
+    /// The first ones of it are in the copy.
+    partly: bool,
     first: PathBuf,
     count: usize,
     bytes: u64,
@@ -34,11 +36,21 @@ pub(crate) struct Missing {
 
 impl Missing {
     pub(crate) fn add(&mut self, path: &Path, why: Why, bytes: u64) {
-        if let Some(group) = self.groups.iter_mut().find(|g| g.why == why) {
+        self.group(path, why, bytes, false);
+    }
+
+    /// The rest of a folder, when only some of it could be kept.
+    pub(crate) fn add_rest(&mut self, path: &Path, why: Why, partly: bool) {
+        self.group(path, why, 0, partly);
+    }
+
+    fn group(&mut self, path: &Path, why: Why, bytes: u64, partly: bool) {
+        let same = self.groups.iter_mut().find(|g| (g.why, g.partly) == (why, partly));
+        if let Some(group) = same {
             group.count += usize::from(group.first != path);
             group.bytes = group.bytes.max(bytes);
         } else {
-            self.groups.push(Group { why, first: path.to_owned(), count: 1, bytes });
+            self.groups.push(Group { why, partly, first: path.to_owned(), count: 1, bytes });
         }
     }
 
@@ -62,6 +74,7 @@ impl Missing {
         let one = |group: &Group| {
             let name = short(&group.first, project);
             let (name, was) = match group.count {
+                _ if group.partly => (format!("The rest of {name}"), "was"),
                 1 => (name, "was"),
                 2 => (format!("{name} and one more"), "were"),
                 count => (format!("{name} and {} more", grouped(count - 1)), "were"),

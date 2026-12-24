@@ -82,7 +82,7 @@ pub(crate) struct Keeping {
     /// Whether it leaves other Git projects in them alone.
     pub(crate) skips_projects: bool,
     /// Set when the disk is full, or time or room ran out for good.
-    over: bool,
+    over: Option<Why>,
 }
 
 impl Keeping {
@@ -119,7 +119,7 @@ impl Keeping {
             moved_onto: false,
             stays: HashSet::new(),
             skips_projects: false,
-            over: false,
+            over: None,
         }
     }
 
@@ -457,6 +457,10 @@ impl Keeping {
         if self.files.iter().all(|file| file.entries == 0) {
             self.files.clear();
         }
+        if self.over.is_none() && !self.limits.one_more() {
+            self.missing
+                .say("rv could not look for every file that this command names.".to_owned());
+        }
         Ok(())
     }
 
@@ -503,7 +507,7 @@ impl Keeping {
                     continue;
                 }
             };
-            if !self.goes_on(&path) {
+            if !self.goes_on(of) {
                 return Ok(());
             }
             self.write(&Item {
@@ -533,15 +537,16 @@ impl Keeping {
         Ok(())
     }
 
-    /// Whether there is room and time for one more file.
-    fn goes_on(&mut self, path: &Path) -> bool {
-        if !self.over && self.limits.one_more() {
+    /// Whether there is room and time for one more file. Otherwise says that
+    /// the rest of an entry is missing.
+    fn goes_on(&mut self, of: usize) -> bool {
+        if self.over.is_none() && self.limits.one_more() {
             return true;
         }
         let why = if self.limits.names == 0 { Why::TooMany } else { Why::TooSlow };
-        if !self.over {
-            self.over = true;
-            self.missing.add(path, why, 0);
+        let why = *self.over.get_or_insert(why);
+        if let Some(file) = self.files.get(of) {
+            self.missing.add_rest(&file.was_at, why, file.entries > 0);
         }
         false
     }
@@ -554,7 +559,7 @@ impl Keeping {
 
     /// Copies one file or link. `false` when nothing more can be kept.
     fn one(&mut self, of: usize, at: PathBuf, path: &Path, meta: &Metadata) -> Result<bool> {
-        if !self.goes_on(path) {
+        if !self.goes_on(of) {
             return Ok(false);
         }
         let kind = meta.file_type();
@@ -577,8 +582,10 @@ impl Keeping {
                 Err(why) => {
                     self.missing.add(path, why, meta.len());
                     // A full disk stays full.
-                    self.over |= matches!(why, Why::DiskFull | Why::TooSlow);
-                    return Ok(!self.over);
+                    if matches!(why, Why::DiskFull | Why::TooSlow) {
+                        self.over = Some(why);
+                    }
+                    return Ok(self.over.is_none());
                 }
             },
         };

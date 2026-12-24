@@ -41,7 +41,9 @@ struct Stood {
     kind: FileType,
     mode: u32,
     size: i64,
-    inode: u64,
+    inode: (u64, u64),
+    /// How many names it has.
+    names: u64,
     changed: (i64, i64),
 }
 
@@ -57,7 +59,8 @@ impl Stood {
             kind: FileType::from_raw_mode(stat.st_mode),
             mode: stat.st_mode as u32 & 0o7777,
             size: stat.st_size as i64,
-            inode: stat.st_ino as u64,
+            inode: (stat.st_dev as u64, stat.st_ino as u64),
+            names: stat.st_nlink as u64,
             changed: (stat.st_mtime as i64, stat.st_mtime_nsec as i64),
         }
     }
@@ -482,7 +485,9 @@ impl<'a> Putter<'a> {
             let (folder, name) = self.place(&step.path)?;
             rustix::fs::unlinkat(folder, name, AtFlags::REMOVEDIR)?;
             self.folders.forget();
-        } else if now != step.stood {
+        } else if now.map(|s| (s.kind, s.inode, s.size, s.changed))
+            != step.stood.map(|s| (s.kind, s.inode, s.size, s.changed))
+        {
             return Err(None);
         }
         match &step.is {
@@ -524,6 +529,12 @@ impl<'a> Putter<'a> {
         }
         let from = kept.map(|number| files::open(&self.blob(number))).transpose();
         let from = from.map_err(|e| Errno::from_io_error(&e).unwrap_or(Errno::IO))?;
+        let several = step.stood.is_some_and(|s| s.names > 1);
+        if several && step.stood.map(|s| s.inode) == inode {
+            // Still the same file, and its other names have to follow.
+            self.write_into(&step.path, from.as_ref())?;
+            return self.look_like(&step.path, looks, false);
+        }
         let mut lost = Vec::new();
         // One that takes another's place counts as new, so that build tools
         // notice it.
@@ -534,7 +545,7 @@ impl<'a> Putter<'a> {
             finish(file.as_fd(), looks.mode, time)
         });
         match made {
-            Err(Errno::ACCESS | Errno::PERM | Errno::ROFS) if step.stood.is_some() => {
+            Err(Errno::ACCESS | Errno::PERM | Errno::ROFS) if step.stood.is_some() && !several => {
                 self.write_into(&step.path, from.as_ref())?;
             }
             made => made?,
