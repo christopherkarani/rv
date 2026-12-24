@@ -83,7 +83,7 @@ fn a_request_rv_cannot_read_is_stopped() {
     let rv = Installed::new();
     let output = rv.rv(&["hook", "claude"], "{not json");
     assert_eq!(output.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&output.stdout).contains("rv doctor"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("rv2 doctor"));
 }
 
 #[test]

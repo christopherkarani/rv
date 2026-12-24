@@ -14,6 +14,7 @@ use std::time::Instant;
 use jiff::Timestamp;
 use rv_core::{CallKind, Config, Host, Judgement, Paths, Severity, Stop, ToolCall, Verdict};
 use rv_guard::{Around, DEADLINE, judge_in_time};
+use rv_hooks::wiring::is_proof;
 use rv_hooks::{Codec, Reply, Request, codec};
 use rv_log::{Entry, Event, Log, new_id};
 use rv_undo::{Budget, Keeper, losses};
@@ -56,7 +57,7 @@ fn judged(codec: &dyn Codec, call: &ToolCall) -> Reply {
     let start = Instant::now();
     let judgement = judge_in_time(call, &around, DEADLINE);
     let micros = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
-    if let Some(paths) = &paths {
+    if let Some(paths) = paths.as_ref().filter(|_| !is_proof(call)) {
         // A fault in keeping a copy or writing the log must not lose the
         // answer: without one, the agent runs the command.
         let _ = catch_unwind(AssertUnwindSafe(|| record(call, &judgement, micros, paths)));
@@ -136,7 +137,7 @@ fn unreadable() -> Stop {
         rule: None,
         severity: Severity::High,
         reason: "rv couldn't read this request, so nothing ran".to_owned(),
-        instead: Some("rv doctor".to_owned()),
+        instead: Some(format!("{} doctor", rv_core::paths::COMMAND_NAME)),
         instead_note: Some("finds and fixes it".to_owned()),
         yours_to_run: true,
         excerpt: String::new(),
