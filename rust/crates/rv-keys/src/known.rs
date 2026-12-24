@@ -57,6 +57,37 @@ pub fn service(variable: &str) -> Option<&'static Service> {
     })
 }
 
+/// Names that a run or the computer itself gives a meaning to. A key by one of
+/// these would break the program or let it past rv.
+const TAKEN: [&str; 8] =
+    ["PATH", "HOME", "SHELL", "USER", "TMPDIR", "LD_PRELOAD", "NODE_OPTIONS", "NO_PROXY"];
+
+/// Checks that a key can have this name: that of an environment variable.
+///
+/// # Errors
+///
+/// When it cannot. The message does not repeat the name: people paste the
+/// key itself here.
+pub fn check_name(name: &str) -> Result<()> {
+    const EXAMPLE: Option<&str> = Some("rv keys add STRIPE_SECRET_KEY");
+    let refuse = |what: &str| Err(Error::Usage { what: what.to_owned(), try_this: EXAMPLE });
+    let is_name = name.len() <= 100
+        && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if !is_name {
+        return refuse(
+            "A key goes by the variable that programs read it from: letters, digits and _. \
+             rv asks for the key itself.",
+        );
+    }
+    let taken =
+        TAKEN.iter().chain(&crate::run::PROXY_VARIABLES).chain(&crate::run::TRUST_VARIABLES);
+    if taken.into_iter().any(|taken| taken.eq_ignore_ascii_case(name)) {
+        return refuse("That variable is not a key. Programs need it for something else.");
+    }
+    Ok(())
+}
+
 /// How a key by this name is used.
 #[must_use]
 pub fn kind(variable: &str) -> KeyKind {
@@ -148,6 +179,19 @@ mod tests {
             for host in service.hosts {
                 assert_eq!(site(host, KeyKind::Sent).unwrap(), Site::new(host));
             }
+        }
+    }
+
+    #[test]
+    fn a_name_is_a_variable() {
+        for name in ["STRIPE_SECRET_KEY", "_x9", "npm_config__authToken"] {
+            assert!(check_name(name).is_ok(), "{name}");
+        }
+        for name in
+            ["", "9X", "A-B", "A B", "A=B", "PATH", "https_proxy", "SSL_CERT_FILE", "Zürich"]
+        {
+            let refused = check_name(name).unwrap_err().to_string();
+            assert!(name.len() < 3 || !refused.contains(name), "{refused}");
         }
     }
 

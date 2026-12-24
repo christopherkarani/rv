@@ -17,6 +17,7 @@ use rv_core::{Error, Result};
 use tempfile::TempPath;
 use tokio::process::{Child, Command};
 use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::proxy::{OnUse, Outside, Proxy};
 use crate::scrub::Scrubber;
@@ -39,7 +40,8 @@ pub(crate) const TRUST_VARIABLES: [&str; 11] = [
 ];
 
 /// The variables that send a program's traffic through the proxy.
-const PROXY_VARIABLES: [&str; 4] = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
+pub(crate) const PROXY_VARIABLES: [&str; 4] =
+    ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
 
 /// This machine is never reached through the proxy.
 const NOT_PROXIED: &str = "localhost,127.0.0.1,::1";
@@ -155,20 +157,12 @@ impl Session {
         self.removed.iter().for_each(|name| _ = command.env_remove(name));
 
         // Before the program is there, so that none is missed.
-        let mut interrupt = signal(SignalKind::interrupt())?;
-        let mut quit = signal(SignalKind::quit())?;
-        let mut end = signal(SignalKind::terminate())?;
-        let mut first = signal(SignalKind::user_defined1())?;
-        let mut second = signal(SignalKind::user_defined2())?;
+        let mut signals = listen()?;
         let mut child = command.spawn()?;
         let status = loop {
             tokio::select! {
                 status = child.wait() => break status?,
-                _ = interrupt.recv() => from_the_keyboard(&child, Signal::INT),
-                _ = quit.recv() => from_the_keyboard(&child, Signal::QUIT),
-                _ = end.recv() => pass_on(&child, Signal::TERM),
-                _ = first.recv() => pass_on(&child, Signal::USR1),
-                _ = second.recv() => pass_on(&child, Signal::USR2),
+                Some(signal) = signals.recv() => pass_on(&child, signal),
             }
         };
         if !status.success() {
@@ -180,25 +174,57 @@ impl Session {
     }
 }
 
-/// Ctrl-C and Ctrl-\ go to everything in the foreground of the terminal. The
-/// program has it already then, and twice would mean "at once" to many.
-fn from_the_keyboard(child: &Child, signal: Signal) {
-    let in_front = std::fs::File::open("/dev/tty")
-        .ok()
-        .and_then(|terminal| rustix::termios::tcgetpgrp(terminal).ok())
-        .is_some_and(|group| group == rustix::process::getpgrp());
-    if !in_front {
-        pass_on(child, signal);
+/// What may be sent to rv and is meant for the program.
+const PASSED_ON: [Signal; 6] =
+    [Signal::INT, Signal::QUIT, Signal::TERM, Signal::HUP, Signal::USR1, Signal::USR2];
+
+/// Collects the signals that arrive. Those that rv was started to ignore, by
+/// `nohup` or by a shell's `&`, stay ignored, in the program as well.
+fn listen() -> std::io::Result<UnboundedReceiver<Signal>> {
+    let ignored = ignored();
+    let (send, receive) = unbounded_channel();
+    for wanted in PASSED_ON {
+        let number = wanted.as_raw();
+        let known = ignored.map(|all| all >> (number - 1) & 1 == 1);
+        // Where rv cannot tell, a hangup would end what `nohup` protects.
+        if known.unwrap_or(wanted == Signal::HUP) {
+            continue;
+        }
+        let mut arriving = signal(SignalKind::from_raw(number))?;
+        let send = send.clone();
+        tokio::spawn(async move {
+            while arriving.recv().await.is_some() && send.send(wanted).is_ok() {}
+        });
     }
+    Ok(receive)
+}
+
+/// One bit for each signal this process ignores. Linux tells; a Mac does not.
+fn ignored() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let bits = status.lines().find_map(|line| line.strip_prefix("SigIgn:"))?;
+    u64::from_str_radix(bits.trim(), 16).ok()
 }
 
 fn pass_on(child: &Child, signal: Signal) {
+    // Ctrl-C and Ctrl-\ go to everything in the foreground of the terminal.
+    // The program has it already then, and twice means "at once" to many.
+    if [Signal::INT, Signal::QUIT].contains(&signal) && in_front() {
+        return;
+    }
     // `id` is `None` once the program has ended, so the number cannot be
     // somebody else's by now.
     let id = child.id().and_then(|id| Pid::from_raw(i32::try_from(id).ok()?));
     if let Some(id) = id {
         let _ = kill_process(id, signal);
     }
+}
+
+/// Whether what is typed into the terminal reaches this process.
+fn in_front() -> bool {
+    let terminal = std::fs::File::open("/dev/tty").ok();
+    let group = terminal.and_then(|terminal| rustix::termios::tcgetpgrp(terminal).ok());
+    group == Some(rustix::process::getpgrp())
 }
 
 /// Points programs at the second door, where they take an address from a

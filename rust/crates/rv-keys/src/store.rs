@@ -4,7 +4,6 @@
 //! (GNOME Keyring, KWallet). On Linux without one: a file encrypted with a
 //! password the person types. `keys/index.json` holds the names and sites;
 //! it never holds a value.
-
 //!
 //! A value is kept together with the name and sites it belongs to. The index
 //! is an ordinary file that a script could change, so it alone never decides
@@ -111,6 +110,16 @@ pub fn open(folder: &Path) -> Result<Box<dyn Store>> {
         return Ok(Box::new(store));
     }
     Ok(Box::new(SealedFile::open(folder)?))
+}
+
+/// The sealed file, for whoever has its password at hand: a test.
+///
+/// # Errors
+///
+/// When the password is wrong or the file is damaged.
+#[doc(hidden)]
+pub fn sealed(folder: &Path, password: &Value) -> Result<Box<dyn Store>> {
+    Ok(Box::new(SealedFile::with_password(folder, password)?))
 }
 
 /// The keys rv knows about, from `keys/index.json`. No values.

@@ -44,7 +44,7 @@ impl SealedFile {
     pub(crate) fn open(folder: &Path) -> Result<Self> {
         if Self::exists(folder) {
             let password = ask::hidden("The password for your rv keys")?;
-            return Self::with(folder, &password, WORK);
+            return Self::with_password(folder, &password);
         }
         let first =
             ask::hidden("This computer has no keyring. Choose a password for your rv keys")?;
@@ -56,7 +56,11 @@ impl SealedFile {
         if first.expose() != ask::hidden("The same password again")?.expose() {
             return Err(Error::NotHere("Those two passwords differ. Nothing was kept.".into()));
         }
-        Self::with(folder, &first, WORK)
+        Self::with_password(folder, &first)
+    }
+
+    pub(crate) fn with_password(folder: &Path, password: &Value) -> Result<Self> {
+        Self::with(folder, password, WORK)
     }
 
     fn with(folder: &Path, password: &Value, work: u8) -> Result<Self> {
