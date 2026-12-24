@@ -112,7 +112,8 @@ def heal(check: Checks, place: ProofHome) -> None:
     said = keeper()
     check("a hook that vanished is put back", said == (0, ["broke hook-lost-claude", "healed hook-lost-claude"])
           and place.read(place.path(CLAUDE)) == wired, said=said)
-    place.write(CLAUDE, wired.replace("RV_BINARY=" + place.bin, "RV_BINARY=/opt/old-rv"))
+    # The command names rv twice: for the adapter, and as what it asks first.
+    place.write(CLAUDE, wired.replace(place.bin, "/opt/old-rv"))
     said = keeper()
     check("a hook that names another rv is put right", said == (0, ["broke hook-old-claude", "healed hook-old-claude"])
           and place.read(place.path(CLAUDE)) == wired, said=said)
