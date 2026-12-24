@@ -28,6 +28,7 @@ use crate::authority::Authority;
 use crate::{Loan, Site, trust};
 
 mod connect;
+mod names;
 mod serve;
 mod socket;
 mod upstream;
@@ -66,6 +67,7 @@ pub struct Outside {
 /// A running proxy. Dropping it closes every connection.
 pub struct Proxy {
     address: SocketAddr,
+    names: Option<SocketAddr>,
     password: String,
     bundle: String,
     stop: Option<oneshot::Sender<()>>,
@@ -78,6 +80,8 @@ struct Shared {
     authority: Authority,
     outside: Arc<rustls::ClientConfig>,
     addresses: HashMap<String, SocketAddr>,
+    /// For a box: the names it asked for.
+    names: Option<names::Names>,
     /// Where the proxy itself listens.
     address: SocketAddr,
     password: String,
@@ -94,6 +98,21 @@ impl Proxy {
     /// When the port, the random password or the run's certificate cannot be
     /// made.
     pub fn start(loans: Vec<Loan>, on_use: OnUse, world: Outside) -> Result<Self> {
+        Self::begin(loans, on_use, world, false)
+    }
+
+    /// The same for a box. It also answers the box's questions for names, at
+    /// [`Proxy::names`], and leads to the internet only: never to this
+    /// computer or its network.
+    ///
+    /// # Errors
+    ///
+    /// As [`Proxy::start`].
+    pub fn start_for_box(loans: Vec<Loan>, on_use: OnUse, world: Outside) -> Result<Self> {
+        Self::begin(loans, on_use, world, true)
+    }
+
+    fn begin(loans: Vec<Loan>, on_use: OnUse, world: Outside, for_box: bool) -> Result<Self> {
         let failed = |what: &str, why: &dyn std::fmt::Display| {
             Error::NotHere(format!("rv could not {what}: {why}"))
         };
@@ -107,11 +126,15 @@ impl Proxy {
             .and_then(|l| l.set_nonblocking(true).map(|()| l))
             .map_err(|e| failed("open a port", &e))?;
         let address = listener.local_addr().map_err(|e| failed("open a port", &e))?;
+        let asked = for_box.then(names::listen).transpose();
+        let asked = asked.map_err(|e| failed("open a port for names", &e))?;
+        let names = asked.as_ref().and_then(|(udp, _)| udp.local_addr().ok());
         let shared = Arc::new(Shared {
             loans,
             authority,
             outside,
             addresses: world.addresses,
+            names: for_box.then(names::Names::default),
             address,
             password: password.clone(),
             welcome: serve::basic("rv", &password),
@@ -128,21 +151,36 @@ impl Proxy {
             .name("rv-proxy".to_owned())
             .spawn(move || {
                 runtime.block_on(async move {
+                    let for_names = Arc::clone(&shared);
+                    let answers = async move {
+                        if let (Some(asked), Some(names)) = (asked, &for_names.names) {
+                            let _ = names::serve(asked, names).await;
+                        }
+                        std::future::pending::<()>().await;
+                    };
                     tokio::select! {
                         () = serve::accept(listener, shared) => {}
+                        () = answers => {}
                         _ = stopped => {}
                     }
                 });
                 runtime.shutdown_background();
             })
             .map_err(|e| failed("start its proxy", &e))?;
-        Ok(Self { address, password, bundle, stop: Some(stop), thread: Some(thread) })
+        Ok(Self { address, names, password, bundle, stop: Some(stop), thread: Some(thread) })
     }
 
     /// Where it listens. Always `127.0.0.1`.
     #[must_use]
     pub const fn address(&self) -> SocketAddr {
         self.address
+    }
+
+    /// Where a box asks for names, over UDP and TCP. `None` for `rv run`,
+    /// whose program asks the system.
+    #[must_use]
+    pub const fn names(&self) -> Option<SocketAddr> {
+        self.names
     }
 
     /// The address with this run's password, for `HTTPS_PROXY`.

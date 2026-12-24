@@ -188,6 +188,10 @@ impl Shared {
 /// hears about a site that does not answer as it would without rv.
 async fn open_tunnel(mut request: Request<Incoming>, shared: Arc<Shared>) -> Answer {
     let wanted = request.uri().authority().map(ToString::to_string);
+    let wanted = match &shared.names {
+        Some(names) => wanted.map(|wanted| names.meant(&wanted)),
+        None => wanted,
+    };
     let Some((wanted, (named, port))) = wanted.and_then(|w| Some((w.clone(), place(&w)?))) else {
         return say(StatusCode::BAD_REQUEST, "rv: this names no site.\n");
     };
@@ -228,8 +232,9 @@ where
         return pass(inside, outside, &[]).await;
     }
 
-    // A box asks by address, so the name comes from the TLS greeting. The
-    // greeting is recorded, to be replayed if the tunnel is only passed on.
+    // The name comes from the TLS greeting, because a program may ask by
+    // address. The greeting is recorded, to be replayed if the tunnel is only
+    // passed on.
     let recorder = Recorder { inside, heard: Vec::new(), recording: true };
     let mut acceptor = LazyConfigAcceptor::new(rustls::server::Acceptor::default(), recorder);
     let Ok(Ok(mut greeting)) = timeout(PATIENCE, &mut acceptor).await else {

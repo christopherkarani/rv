@@ -8,7 +8,7 @@ use tokio::net::TcpStream;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
-use super::Shared;
+use super::{Shared, names};
 
 /// How long somebody may take to answer.
 pub(super) const PATIENCE: Duration = Duration::from_secs(20);
@@ -17,13 +17,22 @@ pub(super) const PATIENCE: Duration = Duration::from_secs(20);
 /// network that says it has IPv6 and does not is common.
 const HEAD_START: Duration = Duration::from_millis(250);
 
-/// Connects to `host:port`.
+/// Connects to `host:port`. For a box, only to the internet.
 pub(super) async fn connect(wanted: &str, shared: &Shared) -> io::Result<TcpStream> {
     let connecting = async {
         if let Some(elsewhere) = shared.addresses.get(wanted) {
             return TcpStream::connect(elsewhere).await;
         }
-        first(in_turns(tokio::net::lookup_host(wanted).await?.collect())).await
+        let mut found: Vec<_> = tokio::net::lookup_host(wanted).await?.collect();
+        if shared.names.is_some() {
+            let all = found.len();
+            found.retain(|address| names::is_public(address.ip()));
+            if found.len() < all && found.is_empty() {
+                let why = "a box reaches the internet, not this computer or its network";
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, why));
+            }
+        }
+        first(in_turns(found)).await
     };
     let stream = timeout(PATIENCE, connecting).await??;
     stream.set_nodelay(true)?;
