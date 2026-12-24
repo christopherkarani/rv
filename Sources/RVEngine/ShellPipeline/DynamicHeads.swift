@@ -123,12 +123,16 @@ extension ShellPipeline {
         guard mayHold else { return nil }
         let parse = ShellSyntax.parse(command)
         let utf8 = Array(command.utf8)
-        let sites = parse.unresolved.filter { $0.site == .dynamicHead }.map(\.span.utf8)
-        let simples = parse.script.simpleCommands
+        let simples = parse.script.simpleCommands.map(behindLaunchers)
+        let written = parse.unresolved.filter { $0.site == .dynamicHead }.map(\.span.utf8)
+        // `uv run $X`: `$X` is the head, as in `$X` alone.
+        let launched = simples.compactMap(\.head).filter { $0.isDynamic && $0.dynamicPathBasename == nil }
+            .map(\.span.utf8).filter { written.contains($0) == false }
+        let sites = written + launched
         // Only the first command at the top of the line runs before
         // anything else on it: not one in a function or loop body.
         var first: Range<Int>?
-        if case .simple(let simple)? = parse.script.topLevelCommands.first { first = simple.head?.span.utf8 }
+        if case .simple(let simple)? = parse.script.topLevelCommands.first { first = behindLaunchers(simple).head?.span.utf8 }
         var named: [(Range<Int>, String)] = []
         var liftable = definesFunction(utf8) == false && rebindsNames(utf8) == false
         var splits = false
@@ -192,6 +196,25 @@ extension ShellPipeline {
             programs: unnamed ? dynamicHeadReadings.map { program in (program, spliced { _ in program }) } : [],
             emptied: emptied, defaults: defaulted(nil), shell: defaulted("bash"), splitOnIFS: ifs,
             assigned: assigned, liftable: liftable && holdsHead)
+    }
+
+    /// `simple` with the launchers before its command off (`uv run $X -f`
+    /// reads as `$X -f`), as far as rv can tell where that command starts.
+    private static func behindLaunchers(_ simple: ShellSyntax.SimpleCommand) -> ShellSyntax.SimpleCommand {
+        var inner = simple
+        // A word rv cannot read stands for any: `$` is never an option's
+        // value or an operand to `skipWrapper`.
+        var words = simple.words.map { $0.staticText ?? "$" }
+        for _ in 0..<UnwrapBudget.default.maxDepth {
+            guard let head = words.first else { break }
+            let grammar = execWrappers[decodedCommandName(head)] ?? peelOnlyWrappers[decodedCommandName(head)]
+            guard case .command(let at)? = grammar.map({ skipWrapper($0, words, from: 1) }) ?? verbLauncherCommand(words),
+                  at < words.count
+            else { break }
+            words.removeFirst(at)
+            inner.words.removeFirst(at)
+        }
+        return inner
     }
 
     /// Which of `count` heads to drop, per reading: every mix, or past

@@ -64,7 +64,7 @@ struct LauncherPrefixTests {
             "setsid() { sh -c \"$1\"; }; setsid 'git push'", "alias nohup=sh; nohup git push",
             // These do more than start it, or their own words choose what runs.
             "flock /tmp/l git push", "uv run git push", "xcrun git push", "strace -o f git push", "firejail git push",
-            "faketime x git push", "sudo git push", "env git push",
+            "faketime x git push", "unbuffer git push", "setsid >f git push", "sudo git push", "env git push",
         ])
     func anyOtherLauncherStaysAsWritten(line: String) {
         #expect(Self.started(line) == nil)

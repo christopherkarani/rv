@@ -16,7 +16,7 @@ func peelExecutingSink(_ text: String, workingDirectory: WorkingDirectory?) -> P
     guard let sinkIndex = lastExecutingSinkIndex(pipes) else {
         return nil
     }
-    let consumer = pipes[sinkIndex]
+    let (consumer, workingDirectory) = consumerWithoutLaunchers(pipes[sinkIndex], workingDirectory: workingDirectory)
     let hasPipe = sinkIndex >= 1
     let producer: String? = hasPipe ? pipes[..<sinkIndex].joined(separator: " | ") : nil
     // A heredoc fed to a producer other than `cat` (`python3 - <<EOF | sh`)
@@ -39,6 +39,18 @@ func peelExecutingSink(_ text: String, workingDirectory: WorkingDirectory?) -> P
         bodyIsPlaced: heredoc?.bodyRange != nil,
         cwd: workingDirectory
     )
+}
+
+/// The program a pipe or heredoc feeds: `bash` in `uv run bash`. Any other
+/// program behind a launcher is left as written.
+private func consumerWithoutLaunchers(
+    _ consumer: String, workingDirectory: WorkingDirectory?
+) -> (String, WorkingDirectory?) {
+    let started = withoutLaunchers(consumer, workingDirectory: workingDirectory)
+    guard let head = ShellPipeline.tokenize(started.text).first,
+          sinkKind(unescapeBackslashPairs(basename(head.lexeme)).lowercased()) != nil
+    else { return (consumer, workingDirectory) }
+    return (started.text, started.folder)
 }
 
 /// `cat <<EOF` (no operand but the heredoc): it passes the body through

@@ -67,6 +67,16 @@ struct RVRunCommandTests {
             ("uv run pytest -q && cp notes.txt ~/.bashrc", false),
             ("bundle exec rake && git push origin +main", false),
             ("uv run make && bash <<'EOF'\ngit reset --hard\nEOF", false),
+            // A script a launcher starts is judged command by command.
+            ("bash -c 'make; echo done > /tmp/rv-launcher.log'", true),
+            ("setsid bash -c 'sleep 5; echo hi > /tmp/rv-launcher.log' &", true),
+            ("watch 'make; echo done > /tmp/rv-launcher.log'", true),
+            ("hyperfine 'touch /tmp/rv-launcher' 'ls'", true),
+            ("setsid bash -c 'make; git reset --hard'", false),
+            ("bash -c 'make; cp notes.txt ~/.bashrc'", false),
+            ("bash -c 'cd ~; cp notes.txt .bashrc'", false),
+            ("bash -c 'make; rm -rf /etc/rv-x'", false),
+            ("sudo bash -c 'make; cp notes.txt /etc/rv-x'", false),
         ])
     func chainAfterALauncher(line: String, runs: Bool) async throws {
         let place = try LeanStopsTests.place()

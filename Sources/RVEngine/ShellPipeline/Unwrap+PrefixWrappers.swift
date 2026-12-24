@@ -130,6 +130,8 @@ func resolveWorkingDirectory(
     _ apparent: String,
     current: WorkingDirectory?
 ) -> WorkingDirectory? {
+    // Home is not known here: the readers expand it.
+    if apparent.hasPrefix("~") { return WorkingDirectory(validating: apparent) }
     let path = lexicalFilesystemPath(
         apparent,
         workingDirectory: current,

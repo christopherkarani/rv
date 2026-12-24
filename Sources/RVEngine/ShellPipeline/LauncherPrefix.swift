@@ -83,7 +83,7 @@ extension ShellPipeline {
         }
         guard at < words.count else { return nil }
         let started = String(piece[words[at].startIndex...])
-        guard let program = tokenize(started).first?.lexeme.ansiCDecodedIfMarked,
+        guard let program = tokenize(started).first?.lexeme.ansiCDecodedIfMarked, redirectWordCount(program) == 0,
               program.hasPrefix("-") == false, program.contains("=") == false,
               shellBuiltins.contains(program) == false
         else { return nil }

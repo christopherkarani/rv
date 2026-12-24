@@ -217,13 +217,21 @@ enum LeanStops {
         // x; perl -pi -e 's/a/b/' f`): each segment is read on its own, and
         // so is each command the program peels to.
         let compound = result.analysis.innermost == .unknown
-            && (result.analysis.wrappers.allSatisfy { [.nohup, .nice, .timeout, .launcher, .rvRun, .xargs].contains($0) }
+            && (result.analysis.wrappers.allSatisfy { startsOnly.contains($0) }
                 || result.analysis.wrappers.allSatisfy { [.python, .node, .ruby, .perl].contains($0) })
         if compound == false, wholeCut == false { return nil }
         guard let segmentVerdict else { return nil }
         // A data heredoc's lines (`<?xml …?>`) are no segments of their own.
         let masked = ShellCommand(rawValue: maskNonExecutingHeredocBodies(command.rawValue))
-        let segments = ObserveFloor.catastropheSegments(masked, inTime: { true }) ?? []
+        let written = ObserveFloor.catastropheSegments(masked, inTime: { true }) ?? []
+        // One that starts several (`hyperfine 'a' 'b'`, `setsid bash -c
+        // 'a; b'`) is read as those, and none of them may delete or move.
+        let isChain = shellChainSegments(command.rawValue, keepingGroups: true).count > 1
+        let whole = isChain ? [] : startedCommands(command.rawValue)
+        let started = written.map { startedCommands($0) }
+        let reads = ([whole] + started).joined().map { cutsStarted($0, segmentVerdict, cwd: cwd, home: home) }
+        guard reads.contains(nil) == false else { return nil }
+        let segments = zip(written, started).filter { $0.1.isEmpty }.map(\.0)
         let chain = ChainPlaces(command: command, cwd: cwd, home: home)
         // A `cd` moves every later segment away from the folder it is read
         // in, so a segment read on its own means little: a segment's
@@ -237,7 +245,7 @@ enum LeanStops {
         // (`cd /tmp/x/scratch && rm -rf build`, `TempCleanup`).
         let movesDirectory = segments.contains(where: changesDirectory)
         let temporary = movesDirectory ? TempCleanup.segments(chain) : []
-        var cutSegment = wholeCut
+        var cutSegment = wholeCut || reads.contains(true)
         if movesDirectory {
             guard let tracked = trackedWritesOnly(
                 command, cwd: cwd, home: home, cleanedTemporary: temporary.flatMap(\.targets))
@@ -294,6 +302,32 @@ enum LeanStops {
         return unique
     }
 
+    /// The wrappers that only start commands, each judged on its own.
+    private static let startsOnly: Set<WrapperKind> = [
+        .nohup, .nice, .timeout, .launcher, .rvRun, .xargs, .bash, .sh, .zsh,
+    ]
+
+    /// The commands one segment starts, when wrappers rv reads through make
+    /// it several; empty for any other segment.
+    private static func startedCommands(_ segment: String) -> [String] {
+        let commands = commandsStarted(by: segment, through: startsOnly) ?? []
+        return commands.count > 1 ? commands : []
+    }
+
+    /// How a command of a started script reads: false when it is allowed,
+    /// true when it is cut, as a write that deletes nothing or a plain push,
+    /// and nil when it stops. A `cd` in the script moves the commands after
+    /// it, so it stops too.
+    private static func cutsStarted(
+        _ text: String, _ verdict: (ShellCommand) -> EvaluationResult, cwd: WorkingDirectory?, home: HomePath?
+    ) -> Bool? {
+        guard changesDirectory(text) == false else { return nil }
+        let read = verdict(ShellCommand(rawValue: text))
+        guard case .deny(let deny) = read.decision else { return read.decision == .allow ? false : nil }
+        let isMild = isWriteRule(deny.ruleID) || BuiltinRule(deny.ruleID) == .remoteBranchMutation
+        return isMild && isCut(read, command: text, cwd: cwd, home: home) ? true : nil
+    }
+
     /// After a `cd`: whether every filesystem action, each read in the
     /// folder the `cd`s before it leave (lexically, no facts probed at the
     /// first folder), reads or writes without deleting, to an absolute path
@@ -327,13 +361,14 @@ enum LeanStops {
     /// git would accept for one), and no config that rewrites the push
     /// (`git -c remote.origin.push=+…`, `--config-env`, `GIT_CONFIG_*`).
     static func isPlainPush(_ command: String) -> Bool {
-        let tokens = ShellPipeline.tokenize(command)
+        if command.contains("GIT_CONFIG") { return false }
+        // What a launcher starts: `flock f -c 'git push origin x'`.
+        let tokens = ShellPipeline.tokenize(startedAlone(command))
         let words = tokens.map(\.lexeme)
         guard let push = words.firstIndex(of: "push") else { return false }
-        let before = words[..<push]
-        if before.contains(where: { $0.hasPrefix("-c") || $0.hasPrefix("--config-env") || $0.contains("GIT_CONFIG") }) {
-            return false
-        }
+        // A launcher's own `-c` is not git's (`nix develop -c git push`).
+        let options = words[(words[..<push].lastIndex(of: "git") ?? 0)..<push]
+        if options.contains(where: { $0.hasPrefix("-c") || $0.hasPrefix("--config-env") }) { return false }
         var expectsValue = false
         var redirectTarget = false
         for index in tokens.indices where index > push {
@@ -362,6 +397,12 @@ enum LeanStops {
             }
         }
         return true
+    }
+
+    /// The one command the launchers of `command` start, or `command`.
+    private static func startedAlone(_ command: String) -> String {
+        let commands = commandsStarted(by: command, through: startsOnly) ?? []
+        return commands.count == 1 ? commands[0] : command
     }
 
     private static let plainPushLongs: Set<String> = [

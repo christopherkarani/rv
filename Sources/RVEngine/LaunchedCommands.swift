@@ -172,7 +172,11 @@ private func segmentCommands(_ text: String, depth: Int) -> [LaunchedCommand] {
 /// Lexemes of `text` without newline tokens; structural redirects (`2>&1`,
 /// `< file`) are marked. A quoted `'>'` is an ordinary word, not a redirect.
 private func commandWords(_ text: String) -> [String] {
-    let tokens = ShellPipeline.tokenize(text).filter { $0.isNewline == false }
+    markingRedirects(ShellPipeline.tokenize(text).filter { $0.isNewline == false })
+}
+
+/// The lexeme of each token, structural redirects marked (`isRedirectWord`).
+func markingRedirects(_ tokens: [ShellPipeline.Token]) -> [String] {
     var words: [String] = []
     var index = 0
     while index < tokens.count {
@@ -523,6 +527,7 @@ private let shortValuedOptions: [String: Set<Character>] = [
     "sudo": ["u", "g", "C", "D", "h", "p", "r", "t", "U", "T"],
     "env": ["u", "C", "P", "a"],
     "nice": ["n"],
+    "time": ["f", "o"],
     "doas": ["u", "C"],
     "timeout": ["s", "k"],
     "exec": ["a"],
@@ -532,6 +537,7 @@ private let longValuedOptions: [String: [String]] = [
     "sudo": ["user", "group", "host", "prompt", "chdir", "close-from", "role", "type", "other-user"],
     "env": ["unset", "chdir", "argv0"],
     "timeout": ["signal", "kill-after"],
+    "time": ["format", "output"],
 ]
 
 /// Parses one launcher option word (already unescaped): short clusters like

@@ -53,12 +53,19 @@ extension ShellPipeline {
                     rewritten.append(trimmed)
                     continue
                 }
-                if unwrapped.workingDirectory != workingDirectory {
-                    return .limited(layers: layers + peeledLayers + unwrapped.layers)
-                }
                 changed = true
                 peeledLayers += unwrapped.layers
-                rewritten.append(unwrapped.command.rawValue)
+                guard unwrapped.workingDirectory != workingDirectory else {
+                    rewritten.append(unwrapped.command.rawValue)
+                    continue
+                }
+                // A launcher's folder is its own command's, not the chain's.
+                // Named as written: a `cd` before it moves a relative one.
+                guard unwrapped.layers.contains(.launcher), unwrapped.command.rawValue.contains("\n") == false,
+                      let folder = peeledSegmentsAndFolder(trimmed).folder
+                else { return .limited(layers: layers + peeledLayers) }
+                let named = renderCommand([Token(lexeme: folder, wasQuoted: folder.hasPrefix("~") == false)])
+                rewritten += ["pushd " + named, unwrapped.command.rawValue, "popd"]
             }
         }
         guard changed else { return nil }
@@ -117,6 +124,17 @@ func peeledSegmentsAndFolder(_ segment: String) -> (segments: [String], folder: 
         return ([segment], nil)
     }
     return (splitSegments(unwrapped.command.rawValue), unwrapped.workingDirectory?.rawValue)
+}
+
+/// The commands `segment` starts through wrappers of these `kinds` alone
+/// (`setsid bash -c 'a; b'`), or nil when it has none, has others, or runs
+/// them in another folder.
+package func commandsStarted(by segment: String, through kinds: Set<WrapperKind>) -> [String]? {
+    guard case .complete(let unwrapped) = unwrapCommand(ShellCommand(rawValue: segment)),
+          unwrapped.layers.isEmpty == false, unwrapped.layers.allSatisfy(kinds.contains),
+          unwrapped.workingDirectory == nil
+    else { return nil }
+    return splitSegments(unwrapped.command.rawValue)
 }
 
 /// `text` cut before its last chain segment when that segment feeds a

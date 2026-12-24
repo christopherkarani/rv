@@ -28,17 +28,34 @@ struct ExecWrapperGrammar {
     /// those that take the next word (`arch -arch x86_64`).
     var words: Set<String> = []
     var valuedWords: Set<String> = []
-    /// `script -c CMD`: the option whose value `sh -c` runs.
+    /// `script -c CMD`: the option whose value `sh -c` runs, the last one
+    /// when it is given twice.
     var payloadOption: (short: Character, long: String)?
+    /// Options may follow the operands too (`script /dev/null -c CMD`).
+    var permutes = false
+    /// Short options that take the next word when it is a number: BSD
+    /// `script -t 0 FILE`, where util-linux takes `-t` alone.
+    var numeric: Set<Character> = []
     /// A long option rv does not name keeps its value after `=`
     /// (`valgrind --leak-check=full`), never in the next word.
     var anyLong = false
     /// Whether `sh -c` runs the words after the options, joined.
     var shell = ShellUse.never
     /// It only starts the command, where it stands: no file of its own, no
-    /// other folder, so its line is judged as the command alone
-    /// (`ShellPipeline.startedCommand`).
+    /// other folder, no terminal, so its line is judged as the command
+    /// alone (`ShellPipeline.startedCommand`).
     var onlyStarts = false
+    var startsIn = StartFolder.here
+}
+
+/// The folder a launcher starts its command in when no option names one.
+enum StartFolder {
+    case here
+    /// `chroot DIR CMD`: the root of DIR.
+    case root
+    /// `systemd-run CMD`: the person's home folder, but not with one of
+    /// these options.
+    case home(unless: Set<String>, short: Character)
 }
 
 /// When a launcher joins its command's words for `sh -c`.
@@ -74,7 +91,8 @@ let execWrappers: [String: ExecWrapperGrammar] = [
         flags: ["s", "x", "e", "u", "n", "o", "F", "h", "V"], valued: ["w", "E"],
         longFlags: ["shared", "exclusive", "unlock", "nonblock", "nb", "close", "no-fork", "verbose", "help", "version"],
         longValued: ["wait", "timeout", "conflict-exit-code"], operands: 1, shellCommandAfterOperands: true),
-    "unbuffer": ExecWrapperGrammar(flags: ["p"], onlyStarts: true),
+    // It gives the command a terminal, which `rv` alone must not get.
+    "unbuffer": ExecWrapperGrammar(flags: ["p"]),
     "caffeinate": ExecWrapperGrammar(flags: ["d", "i", "m", "s", "u"], valued: ["t", "w"], onlyStarts: true),
     "nocache": ExecWrapperGrammar(valued: ["n"], onlyStarts: true),
     "numactl": ExecWrapperGrammar(
@@ -97,6 +115,9 @@ let execWrappers: [String: ExecWrapperGrammar] = [
         flags: ["v", "P", "0", "1", "2"],
         valued: ["u", "U", "b", "n", "l", "L", "m", "d", "o", "p", "f", "c", "r", "t"]),
     "firejail": ExecWrapperGrammar(opaque: true),
+    // Homebrew's names for GNU `timeout` and `nice`.
+    "gtimeout": timeoutGrammar,
+    "gnice": niceGrammar,
     "busybox": ExecWrapperGrammar(longFlags: ["help", "list", "list-full"]),
     "chronic": ExecWrapperGrammar(flags: ["v", "e"], onlyStarts: true),
     "arch": ExecWrapperGrammar(
@@ -150,8 +171,9 @@ let execWrappers: [String: ExecWrapperGrammar] = [
         longFlags: ["demangle", "no-signals", "help", "version"],
         longValued: ["align", "config", "debug", "indent", "library", "output", "where"]),
     "rlwrap": ExecWrapperGrammar(
-        flags: ["A", "c", "E", "i", "I", "m", "N", "o", "r", "R", "U", "v", "W", "X", "h", "n"],
-        valued: ["a", "b", "C", "D", "e", "f", "F", "g", "H", "l", "O", "p", "P", "q", "s", "S", "t", "w", "z"]),
+        flags: ["c", "E", "i", "I", "m", "N", "o", "r", "R", "U", "v", "W", "X", "h", "n"],
+        valued: ["b", "C", "D", "e", "f", "F", "g", "H", "l", "O", "P", "q", "s", "S", "t", "w", "z"],
+        optional: ["a", "A", "p"]),
     "sandbox-exec": ExecWrapperGrammar(valued: ["f", "n", "p", "D"]),
     "tsp": ExecWrapperGrammar(
         flags: ["n", "f", "m", "d", "B", "K", "C", "l", "h", "V"], valued: ["L", "D", "W", "N", "S", "O"],
@@ -173,26 +195,29 @@ let peelOnlyWrappers: [String: ExecWrapperGrammar] = [
         ],
         longValued: ["interval", "equexit", "shotsdir"], longOptional: ["differences"], shell: .unless(short: "x", long: "exec")),
     "script": ExecWrapperGrammar(
-        flags: ["a", "d", "e", "f", "k", "p", "q", "r", "h", "V"], valued: ["B", "c", "E", "I", "m", "O", "o", "T"],
+        flags: ["a", "d", "e", "f", "F", "k", "p", "q", "r", "h", "V"],
+        valued: ["B", "c", "E", "I", "m", "O", "o", "T"],
         optional: ["t"], longFlags: ["append", "return", "flush", "force", "quiet", "help", "version"],
         longValued: ["command", "echo", "log-in", "log-out", "log-io", "log-timing", "logging-format", "output-limit"],
-        longOptional: ["timing"], operands: 1, payloadOption: ("c", "command")),
-    "chroot": ExecWrapperGrammar(operands: 1, anyLong: true),
+        longOptional: ["timing"], operands: 1, payloadOption: ("c", "command"), permutes: true, numeric: ["t"]),
+    "chroot": ExecWrapperGrammar(operands: 1, anyLong: true, startsIn: .root),
+    // `unshare` and `nsenter` options that start the command in another
+    // folder or root are left unmodelled: they fail closed.
     "unshare": ExecWrapperGrammar(
-        flags: ["i", "m", "n", "p", "u", "U", "C", "T", "f", "r", "c", "h", "V"], valued: ["l", "R", "S", "G", "w"],
+        flags: ["i", "m", "n", "p", "u", "U", "C", "T", "f", "r", "c", "h", "V"], valued: ["l", "S", "G"],
         longFlags: [
             "ipc", "mount", "net", "pid", "uts", "user", "cgroup", "time", "fork", "map-root-user", "map-current-user",
             "map-auto", "keep-caps", "help", "version",
         ],
-        longValued: ["map-user", "map-group", "map-users", "map-groups", "propagation", "setgroups", "root", "wd",
+        longValued: ["map-user", "map-group", "map-users", "map-groups", "propagation", "setgroups",
                      "setuid", "setgid", "monotonic", "boottime", "load-interp"],
         longOptional: ["kill-child", "mount-proc", "mount-binfmt"]),
     "nsenter": ExecWrapperGrammar(
         flags: ["a", "e", "F", "Z", "h", "V"], valued: ["t", "S", "G"],
-        optional: ["m", "u", "i", "n", "p", "U", "C", "T", "r", "w", "W"],
+        optional: ["m", "u", "i", "n", "p", "U", "C", "T"],
         longFlags: ["all", "env", "no-fork", "preserve-credentials", "follow-context", "keep-caps", "help", "version"],
         longValued: ["target", "setuid", "setgid"],
-        longOptional: ["mount", "uts", "ipc", "net", "pid", "user", "cgroup", "time", "root", "wd", "wdns"]),
+        longOptional: ["mount", "uts", "ipc", "net", "pid", "user", "cgroup", "time"]),
     "systemd-run": ExecWrapperGrammar(
         flags: ["r", "d", "t", "P", "S", "G", "q", "h"], valued: ["u", "p", "E", "H", "M"],
         longFlags: [
@@ -203,7 +228,8 @@ let peelOnlyWrappers: [String: ExecWrapperGrammar] = [
             "unit", "property", "description", "slice", "service-type", "uid", "gid", "nice", "setenv",
             "on-active", "on-boot", "on-startup", "on-unit-active", "on-unit-inactive", "on-calendar",
             "timer-property", "path-property", "socket-property", "host", "machine",
-        ]),
+        ],
+        startsIn: .home(unless: ["--scope", "--same-dir"], short: "d")),
 ]
 
 /// Launchers with a peel of their own (`peelTimeout`, `peelNice`) or with
@@ -212,11 +238,14 @@ let peelOnlyWrappers: [String: ExecWrapperGrammar] = [
 let peeledLaunchers: [String: ExecWrapperGrammar] = [
     "nohup": ExecWrapperGrammar(onlyStarts: true),
     "time": ExecWrapperGrammar(flags: ["p", "l", "h", "v"], onlyStarts: true),
-    "nice": ExecWrapperGrammar(valued: ["n"], longValued: ["adjustment"], onlyStarts: true),
-    "timeout": ExecWrapperGrammar(
-        flags: ["f", "p", "v"], valued: ["k", "s"], longFlags: ["foreground", "preserve-status", "verbose"],
-        longValued: ["kill-after", "signal"], operands: 1, onlyStarts: true),
+    "nice": niceGrammar,
+    "timeout": timeoutGrammar,
 ]
+
+private let niceGrammar = ExecWrapperGrammar(valued: ["n"], longValued: ["adjustment"], onlyStarts: true)
+private let timeoutGrammar = ExecWrapperGrammar(
+    flags: ["f", "p", "v"], valued: ["k", "s"], longFlags: ["foreground", "preserve-status", "verbose"],
+    longValued: ["kill-after", "signal"], operands: 1, onlyStarts: true)
 
 /// Programs that start a command behind a word of their own: `uv run CMD`,
 /// `bundle exec CMD`. `before` is what may stand before that word.
@@ -246,14 +275,16 @@ let verbLaunchers: [String: VerbLauncher] = [
                 "module", "script", "gui-script", "all-extras", "dev", "no-dev", "only-dev", "all-groups",
                 "no-default-groups", "no-editable", "inexact", "exact", "isolated", "active", "no-sync", "locked", "frozen",
                 "no-project", "all-packages", "no-env-file", "upgrade", "reinstall", "refresh", "no-index", "no-build",
-                "no-binary", "no-sources", "compile-bytecode",
+                "no-binary", "no-sources", "compile-bytecode", "no-build-isolation", "system-certs",
             ],
             longValued: uvGlobals.valued + [
                 "extra", "no-extra", "group", "no-group", "only-group", "env-file", "with", "with-editable",
                 "with-requirements", "package", "python", "python-platform", "index", "default-index", "index-url",
                 "extra-index-url", "find-links", "resolution", "prerelease", "upgrade-package", "refresh-package",
                 "reinstall-package", "config-setting", "link-mode", "exclude-newer", "index-strategy",
-                "keyring-provider", "no-build-package", "no-binary-package",
+                "keyring-provider", "no-build-package", "no-binary-package", "no-build-isolation-package",
+                "no-sources-package", "no-editable-package", "fork-strategy", "upgrade-group",
+                "exclude-newer-package", "config-settings-package",
             ]),
         folder: ["--directory"]),
     "poetry": VerbLauncher(
@@ -324,9 +355,10 @@ func verbLauncherCommand(_ words: [String], head: Int = 0) -> WrapperSkip? {
     if irregularLaunchers.contains(name) { return irregularLauncherCommand(name, words, from: head + 1) }
     guard let launcher = verbLaunchers[name] else { return nil }
     guard let verb = launcher.verb else {
-        // `dotenv run -- CMD` (Python's) and `dotenv -- CMD` (Node's).
-        let next = words.indices.contains(head + 1) && foldedWord(words[head + 1]) == "run" ? head + 2 : head + 1
-        return skipWrapper(launcher.after, words, from: next)
+        // `dotenv -f a.env run -- CMD` (Python's) and `dotenv -- CMD` (Node's).
+        let started = skipWrapper(launcher.after, words, from: head + 1)
+        guard case .command(let at) = started, at + 1 < words.count, foldedWord(words[at]) == "run" else { return started }
+        return skipWrapper(launcher.after, words, from: at + 1)
     }
     switch skipWrapper(launcher.before, words, from: head + 1) {
     case .command(let at) where at < words.count && foldedWord(words[at]) == verb:
@@ -361,11 +393,76 @@ private func irregularLauncherCommand(_ name: String, _ words: [String], from st
         return .command(at: end + 1)
     default:
         // `hyperfine -w 3 --prepare 'A' 'B' 'C'`: a shell runs each.
-        let lines = args.map { words[$0] }.compactMap { word in
-            word.hasPrefix("-") ? word.firstIndex(of: "=").map { String(word[word.index(after: $0)...]) } : word
-        }
+        guard let lines = hyperfineCommands(args.map { words[$0] }) else { return .unknown(at: start) }
         return lines.isEmpty ? nil : .shell(payload: lines.joined(separator: " ; "))
     }
+}
+
+/// hyperfine's options that take values, with how many; `runs` when the
+/// value is a command.
+private let hyperfineOptions: [(names: Set<String>, values: Int, runs: Bool)] = [
+    (["-s", "--setup", "-p", "--prepare", "-c", "--cleanup", "-C", "--conclude", "--reference"], 1, true),
+    (["-w", "--warmup", "-m", "--min-runs", "-M", "--max-runs", "-r", "--runs", "-S", "--shell", "-n", "--command-name",
+      "-u", "--time-unit", "-D", "--parameter-step-size", "--style", "--sort", "--output", "--input", "--reference-name",
+      "--export-asciidoc", "--export-csv", "--export-json", "--export-markdown", "--export-orgmode"], 1, false),
+    (["-L", "--parameter-list"], 2, false),
+    (["-P", "--parameter-scan"], 3, false),
+    (["-N", "-i", "--ignore-failure", "--show-output", "-h", "--help", "-V", "--version"], 0, false),
+]
+
+/// Every command line hyperfine runs, nil when rv cannot tell them from the
+/// other words.
+private func hyperfineCommands(_ args: [String]) -> [String]? {
+    var lines: [String] = []
+    var index = 0
+    var optionsEnded = false
+    while index < args.count {
+        var word = args[index]
+        index += 1
+        guard optionsEnded == false, word.hasPrefix("-"), word != "-" else {
+            lines.append(word)
+            continue
+        }
+        if word == "--" {
+            optionsEnded = true
+            continue
+        }
+        var attached: String?
+        if word.hasPrefix("--"), let equals = word.firstIndex(of: "=") {
+            attached = String(word[word.index(after: equals)...])
+            word = String(word[..<equals])
+        }
+        // `-w3`, `-pCMD`, `-iN`.
+        while word.hasPrefix("--") == false, word.count > 2 {
+            let rest = String(word.dropFirst(2))
+            word = String(word.prefix(2))
+            guard let option = hyperfineOptions.first(where: { $0.names.contains(word) }) else { return nil }
+            if option.values > 0 { attached = rest } else { word = "-" + rest }
+        }
+        guard let option = hyperfineOptions.first(where: { $0.names.contains(word) }) else { return nil }
+        let taken = max(0, option.values - (attached == nil ? 0 : 1))
+        if option.runs { lines += [attached ?? (index < args.count ? args[index] : "")] }
+        index += taken
+    }
+    // One open quote would swallow the lines after it.
+    return lines.allSatisfy(closesItsQuotes) ? lines : nil
+}
+
+private func closesItsQuotes(_ line: String) -> Bool {
+    var open: Character?
+    var escaped = false
+    for character in line {
+        if escaped {
+            escaped = false
+        } else if character == "\\", open != "'" {
+            escaped = true
+        } else if character == open {
+            open = nil
+        } else if open == nil, character == "'" || character == "\"" {
+            open = character
+        }
+    }
+    return open == nil && escaped == false
 }
 
 enum WrapperSkip: Equatable {
@@ -385,44 +482,61 @@ enum WrapperSkip: Equatable {
 func skipWrapper(_ grammar: ExecWrapperGrammar, _ words: [String], from start: Int) -> WrapperSkip {
     if grammar.opaque { return .unknown(at: start - 1) }
     var index = start
+    var joinsWords = if case .unless = grammar.shell { true } else { false }
+    var payload: String?
     /// The next argv word at or after `index`, skipping redirects.
     func nextArg() -> Int? {
         while index < words.count, isRedirectWord(words[index]) { index += 1 }
         return index < words.count ? index : nil
     }
-    var joinsWords = if case .unless = grammar.shell { true } else { false }
-    while let at = nextArg() {
-        let word = unescapeBackslashPairs(words[at])
-        guard word.hasPrefix("-"), word != "-" else { break }
-        if isUnmodelledWrapperWord(word) { return .unknown(at: at) }
-        index += 1
-        if word == "--" { break }
-        if grammar.words.contains(word) { continue }
-        if grammar.valuedWords.contains(word) {
-            if nextArg() != nil { index += 1 }
-            continue
-        }
-        if let payload = payload(grammar, word, next: nextArg().map { words[$0] }) { return .shell(payload: payload) }
-        guard let values = wrapperOptionValues(grammar, word) else { return .unknown(at: at) }
-        switch grammar.shell {
-        case .never: break
-        case .unless(let short, let long): if gives(word, short: short, long: long, grammar) { joinsWords = false }
-        case .when(let short): if gives(word, short: short, long: nil, grammar) { joinsWords = true }
-        }
-        if values > 0, let value = nextArg() {
-            if isUnmodelledWrapperWord(words[value]) { return .unknown(at: value) }
+    /// Skips options up to the first other word; the word rv cannot read,
+    /// if any.
+    func skipOptions() -> Int? {
+        while let at = nextArg() {
+            let word = unescapeBackslashPairs(words[at])
+            guard word.hasPrefix("-"), word != "-" else { break }
+            let given = payloadValue(grammar, word)
+            if given == nil, isUnmodelledWrapperWord(word) { return at }
             index += 1
+            if word == "--" { break }
+            if grammar.words.contains(word) { continue }
+            if grammar.valuedWords.contains(word) {
+                if nextArg() != nil { index += 1 }
+                continue
+            }
+            if let given {
+                payload = given.isEmpty ? nextArg().map { words[$0] } ?? "" : given
+                if given.isEmpty, nextArg() != nil { index += 1 }
+                continue
+            }
+            guard let values = wrapperOptionValues(grammar, word) else { return at }
+            switch grammar.shell {
+            case .never: break
+            case .unless(let short, let long): if gives(word, short: short, long: long, grammar) { joinsWords = false }
+            case .when(let short): if gives(word, short: short, long: nil, grammar) { joinsWords = true }
+            }
+            guard let value = nextArg() else { break }
+            if values > 0 {
+                if isUnmodelledWrapperWord(words[value]) { return value }
+                index += 1
+            } else if let last = word.last, grammar.numeric.contains(last), words[value].allSatisfy(\.isNumber) {
+                index += 1
+            }
         }
+        return nil
     }
+    if let at = skipOptions() { return .unknown(at: at) }
     var operands = grammar.operands
     if grammar.numericOperand, let at = nextArg(), isPriorityWord(unescapeBackslashPairs(words[at])) {
         operands += 1
     }
     while operands > 0, let at = nextArg() {
-        if isUnmodelledWrapperWord(words[at]) { return .unknown(at: at) }
+        if payload == nil, isUnmodelledWrapperWord(words[at]) { return .unknown(at: at) }
         index += 1
         operands -= 1
     }
+    if grammar.permutes, let at = skipOptions() { return .unknown(at: at) }
+    if let payload { return .shell(payload: payload) }
     if grammar.shellCommandAfterOperands, let at = nextArg() {
         let word = unescapeBackslashPairs(words[at])
         if word == "-c" || word == "--command" {
@@ -440,24 +554,24 @@ func skipWrapper(_ grammar: ExecWrapperGrammar, _ words: [String], from start: I
 
 /// Whether the option word `word` (`-tx`, `--exec`) gives this option.
 private func gives(_ word: String, short: Character, long: String?, _ grammar: ExecWrapperGrammar) -> Bool {
-    if word.hasPrefix("--") { return word == long.map { "--" + $0 } }
+    if word.hasPrefix("--") { return long != nil && longName(grammar, word) == long }
     return word.dropFirst().prefix { grammar.flags.contains($0) }.contains(short)
 }
 
-/// The command string `word` gives a shell (`script -qc CMD`, `--command=CMD`).
-private func payload(_ grammar: ExecWrapperGrammar, _ word: String, next: String?) -> String? {
+/// The command string `word` gives a shell (`script -qcCMD`,
+/// `--command=CMD`), empty when it is the next word, nil when `word` is
+/// another option.
+private func payloadValue(_ grammar: ExecWrapperGrammar, _ word: String) -> String? {
     guard let option = grammar.payloadOption else { return nil }
     if word.hasPrefix("--") {
-        let body = word.dropFirst(2)
-        guard body == option.long || body.hasPrefix(option.long + "=") else { return nil }
-        return body.contains("=") ? String(body.dropFirst(option.long.count + 1)) : next
+        guard longName(grammar, word) == option.long else { return nil }
+        return word.firstIndex(of: "=").map { String(word[word.index(after: $0)...]) } ?? ""
     }
     let letters = word.dropFirst()
     guard let at = letters.firstIndex(of: option.short),
           letters[..<at].allSatisfy({ grammar.flags.contains($0) })
     else { return nil }
-    let attached = letters[letters.index(after: at)...]
-    return attached.isEmpty ? next : String(attached)
+    return String(letters[letters.index(after: at)...])
 }
 
 private func isUnmodelledWrapperWord(_ word: String) -> Bool {
@@ -471,19 +585,22 @@ private func isPriorityWord(_ word: String) -> Bool {
     return rest.isEmpty == false && rest.allSatisfy { $0.isASCII && $0.isNumber }
 }
 
+/// The long option `word` names. getopt_long: an exact name wins, else a
+/// unique prefix; nil for an unknown or ambiguous one.
+private func longName(_ grammar: ExecWrapperGrammar, _ word: String) -> String? {
+    let name = String(word.dropFirst(2).prefix { $0 != "=" })
+    let names = grammar.longFlags + grammar.longValued + grammar.longOptional
+    let matches = names.contains(name) ? [name] : names.filter { $0.hasPrefix(name) }
+    return name.isEmpty == false && matches.count == 1 ? matches.first : nil
+}
+
 /// Separate value words one option takes (0 or 1), or nil when the grammar
 /// does not model it (unknown letter, unknown or ambiguous long name).
 private func wrapperOptionValues(_ grammar: ExecWrapperGrammar, _ word: String) -> Int? {
     if word.hasPrefix("--") {
-        let body = word.dropFirst(2)
-        let name = String(body.prefix { $0 != "=" })
-        let attached = body.contains("=")
-        let names = grammar.longFlags + grammar.longValued + grammar.longOptional
-        // getopt_long: an exact name wins, else a unique prefix.
-        let matches = names.contains(name) ? [name] : names.filter { $0.hasPrefix(name) }
         if grammar.anyLong { return 0 }
-        guard name.isEmpty == false, matches.count == 1, let match = matches.first else { return nil }
-        return grammar.longValued.contains(match) && attached == false ? 1 : 0
+        guard let name = longName(grammar, word) else { return nil }
+        return grammar.longValued.contains(name) && word.contains("=") == false ? 1 : 0
     }
     let chars = Array(word.dropFirst())
     for (offset, char) in chars.enumerated() {

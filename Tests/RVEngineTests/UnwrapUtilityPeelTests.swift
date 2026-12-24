@@ -75,7 +75,11 @@ struct UnwrapUtilityPeelTests {
             ("direnv exec . CMD", "CMD"), ("dotenv -e a run", "run"), ("dotenv run -- CMD", "CMD"),
             ("op run --env-file=a -- CMD", "CMD"), ("doppler run --command='CMD'", "CMD"),
             ("nix develop .#x -c CMD", "CMD"), ("nix-shell -p git --run 'CMD'", "CMD"),
-            ("hyperfine -w 3 --prepare='CMD' 'ls -l'", "3 ; CMD ; ls -l"),
+            ("hyperfine -w 3 --prepare='CMD' 'ls -l'", "CMD ; ls -l"),
+            ("hyperfine -L n 1,2 -P t 1 8 -N 'CMD' -n 'a b'", "CMD"), ("hyperfine -ip'CMD' -- '-x'", "git push origin main ; -x"),
+            ("script -q /dev/null -c 'CMD'", "CMD"), ("script -c ls --comm 'CMD'", "CMD"), ("script -t 0 f CMD", "CMD"),
+            ("CI=1 A='b c' uv run CMD", "CMD"), ("setsid 2>/dev/null CMD", "CMD 2>/dev/null"),
+            ("uv run --with 'a b' CMD \"$X\"", "CMD \"$X\""), ("uv run bash <<'EOF'\nCMD\nEOF", "CMD"),
             ("watch -n 5 'ls; CMD'", "ls; CMD"), ("watch -x sh -c 'CMD'", "CMD"), ("entr -rs 'ls; CMD'", "ls; CMD"),
             ("script -q /dev/null CMD", "CMD"), ("script -qc 'CMD' /dev/null", "CMD"), ("script -c'CMD' f", "CMD"),
         ])
@@ -88,7 +92,8 @@ struct UnwrapUtilityPeelTests {
         #expect(unwrapped.command.rawValue == git(inner), "\(line)")
     }
 
-    @Test(arguments: ["setsid --other CMD", "uv run --other A CMD", "timeout $T CMD", "firejail CMD", "stdbuf -o $A CMD"])
+    @Test(arguments: ["setsid --other CMD", "uv run --other A CMD", "timeout $T CMD", "firejail CMD", "stdbuf -o $A CMD",
+                      "hyperfine \"it's\" 'CMD'", "hyperfine --other 'CMD'", "unshare --wd=/ CMD", "nsenter -t 1 -r CMD"])
     func anOptionNoGrammarHasIsNotGuessed(line: String) {
         guard case .limited = unwrapCommand(ShellCommand(rawValue: line)) else {
             Issue.record("\(line) is read")
