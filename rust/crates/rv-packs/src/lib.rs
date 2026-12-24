@@ -68,6 +68,8 @@ pub static PACKS: &[Pack] = &[
     packs::google::PACK,
     packs::azure::PACK,
     packs::databases::PACK,
+    packs::github::PACK,
+    packs::gitlab::PACK,
 ];
 
 /// A rule that a command matches.

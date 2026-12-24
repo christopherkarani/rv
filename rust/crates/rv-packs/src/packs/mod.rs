@@ -7,6 +7,8 @@ pub(crate) mod disk;
 pub(crate) mod docker;
 pub(crate) mod files;
 pub(crate) mod git;
+pub(crate) mod github;
+pub(crate) mod gitlab;
 pub(crate) mod google;
 pub(crate) mod kubernetes;
 pub(crate) mod pulumi;
