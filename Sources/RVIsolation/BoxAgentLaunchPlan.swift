@@ -28,14 +28,6 @@ import Foundation
 ///   PI_SKIP_VERSION_CHECK=1 for its process), so a session never calls
 ///   pi.dev through rv's egress at start.
 public enum BoxAgentMode {
-    /// The flag that turns the agent's prompts and own sandbox off; nil
-    /// for Pi, which has none, and for Claude when rv stages its box home
-    /// (`homeStaged`), whose settings do it; without a staged home the
-    /// flag is the only way.
-    public static func noPromptFlag(_ agent: BoxAgentLogin, homeStaged: Bool = true) -> String? {
-        agent == .pi ? nil : startFlag(agent, homeStaged: homeStaged)
-    }
-
     /// The flag rv puts first in a session's argv, if any.
     static func startFlag(_ agent: BoxAgentLogin, homeStaged: Bool) -> String? {
         switch agent {

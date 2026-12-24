@@ -18,7 +18,6 @@ import RVDomain
 /// `PI_OFFLINE=1` and `PI_SKIP_VERSION_CHECK=1` from it, so no start-up
 /// call to pi.dev ever reaches rv's egress.
 package enum BoxPiHome {
-    package static let agentDirectory = ".pi/agent"
     package static let modelsPath = ".pi/agent/models.json"
     package static let settingsPath = ".pi/agent/settings.json"
     package static let mcpPath = ".pi/agent/mcp.json"

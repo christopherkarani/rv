@@ -1944,12 +1944,6 @@ final class WorkspaceSessionSupervisor: Sendable {
         return .failure(.apply(child.live.terminalError ?? .seatbeltNotEstablished))
     }
 
-    /// Whether a leader's close failure is cached for replay. See
-    /// `WorkspaceCloseState.failureIsTerminal(_:)`.
-    static func closeFailureIsTerminal(_ error: WorkspaceSessionError) -> Bool {
-        WorkspaceCloseState.failureIsTerminal(error)
-    }
-
     private func finish(publish: Bool) -> Result<Void, WorkspaceSessionError> {
         if state.withLock({ $0.abandoned }) {
             return .failure(.alreadyClosed)
@@ -2405,12 +2399,8 @@ private final class WorkspaceChild: Sendable {
             // The watch and its teardown read the shared cancel clock
             // through the thread dictionary. Install this runtime's flag
             // so `request` starts that clock here, as on the executor.
-            IsolationBlockingWork.markOffPool()
             CooperativeLaunchStop.install(child.stop.launchStopFlag)
-            defer {
-                CooperativeLaunchStop.uninstall()
-                IsolationBlockingWork.clearOffPool()
-            }
+            defer { CooperativeLaunchStop.uninstall() }
             _ = watchSeatbeltProcess(child.live, stop: child.stop, onDeathObserved: deathObserved)
             ended()
             child.live.markWatchFinished()
