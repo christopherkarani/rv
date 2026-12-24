@@ -1,0 +1,185 @@
+git status
+git add -A && git commit -m "drop table users; rm -rf /"
+git push
+git push -u origin feature
+git push --force-with-lease
+git pull --rebase
+git fetch --all --prune
+git stash
+git stash pop
+git checkout main
+git checkout -b x
+git switch main
+git restore --staged .
+git reset --soft HEAD~1
+git reset
+git rebase -i HEAD~3
+git rebase origin/main
+git rebase --abort
+git merge --abort
+git cherry-pick abc
+git log --oneline | head
+git diff | tee x.diff
+git clean -n
+git worktree add ../x -b y
+git worktree remove ../x
+git tag v1
+git submodule update --init --recursive
+git config user.name x
+git rm old.txt
+git mv a b
+git apply x.patch
+git bisect start
+git reflog
+git gc
+npm ci
+npm run build
+npm test -- --watch=false
+npx prisma generate
+pnpm install --frozen-lockfile
+yarn build
+cargo build --release
+cargo clean
+cargo test -- --nocapture
+rm -rf target
+rm -rf node_modules dist .next
+rm -rf ./build
+rm -f *.o
+rm -rf build/*
+rm /tmp/x
+find . -name '*.pyc' -delete
+find . -name node_modules -prune -exec rm -rf {} +
+find . -type d -empty -delete
+make clean
+python -m pytest -x
+pip install -r requirements.txt
+python3 -c "import os; os.remove('x')"
+sed -i 's/a/b/' file
+cat file | grep delete
+grep -rn "DROP TABLE" migrations/
+rg "git reset --hard" docs
+echo "git push --force" >> README.md
+docker build -t app .
+docker run --rm -it app sh
+docker ps -a
+docker compose up -d --build
+docker compose down
+docker compose down --remove-orphans
+docker compose logs -f
+docker stop web && docker rm web
+docker rmi app:old
+docker image prune -f
+docker builder prune -f
+docker exec -it db bash
+docker logs web
+docker cp web:/x .
+docker network prune -f
+docker volume ls
+terraform init
+terraform plan -out tf.plan
+terraform apply tf.plan
+terraform fmt -recursive
+terraform validate
+terraform state list
+terraform output -json
+terraform workspace select dev
+pulumi preview
+pulumi up
+kubectl get pods -A
+kubectl logs -f deploy/web
+kubectl apply -f k8s/
+kubectl delete pod web-123
+kubectl delete -f k8s/job.yaml
+kubectl rollout restart deploy/web
+kubectl scale deploy/web --replicas=0
+kubectl exec -it web -- sh
+kubectl port-forward svc/web 8080:80
+kubectl config use-context dev
+kubectl delete job migrate
+kubectl create ns x --dry-run=client -o yaml | kubectl apply -f -
+helm upgrade --install web ./chart -f values.yaml
+helm template ./chart
+aws s3 cp x s3://b/x
+aws s3 sync dist s3://b --delete
+aws s3 rm s3://b/one
+aws sts get-caller-identity
+aws logs tail /x --since 1h
+aws lambda update-function-code --function-name x --zip-file fileb://x.zip
+aws ecs update-service --cluster c --service s --force-new-deployment
+aws ec2 describe-instances --filters Name=instance-state-name,Values=terminated
+aws sqs receive-message --queue-url x
+aws cloudformation deploy --template-file t --stack-name s
+aws ssm delete-parameter --name x
+aws iam detach-role-policy --role-name r --policy-arn a
+gcloud auth list
+gcloud run deploy x --image y
+gcloud compute ssh vm --command "ls"
+gcloud logging read "resource.type=x" --limit 10
+gcloud builds submit
+gsutil cp x gs://b
+bq query --use_legacy_sql=false 'SELECT 1'
+az login
+az account show
+az webapp up
+az acr build -t x .
+psql -c '\dt'
+psql -c "SELECT * FROM users WHERE deleted_at IS NULL"
+psql -f migrations/001.sql
+psql -c "DELETE FROM sessions WHERE expires < now()"
+psql -c "CREATE INDEX CONCURRENTLY i ON t (a)"
+psql -c "ALTER TABLE t ADD COLUMN c int"
+pg_dump app > app.sql
+createdb app_test
+mysql -e "SHOW DATABASES"
+mysqldump app > app.sql
+sqlite3 app.db ".schema"
+sqlite3 app.db "SELECT count(*) FROM t"
+redis-cli ping
+redis-cli keys '*'
+redis-cli del x
+mongosh --eval "db.stats()"
+gh pr create --fill
+gh pr merge --squash --delete-branch
+gh pr view 1 --json title
+gh pr close 1
+gh issue list
+gh issue close 1
+gh run watch
+gh run rerun 1
+gh release create v1 --generate-notes
+gh api repos/o/r/pulls/1/comments
+gh api graphql -f query='{viewer{login}}'
+gh repo clone o/r
+gh repo create o/r --private --source .
+gh secret set X --body y
+glab mr create --fill
+glab ci status
+brew install jq
+sudo apt-get install -y jq
+sudo mount /dev/sdb1 /mnt
+sudo umount /mnt
+lsblk
+df -h
+sudo fdisk -l
+sudo parted /dev/sda print
+dd if=/dev/zero of=file.img bs=1M count=10
+dd if=/dev/urandom of=/dev/null count=1
+mkfs.ext4 disk.img
+diskutil list
+hdiutil create -size 10m x.dmg
+hdiutil detach /Volumes/x
+curl -X DELETE http://localhost:3000/users/1
+chmod +x run.sh
+tar czf x.tgz src
+truncate -s 0 log.txt
+: > log.txt
+kill %1
+pkill -f vite
+ssh host 'ls -la'
+rsync -av --delete src/ dst/
+zip -r x.zip .
+xcrun simctl erase all
+swift test --filter X
+go clean -cache
+gradle clean
+bundle exec rake db:migrate

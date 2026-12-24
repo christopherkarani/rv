@@ -7,6 +7,8 @@ use rv_shell::{Limits, read};
 
 const STOPS: &str = include_str!("behaviour/stops.txt");
 const RUNS: &str = include_str!("behaviour/runs.txt");
+/// Commands of an ordinary day, for all packs.
+const EVERYDAY: &str = include_str!("behaviour/everyday.txt");
 
 fn stopped_by(command: &str) -> Vec<&'static str> {
     let reading = read(command, &Limits::default());
@@ -22,7 +24,7 @@ fn listed_stops_stop() {
 
 #[test]
 fn listed_runs_run() {
-    for command in RUNS.lines() {
+    for command in RUNS.lines().chain(EVERYDAY.lines()) {
         assert_eq!(stopped_by(command), Vec::<&str>::new(), "{command}");
     }
 }

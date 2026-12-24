@@ -20,7 +20,8 @@ pub(crate) enum Loss {
 }
 
 /// Whether running `text` takes something away. A change that is rolled back
-/// takes nothing, and neither does dropping a table that `text` itself made.
+/// takes nothing. Neither does dropping a table that `text` itself made, or
+/// one that it puts another in the place of.
 pub(crate) fn loses(text: &str, dialect: Dialect, loss: Loss) -> bool {
     let mut lost = Vec::new();
     let mut before = None;
@@ -35,6 +36,9 @@ pub(crate) fn loses(text: &str, dialect: Dialect, loss: Loss) -> bool {
             lost.truncate(before.take().unwrap_or(lost.len()));
         }
         made.extend(new_table(&statement).map(<[&str]>::to_vec));
+        if let Some(name) = new_name(&statement) {
+            lost.retain(|(_, table): &(Loss, Vec<&str>)| !same(table, name));
+        }
         let Some((taken, table)) = taken(&statement) else { continue };
         if made.iter().any(|new| same(new, table)) {
             continue;
@@ -42,9 +46,9 @@ pub(crate) fn loses(text: &str, dialect: Dialect, loss: Loss) -> bool {
         if dialect == Dialect::Mysql && !is(first, "DELETE") && !is(first, "UPDATE") {
             before = None;
         }
-        lost.push(taken);
+        lost.push((taken, table.to_vec()));
     }
-    lost.contains(&loss)
+    lost.iter().any(|(taken, _)| *taken == loss)
 }
 
 fn is(word: &str, keyword: &str) -> bool {
@@ -82,6 +86,13 @@ fn new_table<'s, 't>(words: &'s [&'t str]) -> Option<&'s [&'t str]> {
         .map(name)
 }
 
+/// `ALTER TABLE … RENAME TO name`.
+fn new_name<'s, 't>(words: &'s [&'t str]) -> Option<&'s [&'t str]> {
+    after(words, &["ALTER", "TABLE"])?;
+    let at = words.windows(2).position(|two| after(two, &["RENAME", "TO"]).is_some())?;
+    words.get(at + 2..)
+}
+
 /// What a statement takes away, and from which table.
 fn taken<'s, 't>(words: &'s [&'t str]) -> Option<(Loss, &'s [&'t str])> {
     if let Some(rest) = after(words, &["TRUNCATE"]) {
@@ -101,11 +112,20 @@ fn taken<'s, 't>(words: &'s [&'t str]) -> Option<(Loss, &'s [&'t str])> {
     every_row(words)
 }
 
+/// Whether there is a `WHERE` that is not simply true.
+fn names_rows(words: &[&str]) -> bool {
+    let at = words.iter().position(|word| is(word, "WHERE"));
+    let which = at.and_then(|at| words.get(at + 1..));
+    which.is_some_and(|which| {
+        ![&["TRUE"][..], &["1"], &["1", "=", "1"]].iter().any(|all| same(which, all))
+    })
+}
+
 /// `DELETE` and `UPDATE` that name no rows.
 fn every_row<'s, 't>(words: &'s [&'t str]) -> Option<(Loss, &'s [&'t str])> {
     let first = words.first()?;
     let runs = is(first, "WITH") || is(first, "EXPLAIN") && has(words, "ANALYZE");
-    if has(words, "WHERE") || has(words, "LIMIT") {
+    if has(words, "LIMIT") || names_rows(words) {
         return None;
     }
     let starts = if runs { 0..words.len() } else { 0..1 };
@@ -236,6 +256,8 @@ mod tests {
             ("DELETE FROM a RETURNING 'where'", Loss::Rows),
             ("WITH old AS (DELETE FROM a RETURNING *) SELECT 1", Loss::Rows),
             ("EXPLAIN ANALYZE DELETE FROM a", Loss::Rows),
+            ("DELETE FROM a WHERE true;", Loss::Rows),
+            ("DELETE FROM a WHERE 1=1", Loss::Rows),
             ("BEGIN; DELETE FROM a; COMMIT", Loss::Rows),
             ("BEGIN; ROLLBACK; DELETE FROM a", Loss::Rows),
             ("CREATE TABLE b (id int); DROP TABLE a", Loss::Whole),
@@ -269,6 +291,8 @@ mod tests {
             "BEGIN; DELETE FROM users; SELECT count(*) FROM users; ROLLBACK;",
             "CREATE TEMP TABLE t (id int); INSERT INTO t VALUES (1); DROP TABLE t;",
             "CREATE TABLE t AS SELECT 1; DELETE FROM t",
+            "CREATE TABLE b AS SELECT * FROM a; DROP TABLE a; ALTER TABLE b RENAME TO a;",
+            "DELETE FROM a WHERE 1=1 AND id = 2",
             "DROP INDEX by_name",
             "DROP VIEW IF EXISTS v",
             "ALTER TABLE users DROP CONSTRAINT one",

@@ -41,18 +41,25 @@ const HELM: Grammar = Grammar::new(
 
 const NOT_REALLY: &str = "--dry-run|--interactive";
 
+fn is_one(kind: &str, of: &[&str]) -> bool {
+    let kind = kind.split('.').next().unwrap_or(kind);
+    of.iter().any(|known| known.eq_ignore_ascii_case(kind))
+}
+
 /// Whether the command names an object of one of these kinds, as `kind name`,
 /// `kind,kind name`, `kind.group name` or `kind/name`.
 fn names(call: &Call, kinds: &[&str]) -> bool {
-    let is_one = |kind: &str| {
-        let kind = kind.split('.').next().unwrap_or(kind);
-        kinds.iter().any(|known| known.eq_ignore_ascii_case(kind))
-    };
     let words = || call.words().iter().map(|word| word.text.as_str());
     match words().next() {
-        Some(first) if !first.contains('/') => first.split(',').any(is_one),
-        _ => words().any(|word| word.split_once('/').is_some_and(|(kind, _)| is_one(kind))),
+        Some(first) if !first.contains('/') => first.split(',').any(|kind| is_one(kind, kinds)),
+        _ => words().filter_map(|word| word.split_once('/')).any(|(kind, _)| is_one(kind, kinds)),
     }
+}
+
+/// Whether all the kinds in `kind,kind` are among these.
+fn names_only(call: &Call, kinds: &[&str]) -> bool {
+    let first = call.words().first();
+    first.is_some_and(|word| word.text.split(',').all(|kind| is_one(kind, kinds)))
 }
 
 const RULES: &[Rule] = &[
@@ -114,7 +121,10 @@ const RULES: &[Rule] = &[
         .runs(&["kubectl get crd", "kubectl delete crontab my-cron"]),
     rule("kubernetes/delete-all", "deletes every object of a kind, not just the ones you made")
         .on(&[
-            on("delete").with("--all").when(|call| !names(call, COMES_BACK)).unless(NOT_REALLY),
+            on("delete")
+                .with("--all")
+                .when(|call| !names_only(call, COMES_BACK))
+                .unless(NOT_REALLY),
             on("apply").with("--prune").unless("--dry-run"),
         ])
         .instead("kubectl delete KIND NAME", "deletes just the one you name")
@@ -126,6 +136,7 @@ const RULES: &[Rule] = &[
             "kubectl delete all --all",
             "kubectl delete deployments --all -n web",
             "kubectl delete secret -A --all",
+            "kubectl delete pods,services --all",
             "kubectl apply --prune -f site.yaml --all",
         ])
         .runs(&[

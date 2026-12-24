@@ -18,12 +18,18 @@ const GRAMMAR: Grammar = Grammar::new(
      --force-delete --force-delete-without-recovery --terminate-instances --exclude= --include=",
 );
 
-/// An operation that really is sent: not its help, a sample of its input, or
-/// a try.
+/// An operation that really is sent: not its help, a sample of its input, a
+/// try, or a call to a stand-in on this computer.
 const fn sent(operation: &'static str) -> Shape {
-    on(operation)
-        .unless("--generate-cli-skeleton|--dry-run|--dryrun")
-        .when(|call| call.words().first().is_none_or(|word| word.text != "help"))
+    on(operation).unless("--generate-cli-skeleton|--dry-run|--dryrun").when(|call| {
+        call.words().first().is_none_or(|word| word.text != "help")
+            && !call.values("--endpoint-url").any(is_here)
+    })
+}
+
+fn is_here(url: &str) -> bool {
+    let host = url.split("//").last().unwrap_or(url);
+    ["localhost", "127.0.0.1", "0.0.0.0"].iter().any(|here| host.starts_with(here))
 }
 
 const RULES: &[Rule] = &[
@@ -89,6 +95,7 @@ const RULES: &[Rule] = &[
             "aws rds delete-db-parameter-group --db-parameter-group-name old",
             "aws dynamodb delete-item --table-name users --key file://key.json",
             "aws dynamodb delete-table help",
+            "aws --endpoint-url http://localhost:8000 dynamodb delete-table --table-name users",
             "aws rds delete-db-instance --generate-cli-skeleton",
             "aws elasticache describe-cache-clusters",
         ]),
