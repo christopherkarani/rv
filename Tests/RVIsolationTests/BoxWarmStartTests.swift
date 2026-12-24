@@ -119,15 +119,34 @@ struct BoxWarmStartTests {
         #expect(BoxWarmPorts.read(layout: layout) == nil)
     }
 
+    /// Runs `round` until it returns a value, on a fresh port each time.
+    /// Nothing reserves a port between one listener's stop and the next one's
+    /// start: a test running beside this one can take it, and a probe that
+    /// gets no answer in time counts it as taken. Both rightly end in another
+    /// port, so one lost port proves nothing. A listener that never takes a
+    /// free warm port loses every round.
+    private static func regained<Value>(rounds: Int = 10, _ round: () throws -> Value?) throws -> Value {
+        for _ in 0..<rounds {
+            if let value = try round() { return value }
+        }
+        return try #require(nil as Value?, "no free warm port was taken in \(rounds) rounds")
+    }
+
     @Test func theEgressProxyTakesTheWarmPortWhenFreeAndNeverAnotherProcesssPort() throws {
-        let first = EgressProxy(policy: EgressHostPolicy(allowedHosts: ["api.example.com"]), record: { _ in })
-        let port = try first.start().get()
-        first.stop()
-        let again = EgressProxy(policy: EgressHostPolicy(allowedHosts: ["api.example.com"]), record: { _ in })
-        let clock = ContinuousClock()
-        let began = clock.now
-        #expect(try again.start(preferring: port).get() == port)
-        print("rv warm start: egress proxy rebinds its warm port in \(began.duration(to: clock.now))")
+        let (again, port) = try Self.regained { () -> (EgressProxy, Int)? in
+            let first = EgressProxy(policy: EgressHostPolicy(allowedHosts: ["api.example.com"]), record: { _ in })
+            let port = try first.start().get()
+            first.stop()
+            let again = EgressProxy(policy: EgressHostPolicy(allowedHosts: ["api.example.com"]), record: { _ in })
+            let clock = ContinuousClock()
+            let began = clock.now
+            guard try again.start(preferring: port).get() == port else {
+                again.stop()
+                return nil
+            }
+            print("rv warm start: egress proxy rebinds its warm port in \(began.duration(to: clock.now))")
+            return (again, port)
+        }
         // Held by another listener: a fresh port, never a failure.
         let squatter = EgressProxy(policy: EgressHostPolicy(allowedHosts: ["api.example.com"]), record: { _ in })
         let fallback = try squatter.start(preferring: port).get()
@@ -142,11 +161,17 @@ struct BoxWarmStartTests {
 
     @Test func theSecretGatewayTakesTheWarmPortWhenFree() throws {
         let transport = SecretUpstreamTransport { _, _ in }
-        let first = SecretGateway(transport: transport, audit: { _ in true })
-        let port = try first.start().get()
-        first.stop()
-        let again = SecretGateway(transport: transport, audit: { _ in true })
-        #expect(try again.start(preferring: port).get() == port)
+        let (again, port) = try Self.regained { () -> (SecretGateway, Int)? in
+            let first = SecretGateway(transport: transport, audit: { _ in true })
+            let port = try first.start().get()
+            first.stop()
+            let again = SecretGateway(transport: transport, audit: { _ in true })
+            guard try again.start(preferring: port).get() == port else {
+                again.stop()
+                return nil
+            }
+            return (again, port)
+        }
         let other = SecretGateway(transport: transport, audit: { _ in true })
         #expect(try other.start(preferring: port).get() != port)
         again.stop()
