@@ -42,7 +42,7 @@ pub(crate) fn on_run(
 
 /// The rules about how commands hang together.
 pub(crate) fn on_reading(reading: &Reading, text: &str) -> Vec<Stop> {
-    let mut stops = downloads::on_runs(&reading.runs);
+    let mut stops: Vec<Stop> = downloads::on_runs(&reading.runs, text).into_iter().collect();
     if reading.fork_bomb {
         let harm = "starts itself over and over until the computer stands still";
         stops.push(Stop { yours_to_run: false, ..stop("shell/fork-bomb", harm, text) });

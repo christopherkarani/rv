@@ -129,9 +129,9 @@ enum Why {
     /// `/`, the home folder, or what holds it.
     Home(Act, String),
     /// The project, or the folder the command runs in.
-    Project(PathBuf),
+    Project(Act, PathBuf),
     /// The folder where Git keeps the project's history.
-    Git(PathBuf),
+    Git(Act, PathBuf),
     /// Every temporary file at once.
     Temporary(PathBuf),
     /// A system folder or a disk.
@@ -340,12 +340,12 @@ fn why(place: &Path, act: Act, sweeps: bool, call: &ToolCall, around: &Around) -
     }
     let project = around.project.as_deref();
     if takes && project.is_some_and(|project| is_in(project, place)) {
-        return Some(Why::Project(place.to_owned()));
+        return Some(Why::Project(act, place.to_owned()));
     }
     let inside = project.filter(|project| is_in(place, project));
     let temporary = places::depth_in_temp(place).filter(|_| !is_in(place, &around.home));
     if act != Act::Own && (inside.is_some() || temporary.is_none()) && in_git_folder(place, act) {
-        return Some(Why::Git(place.to_owned()));
+        return Some(Why::Git(act, place.to_owned()));
     }
     match temporary {
         Some(0) if takes => return Some(Why::Temporary(place.to_owned())),
@@ -354,7 +354,7 @@ fn why(place: &Path, act: Act, sweeps: bool, call: &ToolCall, around: &Around) -
     }
     let cwd = call.cwd.as_deref().filter(|cwd| takes && !(sweeps && *cwd == place));
     if cwd.is_some_and(|cwd| is_in(cwd, place)) {
-        return Some(Why::Project(place.to_owned()));
+        return Some(Why::Project(act, place.to_owned()));
     }
     // A project may sit in `~/.dotfiles` or `/usr/src/app`; working on it is
     // the point. `~/.ssh` does not become one by `git init`.
@@ -428,23 +428,33 @@ impl Why {
             Act::Move => "moves away",
             Act::Own => "changes who may use everything in",
         };
-        let name_it = "name the folder in the project you mean, like rm -rf ./build";
+        // The card for these says what to do in words of its own.
+        let deletes_all =
+            matches!(self, Self::Home(Act::Delete | Act::Wipe, _) | Self::Project(..));
+        let name_it = "name the folder in the project that you mean";
         let leave_it = "write to a file in the project, or ask the person to make this change";
         let is_disk = matches!(&self, Self::System(_, place) if place.starts_with("/dev"));
-        let yours_to_run = is_disk
-            || !matches!(self, Self::Home(..) | Self::Project(_) | Self::Git(_) | Self::System(..));
+        let yours_to_run = match &self {
+            Self::Home(..) | Self::Project(..) => false,
+            Self::Git(act, _) | Self::System(act, _) => *act == Act::Write || is_disk,
+            _ => true,
+        };
         let (rule, harm, instead) = match self {
             Self::Home(act, place) => {
                 ("places/delete-home", format!("{} {place}", verb(act)), name_it)
             }
-            Self::Project(place) => (
+            Self::Project(act, place) => (
                 "places/delete-project",
-                format!("deletes the whole project, {}", place.display()),
+                format!("{} the whole project, {}", verb(act), place.display()),
                 name_it,
             ),
-            Self::Git(place) => (
+            Self::Git(act, place) => (
                 "places/change-git-folder",
-                format!("changes {}, where Git keeps this project's history", place.display()),
+                format!(
+                    "{} {}, where Git keeps this project's history",
+                    verb(act),
+                    place.display()
+                ),
                 "use a git command",
             ),
             Self::Repository(place) => (
@@ -460,7 +470,7 @@ impl Why {
             Self::System(act, place) => (
                 "places/change-system",
                 format!("{} {}, which belongs to the system", verb(act), place.display()),
-                leave_it,
+                if act == Act::Write { leave_it } else { name_it },
             ),
             Self::Settings(place) => (
                 "places/change-settings",
@@ -494,7 +504,8 @@ impl Why {
                 ("places/delete-unknown", harm.to_owned(), write_it)
             }
         };
-        Stop { instead: Some(instead.to_owned()), yours_to_run, ..stop(rule, &harm, part) }
+        let instead = (!deletes_all).then(|| instead.to_owned());
+        Stop { instead, yours_to_run, ..stop(rule, &harm, part) }
     }
 }
 

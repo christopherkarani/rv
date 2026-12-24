@@ -83,6 +83,10 @@ pub fn for_agent(stop: &Stop, person: Option<&str>) -> String {
         Shape::OnRvHidden => format!(
             "{again} Only {who} can run it, in their own terminal. Don't split it into steps either."
         ),
+        Shape::Nobody if stop.instead.is_some() => format!(
+            "{again} Do the safer thing, or tell {who} what you needed. \
+             Don't ask {who} to run this."
+        ),
         Shape::Nobody if deletes(stop) => format!(
             "{again} If you meant a folder in the project, name it, like  rm -rf ./build. \
              Don't ask {who} to run this."

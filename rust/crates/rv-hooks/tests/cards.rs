@@ -158,3 +158,19 @@ fn a_command_rv_cannot_finish() {
          terminal."
     );
 }
+
+/// Nobody should run it, and there is something else to do.
+#[test]
+fn a_command_for_nobody_with_a_way_out() {
+    let stop = Stop {
+        instead: Some("use a git command".to_owned()),
+        yours_to_run: false,
+        ..stop(Some("places/change-git-folder"), "deletes .git", "rm -rf .git")
+    };
+    assert_eq!(
+        rv_hooks::card::for_agent(&stop, None),
+        "✕ Stopped · deletes .git\n  rm -rf .git\n  nothing brings it back\n  \
+         Safer  use a git command\nDon't retry it or reword it. Do the safer thing, or tell your \
+         user what you needed. Don't ask your user to run this."
+    );
+}

@@ -15,21 +15,18 @@ const RUNS_ITS_INPUT: [&str; 12] = [
     "sh", "bash", "zsh", "dash", "ksh", "fish", "python", "python3", "perl", "ruby", "node", "php",
 ];
 
-/// Every command whose program text is a download.
-pub(crate) fn on_runs(runs: &[Run]) -> Vec<Stop> {
-    let found = runs.iter().enumerate().filter(|(at, run)| {
-        let before = runs.get(..*at).unwrap_or(&[]);
+/// Whether the program text of one of these commands is a download.
+pub(crate) fn on_runs(runs: &[Run], text: &str) -> Option<Stop> {
+    let unseen = runs.iter().enumerate().any(|(at, run)| {
+        let before = runs.get(..at).unwrap_or(&[]);
         reads_program_from_input(run) && downloads_into(before, run)
             || takes_program_from_words(run) && downloads_inside(before, run)
     });
-    let harm = "runs a download that nobody has looked at";
-    found
-        .map(|(_, run)| Stop {
-            instead: Some("save it, read it, then run it: curl -o install.sh …".to_owned()),
-            ..stop("downloads/run-unseen", harm, &run.line())
-        })
-        .take(1)
-        .collect()
+    unseen.then(|| Stop {
+        instead: Some("curl -o install.sh …".to_owned()),
+        instead_note: Some("saves it; read it, then run it".to_owned()),
+        ..stop("downloads/run-unseen", "runs a download that nobody has looked at", text)
+    })
 }
 
 fn is_download(run: &Run) -> bool {
@@ -98,7 +95,7 @@ mod tests {
 
     fn stops(command: &str) -> bool {
         let reading = rv_shell::read(command, &rv_shell::Limits::default());
-        !on_runs(&reading.runs).is_empty()
+        on_runs(&reading.runs, command).is_some()
     }
 
     #[test]

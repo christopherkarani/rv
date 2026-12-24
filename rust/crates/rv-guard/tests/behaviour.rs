@@ -89,7 +89,7 @@ fn a_choice_changes_what_it_names_and_nothing_else() {
         assert!(!stops(command, false, false), "{command}");
         assert!(stops(command, true, false), "{command}");
     }
-    for command in ["ls", "git status", "rm -rf build", "git branch x", "swapon /dev/sdb2"] {
+    for command in include_str!("behaviour/everyday.txt").lines() {
         assert!(!stops(command, true, true), "{command}");
     }
 }
