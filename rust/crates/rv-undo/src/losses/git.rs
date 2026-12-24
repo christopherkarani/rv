@@ -1,7 +1,9 @@
 //! What a `git` command throws away.
 //!
 //! Commits that a branch still names, or that a command itself puts in the
-//! stash, are not lost. Unsaved changes, unknown files, and names are.
+//! stash, are not lost. Unsaved changes, unknown files, and names are. Two
+//! commands can lose together what neither does alone: `git stash && git stash
+//! drop`, `git add -A && git reset --hard`.
 
 use std::path::PathBuf;
 
@@ -11,9 +13,16 @@ use super::args::{Args, parse};
 use super::{Here, find_in_patch};
 use crate::{List, Loss, Target, Unknown};
 
-pub(super) fn losses(words: &[Word], here: &Here<'_>, run: &Run, found: &mut Vec<Loss>) {
+pub(super) fn losses(
+    words: &[Word],
+    here: &Here<'_>,
+    run: &Run,
+    earlier: &[Run],
+    found: &mut Vec<Loss>,
+) {
     let Some((within, verb, rest)) = open(words, here) else { return };
-    let mut git = Git { here: Here { dir: Some(within.clone()), home: here.home }, within, found };
+    let here = Here { dir: Some(within.clone()), home: here.home };
+    let mut git = Git { here, within, earlier, found };
     match verb {
         "reset" => git.reset(rest),
         "checkout" => git.checkout(rest),
@@ -70,6 +79,8 @@ fn open<'w>(words: &'w [Word], here: &Here<'_>) -> Option<(PathBuf, &'w str, &'w
 struct Git<'a, 'f> {
     here: Here<'a>,
     within: PathBuf,
+    /// The commands in front of this one.
+    earlier: &'a [Run],
     found: &'f mut Vec<Loss>,
 }
 
@@ -88,6 +99,38 @@ fn texts(words: &[&Word]) -> Vec<String> {
 impl Git<'_, '_> {
     fn everything(&mut self, to: Target) {
         self.found.push(Loss::Uncommitted { within: self.within.clone(), only: None, to });
+        if self.did(|verb, _| matches!(verb, "add" | "stage")) {
+            self.new_files();
+        }
+    }
+
+    /// Files Git does not know now, and will by the time they are lost.
+    fn new_files(&mut self) {
+        self.found.push(Loss::Unknown {
+            within: self.within.clone(),
+            only: Vec::new(),
+            which: Unknown::NotIgnored,
+            folders: true,
+            projects: false,
+        });
+    }
+
+    /// Whether a `git` in front of this one was like this.
+    fn did(&self, like: impl Fn(&str, &[Word]) -> bool) -> bool {
+        self.earlier
+            .iter()
+            .filter(|run| run.program() == "git")
+            .any(|run| open(run.args(), &self.here).is_some_and(|(_, verb, rest)| like(verb, rest)))
+    }
+
+    /// Whether the newest stash entry is one that this line made.
+    fn stashed(&self, and: impl Fn(&Args<'_>) -> bool) -> bool {
+        self.did(|verb, rest| {
+            let word = rest.first().map_or("push", |w| w.text.as_str());
+            verb == "stash"
+                && (matches!(word, "push" | "save") || word.starts_with('-'))
+                && and(&parse(rest, "m", &["--message", "--pathspec-from-file"]))
+        })
     }
 
     fn only(&mut self, paths: Vec<String>, to: Target) {
@@ -180,13 +223,23 @@ impl Git<'_, '_> {
 
     fn stash(&mut self, rest: &[Word]) {
         let args = parse(rest.get(1..).unwrap_or(&[]), "", &[]);
-        match rest.first().map(|w| w.text.as_str()) {
+        let word = rest.first().map(|w| w.text.as_str());
+        let made = matches!(word, Some("clear" | "drop")) && self.stashed(|_| true);
+        if made {
+            self.everything(Target::Head);
+            if self.stashed(|a| a.has('u', "--include-untracked") || a.has('a', "--all")) {
+                self.new_files();
+            }
+        }
+        match word {
             Some("clear") => self.references(["stash".to_owned()]),
             Some("drop") => {
                 let name = args.plain.first().map_or("0", |w| w.text.as_str());
                 let bare = name.trim_start_matches("refs/").strip_prefix("stash@{");
                 let number = bare.map_or(name, |n| n.trim_end_matches('}'));
-                if let Ok(number) = number.parse::<usize>() {
+                // The entries that are there now move down by the new one.
+                let number = number.parse::<usize>().ok();
+                if let Some(number) = number.and_then(|n| n.checked_sub(usize::from(made))) {
                     self.references([format!("stash@{{{number}}}")]);
                 }
             }

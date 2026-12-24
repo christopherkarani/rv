@@ -30,7 +30,8 @@ pub fn losses(reading: &Reading, start: &Path, home: &Path) -> Vec<Loss> {
         let before = at.checked_sub(1).and_then(|i| reading.runs.get(i));
         let piped = before.filter(|_| run.joint == Joint::Pipe);
         let here = Here { dir: folder(run.dir.as_deref(), start, home), home };
-        let mut finder = Finder { here, run, piped, found: &mut found };
+        let earlier = reading.runs.get(..at).unwrap_or(&[]);
+        let mut finder = Finder { here, run, piped, earlier, found: &mut found };
         finder.redirects();
         finder.program(run.program(), run.args());
     }
@@ -125,6 +126,8 @@ struct Finder<'a, 'f> {
     run: &'a Run,
     /// The command whose output this one reads.
     piped: Option<&'a Run>,
+    /// The commands in front of this one.
+    earlier: &'a [Run],
     found: &'f mut Vec<Loss>,
 }
 
@@ -235,7 +238,7 @@ impl Finder<'_, '_> {
                     self.program(&program, words.get(1..).unwrap_or(&[]));
                 }
             }
-            "git" => git::losses(words, &self.here, self.run, self.found),
+            "git" => git::losses(words, &self.here, self.run, self.earlier, self.found),
             _ => self.other(name, words),
         }
     }

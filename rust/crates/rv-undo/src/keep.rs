@@ -649,7 +649,7 @@ impl Keeping {
             self.bytes_left -= size;
         }
         self.numbered = number;
-        self.bytes += meta.len();
+        self.bytes += files::taken(&meta);
         let after = from.metadata().ok();
         if !after.is_some_and(|after| is_unchanged(&after, &meta)) {
             self.missing.add(path, Why::ChangedMeanwhile, 0);

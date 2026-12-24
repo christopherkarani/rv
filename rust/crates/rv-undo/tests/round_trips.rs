@@ -116,6 +116,15 @@ fn names_that_git_forgets_come_back() {
 }
 
 #[test]
+fn what_two_commands_lose_together_comes_back() {
+    let world = World::new();
+    world.round_trip("git stash && git stash drop");
+    world.round_trip("git stash push -u -m x; git stash clear");
+    world.round_trip("git add -A && git reset --hard");
+    world.round_trip("git add notes && git stash -q && git stash drop -q stash@{0}");
+}
+
+#[test]
 fn a_forced_switch_of_branch_comes_back() {
     let world = World::new();
     world.run("git branch other HEAD~1");
