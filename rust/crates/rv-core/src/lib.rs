@@ -1,0 +1,24 @@
+//! The words every rv crate shares: what the agent asked for, what the guard
+//! answered, where files live, and how rv fails.
+//!
+//! Nothing here does I/O except [`config::Config::load`] and
+//! [`config::Config::save`]. No other rv crate is a dependency of this one.
+
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing))]
+
+pub mod call;
+pub mod config;
+pub mod error;
+pub mod paths;
+pub mod redact;
+pub mod verdict;
+
+pub use call::{CallKind, Host, ToolCall};
+pub use config::Config;
+pub use error::{Error, Result};
+pub use paths::Paths;
+pub use verdict::{Hit, Judgement, RuleId, Severity, Stop, Unread, Verdict};
+
+/// The longest command the guard reads. A longer one stops: otherwise a
+/// command could be padded until the part that matters is never looked at.
+pub const COMMAND_BYTE_CAP: usize = 65_536;

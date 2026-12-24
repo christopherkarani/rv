@@ -1,0 +1,22 @@
+[package]
+name = "rv-undo"
+description = "Keeps a copy before a command deletes, and puts it back."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jiff.workspace = true
+reflink-copy.workspace = true
+rv-core.workspace = true
+rv-shell.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

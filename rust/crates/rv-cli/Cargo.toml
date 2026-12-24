@@ -1,0 +1,34 @@
+[package]
+name = "rv-cli"
+description = "The rv command."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rv"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anstream.workspace = true
+anstyle.workspace = true
+clap.workspace = true
+cliclack.workspace = true
+jiff.workspace = true
+rv-box.workspace = true
+rv-core.workspace = true
+rv-guard.workspace = true
+rv-hooks.workspace = true
+rv-keys.workspace = true
+rv-log.workspace = true
+rv-shell.workspace = true
+rv-undo.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

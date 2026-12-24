@@ -1,0 +1,120 @@
+//! What can be typed after `rv`.
+
+use std::ffi::OsString;
+
+use clap::{Args, Parser, Subcommand};
+
+/// Guards the coding agents on this computer.
+#[derive(Debug, Parser)]
+#[command(name = "rv", version, disable_help_subcommand = true)]
+pub(crate) struct Rv {
+    #[command(subcommand)]
+    pub(crate) command: Option<Command>,
+}
+
+/// The five everyday words come first.
+#[derive(Debug, Subcommand)]
+pub(crate) enum Command {
+    /// Start Claude in its own box, on a copy of this project
+    Claude(Agent),
+    /// Start Codex in its own box
+    Codex(Agent),
+    /// Start OpenCode in its own box
+    Opencode(Agent),
+    /// Start Pi in its own box
+    Pi(Agent),
+    /// Start Antigravity in its own box
+    Agy(Agent),
+    /// Put back what the last command took away
+    Undo {
+        /// Which copy, from `rv undo --list`
+        id: Option<String>,
+        /// Show what can be put back
+        #[arg(long)]
+        list: bool,
+    },
+    /// Why a command was stopped, or was not
+    Why {
+        /// Which one, from `rv log`. The last stop when left out
+        id: Option<String>,
+    },
+    /// Keys an agent can use without seeing them
+    Keys {
+        #[command(subcommand)]
+        action: Option<Keys>,
+    },
+    /// Set rv up, or repair it
+    Setup,
+    /// Check that everything works
+    Doctor,
+    /// Choose what else rv stops, such as Terraform or Kubernetes
+    Protect {
+        /// Names of rule packs to turn on
+        packs: Vec<String>,
+        /// Turn them off instead
+        #[arg(long)]
+        off: bool,
+    },
+    /// What agents did, newest first
+    Log {
+        /// How many lines
+        #[arg(short, default_value_t = 20)]
+        n: usize,
+        /// Only what was stopped
+        #[arg(long)]
+        stopped: bool,
+        /// One JSON object per line
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask rv about a command without running it
+    Test {
+        /// The command, in quotes
+        command: String,
+        /// Answer in JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run a program with your keys, without showing it their values
+    Run {
+        /// The program and its arguments
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        program: Vec<OsString>,
+    },
+    /// Take rv off this computer
+    Uninstall,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct Agent {
+    /// Passed on to the agent
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub(crate) arguments: Vec<OsString>,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Keys {
+    /// Add a key. rv asks for the value; it is never typed on the command line
+    Add {
+        /// The variable programs read it from, such as STRIPE_SECRET_KEY
+        name: String,
+        /// Where it may go, such as api.stripe.com. Known names fill this in
+        #[arg(long = "for")]
+        site: Option<String>,
+    },
+    /// Forget a key
+    Forget {
+        /// Its name
+        name: String,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory as _;
+
+    #[test]
+    fn the_command_line_is_consistent() {
+        super::Rv::command().debug_assert();
+    }
+}

@@ -1,0 +1,9 @@
+{
+  "deny": {
+    "deny.redirect-dynamic-relative-backtick-space": "A redirect to a file rv cannot name runs since the 21 December list."
+  },
+  "lift_0_14": {
+    "lift.cat-file-pipe-bash-limited": "What rv cannot read runs and is logged since the 21 December list.",
+    "lift.bash-init-file-process-sub-cat-limited": "What rv cannot read runs and is logged since the 21 December list."
+  }
+}

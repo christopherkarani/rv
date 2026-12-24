@@ -1,0 +1,14 @@
+{
+  "agent-parse-stress": 38,
+  "all-packs-allow": 48,
+  "catalog-deny-stress": 144,
+  "deny": 121,
+  "door-bypass": 206,
+  "false-positive-stress": 57,
+  "lift_0_14": 13,
+  "mcp-host-config": 50,
+  "near-miss": 65,
+  "pin-overblock-stress": 29,
+  "quarantine": 5,
+  "skill-table": 55
+}
