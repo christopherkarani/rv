@@ -4,6 +4,7 @@
 //! hits it finds; it never decides "allow", it only stays silent.
 
 pub mod agent_settings;
+pub(crate) mod downloads;
 pub mod git;
 pub mod homes;
 pub mod key_files;
@@ -25,6 +26,11 @@ pub(crate) fn on_run(run: &Run, call: &ToolCall, around: &Around) -> Vec<Found> 
     found.extend(git::on_run(run, call, around));
     found.extend(homes::on_run(run, call, around));
     found
+}
+
+/// The rules about how commands hang together.
+pub(crate) fn on_runs(runs: &[Run]) -> Vec<Found> {
+    downloads::on_runs(runs)
 }
 
 /// Rules for a file the agent reads with its own tool.

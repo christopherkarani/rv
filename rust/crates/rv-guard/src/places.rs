@@ -7,7 +7,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use rv_core::ToolCall;
-use rv_shell::Run;
+use rv_shell::{Run, START, TEMP, TOP};
 
 use crate::Around;
 
@@ -16,18 +16,30 @@ use crate::Around;
 /// rv does not know.
 #[must_use]
 pub fn of_word(word: &str, run: &Run, call: &ToolCall, around: &Around) -> Option<PathBuf> {
-    let full = from_home_or_root(word, around).or_else(|| {
+    let full = from_known(word, call, around).or_else(|| {
         if word.starts_with(['$', '~', '`']) {
             return None;
         }
         let dir = run.dir.as_deref()?;
-        let from = match from_home_or_root(dir.to_str()?, around) {
+        let from = match from_known(dir.to_str()?, call, around) {
             Some(dir) => dir,
             None => call.cwd.as_deref()?.join(dir),
         };
         Some(from.join(word))
     })?;
     Some(tidy(&full))
+}
+
+/// A path that starts at a folder rv knows by name.
+fn from_known(text: &str, call: &ToolCall, around: &Around) -> Option<PathBuf> {
+    let below = |start: &str, folder: Option<&Path>| {
+        let rest = text.strip_prefix(start).filter(|r| r.is_empty() || r.starts_with('/'))?;
+        Some(folder?.join(rest.trim_start_matches('/')))
+    };
+    from_home_or_root(text, around)
+        .or_else(|| below(START, call.cwd.as_deref()))
+        .or_else(|| below(TOP, around.project.as_deref()))
+        .or_else(|| below(TEMP, Some(Path::new("/tmp"))))
 }
 
 /// Where the agent's own file tool points.
@@ -50,6 +62,29 @@ pub fn real(place: &Path) -> PathBuf {
         }
     }
     place.to_owned()
+}
+
+/// The same, but a link at the very end stays the link it is: that is what
+/// `rm` and `mv` take away.
+#[must_use]
+pub fn real_folder(place: &Path) -> PathBuf {
+    match (place.parent(), place.file_name()) {
+        (Some(folder), Some(name)) => real(folder).join(name),
+        _ => place.to_owned(),
+    }
+}
+
+/// How many folders below a temporary folder a place is: 0 for `/tmp` itself
+/// and `None` for anything else.
+#[must_use]
+pub fn depth_in_temp(place: &Path) -> Option<usize> {
+    let place = place.strip_prefix("/private").map_or(place.to_owned(), |p| Path::new("/").join(p));
+    let of_user = |rest: &Path| rest.components().nth(2).is_some_and(|c| c.as_os_str() == "T");
+    if let Some(rest) = place.strip_prefix("/var/folders").ok().filter(|rest| of_user(rest)) {
+        return Some(rest.components().count() - 3);
+    }
+    let rest = ["/tmp", "/var/tmp"].iter().find_map(|root| place.strip_prefix(root).ok())?;
+    Some(rest.components().count())
 }
 
 /// Whether `place` is `folder` or something in it. Upper and lower case are
@@ -98,6 +133,17 @@ mod tests {
         assert!(!is_in(Path::new("/Users/ann"), folder));
     }
 
+    #[test]
+    fn temporary_folders() {
+        let depth = |place: &str| depth_in_temp(Path::new(place));
+        assert_eq!(depth("/tmp"), Some(0));
+        assert_eq!(depth("/private/tmp/a/b"), Some(2));
+        assert_eq!(depth("/private/var/folders/x/yy/T/a"), Some(1));
+        assert_eq!(depth("/var/folders/x/yy/C/a"), None);
+        assert_eq!(depth("/tmpfoo/a"), None);
+        assert_eq!(depth("/var/log"), None);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_link_is_followed_also_for_a_file_that_is_not_there_yet() {
@@ -109,6 +155,8 @@ mod tests {
         std::os::unix::fs::symlink(folder.join("target"), folder.join("link")).unwrap();
         assert_eq!(real(&folder.join("link/new.json")), folder.join("target/new.json"));
         assert_eq!(real(&folder.join("target")), folder.join("target"));
+        assert_eq!(real_folder(&folder.join("link")), folder.join("link"));
+        assert_eq!(real_folder(&folder.join("link/x")), folder.join("target/x"));
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

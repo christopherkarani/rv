@@ -47,17 +47,21 @@ fn recorded_commands() {
     let mut rules = BTreeMap::<String, usize>::new();
     let (mut only_here, mut only_there) = (Vec::new(), Vec::new());
     for (at, row) in rows.iter().enumerate() {
+        let cwd = row.cwd.as_ref().map(|cwd| match cwd.strip_prefix("~") {
+            Ok(below) => home.join(below),
+            Err(_) => cwd.clone(),
+        });
         let around = Around {
             config: Config::default(),
             rv_root: home.join(".rv2"),
             home: home.clone(),
             // The recording computer's folders are not here to look at.
-            project: row.cwd.clone(),
+            project: cwd.clone(),
         };
         let call = ToolCall {
             host: Host::Claude,
             session: None,
-            cwd: row.cwd.clone(),
+            cwd,
             kind: CallKind::Shell(row.command.clone()),
         };
         let judged = judge(&call, &around);

@@ -1,14 +1,18 @@
-//! When a matched pack rule still lets the command run.
+//! When a matched rule still lets the command run.
 //!
 //! Every case is one line of the stop-list decision and one [`Cut`]. The
-//! Swift rv's `Sources/RVService/LeanStops.swift` is the reference and its
-//! tests are the acceptance list (LANES.md, lane A).
+//! rules match text; a cut looks at where the command really points, and
+//! only lets go when rv knows every place it names.
+
+use std::path::Path;
 
 use rv_core::verdict::Cut;
 use rv_core::{Hit, ToolCall};
-use rv_shell::Run;
+use rv_shell::{RedirectKind, Run};
 
-use crate::Around;
+use crate::rules::{git, homes};
+use crate::touches::{Act, Landing, landings, touches};
+use crate::{Around, places};
 
 /// Disk commands that change nothing a person would miss.
 const HARMLESS_DISK: [&str; 11] = [
@@ -25,16 +29,138 @@ const HARMLESS_DISK: [&str; 11] = [
     "nbd-client-disconnect",
 ];
 
+/// Where a place is, as far as the cuts care.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Area {
+    Project,
+    Temporary,
+    Home,
+    /// The command's own terminal, or nowhere: `/dev/tty`, `/dev/null`.
+    Terminal,
+}
+
 /// Why this hit does not stop, or `None` when it does.
 ///
-/// `run` is the command that matched. It is `None` for a rule that spans
-/// several commands and for text that did not parse: there only the cuts that
-/// drop a rule altogether apply, because nothing says what the command names.
-pub(crate) fn cut(hit: &Hit, run: Option<&Run>, _call: &ToolCall, _around: &Around) -> Option<Cut> {
-    match (hit.rule.pack(), hit.rule.rule()) {
-        ("system.disk", rule) if HARMLESS_DISK.contains(&rule) => Some(Cut::HarmlessDisk),
-        ("core.filesystem", "redirect-truncate-dynamic-path") => Some(Cut::UnknownTarget),
-        // Lane A: the cuts that depend on what the command names.
-        _ => run.and(None),
+/// `run` is the command that matched, one of `all`. It is `None` for a rule
+/// that spans several commands and for text that did not parse: there only
+/// the cuts that drop a rule altogether apply, because nothing says what the
+/// command names.
+pub(crate) fn cut(
+    hit: &Hit,
+    run: Option<&Run>,
+    all: &[Run],
+    call: &ToolCall,
+    around: &Around,
+) -> Option<Cut> {
+    let rule = hit.rule.rule();
+    match hit.rule.pack() {
+        "system.disk" if HARMLESS_DISK.contains(&rule) => Some(Cut::HarmlessDisk),
+        "core.filesystem" if rule == "redirect-truncate-dynamic-path" => Some(Cut::UnknownTarget),
+        "core.git" => {
+            let overwrites = rule.starts_with("checkout-") || rule.starts_with("restore-");
+            let run = run.filter(|_| overwrites)?;
+            git::names_its_files(run, call, around).then_some(Cut::CopiedFirst)
+        }
+        "core.filesystem" => {
+            let run = run.filter(|run| !run.is_elsewhere())?;
+            if rule.starts_with("redirect-") {
+                return overwrites_at_home(run, call, around);
+            }
+            if rule.starts_with("mv-") {
+                return moves_at_home(run, all, call, around);
+            }
+            cleans_up(rule, run, call, around)
+        }
+        _ => None,
     }
+}
+
+/// `rm -rf build`, `truncate -s 0 app.log`, `rm -rf /tmp/work`: everything it
+/// names is inside the project, where `rv undo` has a copy, or a temporary
+/// folder.
+fn cleans_up(rule: &str, run: &Run, call: &ToolCall, around: &Around) -> Option<Cut> {
+    const CLEANS: [&str; 7] =
+        ["rm-", "find-delete-", "unlink-", "truncate-", "shred-", "tar-", "dd-"];
+    if !CLEANS.iter().any(|start| rule.starts_with(start)) {
+        return None;
+    }
+    let mut cut = None;
+    for (act, landing) in all_landings(run, call, around)? {
+        // `cd build; rm -rf *` empties this folder when there is no `build`.
+        let moved = run.dir.as_deref().is_some_and(|dir| !dir.as_os_str().is_empty());
+        if landing.sweeps && moved && !landing.real.is_dir() {
+            return None;
+        }
+        cut = match area(&landing, act, call, around)? {
+            Area::Temporary | Area::Terminal => cut.or(Some(Cut::Temporary)),
+            // A clone inside the project has a history of its own.
+            Area::Project if !landing.real.join(".git").is_dir() => Some(Cut::InsideProject),
+            Area::Project | Area::Home => return None,
+        };
+    }
+    cut
+}
+
+/// `make > ~/work/build.log`.
+fn overwrites_at_home(run: &Run, call: &ToolCall, around: &Around) -> Option<Cut> {
+    let files = run.redirects.iter().filter(|r| r.kind != RedirectKind::Read).count();
+    let landings = all_landings(run, call, around)?;
+    let fine = |(act, landing): &(Act, Landing)| area(landing, *act, call, around).is_some();
+    (files > 0 && landings.iter().take(files).all(fine)).then_some(Cut::ElsewhereInHome)
+}
+
+/// `mv ~/work/a ~/work/b`. Folders directly in the home folder stay where
+/// they are, and so does anything the same command also deletes.
+fn moves_at_home(run: &Run, all: &[Run], call: &ToolCall, around: &Around) -> Option<Cut> {
+    let deletes = |run: &Run| touches(run).iter().any(|touch| touch.act == Act::Delete);
+    let landings = all_landings(run, call, around)?;
+    let areas: Vec<(Act, Area)> = landings
+        .iter()
+        .map(|(act, landing)| Some((*act, area(landing, *act, call, around)?)))
+        .collect::<Option<_>>()?;
+    let from_home = areas.contains(&(Act::Move, Area::Home));
+    let shallow = landings.iter().any(|(act, landing)| {
+        *act == Act::Move && landing.named.parent() == Some(around.home.as_path())
+    });
+    let into_temporary = areas.contains(&(Act::Write, Area::Temporary));
+    let loses = from_home && (into_temporary || all.iter().any(deletes));
+    (!areas.is_empty() && !shallow && !loses).then_some(Cut::ElsewhereInHome)
+}
+
+/// Every place the command changes, or `None` when one is not known or there
+/// is none.
+fn all_landings(run: &Run, call: &ToolCall, around: &Around) -> Option<Vec<(Act, Landing)>> {
+    let mut found = Vec::new();
+    for touch in touches(run) {
+        let places = landings(&touch, run, call, around)?;
+        found.extend(places.into_iter().map(|place| (touch.act, place)));
+    }
+    (!found.is_empty()).then_some(found)
+}
+
+/// Where both the name and the real place are; `None` for a kept place and
+/// for anywhere else.
+fn area(landing: &Landing, act: Act, call: &ToolCall, around: &Around) -> Option<Area> {
+    if homes::kept_place(landing, act, call, around).is_some() {
+        return None;
+    }
+    let of = |place: &Path| {
+        if around.project.as_deref().is_some_and(|project| places::is_in(place, project)) {
+            return Some(Area::Project);
+        }
+        if places::is_in(place, &around.home) {
+            return Some(Area::Home);
+        }
+        if places::depth_in_temp(place).is_some() {
+            return Some(Area::Temporary);
+        }
+        place.starts_with("/dev").then_some(Area::Terminal)
+    };
+    let area = of(&landing.named)?;
+    // A link may lead out of the project; a project may itself be a link.
+    let real = of(&landing.real).or_else(|| {
+        let project = places::real(around.project.as_deref()?);
+        places::is_in(&landing.real, &project).then_some(Area::Project)
+    })?;
+    (real == area || real == Area::Temporary).then_some(area)
 }

@@ -89,14 +89,15 @@ fn search(
 ) -> Result<Vec<Found>, Spent> {
     let on = || packs::all().iter().filter(|pack| around.config.has_pack(pack.id));
     let weigh = |mut one: Found, run: Option<&Run>| {
-        one.hit.let_go = cuts::cut(&one.hit, run, call, around);
+        one.hit.let_go = cuts::cut(&one.hit, run, &reading.runs, call, around);
         one
     };
-    let mut found = Vec::new();
+    let mut found: Vec<Found> = Vec::new();
     let mut texts = Joined::default();
     for (at, run) in reading.runs.iter().enumerate() {
-        // 3. Rules in code: rv itself, key files, agent settings, Git.
-        found.extend(rules::on_run(run, call, around));
+        // 3. Rules in code: rv itself, key files, agent settings, Git, homes.
+        let by_code = found.len();
+        found.extend(rules::on_run(run, call, around).into_iter().map(|one| weigh(one, Some(run))));
         // 4. Pack rules, on the command alone, with quoted data left out.
         if data::asks_for_help(run) {
             continue;
@@ -105,31 +106,45 @@ fn search(
         let part = Text::new(&line);
         for pack in on() {
             for rule in pack.search(&part, Scope::Command)? {
-                found.push(weigh(Found::pack(pack, rule, &line), Some(run)));
+                let one = Found::pack(pack, rule, &line);
+                // Code may have raised this very rule for this very command.
+                let known = found.iter().skip(by_code).any(|other| other.hit.rule == one.hit.rule);
+                if !known {
+                    found.push(weigh(one, Some(run)));
+                }
             }
         }
         // Text that goes into a pipe is no longer just printed.
         let feeds = reading.runs.get(at + 1).is_some_and(|next| next.joint == Joint::Pipe);
         texts.add(run, &if feeds { run.line() } else { line });
     }
-    // Text that did not parse is also looked at as it was written.
+    // Text that did not parse is also looked at as it was written. A rule
+    // that a piece of it met already has its answer from there.
     if reading.unread.contains(&Unread::BadSyntax) {
         let written = Text::new(text);
         for pack in on() {
             for rule in pack.search(&written, Scope::Command)? {
-                found.push(weigh(Found::pack(pack, rule, text), None));
+                let one = Found::pack(pack, rule, text);
+                if !found.iter().any(|other| other.hit.rule == one.hit.rule) {
+                    found.push(weigh(one, None));
+                }
             }
         }
     }
     // 5. Pack rules that name an operator, on the commands joined together.
+    // The same goes for a rule that one command met on its own.
     for joined in texts.finish() {
         let whole = Text::new(&joined);
         for pack in on() {
             for rule in pack.search(&whole, Scope::Joined)? {
-                found.push(weigh(Found::pack(pack, rule, &joined), None));
+                let one = Found::pack(pack, rule, &joined);
+                if !found.iter().any(|other| other.hit.rule == one.hit.rule) {
+                    found.push(weigh(one, None));
+                }
             }
         }
     }
+    found.extend(rules::on_runs(&reading.runs));
     found.extend(rules::on_text(text));
     Ok(found)
 }
