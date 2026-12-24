@@ -2,6 +2,7 @@
 import Foundation
 import RVDomain
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 /// T4 per-runtime proxy env + review identity (Item 2: CON-2-3, PAT-2-5,

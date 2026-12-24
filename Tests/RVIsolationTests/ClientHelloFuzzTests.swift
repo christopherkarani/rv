@@ -1,6 +1,7 @@
 import Foundation
 import RVTestLaws
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 /// Seeded fuzz over the egress proxy's SNI binding: the ClientHello record
