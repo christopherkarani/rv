@@ -826,7 +826,6 @@ struct DiskImageCancellationTests {
             return true
         } == nil)
         #expect(releaseStat.value == 0)
-        #expect(Date().timeIntervalSince(clipped) < 0.2)
         #expect(Date().timeIntervalSince(clipped) < DiskImageCancelBudget.returnBound)
         releaseStat.release()
         #expect(diskImageInterruptedReadMayRetry(errnoValue: EINTR, clockAllowsAnotherCall: false) == false)
@@ -909,7 +908,6 @@ struct DiskImageCancellationTests {
         #expect(stopped == nil)
         #expect(onCaller.value == 0)
         #expect(release.value == 0)
-        #expect(Date().timeIntervalSince(started) < 0.2)
         #expect(Date().timeIntervalSince(started) < DiskImageCancelBudget.returnBound)
         release.release()
         let flag = CooperativeLaunchStop.Flag()
