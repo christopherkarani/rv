@@ -439,15 +439,25 @@ enum PackageRunnerGrammar {
     }
 
     /// `node --run <name>` runs `scripts.<name>` (no pre/post, but reading
-    /// them too only adds bodies to judge).
+    /// them too only adds bodies to judge). A bare word after a flag may be
+    /// that flag's value (`-r ./setup.js --run test`), so the scan goes on
+    /// past it; when it was the program instead, a script is read that will
+    /// not run, never the other way round.
     private static func readNodeRun(_ words: [String]) -> Reading? {
+        var mayBeValue = false
         for (index, word) in words.prefix(while: { $0 != "--" }).enumerated() {
             if word == "--run" {
                 guard index + 1 < words.count else { return Reading(unresolvable: true) }
                 return Reading(explicit: [words[index + 1]])
             }
             if word.hasPrefix("--run=") { return Reading(explicit: [String(word.dropFirst(6))]) }
-            if !isFlag(word) { return nil }
+            if isFlag(word) {
+                mayBeValue = word.contains("=") == false
+            } else if mayBeValue {
+                mayBeValue = false
+            } else {
+                return nil
+            }
         }
         return nil
     }

@@ -224,7 +224,7 @@ enum LeanStops {
         // A data heredoc's lines (`<?xml …?>`) are no segments of their own.
         let masked = ShellCommand(rawValue: maskNonExecutingHeredocBodies(command.rawValue))
         let segments = ObserveFloor.catastropheSegments(masked, inTime: { true }) ?? []
-        let chain = ChainPlaces(command: command, cwd: cwd, home: home)
+        let chain = ChainPlaces(command: masked, cwd: cwd, home: home)
         // A `cd` moves every later segment away from the folder it is read
         // in, so a segment read on its own means little: a segment's
         // in-repo cleanup cut means nothing, and `rm -r Documents` after

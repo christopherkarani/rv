@@ -23,13 +23,13 @@ import RVDomain
 /// Scans unicode scalars, not Characters: a grapheme cluster joins a
 /// separator to its neighbour (`"\r\n"`, `"\u{600};"`), but the shell
 /// reads the byte. A lone `\r` splits too, as the engine tokenizer does.
+/// A quote in a `#` comment opens nothing; a separator there still splits.
 func shellChainSegments(_ raw: String, keepingGroups: Bool = false) -> [String] {
     var segments: [String] = []
     var current = String.UnicodeScalarView()
-    var inSingle = false
-    var inDouble = false
     var depth = 0
     let scalars = Array(raw.unicodeScalars)
+    let readings = ShellReading.each(of: scalars)
     var i = 0
     func cut() {
         segments.append(String(current))
@@ -37,24 +37,16 @@ func shellChainSegments(_ raw: String, keepingGroups: Bool = false) -> [String] 
     }
     while i < scalars.count {
         let ch = scalars[i]
-        if ch == "\\", !inSingle, i + 1 < scalars.count {
-            // An escaped byte is literal (`find -exec rm {} \;`).
-            current.append(ch)
-            current.append(scalars[i + 1])
-            i += 2
-            continue
-        }
-        if ch == "'" && !inDouble { inSingle.toggle() }
-        else if ch == "\"" && !inSingle { inDouble.toggle() }
-        else if keepingGroups, ch == "(" && !inSingle { depth += 1 }
-        else if keepingGroups, ch == ")" && !inSingle && depth > 0 { depth -= 1 }
+        let isLive = readings[i] == .syntax || readings[i] == .doubleQuoted
+        if keepingGroups, isLive, ch == "(" { depth += 1 }
+        else if keepingGroups, isLive, ch == ")", depth > 0 { depth -= 1 }
         // A brace group (`{ a; b; } > f`) is a group too: `{`/`}` as words.
-        else if keepingGroups, !inSingle, !inDouble, ch == "{" || ch == "}",
+        else if keepingGroups, readings[i] == .syntax, ch == "{" || ch == "}",
             i == 0 || " \t\n;&|(".unicodeScalars.contains(scalars[i - 1]),
             i + 1 == scalars.count || " \t\n;&|)<>".unicodeScalars.contains(scalars[i + 1]),
             ch == "{" || depth > 0
         { depth += ch == "{" ? 1 : -1 }
-        else if !inSingle && !inDouble && depth == 0 {
+        else if readings[i] == .syntax || readings[i] == .comment, depth == 0 {
             if ch == ";" || ch == "\n" || ch == "\r" { cut(); i += 1; continue }
             // A redirect, not a separator: `2>&1`, `<&3`, `&>f`, `>|f`.
             let previous = i > 0 ? scalars[i - 1] : " "
