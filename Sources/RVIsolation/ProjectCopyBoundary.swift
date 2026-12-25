@@ -227,7 +227,8 @@ final class ProjectCopyBoundary: WorkspaceBoundary {
             release()
             return .failure(.workspaceInodeBoundaryFailed)
         }
-        let outcome = publish(ProjectCopyLook(project: open.project.raw, box: open.copy.raw, device: project.device))
+        let outcome = publish(ProjectCopyLook(
+            project: LiveProject(folder: open.project.raw, device: project.device), box: open.copy.raw))
         held.withLock { $0.outcome = outcome }
         if case .committed = outcome {
             // The work is home; a copy that will not go is only in the way.

@@ -71,20 +71,24 @@ struct ProjectCopyWorkspaceTests {
             + "a changed in the box and in the project while the box was open")
     }
 
-    /// Until rv recovers a copy (its next step), a workspace whose host died
-    /// must not be opened over: its work is only in that copy.
-    @Test func aWorkspaceWhoseHostDiedIsNotOpenedOver() throws {
+    /// The next box is a new copy of the project as it is, and the work of
+    /// the one that died waits beside it.
+    @Test func aBoxWhoseHostDiedDoesNotStopTheNext() throws {
         let fixture = try ProjectCopyFixture()
         try fixture.write("a", "one")
         let supervisor = try open(fixture, configuration: fixture.config).get()
         let copy = supervisor.protectedPath
         try ProjectCopyFixture.write(copy + "/a", "box")
         supervisor.abandonForCrashSimulation()
-        guard case .failure(.unresolvedWorkspace) = open(fixture, configuration: fixture.config) else {
-            Issue.record("a second box opened over unlanded work")
+        let next = try open(fixture, configuration: fixture.config).get()
+        #expect(next.id != supervisor.id && next.protectedPath != copy)
+        #expect(ProjectCopyFixture.text(next.protectedPath + "/a") == "one" && fixture.text("a") == "one")
+        #expect(ProjectCopyFixture.text(copy.replacingOccurrences(of: "/copy-", with: "/kept-") + "/a") == "box")
+        guard case .success = next.close() else {
+            Issue.record("the next box did not close")
             return
         }
-        #expect(ProjectCopyFixture.text(copy + "/a") == "box" && fixture.text("a") == "one")
+        #expect(fixture.copies.count == 1)
     }
 
     @Test func withoutAFolderOfItsOwnNothingOpens() throws {

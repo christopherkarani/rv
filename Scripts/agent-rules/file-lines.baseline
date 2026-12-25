@@ -23,7 +23,7 @@ Sources/RVIsolation/SessionSupervisor.swift 1645
 Sources/RVIsolation/WorkspaceHostClient.swift 1590
 Sources/RVIsolation/WorkspaceHostServer.swift 1261
 Sources/RVIsolation/WorkspaceInodeBoundary.swift 1272
-Sources/RVIsolation/WorkspaceRecovery.swift 1272
+Sources/RVIsolation/WorkspaceRecovery.swift 876
 Sources/RVIsolation/WorkspaceSessionSupervisor.swift 2394
 Sources/RVIsolation/WorkspaceTransfer.swift 846
 Sources/RVMCP/MCPConfiguration.swift 906

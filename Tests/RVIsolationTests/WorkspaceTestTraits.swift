@@ -11,7 +11,7 @@ extension Trait where Self == ConditionTrait {
     /// Linux runs its commands in a VM, and in nothing less.
     static var runsInSeatbelt: Self { .enabled(if: isMac, "Seatbelt is part of macOS") }
 
-    /// The test leaves a workspace behind and opens it again. On Linux rv
-    /// refuses the second time: it can't recover its copy yet.
-    static var recoversAWorkspace: Self { .enabled(if: isMac, "rv recovers no Linux workspace yet") }
+    /// The test recovers a mounted disk image. A workspace on Linux has none
+    /// (`ProjectCopyRecoveryTests`).
+    static var recoversAVolume: Self { .enabled(if: isMac, "a workspace is a disk image only on macOS") }
 }

@@ -4,32 +4,25 @@ import Glibc
 import RVDomain
 import RVIsolationCore
 
-/// The project and the box's copy, open while one publish reads them.
+/// The project as it is now, open. Its owner may be at work in it.
 ///
 /// Every path is walked from the open folder one name at a time, never
 /// through a link, off the project's file system, or into another checkout.
-/// The descriptors are on loan from the publish that made this.
-struct ProjectCopyLook {
-    let project: Int32
-    let box: Int32
+/// The descriptor is on loan.
+struct LiveProject {
+    let folder: Int32
     let device: UInt64
 
-    /// The folder a name is in, open.
-    struct Place: ~Copyable {
-        let folder: OwnedDescriptor
-        let name: String
-    }
-
     enum Reach: ~Copyable {
-        case there(Place)
+        case there(ProjectTree.Place)
         case missing
         case outOfReach
     }
 
-    /// Finds the folder `relative` is in, in the project.
+    /// Finds the folder `relative` is in.
     func reach(_ relative: String) -> Reach {
         var parts = relative.split(separator: "/").map(String.init)
-        guard let name = parts.popLast(), var folder = ProjectTree.openFolder(".", in: project) else {
+        guard let name = parts.popLast(), var folder = ProjectTree.openFolder(".", in: folder) else {
             return .outOfReach
         }
         for part in parts {
@@ -41,21 +34,15 @@ struct ProjectCopyLook {
             else { return .outOfReach }
             folder = next
         }
-        return .there(Place(folder: folder, name: name))
+        return .there(ProjectTree.Place(folder: folder, name: name))
     }
 
-    func place(_ relative: String) -> Place? {
+    func place(_ relative: String) -> ProjectTree.Place? {
         switch reach(relative) {
         case .there(let place): place
         case .missing: nil
         case .outOfReach: nil
         }
-    }
-
-    var facts: ProjectCopyFacts {
-        ProjectCopyFacts(
-            project: find, sameContent: sameContent, folder: names, foldsCase: foldsCase,
-            shouldStop: { blockingWorkIsCancelled() })
     }
 
     func find(_ relative: String) -> ProjectName {
@@ -71,20 +58,44 @@ struct ProjectCopyLook {
         }
     }
 
-    /// The box's own folder of a name. Only rv writes in the copy, so a name
-    /// that can't be reached there is an error, whatever the reason.
-    func boxPlace(_ relative: String) -> Place? {
-        var parts = relative.split(separator: "/").map(String.init)
-        guard let name = parts.popLast(), var folder = ProjectTree.openFolder(".", in: box) else { return nil }
-        for part in parts {
-            guard let next = ProjectTree.openFolder(part, in: folder.raw) else { return nil }
-            folder = next
+    fileprivate func names(_ relative: String) -> ProjectFolderNames? {
+        guard let place = place(relative), let folder = ProjectTree.openFolder(place.name, in: place.folder.raw),
+            case .success(let listing) = ProjectTree.list(folder.raw, device: device, isRoot: false)
+        else { return nil }
+        return ProjectFolderNames(
+            names: listing.entries.map(\.name) + listing.leftOut.map(\.name) + listing.buildFolders,
+            buildFolders: Set(listing.buildFolders), isOtherCheckout: listing.isOtherCheckout)
+    }
+
+    /// Of the nearest folder that is there: a new one takes after it. A file
+    /// system that does not say is taken to fold.
+    fileprivate func foldsCase(_ relative: String) -> Bool {
+        var folder = relative
+        while folder.isEmpty == false {
+            if let place = place(folder), let open = ProjectTree.openFolder(place.name, in: place.folder.raw) {
+                return rv_linux_folds_case(open.raw) != 0
+            }
+            folder = folder.folderOfRelativePath
         }
-        return Place(folder: folder, name: name)
+        return rv_linux_folds_case(self.folder) != 0
+    }
+}
+
+/// The project and the box's copy, open while rv compares them. Only rv
+/// writes in the copy, so a name that can't be reached there is an error,
+/// whatever the reason.
+struct ProjectCopyLook {
+    let project: LiveProject
+    let box: Int32
+
+    var facts: ProjectCopyFacts {
+        ProjectCopyFacts(
+            project: project.find, sameContent: sameContent, folder: project.names, foldsCase: project.foldsCase,
+            shouldStop: { blockingWorkIsCancelled() })
     }
 
     private func sameContent(_ relative: String) -> Bool? {
-        guard let mine = place(relative), let theirs = boxPlace(relative),
+        guard let mine = project.place(relative), let theirs = ProjectTree.place(relative, under: box),
             let info = ProjectTree.info(mine.name, in: mine.folder.raw)
         else { return nil }
         if info.st_mode & S_IFMT == S_IFLNK {
@@ -118,28 +129,6 @@ struct ProjectCopyLook {
             if count == 0 { return true }
             offset += count
         }
-    }
-
-    private func names(_ relative: String) -> ProjectFolderNames? {
-        guard let place = place(relative), let folder = ProjectTree.openFolder(place.name, in: place.folder.raw),
-            case .success(let listing) = ProjectTree.list(folder.raw, device: device, isRoot: false)
-        else { return nil }
-        return ProjectFolderNames(
-            names: listing.entries.map(\.name) + listing.leftOut.map(\.name) + listing.buildFolders,
-            buildFolders: Set(listing.buildFolders), isOtherCheckout: listing.isOtherCheckout)
-    }
-
-    /// Of the nearest folder that is there: a new one takes after it. A file
-    /// system that does not say is taken to fold.
-    private func foldsCase(_ relative: String) -> Bool {
-        var folder = relative
-        while folder.isEmpty == false {
-            if let place = place(folder), let open = ProjectTree.openFolder(place.name, in: place.folder.raw) {
-                return rv_linux_folds_case(open.raw) != 0
-            }
-            folder = folder.folderOfRelativePath
-        }
-        return rv_linux_folds_case(project) != 0
     }
 }
 #endif

@@ -45,6 +45,16 @@ enum ProjectTree {
         var isOtherCheckout = false
     }
 
+    /// A name, and the folder it is in, open.
+    struct Place: ~Copyable {
+        let folder: OwnedDescriptor
+        let name: String
+
+        var info: stat? { ProjectTree.info(name, in: folder.raw) }
+
+        var stamp: ProjectFileStamp? { info.flatMap(ProjectFileStamp.init) }
+    }
+
     static let deepest = 512
     /// Where a publish keeps what it takes out of the project until it is
     /// done: `<project>/.rv-rollback-<token>`.
@@ -67,6 +77,38 @@ enum ProjectTree {
     static func info(_ descriptor: Int32) -> stat? {
         var info = stat()
         return fstat(descriptor, &info) == 0 ? info : nil
+    }
+
+    /// `relative` under one of rv's own folders, which nobody else changes;
+    /// with `making`, the folders on the way to it are made as needed.
+    static func place(_ relative: String, under root: Int32, making: Bool = false) -> Place? {
+        var parts = relative.split(separator: "/").map(String.init)
+        guard let name = parts.popLast(), var folder = openFolder(".", in: root) else { return nil }
+        for part in parts {
+            if making, mkdirat(folder.raw, part, 0o700) != 0, errno != EEXIST { return nil }
+            guard let next = openFolder(part, in: folder.raw) else { return nil }
+            folder = next
+        }
+        return Place(folder: folder, name: name)
+    }
+
+    /// Never onto a name that is taken.
+    static func move(_ from: borrowing Place, to: borrowing Place) -> Bool {
+        if renameToNewName(from.name, in: from.folder.raw, to: to.name, under: to.folder.raw) == 0 { return true }
+        guard errno == EINVAL || errno == ENOTSUP || errno == ENOSYS else { return false }
+        // A file system that can't promise that in one step. A second name
+        // is refused when it is taken, and a folder can't have one.
+        if linkat(from.folder.raw, from.name, to.folder.raw, to.name, 0) == 0 {
+            return unlinkat(from.folder.raw, from.name, 0) == 0
+        }
+        guard errno != EEXIST, to.info == nil, errno == ENOENT else { return false }
+        return renameat(from.folder.raw, from.name, to.folder.raw, to.name) == 0
+    }
+
+    /// Permission bits only: a shared folder stays set-group-id.
+    static func setMode(_ place: borrowing Place, _ mode: UInt32) -> Bool {
+        guard let info = place.info else { return false }
+        return fchmodat(place.folder.raw, place.name, info.st_mode & 0o7000 | mode, AT_SYMLINK_NOFOLLOW) == 0
     }
 
     static func linkTarget(_ name: String, in folder: Int32) -> String? {

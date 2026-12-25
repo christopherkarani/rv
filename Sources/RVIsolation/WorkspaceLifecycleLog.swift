@@ -79,6 +79,9 @@ struct WorkspaceLifecycleRecord: Codable, Equatable, Sendable {
     /// Why a runtime ended, when rv ended it on purpose (`timeout`).
     /// Absent for an ordinary exit and on older lines.
     var endReason: String?
+    /// The boot `processStartSeconds` counts from, where it counts from one
+    /// (Linux).
+    var processBoot: String?
 }
 
 /// Append-only workspace lifetime log. Not the denial ledger.

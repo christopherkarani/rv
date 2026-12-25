@@ -345,7 +345,8 @@ struct ProjectCopyPublishTests {
         try #require(held.count == 3)
         let device = try #require(ProjectTree.info(held[0])).st_dev
         return ProjectCopyPublish(
-            look: ProjectCopyLook(project: held[0], box: held[1], device: UInt64(device)),
+            look: ProjectCopyLook(
+                project: LiveProject(folder: held[0], device: UInt64(device)), box: held[1]),
             baseline: boundary.baseline, rollback: ProjectTree.rollbackPrefix + "test", swaps: swaps
         ).run()
     }

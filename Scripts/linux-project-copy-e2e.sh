@@ -79,18 +79,18 @@ disk xfs 2G mkfs.xfs -q -m reflink=1
 disk tmpfs 1G
 disk small 64M mkfs.ext4 -q
 
-filter='ProjectCopyTests|ProjectCopyPublishTests'
-check ext4 ext4 33
-check btrfs btrfs 33
-check xfs xfs 33
-check tmpfs tmpfs 33
-check btrfs ext4 33
-check ext4 xfs 33
-check tmpfs btrfs 33
+filter='ProjectCopyTests|ProjectCopyPublishTests|ProjectCopyRecoveryTests'
+check ext4 ext4 50
+check btrfs btrfs 50
+check xfs xfs 50
+check tmpfs tmpfs 50
+check btrfs ext4 50
+check ext4 xfs 50
+check tmpfs btrfs 50
 if [[ -n "${RV_COPY_TEST_NO_FOLDING:-}" ]]; then
   printf '\nnot checked: a folder that folds case\n'
 else
-  check folding ext4 33
+  check folding ext4 50
 fi
 filter=aDiskWithoutTheRoomRefusesInPlainWords
 check ext4 small 1 RV_COPY_TEST_SMALL_DISK=1

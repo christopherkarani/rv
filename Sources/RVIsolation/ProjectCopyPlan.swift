@@ -25,9 +25,19 @@ struct ProjectFileStamp: Equatable, Sendable {
 
     /// Still the file `earlier` was, with nothing written in it since. A new
     /// name for it, or another mode, leaves its content alone.
+    ///
+    /// The device's number counts: compare only stamps of one mount. A disk
+    /// can have another number the next time it is mounted (`onDevice`).
     func holdsContent(of earlier: ProjectFileStamp) -> Bool {
         kind == earlier.kind && device == earlier.device && inode == earlier.inode
             && size == earlier.size && written == earlier.written
+    }
+
+    /// The same stamp, taken before its disk was last mounted.
+    func onDevice(_ device: UInt64) -> ProjectFileStamp {
+        var stamp = self
+        stamp.device = device
+        return stamp
     }
 }
 
