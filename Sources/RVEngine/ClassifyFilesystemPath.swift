@@ -71,6 +71,14 @@ func filesystemScopeForResolution(
     )
 }
 
+/// A folder a wrapper named from home (`env -C ~/api`), which the unwrap
+/// keeps as written, on `home`.
+package func placingHome(_ folder: WorkingDirectory, home: HomePath?) -> WorkingDirectory {
+    guard folder.rawValue.hasPrefix("~") else { return folder }
+    return WorkingDirectory(
+        validating: lexicalFilesystemPath(folder.rawValue, workingDirectory: nil, homeDirectory: home)) ?? folder
+}
+
 public func lexicalFilesystemPath(
     _ apparent: String,
     workingDirectory: WorkingDirectory?,
