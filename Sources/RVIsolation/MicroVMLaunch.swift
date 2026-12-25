@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVEgress
 
 /// The guest operating system of a VM launch.
 public enum MicroVMGuest: String, Sendable, Equatable, Codable {

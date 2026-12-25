@@ -1,7 +1,7 @@
 /// The three check words of one stop's unlock code (Menu bar v5, "Matching
 /// words"): the code's three bytes, each spelled as a word from a fixed
-/// list of 256, so `a7c835` reads `orchid · rocket · crane` in the
-/// terminal (`rv wait`) and on the menu bar's approval sheet alike.
+/// list of 256, so `a7c835` reads `orchid · rocket · crane` on
+/// every screen that shows it.
 ///
 /// The words let the person check that the sheet they are about to approve
 /// with Touch ID is the stop they are looking at in their terminal. They

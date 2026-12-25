@@ -62,7 +62,7 @@ struct UnlockReviewTests {
         #expect(sheet.effect == "Would overwrite the remote branch")
         #expect(sheet.agentSaysLabel == "claude says")
         #expect(sheet.agentSays == "The remote moved.")
-        // Worked out from the code, as `rv wait` does, never from the reply.
+        // Worked out from the code, never from the reply.
         let words = CheckWords.line(for: try #require(AllowOnceUnlockCode(validating: Self.code)))
         #expect(sheet.checkWords == "Check the words in your terminal: \(words)")
         #expect(sheet.checkWords.contains("not") == false)

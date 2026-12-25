@@ -260,6 +260,8 @@ MODULE_LAYERS = {
     "RVIsolationCore": 2,
     # 2.5 — what isolation is built from: the secret store and its gateway.
     "RVSecrets": 2.5,
+    # 2.7 — the box's proxy; it asks through the gateway's approver.
+    "RVEgress": 2.7,
     # 3 — isolation and the menu-bar views.
     "RVIsolation": 3, "RVGlanceUI": 3,
     # 4 — adapters over isolation.
@@ -284,7 +286,7 @@ MODULE_LAYERS = {
 
 # RVIsolation and the modules split out of it: they own processes, sockets
 # and descriptors, and share one set of ratchets.
-ISOLATION_MODULES = ["RVIsolationCore", "RVSecrets", "RVIsolation"]
+ISOLATION_MODULES = ["RVIsolationCore", "RVSecrets", "RVEgress", "RVIsolation"]
 
 # Third-party and UI frameworks that only some modules may import, so a core
 # module can't grow a UI, argument-parsing or terminal dependency by accident.

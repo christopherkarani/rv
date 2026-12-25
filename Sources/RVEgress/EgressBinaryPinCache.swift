@@ -8,10 +8,9 @@ import RVDomain
 /// long as the runtime they are bound to.
 ///
 /// Bound proxies must not TOFU-pin at first CONNECT: the golden is
-/// established at a trustworthy moment instead — `admit(canonicalPath:)`
-/// at admission, or `pinExpected(canonicalPath:sha256Hex:)` from a
-/// policy-authored digest — and `verifyAdmitted(canonicalPath:)` denies
-/// unknown paths without pinning (REQ-1-1, SEC-1-2).
+/// established at a trustworthy moment instead (`admit(canonicalPath:)`
+/// at admission) and `verifyAdmitted(canonicalPath:)` denies unknown
+/// paths without pinning (REQ-1-1, SEC-1-2).
 ///
 /// Restart semantics (CON-1-4): explicit re-pin-on-restart. Pins are
 /// memory-only per cache instance; a fresh cache starts empty and every
@@ -31,9 +30,8 @@ import RVDomain
 /// https://docs.nvidia.com/openshell/latest/how-it-works/policies/manage-policies
 /// ("Filesystem, Landlock, and process settings take effect only when the
 /// sandbox starts"). OpenShell network rules carry binary paths only, with
-/// hashes recorded at first connection — there is no upstream
-/// policy-authored-digest field; `pinExpected` implements the SEC-1-2
-/// alternative with the same borrowed compare/update semantics.
+/// hashes recorded at first connection, and rv,
+/// like it, has no policy field that names an expected digest.
 ///
 /// Stat/hash window close (SEC-1-3): after hashing, the path is
 /// re-stated and the digest is trusted only when the fingerprint
@@ -122,7 +120,7 @@ public final class EgressBinaryPinCache: @unchecked Sendable {
     /// now, `.match`/`.mismatch` against an existing pin, `.unreadable`
     /// when the path cannot be measured or the cache is full. Admits no
     /// traffic by itself; the bound proxy later calls `verifyAdmitted`,
-    /// which denies anything not pinned here (or via `pinExpected`).
+    /// which denies anything not pinned here.
     /// A swap between this call and first CONNECT denies as `.mismatch`:
     /// only the admission-time digest can match.
     public func admit(canonicalPath path: String) -> Verdict {
@@ -137,32 +135,6 @@ public final class EgressBinaryPinCache: @unchecked Sendable {
     /// rehash on change, mismatch preserves the golden).
     public func verifyAdmitted(canonicalPath path: String) -> Verdict {
         resolve(canonicalPath: path, pinning: false)
-    }
-
-    /// Pin a policy-authored expected SHA-256 digest.
-    ///
-    /// Trust comes from policy authorship, not observation, but the stored
-    /// pair must still be proven self-consistent at trust time: the current
-    /// bytes are hashed and must equal the authored digest (with the same
-    /// double-stat as `resolve`), so pinning the correct digest over an
-    /// already-swapped binary refuses instead of admitting the swapped
-    /// file on fingerprint equality alone. Returns false — pinning
-    /// nothing — when the digest is not 64 lowercase-or-uppercase hex, the
-    /// path cannot be stated or hashed, the bytes do not match the digest,
-    /// the path is already pinned, or the cache is full. A golden once
-    /// pinned is never overwritten.
-    public func pinExpected(canonicalPath path: String, sha256Hex: String) -> Bool {
-        let digest = sha256Hex.lowercased()
-        guard digest.count == 64, digest.allSatisfy(\.isHexDigit) else { return false }
-        guard let observed = capture(path) else { return false }
-        guard let actual = hashFile(path), actual == digest else { return false }
-        guard let reobserved = capture(path), reobserved == observed else { return false }
-        lock.lock()
-        defer { lock.unlock() }
-        guard pins[path] == nil else { return false }
-        guard pins.count < Self.maxEntries else { return false }
-        pins[path] = Pin(sha256Hex: digest, fingerprint: observed)
-        return true
     }
 
     /// Shared verify core. When `pinning`, an unknown path pins the

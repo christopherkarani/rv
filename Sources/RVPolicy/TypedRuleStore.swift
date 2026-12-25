@@ -8,30 +8,6 @@ import RVDomain
 import RVFileStore
 import RVHistory
 
-public enum TypedRuleStoreError: Error, Sendable, Equatable {
-    case lockFailed
-    case invalidFile
-    case unknownRevision
-    /// F1: the machine revision log, its key, or its tip seal failed
-    /// verification (forgery, reorder, truncation, or tamper). Fail closed.
-    case logCorrupted
-    /// F1: `policy.toml` exists but its revision log is gone. Saves,
-    /// history, and rollback refuse until an explicit
-    /// `reinitializeMachineLog()`; the log is never silently re-minted.
-    case logMissing
-    /// F1: no verified log record carries the requested revision.
-    case revisionNotFound
-    /// A rollback bound to a preview (`PolicyRollbackBinding`) found a
-    /// different head or target under the lock: the policy changed since
-    /// the preview. Nothing was rolled back or sealed: on the machine layer
-    /// the binding is checked before an interrupted save is reconciled, and
-    /// again under the file lock (see `requireBindingBeforeReconcile`).
-    case headChanged
-    /// The document would render past `TypedRuleStore.maximumDocumentBytes`,
-    /// which evaluation refuses to load. Nothing was written.
-    case documentTooLarge
-}
-
 /// One append-only policy revision. The embedded TOML is the full document at
 /// this revision, so rollback re-parses it and saves it as a new head without
 /// ever rewriting the log. Mirrors OpenShell's installation revision +
@@ -396,14 +372,40 @@ public struct TypedRuleStore: Sendable {
         }
     }
 
+    /// What the machine log says, under the same locks as a read
+    /// (`previewMachineRollback`). Writes nothing.
+    public func machineLogCondition() throws(TypedRuleStoreError) -> MachineLogCondition {
+        do {
+            return try withExistingFileLock(at: machineLogLockURL) {
+                try withExistingFileLock(at: machineLockURL) { logCondition() }
+            }
+        } catch {
+            throw .lockFailed
+        }
+    }
+
+    private func logCondition() -> MachineLogCondition {
+        do {
+            return MachineRevisionLog.condition(
+                try loadVerifiedChain(), display: try readRevisions(from: machineRevisionsURL),
+                liveTOML: liveMachineText())
+        } catch TypedRuleStoreError.logMissing {
+            return .missing
+        } catch {
+            return .damaged
+        }
+    }
+
     /// Explicit recovery from a deleted or damaged log: mints a fresh key,
-    /// truncates the log, and seals the current on-disk machine document as
-    /// r1. The on-disk document must parse; unparseable state fails closed
-    /// with `invalidFile` instead of sealing garbage. This is the only path
-    /// that re-mints a log after deletion — saves never do it silently.
-    public func reinitializeMachineLog(by authority: borrowing ChangeAuthority) throws {
+    /// truncates the log, and seals the on-disk machine document as r1. It
+    /// must parse (`invalidFile` otherwise) and still be the one the owner was
+    /// shown: `headChanged` when its identity is not `shown`, or when the log
+    /// no longer needs this. The only path that re-mints a log after deletion.
+    public func reinitializeMachineLog(sealing shown: String, by authority: borrowing ChangeAuthority) throws {
         try withFileLock(at: machineLogLockURL) {
+            guard logCondition().needsReset else { throw TypedRuleStoreError.headChanged }
             let document = try loadMachineDocument()
+            guard PolicyRevisionIdentity.hash(document) == shown else { throw TypedRuleStoreError.headChanged }
             let toml = PolicyDocumentTOML.render(document)
             let recordedAtMs = currentMs()
             // History restarts at r1: no prior revision is verifiable, so
@@ -433,15 +435,8 @@ public struct TypedRuleStore: Sendable {
                 } catch {
                     throw TypedRuleStoreError.invalidFile
                 }
-                guard var text = String(data: line, encoding: .utf8) else {
-                    throw TypedRuleStoreError.invalidFile
-                }
-                text.append("\n")
-                guard let lineData = text.data(using: .utf8) else {
-                    throw TypedRuleStoreError.invalidFile
-                }
                 try withFileLock(at: machineLockURL) {
-                    try writeFileBytes(lineData, to: machineRevisionsURL)
+                    try writeFileBytes(line + Data("\n".utf8), to: machineRevisionsURL)
                 }
             }
         }
@@ -533,7 +528,6 @@ public struct TypedRuleStore: Sendable {
         RVPolicyPaths.repoRevisionsFile(inConfigDir: baseDirectory, workspace: workspace)
     }
 
-    /// Revision log, oldest first. Missing log is empty and mints nothing.
     /// Revision log, oldest first. The .jsonl display log is cross-checked
     /// against the sealed HMAC log (BYPASS-1/2): a recomputed forgery
     /// throws `logCorrupted` and a deleted .jsonl against sealed history

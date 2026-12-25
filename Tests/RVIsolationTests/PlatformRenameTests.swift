@@ -55,7 +55,7 @@ import Testing
         let to = open(folder.appendingPathComponent("b").path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         defer { [from, to].forEach { _ = close($0) } }
         try #require(from >= 0 && to >= 0)
-        #expect(renameToNewName("one", in: from, to: "two", in: to) == 0)
+        #expect(renameToNewName("one", in: from, to: "two", under: to) == 0)
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("b/two").path))
     }
 }

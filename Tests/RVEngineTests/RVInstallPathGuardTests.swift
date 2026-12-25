@@ -85,6 +85,8 @@ struct RVInstallPathGuardTests {
         "find ~/.local/bin -name rvd -delete",
         "find ~ -name rvd -exec rm {} \\;",
         "tar -xzf payload.tgz -C ~/.local/bin",
+        "tar xzf payload.tgz -C ~/.local/bin",
+        "tar -cf x.tar ~/.local/bin/rvd --remove-files",
         // cwd-relative
         "cd ~/.local/bin && rm rvd",
         "cd ~/.local && rm -rf bin",

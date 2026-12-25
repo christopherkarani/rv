@@ -217,7 +217,7 @@ infer_filters() {
           # Shared test laws: run every test target that depends on it.
           RVTestLaws) changed_modules="${changed_modules:+$changed_modules }RVTestLaws" ;;
           # Modules split out of RVIsolation keep their tests in RVIsolationTests.
-          RVIsolation?*|RVSecrets) add_filter "RVIsolationTests" ;;
+          RVIsolation?*|RVSecrets|RVEgress) add_filter "RVIsolationTests" ;;
           *Tests) add_filter "$m" ;;
           *) add_filter "${m}Tests" ;;
         esac

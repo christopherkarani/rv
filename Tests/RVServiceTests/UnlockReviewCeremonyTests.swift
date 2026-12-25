@@ -199,7 +199,7 @@ struct UnlockReviewCeremonyTests {
         #expect(try await answer(bundle, rig) == .allowedOnce)
         #expect(await evaluate("git push --force origin main", rig))
         #expect(await evaluate("git push --force origin main", rig) == false)
-        // `rv wait` sees the answer in the ledger.
+        // The ledger shows the answer.
         let row = await rig.store.list(now: rig.clock.now).first { $0.codeHash == sha256Hex(code) }
         #expect(row?.kind == .granted)
         // The terminal's audit row, from the operator UI.
@@ -485,7 +485,7 @@ struct UnlockReviewCeremonyTests {
     }
 
     /// Review item 6: another process holding the ledger lock delays the
-    /// projection, it doesn't drop it, so `rv wait` still sees the grant.
+    /// projection, it doesn't drop it.
     @Test func theLedgerFlipWaitsOutABriefLockInsteadOfSkippingIt() async throws {
         let rig = try await rig()
         defer { try? FileManager.default.removeItem(at: rig.homeURL) }

@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVEgress
 import RVIPC
 import RVPolicy
 import Synchronization
@@ -49,21 +50,6 @@ public enum RuntimeAdmissionExecutor: Sendable {
     case containedCommand
     /// Test and caller-supplied side effect. Invoked only after authorization.
     case effect(@Sendable (AllowedAction) -> Result<Int32, RuntimeAdmissionExecutorError>)
-}
-
-/// Cooperative cancel for one HTTPS GET. `finish` on the runtime sets it.
-public final class HTTPCancellation: Sendable {
-    private let state = Mutex(false)
-
-    public init() {}
-
-    public func cancel() {
-        state.withLock { $0 = true }
-    }
-
-    public var isCancelled: Bool {
-        state.withLock { $0 }
-    }
 }
 
 /// How an authorized HTTPS GET is performed. The contained agent is not a case.
@@ -305,28 +291,6 @@ public struct ContainedCredentialBroker: Sendable, Equatable {
             BrokeredCredentialInjection(credentialName: name, host: key, value: credential.value)
         )
     }
-}
-
-/// Supervisor-side injection resolved for one authorized HTTP action.
-/// Host memory only: passed as an argument to the performing transport
-/// (and to the legacy `credentialDelivery` tap when one is set), never
-/// encoded, never logged, never sent over the pipes. Public so
-/// supervisor-side transports in other modules can consume it; the cage
-/// is a separate process and cannot reach host-side Swift state at all.
-public struct BrokeredCredentialInjection: Sendable, Equatable, CustomStringConvertible,
-    CustomDebugStringConvertible
-{
-    public var credentialName: String
-    public var host: String
-    public var value: String
-
-    /// Redacted by construction: interpolating an injection into a log
-    /// line can never carry the secret value with it.
-    public var description: String {
-        "BrokeredCredentialInjection(credentialName: \(credentialName), host: \(host), value: <redacted>)"
-    }
-
-    public var debugDescription: String { description }
 }
 
 /// Why the broker withheld an injection. Names-only audit vocabulary.

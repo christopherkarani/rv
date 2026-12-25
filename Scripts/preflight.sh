@@ -66,7 +66,7 @@ Available checks:
   corpus-landmines      near-miss.json retains required landmine commands
   corpus-structure      All corpus files have valid schema (cases array)
   test-target-isolation Only RVCorpusTests may list 3+ module deps
-  isolation-test-modules RVIsolationTests may depend on RVIsolation*, RVSecrets, rv-isolation-exec, and rv-pty-claim only
+  isolation-test-modules RVIsolationTests may depend on RVIsolation*, RVSecrets, RVEgress, rv-isolation-exec, and rv-pty-claim only
   file-lines            No Sources Swift file over 800 lines (ratchet: Scripts/agent-rules/)
   unsafe-concurrency    @unchecked Sendable/nonisolated(unsafe)/@preconcurrency carry an invariant comment (ratchet)
   module-layers         Every Sources module imports only modules on a lower layer (Scripts/agent-rules.py MODULE_LAYERS)
@@ -146,7 +146,7 @@ check_value_types() {
   #   class  — RVService/RVXPC (XPC/NSObject) and RVWorkspaceTUI/RVOperatorUI/
   #            RVGlanceUI (framework/session adapters).
   #   actor  — RVService, RVPolicy, RVAnalytics, and RVIsolation (LocalExecutor).
-  #   RVIsolation*, RVSecrets — RVIsolation and the modules split out of it
+  #   RVIsolation*, RVSecrets, RVEgress — RVIsolation and the modules split out of it
   #            keep its allowance: they own processes, sockets and kernel state.
   #            Domain/Engine/Packs/Presentation remain value-only.
   #   RVMCP/MCPGatewayRuntime.swift — owns upstream processes and reader
@@ -203,7 +203,7 @@ check_value_types() {
   matches=$(grep -rnE "$pat" "$SOURCES" --include='*.swift' \
     | grep -vE 'Sources/(RVBoxHost|RVFirecracker)/' \
     | grep -v 'Sources/RVService/' | grep -v 'Sources/RVXPC/' | grep -v 'Sources/RVPolicy/' | grep -v 'Sources/RVAnalytics/' \
-    | grep -vE 'Sources/(RVIsolation[A-Za-z]*|RVSecrets)/' | grep -v 'Sources/RVWorkspaceTUI/' | grep -v 'Sources/RVLaya/' \
+    | grep -vE 'Sources/(RVIsolation[A-Za-z]*|RVSecrets|RVEgress)/' | grep -v 'Sources/RVWorkspaceTUI/' | grep -v 'Sources/RVLaya/' \
     | grep -v 'Sources/RVOperatorUI/' | grep -v 'Sources/RVGlanceUI/' | grep -v 'Sources/RVMCPCustodianCore/' | grep -v 'Sources/RVJudgePool/' \
     | grep -v 'Sources/RVMCP/MCPGatewayRuntime.swift:' \
     | grep -v 'Sources/RVMCP/MCPRemoteUpstream.swift:' \
@@ -218,7 +218,6 @@ check_value_types() {
     | grep -v 'Sources/RVMCP/MCPProcessGroup.swift:[0-9]*:final class MCPExitGate: Sendable' \
     | grep -v 'Sources/RVMCP/MCPLaunchEnd.swift:[0-9]*:final class MCPLaunchEnd: Sendable' \
     | grep -v 'Sources/RVMCP/MCPApprovals.swift:[0-9]*:public final class MCPShownCodes: Sendable' \
-    | grep -v 'Sources/RVIPC/LiveEventFeed.swift:[0-9]*:private final class LiveFeedOnce: Sendable' \
     | grep -vE 'Sources/RVDomain/SharedState.swift:[0-9]+:public final class (Locked|OneShot)<Value: Sendable>: Sendable \{' \
     | grep -v 'Sources/rv-mcp-signal-probe/main.swift:.*final class Count' \
     | grep -v 'Sources/rv-mcp-probe/main.swift:.*final class GatewaySink: SecretResponseSink' \

@@ -37,17 +37,14 @@ package final class LiveEventBus: Sendable {
         var slots: [LiveEvent?]
         var nextSequence: UInt64 = 1
         var waiters = LiveEventWaiters<UUID, CheckedContinuation<Void, Never>>()
-        var sinks: [@Sendable (LiveEvent) -> Void] = []
 
         var head: UInt64 { nextSequence - 1 }
 
         /// Numbers `payload` as the next event and writes it over the
         /// oldest slot.
-        mutating func append(_ payload: LiveEventPayload, at time: Date) -> LiveEvent {
-            let event = LiveEvent(sequence: nextSequence, at: time, payload: payload)
-            slots[Int(nextSequence % UInt64(slots.count))] = event
+        mutating func append(_ payload: LiveEventPayload, at time: Date) {
+            slots[Int(nextSequence % UInt64(slots.count))] = LiveEvent(sequence: nextSequence, at: time, payload: payload)
             nextSequence += 1
-            return event
         }
     }
 
@@ -63,36 +60,10 @@ package final class LiveEventBus: Sendable {
     /// Wire polls waiting now, at most `maxWireWaiters`.
     package var wireWaiters: Int { state.withLock { $0.waiters.wireCount } }
 
-    /// A sink added after the bus published: it would have missed events.
-    package struct SinkAfterPublish: Error, Equatable {
-        /// Events the sink would never have seen.
-        package let missed: UInt64
-    }
-
-    /// Registers a lossless in-process consumer: `sink` sees every event
-    /// this bus publishes, in order, unlike a cursor that can fall behind
-    /// the ring. Only before the first publish (for rvd: while
-    /// `ServiceRuntime.init` runs, before any listener serves a hook), so
-    /// a sink can never start with a gap; later it throws and adds nothing.
-    /// `sink` runs on the publisher's task, under the bus lock: it must only
-    /// hand the event to the consumer's own queue, never block, wait on
-    /// I/O or call back into the bus.
-    package func addSink(_ sink: @escaping @Sendable (LiveEvent) -> Void) throws(SinkAfterPublish) {
-        let head = state.withLock { state -> UInt64 in
-            guard state.head == 0 else { return state.head }
-            state.sinks.append(sink)
-            return 0
-        }
-        guard head == 0 else { throw SinkAfterPublish(missed: head) }
-    }
-
     /// Publishes one event. O(1), never awaits, never blocks on a reader.
     package func publish(_ payload: LiveEventPayload, at time: Date) {
-        // Sinks run under the lock that assigns the sequence, so concurrent
-        // publishers never hand a sink events out of order.
         let woken = state.withLock { state -> [CheckedContinuation<Void, Never>] in
-            let event = state.append(payload, at: time)
-            for sink in state.sinks { sink(event) }
+            state.append(payload, at: time)
             return state.waiters.fireAll()
         }
         for continuation in woken { continuation.resume() }

@@ -56,16 +56,16 @@ let isolationExecTargets: [Target] = [
         ]
     ),
 ]
-let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "RVIsolationCore", "RVSecrets", "rv-isolation-exec", "RVTestLaws"]
+let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "RVIsolationCore", "RVSecrets", "RVEgress", "rv-isolation-exec", "RVTestLaws"]
 // The products these suites run: the cage's helper, the custodian binary.
 let mcpTestHelperDependencies: [Target.Dependency] = ["rv-isolation-exec"]
-let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVIsolationCore", "RVSecrets", "rv-mcp-custodian", "RVTestLaws"]
+let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVIsolationCore", "RVSecrets", "RVEgress", "rv-mcp-custodian", "RVTestLaws"]
 #else
 let isolationExecProducts: [Product] = []
 let isolationExecTargets: [Target] = []
-let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "RVIsolationCore", "RVSecrets", "rv-pty-claim", "RVTestLaws"]
+let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "RVIsolationCore", "RVSecrets", "RVEgress", "rv-pty-claim", "RVTestLaws"]
 let mcpTestHelperDependencies: [Target.Dependency] = []
-let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVIsolationCore", "RVSecrets", "RVTestLaws"]
+let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVIsolationCore", "RVSecrets", "RVEgress", "RVTestLaws"]
 #endif
 
 #if os(macOS)
@@ -92,7 +92,7 @@ let terminalProbeTargets: [Target] = [
     .executableTarget(name: "rv-mcp-signal-probe", dependencies: ["RVMCP"]),
 ]
 let mcpTestDependencies: [Target.Dependency] =
-    ["RVMCP", "RVIsolation", "RVSecrets", "rv-mcp-probe", "rv-mcp-signal-probe", "RVTestLaws"] + mcpTestHelperDependencies
+    ["RVMCP", "RVIsolation", "RVSecrets", "RVEgress", "rv-mcp-probe", "rv-mcp-signal-probe", "RVTestLaws"] + mcpTestHelperDependencies
 #else
 let terminalProbeProducts: [Product] = [
     .executable(name: "rv-mcp-signal-probe", targets: ["rv-mcp-signal-probe"]),
@@ -101,7 +101,7 @@ let terminalProbeTargets: [Target] = [
     // RVMCPTests' child for serve's real signals, on macOS and Linux.
     .executableTarget(name: "rv-mcp-signal-probe", dependencies: ["RVMCP"]),
 ]
-let mcpTestDependencies: [Target.Dependency] = ["RVMCP", "RVIsolation", "RVSecrets", "rv-mcp-signal-probe", "RVTestLaws"] + mcpTestHelperDependencies
+let mcpTestDependencies: [Target.Dependency] = ["RVMCP", "RVIsolation", "RVSecrets", "RVEgress", "rv-mcp-signal-probe", "RVTestLaws"] + mcpTestHelperDependencies
 #endif
 
 // Test owner presence (docs/security/test-owner-presence.md): rvd checks
@@ -143,10 +143,17 @@ let coreLibraryTargets: [Target] = [
         dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVIsolationCore"],
         resources: [.embedInCode("Resources/providers")]
     ),
+    // Egress: the loopback proxy a box's requests go through, its policy,
+    // pins, upload meter and review queue, and rv's own direct HTTPS GET.
+    .target(
+        name: "RVEgress",
+        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVIsolationCore", "RVSecrets"]
+            + linuxSystem
+    ),
     .target(
         name: "RVIsolation",
         // RVHooks: the OpenCode plugin a box of OpenCode gets (`BoxOpenCodeHome`).
-        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVHooks", "RVIsolationCore", "RVSecrets"]
+        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVHooks", "RVIsolationCore", "RVSecrets", "RVEgress"]
             + linuxSystem,
         // SwiftPM rejects mixed-language targets. The C shim is compiled
         // only into Linux `rv-isolation-exec`.
@@ -202,7 +209,7 @@ let coreLibraryTargets: [Target] = [
     .target(name: "RVAnalytics", dependencies: ["RVDomain"]),
     .target(
         name: "RVMCP",
-        dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVIsolationCore", "RVPolicy", "RVSecrets"]
+        dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVIsolationCore", "RVPolicy", "RVSecrets", "RVEgress"]
             + linuxSystem,
         swiftSettings: memorySafe
     ),
@@ -230,6 +237,7 @@ let coreProducts: [Product] = [
     .library(name: "RVUndo", targets: ["RVUndo"]),
     .library(name: "RVIsolationCore", targets: ["RVIsolationCore"]),
     .library(name: "RVSecrets", targets: ["RVSecrets"]),
+    .library(name: "RVEgress", targets: ["RVEgress"]),
     .library(name: "RVIsolation", targets: ["RVIsolation"]),
     .library(name: "RVEngine", targets: ["RVEngine"]),
     .library(name: "RVPacks", targets: ["RVPacks"]),
@@ -399,7 +407,7 @@ let cliTargets: [Target] = [
         dependencies: [
             "RVDomain", "RVEngine", "RVPolicy", "RVHooks", "RVIPC",
             "RVPresentation", "RVScan", "RVTheme", "RVTUI", "RVWorkspaceTUI", "RVService", "RVHistory", "RVTerm",
-            "RVAnalytics", "RVIsolation", "RVIsolationCore", "RVSecrets", "RVMCP", "RVFileStore", "RVXPC", "RVUndo", "RVPacks",
+            "RVAnalytics", "RVIsolation", "RVIsolationCore", "RVSecrets", "RVEgress", "RVMCP", "RVFileStore", "RVXPC", "RVUndo", "RVPacks",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ],
         resources: [
@@ -471,7 +479,7 @@ let fuzzTargets: [Target] = Context.environment["RV_FUZZ"] == "1" ? [
         name: "rv-fuzz-gateway-request", dependencies: ["RVSecrets"], path: "Fuzz/GatewayRequest",
         exclude: ["http.dict", "seeds"], swiftSettings: fuzzHarness),
     .executableTarget(
-        name: "rv-fuzz-tls-client-hello", dependencies: ["RVIsolation"], path: "Fuzz/TLSClientHello",
+        name: "rv-fuzz-tls-client-hello", dependencies: ["RVEgress"], path: "Fuzz/TLSClientHello",
         exclude: ["seeds"], swiftSettings: fuzzHarness),
     .executableTarget(
         name: "rv-fuzz-normalize", dependencies: ["RVDomain", "RVEngine", "RVPacks"], path: "Fuzz/Normalize",
@@ -616,5 +624,25 @@ if Context.environment["RV_OPTIMIZE_DECISIONS"] == "1" {
         target.swiftSettings = (target.swiftSettings ?? []) + [
             .unsafeFlags(["-O", "-assert-config", "Debug"], .when(configuration: .debug)),
         ]
+    }
+}
+
+// CI's pull request runs split the Linux tests over several runners (pr.yml):
+// RV_TEST_SHARD keeps one shard's test targets, so `swift build --build-tests`
+// compiles and links only those. Programs are never dropped: the suites run
+// them. `rest` is every test target no other shard names, so a new one is
+// always in exactly one shard. Unset, or `all`, keeps them all (main's run).
+let testShards: [String: Set<String>] = [
+    "service": ["RVServiceTests"],
+    "cli": ["RVCLITests"],
+    "isolation": ["RVIsolationTests", "RVMCPTests"],
+]
+if let shard = Context.environment["RV_TEST_SHARD"], !shard.isEmpty, shard != "all" {
+    let named = testShards.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+    package.targets.removeAll { target in
+        guard target.type == .test else { return false }
+        if shard == "rest" { return named.contains(target.name) }
+        guard let kept = testShards[shard] else { fatalError("RV_TEST_SHARD=\(shard) is not a shard") }
+        return !kept.contains(target.name)
     }
 }

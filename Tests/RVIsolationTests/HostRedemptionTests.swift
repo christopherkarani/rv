@@ -580,26 +580,6 @@ struct HostRedemptionTests {
         #expect(redeemFailedError(outcome) == .unknownPreparedLaunch)
     }
 
-    @Test func invalidatedPreparedRefuses() throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let supervisor = try redeemSupervisor(tree)
-        defer { _ = supervisor.close() }
-        let definition = redeemDefinition(projects: [tree.workspaceURL.path])
-        let prepared = try supervisor.prepareIdentityLaunch(
-            selection: redeemNamedSelection(definition),
-            arguments: ["30"], io: .discard,
-            host: WorkspaceHostID(), generation: WorkspaceHostGeneration()
-        ).get()
-        supervisor.invalidatePreparedLaunch(prepared.binding.preparedLaunchID)
-        let outcome = supervisor.redeemPreparedLaunch(
-            commit: redeemCommit(prepared: prepared),
-            sessionStore: .file(tree.rootURL.appendingPathComponent("redeem-invalid.jsonl")),
-            admission: .failClosed)
-        #expect(redeemAccepted(outcome) == false)
-        #expect(redeemFailedError(outcome) == .unknownPreparedLaunch)
-    }
-
     @Test func redeemAfterCloseRefuses() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }

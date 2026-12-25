@@ -2,6 +2,7 @@
 import Darwin
 import Foundation
 import RVDomain
+import RVIsolationCore
 import Synchronization
 
 /// Tears a workspace disk down without asking DiskArbitration to unmount.

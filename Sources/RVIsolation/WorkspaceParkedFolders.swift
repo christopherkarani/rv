@@ -1,4 +1,5 @@
 import Foundation
+import RVIsolationCore
 
 /// A project folder rv renamed aside (`<parent>/.rv-saved-<token>`) while
 /// its box was open, that no open box or attached image claims any more:

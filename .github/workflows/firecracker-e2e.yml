@@ -42,8 +42,7 @@ on:
       - Scripts/firecracker-box-proof.py
       - .github/workflows/firecracker-e2e.yml
   push:
-    # The work branch too, until its pull request exists.
-    branches: [main, claude/linux-firecracker-box]
+    branches: [main]
     paths: *paths
   # Weekly, so a runner that loses KVM shows up without a PR touching this.
   schedule:

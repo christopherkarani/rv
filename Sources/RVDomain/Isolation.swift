@@ -41,10 +41,8 @@ public enum DescentContainment: Sendable, Equatable {
 
 /// Concrete restrictions a later launch would have to establish.
 ///
-/// Production `.contained` values come from `compileIsolationPlan`,
-/// `compileContainedIsolation`, `compileContainedPlan`, or
-/// `firstSliceContained`. The memberwise initializer is fileprivate so
-/// other Domain files cannot mint
+/// Production `.contained` values come from `ContainedPlan`. The memberwise
+/// initializer is fileprivate so other Domain files cannot mint
 /// “contained but unrestricted.”
 public struct IsolationGuarantees: Sendable, Equatable {
     public let filesystem: FilesystemContainment
@@ -108,16 +106,14 @@ package struct IsolationCompileRequest: Sendable, Equatable {
 package enum IsolationCompileError: Error, Sendable, Equatable {
     /// `.contained` requires `WorkingDirectory`. `RepositoryRoot` cannot substitute.
     case containedRequiresWorkspace
-    /// `compileContainedIsolation` was asked for `.observed` or `.mediated`.
-    case notContainedRequest
 }
 
 /// Compiled isolation intent. A successful `.contained` mode is intended
 /// guarantees for a later launch, not a claim that any agent is sandboxed.
 ///
-/// Production construction is `compileIsolationPlan` or
-/// `ContainedPlan.isolationPlan()`. The memberwise initializer is
-/// fileprivate so requested and mode cannot diverge outside this file.
+/// Production construction is `ContainedPlan.isolationPlan()`; tests also
+/// build uncontained control plans through `compileIsolationPlan`. The
+/// memberwise initializer is fileprivate so requested and mode cannot diverge outside this file.
 public struct IsolationPlan: Sendable, Equatable {
     package let requested: RequestedIsolation
     public let workspace: WorkingDirectory?
@@ -134,75 +130,6 @@ public struct IsolationPlan: Sendable, Equatable {
         self.workspace = workspace
         self.repositoryRoot = repositoryRoot
         self.mode = mode
-    }
-}
-
-/// Compiled contained plan. Spawn and executable compile take this value.
-/// `IsolationBackends.apply` still takes `plan`.
-///
-/// Production construction is `compileContainedIsolation` or
-/// `IsolationPlan.containedIsolation()`. The memberwise initializer is
-/// fileprivate so a contained value cannot carry an observed mode.
-package struct ContainedIsolation: Sendable, Equatable {
-    package let workspace: WorkingDirectory
-    package let repositoryRoot: RepositoryRoot?
-    package let guarantees: IsolationGuarantees
-
-    package var plan: IsolationPlan {
-        IsolationPlan(
-            requested: .contained,
-            workspace: workspace,
-            repositoryRoot: repositoryRoot,
-            mode: .contained(guarantees)
-        )
-    }
-
-    fileprivate init(
-        workspace: WorkingDirectory,
-        repositoryRoot: RepositoryRoot?,
-        guarantees: IsolationGuarantees
-    ) {
-        self.workspace = workspace
-        self.repositoryRoot = repositoryRoot
-        self.guarantees = guarantees
-    }
-}
-
-package enum ContainedIsolationError: Error, Sendable, Equatable {
-    case notContained
-    case missingWorkspace
-    case guaranteesMismatch
-}
-
-extension IsolationPlan {
-    /// Narrows a compiled plan to the contained spawn door.
-    /// Observed, mediated, a missing workspace, and guarantees other than
-    /// the first-slice write limit fail closed.
-    package func containedIsolation() -> Result<ContainedIsolation, ContainedIsolationError> {
-        switch requested {
-        case .observed, .mediated:
-            return .failure(.notContained)
-        case .contained:
-            break
-        }
-        guard let workspace else {
-            return .failure(.missingWorkspace)
-        }
-        switch mode {
-        case .observed, .mediated:
-            return .failure(.notContained)
-        case .contained(let guarantees):
-            guard isFirstSliceContained(guarantees, limitingWritesTo: workspace) else {
-                return .failure(.guaranteesMismatch)
-            }
-            return .success(
-                ContainedIsolation(
-                    workspace: workspace,
-                    repositoryRoot: repositoryRoot,
-                    guarantees: guarantees
-                )
-            )
-        }
     }
 }
 
@@ -234,52 +161,12 @@ package func compileIsolationPlan(
             return .failure(.containedRequiresWorkspace)
         }
         return .success(
-            makeContainedIsolation(
+            ContainedPlan(
                 workspace: workspace,
                 repositoryRoot: request.repositoryRoot
-            ).plan
+            ).isolationPlan()
         )
     }
-}
-
-/// Contained spawn compile. Observed and mediated requests fail with
-/// `notContainedRequest`. Contained without a workspace stays
-/// `containedRequiresWorkspace`.
-package func compileContainedIsolation(
-    _ request: IsolationCompileRequest
-) -> Result<ContainedIsolation, IsolationCompileError> {
-    switch request.requested {
-    case .observed, .mediated:
-        return .failure(.notContainedRequest)
-    case .contained:
-        guard let workspace = request.workspace else {
-            return .failure(.containedRequiresWorkspace)
-        }
-        return .success(
-            makeContainedIsolation(
-                workspace: workspace,
-                repositoryRoot: request.repositoryRoot
-            )
-        )
-    }
-}
-
-private func makeContainedIsolation(
-    workspace: WorkingDirectory,
-    repositoryRoot: RepositoryRoot?
-) -> ContainedIsolation {
-    ContainedIsolation(
-        workspace: workspace,
-        repositoryRoot: repositoryRoot,
-        guarantees: IsolationGuarantees.firstSliceContained(workspace: workspace)
-    )
-}
-
-private func isFirstSliceContained(
-    _ guarantees: IsolationGuarantees,
-    limitingWritesTo workspace: WorkingDirectory
-) -> Bool {
-    guarantees == IsolationGuarantees.firstSliceContained(workspace: workspace)
 }
 
 /// Isolation intent for the contained spawn doors. Workspace is required.

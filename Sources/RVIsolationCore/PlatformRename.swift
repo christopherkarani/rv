@@ -10,7 +10,7 @@ import Glibc
 /// `EEXIST`. A file system that cannot promise that fails too, with
 /// `EINVAL` or `ENOTSUP`. 0 when it was renamed, else -1 with `errno`.
 package func renameToNewName(
-    _ from: String, in fromFolder: Int32 = AT_FDCWD, to: String, in toFolder: Int32 = AT_FDCWD
+    _ from: String, in fromFolder: Int32 = AT_FDCWD, to: String, under toFolder: Int32 = AT_FDCWD
 ) -> Int32 {
     #if canImport(Darwin)
     renameatx_np(fromFolder, from, toFolder, to, UInt32(RENAME_EXCL))

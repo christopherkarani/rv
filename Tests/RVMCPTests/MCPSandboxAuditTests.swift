@@ -2,6 +2,7 @@ import Foundation
 import RVIsolation
 import RVPolicy
 import Testing
+@testable import RVEgress
 @testable import RVMCP
 
 /// `sandbox.enforcement`: the owner can trial a `sandbox.hosts` list in

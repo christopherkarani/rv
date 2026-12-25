@@ -984,7 +984,7 @@ final class WorkspaceInodeBoundary: Sendable {
         }
         let name = parent.name
         let renamed = renameatWithinCopyClock(parent.fd) { fd in
-            renameToNewName(stage, in: fd, to: name, in: fd)
+            renameToNewName(stage, in: fd, to: name, under: fd)
         }
         guard savedMutation(renamed) else { return (false, []) }
         return (true, [.removeCreated(relative, stamp)])
@@ -1176,7 +1176,7 @@ final class WorkspaceInodeBoundary: Sendable {
             let source = (rollbackPath as NSString).appendingPathComponent(retired)
             let name = parent.name
             let renamed = renameatWithinCopyClock(parent.fd) { fd in
-                renameToNewName(source, to: name, in: fd)
+                renameToNewName(source, to: name, under: fd)
             }
             return savedMutation(renamed)
         }
