@@ -164,6 +164,37 @@ struct SecretFolderStopTests {
         #expect(try await shop.secretPrinted(by: "grep -rn PORT .") == nil)
     }
 
+    /// A link to such a pipe is no more read than the pipe: reading waits
+    /// for a writer that may never come.
+    @Test func aLinkToAPipeIsNotOpened() async throws {
+        let shop = try Project(["app.py": "x\n"])
+        let pipe = shop.home.rawValue + "/pipe"
+        // unsafe: mkfifo gets a String argument as a C string that lives for the call.
+        #expect(unsafe mkfifo(pipe, 0o600) == 0)
+        try FileManager.default.createSymbolicLink(atPath: shop.folder.path + "/.env", withDestinationPath: pipe)
+        #expect(try await shop.secretPrinted(by: "grep -Rn PORT .") == nil)
+        #expect(try await shop.secretPrinted(by: "ls -A | xargs cat") == ".env")
+    }
+
+    /// Git reads `info/exclude` from the main repository for a linked
+    /// worktree, whose `.git` is a file.
+    @Test func aLinkedWorktreeIgnoresWhatTheMainOneDoes() async throws {
+        let main = try GitFixture.repository()
+        defer { try? FileManager.default.removeItem(at: main) }
+        try ".env\n".write(to: main.appendingPathComponent(".git/info/exclude"), atomically: true, encoding: .utf8)
+        let tree = main.deletingLastPathComponent().appendingPathComponent("rv-secret-tree-\(UUID().uuidString)")
+        try GitFixture.git(["worktree", "add", "-q", tree.path, "feature"], in: main)
+        defer { try? FileManager.default.removeItem(at: tree) }
+        for file in [".env", "notes.txt"] {
+            try "\(Self.key)\n".write(to: tree.appendingPathComponent(file), atomically: true, encoding: .utf8)
+        }
+        let ignored = try GitFixture.git(["ls-files", "-oi", "--exclude-standard"], in: tree)
+        #expect(ignored == ".env")
+        let records = try #require(GitRecords(of: tree.path, home: nil))
+        #expect(records.allows(tree.path + "/.env", .onlyIgnored))
+        #expect(records.allows(tree.path + "/notes.txt", .onlyIgnored) == false)
+    }
+
     /// Files the owner said agents may read are no secret.
     @Test func anAllowedPathRuns() throws {
         let shop = try Self.shop()

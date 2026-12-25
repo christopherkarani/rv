@@ -46,7 +46,9 @@ public enum JudgePoolClient: Sendable, Equatable {
     /// rvd: every request.
     case service
     /// `rv-hook-local`, the hook-local evaluator: hello and judge only.
-    /// It cannot warm (and so switch) the model or read the pool's status.
+    /// It cannot warm the model or read the pool's status. A judge call that
+    /// names another model still switches the pool to it (`PoolCore.submit`),
+    /// at most once per `PoolPolicy.keyChangeInterval`.
     case evaluator
 }
 

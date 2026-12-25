@@ -719,12 +719,13 @@ public actor ServiceRuntime {
         let owner = ChangeAuthority.owner(OwnerApproval(checked: AlwaysAllowRedeem.authorization))
         let saved = always.map { AlwaysAllowRedeem.save($0, directory: allowOnce.baseDirectory, now: now, by: owner) }
         if case .some(nil) = saved { return alwaysRefusal(.notSaved) }
+        let notPlanted = IPCResult.attestTTYRedemption(AttestTTYRedemptionReply(
+            planted: false, epoch: grants.epoch.uuidString, alwaysRepo: always?.repo, alwaysSeconds: saved ?? nil, alwaysCommand: always?.shownCommand
+        ))
         switch await grants.plant(
-            fingerprint: params.fingerprint,
-            cwd: params.cwd,
+            fingerprint: params.fingerprint, cwd: params.cwd,
             codeHash: CodeHash(rawValue: "tty:\(params.codeHash.rawValue)"),
-            now: now,
-            payloadContentDigest: params.payloadDigest
+            now: now, payloadContentDigest: params.payloadDigest
         ) {
         case .planted:
             await allowOnce.markIssuedRedeemed(codeHash: params.codeHash.rawValue)
@@ -738,11 +739,10 @@ public actor ServiceRuntime {
             ))
         case .alreadyRedeemed:
             await allowOnce.markIssuedRedeemed(codeHash: params.codeHash.rawValue)
-            return .attestTTYRedemption(AttestTTYRedemptionReply(
-                planted: false, epoch: grants.epoch.uuidString, alwaysRepo: always?.repo, alwaysSeconds: saved ?? nil, alwaysCommand: always?.shownCommand
-            ))
+            return notPlanted
         case .refused:
-            return denied()
+            // No room for the grant. A saved exception still lets the retry run.
+            return always == nil ? denied() : notPlanted
         }
     }
 

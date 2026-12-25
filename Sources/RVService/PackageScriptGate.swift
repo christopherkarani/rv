@@ -369,7 +369,9 @@ enum PackageScriptGate {
             else { continue }
             let words = argv.dropFirst().flatMap { tokens(in: $0) }.map { basename($0).lowercased() }
             for (index, word) in words.enumerated() where index + 1 < words.count {
-                if runnerHeads.contains(word) || (word == "node" && words[index + 1].hasPrefix("--run")) {
+                let runsNodeScript = word == "node"
+                    && (words[index + 1].hasPrefix("--run") || scriptInvocation(in: Array(words[index...])) != nil)
+                if runnerHeads.contains(word) || runsNodeScript {
                     guard remoteHeads.contains(head) else { return .hidden }
                     if containerHeads.contains(head), mountsHostPaths(argv) { return .hidden }
                     found = .remote
@@ -508,16 +510,15 @@ enum PackageScriptGate {
     }
 
     /// An output redirect to anything but an fd dup (`2>&1`, `>&-`) or
-    /// `/dev/null`. Only single quotes hide a `>`: inside double quotes a
-    /// `$(… > f)` still runs, so a quoted `>` over-claims.
+    /// `/dev/null`. Only single quotes and a backslash hide a `>`: inside
+    /// double quotes a `$(… > f)` still runs, so a quoted `>` over-claims.
     static func writesOutput(_ text: String) -> Bool {
-        let chars = Array(text)
+        let scalars = Array(text.unicodeScalars)
+        let chars = scalars.map(Character.init)
+        let readings = ShellReading.each(of: scalars)
         var index = 0
-        var inSingle = false
         while index < chars.count {
-            let char = chars[index]
-            if char == "'" { inSingle.toggle() }
-            guard char == ">", !inSingle else { index += 1; continue }
+            guard chars[index] == ">", readings[index] != .literal else { index += 1; continue }
             var next = index + 1
             if next < chars.count, chars[next] == "(" { return true }
             if next < chars.count, chars[next] == ">" || chars[next] == "|" { next += 1 }
@@ -574,10 +575,10 @@ enum PackageScriptGate {
     static func chainUnits(_ raw: String) -> [ChainUnit] {
         var units: [ChainUnit] = []
         var current = ""
-        var inSingle = false
-        var inDouble = false
         var subshellBefore = false
-        let chars = Array(raw)
+        let scalars = Array(raw.unicodeScalars)
+        let chars = scalars.map(Character.init)
+        let readings = ShellReading.each(of: scalars)
         var i = 0
         func flush(subshellAfter: Bool) {
             let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -592,9 +593,7 @@ enum PackageScriptGate {
         }
         while i < chars.count {
             let ch = chars[i]
-            if ch == "'", !inDouble { inSingle.toggle() }
-            else if ch == "\"", !inSingle { inDouble.toggle() }
-            else if !inSingle, !inDouble {
+            if readings[i] == .syntax || readings[i] == .comment {
                 if ch == ";" || ch == "\n" { flush(subshellAfter: false); i += 1; continue }
                 // `2>&1`, `&>file`, `<&3` are redirects, not separators.
                 let redirect = ch == "&" && ((i > 0 && "<>".contains(chars[i - 1]))
