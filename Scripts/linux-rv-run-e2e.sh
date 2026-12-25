@@ -27,8 +27,6 @@ die() { log "$*"; exit 1; }
 for binary in rv rv-isolation-exec; do
   [[ -x "$BUILD/$binary" ]] || die "$BUILD/$binary is not built (swift build)"
 done
-[[ -f "$BUNDLE" ]] || die "$BUNDLE is missing (package ca-certificates)"
-command -v openssl >/dev/null || die "openssl is not installed"
 getent passwd "$OWNER" >/dev/null && die "the account $OWNER already exists; not touching it"
 
 STAGE="$(mktemp -d /var/tmp/rv-run-e2e.XXXXXX)"
@@ -59,20 +57,7 @@ done
 install -m 0644 "$ROOT/Scripts/linux-rv-run-e2e.py" "$STAGE/"
 chmod 0755 "$STAGE"
 
-mkdir "$STAGE/certificates"
-(
-  cd "$STAGE/certificates"
-  openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 2 -subj "/CN=rv run e2e CA" 2>/dev/null
-  openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj "/CN=localhost" 2>/dev/null
-  printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\n' > san.cnf
-  openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out server.pem -days 2 \
-    -extfile san.cnf 2>/dev/null
-  # The CA's key signs nothing else.
-  rm -f ca.key ca.srl server.csr san.cnf
-  cat "$BUNDLE" ca.pem > bundle.crt
-)
-chmod 0755 "$STAGE/certificates"
-chmod 0644 "$STAGE/certificates"/*
+"$ROOT/Scripts/throwaway-localhost-ca.sh" "$STAGE/certificates" "$BUNDLE"
 
 useradd --create-home --shell /bin/bash "$OWNER"
 log "driving rv run as $OWNER on $(uname -r)"

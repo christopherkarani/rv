@@ -34,11 +34,14 @@ int rv_landlock_restrict_self_to_workspace(const char *workspace);
  */
 int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_ports);
 
-/* How many ports of rv's one cage may reach. */
+/* How many ports of rv's one cage may reach: a box, and an MCP server
+ * (rv's proxy, and the secrets gateway for its placeholders). */
 #define RV_CONFINE_PORTS 4
+#define RV_CONFINE_SERVER_PORTS 2
 
 /* The ports the request names, into `ports` (room for RV_CONFINE_PORTS):
- * how many, 0 for none, -1 when malformed. More than one needs --listen. */
+ * how many, 0 for none, -1 when malformed. More than
+ * RV_CONFINE_SERVER_PORTS needs --listen. */
 int rv_landlock_confine_ports(int argc, char **argv, unsigned short *ports);
 
 /* Whether the request asks for loopback listening (--listen loopback):

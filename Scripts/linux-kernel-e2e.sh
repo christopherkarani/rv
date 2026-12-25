@@ -136,11 +136,11 @@ build_initramfs() {
 # Exact check count guest-init.c runs per regime (ABI check + refusal cases
 # below ABI 3; ABI check + argv lock + enforcement at 3+; the MCP server
 # and Firecracker confinement adds 3 refusal checks below ABI 4, and from it
-# on 60 for the servers and 20 for Firecracker). A
+# on 62 for the servers and 20 for Firecracker). A
 # dropped or added case fails the lane until this is updated with it.
 CHECKS_REFUSAL=8
 CHECKS_ENFORCEMENT=24
-CHECKS_CONFINEMENT=115
+CHECKS_CONFINEMENT=117
 
 # One boot. Pass only on exactly one PASS result line, with the regime's
 # exact check count, from a kernel whose release matches the lane; a timeout,

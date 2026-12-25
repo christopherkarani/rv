@@ -25,8 +25,6 @@ measurements; they were not run for these guides.
   own limits (a password typed where the agent can watch, a prompt the
   agent starts) are in
   [docs/security/mcp-linux-custodian.md](../security/mcp-linux-custodian.md#known-limits).
-- **Placeholders for MCP servers are macOS only.** On Linux a server with
-  `"placeholders"` is refused.
 - **Contained workspaces, micro-VMs and the on-device judge are macOS
   only.** Linux runs packs only.
 

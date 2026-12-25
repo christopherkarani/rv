@@ -242,7 +242,7 @@ extension SupervisedStart {
         guard ifStill() else { return .failure(.workspaceInodeBoundaryFailed) }
         return SecretRunProcess.spawnSuspended(
             executable: path, arguments: arguments, environment: environment, descriptors: descriptors,
-            terminal: terminalPath, directory: directory
+            terminal: terminalPath, workingDirectory: directory
         ).mapError { refusal in
             StderrWriter.write(Data("rv could not start the agent: \(refusal.message)\n".utf8))
             return .processSpawnFailed

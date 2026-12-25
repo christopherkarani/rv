@@ -63,11 +63,16 @@ runs.
 So a server with `network: false` and no hosts has no internet socket of
 any kind and nothing to connect one with.
 
-### A server with `sandbox.hosts`
+### A server with `sandbox.hosts` or `placeholders`
 
-Such a server may reach one place: rv's allowlist proxy, which listens on
+A server with hosts may reach rv's allowlist proxy, which listens on
 `127.0.0.1` on a port chosen per launch and asks for a credential the
-server is given. Landlock can name a port in a rule but not an address,
+server is given. One with `placeholders` may reach rv's secrets gateway,
+which listens there too and honors a placeholder only from the process
+group it was leased to
+([secrets-gateway-policy.md](secrets-gateway-policy.md#placeholders-on-linux)).
+A server with both has two ports, never more. What follows says "the
+proxy" for either. Landlock can name a port in a rule but not an address,
 so a rule for the proxy's port would allow that port on every host, and a
 server written to get out would connect to a machine that listens on it.
 rv therefore gives Landlock no port at all, and the server never carries
@@ -107,8 +112,8 @@ What follows from the connector being the server's parent:
 - The connector needs `/proc` and must be allowed to copy a descriptor
   from the server: `kernel.yama.ptrace_scope` 0 or 1 (the default on
   Ubuntu and Debian is 1), or 2 when the gateway runs as root. Where it
-  is not allowed, a server with `sandbox.hosts` is not started and the
-  helper says why; servers without hosts are not affected.
+  is not allowed, a server with `sandbox.hosts` or `placeholders` is not
+  started and the helper says why; servers with neither are not affected.
 - Calls are answered one at a time, and a blocking socket's connection
   is made while the connector waits. A server that fills the proxy's
   backlog stalls its own connections and the passing on of a SIGTERM;
@@ -160,7 +165,7 @@ the loader would act on it in the helper, before the cage.
 | `(deny file-read* file-write* <stores>)` | No read of credential stores (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.config/gcloud`, `~/.azure`, keychains, browser profiles, `~/.netrc`, `~/.npmrc`, `~/.pypirc`), of other hosts' MCP configuration (`~/.claude.json`, `~/.codex`, `~/.cursor`, ...), or of rv's own configuration directory. | The same list, plus where Linux keeps what macOS has under `~/Library` or in the Keychain: `~/.local/share/keyrings`, `~/.local/share/kwalletd`, `~/.password-store`, `~/.git-credentials`, `~/.config/google-chrome`, `~/.config/chromium`, `~/.mozilla`, `~/.config/BraveSoftware`, `~/snap/firefox`, `~/snap/chromium`, `~/.var/app` (Flatpak), `~/.config/Claude`, `~/.claude/.credentials.json`, `~/.config/containers/auth.json`, `~/.Xauthority`, `~/.config/git/credentials`, `~/.vault-token`, and the session's runtime directory `/run/user/<uid>` (container and X authority files; the sockets in it are never reachable). Landlock cannot deny beneath an allowed directory, so rv grants everything *beside* each protected path instead, at every level from `/` down. |
 | symlink denies | A store that is a symlink is denied at its target too. | Each protected path is protected as spelled and as resolved. Rules attach to directories opened without following links, and a link itself is never granted: access through one is checked where it leads. |
 | `(deny network*)` | No sockets at all: TCP, UDP, Unix. | No internet socket of any kind can be made, and no Unix socket below ABI 9 (see "The network"). From ABI 9 a Unix socket reaches only what is in the server's own directories. |
-| `(allow network-outbound (remote tcp "localhost:<port>"))` | With `sandbox.hosts`, the allowlist proxy's port only. | The same: plain TCP sockets, connected by rv's connector to the proxy on `127.0.0.1` and nowhere else. A connection asked for to the proxy's port on any loopback address (`127.0.0.2`, `::1`) is made to `127.0.0.1`. |
+| `(allow network-outbound (remote tcp "localhost:<port>"))` | With `sandbox.hosts`, the allowlist proxy's port; with `placeholders`, the secrets gateway's. No other. | The same: plain TCP sockets, connected by rv's connector to those on `127.0.0.1` and nowhere else. A connection asked for to the proxy's port on any loopback address (`127.0.0.2`, `::1`) is made to `127.0.0.1`. |
 | (none) | Seatbelt does not set it. | `NO_NEW_PRIVS`: a setuid or file-capability binary gives the server nothing. |
 | (none) | | From ABI 5 the server cannot `ioctl` a device it opens (a terminal's `TIOCSTI`, for one); descriptors it inherits are not affected. From ABI 6 it cannot signal a process outside its cage or connect to an abstract Unix socket outside it. A caged process may trace, or read the memory and environment of, only processes in its own cage. |
 
@@ -372,7 +377,11 @@ Limits of the mechanism rather than of what it blocks:
   another address of the guest; Unix sockets per ABI; an exit status
   through the connector; a 32-bit system call killed and an x32 one
   unsupported.
-- `Scripts/linux-custodian-e2e.sh` runs its fixture server in the cage.
+- `Scripts/linux-custodian-e2e.sh` runs its fixture server in the cage,
+  and in its proofs a server with `placeholders`.
+- `MCPPlaceholderLiveTests` (real kernel): a server with hosts and a
+  placeholder reaches rv's two ports and not a third that is open beside
+  them.
 - The refusal where the host forbids the connector is asserted by a test
   that needs `kernel.yama.ptrace_scope` 3, which only the `linux root
   e2e` job of `.github/workflows/pr.yml` sets.

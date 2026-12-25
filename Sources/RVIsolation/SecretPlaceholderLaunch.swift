@@ -197,11 +197,12 @@ package final class SecretPlaceholderLease: Sendable {
 
     /// Spawns `executable` stopped as the leader of a new process group,
     /// binds this lease to that group, and resumes it: the image runs no
-    /// instruction before the bind. Only `descriptors` (child fd: rv fd) are
-    /// inherited. On any failure the child is killed and reaped before it
-    /// ran, the lease is revoked, and nothing is returned. `exited` gets the
-    /// leader's wait status after the group is killed, the leader reaped and
-    /// the lease revoked.
+    /// instruction before the bind (on Linux a launcher of rv's is what
+    /// stops, and becomes `executable` once resumed: `SecretRunLauncher`).
+    /// Only `descriptors` (child fd: rv fd) are inherited. On any failure
+    /// the child is killed and reaped before it ran, the lease is revoked,
+    /// and nothing is returned. `exited` gets the leader's wait status after
+    /// the group is killed, the leader reaped and the lease revoked.
     package func launch(
         executable: String, arguments: [String], environment: [String: String], descriptors: [Int32: Int32],
         workingDirectory: String?, exited: @escaping @Sendable (Int32) -> Void
@@ -215,7 +216,16 @@ package final class SecretPlaceholderLease: Sendable {
         executable: String, arguments: [String], environment: [String: String], descriptors: [Int32: Int32],
         workingDirectory: String?, capture: (pid_t) -> ProcessGroupFact?, exited: @escaping @Sendable (Int32) -> Void
     ) throws(SecretPlaceholderLaunchError) -> SecretPlaceholderGroup {
-        #if os(macOS)
+        #if os(macOS) || os(Linux)
+        #if os(Linux)
+        // The spawn starts rv's launcher, which finds a missing program only
+        // once it is resumed: by then the server would be reported started.
+        guard access(executable, X_OK) == 0 else {
+            let reason = String(cString: strerror(errno))
+            revoke()
+            throw SecretPlaceholderLaunchError.spawnFailed(reason)
+        }
+        #endif
         let pid: pid_t
         switch SecretRunProcess.spawnSuspended(
             executable: executable, arguments: [executable] + arguments,
@@ -294,7 +304,7 @@ package final class SecretPlaceholderGroup: Sendable {
         return true
     }
 
-    #if os(macOS)
+    #if os(macOS) || os(Linux)
     fileprivate func supervise(revoking lease: SecretPlaceholderLease, exited: @escaping @Sendable (Int32) -> Void) {
         Thread.detachNewThread { [self] in
             let status = waitThenReap()

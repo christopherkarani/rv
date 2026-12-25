@@ -12,9 +12,9 @@ How this was checked: `rv secrets`, `rv run` and their refusals were run
 on Linux, including the repository's end-to-end test
 (`Scripts/linux-rv-run-e2e.sh`, 13 of 13 passed: real HTTPS upstream,
 placeholder swapped, value never in the environment, placeholder refused
-from outside the command). Storing a value in the Keychain (macOS), and
-placeholders for MCP servers (macOS only), were taken from the source and
-not run.
+from outside the command), and so were placeholders for MCP servers
+(`Scripts/linux-custodian-e2e.sh` with its proofs). Storing a value in the
+Keychain (macOS) was taken from the source and not run.
 
 ## 1. Store a secret
 
@@ -220,7 +220,7 @@ Each use is recorded as `secret.use` in the audit log, and each refusal
 by the secret's own policy as `secret.misuse` (see [the audit
 log](audit-log.md)).
 
-## 3. Give an MCP server placeholders (macOS only)
+## 3. Give an MCP server placeholders
 
 A local MCP server in `~/.config/rv/mcp.json` normally gets the **real**
 value of each secret in its `secrets` map, as an environment variable
@@ -238,14 +238,14 @@ value of each secret in its `secrets` map, as an environment variable
 
 Rules, from the source:
 
-- **macOS only.** On Linux a server with `placeholders` is refused.
 - The server must have an enforced `sandbox` with `network` false
-  (giving `sandbox.hosts` sets that for you).
+  (giving `sandbox.hosts` sets that for you). On Linux that needs a
+  kernel rv can cage on (6.7 or newer), as every sandboxed server does.
 - Local (`command`) servers only; a remote server with `placeholders` is
   rejected. A secret goes to a server one way: listing it both in
   `placeholders` and in `secrets` or `args` is rejected.
 - Each listed secret must be in `secrets.json`, with gateway or
-  `awsSigV4` delivery, an `https` (or loopback) upstream, no `agents`
+  `awsSigV4` delivery, an `https` upstream, no `agents`
   filter, no `approve` rules, and a source other than `hostEnvironment`.
   Otherwise that server is refused, with the reason on serve's stderr,
   and the other servers still start.

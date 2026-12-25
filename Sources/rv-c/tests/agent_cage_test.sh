@@ -177,7 +177,12 @@ expect connect-proxy-of-two 0 two_ports connect "$PROXY_PORT"
 expect connect-second-port 0 two_ports connect "$HOST_PORT"
 expect same-port-twice-refused 125 "$HELPER" "${AGENT[@]}" --tcp "$PROXY_PORT" -- "$PROBE" agent_cage_probe write "$WORK/project/no"
 expect five-ports-refused 125 "$HELPER" "${AGENT[@]}" --tcp 1 --tcp 2 --tcp 3 --tcp 4 -- "$PROBE" agent_cage_probe write "$WORK/project/no"
-expect mcp-second-port-refused 125 "$HELPER" "${BASE[@]}" --tcp "$PROXY_PORT" --tcp "$HOST_PORT" -- "$PROBE" agent_cage_probe write "$WORK/project/no"
+# An MCP server's cage has two at most: the proxy's and, for placeholders,
+# the secrets gateway's.
+server_ports() { "$HELPER" "${BASE[@]}" --tcp "$PROXY_PORT" --tcp "$HOST_PORT" -- "$PROBE" agent_cage_probe "$@"; }
+expect mcp-connect-proxy-of-two 0 server_ports connect "$PROXY_PORT"
+expect mcp-connect-second-port 0 server_ports connect "$HOST_PORT"
+expect mcp-third-port-refused 125 "$HELPER" "${BASE[@]}" --tcp "$PROXY_PORT" --tcp "$HOST_PORT" --tcp 1 -- "$PROBE" agent_cage_probe write "$WORK/project/no"
 
 # A box (--box): rv reads the nonce once when the cage is in force and
 # once more when no process of it is left, whatever the agent started.

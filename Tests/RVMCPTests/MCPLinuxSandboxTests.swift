@@ -25,7 +25,7 @@ struct MCPLinuxSandboxTests {
     /// A home with credential stores, rv's configuration, and ordinary
     /// files. Under the build directory: `/tmp` is a write root of every
     /// cage, so nothing protected can live there.
-    final class Home {
+    final class Home: Sendable {
         let path: String
         let configDirectory: String
 
@@ -85,7 +85,7 @@ struct MCPLinuxSandboxTests {
         let launch = MCPUpstreamLaunch(
             server: "probe", executable: "/usr/bin/env", arguments: ["bash", "-c", script], environment: base)
         return MCPSandbox.applyLinux(
-            definition: definition, launch: launch, policy: policy,
+            definition: definition, launch: launch, policy: policy, reach: .standard,
             configDirectory: URL(fileURLWithPath: home.configDirectory), home: URL(fileURLWithPath: home.path),
             accountHome: home.path, support: support ?? self.support,
             notice: { notices?($0) }, denied: { _, _ in })
@@ -545,7 +545,7 @@ struct MCPLinuxSandboxTests {
         try FileManager.default.copyItem(atPath: "/usr/bin/id", toPath: directory + "/id")
         try #require(chmod(directory, 0o755) == 0 && chown(directory + "/id", 0, 0) == 0 && chmod(directory + "/id", 0o4755) == 0)
         let plan = MCPLinuxCage.Plan(
-            readable: ["/usr", "/lib", "/lib64", "/bin", "/etc", directory], writable: [], shared: ["/dev"], proxyPort: nil)
+            readable: ["/usr", "/lib", "/lib64", "/bin", "/etc", directory], writable: [], shared: ["/dev"], ports: [])
         func effectiveUser(_ arguments: [String]) throws -> String {
             let outcome = try run(MCPUpstreamLaunch(
                 server: "setuid", executable: "/usr/bin/setpriv",
@@ -733,7 +733,7 @@ struct MCPLinuxSandboxTests {
             arguments: ["npx", "-y", "@modelcontextprotocol/server-filesystem@2.3.0", home.path + "/project"],
             environment: serverEnvironment(home))
         let caged = try MCPSandbox.applyLinux(
-            definition: definition, launch: launch, policy: policy,
+            definition: definition, launch: launch, policy: policy, reach: .standard,
             configDirectory: URL(fileURLWithPath: home.configDirectory), home: URL(fileURLWithPath: home.path),
             accountHome: home.path, notice: { _ in }, denied: { _, _ in }
         ).get()
@@ -762,7 +762,7 @@ struct MCPLinuxSandboxTests {
             arguments: [environment + "/bin/python", "-m", "mcp_server_time"],
             environment: serverEnvironment(home))
         let caged = try MCPSandbox.applyLinux(
-            definition: definition, launch: launch, policy: policy,
+            definition: definition, launch: launch, policy: policy, reach: .standard,
             configDirectory: URL(fileURLWithPath: home.configDirectory), home: URL(fileURLWithPath: home.path),
             accountHome: home.path, notice: { _ in }, denied: { _, _ in }
         ).get()
@@ -818,7 +818,7 @@ struct MCPLinuxSandboxTests {
         let helper = try #require(MCPSandbox.linuxHelper)
         let marker = home.path + "/project/ran"
         let plan = MCPLinuxCage.Plan(
-            readable: ["/usr", "/bin", "/lib", "/lib64"], writable: [home.path + "/project"], shared: [], proxyPort: nil)
+            readable: ["/usr", "/bin", "/lib", "/lib64"], writable: [home.path + "/project"], shared: [], ports: [])
         var arguments = plan.arguments(executable: "/usr/bin/touch", argv: ["touch", marker])
         try #require(arguments[0...1] == ["--confine", "4"])
         arguments[1] = "999"
@@ -840,8 +840,9 @@ struct MCPLinuxSandboxTests {
         ["--confine", "4", "--tcp", "0", "--", "/usr/bin/true", "true"],
         ["--confine", "4", "--tcp", "65536", "--", "/usr/bin/true", "true"],
         ["--confine", "4", "--tcp", "80x", "--", "/usr/bin/true", "true"],
-        // One proxy, one port.
-        ["--confine", "4", "--tcp", "8080", "--tcp", "8081", "--", "/usr/bin/true", "true"],
+        // The proxy's port and the secrets gateway's: no third, and none twice.
+        ["--confine", "4", "--tcp", "8080", "--tcp", "8081", "--tcp", "8082", "--", "/usr/bin/true", "true"],
+        ["--confine", "4", "--tcp", "8080", "--tcp", "8080", "--", "/usr/bin/true", "true"],
         // A port, then something that is not a request: nothing is started to connect.
         ["--confine", "4", "--tcp", "8080", "--read", "relative", "--", "/usr/bin/true", "true"],
         ["--confine", "4", "--tcp", "8080", "--", "relative", "true"],
@@ -881,7 +882,7 @@ struct MCPLinuxSandboxTests {
         let definition = MCPServerDefinition(name: "probe", command: "true", sandbox: MCPSandboxPolicy(network: false))
         let launch = MCPUpstreamLaunch(server: "probe", executable: "/usr/bin/env", arguments: ["true"], environment: [:])
         let result = MCPSandbox.applyLinux(
-            definition: definition, launch: launch, policy: MCPSandboxPolicy(network: false),
+            definition: definition, launch: launch, policy: MCPSandboxPolicy(network: false), reach: .standard,
             configDirectory: URL(fileURLWithPath: home.configDirectory), home: URL(fileURLWithPath: home.path),
             accountHome: "/root-of-someone-else", notice: { _ in }, denied: { _, _ in })
         guard case .failure(.sandbox(let reason)) = result else {
