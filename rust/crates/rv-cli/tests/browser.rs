@@ -74,7 +74,7 @@ fn every_box_has_a_browser() {
     println!("{said}");
     assert!(output.status.success() && world.runs().is_empty(), "{said}");
     assert!(said.contains("✓ Browser   rv2 browser shows it live"), "{said}");
-    assert!(said.contains("✓ Ready     micro-VM · browser"), "{said}");
+    assert!(said.contains("✓ Ready     micro-VM"), "{said}");
 }
 
 /// It comes when an agent first uses it, so no start waits for it or needs a
@@ -91,7 +91,7 @@ fn a_box_starts_before_its_browser_is_here() {
     let said = String::from_utf8(output.stderr).unwrap();
     println!("{said}");
     assert_eq!(world.read("ran.txt"), "ran\n");
-    assert!(said.contains("✓ Ready     micro-VM · browser"), "{said}");
+    assert!(said.contains("✓ Ready     micro-VM"), "{said}");
     assert!(!folder.join("bin/curl.ran").exists());
     // The box has the folder that it will be in.
     let paths = rv_core::Paths::at(folder.join(".rv2"), &folder);

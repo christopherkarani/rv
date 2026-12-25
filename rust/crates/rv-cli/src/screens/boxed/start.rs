@@ -317,7 +317,6 @@ impl Start<'_> {
         let servers = self.servers();
         says.extend(servers.map(|all| look::count(all, "MCP server", "MCP servers")));
         let (browser, wrong) = self.browser();
-        says.push("browser".to_owned());
         let wrong = wrong.iter().map(|wrong| browser_line(wrong)).collect();
         Ok(Packed { copy, kept, in_files, browser, says, wrong })
     }
