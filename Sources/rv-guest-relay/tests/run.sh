@@ -59,6 +59,16 @@ check "rejects trailing junk in port" rejects "80x=/tmp/x.sock"
 check "rejects duplicate port" rejects "18080=/tmp/a.sock" "18080=/tmp/b.sock"
 long_path="/$(printf 'a%.0s' $(seq 1 200))"
 check "rejects over-long socket path" rejects "18081=$long_path"
+check "rejects a relative framed path" rejects "18081=framed:relative.sock"
+check "rejects two sock: relays" rejects "sock:$WORK/a.sock=/tmp/a.sock" "sock:$WORK/b.sock=/tmp/b.sock"
+check "rejects a relative sock: path" rejects "sock:a.sock=/tmp/a.sock"
+check "rejects two fwd= relays" rejects "fwd=$WORK/a.sock" "fwd=$WORK/b.sock"
+check "rejects one socket for two relays" rejects "18081=/tmp/a.sock" "fwd=/tmp/a.sock"
+if [[ "$(uname -s)" == Linux ]]; then
+  for port in "" 0 01 -1 1x 4294967295 99999999999; do
+    check "rejects vsock port '$port'" rejects "18081=vsock:$port"
+  done
+fi
 
 # --exec-sized: exec at once without a tty; on a tty wait for a window size.
 execs_without_tty() {
@@ -245,6 +255,19 @@ publish_socket_private() {
   [[ "$(stat -c %a "$PUB_SOCK" 2>/dev/null || stat -f %Lp "$PUB_SOCK")" == 600 ]]
 }
 check "pub socket is owner-only" publish_socket_private
+
+# Frames, as on vsock: frames.py plays the host. A socket file is there only
+# once its relay listens.
+FRAMED_PORT="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+"$RELAY" "$FRAMED_PORT=framed:$WORK/host.sock" "pub:$TCP_PORT=framed:$WORK/framed-pub.sock" \
+  "fwd=framed:$WORK/framed-fwd.sock" "sock:$WORK/inside.sock=framed:$WORK/gh.sock" \
+  > "$WORK/framed.out" 2> "$WORK/framed.err" &
+PIDS+=($!)
+disown
+for _ in $(seq 1 100); do grep -q ready "$WORK/framed.out" 2>/dev/null && break; sleep 0.05; done
+while IFS=$'\t' read -r status name; do
+  check "$name" test "$status" = ok
+done < <(python3 -I "$SRC/tests/frames.py" "$WORK" "$FRAMED_PORT" "$TCP_PORT" || printf 'failed\tframes.py itself\n')
 
 if [[ "$fails" -ne 0 ]]; then
   printf "rv-guest-relay tests: %d failed\n" "$fails"

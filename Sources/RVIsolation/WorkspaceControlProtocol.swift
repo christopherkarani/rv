@@ -156,7 +156,7 @@ struct WorkspaceRuntimeFact: Sendable, Equatable {
     var terminal: Bool
     var rows: Int?, columns: Int?
     var inputOwner: Bool
-    var backend: RuntimeIsolationBackend? = nil, subscribed = false  // WorkspaceHostSelfEnd reads these
+    var backend: RuntimeIsolationBackend? = nil, established = false, subscribed = false  // for WorkspaceHostSelfEnd
 }
 
 struct WorkspaceOwnerCredential: Sendable, Equatable {

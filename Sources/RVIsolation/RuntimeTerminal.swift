@@ -1,5 +1,9 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import RVDomain
 import RVIsolationCore
@@ -108,67 +112,65 @@ final class RuntimeTerminal: @unchecked Sendable {
         func injected(_ fault: TerminalOpenFault) -> Bool { fault == openFault }
         guard TerminalStreamLimits.accepts(rows: rows, columns: columns) else { return nil }
         if injected(.master) { return nil }
-        var master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC)
+        var master = PlatformPTY.open()
         guard master >= 0 else { return nil }
         guard relocateDescriptor(&master, above: 16) else {
-            Darwin.close(master)
+            Foundation.close(master)
             return nil
         }
         if injected(.grant) {
-            Darwin.close(master)
+            Foundation.close(master)
             return nil
         }
-        guard grantpt(master) == 0 else {
-            Darwin.close(master)
+        guard PlatformPTY.grant(master) else {
+            Foundation.close(master)
             return nil
         }
         if injected(.unlock) {
-            Darwin.close(master)
+            Foundation.close(master)
             return nil
         }
-        guard unlockpt(master) == 0 else {
-            Darwin.close(master)
+        guard PlatformPTY.unlock(master) else {
+            Foundation.close(master)
             return nil
         }
         if injected(.slaveName) {
-            Darwin.close(master)
+            Foundation.close(master)
             return nil
         }
-        var name = [CChar](repeating: 0, count: Int(PATH_MAX))
-        guard ptsname_r(master, &name, name.count) == 0 else {
-            Darwin.close(master)
+        guard let slavePath = PlatformPTY.otherEnd(master) else {
+            Foundation.close(master)
             return nil
         }
-        let slavePath = String(nulTerminated: name)
         if injected(.slaveOpen) {
-            Darwin.close(master)
+            Foundation.close(master)
             return nil
         }
-        var slave = slavePath.withCString { Darwin.open($0, O_RDWR | O_NOCTTY | O_CLOEXEC) }
+        var slave = slavePath.withCString { Foundation.open($0, O_RDWR | O_NOCTTY | O_CLOEXEC) }
         guard slave >= 0 else {
-            Darwin.close(master)
+            Foundation.close(master)
             return nil
         }
         guard relocateDescriptor(&slave, above: 16) else {
-            Darwin.close(slave)
-            Darwin.close(master)
+            Foundation.close(slave)
+            Foundation.close(master)
             return nil
         }
         if injected(.configure) {
-            Darwin.close(slave)
-            Darwin.close(master)
+            Foundation.close(slave)
+            Foundation.close(master)
             return nil
         }
         guard configureSlave(slave), applyWindow(rows: rows, columns: columns, fd: slave),
             applyWindow(rows: rows, columns: columns, fd: master)
         else {
-            Darwin.close(slave)
-            Darwin.close(master)
+            Foundation.close(slave)
+            Foundation.close(master)
             return nil
         }
         if injected(.stopPipe) {
-            Darwin.close(slave)
-            Darwin.close(master)
+            Foundation.close(slave)
+            Foundation.close(master)
             return nil
         }
         var ends: [Int32] = [-1, -1]
@@ -177,8 +179,8 @@ final class RuntimeTerminal: @unchecked Sendable {
             return pipe(base)
         }
         guard piped == 0 else {
-            Darwin.close(slave)
-            Darwin.close(master)
+            Foundation.close(slave)
+            Foundation.close(master)
             return nil
         }
         var stopRead = ends[0]
@@ -189,10 +191,10 @@ final class RuntimeTerminal: @unchecked Sendable {
             relocateDescriptor(&stopWrite, above: 16),
             setNonblocking(master)
         else {
-            Darwin.close(stopRead)
-            Darwin.close(stopWrite)
-            Darwin.close(slave)
-            Darwin.close(master)
+            Foundation.close(stopRead)
+            Foundation.close(stopWrite)
+            Foundation.close(slave)
+            Foundation.close(master)
             return nil
         }
         return RuntimeTerminal(
@@ -260,10 +262,7 @@ final class RuntimeTerminal: @unchecked Sendable {
         condition.lock()
         let fd = masterPhase == .closed ? -1 : master
         condition.unlock()
-        guard fd >= 0 else { return nil }
-        var group: pid_t = -1
-        let read = ioctl(fd, TIOCGPGRP, &group) == 0 && group > 1
-        return read ? group : nil
+        return fd >= 0 ? PlatformCalls.foregroundGroup(fd) : nil
     }
 
     func startReader() {
@@ -276,7 +275,7 @@ final class RuntimeTerminal: @unchecked Sendable {
         let held = heldSlave
         heldSlave = -1
         condition.unlock()
-        if held >= 0 { Darwin.close(held) }
+        if held >= 0 { Foundation.close(held) }
         let thread = Thread { [self] in
             self.readLoop()
             self.condition.lock()
@@ -331,7 +330,7 @@ final class RuntimeTerminal: @unchecked Sendable {
         condition.unlock()
         if wake >= 0 {
             var byte: UInt8 = 1
-            _ = Darwin.write(wake, &byte, 1)
+            _ = Foundation.write(wake, &byte, 1)
         }
         if started {
             condition.lock()
@@ -352,10 +351,10 @@ final class RuntimeTerminal: @unchecked Sendable {
         masterPhase = .closed
         condition.broadcast()
         condition.unlock()
-        if fd >= 0 { Darwin.close(fd) }
-        if stopR >= 0 { Darwin.close(stopR) }
-        if stopW >= 0 { Darwin.close(stopW) }
-        if held >= 0 { Darwin.close(held) }
+        if fd >= 0 { Foundation.close(fd) }
+        if stopR >= 0 { Foundation.close(stopR) }
+        if stopW >= 0 { Foundation.close(stopW) }
+        if held >= 0 { Foundation.close(held) }
     }
 
     /// Attaches a client to replay plus live output. When a subscriber falls
@@ -490,10 +489,10 @@ final class RuntimeTerminal: @unchecked Sendable {
             condition.unlock()
             return .failure(.busy)
         }
-        let fd = Darwin.dup(master)
+        let fd = Foundation.dup(master)
         condition.unlock()
         guard fd >= 0 else { return .failure(.unavailable) }
-        defer { Darwin.close(fd) }
+        defer { Foundation.close(fd) }
         switch writeAll(fd: fd, bytes: bytes) {
         case .flushed:
             return .success(())
@@ -604,7 +603,7 @@ final class RuntimeTerminal: @unchecked Sendable {
         var buffer = [UInt8](repeating: 0, count: TerminalStreamLimits.readChunkBytes)
         let count = buffer.withUnsafeMutableBytes { raw -> Int in
             guard let base = raw.baseAddress else { return -1 }
-            return Darwin.read(fd, base, raw.count)
+            return Foundation.read(fd, base, raw.count)
         }
         if count > 0 {
             publish(Data(buffer.prefix(count)))
@@ -805,7 +804,7 @@ final class RuntimeTerminal: @unchecked Sendable {
         while offset < raw.count {
             let count = raw.withUnsafeBytes { buffer -> Int in
                 guard let base = buffer.baseAddress else { return -1 }
-                return Darwin.write(fd, base.advanced(by: offset), raw.count - offset)
+                return Foundation.write(fd, base.advanced(by: offset), raw.count - offset)
             }
             if count > 0 {
                 offset += count
@@ -876,7 +875,7 @@ final class RuntimeTerminal: @unchecked Sendable {
         size.ws_col = UInt16(columns)
         size.ws_xpixel = 0
         size.ws_ypixel = 0
-        return ioctl(fd, TIOCSWINSZ, &size) == 0
+        return PlatformCalls.setWindowSize(fd, size)
     }
 
     private static func setNonblocking(_ fd: Int32) -> Bool {

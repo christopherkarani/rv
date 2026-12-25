@@ -76,6 +76,9 @@ public struct RunOptions: Sendable, Equatable {
     /// this run boots it (a warm VM keeps what it booted with). Images
     /// are normalized like `image`.
     package let addons: [BoxAddonMount]
+    /// Boxed runs on Linux only: the copy of the project to send into the
+    /// box (``BoxAttachRequest/source``).
+    package let source: String?
     /// At most this many `--addon` values.
     public static let maxAddons = 4
 
@@ -104,10 +107,11 @@ public struct RunOptions: Sendable, Equatable {
         publishPorts: [Int] = [],
         boxHomeStage: String? = nil,
         gatewayPort: Int? = nil,
-        addons: [String] = []
+        addons: [String] = [],
+        source: String? = nil
     ) -> Result<RunOptions, MicroVMOptionError> {
         let all = [root, image, workspace] + command + forwardedEnvironment + addons
-            + [nonce ?? "", boxID ?? "", boxAgent ?? "", boxHomeStage ?? ""]
+            + [nonce ?? "", boxID ?? "", boxAgent ?? "", boxHomeStage ?? "", source ?? ""]
         guard all.allSatisfy({ !$0.contains("\0") }) else { return .failure(.containsNUL) }
         guard root.hasPrefix("/") else { return .failure(.rootMustBeAbsolute) }
         guard workspace.hasPrefix("/") else { return .failure(.workspaceMustBeAbsolute) }
@@ -149,6 +153,10 @@ public struct RunOptions: Sendable, Equatable {
             guard relayPorts.contains(gatewayPort) else {
                 return .failure(.box("--gateway-port \(gatewayPort) must also be a --relay-port"))
             }
+        }
+        if let source {
+            guard box != nil else { return .failure(.box("--source is for boxed agent runs (--box-id)")) }
+            guard source.hasPrefix("/") else { return .failure(.box("--source must be an absolute path: \(source)")) }
         }
         var addonMounts: [BoxAddonMount] = []
         if addons.isEmpty == false {
@@ -198,7 +206,8 @@ public struct RunOptions: Sendable, Equatable {
                 handshake: handshake,
                 box: box,
                 gatewayPort: gatewayPort,
-                addons: addonMounts
+                addons: addonMounts,
+                source: source
             )
         )
     }

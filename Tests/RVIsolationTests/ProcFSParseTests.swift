@@ -332,6 +332,28 @@ struct ProcFSParseTests {
         #expect(ProcFSParse.hidesProcesses(mountinfo: bytes(spaced), mountPoint: "/my proc") == false)
     }
 
+    @Test func aMountIsFoundByItsNumber() throws {
+        let root = try #require(ProcFSParse.mount(28, mountinfo: bytes(Self.mounts)))
+        #expect(root.source == "/dev/sda1" && root.point == "/")
+        #expect(ProcFSParse.mount(8, mountinfo: bytes(Self.mounts)) == nil)
+        // No, one and several optional fields, and names with a space, a
+        // backslash and a dash in them.
+        for optional in ["", "shared:1 ", "shared:1 master:2 "] {
+            let line = "61 28 8:17 /sub /my\\040disk\\134a rw,relatime \(optional)- ext4 /dev/disk\\040- rw\n"
+            let found = try #require(ProcFSParse.mount(61, mountinfo: bytes(Self.mounts + line)), "\(optional)")
+            #expect(found.source == "/dev/disk -" && found.point == "/my disk\\a", "\(optional)")
+        }
+    }
+
+    @Test(arguments: [
+        "61 28 8:17 / /disk rw ext4 /dev/sdb rw", "61 28 8:17 / /disk rw -", "61 28 8:17 / /disk rw - ext4",
+        "61 28 8:17", "61 28 8:17 / /di\\04 rw - ext4 /dev/sdb rw", "61 28 8:17 / /di\\778 rw - ext4 /dev/sdb rw",
+        "61 28 8:17 / /di\\000sk rw - ext4 /dev/sdb rw", "-61 28 8:17 / /disk rw - ext4 /dev/sdb rw",
+    ])
+    func aMalformedMountIsNone(line: String) {
+        #expect(ProcFSParse.mount(61, mountinfo: bytes(line + "\n")) == nil)
+    }
+
     // MARK: binary identity
 
     @Test func aLinuxExecutableMustBeThePinnedFileNotJustItsPath() throws {

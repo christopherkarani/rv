@@ -5,33 +5,54 @@ import Testing
 @Suite("Linux wall choice")
 struct LinuxWallChoiceTests {
     private func facts(
-        kvm: LinuxHostFacts.KVM = .absent, firecracker: String? = nil, abi: Int? = 7, socketFilter: Bool = true,
-        namespaces: LinuxHostFacts.UserNamespaces = .available
+        kvm: LinuxHostFacts.KVM = .absent, helper: String? = nil, architecture: String = "x86_64", abi: Int? = 7,
+        socketFilter: Bool = true, namespaces: LinuxHostFacts.UserNamespaces = .available
     ) -> LinuxHostFacts {
         LinuxHostFacts(
-            kvm: kvm, firecracker: firecracker, landlockABI: abi, socketFilter: socketFilter,
+            kvm: kvm, microVMHelper: helper, architecture: architecture, landlockABI: abi, socketFilter: socketFilter,
             kernelRelease: "6.18.0", userNamespaces: namespaces)
     }
 
-    @Test("usable KVM with Firecracker installed gets the micro-VM")
+    @Test("usable KVM with rv-microvm installed gets the micro-VM")
     func firecrackerFirst() {
-        let choice = LinuxWallChoice.choose(facts(kvm: .usable, firecracker: "/usr/bin/firecracker"))
-        #expect(choice.outcome == .wall(.firecracker(binary: "/usr/bin/firecracker")))
+        let choice = LinuxWallChoice.choose(facts(kvm: .usable, helper: "/opt/rv/rv-microvm"))
+        #expect(choice.outcome == .wall(.firecracker(helper: "/opt/rv/rv-microvm")))
         #expect(choice.wallName == "firecracker")
         #expect(choice.doctorLine == "Firecracker micro-VM (KVM)")
     }
 
-    @Test("KVM without Firecracker falls to the cage and says what would get the micro-VM")
-    func firecrackerMissing() {
+    @Test("KVM without rv-microvm falls to the cage and says what would get the micro-VM")
+    func helperMissing() {
         let choice = LinuxWallChoice.choose(facts(kvm: .usable))
         #expect(choice.outcome == .wall(.agentCage(landlockABI: 7)))
-        #expect(choice.passedOver == [.firecrackerMissing])
-        #expect(choice.doctorLine.hasSuffix("KVM works; install firecracker for the micro-VM"))
+        #expect(choice.passedOver == [.microVMHelperMissing])
+        #expect(choice.doctorLine.hasSuffix("(reinstall rv for the micro-VM)"))
+    }
+
+    @Test("an architecture the box was never proved on gets the cage")
+    func architecture() {
+        let choice = LinuxWallChoice.choose(
+            facts(kvm: .usable, helper: "/opt/rv/rv-microvm", architecture: "aarch64"))
+        #expect(choice.outcome == .wall(.agentCage(landlockABI: 7)))
+        #expect(choice.passedOver == [.architectureNotProved("aarch64")])
+    }
+
+    @Test("rv starts no VM it cannot confine", arguments: [
+        (Int?.some(3), true, true, LinuxWallChoice.NoWall.landlockTooOld(abi: 3)),
+        (0, true, true, .noLandlock),
+        (nil, true, true, .cageHelperUnavailable),
+        (7, false, true, .noSocketFilter),
+        (7, true, false, .connectorBlocked),
+    ])
+    func unconfined(abi: Int?, socketFilter: Bool, connector: Bool, reason: LinuxWallChoice.NoWall) {
+        var host = facts(kvm: .usable, helper: "/opt/rv/rv-microvm", abi: abi, socketFilter: socketFilter)
+        host.connector = connector
+        #expect(LinuxWallChoice.choose(host).outcome == .none(reason))
     }
 
     @Test("a /dev/kvm this user cannot open is named, not used")
     func kvmNotPermitted() {
-        let choice = LinuxWallChoice.choose(facts(kvm: .notPermitted, firecracker: "/usr/bin/firecracker"))
+        let choice = LinuxWallChoice.choose(facts(kvm: .notPermitted, helper: "/opt/rv/rv-microvm"))
         #expect(choice.outcome == .wall(.agentCage(landlockABI: 7)))
         #expect(choice.passedOver == [.kvmNotPermitted])
     }
@@ -79,9 +100,6 @@ struct LinuxWallChoiceTests {
         let choice = LinuxWallChoice.choose(blocked)
         #expect(choice.outcome == .none(.connectorBlocked))
         #expect(choice.doctorLine.contains("CAP_SYS_PTRACE"))
-        blocked.kvm = .usable
-        blocked.firecracker = "/usr/bin/firecracker"
-        #expect(LinuxWallChoice.choose(blocked).outcome == .wall(.firecracker(binary: "/usr/bin/firecracker")))
     }
 
     @Test("a namespace wall is only mentioned until rv has one")
@@ -99,12 +117,12 @@ struct LinuxWallChoiceTests {
 @Suite("Linux host probe")
 struct LinuxHostProbeTests {
     private func reads(
-        files: [String: String] = [:], kvm: LinuxHostFacts.KVM = .absent, executables: Set<String> = [],
-        report: String? = "7\n", connector: Bool = true, path: String = "/usr/local/bin:/usr/bin"
+        files: [String: String] = [:], kvm: LinuxHostFacts.KVM = .absent, helper: String? = nil,
+        report: String? = "7\n", connector: Bool = true
     ) -> LinuxHostProbe.Reads {
         LinuxHostProbe.Reads(
-            file: { files[$0] }, openKVM: { kvm }, isExecutable: { executables.contains($0) },
-            landlockReport: { report }, connectorRuns: { connector }, path: path)
+            file: { files[$0] }, openKVM: { kvm }, microVMHelper: { helper },
+            landlockReport: { report }, connectorRuns: { connector })
     }
 
     @Test("the connector check is read only where the cage could run")
@@ -120,15 +138,15 @@ struct LinuxHostProbeTests {
             "/proc/sys/kernel/osrelease": "6.18.44\n", "/proc/sys/user/max_user_namespaces": "64277\n",
         ]))
         #expect(facts == LinuxHostFacts(
-            kvm: .absent, firecracker: nil, landlockABI: 7, socketFilter: true, kernelRelease: "6.18.44",
+            kvm: .absent, microVMHelper: nil, architecture: LinuxHostProbe.architecture, landlockABI: 7,
+            socketFilter: true, kernelRelease: "6.18.44",
             userNamespaces: .available))
     }
 
-    @Test("Firecracker is the first executable on PATH")
-    func firecracker() {
-        let facts = LinuxHostProbe.facts(reads(
-            kvm: .usable, executables: ["/usr/bin/firecracker", "/opt/firecracker"], path: "relative:/usr/local/bin:/usr/bin/"))
-        #expect(facts.firecracker == "/usr/bin/firecracker")
+    @Test("the micro-VM's helper comes from beside rv")
+    func microVMHelper() {
+        let facts = LinuxHostProbe.facts(reads(kvm: .usable, helper: "/opt/rv/rv-microvm"))
+        #expect(facts.microVMHelper == "/opt/rv/rv-microvm")
         #expect(facts.kvm == .usable)
     }
 

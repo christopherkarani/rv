@@ -81,6 +81,19 @@
  * in under that number would pick a port on every address. Nothing the
  * kernel reads from the cage's memory is checked here first.
  *
+ * Firecracker's cage (--vsock SOCKET) has no internet socket. Its VM's
+ * vsock device is the Unix socket SOCKET, and a guest's connection to
+ * host port N is a connection to SOCKET_N, where rv listens. Whoever
+ * takes over Firecracker holds the user's account but for this cage, so
+ * the two calls it needs are carried out here, on every kernel:
+ *
+ *   - `bind`: to SOCKET, nowhere else. The address bound is this
+ *     process's own copy;
+ *   - `connect`: to SOCKET_<port>. Of the address asked only the port is
+ *     taken. The connection is made on a socket of this process's own,
+ *     which takes the place of Firecracker's descriptor only when the
+ *     process that started this one listens at the other end.
+ *
  * The gateway holds this process, not the server: it relays the
  * server's exit and the signals sent to it, kills a server that outlives
  * SIGTERM, and the server is killed if this process is.
@@ -277,6 +290,10 @@ struct rv_connector_state {
     int loopback_listen;
     /* The kernel's Landlock ABI: abstract Unix sockets are scoped from 6. */
     int abi;
+    /* Firecracker's cage: its vsock device's socket, and the process that
+     * listens on SOCKET_<port>. NULL in the other cages. */
+    const char *vsock;
+    pid_t parent;
     /* Inodes of the sockets bound for the cage, a ring. */
     unsigned long bound[RV_CONNECTOR_BOUND_LIMIT];
     size_t bound_count;
@@ -563,6 +580,101 @@ static void rv_connector_carry_settings(int from, int to) {
     }
 }
 
+/* Puts this process's connected socket `fresh` in place of descriptor
+ * `number` of `process`, whose socket there (`sock` is this process's
+ * copy) was never connected: 0, or a negative errno. */
+static int rv_connector_hand_over(int listener, const struct seccomp_notif *request, pid_t process, int number,
+    int sock, int fresh) {
+    struct seccomp_notif_addfd install;
+    int flags = fcntl(sock, F_GETFL);
+
+    if (flags >= 0 && (flags & O_NONBLOCK) == 0) {
+        /* Blocking, as the cage's socket was. */
+        (void)fcntl(fresh, F_SETFL, fcntl(fresh, F_GETFL) & ~O_NONBLOCK);
+    }
+    memset(&install, 0, sizeof(install));
+    install.id = request->id;
+    install.flags = SECCOMP_ADDFD_FLAG_SETFD;
+    install.srcfd = (__u32)fresh;
+    install.newfd = (__u32)number;
+    install.newfd_flags = rv_connector_fd_cloexec(process, number);
+    return ioctl(listener, SECCOMP_IOCTL_NOTIF_ADDFD, &install) < 0 ? -errno : 0;
+}
+
+/* The port in `asked`, a path that must be `vsock` followed by "_" and a
+ * decimal port as Firecracker writes one: 0, or -1 when it is anything
+ * else. */
+static int rv_connector_vsock_port(const char *asked, const char *vsock, unsigned long *port) {
+    size_t prefix = strlen(vsock);
+    const char *digits = asked + prefix + 1;
+
+    if (strncmp(asked, vsock, prefix) != 0 || asked[prefix] != '_' || (digits[0] == '0' && digits[1] != '\0')) {
+        return -1;
+    }
+    return rv_confine_number(digits, 0xffffffffUL, port);
+}
+
+/* Firecracker's `bind` or `connect`, descriptor `number` of `process`
+ * (`sock` is this process's copy of it): 0 when it is carried out, or a
+ * negative errno. */
+static int rv_connector_vsock(
+    const struct rv_connector_state *state, int listener, const struct seccomp_notif *request, pid_t process, int sock) {
+    const size_t path_offset = offsetof(struct sockaddr_un, sun_path);
+    struct sockaddr_storage asked;
+    struct sockaddr_un target;
+    struct ucred credentials;
+    char path[sizeof(target.sun_path) + 1];
+    unsigned long port;
+    socklen_t size;
+    size_t length;
+    int type = 0;
+    int fresh;
+    int result;
+
+    size = sizeof(type);
+    if (getsockopt(sock, SOL_SOCKET, SO_TYPE, &type, &size) != 0 || type != SOCK_STREAM) {
+        return -EACCES;
+    }
+    result = rv_connector_read_address(process, request, &asked, &length);
+    if (result != 0) {
+        return result;
+    }
+    if (asked.ss_family != AF_UNIX || length <= path_offset || length > sizeof(target)) {
+        return -EACCES;
+    }
+    memset(path, 0, sizeof(path));
+    memcpy(path, ((const struct sockaddr_un *)&asked)->sun_path, length - path_offset);
+    memset(&target, 0, sizeof(target));
+    target.sun_family = AF_UNIX;
+    if (request->data.nr == SYS_bind) {
+        if (strcmp(path, state->vsock) != 0) {
+            return -EACCES;
+        }
+        snprintf(target.sun_path, sizeof(target.sun_path), "%s", state->vsock);
+        return bind(sock, (const struct sockaddr *)&target, sizeof(target)) == 0 ? 0 : -errno;
+    }
+    if (rv_connector_vsock_port(path, state->vsock, &port) != 0) {
+        return -EACCES;
+    }
+    snprintf(target.sun_path, sizeof(target.sun_path), "%s_%lu", state->vsock, port);
+    fresh = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fresh < 0) {
+        return -errno;
+    }
+    result = connect(fresh, (const struct sockaddr *)&target, sizeof(target)) == 0 ? 0 : -errno;
+    size = sizeof(credentials);
+    if (result == 0
+        && (getsockopt(fresh, SOL_SOCKET, SO_PEERCRED, &credentials, &size) != 0 || credentials.pid != state->parent)) {
+        /* Not rv's holder: what listens here was not opened for this VM. */
+        result = -EACCES;
+    }
+    if (result == 0) {
+        result = rv_connector_hand_over(listener, request, process, (int)request->data.args[0], sock, fresh);
+    }
+    close(fresh);
+    return result;
+}
+
 /* `connect` on the cage's Unix socket, descriptor `number` of `process`
  * (`sock` is this process's copy of it), to what it asked for: 0 when
  * the cage's descriptor is now connected, or a negative errno.
@@ -598,7 +710,6 @@ static int rv_connector_connect_unix(const struct rv_connector_state *state, int
     const struct sockaddr_un *address = (const struct sockaddr_un *)asked;
     const size_t path_offset = offsetof(struct sockaddr_un, sun_path);
     const int number = (int)request->data.args[0];
-    struct seccomp_notif_addfd install;
     struct sockaddr_storage peer;
     struct sockaddr_un target;
     struct ucred credentials;
@@ -610,7 +721,6 @@ static int rv_connector_connect_unix(const struct rv_connector_state *state, int
     long listening_inode;
     int handle = -1;
     int fresh;
-    int flags;
     int type = 0;
     int listening = 0;
     int result;
@@ -693,21 +803,8 @@ static int rv_connector_connect_unix(const struct rv_connector_state *state, int
             result = -EACCES;
         }
     }
-    flags = fcntl(sock, F_GETFL);
-    if (result == 0 && flags >= 0 && (flags & O_NONBLOCK) == 0) {
-        /* Blocking, as the cage's socket was. */
-        (void)fcntl(fresh, F_SETFL, fcntl(fresh, F_GETFL) & ~O_NONBLOCK);
-    }
     if (result == 0) {
-        memset(&install, 0, sizeof(install));
-        install.id = request->id;
-        install.flags = SECCOMP_ADDFD_FLAG_SETFD;
-        install.srcfd = (__u32)fresh;
-        install.newfd = (__u32)number;
-        install.newfd_flags = rv_connector_fd_cloexec(process, number);
-        if (ioctl(listener, SECCOMP_IOCTL_NOTIF_ADDFD, &install) < 0) {
-            result = -errno;
-        }
+        result = rv_connector_hand_over(listener, request, process, number, sock, fresh);
     }
     close(fresh);
     return result;
@@ -1021,7 +1118,7 @@ static void rv_connector_answer(int listener, const struct seccomp_notif *reques
     answer->val = 0;
     answer->flags = 0;
     answer->error = -EACCES;
-    if (state->loopback_listen
+    if ((state->loopback_listen || state->vsock != NULL)
         && (nr == SYS_kill || nr == SYS_tkill || nr == SYS_tgkill || nr == SYS_rt_sigqueueinfo
             || nr == SYS_rt_tgsigqueueinfo || nr == SYS_pidfd_send_signal)) {
         process = rv_connector_process((pid_t)request->pid);
@@ -1035,7 +1132,8 @@ static void rv_connector_answer(int listener, const struct seccomp_notif *reques
         }
         return;
     }
-    if (nr != SYS_connect && !(state->loopback_listen && (nr == SYS_bind || nr == SYS_listen))) {
+    if (nr != SYS_connect && !(state->loopback_listen && (nr == SYS_bind || nr == SYS_listen))
+        && !(state->vsock != NULL && nr == SYS_bind)) {
         return;
     }
     process = rv_connector_process((pid_t)request->pid);
@@ -1051,6 +1149,12 @@ static void rv_connector_answer(int listener, const struct seccomp_notif *reques
     }
     if (getsockopt(sock, SOL_SOCKET, SO_DOMAIN, &domain, &size) != 0) {
         answer->error = -ENOTSOCK;
+        close(sock);
+        return;
+    }
+    if (state->vsock != NULL) {
+        /* The filter makes no other socket here. */
+        answer->error = domain == AF_UNIX ? rv_connector_vsock(state, listener, request, process, sock) : -EACCES;
         close(sock);
         return;
     }
@@ -1178,8 +1282,10 @@ static void rv_connector_signals(sigset_t *signals) {
 }
 
 /* Serves the cage's connections until `server` ends; returns the exit
- * status for this process (or dies of the signal the server died of). */
-static int rv_connector_serve(int listener, pid_t server, unsigned short port, int loopback_listen) {
+ * status for this process (or dies of the signal the server died of).
+ * `vsock` and `parent` are Firecracker's, else NULL and 0. */
+static int rv_connector_serve(
+    int listener, pid_t server, unsigned short port, int loopback_listen, const char *vsock, pid_t parent) {
     static struct rv_connector_state state;
     struct seccomp_notif_sizes sizes;
     struct seccomp_notif *request;
@@ -1199,6 +1305,8 @@ static int rv_connector_serve(int listener, pid_t server, unsigned short port, i
     state.proxy_port = port;
     state.loopback_listen = loopback_listen;
     state.abi = rv_landlock_abi();
+    state.vsock = vsock;
+    state.parent = parent;
     rv_connector_signals(&signals);
     signal_fd = signalfd(-1, &signals, SFD_CLOEXEC);
     request_size = sizeof(*request);
