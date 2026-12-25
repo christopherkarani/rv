@@ -78,7 +78,7 @@ private func proposedFilesystemSemantics(
     // whole-command analysis. What `xargs` runs alone, fed by a file or a
     // here-string, is read the same way: unwrapping stops at `xargs`.
     let view = chainSegmentView(of: command)
-    if splitSegments(chainView).count > 1 || analysis.wrappers.contains(.xargs) {
+    if view != chainView || splitSegments(chainView).count > 1 || analysis.wrappers.contains(.xargs) {
         if let action = analysis.filesystemAction,
             let denied = filesystemSegmentResult(
                 action: action,
