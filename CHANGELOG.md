@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - At a terminal with `CI=false`, `CI=0` or an empty `CI`, `rv allowlist add`, `add-command` and `remove` work, as `rv safety` does. Before, `add` took your approval and then refused.
 - `rv scan` opens only the sessions that can hold something from the last 7 days (or your `--days`), and judges a command once however often it was repeated. It used to read and judge the whole history first. The last line says how many files it left out (`18 files scanned, 420 events, 3 findings, 211 older files skipped`; `older_files_skipped` with `--json`), and `N events` counts only the files it read. A file with an old date is still read when its last lines are recent or have no time. When the sessions left still pass the 256 MB limit, rv now keeps the newest; before, old sessions used up the limit and recent ones could be missed. `--all` still reads everything, up to that limit.
 - On Linux, `rv doctor --details` says that `rv box` isn't there yet and what this computer could run. It named a wall as if a box could use it.
+- On Linux, rv says three things on your desktop as it does on a Mac: the first stop, 80% and 100% of a day's budget, and `rv needs you` when only you can fix something. It uses `notify-send` (package `libnotify-bin` or `libnotify`). Without it, or without a desktop session, nothing changes: `rv log`, `rv usage` and `rv doctor` say the same.
 
 ### Fixed
 

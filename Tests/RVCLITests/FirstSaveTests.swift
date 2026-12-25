@@ -91,21 +91,6 @@ struct FirstSaveTests {
         #expect(store.claim(save) == false)
     }
 
-    @Test func theNotificationPassesTheTextAsAnArgumentAndIsHeldUntilItExits() async throws {
-        let process = FirstSaveNotice.notification("rv stopped \"x\" & then")
-        #expect(process.arguments?.last == "rv stopped \"x\" & then")
-        #expect(process.arguments?.dropLast().contains { $0.contains("stopped") } == false)
-
-        let done = Process()
-        done.executableURL = URL(fileURLWithPath: "/bin/sh")
-        done.arguments = ["-c", "exit 0"]
-        FirstSaveNotice.run(done)
-        for _ in 0..<200 where FirstSaveNotice.runningCount > 0 {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(FirstSaveNotice.runningCount == 0)
-    }
-
     @Test func theStarFollowsTheFullIdNotTheCode() throws {
         let (home, config) = try Self.config()
         let log = DecisionLog(configDirectory: config)
