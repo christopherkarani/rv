@@ -146,6 +146,20 @@ struct EgressEdgeAndMaskTests {
         #expect(masked.text == "PRIVATE_KEY=\"X\"\r\nNEXT=1")
     }
 
+    /// A quote that never closes, or closes too early, hides no part of the key.
+    @Test(arguments: [
+        ("A_KEY=\"hunter1 # x \nB=1", "A_KEY=\"@ \nB=1", ["A_KEY"]),
+        (#"A_KEY="C:\hunter1\""# + "\nB_KEY=\"hunter2\"\n", "A_KEY=\"@\nB_KEY=\"@\"\n", ["A_KEY", "B_KEY"]),
+        ("A_KEY='hunter1'hunter2'", "A_KEY='@", ["A_KEY"]),
+        ("A_KEY='hunter1'  # mine", "A_KEY='@'  # mine", ["A_KEY"]),
+        ("NAME=\"it", "NAME=\"it", []),
+    ])
+    func oddQuotesInADotenv(text: String, expected: String, names: [String]) {
+        let masked = ProjectSecretMask.mask(text, kind: .dotenv, mint: Self.mint)
+        #expect(masked.text == expected.replacingOccurrences(of: "@", with: Self.placeholder))
+        #expect(masked.names == names)
+    }
+
     @Test(arguments: [
         // A token in the user's place, with or without a stand-in password.
         ("https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/o/r.git", ["url token"]),
@@ -173,6 +187,7 @@ struct EgressEdgeAndMaskTests {
         ("machine h login password password hunter2", "machine h login password password @"),
         ("machine h password \"a \\\" b\" login me", "machine h password \"@\" login me"),
         ("default login anonymous", "default login anonymous"),
+        ("machine h login ghp_abcdefghijklmnopqrstuvwxyz password x", "machine h login ghp_@ password @"),
     ])
     func netrcPasswordsOnAnyLayout(text: String, expected: String) {
         let masked = ProjectSecretMask.mask(text, kind: .netrc, mint: Self.mint)
