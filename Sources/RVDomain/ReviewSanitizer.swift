@@ -407,10 +407,11 @@ public enum ReviewSanitizer: Sendable {
     }
 
     /// Secret prefixes may sit after `://`, `@`, `:`, `=`, or `/` rather than at
-    /// the whitespace-token start (URL-embedded PATs, `FOO=ghp_…`).
+    /// the whitespace-token start (URL-embedded PATs, `FOO=ghp_…`), or after a
+    /// quote, bracket or shell separator (`"ghp_…"`, `$(login ghp_…)`, `;ghp_…`).
     private static func containsSecretPrefix(_ token: String) -> Bool {
         token.split { character in
-            character == ":" || character == "=" || character == "@" || character == "/"
+            #":=@/"'`\(){}[]<>,;&|"#.contains(character)
         }
         .contains { segment in
             secretValuePrefixes.contains { segment.hasPrefix($0) }

@@ -347,6 +347,9 @@ test("footer: box shows keys, undo turns and the run's tokens and cost", async (
   await pi.emit("message_end", { message: { role: "user" } }, ctx);
   await pi.emit("agent_end", { messages: [] }, ctx);
   assert.equal(ctx.statuses.get("rv"), "rv · box · 2 keys · undo 1 · 1.5k tokens · $0.04");
+  await pi.emit("message_end", { message: { role: "assistant", usage: { totalTokens: 998460, cost: { total: 0 } } } }, ctx);
+  await pi.emit("agent_end", { messages: [] }, ctx);
+  assert.match(ctx.statuses.get("rv"), / · 1\.0M tokens · /);
 });
 
 test("footer: no UI sets no status", async () => {
