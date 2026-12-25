@@ -38,9 +38,14 @@ enum UndoPathspecs {
         guard let git else { return .gitUnavailable }
         if let source, isPlainRevision(source) == false { return .gitFailed("an unusual source") }
         let runner = UndoGit(executable: git, repository: root, deadline: deadline)
-        if let problem = UndoRepository.problem(root: root, runner: runner) { return .unsafeRepository(problem) }
+        var settings: [String] = []
+        if let problem = UndoRepository.problem(root: root, runner: runner, configNames: &settings) {
+            return .unsafeRepository(problem)
+        }
         do throws(UndoSkip) {
-            if try recursesIntoSubmodules(runner) { return .notCovered("submodule.recurse is on") }
+            if settings.contains("submodule.recurse"), try recursesIntoSubmodules(runner) {
+                return .notCovered("submodule.recurse is on")
+            }
             // The index under the paths: a submodule (gitlink), a
             // skip-worktree or assume-unchanged entry, or an unmerged one
             // is a change the copy does not see.
