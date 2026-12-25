@@ -253,7 +253,8 @@ def ci_claim_problems(row: dict, workflow_text) -> list:
         problems.append("ci %r: the step that runs the proof %s" % (claim, " and ".join(hollow(steps[0]))))
     trigger = yaml_child(yaml_child(workflow, "on")[1:], "pull_request")[1:]
     listed = [line.strip()[2:].strip("'\"") for line in yaml_child(trigger, "paths")[1:]]
-    missing = [path for path in row.get("paths", []) if listed and path not in listed]
+    folders = tuple(entry[:-2] for entry in listed if entry.endswith("/**"))
+    missing = [path for path in row.get("paths", []) if listed and path not in listed and not path.startswith(folders)]
     if missing:
         problems.append("ci %r: %s.yml doesn't start for %s, which the row covers" % (claim, file, ", ".join(missing)))
     return problems
@@ -335,6 +336,8 @@ jobs:
     expect("a part that skips it", "is skipped for 'two'", ci="w / split (two)")
     expect("no such part", "has no job named", ci="w / split (three)")
     expect("path filter", "doesn't start for Sources/B/**", paths=("Sources/A/**", "Sources/B/**"))
+    expect("path filter, inside a listed folder", None, paths=("Sources/A/a.swift", "Sources/A/deep/**"))
+    expect("path filter, beside a listed folder", "doesn't start for Sources/AB/a.swift", paths=("Sources/AB/a.swift",))
     print("verify self-test: %s" % ("%d failed" % failures if failures else "ok"))
     return 1 if failures else 0
 

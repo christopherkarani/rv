@@ -13,6 +13,7 @@ on:
     paths: &paths
       - Sources/rv-guest-init/**
       - Sources/RVFirecracker/**
+      - Sources/CRVLinux/**
       - Sources/RVBoxHost/**
       - Sources/rv-microvm/**
       - Sources/rv-guest-relay/**
@@ -24,6 +25,7 @@ on:
       - Sources/RVIsolation/BoxPortForward.swift
       - Sources/RVIsolation/BoxRest.swift
       - Sources/RVIsolation/BoxClaudeLogin.swift
+      - Sources/RVIsolation/BoxClaudeSignIn.swift
       - Sources/RVSecrets/BoxGitHubRelay.swift
       - Sources/rv-isolation-exec/**
       - Sources/RVIsolation/landlock_confine.c
