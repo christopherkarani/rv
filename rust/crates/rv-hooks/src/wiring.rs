@@ -88,6 +88,31 @@ pub fn check(host: Host, paths: &Paths) -> Result<Wired> {
     switched_off(host, paths)
 }
 
+/// Whether Claude calls rv in this project alone: from the project's own
+/// settings, in `here` or a folder above it. `NoAgent` when they do not name
+/// rv.
+///
+/// # Errors
+///
+/// When those settings cannot be read or understood.
+pub fn check_project(here: &Path, paths: &Paths) -> Result<Wired> {
+    for folder in here.ancestors().take_while(|folder| *folder != paths.home()) {
+        for part in parts::of(Host::Claude, &Paths::at(paths.root(), folder))? {
+            for file in [part.file.clone(), part.file.with_file_name("settings.local.json")] {
+                let Some(text) = keep::read(&file)?.filter(|t| part.is_in(t, Host::Claude)) else {
+                    continue;
+                };
+                return Ok(if part.state(Some(&text), Host::Claude)? == State::There {
+                    Wired::Yes
+                } else {
+                    Wired::Broken("its hook in this project is not the one this rv writes".into())
+                });
+            }
+        }
+    }
+    Ok(Wired::NoAgent)
+}
+
 /// Whether anything of rv's own is in the agent's settings.
 fn calls_rv(host: Host, paths: &Paths) -> Result<bool> {
     for part in parts::of(host, paths)? {

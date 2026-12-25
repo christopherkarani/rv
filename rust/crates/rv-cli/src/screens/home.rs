@@ -16,10 +16,13 @@ use crate::look::{self, Header, Tone, agent, ago, blue, bold, grey, red};
 /// Who is guarded, what happened today, the last stop in full, and the one
 /// next step.
 pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
-    let guard = Guard::of(|host| wiring::check(host, paths));
     let now = Timestamp::now();
     let today = Today::read(paths, now)?;
     let here = keys::here().ok();
+    let mut guard = Guard::of(|host| wiring::check(host, paths));
+    if let Some(here) = &here {
+        guard.only_here(wiring::check_project(here, paths));
+    }
 
     let place = here.as_deref().map(|here| look::place(here, paths.home())).unwrap_or_default();
     Header::new("", &place).tone(guard.tone()).print();
@@ -38,7 +41,7 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
         look::blank();
         look::bar(Tone::Red, &format!("{name} is not guarded"), "", &look::sentence(why));
         ("Repair it", "rv doctor")
-    } else if guard.guarded.is_empty() && guard.waiting.is_empty() {
+    } else if guard.guarded.is_empty() && guard.waiting.is_empty() && !guard.has_here {
         ("Set rv up for your agents", "rv setup")
     } else if let Some((name, why)) = guard.waiting.first() {
         look::blank();
@@ -112,6 +115,8 @@ struct Guard {
     /// The agent and why.
     broken: Vec<(String, String)>,
     waiting: Vec<(String, String)>,
+    /// Claude calls rv from the settings of this project, and only there.
+    has_here: bool,
 }
 
 impl Guard {
@@ -137,10 +142,25 @@ impl Guard {
         guard
     }
 
+    /// Adds what this project's own settings say about Claude.
+    fn only_here(&mut self, found: Result<Wired>) {
+        let claude = agent(Host::Claude);
+        if !self.open.iter().any(|name| name == claude) {
+            return;
+        }
+        match found {
+            Ok(Wired::Yes) => self.has_here = true,
+            Ok(Wired::Broken(why)) => self.broken.push((claude.to_owned(), format!("{why}."))),
+            Err(why) => self.broken.push((claude.to_owned(), why.to_string())),
+            Ok(_) => return,
+        }
+        self.open.retain(|name| name != claude);
+    }
+
     const fn tone(&self) -> Tone {
         if !self.broken.is_empty() {
             Tone::Red
-        } else if !self.waiting.is_empty() || self.guarded.is_empty() {
+        } else if !self.waiting.is_empty() || (self.guarded.is_empty() && !self.has_here) {
             Tone::Amber
         } else {
             Tone::Green
@@ -148,11 +168,11 @@ impl Guard {
     }
 
     fn show(&self) {
-        let who = if self.guarded.is_empty() {
-            "no agent yet".to_owned()
-        } else {
-            self.guarded.join(" · ")
-        };
+        let mut who = self.guarded.clone();
+        if self.has_here {
+            who.push(format!("{} in this folder only", agent(Host::Claude)));
+        }
+        let who = if who.is_empty() { "no agent yet".to_owned() } else { who.join(" · ") };
         let open = match &*self.open {
             [] => String::new(),
             open => format!("  {}", grey(&format!("not {}", look::and(open)))),
@@ -189,6 +209,24 @@ mod tests {
         assert_eq!(found.tone(), Tone::Amber);
         assert_eq!(guard(&[]).tone(), Tone::Amber);
         assert_eq!(guard(&[(Host::Claude, Wired::Yes)]).tone(), Tone::Green);
+    }
+
+    #[test]
+    fn a_project_can_guard_claude_alone() {
+        let mut found = guard(&[(Host::Claude, Wired::No), (Host::Pi, Wired::No)]);
+        found.only_here(Ok(Wired::NoAgent));
+        assert_eq!((found.has_here, found.open.len(), found.tone()), (false, 2, Tone::Amber));
+        found.only_here(Ok(Wired::Yes));
+        assert_eq!((found.has_here, &*found.open), (true, &["Pi".to_owned()][..]));
+        assert_eq!(found.tone(), Tone::Green);
+
+        let mut found = guard(&[(Host::Claude, Wired::No)]);
+        found.only_here(Ok(Wired::Broken("odd".to_owned())));
+        assert_eq!((found.broken.len(), found.tone()), (1, Tone::Red));
+        // Guarded everywhere says more.
+        let mut found = guard(&[(Host::Claude, Wired::Yes)]);
+        found.only_here(Ok(Wired::Yes));
+        assert!(!found.has_here);
     }
 
     #[test]
