@@ -2,19 +2,21 @@
 /// Pure: `LinuxHostProbe` reads the machine into `LinuxHostFacts`;
 /// `LinuxWallChoice.choose` turns the facts into the wall, in this order:
 ///
-/// 1. a usable `/dev/kvm` and Firecracker installed: the Firecracker
-///    micro-VM (the same agent image and relays as the Mac micro-VM, no
-///    network card);
-/// 2. Landlock ABI 4 or later (Linux 6.7), seccomp filters and
-///    `rv-isolation-exec`: the agent cage (`LinuxAgentCage`);
+/// Both walls need Landlock ABI 4 or later (Linux 6.7), seccomp filters and
+/// `rv-isolation-exec`: the cage is made of them, and rv confines
+/// Firecracker with them (`FirecrackerLimits`).
+///
+/// 1. with a usable `/dev/kvm`, `rv-microvm` installed and an architecture
+///    the box is proved on: the Firecracker micro-VM (the same agent image
+///    and relays as the Mac micro-VM, no network card);
+/// 2. otherwise the agent cage (`LinuxAgentCage`);
 /// 3. user namespaces, when this rv has a namespace wall (piece 8.9; no
 ///    build has one yet, so this step never picks today);
 /// 4. otherwise no box: one line says why, and agents run on the lean
 ///    defaults. rv never runs a weaker wall silently.
 ///
-/// A wall that was passed over for a fixable reason (KVM there but not
-/// usable by this user, Firecracker not installed) is kept, so
-/// `rv doctor` can say what would get the stronger one.
+/// Why the micro-VM was passed over where `/dev/kvm` exists is kept, so
+/// `rv doctor` can say what would get it.
 
 /// What `LinuxHostProbe` read from this machine.
 public struct LinuxHostFacts: Equatable, Sendable {
@@ -39,8 +41,10 @@ public struct LinuxHostFacts: Equatable, Sendable {
     }
 
     public var kvm: KVM
-    /// The `firecracker` binary rv would start, when one is installed.
-    public var firecracker: String?
+    /// The `rv-microvm` beside rv, which gets its own pinned Firecracker.
+    public var microVMHelper: String?
+    /// What `uname -m` says of this rv's build: `x86_64` or `aarch64`.
+    public var architecture: String
     /// The Landlock ABI the kernel reports (0 when it has none), as
     /// `rv-isolation-exec --landlock-abi` prints it. Nil when the helper
     /// is missing or its probe failed.
@@ -57,7 +61,8 @@ public struct LinuxHostFacts: Equatable, Sendable {
 
     public init(
         kvm: KVM,
-        firecracker: String?,
+        microVMHelper: String?,
+        architecture: String = "x86_64",
         landlockABI: Int?,
         socketFilter: Bool,
         connector: Bool = true,
@@ -65,7 +70,8 @@ public struct LinuxHostFacts: Equatable, Sendable {
         userNamespaces: UserNamespaces
     ) {
         self.kvm = kvm
-        self.firecracker = firecracker
+        self.microVMHelper = microVMHelper
+        self.architecture = architecture
         self.landlockABI = landlockABI
         self.socketFilter = socketFilter
         self.connector = connector
@@ -76,7 +82,8 @@ public struct LinuxHostFacts: Equatable, Sendable {
 
 /// The walls a Linux box can have, strongest first.
 public enum LinuxWall: Equatable, Sendable {
-    case firecracker(binary: String)
+    /// Started through this `rv-microvm`.
+    case firecracker(helper: String)
     case agentCage(landlockABI: Int)
     case namespaceWall
 }
@@ -112,8 +119,10 @@ public struct LinuxWallChoice: Equatable, Sendable {
     public enum PassedOver: Equatable, Sendable {
         /// `/dev/kvm` exists but this user cannot open it.
         case kvmNotPermitted
-        /// KVM works but Firecracker is not installed.
-        case firecrackerMissing
+        /// KVM works but `rv-microvm` is not installed beside rv.
+        case microVMHelperMissing
+        /// KVM works, but no box was ever proved on this architecture.
+        case architectureNotProved(String)
     }
 
     /// Why this machine gets no box.
@@ -135,8 +144,11 @@ public struct LinuxWallChoice: Equatable, Sendable {
         case none(NoWall)
     }
 
-    /// The lowest Landlock ABI the agent cage runs under: TCP rules.
+    /// The lowest Landlock ABI either wall runs under: TCP rules.
     public static let cageFloorABI = 4
+    /// Where the box was booted under real Firecracker (`rv-microvm` holds
+    /// the same list, `FirecrackerPins.provedArchitectures`).
+    static let microVMArchitectures: Set<String> = ["x86_64"]
 
     public var outcome: Outcome
     public var passedOver: [PassedOver]
@@ -161,12 +173,13 @@ public struct LinuxWallChoice: Equatable, Sendable {
     /// (piece 8.9). False in every build so far.
     public static func choose(_ facts: LinuxHostFacts, namespaceWallBuilt: Bool = false) -> LinuxWallChoice {
         var passedOver: [PassedOver] = []
+        var microVM: String?
         switch facts.kvm {
+        case .usable where microVMArchitectures.contains(facts.architecture) == false:
+            passedOver.append(.architectureNotProved(facts.architecture))
         case .usable:
-            if let binary = facts.firecracker {
-                return LinuxWallChoice(outcome: .wall(.firecracker(binary: binary)))
-            }
-            passedOver.append(.firecrackerMissing)
+            microVM = facts.microVMHelper
+            if microVM == nil { passedOver.append(.microVMHelperMissing) }
         case .notPermitted:
             passedOver.append(.kvmNotPermitted)
         case .absent:
@@ -186,6 +199,7 @@ public struct LinuxWallChoice: Equatable, Sendable {
         case .some where facts.connector == false:
             cage = .connectorBlocked
         case let abi?:
+            if let microVM { return LinuxWallChoice(outcome: .wall(.firecracker(helper: microVM))) }
             return LinuxWallChoice(
                 outcome: .wall(.agentCage(landlockABI: abi)), passedOver: passedOver,
                 gaps: LinuxAgentCageGap.open(atABI: abi), namespacesAvailable: namespaces)
@@ -236,8 +250,10 @@ extension LinuxWallChoice.PassedOver {
         switch self {
         case .kvmNotPermitted:
             "/dev/kvm is here but you can't open it; add yourself to the kvm group for the micro-VM"
-        case .firecrackerMissing:
-            "KVM works; install firecracker for the micro-VM"
+        case .microVMHelperMissing:
+            "KVM works, but rv-microvm is not installed beside rv (reinstall rv for the micro-VM)"
+        case .architectureNotProved(let architecture):
+            "KVM works, but rv has not proved the micro-VM on \(architecture) yet"
         }
     }
 }
@@ -248,13 +264,13 @@ extension LinuxWallChoice.NoWall {
         case .cageHelperUnavailable:
             "rv-isolation-exec is missing or did not answer (reinstall rv)"
         case .noLandlock:
-            "no KVM and no Landlock (it needs Linux 6.7 or later with lsm=landlock)"
+            "no Landlock (it needs Linux 6.7 or later with lsm=landlock)"
         case .landlockTooOld(let abi):
-            "no KVM, and Landlock ABI \(abi) has no network rules (it needs Linux 6.7, ABI 4)"
+            "Landlock ABI \(abi) has no network rules (it needs Linux 6.7, ABI 4)"
         case .noSocketFilter:
-            "no KVM, and this kernel has no seccomp filters"
+            "this kernel has no seccomp filters"
         case .connectorBlocked:
-            "no KVM, and this host does not let rv read a caged process's sockets (a container without "
+            "this host does not let rv read a caged process's sockets (a container without "
                 + "CAP_SYS_PTRACE, or kernel.yama.ptrace_scope 2 or 3)"
         }
     }

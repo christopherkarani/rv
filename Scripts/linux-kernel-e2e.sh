@@ -10,9 +10,10 @@
 #          --cache DIR (default ${XDG_CACHE_HOME:-~/.cache}/rv-kernel-e2e).
 # Env:     RV_KERNEL_E2E_TIMEOUT seconds per boot (default 300).
 #
-# Guest = pinned kernel + an initramfs holding only two static binaries built
-# here from this checkout: the real trampoline (Sources/rv-isolation-exec)
-# and the harness (linux-kernel-e2e/guest-init.c) as PID 1. Every download is
+# Guest = pinned kernel + an initramfs holding only three static binaries built
+# here from this checkout: the real trampoline (Sources/rv-isolation-exec),
+# the harness (linux-kernel-e2e/guest-init.c) as PID 1, and the probe that
+# stands in for Firecracker (Sources/rv-c/tests/vmm_cage_probe.c). Every download is
 # SHA-256 pinned in linux-kernel-e2e/kernels.tsv and re-verified on each run,
 # cached or not. Exit 0 = every lane passed, 1 = a lane failed, 2 = usage or
 # unsupported host.
@@ -120,8 +121,10 @@ build_initramfs() {
     -I"$ROOT/Sources/RVIsolation/include" \
     "$ROOT/Sources/rv-isolation-exec/main.c" -o "$stage/bin/rv-isolation-exec"
   cc -static -O2 -Wall -Wextra -Werror "$DATA/guest-init.c" -o "$stage/init"
+  cc -static -O2 -Wall -Wextra -Werror -pthread "$ROOT/Sources/rv-c/tests/vmm_cage_probe.c" \
+    -o "$stage/bin/vmm_cage_probe"
   # The initramfs has no loader or libraries; a dynamic binary cannot run.
-  for bin in "$stage/init" "$stage/bin/rv-isolation-exec"; do
+  for bin in "$stage/init" "$stage/bin/rv-isolation-exec" "$stage/bin/vmm_cage_probe"; do
     if readelf -l "$bin" | grep -q 'Requesting program interpreter'; then
       die "$bin is not statically linked"
     fi
@@ -132,11 +135,12 @@ build_initramfs() {
 
 # Exact check count guest-init.c runs per regime (ABI check + refusal cases
 # below ABI 3; ABI check + argv lock + enforcement at 3+; the MCP server
-# confinement adds 2 refusal checks below ABI 4 and 60 from it on). A
+# and Firecracker confinement adds 3 refusal checks below ABI 4, and from it
+# on 60 for the servers and 20 for Firecracker). A
 # dropped or added case fails the lane until this is updated with it.
-CHECKS_REFUSAL=7
-CHECKS_ENFORCEMENT=23
-CHECKS_CONFINEMENT=83
+CHECKS_REFUSAL=8
+CHECKS_ENFORCEMENT=24
+CHECKS_CONFINEMENT=103
 
 # One boot. Pass only on exactly one PASS result line, with the regime's
 # exact check count, from a kernel whose release matches the lane; a timeout,

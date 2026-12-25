@@ -93,4 +93,24 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   "$ROOT/Scripts/drop-stale-metal-plans.sh" "$scratch"
 fi
 
+# Builds from every checkout on this computer share a few slots, so agents in
+# parallel worktrees do not exhaust its memory (Scripts/build-slot.py).
+case "${1:-}" in
+  build | test)
+    if [[ -z "${CI:-}" && "${RV_BUILD_SLOTS:-}" != 0 && " $* " != *" --show-bin-path "* ]] \
+      && python3 -I -c 'import fcntl, sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+      # Apple's python3 adds an SDK and /usr/local search paths to its
+      # environment. Hand swift the values this script was given.
+      given=()
+      for name in SDKROOT CPATH LIBRARY_PATH MANPATH LC_CTYPE; do
+        [[ -n "${!name+set}" ]] || given+=(-u "$name")
+      done
+      for name in SDKROOT CPATH LIBRARY_PATH MANPATH LC_CTYPE; do
+        [[ -z "${!name+set}" ]] || given+=("$name=${!name}")
+      done
+      exec python3 "$ROOT/Scripts/build-slot.py" /usr/bin/env "${given[@]}" "$SWIFT" "$@"
+    fi
+    ;;
+esac
+
 exec "$SWIFT" "$@"

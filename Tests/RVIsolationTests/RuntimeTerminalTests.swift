@@ -3,8 +3,12 @@ import RVDomain
 import Synchronization
 import Testing
 @testable import RVIsolation
+import RVIsolationCore
 #if canImport(Darwin)
 import Darwin
+#else
+import CRVLinux
+import Glibc
 #endif
 
 @Test func terminalReplayDropsTheOldestBytes() {
@@ -70,7 +74,7 @@ import Darwin
 }
 #endif
 
-#if os(macOS)
+#if os(macOS) || os(Linux)
 @Suite("Runtime terminal", .serialized)
 struct RuntimeTerminalTests {
     @Test func openRejectsDimensionsAndFaultsDoNotLeakMasters() throws {
@@ -237,9 +241,13 @@ struct RuntimeTerminalTests {
         #expect(waitUntil(seconds: 2) { slow.isBlocked })
         let payload = binaryPayload(count: 80_000)
         #expect(writeAll(fd: slave, bytes: payload))
-        slow.unblock()
+        // The other reader has it all only once the stall ran out on the
+        // slow one. The write above ends sooner where the terminal's own
+        // buffer holds what the queue does not (Linux).
         let expected = Data([0x01]) + payload
-        #expect(waitUntil(seconds: 5) { slow.sawOverflow && healthy.bytes == expected })
+        #expect(waitUntil(seconds: 5) { healthy.bytes == expected })
+        slow.unblock()
+        #expect(waitUntil(seconds: 5) { slow.sawOverflow })
         #expect(waitUntil(seconds: 2) {
             if case .success = terminal.subscribe(client: slowID, emit: { _ in true }) {
                 terminal.detach(client: slowID)
@@ -293,12 +301,19 @@ struct RuntimeTerminalTests {
         }
         terminal.startReader()
         let slow = BlockingBox()
+        let healthy = NoticeBox()
         let id = UUID()
+        let healthyID = UUID()
         #expect(terminal.subscribe(client: id, emit: slow.append).isSuccess)
+        #expect(terminal.subscribe(client: healthyID, emit: healthy.append).isSuccess)
         terminal.activate(client: id)
+        terminal.activate(client: healthyID)
         #expect(writeAll(fd: slave, bytes: Data([0x01])))
         #expect(waitUntil(seconds: 2) { slow.isBlocked })
-        #expect(writeAll(fd: slave, bytes: binaryPayload(count: 80_000)))
+        let payload = binaryPayload(count: 80_000)
+        #expect(writeAll(fd: slave, bytes: payload))
+        // As above: past the stall, so the slow reader is behind for good.
+        #expect(waitUntil(seconds: 5) { healthy.bytes == Data([0x01]) + payload })
         slow.unblock()
         #expect(waitUntil(seconds: 5) { slow.sawOverflow })
         let resumed = NoticeBox()
@@ -395,7 +410,7 @@ struct RuntimeTerminalTests {
         let slave = try openSlave(terminal.slavePath)
         defer { close(slave) }
         var size = winsize()
-        #expect(ioctl(slave, TIOCGWINSZ, &size) == 0)
+        #expect(ioctl(slave, UInt(TIOCGWINSZ), &size) == 0)
         #expect(size.ws_row == 24)
         #expect(size.ws_col == 80)
         let client = UUID()
@@ -405,7 +420,7 @@ struct RuntimeTerminalTests {
         #expect(terminal.resize(client: client, rows: 0, columns: 80).isFailure)
         #expect(terminal.resize(client: client, rows: 24, columns: 513).isFailure)
         #expect(terminal.resize(client: client, rows: 40, columns: 120).isSuccess)
-        #expect(ioctl(slave, TIOCGWINSZ, &size) == 0)
+        #expect(ioctl(slave, UInt(TIOCGWINSZ), &size) == 0)
         #expect(size.ws_row == 40)
         #expect(size.ws_col == 120)
     }
@@ -426,7 +441,7 @@ struct RuntimeTerminalTests {
         #expect(try termFlags(slave) == original)
     }
 
-    @Test func containedPTYIsAForegroundSessionAndAdmissionStaysOnFourAndFive() async throws {
+    @Test(.opensAWorkspace) func containedPTYIsAForegroundSessionAndAdmissionStaysOnFourAndFive() async throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let probe = try compileProbe(in: tree.workspaceURL)
@@ -557,10 +572,11 @@ struct RuntimeTerminalTests {
         let leaderPID = try #require(Int32(leaderFields["pid"] ?? ""))
         #expect(getsid(leaderPID) == leaderPID)
         #expect(getpgid(leaderPID) == leaderPID)
-        var info = proc_bsdinfo()
-        let wrote = proc_pidinfo(leaderPID, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.stride))
-        #expect(wrote > 0)
-        #expect(info.pbi_pgid == UInt32(leaderPID))
+        guard case .found(let info) = HostProcessTable.make().lookup(leaderPID) else {
+            Issue.record("the leader cannot be read")
+            return
+        }
+        #expect(info.group == UInt32(leaderPID))
         #expect(Int32(grandFields["setsid"] ?? "") == EPERM)
         #expect(Int32(grandFields["setpgid"] ?? "") == EPERM)
         #expect(Int32(grandFields["pgid"] ?? "") == leaderPID)
@@ -700,7 +716,7 @@ struct RuntimeTerminalTests {
         #expect(clientA.unsubscribeTerminal(runtime.runtime).isSuccess)
         let stillRunning = try clientB.listRuntimes().get()
         #expect(stillRunning.contains { $0.runtime == runtime.runtime && $0.running })
-        FileManager.default.createFile(
+        _ = FileManager.default.createFile(
             atPath: opened.tree.workspaceURL.appendingPathComponent("stage-during").path,
             contents: Data()
         )
@@ -710,7 +726,7 @@ struct RuntimeTerminalTests {
         let replay = readUntil(clientC, contains: Data("during".utf8), seconds: 10)
         #expect(replay.contains(Data("during".utf8)))
         #expect(clientC.acquireTerminalInput(runtime.runtime).isSuccess)
-        FileManager.default.createFile(
+        _ = FileManager.default.createFile(
             atPath: opened.tree.workspaceURL.appendingPathComponent("stage-after").path,
             contents: Data()
         )
@@ -921,7 +937,7 @@ struct RuntimeTerminalTests {
         expectNoNewPTYs(since: before)
     }
 
-    @Test func registerFaultRetiresTheStagedPrivateHome() throws {
+    @Test(.opensAWorkspace) func registerFaultRetiresTheStagedPrivateHome() throws {
         // retireUnrecorded must remove the staged credential home, like
         // the normal watch-path teardown does.
         let opened = try PTYHost()
@@ -1503,12 +1519,22 @@ private func waitUntil(seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
 private func ttyPaths() -> Set<String> {
     var paths: Set<String> = []
     for fd in 0..<256 {
+        #if os(Linux)
+        // Every main end has the same path; its `fdinfo` numbers it.
+        guard let path = try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/self/fd/\(fd)"),
+            path.hasPrefix("/dev/pt")
+        else { continue }
+        let facts = (try? String(contentsOfFile: "/proc/self/fdinfo/\(fd)", encoding: .utf8)) ?? ""
+        let number = facts.split(separator: "\n").first { $0.hasPrefix("tty-index:") } ?? ""
+        paths.insert("\(path) \(number)")
+        #else
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
         guard fcntl(Int32(fd), F_GETPATH, &buffer) == 0 else { continue }
         let path = utf8Path(buffer)
         if path.contains("/dev/ttys") || path.contains("/dev/pty") {
             paths.insert(path)
         }
+        #endif
     }
     return paths
 }
@@ -1526,7 +1552,7 @@ private func expectNoNewPTYs(since before: Set<String>) {
 
 private func openSlave(_ path: String) throws -> Int32 {
     // Without a master, a blocking open of the slave waits forever.
-    let fd = path.withCString { Darwin.open($0, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC) }
+    let fd = path.withCString { Foundation.open($0, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC) }
     try #require(fd >= 0)
     let flags = fcntl(fd, F_GETFL)
     if flags >= 0 {
@@ -1541,7 +1567,7 @@ private func writeAll(fd: Int32, bytes: Data) -> Bool {
     while offset < raw.count {
         let count = raw.withUnsafeBytes { buffer -> Int in
             guard let base = buffer.baseAddress else { return -1 }
-            return Darwin.write(fd, base.advanced(by: offset), raw.count - offset)
+            return Foundation.write(fd, base.advanced(by: offset), raw.count - offset)
         }
         if count > 0 {
             offset += count
@@ -1613,28 +1639,12 @@ private func pidFile(_ url: URL) -> pid_t? {
 /// Only a host this test's client started. The caller kills it, so another
 /// box running on this machine must never be the answer.
 private func workspaceHostPID(parent: pid_t) -> pid_t? {
-    let capacity = 4096
-    var buffer = [pid_t](repeating: 0, count: capacity)
-    let bytes = buffer.withUnsafeMutableBytes { raw -> Int32 in
-        guard let base = raw.baseAddress else { return -1 }
-        return proc_listpids(UInt32(PROC_ALL_PIDS), 0, base, Int32(raw.count))
-    }
-    guard bytes > 0 else { return nil }
-    let count = min(Int(bytes) / MemoryLayout<pid_t>.size, capacity)
-    for pid in buffer.prefix(count) where pid > 1 {
-        guard processPath(pid)?.contains("rv-workspace-host") == true else { continue }
-        var info = proc_bsdinfo()
-        let wrote = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.stride))
-        if wrote > 0, info.pbi_ppid == UInt32(parent) { return pid }
+    let table = HostProcessTable.make()
+    for pid in table.userProcesses() ?? [] {
+        guard programPath(pid)?.contains("rv-workspace-host") == true else { continue }
+        if case .found(let process) = table.lookup(pid), process.parent == UInt32(parent) { return pid }
     }
     return nil
-}
-
-private func processPath(_ pid: pid_t) -> String? {
-    var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
-    let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-    guard length > 0 else { return nil }
-    return utf8Path(buffer, length: Int(length))
 }
 
 private func utf8Path(_ buffer: [CChar], length: Int? = nil) -> String {
@@ -2034,15 +2044,15 @@ private final class TestPTY {
         path = terminal.slavePath
         slave = try openSlave(path)
         // The terminal object closes the master when released. Duplicate it.
-        let kept = Darwin.dup(master)
+        let kept = Foundation.dup(master)
         try #require(kept >= 0)
         terminal.shutdownMaster()
         master = kept
     }
 
     func close() {
-        if master >= 0 { Darwin.close(master) }
-        if slave >= 0 { Darwin.close(slave) }
+        if master >= 0 { Foundation.close(master) }
+        if slave >= 0 { Foundation.close(slave) }
     }
 }
 
@@ -2052,16 +2062,26 @@ private func spawn(
     environment: [String: String],
     slave: Int32
 ) throws -> pid_t {
+    #if canImport(Darwin)
     var actions: posix_spawn_file_actions_t?
+    var attr: posix_spawnattr_t?
+    let flags = Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)
+    #else
+    var actions = posix_spawn_file_actions_t()
+    var attr = posix_spawnattr_t()
+    let flags: Int16 = 0
+    #endif
     guard posix_spawn_file_actions_init(&actions) == 0 else { throw PTYTestError.spawn }
     defer { posix_spawn_file_actions_destroy(&actions) }
     guard posix_spawn_file_actions_adddup2(&actions, slave, STDIN_FILENO) == 0,
         posix_spawn_file_actions_adddup2(&actions, slave, STDOUT_FILENO) == 0,
         posix_spawn_file_actions_adddup2(&actions, slave, STDERR_FILENO) == 0
     else { throw PTYTestError.spawn }
-    var attr: posix_spawnattr_t?
+    #if os(Linux)
+    guard rv_linux_spawn_close_from(&actions, STDERR_FILENO + 1) == 0 else { throw PTYTestError.spawn }
+    #endif
     guard posix_spawnattr_init(&attr) == 0,
-        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0
+        posix_spawnattr_setflags(&attr, flags) == 0
     else { throw PTYTestError.spawn }
     defer { posix_spawnattr_destroy(&attr) }
     let argv = [executable] + arguments

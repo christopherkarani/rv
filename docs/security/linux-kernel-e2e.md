@@ -22,7 +22,8 @@ beneath the workspace, then execs. On any failure it exits 125 without exec.
 ABI 1 and 2 are refused because they cannot handle `TRUNCATE`. The MCP
 server cage (`--confine`: `landlock_confine.c`, `socket_filter.c`,
 `proxy_connector.c`) is what `rv mcp serve` runs every local server in on
-Linux 6.7 or later; see "MCP server confinement" below.
+Linux 6.7 or later, and what Firecracker runs in under a Linux box; see
+"MCP server confinement" and "Firecracker's confinement" below.
 
 ## Lanes
 
@@ -30,10 +31,10 @@ Linux 6.7 or later; see "MCP server confinement" below.
 | --- | --- | --- |
 | 5.10 | none (ENOSYS) | valid argv exits 125, inner never runs, no write or truncate outside |
 | 6.1 | ABI 2 | same refusal: no downgrade to a ruleset without TRUNCATE |
-| 6.6 | ABI 3 (the floor) | enforcement (below); MCP confinement refuses |
-| 6.8 | ABI 4 | enforcement; MCP confinement (below) |
-| 6.12 | ABI 6 | enforcement; MCP confinement |
-| 7.3 | ABI 11 | enforcement; MCP confinement |
+| 6.6 | ABI 3 (the floor) | enforcement (below); both confinements refuse |
+| 6.8 | ABI 4 | enforcement; MCP and Firecracker confinement (below) |
+| 6.12 | ABI 6 | enforcement; MCP and Firecracker confinement |
+| 7.3 | ABI 11 | enforcement; MCP and Firecracker confinement |
 
 Enforcement means that inside the workspace, write, read and mkdir succeed.
 Outside it, write, read, readdir, mkdir and truncate fail with `EACCES`. A
@@ -52,8 +53,8 @@ a missing `--`), a missing workspace and a non-canonical (symlinked)
 workspace. Each must exit 125 and never exec. The 5.10 and 6.1 lanes skip
 those cases: below ABI 3 the trampoline exits 125 for every argv, so they
 could not tell the argv lock from the ABI refusal. Those lanes prove only the
-refusal. The host script pins the exact number of checks each regime runs (7
-below ABI 3, 23 at ABI 3, 69 from ABI 4), so a dropped case fails the lane.
+refusal. The host script pins the exact number of checks each regime runs (8
+below ABI 3, 24 at ABI 3, 103 from ABI 4), so a dropped case fails the lane.
 The guest compares the live Landlock ABI with the lane's expected ABI, so a
 kernel that boots with Landlock disabled fails its lane instead of quietly
 testing the wrong regime. The kernel command line passes `lsm=landlock` so
@@ -111,11 +112,24 @@ outside the cage:
   125. The same cases run natively against the runner's own kernel in
   `Sources/rv-c/tests/agent_cage_test.sh`.
 
+## Firecracker's confinement
+
+`rv-isolation-exec --confine --vsock` is what Firecracker runs in under a
+Linux box ([linux-firecracker.md](linux-firecracker.md)). The guest runs
+`Sources/rv-c/tests/vmm_cage_probe.c` in Firecracker's place. Below ABI 4 the
+request exits 125. From ABI 4 every lane must give the same answers (`vmm-*`):
+it writes its own disk and nothing else, binds its own socket and no other,
+reaches rv's relay and no other program's socket, makes no internet, vsock or
+datagram socket, signals only itself, and starts threads but no process.
+`Sources/rv-c/tests/vmm_cage_test.sh` holds the longer list, on the runner's
+own kernel.
+
 ## Image route
 
-Each guest is a pinned kernel plus a tiny initramfs. The initramfs holds two
-static binaries built from the checkout: the trampoline, and
-`Scripts/linux-kernel-e2e/guest-init.c` running as PID 1. There is no distro
+Each guest is a pinned kernel plus a tiny initramfs. The initramfs holds
+three static binaries built from the checkout: the trampoline,
+`Scripts/linux-kernel-e2e/guest-init.c` running as PID 1, and Firecracker's
+stand-in. There is no distro
 userland. A cloud image would tie the userland's glibc to the kernel age (a
 5.10-era image cannot run binaries built on 24.04) and would add a rootfs
 download plus cloud-init boot time. The binaries are static because a

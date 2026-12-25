@@ -1,17 +1,12 @@
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
 import Foundation
 import RVDomain
 
 /// OpenCode 2's Claude Agent provider in the box: it runs the box's own
-/// `claude`, signed in through the login every box on the Mac shares
+/// `claude`, signed in through the login that boxes keep
 /// (``BoxClaudeLogin``), so neither rv nor OpenCode holds a Claude
 /// credential. OpenCode lists it only after `/connect` (a row in its own
 /// database) or when the config names it with its models. rv names it when
-/// that shared login exists and the user's config does not already, so a
+/// that login exists (``BoxClaudeSignIn``) and the user's config does not already, so a
 /// config that picks `claude-agent/opus` (Chris's) starts on it rather than
 /// OpenCode's free model. Tested on build 11, 19 Dec 2026: Opus answered with
 /// no `/connect`; the full model list arrives from `claude` after the first
@@ -19,14 +14,6 @@ import RVDomain
 enum BoxOpenCodeClaudeAgent {
     static let providerID = "claude-agent"
     static let baseModels = ["haiku", "opus", "sonnet"]
-
-    /// Whether Claude left a login file in the shared folder under
-    /// `stateRoot` (a regular file, by `lstat` alone; never opened).
-    static func hasSharedLogin(stateRoot: String) -> Bool {
-        var info = stat()
-        let path = "\(BoxClaudeLogin.hostFolder(stateRoot: stateRoot))/\(BoxClaudeLogin.fileName)"
-        return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
-    }
 
     /// `config` (rv's encoded `opencode.json`) with the provider and its
     /// models added; unchanged when it already names the provider or does

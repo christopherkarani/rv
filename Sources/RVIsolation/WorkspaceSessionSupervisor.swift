@@ -1,5 +1,9 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Synchronization
 #endif
 import Foundation
@@ -108,7 +112,6 @@ struct WorkspaceControlFile: Equatable, Sendable {
 // All supervisor-owned mutable state is in `Mutex<State>`; the inode
 // boundary serializes its own fds and flags behind `BoundaryMutable`.
 final class WorkspaceSessionSupervisor: Sendable {
-    #if os(macOS)
     private struct State: Sendable {
         var close = WorkspaceCloseState()
         var children: [RuntimeSessionID: WorkspaceChild] = [:]
@@ -207,7 +210,6 @@ final class WorkspaceSessionSupervisor: Sendable {
         self.denialRecorder = denialRecorder
     }
 
-    #endif
 
     /// Open a protected workspace at `workspace`.
     ///
@@ -223,7 +225,6 @@ final class WorkspaceSessionSupervisor: Sendable {
         #endif
     }
 
-    #if os(macOS)
     static func open(
         _ workspace: WorkingDirectory,
         lifecycleLog: WorkspaceLifecycleStore,
@@ -2156,10 +2157,10 @@ final class WorkspaceSessionSupervisor: Sendable {
                 hookHost: child.live.session.host?.rawValue,
                 running: child.watchFinished == false && exited == false,
                 terminal: terminal,
-                rows: terminal ? window?.rows : nil,
-                columns: terminal ? window?.columns : nil,
+                rows: terminal ? window?.rows : nil, columns: terminal ? window?.columns : nil,
                 inputOwner: child.live.pty?.hasInputOwner ?? false,
-                backend: child.live.session.backend, subscribed: child.live.pty?.hasSubscribers ?? false
+                backend: child.live.session.backend, established: child.live.isEstablished,
+                subscribed: child.live.pty?.hasSubscribers ?? false
             )
         }
         .sorted { $0.id.uuidString < $1.id.uuidString }
@@ -2291,10 +2292,9 @@ final class WorkspaceSessionSupervisor: Sendable {
             inode: UInt64(status.st_ino)
         )
     }
-    #endif
 }
 
-#if os(macOS)
+#if os(macOS) || os(Linux)
 // Method-local outbox for one `launch` call. It never leaves the caller's
 // thread: the `withLock` closure that fills it is non-escaping.
 private struct WorkspaceChildSlot {

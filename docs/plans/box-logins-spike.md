@@ -47,6 +47,9 @@ placeholder, (b) it sends inference to a host it lets us override, and
   `lstat` before each boot). Every project's box mounts the same folder, so
   one sign-in serves every box on the Mac; history, settings and the rest
   of the home stay per project on the home disk.
+- Linux, Dec 25 2026: the same folder and the same rules. Firecracker has no
+  virtiofs, so rv serves the folder over vsock and the guest mounts it as
+  FUSE (`FolderShare`; docs/security/linux-firecracker.md).
 - rv on the Mac only `lstat`s `.credentials.json` (to print "Claude will ask
   you to sign in, once") and unlinks it on `rv login logout claude`. It
   never opens it.

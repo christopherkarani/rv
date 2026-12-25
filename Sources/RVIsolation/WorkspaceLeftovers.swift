@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
 import Foundation
 import RVDomain
 
@@ -121,6 +121,12 @@ struct OpenWorkspaceImage: Equatable, Sendable {
 }
 
 extension WorkspaceHosts {
+    #if os(Linux)
+    /// None: rv makes no disk images on Linux.
+    public static func diskLeftovers() -> WorkspaceDiskLeftovers {
+        WorkspaceDiskLeftovers(attachedCount: 0, stranded: [], retained: [], detachedImageFiles: [], attachedKnown: true)
+    }
+    #else
     /// Disk-level leftovers: attached rv images no open workspace owns, and
     /// image files nothing has attached. When `hdiutil info` fails, the
     /// attached section is unknown and the temporary-directory scan still runs.
@@ -164,6 +170,8 @@ extension WorkspaceHosts {
             attachedKnown: true
         )
     }
+
+    #endif
 
     /// Image paths named by unclosed workspaces, classified by `inspect` of
     /// the project. A later record without an identity keeps the earlier path.
@@ -272,6 +280,7 @@ extension WorkspaceHosts {
         return left == right
     }
 
+    #if os(macOS)
     /// Device → mount point for every mounted file system.
     static func mountTable() -> [String: String] {
         var buffer: UnsafeMutablePointer<statfs>?
@@ -324,6 +333,7 @@ extension WorkspaceHosts {
         guard process.terminationStatus == 0 else { return nil }
         return collected.value
     }
+    #endif
 }
 
 extension WorkspaceHosts {

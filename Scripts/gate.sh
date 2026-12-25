@@ -196,7 +196,7 @@ infer_filters() {
         esac
         # Compiled into Packages/rv-microvm too, through a symlink. That
         # package imports Darwin, so it only builds on macOS.
-        if [[ "$f" == Sources/RVIsolation/ProtectedWorkspacePaths.swift ]]; then
+        if [[ "$f" == Sources/RVIsolation/ProtectedWorkspacePaths.swift || "$f" == Sources/RVBoxHost/* || "$f" == Tests/RVBoxHostTests/* ]]; then
           if [[ "$(uname -s)" == Darwin ]]; then
             RUN_MICROVM_PACKAGE=1
           elif [[ "$QUIET" -eq 0 ]]; then

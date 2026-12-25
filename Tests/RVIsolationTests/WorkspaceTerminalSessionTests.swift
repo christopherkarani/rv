@@ -1,11 +1,15 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Synchronization
 import Testing
 @testable import RVIsolation
 
-@Suite("Workspace terminal session")
+@Suite("Workspace terminal session", .serialized)
 struct WorkspaceTerminalSessionTests {
     private static let runtime = UUID()
     private static let foreign = UUID()
@@ -167,7 +171,8 @@ struct WorkspaceTerminalSessionTests {
         try #require(pipe(&ends) == 0)
         defer { close(ends[1]) }
         close(ends[0])
-        try #require(fcntl(ends[1], F_SETNOSIGPIPE, 1) == 0)
+        try Self.reportBrokenPipe(ends[1])
+        defer { Self.endReportingBrokenPipe() }
 
         #expect(
             WorkspaceTerminalSession.writeOutput(Data("y\n".utf8), to: ends[1]) == .failed(errno: EPIPE)
@@ -229,7 +234,11 @@ struct WorkspaceTerminalSessionTests {
         try #require(sigaction(SIGPIPE, nil, &inherited) == 0)
         defer { sigaction(SIGPIPE, &inherited, nil) }
         var installed = sigaction()
+        #if canImport(Darwin)
         installed.__sigaction_u.__sa_sigaction = { _, _, _ in }
+        #else
+        installed.__sigaction_handler.sa_sigaction = { _, _, _ in }
+        #endif
         sigemptyset(&installed.sa_mask)
         sigaddset(&installed.sa_mask, SIGUSR2)
         installed.sa_flags = SA_SIGINFO | SA_RESTART
@@ -256,7 +265,8 @@ struct WorkspaceTerminalSessionTests {
 
     private struct PipeAction: Equatable {
         var handler: Int
-        var mask: sigset_t
+        /// The signals held back while the handler runs.
+        var mask: [Int32]
         var flags: Int32
     }
 
@@ -265,11 +275,36 @@ struct WorkspaceTerminalSessionTests {
     private static func pipeAction() -> PipeAction {
         var current = sigaction()
         sigaction(SIGPIPE, nil, &current)
+        #if canImport(Darwin)
+        let handler = unsafeBitCast(current.__sigaction_u.__sa_handler, to: Int.self)
+        let flags = current.sa_flags
+        #else
+        let handler = unsafeBitCast(current.__sigaction_handler.sa_handler, to: Int.self)
+        // The C library's own flag (SA_RESTORER) is not the caller's.
+        let flags = current.sa_flags & ~0x0400_0000
+        #endif
         return PipeAction(
-            handler: unsafeBitCast(current.__sigaction_u.__sa_handler, to: Int.self),
-            mask: current.sa_mask,
-            flags: current.sa_flags
+            handler: handler,
+            mask: (1..<32).filter { sigismember(&current.sa_mask, $0) == 1 },
+            flags: flags
         )
+    }
+
+    /// Writes to `pipe` report EPIPE instead of raising SIGPIPE, until
+    /// `endReportingBrokenPipe`. The Mac says so for one descriptor. Linux
+    /// can only say it for the process, which is why this suite is serial.
+    private static func reportBrokenPipe(_ pipe: Int32) throws {
+        #if canImport(Darwin)
+        try #require(fcntl(pipe, F_SETNOSIGPIPE, 1) == 0)
+        #else
+        WorkspaceTerminalSession.BrokenPipe.ignore()
+        #endif
+    }
+
+    private static func endReportingBrokenPipe() {
+        #if os(Linux)
+        WorkspaceTerminalSession.BrokenPipe.restore()
+        #endif
     }
 
     // MARK: Held first screen and the output pump
@@ -400,7 +435,8 @@ struct WorkspaceTerminalSessionTests {
         var ends: [Int32] = [-1, -1]
         try #require(pipe(&ends) == 0)
         close(ends[0])
-        try #require(fcntl(ends[1], F_SETNOSIGPIPE, 1) == 0)
+        try Self.reportBrokenPipe(ends[1])
+        defer { Self.endReportingBrokenPipe() }
         let pump = TerminalOutputPump(fd: ends[1])
         #expect(pump.send(Data("y\n".utf8)) == .queued)
         #expect(waitUntil(seconds: 5) { pump.send(Data("y".utf8)) == .closed })
