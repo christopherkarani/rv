@@ -1,0 +1,120 @@
+[
+  {
+    "name": "open",
+    "description": "Open a page in this box's own browser, on its own screen. Use it to look at and test the site you are building: url takes http://localhost:3000/pricing, or just /pricing for the site already open.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "url": {"type": "string", "description": "An address, or a path on the site already open."},
+        "width": {"type": "integer", "description": "Page width in pixels, 390 for a phone."},
+        "height": {"type": "integer", "description": "Page height in pixels."}
+      },
+      "required": ["url"]
+    }
+  },
+  {
+    "name": "read",
+    "description": "The page as text: every heading, link, button and field, each with a ref for click and type.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "screenshot",
+    "description": "A picture of the page as it looks now.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "full_page": {"type": "boolean", "description": "The whole page, not only what fits the screen."},
+        "save": {"type": "boolean", "description": "Also keep it as a PNG file in the box, and say where."}
+      }
+    }
+  },
+  {
+    "name": "click",
+    "description": "Click something on the page.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ref": {"type": "integer", "description": "The ref read gave it."},
+        "x": {"type": "number", "description": "Or a place on the screenshot."},
+        "y": {"type": "number"}
+      }
+    }
+  },
+  {
+    "name": "type",
+    "description": "Type into a field, in place of what it holds. For a dropdown, the choice's words.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ref": {"type": "integer", "description": "The field's ref from read."},
+        "text": {"type": "string", "description": "What to type."},
+        "enter": {"type": "boolean", "description": "Press Enter afterwards."}
+      },
+      "required": ["ref", "text"]
+    }
+  },
+  {
+    "name": "press",
+    "description": "Press one key: Enter, Escape, Tab, ArrowDown, a letter, or with Control+ or Shift+ before it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "key": {"type": "string", "description": "The key."}
+      },
+      "required": ["key"]
+    }
+  },
+  {
+    "name": "scroll",
+    "description": "Scroll the page.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "down": {"type": "integer", "description": "Pixels down; less than 0 goes up."}
+      },
+      "required": ["down"]
+    }
+  },
+  {
+    "name": "resize",
+    "description": "Change the page's size, to check it on a phone or a wide screen.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "width": {"type": "integer", "description": "Pixels."},
+        "height": {"type": "integer", "description": "Pixels."}
+      },
+      "required": ["width"]
+    }
+  },
+  {
+    "name": "back",
+    "description": "Go back one page.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "console",
+    "description": "What the page wrote to its console, its errors and its failed requests. Only on localhost.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "run_script",
+    "description": "Run JavaScript in the page and get its value. Only on localhost.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "script": {"type": "string", "description": "An expression, or statements in an async function that return a value."}
+      },
+      "required": ["script"]
+    }
+  }
+]

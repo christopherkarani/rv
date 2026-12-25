@@ -100,7 +100,11 @@ fn save(folder: &Path, all: &[Kept]) -> Result<()> {
 
 /// Writes a file only its owner can read, next to itself first, so that a
 /// reader sees the old one or the new one.
-pub(crate) fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+///
+/// # Errors
+///
+/// When it cannot be written.
+pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
     let folder = path.parent().unwrap_or(Path::new("."));
     std::fs::DirBuilder::new()
         .recursive(true)

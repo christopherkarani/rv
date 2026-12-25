@@ -109,6 +109,12 @@ impl Paths {
         self.root.join("mcp")
     }
 
+    /// The website sign-ins that box browsers have, sealed.
+    #[must_use]
+    pub fn browser(&self) -> PathBuf {
+        self.root.join("browser")
+    }
+
     /// The boxes' image, the agents' homes and the copies of projects.
     #[must_use]
     pub fn boxes(&self) -> PathBuf {
