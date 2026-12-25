@@ -56,8 +56,8 @@ enum HookDaemonFailure: Sendable, Equatable, CaseIterable {
 }
 
 /// Swift twin of `Sources/rv-c/hook_fallback.c` for daemon-unavailable
-/// hooks. Deny reuses each host codec's deny wire; only Claude and Cursor
-/// have a native ask, every other host falls back to its deny.
+/// hooks. Deny reuses each host codec's deny wire; Claude, Cursor, Pi and
+/// OpenCode have a native ask, every other host falls back to its deny.
 enum HookDaemonFallback {
     /// The stop's rule id (`rv.hook/<class>`); the C client prints the same.
     static func rule(for failure: HookDaemonFailure) -> String {
