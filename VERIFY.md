@@ -90,7 +90,8 @@ written down, or `test-only`, not shipped) with why. `run --changed` exits
 `Scripts/verify.py check`
 (run by preflight) validates the file. `ci` is `<workflow file> / <job name>`,
 and the check fails when that job doesn't run the proof, can skip it by runner
-or repo variable, or isn't started by a path the row covers.
+or repo variable, or isn't started by a path the row covers. Where CI runs the
+proof as part of a bigger script, `ci_script` names that one.
 
 ## Claiming done
 

@@ -4,6 +4,9 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Synchronization
 import Testing
 @testable import RVBoxHost
@@ -114,6 +117,24 @@ struct ResumableDownloadTests {
 
     @Test func aMissingFileIsNotTriedAgain() async throws {
         await #expect(throws: DownloadFailure.self) { try await fetch([.status(404)]) }
+    }
+
+    /// A download that ended used to take the process down now and then.
+    @Test func manyInARowAllArrive() async throws {
+        for _ in 0..<60 {
+            let (result, _) = try await fetch([.rest(bytes: 300_000)])
+            #expect(result == Self.file)
+        }
+    }
+
+    @Test(arguments: [0, 1, 20])
+    func aCancelledDownloadEnds(afterMilliseconds: Int) async throws {
+        let download = Task { try await fetch([]) }
+        try await Task.sleep(for: .milliseconds(afterMilliseconds))
+        download.cancel()
+        await #expect { try await download.value } throws: { error in
+            error is CancellationError || error is URLError || error is DownloadFailure
+        }
     }
 
     // MARK: The answers of one request

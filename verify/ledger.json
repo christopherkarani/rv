@@ -597,6 +597,68 @@
       }
     },
     {
+      "id": "BOX-07",
+      "tier": "T2",
+      "promise": "On Linux with KVM rv workspace, in a build made with RV_LINUX_BOX=1, runs a command in a VM of the project's own: its output, exit status and terminal are its own, keys are masked and rv says what it left out, the project does not change until the workspace closes and then has every edit and deletion, a close ends what still runs and brings home what it wrote, a second command beside the first goes on when that one ends and its work comes home as a git branch, a file changed on both sides stops the close and rv names the folder that keeps the work, a killed host loses nothing and lands nothing, and nothing of the box is left running",
+      "artifact": "Linux port plan, step D1; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVCLI/Commands/Workspace*.swift",
+        "Sources/rv-workspace-host/**",
+        "Sources/RVIsolation/BoxHolderSpare.swift",
+        "Sources/RVIsolation/BoxVMEnding.swift",
+        "Sources/RVIsolation/BoxVMHome*.swift",
+        "Sources/RVIsolation/HostNotice.swift",
+        "Sources/RVIsolation/MicroVMLaunch.swift",
+        "Sources/RVIsolation/ProjectCopy*.swift",
+        "Sources/RVIsolation/SessionSupervisor.swift",
+        "Sources/RVIsolation/Workspace*.swift",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-workspace-e2e.sh",
+        "Scripts/firecracker-workspace-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-workspace-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4 and docker",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)",
+        "ci_script": "Scripts/firecracker-commands-e2e.sh"
+      }
+    },
+    {
+      "id": "BOX-08",
+      "tier": "T2",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv box list, rv and rv status name an open box; rv box done and rv box close land its files and its commits in a project that stayed in use, keep your version of a file or branch both sides changed with the box's beside it, and leave nothing of the box running; rv undo asks and then puts every file back; and closing a box whose host died lands nothing and names the folder that keeps its work, which rv box tidy leaves alone",
+      "artifact": "Linux port plan, step D4; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVCLI/Commands/Box*.swift",
+        "Sources/RVIsolation/BoxHelperProbe*.swift",
+        "Sources/RVIsolation/BoxLanding*.swift",
+        "Sources/RVIsolation/BoxVMHold.swift",
+        "Sources/RVIsolation/BoxVMMemory.swift",
+        "Sources/RVIsolation/GitIndex.swift",
+        "Sources/RVIsolation/ProjectCopy*.swift",
+        "Sources/RVIsolation/WorkspaceHostSelfEnd.swift",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-commands-e2e.sh",
+        "Scripts/firecracker-commands-proof.py",
+        "Scripts/firecracker-workspace-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-commands-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4, docker, and an account without an rv of its own",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+      }
+    },
+    {
       "id": "HELP-01",
       "tier": "T1",
       "artifact": "Product cut page CA8E4akcXx268HzkvkvGLq (Chris chose hide and merge, 2026-12-10)",

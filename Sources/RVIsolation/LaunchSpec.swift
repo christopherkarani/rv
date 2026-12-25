@@ -179,4 +179,8 @@ struct LaunchBindings: Sendable {
     /// Nil without placeholders: nothing is relayed into a VM.
     let gatewayPort: Int?
     let keychain: [(name: String, value: String)]
+    /// Where this workspace's session keeps rv's files; nil in the usual place.
+    var configuration: URL?
+    /// Runs in place of the VM helper; only a test names one.
+    var helper: String?
 }

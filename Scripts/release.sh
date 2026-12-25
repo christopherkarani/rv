@@ -19,7 +19,9 @@ Usage: Scripts/release.sh
   clang -Os the C hook → stage as rv (stripped)
   one swift build -c release (all products) → stage rv-cli, rvd,
     rv-workspace-host (+ rv-pty-claim on Darwin,
-    rv-isolation-exec and rv-mcp-custodian on Linux) (strip -x)
+    rv-isolation-exec, rv-mcp-custodian and rv-microvm on Linux) (strip -x)
+  Linux also stages rv-guest-init.cpio, what a box's VM starts with
+    (Scripts/build-guest-init.sh; needs zig or musl-gcc, and cpio)
   Darwin also stages rv-microvm + rv-guest-relay and rv-macvm +
     rv-macvm-agent (Scripts/build-microvm.sh; needs zig)
   Darwin also assembles RVApprovals.app (rv-mcp-custodian + Info.plist)
@@ -96,6 +98,12 @@ fi
 # the variable anyway: a release is never made by a build meant for tests.
 if [[ -n "${RV_TEST_OWNER_PRESENCE:-}" ]]; then
   printf 'release: RV_TEST_OWNER_PRESENCE is set; it is for test builds only, unset it\n' >&2
+  exit 1
+fi
+# The same for the parts of `rv box` that Linux does not have yet
+# (docs/security/linux-firecracker.md, "The switch").
+if [[ -n "${RV_LINUX_BOX:-}" ]]; then
+  printf 'release: RV_LINUX_BOX is set; it is for debug builds only, unset it\n' >&2
   exit 1
 fi
 
@@ -184,6 +192,17 @@ if [[ "$OS" == "Linux" ]]; then
   cp "$BIN_DIR/rv-mcp-custodian" "$STAGE/rv-mcp-custodian"
   chmod 755 "$STAGE/rv-mcp-custodian"
   strip "$STAGE/rv-mcp-custodian"
+  # The box's VM: rv-workspace-host runs rv-microvm from beside itself, and
+  # that starts the VM with the rv-guest-init.cpio beside it.
+  if [[ ! -x "$BIN_DIR/rv-microvm" ]]; then
+    printf "release: expected executable rv-microvm in %s\n" "$BIN_DIR" >&2
+    exit 1
+  fi
+  cp "$BIN_DIR/rv-microvm" "$STAGE/rv-microvm"
+  chmod 755 "$STAGE/rv-microvm"
+  strip "$STAGE/rv-microvm"
+  "$ROOT/Scripts/build-guest-init.sh" "$STAGE/rv-guest-init.cpio" "$ARCH"
+  chmod 644 "$STAGE/rv-guest-init.cpio"
 fi
 
 if [[ ! -x "$BIN_DIR/rvd" ]]; then
@@ -393,7 +412,7 @@ if [[ "$OS" == "Linux" ]]; then
   # DT_NEEDED names the unversioned file, which is often a symlink.
   staged_libs=0
   for staged in "$STAGE/rv-cli" "$STAGE/rvd" "$STAGE/rv-hook-local" "$STAGE/rv-workspace-host" "$STAGE/rv-isolation-exec" \
-    "$STAGE/rv-mcp-custodian"; do
+    "$STAGE/rv-mcp-custodian" "$STAGE/rv-microvm"; do
     while IFS= read -r line; do
       case "$line" in
         *" => "*) ;;
@@ -439,7 +458,7 @@ if [[ "$OS" == "Darwin" ]]; then
   fi
 fi
 
-# No staged binary may carry the test owner presence.
+# No staged binary may come from a test build.
 bash "$ROOT/Scripts/check-no-test-owner-presence.sh" "$STAGE"
 
 # Signing is the last write to the stage: strip and install_name_tool above

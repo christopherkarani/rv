@@ -147,7 +147,9 @@ public enum BoxHomecomingScan {
         }
     }
 
-    private static func counted(old: UInt64?, _ oldPath: String?, new: UInt64?, _ newPath: String?) -> BoxLineCount? {
+    /// The lines two versions of a file differ by. Nil where one is large,
+    /// can't be read or is not text.
+    static func counted(old: UInt64?, _ oldPath: String?, new: UInt64?, _ newPath: String?) -> BoxLineCount? {
         let limit = UInt64(BoxLineDiff.maxBytes)
         guard (old ?? 0) <= limit, (new ?? 0) <= limit else { return nil }
         var before: Data?

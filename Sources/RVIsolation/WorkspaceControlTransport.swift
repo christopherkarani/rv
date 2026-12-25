@@ -102,8 +102,9 @@ enum WorkspaceControlSocket {
         guard bound == 0 else {
             return .failure(.bind)
         }
-        // fchmod on a Unix-domain socket returns EINVAL here. chmod the path.
-        if fchmod(fd, 0o600) != 0, path.withCString({ chmod($0, 0o600) }) != 0 {
+        // By its path: fchmod on a Unix-domain socket is EINVAL on macOS, and
+        // on Linux it succeeds without touching the name clients open.
+        if path.withCString({ chmod($0, 0o600) }) != 0 {
             unlink(path)
             return .failure(.listen)
         }

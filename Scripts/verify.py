@@ -135,8 +135,9 @@ def check_ledger(rows: list) -> list:
             problems.append("%s: proof.run must be a non-empty argv list" % where)
             continue
         script = next((part for part in proof["run"] if str(part).startswith("Scripts/")), None)
-        if script and not (ROOT / script).exists():
-            problems.append("%s: %s does not exist" % (where, script))
+        for path in (script, proof.get("ci_script")):
+            if path and not (ROOT / path).exists():
+                problems.append("%s: %s does not exist" % (where, path))
         bad = [p for p in proof.get("platforms", []) if p not in PLATFORMS]
         if not proof.get("platforms") or bad:
             problems.append("%s: proof.platforms must be from %s" % (where, ", ".join(PLATFORMS)))
@@ -196,9 +197,13 @@ def yaml_scalar(lines: list, key: str) -> str:
     return " ".join(line.strip() for line in yaml_child(lines, key))[len(key) + 1:].strip()
 
 
+MATRIX_VALUE = re.compile(r"\$\{\{ *matrix\.([\w-]+) *\}\}")
+
+
 def job_named(workflow: list, name: str) -> tuple:
     """The body of the job with this `name:` (or id), or nothing, and the matrix
-    value in its name (`swift test (cli)` of `swift test (${{ matrix.shard }})`)."""
+    value in its name (`swift test (cli)` of `swift test (${{ matrix.shard }})`).
+    For an item under `include:`, the body has that item's values filled in."""
     jobs = yaml_child(workflow, "jobs")[1:]
     top = min((indent(line) for line in jobs), default=0)
     for line in jobs:
@@ -208,12 +213,24 @@ def job_named(workflow: list, name: str) -> tuple:
             title = yaml_scalar(body, "name").strip("'\"")
             if name in (key, title):
                 return body, ""
-            parts = re.split(r"\$\{\{ *matrix\.[^}]*\}\}", title)
-            if len(parts) == 2 and name.startswith(parts[0]) and name.endswith(parts[1]):
-                value = name[len(parts[0]):len(name) - len(parts[1])]
-                if re.search(r"[\"' ]%s\b" % re.escape(value), yaml_scalar(body, "strategy")):
-                    return body, value
+            parts = MATRIX_VALUE.split(title)
+            if len(parts) != 3 or not (name.startswith(parts[0]) and name.endswith(parts[2])):
+                continue
+            value = name[len(parts[0]):len(name) - len(parts[2])]
+            matrix = yaml_child(yaml_child(body, "strategy")[1:], "matrix")[1:]
+            for item in yaml_items(yaml_child(matrix, "include")[1:]):
+                if yaml_scalar(item, parts[1]).strip("'\"") == value:
+                    return [MATRIX_VALUE.sub(lambda use: yaml_scalar(item, use[1]).strip("'\""), line) for line in body], value
+            if re.search(r"[\"' ]%s\b" % re.escape(value), yaml_scalar(body, "strategy")):
+                return body, value
     return [], ""
+
+
+def covers(entry: str, path: str) -> bool:
+    """Whether a workflow's `paths:` entry starts it for all of a row's path.
+    Either may hold `*` (any name) and `**` (any depth, which only `**` takes)."""
+    wanted = "".join({"**": ".*", "*": "[^/\n]*"}.get(part, re.escape(part)) for part in re.split(r"(\*\*|\*)", entry))
+    return re.fullmatch(wanted, path.replace("**", "\n"), re.S) is not None
 
 
 def ci_claim_problems(row: dict, workflow_text) -> list:
@@ -231,7 +248,7 @@ def ci_claim_problems(row: dict, workflow_text) -> list:
     job, value = job_named(workflow, job_name)
     if not job:
         return ["ci %r: %s.yml has no job named %r" % (claim, file, job_name)]
-    script = next((part for part in proof["run"] if str(part).startswith("Scripts/")), None)
+    script = proof.get("ci_script") or next((part for part in proof["run"] if str(part).startswith("Scripts/")), None)
     wanted = re.compile(r"(?<![\w-])(%s)(?![\w.-])" % "|".join(re.escape(w) for w in (row["id"], script) if w))
     steps = [step for step in yaml_items(yaml_child(job, "steps")[1:]) if wanted.search(yaml_scalar(step, "run"))]
     if not steps:
@@ -253,8 +270,7 @@ def ci_claim_problems(row: dict, workflow_text) -> list:
         problems.append("ci %r: the step that runs the proof %s" % (claim, " and ".join(hollow(steps[0]))))
     trigger = yaml_child(yaml_child(workflow, "on")[1:], "pull_request")[1:]
     listed = [line.strip()[2:].strip("'\"") for line in yaml_child(trigger, "paths")[1:]]
-    folders = tuple(entry[:-2] for entry in listed if entry.endswith("/**"))
-    missing = [path for path in row.get("paths", []) if listed and path not in listed and not path.startswith(folders)]
+    missing = [path for path in row.get("paths", []) if listed and not any(covers(entry, path) for entry in listed)]
     if missing:
         problems.append("ci %r: %s.yml doesn't start for %s, which the row covers" % (claim, file, ", ".join(missing)))
     return problems
@@ -275,6 +291,7 @@ on:
   pull_request:
     paths:
       - "Sources/A/**"
+      - "Sources/C/Box*.swift"
 jobs:
   first:
     name: other job
@@ -309,12 +326,23 @@ jobs:
     steps:
       - if: ${{ matrix.part == 'one' || matrix.part == 'all' }}
         run: Scripts/a-proof.py
+  fifth:
+    name: ${{ matrix.name }}
+    strategy:
+      matrix:
+        include:
+          - name: with one box (x86)
+            script: Scripts/a-proof.py
+          - name: with all boxes (x86)
+            script: Scripts/all-proofs.sh
+    steps:
+      - run: ${{ matrix.script }}
 """
     failures = 0
 
-    def expect(what: str, want, script="Scripts/a-proof.py", ci="w / the job", row="ROW-01", paths=("Sources/A/**",)) -> None:
+    def expect(what: str, want, script="Scripts/a-proof.py", ci="w / the job", row="ROW-01", paths=("Sources/A/**",), **proof) -> None:
         nonlocal failures
-        got = ci_claim_problems({"id": row, "paths": list(paths), "proof": {"run": ["python3", script], "ci": ci}},
+        got = ci_claim_problems({"id": row, "paths": list(paths), "proof": {"run": ["python3", script], "ci": ci, **proof}},
                                 {"w": workflow}.get)
         if (want is None and got) or (want is not None and not any(want in problem for problem in got)):
             print("verify self-test: %s: got %r, want %r" % (what, got, want), file=sys.stderr)
@@ -335,9 +363,15 @@ jobs:
     expect("the part that runs it", None, ci="w / split (one)")
     expect("a part that skips it", "is skipped for 'two'", ci="w / split (two)")
     expect("no such part", "has no job named", ci="w / split (three)")
+    expect("a named item's script", None, ci="w / with one box (x86)")
+    expect("another item's script", "no step there runs", ci="w / with all boxes (x86)")
+    expect("the script CI runs it by", None, ci="w / with all boxes (x86)", ci_script="Scripts/all-proofs.sh")
     expect("path filter", "doesn't start for Sources/B/**", paths=("Sources/A/**", "Sources/B/**"))
     expect("path filter, inside a listed folder", None, paths=("Sources/A/a.swift", "Sources/A/deep/**"))
     expect("path filter, beside a listed folder", "doesn't start for Sources/AB/a.swift", paths=("Sources/AB/a.swift",))
+    expect("path filter, by file name", None, paths=("Sources/C/Box.swift", "Sources/C/BoxVM*.swift"))
+    expect("path filter, one folder down", "doesn't start for Sources/C/Box/a.swift, Sources/C/**",
+           paths=("Sources/C/Box/a.swift", "Sources/C/**"))
     print("verify self-test: %s" % ("%d failed" % failures if failures else "ok"))
     return 1 if failures else 0
 

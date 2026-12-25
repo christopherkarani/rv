@@ -53,7 +53,7 @@ public enum PeerAuthenticationError: Error, Sendable, Equatable {
 }
 
 extension PeerCodeIdentity {
-    /// Placeholder for socket peers (Linux SO_PEERCRED). Kernel-attested
+    /// Placeholder for rvd's socket peers (Linux SO_PEERCRED). Kernel-attested
     /// pid/uid, but no code identity: `false` means "not verified", not
     /// "verified absent". Socket peers are never role-bearing.
     public static let unattributedSocket = PeerCodeIdentity(

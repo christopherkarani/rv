@@ -1,4 +1,5 @@
 import Foundation
+import RVPolicy
 
 extension BoxWarmPorts {
     /// The ports recorded for a box-seat launch of rv's agent image (the
@@ -7,6 +8,7 @@ extension BoxWarmPorts {
         guard let profile, let seat = microVMBoxSeat(profile: profile, command: command),
             let home = ProcessInfo.processInfo.environment["HOME"], home.hasPrefix("/")
         else { return nil }
-        return read(layout: BoxProjectVMLayout(stateRoot: MicroVMHelper.stateRoot(home: home), project: seat.id))
+        let root = MicroVMHelper.stateRoot(session: HomeDirectory.processConfigDirectory(), home: home, guest: .linux)
+        return read(layout: BoxProjectVMLayout(stateRoot: root, project: seat.id))
     }
 }

@@ -126,7 +126,7 @@ package enum ProcFSParse {
 
     /// What `/proc/<pid>/exe` reads as once the file the process runs has
     /// been unlinked (replaced, upgraded, deleted).
-    static let deletedSuffix = " (deleted)"
+    package static let deletedSuffix = " (deleted)"
 
     // MARK: - /proc/net/tcp and /proc/net/tcp6
 

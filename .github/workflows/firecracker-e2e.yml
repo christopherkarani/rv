@@ -1,8 +1,9 @@
 name: firecracker-e2e
 
 # The rv box on Linux under real Firecracker: the VM and its limits by
-# themselves (ledger row BOX-05), and boxes started through rv-microvm
-# (BOX-06). See docs/security/linux-firecracker.md.
+# themselves (ledger row BOX-05), boxes started through rv-microvm (BOX-06),
+# and rv's own commands with such a box (BOX-07). See
+# docs/security/linux-firecracker.md.
 #
 # Hosted x86-64 runners have KVM, though GitHub promises it nowhere; without
 # it this fails, because an emulated boot would prove something else. Hosted
@@ -26,6 +27,22 @@ on:
       - Sources/RVIsolation/BoxRest.swift
       - Sources/RVIsolation/BoxClaudeLogin.swift
       - Sources/RVIsolation/BoxClaudeSignIn.swift
+      - Sources/RVIsolation/BoxVMEnding.swift
+      - Sources/RVIsolation/BoxVMHome*.swift
+      - Sources/RVIsolation/HostNotice.swift
+      - Sources/RVIsolation/MicroVMLaunch.swift
+      - Sources/RVIsolation/ProjectCopy*.swift
+      - Sources/RVIsolation/SessionSupervisor.swift
+      - Sources/RVIsolation/Workspace*.swift
+      - Sources/RVIsolation/BoxHelperProbe*.swift
+      - Sources/RVIsolation/BoxHolderSpare.swift
+      - Sources/RVIsolation/BoxLanding*.swift
+      - Sources/RVIsolation/BoxVMHold.swift
+      - Sources/RVIsolation/BoxVMMemory.swift
+      - Sources/RVIsolation/GitIndex.swift
+      - Sources/RVCLI/Commands/Box*.swift
+      - Sources/RVCLI/Commands/Workspace*.swift
+      - Sources/rv-workspace-host/**
       - Sources/RVSecrets/BoxGitHubRelay.swift
       - Sources/rv-isolation-exec/**
       - Sources/RVIsolation/landlock_confine.c
@@ -42,6 +59,10 @@ on:
       - Scripts/firecracker-e2e/**
       - Scripts/firecracker-box-e2e.sh
       - Scripts/firecracker-box-proof.py
+      - Scripts/firecracker-workspace-e2e.sh
+      - Scripts/firecracker-workspace-proof.py
+      - Scripts/firecracker-commands-e2e.sh
+      - Scripts/firecracker-commands-proof.py
       - .github/workflows/firecracker-e2e.yml
   push:
     branches: [main]
@@ -105,9 +126,17 @@ jobs:
         run: Scripts/firecracker-e2e.sh --tap rvtap0
 
   box:
-    name: start boxes with rv-microvm (x86_64)
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: start boxes with rv-microvm (x86_64)
+            script: Scripts/firecracker-box-e2e.sh
+          - name: use rv's commands with a box (x86_64)
+            script: Scripts/firecracker-commands-e2e.sh
     steps:
       - uses: actions/checkout@v4
 
@@ -152,4 +181,4 @@ jobs:
           key: rv-firecracker-e2e-${{ runner.arch }}-${{ hashFiles('Packages/rv-microvm/image/linux-assets.tsv') }}
 
       - name: Start boxes and check them
-        run: Scripts/firecracker-box-e2e.sh
+        run: ${{ matrix.script }}

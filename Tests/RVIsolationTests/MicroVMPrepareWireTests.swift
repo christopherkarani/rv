@@ -80,6 +80,32 @@ struct BoxStartNotesTests {
         #expect(String(decoding: later.output, as: UTF8.self) == "rv-microvm: detached\r\n")
     }
 
+    @Test func theBranchOfAJoiningAgentIsTakenOutToo() {
+        let joined = BoxSeatLines.joined(branch: "rv/shell-1")
+        for cut in 0...joined.utf8.count {
+            var notes = BoxStartNotes()
+            let bytes = Array(joined.utf8)
+            let first = notes.take(Data(bytes[..<cut]))
+            #expect(first.notes.isEmpty && first.output.isEmpty)
+            let rest = notes.take(Data(bytes[cut...] + "\r\nrv-microvm: agent starting\r\nready\r\n".utf8))
+            #expect(rest.notes == [joined, BoxSeatLines.agentStarting])
+            #expect(BoxSeatLines.joinedBranch(rest.notes[0]) == "rv/shell-1")
+            #expect(String(decoding: rest.output, as: UTF8.self) == "ready\r\n")
+        }
+        // An agent's own words that only begin the same way are its own.
+        // Once it has started they don't even wait, nor does a blank line.
+        for own in ["join", "\r\nhello\r\n"] {
+            var started = BoxStartNotes()
+            #expect(started.take(Data("\r\nrv-microvm: agent starting\r\n\(own)".utf8)).output == Data(own.utf8))
+        }
+        for own in ["joined · worktree of mine\n", "joined the call\n", "join"] {
+            var notes = BoxStartNotes()
+            let taken = notes.take(Data(own.utf8))
+            #expect(taken.notes.isEmpty)
+            #expect(String(decoding: taken.output + notes.flush(), as: UTF8.self) == own)
+        }
+    }
+
     @Test func aLineSplitAcrossReadsWaitsForItsEnd() {
         var notes = BoxStartNotes()
         let start = notes.take(Data("rv-mic".utf8))
