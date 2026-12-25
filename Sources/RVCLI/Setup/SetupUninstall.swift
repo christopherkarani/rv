@@ -100,6 +100,7 @@ extension SetupRun {
         if servicesStopped == false {
             AgentWatch.stop(env: env)
             stopKeeperAgent(env: env, layout: layout, files: files)
+            stopAuditForwardTimer(env: env, layout: layout, files: files)
             phases.serviceStarting()
             do {
                 try stopServices(
@@ -171,7 +172,7 @@ extension SetupRun {
                 servicePath, layout.custodianLaunchAgent, layout.judgeLaunchAgent, layout.auditForwardLaunchAgent,
             ]
         )
-        removedPaths.append(contentsOf: [keeperLaunchAgent(layout)] + keeperSystemdUnits(layout))
+        removedPaths.append(contentsOf: [keeperLaunchAgent(layout)] + keeperSystemdUnits(layout) + layout.auditForwardUnits)
         removedPaths.append(contentsOf: binPaths)
         removedPaths.append(contentsOf: AgentWatch.ownedFiles(layout: layout))
         removedPaths.append(layout.approvalsApp)

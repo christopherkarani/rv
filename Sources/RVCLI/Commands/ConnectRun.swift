@@ -235,7 +235,12 @@ enum ConnectRun {
             "  \(Glyph.stopped.rawValue) first send failed: \(message)\n"
         }
 
-        /// Linux: sent once; cron keeps it going once the owner adds the line.
+        /// Linux: systemd stops a person's timers when they log out.
+        static let untilLogout =
+            "    until you log out; to keep sending then too, run \(AuditForwardInstall.lingerCommand)\n"
+
+        /// Linux with no systemd user manager: sent once; cron keeps it
+        /// going once the owner adds the line.
         static func sentOnce(crontab line: String) -> String {
             "  ● events sent; to send every \(AuditForwardInstall.interval / 60) min, add this line with crontab -e:\n" + crontab(line)
         }

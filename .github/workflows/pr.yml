@@ -575,6 +575,12 @@ jobs:
           Scripts/ci-apt.sh patchelf
           sudo env "PATH=$PATH" RV_E2E_PROOFS=1 Scripts/linux-custodian-e2e.sh
 
+      # rv audit forward --install with a real systemd user manager: a
+      # throwaway account, a timer that fires, then rv uninstall.
+      - name: rv audit forward, scheduled by systemd
+        if: ${{ !cancelled() }}
+        run: sudo env "PATH=$PATH" python3 Scripts/forward-timer-e2e.py .build/debug
+
       # check-no-test-owner-presence.sh must catch what it guards against: a
       # debug rvd built with RV_TEST_OWNER_PRESENCE=1, in a scratch path of
       # its own so it never replaces the binaries above. Only rvd: the markers

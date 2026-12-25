@@ -96,12 +96,12 @@ struct ConnectStatusCommand: AsyncParsableCommand {
     func run() async throws {
         let ctx = CommandContext.current(command: "connect status", format: format)
         let home = try ctx.requireHome()
+        let layout = OwnedPaths(home: home)
         #if os(macOS)
-        let agent = URL(fileURLWithPath: home.rawValue, isDirectory: true)
-            .appendingPathComponent("Library/LaunchAgents/\(AuditForwardInstall.label).plist")
-        let scheduled: Bool? = FileManager.default.fileExists(atPath: agent.path)
+        let scheduled: Bool? = FileManager.default.fileExists(atPath: layout.auditForwardLaunchAgent)
         #else
-        let scheduled: Bool? = nil
+        // No timer may still mean a crontab line, which rv cannot see.
+        let scheduled: Bool? = FileManager.default.fileExists(atPath: layout.auditForwardTimer) ? true : nil
         #endif
         let report = ConnectStatusReport.read(
             configDirectory: RVPolicyPaths.configDirectory(home: home), scheduled: scheduled)
@@ -145,14 +145,17 @@ enum ConnectFlow {
         var record: (ConsoleConnection) -> Bool
         /// One forward pass right now, so "events flowing" is something rv saw.
         var forwardOnce: (URL) -> Result<String, CommandFailure>
-        /// Installs and loads the schedule (macOS: the LaunchAgent). Where
-        /// rv cannot schedule (Linux), the crontab line to add instead.
+        /// Installs and starts the schedule: the LaunchAgent on macOS, a
+        /// systemd user timer on Linux. Where no systemd user manager
+        /// answers, the crontab line to add instead.
         var schedule: (AuditForwardInstall.Plan) -> Result<Schedule, CommandFailure>
         var now: () -> Date
     }
 
     enum Schedule: Equatable {
         case installed
+        /// Installed, and systemd stops it when the person logs out.
+        case installedUntilLogout
         case crontab(String)
     }
 
@@ -174,6 +177,14 @@ enum ConnectFlow {
                 "rv audit forward --install already sends this machine's audit trail to \(DisplayedText.field(other)); "
                     + "one LaunchAgent forwards to one place. Remove \(agent.path) (launchctl bootout gui/\(getuid())/\(AuditForwardInstall.label)) first")
         }
+        let unit = AuditForwardInstall.unitURL(AuditForwardInstall.serviceUnit, home: home)
+        if let other = AuditForwardInstall.timerConflict(unit: try? Data(contentsOf: unit), ingest: console.ingest) {
+            let timer = AuditForwardInstall.unitURL(AuditForwardInstall.timerUnit, home: home)
+            let remove = AuditForwardInstall.removeCommand(timer: timer.path, service: unit.path)
+            return CommandFailure(
+                "rv audit forward --install already sends this machine's audit trail to \(DisplayedText.field(other)); "
+                    + "one timer forwards to one place. Remove it first: \(remove)")
+        }
         if case .success(let configuration) = SecretsRun.configuration(secrets),
             let existing = configuration.secret(named: ConnectRun.tokenSecret),
             existing.source != .keychain(service: SecretKeychain.service, account: ConnectRun.tokenSecret)
@@ -190,9 +201,7 @@ enum ConnectFlow {
         guard let object = try? PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any],
             let arguments = object["ProgramArguments"] as? [String]
         else { return "an unreadable LaunchAgent" }
-        let targets = AuditForwardInstall.values(forFlag: "--to", in: arguments)
-        guard let target = targets.last else { return "the organization policy's audit.forward" }
-        return target == ingest.absoluteString ? nil : target
+        return AuditForwardInstall.conflict(arguments: arguments, ingest: ingest)
     }
 
     /// Steps 1 and 3 of the device flow, printing the frame's first lines.
@@ -291,8 +300,11 @@ enum ConnectFlow {
         case .success(let schedule):
             switch (sent, schedule) {
             case (.success, .installed): text += ConnectRun.Text.flowing
+            case (.success, .installedUntilLogout): text += ConnectRun.Text.flowing + ConnectRun.Text.untilLogout
             case (.success, .crontab(let line)): text += ConnectRun.Text.sentOnce(crontab: line)
             case (.failure(let failure), .installed): text += ConnectRun.Text.firstSendFailed(failure.message)
+            case (.failure(let failure), .installedUntilLogout):
+                text += ConnectRun.Text.firstSendFailed(failure.message) + ConnectRun.Text.untilLogout
             case (.failure(let failure), .crontab(let line)):
                 text += ConnectRun.Text.firstSendFailed(failure.message) + ConnectRun.Text.crontab(line)
             }
@@ -361,7 +373,7 @@ extension ConnectFlow.Steps {
                 #if os(macOS)
                 return ConnectFlow.installAgent(plan, launchctl: ProcessLaunchctl())
                 #else
-                return .success(ConnectFlow.crontab(plan))
+                return ConnectFlow.installTimer(plan, systemctl: ProcessSystemctl())
                 #endif
             },
             now: { Date() })
@@ -388,10 +400,19 @@ extension ConnectFlow {
             options: options, configDirectory: configDirectory, hostName: hostName, transport: transport)
     }
 
-    /// The crontab line `rv audit forward --install` prints on Linux.
-    static func crontab(_ plan: AuditForwardInstall.Plan) -> Schedule {
-        let line = AuditForwardInstall.cronHint(plan).split(separator: "\n").last.map(String.init) ?? ""
-        return .crontab(line)
+    /// The systemd user timer `rv audit forward --install` writes on Linux,
+    /// or the crontab line where no user manager answers.
+    static func installTimer(
+        _ plan: AuditForwardInstall.Plan, systemctl: some SystemctlApplying,
+        lingers: (String) -> Bool = AuditForwardInstall.lingers
+    ) -> Result<Schedule, CommandFailure> {
+        AuditForwardInstall.installTimer(plan, systemctl: systemctl, lingers: lingers).map { timer in
+            switch timer {
+            case .installed(lingers: true): .installed
+            case .installed(lingers: false): .installedUntilLogout
+            case .noUserManager: .crontab(AuditForwardInstall.cronLine(plan))
+            }
+        }
     }
 
     /// Writes the LaunchAgent (`rv audit forward --install`) and loads it.
