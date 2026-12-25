@@ -337,7 +337,8 @@ extension SetupRun {
             left.append("an agent's hook")
         }
         let services = [evaluateServicePath(layout: layout, supervisor: env.supervisor), layout.judgeLaunchAgent,
-                        layout.custodianLaunchAgent, keeperLaunchAgent(layout), AgentWatch.plistPath(layout: layout)]
+                        layout.custodianLaunchAgent, keeperLaunchAgent(layout), AgentWatch.plistPath(layout: layout),
+                        layout.auditForwardLaunchAgent] + layout.auditForwardUnits
         if services.contains(where: { files.fileExists($0) }) { left.append("a service file") }
         if files.fileExists(layout.localRv) || files.fileExists(layout.localRvd) { left.append("rv's binaries") }
         // For another HOME, rv never stopped a service: a running rvd is the
