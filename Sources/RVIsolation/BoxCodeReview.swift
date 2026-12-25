@@ -11,11 +11,12 @@ import RVHooks
 /// 5.5 session reviews the whole change and its findings go back to the
 /// same Claude once, before it stops.
 ///
-/// The review itself is a script (`rv-review.py` in RVHooks) that rv
-/// copies into the micro-VM's read-only tools share (`/.rv`), so the agent
-/// it reviews cannot change it. Box Claude's settings run it from a Stop
-/// and a SessionStart hook while review is on. Only the micro-VM has the
-/// share; a cage launch gets no review hooks.
+/// The review itself is a script (`rv-review.py` in RVHooks) that rv puts
+/// into the micro-VM's `/.rv`, so the agent it reviews cannot change it: a
+/// read-only share on the Mac, a file only root can change on Linux
+/// (`FirecrackerBox.bringReview`). Box Claude's settings run it from a Stop
+/// and a SessionStart hook while review is on. Only a micro-VM has `/.rv`;
+/// a cage launch gets no review hooks.
 public enum BoxCodeReview {
     /// The project's review rules, beside `.rv/policy.toml`.
     public static let rulesFile = ".rv/review.md"
@@ -34,7 +35,7 @@ public enum BoxCodeReview {
     static var stopHookCommand: String { hookCommand("stop") }
     static var startHookCommand: String { hookCommand("start") }
 
-    /// The Mac's review setting: `<config>/review.json`, `{"on": true}`.
+    /// This machine's review setting: `<config>/review.json`, `{"on": true}`.
     /// Off when the file is missing or unreadable.
     public static func settingFile(configDirectory: URL) -> URL {
         configDirectory.appendingPathComponent("review.json")
@@ -52,7 +53,7 @@ public enum BoxCodeReview {
         return setting.on
     }
 
-    /// Turns review on or off for every box on this Mac.
+    /// Turns review on or off for every box on this machine.
     public static func set(_ on: Bool, configDirectory: URL) throws {
         try FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)
         var data = try JSONEncoder().encode(Setting(on: on))
