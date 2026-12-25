@@ -25,7 +25,7 @@ pub(crate) fn call(command: &str) -> ToolCall {
 
 pub(crate) fn around(packs: BTreeSet<String>) -> Around {
     Around {
-        config: Config { packs },
+        config: Config { packs, ..Config::default() },
         home: PathBuf::from("/Users/ann"),
         rv_root: PathBuf::from("/Users/ann/.rv2"),
         project: Some(PathBuf::from("/Users/ann/work/app")),

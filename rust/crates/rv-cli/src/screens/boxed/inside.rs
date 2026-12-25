@@ -26,6 +26,11 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// The file in rv's folder that says that this home is a box's.
 const IN_A_BOX: &str = "in-a-box";
 
+/// Whether this rv is one inside a box.
+pub(crate) fn is_inside(paths: &Paths) -> bool {
+    paths.root().join(IN_A_BOX).exists()
+}
+
 /// Every port of a box leads to the rv outside, which goes by the name.
 const PORT: u16 = 7070;
 
@@ -63,7 +68,7 @@ pub(crate) fn start(mut words: impl Iterator<Item = OsString>) -> ExitCode {
 /// `rv mcp serve <app>` inside a box: a pipe to the servers outside. `None`
 /// when this is no box.
 pub(crate) fn servers(paths: &Paths) -> Option<Result<ExitCode>> {
-    paths.root().join(IN_A_BOX).exists().then(|| {
+    is_inside(paths).then(|| {
         let mut outside = TcpStream::connect((rv_mcp::ROOM, PORT))
             .map_err(|_| Error::NotHere("The rv outside this box does not answer.".to_owned()))?;
         let lost = |_| Error::NotHere("The way out of this box is gone.".to_owned());

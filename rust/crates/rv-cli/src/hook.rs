@@ -21,12 +21,15 @@ use rv_hooks::{Codec, Reply, Request, codec};
 use rv_log::{Entry, Event, Log, new_id};
 use rv_undo::{Budget, Folders, Keeper, losses};
 
+use crate::analytics;
+
 /// More than any agent sends for a command the guard would read. The rest is
 /// left unread, the JSON does not parse, and the call is stopped.
 const MOST_INPUT: u64 = 16 * 1024 * 1024;
 
-/// What `rv hook sweep` is called, which no agent is.
+/// What rv starts beside itself, and no agent is called.
 const SWEEP: &str = "sweep";
+pub(crate) const REPORT: &str = "report";
 /// How much of a command the log and the copy show.
 const MOST_SHOWN: usize = 8 * 1024;
 
@@ -36,6 +39,10 @@ pub(crate) fn answer(host: Option<&OsStr>) -> ExitCode {
     if host.is_some_and(|word| word == SWEEP) {
         // Nobody is there to read a fault. `rv undo` works without a sweep.
         let _ = Paths::installed().and_then(|paths| Keeper::at(paths.undo()).sweep());
+        return ExitCode::SUCCESS;
+    }
+    if host.is_some_and(|word| word == REPORT) {
+        let _ = Paths::installed().and_then(|paths| analytics::report(&paths));
         return ExitCode::SUCCESS;
     }
     let Some(host) = host.and_then(OsStr::to_str).and_then(Host::from_word) else {
@@ -58,14 +65,17 @@ pub(crate) fn answer(host: Option<&OsStr>) -> ExitCode {
         Request::Call(call) => judged(codec, &call),
     };
     let code = send(&reply);
-    let _ = catch_unwind(AssertUnwindSafe(sweep_now_and_then));
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let paths = Paths::installed().ok()?;
+        sweep_now_and_then(&paths);
+        analytics::now_and_then(&paths)
+    }));
     code
 }
 
 /// Throws old copies away, at most once an hour. A process of its own does
 /// it: the agent waits until this one ends.
-fn sweep_now_and_then() -> Option<()> {
-    let paths = Paths::installed().ok()?;
+fn sweep_now_and_then(paths: &Paths) -> Option<()> {
     // Without this folder there are no copies.
     let marker = paths.undo().join(".swept");
     let swept = marker.metadata().and_then(|m| m.modified()).ok();
@@ -76,10 +86,15 @@ fn sweep_now_and_then() -> Option<()> {
     }
     // First the marker: when it cannot be written, not every hook must sweep.
     std::fs::write(&marker, "\n").ok()?;
-    let mut sweep = Command::new(paths.binary());
-    sweep.args(["hook", SWEEP]).process_group(0).current_dir(paths.root());
-    sweep.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    sweep.spawn().ok().map(drop)
+    beside(SWEEP, paths);
+    Some(())
+}
+
+/// Starts rv once more, for what nobody waits for.
+pub(crate) fn beside(word: &str, paths: &Paths) {
+    let mut rv = Command::new(paths.binary());
+    rv.args(["hook", word]).process_group(0).current_dir(paths.root());
+    let _ = rv.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
 }
 
 fn judged(codec: &dyn Codec, call: &ToolCall) -> Reply {

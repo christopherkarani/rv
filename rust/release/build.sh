@@ -1,6 +1,9 @@
 #!/bin/bash
 # Builds rv: rust/release/build.sh [macos-arm64] [linux-arm64] [linux-x86_64]
 #
+# With RV_POSTHOG_API_KEY in the environment, the build can send its anonymous
+# counts. Without it, it sends nothing.
+#
 # Without a name, all that this computer can build. The Linux builds are
 # static and come from anywhere, the Mac's only from a Mac. Each lands in
 # rust/release/out/<name> the way ~/.rv2 holds it: bin/rv, and lib/rv-linux,

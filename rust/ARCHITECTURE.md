@@ -27,7 +27,7 @@ Correct this list if it is wrong. Everything else follows from it.
 5. **Log.** Every decision is written down on this computer. `rv log`,
    `rv why` and `rv test` read it and explain it.
 
-Not in the core: rv term, the menu bar, the AI judges, analytics, the
+Not in the core: rv term, the menu bar, the AI judges, the
 enterprise console, Touch ID, policy documents and approvals. Section 11 says
 what that loses. MCP servers behind rv came later, and are in
 [section 18](#18-one-set-of-mcp-servers).
@@ -87,7 +87,7 @@ that sit there. The Swift rv is 340,000 lines.
 
 | Crate | Its one job | Stands on | Lines |
 |---|---|---|---|
-| `rv-core` | The shared words: call, verdict, stop card, paths, config, errors, hiding credentials in text | serde, thiserror | 2,010 |
+| `rv-core` | The shared words: call, verdict, stop card, paths, config, errors, hiding credentials in text | serde, thiserror | 2,060 |
 | `rv-shell` | Shell text in, a list of commands out | brush-parser | 4,560 |
 | `rv-packs` | The commands to stop, one file per tool, from the tool's manual | rv-shell | 4,130 |
 | `rv-guard` | A call in, run or stop out | rv-packs | 5,250 |
@@ -97,8 +97,8 @@ that sit there. The Swift rv is 340,000 lines.
 | `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`), your own `git` | 7,180 |
 | `rv-browser` | The browser of a box: its tools, website sign-ins, the window to watch it | Chromium in the box, hyper, age | 2,110, and 1,540 of Python and page |
 | `rv-log` | One JSON line per decision | serde_json, jiff | 400 |
-| `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 5,680 |
-| `rv-cli` | The `rv` command and its screens | clap, anstream | 10,540 |
+| `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 5,700 |
+| `rv-cli` | The `rv` command and its screens | clap, anstream | 11,760 |
 | `rv-testkit` | Reads the Swift rv's corpora for the tests. Not shipped | serde_json | 270 |
 
 About 57,000 lines, and 12,000 more of tests.
@@ -425,13 +425,14 @@ One folder, readable only by you.
 |---|---|---|
 | `~/.rv2/bin/rv` | the program | the installer |
 | `~/.rv2/lib/` | the Linux rv for boxes; `msb` and `libkrunfw`; the browser for boxes | the installer; the first `rv claude` that needs them |
-| `~/.rv2/config.json` | which extra packs are on. Nothing else | `rv protect` |
+| `~/.rv2/config.json` | which extra packs are on, and a no to analytics. Nothing else | `rv protect`, `rv analytics` |
 | `~/.rv2/log/2026-12.jsonl` | one line per decision, credentials taken out | every hook |
 | `~/.rv2/undo/<id>/` | one kept copy | every hook |
 | `~/.rv2/keys/index.json` | key names and sites, never values | `rv keys` |
 | `~/.rv2/keys/values.age` | only on Linux without a keyring: values sealed with your password | `rv keys` |
 | `~/.rv2/mcp/` | the MCP servers, what each one offers and what a person said yes to. No values | `rv mcp` |
 | `~/.rv2/browser/<project>/` | a file for each website a person signed in to, sealed; their key is in the key store | `rv browser share` |
+| `~/.rv2/analytics/` | a random id, and counts that wait to be sent (section 20). Not there when nothing is sent | `rv setup`, and once a day a process beside a hook |
 | `~/.rv2/box/` | the image, one home per agent, the copies of running boxes | `rv claude` |
 | `~/.rv2/held/<id>/` | files from a box that would run by themselves here | `rv claude` |
 
@@ -454,7 +455,7 @@ The switch, when you decide:
 1. `rv2 setup --switch` adds the new hooks and checks each one with a real
    call. (Lane B adds the option last.)
 2. It carries over what is safe to carry: which packs are on, and key names with
-   their sites. Values move from Keychain item to Keychain item with one prompt each.
+   their sites, and a no to analytics. Values move from Keychain item to Keychain item with one prompt each.
    Kept copies and old logs stay where they are, and the Swift rv can still read
    them.
 3. The Swift rv's own `rv uninstall` takes its hooks and daemon out.
@@ -779,3 +780,36 @@ boxes that are open only when they start again. Without a keyring, as on a serve
 sign-in ends with its box. Chromium does not know the certificate authority of a
 company. A Chromium that Playwright downloads by itself lacks libraries in the
 box; the channel `chrome` works.
+
+## 20. What rv sends to its makers
+
+Anonymous counts, to PostHog, unless a person says no. `rv setup` says so once,
+with the command that ends it: `rv analytics off`. `DO_NOT_TRACK=1` and
+`RV_ANALYTICS=0` end it too. All of it is made in `rv-cli/src/analytics.rs`.
+
+| Event | When | What is in it |
+|---|---|---|
+| `install` | the first `rv setup` that ends well | nothing more |
+| `daily_active` | once a day that rv is used | how many calls ran and were stopped, the packs and agents that are on, how often each of rv's commands was typed |
+| `first_stop` | once | the rule, and how many minutes after the install |
+| `box_start` | each `rv claude` and its like | the agent, whether it came up, how long that took or at which step it ended |
+| `uninstall` | before rv's folder goes | how many days after the install |
+
+Each has a random id, rv's version, the system and its version, and
+`product: rv2`. The events and their names are those of the Swift rv, so one
+page shows both.
+
+- **Never** a command, a path, a name, a key, or a word that a person typed. Every
+  text is one of rv's own, and is cut down to letters, digits and `. _ : -`.
+- **Nothing before the person knows.** The id is made when `rv setup` has said its
+  line. Until then nothing is written or sent.
+- **Nobody waits.** At most once an hour a hook starts a process of its own, which
+  counts from rv's log and sends with the system's `curl`. What could not be sent
+  waits, and each event has an id, so that it counts once.
+- **A no deletes** the id and all that waits.
+- A build without `RV_POSTHOG_API_KEY` in its environment has no key, and writes
+  and sends nothing. The rv inside a box never does.
+
+PostHog sees the address that a request comes from. Whether it keeps it is a
+setting of the project there: Settings, Project, General, "IP data capture
+configuration".

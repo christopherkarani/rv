@@ -144,6 +144,23 @@ const LOOK_AND_SET_UP: [Page; 9] = [
     },
 ];
 
+/// What the front page leaves out.
+const QUIET: [Page; 1] = [Page {
+    word: "analytics",
+    says: "the anonymous counts rv sends to its makers",
+    ways: &[
+        ("rv analytics", "whether they are sent"),
+        ("rv analytics off", "opt out, at once"),
+        ("rv analytics on", "and back in"),
+    ],
+    notes: &[
+        "Once a day: how many commands ran and were stopped, which agents and rule",
+        "packs are on, and which of rv's own commands were used. Also a first setup,",
+        "a first stop's rule, a box's start, and an uninstall.",
+        "Never a command, a path, a name or a key.",
+    ],
+}];
+
 /// The page for this word, or the front page. Whether there is one.
 pub(crate) fn show(word: Option<&str>) -> bool {
     let Some(word) = word else {
@@ -154,7 +171,9 @@ pub(crate) fn show(word: Option<&str>) -> bool {
         agent(word);
         return true;
     }
-    let Some(page) = EVERY_DAY.iter().chain(&LOOK_AND_SET_UP).find(|page| page.word == word) else {
+    let Some(page) =
+        EVERY_DAY.iter().chain(&LOOK_AND_SET_UP).chain(&QUIET).find(|page| page.word == word)
+    else {
         return false;
     };
     look::header(page.word, page.says);
@@ -241,7 +260,7 @@ mod tests {
     fn every_command_has_a_page() {
         for command in crate::args::Rv::command().get_subcommands() {
             let word = command.get_name();
-            let pages = EVERY_DAY.iter().chain(&LOOK_AND_SET_UP);
+            let pages = EVERY_DAY.iter().chain(&LOOK_AND_SET_UP).chain(&QUIET);
             let has_page = AGENTS.contains(&word) || pages.into_iter().any(|p| p.word == word);
             assert!(has_page, "{word} is not in help.rs");
         }
@@ -251,7 +270,9 @@ mod tests {
     #[test]
     fn the_examples_can_be_typed() {
         use clap::Parser as _;
-        for (example, _) in EVERY_DAY.iter().chain(&LOOK_AND_SET_UP).flat_map(|page| page.ways) {
+        for (example, _) in
+            EVERY_DAY.iter().chain(&LOOK_AND_SET_UP).chain(&QUIET).flat_map(|page| page.ways)
+        {
             // As a shell splits it: the quoted part is one word.
             let mut words = Vec::new();
             for (at, part) in example.split('"').enumerate() {

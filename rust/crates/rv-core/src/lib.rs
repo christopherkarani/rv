@@ -17,7 +17,7 @@ pub mod verdict;
 
 pub use app::App;
 pub use call::{CallKind, Host, ToolCall};
-pub use config::Config;
+pub use config::{Analytics, Config};
 pub use error::{Error, Result};
 pub use id::new_id;
 pub use paths::Paths;

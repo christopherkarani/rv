@@ -80,6 +80,7 @@ rv2 mcp desktop-commander on box
 rv browser
 rv2 browser share shop.com
 rv2 browser forget shop.com
+rv2 analytics on
 
 # rv/stays-on
 pkill rvd

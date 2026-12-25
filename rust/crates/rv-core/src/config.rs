@@ -1,4 +1,5 @@
-//! `config.json`: which packs are on. Small, because rv has one posture.
+//! `config.json`: which packs are on, and whether rv may count its use. Small,
+//! because rv has one posture.
 
 use std::collections::BTreeSet;
 use std::io::Write as _;
@@ -15,6 +16,16 @@ pub struct Config {
     /// Packs turned on with `rv protect`, besides those that are always on.
     /// A name that no pack has does nothing.
     pub packs: BTreeSet<String>,
+    /// What they said about analytics. `None` until they say something.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub analytics: Option<Analytics>,
+}
+
+/// `{"enabled": false}`, as the README has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Analytics {
+    /// Whether rv may send its anonymous counts.
+    pub enabled: bool,
 }
 
 impl Config {
@@ -82,7 +93,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rv-config-save-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.json");
-        let config = Config { packs: ["aws".to_owned()].into() };
+        let config = Config {
+            packs: ["aws".to_owned()].into(),
+            analytics: Some(Analytics { enabled: false }),
+        };
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), config);
         std::fs::remove_dir_all(&dir).unwrap();

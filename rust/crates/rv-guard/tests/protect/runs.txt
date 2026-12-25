@@ -36,6 +36,8 @@ rv host list
 rv host mode claude block
 rv observe off
 rv protect redis
+rv2 analytics
+rv2 analytics off
 rv secrets list
 rv mcp check
 rv workspace status

@@ -11,6 +11,7 @@ mod watch;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use rv_box::engine::Engine;
 use rv_box::run::{self, Away, Run};
@@ -18,10 +19,11 @@ use rv_box::terminal::{Interrupt, Terminal};
 use rv_core::{Error, Host, Paths, Result};
 
 pub(super) use inside::servers as servers_outside;
-pub(crate) use inside::start as start_inside;
+pub(crate) use inside::{is_inside, start as start_inside};
 pub(crate) use watch::watch;
 
 use super::keys::here;
+use crate::analytics::{self, What};
 use crate::look::{self, Header, Mark, Stage, Tone, bold, grey, line, plain, typed};
 use start::{NotStarted, Start};
 
@@ -77,10 +79,12 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
         stage: &stage,
         interrupt: &interrupt,
     };
+    let clock = Instant::now();
     let started = start.begin(others.count);
     let mut started = match started {
         Ok(started) => started,
         Err(why) => {
+            analytics::tell(&What::Box { host, came_up: Err(why.step()) }, paths);
             stage.print(&not_started(&why, host));
             stage.title(&place);
             stage.rest();
@@ -92,6 +96,8 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
         }
     };
     folders.add(&project, paths);
+    let came_up = Ok(clock.elapsed().as_secs());
+    analytics::tell(&What::Box { host, came_up }, paths);
     stage.rest();
     // From here on the terminal is the agent's.
     let _ = started.run.talk().go();

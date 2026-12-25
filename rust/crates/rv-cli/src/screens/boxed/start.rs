@@ -85,6 +85,16 @@ pub(super) enum NotStarted {
     },
 }
 
+impl NotStarted {
+    /// The step it failed at. `None` when the person stopped it.
+    pub(super) const fn step(&self) -> Option<&'static str> {
+        match self {
+            Self::Stopped(_) => None,
+            Self::Failed { label, .. } => Some(label),
+        }
+    }
+}
+
 pub(super) type Step<T> = std::result::Result<T, NotStarted>;
 
 /// The copy, and the keys that go with it.

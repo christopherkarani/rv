@@ -1,6 +1,7 @@
 //! What each command does and shows. One file per screen, so that lanes do
 //! not edit each other's (LANES.md).
 
+mod analytics;
 pub(crate) mod boxed;
 mod browser;
 mod doctor;
@@ -46,6 +47,7 @@ pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
         }
         Some(Command::Test { command, json }) => Ok(test::show(&command, json, Some(paths))),
         Some(Command::Run { program }) => run::show(&program, paths),
+        Some(Command::Analytics { turn }) => analytics::show(turn, paths),
         Some(Command::Uninstall) => setup::uninstall(paths),
     }
 }

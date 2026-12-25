@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 /// Guards the coding agents on this computer.
 #[derive(Debug, Parser)]
@@ -94,8 +94,20 @@ pub(crate) enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         program: Vec<OsString>,
     },
+    /// The anonymous counts that rv sends to its makers
+    Analytics {
+        /// on or off. Whether they are sent when left out
+        #[arg(value_enum)]
+        turn: Option<Turn>,
+    },
     /// Take rv off this computer
     Uninstall,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Turn {
+    On,
+    Off,
 }
 
 #[derive(Debug, Args)]

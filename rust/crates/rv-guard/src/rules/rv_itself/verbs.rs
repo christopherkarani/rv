@@ -20,6 +20,7 @@ const ALWAYS: &[&[&str]] = &[
     &["auth", "logout"],
     &["auth", "*", "login"],
     &["auth", "*", "logout"],
+    &["analytics", "on"],
     &["allow-once", "redeem"],
     &["allow-once", "mint"],
     &["allowlist", "add"],

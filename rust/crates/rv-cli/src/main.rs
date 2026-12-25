@@ -3,6 +3,7 @@
 //! `rv hook <agent>` is answered before anything else is set up: it is what
 //! an agent waits for on every command.
 
+mod analytics;
 mod args;
 mod help;
 mod hook;
@@ -14,6 +15,7 @@ mod typo;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
+use rv_core::Paths;
 use screens::boxed;
 
 fn main() -> ExitCode {
@@ -25,15 +27,19 @@ fn main() -> ExitCode {
         _ => {}
     }
     let words: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let command = match typo::read(&words) {
-        Ok(command) => command,
-        Err(code) => return code,
-    };
-    match screens::show(command) {
-        Ok(code) => code,
-        Err(error) => {
-            look::error(&error);
-            ExitCode::from(error.exit_code())
+    let (name, code) = match typo::read(&words) {
+        Ok(command) => {
+            let name = analytics::name(command.as_ref());
+            let code = screens::show(command).unwrap_or_else(|error| {
+                look::error(&error);
+                ExitCode::from(error.exit_code())
+            });
+            (name, code)
         }
+        Err(code) => (Some(if code == ExitCode::SUCCESS { "help" } else { "unknown" }), code),
+    };
+    if let Ok(paths) = Paths::installed() {
+        analytics::count(name, code, &paths);
     }
+    code
 }

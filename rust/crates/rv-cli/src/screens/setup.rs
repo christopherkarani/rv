@@ -13,6 +13,7 @@ use rv_log::Log;
 use rv_undo::Keeper;
 
 use super::{doctor, log};
+use crate::analytics;
 use crate::look::{self, Mark, Question, Stage, agent, line};
 use crate::person;
 
@@ -103,6 +104,10 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     if failed {
         look::next("See what is wrong", "rv doctor");
         return Ok(ExitCode::FAILURE);
+    }
+    if analytics::is_news(paths) && analytics::begin(true, paths).is_ok() {
+        let out = look::typed("rv analytics off");
+        look::detail(&format!("Anonymized analytics on · opt out: {out}"));
     }
     look::next("Start Claude in a box", "rv claude");
     Ok(ExitCode::SUCCESS)
@@ -262,6 +267,7 @@ fn take_off(paths: &Paths, vault: &rv_mcp::Vault) -> Result<ExitCode> {
         look::next("Repair those settings, then", "rv uninstall");
         return Ok(ExitCode::FAILURE);
     }
+    analytics::farewell(paths);
     let root = look::place(paths.root(), paths.home());
     let step = stage.step("Files", &format!("Deleting {root}"));
     let held = rv_box::run::held(paths);

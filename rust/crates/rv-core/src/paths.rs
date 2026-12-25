@@ -115,6 +115,12 @@ impl Paths {
         self.root.join("browser")
     }
 
+    /// Anonymous counts that wait to be sent. Not there when nothing is sent.
+    #[must_use]
+    pub fn analytics(&self) -> PathBuf {
+        self.root.join("analytics")
+    }
+
     /// The boxes' image, the agents' homes and the copies of projects.
     #[must_use]
     pub fn boxes(&self) -> PathBuf {
