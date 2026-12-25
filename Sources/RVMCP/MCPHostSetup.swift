@@ -381,13 +381,10 @@ public enum MCPImport {
     }
 
     /// A token that reads like a flag: `-Ab3…` as a flag's value, or
-    /// `-a<token>`. `templatedArgs` reads `--flag=value`, but not a URL there
-    /// that holds a password (`--db=postgres://u:p@h`), so that counts too.
+    /// `-a<token>`. `--flag=value` is not one; `templatedArgs` reads those.
     static func isDashedCredential(_ arg: String) -> Bool {
-        guard arg.hasPrefix("-") else { return false }
-        guard let equals = arg.firstIndex(of: "=") else { return MCPRedaction.looksLikeToken(flagWord(arg)) }
-        let value = String(arg[arg.index(after: equals)...])
-        return value.contains("://") && MCPRedaction.url(value).leaked
+        guard arg.hasPrefix("-"), arg.contains("=") == false else { return false }
+        return MCPRedaction.looksLikeToken(flagWord(arg))
     }
 
     static func flagWord(_ flag: String) -> String {

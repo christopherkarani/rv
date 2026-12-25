@@ -231,11 +231,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Lines started through `nice -5`, `time` or `nohup` no longer stop on words that are only text, like a commit message.
 - `rv term`'s steps list also hides the password in `curl -u name:password`, a bare `Authorization` value and `--apikey`, and a very long command no longer stalls it.
 - `rv box done` says where the files it set aside are when it can no longer read your project.
-- `rv mcp add` no longer imports a server with a password in a URL after `=` (`--db=postgres://user:pass@host`). It skips it and says how to pass the password.
 - `rv audit verify` refuses a named pipe in place of the audit log at once instead of hanging.
 - `cp folder/* there` where `folder` is a link now keeps a copy of the files it writes over outside the project.
 - More ways to write a quote no longer hide what follows it: a heredoc with an apostrophe inside `"$( … )"`, quotes inside backticks or `"${x:-"…"}"`, and `$$'…'`. A command that rewrites `package.json` after one of them and then runs `npm test` stops, and `rv undo` gets a copy of the right project's file.
 - `nodejs --run test`, the name Node has on some Linux systems, is read like `node --run test`.
+- A command after an inline program or a masked value is judged again: `python3 -c 'print(1)'; rm -r ~/work`, and the same after `node -e`, `ruby -e`, `php -r`, `git log --grep=x;`, `git config user.name x;` or `echo hi &`. rv lost the separator next to the closing quote and let the delete run.
+- A quote inside `${…}` in a quoted word, such as `echo "${x#'"'}"; rm -rf ~/Documents; echo '"'`, no longer hides the commands after it. The same holds for quotes in `"$(…)"`, backticks and `$'…'`.
 
 ### Security
 
