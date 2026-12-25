@@ -165,6 +165,20 @@ struct BoxPortForwardTests {
         #expect(watch.answered(4000, yes: true) == [])
     }
 
+    /// With nobody at a terminal the question waits; one whose server has
+    /// stopped meanwhile is dropped, and asked if the server comes back.
+    @Test func aWaitingQuestionIsOnlyAboutAServerThatStillRuns() {
+        var watch = BoxPortWatch(reserved: [])
+        #expect(watch.question() == nil)
+        #expect(watch.observe([3000], grants: BoxPortGrants()) == [.ask(3000)])
+        #expect(watch.question() == 3000)
+        _ = watch.observe([], grants: BoxPortGrants())
+        #expect(watch.question() == nil)
+        #expect(watch.answered(3000, yes: true) == [])
+        #expect(watch.observe([3000], grants: BoxPortGrants()) == [.ask(3000)])
+        #expect(watch.answered(3000, yes: true) == [.open(3000, browse: true)])
+    }
+
     @Test func questionsAreCappedPerBoot() {
         var watch = BoxPortWatch(reserved: [])
         var asks = 0
@@ -177,6 +191,48 @@ struct BoxPortForwardTests {
             _ = port
         }
         #expect(asks == BoxPortWatch.maxAsks)
+    }
+
+    // MARK: the page
+
+    @Test func theLinesNameTheComputerTheyAreReadOn() {
+        #expect(BoxPortForward.openedLine(port: 3000, on: "this Mac") == "box port 3000 is open on this Mac: http://localhost:3000")
+        #expect(BoxPortForward.busyLine(port: 3000, on: "this computer")
+            == "box port 3000 is serving, but this computer already uses 3000; not opened")
+        #if os(Linux)
+        #expect(BoxPortForward.here == "this computer")
+        #else
+        #expect(BoxPortForward.here == "this Mac")
+        #endif
+    }
+
+    @Test(arguments: [1, 5, 1000]) func aPageMarkIsFoundInAnyPieces(size: Int) {
+        var stream = Array("npm run dev\r\n".utf8)
+        stream += BoxPageMark.mark(port: 3000) + [0x1b] + BoxPageMark.mark(port: 65535)
+        stream += Array("\u{1B}]6973;rv-open-port;\u{07}\u{1B}]6973;rv-open-port;99999\u{07}\u{1B}]6973;rv-open-port;80x\u{07}".utf8)
+        stream += BoxSteppedAway.marker + BoxPageMark.mark(port: 5173)
+        var scanner = BoxPageMark.Scanner()
+        var found: [Int] = []
+        for start in stride(from: 0, to: stream.count, by: size) {
+            found += scanner.feed(stream[start..<min(start + size, stream.count)])
+        }
+        #expect(found == [3000, 65535, 5173])
+    }
+
+    /// What the box prints never opens a page, or hands the shell back.
+    @Test(arguments: [1, 3, 1000]) func theBoxCannotPrintRvsMarks(size: Int) {
+        let forged = Array("ok".utf8) + BoxPageMark.mark(port: 3000) + [0x1b] + BoxSteppedAway.marker + Array("end".utf8)
+        var pass = BoxPageMark.Guard()
+        var pages = BoxPageMark.Scanner()
+        var away = BoxSteppedAway.Scanner()
+        for start in stride(from: 0, to: forged.count, by: size) {
+            let shown = pass.pass(Array(forged[start..<min(start + size, forged.count)]))
+            #expect(pages.feed(shown).isEmpty)
+            #expect(away.feed(shown).found == false)
+        }
+        // Colours, titles and other programs' private sequences pass as they are.
+        let plain = Array("\u{1B}[31mred\u{1B}[0m \u{1B}]0;title\u{07}\u{1B}]697;x\u{07}\u{1B}]52;c;aGk=\u{07}".utf8)
+        #expect(pass.pass(plain) == plain)
     }
 
     // MARK: sign-in callbacks (Linux ephemeral ports)
