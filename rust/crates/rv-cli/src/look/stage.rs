@@ -51,6 +51,8 @@ struct State {
     tips: Vec<String>,
     /// Steps do not show themselves: one row stands for all.
     is_brief: bool,
+    /// How long the longest label is, when one is longer than usual.
+    label: usize,
     made: usize,
     is_over: bool,
 }
@@ -110,6 +112,12 @@ impl Stage {
             })
         });
         Self { state, painter }
+    }
+
+    /// Makes room for these labels, so that all texts start in one column.
+    pub(crate) fn room_for<'a>(&self, labels: impl IntoIterator<Item = &'a str>) {
+        let longest = labels.into_iter().map(console::measure_text_width).max();
+        lock(&self.state).label = longest.map_or(0, |longest| longest + 1);
     }
 
     /// The window's title, while there is something to tell there.
@@ -281,7 +289,9 @@ impl Step {
         let mut state = lock(&self.state);
         state.rows.retain(|row| row.id != id);
         let time = if took < WORTH_A_TIME { String::new() } else { short(took) };
-        state.print(&[line(mark, self.label, found, &time)]);
+        let label =
+            if state.label > LABEL { pad(self.label, state.label) } else { self.label.to_owned() };
+        state.print(&[line(mark, &label, found, &time)]);
         state.foldable += 1;
     }
 
@@ -400,7 +410,13 @@ impl State {
 /// A label up to where the text starts. A longer one pushes the text away.
 fn labelled(label: &str) -> String {
     let width = console::measure_text_width(label);
-    if width < LABEL { pad(label, LABEL) } else { format!("{label} ") }
+    if width < LABEL {
+        pad(label, LABEL)
+    } else if label.ends_with(' ') {
+        label.to_owned()
+    } else {
+        format!("{label} ")
+    }
 }
 
 /// `✓ Folder    shop · 412 files                                   1.2s`

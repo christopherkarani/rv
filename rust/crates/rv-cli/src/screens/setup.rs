@@ -34,7 +34,8 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let names: Vec<String> = hosts.iter().map(|host| agent(*host).to_owned()).collect();
-    step.done(&look::and(&names));
+    stage.room_for(hosts.iter().map(|host| agent(*host)));
+    step.done(&look::agents(&names, 12));
 
     let mut guarded = Vec::new();
     let mut waiting = Vec::new();
@@ -99,7 +100,7 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     drop(stage);
     look::blank();
     if !proved.is_empty() {
-        look::success(&format!("rv is guarding {}", look::and(&proved)), "");
+        look::success(&format!("rv is guarding {}", look::agents(&proved, 17)), "");
         look::detail("Restart the agents that are open now.");
         if let Some((what, then)) = doctor::too_old(Host::Claude, paths) {
             look::detail(&format!("{what}. {then}."));
@@ -153,7 +154,7 @@ pub(super) fn uninstall(paths: &Paths) -> Result<ExitCode> {
     let hooked: Vec<String> = hooked.map(|host| agent(host).to_owned()).collect();
     let copies = Keeper::at(paths.undo()).list().unwrap_or_default();
     if !hooked.is_empty() {
-        look::fact("Goes", &format!("rv's hook in {}", look::and(&hooked)));
+        look::fact("Goes", &format!("rv's hook in {}", look::agents(&hooked, 25)));
     }
     let apps: Vec<String> =
         super::mcp::with_rv(paths).iter().map(|app| app.name().to_owned()).collect();
@@ -239,7 +240,7 @@ fn take_off(paths: &Paths, vault: &rv_mcp::Vault) -> Result<ExitCode> {
     match &*names {
         [] => drop(step),
         [one] => step.done(&format!("{one} starts its own again")),
-        all => step.done(&format!("{} start their own again", look::and(all))),
+        all => step.done(&format!("{} start their own again", look::agents(all, 36))),
     }
     let mut stuck: Vec<String> = Vec::new();
     for (app, why) in gave_back.failed {
@@ -262,7 +263,7 @@ fn take_off(paths: &Paths, vault: &rv_mcp::Vault) -> Result<ExitCode> {
         step.done(&match &*out {
             [] => "none were left".to_owned(),
             [one] => format!("{one} no longer asks rv"),
-            all => format!("{} no longer ask rv", look::and(all)),
+            all => format!("{} no longer ask rv", look::agents(all, 29)),
         });
     } else {
         drop(step);
