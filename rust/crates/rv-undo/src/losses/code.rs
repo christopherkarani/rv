@@ -76,6 +76,22 @@ const CALLS: [(&str, Does); 38] = [
     ("rimraf", Does::DeletesAll),
 ];
 
+/// What gives the names in a folder.
+const LISTS: [&str; 12] = [
+    "iterdir",
+    "glob",
+    "rglob",
+    "listdir",
+    "scandir",
+    "walk",
+    "readdir",
+    "readdirSync",
+    "globSync",
+    "Dir.children",
+    "Dir.each_child",
+    "File.find",
+];
+
 /// What a name was given.
 enum Known<'t> {
     Text(&'t str),
@@ -101,6 +117,11 @@ pub(super) fn losses(text: &str, place: &dyn Fn(&str) -> Option<PathBuf>) -> Tak
     let tokens = tokens(&text);
     let mut known: HashMap<&str, Known<'_>> = HashMap::new();
     let mut taken = Taken::default();
+    // `for p in Path("data").iterdir(): p.unlink()`
+    let goes_through = tokens.iter().any(|token| match token {
+        Token::Name(name) => LISTS.iter().any(|list| ends_with(name, list)),
+        _ => false,
+    });
     for at in 0..tokens.len() {
         let after = tokens.get(at..).unwrap_or(&[]);
         match after {
@@ -147,7 +168,8 @@ pub(super) fn losses(text: &str, place: &dyn Fn(&str) -> Option<PathBuf>) -> Tak
                 let first = value(arguments).and_then(|name| place(&name));
                 if first.is_none() && !is_known_temporary(call, arguments, &known) {
                     taken.doubt = taken.doubt.max(match does {
-                        Does::Deletes => Doubt::Files,
+                        Does::Deletes if !goes_through => Doubt::Files,
+                        Does::Deletes => Doubt::Folders,
                         Does::DeletesAll => Doubt::Folders,
                         _ => Doubt::None,
                     });

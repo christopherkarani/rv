@@ -4,10 +4,12 @@ mod args;
 mod code;
 mod found;
 mod git;
+mod recipes;
 mod scripts;
 
 use std::path::{Path, PathBuf};
 
+use rv_core::Unread;
 use rv_shell::{Joint, Reading, RedirectKind, Run, START, TEMP, TOP, Word};
 
 use crate::{List, Loss};
@@ -89,9 +91,23 @@ impl From<Vec<Loss>> for Losses {
 /// a look at the disk, so where a word may be a file, it is listed.
 ///
 /// A target that rv cannot name is in doubt: the keeper then keeps what is
-/// around it.
+/// around it. So it does for a program that rv cannot read:
+/// `cat clean.sh | bash`.
 #[must_use]
 pub fn losses(reading: &Reading, known: &Folders<'_>) -> Losses {
+    let mut all = in_words(reading, known);
+    // The pieces of a text that does not parse are read.
+    if reading.unread.iter().any(|unread| *unread != Unread::BadSyntax) {
+        all.doubt = all.doubt.max(Doubt::Perhaps);
+        if all.within.is_empty() {
+            all.within.push(known.start.to_owned());
+        }
+    }
+    all
+}
+
+/// The losses in what rv can read of a command.
+fn in_words(reading: &Reading, known: &Folders<'_>) -> Losses {
     let mut all = Losses::default();
     let own = not_read_twice(&reading.runs);
     for (at, run) in reading.runs.iter().enumerate() {
@@ -254,6 +270,19 @@ impl Here<'_> {
             || text.starts_with("$…")
             || ELSEWHERE.iter().any(|start| text.starts_with(start));
         !is_nothing && self.place(word).is_none()
+    }
+
+    /// Whether what is moved there is as good as deleted: `/dev/null`, and the
+    /// folders for temporary files. The project can be in one of those.
+    fn is_thrown_away(&self, to: &Word) -> bool {
+        let text = to.text.as_str();
+        let is_temporary = ELSEWHERE.iter().skip(3).any(|start| {
+            text.strip_prefix(start.trim_end_matches('/'))
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        }) || text.starts_with(TEMP);
+        let project = self.known.project.unwrap_or(self.known.start);
+        text == "/dev/null"
+            || is_temporary && !self.place(to).is_some_and(|at| at.starts_with(project))
     }
 
     /// A source of a copy: with a `/` at its end when its contents may be what
@@ -479,10 +508,12 @@ impl Finder<'_, '_> {
             args.values('t', "--target-directory").first().copied()
         };
         let mut from = args.plain.clone();
-        // Nothing comes out of there again.
-        let throws_away = name == "mv" && from.last().is_some_and(|to| to.text == "/dev/null");
-        if throws_away {
-            from.pop();
+        // Nothing comes out of there again, or not for long.
+        let to = named.or_else(|| from.last().copied());
+        if name == "mv" && to.is_some_and(|to| self.here.is_thrown_away(to)) {
+            if named.is_none() {
+                from.pop();
+            }
             if from.iter().any(|word| self.here.is_unnamed(word)) {
                 self.unnamed(true);
             }

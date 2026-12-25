@@ -137,8 +137,7 @@ pub(super) fn put_one_back(id: &str, paths: &Paths) -> Result<ExitCode> {
 
 /// The commands from this folder that were not undone yet, newest first.
 fn waiting_here(copies: &[Copy]) -> impl Iterator<Item = &Copy> {
-    let here = here();
-    waiting(copies).filter(move |copy| is_from(copy.project.as_deref(), here.as_deref()))
+    waiting(copies).filter(|copy| is_from_here(copy))
 }
 
 /// The commands that took something away that is still in a copy.
@@ -151,19 +150,25 @@ pub(super) fn is_waiting(copy: &Copy) -> bool {
 }
 
 /// The undo that was just made here, when undoing it only brings something
-/// back. One that would delete what just came back needs its id.
+/// back. One that would delete or write over what just came back needs its id:
+/// whoever types `rv undo` twice wants no damage again.
 fn last_undo(copies: &[Copy]) -> Option<&Copy> {
     let last = copies.first().filter(|copy| copy.undoes.is_some() && copy.put_back.is_none())?;
-    let only_brings = last.brings_back() && last.files.iter().all(|f| f.kind != Kind::Nothing);
+    let is_new =
+        |file: &KeptFile| file.kind != Kind::Nothing && file.was_at.symlink_metadata().is_err();
+    let only_brings = last.brings_back() && last.git.is_empty() && last.files.iter().all(is_new);
     let is_fresh = Timestamp::now().duration_since(last.at) < JUST_MADE;
-    let is_here = is_from(last.project.as_deref(), here().as_deref());
-    (only_brings && is_fresh && is_here).then_some(last)
+    (only_brings && is_fresh && is_from_here(last)).then_some(last)
 }
 
 /// The folder this runs in. It may be what was deleted; the shell still knows
 /// its name.
 fn here() -> Option<PathBuf> {
     std::env::current_dir().ok().or_else(|| std::env::var_os("PWD").map(PathBuf::from))
+}
+
+fn is_from_here(copy: &Copy) -> bool {
+    is_from(copy.project.as_deref(), here().as_deref())
 }
 
 fn is_from(project: Option<&Path>, here: Option<&Path>) -> bool {
@@ -178,6 +183,20 @@ fn nothing_here(copies: &[Copy], all: bool, paths: &Paths) -> Result<ExitCode> {
     if let Some(lost) = Lost::newest(copies, all, paths) {
         look::detail(&format!("The newest command here has no copy: {}", lost.title(paths)));
         look::next("Why", &format!("rv why {}", short_id(&lost.entry.id)));
+    } else if let Some(copy) = copies
+        .iter()
+        .find(|copy| all || is_from_here(copy))
+        .filter(|copy| copy.undoes.is_none() && copy.put_back.is_none() && !copy.missing.is_empty())
+    {
+        // A project too large for a copy in case: all that is in it is there
+        // still, and the rest may be gone.
+        let ran = ago(copy.at, Timestamp::now());
+        look::detail(&format!(
+            "The newest command here has only a part of its copy: {}, {ran}.",
+            title(copy)
+        ));
+        copy.missing.iter().for_each(|sentence| look::point(&plain(sentence)));
+        look::next("Why", &format!("rv why {}", short_id(&copy.id)));
     } else if let Some(other) = waiting(copies).next() {
         let from = other.project.as_deref().map(|p| look::place(p, paths.home()));
         let from = from.map(|from| format!(" from {from}")).unwrap_or_default();

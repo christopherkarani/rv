@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use rv_shell::{Reading, RedirectKind, Run};
 
 use super::args::parse;
-use super::{Doubt, Folders, Here, Losses, code, is_cleaning, is_language, losses};
+use super::{Doubt, Folders, Here, Losses, code, in_words, is_cleaning, is_language, recipes};
 use crate::{Loss, files};
 
 /// A longer script is a program.
@@ -80,7 +80,8 @@ fn look(
                 text = text.replace(own, &folder);
             }
             let inner = read(&text);
-            let found = losses(&inner, &inside);
+            // What rv cannot read in it is no reason for a copy of the project.
+            let found = in_words(&inner, &inside);
             if deeper > 1 {
                 look(&inner, &inside, read, deeper - 1, left, all);
             }
@@ -121,6 +122,9 @@ fn script(run: &Run, dir: &Path, known: &Folders<'_>, earlier: &[Run]) -> Option
     }
     if matches!(program, "npm" | "pnpm" | "yarn" | "bun") {
         return of_package(run, dir);
+    }
+    if matches!(program, "make" | "gmake") {
+        return of_makefile(run, dir);
     }
     let named = if SHELLS.contains(&program) {
         let long = ["--rcfile", "--init-file"];
@@ -172,6 +176,23 @@ fn of_package(run: &Run, dir: &Path) -> Option<Script> {
     let lines = [line(format!("pre{name}")), Some(own), line(format!("post{name}"))];
     let text = lines.into_iter().flatten().collect::<Vec<_>>().join("\n");
     Some(Script { at, text, is_shell: true, cleans: is_cleaning(name) })
+}
+
+/// `make clean`: the recipes of the targets it names, and of those they need.
+fn of_makefile(run: &Run, dir: &Path) -> Option<Script> {
+    let args =
+        parse(run.args(), "CfIjoWl", &["--directory", "--file", "--makefile", "--include-dir"]);
+    let folder = args.values('C', "--directory").into_iter().next();
+    let folder = folder.map_or_else(|| dir.to_owned(), |word| dir.join(&word.text));
+    let named = args.values('f', "--file").into_iter().next().map(|word| word.text.as_str());
+    let usual = ["GNUmakefile", "makefile", "Makefile"];
+    let mut files = named.into_iter().chain(usual).map(|name| folder.join(name));
+    let at = files.find(|at| at.is_file())?;
+    let words: Vec<&str> = args.plain.iter().map(|word| word.text.as_str()).collect();
+    let (text, targets) = recipes::of(&read_script(&at)?, &words);
+    let cleans = targets.iter().any(|target| is_cleaning(target));
+    let text = format!("cd '{}'\n{text}", folder.display().to_string().replace('\'', r"'\''"));
+    Some(Script { at, text, is_shell: true, cleans })
 }
 
 /// The text that this very command writes into the script:

@@ -197,8 +197,12 @@ fn undo_brings_back_and_can_be_undone() {
          \n\
          > Undo this undo: rv2 undo ID0000\n"
     );
-    // Again, and what the first one replaced is back.
+    // Typed again it does no damage. What the first one replaced takes its id.
     let (screen, code) = rv.screen(&here, "undo");
+    assert_eq!((code, rv.read("a.txt")), (0, before), "{screen}");
+    assert!(screen.contains("○ Nothing to undo here"), "{screen}");
+    assert_eq!(last_word(&screen), id);
+    let (screen, code) = rv.screen(&here, &format!("undo {id}"));
     assert_eq!((code, rv.read("a.txt").as_str()), (0, "gone\n"), "{screen}");
     let (screen, code) = rv.screen(&here, &format!("undo {id}"));
     assert_eq!((code, rv.read("a.txt").as_str()), (0, "gone\n"), "{screen}");

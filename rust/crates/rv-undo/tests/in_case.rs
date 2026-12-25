@@ -136,7 +136,12 @@ fn scripts_are_read_for_what_they_delete() {
     world.write("tools/log.sh", "rm -f \"$LOG\"\necho hi\n");
     world.write("tools/outer.sh", "./clean.sh\n");
     world.write("tools/clean.js", "require('x').go()\n");
-    world.write("Makefile", "clean:\n\trm -rf src\n");
+    world.write("tools/each.py", "for p in Path('src').iterdir():\n    p.unlink()\n");
+    world.write(
+        "Makefile",
+        "OUT ?= out\nall:\n\techo\nclean: more\n\t@rm -rf $(OUT)\nmore:\n\t-$(MAKE) -C sub clean\n",
+    );
+    world.write("sub/Makefile", "clean:\n\trm -rf ../src\n");
     let scripts = "{\"clean\": \"rm -rf src\", \"prebuild\": \"rimraf out\", \"build\": \"tsc\"}";
     world.write("package.json", format!("{{\"scripts\": {scripts}}}"));
     std::process::Command::new("mkfifo").arg(world.project.join("pipe.sh")).status().unwrap();
@@ -163,6 +168,11 @@ fn scripts_are_read_for_what_they_delete() {
         ("bash tools/outer.sh", &["src", "notes"], Doubt::None),
         ("python3 tools/one.py", &["src"], Doubt::None),
         ("python3 tools/some.py out", &[], Doubt::Perhaps),
+        ("python3 tools/each.py", &[], Doubt::Perhaps),
+        ("make clean", &["src", "out"], Doubt::Perhaps),
+        ("make -C sub clean", &["src"], Doubt::None),
+        ("make clean OUT=notes", &["src", "notes"], Doubt::Perhaps),
+        ("make", &[], Doubt::None),
         ("node tools/clean.js", &[], Doubt::Perhaps),
         ("bash tools/log.sh", &[], Doubt::None),
         ("npm run clean", &["src"], Doubt::None),

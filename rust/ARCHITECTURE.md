@@ -87,18 +87,18 @@ that sit there. The Swift rv is 340,000 lines.
 
 | Crate | Its one job | Stands on | Lines |
 |---|---|---|---|
-| `rv-core` | The shared words: call, verdict, stop card, paths, config, errors, hiding credentials in text | serde, thiserror | 2,090 |
+| `rv-core` | The shared words: call, verdict, stop card, paths, config, errors, hiding credentials in text | serde, thiserror | 2,110 |
 | `rv-shell` | Shell text in, a list of commands out | brush-parser | 4,560 |
 | `rv-packs` | The commands to stop, one file per tool, from the tool's manual | rv-shell | 4,130 |
-| `rv-guard` | A call in, run or stop out | rv-packs | 5,330 |
+| `rv-guard` | A call in, run or stop out | rv-packs | 5,460 |
 | `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 3,810 |
-| `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 6,860 |
+| `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 7,080 |
 | `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 4,720 |
-| `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`), your own `git` | 10,040 |
+| `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`), your own `git` | 10,010 |
 | `rv-browser` | The browser of a box: its tools, website sign-ins, the window to watch it | Chromium in the box, hyper, age | 2,110, and 1,540 of Python and page |
 | `rv-log` | One JSON line per decision | serde_json, jiff | 410 |
-| `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 5,700 |
-| `rv-cli` | The `rv` command and its screens | clap, anstream | 12,190 |
+| `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 5,770 |
+| `rv-cli` | The `rv` command and its screens | clap, anstream | 12,260 |
 | `rv-testkit` | Reads the Swift rv's corpora for the tests. Not shipped | serde_json | 270 |
 
 About 61,000 lines, and 13,000 more of tests.
@@ -270,9 +270,11 @@ process end with the log written, took 1.7 ms.
 1. `losses()` reads the same parsed command and lists what it takes away:
    paths, uncommitted changes, a branch or stash. It never looks at the disk.
    `losses_in_scripts()` does: it reads what a script of the command deletes
-   (`./clean.sh`, `npm run clean`, `python3 tools/clean.py`), three scripts deep.
-   Nothing is stopped for what a script says.
-   - **A target without a name** (`rm -rf "$DIR"`, `… | xargs rm`, `make clean`):
+   (`./clean.sh`, `npm run clean`, `make clean`, `python3 tools/clean.py`), three
+   scripts deep. Nothing is stopped for what a script says. A move to `/tmp` is
+   a delete too, because nothing stays there.
+   - **A target without a name** (`rm -rf "$DIR"`, `… | xargs rm`, `make clean`),
+     or a program that rv cannot read (`cat clean.sh | bash`):
      rv keeps the project around the command *in case*, and outside of it what
      the command names (`rm $(find ~/Documents …)`). Undo then brings back only
      what is gone or empty by then, and never changes another file. Files that
@@ -296,7 +298,8 @@ process end with the log written, took 1.7 ms.
    swept. rv keeps 14 days or 5 GB, whichever is less. Of copies in case it
    keeps ten, or 1 GB, so that they never push out the others.
 6. `rv undo` first keeps what stands there now, then puts the copy back. So an
-   undo can be undone.
+   undo can be undone. `rv undo` typed twice never writes over what the first
+   one brought back; that takes the id.
 
 ## 7. The life of a key
 
@@ -560,6 +563,11 @@ refuse to run without a terminal, or when an agent is among the programs that
 started them. A program that fakes a terminal and detaches first still gets
 through.
 
+A project's own settings can switch an agent's hooks off. In the middle of a
+session rv keeps such a change out, and a command that starts another agent in
+such a folder is stopped, also when rv cannot tell. A session that a person
+starts there goes without rv, and every screen of rv says so.
+
 **Keys.** The agent sees only the stand-in in its environment. On a Mac the
 Keychain should ask you before another program reads an item; lane C checks that
 on a real one. On Linux nothing asks: any program in your session can read the
@@ -572,9 +580,10 @@ the API allows.
 attacks. Its limits: it can use the internet, so it can send your source code
 out. A key that was once committed is in the project's history, and the history
 is in the copy. So is one in any other file that Git tracks. rv knows a value in a
-file by its name or its shape; one that has neither goes in as it is, and so does
-one in a file that is no text, such as a database, or is larger than 16 MB. And
-what comes home is code you will run.
+file by its name, its shape, or because chance made it. A password of plain words
+that nothing calls one goes in as it is, and so does a key in a file that is
+larger than 16 MB, or packed in another way than in a zip. And what comes home is
+code you will run.
 
 **The log** can be edited by anyone who can write your files. It is a record,
 not evidence.

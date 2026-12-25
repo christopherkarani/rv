@@ -420,6 +420,19 @@ fn a_doubt_says_where_to_look() {
         ("make clean", Doubt::Perhaps, here(), vec![]),
         ("just reset-db", Doubt::Perhaps, here(), vec![]),
         ("make test", Doubt::None, vec![], vec![]),
+        // A program that rv cannot read.
+        ("cat clean.sh | bash", Doubt::Perhaps, here(), vec![]),
+        ("bash < clean.sh", Doubt::Perhaps, here(), vec![]),
+        ("bash -c \"$(cat clean.sh)\"", Doubt::Perhaps, here(), vec![]),
+        ("$TOOL src", Doubt::Perhaps, here(), vec![]),
+        ("echo 'broken", Doubt::None, vec![], vec![]),
+        (
+            "python3 -c \"for p in Path('data').iterdir(): p.unlink()\"",
+            Doubt::Folders,
+            here(),
+            vec![],
+        ),
+        ("python3 -c \"p.unlink()\"", Doubt::Files, here(), vec![]),
         ("rm \"$F\"", Doubt::Files, here(), vec![]),
         ("cd ../other && rm -rf \"$D\"", Doubt::Folders, vec!["/other".to_owned()], vec![]),
         (
@@ -436,6 +449,32 @@ fn a_doubt_says_where_to_look() {
         ),
     ] {
         assert_eq!(of(command), (doubt, within, near), "{command}");
+    }
+}
+
+/// What goes to a folder for temporary files does not stay there.
+#[test]
+fn a_move_out_of_reach_is_a_delete() {
+    let deleted = |command: &str| {
+        let named = read_all(command).named.into_iter();
+        let paths = named.filter_map(|loss| match loss {
+            Loss::Paths(paths) => Some(paths),
+            _ => None,
+        });
+        paths.flatten().map(|path| clean(&path)).collect::<Vec<_>>()
+    };
+    for command in [
+        "mv src /tmp/x && rm -rf /tmp/x",
+        "mv src /tmp",
+        "mv -t /private/tmp src",
+        "mv src $TMPDIR/x",
+        "D=$(mktemp -d); mv src \"$D\"",
+        "mv src /dev/null",
+    ] {
+        assert!(deleted(command).contains(&"/repo/src".to_owned()), "{command}");
+    }
+    for command in ["mv src lib", "mv src ../tmp", "mv src /tmpfiles", "cp -r src /tmp/x"] {
+        assert_eq!(deleted(command), [""; 0], "{command}");
     }
 }
 
