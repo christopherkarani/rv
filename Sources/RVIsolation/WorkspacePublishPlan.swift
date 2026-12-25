@@ -106,6 +106,14 @@ extension WorkspacePublishOutcome {
 /// as a finished failure.
 enum WorkspacePublishFaults {
     @TaskLocal static var commitFault: (@Sendable (_ index: Int, _ relative: String) -> Bool)?
+
+    /// Where a landing on Linux can be cut short, besides before a step.
+    enum Moment: Equatable, Sendable {
+        case staged, recorded, taken(String), stepped, forgotten, undoing(String)
+    }
+
+    /// A test that never returns from this leaves the disk as a crash would.
+    @TaskLocal static var reached: (@Sendable (Moment) -> Void)?
 }
 
 /// The symlinks of the tree being published (workspace-relative name to

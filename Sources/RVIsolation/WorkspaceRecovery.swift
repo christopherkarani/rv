@@ -24,6 +24,8 @@ public struct WorkspaceRecoveryBlock: Equatable, Sendable {
 }
 
 /// Where a test stops recovery after the corresponding event is durable.
+/// On Linux `afterPublish` is when a landing cut short is out of the project
+/// again, and there is nothing to unmount.
 public struct WorkspaceRecoveryFault: Equatable, Sendable {
     public enum Boundary: Equatable, Sendable {
         case afterChildTeardown
@@ -78,6 +80,9 @@ public struct WorkspaceAbandonReport: Equatable, Sendable {
     public var retainedImage: String?
     /// Build folders the box made, which no copy holds: gone with the volume. Capped.
     public var buildOutput: [String] = []
+    /// The folder with earlier versions of files that a landing had replaced
+    /// and that changed again before it could be taken back (Linux only).
+    public var earlierVersions: String?
 
     public init(
         workspace: UUID,
@@ -262,7 +267,7 @@ extension WorkspaceRecovery {
         guard let identity = reconstruction.identity,
             identityUsable(identity),
             savedTreeRelationship(original: reconstruction.originalPath, identity: identity),
-            reconstruction.protectedPath == reconstruction.originalPath
+            reconstruction.protectedPath == protectedPath(reconstruction.originalPath, identity: identity)
         else {
             return .refused(.unprovenOwner)
         }
@@ -300,103 +305,22 @@ extension WorkspaceRecovery {
         runtimeLog: URL
     ) -> WorkspaceAbandonOutcome {
         var progress = Set(workspace.records.map(\.kind))
-        let observation = workspaceMountObservation(identity: identity, project: workspace.originalPath)
-        var volumePresent = false
-        var diff = WorkspaceVolumeDiff.empty
-        if observation == .ownedMount {
-            volumePresent = true
-            guard
-                let compared = WorkspaceVolumeDiffer.compare(
-                    volumeRoot: workspace.originalPath,
-                    volumeDevice: identity.volumeDevice,
-                    savedRoot: identity.savedPath,
-                    savedDevice: identity.savedDevice
-                )
-            else {
-                return .failed(nil)
-            }
-            diff = compared
-        }
+        guard var report = abandonReport(workspace, identity: identity) else { return .failed(nil) }
         guard mark(.recoveryBegan, workspace, log: lifecycleLog, progress: &progress) else {
             return .failed(nil)
         }
-        switch teardownChildren(workspace, runtimeLog: runtimeLog, log: lifecycleLog, progress: &progress) {
-        case .done:
-            break
-        case .blocked(let reason):
-            return .failed(reason)
-        case .failed:
-            return .failed(nil)
+        var step = teardownChildren(workspace, runtimeLog: runtimeLog, log: lifecycleLog, progress: &progress)
+        if step == .done {
+            step = dropCopy(workspace, identity: identity, log: lifecycleLog, progress: &progress, report: &report)
         }
-        switch advance(.detach, workspace, identity: identity, log: lifecycleLog, progress: &progress) {
-        case .done:
-            break
-        case .blocked(let reason):
-            return .failed(reason)
-        case .failed:
-            return .failed(nil)
-        }
-        // The volume was never published, so its image (still present after
-        // a logout, reboot, or host SIGTERM) is the only copy of the agent's
-        // work. Keep it under a name nothing sweeps before restore and
-        // cleanup would unlink it.
-        var retainedImage: String?
-        if WorkspaceSessionLifecycle.isComplete(.publish, progress: progress) == false {
-            switch retainUnpublishedImage(identity) {
-            case .kept(let path):
-                retainedImage = path
-            case .nothingToKeep:
-                break
-            case .failed:
-                return .failed(nil)
-            }
-        }
-        switch advance(.restore, workspace, identity: identity, log: lifecycleLog, progress: &progress) {
-        case .done:
-            break
-        case .blocked(let reason):
-            return .failed(reason)
-        case .failed:
-            return .failed(nil)
+        switch step {
+        case .done: break
+        case .blocked(let reason): return .failed(reason)
+        case .failed: return .failed(nil)
         }
         guard cleanupOwnedFiles(identity) else { return .failed(nil) }
         guard mark(.closed, workspace, log: lifecycleLog, progress: &progress) else { return .failed(nil) }
-        var report = WorkspaceAbandonReport(
-            workspace: workspace.id,
-            originalPath: workspace.originalPath,
-            volumePresent: volumePresent,
-            discarded: diff.discarded,
-            discardedCount: diff.discardedCount,
-            retained: diff.retained,
-            retainedCount: diff.retainedCount,
-            uncomparedCount: diff.uncomparedCount,
-            truncated: diff.truncated,
-            retainedImage: retainedImage
-        )
-        report.buildOutput = diff.buildOutput
         return .abandoned(report)
-    }
-
-    private enum UnpublishedImage {
-        case kept(String)
-        case nothingToKeep
-        case failed
-    }
-
-    /// Move the recorded image aside so restore and cleanup cannot unlink
-    /// it. A missing or replaced image has nothing to keep. A move that
-    /// could not finish fails the abandon, which never falls back to
-    /// deleting the work.
-    private static func retainUnpublishedImage(_ identity: WorkspaceDurableIdentity) -> UnpublishedImage {
-        guard let imagePath = identity.imagePath else { return .nothingToKeep }
-        switch retainRejectedImage(imagePath, device: identity.imageDevice, inode: identity.imageInode) {
-        case .retained(let path):
-            return .kept(path)
-        case .notOurs:
-            return .nothingToKeep
-        case .stopped, .left:
-            return .failed
-        }
     }
 
     /// Serialize creation for `canonicalPath` and recover an orphan first.
@@ -580,7 +504,7 @@ extension WorkspaceRecovery {
             return block(workspace, reason: .ambiguousOwnership, log: lifecycleLog, write: true)
         }
         guard savedTreeRelationship(original: workspace.originalPath, identity: identity),
-            workspace.protectedPath == workspace.originalPath
+            workspace.protectedPath == protectedPath(workspace.originalPath, identity: identity)
         else {
             return block(workspace, reason: .ambiguousSavedTree, log: lifecycleLog, write: true)
         }
@@ -600,35 +524,11 @@ extension WorkspaceRecovery {
         }
         if fault == .afterChildTeardown { return .interrupted(.afterChildTeardown) }
 
-        switch advance(.publish, workspace, identity: identity, log: lifecycleLog, progress: &progress) {
-        case .done:
-            break
-        case .blocked(let reason):
-            return block(workspace, reason: reason, log: lifecycleLog, write: true)
-        case .failed:
-            return .failed
+        if let outcome = giveBack(
+            workspace, identity: identity, log: lifecycleLog, progress: &progress, fault: fault)
+        {
+            return outcome
         }
-        if fault == .afterPublish { return .interrupted(.afterPublish) }
-
-        switch advance(.detach, workspace, identity: identity, log: lifecycleLog, progress: &progress) {
-        case .done:
-            break
-        case .blocked(let reason):
-            return block(workspace, reason: reason, log: lifecycleLog, write: true)
-        case .failed:
-            return .failed
-        }
-        if fault == .afterUnmount { return .interrupted(.afterUnmount) }
-
-        switch advance(.restore, workspace, identity: identity, log: lifecycleLog, progress: &progress) {
-        case .done:
-            break
-        case .blocked(let reason):
-            return block(workspace, reason: reason, log: lifecycleLog, write: true)
-        case .failed:
-            return .failed
-        }
-        if fault == .afterOriginalRestoration { return .interrupted(.afterOriginalRestoration) }
         guard cleanupOwnedFiles(identity) else { return .failed }
         if fault == .beforeTerminalAppend { return .interrupted(.beforeTerminalAppend) }
         guard mark(.recoveryCompleted, workspace, log: lifecycleLog, progress: &progress) else { return .failed }
@@ -636,7 +536,7 @@ extension WorkspaceRecovery {
         return .recovered(workspace.id)
     }
 
-    private enum Step {
+    enum Step: Equatable {
         case done
         case blocked(WorkspaceRecoveryBlock.Reason)
         case failed
@@ -678,88 +578,6 @@ extension WorkspaceRecovery {
         guard mark(.childTeardownCompleted, workspace, log: log, progress: &progress) else { return .failed }
         return .done
     }
-
-    /// Completeness check → one mount observation → pure decision → act → mark.
-    ///
-    /// The observation stays immediately before the action it guards, and the
-    /// step's completion is recorded only after that action succeeds.
-    private static func advance(
-        _ step: WorkspaceSessionLifecycle.TeardownStep,
-        _ workspace: WorkspaceReconstruction,
-        identity: WorkspaceDurableIdentity,
-        log: URL,
-        progress: inout Set<WorkspaceLifecycleRecord.Kind>
-    ) -> Step {
-        if WorkspaceSessionLifecycle.isComplete(step, progress: progress) {
-            return .done
-        }
-        let observation = workspaceMountObservation(identity: identity, project: workspace.originalPath)
-        switch WorkspaceRecoveryPlan.decide(step: step, progress: progress, observation: observation) {
-        case .done:
-            return .done
-        case .blocked(let reason):
-            return .blocked(reason)
-        case .failed:
-            return .failed
-        case .markComplete:
-            break
-        case .act(let action):
-            let outcome = execute(action, workspace, identity: identity)
-            guard case .done = outcome else { return outcome }
-        }
-        guard mark(WorkspaceRecoveryPlan.completion(of: step), workspace, log: log, progress: &progress) else {
-            return .failed
-        }
-        return .done
-    }
-
-    /// Performs one admitted recovery action; `.done` means it succeeded.
-    private static func execute(
-        _ action: RecoveryAction,
-        _ workspace: WorkspaceReconstruction,
-        identity: WorkspaceDurableIdentity
-    ) -> Step {
-        #if os(macOS)
-        switch action {
-        case .publishOwnedMount:
-            guard let boundary = reattached(workspace, identity: identity) else { return .failed }
-            guard case .success = boundary.preflightPublish() else { return .blocked(.publicationConflict) }
-            guard case .success = boundary.publishPreservingMount() else { return .failed }
-        case .detachOwnedMount:
-            guard let boundary = reattached(workspace, identity: identity),
-                case .success = boundary.detachOwnedMount()
-            else { return .failed }
-        case .removeOwnedImage:
-            guard removeOwnedFile(
-                path: identity.imagePath,
-                device: identity.imageDevice,
-                inode: identity.imageInode
-            ) else { return .failed }
-        case .restoreHiddenOriginal:
-            guard case .success = WorkspaceInodeBoundary.restoreHiddenOriginal(
-                project: workspace.originalPath,
-                identity: identity
-            ) else { return .failed }
-        }
-        return .done
-        #else
-        // Each of these is about a mount, and Linux has none.
-        return .failed
-        #endif
-    }
-
-    #if os(macOS)
-    /// The workspace's volume, taken up again where its host left it.
-    private static func reattached(
-        _ workspace: WorkspaceReconstruction, identity: WorkspaceDurableIdentity
-    ) -> WorkspaceInodeBoundary? {
-        guard case .success(let snapshot) = loadSnapshot(identity),
-            case .success(let boundary) = WorkspaceInodeBoundary.reattach(
-                project: workspace.originalPath, identity: identity, snapshot: snapshot)
-        else { return nil }
-        return boundary
-    }
-    #endif
 
     private static func cleanupOwnedFiles(_ identity: WorkspaceDurableIdentity) -> Bool {
         let image = removeOwnedFile(
@@ -830,7 +648,7 @@ extension WorkspaceRecovery {
         busyRecoveryBegan(workspace) ? .recoveryInProgress(workspace.id) : .liveOwner(workspace.id)
     }
 
-    private static func block(
+    static func block(
         _ workspace: WorkspaceReconstruction,
         reason: WorkspaceRecoveryBlock.Reason,
         log: URL,
@@ -855,7 +673,7 @@ extension WorkspaceRecovery {
     }
 
     @discardableResult
-    private static func mark(
+    static func mark(
         _ kind: WorkspaceLifecycleRecord.Kind,
         _ workspace: WorkspaceReconstruction,
         log: URL,
@@ -970,7 +788,7 @@ extension WorkspaceRecovery {
             let matching = reconstruct(read.records).filter { sameProject($0.originalPath, canonicalPath) }
             let open = matching.filter { $0.phase != .closed }
             if open.count > 1 { return .corrupt }
-            if let workspace = open.first { return .workspace(workspace) }
+            if let workspace = open.first { return .workspace(onTodaysDisks(workspace)) }
             if read.tornTrailing { return .torn }
             return .clean
         }
@@ -992,105 +810,7 @@ extension WorkspaceRecovery {
         WorkspaceSessionLifecycle.reconstruct(records)
     }
 
-    private static func savedTreeRelationship(
-        original: String,
-        identity: WorkspaceDurableIdentity
-    ) -> Bool {
-        let parent = (original as NSString).deletingLastPathComponent
-        let savedParent = (identity.savedPath as NSString).deletingLastPathComponent
-        let savedName = (identity.savedPath as NSString).lastPathComponent
-        let quarantineParent = (identity.quarantinePath as NSString).deletingLastPathComponent
-        let quarantineName = (identity.quarantinePath as NSString).lastPathComponent
-        return parent == savedParent
-            && parent == quarantineParent
-            && savedName.hasPrefix(".rv-saved-")
-            && quarantineName.hasPrefix(".rv-quarantine-")
-            && identity.savedPath != original
-            && identity.quarantinePath != original
-            && identity.savedPath != identity.quarantinePath
-    }
-
-    private static func identityUsable(_ identity: WorkspaceDurableIdentity) -> Bool {
-        identity.savedPath.hasPrefix("/")
-            && identity.lockPath.hasPrefix("/")
-            && identity.snapshotPath.hasPrefix("/")
-            && identity.disk.hasPrefix("/dev/")
-            && identity.mountSource.isEmpty == false
-            && identity.volumeDevice != 0
-            && identity.ownerToken.uuidString.isEmpty == false
-    }
-
-    private static func workspaceMountObservation(
-        identity: WorkspaceDurableIdentity,
-        project: String
-    ) -> WorkspaceMountObservation {
-        RVIsolationMount.observe(
-            project: project,
-            savedPath: identity.savedPath,
-            savedDevice: identity.savedDevice,
-            savedInode: identity.savedInode,
-            volumeDevice: identity.volumeDevice,
-            mountSource: identity.mountSource
-        )
-    }
-
-    static func writeSnapshot(
-        _ snapshot: [String: WorkspaceInodeStamp],
-        to url: URL
-    ) -> Result<(device: UInt64, inode: UInt64), IsolationApplyError> {
-        let entries = snapshot.keys.sorted().map { path in
-            let stamp = snapshot[path]
-            return SnapshotFile.Entry(
-                path: path,
-                device: stamp?.device ?? 0,
-                inode: stamp?.inode ?? 0,
-                linkCount: stamp?.linkCount ?? 0,
-                kind: kindName(stamp?.kind)
-            )
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(SnapshotFile(entries: entries)) else {
-            return .failure(.sessionRecordFailed)
-        }
-        return writeExclusiveFile(data, to: url)
-    }
-
-    private static func loadSnapshot(
-        _ identity: WorkspaceDurableIdentity
-    ) -> Result<[String: WorkspaceInodeStamp], IsolationApplyError> {
-        switch diskImageObservePath(identity.snapshotPath) {
-        case .stopped, .missing:
-            return .failure(.workspaceInodeBoundaryFailed)
-        case .value(let snapshot):
-            guard snapshot.device == identity.snapshotDevice,
-                snapshot.inode == identity.snapshotInode,
-                (snapshot.mode & S_IFMT) == S_IFREG
-            else {
-                return .failure(.workspaceInodeBoundaryFailed)
-            }
-        }
-        guard let data = diskImageReadWholeFileWithinCopyClock(identity.snapshotPath),
-            let file = try? JSONDecoder().decode(SnapshotFile.self, from: data)
-        else {
-            return .failure(.workspaceInodeBoundaryFailed)
-        }
-        var snapshot: [String: WorkspaceInodeStamp] = [:]
-        for entry in file.entries {
-            guard let kind = kind(entry.kind), snapshot[entry.path] == nil else {
-                return .failure(.workspaceInodeBoundaryFailed)
-            }
-            snapshot[entry.path] = WorkspaceInodeStamp(
-                device: entry.device,
-                inode: entry.inode,
-                linkCount: entry.linkCount,
-                kind: kind
-            )
-        }
-        return .success(snapshot)
-    }
-
-    private static func removeOwnedFile(path: String?, device: UInt64?, inode: UInt64?) -> Bool {
+    static func removeOwnedFile(path: String?, device: UInt64?, inode: UInt64?) -> Bool {
         guard let path, let device, let inode else { return true }
         return diskImageRemoveOwnedRegular(path: path, device: device, inode: inode)
     }
@@ -1151,122 +871,6 @@ extension WorkspaceRecovery {
             close(parent)
         }
         return .success((device: UInt64(status.st_dev), inode: UInt64(status.st_ino)))
-    }
-
-    private struct SnapshotFile: Codable {
-        struct Entry: Codable {
-            var path: String
-            var device: UInt64
-            var inode: UInt64
-            var linkCount: UInt64
-            var kind: String
-        }
-
-        var entries: [Entry]
-    }
-
-    private static func kindName(_ kind: WorkspaceInodeStamp.Kind?) -> String {
-        switch kind {
-        case .directory:
-            return "directory"
-        case .regular:
-            return "regular"
-        case .symlink:
-            return "symlink"
-        case nil:
-            return ""
-        }
-    }
-
-    private static func kind(_ name: String) -> WorkspaceInodeStamp.Kind? {
-        switch name {
-        case "directory":
-            return .directory
-        case "regular":
-            return .regular
-        case "symlink":
-            return .symlink
-        default:
-            return nil
-        }
-    }
-}
-
-enum RVIsolationMount {
-    static func observe(
-        project: String,
-        savedPath: String,
-        savedDevice: UInt64,
-        savedInode: UInt64,
-        volumeDevice: UInt64,
-        mountSource: String
-    ) -> WorkspaceMountObservation {
-        let savedRead = diskImageObservePath(savedPath)
-        let projectRead = diskImageObservePath(project)
-        if case .stopped = savedRead { return .ambiguous }
-        if case .stopped = projectRead { return .ambiguous }
-        let saved = workspaceIdentity(savedRead)
-        let projectIdentity = workspaceIdentity(projectRead)
-        let facts = workspaceMountFacts(project)
-        let savedMatches = saved?.device == savedDevice && saved?.inode == savedInode && saved?.isDirectory == true
-        let projectIsSaved = projectIdentity?.device == savedDevice
-            && projectIdentity?.inode == savedInode
-            && projectIdentity?.isDirectory == true
-        let ownedDevice = projectIdentity?.device == volumeDevice
-        let ownedSource = facts?.source == mountSource
-        guard let projectCanonical = canonicalPathOrRaw(project) else { return .ambiguous }
-        let pointCanonical: String?
-        if let facts {
-            guard let point = canonicalPathOrRaw(facts.point) else { return .ambiguous }
-            pointCanonical = point
-        } else {
-            pointCanonical = nil
-        }
-        let mountedHere = pointCanonical == projectCanonical
-        if ownedDevice && ownedSource {
-            return savedMatches ? .ownedMount : .savedTreeMismatch
-        }
-        // On the volume device but mount facts unavailable (clock-skipped
-        // statfs): the mount may still be ours. Calling it missing would
-        // mark mount cleanup complete without detaching.
-        if ownedDevice && facts == nil {
-            return .ambiguous
-        }
-        if mountedHere {
-            return .unrelatedMount
-        }
-        if projectIsSaved && saved == nil {
-            return .originalRestored
-        }
-        if savedMatches {
-            return .missingMount
-        }
-        if saved != nil {
-            return .savedTreeMismatch
-        }
-        return .ambiguous
-    }
-}
-
-private func workspaceIdentity(_ observation: DiskImagePathObservation) -> WorkspacePathIdentity? {
-    guard case let .value(snapshot) = observation else { return nil }
-    return WorkspacePathIdentity(
-        device: snapshot.device,
-        inode: snapshot.inode,
-        isDirectory: (snapshot.mode & S_IFMT) == S_IFDIR
-    )
-}
-
-/// `.stopped` is nil so the caller does not treat an unfinished `realpath`
-/// as the raw path. A finished failure keeps the raw path.
-private func canonicalPathOrRaw(_ path: String) -> String? {
-    switch posixRealpathRead(path) {
-    case .stopped:
-        return nil
-    case .path(let resolved):
-        return resolved
-    case .unresolved:
-        return path
     }
 }
 #endif

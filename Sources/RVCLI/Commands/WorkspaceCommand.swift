@@ -875,9 +875,9 @@ enum WorkspaceCommandRun {
         if report.truncated {
             emitted.append("truncated")
         }
-        if let image = report.retainedImage {
-            emitted.append(contentsOf: retainedImageLines(image))
-        }
+        if let image = report.retainedImage { emitted += retainedImageLines(image) }
+        let earlier = report.earlierVersions.map(DisplayedText.field)
+        emitted += [earlier].compactMap(\.self).map { "earlier versions of files you changed since: \($0)" }
         return emitted.joined(separator: "\n")
     }
 

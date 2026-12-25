@@ -1857,7 +1857,7 @@ final class WorkspaceSessionSupervisor: Sendable {
                 recordedAt: Date(),
                 processGroup: Int64(fact.pgid.rawValue),
                 processStartSeconds: fact.startSeconds,
-                processStartMicroseconds: fact.startMicroseconds
+                processStartMicroseconds: fact.startMicroseconds, processBoot: HostBoot.id
             )
         )
         if case .failure(let error) = recorded {
