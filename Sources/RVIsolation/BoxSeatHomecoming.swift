@@ -40,8 +40,11 @@ package enum BoxSeatHomecoming {
         guard BoxAgentSeat.isSeatName(seat), branch == "rv/\(seat)" || branch.hasPrefix("rv/\(seat)-"),
             repository.hasPrefix("/"), bundle.hasPrefix("/")
         else { return nil }
+        // `url.<base>.insteadOf` in your git settings can rewrite any path,
+        // the bundle's too. git takes the longest match: this one, the whole
+        // path, rewrites it to itself.
         return safeConfig(repository) + [
-            "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+            "-c", "url.\(bundle).insteadOf=\(bundle)", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
             "--no-auto-gc", "--", bundle, "\(BoxSeatExport.homeRef(seat: seat)):refs/heads/\(branch)",
         ]
     }
@@ -112,7 +115,8 @@ package enum BoxSeatHomecoming {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         var environment = ProcessInfo.processInfo.environment
-        // No prompt, no pager, no system or global config redirecting refs.
+        // No prompt and no system config. Your global one is read (it may name
+        // the repository as a `safe.directory`); see `fetchArguments`.
         environment["GIT_TERMINAL_PROMPT"] = "0"
         environment["GIT_CONFIG_NOSYSTEM"] = "1"
         environment.removeValue(forKey: "GIT_DIR")

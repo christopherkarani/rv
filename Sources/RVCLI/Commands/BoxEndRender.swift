@@ -181,14 +181,24 @@ enum BoxEndRender {
         return text + "  \(Glyph.next.rawValue) rv box done\n"
     }
 
-    /// The words for an ending that did not land.
+    /// Where a landing that stopped partway left what it took out of the box.
+    static func setAside(_ trash: BoxTrashEntry?) -> String {
+        trash.map { "  What rv set aside is in \(DisplayedText.field($0.path)).\n" } ?? ""
+    }
+
+    /// The words for an ending that did not land. An agent still running has
+    /// its own words; here only what was set aside before it started.
     static func failure(_ outcome: BoxLanding.Outcome, project: String) -> String? {
         switch outcome {
-        case .landed, .stillRunning: return nil
+        case .landed: return nil
+        case .stillRunning(_, let trash): return trash.map(setAside)
         case .busy: return busy
         case .blocked(let paths): return BoxDoneRender.blocked(paths)
-        case .replaced(let names): return BoxDoneRender.replaced(names)
-        case .unreadable(let path): return BoxDoneRender.unreadable(path)
+        case .replaced(let names, let trash): return BoxDoneRender.replaced(names) + setAside(trash)
+        case .unreadable(let path, let trash):
+            guard let trash else { return BoxDoneRender.unreadable(path) }
+            return "\(Glyph.stopped.rawValue) rv can't read \(DisplayedText.field(path)) to land the box, so it stays open.\n"
+                + setAside(trash) + "  \(Glyph.next.rawValue) rv doctor\n"
         case .tooLarge: return BoxDoneRender.tooLarge
         case .notTheBox: return BoxDoneRender.notTheBox(project)
         case .applyFailed(let path, let trash): return applyFailed(path, trash: trash)

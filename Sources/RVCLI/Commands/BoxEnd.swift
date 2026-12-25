@@ -100,6 +100,7 @@ enum BoxEnd {
                 agent: session.agent, seconds: elapsed,
                 others: others(session.project, client: client, configDirectory: configDirectory, roster: roster),
                 resume: resume, ink: ink))
+            if let text = BoxEndRender.failure(outcome, project: session.project) { write(text) }
         case .busy where WorkspaceHosts.inspect(project: session.project) == .absent,
             .notTheBox where WorkspaceHosts.inspect(project: session.project) == .absent:
             write(landedElsewhere(session, configDirectory: configDirectory, resume: resume, ink: ink))
@@ -206,6 +207,7 @@ enum BoxEnd {
             write(BoxEndRender.receipt(receipt, ink: ink))
         case .stillRunning:
             write(BoxEndRender.stillStarting(ink))
+            if let text = BoxEndRender.failure(landed.outcome, project: project) { write(text) }
             throw ExitCode(1)
         case let other:
             if WorkspaceHosts.inspect(project: project) == .absent {

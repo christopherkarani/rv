@@ -32,6 +32,19 @@ struct BoxEndRenderTests {
             """)
     }
 
+    @Test("a landing that stopped partway says where it put what it held")
+    func setAside() {
+        let trash = BoxTrashEntry(path: "/config/box-trash/1", trashedAt: Self.start)
+        let line = "What rv set aside is in /config/box-trash/1."
+        for outcome: BoxLanding.Outcome in [
+            .stillRunning(1, trash: trash), .replaced(["a"], trash: trash), .unreadable("/p", trash: trash),
+        ] {
+            #expect(BoxEndRender.failure(outcome, project: "/p")?.contains(line) == true, "\(outcome)")
+        }
+        #expect(BoxEndRender.failure(.stillRunning(1, trash: nil), project: "/p") == nil)
+        #expect(BoxEndRender.failure(.replaced(["a"], trash: nil), project: "/p")?.contains("set aside is in") == false)
+    }
+
     @Test("nothing changed is one line")
     func nothingChanged() {
         let text = BoxEndRender.receipt(.init(

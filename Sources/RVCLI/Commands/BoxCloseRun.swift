@@ -374,8 +374,9 @@ enum BoxCloseRun {
         switch landed.outcome {
         case .landed(let record, _):
             return .landed(files: record.files, stopped: stopped, memoryMiB: memory)
-        case .stillRunning:
-            return .failed("an agent is still starting · try again")
+        case .stillRunning(_, let trash):
+            return .failed("an agent is still starting · try again"
+                + (trash.map { " · set aside: \(DisplayedText.field($0.path))" } ?? ""))
         default:
             // Its own helper may have landed it in the meantime.
             if WorkspaceHosts.inspect(project: project) == .absent {
