@@ -207,7 +207,7 @@ struct BoxReviewRoundTwoTests {
         let box = base.appendingPathComponent("box")
         try BoxReviewFixesTests.put(box, "a.txt", "v0\n")
         let layout = try Self.layout(base)
-        try FileManager.default.createDirectory(atPath: layout.directory, withIntermediateDirectories: true)
+        // The project's first box: its VM has no folder yet.
         BoxVMHomecoming.recordFirstCopy(layout: layout, boxRoot: box.path)
         // A Mac edit reaches the box volume; the next launch records it.
         try BoxReviewFixesTests.put(box, "a.txt", "v1 longer\n", touchLater: true)

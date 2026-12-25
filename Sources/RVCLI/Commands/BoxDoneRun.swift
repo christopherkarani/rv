@@ -63,7 +63,7 @@ enum BoxDoneRun {
         guard let configDirectory else { try BoxRun.refuse(BoxPlan.noHome) }
         let machine = BoxDoneMachine(
             source: source,
-            boxRoot: endpoint.canonicalPath,
+            boxRoot: source.boxRoot,
             // A runtime rv can't list counts as running: nothing closes
             // over one it can't see.
             running: { () -> Int in

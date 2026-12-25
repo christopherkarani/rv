@@ -149,6 +149,8 @@ final class WorkspaceSessionSupervisor: Sendable {
     /// it nil; wiring tests use it to capture proxies that never register
     /// (retired children). Boxed: the spawn path reads it off the test thread.
     private let egressConstructionHookBox = Mutex<(@Sendable (EgressProxy) -> Void)?>(nil)
+    /// Test seam: runs in place of the VM helper. Nil in production.
+    let boxHelperBox = Mutex<String?>(nil)
     /// Caps every runtime and admission one-shot of this workspace starts
     /// with. The host sets them from `runtime-resources.json` before it
     /// serves a launch; until then the defaults apply.
@@ -208,21 +210,6 @@ final class WorkspaceSessionSupervisor: Sendable {
         self.reviewQueue = reviewConfigDirectory.map(NetworkReviewQueue.init(configDirectory:))
         self.boxConfigDirectory = reviewConfigDirectory
         self.denialRecorder = denialRecorder
-    }
-
-
-    /// Open a protected workspace at `workspace`.
-    ///
-    /// On failure the workspace is not active. Linux refuses before a mount.
-    /// The workspace host process is the only production caller.
-    static func open(
-        _ workspace: WorkingDirectory
-    ) -> Result<WorkspaceSessionSupervisor, WorkspaceSessionError> {
-        #if os(macOS)
-        return open(workspace, lifecycleLog: .production)
-        #else
-        return .failure(.apply(.containedGuaranteesUnsupported))
-        #endif
     }
 
     static func open(
@@ -1298,7 +1285,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         }
         return establishRuntime(
             spec,
-            expecting: protected.rawValue,
+            expecting: original.rawValue,
             context: LaunchContext(
                 sessionStore: sessionStore, admission: admission, tracking: .listed(limit: runningLimit))
         )
@@ -1718,7 +1705,9 @@ final class WorkspaceSessionSupervisor: Sendable {
                 egressPort: runtimeEgress.port,
                 egressCredential: runtimeEgress.credential,
                 gatewayPort: lease.placeholders.isEmpty ? nil : secretBroker?.gatewayPort,
-                keychain: keychain
+                keychain: keychain,
+                configuration: boxConfigDirectory,
+                helper: boxHelperBox.withLock { $0 }
             )
             switch spawnSeatbeltProcess(
                 spec, bindings: bindings, boundary: boundary, started: session, admission: context.admission

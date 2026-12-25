@@ -125,10 +125,35 @@ public enum MicroVMHelper {
     /// `~/.config/rv/microvm` (kernel, init filesystem, image cache) or
     /// `~/.config/rv/macvm` (prepared macOS images, per-run clones).
     public static func stateRoot(home: String, guest: MicroVMGuest = .linux) -> String {
+        stateRoot(configuration: "\(home)/.config/rv", guest: guest)
+    }
+
+    /// The same under another rv configuration folder.
+    static func stateRoot(configuration: String, guest: MicroVMGuest) -> String {
         switch guest {
-        case .linux: "\(home)/.config/rv/microvm"
-        case .macOS: "\(home)/.config/rv/macvm"
+        case .linux: "\(configuration)/microvm"
+        case .macOS: "\(configuration)/macvm"
         }
+    }
+
+    /// The state root of a session whose rv folder is `session`. On Linux
+    /// that is where it is, whatever HOME says.
+    static func stateRoot(session: URL?, home: String, guest: MicroVMGuest) -> String {
+        #if os(Linux)
+        if let session { return stateRoot(configuration: session.path, guest: guest) }
+        #endif
+        return stateRoot(home: home, guest: guest)
+    }
+
+    /// Why this command can't have a VM here. On Linux only the agents of
+    /// rv's own image do.
+    static func refusal(isBoxSeat: Bool) -> IsolationApplyError? {
+        #if os(Linux)
+        guard isBoxSeat else {
+            return .resourceStagingFailed("this command (on Linux a box runs only the agents in rv's image)")
+        }
+        #endif
+        return nil
     }
 
     /// An empty system folder no rv helper is installed under: the
@@ -137,12 +162,15 @@ public enum MicroVMHelper {
 
     /// Same rules as `rv-pty-claim`: next to the running binary or in a
     /// build tree, never an environment override, never in the workspace.
-    /// Always nil off macOS: the VM backends need a macOS host.
+    /// Nil on Linux while a box can't run there, and always for macOS guests.
     public static func locate(workspace: String, guest: MicroVMGuest = .linux) -> String? {
-        #if os(macOS)
-        resolvedHelperPath(named: executableName(for: guest), workspace: workspace)
+        #if os(Linux)
+        guard guest == .linux, LinuxBoxSupport.isOpen(.workspaceRun) else { return nil }
+        #endif
+        #if os(macOS) || os(Linux)
+        return resolvedHelperPath(named: executableName(for: guest), workspace: workspace)
         #else
-        nil
+        return nil
         #endif
     }
 }
@@ -249,6 +277,8 @@ struct MicroVMSpawnCommand: Equatable {
 /// `gatewayPort` (rv's secret gateway, which gh in the box reaches through
 /// ``BoxGitHubRelay``; passed only when it is also relayed). `addons`
 /// (``BoxAddons``) are attached on a box seat only, and raise its memory.
+/// `source` is the folder a box's files come from where it is not the
+/// workspace itself (Linux, `WorkspaceBoundary.boxRoot`).
 func microVMSpawnCommand(
     helper: String,
     claim: (path: String, slave: String)?,
@@ -260,7 +290,8 @@ func microVMSpawnCommand(
     command: IsolatedCommand,
     homeStage: String? = nil,
     gatewayPort: Int? = nil,
-    addons: [BoxAgentImage.Addon] = []
+    addons: [BoxAgentImage.Addon] = [],
+    source: String? = nil
 ) -> MicroVMSpawnCommand {
     var arguments: [String] = []
     let path: String
@@ -285,6 +316,7 @@ func microVMSpawnCommand(
     }
     if let seat {
         arguments += ["--box-id", seat.id.rawValue, "--box-agent", seat.agent]
+        if let source { arguments += ["--source", source] }
         if let homeStage, BoxHomeStage.isToken(homeStage) { arguments += ["--box-home-stage", homeStage] }
         if let gatewayPort, relayPorts.contains(gatewayPort) { arguments += ["--gateway-port", String(gatewayPort)] }
         for mount in BoxAddons.mounts(attached) { arguments += ["--addon", mount.argument] }

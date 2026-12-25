@@ -42,12 +42,12 @@ extension BoxAgentLaunchStaging {
 
 extension BoxAgentLaunchStaging {
     /// The box seat's launch of `agent`: records the VM's first copy of
-    /// the box volume, starts the project's Mac-only MCP bridge when one is
+    /// the box volume (`boxRoot`), starts the project's Mac-only MCP bridge when one is
     /// needed, and stages the guest home. The stage token (nil when nothing
     /// was staged) and the bridge, whose port the VM must relay.
     static func stageBoxSeat(
         agent: BoxAgentLogin, lease: [(name: String, value: String)], layout: BoxProjectVMLayout,
-        workspace: String, hostHome: String, egressPort: Int? = nil, gatewayPort: Int? = nil
+        workspace: String, boxRoot: String, hostHome: String, egressPort: Int? = nil, gatewayPort: Int? = nil
     ) -> (homeStage: String?, mcpBridge: BoxMCPBridge.Endpoint?) {
         // The VM copies this box volume on its first boot: what it copies
         // is the baseline its edits come home against. Every later boot
@@ -55,9 +55,9 @@ extension BoxAgentLaunchStaging {
         // the box volume as found here the baseline again (the holder
         // promotes this record when it boots).
         if BoxVMHomecoming.isSeeded(layout: layout) == false {
-            BoxVMHomecoming.recordFirstCopy(layout: layout, boxRoot: workspace)
+            BoxVMHomecoming.recordFirstCopy(layout: layout, boxRoot: boxRoot)
         } else {
-            BoxVMHomecoming.recordNextBaseline(layout: layout, boxRoot: workspace)
+            BoxVMHomecoming.recordNextBaseline(layout: layout, boxRoot: boxRoot)
         }
         // Every agent's Mac-only servers: their stand-ins go into the
         // staged home (Claude's in a file its command line names).

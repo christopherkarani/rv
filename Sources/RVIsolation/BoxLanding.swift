@@ -22,7 +22,7 @@ import Foundation
 public struct BoxLandingMachine {
     /// The box's two trees, when it started, and what rv recorded then.
     public var source: BoxHomecomingSource
-    /// The project path, where the box volume is mounted.
+    /// The folder with the box's files (`BoxHomecomingSource.boxRoot`).
     public var boxRoot: String
     public var trash: BoxTrash
     public var log: BoxLandingLog
@@ -127,14 +127,14 @@ public enum BoxLanding {
         }
         if review.blocked.isEmpty == false { return .blocked(review.blocked) }
         if review.replaced.isEmpty == false { return .replaced(review.replaced) }
-        let split = BoxRunOnMac.separate(review, savedRoot: machine.source.savedRoot, boxRoot: machine.boxRoot)
+        let split = BoxRunOnMac.separate(review, source: machine.source, boxRoot: machine.boxRoot)
         let letIn = split.holds.isEmpty ? [] : machine.letIn(split.holds)
         let held = split.holds.map(\.relative).filter { letIn.contains($0) == false }
         let choice: BoxHomeChoice = held.isEmpty
             ? .keepAll : .keep(Set(split.review.items.map(\.id)).subtracting(held))
         let landing = BoxLandingManifest.of(split.review, choice: choice)
         machine.step(.bringingHome(files: landing.files, added: landing.lines.added, removed: landing.lines.removed))
-        guard case .success(let yoursBefore) = BoxHomecomingScan.state(machine.source.savedRoot) else {
+        guard case .success(let yoursBefore) = machine.source.state() else {
             return .unreadable(machine.source.savedRoot)
         }
         let now = machine.now()
@@ -157,16 +157,10 @@ public enum BoxLanding {
         // replaced or edited outside the box, keeps it open.
         let late = machine.stillRunning()
         if late > 0 { return .stillRunning(late) }
-        if let snapshot = machine.source.snapshot,
-            case .success(let names) = BoxHomecomingScan.replaced(savedRoot: machine.source.savedRoot, snapshot: snapshot),
-            names.isEmpty == false
-        {
-            return .replaced(names)
-        }
-        guard case .success(let yoursNow) = BoxHomecomingScan.state(machine.source.savedRoot) else {
+        if case .success(let names) = machine.source.replaced(), names.isEmpty == false { return .replaced(names) }
+        guard case .success(let edited) = machine.source.edited(since: yoursBefore, boxRoot: machine.boxRoot) else {
             return .unreadable(machine.source.savedRoot)
         }
-        let edited = yoursNow.changed(since: yoursBefore)
         if edited.isEmpty == false { return .editedWhileLanding(edited, trash: trash) }
         machine.step(.closing)
         if let refused = machine.close() { return .closeRefused(refused, trash: trash) }
@@ -195,10 +189,7 @@ public enum BoxLanding {
     }
 
     private static func scan(_ machine: BoxLandingMachine) -> Scanned {
-        switch BoxHomecomingScan.review(
-            savedRoot: machine.source.savedRoot, boxRoot: machine.boxRoot,
-            startedAt: machine.source.startedAt, snapshot: machine.source.snapshot)
-        {
+        switch machine.source.review(boxRoot: machine.boxRoot) {
         case .failure(.unreadable(let path)): return .stop(.unreadable(path))
         case .failure(.tooLarge): return .stop(.tooLarge)
         case .success(let review): return .review(review)

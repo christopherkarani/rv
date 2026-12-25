@@ -132,7 +132,7 @@ enum WorkspaceHostSelfEnd {
             return .stuck
         }
         let machine = BoxLandingMachine(
-            source: source, boxRoot: project, trash: BoxTrash(configDirectory: configDirectory), log: log,
+            source: source, boxRoot: source.boxRoot, trash: BoxTrash(configDirectory: configDirectory), log: log,
             agent: nil, by: .rv, now: Date.init,
             stillRunning: {
                 let running = supervisor.runtimeFacts().filter(\.running).count

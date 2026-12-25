@@ -77,7 +77,7 @@ enum BoxEnd {
             return
         }
         let outcome = land(
-            source: source, boxRoot: endpoint.canonicalPath, client: client, agent: session.agent,
+            source: source, client: client, agent: session.agent,
             configDirectory: configDirectory, memoryMiB: session.memoryMiB, tokens: session.resume?.tokens,
             askAtTerminal: atTerminal)
         show(outcome.outcome, session: session, folded: outcome.folded, configDirectory: configDirectory,
@@ -193,7 +193,7 @@ enum BoxEnd {
             throw ExitCode(1)
         }
         let landed = land(
-            source: source, boxRoot: endpoint.canonicalPath, client: client, agent: nil,
+            source: source, client: client, agent: nil,
             configDirectory: configDirectory, memoryMiB: memory, tokens: nil, askAtTerminal: atTerminal)
         switch landed.outcome {
         case .landed(var record, _):
@@ -273,7 +273,7 @@ enum BoxEnd {
             }
             let held = BoxVMMemory.inUse(project: box.project)
             let landed = land(
-                source: source, boxRoot: box.endpoint.canonicalPath, client: box.client, agent: nil,
+                source: source, client: box.client, agent: nil,
                 configDirectory: configDirectory, memoryMiB: nil, tokens: nil, askAtTerminal: false, animate: false)
             switch landed.outcome {
             case .landed(let record, _):
@@ -304,13 +304,13 @@ enum BoxEnd {
     /// folded away once the receipt is ready. `folded` says the rows were
     /// shown and removed.
     static func land(
-        source: BoxHomecomingSource, boxRoot: String, client: WorkspaceClient, agent: String?, configDirectory: URL,
+        source: BoxHomecomingSource, client: WorkspaceClient, agent: String?, configDirectory: URL,
         memoryMiB: Int?, tokens: Int?, askAtTerminal: Bool, animate: Bool = true
     ) -> (outcome: BoxLanding.Outcome, folded: Bool) {
         let ink = Ink(palette)
         var rows = StepRows(steps: InkSteps.stdout(palette: palette), show: animate)
         let machine = BoxLandingMachine(
-            source: source, boxRoot: boxRoot, trash: BoxTrash(configDirectory: configDirectory),
+            source: source, boxRoot: source.boxRoot, trash: BoxTrash(configDirectory: configDirectory),
             log: BoxLandingLog(configDirectory: configDirectory), agent: agent, by: .you, now: Date.init,
             stillRunning: {
                 running(client, roster: BoxSharedBox.roster(configDirectory: configDirectory, project: source.project),

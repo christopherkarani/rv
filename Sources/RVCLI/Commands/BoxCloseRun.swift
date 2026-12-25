@@ -369,7 +369,7 @@ enum BoxCloseRun {
             return .failed("rv can't find what it started from · rv doctor")
         }
         let landed = BoxEnd.land(
-            source: source, boxRoot: endpoint.canonicalPath, client: client, agent: nil,
+            source: source, client: client, agent: nil,
             configDirectory: configDirectory, memoryMiB: memory, tokens: nil, askAtTerminal: false, animate: false)
         switch landed.outcome {
         case .landed(let record, _):

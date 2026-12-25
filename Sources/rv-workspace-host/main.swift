@@ -5,73 +5,84 @@
 import Foundation
 import RVDomain
 
-#if os(macOS)
+#if canImport(Darwin)
 import Darwin
 import RVIsolation
 import RVService
+#elseif os(Linux)
+import Glibc
+import RVIsolation
 #endif
 
 @main
 enum WorkspaceHostMain {
-    #if os(macOS)
-    /// The daemon owns its signal mask. `rv` spawns the host from a Swift
-    /// cooperative thread, where SIGTERM/SIGINT arrive blocked, and
-    /// `posix_spawn` inherits the spawner's mask. Without this reset the
-    /// host ignores SIGTERM despite the default disposition, so kill-based
-    /// supervision and crash recovery never trigger.
-    private static func resetHostSignalMask() {
-        var empty = sigset_t()
-        sigemptyset(&empty)
-        _ = pthread_sigmask(SIG_SETMASK, &empty, nil)
-    }
-    #endif
-
     static func main() {
-        #if !os(macOS)
-        FileHandle.standardError.write(
-            Data("rv-workspace-host: \(ContainedRuntimeRefusal.message)\n".utf8)
-        )
-        Foundation.exit(2)
+        #if os(macOS)
+        run { workspace in
+            let bridge = WorkspaceHostBridgeClient()
+            return WorkspaceHostProcess.run(
+                workspace: workspace,
+                admission: HostRuntimeAdmission.configuration(bridge: bridge),
+                principalBridge: { authority in
+                    Task {
+                        do { try await bridge.connect(authority) }
+                        catch { complain("principal bridge unavailable") }
+                    }
+                },
+                prepareBridge: { handler in bridge.setPrepareHandler(handler) },
+                redeemBridge: { handler in bridge.setRedeemHandler(handler) }
+            )
+        }
+        #elseif os(Linux)
+        guard LinuxBoxSupport.isOpen(.workspaceRun) else { refuse() }
+        // rvd has no bridge to a host here yet, so nobody can be asked: what a
+        // runtime asks for is refused, and so is a secret whose rule asks.
+        run { WorkspaceHostProcess.run(workspace: $0, admission: .failClosed) }
         #else
+        refuse()
+        #endif
+    }
+
+    private static func complain(_ text: String) {
+        FileHandle.standardError.write(Data("rv-workspace-host: \(text)\n".utf8))
+    }
+
+    private static func refuse() -> Never {
+        complain(ContainedRuntimeRefusal.message)
+        exit(2)
+    }
+
+    #if os(macOS) || os(Linux)
+    /// Hosts the workspace the command line names, until it closes.
+    private static func run(_ host: (String) -> Int32) -> Never {
         let arguments = Array(CommandLine.arguments.dropFirst())
         guard arguments.count == 2,
             arguments[0] == "--workspace",
             arguments[1].isEmpty == false,
             arguments[1].contains("\0") == false
         else {
-            FileHandle.standardError.write(
-                Data("rv-workspace-host: usage: rv-workspace-host --workspace <path>\n".utf8)
-            )
-            Darwin.exit(WorkspaceHostExit.unsupported)
+            complain("usage: rv-workspace-host --workspace <path>")
+            exit(WorkspaceHostExit.unsupported)
         }
         _ = setsid()
         // The creating terminal may close. A client disconnect must not kill the host.
         // SIGTERM and SIGINT keep the default terminate action so the lock drops
         // and the next start recovers.
-        resetHostSignalMask()
+        resetSignalMask()
         signal(SIGHUP, SIG_IGN)
         signal(SIGPIPE, SIG_IGN)
-        let principalBridge = WorkspaceHostBridgeClient()
-        Darwin.exit(
-            WorkspaceHostProcess.run(
-                workspace: arguments[1],
-                admission: HostRuntimeAdmission.configuration(bridge: principalBridge),
-                principalBridge: { authority in
-                    Task {
-                        do { try await principalBridge.connect(authority) }
-                        catch {
-                            FileHandle.standardError.write(Data("rv-workspace-host: principal bridge unavailable\n".utf8))
-                        }
-                    }
-                },
-                prepareBridge: { handler in
-                    principalBridge.setPrepareHandler(handler)
-                },
-                redeemBridge: { handler in
-                    principalBridge.setRedeemHandler(handler)
-                }
-            )
-        )
-        #endif
+        exit(host(arguments[1]))
     }
+
+    /// The daemon owns its signal mask. `rv` spawns the host from a Swift
+    /// cooperative thread, where SIGTERM/SIGINT arrive blocked, and
+    /// `posix_spawn` inherits the spawner's mask. Without this reset the
+    /// host ignores SIGTERM despite the default disposition, so kill-based
+    /// supervision and crash recovery never trigger.
+    private static func resetSignalMask() {
+        var empty = sigset_t()
+        sigemptyset(&empty)
+        _ = pthread_sigmask(SIG_SETMASK, &empty, nil)
+    }
+    #endif
 }

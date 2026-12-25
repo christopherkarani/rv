@@ -56,7 +56,7 @@ struct ProjectCopyRecovery {
     /// Whether the box's copy is still where it was made.
     var isThere: Bool { open(ProjectCopyBoundary.copyPrefix) != nil }
 
-    private func openProject() -> OwnedDescriptor? {
+    func openProject() -> OwnedDescriptor? {
         OwnedDescriptor(Glibc.open(project, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC))
     }
 
@@ -139,7 +139,7 @@ struct ProjectCopyRecovery {
 
     /// The copy under one of its two names. Nil when the folder there is not
     /// the one rv made.
-    private func open(_ prefix: String) -> OwnedDescriptor? {
+    func open(_ prefix: String) -> OwnedDescriptor? {
         let path = path(prefix)
         guard let open = OwnedDescriptor(Glibc.open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)),
             let info = ProjectTree.info(open.raw), UInt64(info.st_ino) == copy.inode
@@ -154,7 +154,7 @@ struct ProjectCopyRecovery {
 
     /// What both trees held when the box opened, with the numbers their
     /// disks have now.
-    private func baseline(project: UInt64, copy: UInt64) -> [String: ProjectBaseline]? {
+    func baseline(project: UInt64, copy: UInt64) -> [String: ProjectBaseline]? {
         guard let file = OwnedDescriptor(Glibc.open(snapshotPath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)),
             let info = ProjectTree.info(file.raw), info.st_mode & S_IFMT == S_IFREG,
             UInt64(info.st_ino) == snapshotInode,
