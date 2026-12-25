@@ -130,4 +130,9 @@ _rv() {
   esac
 }
 
-compdef _rv rv
+# Autoloaded from fpath, this file is _rv's first call, so it completes too.
+if [ "${funcstack[1]}" = _rv ]; then
+  _rv "$@"
+else
+  compdef _rv rv
+fi
