@@ -32,15 +32,17 @@
  *
  * Third form, for an MCP server (Sources/RVIsolation/landlock_confine.c):
  *   rv-isolation-exec --confine FLOOR [--read PATH]... [--write PATH]...
- *                     [--temp PATH]... [--device PATH]... [--tcp PORT]
- *                     [--listen loopback] [--vsock SOCKET --parent PID]
+ *                     [--temp PATH]... [--device PATH]... [--tcp PORT]...
+ *                     [--listen loopback] [--box NONCE]
+ *                     [--vsock SOCKET --parent PID]
  *                     -- EXECUTABLE ARGV0 [ARG...]
  * closes inherited descriptors, sets NO_NEW_PRIVS, applies the Landlock
  * ruleset the request describes, installs the socket filter
  * (Sources/RVIsolation/socket_filter.c) and execs. Anything that fails
  * exits 125 with a line on stderr and does not exec. A request with a
  * port (--tcp) or a VM's socket (--vsock) does that in a child and stays as the child's connector
- * (Sources/RVIsolation/proxy_connector.c).
+ * (Sources/RVIsolation/proxy_connector.c). A box's (--box) keeps
+ * descriptors 3 to 5, which are rv's ends of its watch; the agent gets none.
  *
  *   rv-isolation-exec --landlock-abi
  * prints the kernel's Landlock ABI (0 when it has none), followed by
@@ -189,13 +191,15 @@ static int rv_start_confined(int argc, char **argv, int channel) {
     int failure;
     int listener = -1;
     int abi = 0;
-    int port = 0;
+    int ports = 0;
     int listens;
     int parent;
     int vsock;
+    int box;
+    const char *nonce;
     const char *socket;
 
-    executable = rv_landlock_confine(argc, argv, &abi, &port);
+    executable = rv_landlock_confine(argc, argv, &abi, &ports);
     listens = rv_landlock_confine_listens(argc, argv);
     if (executable >= 0 && listens < 0) {
         dprintf(STDERR_FILENO, "rv: the agent was not started: --listen needs a --tcp port\n");
@@ -208,7 +212,11 @@ static int rv_start_confined(int argc, char **argv, int channel) {
     if (executable >= 0 && vsock < 0) {
         dprintf(STDERR_FILENO, "%s: --vsock and --parent are malformed\n", rv_confine_subject);
     }
-    if (executable < 0 || vsock < 0 || (port > 0 || vsock > 0) != (channel >= 0) || listens < 0) {
+    box = rv_landlock_confine_box(argc, argv, &nonce);
+    if (executable >= 0 && box < 0) {
+        dprintf(STDERR_FILENO, "%s: --box is malformed, or without --listen loopback\n", rv_confine_subject);
+    }
+    if (executable < 0 || vsock < 0 || box < 0 || (ports > 0 || vsock > 0) != (channel >= 0) || listens < 0) {
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
     }
     /* Plain TCP sockets only where a connector will connect them; Unix
@@ -216,7 +224,7 @@ static int rv_start_confined(int argc, char **argv, int channel) {
      * through the connector only in the agent cage (--listen loopback). */
     /* Signals through the connector where Landlock does not scope them
      * (ABI 6), or where the request asks for it (--signals connector). */
-    if (rv_socket_filter_install(port > 0, vsock == 0 && abi >= 9, listens,
+    if (rv_socket_filter_install(ports > 0, vsock == 0 && abi >= 9, listens,
             (listens || vsock) && (abi < 6 || rv_landlock_confine_signals(argc, argv) == 1), vsock, &listener) != 0) {
         dprintf(STDERR_FILENO, "%s: the socket filter could not be installed: %s\n", rv_confine_subject,
             strerror(errno));
@@ -243,12 +251,17 @@ static int rv_start_confined(int argc, char **argv, int channel) {
     return RV_ISOLATION_EXEC_EXEC_FAILED;
 }
 
+/* No core dump of this process or of what it starts. */
+static int rv_no_core(void) {
+    struct rlimit no_core = {0, 0};
+    return setrlimit(RLIMIT_CORE, &no_core);
+}
+
 /* What Firecracker's cage asks of this process before the fork, and the
  * child inherits: no core dump, sockets made for the owner alone, and an
  * end with the thread that started this. */
 static int rv_prepare_vsock(int parent) {
-    struct rlimit no_core = {0, 0};
-    if (setrlimit(RLIMIT_CORE, &no_core) != 0 || prctl(PR_SET_PDEATHSIG, SIGKILL) != 0) {
+    if (rv_no_core() != 0 || prctl(PR_SET_PDEATHSIG, SIGKILL) != 0) {
         return -1;
     }
     umask(077);
@@ -259,8 +272,7 @@ static int rv_prepare_vsock(int parent) {
 /* A cage with a port or a VM's socket: the program is this process's
  * child, and this process stays outside the cage as its connector
  * (proxy_connector.c). */
-static int rv_run_connected(
-    int argc, char **argv, unsigned short port, int listens, const char *vsock, int parent) {
+static int rv_run_connected(int argc, char **argv, const struct rv_connector_job *job) {
     sigset_t relayed;
     pid_t self = getpid();
     pid_t server;
@@ -269,8 +281,11 @@ static int rv_run_connected(
     int status;
     int null;
 
-    if (vsock != NULL && rv_prepare_vsock(parent) != 0) {
+    if (job->vsock != NULL && rv_prepare_vsock(job->parent) != 0) {
         dprintf(STDERR_FILENO, "%s: the process that asked for it is gone\n", rv_confine_subject);
+        return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
+    }
+    if (job->box != NULL && rv_no_core() != 0) {
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
     }
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, channel) != 0) {
@@ -284,7 +299,7 @@ static int rv_run_connected(
     }
     /* In the agent cage and Firecracker's the connector judges signals by descent from
      * itself; an orphan of the cage must stay its descendant. */
-    if ((listens || vsock != NULL) && prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0) {
+    if ((job->loopback_listen || job->vsock != NULL) && prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0) {
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
     }
     server = fork();
@@ -293,6 +308,11 @@ static int rv_run_connected(
     }
     if (server == 0) {
         close(channel[0]);
+        /* What rv watches a box through is this process's parent's alone. */
+        if (job->box != NULL
+            && syscall(SYS_close_range, RV_CONNECTOR_BOX_FD, RV_CONNECTOR_BOX_LAST_FD, 0u) != 0) {
+            _exit(RV_ISOLATION_EXEC_ESTABLISH_FAILED);
+        }
         /* A server must not outlive the process the gateway holds. */
         if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != self) {
             _exit(RV_ISOLATION_EXEC_ESTABLISH_FAILED);
@@ -311,7 +331,8 @@ static int rv_run_connected(
         dprintf(STDERR_FILENO,
             "%s: this host does not let rv connect a caged %s (reading its sockets: %s). It needs /proc and "
             "kernel.yama.ptrace_scope 0 or 1\n",
-            rv_confine_subject, vsock != NULL ? "VM to its relays" : "server to its allowlist proxy", strerror(errno));
+            rv_confine_subject, job->vsock != NULL ? "VM to its relays" : "server to its allowlist proxy",
+            strerror(errno));
         kill(server, SIGKILL);
         waitpid(server, &status, 0);
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
@@ -319,6 +340,7 @@ static int rv_run_connected(
     /* The server's input and output are its own; this keeps stderr. */
     null = open("/dev/null", O_RDWR | O_CLOEXEC);
     if (null < 0 || dup2(null, STDIN_FILENO) < 0 || dup2(null, STDOUT_FILENO) < 0
+        || (job->box != NULL && rv_connector_tell(job->box) != 0)
         || send(channel[0], "g", 1, MSG_NOSIGNAL) != 1) {
         kill(server, SIGKILL);
         waitpid(server, &status, 0);
@@ -326,26 +348,35 @@ static int rv_run_connected(
     }
     close(null);
     close(channel[0]);
-    return rv_connector_serve(listener, server, port, listens, vsock, parent);
+    return rv_connector_serve(listener, server, job);
 }
 
 static int rv_run_confined(int argc, char **argv) {
-    const char *vsock;
-    int parent;
-    int port;
+    struct rv_connector_job job;
+    int number;
+    int box;
 
+    memset(&job, 0, sizeof(job));
     rv_confine_name_subject(argc, argv);
+    box = rv_landlock_confine_box(argc, argv, &job.box);
+    for (number = RV_CONNECTOR_BOX_FD; box == 1 && number <= RV_CONNECTOR_BOX_LAST_FD; number++) {
+        if (fcntl(number, F_GETFD) < 0) {
+            dprintf(STDERR_FILENO, "%s: rv is not watching it (descriptor %d)\n", rv_confine_subject, number);
+            return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
+        }
+    }
     /* Landlock does not revoke descriptors opened before it. */
-    if (syscall(SYS_close_range, 3u, UINT_MAX, 0u) != 0) {
+    if (syscall(SYS_close_range, box == 1 ? RV_CONNECTOR_BOX_LAST_FD + 1u : 3u, UINT_MAX, 0u) != 0) {
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
     }
-    port = rv_landlock_confine_port(argc, argv);
-    if (port > 0) {
+    job.port_count = rv_landlock_confine_ports(argc, argv, job.ports);
+    if (job.port_count > 0 && box >= 0) {
         /* -1 (malformed): the cage refuses it before anything runs. */
-        return rv_run_connected(argc, argv, (unsigned short)port, rv_landlock_confine_listens(argc, argv) == 1, NULL, 0);
+        job.loopback_listen = rv_landlock_confine_listens(argc, argv) == 1;
+        return rv_run_connected(argc, argv, &job);
     }
-    if (port == 0 && rv_landlock_confine_vsock(argc, argv, &vsock, &parent) == 1) {
-        return rv_run_connected(argc, argv, 0, 0, vsock, parent);
+    if (job.port_count == 0 && rv_landlock_confine_vsock(argc, argv, &job.vsock, &job.parent) == 1) {
+        return rv_run_connected(argc, argv, &job);
     }
     /* A malformed request too: rv_landlock_confine says what is wrong. */
     return rv_start_confined(argc, argv, -1);

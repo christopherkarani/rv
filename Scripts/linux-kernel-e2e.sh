@@ -140,7 +140,7 @@ build_initramfs() {
 # dropped or added case fails the lane until this is updated with it.
 CHECKS_REFUSAL=8
 CHECKS_ENFORCEMENT=24
-CHECKS_CONFINEMENT=103
+CHECKS_CONFINEMENT=109
 
 # One boot. Pass only on exactly one PASS result line, with the regime's
 # exact check count, from a kernel whose release matches the lane; a timeout,

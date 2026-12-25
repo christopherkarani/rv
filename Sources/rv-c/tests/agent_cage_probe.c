@@ -42,6 +42,20 @@
  *   signal-child        start a child, SIGKILL it, reap it
  *   signal-orphan       leave a grandchild orphaned, then SIGKILL it
  *   setpgid-group       move into a group of its own, then kill(0, 0)
+ *   no-descriptors      exit 0 when nothing above standard error is open
+ *   leave FILE          leave a process behind that has a session of its
+ *                       own and ignores SIGTERM and SIGHUP; its pid is in
+ *                       FILE. Exit 7
+ *   stay FILE           the same, then stay too, ignoring both signals
+ *   hop FILE            leave processes behind that hop: each starts one
+ *                       in its place, in a new session, and exits. Exit 7
+ *   box HOW OUT HELPER WORDS...  (not caged) what rv's host does for a box:
+ *                       run HELPER WORDS with descriptors 3 to 5, collect
+ *                       in OUT what it writes to descriptor 3, exit as it
+ *                       did (128 + signal). HOW: `wait`; or, once FILE
+ *                       is there, `term=FILE` or `hup=FILE` to send it
+ *                       that signal, and `gone=FILE` to stop reading, as
+ *                       when rv dies
  *   outside PORTFILE    (not caged) listen on 127.0.0.1:0, write the port
  *                       to PORTFILE, accept forever
  */
@@ -181,6 +195,100 @@ static void caught(int number) {
     close(open(catcher_file, O_WRONLY | O_CREAT, 0600));
 }
 
+/* Leaves `count` processes behind, each in a session of its own and deaf
+ * to SIGTERM and SIGHUP; with `hop` each is soon another process. The
+ * first one's pid is in FILE. */
+static int leave_behind(const char *path, int count, int hop) {
+    int made;
+    int hops;
+    for (made = 0; made < count; made++) {
+        pid_t child = fork();
+        if (child < 0) return fail();
+        if (child == 0) {
+            if (fork() != 0) _exit(0);
+            setsid();
+            signal(SIGTERM, SIG_IGN);
+            signal(SIGHUP, SIG_IGN);
+            if (made == 0) {
+                char partial[4096];
+                FILE *file;
+                snprintf(partial, sizeof(partial), "%s.partial", path);
+                file = fopen(partial, "w");
+                if (file != NULL) {
+                    fprintf(file, "%d", (int)getpid());
+                    fclose(file);
+                    rename(partial, path);
+                }
+            }
+            /* None outlives a helper that ends nothing for long, and the
+             * hops are few: where nobody waits for the dead (a container
+             * without an init) each one keeps its pid. */
+            for (hops = 0; hop && hops < 1000; hops++) {
+                if (fork() != 0) _exit(0);
+                setsid();
+                usleep(500);
+            }
+            alarm(20);
+            for (;;) pause();
+        }
+        while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {}
+    }
+    for (made = 0; made < 500 && access(path, F_OK) != 0; made++) usleep(10000);
+    return access(path, F_OK) == 0 ? 7 : fail();
+}
+
+/* `box HOW OUT HELPER WORDS...` */
+static int watch_box(char **argv) {
+    const char *how = argv[2];
+    int out = open(argv[3], O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    int told[2];
+    int number;
+    int status;
+    char bytes[256];
+    ssize_t count;
+    pid_t helper;
+
+    if (out < 0 || pipe(told) != 0) return fail();
+    helper = fork();
+    if (helper < 0) return fail();
+    if (helper == 0) {
+        int null = open("/dev/null", O_RDWR);
+        int from = fcntl(told[1], F_DUPFD, 16);
+        if (null < 0 || from < 0 || dup2(from, 3) < 0) _exit(125);
+        for (number = 4; number <= 5; number++) {
+            if (dup2(null, number) < 0) _exit(125);
+        }
+        closefrom(6);
+        execv(argv[4], &argv[4]);
+        _exit(126);
+    }
+    close(told[1]);
+    count = read(told[0], bytes, sizeof(bytes));
+    if (count > 0 && write(out, bytes, (size_t)count) != count) return fail();
+    if (count > 0 && strchr(how, '=') != NULL) {
+        for (number = 0; number < 500 && access(strchr(how, '=') + 1, F_OK) != 0; number++) usleep(10000);
+    }
+    if (strncmp(how, "gone=", 5) == 0) {
+        close(told[0]);
+    } else {
+        if (strncmp(how, "term=", 5) == 0) kill(helper, SIGTERM);
+        if (strncmp(how, "hup=", 4) == 0) kill(helper, SIGHUP);
+        while ((count = read(told[0], bytes, sizeof(bytes))) > 0) {
+            if (write(out, bytes, (size_t)count) != count) return fail();
+        }
+    }
+    if (waitpid(helper, &status, 0) != helper) return fail();
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+static int no_descriptors(void) {
+    int number;
+    for (number = 3; number < 1024; number++) {
+        if (fcntl(number, F_GETFD) >= 0) return number;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     const char *op = argc > 1 ? argv[1] : "";
     const char *arg = argc > 2 ? argv[2] : "";
@@ -214,6 +322,18 @@ int main(int argc, char **argv) {
         int sock = socket(AF_INET, SOCK_STREAM, 0);
         if (sock < 0) return fail();
         return setsockopt(sock, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on)) == 0 ? 0 : fail();
+    }
+    if (strcmp(op, "box") == 0 && argc > 5) return watch_box(argv);
+    if (strcmp(op, "no-descriptors") == 0) return no_descriptors();
+    if (strcmp(op, "leave") == 0) return leave_behind(arg, 3, 0);
+    if (strcmp(op, "hop") == 0) return leave_behind(arg, 4, 1);
+    if (strcmp(op, "stay") == 0) {
+        int left;
+        signal(SIGTERM, SIG_IGN);
+        signal(SIGHUP, SIG_IGN);
+        left = leave_behind(arg, 3, 0);
+        while (left == 7) pause();
+        return left;
     }
     if (strcmp(op, "udp") == 0) {
         return socket(AF_INET, SOCK_DGRAM, 0) < 0 ? fail() : 0;

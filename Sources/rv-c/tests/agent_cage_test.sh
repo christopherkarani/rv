@@ -168,6 +168,67 @@ if [[ "$ABI" -ge 6 ]]; then
 fi
 expect signals-needs-listen 125 "$HELPER" "${BASE[@]}" --tcp "$PROXY_PORT" --signals connector -- "$PROBE" agent_cage_probe write "$WORK/project/no"
 
+# More than one port of rv's (its proxy and a box's secrets gateway), each
+# named, and no other.
+two_ports() { "$HELPER" "${AGENT[@]}" --tcp "$HOST_PORT" -- "$PROBE" agent_cage_probe "$@"; }
+expect connect-proxy-of-two 0 two_ports connect "$PROXY_PORT"
+expect connect-second-port 0 two_ports connect "$HOST_PORT"
+expect same-port-twice-refused 125 "$HELPER" "${AGENT[@]}" --tcp "$PROXY_PORT" -- "$PROBE" agent_cage_probe write "$WORK/project/no"
+expect five-ports-refused 125 "$HELPER" "${AGENT[@]}" --tcp 1 --tcp 2 --tcp 3 --tcp 4 -- "$PROBE" agent_cage_probe write "$WORK/project/no"
+expect mcp-second-port-refused 125 "$HELPER" "${BASE[@]}" --tcp "$PROXY_PORT" --tcp "$HOST_PORT" -- "$PROBE" agent_cage_probe write "$WORK/project/no"
+
+# A box (--box): rv reads the nonce once when the cage is in force and
+# once more when no process of it is left, whatever the agent started.
+NONCE=1f2e3d4c
+box() { # HOW WORDS... : what rv heard is in $WORK/told
+  local how="$1"; shift
+  "$PROBE" box "$how" "$WORK/told" "$HELPER" "${AGENT[@]}" --box "$NONCE" -- "$PROBE" agent_cage_probe "$@"
+}
+told() { # NAME WANT : what rv heard
+  if [[ "$(cat "$WORK/told")" == "$2" ]]; then
+    passes=$((passes + 1))
+  else
+    printf "FAIL agent cage %s: rv heard '%s', want '%s'\n" "$1" "$(cat "$WORK/told")" "$2" >&2
+    failures=$((failures + 1))
+  fi
+}
+gone() { # NAME PIDFILE : the process left behind is no more
+  local pid; pid="$(cat "$2" 2>/dev/null || echo none)"
+  if [[ "$pid" != none && ! -d "/proc/$pid" ]]; then
+    passes=$((passes + 1))
+  else
+    printf "FAIL agent cage %s: process %s outlived the box\n" "$1" "$pid" >&2
+    failures=$((failures + 1))
+  fi
+}
+SIGKILLED=137
+expect box-no-descriptors 0 box wait no-descriptors
+told box-says-it-is-over "$NONCE$NONCE"
+expect box-left-behind 7 box wait leave "$WORK/project/left.pid"
+told box-left-behind-told "$NONCE$NONCE"
+gone box-left-behind-ended "$WORK/project/left.pid"
+expect box-hopping 7 box wait hop "$WORK/project/hop.pid"
+told box-hopping-told "$NONCE$NONCE"
+expect box-ended-by-rv "$SIGKILLED" box "term=$WORK/project/term.pid" stay "$WORK/project/term.pid"
+told box-ended-by-rv-told "$NONCE$NONCE"
+expect box-hung-up "$SIGKILLED" box "hup=$WORK/project/hup.pid" stay "$WORK/project/hup.pid"
+told box-hung-up-told "$NONCE$NONCE"
+expect box-without-rv "$SIGKILLED" box "gone=$WORK/project/gone.pid" stay "$WORK/project/gone.pid"
+told box-without-rv-told "$NONCE"
+gone box-ended-by-rv-gone "$WORK/project/term.pid"
+gone box-hung-up-gone "$WORK/project/hup.pid"
+gone box-without-rv-gone "$WORK/project/gone.pid"
+# A hopping process has no pid to look up: none of the probe's may be left.
+left=0
+for exe in /proc/[0-9]*/exe; do
+  [[ "$(readlink "$exe" 2>/dev/null)" == "$PROBE" ]] || continue
+  tr '\0' '\n' <"${exe%/exe}/cmdline" 2>/dev/null | grep -qxE 'leave|hop|stay' && left=$((left + 1))
+done
+expect box-leaves-nothing 0 test "$left" == 0
+expect box-needs-listen 125 "$PROBE" box wait "$WORK/told" "$HELPER" "${BASE[@]}" --tcp "$PROXY_PORT" --box "$NONCE" -- "$PROBE" agent_cage_probe write "$WORK/project/no"
+expect box-nonce-is-plain 125 "$PROBE" box wait "$WORK/told" "$HELPER" "${AGENT[@]}" --box "a b" -- "$PROBE" agent_cage_probe write "$WORK/project/no"
+expect box-needs-its-watcher 125 "$HELPER" "${AGENT[@]}" --box "$NONCE" -- "$PROBE" agent_cage_probe write "$WORK/project/no"
+
 # The MCP server cage is unchanged: no listening, no other port.
 expect mcp-serve-refused "$EACCES" mcp serve 127.0.0.1
 expect mcp-connect-host-port-refused "$EACCES" mcp connect "$HOST_PORT"

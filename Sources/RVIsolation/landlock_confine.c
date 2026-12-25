@@ -4,13 +4,13 @@
  * landlock_apply.c and shares its syscall wrappers.
  *
  *   rv-isolation-exec --confine FLOOR [--read PATH]... [--write PATH]...
- *                     [--temp PATH]... [--device PATH]... [--tcp PORT]
+ *                     [--temp PATH]... [--device PATH]... [--tcp PORT]...
  *                     [--listen loopback] [--signals connector]
- *                     [--vsock SOCKET --parent PID]
+ *                     [--box NONCE] [--vsock SOCKET --parent PID]
  *                     -- EXECUTABLE ARGV0 [ARG...]
  *
- * --device, --listen and --signals are the agent cage's (Sources/RVIsolation/
- * LinuxAgentCage.swift); an MCP server never gets them:
+ * --device, --listen, --signals and --box are the agent cage's (Sources/
+ * RVIsolation/LinuxAgentCage.swift); an MCP server never gets them:
  *
  *   --device PATH     read, write and `ioctl` on the devices beneath PATH
  *                     (ABI 5 handles ioctl). The agent cage names
@@ -22,12 +22,21 @@
  *   --listen loopback the cage may listen on loopback and connect to
  *                     what it listens on itself. Still no Landlock rule:
  *                     the connector binds, listens and connects for it
- *                     (proxy_connector.c). Needs --tcp.
+ *                     (proxy_connector.c). Needs --tcp, and may name
+ *                     more than one port of rv's (its proxy, its secrets
+ *                     gateway): an MCP server has one.
  *   --signals connector  the connector judges every signal the cage
  *                     sends, as it always does below ABI 6, where
  *                     Landlock does not scope signals. Needs --listen
  *                     or --vsock.
  *                     For tests on newer kernels.
+ *   --box NONCE       the program is a box's, and rv watches this
+ *                     process through descriptor 3: it writes NONCE there
+ *                     once the cage is in force, ends every process of
+ *                     the cage when the program ends or rv says so, and
+ *                     writes NONCE again when none is left
+ *                     (proxy_connector.c). Needs --listen. No core dump:
+ *                     one could hold what the box may not keep.
  *
  * --vsock and --parent are the Linux box's (Sources/RVFirecracker/
  * FirecrackerLimits.swift), always together and never with --tcp:
@@ -103,6 +112,7 @@
 #endif
 
 #define RV_CONFINE_MINIMUM_ABI 4
+#define RV_CONFINE_NONCE_MAX 64
 
 /* The first three fields of struct landlock_ruleset_attr, by value: the
  * build host's header may be older than the kernel this runs on. */
@@ -143,6 +153,9 @@ static void rv_confine_name_subject(int argc, char **argv) {
     for (index = 3; index + 1 < argc && strcmp(argv[index], "--") != 0; index += 2) {
         if (strcmp(argv[index], "--vsock") == 0) {
             rv_confine_subject = "rv box: the VM was not started";
+        } else if (strcmp(argv[index], "--box") == 0) {
+            rv_confine_subject = "rv box: the agent was not started";
+            return;
         } else if (strcmp(argv[index], "--listen") == 0) {
             rv_confine_subject = "rv: the agent was not started";
         }
@@ -235,8 +248,9 @@ static int rv_confine_allow_path(int ruleset_fd, const char *path, uint64_t acce
 
 /* Returns the index of EXECUTABLE in argv, or -1 after printing why not.
  * argv[1] is "--confine". On success `*kernel_abi` is the Landlock ABI
- * applied and `*tcp_port` the --tcp port, or 0 when there is none. */
-int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_port) {
+ * applied and `*tcp_ports` how many --tcp ports there are. */
+int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_ports) {
+    unsigned short ports[RV_CONFINE_PORTS];
     struct rv_ruleset_attr attr;
     unsigned long floor;
     unsigned long port;
@@ -245,7 +259,7 @@ int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_port) {
     int restricted;
     int abi;
     int index;
-    int chosen = 0;
+    int chosen;
 
     if (argc < 3 || rv_confine_number(argv[2], 1000, &floor) != 0 || floor < RV_CONFINE_MINIMUM_ABI) {
         rv_confine_fail("the confinement request is malformed", NULL);
@@ -328,17 +342,18 @@ int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_port) {
                 rv_confine_fail("the confined listener is not loopback", argv[index + 1]);
                 return -1;
             }
-        } else if (strcmp(argv[index], "--vsock") == 0 || strcmp(argv[index], "--parent") == 0) {
-            /* No Landlock rule; read by rv_landlock_confine_vsock. */
+        } else if (strcmp(argv[index], "--vsock") == 0 || strcmp(argv[index], "--parent") == 0
+            || strcmp(argv[index], "--box") == 0) {
+            /* No Landlock rule; read by rv_landlock_confine_vsock and
+             * rv_landlock_confine_box. */
         } else if (strcmp(argv[index], "--tcp") == 0) {
             /* No Landlock rule: a port rule would allow the port on every
              * host. The connector makes these connections (proxy_connector.c). */
-            if (rv_confine_number(argv[index + 1], 65535, &port) != 0 || port == 0 || chosen != 0) {
+            if (rv_confine_number(argv[index + 1], 65535, &port) != 0 || port == 0) {
                 close(ruleset_fd);
-                rv_confine_fail("the confined port is not one TCP port", argv[index + 1]);
+                rv_confine_fail("the confined port is not a TCP port", argv[index + 1]);
                 return -1;
             }
-            chosen = (int)port;
         } else {
             close(ruleset_fd);
             rv_confine_fail("the confinement request is malformed", argv[index]);
@@ -352,6 +367,13 @@ int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_port) {
         return -1;
     }
 
+    chosen = rv_landlock_confine_ports(argc, argv, ports);
+    if (chosen < 0) {
+        close(ruleset_fd);
+        rv_confine_fail("the confined ports are too many, or one is named twice", NULL);
+        return -1;
+    }
+
     restricted = rv_sys_landlock_restrict_self(ruleset_fd, 0);
     close(ruleset_fd);
     if (restricted != 0) {
@@ -359,33 +381,49 @@ int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_port) {
         return -1;
     }
     *kernel_abi = abi;
-    *tcp_port = chosen;
+    *tcp_ports = chosen;
     return index + 1;
 }
 
-/* The request's --tcp port, read before anything is applied: the port,
- * 0 for none, or -1 when the request is not one rv_landlock_confine
- * would take (which then says why). */
-int rv_landlock_confine_port(int argc, char **argv) {
+/* The request's --tcp ports, read before anything is applied: how many
+ * are now in `ports` (room for RV_CONFINE_PORTS), 0 for none, or -1 when
+ * the request is not one rv_landlock_confine would take (which then says
+ * why). More than one is the agent cage's alone (--listen loopback). */
+int rv_landlock_confine_ports(int argc, char **argv, unsigned short *ports) {
     unsigned long port;
     int index;
+    int known;
     int found = 0;
+    int listens = 0;
 
     for (index = 3; index + 1 < argc && strcmp(argv[index], "--") != 0; index += 2) {
-        if (strcmp(argv[index], "--tcp") == 0) {
-            if (found != 0 || rv_confine_number(argv[index + 1], 65535, &port) != 0 || port == 0) {
+        if (strcmp(argv[index], "--listen") == 0) {
+            listens = 1;
+        }
+        if (strcmp(argv[index], "--tcp") != 0) {
+            continue;
+        }
+        if (found == RV_CONFINE_PORTS || rv_confine_number(argv[index + 1], 65535, &port) != 0 || port == 0) {
+            return -1;
+        }
+        for (known = 0; known < found; known++) {
+            if (ports[known] == port) {
                 return -1;
             }
-            found = (int)port;
         }
+        ports[found++] = (unsigned short)port;
     }
-    return index < argc && strcmp(argv[index], "--") == 0 ? found : -1;
+    if (index >= argc || strcmp(argv[index], "--") != 0 || (found > 1 && !listens)) {
+        return -1;
+    }
+    return found;
 }
 
 /* Whether the request asks for loopback listening (--listen loopback):
  * 1 or 0, or -1 when it asks without a --tcp port, which carries the
  * connector that does the listening, or the request is malformed. */
 int rv_landlock_confine_listens(int argc, char **argv) {
+    unsigned short ports[RV_CONFINE_PORTS];
     int index;
     int listens = 0;
 
@@ -397,7 +435,7 @@ int rv_landlock_confine_listens(int argc, char **argv) {
             listens = 1;
         }
     }
-    if (listens && rv_landlock_confine_port(argc, argv) <= 0) {
+    if (listens && rv_landlock_confine_ports(argc, argv, ports) <= 0) {
         return -1;
     }
     return listens;
@@ -422,6 +460,36 @@ int rv_landlock_confine_signals(int argc, char **argv) {
         return -1;
     }
     return asked;
+}
+
+/* The nonce of the box the request is for (--box NONCE): 1 with it in
+ * `*nonce`, 0 when it is for none, or -1 when it is asked for twice or
+ * without --listen loopback, or NONCE is not 1 to 64 letters and digits. */
+int rv_landlock_confine_box(int argc, char **argv, const char **nonce) {
+    const char *found = NULL;
+    size_t length;
+    int index;
+
+    *nonce = NULL;
+    for (index = 3; index + 1 < argc && strcmp(argv[index], "--") != 0; index += 2) {
+        if (strcmp(argv[index], "--box") != 0) {
+            continue;
+        }
+        length = strlen(argv[index + 1]);
+        if (found != NULL || length == 0 || length > RV_CONFINE_NONCE_MAX
+            || strspn(argv[index + 1], "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") != length) {
+            return -1;
+        }
+        found = argv[index + 1];
+    }
+    if (found == NULL) {
+        return 0;
+    }
+    if (rv_landlock_confine_listens(argc, argv) != 1) {
+        return -1;
+    }
+    *nonce = found;
+    return 1;
 }
 
 /* Room for "_", a 32-bit port and the NUL after SOCKET. */
@@ -470,17 +538,25 @@ int rv_landlock_abi(void) {
 
 #else
 
-int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_port) {
+int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_ports) {
     (void)argc;
     (void)argv;
     (void)kernel_abi;
-    (void)tcp_port;
+    (void)tcp_ports;
     return -1;
 }
 
-int rv_landlock_confine_port(int argc, char **argv) {
+int rv_landlock_confine_ports(int argc, char **argv, unsigned short *ports) {
     (void)argc;
     (void)argv;
+    (void)ports;
+    return -1;
+}
+
+int rv_landlock_confine_box(int argc, char **argv, const char **nonce) {
+    (void)argc;
+    (void)argv;
+    (void)nonce;
     return -1;
 }
 

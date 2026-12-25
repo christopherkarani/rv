@@ -298,6 +298,35 @@ static int probe(int argc, char **argv) {
     if (strcmp(op, "exit") == 0) {
         return atoi(argv[3]);
     }
+    /* Leaves a process behind in a session of its own, deaf to SIGTERM;
+     * its pid is in the file named. */
+    if (strcmp(op, "leave") == 0) {
+        char text[16];
+        int waited;
+        if (fork() == 0) {
+            if (fork() != 0) {
+                _exit(0);
+            }
+            setsid();
+            signal(SIGTERM, SIG_IGN);
+            fd = open(argv[3], O_WRONLY | O_CREAT | O_TRUNC, 0600);
+            snprintf(text, sizeof(text), "%8d", (int)getpid());
+            if (fd < 0 || write(fd, text, strlen(text)) != (ssize_t)strlen(text)) {
+                _exit(1);
+            }
+            for (;;) {
+                pause();
+            }
+        }
+        for (waited = 0; waited < 500; waited++) {
+            struct stat info;
+            if (stat(argv[3], &info) == 0 && info.st_size == 8) {
+                return 7;
+            }
+            usleep(10000);
+        }
+        return 121;
+    }
 #if defined(__x86_64__)
     /* getpid through the two other system call tables an x86-64 program
      * can enter: the 32-bit one (int 0x80, number 20) and x32's. A filter
@@ -613,6 +642,46 @@ static int confined(const char *floor, const char *port, const char *op, const c
     return confined_with(floor, port, NULL, NULL, op, a);
 }
 
+/* A box's agent cage (--box NONCE), with two ports of rv's: the inner's
+ * exit status. What the helper wrote to descriptor 3, which rv reads, is
+ * in `told`. */
+static int boxed(const char *port_a, const char *port_b, const char *nonce, const char *op, const char *a, char *told,
+    size_t size) {
+    char *argv[] = { HELPER, "--confine", "4", "--read", WORKSPACE, "--write", SCRATCH, "--write", "/dev/null",
+        "--tcp", (char *)port_a, "--tcp", (char *)port_b, "--listen", "loopback", "--box", (char *)nonce, "--", INNER,
+        INNER, "probe", (char *)op, (char *)a, NULL };
+    size_t length = 0;
+    ssize_t count;
+    int pair[2];
+    int status;
+    pid_t child;
+
+    told[0] = '\0';
+    if (pipe(pair) != 0) {
+        return -1;
+    }
+    child = fork();
+    if (child == 0) {
+        int null = open("/dev/null", O_RDWR);
+        int from = fcntl(pair[1], F_DUPFD, 16);
+        if (null < 0 || from < 0 || dup2(from, 3) < 0 || dup2(null, 4) < 0 || dup2(null, 5) < 0) {
+            _exit(124);
+        }
+        execv(argv[0], argv);
+        _exit(124);
+    }
+    close(pair[1]);
+    while (length + 1 < size && (count = read(pair[0], told + length, size - length - 1)) > 0) {
+        length += (size_t)count;
+        told[length] = '\0';
+    }
+    close(pair[0]);
+    if (child < 0 || waitpid(child, &status, 0) != child) {
+        return -1;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : KILLED_BY + WTERMSIG(status);
+}
+
 /* The probe with no cage at all: what the kernel does when nothing stops it. */
 static int uncaged(const char *op, const char *a) {
     char *argv[] = { INNER, "probe", (char *)op, (char *)a, NULL };
@@ -911,6 +980,28 @@ static void confine_cases(long abi) {
      * connector below 6, by Landlock's scope from it. */
     status = confined_with("4", port_a, "--listen", "loopback", "signal", "1");
     check(status == EPERM, "agent-signal-outside-refused-every-abi", "abi %ld exit %d", abi, status);
+    /* A box: rv's proxy and its secrets gateway, and an end that no
+     * process of the cage outlives (Sources/RVIsolation/proxy_connector.c). */
+    {
+        char told[64];
+        char left[32] = "";
+        int fd;
+        status = boxed(port_a, port_b, "aa11", "tcp", port_a, told, sizeof(told));
+        check(status == 0, "box-first-port-allowed", "abi %ld exit %d", abi, status);
+        status = boxed(port_a, port_b, "aa11", "tcp", port_b, told, sizeof(told));
+        check(status == 0, "box-second-port-allowed", "abi %ld exit %d", abi, status);
+        check(strcmp(told, "aa11aa11") == 0, "box-says-when-it-is-over", "abi %ld told %s", abi, told);
+        status = boxed(port_a, port_b, "aa11", "leave", SCRATCH "/left", told, sizeof(told));
+        check(status == 7, "box-exit-status", "abi %ld exit %d", abi, status);
+        fd = open(SCRATCH "/left", O_RDONLY);
+        check(fd >= 0 && read(fd, left, sizeof(left) - 1) == 8 && atoi(left) > 1 && kill(atoi(left), 0) != 0
+                && errno == ESRCH && strcmp(told, "aa11aa11") == 0,
+            "box-ends-what-its-agent-left", "abi %ld pid %s told %s", abi, left, told);
+        close(fd);
+    }
+    status = confined_with("4", port_a, "--tcp", port_b, "write", SCRATCH "/two-ports-ran");
+    check(status == ESTABLISH_FAILED && !exists(SCRATCH "/two-ports-ran"), "confine-second-port-refused", "exit %d",
+        status);
     status = confined_with("4", NULL, "--listen", "loopback", "write", SCRATCH "/listen-without-port");
     check(status == ESTABLISH_FAILED && !exists(SCRATCH "/listen-without-port"), "agent-listen-needs-a-port",
         "exit %d", status);
