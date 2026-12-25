@@ -212,16 +212,13 @@ enum DoctorMoreProbes {
         return value != 0
     }
 
-    /// An empty system folder no rv helper is installed under.
-    static let noWorkspace = "/var/empty"
-
     static func agentImage() -> DoctorMoreFacts.AgentImage? {
         let image = BoxAgentImage.current
         // Doctor opens no box, so no folder is the workspace. The folder it
         // runs in would be: from home, ~/.local/bin/rv-microvm sits inside
         // it, locate refuses it, and the image check silently never ran.
         guard let options = MicroVMLaunchOptions(image: image.reference),
-              let helper = MicroVMHelper.locate(workspace: noWorkspace, guest: .linux)
+              let helper = MicroVMHelper.locate(workspace: MicroVMHelper.noWorkspace, guest: .linux)
         else { return nil }
         return DoctorMoreFacts.AgentImage(
             version: image.version, reference: image.reference, published: image.digest != nil,

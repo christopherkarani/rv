@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import RVDomain
 import RVIsolation
+import RVPresentation
 
 /// The sign-in half of an agent API-key login (piece 3.1): the key comes
 /// from rv's own environment or a hidden prompt. rv never reads an agent's
@@ -26,7 +27,7 @@ enum LoginAgentSignIn {
     ) -> Step {
         switch recipe.signIn {
         case .insideBox:
-            return .refuse(BoxClaudeLoginHost.connectRefusal)
+            return .refuse(ClaudeSignInWords.loginRefusal)
         case .apiKey:
             if readStdin { return .prompt }
             if let found = LoginAcquire.agentValue(recipe, variables: variables) {
