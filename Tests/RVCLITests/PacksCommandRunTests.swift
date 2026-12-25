@@ -55,15 +55,16 @@ struct PacksCommandRunTests {
         }
     }
 
-    @Test func filter_trimsEmptyCategoryAndSearch() {
-        let snapshot = PacksListSnapshot(packs: [], enabledCount: 0, totalCount: 0)
+    @Test func filter_trimsEmptyCategoryAndSearch() throws {
+        let snapshot = try PacksFacade.list(home: try isolatedHome())
+        #expect(snapshot.packs.isEmpty == false)
         let same = PacksListFilter.apply(
             snapshot,
             category: "   ",
             search: "   ",
             enabledOnly: false
         )
-        #expect(same.totalCount == 0)
+        #expect(same == snapshot)
     }
 
     @Test func enable_missingHomeEmptyAndUnknown_failBeforeTheOwnerCheck() async throws {
