@@ -149,6 +149,17 @@ class Terminal:
             self.text += got.decode("utf-8", "replace")
         return self.text
 
+    def rest(self):
+        """Reads until the terminal closes; all that came."""
+        while True:
+            try:
+                got = os.read(self.main, 65536)
+            except OSError:
+                got = b""
+            if not got:
+                return self.text
+            self.text += got.decode("utf-8", "replace")
+
     def end(self, seconds=30):
         try:
             return self.process.wait(seconds)

@@ -133,12 +133,15 @@ def joins(proof):
 def stopped(proof):
     before = proof.state()
     for seconds in (0.1, 1):
-        terminal = proof.at_terminal("box", "--", "/bin/sh", "-c", "echo changed > src/a")
+        terminal = proof.at_terminal("box", "--", "/bin/sh", "-c", "sleep 20; echo changed > src/a")
         terminal.until("starting the")
         time.sleep(seconds)
         terminal.type("\x03")
-        terminal.until("Nothing started")
-        expect((terminal.end(), "ready in" in terminal.text), (130, False), terminal.text[-600:])
+        shown = terminal.rest()
+        # A second is enough for a fast machine to start the box: Ctrl-C then
+        # ended the command in it.
+        started = seconds == 1 and "Nothing started" not in shown
+        expect((terminal.end(), "ready in" in shown, "box done" in shown), (130, started, started), shown[-600:])
         proof.expect_no_box()
     expect(proof.state(), before)
 
