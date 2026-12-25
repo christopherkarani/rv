@@ -174,8 +174,9 @@ enum BoxCloseRender {
     /// How one box's close came out.
     enum Outcome: Equatable, Sendable {
         /// Its work landed (`files`, 0 for nothing changed) and it stopped;
-        /// `stopped` names the agents rv ended first.
-        case landed(files: Int, stopped: [String], memoryMiB: Int?)
+        /// `stopped` names the agents rv ended first, and `kept` where the
+        /// work is that a helper which died never landed.
+        case landed(files: Int, stopped: [String], memoryMiB: Int?, kept: [String] = [])
         /// A test box with nothing to land: its helper stopped.
         case cleared
         /// It is still on; the words say why and what to do.
@@ -185,8 +186,9 @@ enum BoxCloseRender {
     /// The ✓ row's words: `pi stopped · 3 files landed`, `nothing changed`, `cleared`.
     static func doneDetail(_ outcome: Outcome) -> String? {
         switch outcome {
-        case .landed(let files, let stopped, _):
-            let landed = files == 0 ? "nothing changed" : "\(BoxDoneRender.count(files, "file")) landed"
+        case .landed(let files, let stopped, _, let kept):
+            let nothing = kept.isEmpty ? "nothing changed" : "its work did not land"
+            let landed = files == 0 ? nothing : "\(BoxDoneRender.count(files, "file")) landed"
             let who = stopped.map(DisplayedText.field)
             return who.isEmpty ? landed : (who.joined(separator: ", ") + " stopped · " + landed)
         case .cleared: return "cleared"
@@ -197,14 +199,18 @@ enum BoxCloseRender {
     /// `✓ 4 boxes closed · 5 files landed · 2.1 GB back`, then where undo
     /// is and the boxes left running; `✕` lines for any still on.
     static func summary(
-        _ results: [(place: String, outcome: Outcome)], keptRunning: [String], ink: Ink
+        _ results: [(place: String, outcome: Outcome)], keptRunning: [String], home: String? = nil, ink: Ink
     ) -> String {
         var closed = 0, files = 0, memory = 0
-        var failures: [String] = []
+        var failures: [String] = [], keptWork: [String] = []
         for result in results {
             switch result.outcome {
-            case .landed(let landed, _, let mebibytes):
+            case .landed(let landed, _, let mebibytes, let kept):
                 closed += 1
+                keptWork += kept.map {
+                    "\(ink.watched) \(result.place)  "
+                        + ink.detail("was cut off, so its work is kept in \(DisplayedText.field(BoxPlan.displayPath($0, home: home)))")
+                }
                 files += landed
                 memory += mebibytes ?? 0
             case .cleared:
@@ -226,7 +232,7 @@ enum BoxCloseRender {
             }
             if under.isEmpty == false { lines.append("  " + ink.detail(under.joined(separator: " · "))) }
         }
-        lines += failures
+        lines += keptWork + failures
         return lines.joined(separator: "\n") + (lines.isEmpty ? "" : "\n")
     }
 

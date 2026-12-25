@@ -196,7 +196,8 @@ enum WorkspaceSessionLifecycle {
                     runtime: runtime,
                     pgid: pgid,
                     startSeconds: seconds,
-                    startMicroseconds: microseconds
+                    startMicroseconds: microseconds,
+                    boot: record.processBoot
                 )
                 if let existing = groups[runtime], existing != group {
                     malformedGroup = true

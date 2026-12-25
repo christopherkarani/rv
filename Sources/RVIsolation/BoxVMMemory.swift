@@ -1,15 +1,21 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import RVDomain
 import RVIsolationCore
 import Synchronization
 
-/// What a box VM really holds on the Mac (Lighter rv boxes item 1, approved
-/// 19 Dec 2026), not the 2 GB it is allowed. The VM runs in its own
+/// What a box VM really holds (Lighter rv boxes item 1, approved
+/// 19 Dec 2026), not the 2 GB it is allowed. On the Mac the VM runs in its own
 /// `com.apple.Virtualization.VirtualMachine` process (parent launchd, same
 /// user), which keeps the box's `projects/<id>/project.ext4` open; its
 /// physical footprint is what `footprint` and Activity Monitor show
-/// (measured: 994 MB codex, 1,253 MB pi). Unknown stays unknown: rv never
-/// prints the allowance in its place.
+/// (measured: 994 MB codex, 1,253 MB pi). On Linux it is a Firecracker,
+/// started with the box's `projects/<id>/boot/machine.json`. Unknown stays
+/// unknown: rv never prints the allowance in its place.
 public enum BoxVMMemory {
     static let vmProcessName = "com.apple.Virtualization.VirtualMachine"
 
@@ -19,6 +25,18 @@ public enum BoxVMMemory {
         guard parts.count >= 3, parts[parts.count - 1] == "project.ext4", parts[parts.count - 3] == "projects"
         else { return nil }
         return BoxProjectID(String(parts[parts.count - 2]))?.rawValue
+    }
+
+    /// The box id of a Firecracker, by what it was started with.
+    static func boxID(firecracker arguments: [String]) -> String? {
+        guard arguments.first == "firecracker", let flag = arguments.firstIndex(of: "--config-file"),
+            flag + 1 < arguments.count
+        else { return nil }
+        let parts = arguments[flag + 1].split(separator: "/").suffix(4)
+        guard parts.count == 4, let id = parts.dropFirst().first, parts.first == "projects",
+            parts.suffix(2) == ["boot", "machine.json"]
+        else { return nil }
+        return BoxProjectID(String(id))?.rawValue
     }
 
     /// The box id of a project folder, as the holder names its disks.
@@ -38,7 +56,21 @@ public enum BoxVMMemory {
     /// MiB from bytes, rounded to the nearest.
     static func mebibytes(_ bytes: UInt64) -> Int { Int((bytes + (1 << 19)) >> 20) }
 
-    #if os(macOS)
+    #if os(Linux)
+    /// Each running box VM's real memory in MiB, by box id. Empty when
+    /// none could be read. Read-only.
+    public static func inUse() -> [String: Int] {
+        let table = ProcFSProcessTable()
+        var found: [String: Int] = [:]
+        for pid in table.userProcesses() ?? [] {
+            guard let program = table.program(pid), let id = boxID(firecracker: program.arguments),
+                let bytes = table.ownMemory(pid)
+            else { continue }
+            found[id, default: 0] += mebibytes(bytes)
+        }
+        return found
+    }
+    #elseif os(macOS)
     /// Each running box VM's real memory in MiB, by box id. Empty when
     /// none could be read. Read-only, about a tenth of a millisecond a VM.
     public static func inUse() -> [String: Int] {
@@ -52,13 +84,6 @@ public enum BoxVMMemory {
             found[id, default: 0] += mebibytes(bytes)
         }
         return found
-    }
-
-    /// The real memory of `project`'s box VM, or nil when it is not
-    /// running or could not be read.
-    public static func inUse(project: String) -> Int? {
-        guard let id = boxID(project: project) else { return nil }
-        return inUse()[id]
     }
 
     private static func footprint(_ pid: pid_t) -> UInt64? {
@@ -84,6 +109,15 @@ public enum BoxVMMemory {
             if path.hasSuffix("/project.ext4") { paths.append(path) }
         }
         return paths
+    }
+    #endif
+
+    #if os(macOS) || os(Linux)
+    /// The real memory of `project`'s box VM, or nil when it is not
+    /// running or could not be read.
+    public static func inUse(project: String) -> Int? {
+        guard let id = boxID(project: project) else { return nil }
+        return inUse()[id]
     }
 
     /// Reads a running box's VM every few seconds while its agent runs, so

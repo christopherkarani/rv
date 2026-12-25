@@ -181,12 +181,16 @@ enum BoxEndRender {
     }
 
     /// `rv box done` where the box's helper is gone.
-    static func unfinished(place: String, ink: Ink) -> String {
-        "\(ink.watched) This box's run never finished, so there is no box to end here.\n"
-            + "  " + ink.detail("bring it back as it was: ") + ink.command("rv workspace start --workspace \(place)") + "\n"
+    static func unfinished(place: String, _ keeping: WorkspaceKeeping = .here, ink: Ink) -> String {
+        let next = switch keeping {
+        case .volume: ink.detail("bring it back as it was: ") + ink.command("rv workspace start --workspace \(place)")
+        // Nothing lands from a copy whose box was cut off.
+        case .copy: ink.detail("close it, and see where its work is kept: ") + ink.command("rv box close \(place)")
+        }
+        return "\(ink.watched) This box's run never finished, so there is no box to end here.\n  \(next)\n"
     }
 
-    static let busy = "\(Glyph.watched.rawValue) Another box is landing on this Mac right now; this one waits for it.\n"
+    static let busy = "\(Glyph.watched.rawValue) Another box is landing on \(SetupScreenWords.machine) right now; this one waits for it.\n"
         + "  \(Glyph.next.rawValue) rv box done\n"
 
     static func applyFailed(_ path: String, trash: BoxTrashEntry?) -> String {
@@ -282,6 +286,12 @@ enum BoxEndRender {
             formatter.dateFormat = "HH:mm"
             for record in shown {
                 let place = DisplayedText.field(BoxPlan.displayPath(record.project, home: home))
+                if let why = record.stuck, let kept = record.keptIn {
+                    lines.append("  \(ink.watched) \(place)'s box closed, and none of its work landed"
+                        + ink.detail(" · \(DisplayedText.field(why))"))
+                    lines.append("    " + ink.detail("it is kept in \(DisplayedText.field(BoxPlan.displayPath(kept, home: home)))"))
+                    continue
+                }
                 if let why = record.stuck {
                     lines.append("  \(ink.watched) \(place) is still open" + ink.detail(" · \(DisplayedText.field(why))"))
                     lines.append("    " + ink.detail("look: cd there && ") + ink.command("rv box done"))
@@ -344,9 +354,18 @@ enum BoxEndRender {
 
     // MARK: Held files
 
+    /// `your Mac`, and `your machine` on Linux.
+    static var yourMachine: String {
+        #if os(macOS)
+        "your Mac"
+        #else
+        "your machine"
+        #endif
+    }
+
     /// `◐ .git/hooks/pre-commit would run on your Mac at every commit`.
     static func heldQuestion(_ hold: BoxRunOnMac.Hold, ink: Ink) -> String {
-        let what = hold.relative == BoxCodeReview.rulesFile ? heldWhat(hold.relative) : "would run on your Mac \(hold.when)"
+        let what = hold.relative == BoxCodeReview.rulesFile ? heldWhat(hold.relative) : "would run on \(yourMachine) \(hold.when)"
         return "\(ink.watched) \(DisplayedText.field(hold.relative)) " + ink.detail(what) + "\n"
             + "  Let it in? " + ink.detail("[y/N]") + " "
     }
@@ -354,7 +373,7 @@ enum BoxEndRender {
     /// Why a held file was held, short: rv's review rules are not run,
     /// they steer the review.
     static func heldWhat(_ relative: String) -> String {
-        relative == BoxCodeReview.rulesFile ? "would change what rv review checks" : "would run on your Mac"
+        relative == BoxCodeReview.rulesFile ? "would change what rv review checks" : "would run on \(yourMachine)"
     }
 
     // MARK: Steps

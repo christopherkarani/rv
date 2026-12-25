@@ -515,6 +515,14 @@ jobs:
           Scripts/require-tests-ran.sh --no-skips 2 timeout 900 swift test --skip-build \
             --test-product RVMCPTests --filter 'aNodeServerStartedWithNpxRunsInTheCage|aPythonServerRunsInTheCage'
 
+      # rv's private copy of a project, and landing what a box did in it, on
+      # each file system projects live on. The tests run as the runner's user.
+      - name: Private copy of a project on ext4, btrfs, XFS and tmpfs
+        if: ${{ !cancelled() }}
+        run: |
+          Scripts/ci-apt.sh btrfs-progs xfsprogs
+          Scripts/linux-project-copy-e2e.sh
+
       # Root runs the built bundle from the runner's checkout; HOME=/root
       # keeps it away from the runner's configuration. SwiftPM's lock files
       # in /tmp belong to the runner, and the kernel does not let root

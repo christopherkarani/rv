@@ -13,7 +13,7 @@ import RVIsolation
     let preserved = WorkspaceCommandRun.hostNotReachablePreservedText
     #expect(preserved.contains("workspace host is not reachable"))
     #expect(preserved.contains("left untouched"))
-    #expect(preserved.contains("volume and saved changes are preserved"))
+    #expect(preserved.contains(WorkspaceKeeping.here.untouched))
     #expect(preserved.contains("rv workspace status"))
     #expect(preserved.contains("rv doctor"))
 
@@ -36,7 +36,7 @@ import RVIsolation
     let text = WorkspaceCommandRun.staleEndpointText
     #expect(text.contains("stale endpoint"))
     #expect(text.contains("saved endpoint could not be used"))
-    #expect(text.contains("did not change the volume or saved tree"))
+    #expect(text.contains("this check \(WorkspaceKeeping.here.unchanged)"))
     #expect(text.contains("rv workspace status"))
     #expect(text.contains("rv doctor"))
     #expect(text.contains("did not answer") == false)

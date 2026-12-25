@@ -42,11 +42,10 @@ public enum BareStatus {
         let since = DoctorHistoryRun.sinceBlock(
             home: home, now: Int64(Date().timeIntervalSince1970), palette: ctx.appearance.palette)
         if since.isEmpty == false { ctx.writeStdout("\n" + PrettyWriter.join(since)) }
-        #if os(macOS)
+        guard BoxRun.isOpen(.landing) else { return }
         // Boxes on now, and the ones rv ended while you were away.
         let boxes = BoxEnd.bareBlock(home: home, palette: ctx.appearance.palette)
         if boxes.isEmpty == false { ctx.writeStdout("\n" + PrettyWriter.join(boxes)) }
-        #endif
     }
 }
 

@@ -143,7 +143,7 @@ enum WorkspaceHostSelfEnd {
             return .stuck
         }
         let machine = BoxLandingMachine(
-            source: source, boxRoot: project, trash: BoxTrash(configDirectory: configDirectory), log: log,
+            source: source, boxRoot: source.boxRoot, trash: BoxTrash(configDirectory: configDirectory), log: log,
             agent: nil, by: .rv, now: Date.init,
             stillRunning: {
                 let running = supervisor.runtimeFacts().filter(\.running).count
@@ -193,7 +193,13 @@ enum WorkspaceHostSelfEnd {
         case .applyFailed(let path, _):
             log.append(stuck(project, "rv could not copy \(path)"))
         case .closeRefused(let refusal, _):
-            log.append(stuck(project, refusal.reason))
+            var record = stuck(project, refusal.reason)
+            if supervisor.isOver { record.keptIn = refusal.retainedImage }
+            log.append(record)
+            if supervisor.isOver {
+                server.retire(excluding: nil, notify: false)
+                return .closed
+            }
         }
         return .stuck
     }

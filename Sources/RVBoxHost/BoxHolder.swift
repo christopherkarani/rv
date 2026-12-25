@@ -521,6 +521,7 @@ actor BoxHolder {
                 // An archive nobody brought home reads against the baseline
                 // it was made with; the VM's disk has all it holds.
                 unlink(layout.homecomingArchive)
+                BoxHomeProof.dropClaim(layout: layout)
                 booted.ports.onNote { [weak self] line in Task { await self?.noteAll(line) } }
                 core.ready(now: now)
                 bootedAt = activity.now

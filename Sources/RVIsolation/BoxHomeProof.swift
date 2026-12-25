@@ -64,11 +64,17 @@ package enum BoxHomeProof {
 
     /// What the waiting archive covers; nil when it may miss an agent's
     /// work. Read before the archive is claimed: a newer archive holds what
-    /// an older one did.
+    /// an older one did. The token stays beside the claimed archive until
+    /// ``dropClaim(layout:)``, for whoever goes on after an rv that died.
     package static func claimExported(layout: BoxProjectVMLayout) -> String? {
-        let token = read(layout.homecomingWhole)
-        unlink(layout.homecomingWhole)
-        return token
+        _ = rename(layout.homecomingWhole, layout.homecomingClaimedWhole)
+        return read(layout.homecomingClaimedWhole)
+    }
+
+    /// The claimed archive came home, can't, or is older than the VM's disk.
+    package static func dropClaim(layout: BoxProjectVMLayout) {
+        unlink(layout.homecomingClaimed)
+        unlink(layout.homecomingClaimedWhole)
     }
 
     /// The archive that covered `session` is in the box volume, whole.
@@ -130,6 +136,10 @@ extension BoxProjectVMLayout {
     package var homecomingSession: String { "\(homecoming)/session" }
     /// The token the waiting archive covers.
     package var homecomingWhole: String { "\(homecoming)/tree.session" }
+    /// The archive rv is bringing home, and the token it covers. An rv that
+    /// died leaves both to the next one.
+    package var homecomingClaimed: String { "\(homecoming)/tree.claimed" }
+    package var homecomingClaimedWhole: String { "\(homecoming)/tree.claimed.session" }
     /// The token whose work all came home.
     package var homecomingHome: String { "\(homecoming)/home" }
 }

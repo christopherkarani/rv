@@ -5,7 +5,7 @@ public struct RV: AsyncParsableCommand {
     public static let configuration = CommandConfiguration(
         commandName: "rv",
         abstract: HelpCatalog.story,
-        version: ProductVersion.semver,
+        version: ProductVersion.semver + LinuxBoxSupport.buildNote,
         subcommands: [
             Run.self,
             OpenCode.self,

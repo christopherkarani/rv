@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 # Start rv boxes under real Firecracker through rv-microvm, as rv does.
 #
-#   Scripts/firecracker-box-e2e.sh [--cache DIR]
+#   Scripts/firecracker-box-e2e.sh [--commands | --box-commands] [--cache DIR]
 #
-# Builds what rv installs (rv-microvm, rv-isolation-exec, rv-guest-init.cpio)
+# Builds what rv installs, as a release does (rv-microvm, rv-isolation-exec, rv-guest-init.cpio)
 # and the files a release holds (image/build-linux.sh), then runs
 # firecracker-box-proof.py: from an empty home it prepares a box, starts it
 # again and again, and checks what came in, what came out, what the agent
 # cannot reach and what is left when it ends.
+#
+# With --commands it builds rv and its workspace host as well, in debug with
+# the Linux box switched on, and runs firecracker-workspace-proof.py instead:
+# the same boxes, opened and closed with `rv workspace`.
+#
+# --box-commands does that and goes on to firecracker-commands-proof.py, which
+# ends boxes with `rv box` and `rv undo`. It works in the home of the account
+# that runs it, so that account can't have an rv: run it as another one.
 #
 # Scripts/firecracker-e2e.sh is the other half: the VM and Firecracker's
 # limits by themselves, without a line of Swift.
@@ -25,12 +33,25 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="$ROOT/Packages/rv-microvm/image"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/rv-firecracker-e2e"
+CONFIGURATION=release PROOFS=(firecracker-box-proof.py)
+PRODUCTS=(rv-microvm rv-isolation-exec)
 
 die() { printf 'firecracker-box-e2e: %s\n' "$1" >&2; exit "${2:-1}"; }
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --commands | --box-commands)
+      CONFIGURATION=debug PROOFS=(firecracker-workspace-proof.py)
+      PRODUCTS+=(rv rv-workspace-host)
+      if [[ "$1" == --box-commands ]]; then
+        PROOFS+=(firecracker-commands-proof.py)
+        account="$(getent passwd "$(id -u)" | cut -d: -f6)"
+        [[ ! -e "$account/.config/rv" ]] || die "$account/.config/rv exists: run this from an account that has no rv" 2
+      fi
+      # A release build has no such switch (docs/security/linux-firecracker.md).
+      export RV_LINUX_BOX=1
+      shift ;;
     --cache) [[ $# -ge 2 ]] || usage; CACHE="$2"; shift 2 ;;
     *) usage ;;
   esac
@@ -53,11 +74,15 @@ mkdir "$RUN/bin"
 } > "$RUN/image.log" 2>&1 &
 image=$!
 cd "$ROOT"
-for product in rv-microvm rv-isolation-exec; do
-  swift build --product "$product" >&2 || die "cannot build $product"
-  cp "$(swift build --show-bin-path)/$product" "$RUN/bin/"
+for product in "${PRODUCTS[@]}"; do
+  swift build -c "$CONFIGURATION" --product "$product" >&2 || die "cannot build $product"
+  cp "$(swift build -c "$CONFIGURATION" --show-bin-path)/$product" "$RUN/bin/"
 done
 "$ROOT/Scripts/build-guest-init.sh" "$RUN/bin/rv-guest-init.cpio"
 wait "$image" || { cat "$RUN/image.log" >&2; die "cannot build the box's files"; }
 
-python3 "$ROOT/Scripts/firecracker-box-proof.py" --bin "$RUN/bin" --built "$RUN/image"
+failed=0
+for proof in "${PROOFS[@]}"; do
+  python3 "$ROOT/Scripts/$proof" --bin "$RUN/bin" --built "$RUN/image" || failed=1
+done
+exit "$failed"
