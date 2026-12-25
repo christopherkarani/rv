@@ -1,5 +1,4 @@
-#if os(macOS)
-import Darwin
+#if os(macOS) || os(Linux)
 import Foundation
 import RVDomain
 import RVIsolationCore
@@ -22,7 +21,7 @@ enum LegacyTerminalEnsureLock {
         guard WorkspaceControlSocket.prepareDirectory(directoryPath) else { return nil }
         let path = lockPath
         guard let file = OwnedDescriptor(path.withCString {
-            Darwin.open($0, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, mode_t(S_IRUSR | S_IWUSR))
+            Foundation.open($0, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, mode_t(S_IRUSR | S_IWUSR))
         }) else { return nil }
         var info = stat()
         guard fstat(file.raw, &info) == 0,
@@ -194,10 +193,7 @@ public final class WorkspaceClient: Sendable {
             return .failure(.staleEndpoint)
         }
         // Authenticate the live host before disclosing the endpoint owner token.
-        guard let trust = try? ProtectedPeerTrustConfiguration.installed(),
-            let peer = try? WorkspacePeerAuthenticator.capture(fd: connection.raw, trust: trust),
-            peer.effectiveUserID == getuid(), peer.componentRole == .workspaceHost
-        else {
+        guard let peer = WorkspaceHostPeer.evidence(connection.raw), peer.componentRole == .workspaceHost else {
             return .failure(.unauthorizedClient)
         }
         let client = WorkspaceClient(fd: connection.release(), endpoint: endpoint)
@@ -1011,7 +1007,7 @@ public final class WorkspaceClient: Sendable {
         state.open = false
         state.fd = -1
         if fd >= 0 {
-            _ = shutdown(fd, SHUT_RDWR)
+            _ = shutdown(fd, Int32(SHUT_RDWR))
             close(fd)
         }
     }

@@ -1,4 +1,3 @@
-#if os(macOS)
 public enum WorkspaceHostFailure: Error, Sendable, Equatable {
     case unsupported
     case projectUnusable
@@ -30,4 +29,3 @@ public enum WorkspaceHostExit {
     public static let liveOwner: Int32 = 75
     public static let recoveryBlocked: Int32 = 76
 }
-#endif

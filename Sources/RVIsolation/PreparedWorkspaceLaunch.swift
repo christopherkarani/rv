@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVIsolationCore
 import RVPolicy
 import Synchronization
 
@@ -54,9 +55,19 @@ struct CwdIdentityStamp: Hashable, Sendable, Equatable {
     let device: UInt64
     let inode: UInt64
     let mountSource: String
+    /// When the folder was made, on Linux, where a folder made after one is
+    /// deleted often gets its inode number. Nil on the Mac, whose file
+    /// systems do not hand numbers out again, and where the file system
+    /// keeps no such time.
+    var created: Created?
+
+    struct Created: Hashable, Sendable {
+        let seconds: Int64
+        let nanoseconds: UInt32
+    }
 }
 
-#if os(macOS)
+#if os(macOS) || os(Linux)
 /// Captures the live cwd identity for `policyWorkspace`: POSIX-realpath
 /// resolution (reusing the vetted preparation helper, including its
 /// existence and safety checks) plus the device/inode and mount source of
@@ -69,9 +80,18 @@ func captureCwdIdentity(policyWorkspace: WorkingDirectory) -> CwdIdentityStamp? 
     else {
         return nil
     }
-    return CwdIdentityStamp(
+    var stamp = CwdIdentityStamp(
         resolvedPath: resolved, device: identity.device, inode: identity.inode,
         mountSource: mountSource)
+    #if os(Linux)
+    let created = diskImageValueWithinCopyClock {
+        PlatformPath.created(resolved).map { CwdIdentityStamp.Created(seconds: $0.seconds, nanoseconds: $0.nanoseconds) }
+    }
+    // The clock stopped the read: this folder is not known.
+    guard let created else { return nil }
+    stamp.created = created
+    #endif
+    return stamp
 }
 
 /// Re-verifies the live cwd identity against a retained stamp: resolves

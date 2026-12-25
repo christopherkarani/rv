@@ -1,5 +1,9 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Synchronization
 #endif
 import Foundation
@@ -108,7 +112,6 @@ struct WorkspaceControlFile: Equatable, Sendable {
 // All supervisor-owned mutable state is in `Mutex<State>`; the inode
 // boundary serializes its own fds and flags behind `BoundaryMutable`.
 final class WorkspaceSessionSupervisor: Sendable {
-    #if os(macOS)
     private struct State: Sendable {
         var close = WorkspaceCloseState()
         var children: [RuntimeSessionID: WorkspaceChild] = [:]
@@ -207,7 +210,6 @@ final class WorkspaceSessionSupervisor: Sendable {
         self.denialRecorder = denialRecorder
     }
 
-    #endif
 
     /// Open a protected workspace at `workspace`.
     ///
@@ -223,7 +225,6 @@ final class WorkspaceSessionSupervisor: Sendable {
         #endif
     }
 
-    #if os(macOS)
     static func open(
         _ workspace: WorkingDirectory,
         lifecycleLog: WorkspaceLifecycleStore,
@@ -2277,10 +2278,9 @@ final class WorkspaceSessionSupervisor: Sendable {
             inode: UInt64(status.st_ino)
         )
     }
-    #endif
 }
 
-#if os(macOS)
+#if os(macOS) || os(Linux)
 // Method-local outbox for one `launch` call. It never leaves the caller's
 // thread: the `withLock` closure that fills it is non-escaping.
 private struct WorkspaceChildSlot {

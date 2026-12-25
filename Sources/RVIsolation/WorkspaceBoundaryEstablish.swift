@@ -9,21 +9,21 @@ import Synchronization
 /// be written from outside the volume, so it refuses the launch.
 private func captureOriginalTree(
     at workspacePath: String
-) -> Result<(device: UInt64, entries: [String: TreeEntry]), IsolationApplyError> {
+) throws(IsolationApplyError) -> (device: UInt64, entries: [String: TreeEntry]) {
     guard let root = diskImageOpenPathWithinCopyClock(
         workspacePath,
         O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
     ).descriptor(), let status = fstatWithinCopyClock(root.raw) else {
-        return .failure(.workspaceInodeBoundaryFailed)
+        throw .workspaceInodeBoundaryFailed
     }
     let device = device(of: status)
     guard let entries = collectTree(root: root.raw, checkDevice: device) else {
-        return .failure(.workspaceInodeBoundaryFailed)
+        throw .workspaceInodeBoundaryFailed
     }
     if entries.values.contains(where: { $0.kind == .regular && $0.stamp.linkCount > 1 }) {
-        return .failure(.workspaceContainsInodeAlias)
+        throw .workspaceContainsInodeAlias
     }
-    return .success((device, entries))
+    return (device, entries)
 }
 
 func establishWorkspaceInodeBoundary(
@@ -43,9 +43,10 @@ func establishWorkspaceInodeBoundary(
     }
     let originalDevice: UInt64
     let captured: [String: TreeEntry]
-    switch captureOriginalTree(at: workspacePath) {
-    case .failure(let error): return .failure(error)
-    case .success(let original): (originalDevice, captured) = (original.device, original.entries)
+    do {
+        (originalDevice, captured) = try captureOriginalTree(at: workspacePath)
+    } catch {
+        return .failure(error)
     }
 
     let parent = (workspacePath as NSString).deletingLastPathComponent
@@ -158,13 +159,6 @@ func establishWorkspaceInodeBoundary(
 private struct MountedDisk {
     var disk: String
     var imagePath: String?
-}
-
-struct TreeEntry {
-    var stamp: WorkspaceInodeStamp
-    var mode: mode_t
-    var bytes: UInt64
-    var kind: WorkspaceInodeStamp.Kind { stamp.kind }
 }
 
 private func createMountedDisk(

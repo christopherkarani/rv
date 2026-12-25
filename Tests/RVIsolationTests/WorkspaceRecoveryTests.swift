@@ -1,5 +1,8 @@
 #if canImport(Darwin)
 import Darwin
+#else
+import CRVLinux
+import Glibc
 #endif
 import Foundation
 import RVDomain
@@ -8,7 +11,7 @@ import Testing
 @testable import RVIsolation
 @testable import RVIsolationCore
 
-#if os(macOS)
+#if os(macOS) || os(Linux)
 @Suite("Workspace recovery", .serialized)
 struct WorkspaceRecoveryTests {
     @Test func cleanRecoveryDoesNotTouchTheProject() throws {
@@ -111,7 +114,7 @@ struct WorkspaceRecoveryTests {
         })
     }
 
-    @Test func liveOwnerRefusesASecondWorkspace() throws {
+    @Test(.opensAWorkspace) func liveOwnerRefusesASecondWorkspace() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let logs = RecoveryLogs(tree: tree)
@@ -137,7 +140,7 @@ struct WorkspaceRecoveryTests {
         #expect(opened.supervisor.snapshot.phase == .active)
     }
 
-    @Test func orphanWithoutAChildPreservesTheNewFileAndMintsANewWorkspace() throws {
+    @Test(.opensAWorkspace) func orphanWithoutAChildPreservesTheNewFileAndMintsANewWorkspace() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let logs = RecoveryLogs(tree: tree)
@@ -168,7 +171,7 @@ struct WorkspaceRecoveryTests {
         #expect(WorkspaceRecovery.recover(try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime) == .clean)
     }
 
-    @Test func liveChildDiesBeforePublish() throws {
+    @Test(.opensAWorkspace) func liveChildDiesBeforePublish() throws {
         let tree = try ContainmentTree()
         defer { cleanupVolume(in: tree) }
         let logs = RecoveryLogs(tree: tree)
@@ -195,7 +198,7 @@ struct WorkspaceRecoveryTests {
         #expect(processIsGone(pid))
     }
 
-    @Test func publicationConflictKeepsBothCopies() throws {
+    @Test(.opensAWorkspace) func publicationConflictKeepsBothCopies() throws {
         let tree = try ContainmentTree()
         defer { cleanupVolume(in: tree) }
         try Data("before\n".utf8).write(to: tree.workspaceURL.appendingPathComponent("original.txt"))
@@ -234,7 +237,7 @@ struct WorkspaceRecoveryTests {
         }
     }
 
-    @Test func missingMountStaysUnresolved() throws {
+    @Test(.opensAWorkspace) func missingMountStaysUnresolved() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let logs = RecoveryLogs(tree: tree)
@@ -260,7 +263,7 @@ struct WorkspaceRecoveryTests {
         #expect(WorkspaceRecovery.recover(try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime) == outcome)
     }
 
-    @Test func unrelatedMountIsNotDetached() throws {
+    @Test(.opensAWorkspace) func unrelatedMountIsNotDetached() throws {
         let tree = try ContainmentTree()
         defer { cleanupVolume(in: tree) }
         let logs = RecoveryLogs(tree: tree)
@@ -286,7 +289,7 @@ struct WorkspaceRecoveryTests {
         #expect(FileManager.default.fileExists(atPath: try #require(created.identity).savedPath))
     }
 
-    @Test func unrelatedSavedTreeIsNotRestored() throws {
+    @Test(.opensAWorkspace) func unrelatedSavedTreeIsNotRestored() throws {
         let tree = try ContainmentTree()
         defer { cleanupVolume(in: tree) }
         let logs = RecoveryLogs(tree: tree)
@@ -311,7 +314,7 @@ struct WorkspaceRecoveryTests {
         #expect(workspacePathIdentity(tree.workspaceURL.path)?.device == device)
     }
 
-    @Test(arguments: [
+    @Test(.opensAWorkspace, arguments: [
         WorkspaceRecoveryFault.Boundary.afterChildTeardown,
         .afterPublish,
         .afterUnmount,
@@ -361,7 +364,7 @@ struct WorkspaceRecoveryTests {
         #expect(WorkspaceRecovery.recover(try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime) == .clean)
     }
 
-    @Test func canonicalAliasCannotOpenASecondWorkspace() throws {
+    @Test(.opensAWorkspace) func canonicalAliasCannotOpenASecondWorkspace() throws {
         let tree = try ContainmentTree()
         defer { cleanupVolume(in: tree) }
         let logs = RecoveryLogs(tree: tree)
@@ -385,7 +388,7 @@ struct WorkspaceRecoveryTests {
         #expect(WorkspaceLifecycleLog.records(at: logs.life).contains { $0.workspace == oldID && $0.kind == .closed })
     }
 
-    @Test func oldCapabilityCannotRunInTheNextWorkspace() throws {
+    @Test(.opensAWorkspace) func oldCapabilityCannotRunInTheNextWorkspace() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let logs = RecoveryLogs(tree: tree)
@@ -418,7 +421,7 @@ struct WorkspaceRecoveryTests {
         #expect(rejected?.execute == nil)
     }
 
-    @Test func normalCloseDoesNotRecordRecovery() throws {
+    @Test(.opensAWorkspace) func normalCloseDoesNotRecordRecovery() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let logs = RecoveryLogs(tree: tree)
@@ -435,7 +438,7 @@ struct WorkspaceRecoveryTests {
         #expect(try String(contentsOf: tree.workspaceURL.appendingPathComponent("done.txt"), encoding: .utf8) == "ok")
     }
 
-    @Test func abandonBlockedConflictRestoresSavedAndDiscardsVolume() throws {
+    @Test(.opensAWorkspace) func abandonBlockedConflictRestoresSavedAndDiscardsVolume() throws {
         let tree = try ContainmentTree()
         defer { cleanupVolume(in: tree) }
         try Data("before\n".utf8).write(to: tree.workspaceURL.appendingPathComponent("original.txt"))
@@ -486,7 +489,7 @@ struct WorkspaceRecoveryTests {
         #expect(try String(contentsOf: tree.workspaceURL.appendingPathComponent("original.txt"), encoding: .utf8) == "replaced")
     }
 
-    @Test func abandonWithIdenticalContentReportsNothingDiscarded() throws {
+    @Test(.opensAWorkspace) func abandonWithIdenticalContentReportsNothingDiscarded() throws {
         let tree = try ContainmentTree()
         defer { cleanupVolume(in: tree) }
         try Data("shared".utf8).write(to: tree.workspaceURL.appendingPathComponent("target.txt"))
@@ -520,7 +523,7 @@ struct WorkspaceRecoveryTests {
         #expect(WorkspaceRecovery.recover(try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime) == .clean)
     }
 
-    @Test func abandonMissingVolumeRestoresSaved() throws {
+    @Test(.opensAWorkspace) func abandonMissingVolumeRestoresSaved() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         try Data("keep".utf8).write(to: tree.workspaceURL.appendingPathComponent("keep.txt"))
@@ -559,7 +562,7 @@ struct WorkspaceRecoveryTests {
         #expect(WorkspaceRecovery.recover(try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime) == .clean)
     }
 
-    @Test func abandonRefusesLiveOwner() throws {
+    @Test(.opensAWorkspace) func abandonRefusesLiveOwner() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let logs = RecoveryLogs(tree: tree)
@@ -574,7 +577,7 @@ struct WorkspaceRecoveryTests {
         #expect(opened.supervisor.snapshot.phase == .active)
     }
 
-    @Test func abandonRefusesUnrelatedMount() throws {
+    @Test(.opensAWorkspace) func abandonRefusesUnrelatedMount() throws {
         let tree = try ContainmentTree()
         defer { cleanupVolume(in: tree) }
         let logs = RecoveryLogs(tree: tree)
@@ -896,10 +899,15 @@ private func cleanupVolume(in tree: ContainmentTree) {
 }
 
 private func spawnGroupSleep() throws -> pid_t {
+    #if canImport(Darwin)
     var attributes: posix_spawnattr_t?
+    let flags = Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)
+    #else
+    var attributes = posix_spawnattr_t()
+    let flags = Int16(POSIX_SPAWN_SETPGROUP)
+    #endif
     try #require(posix_spawnattr_init(&attributes) == 0)
     defer { posix_spawnattr_destroy(&attributes) }
-    let flags = Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)
     try #require(posix_spawnattr_setflags(&attributes, flags) == 0)
     try #require(posix_spawnattr_setpgroup(&attributes, 0) == 0)
     let arguments = ["/bin/sleep", "60"]
@@ -1080,7 +1088,7 @@ struct WorkspaceLifecycleCompactionTests {
         )
     }
 
-    @Test func closeCompactsOverThresholdLog() throws {
+    @Test(.opensAWorkspace) func closeCompactsOverThresholdLog() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let logs = RecoveryLogs(tree: tree)

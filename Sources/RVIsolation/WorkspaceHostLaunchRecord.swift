@@ -1,5 +1,9 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import RVDomain
 import RVIsolationCore
@@ -55,7 +59,7 @@ public enum WorkspaceHostLaunchRecord {
     /// winner), or when `ensure` leaves its still-mounting child running.
     static func record(pid: pid_t, canonicalPath canonical: String) {
         guard let configuration = WorkspaceHostLocation.configurationDirectory(),
-              case .found(let identity) = LibprocProcessTable().lookup(pid) else { return }
+              case .found(let identity) = HostProcessTable.make().lookup(pid) else { return }
         let launch = WorkspaceHostLaunch(
             v: WorkspaceHostLaunch.version, pid: pid,
             startSeconds: identity.startSeconds, startMicroseconds: identity.startMicroseconds
@@ -94,17 +98,27 @@ public enum WorkspaceHostLaunchRecord {
     }
 
     struct StopSeams {
-        var lookup: (pid_t) -> ProcessLookup = { LibprocProcessTable().lookup($0) }
+        var lookup: (pid_t) -> ProcessLookup = { HostProcessTable.make().lookup($0) }
         var executable: (pid_t) -> String? = { pid in
-            if case .path(let path) = LibprocProcessTable().executable(pid) { return path }
-            return nil
+            switch HostProcessTable.make().executable(pid) {
+            case .path(let path): return path
+            // The path alone could name another file since, or another file
+            // in the process's own view of the disk.
+            case .file(let path, let running): 
+                return GatewayBinaryPin.identity(path)?.sameFile(running) == true ? path : nil
+            case nil: return nil
+            }
         }
         /// The launcher spawns the host with POSIX_SPAWN_SETSID.
         var isSessionLeader: (pid_t) -> Bool = { getsid($0) == $0 }
         var isOwnUser: (pid_t) -> Bool = { pid in
+            #if os(Linux)
+            return HostProcessTable.make().isOwnUser(pid)
+            #else
             var info = proc_bsdinfo()
             let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
             return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size && info.pbi_uid == getuid()
+            #endif
         }
         var resolve: (String) -> String? = posixRealpath
         var signal: (pid_t, Int32) -> Void = { _ = kill($0, $1) }
