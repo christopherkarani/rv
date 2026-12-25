@@ -8,6 +8,7 @@ import Glibc
 import Foundation
 import RVDomain
 import RVIPC
+import RVIsolationCore
 import RVPolicy
 
 /// `rvd` is the user-wide hook and policy service. It does not
@@ -58,6 +59,7 @@ public enum WorkspaceHostProcess {
         case .success(let opened):
             supervisor = opened
         }
+        HostNotice.finished()
         let runtime = WorkspaceHostLocation.runtimeLog(in: configuration)
         switch WorkspaceHostServer.start(
             supervisor: supervisor,
@@ -101,7 +103,7 @@ public enum WorkspaceHostProcess {
     }
 
     private static func complain(_ text: String) {
-        FileHandle.standardError.write(Data((text + "\n").utf8))
+        StderrWriter.write(Data((text + "\n").utf8))
     }
 }
 
@@ -130,6 +132,11 @@ public enum WorkspaceHostExecutable {
 
 public enum WorkspaceHostLauncher {
     public static func spawn(executable: URL, workspace: String) -> Result<pid_t, WorkspaceHostFailure> {
+        spawn(executable: executable, workspace: workspace, errors: nil)
+    }
+
+    /// `errors` is the host's standard error; nobody hears it when nil.
+    static func spawn(executable: URL, workspace: String, errors: Int32?) -> Result<pid_t, WorkspaceHostFailure> {
         guard executable.path.hasPrefix("/"),
             workspace.contains("\0") == false,
             FileManager.default.isExecutableFile(atPath: executable.path)
@@ -150,7 +157,7 @@ public enum WorkspaceHostLauncher {
         defer { close(null) }
         guard posix_spawn_file_actions_adddup2(&actions, null, STDIN_FILENO) == 0,
             posix_spawn_file_actions_adddup2(&actions, null, STDOUT_FILENO) == 0,
-            posix_spawn_file_actions_adddup2(&actions, null, STDERR_FILENO) == 0,
+            posix_spawn_file_actions_adddup2(&actions, errors ?? null, STDERR_FILENO) == 0,
             posix_spawn_file_actions_addclose(&actions, null) == 0
         else {
             return .failure(.spawnFailed)
@@ -233,6 +240,15 @@ public enum WorkspaceHosts {
     ) -> Result<WorkspaceEndpoint, WorkspaceHostFailure> {
         var seams = EnsureSeams()
         seams.report = report
+        #if os(Linux)
+        let ear = HostEar()
+        seams.spawn = ear.spawn
+        seams.pause = {
+            ear.listen()
+            usleep(50_000)
+        }
+        defer { ear.notices().forEach(report) }
+        #endif
         return ensure(
             project: project,
             executable: executable,

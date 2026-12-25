@@ -35,16 +35,4 @@ struct PlatformPathTests {
         #expect(PlatformPath.created("/no/such/path") == nil)
     }
 }
-
-@Suite("Workspace host's peers on Linux")
-struct WorkspaceHostPeerLinuxTests {
-    /// rv cannot yet tell its own programs apart there, so this very
-    /// process, the same user's, is refused too.
-    @Test func noOneIsLetIn() throws {
-        var ends: [Int32] = [-1, -1]
-        try #require(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &ends) == 0)
-        defer { ends.forEach { close($0) } }
-        #expect(WorkspaceHostPeer.evidence(ends[0]) == nil)
-    }
-}
 #endif

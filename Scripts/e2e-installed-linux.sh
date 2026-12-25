@@ -687,7 +687,7 @@ as_owner env PATH="$WORK/shim:/usr/local/bin:/usr/bin:/bin" RV_INSTALL_VERSION=e
 install_status=$?
 note "install.sh exit $install_status: $(tail -4 "$WORK/install.log" | tr '\n' ' ')"
 staged=0
-for b in rv rv-cli rvd rv-workspace-host rv-isolation-exec rv-mcp-custodian; do [[ -x "$BIN/$b" ]] || staged=1; done
+for b in rv rv-cli rvd rv-workspace-host rv-isolation-exec rv-mcp-custodian rv-microvm; do [[ -x "$BIN/$b" ]] || staged=1; done
 [[ -f "$BIN/.rv-swiftlibs" && -d "$BIN/rv_RVPacks.bundle" ]] || staged=1
 check install "install.sh downloads, checks SHA256SUMS and stages binaries, Swift libs and packs into ~/.local/bin" $staged
 leaked="$(find /tmp -maxdepth 1 -name 'rv-install.*' -user "$OWNER" 2>/dev/null | tr '\n' ' ')"

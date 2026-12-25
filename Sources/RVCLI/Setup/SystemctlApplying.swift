@@ -47,6 +47,8 @@ struct ProcessSystemctl: SystemctlApplying {
     }
 
     func disableNow(unit: String) throws {
+        // No systemctl on this machine: no user manager ever ran the unit.
+        guard FileManager.default.fileExists(atPath: executableURL.path) else { return }
         try run(
             ["disable", "--now", unit],
             okStatuses: [0, 1, 5]

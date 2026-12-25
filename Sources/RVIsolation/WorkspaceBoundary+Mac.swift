@@ -4,6 +4,37 @@ import Foundation
 import RVDomain
 import RVIsolationCore
 
+/// Makes a workspace's private copy: a volume mounted over the project. A
+/// file with a second name could be written from outside it, so it refuses.
+func establishWorkspaceBoundary(
+    at workspacePath: String, configurationDirectory _: URL?
+) -> Result<any WorkspaceBoundary, IsolationApplyError> {
+    if case .failure(let error) = rejectWorkspaceInodeAlias(workspacePath) { return .failure(error) }
+    return establishWorkspaceInodeBoundary(at: workspacePath).map { $0 as any WorkspaceBoundary }
+}
+
+extension WorkspaceInodeBoundary: WorkspaceBoundary {
+    /// The volume is where the project was.
+    var boxRoot: String { workspacePath }
+    var openingNotice: String? { nil }
+    var unlanded: WorkspaceUnlanded { .hostStays }
+
+    func isWorkspaceFolder(device: UInt64, inode _: UInt64) -> Bool { device == volumeDeviceIdentifier }
+
+    func maskSecrets(
+        mint: BoxCopySecretMask.Mint
+    ) -> Result<BoxCopySecretMask.Manifest, BoxCopySecretMask.Refusal> {
+        BoxCopySecretMask.maskTree(root: URL(fileURLWithPath: workspacePath), mint: mint)
+    }
+
+    func writeSnapshot(to url: URL) -> Result<(device: UInt64, inode: UInt64), IsolationApplyError> {
+        WorkspaceRecovery.writeSnapshot(snapshotStamps(), to: url)
+    }
+
+    /// `.created` owns recovery now.
+    func wasRecorded() { retireOrphanMarker(savedPath: savedPath) }
+}
+
 /// Taking a workspace's volume away again. Making it is
 /// `establishWorkspaceInodeBoundary`.
 extension WorkspaceInodeBoundary {

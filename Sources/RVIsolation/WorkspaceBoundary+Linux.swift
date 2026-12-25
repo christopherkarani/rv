@@ -2,17 +2,19 @@
 import Foundation
 import RVDomain
 
-/// The Linux half of a workspace's private copy. rv does not make one yet,
-/// so nothing here changes a project, and every call says so by failing.
-func establishWorkspaceInodeBoundary(
-    at workspacePath: String
-) -> Result<WorkspaceInodeBoundary, IsolationApplyError> {
-    .failure(.containedGuaranteesUnsupported)
-}
-
-extension WorkspaceInodeBoundary {
-    /// Nothing is mounted over a project, so nothing was taken away.
-    func detachVolume() -> Bool { false }
+/// Makes a workspace's private copy: a folder in rv's configuration. Without
+/// a configuration folder there is nowhere safe for one.
+func establishWorkspaceBoundary(
+    at workspacePath: String, configurationDirectory: URL?
+) -> Result<any WorkspaceBoundary, IsolationApplyError> {
+    guard let configurationDirectory else { return .failure(.workspaceInodeBoundaryFailed) }
+    // The VM of the last box has that box's files, and would take this one's
+    // commands.
+    guard BoxVMEnding.end(
+        configDirectory: configurationDirectory, project: workspacePath, limit: BoxVMEnding.openingLimit)
+    else { return .failure(.workspaceUnresolved(BoxVMEnding.stillStopping)) }
+    return ProjectCopyBoundary.open(project: workspacePath, configurationDirectory: configurationDirectory)
+        .map { $0 as any WorkspaceBoundary }
 }
 
 extension WorkspaceHosts {
@@ -20,10 +22,7 @@ extension WorkspaceHosts {
     static func unclaimedStrandedMount(over project: String) -> AttachedWorkspaceImage? { nil }
 }
 
-/// Linux renames no project out of the way, so no marker says where one went.
-func retireOrphanMarker(savedPath: String) {}
-
-/// No image was made, so there is none to move; whoever asks must not
+/// A Linux workspace has no image to move aside; whoever asks must not
 /// delete anything instead.
 func retainRejectedImage(_ source: String, device: UInt64?, inode: UInt64?) -> RetainedImage { .left }
 #endif

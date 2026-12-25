@@ -17,6 +17,16 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Files an agent deletes in a project's first box are deleted in your project too when the box lands. They used to stay, because rv had not noted what that first box started with.
+- A refusal that takes more than one line is shown whole again. When `rv workspace close` could not bring a box's work home it kept the work and printed only its first line, not where the work is or how to get it back. An agent gets the other lines as `"why"`.
+- `rv workspace run --microvm` prints the box's own lines (`rv-microvm: first start: …`) on stderr. They were mixed into the command's output, so a file or a program that read it got them too.
+- When a second agent joins a box, rv's Ready line names the branch it works on. It said "same files", and the lines `joined · worktree …` and `rv-microvm: agent starting` were printed as if the agent had said them.
+- When a box's VM stops while it starts, `rv workspace run --microvm` says why, as `rv box` does. It said only that the sandbox was not shown to be in force.
+- Ctrl-C in `rv workspace run --microvm` goes to the command in the VM. It ended `rv` instead, and the command ran on with nobody at it.
+- `rv workspace close` brings home what a command still running in the VM had written so far: the command ends as in a closed terminal, and hands over its work first. rv ended it at once before, and that work stayed in the VM until the next run. A file you put back in your project after a close no longer returns to the VM's older version either.
+- When rv's box helper dies while it takes an agent's work out of the VM, the box's next command or its landing takes it out again. Before, the landing said some edits were still in the box, though the VM had handed them all over.
+- An edit an agent makes in a box within the second a file was last written, and to the same length, comes home. rv told an edit by size and by the time in whole seconds, and took such a file for one the agent had left alone.
+- On a Linux without systemd, `rv uninstall` finishes. Where there was no `systemctl` at all it stopped at "Couldn't stop rvd" and left everything in place.
 - On Linux, `rv undo` no longer crashes after it puts back a file with a one-letter name (`x`) that the agent had written over. The file was back, but rv died before it said so.
 - `eval` nested many times (`eval $(eval $(…))`) is read several times faster: ten levels took rv 14 seconds in a debug build and now take 2 to 3.
 - A lost or damaged policy history no longer leaves you unable to save a rule. `rv rule`, `rv protect` and `rv policy apply` say that the history is the problem and name `rv policy reset-log`, which shows the rules in use now and, with `--save` and your approval, starts the history over from them. The rules stay as they are; earlier revisions can't be restored after that. An intact history, or one save that was cut short, is left alone. `rv policy list` says the same instead of "invalid policy file".

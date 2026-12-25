@@ -53,7 +53,7 @@ Terms the code and reviews use with one meaning. Add a term when a module is nam
 
 The module map is [`Sources/RVIsolation/README.md`](Sources/RVIsolation/README.md).
 
-**Workspace** — one protected project folder while rv has it open. The agent writes to a private copy (on macOS, a disk-image volume mounted over the folder); nothing reaches the real folder until the workspace closes. `WorkspaceSessionID`, `WorkspaceSessionSupervisor`.
+**Workspace** — one protected project folder while rv has it open. The agent writes to a private copy (on macOS, a disk-image volume mounted over the folder; on Linux, a folder of rv's own, and the real one stays in use); nothing reaches the real folder until the workspace closes. `WorkspaceSessionID`, `WorkspaceSessionSupervisor`.
 
 **Runtime** — one contained process tree inside a workspace, with its own process group, admission pipes and egress proxy. A workspace can host several; one runtime ending does not close the workspace. `RuntimeSessionID`.
 
@@ -67,7 +67,7 @@ The module map is [`Sources/RVIsolation/README.md`](Sources/RVIsolation/README.m
 
 Seatbelt, the macOS guest and the Linux guest (through read-only mounts) all stop a runtime from writing control paths and run-later paths. Seatbelt and the macOS guest also match case variants (`.MCP.json`); the Linux guest matches exact names only. Each backend also pins the directories on the way to a protected path (`.claude`, `.gemini/config`), so the cage cannot rename one aside and swap in a replacement. All of this comes from one catalog, `ProtectedWorkspacePaths`; each backend turns it into its own form.
 
-**Publish** — copying the private copy back to the real folder when the workspace closes. All names are checked first; one rejected name publishes nothing. `WorkspacePublishOutcome`, `WorkspacePublishRejection`.
+**Publish** — copying the private copy back to the real folder when the workspace closes. All names are checked first; one rejected name publishes nothing. On Linux a file that changed both in the copy and in the real folder is rejected. `WorkspacePublishOutcome`, `WorkspacePublishRejection`.
 
 **Recovery** — finishing, on the next start, a close that a crash interrupted: publish, detach the volume, restore the original folder, each step recorded in the lifecycle log. `WorkspaceRecovery`, `WorkspaceRecoveryPlan`.
 
