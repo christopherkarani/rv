@@ -34,12 +34,14 @@ package struct GuestChannel: Sendable {
 
     private func openOrThrow() throws(GuestChannelError) -> Int32 {
         guard let fd = connectUnix(path: socketPath) else {
-            throw .notAnswering(String(cString: strerror(errno)))
+            throw .notAnswering(errorText())
         }
         var limit = timeval(tv_sec: patience, tv_usec: 0)
-        let size = socklen_t(MemoryLayout<timeval>.size)
-        guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, size) == 0,
-            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, size) == 0,
+        // unsafe: setsockopt copies the local `limit`, whose size it is given.
+        func set(_ option: Int32) -> Bool {
+            unsafe setsockopt(fd, SOL_SOCKET, option, &limit, socklen_t(MemoryLayout<timeval>.size)) == 0
+        }
+        guard set(SO_RCVTIMEO), set(SO_SNDTIMEO),
             writeAll(fd, Array("CONNECT \(GuestWire.port)\n".utf8)), Self.isAccepted(fd)
         else {
             HostSocket.close(fd)
@@ -47,11 +49,11 @@ package struct GuestChannel: Sendable {
         }
         // From here an agent may be quiet for as long as it likes.
         limit.tv_sec = 0
-        let quiet = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, size) == 0
+        let quiet = set(SO_RCVTIMEO)
         limit.tv_sec = Self.writePatience
-        guard quiet, setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, size) == 0 else {
+        guard quiet, set(SO_SNDTIMEO) else {
             HostSocket.close(fd)
-            throw .notAnswering(String(cString: strerror(errno)))
+            throw .notAnswering(errorText())
         }
         return fd
     }
@@ -61,12 +63,12 @@ package struct GuestChannel: Sendable {
     private static func isAccepted(_ fd: Int32) -> Bool {
         var line: [UInt8] = []
         while line.count < 32 {
-            var byte: UInt8 = 0
-            let count = read(fd, &byte, 1)
+            var byte: [UInt8] = [0]
+            let count = readSome(fd, &byte)
             if count < 0, errno == EINTR { continue }
             guard count == 1 else { return false }
-            if byte == UInt8(ascii: "\n") { return line.starts(with: Array("OK ".utf8)) }
-            line.append(byte)
+            if byte == [UInt8(ascii: "\n")] { return line.starts(with: Array("OK ".utf8)) }
+            line += byte
         }
         return false
     }

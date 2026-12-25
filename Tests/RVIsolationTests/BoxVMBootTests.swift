@@ -125,6 +125,29 @@ struct BoxVMBootTests {
         #expect(plan.planText.contains("mount\t/dev/vde\t/rv/build\n"))
     }
 
+    @Test("where the VM shares no folders, Claude's own login gets a disk of the project's")
+    func firecrackerAttachesASignInDisk() throws {
+        func plan(_ devices: BoxGuestDevices) throws -> BoxVMBootPlan {
+            try BoxVMBoot.plan(
+                request: Self.request(), layout: Self.layout, home: "/home/rv", user: "rv", seeded: true,
+                treeBytes: 0, servicePorts: [], grants: BoxPortGrants(), devices: devices
+            ).get()
+        }
+        let linux = try plan(.firecracker)
+        #expect(linux.disks.map(\.role) == [.project, .home, .build, .signIn])
+        #expect(linux.disks.map(\.guestDevice) == ["/dev/vdb", "/dev/vdc", "/dev/vdd", "/dev/vdf"])
+        let signIn = try #require(linux.disks.last)
+        #expect(signIn.hostPath == Self.layout.loginDisk && signIn.hostPath.hasPrefix(Self.layout.directory + "/"))
+        #expect(signIn.guestMount == BoxClaudeLogin.guestDirectory)
+        #expect(signIn.bytes == BoxDiskSizing.loginDiskBytes)
+        #expect(linux.planText.hasSuffix(
+            "mount\t/dev/vdf\t\(BoxClaudeLogin.guestDirectory)\nown\t\(BoxClaudeLogin.guestDirectory)\n"))
+        // The scratch disk is rv-guest-init's alone.
+        #expect(linux.planText.contains("/dev/vde") == false)
+        // A Mac shares a folder for it.
+        #expect(try plan(.containerization).planText.contains(BoxClaudeLogin.guestDirectory) == false)
+    }
+
     @Test func firecrackerKeepsItsDeviceNames() throws {
         let steps = try BoxGuestPlan.steps(projectPath: "/p", home: "/home/rv", seeded: true).get()
         #expect(steps.contains(.mountDisk(device: "/dev/vdb", at: "/rv/project")))
@@ -411,5 +434,11 @@ struct BoxVMBootTests {
             terminal: true, terminalEnvironment: ["TERM=xterm-256color"], relayPorts: [41000], publishPorts: [])
         let decoded = try JSONDecoder().decode(BoxAttachRequest.self, from: JSONEncoder().encode(request))
         #expect(decoded == request)
+        // rv's copy of the project, on Linux; a Mac's runs never name one.
+        #expect(decoded.source == nil)
+        var linux = request
+        linux.source = "/home/me/.config/rv/box/copy"
+        let sent = try JSONDecoder().decode(BoxAttachRequest.self, from: JSONEncoder().encode(linux))
+        #expect(sent == linux && sent != request)
     }
 }

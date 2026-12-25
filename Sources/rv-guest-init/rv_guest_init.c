@@ -1,14 +1,16 @@
 /*
  * rv-guest-init: PID 1 of an rv box under Firecracker on Linux.
  *
- * It is the only file in the VM's initramfs, so the agent image boots as it
- * was published, on x86-64 and arm64 alike. It:
+ * The VM's initramfs holds this program and rv-guest-relay and nothing
+ * else, so the agent image boots as it was published, on x86-64 and arm64
+ * alike. It:
  *
  *   1. refuses to go on when the VM has any network interface but `lo`;
  *   2. makes the root file system: the agent image (/dev/vda, EROFS,
  *      read-only, one file for every box on the host) under a scratch disk
  *      (/dev/vde) that it formats at every boot, so what a box changes in
- *      the image is gone when the VM ends;
+ *      the image is gone when the VM ends; and puts the relay in it, at
+ *      /.rv/rv-guest-relay, where the Mac micro-VM has it too;
  *   3. runs commands the host asks for over vsock, each on a connection of
  *      its own, with pipes or a terminal.
  *
@@ -100,6 +102,8 @@ static void say(const char *what) {
 /* The VM ends when the guest resets (`reboot=k`). */
 static void __attribute__((noreturn)) end_vm(void) {
     sync();
+    // The host reads why from the console; a reset drops what it still holds.
+    (void)tcdrain(STDERR_FILENO);
     (void)reboot(RB_AUTOBOOT);
     for (;;) {
         pause();
@@ -232,7 +236,7 @@ static void wait_for_disk(const char *device) {
 }
 
 /* The scratch disk arrives blank. The image's own mkfs.ext4 formats it:
- * the initramfs holds nothing but this program. */
+ * the initramfs has none. */
 static void format_scratch(void) {
     pid_t child = fork();
     if (child == 0) {
@@ -257,6 +261,27 @@ static void make_directory(const char *path, mode_t mode) {
     if (mkdir(path, mode) != 0 && errno != EEXIST) {
         fail(path);
     }
+}
+
+/* The relay belongs to this rv, not to the image, which may be older. */
+static void install_relay(void) {
+    static char chunk[RV_CHUNK];
+    int from = open("/rv-guest-relay", O_RDONLY | O_CLOEXEC);
+    make_directory("/root/.rv", 0755);
+    int to = open("/root/.rv/rv-guest-relay", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0755);
+    if (from < 0 || to < 0) {
+        fail("/.rv/rv-guest-relay");
+    }
+    ssize_t got;
+    while ((got = read(from, chunk, sizeof(chunk))) > 0) {
+        if (write_all(to, chunk, (size_t)got) != 0) {
+            fail("/.rv/rv-guest-relay");
+        }
+    }
+    if (got < 0 || fchmod(to, 0755) != 0 || close(to) != 0) {
+        fail("/.rv/rv-guest-relay");
+    }
+    close(from);
 }
 
 /* The image is attached read-only and shared by every box on the host;
@@ -287,6 +312,7 @@ static void enter_root(void) {
               "lowerdir=/lower,upperdir=/scratch/upper,workdir=/scratch/work") != 0) {
         fail("overlay");
     }
+    install_relay();
     const char *moved[] = {"/dev", "/proc", "/sys"};
     for (size_t i = 0; i < sizeof(moved) / sizeof(moved[0]); i++) {
         char target[16];

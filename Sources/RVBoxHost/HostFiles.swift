@@ -29,6 +29,29 @@ package func writeAtomically(_ text: String, to path: String) throws {
     }
 }
 
+/// What the system calls `code`, for the end of a sentence.
+package func errorText(_ code: Int32 = errno) -> String { String(cString: strerror(code)) }
+
+/// A folder for the owner alone, made when missing.
+package func makePrivateDirectory(_ path: String) throws {
+    try FileManager.default.createDirectory(
+        atPath: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+}
+
+/// A new folder for one VM's sockets (``RelayDirectories``); those of runs
+/// that are gone go first.
+package func makeRelayDirectory() throws -> String {
+    RelayDirectories.sweep(in: RelayDirectories.parent, isAlive: { kill($0, 0) == 0 || errno != ESRCH })
+    // `mkdir` takes no name that exists, a link's included.
+    for _ in 0..<100 {
+        let path = RelayDirectories.template(pid: getpid())
+            .replacing("XXXXXX", with: String(UInt32.random(in: .min ... .max), radix: 36))
+        if mkdir(path, 0o700) == 0 { return path }
+        guard errno == EEXIST else { break }
+    }
+    throw SetupError("cannot create relay directory: \(errorText())")
+}
+
 /// Writes every byte or returns false (EPIPE included: SIGPIPE is ignored
 /// and SO_NOSIGPIPE set).
 package func writeAll(_ fd: Int32, _ bytes: [UInt8]) -> Bool {

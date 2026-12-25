@@ -77,7 +77,8 @@ struct MicroVMRunner {
 
         let workspaceTag = try Mount.share(source: options.workspace, destination: options.workspace).tagHash
 
-        let relayDirectory = try makePrivateDirectory()
+        // The state root is usually too deep for AF_UNIX's 104-byte path limit.
+        let relayDirectory = try makeRelayDirectory()
         cleanup.add { try? FileManager.default.removeItem(atPath: relayDirectory) }
         let plan: RelayPlan
         switch RelayPlan.make(ports: options.relayPorts, hostDirectory: relayDirectory) {
@@ -239,19 +240,6 @@ struct MicroVMRunner {
             offset += written
         }
         close(handshake.descriptor)
-    }
-
-    /// Short private directory for the host relay sockets. The state root is
-    /// usually too deep for AF_UNIX's 104-byte path limit.
-    private func makePrivateDirectory() throws -> String {
-        RelayDirectories.sweep(in: RelayDirectories.parent, isAlive: { kill($0, 0) == 0 || errno != ESRCH })
-        var template = Array(RelayDirectories.template(pid: getpid()).utf8CString)
-        guard let created = template.withUnsafeMutableBufferPointer({ mkdtemp($0.baseAddress!) }),
-            String(cString: created).hasPrefix("/")
-        else {
-            throw SetupError("cannot create relay directory: \(String(cString: strerror(errno)))")
-        }
-        return String(cString: created)
     }
 
     /// Removes container directories left by runs that were SIGKILLed.

@@ -127,13 +127,13 @@ package struct FirecrackerMachine: Equatable, Sendable {
         // The order is the guest's device names: vda, then vdb on.
         var drives = [
             Configuration.Drive(id: "rootfs", path: image.rootFilesystem, isRoot: true, readOnly: true),
-            Configuration.Drive(id: "project", path: disks.project),
-            Configuration.Drive(id: "home", path: disks.home),
-            Configuration.Drive(id: "build", path: disks.build),
+            Configuration.Drive(id: "project", path: disks.project, cache: "Writeback"),
+            Configuration.Drive(id: "home", path: disks.home, cache: "Writeback"),
+            Configuration.Drive(id: "build", path: disks.build, cache: "Writeback"),
             Configuration.Drive(id: "scratch", path: disks.scratch),
         ]
         if let signIn = disks.signIn {
-            drives.append(Configuration.Drive(id: "signin", path: signIn))
+            drives.append(Configuration.Drive(id: "signin", path: signIn, cache: "Writeback"))
         }
         for (index, addon) in disks.addons.enumerated() {
             drives.append(Configuration.Drive(id: "addon\(index)", path: addon, readOnly: true))
@@ -169,11 +169,16 @@ package struct FirecrackerMachine: Equatable, Sendable {
             var path: String
             var isRoot = false
             var readOnly = false
+            /// `Writeback` where a disk outlives its VM: the guest's own
+            /// flushes then reach the host's disk, so a power cut leaves
+            /// what an ordinary computer's would.
+            var cache: String?
             enum CodingKeys: String, CodingKey {
                 case id = "drive_id"
                 case path = "path_on_host"
                 case isRoot = "is_root_device"
                 case readOnly = "is_read_only"
+                case cache = "cache_type"
             }
         }
 

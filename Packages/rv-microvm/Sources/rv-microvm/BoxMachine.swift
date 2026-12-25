@@ -592,11 +592,6 @@ final class BoxMachine: BoxGuestMachine {
         return total
     }
 
-    private static func makePrivateDirectory(_ path: String) throws {
-        try FileManager.default.createDirectory(
-            atPath: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    }
-
     /// A 0700 directory of this user, not a link (made when missing).
     private static func makeOwnerOnlyDirectory(_ path: String) throws {
         try FileManager.default.createDirectory(
@@ -617,17 +612,6 @@ final class BoxMachine: BoxGuestMachine {
         guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, chmod(path, 0o755) == 0 else {
             throw SetupError("\(path) is not a directory rv can share")
         }
-    }
-
-    private static func makeRelayDirectory() throws -> String {
-        RelayDirectories.sweep(in: RelayDirectories.parent, isAlive: { kill($0, 0) == 0 || errno != ESRCH })
-        var template = Array(RelayDirectories.template(pid: getpid()).utf8CString)
-        guard let created = template.withUnsafeMutableBufferPointer({ mkdtemp($0.baseAddress!) }),
-            String(cString: created).hasPrefix("/")
-        else {
-            throw SetupError("cannot create relay directory: \(String(cString: strerror(errno)))")
-        }
-        return String(cString: created)
     }
 
     private static func sweepStaleBoxContainers(_ layout: MicroVMLayout) {

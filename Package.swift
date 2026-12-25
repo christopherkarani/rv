@@ -512,7 +512,8 @@ let boxHostTargets: [Target] = [
     // Firecracker behind the holder.
     .target(
         name: "RVFirecracker",
-        dependencies: ["RVBoxHost", "RVMicroVMCore", .product(name: "Crypto", package: "swift-crypto")]
+        dependencies: ["RVBoxHost", "RVMicroVMCore", .product(name: "Crypto", package: "swift-crypto")],
+        swiftSettings: memorySafe
     ),
     // The same command line as the Mac's (Packages/rv-microvm).
     .executableTarget(

@@ -286,8 +286,9 @@ package struct BoxFileStore: Sendable {
             throw DownloadFailure(kind: .verify, description: "digest mismatch for the \(kind.rawValue): got \(found)")
         }
         let file = file(expected, kind)
-        guard chmod(staged.path, kind.mode) == 0, rename(staged.path, file.path) == 0 else {
-            throw SetupError("cannot install the \(kind.rawValue): \(String(cString: strerror(errno)))")
+        // unsafe: both get paths as C strings that live for the call.
+        guard unsafe chmod(staged.path, kind.mode) == 0, unsafe rename(staged.path, file.path) == 0 else {
+            throw SetupError("cannot install the \(kind.rawValue): \(errorText())")
         }
         guard kind == .image else { return }
         guard let mark = FileMark(file), mark.note(beside: file) else {
@@ -342,7 +343,8 @@ struct FileMark: Equatable, Codable {
     /// Nil for anything but a regular file.
     init?(_ file: URL) {
         var info = stat()
-        guard lstat(file.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        // unsafe: lstat gets the path as a C string and fills the local `info`.
+        guard unsafe lstat(file.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
         device = UInt64(info.st_dev)
         inode = UInt64(info.st_ino)
         bytes = Int64(info.st_size)

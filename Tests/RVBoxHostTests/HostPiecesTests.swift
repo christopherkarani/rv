@@ -139,4 +139,22 @@ struct HostPiecesTests {
         var info = stat()
         #expect(lstat("\(folder)/new", &info) == 0 && info.st_mode & 0o777 == 0o700)
     }
+
+    // MARK: options
+
+    @Test("--source names rv's copy of the project, for a box alone")
+    func sourceOption() throws {
+        func options(_ source: String?, boxed: Bool = true) -> Result<RunOptions, MicroVMOptionError> {
+            RunOptions.validate(
+                root: "/state", image: "ghcr.io/christopherkarani/rv-agent@sha256:" + String(repeating: "a", count: 64),
+                workspace: "/work/app", cpus: 2, memoryMiB: 2048, relayPorts: [], forwardedEnvironment: [],
+                command: ["/bin/true"], handshakeDescriptor: nil, nonce: nil, hostCPUs: 4, hostMemoryMiB: 8192,
+                boxID: boxed ? String(repeating: "ab", count: 16) : nil, boxAgent: boxed ? "codex" : nil, source: source)
+        }
+        #expect(try options("/private/copy").get().source == "/private/copy")
+        #expect(try options(nil).get().source == nil)
+        #expect(options("copy") == .failure(.box("--source must be an absolute path: copy")))
+        #expect(options("/copy\0/etc") == .failure(.containsNUL))
+        #expect(options("/private/copy", boxed: false) == .failure(.box("--source is for boxed agent runs (--box-id)")))
+    }
 }

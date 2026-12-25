@@ -9,6 +9,8 @@ import RVMicroVMCore
 struct LinuxAssets {
     /// `rv-guest-init`'s initial RAM disk (`Scripts/build-guest-init.sh`).
     static let guestInit = "rv-guest-init.cpio"
+    /// Starts Firecracker behind rv's limits.
+    static let isolationHelper = "rv-isolation-exec"
 
     let layout: MicroVMLayout
 
@@ -20,10 +22,8 @@ struct LinuxAssets {
 
     /// Problems that would stop `run`, empty when ready.
     func problems(image reference: String?) -> [String] {
-        guard FileManager.default.isReadableFile(atPath: siblingExecutable(Self.guestInit).path) else {
-            return ["\(Self.guestInit) is not installed beside rv-microvm"]
-        }
         do {
+            try requireInstalled()
             let store = try store()
             guard let reference else { return [] }
             let image = try known(reference, store)
@@ -31,6 +31,13 @@ struct LinuxAssets {
             return []
         } catch {
             return ["\(error)"]
+        }
+    }
+
+    private func requireInstalled() throws {
+        for part in [Self.guestInit, Self.isolationHelper]
+        where FileManager.default.isReadableFile(atPath: siblingExecutable(part).path) == false {
+            throw SetupError("\(part) is not installed beside rv-microvm")
         }
     }
 
@@ -49,13 +56,39 @@ struct LinuxAssets {
     }
 }
 
+extension LinuxAssets {
+    /// What `options`' box starts from, each file checked again. An add-on
+    /// that was never downloaded is only a line for the owner: the box
+    /// starts without it, and says why when it is used.
+    func parts(_ options: BoxHoldOptions, note: (String) -> Void) throws -> FirecrackerBox.Parts {
+        try requireInstalled()
+        let store = try store()
+        let files: BoxBootFiles
+        do {
+            files = try store.bootFiles(known(options.image, store))
+        } catch {
+            throw SetupError("\(error); run `rv-microvm prepare --image \(options.image)`")
+        }
+        var addons: [(mount: String, file: String)] = []
+        for addon in options.addons {
+            if let file = try? store.imageFile(known(addon.image, store)) {
+                addons.append((addon.mount, file))
+            } else {
+                note("the \(addon.name) add-on is not on this computer; the box starts without it")
+            }
+        }
+        return FirecrackerBox.Parts(
+            files: files, addons: addons,
+            guestInit: siblingExecutable(Self.guestInit).path, helper: siblingExecutable(Self.isolationHelper).path)
+    }
+}
+
 enum BoxMachine {
-    /// Step B5 of the Linux port boots the box here.
-    static func start(
-        _ options: BoxHoldOptions, _ request: BoxAttachRequest, _ activity: BoxActivity,
-        _ note: @escaping @Sendable (String) -> Void
-    ) async throws -> any BoxGuestMachine {
-        throw SetupError("this rv cannot start a box on Linux yet")
+    /// The project's box, as the shared holder boots it.
+    static let start: BoxBoot = { options, request, activity, note in
+        try await FirecrackerBox.boot(
+            options, request, parts: LinuxAssets(layout: options.layout).parts(options, note: note),
+            activity: activity, note: note)
     }
 }
 #endif

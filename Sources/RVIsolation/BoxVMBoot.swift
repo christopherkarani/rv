@@ -130,6 +130,8 @@ package struct BoxVMRecord: Codable, Equatable, Sendable {
 package struct BoxDisk: Equatable, Sendable {
     package enum Role: String, Equatable, Sendable {
         case project, home, build
+        /// Claude's own login, where the runtime shares no folders.
+        case signIn
     }
 
     package let role: Role
@@ -240,7 +242,7 @@ package enum BoxVMBoot {
         }
         let total = relayPorts.count + request.publishPorts.count
         guard total <= BoxRelayPlan.maxPorts else { return .failure(.tooManyPorts(total)) }
-        let disks = [
+        var disks = [
             BoxDisk(
                 role: .project, hostPath: layout.projectDisk,
                 bytes: BoxDiskSizing.projectDiskBytes(treeBytes: treeBytes),
@@ -252,6 +254,11 @@ package enum BoxVMBoot {
                 role: .build, hostPath: layout.buildDisk, bytes: BoxDiskSizing.buildDiskBytes,
                 guestMount: BoxGuestPlan.buildMount, guestDevice: devices.build),
         ]
+        if let signIn = devices.signIn {
+            disks.append(BoxDisk(
+                role: .signIn, hostPath: layout.loginDisk, bytes: BoxDiskSizing.loginDiskBytes,
+                guestMount: BoxClaudeLogin.guestDirectory, guestDevice: signIn))
+        }
         return .success(BoxVMBootPlan(
             disks: disks,
             sourceShare: BoxGuestPlan.needsSourceShare(seeded: seeded) ? request.project : nil,
@@ -282,6 +289,10 @@ package enum BoxVMBoot {
 /// there; its settings, history and memory stay in each box's own home.
 /// Should Claude stop reading that variable, it keeps the login in the
 /// box's home disk instead: one sign-in per project, nothing worse.
+///
+/// Firecracker has no shared folders, so on Linux it is a disk of the
+/// project's (``BoxProjectVMLayout/loginDisk``): one sign-in per project,
+/// on a disk rv never opens.
 package enum BoxClaudeLogin {
     /// Read by Claude Code: the folder for its login file alone.
     package static let storageVariable = "CLAUDE_SECURESTORAGE_CONFIG_DIR"
@@ -643,11 +654,14 @@ package struct BoxAttachRequest: Codable, Equatable, Sendable {
     /// With ``turn`` only: the words of a ``BoxTurnCall`` after its verb
     /// (a span, a turn number, a path). Nil when the verb takes none.
     package var turnWords: [String]?
+    /// Linux: rv's masked copy of the project, sent into the box when this
+    /// run boots it. A Mac shares it with the VM at the project's own path.
+    package var source: String?
 
     package init(
         project: String, image: String, agent: String, command: [String], environment: [String], terminal: Bool,
         terminalEnvironment: [String] = [], relayPorts: [Int], publishPorts: [Int], homeStage: String? = nil,
-        gatewayPort: Int? = nil
+        gatewayPort: Int? = nil, source: String? = nil
     ) {
         self.project = project
         self.image = image
@@ -660,6 +674,7 @@ package struct BoxAttachRequest: Codable, Equatable, Sendable {
         self.publishPorts = publishPorts
         self.homeStage = homeStage
         self.gatewayPort = gatewayPort
+        self.source = source
     }
 }
 

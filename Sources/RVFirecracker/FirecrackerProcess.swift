@@ -8,10 +8,18 @@ import Synchronization
 /// stays as its connector. Both are one process group, and both end when
 /// this process does, however it does.
 package final class FirecrackerProcess: Sendable {
-    package enum Failure: Error, Equatable, Sendable {
+    package enum Failure: Error, Equatable, Sendable, CustomStringConvertible {
         case invalid(FirecrackerMachine.Invalid)
         case configurationNotWritten(String)
         case launchFailed(String)
+
+        package var description: String {
+            switch self {
+            case .invalid(let what): "its configuration is not valid (\(what))"
+            case .configurationNotWritten(let path): "cannot write \(path)"
+            case .launchFailed(let why): why
+            }
+        }
     }
 
     /// The helper's, and its group's. Nil once it ended.
@@ -24,9 +32,10 @@ package final class FirecrackerProcess: Sendable {
     }
 
     /// Writes the machine's configuration for the owner alone and starts
-    /// it. The configuration's folder must be the box's own.
+    /// it. The configuration's folder must be the box's own. `held` stays
+    /// open, as its stdin, until every process of the VM ended.
     package static func start(
-        _ machine: FirecrackerMachine, limits: FirecrackerLimits, id: String
+        _ machine: FirecrackerMachine, limits: FirecrackerLimits, id: String, holding held: Int32? = nil
     ) async -> Result<FirecrackerProcess, Failure> {
         let data: Data
         switch machine.configuration() {
@@ -34,16 +43,19 @@ package final class FirecrackerProcess: Sendable {
         case .success(let built): data = built
         }
         let path = limits.configuration
-        let descriptor = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        // unsafe: open gets the path as a C string that lives for the call.
+        let descriptor = unsafe open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard descriptor >= 0 else { return .failure(.configurationNotWritten(path)) }
         let written = writeAll(descriptor, Array(data))
         guard HostSocket.close(descriptor) == 0, written else { return .failure(.configurationNotWritten(path)) }
-        return await launch(limits.helper, limits.arguments(for: machine, id: id, parent: getpid()))
+        return await launch(limits.helper, limits.arguments(for: machine, id: id, parent: getpid()), holding: held)
     }
 
     /// The helper ends Firecracker when the thread that started the helper
     /// ends, so that thread lives as long as they do.
-    static func launch(_ helper: String, _ arguments: [String]) async -> Result<FirecrackerProcess, Failure> {
+    static func launch(
+        _ helper: String, _ arguments: [String], holding held: Int32? = nil
+    ) async -> Result<FirecrackerProcess, Failure> {
         await withCheckedContinuation { continuation in
             Thread.detachNewThread {
                 let console = Pipe()
@@ -52,7 +64,8 @@ package final class FirecrackerProcess: Sendable {
                 process.arguments = arguments
                 process.environment = [:]
                 process.currentDirectoryURL = URL(fileURLWithPath: "/")
-                process.standardInput = FileHandle.nullDevice
+                process.standardInput = held.map { FileHandle(fileDescriptor: $0, closeOnDealloc: false) }
+                    ?? FileHandle.nullDevice
                 process.standardOutput = console
                 process.standardError = console
                 do {

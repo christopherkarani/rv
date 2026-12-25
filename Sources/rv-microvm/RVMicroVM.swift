@@ -129,6 +129,11 @@ struct Run: AsyncParsableCommand {
     @Option(help: "Host directory shared read-write at the same path; the guest working directory.")
     var workspace: String
 
+    #if !os(macOS)
+    @Option(help: "Boxed agent run: rv's private copy of --workspace, which the box takes its files from when this run boots it.")
+    var source: String?
+    #endif
+
     @Option(help: "Virtual CPUs.")
     var cpus: Int = RunOptions.defaultCPUs
 
@@ -169,6 +174,9 @@ struct Run: AsyncParsableCommand {
     var command: [String] = []
 
     func run() async throws {
+        #if os(macOS)
+        let source: String? = nil
+        #endif
         let validated = RunOptions.validate(
             root: root.root,
             image: image,
@@ -187,7 +195,8 @@ struct Run: AsyncParsableCommand {
             publishPorts: publishPort,
             boxHomeStage: boxHomeStage,
             gatewayPort: gatewayPort,
-            addons: addon
+            addons: addon,
+            source: source
         )
         let options: RunOptions
         switch validated {
@@ -199,6 +208,12 @@ struct Run: AsyncParsableCommand {
         }
         let environment = ProcessInfo.processInfo.environment
         if let box = options.box {
+            #if !os(macOS)
+            guard options.source != nil else {
+                report("on Linux --box-id also needs --source")
+                throw ExitCode(MicroVMExit.usage)
+            }
+            #endif
             throw ExitCode(await BoxRunClient(options: options, box: box, hostEnvironment: environment).run())
         }
         #if os(macOS)

@@ -1,8 +1,10 @@
 # The Linux box under Firecracker
 
 On a Linux machine with KVM, a box is a Firecracker micro-VM. This page says
-how one boots and what has been proved. **No rv command starts one yet**:
-`rv box` on Linux still refuses, and nothing here changes that.
+how one boots and what has been proved. `rv-microvm`, the program rv will call,
+starts one. **`rv` itself does not yet**: `rv box` on Linux still refuses, and
+a box has no way out to rv's services (sign-in, network, git), so
+`rv-microvm` refuses a run that asks for any.
 
 ## How a box boots
 
@@ -14,7 +16,7 @@ socket. The only way in or out of the VM is vsock.
 |---|---|
 | Firecracker 1.16.1 | the upstream release, pinned by SHA-256 |
 | Guest kernel 6.18.35 | the one the Mac's box uses, from Kata Containers 3.32.0, pinned by SHA-256 |
-| Initramfs | one static program, `rv-guest-init` (`Sources/rv-guest-init`) |
+| Initramfs | two static programs: `rv-guest-init`, and `rv-guest-relay`, which it puts at `/.rv/rv-guest-relay` for root to change and everyone to run |
 | Root disk | the pinned `rv-agent` image as one read-only EROFS file |
 
 Firecracker's own tests cover guest kernels 5.10 and 6.1. rv uses 6.18 so
@@ -35,6 +37,38 @@ the top of its source.
 | `vde` | scratch | yes | one boot |
 | `vdf` | the agent's sign-in | yes | yes |
 | `vdg` on | add-ons, such as Swift | no | shared by every box |
+
+## How a project gets in, and what is kept
+
+`rv-microvm run --box-id` boots a project's box, or joins the one that runs.
+One holder process owns the VM, the same code as on the Mac (`RVBoxHost`).
+
+Firecracker shares no folders, so files are copied:
+
+- **The project.** rv keeps a private copy with secrets masked and names it
+  with `--source`. `TreeArchive` sends it as one tar stream over vsock into a
+  folder only root can enter. Then `rv-box-init`, the image's own setup
+  program, copies it in on a first start and merges your later changes after
+  that, as on the Mac. Links arrive as links and none is followed. Sockets,
+  pipes, devices and build folders stay behind. A file that changes while it
+  is read, or a folder that cannot be read whole, stops the start.
+- **Home files** for one agent arrive the same way, readable in the box and
+  removed once they are in the agent's home.
+- **What the agent changed** leaves as a tar archive that rv reads. The
+  project's folder on the host is never written from here.
+
+Four disks are kept per project under `~/.config/rv/microvm/projects/<id>`:
+the project, the home, build folders, and Claude Code's own sign-in, which
+stays per project on Linux. They are sparse files only the user can read. The
+box formats them, and rv never mounts or parses one on the host. A flush in
+the box reaches the host's disk (`cache_type` `Writeback`).
+
+Two VMs on one disk would destroy it. A lock on `disks.lock` is handed to
+Firecracker's own process, so it lasts as long as anything can still write,
+even when rv's holder was killed.
+
+A box that is asked to end stops its programs, writes its disks out and
+restarts the VM, which ends Firecracker. After 20 seconds rv kills it.
 
 ## Limits on Firecracker itself
 
@@ -117,6 +151,13 @@ ends. Firecracker runs under the limits above, and a probe under the same
 limits must get at nothing outside the box. A second boot with a network card
 must be refused; it runs without the limits, which would refuse the tap device
 first.
+
+`Scripts/firecracker-box-e2e.sh` starts boxes the way rv will, through
+`rv-microvm`, from an empty home (ledger row BOX-06, the same workflow). The
+checks are in `Scripts/firecracker-box-proof.py`: what arrives and with which
+modes, a real terminal, two agents at once, later starts, the paths an agent
+must not be able to change, the archive for rv, a changed kernel file, and
+clean disks with no process or folder left behind.
 
 Not proved:
 

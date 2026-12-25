@@ -53,8 +53,19 @@ struct FirecrackerMachineTests {
         #expect(named["project"] == BoxGuestDevices.firecracker.project)
         #expect(named["home"] == BoxGuestDevices.firecracker.home)
         #expect(named["build"] == BoxGuestDevices.firecracker.build)
+        #expect(named["signin"] == BoxGuestDevices.firecracker.signIn)
+        #expect(named["addon0"] == FirecrackerBox.addonDevice(0))
         // rv-guest-init formats this one, so nothing else may land on it.
         #expect(named["scratch"] == "/dev/vde")
+    }
+
+    /// Without it the guest is never told that a flush can fail to reach
+    /// the disk, and a host that loses power leaves a broken journal.
+    @Test("a flush in the box reaches the host's disk, for every disk that is kept")
+    func keptDisksFlush() throws {
+        let drives = try #require(try json(machine)["drives"] as? [[String: Any]])
+        let flushed = drives.filter { $0["cache_type"] as? String == "Writeback" }
+        #expect(flushed.compactMap { $0["drive_id"] as? String } == ["project", "home", "build", "signin"])
     }
 
     /// `Scripts/firecracker-e2e.sh` boots this file under real Firecracker,
