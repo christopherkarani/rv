@@ -367,8 +367,8 @@ private func proposedHiddenCommands(
 
 /// `door`'s verdict on `request` with every command it hides judged by
 /// `door` too, recursively, within one `HiddenCommandBudget` that each
-/// dynamic-head reading spends from as well. A line of `rv run` is judged
-/// as what it starts (`droppingRVRun`).
+/// dynamic-head reading spends from as well. A line of `rv run`,
+/// `timeout` and the like is judged as what it starts (`startedCommand`).
 public func judgingHiddenCommands(
     _ request: EvaluationRequest,
     door: (EvaluationRequest) -> EvaluationResult
@@ -388,7 +388,7 @@ public func judgingHiddenCommands(
             known[text] = verdict
             return verdict
         }
-        if let started = ShellPipeline.droppingRVRun(request.command.rawValue).map(ShellCommand.init(rawValue:)) {
+        if let started = ShellPipeline.startedCommand(of: request) {
             var verdict = judge(started)
             verdict.judgedText = verdict.judgedText ?? started
             verdict.matchingView = Normalize.matchingView(of: request.command)
