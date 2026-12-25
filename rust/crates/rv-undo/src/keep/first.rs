@@ -12,6 +12,9 @@ use crate::{KeptFile, Kind, Loss, find};
 
 /// What Git writes down about one file, at the least.
 const ENTRY: u64 = 70;
+/// A project with more files than this counts as large: on a busy disk they
+/// take longer than rv may.
+const LARGE: u64 = 25_000;
 
 impl Keeping {
     /// Single files come before folders, and of folders in a large project first
@@ -40,7 +43,7 @@ impl Keeping {
     /// all fit.
     fn is_in_a_large_project(&self, folder: &Path) -> bool {
         let list = git::find(folder).and_then(|place| place.dir.join("index").metadata().ok());
-        let most = u64::try_from(self.budget.entries / 2).unwrap_or(u64::MAX);
+        let most = u64::try_from(self.budget.entries / 2).unwrap_or(u64::MAX).min(LARGE);
         list.is_some_and(|list| list.len() / ENTRY > most)
     }
 

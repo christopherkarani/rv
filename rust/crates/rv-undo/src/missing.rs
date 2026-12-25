@@ -90,10 +90,7 @@ impl Missing {
                     "{name} {was} not kept: rv keeps up to {} files before a command.",
                     grouped(budget.entries)
                 ),
-                Why::TooSlow => format!(
-                    "{name} {was} not kept: copying took longer than {} seconds.",
-                    budget.time.as_secs()
-                ),
+                Why::TooSlow => format!("{name} {was} not kept: copying took too long."),
                 Why::Unreadable => {
                     format!(
                         "{name} {was} not kept: rv may not read {}.",

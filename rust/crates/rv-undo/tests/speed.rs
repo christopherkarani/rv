@@ -64,12 +64,12 @@ fn two_hundred_thousand_files_stop_at_the_budget() {
     let time = start.elapsed();
     let kept: u64 = copy.files.iter().map(|f| f.entries).sum();
     eprintln!("200,000 files: {kept} kept in {time:?}: {:?}", copy.missing);
-    assert!(time < Duration::from_millis(2_600), "{time:?}");
-    assert!(kept <= 50_000);
-    let why = if kept == 50_000 {
-        "rv keeps up to 50,000 files before a command"
+    assert!(time < Duration::from_millis(11_000), "{time:?}");
+    assert!(kept <= 200_000);
+    let why = if kept == 200_000 {
+        "rv keeps up to 200,000 files before a command"
     } else {
-        "copying took longer than 2 seconds"
+        "copying took too long"
     };
     assert_eq!(copy.missing, [format!("The rest of many was not kept: {why}.")]);
     // What was kept comes back.

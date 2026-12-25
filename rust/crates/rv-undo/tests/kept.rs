@@ -340,7 +340,24 @@ fn too_many_files_or_no_time_leaves_a_note_and_the_command_runs() {
     assert!(copy.missing[0].contains("rv keeps up to 10 files"), "{copy:?}");
     let none = Budget { time: Duration::ZERO, ..Budget::default() };
     let copy = world.keep_in(&world.project, "rm -rf src", none).unwrap();
-    assert!(!copy.brings_back() && copy.missing[0].contains("took longer"), "{copy:?}");
+    assert!(!copy.brings_back() && copy.missing[0].contains("took too long"), "{copy:?}");
+}
+
+/// Named files get all the time there is; what tools make again does not.
+#[test]
+fn what_tools_make_again_gets_little_time() {
+    let world = World::empty();
+    world.write("src/1.txt", "x\n");
+    world.write("node_modules/x/index.js", "x\n");
+    let budget = Budget { quick: Duration::ZERO, ..Budget::default() };
+    let copy = world.keep_in(&world.project, "rm -rf node_modules src", budget).unwrap();
+    assert_eq!(copy.files.iter().map(|file| file.entries).collect::<Vec<_>>(), [0, 2]);
+    assert_eq!(
+        copy.missing,
+        ["node_modules was not kept: it is large, and your tools make it again."]
+    );
+    let in_case = world.keep_in(&world.project, "rm -rf \"$OUT\"", budget).unwrap();
+    assert!(!in_case.brings_back(), "{in_case:?}");
 }
 
 #[test]

@@ -29,6 +29,8 @@ const LEAVE_FREE: u64 = 1024 * 1024 * 1024;
 /// that `rm -rf node_modules` stays quick.
 const REBUILT_ENTRIES: usize = 12_500;
 const REBUILT_BYTES: u64 = 128 * 1024 * 1024;
+/// How many files may be looked at for a copy in case.
+const IN_CASE_ENTRIES: usize = 50_000;
 
 /// How many files are copied at once. More gain nothing on a Mac.
 const AT_ONCE: usize = 4;
@@ -527,6 +529,7 @@ impl Keeping {
                 self.take(&source, Fate::Changed, None)?;
             }
         }
+        let all = self.hurry();
         for later in std::mem::take(&mut self.later) {
             let Later { of, at, path, meta } = later;
             if self.fits(&path) {
@@ -535,6 +538,7 @@ impl Keeping {
                 self.missing.add(&path, Why::Rebuilt, 0);
             }
         }
+        self.limits.deadline = all;
         if self.files.iter().all(|file| file.entries == 0) {
             self.files.clear();
         }
@@ -545,13 +549,21 @@ impl Keeping {
         Ok(())
     }
 
+    /// Leaves only [`Budget::quick`] from now on, and gives the deadline that
+    /// held before.
+    fn hurry(&mut self) -> Instant {
+        let all = self.limits.deadline;
+        self.limits.deadline = all.min(Instant::now() + self.budget.quick);
+        all
+    }
+
     /// Whether a folder that can be filled again is small enough to keep.
     fn fits(&mut self, folder: &Path) -> bool {
         let clones = folder
             .metadata()
             .is_ok_and(|m| self.clones.get(&m.dev()).is_some_and(|(works, _)| *works));
         let mut most = Limits { names: REBUILT_ENTRIES.min(self.limits.names), ..self.limits };
-        if self.budget.entries > REBUILT_ENTRIES * 8 {
+        if self.budget.is_unlimited() {
             most = self.limits;
         }
         let mut bytes = 0;

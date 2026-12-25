@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use rv_core::Result;
 
-use super::Keeping;
+use super::{IN_CASE_ENTRIES, Keeping};
 use crate::git;
 use crate::{KeptFile, Kind, Losses, Only, find};
 
@@ -17,6 +17,8 @@ impl Keeping {
     /// whether it could.
     pub(crate) fn in_case(&mut self, losses: &Losses) -> Result<bool> {
         self.in_case = true;
+        self.hurry();
+        self.limits.names = self.limits.names.min(IN_CASE_ENTRIES);
         let mut projects: Vec<PathBuf> = Vec::new();
         for within in &losses.within {
             let project = self.project_around(within);

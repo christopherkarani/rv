@@ -149,8 +149,11 @@ pub enum Unknown {
 /// How much the keeper may spend on one command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budget {
-    /// Wall time. The agent is waiting.
+    /// Wall time. The agent is waiting, but what is not copied by then is gone.
     pub time: Duration,
+    /// Wall time for what a tool makes again, and for a copy in case, which
+    /// most often brings nothing back.
+    pub quick: Duration,
     /// Files and folders looked at.
     pub entries: usize,
     /// Bytes really written. Files cloned by the file system cost nothing.
@@ -159,7 +162,13 @@ pub struct Budget {
 
 impl Default for Budget {
     fn default() -> Self {
-        Self { time: Duration::from_secs(2), entries: 50_000, bytes: 512 * 1024 * 1024 }
+        // Agents give up on rv after 20 or 30 seconds.
+        Self {
+            time: Duration::from_secs(10),
+            quick: Duration::from_secs(2),
+            entries: 200_000,
+            bytes: 512 * 1024 * 1024,
+        }
     }
 }
 
@@ -167,7 +176,12 @@ impl Budget {
     /// No limit but the disk, for a person who waits: `rv undo`.
     #[must_use]
     pub const fn unlimited() -> Self {
-        Self { time: Duration::from_secs(24 * 60 * 60), entries: usize::MAX, bytes: u64::MAX }
+        let day = Duration::from_secs(24 * 60 * 60);
+        Self { time: day, quick: day, entries: usize::MAX, bytes: u64::MAX }
+    }
+
+    const fn is_unlimited(&self) -> bool {
+        self.entries == usize::MAX
     }
 }
 

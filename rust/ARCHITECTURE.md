@@ -290,9 +290,11 @@ process end with the log written, took 1.7 ms.
 2. The keeper copies those things into `~/.rv2/undo/<id>/`. On APFS, Btrfs and
    XFS this is a clone, which takes no space and almost no time. Elsewhere it is
    a real copy.
-3. It may spend 2 seconds, 50,000 files or 512 MB. After that it stops copying,
-   records what is missing, and the command runs. So single files come first, and
-   in a large project then what Git does not have of the folders that go.
+3. It may spend 10 seconds, 200,000 files or 512 MB on what a command names, and
+   2 seconds on what a tool makes again and on a copy in case. After that it
+   stops copying, records what is missing, and the command runs. So single files
+   come first, and in a large project then what Git does not have of the folders
+   that go. Agents wait 20 or 30 seconds for rv.
 4. For Git it copies the changed files and remembers where branches pointed. It
    asks your own `git` what changed. It never writes into the project's Git
    data.
