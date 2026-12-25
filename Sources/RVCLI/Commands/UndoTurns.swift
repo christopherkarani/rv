@@ -18,22 +18,18 @@ import Glibc
 /// the real folder changes: the work reaches it only through the box's
 /// homecoming and `rv box done`, as before.
 ///
-/// Only the person at the Mac starts it: the holder socket is the Mac
+/// Only the person at this computer starts it: the holder socket is that
 /// user's, out of the guest's reach, and a rewind needs a terminal.
 enum UndoTurns {
     /// The open box `cwd` belongs to; nil when no agent runs in a box here
     /// (then `rv undo` is about rv's copies, as before).
     static func target(cwd: String) -> (project: String, id: BoxProjectID)? {
-        #if os(macOS)
-        guard let resolved = realpath(cwd, nil) else { return nil }
+        guard BoxRun.isOpen(.agents), let resolved = realpath(cwd, nil) else { return nil }
         defer { free(resolved) }
         return BoxTurns.target(canonicalWorkingDirectory: String(cString: resolved), uid: getuid()) { path in
             var info = stat()
             return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFSOCK
         }
-        #else
-        return nil
-        #endif
     }
 
     /// Whether `rv undo` turns to rv's copies after asking the box: no agent

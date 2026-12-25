@@ -15,10 +15,11 @@
 #
 # --box-commands does that and goes on to firecracker-commands-proof.py, which
 # ends boxes with `rv box` and `rv undo`, firecracker-start-proof.py, which
-# starts them with `rv box`, and firecracker-agents-proof.py, which starts the
-# agents with `rv claude` and the other names. These three work in the home of
-# the account that runs them, so that account can't have an rv or a keyring:
-# run them as another one.
+# starts them with `rv box`, firecracker-agents-proof.py, which starts the
+# agents with `rv claude` and the other names, and firecracker-turns-proof.py,
+# which rewinds one with `rv undo` and `rv term`. These four work in the home
+# of the account that runs them, so that account can't have an rv or a
+# keyring: run them as another one.
 #
 # Scripts/firecracker-e2e.sh is the other half: the VM and Firecracker's
 # limits by themselves, without a line of Swift.
@@ -42,7 +43,7 @@ PRODUCTS=(rv-microvm rv-isolation-exec)
 TOOLS=(swift docker curl zstd git python3 e2fsck dumpe2fs cpio autoconf unshare)
 
 die() { printf 'firecracker-box-e2e: %s\n' "$1" >&2; exit "${2:-1}"; }
-usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -50,7 +51,7 @@ while [[ $# -gt 0 ]]; do
       CONFIGURATION=debug PROOFS=(firecracker-workspace-proof.py)
       PRODUCTS+=(rv rv-workspace-host)
       if [[ "$1" == --box-commands ]]; then
-        PROOFS+=(firecracker-commands-proof.py firecracker-start-proof.py firecracker-agents-proof.py)
+        PROOFS+=(firecracker-commands-proof.py firecracker-start-proof.py firecracker-agents-proof.py firecracker-turns-proof.py)
         TOOLS+=(dbus-daemon dbus-send gnome-keyring-daemon secret-tool)
         account="$(getent passwd "$(id -u)" | cut -d: -f6)"
         [[ ! -e "$account/.config/rv" ]] || die "$account/.config/rv exists: run this from an account that has no rv" 2
