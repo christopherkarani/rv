@@ -5,18 +5,21 @@
  * is the one call it names, with the flags rv always wants. All return what
  * the call does: below 0 (or an error number, for the spawn actions) means
  * that it did not happen.
+ *
+ * No type of a system header is named here. Glibc's module brings the same
+ * headers in, and a release build then takes such a type for this module's
+ * and refuses it in every file that imports only Glibc.
  */
 #ifndef RV_LINUX_H
 #define RV_LINUX_H
 
-#include <spawn.h>
 #include <stddef.h>
-#include <sys/socket.h>
 
 /* pipe2 and accept4, close-on-exec from the start: a process that another
- * thread spawns meanwhile cannot get the descriptors. */
+ * thread spawns meanwhile cannot get the descriptors. `address` is a
+ * sockaddr, `length` its socklen_t. */
 int rv_linux_pipe(int descriptors[2]);
-int rv_linux_accept(int listener, struct sockaddr *address, socklen_t *length);
+int rv_linux_accept(int listener, void *address, unsigned int *length);
 
 /* A pseudo-terminal: the main end, close-on-exec and nobody's controlling
  * terminal, then the steps before its other end can be opened by name. */
@@ -35,9 +38,9 @@ int rv_linux_rename_new(int from_folder, const char *from, int to_folder, const 
  * can hold up. fstat takes it. */
 int rv_linux_file_handle(int folder, const char *name);
 
-/* posix_spawn file actions. An error number, 0 on success. */
-int rv_linux_spawn_close_from(posix_spawn_file_actions_t *actions, int lowest);
-int rv_linux_spawn_change_folder(posix_spawn_file_actions_t *actions, const char *path);
+/* Steps of a posix_spawn_file_actions_t. An error number, 0 on success. */
+int rv_linux_spawn_close_from(void *actions, int lowest);
+int rv_linux_spawn_change_folder(void *actions, const char *path);
 
 /* The spawn flag that starts a session. */
 short rv_linux_spawn_new_session(void);

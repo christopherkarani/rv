@@ -107,6 +107,7 @@ Available checks:
   long-signatures       RVIsolation functions with 10+ parameters only go down (ratchet)
   raw-descriptors       RVIsolation descriptors closed by hand only go down (OwnedDescriptor)
   ignored-params        No RVIsolation function throws a parameter away with _ = name
+  linux-header          CRVLinux's header names no type of the system's (it breaks release builds)
 EOF
 }
 
@@ -802,6 +803,7 @@ ALL_CHECKS=(
   long-signatures
   raw-descriptors
   ignored-params
+  linux-header
 )
 
 run_check() {
@@ -869,6 +871,7 @@ run_check() {
     long-signatures) check_agent_rule long-signatures ;;
     raw-descriptors) check_agent_rule raw-descriptors ;;
     ignored-params) check_agent_rule ignored-params ;;
+    linux-header) check_agent_rule linux-header ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }
