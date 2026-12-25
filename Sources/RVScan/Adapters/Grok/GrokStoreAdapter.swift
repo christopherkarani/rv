@@ -69,6 +69,10 @@ public struct GrokStoreAdapter: SessionStoreAdapter {
         return events
     }
 
+    public func lastInstant(inTail tail: Data) -> ScanTailInstant {
+        ScanJSONLEngine.lastInstant(inTail: tail, untimed: .fileTime) { _ in nil }
+    }
+
     private static func command(fromArguments value: JSONValue?) -> String? {
         if value?.asObject != nil {
             return value?["command"]?.string

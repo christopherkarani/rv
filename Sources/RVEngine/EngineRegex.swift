@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// A regex rv writes itself: a literal, or a literal around text passed
 /// through `NSRegularExpression.escapedPattern(for:)`. Patterns an agent
@@ -65,6 +66,20 @@ struct EngineRegex: Sendable {
         } catch {
             return text
         }
+    }
+}
+
+private let compiledPatterns = Locked<[String: EngineRegex]>([:])
+
+extension EngineRegex {
+    /// `EngineRegex(pattern)`, compiled once per process and kept. Only for
+    /// patterns written in rv's source: one built around text from a command
+    /// would grow the table without end.
+    static func fixed(_ pattern: String) -> EngineRegex {
+        if let known = compiledPatterns.withLock({ $0[pattern] }) { return known }
+        let made = EngineRegex(pattern)
+        compiledPatterns.withLock { $0[pattern] = made }
+        return made
     }
 }
 

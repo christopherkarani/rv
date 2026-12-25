@@ -59,27 +59,45 @@ public struct ScanClassify: Sendable {
 
     /// One finding per deny outcome. Allows and indeterminates are dropped.
     public func classify(_ events: [ExtractedEvent]) -> [ScanFinding] {
+        Self.findings(in: events, verdict: verdict(on:))
+    }
+
+    /// All a verdict here depends on: there is no live I/O, clock or policy.
+    struct Question: Hashable {
+        var command: ShellCommand
+        var workingDirectory: WorkingDirectory?
+
+        /// By bytes: `String` takes `é` and `e` + accent for one text, and
+        /// `;` and its Greek look-alike, but a shell and the packs do not.
+        static func == (one: Self, other: Self) -> Bool {
+            func same(_ one: String?, _ other: String?) -> Bool { one.map { Array($0.utf8) } == other.map { Array($0.utf8) } }
+            return same(one.command.rawValue, other.command.rawValue)
+                && same(one.workingDirectory?.rawValue, other.workingDirectory?.rawValue)
+        }
+    }
+
+    struct DenyVerdict {
+        var ruleID: RuleID
+        var matchingView: MatchingView
+    }
+
+    /// Asks `verdict` once per distinct question. Agents repeat themselves.
+    static func findings(
+        in events: [ExtractedEvent],
+        verdict: (Question) -> DenyVerdict?
+    ) -> [ScanFinding] {
         var findings: [ScanFinding] = []
-        findings.reserveCapacity(events.count)
+        var answers: [Question: DenyVerdict?] = [:]
         for event in events {
-            let request = EvaluationRequest(
-                command: event.command,
-                enabledPacks: enabledPacks
-            )
-            // Unwrap starts from store cwd so relative `-C` / `--chdir` cannot
-            // drop `..` against a nil base and then classify against the store path.
-            let result = evaluateWithSemantics(
-                request,
-                packs: snapshots,
-                engine: engine,
-                compiled: compiled,
-                workingDirectory: event.workingDirectory,
-                gitProbe: { _ in .unprobed },
-                filesystemProbe: { _ in Self.lexicalFilesystemContext(for: event) }
-            )
-            guard case .deny(let deny, _) = result.outcome else {
-                continue
+            let question = Question(command: event.command, workingDirectory: event.workingDirectory)
+            let answer: DenyVerdict?
+            if let known = answers[question] {
+                answer = known
+            } else {
+                answer = verdict(question)
+                answers.updateValue(answer, forKey: question)
             }
+            guard let deny = answer else { continue }
             findings.append(
                 ScanFinding(
                     host: event.host,
@@ -87,7 +105,7 @@ public struct ScanClassify: Sendable {
                     sourcePath: event.sourcePath,
                     occurredAt: event.occurredAt,
                     ruleID: deny.ruleID,
-                    matchingView: result.matchingView,
+                    matchingView: deny.matchingView,
                     count: 1,
                     lastSeen: event.occurredAt
                 )
@@ -96,11 +114,28 @@ public struct ScanClassify: Sendable {
         return findings
     }
 
+    /// Nil for an allow or an indeterminate.
+    func verdict(on question: Question) -> DenyVerdict? {
+        // Unwrap starts from store cwd so relative `-C` / `--chdir` cannot
+        // drop `..` against a nil base and then classify against the store path.
+        let result = evaluateWithSemantics(
+            EvaluationRequest(command: question.command, enabledPacks: enabledPacks),
+            packs: snapshots,
+            engine: engine,
+            compiled: compiled,
+            workingDirectory: question.workingDirectory,
+            gitProbe: { _ in .unprobed },
+            filesystemProbe: { _ in Self.lexicalFilesystemContext(in: question.workingDirectory) }
+        )
+        guard case .deny(let deny, _) = result.outcome else { return nil }
+        return DenyVerdict(ruleID: deny.ruleID, matchingView: result.matchingView)
+    }
+
     /// Probed lexical world when the store already recorded cwd. No live I/O.
     private static func lexicalFilesystemContext(
-        for event: ExtractedEvent
+        in workingDirectory: WorkingDirectory?
     ) -> FilesystemAnalysisWorld {
-        guard let cwd = event.workingDirectory else {
+        guard let cwd = workingDirectory else {
             return .unprobed
         }
         return .probed(

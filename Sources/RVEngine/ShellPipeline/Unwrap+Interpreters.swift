@@ -146,7 +146,7 @@ enum InterpreterExtract: Sendable, Equatable {
 private func removingFirstCall(_ code: String, pattern: String) -> String? {
     let found: Range<String.Index>?
     do {
-        found = try EngineRegex(pattern).firstRange(in: code)
+        found = try EngineRegex.fixed(pattern).firstRange(in: code)
     } catch {
         // swallow: nil limits the unwrap, the same as an undelimited call
         return nil

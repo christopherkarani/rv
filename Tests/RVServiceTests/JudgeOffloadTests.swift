@@ -1,11 +1,34 @@
 import Dispatch
 import Foundation
+import RVDomain
 import Synchronization
 import Testing
+@testable import RVEngine
 @testable import RVService
 
 @Suite("Judge work runs off the cooperative pool", .timeLimit(.minutes(3)))
 struct JudgeOffloadTests {
+    /// Two hook calls at once, on their own queue threads, never read each
+    /// other's memo, and a plain `run` opens none.
+    @Test func eachEvaluationHasAMemoOfItsOwn() async {
+        let memos = await withTaskGroup(of: Locked<DerivationMemo>?.self) { group in
+            for index in 0..<8 {
+                group.addTask {
+                    await JudgeOffload.runEvaluation {
+                        _ = ShellPipeline.tokenize("echo \(index)")
+                        _ = ShellPipeline.tokenize("echo \(index)")
+                        return DerivationMemo.current
+                    }
+                }
+            }
+            return await group.reduce(into: []) { $0.append($1) }
+        }
+        #expect(Set(memos.compactMap { $0.map(ObjectIdentifier.init) }).count == 8)
+        #expect(memos.allSatisfy { $0?.value.tokens.asked == 2 && $0?.value.tokens.derived == 1 })
+        #expect(await JudgeOffload.run { DerivationMemo.current == nil })
+        #expect(DerivationMemo.current == nil)
+    }
+
     @Test func blockedJudgeWaitsDoNotStarveUnrelatedTasks() async throws {
         // More blocked judge waits than the cooperative pool has threads: if
         // they ran on the pool, nothing else (Hello, the idle watchdog)
