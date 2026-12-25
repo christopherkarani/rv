@@ -101,4 +101,32 @@ struct DoctorBoxHelpersTests {
             attached: false)
         #expect(other.verdict == .current)
     }
+
+    /// `rv observe on` lets every call run, so a hook that answered allow
+    /// did its job; anything else, or no observe, still fails doctor.
+    @Test func observedHooksThatAnsweredAllowAreHealthy() {
+        var model = Self.model(nil)
+        model.proofs = [HookProofResult(host: .claude, outcome: .answeredAllow, milliseconds: 30)]
+        #expect(model.isHealthy == false)
+        model.observingAll = true
+        #expect(model.isHealthy)
+        model.proofs?.append(HookProofResult(host: .codex, outcome: .couldNotRun, milliseconds: 30))
+        #expect(model.isHealthy == false)
+    }
+
+    /// A script that reads only `problems` gets every reason doctor fails.
+    @Test func robotOutputNamesBrokenRulesAndSettings() {
+        func rows(_ change: (inout DoctorViewModel) -> Void) -> [String] {
+            var model = Self.model(nil)
+            change(&model)
+            #expect(model.isHealthy == false)
+            return (doctorRobotPayload(from: model).problems ?? []).map { "\($0.severity) \($0.id): \($0.fix)" }
+        }
+        #expect(rows { $0.packs = DoctorPacksView(enabled: dayOnePackIDs, registry: .broken) }
+            == ["fail rules-load: reinstall rv"])
+        #expect(rows { $0.service.fallback = .unavailable } == ["fail rules-load: reinstall rv"])
+        #expect(rows { $0.packs = DoctorPacksView(enabled: dayOnePackIDs.filter { $0 != .coreGit }, registry: .ready) }
+            == ["fail rules-off: rv packs enable core.git"])
+        #expect(rows { $0.config = .unreadable } == ["fail settings-unreadable: chmod u+rwx ~/.config/rv"])
+    }
 }

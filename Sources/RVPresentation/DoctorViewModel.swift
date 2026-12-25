@@ -423,6 +423,12 @@ public struct DoctorViewModel: Equatable, Sendable {
         self.problems = problems
     }
 
+    /// rv's own rules are missing or damaged: the registry is broken, or
+    /// this machine can't load the core packs. Reinstalling fixes both.
+    public var rulesDidNotLoad: Bool {
+        packs.registry == .broken || service.fallback != .ready
+    }
+
     /// Whether doctor should return a successful exit code. Graded from
     /// the worst component: the service must be running (down, skew, and
     /// not-installed all fail: hooks have no in-process fallback), local
@@ -430,7 +436,8 @@ public struct DoctorViewModel: Equatable, Sendable {
     /// install problem may be failing, and no stale box helper may be
     /// running. An agent rv never wired does not grade health (setup is the
     /// remedy), one that lost rv's hook does; a helper scan that could not
-    /// run does not.
+    /// run does not. While `rv observe on` is in force, a hook that answered
+    /// allow did its job.
     public var isHealthy: Bool {
         service.state == .running
             && service.fallback == .ready
@@ -438,7 +445,7 @@ public struct DoctorViewModel: Equatable, Sendable {
             && packs.areDayOnePacksReady
             && problems.allSatisfy { $0.severity != .fail }
             && (boxHelpers?.stale.isEmpty ?? true)
-            && (proofs?.allSatisfy(\.isProved) ?? true)
+            && unprovedHosts.isEmpty
             && lostHooks.isEmpty && strippedHooks.isEmpty
             && (speed?.isHealthy ?? true)
             && checks.allSatisfy { $0.severity != .fail }
