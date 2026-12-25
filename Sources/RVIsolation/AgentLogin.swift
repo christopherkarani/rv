@@ -306,7 +306,5 @@ enum CodexConfigFile {
         return key.isEmpty ? nil : key.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
     }
 
-    static func tomlString(_ value: String) -> String {
-        "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
-    }
+    static func tomlString(_ value: String) -> String { CodexMCPTables.basicString(value) }
 }

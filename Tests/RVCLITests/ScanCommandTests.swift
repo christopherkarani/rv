@@ -322,17 +322,7 @@ private func scanReport(
         let outcome = try ScanRun.render(
             report: report,
             showCommand: false,
-            appearance: .pretty(colorOffPalette),
-            probe: ThemeProbe(
-                terminal: TTYPair(stdinIsTTY: false, stdoutIsTTY: false),
-                forbid: OutputForbid(
-                    json: false,
-                    robot: false,
-                    plain: true,
-                    ci: false,
-                    noColor: .init(flag: false, env: false, termDumb: false)
-                )
-            )
+            appearance: .pretty(colorOffPalette)
         )
         #expect(outcome.exitCode == 0)
         #expect(outcome.stdout.contains("git …"))
@@ -357,17 +347,7 @@ private func scanReport(
         let pretty = try ScanRun.render(
             report: report,
             showCommand: false,
-            appearance: .pretty(colorOffPalette),
-            probe: ThemeProbe(
-                terminal: TTYPair(stdinIsTTY: false, stdoutIsTTY: false),
-                forbid: OutputForbid(
-                    json: false,
-                    robot: false,
-                    plain: true,
-                    ci: false,
-                    noColor: .init(flag: false, env: false, termDumb: false)
-                )
-            )
+            appearance: .pretty(colorOffPalette)
         )
         let robot = try renderScanSessionsRobot(from: report, showCommand: false)
         let object = try decodedJSON(robot)

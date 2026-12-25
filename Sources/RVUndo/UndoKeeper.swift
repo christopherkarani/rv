@@ -107,7 +107,7 @@ public enum UndoKeeper {
         case .gitWorkingTree:
             nothingUnsaved = keepGit(
                 into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, unread: request.unread,
-                notes: &notes)
+                clearsFolders: request.unread == nil, notes: &notes)
         case .gitPathspecs(let pathspecs, let source):
             if let skip = UndoPathspecs.problem(
                 pathspecs, source: source, cwd: request.cwd, root: root, git: git, deadline: deadline)
@@ -170,12 +170,15 @@ public enum UndoKeeper {
 
     // MARK: Git copies
 
-    /// Returns true when nothing was unsaved (nothing to record).
+    /// Returns true when nothing was unsaved (nothing to record). With
+    /// `clearsFolders` the command puts every tracked file back, so what
+    /// lies in a file's place is lost; no other copy is made of it.
     /// `isChecked`: `UndoRepository.problem` passed a moment ago for this
     /// same command, so only its checks that run no git are made again.
     private static func keepGit(
         into manifest: inout UndoManifest, copy: borrowing UndoFD, store: UndoStore, root: String, git: URL?,
-        budget: UndoBudget, unread: UnreadWrites? = nil, isChecked: Bool = false, notes: inout [String]
+        budget: UndoBudget, unread: UnreadWrites? = nil, clearsFolders: Bool = false, isChecked: Bool = false,
+        notes: inout [String]
     ) -> Bool {
         guard let git else { notes.append(UndoSkip.gitUnavailable.note); return false }
         // Every object git writes lands in this copy's own folder; the
@@ -203,13 +206,16 @@ public enum UndoKeeper {
                 notes += UndoUnread.reached(kept.leftAlone, by: unread).map { UndoSkip.notCovered($0).note }
                 manifest.content = kept.head + " " + kept.trees
             }
+            if clearsFolders { notes += kept.inTheWay.map { UndoSkip.untrackedOverwrite($0).note } }
             // Nothing unsaved, and nothing left out: nothing to record.
             guard let stash = kept.stash else { return notes.isEmpty }
             manifest.kind = .git
             manifest.git = UndoManifest.Git(head: kept.head, stash: stash)
             manifest.tally = kept.tally
         } catch UndoSkip.unmergedFiles, UndoGitCopy.noCommits {
-            return keepUncommitted(into: &manifest, copy: copy, store: store, runner: runner, budget: budget, notes: &notes)
+            return keepUncommitted(
+                into: &manifest, copy: copy, store: store, runner: runner, budget: budget, clearsFolders: clearsFolders,
+                notes: &notes)
         } catch {
             notes.append(error.note)
         }
@@ -220,10 +226,11 @@ public enum UndoKeeper {
     /// the middle of a merge or a rebase, or before the first commit.
     private static func keepUncommitted(
         into manifest: inout UndoManifest, copy: borrowing UndoFD, store: UndoStore, runner: UndoGit,
-        budget: UndoBudget, notes: inout [String]
+        budget: UndoBudget, clearsFolders: Bool, notes: inout [String]
     ) -> Bool {
         do throws(UndoSkip) {
-            let paths = try UndoGitCopy.uncommittedPaths(runner: runner, root: manifest.repoRoot, budget: budget)
+            let (paths, inTheWay) = try UndoGitCopy.uncommittedPaths(runner: runner, root: manifest.repoRoot, budget: budget)
+            if clearsFolders { notes += inTheWay.map { UndoSkip.untrackedOverwrite($0).note } }
             guard paths.isEmpty == false else { return notes.isEmpty }
             var fingerprint = UndoFingerprint()
             var watched = budget

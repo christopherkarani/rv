@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import RVMCP
 import RVTheme
 import Testing
@@ -44,5 +49,13 @@ struct MCPAddInkTests {
     @Test func manyAppsNeverWrap() {
         let hosts = Array(MCPHost.allCases.prefix(5))
         #expect(MCPAdoptText.appList(hosts).hasSuffix("· +3 more"))
+    }
+
+    /// Ctrl-C is a key at the questions, so it cancels like esc and the
+    /// terminal is put back.
+    @Test func rawModeReadsCtrlCAsAKey() {
+        var terminal = termios()
+        terminal.c_lflag = tcflag_t(ICANON | ECHO | ISIG | IEXTEN)
+        #expect(MCPTerminalPicker.rawMode(terminal).c_lflag == tcflag_t(IEXTEN))
     }
 }

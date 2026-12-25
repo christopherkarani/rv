@@ -109,6 +109,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func namedProposalResolvesExactTrustedRevision() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let definition = preparedDefinition(projects: [tree.workspaceURL.path])
@@ -148,6 +149,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func customProposalFreezesAdHocSelection() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         // M4: custom preparation measures the executable against the
@@ -178,6 +180,7 @@ struct PreparedWorkspaceLaunchTests {
     @Test func customPrepareRefusesDigestMismatch() throws {
         // M4: path strings alone never satisfy an executable requirement.
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let selection = try preparedCustomSelection(
@@ -194,6 +197,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func customPrepareRefusesUnreadableExecutable() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let selection = try preparedCustomSelection(
@@ -211,6 +215,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func argvRetainedByteForByte() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let definition = preparedDefinition(projects: [tree.workspaceURL.path])
@@ -228,6 +233,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func ioRetainedExactly() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let definition = preparedDefinition(projects: [tree.workspaceURL.path])
@@ -251,6 +257,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func resourceStateCorrespondsToRevision() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let definition = preparedDefinition(
@@ -286,6 +293,7 @@ struct PreparedWorkspaceLaunchTests {
         // binding. Closes the PR1 reviewer note.
         #expect(try #require(posixRealpath("/tmp")) == "/private/tmp")
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let treeSpelling = tree.workspaceURL.path
         let live = try #require(posixRealpath(treeSpelling))
         #expect(live != treeSpelling)
@@ -308,6 +316,7 @@ struct PreparedWorkspaceLaunchTests {
         // Same directory reached through two spellings (direct path and a
         // symlink) prepares the identical cwd and intent digest.
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let link = tree.rootURL.appendingPathComponent("ws-link").path
         try FileManager.default.createSymbolicLink(
             atPath: link, withDestinationPath: tree.workspaceURL.path
@@ -337,6 +346,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func prepareRejectsInvalidProposals() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let definition = preparedDefinition(projects: [tree.workspaceURL.path])
@@ -476,6 +486,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func preparationLaunchesNothing() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let journalURL = tree.rootURL.appendingPathComponent("instances.jsonl")
@@ -505,6 +516,7 @@ struct PreparedWorkspaceLaunchTests {
         let gitPath = try #require(git)
         _ = gitPath
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
 
         func fakeHome(named name: String) throws -> String {
             let home = tree.rootURL.appendingPathComponent(name).path
@@ -559,6 +571,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func descriptionRevealsNoSecrets() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let definition = preparedDefinition(projects: [tree.workspaceURL.path])
@@ -594,6 +607,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func frozenEnvironmentIgnoresLaterHostChanges() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let definition = preparedDefinition(projects: [tree.workspaceURL.path])
@@ -632,6 +646,7 @@ struct PreparedWorkspaceLaunchTests {
         // executed verbatim at dispatch, even when live host state changes
         // in between. Uses real /bin/sh in the cage.
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let outPath = tree.workspaceURL.appendingPathComponent("frozen-env-out").path
@@ -682,6 +697,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func mutationAfterPreparationLeavesPreparedUnchanged() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         var argv = ["one", "two"]
@@ -726,6 +742,7 @@ struct PreparedWorkspaceLaunchTests {
         // prepared operation keeps executing exactly its retained snapshot:
         // never silently the new config under the old digest.
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let old = preparedDefinition(projects: [tree.workspaceURL.path])
@@ -754,6 +771,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func ttlExpiryMakesPreparedUnusable() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let definition = preparedDefinition(projects: [tree.workspaceURL.path])
@@ -782,6 +800,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func workspaceClosureInvalidatesPrepared() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         let definition = preparedDefinition(projects: [tree.workspaceURL.path])
         let selection = preparedNamedSelection(definition)
@@ -812,7 +831,9 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func preparationsDoNotCrossHosts() throws {
         let firstTree = try ContainmentTree()
+        defer { firstTree.tearDown() }
         let secondTree = try ContainmentTree()
+        defer { secondTree.tearDown() }
         let first = try preparedSupervisor(firstTree)
         defer { _ = first.close() }
         let second = try preparedSupervisor(secondTree)
@@ -839,6 +860,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func duplicateClientRequestIDsStayDistinct() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let definition = preparedDefinition(projects: [tree.workspaceURL.path])
@@ -866,6 +888,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func concurrentPreparationsAreDistinct() async throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let definition = preparedDefinition(projects: [tree.workspaceURL.path])
@@ -894,6 +917,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func preparationRacingClosureLeavesNothingUsable() async throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         let definition = preparedDefinition(projects: [tree.workspaceURL.path])
         let selection = preparedNamedSelection(definition)
@@ -930,6 +954,7 @@ struct PreparedWorkspaceLaunchTests {
 
     @Test func prepareThenDispatchRoundTrip() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let journalURL = tree.rootURL.appendingPathComponent("instances.jsonl")
@@ -965,6 +990,7 @@ struct PreparedWorkspaceLaunchTests {
         // divergent profile fails the retained-intent check and spawns
         // nothing, even though the ID itself is usable.
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let supervisor = try preparedSupervisor(tree)
         defer { _ = supervisor.close() }
         let journalURL = tree.rootURL.appendingPathComponent("instances.jsonl")
@@ -1081,6 +1107,7 @@ private func preparedClone(
 struct PreparedLaunchStoreTests {
     @Test func insertRejectsDuplicatesAndFull() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let (supervisor, template) = try preparedTemplate(tree: tree)
         defer { _ = supervisor.close() }
         let store = PreparedLaunchStore()
@@ -1100,6 +1127,7 @@ struct PreparedLaunchStoreTests {
 
     @Test func expiredEntriesEvictedOnInsert() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let (supervisor, template) = try preparedTemplate(tree: tree)
         defer { _ = supervisor.close() }
         let store = PreparedLaunchStore()
@@ -1125,6 +1153,7 @@ struct PreparedLaunchStoreTests {
 
     @Test func expiryBoundaryFailsClosed() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let (supervisor, template) = try preparedTemplate(tree: tree)
         defer { _ = supervisor.close() }
         let store = PreparedLaunchStore()
@@ -1145,6 +1174,7 @@ struct PreparedLaunchStoreTests {
 
     @Test func removeAndInvalidateAllDropEntries() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let (supervisor, template) = try preparedTemplate(tree: tree)
         defer { _ = supervisor.close() }
         let store = PreparedLaunchStore()
@@ -1164,6 +1194,7 @@ struct PreparedLaunchStoreTests {
 
     @Test func descriptionCarriesDigestsNotValues() throws {
         let tree = try ContainmentTree()
+        defer { tree.tearDown() }
         let (supervisor, template) = try preparedTemplate(tree: tree)
         defer { _ = supervisor.close() }
         let store = PreparedLaunchStore()

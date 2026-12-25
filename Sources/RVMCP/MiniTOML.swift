@@ -3,7 +3,7 @@ import Foundation
 /// Just enough TOML to read MCP server tables out of a Codex config:
 /// tables, dotted and quoted keys, all four string forms, arrays and inline
 /// tables. Other scalars (numbers, booleans, dates) are kept as raw text.
-/// Array-of-tables (`[[x]]`) content is parsed and dropped.
+/// `[[x]]` is an array of tables under `x`.
 indirect enum TOMLValue: Equatable {
     case string(String)
     case array([TOMLValue])
@@ -45,6 +45,14 @@ enum MiniTOML {
     static func parse(_ text: String) throws(MiniTOMLError) -> [String: TOMLValue] {
         var scanner = TOMLScanner(bytes: Array(text.utf8))
         return try scanner.document()
+    }
+
+    /// The key path of a `[table]` or `[[array of tables]]` line, or nil
+    /// when the line is not a well-formed header.
+    static func header(_ line: String) -> (path: [String], isArray: Bool)? {
+        var scanner = TOMLScanner(bytes: Array(line.utf8))
+        scanner.skipSpaces()
+        return try? scanner.header()
     }
 }
 
@@ -103,28 +111,18 @@ private struct TOMLScanner {
 
     mutating func document() throws(MiniTOMLError) -> [String: TOMLValue] {
         var root: [String: TOMLValue] = [:]
-        var path: [String]? = []
+        var path: [String] = []
         while true {
             skipBlank()
             guard let byte = current else { return root }
             if byte == UInt8(ascii: "[") {
-                advance()
-                let isArrayTable = current == UInt8(ascii: "[")
-                if isArrayTable { advance() }
-                skipSpaces()
-                let keys = try key()
-                skipSpaces()
-                guard current == UInt8(ascii: "]") else { throw failure }
-                advance()
-                if isArrayTable {
-                    guard current == UInt8(ascii: "]") else { throw failure }
-                    advance()
-                    path = nil
+                let header = try self.header()
+                path = header.path
+                if header.isArray {
+                    try Self.appendTable(at: header.path, in: &root, failure: failure)
                 } else {
-                    path = keys
-                    try Self.ensureTable(at: keys, in: &root, failure: failure)
+                    try Self.ensureTable(at: header.path, in: &root, failure: failure)
                 }
-                try endOfLine()
             } else {
                 let keys = try key()
                 skipSpaces()
@@ -133,11 +131,23 @@ private struct TOMLScanner {
                 skipSpaces()
                 let parsed = try value()
                 try endOfLine()
-                if let path {
-                    try Self.insert(parsed, at: path + keys, in: &root, failure: failure)
-                }
+                try Self.insert(parsed, at: path + keys, in: &root, failure: failure)
             }
         }
+    }
+
+    mutating func header() throws(MiniTOMLError) -> (path: [String], isArray: Bool) {
+        guard current == UInt8(ascii: "[") else { throw failure }
+        advance()
+        let isArray = current == UInt8(ascii: "[")
+        if isArray { advance() }
+        let path = try key()
+        for _ in 0..<(isArray ? 2 : 1) {
+            guard current == UInt8(ascii: "]") else { throw failure }
+            advance()
+        }
+        try endOfLine()
+        return (path, isArray)
     }
 
     mutating func key() throws(MiniTOMLError) -> [String] {
@@ -307,14 +317,27 @@ private struct TOMLScanner {
         at path: [String], in table: inout [String: TOMLValue], failure: MiniTOMLError
     ) throws(MiniTOMLError) {
         guard let head = path.first else { return }
-        var child: [String: TOMLValue]
-        switch table[head] {
-        case nil: child = [:]
-        case .table(let existing)?: child = existing
-        default: throw failure
+        try descend(head, in: &table, failure: failure) { child throws(MiniTOMLError) in
+            try ensureTable(at: Array(path.dropFirst()), in: &child, failure: failure)
         }
-        try ensureTable(at: Array(path.dropFirst()), in: &child, failure: failure)
-        table[head] = .table(child)
+    }
+
+    /// `[[a.b]]`: one more table at the end of the array `a.b`.
+    static func appendTable(
+        at path: [String], in table: inout [String: TOMLValue], failure: MiniTOMLError
+    ) throws(MiniTOMLError) {
+        guard let head = path.first else { throw failure }
+        if path.count == 1 {
+            switch table[head] {
+            case nil: table[head] = .array([.table([:])])
+            case .array(let items)?: table[head] = .array(items + [.table([:])])
+            default: throw failure
+            }
+            return
+        }
+        try descend(head, in: &table, failure: failure) { child throws(MiniTOMLError) in
+            try appendTable(at: Array(path.dropFirst()), in: &child, failure: failure)
+        }
     }
 
     static func insert(
@@ -325,13 +348,30 @@ private struct TOMLScanner {
             table[head] = value
             return
         }
+        try descend(head, in: &table, failure: failure) { child throws(MiniTOMLError) in
+            try insert(value, at: Array(path.dropFirst()), in: &child, failure: failure)
+        }
+    }
+
+    /// Edits the table under `head`, made when missing. Under an array of
+    /// tables that is its last table, as TOML reads `[a.b]` after `[[a]]`.
+    private static func descend(
+        _ head: String, in table: inout [String: TOMLValue], failure: MiniTOMLError,
+        _ edit: (inout [String: TOMLValue]) throws(MiniTOMLError) -> Void
+    ) throws(MiniTOMLError) {
         var child: [String: TOMLValue]
         switch table[head] {
         case nil: child = [:]
         case .table(let existing)?: child = existing
+        case .array(let items)?:
+            guard case .table(let last)? = items.last else { throw failure }
+            child = last
+            try edit(&child)
+            table[head] = .array(items.dropLast() + [.table(child)])
+            return
         default: throw failure
         }
-        try insert(value, at: Array(path.dropFirst()), in: &child, failure: failure)
+        try edit(&child)
         table[head] = .table(child)
     }
 }

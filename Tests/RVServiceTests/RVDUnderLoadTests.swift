@@ -360,7 +360,7 @@ struct HookAdmissionTests {
             let reply = try await HookDoor.run(
                 host: .pi, stdin: Self.stdin, world: world, deadline: HookDeadline(),
                 slowLog: SlowHookLog(write: { _ in }), admission: gate)
-            #expect(reply.stdout.contains("timed out") == false)
+            #expect(reply.stdout.contains(HookDoor.timeoutReason) == false)
         }
         #expect(gate.load.running == 0)
     }

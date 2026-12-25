@@ -359,18 +359,32 @@ struct HookDaemonFallbackTests {
                 "hosts without an ask primitive deny")
     }
 
-    @Test func defaultModeComesFromTheProcessEnvironment() async throws {
-        let client = try isolatedClient(transport: nil)
-        let unset = await CLIProcess.$context.withValue(CLIProcess.Context(environment: [:])) {
-            await client.hookEvaluate(host: .claude, stdin: "{}")
+    /// An absent daemon is the one failure whose answer depends on the mode.
+    /// This door reads the real owner's config, so it needs an owner who does
+    /// not observe.
+    @Test(.enabled(
+        if: HookObserveFallback.live(host: .claude) == false && HookObserveAll.live() == false,
+        "this machine's owner runs rv in observe mode"))
+    func defaultModeComesFromTheProcessEnvironment() async throws {
+        let transport = ScriptedTransport(
+            ack: HelloAckView(protocolName: ProtocolVersion.name, serviceSemver: "1.0.0", status: .ok),
+            sendError: .connectFailed
+        )
+        let client = try isolatedClient(transport: transport)
+        let cases: [([String: String], HookWhenDown)] = [
+            ([:], .stop),
+            ([HookWhenDown.environmentKey: "deny"], .deny),
+            ([HookWhenDown.environmentKey: "ask"], .ask),
+        ]
+        for (environment, mode) in cases {
+            let wire = await CLIProcess.$context.withValue(CLIProcess.Context(environment: environment)) {
+                await client.hookEvaluate(host: .claude, stdin: "{}")
+            }
+            #expect(
+                wire == HookDaemonFallback.wire(host: .claude, failure: .unreachable, mode: mode, owner: .unknown),
+                "\(environment)")
+            #expect(wire.stdout.contains("\"permissionDecision\":\"ask\"") == (mode == .ask), "\(environment)")
         }
-        #expect(unset == HookDaemonFallback.wire(host: .claude, failure: .connection, mode: .ask, owner: .unknown))
-        let deny = await CLIProcess.$context.withValue(
-            CLIProcess.Context(environment: [HookWhenDown.environmentKey: "deny"])
-        ) {
-            await client.hookEvaluate(host: .claude, stdin: "{}")
-        }
-        #expect(deny == HookDaemonFallback.wire(host: .claude, failure: .connection, mode: .deny, owner: .unknown))
     }
 
     @Test func transportTimeoutIsClassifiedAndUsesTheHookBudget() async throws {

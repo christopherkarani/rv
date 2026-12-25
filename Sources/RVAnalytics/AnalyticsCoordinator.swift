@@ -70,10 +70,12 @@ public actor AnalyticsCoordinator {
         }
     }
 
-    public var isEnabled: Bool { preferences.isEnabled }
+    /// Read again each time: turning reports off in `config.json` takes
+    /// effect at once, without restarting rvd.
+    public var isEnabled: Bool { preferences.isEnabled && AnalyticsPreferences.load(from: paths).isEnabled }
 
     public func recordDecision(_ kind: AnalyticsDecisionKind) {
-        guard preferences.isEnabled else { return }
+        guard isEnabled else { return }
         switch kind {
         case .allow: state.allowCount += 1
         case .deny: state.denyCount += 1
@@ -85,7 +87,7 @@ public actor AnalyticsCoordinator {
     /// Adds decisions counted elsewhere (the hook-local evaluator's spool)
     /// with one persist.
     public func recordDecisions(_ counts: [AnalyticsDecisionKind: Int]) {
-        guard preferences.isEnabled, counts.isEmpty == false else { return }
+        guard isEnabled, counts.isEmpty == false else { return }
         for (kind, count) in counts where count > 0 {
             switch kind {
             case .allow: state.allowCount += count
@@ -101,7 +103,7 @@ public actor AnalyticsCoordinator {
     /// - Parameter packIDs: Pack identifier strings (`PackID.rawValue`); this
     ///   stays `[String]` to keep the analytics boundary free of domain types.
     public func noteEnabledPacks(_ packIDs: [String]) {
-        guard preferences.isEnabled else { return }
+        guard isEnabled else { return }
         let sorted = packIDs.sorted()
         // rvd notes the packs after every decision; they rarely change.
         guard sorted != state.enabledPackIDs else { return }
@@ -110,24 +112,28 @@ public actor AnalyticsCoordinator {
     }
 
     public func noteHosts(_ hosts: [String: String]) {
-        guard preferences.isEnabled else { return }
+        guard isEnabled else { return }
         state.hosts = hosts
         persistHosts(hosts)
         persistState()
     }
 
     public func captureInstall(hosts: [String: String]) async {
-        guard preferences.isEnabled else { return }
+        guard isEnabled else { return }
         guard installSent == false else {
             noteHosts(hosts)
             return
         }
         noteHosts(hosts)
+        // Set before the send: a call that arrives meanwhile sends no second one.
+        installSent = true
         let delivery = await sink.capture(
             makePayload(event: AnalyticsPayload.installEvent, extra: [:])
         )
-        guard delivery == .accepted else { return }
-        installSent = true
+        guard delivery == .accepted else {
+            installSent = false
+            return
+        }
         try? Data("1".utf8).write(to: paths.installSentFile, options: .atomic)
     }
 
@@ -135,37 +141,40 @@ public actor AnalyticsCoordinator {
     /// nothing else of the person's. False when analytics is off or the
     /// send did not land, so the screen never claims it was sent.
     public func captureLeaveReason(_ digit: Int) async -> Bool {
-        guard preferences.isEnabled, (1...4).contains(digit) else { return false }
+        guard isEnabled, (1...4).contains(digit) else { return false }
         let delivery = await sink.capture(
             makePayload(event: AnalyticsPayload.leaveEvent, extra: ["reason": .int(digit)]))
         return delivery == .accepted
     }
 
-    /// Emits `daily_active` at most once per calendar day (local), then resets counters.
+    /// Emits `daily_active` at most once per calendar day (local), then takes what it
+    /// sent off the counters. The day is stamped before the send, so a decision that
+    /// arrives while it is under way does not send again; its count stays for next time.
     /// On transport failure, counters are kept and the day is still stamped so rvd does
     /// not retry on every evaluate; residual counts ride the next successful flush day.
     public func flushDailyIfNeeded(now: Date = Date()) async {
-        guard preferences.isEnabled else { return }
+        guard isEnabled else { return }
         let day = Self.dayString(now)
         guard state.lastFlushDay != day else { return }
+        let sent = state
+        state.lastFlushDay = day
+        persistState()
         var extra: [String: AnalyticsPropertyValue] = [
-            "allow_count": .int(state.allowCount),
-            "deny_count": .int(state.denyCount),
-            "indeterminate_count": .int(state.indeterminateCount),
-            "enabled_packs": .strings(state.enabledPackIDs),
+            "allow_count": .int(sent.allowCount),
+            "deny_count": .int(sent.denyCount),
+            "indeterminate_count": .int(sent.indeterminateCount),
+            "enabled_packs": .strings(sent.enabledPackIDs),
         ]
-        for (host, status) in state.hosts {
+        for (host, status) in sent.hosts {
             extra["host_\(host)"] = .string(status)
         }
         let delivery = await sink.capture(
             makePayload(event: AnalyticsPayload.dailyActiveEvent, extra: extra)
         )
-        state.lastFlushDay = day
-        if delivery == .accepted {
-            state.allowCount = 0
-            state.denyCount = 0
-            state.indeterminateCount = 0
-        }
+        guard delivery == .accepted else { return }
+        state.allowCount -= sent.allowCount
+        state.denyCount -= sent.denyCount
+        state.indeterminateCount -= sent.indeterminateCount
         persistState()
     }
 

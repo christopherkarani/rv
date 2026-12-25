@@ -232,7 +232,7 @@ enum LeanStops {
         let reads = ([whole] + started).joined().map { cutsStarted($0, segmentVerdict, cwd: cwd, home: home) }
         guard reads.contains(nil) == false else { return nil }
         let segments = zip(written, started).filter { $0.1.isEmpty }.map(\.0)
-        let chain = ChainPlaces(command: command, cwd: cwd, home: home)
+        let chain = ChainPlaces(command: masked, cwd: cwd, home: home)
         // A `cd` moves every later segment away from the folder it is read
         // in, so a segment read on its own means little: a segment's
         // in-repo cleanup cut means nothing, and `rm -r Documents` after

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import RVDomain
@@ -231,6 +232,17 @@ struct GitHubEdgeRulesTests {
         #expect(Self.isPass(Self.graphQL(query, variables: vars("feature", "src/a.swift"))))
         #expect(Self.graphQL(query, variables: vars("main", "src/a.swift")).ask != nil)
         #expect(Self.graphQL(query, variables: vars("feature", ".github/workflows/x.yml")).ask != nil)
+        // Another repo, or one the call does not name plainly, asks.
+        let mine = vars("feature", "src/a.swift")
+        #expect(Self.isPass(Self.graphQL(query, variables: mine.replacingOccurrences(of: "chris/rv", with: "Chris/RV"))))
+        for other in [
+            mine.replacingOccurrences(of: "chris/rv", with: "someone/other"),
+            mine.replacingOccurrences(of: "chris/rv", with: "chris/rv/x"),
+            mine.replacingOccurrences(of: #","repositoryNameWithOwner":"chris/rv""#, with: ""),
+            mine.replacingOccurrences(of: #""branchName""#, with: #""id":"REF_x","branchName""#),
+        ] {
+            #expect(Self.graphQL(query, variables: other).ask != nil, "\(other)")
+        }
     }
 
     @Test func unreadableGraphQLAsks() {
@@ -245,6 +257,10 @@ struct GitHubEdgeRulesTests {
         ("git@github.com:chris/rv.git", "chris/rv"),
         ("ssh://git@github.com/chris/rv", "chris/rv"),
         ("https://token@github.com/chris/rv/", "chris/rv"),
+        ("ssh://git@github.com:22/chris/rv.git", "chris/rv"),
+        ("https://me:token@github.com:443/chris/rv", "chris/rv"),
+        // Not a port: the owner `22`.
+        ("git@github.com:22/rv.git", "22/rv"),
     ])
     func readsRemotes(url: String, expected: String) {
         #expect(GitHubRepository(remoteURL: url)?.description == expected)
@@ -253,5 +269,6 @@ struct GitHubEdgeRulesTests {
     @Test func otherHostsAreNotGitHubRemotes() {
         #expect(GitHubRepository(remoteURL: "https://gitlab.com/chris/rv.git") == nil)
         #expect(GitHubRepository(remoteURL: "https://github.com/chris") == nil)
+        #expect(GitHubRepository(remoteURL: "https://github.com:8443/chris/rv") == nil)
     }
 }

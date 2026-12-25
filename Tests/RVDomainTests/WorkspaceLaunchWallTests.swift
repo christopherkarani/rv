@@ -74,13 +74,15 @@ struct WorkspaceLaunchWallTests {
     }
 
     @Test func customIntentsCarryTheWallToo() throws {
-        let cage = try WorkspaceLaunchIntent.makeCustom(
-            executable: "/bin/x", expectedContentDigestSHA256: String(repeating: "c", count: 64),
-            workspaceSessionID: WorkspaceSessionID(rawValue: UUID()), workingDirectory: "/w",
-            arguments: [], io: .discard
-        ).get()
-        #expect(cage.wall == .cage)
-        #expect(cage.auditSummary.wall == .cage)
+        for wall in [WorkspaceLaunchWall.cage, .linuxVM(try vm())] {
+            let intent = try WorkspaceLaunchIntent.makeCustom(
+                executable: "/bin/x", expectedContentDigestSHA256: String(repeating: "c", count: 64),
+                workspaceSessionID: WorkspaceSessionID(rawValue: UUID()), workingDirectory: "/w",
+                arguments: [], io: .discard, wall: wall
+            ).get()
+            #expect(intent.wall == wall)
+            #expect(intent.auditSummary.wall == wall)
+        }
     }
 
     @Test func summaryShowsTheWallTheOwnerApproves() throws {

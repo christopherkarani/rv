@@ -2,11 +2,21 @@ import RVDomain
 
 /// Pure eligibility for auto-allowing rebase-documented git discards.
 public enum RebaseRecovery: Sendable {
-    public static func isEligible(result: EvaluationResult) -> Bool {
+    /// `maskedSegments` and `invocationPrefix` are what the matching view
+    /// leaves out of the command (`Normalize`); nil when the caller has none
+    /// to give.
+    public static func isEligible(
+        result: EvaluationResult, maskedSegments: [String]? = nil, invocationPrefix: [String]? = nil
+    ) -> Bool {
         guard case .deny(let deny) = result.decision else {
             return false
         }
-        if isNeverEligibleRule(deny.ruleID) {
+        if isWorktreeDiscardRule(deny.ruleID) == false || isNeverEligibleRule(deny.ruleID) {
+            return false
+        }
+        guard invocationPrefix?.isEmpty ?? true,
+            isOneGitDiscard(result.matchingView.rawValue, maskedSegments: maskedSegments ?? [])
+        else {
             return false
         }
         if isUnoverridableHardStop(result) {
@@ -28,6 +38,30 @@ public enum RebaseRecovery: Sendable {
             return false
         }
         return HookAuthorization.isPinned(result)
+    }
+
+    /// The stop for throwing away changes git never saved. Any other stop
+    /// on the same command is about something else it does.
+    private static func isWorktreeDiscardRule(_ ruleID: RuleID) -> Bool {
+        if BuiltinRule(ruleID) == .workingTreeDiscard { return true }
+        return ruleID.pack == .coreGit && RuleEffect.of(ruleID).contains(.losesUncommittedWork)
+    }
+
+    /// The whole command is one `git checkout` or `git restore`, alone or as
+    /// what `bash -c` runs. rv keeps a copy of the git work only, so nothing
+    /// else may run or be written along with it. The view drops the quotes
+    /// but keeps their text, so an operator inside them refuses too.
+    private static func isOneGitDiscard(_ view: String, maskedSegments: [String]) -> Bool {
+        guard maskedSegments.isEmpty else { return false }
+        let shell = ["bash -c ", "sh -c ", "zsh -c "].first { view.hasPrefix($0) }
+        return isPlainGitDiscard(String(view.dropFirst(shell?.count ?? 0)))
+    }
+
+    /// Plain words only: any character the shell could read as a redirect,
+    /// a substitution, a second command, an escape or a comment refuses.
+    private static func isPlainGitDiscard(_ text: String) -> Bool {
+        guard text.hasPrefix("git checkout ") || text.hasPrefix("git restore ") else { return false }
+        return text.allSatisfy { $0.isLetter || $0.isNumber || " ./_-+@%,:=~^*?[]".contains($0) }
     }
 
     /// The host MCP config guard is never lifted: restoring `.mcp.json`

@@ -37,6 +37,8 @@ final class FakeWorkspaceSession: WorkspaceTUISession, @unchecked Sendable {
     let resizeGate = DispatchSemaphore(value: 0)
     let cancelStarted = DispatchSemaphore(value: 0)
     let cancelGate = DispatchSemaphore(value: 0)
+    private var storedCancelGateOpened = false
+    var cancelGateOpened: Bool { withLock { storedCancelGateOpened } }
     let launchStarted = DispatchSemaphore(value: 0)
     let launchGate = DispatchSemaphore(value: 0)
 
@@ -244,7 +246,8 @@ final class FakeWorkspaceSession: WorkspaceTUISession, @unchecked Sendable {
         }
         if block {
             cancelStarted.signal()
-            _ = cancelGate.wait(timeout: .now() + 5)
+            let opened = cancelGate.wait(timeout: .now() + 5) == .success
+            withLock { storedCancelGateOpened = opened }
         }
     }
 
@@ -796,6 +799,65 @@ private func model(_ session: FakeWorkspaceSession) -> WorkspaceTUIModel {
     #expect(session.unsubscribes == [runtime])
     #expect(session.cancels.isEmpty)
     #expect(waitForModel { shell.snapshot().terminal?.lease == .owned })
+}
+
+@Test func cancellingAProgramDoesNotHoldTheKeyThread() throws {
+    let session = FakeWorkspaceSession()
+    let runtime = UUID()
+    session.runtimes = [ListedRuntime(id: runtime, hook: nil, running: true, terminal: true)]
+    let shell = model(session)
+    try shell.connect().get()
+    session.blockNextCancel()
+    shell.handle(.control("b"))
+    shell.handle(.character("!"))
+    shell.handle(.character("y"))
+    #expect(session.cancelStarted.wait(timeout: .now() + 5) == .success)
+    // Still waiting on the host: keys and drawing go on.
+    shell.handle(.control("b"))
+    #expect(shell.snapshot().mode != .terminal)
+    session.cancelGate.signal()
+    shell.waitForRoutedEffects()
+    // The cancel was still waiting when the gate opened; run on the key
+    // thread it would have given up before this test got here.
+    #expect(session.cancelGateOpened)
+    #expect(session.cancels == [runtime])
+}
+
+@Test func closingTheLastPaneStillReleasesItsRuntime() throws {
+    let session = FakeWorkspaceSession()
+    let runtime = UUID()
+    session.runtimes = [ListedRuntime(id: runtime, hook: nil, running: true, terminal: true)]
+    let shell = model(session)
+    try shell.connect().get()
+    shell.handle(.control("b"))
+    shell.handle(.character("x"))
+    #expect(shell.snapshot().shouldExit)
+    shell.detachSession()
+    #expect(session.releases == [runtime])
+}
+
+@Test func scrollbackStopsAtTheOldestLine() throws {
+    let session = FakeWorkspaceSession()
+    let runtime = UUID()
+    session.runtimes = [ListedRuntime(id: runtime, hook: nil, running: true, terminal: true)]
+    let shell = WorkspaceTUIModel(
+        session: session, emulators: SwiftTermFactory(), summary: session.summary,
+        launcher: [RuntimeLaunchChoice(id: "shell", title: "shell", executable: "/bin/sh", arguments: [], hook: nil)]
+    )
+    try shell.connect().get()
+    shell.apply([.bytes(runtime: runtime, data: Data((0..<200).map { "line \($0)\r\n" }.joined().utf8))])
+    let pane = try #require(shell.snapshot().view.activeTab?.focusedPaneID)
+    shell.handle(.control("b"))
+    shell.handle(.character("["))
+    shell.handle(.character("g"))
+    let top = try #require(shell.snapshot().scrollAnchors[pane])
+    #expect(top > 0 && top < 200)
+    shell.handle(.pageUp)
+    #expect(shell.snapshot().scrollAnchors[pane] == top)
+    let oldest = shell.scrollFrame(for: pane, rows: 10)
+    shell.handle(.character("j"))
+    #expect(shell.snapshot().scrollAnchors[pane] == top - 1)
+    #expect(shell.scrollFrame(for: pane, rows: 10) != oldest)
 }
 
 @Test func failedReplacementLaunchKeepsTheExitedTerminal() throws {

@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import Testing
 @testable import RVFileStore
@@ -49,6 +54,14 @@ struct OwnerOnlyFileTests {
         }
         OwnerOnlyFile.removeLeftovers(of: file)
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() == kept.sorted())
+    }
+
+    @Test(.timeLimit(.minutes(1))) func read_aPipeIsRefusedNotWaitedOn() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let pipe = directory.appendingPathComponent("state.json")
+        #expect(mkfifo(pipe.path, 0o600) == 0)
+        #expect(OwnerOnlyFile.read(pipe, maximumBytes: 10) == .failure(.unsafe("not a regular file")))
     }
 
     private func makeDirectory() throws -> URL {

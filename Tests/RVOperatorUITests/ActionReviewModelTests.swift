@@ -393,9 +393,25 @@ struct ReviewDisplayEscapeTests {
         #expect(ReviewDisplayEscape.escape(long) == long)
     }
 
-    @Test func idempotent() {
-        let hostile = "a\nb\u{202E}c\u{07}d"
-        let once = ReviewDisplayEscape.escape(hostile)
-        #expect(ReviewDisplayEscape.escape(once) == once)
+    /// The owner approves what is read, so a typed `\n` and a real newline
+    /// (which can start a second command) may not look alike.
+    @Test func differentCommandsNeverReadTheSame() {
+        #expect(ReviewDisplayEscape.escape("printf 'a\\n'") == "printf 'a\\\\n'")
+        #expect(ReviewDisplayEscape.escape("printf 'a\\n'") != ReviewDisplayEscape.escape("printf 'a\n'"))
+        #expect(ReviewDisplayEscape.escape("\\u{202E}") != ReviewDisplayEscape.escape("\u{202E}"))
+    }
+
+    @Test func blankLookingCharactersBecomeVisible() {
+        #expect(ReviewDisplayEscape.escape("a\u{3164}b") == "a\\u{3164}b")
+        #expect(ReviewDisplayEscape.escape("a\u{2800}b") == "a\\u{2800}b")
+        #expect(ReviewDisplayEscape.escape("a\u{A0}b") == "a\\u{A0}b")
+    }
+
+    @Test func eachArgumentKeepsItsEdges() {
+        #expect(ReviewDisplayEscape.arguments(["-c", "rm -rf x"]) == #""-c" "rm -rf x""#)
+        #expect(ReviewDisplayEscape.arguments(["-c", "rm", "-rf", "x"]) == #""-c" "rm" "-rf" "x""#)
+        #expect(ReviewDisplayEscape.arguments([#"a" "b"#]) == #""a\" \"b""#)
+        #expect(ReviewDisplayEscape.arguments([""]) == "\"\"")
+        #expect(ReviewDisplayEscape.arguments([]).isEmpty)
     }
 }

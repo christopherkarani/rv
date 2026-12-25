@@ -129,14 +129,20 @@ final class CustodianPeerSession: Sendable {
         guard type == XPC_TYPE_DICTIONARY else {
             return
         }
+        // Shares the idle timer's lock: a request under way holds off the idle
+        // exit, and once the exit is decided the message is dropped (the
+        // client reconnects to the relaunched custodian).
+        guard watchdog.beginRequest() else { return }
         // The message's audit-token-backed SecCode is captured synchronously.
         // A payload PID, host label or later connection lookup cannot replace it.
         let peerRole = capturePeerRole(event, connectionID)
         beginTransaction()
         let held = CustodianHeld(event)
-        Task { await self.watchdog.ping() }
         queue.async {
-            defer { self.endTransaction() }
+            defer {
+                self.endTransaction()
+                self.watchdog.endRequest()
+            }
             let message = held.object
             let incoming = CustodianXPCWire.body(from: message) ?? Data()
             let accepted = self.handshake.withLock { $0 }
