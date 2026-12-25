@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- On Linux, a command or a file path with `//` before a last name of one non-ASCII character (`ls //é`) no longer stops `rvd`. Every command after it was stopped until `rvd` was back.
 - `eval` nested many times (`eval $(eval $(…))`) is read several times faster: ten levels took rv 14 seconds in a debug build and now take 2 to 3.
 - A lost or damaged policy history no longer leaves you unable to save a rule. `rv rule`, `rv protect` and `rv policy apply` say that the history is the problem and name `rv policy reset-log`, which shows the rules in use now and, with `--save` and your approval, starts the history over from them. The rules stay as they are; earlier revisions can't be restored after that. An intact history, or one save that was cut short, is left alone. `rv policy list` says the same instead of "invalid policy file".
 - On Linux, `rv proposals` lists what your agents asked for, so you can approve or decline it from a terminal. It said "rvd is not reachable" while `rvd` was running, because it asked before it had said hello. `rv proposals`, and a command that files a proposal, now say "not reachable" only when `rvd` can't be reached. If its answer to an approval gets lost, rv no longer says "nothing changed": it says the proposal may be approved and how to check. A mistyped password while declining is called that.

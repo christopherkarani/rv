@@ -106,7 +106,7 @@ struct UndoLossFinder {
     private mutating func lay(_ source: String, into folder: String) throws(UndoSkip) {
         let mayBeContents = source.hasSuffix("/")
         for path in try paths(mayBeContents ? String(source.dropLast()) : source) {
-            let own = folder + "/" + (path as NSString).lastPathComponent
+            let own = folder + "/" + PathName.last(path)
             let from = UndoKeeper.realPath(path) ?? path
             guard Self.isFolder(from) else {
                 if Self.isFolder(own) == false { try land(on: own, sources: [], isSecret: false) }
@@ -167,8 +167,8 @@ struct UndoLossFinder {
 
     /// `path` with its folder's links resolved, and its last name as it is.
     private mutating func whereItIs(_ path: String) -> String? {
-        let folder = (path as NSString).deletingLastPathComponent
-        let name = (path as NSString).lastPathComponent
+        let folder = PathName.folder(path)
+        let name = PathName.last(path)
         let real: String?
         if let known = resolved[folder] {
             real = known
