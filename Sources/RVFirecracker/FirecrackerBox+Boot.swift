@@ -17,9 +17,6 @@ extension FirecrackerBox {
         guard let source = request.source else {
             throw SetupError("on Linux a box starts from rv's own copy of the project (--source)")
         }
-        guard request.relayPorts.isEmpty, request.publishPorts.isEmpty else {
-            throw SetupError("this rv cannot connect ports to a box on Linux yet")
-        }
         let layout = options.boxLayout
         try makePrivateDirectory(layout.directory)
         try makePrivateDirectory(layout.homeStage)
@@ -43,13 +40,19 @@ extension FirecrackerBox {
         let folders = try BootFolders.make(files: plan.bootDirectory)
         do {
             try BoxDiskFiles.makeNew(folders.scratch, bytes: BoxDiskFiles.scratchBytes(treeBytes: treeBytes))
-            let process = try await startMachine(options, plan: plan, parts: parts, folders: folders)
+            let channel = GuestChannel(socketPath: folders.socket)
+            let ways = try BoxWays.open(
+                channel, sockets: folders.sockets, plan: plan, gatewayPort: request.gatewayPort,
+                project: options.project, layout: layout, activity: activity)
+            let process: FirecrackerProcess
+            do {
+                process = try await startMachine(options, plan: plan, parts: parts, folders: folders)
+            } catch {
+                ways.stop()
+                throw error
+            }
             let box = FirecrackerBox(
-                plan: plan, project: options.project,
-                ports: BoxPortForwarder.start(
-                    hostSocket: "\(folders.sockets)/\(BoxPortForwardWire.hostSocketName)", project: options.project,
-                    layout: layout, reserved: Set(plan.relayPorts + plan.publishPorts), activity: activity),
-                channel: GuestChannel(socketPath: folders.socket), process: process, folders: folders)
+                plan: plan, project: options.project, channel: channel, ways: ways, process: process, folders: folders)
             do {
                 guard await box.channel.waitReady(within: readyLimit, isAlive: { process.isRunning }) else {
                     process.kill()
@@ -59,6 +62,7 @@ extension FirecrackerBox {
                 let lines = try await box.setUp(source: archive, addons: parts.addons.map(\.mount), settles: settles)
                 lines.forEach(note)
                 if settles { BoxLandedSettle.finish(layout: layout) }
+                try await box.connect()
             } catch {
                 await box.stop()
                 throw error

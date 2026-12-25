@@ -21,34 +21,27 @@ final class BoxMachine: BoxGuestMachine {
     let project: String
     /// Mac ports that were already in use and so are not published.
     let busyPublishPorts: [Int]
-    private let relay: HostRelay
-    /// Spare relay lanes for joining runs (``BoxSeatLanes``).
-    private let lanes: BoxLaneRelay
+    private let relays: BoxRelays
     private let publish: PublishRelay
     /// Box ports found at run time, asked about once each.
     let ports: BoxPortForwarder
-    private let github: GitHubAPIRelay?
     private let relayDirectory: String
     private let containerDirectory: URL
     private let stopped = Atomic<Bool>(false)
 
-    private static let readyTimeout: Duration = .seconds(20)
-
     private init(
         container: LinuxContainer, imageConfig: ImageConfig?, plan: BoxVMBootPlan, project: String,
-        busyPublishPorts: [Int], relay: HostRelay, lanes: BoxLaneRelay, publish: PublishRelay,
-        ports: BoxPortForwarder, github: GitHubAPIRelay?, relayDirectory: String, containerDirectory: URL
+        busyPublishPorts: [Int], relays: BoxRelays, publish: PublishRelay, ports: BoxPortForwarder,
+        relayDirectory: String, containerDirectory: URL
     ) {
         self.container = container
         self.imageConfig = imageConfig
         self.plan = plan
         self.project = project
         self.busyPublishPorts = busyPublishPorts
-        self.relay = relay
-        self.lanes = lanes
+        self.relays = relays
         self.publish = publish
         self.ports = ports
-        self.github = github
         self.relayDirectory = relayDirectory
         self.containerDirectory = containerDirectory
     }
@@ -135,11 +128,9 @@ final class BoxMachine: BoxGuestMachine {
 
         var teardown = Cleanup()
         do {
-            // gh's socket only for a gateway the VM relays anyway.
-            let gatewayPort = request.gatewayPort.flatMap { plan.relayPorts.contains($0) ? $0 : nil }
             return try await bootContainer(
                 options: options, image: image, cachedRootfs: cachedRootfs, addons: addons, imageConfig: imageConfig,
-                plan: plan, record: record, gatewayPort: gatewayPort, activity: activity, teardown: &teardown,
+                plan: plan, record: record, gatewayPort: request.gatewayPort, activity: activity, teardown: &teardown,
                 note: note)
         } catch {
             await teardown.run()
@@ -157,58 +148,25 @@ final class BoxMachine: BoxGuestMachine {
         sweepStaleBoxContainers(layout)
         let relayDirectory = try makeRelayDirectory()
         teardown.add { try? FileManager.default.removeItem(atPath: relayDirectory) }
-        let relayPlan: RelayPlan
-        switch RelayPlan.make(ports: plan.relayPorts, hostDirectory: relayDirectory) {
-        case .failure(let error): throw SetupError(error.description)
-        case .success(let value): relayPlan = value
-        }
-        let relay: HostRelay
-        switch HostRelay.start(relayPlan, activity: activity) {
-        case .failure(let error): throw SetupError(error.description)
-        case .success(let value): relay = value
-        }
-        teardown.add { relay.stop() }
-        let lanes: BoxLaneRelay
-        switch BoxLaneRelay.start(relayDirectory: relayDirectory, activity: activity) {
-        case .failure(let error): throw SetupError(error.description)
-        case .success(let value): lanes = value
-        }
-        teardown.add { lanes.stop() }
+        let relays = try BoxRelays.start(
+            directory: relayDirectory, relayPorts: plan.relayPorts, publishPorts: plan.publishPorts,
+            gatewayPort: gatewayPort, activity: activity)
+        teardown.add { relays.stop() }
+        let relayPlan = relays.plan
         let laneSockets = BoxLaneRelay.sockets(relayDirectory: relayDirectory)
         // Mac-to-box: the guest relay listens on a guest unix socket per
         // port, Containerization relays it out to a host unix socket, and
         // PublishRelay bridges the Mac's 127.0.0.1:<port> to that.
-        let published = plan.publishPorts.map { port in
-            (port: port, guest: "\(MicroVMGuest.socketDirectory)/pub\(port).sock", host: "\(relayDirectory)/q\(port).sock")
-        }
-        for entry in published where entry.host.utf8.count > RelayPlan.maxSocketPathBytes {
-            throw SetupError("relay socket path is too long: \(entry.host)")
+        let published = relays.published.map { entry in
+            (port: entry.port, guest: "\(MicroVMGuest.socketDirectory)/pub\(entry.port).sock", host: entry.hostSocket)
         }
         // Box ports found at run time: one more socket out of the guest,
         // outside the relay's pair limit (BoxPortForwardWire).
-        let forwardSocket = "\(relayDirectory)/\(BoxPortForwardWire.hostSocketName)"
-        guard forwardSocket.utf8.count <= RelayPlan.maxSocketPathBytes else {
-            throw SetupError("relay socket path is too long: \(forwardSocket)")
-        }
+        let forwardSocket = relays.forwardSocket
         let guestArguments = relayPlan.guestArguments + published.map { "pub:\($0.port)=\($0.guest)" }
             + [BoxPortForwardWire.guestArgument()]
         // gh in the box: guest /run/rv/gh.sock -> this socket -> the gateway.
-        var githubRelay: GitHubAPIRelay?
-        var githubSocket: String?
-        if let gatewayPort {
-            let host = "\(relayDirectory)/\(BoxGitHubRelay.hostSocketName)"
-            guard host.utf8.count <= RelayPlan.maxSocketPathBytes else {
-                throw SetupError("relay socket path is too long: \(host)")
-            }
-            switch GitHubAPIRelay.start(hostSocket: host, gatewayPort: gatewayPort) {
-            case .failure(let error): throw SetupError(error.description)
-            case .success(let relay):
-                githubRelay = relay
-                githubSocket = host
-                teardown.add { relay.stop() }
-            }
-        }
-        let githubHostSocket = githubSocket
+        let githubHostSocket = relays.githubSocket
 
         let id = "rvbox-\(getpid())-\(String(UInt32.random(in: 0...UInt32.max), radix: 16))"
         let containerDirectory = layout.containers.appendingPathComponent(id)
@@ -319,11 +277,7 @@ final class BoxMachine: BoxGuestMachine {
         try await container.create()
         teardown.addAsync { try? await container.stop() }
         try await container.start()
-        guard await waitReady(ready) else {
-            let detail = BoxGuestInitOutput.printable(
-                relayErrors.text.trimmingCharacters(in: .whitespacesAndNewlines), keepingNewlines: true)
-            throw SetupError("guest relay did not start\(detail.isEmpty ? "" : ": \(detail)")")
-        }
+        guard await ready.waitWithinLimit() else { throw BoxRelays.notReady(relayErrors) }
         // Live folder: what the refresh brought in, and what the box kept.
         // After a landing the Mac is the truth: the box's tree is first
         // recorded as what the Mac gave (BoxLandedSettle).
@@ -336,8 +290,7 @@ final class BoxMachine: BoxGuestMachine {
             updated.image = options.image
             BoxVMRecordFile.write(updated, options.boxLayout)
         }
-        let (publish, busy) = PublishRelay.start(
-            published.map { (port: $0.port, hostSocket: $0.host) }, activity: activity)
+        let (publish, busy) = PublishRelay.start(relays.published, activity: activity)
         teardown.add { publish.stop() }
         let ports = BoxPortForwarder.start(
             hostSocket: forwardSocket, project: options.project, layout: options.boxLayout,
@@ -345,8 +298,8 @@ final class BoxMachine: BoxGuestMachine {
         teardown.add { ports.stop() }
         return BoxMachine(
             container: container, imageConfig: imageConfig, plan: plan, project: options.project,
-            busyPublishPorts: busy, relay: relay, lanes: lanes, publish: publish, ports: ports,
-            github: githubRelay, relayDirectory: relayDirectory, containerDirectory: containerDirectory)
+            busyPublishPorts: busy, relays: relays, publish: publish, ports: ports, relayDirectory: relayDirectory,
+            containerDirectory: containerDirectory)
     }
 
     /// `rv-box-init` as root, with the capabilities its mounts and chowns
@@ -403,61 +356,18 @@ final class BoxMachine: BoxGuestMachine {
         await copyStagedHome(token: token, home: home)
     }
 
-    /// Opens the VM's relays to rv's ports on the Mac that a live session
-    /// relays (`ports`: the proxy, gateway and MCP bridge relays, and gh's
-    /// socket, which leads to the gateway) and shuts the rest; the relay
-    /// lanes open or shut together (`lanesOpen`).
-    func setRelays(openPorts ports: Set<Int>, lanesOpen: Bool) {
-        relay.setOpen(ports: ports)
-        lanes.setOpen(lanesOpen)
-        if let github { github.setOpen(ports.contains(github.gatewayPort)) }
-    }
+    func setRelays(openPorts ports: Set<Int>, lanesOpen: Bool) { relays.set(openPorts: ports, lanesOpen: lanesOpen) }
 
-    /// Opens relay lane `lane` for a joining session: the lane's host side
-    /// leads to `ports`, and a guest relay (as root, like the boot relay)
-    /// listens on guest loopback on the same ports, which the port
-    /// forwarder then never offers. Nil, with the lane closed, when the
-    /// guest relay did not come up.
     func openLane(_ lane: Int, ports: [Int]) async -> (any BoxGuestProcess)? {
-        guard let arguments = BoxSeatLanes.relayArguments(
-            relayPath: MicroVMGuest.relayPath, socketDirectory: MicroVMGuest.socketDirectory, lane: lane, ports: ports)
-        else { return nil }
-        self.ports.reserveLane(ports)
-        lanes.open(lane: lane, ports: ports)
-        var command = BoxGuestCommand(name: "rv-lane-\(lane)", arguments: arguments)
-        command.account = .root
-        command.environment = ["PATH=\(MicroVMGuest.defaultPath)"]
-        let ready = ReadyLatch()
-        command.output = ready
-        command.errors = CapturedOutput()
-        guard let relay = try? await self.command(command) else {
-            shutLane(lane)
-            return nil
-        }
-        guard (try? await relay.start()) != nil, await Self.waitReady(ready) else {
-            try? await relay.signal(SIGKILL)
-            await relay.close()
-            shutLane(lane)
-            return nil
-        }
-        return relay
+        await relays.openLane(
+            lane, ports: ports,
+            arguments: BoxSeatLanes.relayArguments(
+                relayPath: MicroVMGuest.relayPath, socketDirectory: MicroVMGuest.socketDirectory, lane: lane, ports: ports),
+            in: self)
     }
 
-    /// Closes lane `lane` and ends its guest relay. Its ports may be
-    /// offered again only once that relay stopped listening on them.
     func closeLane(_ lane: Int, relay: (any BoxGuestProcess)?) async {
-        let freed = lanes.close(lane: lane)
-        if let relay {
-            try? await relay.signal(SIGKILL)
-            _ = try? await relay.wait()
-            await relay.close()
-        }
-        ports.releaseLane(freed)
-    }
-
-    /// The lane's host side leads nowhere; its ports may be offered again.
-    private func shutLane(_ lane: Int) {
-        ports.releaseLane(lanes.close(lane: lane))
+        await relays.closeLane(lane, relay: relay, in: self)
     }
 
     func pause() async throws {
@@ -525,9 +435,7 @@ final class BoxMachine: BoxGuestMachine {
         // needs_recovery. The guest writes its page cache out first.
         await syncGuest()
         try? await container.stop()
-        relay.stop()
-        lanes.stop()
-        github?.stop()
+        relays.stop()
         try? FileManager.default.removeItem(atPath: relayDirectory)
         try? FileManager.default.removeItem(at: containerDirectory)
     }
@@ -622,20 +530,6 @@ final class BoxMachine: BoxGuestMachine {
             if kill(pid, 0) != 0, errno == ESRCH {
                 try? FileManager.default.removeItem(at: layout.containers.appendingPathComponent(name))
             }
-        }
-    }
-
-    private static func waitReady(_ latch: ReadyLatch) async -> Bool {
-        await withTaskGroup(of: Bool.self) { group in
-            group.addTask { await latch.wait() }
-            group.addTask {
-                try? await Task.sleep(for: BoxMachine.readyTimeout)
-                latch.fail()
-                return false
-            }
-            let first = await group.next() ?? false
-            group.cancelAll()
-            return first
         }
     }
 }

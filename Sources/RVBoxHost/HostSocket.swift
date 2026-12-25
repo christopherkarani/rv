@@ -57,6 +57,13 @@ package enum HostSocket {
 
     package static func listen(_ fd: Int32, backlog: Int32) -> Bool { systemListen(fd, backlog) == 0 }
 
+    /// The next connection, close-on-exec, or a negative number.
+    package static func accept(_ fd: Int32) -> Int32 {
+        let connection = systemAccept(fd)
+        if connection >= 0 { _ = fcntl(connection, F_SETFD, FD_CLOEXEC) }
+        return connection
+    }
+
     private static func withSocketAddress<Address>(
         _ address: Address, _ body: (UnsafePointer<sockaddr>, socklen_t) -> Int32
     ) -> Int32 {
@@ -64,6 +71,9 @@ package enum HostSocket {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { body($0, socklen_t(MemoryLayout<Address>.size)) }
         }
     }
+
+    /// Sends nothing more; the other end reads to its end.
+    package static func endSending(_ fd: Int32) { _ = shutdown(fd, Int32(SHUT_WR)) }
 
     /// Ends both directions; the descriptor stays open.
     package static func shutDown(_ fd: Int32) { _ = shutdown(fd, Int32(SHUT_RDWR)) }
@@ -107,5 +117,7 @@ private func systemConnect(_ fd: Int32, _ address: UnsafePointer<sockaddr>, _ le
 }
 
 private func systemListen(_ fd: Int32, _ backlog: Int32) -> Int32 { listen(fd, backlog) }
+
+private func systemAccept(_ fd: Int32) -> Int32 { accept(fd, nil, nil) }
 
 private func systemClose(_ fd: Int32) -> Int32 { close(fd) }

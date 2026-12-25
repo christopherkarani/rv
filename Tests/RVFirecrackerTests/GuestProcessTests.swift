@@ -105,6 +105,7 @@ struct GuestProcessTests {
 
     @Test func stdinWaitsForTheCommandAndASignalDoesNot() async throws {
         let taken = Mutex(0)
+        let full = OneShot()
         let signalled = OneShot()
         let guest = try FakeGuest { peer in
             _ = peer.request()
@@ -116,6 +117,7 @@ struct GuestProcessTests {
                     held += frame.payload.count
                     // Never more than the window without a word from here.
                     if held > GuestWire.stdinWindow { return }
+                    if held == GuestWire.stdinWindow { full.signal(true) }
                 case "S":
                     guard frame.payload == [15] else { return }
                     taken.withLock { $0 = held }
@@ -138,7 +140,7 @@ struct GuestProcessTests {
         let command = try await process(guest, input: input)
         try await command.start()
         // The window fills; the signal still goes past it.
-        try await Task.sleep(for: .milliseconds(100))
+        #expect(await full.wait())
         try await command.signal(15)
         #expect(await signalled.wait())
         #expect(try await command.wait() == 0)

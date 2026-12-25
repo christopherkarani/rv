@@ -3,9 +3,9 @@ import Foundation
 import Glibc
 import RVBoxHost
 
-/// The way into one Firecracker VM: a unix socket that connects to the
-/// guest's vsock port after `CONNECT <port>`. Every command has a
-/// connection of its own.
+/// The way into one Firecracker VM: a unix socket that connects to a vsock
+/// port of the guest after `CONNECT <port>`. Every command has a connection
+/// of its own.
 package struct GuestChannel: Sendable {
     package let socketPath: String
     /// Seconds the VM may take to answer a connect.
@@ -29,10 +29,16 @@ package struct GuestChannel: Sendable {
     }
 
     private func open() -> Result<Int32, GuestChannelError> {
-        do throws(GuestChannelError) { return .success(try openOrThrow()) } catch { return .failure(error) }
+        do throws(GuestChannelError) {
+            return .success(try dial(GuestWire.port, writePatience: Self.writePatience))
+        } catch {
+            return .failure(error)
+        }
     }
 
-    private func openOrThrow() throws(GuestChannelError) -> Int32 {
+    /// A connection to `port` of the guest, on the caller's thread.
+    /// `writePatience`: seconds it may take to accept a write, 0 for ever.
+    func dial(_ port: UInt32, writePatience: Int) throws(GuestChannelError) -> Int32 {
         guard let fd = connectUnix(path: socketPath) else {
             throw .notAnswering(errorText())
         }
@@ -42,7 +48,7 @@ package struct GuestChannel: Sendable {
             unsafe setsockopt(fd, SOL_SOCKET, option, &limit, socklen_t(MemoryLayout<timeval>.size)) == 0
         }
         guard set(SO_RCVTIMEO), set(SO_SNDTIMEO),
-            writeAll(fd, Array("CONNECT \(GuestWire.port)\n".utf8)), Self.isAccepted(fd)
+            writeAll(fd, Array("CONNECT \(port)\n".utf8)), Self.isAccepted(fd)
         else {
             HostSocket.close(fd)
             throw .notAnswering("no guest program listens")
@@ -50,7 +56,7 @@ package struct GuestChannel: Sendable {
         // From here an agent may be quiet for as long as it likes.
         limit.tv_sec = 0
         let quiet = set(SO_RCVTIMEO)
-        limit.tv_sec = Self.writePatience
+        limit.tv_sec = writePatience
         guard quiet, set(SO_SNDTIMEO) else {
             HostSocket.close(fd)
             throw .notAnswering(errorText())

@@ -12,7 +12,12 @@ final class FakeGuest: Sendable {
     let channel: GuestChannel
     private let stop = ListenerBox()
 
-    init(answer: String = "OK 1073741824\n", patience: Int = 5, _ body: @escaping @Sendable (Peer) -> Void) throws {
+    /// `body` plays rv's program in the guest, `relays` what else listens
+    /// there, by vsock port. Any other port is refused.
+    init(
+        answer: String = "OK 1073741824\n", patience: Int = 5, relays: [UInt32: @Sendable (Peer) -> Void] = [:],
+        _ body: @escaping @Sendable (Peer) -> Void
+    ) throws {
         signal(SIGPIPE, SIG_IGN)
         var template = Array("/tmp/rvfg.XXXXXX".utf8CString)
         let made = template.withUnsafeMutableBufferPointer { mkdtemp($0.baseAddress!) != nil }
@@ -22,13 +27,17 @@ final class FakeGuest: Sendable {
         channel = GuestChannel(socketPath: path, patience: patience)
         let listener = try HostRelay.bindListener(path: path).get()
         stop.value.withLock { $0 = listener }
+        let bodies = relays.merging([GuestWire.port: body]) { $1 }
         Thread.detachNewThread {
             while true {
                 let client = accept(listener, nil, nil)
                 guard client >= 0 else { return }
                 Thread.detachNewThread {
                     let peer = Peer(client)
-                    if peer.line() == "CONNECT 29302", writeAll(client, Array(answer.utf8)) { body(peer) }
+                    let words = peer.line().split(separator: " ")
+                    if words.count == 2, words[0] == "CONNECT", let body = UInt32(words[1]).flatMap({ bodies[$0] }),
+                        writeAll(client, Array(answer.utf8))
+                    { body(peer) }
                     HostSocket.close(client)
                 }
             }
@@ -86,6 +95,13 @@ final class FakeGuest: Sendable {
         func send(_ type: Character, _ payload: [UInt8] = []) { _ = writeAll(fd, GuestWire.frame(type, payload)) }
         func send(_ type: Character, _ text: String) { send(type, Array(text.utf8)) }
         func raw(_ bytes: [UInt8]) { _ = writeAll(fd, bytes) }
+        /// The next relayed bytes; empty at the host's end, nil when it closed.
+        func relayed() -> [UInt8]? {
+            guard let header = bytes(RelayFrames.headerBytes) else { return nil }
+            let length = header.reduce(0) { $0 << 8 | Int($1) }
+            return length == 0 ? [] : bytes(length)
+        }
+        func relay(_ text: String) { raw(RelayFrames.frame(Array(text.utf8)[...])) }
         /// Until the host closes.
         func waitForClose() { while frame() != nil {} }
     }

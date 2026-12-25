@@ -19,8 +19,7 @@ import Foundation
 /// entry at all, so the guest has no network device. Each relay is a
 /// guest connection to the host (CID 2) on a port, which Firecracker
 /// hands to the Unix socket `<vsock path>_<port>` on the host; rv listens
-/// there and bridges to the service on host loopback (the proxy, the
-/// gateway), exactly the ports the Mac micro-VM relays.
+/// there (`VsockDoors`) for exactly the relays the Mac micro-VM has.
 package struct FirecrackerMachine: Equatable, Sendable {
     package struct Image: Equatable, Sendable {
         /// For the host's architecture: an uncompressed ELF `vmlinux` on
@@ -78,7 +77,6 @@ package struct FirecrackerMachine: Equatable, Sendable {
         case guestCID(UInt32)
         /// `<vsock path>_<port>` must fit a Unix socket address (107 bytes).
         case vsockPathTooLong(String)
-        case relayPort(Int)
         /// Without the sign-in disk an add-on would take its device name.
         case addonWithoutSignIn
     }
@@ -98,13 +96,10 @@ package struct FirecrackerMachine: Equatable, Sendable {
     package var guestCID: UInt32 = 3
     /// The host side of the guest's vsock device.
     package var vsockPath: String
-    /// Host loopback ports the guest may reach, each through its own
-    /// `<vsock path>_<port>` socket.
-    package var relayPorts: [Int] = []
 
-    /// The host Unix socket a guest connection to the host's `port`
+    /// The host Unix socket a guest connection to the host's vsock `port`
     /// arrives on.
-    package func relaySocket(forPort port: Int) -> String {
+    package static func relaySocket(_ vsockPath: String, port: UInt32) -> String {
         "\(vsockPath)_\(port)"
     }
 
@@ -115,8 +110,7 @@ package struct FirecrackerMachine: Equatable, Sendable {
         guard memoryMiB >= 128 else { return .memory(memoryMiB) }
         guard guestCID > Self.hostCID else { return .guestCID(guestCID) }
         guard disks.addons.isEmpty || disks.signIn != nil else { return .addonWithoutSignIn }
-        if let port = relayPorts.first(where: { (1...65535).contains($0) == false }) { return .relayPort(port) }
-        let longest = relayPorts.map(relaySocket(forPort:)).max(by: { $0.utf8.count < $1.utf8.count }) ?? vsockPath
+        let longest = Self.relaySocket(vsockPath, port: .max)
         guard longest.utf8.count <= Self.maximumSocketPath else { return .vsockPathTooLong(longest) }
         return nil
     }

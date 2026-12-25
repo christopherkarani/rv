@@ -48,7 +48,10 @@ struct FirecrackerBoxTests {
     }
 
     /// A box whose VM is `sleep` and whose guest is `script`.
-    private func withBox(_ script: Script, _ body: (Fixture) async throws -> Void) async throws {
+    private func withBox(
+        _ script: Script, relayPorts: [Int] = [], publishPorts: [Int] = [], gatewayPort: Int? = nil,
+        _ body: (Fixture) async throws -> Void
+    ) async throws {
         let guest = try FakeGuest { script.play($0) }
         let folder = guest.folder
         try FileManager.default.createDirectory(atPath: "\(folder)/copy/src", withIntermediateDirectories: true)
@@ -56,19 +59,20 @@ struct FirecrackerBoxTests {
         let id = try #require(BoxProjectID(String(repeating: "ab", count: 16)))
         let layout = BoxProjectVMLayout(stateRoot: "\(folder)/state", project: id)
         let plan = try BoxVMBoot.plan(
-            request: BoxRunRequest(project: "/work/app", id: id, agent: "codex", publishPorts: []), layout: layout,
-            home: "/home/rv", user: "rv", seeded: false, treeBytes: 0, servicePorts: [], grants: BoxPortGrants(),
+            request: BoxRunRequest(project: "/work/app", id: id, agent: "codex", publishPorts: publishPorts),
+            layout: layout, home: "/home/rv", user: "rv", seeded: false, treeBytes: 0, servicePorts: relayPorts, grants: BoxPortGrants(),
             devices: .firecracker
         ).get()
+        let ways = try BoxWays.open(
+            guest.channel, sockets: folder, plan: plan, gatewayPort: gatewayPort, project: "/work/app", layout: layout,
+            activity: nil)
+        defer { ways.stop() }
         let process = try await FirecrackerProcess.launch("/bin/sleep", ["60"]).get()
-        let box = FirecrackerBox(
-            plan: plan, project: "/work/app",
-            ports: BoxPortForwarder.start(
-                hostSocket: "\(folder)/none.sock", project: "/work/app", layout: layout, reserved: []),
-            channel: guest.channel, process: process, folders: try BootFolders.make(files: "\(folder)/boot"))
         defer { process.kill() }
+        let box = FirecrackerBox(
+            plan: plan, project: "/work/app", channel: guest.channel, ways: ways, process: process,
+            folders: try BootFolders.make(files: "\(folder)/boot"))
         try await body(Fixture(folder: folder, guest: guest, box: box))
-        box.ports.stop()
     }
 
     private func setUp(_ fixture: Fixture, addons: [String] = [], settles: Bool = false) async throws -> [String] {
@@ -137,9 +141,72 @@ struct FirecrackerBoxTests {
         }
     }
 
+    // MARK: relays
+
+    @Test("the guest relay runs as root with an end for every way the host opened, and no other")
+    func relays() async throws {
+        let script = Script([("rv-guest-relay", 0, "ready\n")])
+        try await withBox(script, relayPorts: [41_000, 41_001], gatewayPort: 41_001) { fixture in
+            try await fixture.box.connect()
+            let command = try #require(script.commands.first)
+            #expect(command.contains("U root"))
+            #expect(
+                command.filter { $0.hasPrefix("A ") }.dropFirst() == [
+                    "A 41000=vsock:41000", "A 41001=vsock:41001", "A fwd=vsock:65536",
+                    "A sock:/run/rv/gh.sock=vsock:65537",
+                ])
+            let sockets = try FileManager.default.contentsOfDirectory(atPath: fixture.folder)
+                .filter { $0.hasPrefix("v.sock_") }
+            let lanes = (0..<9).map { "v.sock_\(65792 + $0)" }
+            #expect(Set(sockets) == Set(["v.sock_41000", "v.sock_41001", "v.sock_65537"] + lanes))
+        }
+        // No gateway of this run's: no way to it.
+        try await withBox(script, relayPorts: [41_000], gatewayPort: 41_001) { fixture in
+            try await fixture.box.connect()
+            #expect(script.commands.last?.contains { $0.contains("gh.sock") } == false)
+            #expect(FileManager.default.fileExists(atPath: "\(fixture.folder)/v.sock_65537") == false)
+        }
+    }
+
+    @Test("a guest relay that does not listen stops the box, with its reason")
+    func relayFails() async throws {
+        try await withBox(Script([("rv-guest-relay", 1, "no\u{1B}[2J port\n")])) { fixture in
+            let error = await #expect(throws: SetupError.self) { try await fixture.box.connect() }
+            let text = "\(try #require(error))"
+            #expect(text.hasPrefix("guest relay did not start"))
+        }
+    }
+
+    @Test("a joining agent's lane has a relay of its own, and closing the lane ends it")
+    func lanes() async throws {
+        let script = Script([("rv-guest-relay", 0, "ready\n")])
+        try await withBox(script) { fixture in
+            #expect(await fixture.box.openLane(3, ports: [5001]) == nil)
+            #expect(await fixture.box.openLane(0, ports: [1, 2, 3, 4]) == nil)
+            #expect(script.commands.isEmpty)
+            let relay = try #require(await fixture.box.openLane(1, ports: [5001, 5002]))
+            #expect(
+                script.commands.first?.filter { $0.hasPrefix("A ") }.dropFirst()
+                    == ["A 5001=vsock:65795", "A 5002=vsock:65796"])
+            await fixture.box.closeLane(1, relay: relay)
+        }
+        try await withBox(Script([("rv-guest-relay", 1, "")])) { fixture in
+            #expect(await fixture.box.openLane(0, ports: [5001]) == nil)
+        }
+    }
+
+    /// Two ways with one number would lead a connection to the wrong relay.
+    @Test("every way has a vsock port of its own")
+    func waysDiffer() {
+        let lanes = BoxSeatLanes.slots.map { BoxWays.Port.lane($0.lane, slot: $0.slot) }
+        let all = lanes + [BoxWays.Port.github, BoxWays.Port.forward]
+        #expect(Set(all).count == all.count)
+        #expect(all.allSatisfy { $0 > BoxWays.Port.service(65_535) && $0 < BoxWays.Port.published(1) })
+    }
+
     // MARK: before a boot
 
-    @Test("a box needs rv's copy of the project, and refuses ports it could not connect")
+    @Test("a box needs rv's copy of the project")
     func refusals() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("rv-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -149,10 +216,10 @@ struct FirecrackerBoxTests {
         let parts = FirecrackerBox.Parts(
             files: BoxBootFiles(firecracker: "/none", kernel: "/none", root: "/none"), addons: [], guestInit: "/none",
             helper: "/none")
-        func refusal(_ source: String?, relay: [Int] = [], publish: [Int] = []) async -> String {
+        func refusal(_ source: String?) async -> String {
             let request = BoxAttachRequest(
                 project: "/work/app", image: "img", agent: "codex", command: ["/bin/true"], environment: [],
-                terminal: false, relayPorts: relay, publishPorts: publish, source: source)
+                terminal: false, relayPorts: [], publishPorts: [], source: source)
             do {
                 _ = try await FirecrackerBox.boot(options, request, parts: parts, activity: nil, note: { _ in })
                 return "booted"
@@ -161,8 +228,6 @@ struct FirecrackerBoxTests {
             }
         }
         #expect(await refusal(nil).contains("--source"))
-        #expect(await refusal("/copy", relay: [41_000]).contains("cannot connect ports"))
-        #expect(await refusal("/copy", publish: [3000]).contains("cannot connect ports"))
         #expect(FileManager.default.fileExists(atPath: root.path) == false)
         #expect(await refusal(root.path + "/missing").contains("cannot read rv's copy"))
     }

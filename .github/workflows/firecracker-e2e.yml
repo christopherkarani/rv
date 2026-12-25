@@ -20,6 +20,9 @@ on:
       - Sources/RVIsolation/BoxProjectVM.swift
       - Sources/RVIsolation/BoxVMBoot.swift
       - Sources/RVIsolation/BoxLandedSettle.swift
+      - Sources/RVIsolation/BoxSharedSeat.swift
+      - Sources/RVIsolation/BoxPortForward.swift
+      - Sources/RVSecrets/BoxGitHubRelay.swift
       - Sources/rv-isolation-exec/**
       - Sources/RVIsolation/landlock_confine.c
       - Sources/RVIsolation/socket_filter.c
@@ -79,6 +82,10 @@ jobs:
         run: |
           Scripts/ci-apt.sh autoconf automake libtool pkg-config make gcc liblz4-dev uuid-dev \
             musl-tools cpio e2fsprogs zstd
+
+      # By itself first: it needs no VM, and says more when it fails.
+      - name: Test the guest relay
+        run: Sources/rv-guest-relay/tests/run.sh
 
       # Keyed on the pins; the script checks each SHA-256 again on every use.
       - name: Cache Firecracker and the guest kernel

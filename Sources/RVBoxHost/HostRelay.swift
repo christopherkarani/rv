@@ -89,7 +89,8 @@ package final class HostRelay: Sendable {
         SocketBridge.bridge(client: client, upstream: upstream, activity: activity)
     }
 
-    static func bindListener(path: String) -> Result<Int32, RelayError> {
+    /// Listens on a unix socket that only this user can connect to.
+    package static func bindListener(path: String) -> Result<Int32, RelayError> {
         let fd = HostSocket.make(AF_UNIX)
         guard fd >= 0 else { return .failure(.socket(errno)) }
         guard let address = HostSocket.unixAddress(path) else {

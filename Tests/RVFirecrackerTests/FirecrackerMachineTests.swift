@@ -13,7 +13,7 @@ struct FirecrackerMachineTests {
             project: "/run/rv/box-1/project.ext4", home: "/run/rv/box-1/home.ext4", build: "/run/rv/box-1/build.ext4",
             scratch: "/run/rv/box-1/scratch.ext4", signIn: "/run/rv/box-1/login.ext4",
             addons: ["/state/microvm/images/swift.erofs"]),
-        vsockPath: "/run/rv/box-1/v.sock", relayPorts: [41_000, 41_001])
+        vsockPath: "/run/rv/box-1/v.sock")
 
     private func json(_ machine: FirecrackerMachine) throws -> [String: Any] {
         let data = try machine.configuration().get()
@@ -95,7 +95,7 @@ struct FirecrackerMachineTests {
 
     @Test("each relay arrives on its own host socket")
     func relays() {
-        #expect(machine.relaySocket(forPort: 41_000) == "/run/rv/box-1/v.sock_41000")
+        #expect(FirecrackerMachine.relaySocket(machine.vsockPath, port: 41_000) == "/run/rv/box-1/v.sock_41000")
     }
 
     @Test("invalid machines write nothing")
@@ -118,11 +118,10 @@ struct FirecrackerMachineTests {
         var cid = machine
         cid.guestCID = 2
         #expect(cid.validate() == .guestCID(2))
-        var port = machine
-        port.relayPorts = [0]
-        #expect(port.validate() == .relayPort(0))
         var long = machine
-        long.vsockPath = "/" + String(repeating: "a", count: 101)
-        #expect(long.validate() == .vsockPathTooLong(long.vsockPath + "_41000"))
+        long.vsockPath = "/" + String(repeating: "a", count: 96)
+        #expect(long.validate() == .vsockPathTooLong(long.vsockPath + "_4294967295"))
+        long.vsockPath.removeLast()
+        #expect(long.validate() == nil)
     }
 }

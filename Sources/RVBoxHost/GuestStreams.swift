@@ -67,6 +67,24 @@ package final class ReadyLatch: BoxOutputSink {
             if let readyNow { continuation.resume(returning: readyNow) }
         }
     }
+
+    /// How long a guest relay may take to listen.
+    package static let limit: Duration = .seconds(20)
+
+    /// ``wait()``, false after ``limit``.
+    package func waitWithinLimit() async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await self.wait() }
+            group.addTask {
+                try? await Task.sleep(for: Self.limit)
+                self.fail()
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+    }
 }
 
 /// Bounded copy of guest stderr, shown only when setup fails.

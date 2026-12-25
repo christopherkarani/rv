@@ -50,6 +50,7 @@
  * always read, so its signals arrive even when the command reads nothing.
  *
  * A connection that closes early hangs up its command's process group.
+ * After a last frame the host closes the connection, not the guest.
  *
  * Not an SPM target: Scripts/build-guest-init.sh builds it statically.
  */
@@ -153,8 +154,26 @@ static int send_frame(int fd, char type, const void *bytes, size_t length) {
     return write_all(fd, header, sizeof(header)) != 0 ? -1 : write_all(fd, bytes, length);
 }
 
+/* After the last frame. Firecracker drops what the host has not read yet
+ * two seconds after the guest closes, so the host closes first. */
+static void await_close(int fd) {
+    char rest[4096];
+    struct pollfd host = {fd, POLLIN, 0};
+    for (;;) {
+        ssize_t got = read(fd, rest, sizeof(rest));
+        if (got == 0 || (got < 0 && errno != EINTR && errno != EAGAIN)) {
+            return;
+        }
+        if (got < 0) {
+            (void)poll(&host, 1, -1);
+        }
+    }
+}
+
 static void __attribute__((noreturn)) refuse(int fd, const char *why) {
-    (void)send_frame(fd, 'F', why, strlen(why));
+    if (send_frame(fd, 'F', why, strlen(why)) == 0) {
+        await_close(fd);
+    }
     _exit(1);
 }
 
@@ -753,7 +772,9 @@ static void __attribute__((noreturn)) carry(struct session *session, int out, in
     }
     unsigned char code = WIFEXITED(status) ? (unsigned char)WEXITSTATUS(status)
                                            : (unsigned char)(128 + WTERMSIG(status));
-    (void)send_frame(session->host, 'Q', &code, 1);
+    if (send_frame(session->host, 'Q', &code, 1) == 0) {
+        await_close(session->host);
+    }
     _exit(0);
 }
 

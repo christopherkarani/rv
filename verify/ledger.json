@@ -552,8 +552,8 @@
     {
       "id": "BOX-06",
       "tier": "T2",
-      "promise": "On Linux with KVM rv-microvm starts a project's box from an empty home: the project comes in whole and later changes to it too, a terminal and exit statuses work, the agent cannot change rv's files, its edits are left for rv to bring home, and nothing keeps running when the last agent ends",
-      "artifact": "Linux port plan, steps B4 and B5; docs/security/linux-firecracker.md",
+      "promise": "On Linux with KVM rv-microvm starts a project's box from an empty home: the project comes in whole and later changes to it too, a terminal and exit statuses work, the agent cannot change rv's files, it reaches rv's services and gh's gateway and nothing else of this host, this host reaches only the ports it was given of the box, its edits are left for rv to bring home, and nothing keeps running when the last agent ends",
+      "artifact": "Linux port plan, steps B4 to B6; docs/security/linux-firecracker.md",
       "paths": [
         "Sources/rv-microvm/**",
         "Sources/RVBoxHost/**",
@@ -561,8 +561,12 @@
         "Sources/RVIsolation/BoxProjectVM.swift",
         "Sources/RVIsolation/BoxVMBoot.swift",
         "Sources/RVIsolation/BoxLandedSettle.swift",
+        "Sources/RVIsolation/BoxSharedSeat.swift",
+        "Sources/RVIsolation/BoxPortForward.swift",
+        "Sources/RVSecrets/BoxGitHubRelay.swift",
         "Packages/rv-microvm/Sources/RVMicroVMCore/**",
         "Sources/rv-guest-init/**",
+        "Sources/rv-guest-relay/**",
         "Scripts/firecracker-box-e2e.sh",
         "Scripts/firecracker-box-proof.py"
       ],

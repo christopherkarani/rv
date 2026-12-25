@@ -90,6 +90,15 @@ def large_stdout(path):
     expect((status, len(out)), (0, 8388608))
 
 
+# Firecracker keeps what a guest that closed had sent for two seconds only.
+@check("a host that is slow to read misses nothing of a command that has ended")
+def slow_host(path):
+    sizes = [size * 1000 for size in (100, 200, 300, 400, 600)]
+    commands = [guest.Command(path, ["/usr/bin/head", "-c", str(size), "/dev/zero"]) for size in sizes]
+    time.sleep(4)
+    expect([(command.finish()[0], len(command.out)) for command in commands], [(0, size) for size in sizes])
+
+
 @check("a terminal has a size, follows a resize and takes ^C")
 def terminal(path):
     env = [guest.PATH, "TERM=xterm-256color"]

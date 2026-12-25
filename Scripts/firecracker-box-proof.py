@@ -16,6 +16,8 @@ removes it; stops no program it did not start.
 import argparse
 import fcntl
 import getpass
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -24,13 +26,16 @@ import secrets
 import select
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 import termios
+import threading
 import time
+import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = json.loads((ROOT / "Packages/rv-microvm/image/agent-image.json").read_text())
@@ -150,6 +155,71 @@ class Terminal:
                 self.process.kill()
                 self.process.wait()
             os.close(self.main)
+
+
+class Service:
+    """A program of this host that listens on loopback, as rv's proxy does.
+
+    Says its name and the path it was asked for; /bytes is DATA, and a POST
+    is answered with the SHA-256 of what arrived.
+    """
+
+    DATA = bytes(range(251)) * 20000
+
+    def __init__(self, name):
+        class Handler(BaseHTTPRequestHandler):
+            def answer(self, body):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                self.answer(Service.DATA if self.path == "/bytes" else ("%s %s\n" % (name, self.path)).encode())
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                self.answer((hashlib.sha256(body).hexdigest() + "\n").encode())
+
+            def log_message(self, *_):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        self.url = "http://127.0.0.1:%d" % self.port
+
+    def __enter__(self):
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *_):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def free_port():
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        return taken.getsockname()[1]
+
+
+def fetch(port, path, seconds=60):
+    """What the box's server on `port` answers this host, once it does."""
+    # Straight to this host, whatever proxy the environment names.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            return opener.open("http://127.0.0.1:%d%s" % (port, path), timeout=30).read()
+        except OSError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.2)
+
+
+def listens(port):
+    with socket.socket() as probe:
+        return probe.connect_ex(("127.0.0.1", port)) == 0
 
 
 class Proof:
@@ -316,6 +386,84 @@ def no_card(proof):
         "timeout 5 getent hosts example.com; echo $?")
     lines = ended.lines()
     expect((lines[0], lines[1] != "0", lines[-1] != "0"), ("lo", True, True))
+
+
+CONNECT = """python3 -c '
+import socket, sys
+for port in sys.argv[1:]:
+    way = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
+    way.settimeout(10)
+    try:
+        way.connect((2, int(port)))
+        print("open")
+    except OSError:
+        print("shut")
+' """
+
+
+@check("a service rv relays answers at its own address, whole both ways, and nothing else of this host does")
+def relays(proof):
+    data = hashlib.sha256(Service.DATA).hexdigest()
+    with Service("proxy") as proxy, Service("other") as other:
+        script = "curl -sS {0}/hello; curl -sS {0}/bytes > /tmp/bytes; sha256sum < /tmp/bytes | cut -c 1-64;"
+        script += "curl -sS --data-binary @/tmp/bytes {0}/;"
+        script += "seq 1 40 | xargs -P 20 -I @ curl -sS {0}/@ | sort | uniq | wc -l;"
+        script += "curl -s {1}/; echo $?;" + CONNECT + "{2} 22 {3}"
+        ended = proof.box.run(
+            script.format(proxy.url, other.url, other.port, proxy.port), options=["--relay-port", str(proxy.port)])
+    expect(ended.lines(), ["proxy /hello", data, data, "40", "7", "shut", "shut", "open"])
+
+
+@check("an agent that joins reaches its own run's services, and only while it runs")
+def lanes(proof):
+    with Service("first") as one, Service("second") as two:
+        first = Terminal(proof.box, ["/bin/bash", "--norc", "-i"], agent="claude", options=["--relay-port", str(one.port)])
+        first.until("$ ")
+        ended = proof.box.run(
+            "curl -sS %s/bytes | sha256sum | cut -c 1-64; curl -sS %s/x" % (two.url, one.url), agent="codex",
+            options=["--relay-port", str(two.port)])
+        expect(ended.lines(), [hashlib.sha256(Service.DATA).hexdigest(), "first /x"])
+        first.type("curl -s %s/; echo second-$?; curl -sS %s/still\r" % (two.url, one.url))
+        first.until("second-7")
+        first.until("first /still")
+        first.type("exit 0\r")
+        expect(first.end(), 0)
+
+
+@check("gh in the box reaches GitHub's API through rv's gateway, and no other host that way")
+def github(proof):
+    with Service("gateway") as gateway:
+        ended = proof.box.run(
+            "export GH_TOKEN=stand-in; gh config set http_unix_socket /run/rv/gh.sock; gh api user;"
+            "curl -sS --unix-socket /run/rv/gh.sock http://api.github.com/repos/a/b;"
+            "curl -sS --unix-socket /run/rv/gh.sock http://example.com/ | grep -c gateway",
+            options=["--relay-port", str(gateway.port), "--gateway-port", str(gateway.port)])
+    expect(ended.out.splitlines(), [
+        "gateway /s/RV_GH_GITHUB/user", "gateway /s/RV_GH_GITHUB/repos/a/b", "0"], ended.err[-300:])
+
+
+@check("this host reaches the ports it was given of the box, and no other")
+def published(proof):
+    given, granted, private = free_port(), free_port(), free_port()
+    # What `rv box` writes when its owner lets a port the box opens out.
+    proof.box.wait_ended()
+    record = proof.box.state / "vm.json"
+    record.write_text(json.dumps(dict(json.loads(record.read_text()), forwardAllowed=[granted])))
+    script = "mkdir -p /tmp/www; cd /tmp/www; seq 1 500000 > big; for p in %d %d %d; do" % (given, granted, private)
+    script += " python3 -m http.server $p --bind 127.0.0.1 >/dev/null 2>&1 & done; wait"
+    run = subprocess.Popen(
+        proof.box.arguments(["/bin/sh", "-c", script], options=["--publish-port", str(given)]), env=proof.environment,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        wanted = "".join("%d\n" % n for n in range(1, 500001)).encode()
+        for port in (given, granted):
+            expect(fetch(port, "/big") == wanted, True, "port %d whole" % port)
+        expect(listens(private), False, "a port nobody let out")
+    finally:
+        run.terminate()
+        run.wait(30)
+    proof.box.wait_ended()
+    expect((listens(given), listens(granted)), (False, False), "after the end")
 
 
 @check("the agent cannot change rv's own files, its plan, its stage or a raw disk")

@@ -27,21 +27,20 @@ package final class FirecrackerBox: BoxGuestMachine {
 
     package let plan: BoxVMBootPlan
     package let project: String
-    package let busyPublishPorts: [Int] = []
-    package let ports: BoxPortForwarder
     let channel: GuestChannel
+    private let ways: BoxWays
     private let process: FirecrackerProcess
     private let folders: BootFolders
     private let stopped = Atomic<Bool>(false)
 
     init(
-        plan: BoxVMBootPlan, project: String, ports: BoxPortForwarder, channel: GuestChannel,
-        process: FirecrackerProcess, folders: BootFolders
+        plan: BoxVMBootPlan, project: String, channel: GuestChannel, ways: BoxWays, process: FirecrackerProcess,
+        folders: BootFolders
     ) {
         self.plan = plan
         self.project = project
-        self.ports = ports
         self.channel = channel
+        self.ways = ways
         self.process = process
         self.folders = folders
     }
@@ -71,12 +70,23 @@ package final class FirecrackerBox: BoxGuestMachine {
 
     // MARK: Relays
 
-    // Step B6 of the Linux port relays rv's services into the box here;
-    // until then ``boot(_:_:parts:activity:note:)`` refuses a run with any.
+    package var ports: BoxPortForwarder { ways.ports }
+    package var busyPublishPorts: [Int] { ways.busyPublishPorts }
 
-    package func setRelays(openPorts ports: Set<Int>, lanesOpen: Bool) {}
-    package func openLane(_ lane: Int, ports: [Int]) async -> (any BoxGuestProcess)? { nil }
-    package func closeLane(_ lane: Int, relay: (any BoxGuestProcess)?) async {}
+    package func setRelays(openPorts ports: Set<Int>, lanesOpen: Bool) {
+        ways.relays.set(openPorts: ports, lanesOpen: lanesOpen)
+    }
+
+    package func openLane(_ lane: Int, ports: [Int]) async -> (any BoxGuestProcess)? {
+        await ways.relays.openLane(lane, ports: ports, arguments: BoxWays.laneArguments(lane, ports: ports), in: self)
+    }
+
+    package func closeLane(_ lane: Int, relay: (any BoxGuestProcess)?) async {
+        await ways.relays.closeLane(lane, relay: relay, in: self)
+    }
+
+    /// The guest's end of every way. It relays for as long as the VM runs.
+    func connect() async throws { _ = try await startRelay("rv-relay", arguments: ways.guestArguments) }
 
     // MARK: Rest
 
@@ -104,7 +114,7 @@ package final class FirecrackerBox: BoxGuestMachine {
 
     package func stop() async {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
-        ports.stop()
+        ways.stop()
         process.resume()
         if (try? await channel.powerOff()) != nil {
             let deadline = ContinuousClock.now + Self.endLimit

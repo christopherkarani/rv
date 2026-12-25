@@ -22,8 +22,6 @@ struct MicroVMRunner {
     let options: RunOptions
     let hostEnvironment: [String: String]
 
-    private static let readyTimeout: Duration = .seconds(20)
-
     func run() async -> Int32 {
         // Belt and braces with SO_NOSIGPIPE: a dropped relay peer must never kill the VM.
         signal(SIGPIPE, SIG_IGN)
@@ -162,7 +160,7 @@ struct MicroVMRunner {
         try interrupt.check()
         try await container.start()
         try interrupt.check()
-        guard await waitReady(ready) else {
+        guard await ready.waitWithinLimit() else {
             let detail = relayErrors.text.trimmingCharacters(in: .whitespacesAndNewlines)
             throw SetupError("guest relay did not start\(detail.isEmpty ? "" : ": \(detail)")")
         }
@@ -212,20 +210,6 @@ struct MicroVMRunner {
         await interrupt.attach(guest: guest, terminal: terminal)
         let exit = try await guest.wait()
         return MicroVMExit.status(fromGuest: exit.exitCode)
-    }
-
-    private func waitReady(_ latch: ReadyLatch) async -> Bool {
-        await withTaskGroup(of: Bool.self) { group in
-            group.addTask { await latch.wait() }
-            group.addTask {
-                try? await Task.sleep(for: Self.readyTimeout)
-                latch.fail()
-                return false
-            }
-            let first = await group.next() ?? false
-            group.cancelAll()
-            return first
-        }
     }
 
     /// Tells the supervisor the guest command is running inside the VM.

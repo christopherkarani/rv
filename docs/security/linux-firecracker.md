@@ -2,9 +2,7 @@
 
 On a Linux machine with KVM, a box is a Firecracker micro-VM. This page says
 how one boots and what has been proved. `rv-microvm`, the program rv will call,
-starts one. **`rv` itself does not yet**: `rv box` on Linux still refuses, and
-a box has no way out to rv's services (sign-in, network, git), so
-`rv-microvm` refuses a run that asks for any.
+starts one. **`rv` itself does not yet**: `rv box` on Linux still refuses.
 
 ## How a box boots
 
@@ -69,6 +67,34 @@ even when rv's holder was killed.
 
 A box that is asked to end stops its programs, writes its disks out and
 restarts the VM, which ends Firecracker. After 20 seconds rv kills it.
+
+## How a box reaches rv's services, and rv the box
+
+The same relays as on a Mac (`BoxRelays`), one unix socket each in a folder
+only the user can enter: rv's proxy, gateway and MCP bridge, spare lanes for
+agents that join, and gh's way to GitHub's API. They decide what a connection
+may reach. Between a socket and the box is vsock (`VsockDoors`):
+
+| Vsock port | Direction | Leads to |
+|---|---|---|
+| 1 to 65535 | from the box | rv's service with that number, when this run relays it |
+| 65537 | from the box | gh's relay, when this run has a gateway |
+| 65792 to 65800 | from the box | the lanes of joining agents |
+| 65536 | into the box | the ports a box opened, for `BoxPortForwarder` |
+| 131072 + a port | into the box | that published port |
+
+A connection to any other port of the host is refused, because no socket has
+its name. In the box `rv-guest-relay` runs as root and gives each service its
+usual address on loopback. It answers the host and nobody else in the VM.
+
+Firecracker cannot say over vsock that one side stopped sending, and it drops
+what the host has not read two seconds after the guest closes. So relayed
+bytes travel in frames, an empty one marks an end, and the host closes first
+(`RelayFrames`, and the top of `rv_guest_relay.c`). A connection that breaks
+off without the mark is closed on both sides.
+
+On Linux nothing asks yet whether a port that a box opened may be reached from
+the host. Only a published port, or one the owner allowed before, is opened.
 
 ## Limits on Firecracker itself
 
@@ -157,13 +183,16 @@ first.
 checks are in `Scripts/firecracker-box-proof.py`: what arrives and with which
 modes, a real terminal, two agents at once, later starts, the paths an agent
 must not be able to change, the archive for rv, a changed kernel file, and
-clean disks with no process or folder left behind.
+clean disks with no process or folder left behind. Stand-ins for rv's services
+check the relays: megabytes both ways, forty requests at once, a joining
+agent's lane, `gh` itself, ports into the box, and that nothing else of the
+host answers.
 
 Not proved:
 
 - **arm64.** The parts are pinned, and the kernel and init boot under QEMU,
   but hosted arm64 runners have no KVM. Nothing has run under Firecracker on
   arm64.
-- **An independent look at the limits.** They were tested by the author, with
-  a probe that asks for what an escaped guest would. Nobody else has reviewed
-  them yet.
+- **An independent look at the limits and the relays.** They were tested by
+  the author, the limits with a probe that asks for what an escaped guest
+  would. Nobody else has reviewed them yet.
