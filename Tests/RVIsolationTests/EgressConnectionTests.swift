@@ -6,6 +6,7 @@ import Glibc
 import Dispatch
 import Foundation
 import RVDomain
+import RVIsolationCore
 import Synchronization
 import Testing
 @testable import RVEgress
