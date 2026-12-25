@@ -1,14 +1,13 @@
 import Foundation
 import RVIsolation
-import RVPolicy
 
 /// The kind of computer a box opens on: which walls it has, and the words
 /// that name it.
 enum BoxHost: Equatable, Sendable, CaseIterable {
     /// Three walls. A box is the cage unless a flag or an agent takes a VM.
     case mac
-    /// One wall, the VM, and only rv's own image boots in it. Without the VM
-    /// no box starts: rv never takes a weaker wall unasked.
+    /// The VM, and only rv's own image boots in it. Without the VM there is
+    /// the lighter box, which rv never takes unasked (`BoxLighter`).
     case linux
 
     static var here: Self {
@@ -100,14 +99,3 @@ extension BoxPlan {
     }
 }
 
-extension BoxRun {
-    /// Linux: refuses a start this machine can't run the VM for, before
-    /// anything is downloaded or copied.
-    static func requireMachine(project: String, agent: String) throws {
-        guard let home = passwdHome() else { try refuse(BoxPlan.missingFolder) }
-        let preflight = BoxAgentPreflight.check(
-            project: project, configDirectory: RVPolicyPaths.configDirectory(home: home),
-            helperInstalled: MicroVMHelper.locate(workspace: project) != nil, agent: agent)
-        if preflight.microVM == false { try refuse(BoxPlan.noBoxHere(preflight)) }
-    }
-}

@@ -12,6 +12,7 @@ on:
       - Sources/RVIsolation/landlock_confine.c
       - Sources/RVIsolation/socket_filter.c
       - Sources/RVIsolation/proxy_connector.c
+      - Sources/RVIsolation/box_cage.c
       - Sources/RVIsolation/include/rv_landlock_apply.h
       - Sources/rv-isolation-exec/**
       - Sources/rv-c/tests/vmm_cage_probe.c
@@ -25,6 +26,7 @@ on:
       - Sources/RVIsolation/landlock_confine.c
       - Sources/RVIsolation/socket_filter.c
       - Sources/RVIsolation/proxy_connector.c
+      - Sources/RVIsolation/box_cage.c
       - Sources/RVIsolation/include/rv_landlock_apply.h
       - Sources/rv-isolation-exec/**
       - Sources/rv-c/tests/vmm_cage_probe.c

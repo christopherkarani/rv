@@ -3,7 +3,7 @@ import RVPresentation
 
 /// What the help says about boxes on this system.
 enum BoxHelp {
-    /// Linux with the box open: one wall, so no flags that pick one.
+    /// Linux with the box open.
     static let isLinux = BoxHost.here == .linux && BoxRun.isOpen(.box)
 
     /// The `platform` note: `closed` where rv starts no box.
@@ -11,12 +11,12 @@ enum BoxHelp {
         HelpRow(
             name: "platform",
             description: isLinux
-                ? "Boxes run on macOS, and on Linux 6.7 or newer with KVM; without KVM rv refuses rather than use a weaker wall. Hook guard (rv hook) works on Linux and macOS either way. See docs/security/linux-firecracker.md"
+                ? "Boxes run on macOS, and on Linux 6.7 or newer: in a VM with KVM; without KVM in a lighter box, which rv never starts without a yes or --lighter. Hook guard (rv hook) works on Linux and macOS either way. See docs/security/linux-firecracker.md"
                 : closed)
     }
 
     static func usage(linux: Bool) -> [HelpRow] {
-        let flags = linux ? "[--profile <id>]" : "[--linux | --mac] [--profile <id>]"
+        let flags = linux ? "[--lighter] [--profile <id>]" : "[--linux | --mac] [--profile <id>]"
         let setup = HelpRow(name: "rv box setup mac", description: "Build the Mac box image now, in the foreground (about 26 GB)")
         let ask = HelpRow(name: "rv box default [on | off]", description: "Whether rv opencode --workspace or --executable asks before its changes land in your project. A boxed agent's changes otherwise land when it exits; rv undo takes them back. Off until you turn it on; on or off needs you at your terminal and Touch ID or your password")
         return [
@@ -40,7 +40,8 @@ enum BoxHelp {
             HelpRow(name: "--linux", description: "A network-less Linux micro-VM booted from \(BoxWall.linuxImage(on: .mac)), fetched once (macOS 26+, Apple silicon); a bare name runs from the VM's PATH"),
             HelpRow(name: "--mac", description: "A network-less macOS VM cloned from the Mac box image (macOS 27); build it once with rv box setup mac"),
         ]
-        return (linux ? [] : walls) + [
+        let lighter = HelpRow(name: "--lighter", description: "Run in the lighter box (see below), without the question rv asks at the terminal where the VM can't run")
+        return (linux ? [lighter] : walls) + [
             HelpRow(name: "--verbose", description: "When a box can't start, also print the workspace host's own words"),
             HelpRow(name: "--profile", description: "Resource profile to stage. Default: the one profile that serves this agent here, else the defaultProfile in runtime-resources.json, else none. A VM box never stages a profile that shares host files"),
         ]
@@ -48,7 +49,10 @@ enum BoxHelp {
 
     static func walls(linux: Bool) -> [HelpRow] {
         if linux {
-            return [HelpRow(name: "vm", description: "Its own Linux kernel under KVM and no network card; public HTTPS through rv. rv's agent image has claude, codex, agy, opencode, pi and the usual tools, fetched once; your own programs stay outside")]
+            return [
+                HelpRow(name: "vm", description: "Its own Linux kernel under KVM and no network card; public HTTPS through rv. rv's agent image has claude, codex, agy, opencode, pi and the usual tools, fetched once; your own programs stay outside"),
+                HelpRow(name: "lighter", description: "Where the VM can't run, or with --lighter: the agent and tools you installed, held to a copy of the project, public HTTPS through rv, and a new home for each run. It shares this machine's kernel and can read its system files, so it is the weaker wall: rv asks before each one, and refuses it to root. See docs/security/linux-lighter-box.md"),
+            ]
         }
         return [
             HelpRow(name: "cage", description: "rv box's default with no flag. Seatbelt on the workspace host: starts at once, public HTTPS through rv, LAN closed"),
@@ -71,7 +75,7 @@ enum BoxHelp {
             ]),
             HelpSection(heading: "Notes", rows: walls(linux: true) + [
                 HelpRow(name: "keys", description: "The box gets a stand-in for each API key; rv puts the real one in on the way to its provider"),
-                HelpRow(name: "failure", description: "Where the VM can't run, rv says why and starts nothing"),
+                HelpRow(name: "failure", description: "Where the VM can't run, rv says why and asks whether to start a lighter box this time; with no terminal it starts nothing"),
                 platform(closed: ""),
             ]),
         ],
@@ -85,7 +89,7 @@ enum BoxHelp {
             sections: [
                 HelpSection(heading: "Usage", rows: usage(linux: linux)),
                 HelpSection(heading: "Flags", rows: flags(linux: linux)),
-                HelpSection(heading: linux ? "Wall" : "Walls", rows: walls(linux: linux)),
+                HelpSection(heading: "Walls", rows: walls(linux: linux)),
                 HelpSection(heading: "Notes", rows: [
                     HelpRow(name: "project", description: "The nearest folder at or above this one that holds .git, else this folder; never your home folder or one that holds it"),
                     HelpRow(name: "start", description: "The box starts in the project root; a relative path you name is taken from this folder"),

@@ -31,6 +31,9 @@ public struct MicroVMLaunchOptions: Sendable, Equatable, Codable {
     public let guest: MicroVMGuest
     public let cpus: Int?
     public let memoryMiB: Int?
+    /// Linux: a person is at the run's terminal, for `rv-microvm run
+    /// --ask-ports` to ask before a box port opens on this computer.
+    public private(set) var asksPorts = false
 
     /// Nil for an image that is empty, too long, not printable ASCII, or
     /// starts with `-`, or for a size out of range. `rv-microvm` performs
@@ -49,15 +52,22 @@ public struct MicroVMLaunchOptions: Sendable, Equatable, Codable {
         self.memoryMiB = memoryMiB
     }
 
+    /// The same launch with someone at its terminal.
+    public func askingPorts() -> MicroVMLaunchOptions {
+        var asking = self
+        asking.asksPorts = guest == .linux
+        return asking
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case image, guest, cpus, memoryMiB
+        case image, guest, cpus, memoryMiB, asksPorts
     }
 
     /// An absent guest is Linux, the original wire format.
     public init(from decoder: Decoder) throws {
         let keys = try decoder.container(keyedBy: AnyKey.self).allKeys.map(\.stringValue)
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        guard Set(keys).isSubset(of: ["image", "guest", "cpus", "memoryMiB"]),
+        guard Set(keys).isSubset(of: ["image", "guest", "cpus", "memoryMiB", "asksPorts"]),
             let options = MicroVMLaunchOptions(
                 image: try container.decode(String.self, forKey: .image),
                 guest: try container.decodeIfPresent(MicroVMGuest.self, forKey: .guest) ?? .linux,
@@ -69,7 +79,8 @@ public struct MicroVMLaunchOptions: Sendable, Equatable, Codable {
                 .init(codingPath: decoder.codingPath, debugDescription: "invalid micro-VM options")
             )
         }
-        self = options
+        let asks = try container.decodeIfPresent(Bool.self, forKey: .asksPorts) ?? false
+        self = asks ? options.askingPorts() : options
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -78,6 +89,7 @@ public struct MicroVMLaunchOptions: Sendable, Equatable, Codable {
         if guest != .linux { try container.encode(guest, forKey: .guest) }
         try container.encodeIfPresent(cpus, forKey: .cpus)
         try container.encodeIfPresent(memoryMiB, forKey: .memoryMiB)
+        if asksPorts { try container.encode(true, forKey: .asksPorts) }
     }
 
     private static func isAcceptableImage(_ image: String, guest: MicroVMGuest) -> Bool {
@@ -325,6 +337,7 @@ func microVMSpawnCommand(
         if let homeStage, BoxHomeStage.isToken(homeStage) { arguments += ["--box-home-stage", homeStage] }
         if let gatewayPort, relayPorts.contains(gatewayPort) { arguments += ["--gateway-port", String(gatewayPort)] }
         for mount in BoxAddons.mounts(attached) { arguments += ["--addon", mount.argument] }
+        if profile.options.asksPorts { arguments.append("--ask-ports") }
     }
     for port in relayPorts { arguments += ["--relay-port", String(port)] }
     for name in forwardedNames { arguments += ["--forward-env", name] }

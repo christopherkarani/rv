@@ -28,14 +28,18 @@ int rv_landlock_restrict_self_to_workspace(const char *workspace);
  * MCP server confinement (landlock_confine.c). Applies the ruleset argv
  * describes to this process and returns the index of the executable to
  * exec, or -1 after printing why nothing was applied. On success it also
- * reports the Landlock ABI applied and the loopback TCP port the cage's
- * connector may connect it to (0 for none), which decide the socket
- * filter that follows.
+ * reports the Landlock ABI applied and how many loopback TCP ports the
+ * cage's connector may connect it to, which decide the socket filter
+ * that follows.
  */
-int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_port);
+int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_ports);
 
-/* The port the request names: the port, 0 for none, -1 when malformed. */
-int rv_landlock_confine_port(int argc, char **argv);
+/* How many ports of rv's one cage may reach. */
+#define RV_CONFINE_PORTS 4
+
+/* The ports the request names, into `ports` (room for RV_CONFINE_PORTS):
+ * how many, 0 for none, -1 when malformed. More than one needs --listen. */
+int rv_landlock_confine_ports(int argc, char **argv, unsigned short *ports);
 
 /* Whether the request asks for loopback listening (--listen loopback):
  * 1, 0, or -1 when malformed or asked without a --tcp port. */
@@ -45,6 +49,10 @@ int rv_landlock_confine_listens(int argc, char **argv);
  * kernel (--signals connector): 1, 0, or -1 when asked without --listen
  * or --vsock. */
 int rv_landlock_confine_signals(int argc, char **argv);
+
+/* The box the request is for (--box NONCE): 1 with its nonce, 0 when it is
+ * for none, -1 when malformed or asked without --listen. */
+int rv_landlock_confine_box(int argc, char **argv, const char **nonce);
 
 /* The VM's vsock socket and the pid that starts it (--vsock SOCKET
  * --parent PID): 1, 0 when neither is asked for, -1 when malformed. */

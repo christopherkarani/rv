@@ -25,6 +25,7 @@ enum BoxEnd {
         var startedAt: Date
         /// The micro-VM's memory, given back at the end; nil for the cage.
         var memoryMiB: Int?
+        var lighter = false
         var home: String?
         var resume: ClaudeResumeHint?
         /// The agent's own exit status.
@@ -88,7 +89,8 @@ enum BoxEnd {
         }
         let outcome = land(
             source: source, workspace: endpoint.workspace, client: client, agent: session.agent,
-            configDirectory: configDirectory, memoryMiB: session.memoryMiB, tokens: session.resume?.tokens,
+            configDirectory: configDirectory, memoryMiB: session.memoryMiB, lighter: session.lighter,
+            tokens: session.resume?.tokens,
             askAtTerminal: atTerminal)
         show(outcome.outcome, session: session, folded: outcome.folded, configDirectory: configDirectory,
              resume: resume, ink: ink, elapsed: elapsed, client: client)
@@ -335,7 +337,7 @@ enum BoxEnd {
     /// shown and removed.
     static func land(
         source: BoxHomecomingSource, workspace: UUID, client: WorkspaceClient, agent: String?, configDirectory: URL,
-        memoryMiB: Int?, tokens: Int?, askAtTerminal: Bool, animate: Bool = true
+        memoryMiB: Int?, lighter: Bool = false, tokens: Int?, askAtTerminal: Bool, animate: Bool = true
     ) -> (outcome: BoxLanding.Outcome, folded: Bool) {
         let ink = Ink(palette)
         let hold = BoxLandingHold(configDirectory: configDirectory, workspace: workspace)
@@ -374,7 +376,7 @@ enum BoxEnd {
         let outcome = BoxLanding.run(machine)
         let landed = if case .landed = outcome { true } else { false }
         if landed { hold.release() }
-        return (outcome, rows.end(landed: landed, memoryMiB: memoryMiB))
+        return (outcome, rows.end(landed: landed, memoryMiB: memoryMiB, lighter: lighter))
     }
 
     /// The live rows of one landing; the machine's step closure drives them.
@@ -410,11 +412,11 @@ enum BoxEnd {
         }
 
         /// Ends the open row; on a landing, the rows fold away for the receipt.
-        mutating func end(landed: Bool, memoryMiB: Int?) -> Bool {
+        mutating func end(landed: Bool, memoryMiB: Int?, lighter: Bool) -> Bool {
             guard show else { return false }
             if steps.stepOpen {
                 if landed {
-                    steps.finish { .done(BoxEndRender.stoppedBoxStep(memoryMiB: memoryMiB), detail: Ink.worthTiming($0)) }
+                    steps.finish { .done(BoxEndRender.stoppedBoxStep(memoryMiB: memoryMiB, lighter: lighter), detail: Ink.worthTiming($0)) }
                     shown += 1
                 } else {
                     steps.abandon()

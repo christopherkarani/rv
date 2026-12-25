@@ -12,6 +12,7 @@ The agents are the image's own. Nobody is signed in, and none of them is
 asked for work with the made-up key, so nothing goes to a provider.
 """
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -187,6 +188,46 @@ def terminal(proof):
     proof.expect_no_box()
 
 
+@check("rv review reaches Claude's box: only root can change its script, and Claude's settings run it")
+def review(proof):
+    script = (commands_proof.box_proof.ROOT / "Sources/RVHooks/Resources/hosts/rv-review.py").read_bytes()
+    turned = proof.rv("review", "on")
+    expect((turned.code, "Review on" in turned.out), (0, True), turned.out + turned.err)
+    try:
+        claude = proof.claude()
+        # Claude starts no session until somebody signs in, so the hook runs
+        # here as its settings have it.
+        ended = proof.box("""
+            stat -c '%U %a' /.rv/rv-review
+            sha256sum < /.rv/rv-review | cut -c1-64
+            { echo x >> /.rv/rv-review; } 2>/dev/null || echo same
+            rm -f /.rv/rv-review 2>/dev/null || echo there
+            python3 - <<'END'
+import json, os, subprocess
+hooks = json.load(open("/home/rv/.claude/settings.json"))["hooks"]
+commands = {name: [hook["command"] for group in hooks[name] for hook in group["hooks"]
+                   if "/.rv/rv-review" in hook["command"]] for name in ("SessionStart", "Stop")}
+print(*(len(found) for found in commands.values()))
+event = json.dumps({"session_id": "proof", "cwd": os.getcwd(), "hook_event_name": "SessionStart"})
+print(subprocess.run(commands["SessionStart"][0], shell=True, input=event, text=True).returncode)
+END
+            ls ~/.rv-review""")
+        expect(ended.out.splitlines()[:7], [
+            "root 755", hashlib.sha256(script).hexdigest(), "same", "there", "1 1", "0", "shell-1",
+        ], ended.out + ended.err)
+        proof.leave(claude)
+        proof.expect_no_box()
+        # Off again: the next Claude runs without it.
+        proof.rv("review", "off")
+        claude = proof.claude()
+        ended = proof.box("grep -c rv-review /home/rv/.claude/settings.json")
+        expect(ended.out.splitlines()[0], "0", ended.out + ended.err)
+        proof.leave(claude)
+    finally:
+        proof.rv("review", "off")
+    proof.expect_no_box()
+
+
 @check("a key rv holds reaches a box as a stand-in, and the key itself is nowhere in it")
 def stand_ins(proof):
     with Keyring(proof):
@@ -197,7 +238,9 @@ def stand_ins(proof):
         try:
             # The first start makes the project's profile.
             ended = proof.rv("codex", "--", "--version")
-            expect((ended.code, "OPENAI_API_KEY" in ended.err), (0, True), ended.out + ended.err)
+            # A quick start only counts the keys: this one, and the project's.
+            said = "OPENAI_API_KEY" in ended.err or re.search(r"✓ Ready .* · 2 keys", ended.err)
+            expect((ended.code, bool(said)), (0, True), ended.out + ended.err)
             [profile] = json.loads((proof.config / "runtime-resources.json").read_text())["profiles"]
             ended = proof.rv(
                 "box", "--profile", profile["id"], "--", "/bin/sh", "-c",

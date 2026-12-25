@@ -102,6 +102,21 @@ struct LinuxWallChoiceTests {
         #expect(choice.doctorLine.contains("CAP_SYS_PTRACE"))
     }
 
+    @Test("the cage is there to ask for where the VM runs too, and never for root")
+    func cageOnItsOwn() {
+        var host = facts(kvm: .usable, helper: "/opt/rv/rv-microvm", abi: 4)
+        #expect(LinuxWallChoice.cage(host) == .success(4))
+        host.root = true
+        #expect(LinuxWallChoice.cage(host) == .failure(.cageAsRoot))
+        // Root's VM is a machine of its own.
+        #expect(LinuxWallChoice.choose(host).outcome == .wall(.firecracker(helper: "/opt/rv/rv-microvm")))
+        host.kvm = .absent
+        #expect(LinuxWallChoice.choose(host).outcome == .none(.cageAsRoot))
+        // What the kernel lacks comes first: another account would not help.
+        host.landlockABI = 3
+        #expect(LinuxWallChoice.cage(host) == .failure(.landlockTooOld(abi: 3)))
+    }
+
     @Test("a namespace wall is only mentioned until rv has one")
     func namespaceWall() {
         let old = facts(abi: 3, namespaces: .available)
@@ -118,11 +133,11 @@ struct LinuxWallChoiceTests {
 struct LinuxHostProbeTests {
     private func reads(
         files: [String: String] = [:], kvm: LinuxHostFacts.KVM = .absent, helper: String? = nil,
-        report: String? = "7\n", connector: Bool = true
+        report: String? = "7\n", connector: Bool = true, root: Bool = false
     ) -> LinuxHostProbe.Reads {
         LinuxHostProbe.Reads(
             file: { files[$0] }, openKVM: { kvm }, microVMHelper: { helper },
-            landlockReport: { report }, connectorRuns: { connector })
+            landlockReport: { report }, connectorRuns: { connector }, runsAsRoot: { root })
     }
 
     @Test("the connector check is read only where the cage could run")
@@ -141,6 +156,11 @@ struct LinuxHostProbeTests {
             kvm: .absent, microVMHelper: nil, architecture: LinuxHostProbe.architecture, landlockABI: 7,
             socketFilter: true, kernelRelease: "6.18.44",
             userNamespaces: .available))
+    }
+
+    @Test("whether rv runs as root is read, not guessed", arguments: [false, true])
+    func root(root: Bool) {
+        #expect(LinuxHostProbe.facts(reads(root: root)).root == root)
     }
 
     @Test("the micro-VM's helper comes from beside rv")

@@ -27,6 +27,14 @@ enum BoxTarget: Equatable, Sendable {
     case close(BoxCloseRequest)
     /// `rv box default [on | off]`: boxed by default.
     case defaultSwitch(BoxDefaultRequest)
+
+    /// Starts something in a box.
+    var runs: Bool {
+        switch self {
+        case .shell, .agent, .command: true
+        case .list, .sent, .setupMac, .tidy, .done, .close, .defaultSwitch: false
+        }
+    }
 }
 
 /// Why a box did not start, as one line and the one thing to do next.
@@ -138,12 +146,19 @@ struct BoxSurroundings {
 enum BoxPlan {
     // MARK: Arguments
 
-    /// The wall `--linux` / `--mac` ask for. `target` only shapes the fix.
+    /// The wall `--linux`, `--mac` or `--lighter` ask for. `target` only
+    /// shapes the fix.
     static func wall(
-        linux: Bool, mac: Bool, target: BoxTarget, host: BoxHost = .mac
+        linux: Bool, mac: Bool, lighter: Bool = false, target: BoxTarget, host: BoxHost = .mac
     ) -> Result<BoxWall, BoxRefusal> {
         switch (linux, mac) {
         case (_, true) where host == .linux: .failure(BoxHost.macBoxNeedsAMac)
+        case _ where lighter && host == .mac: .failure(BoxLighter.needsLinux)
+        case (true, _) where lighter:
+            .failure(BoxRefusal(
+                why: "Pick one wall: --linux or \(BoxLighter.flag).",
+                fix: invocation(wall: .linux, target: target), exitCode: 64))
+        case _ where lighter: .success(.lighter)
         case (true, true):
             .failure(BoxRefusal(
                 why: "Pick one wall: --linux or --mac.",
@@ -254,8 +269,13 @@ enum BoxPlan {
     }
 
     static func checkFlags(
-        linux: Bool, mac: Bool, profile: String?, target: BoxTarget, host: BoxHost = .mac
+        linux: Bool, mac: Bool, lighter: Bool = false, profile: String?, target: BoxTarget, host: BoxHost = .mac
     ) -> BoxRefusal? {
+        if lighter, target.runs == false {
+            return BoxRefusal(
+                why: "\(BoxLighter.flag) needs something to run.",
+                fix: invocation(wall: .lighter, target: .agent("claude", arguments: [])), exitCode: 64)
+        }
         switch target {
         case .done, .defaultSwitch, .close:
             guard linux || mac || profile != nil else { return nil }
@@ -421,7 +441,8 @@ enum BoxPlan {
             if let profile = usable.first(where: { $0.id == explicit }) { return .success(profile) }
             if serving.contains(where: { $0.id == explicit }) {
                 return .failure(BoxRefusal(
-                    why: "Profile \(DisplayedText.field(explicit)) shares host files, which a VM box can't see.",
+                    why: "Profile \(DisplayedText.field(explicit)) shares host files, which a "
+                        + (host == .linux ? "box on Linux doesn't take." : "VM box can't see."),
                     fix: host == .linux
                         ? "name a profile that holds only secrets, or none"
                         : invocation(wall: .cage, target: target, profile: explicit)))
@@ -497,9 +518,9 @@ enum BoxPlan {
 
     // MARK: Launch
 
-    /// What to run in the box. In the cage an agent runs from its
-    /// profile's link, else from the host PATH as PATH names it, and a
-    /// bare command from the host PATH. A VM has its own file system, so a
+    /// What to run in the box. In the cage and the lighter box an agent runs
+    /// from its profile's link, else from the host PATH as PATH names it, and
+    /// a bare command from the host PATH. A VM has its own file system, so a
     /// bare name is looked up on the guest's PATH by `/usr/bin/env`. A
     /// relative path is made absolute from the current folder (the box
     /// shares the project at the same path); the runtime itself starts in
@@ -537,7 +558,7 @@ enum BoxPlan {
         var argv = arguments
         if name.contains("/") {
             executable = name.hasPrefix("/") ? normalized(name) : normalized(workingDirectory + "/" + name)
-        } else if wall != .cage {
+        } else if wall.isVM {
             executable = "/usr/bin/env"
             argv.insert(name, at: 0)
         } else if case .agent = target,
@@ -547,13 +568,17 @@ enum BoxPlan {
             if let profile, isInside(hit.path, project) || isInside(hit.resolved, project) {
                 return .failure(BoxRefusal(
                     why: "The \(DisplayedText.field(name)) on your PATH is inside this project, so it can't have profile \(DisplayedText.field(profile.id))'s keys.",
-                    fix: "link \(DisplayedText.field(name)) in profile \(DisplayedText.field(profile.id)) (executableLinks in ~/.config/rv/runtime-resources.json)"))
+                    fix: host == .linux
+                        ? "take that folder off your PATH, or name another \(DisplayedText.field(name)) by its full path"
+                        : "link \(DisplayedText.field(name)) in profile \(DisplayedText.field(profile.id)) (executableLinks in ~/.config/rv/runtime-resources.json)"))
             }
             executable = hit.path
         } else {
             return .failure(BoxRefusal(
-                why: "No \(DisplayedText.field(name)) on your PATH.",
-                fix: "rv box -- /full/path/to/\(name)"))
+                why: "No \(DisplayedText.field(name)) on your PATH"
+                    + (wall == .lighter ? ", and a lighter box has only this machine's programs." : "."),
+                fix: invocation(
+                    wall: wall, target: .command("/full/path/to/\(name)", arguments: []))))
         }
         return .success(.launch(BoxLaunch(
             wall: wall, project: project, executable: executable, arguments: argv,
@@ -562,7 +587,7 @@ enum BoxPlan {
 
     /// The whole resolution, from parsed flags and captured words.
     static func start(
-        linux: Bool, mac: Bool, profile explicit: String?, captured: [String],
+        linux: Bool, mac: Bool, lighter: Bool = false, profile explicit: String?, captured: [String],
         surroundings: BoxSurroundings
     ) -> Result<BoxStart, BoxRefusal> {
         let target: BoxTarget
@@ -574,10 +599,12 @@ enum BoxPlan {
         case .success(let value): target = value
         }
         let host = surroundings.host
-        if let refusal = checkFlags(linux: linux, mac: mac, profile: explicit, target: target, host: host) {
+        if let refusal = checkFlags(
+            linux: linux, mac: mac, lighter: lighter, profile: explicit, target: target, host: host)
+        {
             return .failure(refusal)
         }
-        switch Self.wall(linux: linux, mac: mac, target: target, host: host) {
+        switch Self.wall(linux: linux, mac: mac, lighter: lighter, target: target, host: host) {
         case .failure(let refusal): return .failure(refusal)
         case .success(let value): wall = value
         }
@@ -669,6 +696,8 @@ enum BoxPlan {
             return "\(Glyph.rv.rawValue) rv · linux box for \(place) · \(BoxWall.linuxImage(on: launch.host).replacingOccurrences(of: ":", with: " "))\n"
         case .mac:
             return "\(Glyph.rv.rawValue) rv · mac box for \(place) · image \(BoxWall.macImage)\n"
+        case .lighter:
+            return "\(Glyph.rv.rawValue) rv · lighter box for \(place)\n"
         }
     }
 
@@ -677,7 +706,7 @@ enum BoxPlan {
     static func launchedLines(
         _ launch: BoxLaunch, seconds: Double, home: String?, workingDirectory: String, wallLines: [String] = []
     ) -> String {
-        let network = launch.wall == .cage
+        let network = launch.wall.isVM == false
             ? "public HTTPS through rv · LAN closed"
             : "public HTTPS through rv · no network card"
         var lines = ["  \(Glyph.done.rawValue) sealed    writes land when the box ends · rv undo takes them back"]
