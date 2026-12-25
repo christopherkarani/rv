@@ -22,7 +22,7 @@ an upper one needs is `package`. Tests for all four are in
 rv workspace / rv opencode (RVCLI)
   └─ WorkspaceClient ── control frames ──▶ rv-workspace-host (WorkspaceHostProcess.run)
        WorkspaceControlProtocol/Payloads      ├─ WorkspaceSessionSupervisor.open
-                                              │    WorkspaceRecovery.admit → WorkspaceInodeBoundary (disk image)
+                                              │    WorkspaceRecovery.admit → WorkspaceBoundary (the private copy)
                                               └─ WorkspaceHostServer.start(supervisor:)
                                                    WorkspaceOperationAuthorization.permits, per op
                                                    launch: prepareSeatbelt | prepareMicroVM → spawn
@@ -53,7 +53,9 @@ one-shot door used by tests and the executor.
 | Process primitives (`Sources/RVIsolationCore`) | `SpawnPrimitives`, `OwnedDescriptor`, `ProcessGroupRecovery` (`PidFD`), `ProcessTable` (`LibprocProcessTable`, `ListedPIDs`, `ProcFSProcessTable`, pure `ProcFSParse`), `GatewayPeer`, `SecretGatewayBinary`, `ActionApprovalAsk`, `FileDigest`, `DirectHTTP`, `StderrWriter`, `LoopbackProbe`, `EgressStartError`, `GitConfigEscape` | A module of its own under the other three; it imports none of them. Descriptor and spawn helpers, process-group cleanup, and kernel process reads for group recovery and the gateway's peer check: libproc on macOS, `/proc` on Linux. Also which client holds a gateway connection, the approval interface a caged process's request goes through, digests, and `DirectHTTP`, which sends one synchronous request with no cookies, cache or redirects, and returns the first status (audit forwarding, OAuth). |
 | Spawning | `LaunchSpec` (pure: one launch, decided), `SessionSupervisor` (free functions, not a type), `RuntimeTerminal`, `LocalTerminalMode`, `TerminalStream` | `posix_spawn` under Seatbelt, ending the run's process group, ptys, the contained environment. |
 | Workspace session | `WorkspaceSessionSupervisor`, `WorkspaceCloseState`, `WorkspaceSessionLifecycle`, `WorkspaceLifecycleLog`, `WorkspaceOwnerLock`, `PreparedWorkspaceLaunch`, `WorkspaceTerminalSession` | One open workspace: runtimes in it, close, abandon. |
+| Private copy | `WorkspaceBoundary` (what a session asks of either), `WorkspaceInodeStamp` | One door, `establishWorkspaceBoundary`, with a system's own copy behind it. |
 | Private copy (macOS) | `WorkspaceInodeBoundary`, `WorkspaceBoundaryEstablish`, `WorkspaceTreeCopy`, `WorkspacePublishPlan`, `DiskHold`, `DiskImage*`, `WorkspaceDisk*`, `WorkspaceMountFacts`, `WorkspaceFilesystemMetadata` | The disk-image volume the agent writes to, and publishing it back. |
+| Private copy (Linux) | `ProjectCopyBoundary`, `ProjectCopyPlan` (pure: what may land), `ProjectCopying`, `ProjectTree`, `ProjectCopyLook`, `ProjectCopyPublish`, `ProjectCopySnapshot` | A folder in `~/.config/rv/boxes`. The project stays in use beside it, so publishing compares three trees and never writes over your edits. |
 | Box review (L5) | `BoxHomecoming` (pure: classify, group, plan), `BoxLineDiff`, `BoxHomecomingScan`, `BoxHomecomingApply`, `BoxHomecomingSource`, `BoxTrash.makeEntry` | `rv box done`: the saved tree against the volume, in numbers, and the edits a keep/pick/drop choice makes to the volume before close publishes it. Portable; tested on Linux with plain folders. |
 | Box micro-VM (M1) | `BoxIdentityWall` (pure: which wall an approved launch runs behind), `BoxAgentImage` (the agent image manifest; equals `Packages/rv-microvm/image/agent-image.json`), `BoxProjectVM` (pure, symlinked into `Packages/rv-microvm`: per-project disks, guest mount plan, warm lifecycle, agent seats, port grants), `BoxPreflight` (the one line before the first start) | Running agents in rv's Linux micro-VM. The image recipe and guest init (`rv-box-init`) live in `Packages/rv-microvm/image/`. |
 | Recovery | `WorkspaceRecovery`, `WorkspaceRecoveryPlan`, `WorkspaceAbandon`, `WorkspaceLeftovers` | Finishing a close that a crash interrupted; listing leftover images. |
@@ -174,5 +176,7 @@ These pairs have no shared code. Change both sides in one PR.
 - Disk-image, Seatbelt and host-server tests need macOS; CI shards them
   (`.github/workflows/pr.yml`). Many `WorkspaceHostTests` are gated on
   `peerTrustCI`.
+- The Linux copy's tests run on whatever holds the temporary folder;
+  `Scripts/linux-project-copy-e2e.sh` runs them on ext4, btrfs, XFS and tmpfs.
 - `Scripts/gate.sh` picks test filters from your diff.
 - Tests must not touch the real `~/.config/rv`.

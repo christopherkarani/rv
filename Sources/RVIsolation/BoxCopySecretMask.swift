@@ -175,10 +175,14 @@ enum BoxCopySecretMask {
     /// recovered box has none): the saved tree is the source of truth.
     /// Runs when no box runtime is left, since the real values are written
     /// into the box. False when a file that needed it could not be
-    /// rewritten; the caller then publishes nothing.
-    static func unmaskTree(boxRoot: String, savedRoot: String, maximumBytes: Int = maximumFileBytes) -> Bool {
+    /// rewritten; the caller then publishes nothing. Files `leaving` names
+    /// keep their placeholders: the box never wrote in them.
+    static func unmaskTree(
+        boxRoot: String, savedRoot: String, maximumBytes: Int = maximumFileBytes,
+        leaving: (String) -> Bool = { _ in false }
+    ) -> Bool {
         guard case .success(let listed) = scan(boxRoot) else { return false }
-        for path in candidates(listed) {
+        for path in candidates(listed) where leaving(path) == false {
             guard let kind = ProjectSecretMask.kind(ofPath: path),
                 let boxData = read(path, in: boxRoot, limit: maximumBytes),
                 SecretPlaceholder.occurrences(in: Array(boxData)).isEmpty == false,

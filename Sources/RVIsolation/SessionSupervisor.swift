@@ -363,7 +363,7 @@ final class LiveSeatbeltChild: Sendable {
 func spawnSeatbeltProcess(
     _ spec: LaunchSpec,
     bindings: LaunchBindings,
-    boundary: WorkspaceInodeBoundary,
+    boundary: any WorkspaceBoundary,
     started: RuntimeSession,
     admission: RuntimeAdmissionConfiguration
 ) -> Result<LiveSeatbeltChild, IsolationApplyError> {
@@ -404,7 +404,7 @@ func terminalOpenFault(for fault: RuntimeSpawnFault?) -> TerminalOpenFault? {
 func spawnSeatbeltProcessBody(
     _ spec: LaunchSpec,
     bindings: LaunchBindings,
-    boundary: WorkspaceInodeBoundary,
+    boundary: any WorkspaceBoundary,
     started: RuntimeSession,
     admission: RuntimeAdmissionConfiguration
 ) -> Result<LiveSeatbeltChild, IsolationApplyError> {

@@ -22,9 +22,9 @@ Sources/RVIsolation/SeatbeltProfile.swift 1348
 Sources/RVIsolation/SessionSupervisor.swift 1645
 Sources/RVIsolation/WorkspaceHostClient.swift 1590
 Sources/RVIsolation/WorkspaceHostServer.swift 1261
-Sources/RVIsolation/WorkspaceInodeBoundary.swift 1437
-Sources/RVIsolation/WorkspaceRecovery.swift 1291
-Sources/RVIsolation/WorkspaceSessionSupervisor.swift 2404
+Sources/RVIsolation/WorkspaceInodeBoundary.swift 1272
+Sources/RVIsolation/WorkspaceRecovery.swift 1272
+Sources/RVIsolation/WorkspaceSessionSupervisor.swift 2396
 Sources/RVIsolation/WorkspaceTransfer.swift 846
 Sources/RVMCP/MCPConfiguration.swift 906
 Sources/RVMCP/MCPGatewayRuntime.swift 1360
