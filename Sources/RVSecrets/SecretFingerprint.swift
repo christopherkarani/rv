@@ -50,7 +50,7 @@ public struct SecretFingerprinter: Sendable {
     }
 
     private static func readKey(_ url: URL) -> [UInt8]? {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var info = stat()
