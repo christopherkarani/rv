@@ -92,9 +92,16 @@ public enum TermPalette {
             TermPaletteItem(key: "2", title: "Stream", detail: "every command", input: .navigation(.digit(2)), words: "log view"),
             TermPaletteItem(key: "f", title: state.stopsOnly ? "Show everything" : "Only stops",
                             input: .filter, words: "filter stream"),
-            TermPaletteItem(key: "b", title: state.boxOnly ? "Every agent" : "Only box lines", input: .boxOnly,
-                            words: "filter stream wall"),
-            TermPaletteItem(key: "w", title: "Why the latest risky command", input: .why, words: "explain stop"),
+        ]
+        // A run page has no b or w of its own.
+        if state.openRun == nil {
+            items += [
+                TermPaletteItem(key: "b", title: state.boxOnly ? "Every agent" : "Only box lines", input: .boxOnly,
+                                words: "filter stream wall"),
+                TermPaletteItem(key: "w", title: "Why the latest risky command", input: .why, words: "explain stop"),
+            ]
+        }
+        items += [
             TermPaletteItem(key: "?", title: "All keys", input: .keys, words: "help shortcuts"),
             TermPaletteItem(key: "q", title: "Quit rv term", input: .quit, words: "exit close"),
         ]
@@ -131,6 +138,10 @@ extension TermState {
         case .enter:
             sheet = nil
             guard let item = TermPalette.shown(self, palette)[safe: palette.selection] else { return true }
+            // The changes and rewind pages take only their own keys; every
+            // action here is about the run or the views under them.
+            changes = nil
+            rewind = nil
             return press(item.input, width: width)
         case .navigation(.escape), .palette:
             sheet = nil
