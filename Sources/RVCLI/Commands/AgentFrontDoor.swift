@@ -40,12 +40,12 @@ enum BoxAgentFrontDoor {
 
     /// The agent's argv for a box launch of `name`: the no-prompt flag
     /// (piece 6.2) for Claude, Codex, Antigravity and OpenCode, `--offline`
-    /// for Pi (no prompts to turn off), else as typed. The Linux VM always
-    /// stages the agent's box home; the cage only with a profile, and the
+    /// for Pi (no prompts to turn off), else as typed. The Linux VM and the
+    /// lighter box always stage the agent's box home; the cage only with a profile, and the
     /// macOS VM never, so those keep Claude's flag.
     static func arguments(_ name: String, user: [String], wall: BoxWall = .cage) -> [String] {
         guard let agent = BoxAgentLogin(agentName: name) else { return user }
-        return BoxAgentMode.arguments(agent, user: user, homeStaged: wall == .linux)
+        return BoxAgentMode.arguments(agent, user: user, homeStaged: wall == .linux || wall == .lighter)
     }
 
     /// The wall an agent launch gets, and the lines that say why.
@@ -150,13 +150,13 @@ enum BoxAgentFrontDoor {
 
     /// Codex starts a detached app-server from its home, which the cage
     /// never lets run ("failed to spawn detached app-server process");
-    /// in the cage it runs without one.
+    /// in the cage it runs without one, and in the lighter box too.
     /// Codex before the daemon (0.142) refuses the flag, so it is added
     /// only when `knowsNoDaemon` says this Codex lists it.
     static func cageArguments(
         agent: String, wall: BoxWall, arguments: [String], knowsNoDaemon: () -> Bool = codexKnowsNoDaemon
     ) -> [String] {
-        guard agent == "codex", wall == .cage, arguments.contains("--no-daemon") == false, knowsNoDaemon()
+        guard agent == "codex", wall.isVM == false, arguments.contains("--no-daemon") == false, knowsNoDaemon()
         else { return arguments }
         return ["--no-daemon"] + arguments
     }
@@ -202,8 +202,8 @@ enum BoxAgentFrontDoor {
     /// Launches `agent` in a box: picks the wall when no flag did, prints
     /// its line, then runs exactly as `rv box` does.
     static func run(
-        agent word: String, arguments: [String], linux: Bool = false, mac: Bool = false, profile: String? = nil,
-        verbose: Bool = false
+        agent word: String, arguments: [String], linux: Bool = false, mac: Bool = false, lighter: Bool = false,
+        profile: String? = nil, verbose: Bool = false
     ) async throws {
         try BoxRun.require(.agents)
         let started = ContinuousClock.now
@@ -213,12 +213,19 @@ enum BoxAgentFrontDoor {
         var arguments = arguments
         var linux = linux
         var mac = mac
+        var lighter = lighter
         var verbose = verbose
         var profile = profile
         let own = BoxAgentFlags.take(arguments)
         arguments = own.rest
         linux = linux || own.linux
         mac = mac || own.mac
+        lighter = lighter || own.lighter
+        if case .failure(let refusal) = BoxPlan.wall(
+            linux: linux, mac: mac, lighter: lighter, target: .agent(word, arguments: arguments), host: host)
+        {
+            try BoxRun.refuse(refusal)
+        }
         verbose = verbose || own.verbose
         profile = profile ?? own.profile
         var line: InkLiveLine?
@@ -266,26 +273,32 @@ enum BoxAgentFrontDoor {
             // Counted while the rest starts; the line takes it when ready.
             let keys = BoxKeyCount.start(project: project)
             let requested: BoxWall? = linux ? .linux : nil
-            // On Linux `--linux` asks for the only wall there is, so the
-            // machine is looked at all the same.
-            let preflight = requested == nil || host == .linux
+            let preflight = requested == nil && host == .mac
                 ? BoxAgentPreflight.check(
                     project: project, configDirectory: RVPolicyPaths.configDirectory(home: home),
                     helperInstalled: MicroVMHelper.locate(workspace: project) != nil, agent: word)
                 : nil
-            if host == .linux, let preflight, preflight.microVM == false {
-                live.stop()
-                try BoxRun.refuse(BoxPlan.noBoxHere(preflight))
+            let choice: (wall: BoxWall, lines: [String])
+            switch host {
+            case .linux:
+                // Asks at the terminal, or refuses, where the VM can't run.
+                choice = (
+                    try BoxRun.linuxWall(
+                        project: project, agent: word, linux: linux, lighter: lighter,
+                        again: BoxPlan.lighterCommand([word] + arguments, profile: profile), beforeAsking: live.pause),
+                    [])
+                live.resume()
+            case .mac:
+                choice = wall(
+                    requested: requested, preflight: preflight,
+                    macOnly: MacOnlyProject.scan(project: URL(fileURLWithPath: project, isDirectory: true)))
             }
-            let choice = wall(
-                requested: requested, preflight: preflight,
-                macOnly: host == .mac
-                    ? MacOnlyProject.scan(project: URL(fileURLWithPath: project, isDirectory: true)) : nil)
             let macSeconds = BoxRun.seconds(since: macBegan)
             for text in frontDoorLines(choice: choice, preflight: preflight, verbose: verbose, palette: palette) {
                 live.say(text)
             }
             linux = choice.wall == .linux
+            lighter = choice.wall == .lighter
             arguments = cageArguments(agent: word, wall: choice.wall, arguments: arguments)
             // These can ask a question (a large copy, a first sign-in, an
             // MCP confirmation): the spinner steps aside while they run.
@@ -367,7 +380,7 @@ enum BoxAgentFrontDoor {
             }
         }
         try await BoxRun.run(
-            linux: linux, mac: mac, profile: profile, captured: boxWords(agent: word, arguments: arguments),
+            linux: linux, mac: mac, lighter: lighter, profile: profile, captured: boxWords(agent: word, arguments: arguments),
             verbose: verbose, presentation: signedIn ? .frontDoor(firstStart: firstStart, summary: summary) : .asked,
             offerSignIn: signedIn == false, line: line, steps: steps)
     }
@@ -455,7 +468,7 @@ extension BoxAgentFrontDoor {
 }
 
 /// rv's own flags at the front of `rv claude …`: `--linux`, `--mac`,
-/// `--verbose` and `--profile <id>` are taken by rv (in any order, before
+/// `--lighter`, `--verbose` and `--profile <id>` are taken by rv (in any order, before
 /// the agent's own words); everything from the first other word, or after
 /// `--`, goes to the agent unchanged. `rv claude -- --linux` hands the agent
 /// a literal `--linux`.
@@ -463,6 +476,7 @@ enum BoxAgentFlags {
     struct Taken: Equatable {
         var linux = false
         var mac = false
+        var lighter = false
         var verbose = false
         var profile: String?
         var rest: [String] = []
@@ -476,6 +490,7 @@ enum BoxAgentFlags {
             switch word {
             case "--linux": taken.linux = true
             case "--mac": taken.mac = true
+            case BoxLighter.flag: taken.lighter = true
             case "--verbose": taken.verbose = true
             case "--profile" where index + 1 < words.count:
                 taken.profile = words[index + 1]

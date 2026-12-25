@@ -77,6 +77,7 @@ extension WorkspaceCommandRun {
         columns: Int?,
         resourceProfileID: String? = nil,
         microVM: MicroVMLaunchOptions? = nil,
+        agentCage: Bool = false,
         timeoutSeconds: UInt64? = nil,
         hostNotices: @escaping WorkspaceHosts.Report = WorkspaceHosts.standardErrorReport,
         resumeHint: inout ClaudeResumeHint?,
@@ -92,7 +93,7 @@ extension WorkspaceCommandRun {
             project: project,
             selection: .legacy(executable: executable, hook: hook),
             arguments: arguments, rows: rows, columns: columns, resourceProfileID: resourceProfileID,
-            microVM: microVM, timeoutSeconds: timeoutSeconds, hostNotices: hostNotices, resumeHint: &resumeHint,
+            microVM: microVM, agentCage: agentCage, timeoutSeconds: timeoutSeconds, hostNotices: hostNotices, resumeHint: &resumeHint,
             agentGetsInterrupts: agentGetsInterrupts, interrupted: interrupted, closesOnInterrupt: closesOnInterrupt,
             onFirstOutput: onFirstOutput, onStartNote: onStartNote, readyAtAgentStart: readyAtAgentStart,
             onLaunched: onLaunched
@@ -107,6 +108,7 @@ extension WorkspaceCommandRun {
         columns: Int?,
         resourceProfileID: String? = nil,
         microVM: MicroVMLaunchOptions? = nil,
+        agentCage: Bool = false,
         timeoutSeconds: UInt64? = nil,
         hostNotices: @escaping WorkspaceHosts.Report = WorkspaceHosts.standardErrorReport,
         resumeHint: inout ClaudeResumeHint?,
@@ -156,6 +158,7 @@ extension WorkspaceCommandRun {
                             terminalRows: rows, terminalColumns: columns,
                             resourceProfileID: resourceProfileID,
                             microVM: microVM,
+                            agentCage: agentCage,
                             timeoutSeconds: timeoutSeconds
                         )
                         if case .success = launched { onLaunched() }

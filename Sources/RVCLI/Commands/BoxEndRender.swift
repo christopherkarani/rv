@@ -386,7 +386,8 @@ enum BoxEndRender {
 
     static let stoppingBox = "Stopping the box"
 
-    static func stoppedBoxStep(memoryMiB: Int?, host: BoxHost = .here) -> String {
+    static func stoppedBoxStep(memoryMiB: Int?, lighter: Bool = false, host: BoxHost = .here) -> String {
+        if lighter { return "Stopped   lighter box" }
         let wall = memoryMiB == nil && host.wall == .cage ? "cage" : "micro-VM"
         return "Stopped   \(wall), helper, box disk" + (memoryMiB.map { " · \(memory($0)) back" } ?? "")
     }

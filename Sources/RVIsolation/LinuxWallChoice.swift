@@ -131,7 +131,7 @@ public struct LinuxWallChoice: Equatable, Sendable {
     }
 
     /// Why this machine gets no box.
-    public enum NoWall: Equatable, Sendable {
+    public enum NoWall: Error, Equatable, Sendable {
         /// `rv-isolation-exec` is missing or did not answer.
         case cageHelperUnavailable
         /// No Landlock, or it is disabled.
@@ -193,34 +193,34 @@ public struct LinuxWallChoice: Equatable, Sendable {
             break
         }
         let namespaces = facts.userNamespaces == .available
-        let cage: NoWall?
-        switch facts.landlockABI {
-        case nil:
-            cage = .cageHelperUnavailable
-        case let abi? where abi <= 0:
-            cage = .noLandlock
-        case let abi? where abi < cageFloorABI:
-            cage = .landlockTooOld(abi: abi)
-        case .some where facts.socketFilter == false:
-            cage = .noSocketFilter
-        case .some where facts.connector == false:
-            cage = .connectorBlocked
-        case let abi?:
-            if let microVM { return LinuxWallChoice(outcome: .wall(.firecracker(helper: microVM))) }
-            if facts.root {
-                return LinuxWallChoice(
-                    outcome: .none(.cageAsRoot), passedOver: passedOver, namespacesAvailable: namespaces)
-            }
+        if let microVM, case .success = kernelFloor(facts) {
+            return LinuxWallChoice(outcome: .wall(.firecracker(helper: microVM)))
+        }
+        switch cage(facts) {
+        case .success(let abi):
             return LinuxWallChoice(
                 outcome: .wall(.agentCage(landlockABI: abi)), passedOver: passedOver,
                 gaps: LinuxAgentCageGap.open(atABI: abi), namespacesAvailable: namespaces)
-        }
-        if namespaceWallBuilt, namespaces {
+        case .failure where namespaceWallBuilt && namespaces:
             return LinuxWallChoice(outcome: .wall(.namespaceWall), passedOver: passedOver, namespacesAvailable: true)
+        case .failure(let reason):
+            return LinuxWallChoice(outcome: .none(reason), passedOver: passedOver, namespacesAvailable: namespaces)
         }
-        // `cage` is set on every path that reaches here.
-        return LinuxWallChoice(
-            outcome: .none(cage ?? .noLandlock), passedOver: passedOver, namespacesAvailable: namespaces)
+    }
+
+    /// The Landlock ABI the agent cage would run under here, whether or not
+    /// the VM could, or why it can't.
+    public static func cage(_ facts: LinuxHostFacts) -> Result<Int, NoWall> {
+        kernelFloor(facts).flatMap { facts.root ? .failure(.cageAsRoot) : .success($0) }
+    }
+
+    /// What both walls need of the kernel.
+    private static func kernelFloor(_ facts: LinuxHostFacts) -> Result<Int, NoWall> {
+        guard let abi = facts.landlockABI else { return .failure(.cageHelperUnavailable) }
+        guard abi > 0 else { return .failure(.noLandlock) }
+        guard abi >= cageFloorABI else { return .failure(.landlockTooOld(abi: abi)) }
+        guard facts.socketFilter else { return .failure(.noSocketFilter) }
+        return facts.connector ? .success(abi) : .failure(.connectorBlocked)
     }
 
     /// Short machine name of the outcome, for `--json`.

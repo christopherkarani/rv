@@ -219,6 +219,10 @@ enum BoxPresentation: Equatable, Sendable {
     /// `summary` (nil with `--verbose` off the front door) makes it the
     /// one start line (`BoxStartLine`) instead.
     case frontDoor(firstStart: Bool, summary: BoxStartSummary? = nil)
+
+    var isFrontDoor: Bool {
+        if case .frontDoor = self { true } else { false }
+    }
 }
 
 extension BoxLaunch {

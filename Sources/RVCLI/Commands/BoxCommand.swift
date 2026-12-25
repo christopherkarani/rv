@@ -33,6 +33,9 @@ struct BoxCommand: AsyncParsableCommand {
     @Flag(name: .long, help: "Run in a network-less macOS VM.")
     var mac = false
 
+    @Flag(name: .long, help: "Linux: run in a lighter box, which shares this machine's kernel.")
+    var lighter = false
+
     @Option(name: .long, help: "Owner resource profile ID to stage. Default: the profile that serves this agent here.")
     var profile: String?
 
@@ -52,7 +55,7 @@ struct BoxCommand: AsyncParsableCommand {
         case .success(let value): target = value
         }
         if let refusal = BoxPlan.checkFlags(
-            linux: linux, mac: mac, profile: profile, target: target, host: .here) {
+            linux: linux, mac: mac, lighter: lighter, profile: profile, target: target, host: .here) {
             try BoxRun.refuse(refusal)
         }
         switch target {
@@ -98,9 +101,11 @@ struct BoxCommand: AsyncParsableCommand {
         case .agent(let name, let arguments) where BoxAgentLogin(agentName: name) != nil:
             // `rv box claude` is `rv claude` spelled long: the same wall choice.
             try await BoxAgentFrontDoor.run(
-                agent: name, arguments: arguments, linux: linux, mac: mac, profile: profile, verbose: verbose)
+                agent: name, arguments: arguments, linux: linux, mac: mac, lighter: lighter, profile: profile,
+                verbose: verbose)
         case .shell, .agent, .command:
-            try await BoxRun.run(linux: linux, mac: mac, profile: profile, captured: words, verbose: verbose)
+            try await BoxRun.run(
+                linux: linux, mac: mac, lighter: lighter, profile: profile, captured: words, verbose: verbose)
         }
     }
 }
@@ -148,7 +153,7 @@ struct BoxListCommand: ParsableCommand {
 /// launch `BoxPlan` resolved to `WorkspaceCommandRun`.
 enum BoxRun {
     static func run(
-        linux: Bool, mac: Bool, profile: String?, captured: [String], verbose: Bool = false,
+        linux: Bool, mac: Bool, lighter: Bool = false, profile: String?, captured: [String], verbose: Bool = false,
         presentation: BoxPresentation = .asked, offerSignIn: Bool = true, line: InkLiveLine? = nil,
         steps: BoxStartSteps? = nil
     ) async throws {
@@ -157,12 +162,29 @@ enum BoxRun {
         let started = clock.now
         // The front door's spinner steps aside before any refusal here.
         guard let surroundings = live() else { line?.stop(); try refuse(BoxPlan.missingFolder) }
-        let start: BoxStart
-        switch BoxPlan.start(
-            linux: linux, mac: mac, profile: profile, captured: captured, surroundings: surroundings)
-        {
-        case .failure(let refusal): line?.stop(); try refuse(refusal)
-        case .success(let value): start = value
+        func resolve(lighter: Bool) throws -> BoxStart {
+            switch BoxPlan.start(
+                linux: linux, mac: mac, lighter: lighter, profile: profile, captured: captured,
+                surroundings: surroundings)
+            {
+            case .failure(let refusal): line?.stop(); try refuse(refusal)
+            case .success(let value): return value
+            }
+        }
+        var start = try resolve(lighter: lighter)
+        if case .launch(let launch) = start, launch.host == .linux {
+            if captured.isEmpty, isatty(STDIN_FILENO) == 0 || isatty(STDOUT_FILENO) == 0 {
+                line?.stop()
+                try refuse(BoxPlan.shellNeedsTerminal)
+            }
+            // The front door looked already.
+            if presentation.isFrontDoor == false {
+                line?.stop()
+                let wall = try linuxWall(
+                    project: launch.project, agent: launch.shownName, linux: linux, lighter: lighter,
+                    again: BoxPlan.lighterCommand(captured, profile: profile), beforeAsking: {})
+                if wall != launch.wall { start = try resolve(lighter: wall == .lighter) }
+            }
         }
         switch start {
         case .shell(let project):
@@ -172,18 +194,6 @@ enum BoxRun {
             }
             try await WorkspaceTUICommand.run(project)
         case .launch(let launch):
-            if launch.host == .linux {
-                if captured.isEmpty, isatty(STDIN_FILENO) == 0 || isatty(STDOUT_FILENO) == 0 {
-                    line?.stop()
-                    try refuse(BoxPlan.shellNeedsTerminal)
-                }
-                if case .frontDoor = presentation {
-                    // It looked already.
-                } else {
-                    line?.stop()
-                    try requireMachine(project: launch.project, agent: launch.agentName ?? "box")
-                }
-            }
             // The spinner runs from here until the agent draws (`rv claude`
             // started it earlier), so no wait is ever silent.
             let line = line ?? InkLiveLine.start(
@@ -418,7 +428,7 @@ enum BoxRun {
             // stops, a short receipt (approved 19 Dec 2026).
             BoxEnd.afterAgent(BoxEnd.Session(
                 project: launch.project, agent: launch.agentName, startedAt: launchedAt,
-                memoryMiB: memorySampler?.finish(), home: home,
+                memoryMiB: memorySampler?.finish(), lighter: launch.wall == .lighter, home: home,
                 resume: resumeHint, exitStatus: exitStatus))
         }
         let boxStarted = boxBegan
@@ -500,6 +510,7 @@ enum BoxRun {
                 columns: nil,
                 resourceProfileID: launch.profile?.id,
                 microVM: microVM,
+                agentCage: launch.wall == .lighter,
                 hostNotices: { notice in
                     let text = BoxInk.paint(
                         "  \(CommandVocabulary.Glyph.watched.rawValue) \(DisplayedText.field(notice))\n", palette: stderrPalette)
@@ -554,7 +565,9 @@ enum BoxRun {
                     case .asked:
                         line.say(BoxInk.paint(BoxPlan.launchedLines(
                             launch, seconds: elapsed(), home: home, workingDirectory: workingDirectory,
-                            wallLines: launch.wall == .cage ? BoxPlan.cageLines(ports: cagePorts) : []),
+                            wallLines: launch.wall == .cage
+                                ? BoxPlan.cageLines(ports: cagePorts)
+                                : launch.wall == .lighter ? [BoxLighter.wallLine] : []),
                             palette: stderrPalette))
                     case .byDefault:
                         line.say(BoxInk.paint(BoxPlan.boxedLine(launch, home: home), palette: stderrPalette))
@@ -753,7 +766,7 @@ enum BoxRun {
     private static let stderrPalette = BoxInk.palette(
         isTerminal: isatty(STDERR_FILENO) == 1, environment: CLIProcess.environment())
 
-    private static func writeStderr(_ text: String) {
+    static func writeStderr(_ text: String) {
         FileHandle.standardError.write(Data(BoxInk.paint(text, palette: stderrPalette).utf8))
     }
 
