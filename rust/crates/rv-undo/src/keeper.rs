@@ -334,5 +334,5 @@ fn read(folder: &Path) -> Option<Copy> {
 /// Removes a copy. Its record goes first, so that half of one is never listed.
 fn discard(folder: &Path) -> bool {
     let _ = std::fs::remove_file(folder.join(RECORD));
-    std::fs::remove_dir_all(folder).is_ok()
+    crate::put::discard(folder).is_ok()
 }

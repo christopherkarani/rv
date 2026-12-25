@@ -12,9 +12,27 @@ use crate::{KeptFile, Kind, Loss, find};
 
 /// What Git writes down about one file, at the least.
 const ENTRY: u64 = 70;
-/// A project with more files than this counts as large: on a busy disk they
-/// take longer than rv may.
-const LARGE: u64 = 25_000;
+/// A project counts as large from half of this on: on a busy disk that many
+/// files may take longer than rv has.
+const LARGE: usize = 50_000;
+
+/// Whether there are more than `most` things in these folders.
+fn holds_more(folders: &[&PathBuf], most: usize) -> bool {
+    let mut waiting: Vec<PathBuf> = folders.iter().map(|folder| (*folder).clone()).collect();
+    let mut found = 0;
+    while let Some(folder) = waiting.pop() {
+        for entry in folder.read_dir().into_iter().flatten().flatten() {
+            found += 1;
+            if found > most {
+                return true;
+            }
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                waiting.push(entry.path());
+            }
+        }
+    }
+    false
+}
 
 impl Keeping {
     /// Single files come before folders, and of folders in a large project first
@@ -33,7 +51,10 @@ impl Keeping {
                 Err(_) => {}
             }
         }
-        if folders.iter().any(|folder| self.is_in_a_large_project(folder)) {
+        let most = self.budget.entries.min(LARGE) / 2;
+        if folders.iter().any(|folder| self.is_in_a_large_project(folder))
+            && holds_more(&folders, most)
+        {
             folders.iter().try_for_each(|folder| self.begin(folder))?;
         }
         Ok(())
@@ -43,7 +64,7 @@ impl Keeping {
     /// all fit.
     fn is_in_a_large_project(&self, folder: &Path) -> bool {
         let list = git::find(folder).and_then(|place| place.dir.join("index").metadata().ok());
-        let most = u64::try_from(self.budget.entries / 2).unwrap_or(u64::MAX).min(LARGE);
+        let most = u64::try_from(self.budget.entries.min(LARGE) / 2).unwrap_or(u64::MAX);
         list.is_some_and(|list| list.len() / ENTRY > most)
     }
 

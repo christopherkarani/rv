@@ -1,10 +1,11 @@
 //! `contents.jsonl`: every file, link and folder in a copy, one per line, in
-//! the order they are put back. The bytes themselves are in `files/`, one
+//! the order they are put back. The bytes themselves are in `files/`: one
 //! numbered file each, readable only by their owner whatever the original
-//! was; the original's mode is written here.
+//! was, or a folder that was copied in one go (`w1`), with its files under
+//! their own names. The original's mode is written here.
 
 use std::io::{BufRead as _, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use rv_core::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -32,10 +33,10 @@ pub(crate) enum Is {
     File {
         #[serde(flatten)]
         looks: Looks,
-        /// The number of its file in `files/`. `None` when it was empty. Two
-        /// names of one file have the same number.
+        /// Its file in `files/`. `None` when it was empty. Two names of one
+        /// file have the same number.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        kept: Option<u32>,
+        kept: Option<Kept>,
         /// The file's own number on its disk, when it had more names than one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         inode: Option<(u64, u64)>,
@@ -47,11 +48,46 @@ pub(crate) enum Is {
     Folder {
         #[serde(flatten)]
         looks: Looks,
+        /// Its name in `files/`, when it was copied in one go.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        whole: Option<Kept>,
     },
     /// No file was here.
     NoFile,
     /// No folder was here. Undo removes it when nothing is left in it.
     NoFolder,
+}
+
+/// Where something is in `files/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Kept {
+    Number(u32),
+    /// In a folder that was copied in one go: `w1/src/a.txt`.
+    Within(#[serde(with = "names")] PathBuf),
+}
+
+impl Kept {
+    /// Its path below `files`.
+    pub(crate) fn below(&self, files: &Path) -> PathBuf {
+        match self {
+            Self::Number(number) => files.join(number.to_string()),
+            Self::Within(at) => files.join(at),
+        }
+    }
+}
+
+impl Item {
+    /// Whether it names nothing outside the place it belongs to.
+    pub(crate) fn is_clean(&self) -> bool {
+        let kept = match &self.is {
+            Is::File { kept, .. } => kept.as_ref(),
+            Is::Folder { whole, .. } => whole.as_ref(),
+            _ => None,
+        };
+        let is_below = |path: &Path| path.components().all(|c| matches!(c, Component::Normal(_)));
+        is_below(&self.at) && !matches!(kept, Some(Kept::Within(at)) if !is_below(at))
+    }
 }
 
 /// What a file or folder has besides its contents.

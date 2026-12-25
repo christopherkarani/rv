@@ -138,6 +138,31 @@ const fn make_private(_folder: BorrowedFd<'_>, _name: &OsStr) -> io::Result<()> 
     Ok(())
 }
 
+/// Whether this system clones a folder with all it holds in one go.
+pub(crate) const WHOLE: bool = cfg!(any(target_vendor = "apple", test));
+
+/// Makes the new folder `name` in `folder` with everything that the folder
+/// `from` holds. On a Mac that takes a tenth of the time of its files one by
+/// one. Modes, times and labels of files come along, the times of folders do
+/// not, and names of one file become files of their own. An error means that
+/// nothing was made; one file that rv may not read is enough for that.
+#[cfg(target_vendor = "apple")]
+pub(crate) fn clone_whole(from: &File, folder: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
+    share(from, folder, name)
+}
+
+/// Linux has nothing like it. The tests act as if.
+#[cfg(not(target_vendor = "apple"))]
+pub(crate) fn clone_whole(from: &File, folder: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
+    #[cfg(test)]
+    return crate::whole_tests::pretend(from, folder, name);
+    #[cfg(not(test))]
+    {
+        let _ = (from, folder, name);
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
 const PRIVATE: Mode = Mode::RUSR.union(Mode::WUSR);
 
 /// A new file that only its owner can read.

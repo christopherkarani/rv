@@ -231,9 +231,21 @@ fn check(host: Host, paths: &Paths, stage: &Stage, found: &mut Found) -> bool {
 
 /// An agent that asks rv about less than a newer one would, and what to do.
 pub(super) fn too_old(host: Host, paths: &Paths) -> Option<(String, String)> {
-    let is_old = host == Host::Claude && wiring::skills_run_unasked(paths).unwrap_or(false);
-    let what = format!("This {} is too old to ask rv about commands in skills", agent(host));
-    is_old.then(|| (what, format!("Update it, then run {COMMAND_NAME} setup once more")))
+    if host != Host::Claude {
+        return None;
+    }
+    let within = wiring::skills_run_unasked(paths).ok()??;
+    let (name, there) = match within {
+        Some(app) if app.contains(agent(host)) => (app.to_owned(), None),
+        Some(app) => (format!("the {} in {app}", agent(host)), Some(app)),
+        None => (format!("this {}", agent(host)), None),
+    };
+    let what = format!("{} is too old to ask rv about commands in skills", look::sentence(&name));
+    let update = match there {
+        Some(app) => format!("Update it there, or remove it from {app}"),
+        None => "Update it".to_owned(),
+    };
+    Some((what, format!("{update}, then run {COMMAND_NAME} setup once more")))
 }
 
 /// What the person has to do before the agent asks rv.

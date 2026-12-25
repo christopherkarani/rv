@@ -226,6 +226,11 @@ fn a_file_that_changes_while_it_is_copied_is_said() {
     });
 }
 
+/// The full name of a test in this file.
+fn test(name: &str) -> String {
+    module_path!().split_once("::").map_or_else(|| name.into(), |(_, at)| format!("{at}::{name}"))
+}
+
 #[test]
 fn a_process_killed_while_it_keeps_offers_nothing() {
     let world = World::empty();
@@ -236,7 +241,7 @@ fn a_process_killed_while_it_keeps_offers_nothing() {
     let mut killed = 0;
     for wait in [1, 3, 6, 10, 20, 40] {
         let mut child = Command::new(&me)
-            .args(["--ignored", "--exact", "keeps_in_another_process"])
+            .args(["--ignored", "--exact", &test("keeps_in_another_process")])
             .env("RV_TEST_HOME", &world.home)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -298,7 +303,7 @@ fn an_undo_that_was_killed_is_finished_by_the_next() {
     let me = std::env::current_exe().unwrap();
     for wait in [1, 10, 20, 30] {
         let mut child = Command::new(&me)
-            .args(["--ignored", "--exact", "undoes_in_another_process"])
+            .args(["--ignored", "--exact", &test("undoes_in_another_process")])
             .env("RV_TEST_HOME", &world.home)
             .env("RV_TEST_ID", &copy.id)
             .stdout(std::process::Stdio::null())
@@ -313,7 +318,9 @@ fn an_undo_that_was_killed_is_finished_by_the_next() {
         child.kill().unwrap();
         child.wait().unwrap();
     }
-    assert!(world.tree() != before, "no undo was killed in time");
+    // What comes back in one go is never there by half.
+    let in_one_go = world.keeper.folder().join(&copy.id).join("files/w1").exists();
+    assert!(in_one_go || world.tree() != before, "no undo was killed in time");
     let back = world.undo(&copy);
     assert_eq!(back.left, Vec::<String>::new());
     common::same(&world.tree(), &before, "undone after four that were killed");

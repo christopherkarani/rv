@@ -5,6 +5,10 @@
 //! anything change. No step goes through a link: folders are opened name by
 //! name, and a link on the way ends the step.
 
+mod whole;
+
+pub(crate) use whole::discard;
+
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::File;
@@ -15,7 +19,7 @@ use rustix::fs::{AtFlags, FileType, Mode, OFlags, Stat, Timespec, Timestamps};
 use rustix::io::Errno;
 use rv_core::{Error, Result};
 
-use crate::contents::{self, FILES, Is, Item, Looks};
+use crate::contents::{self, FILES, Is, Item, Kept, Looks};
 use crate::files::{self, Folders, Way};
 use crate::keep::{Fate, Keeping};
 use crate::missing::short;
@@ -25,6 +29,8 @@ use crate::{Budget, Copy, Keeper, Only, PutBack};
 
 /// The mode of a folder that was not in the copy, only on the way to it.
 const NEW_FOLDER: u32 = 0o755;
+/// What something is called while it is made.
+const NEW: &str = ".rv-undo-new";
 
 struct Step {
     path: PathBuf,
@@ -92,6 +98,8 @@ pub(crate) struct Putter<'a> {
     /// The entry of `replaced` that notes what is missing in an entry of
     /// `copy`.
     notes: HashMap<usize, usize>,
+    /// Folders that came back in one go, with what is in them.
+    laid: HashSet<PathBuf>,
     /// Where the first name of a file with several names is.
     names: HashMap<(u64, u64), PathBuf>,
     pub(crate) done: PutBack,
@@ -111,7 +119,7 @@ impl<'a> Putter<'a> {
                 return Err(damaged("it names a place no copy can be from"));
             }
         }
-        if items.iter().any(|item| item.of >= copy.files.len() || !clean(&item.at)) {
+        if items.iter().any(|item| item.of >= copy.files.len() || !item.is_clean()) {
             return Err(damaged("its list names files that are not in it"));
         }
         Ok(Self {
@@ -126,6 +134,7 @@ impl<'a> Putter<'a> {
             planned: HashMap::new(),
             highest: 0,
             notes: HashMap::new(),
+            laid: HashSet::new(),
             names: HashMap::new(),
             done: PutBack::default(),
         })
@@ -194,7 +203,7 @@ impl<'a> Putter<'a> {
             return Ok(());
         }
         self.planned.insert(path.clone(), None);
-        if let Is::File { kept: Some(number), .. } = is {
+        if let Is::File { kept: Some(Kept::Number(number)), .. } = is {
             self.highest = self.highest.max(number);
         }
         let gone = matches!(is, Is::NoFile | Is::NoFolder);
@@ -229,7 +238,7 @@ impl<'a> Putter<'a> {
             (Is::NoFile, None | Some(FileType::Directory)) => return Ok(()),
             (Is::NoFolder, kind) if kind != Some(FileType::Directory) => return Ok(()),
             (Is::Folder { .. } | Is::NoFolder, Some(FileType::Directory)) => {
-                if let Is::Folder { looks } = &is
+                if let Is::Folder { looks, .. } = &is
                     && stood.is_some_and(|s| s.mode == looks.mode)
                 {
                     return Ok(());
@@ -243,7 +252,7 @@ impl<'a> Putter<'a> {
                 return Ok(());
             }
             (Is::File { looks, kept, inode }, Some(FileType::RegularFile))
-                if self.is_same(&path, *kept) =>
+                if self.is_same(&path, kept.as_ref()) =>
             {
                 if let Some(inode) = inode {
                     self.names.entry(*inode).or_insert_with(|| path.clone());
@@ -306,7 +315,8 @@ impl<'a> Putter<'a> {
     /// Notes a folder as it stands now, without what is in it.
     fn note(&mut self, of: usize, at: &Path, path: &Path, of_git: Option<usize>) -> Result<()> {
         let meta = path.symlink_metadata().map_err(Error::file("Reading", path))?;
-        self.note_as(of, at, path, Is::Folder { looks: Looks::of(path, &meta) }, of_git)
+        let is = Is::Folder { looks: Looks::of(path, &meta), whole: None };
+        self.note_as(of, at, path, is, of_git)
     }
 
     fn note_as(
@@ -339,7 +349,7 @@ impl<'a> Putter<'a> {
             let looks = Looks { mode: NEW_FOLDER, ..Looks::default() };
             self.step(Step {
                 path: folder.to_owned(),
-                is: Is::Folder { looks },
+                is: Is::Folder { looks, whole: None },
                 stood: None,
                 only_mode: false,
             });
@@ -381,14 +391,18 @@ impl<'a> Putter<'a> {
     }
 
     pub(crate) fn blob(&self, number: u32) -> PathBuf {
-        self.keeper.folder().join(&self.copy.id).join(FILES).join(number.to_string())
+        self.kept(&Kept::Number(number))
     }
 
-    fn is_same(&self, path: &Path, kept: Option<u32>) -> bool {
+    fn kept(&self, kept: &Kept) -> PathBuf {
+        kept.below(&self.keeper.folder().join(&self.copy.id).join(FILES))
+    }
+
+    fn is_same(&self, path: &Path, kept: Option<&Kept>) -> bool {
         let Ok(now) = files::open(path) else { return false };
         match kept {
             None => now.metadata().is_ok_and(|m| m.len() == 0),
-            Some(number) => files::open(&self.blob(number))
+            Some(kept) => files::open(&self.kept(kept))
                 .and_then(|old| files::same(&now, &old))
                 .unwrap_or(false),
         }
@@ -438,7 +452,7 @@ impl<'a> Putter<'a> {
         }
         // Now that they are full, folders get their own mode and time.
         for step in back.iter().rev() {
-            if let Is::Folder { looks } = &step.is
+            if let Is::Folder { looks, .. } = &step.is
                 && let Err(e) = self.look_like(&step.path, looks, !step.only_mode)
             {
                 let what = self.short(&step.path);
@@ -502,6 +516,9 @@ impl<'a> Putter<'a> {
                 _ => Ok(()),
             };
         }
+        if self.is_laid(step) {
+            return Ok(());
+        }
         let now = {
             let (folder, name) = self.place(&step.path)?;
             match rustix::fs::statat(folder, name, AtFlags::SYMLINK_NOFOLLOW) {
@@ -521,6 +538,9 @@ impl<'a> Putter<'a> {
         match &step.is {
             Is::Folder { .. } => {
                 let there = step.stood.is_some() && !was_folder;
+                if step.stood.is_none() && self.lay(step) {
+                    return Ok(());
+                }
                 let (folder, name) = self.place(&step.path)?;
                 if there {
                     rustix::fs::unlinkat(folder, name, AtFlags::empty())?;
@@ -530,7 +550,7 @@ impl<'a> Putter<'a> {
             Is::Link { to } => {
                 self.through_new(&step.path, |folder, new| rustix::fs::symlinkat(to, folder, new))?
             }
-            Is::File { looks, kept, inode } => self.file(step, looks, *kept, *inode)?,
+            Is::File { looks, kept, inode } => self.file(step, looks, kept.as_ref(), *inode)?,
             Is::NoFile | Is::NoFolder => {}
         }
         Ok(())
@@ -540,7 +560,7 @@ impl<'a> Putter<'a> {
         &mut self,
         step: &Step,
         looks: &Looks,
-        kept: Option<u32>,
+        kept: Option<&Kept>,
         inode: Option<(u64, u64)>,
     ) -> std::result::Result<(), Errno> {
         // Another name of a file that is back already.
@@ -555,7 +575,7 @@ impl<'a> Putter<'a> {
         {
             return Ok(());
         }
-        let from = kept.map(|number| files::open(&self.blob(number))).transpose();
+        let from = kept.map(|kept| files::open(&self.kept(kept))).transpose();
         let from = from.map_err(|e| Errno::from_io_error(&e).unwrap_or(Errno::IO))?;
         let several = step.stood.is_some_and(|s| s.names > 1);
         if several && step.stood.map(|s| s.inode) == inode {
@@ -600,7 +620,7 @@ impl<'a> Putter<'a> {
     ) -> std::result::Result<(), Errno> {
         // Always the same name, and one undo at a time: what a killed one left
         // behind goes when the next one comes to the same file.
-        let new = OsStr::new(".rv-undo-new");
+        let new = OsStr::new(NEW);
         let (folder, name) = self.place(path)?;
         let _ = rustix::fs::unlinkat(folder, new, AtFlags::empty());
         let moved =

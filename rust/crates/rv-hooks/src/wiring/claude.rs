@@ -26,10 +26,58 @@ const PACKAGE: &str = "@anthropic-ai/claude-code";
 /// How long a program may take to say its version.
 const PATIENCE: Duration = Duration::from_secs(5);
 
+/// Editors that may hold a Claude: their folder, their name, and their app on
+/// a Mac.
+const EDITORS: [(&str, &str, Option<&str>); 5] = [
+    (".vscode", "VS Code", Some("Visual Studio Code.app")),
+    (".vscode-insiders", "VS Code Insiders", Some("Visual Studio Code - Insiders.app")),
+    (".vscode-server", "VS Code's server", None),
+    (".cursor", "Cursor", Some("Cursor.app")),
+    (".windsurf", "Windsurf", Some("Windsurf.app")),
+];
+
+/// A Claude on this computer.
+struct Found {
+    /// The app it is in.
+    within: Option<&'static str>,
+    /// `None` when it does not say.
+    version: Option<Version>,
+}
+
 /// Whether every Claude here asks its hooks about the commands in skills.
 /// `None` when rv finds none, as in a shell that does not know where it is, or
 /// one that does not say what it is.
 pub(super) fn asks_about_skills(paths: &Paths, path: Option<&OsStr>) -> Option<bool> {
+    asks(&all(paths, path, apps(paths.home()).as_deref()))
+}
+
+/// The first Claude here that does not ask, by the app it is in.
+pub(super) fn too_old(paths: &Paths, path: Option<&OsStr>) -> Option<Option<&'static str>> {
+    let found = all(paths, path, apps(paths.home()).as_deref());
+    found.iter().find(|one| one.is_too_old()).map(|one| one.within)
+}
+
+fn asks(found: &[Found]) -> Option<bool> {
+    if found.iter().any(Found::is_too_old) {
+        return Some(false);
+    }
+    (!found.is_empty() && found.iter().all(|one| one.version.is_some())).then_some(true)
+}
+
+impl Found {
+    fn is_too_old(&self) -> bool {
+        self.version.is_some_and(|version| version < ASKS)
+    }
+}
+
+/// Where a Mac keeps its apps.
+fn apps(home: &Path) -> Option<Vec<PathBuf>> {
+    cfg!(target_os = "macos").then(|| vec!["/Applications".into(), home.join("Applications")])
+}
+
+/// Every Claude here. An editor that is gone leaves its folder behind, and the
+/// Claude in there never runs again.
+fn all(paths: &Paths, path: Option<&OsStr>, apps: Option<&[PathBuf]>) -> Vec<Found> {
     let home = paths.home();
     let mut folders: Vec<PathBuf> =
         path.map(|path| std::env::split_paths(path).collect()).unwrap_or_default();
@@ -37,20 +85,25 @@ pub(super) fn asks_about_skills(paths: &Paths, path: Option<&OsStr>) -> Option<b
     folders.extend([home.join(".local/bin"), home.join(".claude/local")]);
     // Never the one that lies in the folder where rv is typed.
     let programs = folders.iter().filter(|f| f.is_absolute()).map(|f| f.join("claude"));
-    let mut found: Vec<Option<Version>> = programs
+    let mut found: Vec<Found> = programs
         .filter(|program| program.is_file())
         .map(|program| of_program(&program).or_else(|| said(&program)))
+        .map(|version| Found { within: None, version })
         .collect();
-    for editor in [".vscode", ".vscode-insiders", ".vscode-server", ".cursor", ".windsurf"] {
-        let extensions = home.join(editor).join("extensions");
-        found.extend(newest(&extensions, "anthropic.claude-code-").map(Some));
+    let mut add = |within, folder: PathBuf, before| {
+        let version = newest(&folder, before);
+        found.extend(version.map(|version| Found { within: Some(within), version: Some(version) }));
+    };
+    for (folder, name, app) in EDITORS {
+        let is_gone = apps
+            .zip(app)
+            .is_some_and(|(apps, app)| !apps.iter().any(|folder| folder.join(app).exists()));
+        if !is_gone {
+            add(name, home.join(folder).join("extensions"), "anthropic.claude-code-");
+        }
     }
-    let app = home.join("Library/Application Support/Claude/claude-code");
-    found.extend(newest(&app, "").map(Some));
-    if found.iter().flatten().any(|version| *version < ASKS) {
-        return Some(false);
-    }
-    (!found.is_empty() && found.iter().all(Option::is_some)).then_some(true)
+    add("the Claude app", home.join("Library/Application Support/Claude/claude-code"), "");
+    found
 }
 
 /// What a program is, from where it is: its maker's installer and Homebrew
@@ -142,9 +195,13 @@ mod tests {
         }
 
         fn asks(&self) -> Option<bool> {
+            asks(&self.all(None))
+        }
+
+        fn all(&self, apps: Option<&[PathBuf]>) -> Vec<Found> {
             let home = self.0.path();
             let path = std::env::join_paths([home.join("bin"), home.join("brew/bin")]).unwrap();
-            asks_about_skills(&Paths::at(home.join(".rv2"), home), Some(&path))
+            all(&Paths::at(home.join(".rv2"), home), Some(&path), apps)
         }
     }
 
@@ -200,6 +257,24 @@ mod tests {
         assert_eq!(computer.asks(), Some(true));
         computer.script("bin/claude", "exit 1");
         assert_eq!(computer.asks(), None, "it does not say what it is");
+    }
+
+    #[test]
+    fn what_an_editor_left_behind_does_not_count() {
+        let computer = computer();
+        computer.script("bin/claude", "echo '2.1.358 (Claude Code)'");
+        computer.put(".windsurf/extensions/anthropic.claude-code-1.0.24-universal/a", "");
+        let apps = [computer.0.path().join("Applications")];
+        assert_eq!(asks(&computer.all(None)), Some(false));
+        assert_eq!(asks(&computer.all(Some(&apps))), Some(true));
+        computer.put("Applications/Windsurf.app/a", "");
+        let found = computer.all(Some(&apps));
+        assert_eq!(asks(&found), Some(false));
+        let old: Vec<_> = found.iter().filter(|one| one.is_too_old()).collect();
+        assert_eq!(old.iter().map(|one| one.within).collect::<Vec<_>>(), [Some("Windsurf")]);
+        // One on another computer has no app here.
+        computer.put(".vscode-server/extensions/anthropic.claude-code-2.0.1/a", "");
+        assert_eq!(computer.all(Some(&apps)).len(), 3);
     }
 
     #[test]

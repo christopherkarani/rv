@@ -284,9 +284,13 @@ fn a_file_with_keys_is_kept_only_when_it_goes() {
     // They are deleted: the copy is all that is left.
     let copy = world.does("rm -rf app").unwrap();
     assert!(copy.missing.is_empty());
-    let blobs = std::fs::read_dir(world.keeper.folder().join(&copy.id).join("files")).unwrap();
-    for file in blobs.map(Result::unwrap) {
-        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    // Nobody else gets at it. A folder that was copied in one go has the modes
+    // it had, and lies in one that is shut to others.
+    let files = world.keeper.folder().join(&copy.id).join("files");
+    let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&files), 0o700);
+    for file in std::fs::read_dir(&files).unwrap().map(Result::unwrap) {
+        assert!(file.path().is_dir() || mode(&file.path()) == 0o600, "{file:?}");
     }
     world.undo(&copy);
     assert_eq!(world.read("app/.env"), "KEY=1\n");

@@ -2,6 +2,7 @@
 
 mod first;
 mod in_case;
+mod whole;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -16,7 +17,7 @@ use std::time::Instant;
 use rustix::fs::AtFlags;
 use rv_core::{Error, Result};
 
-use crate::contents::{FILE, FILES, Is, Item, Looks};
+use crate::contents::{FILE, FILES, Is, Item, Kept, Looks};
 use crate::find::{self, Limits};
 use crate::key_files::is_key_file;
 use crate::missing::{Missing, Why};
@@ -62,11 +63,14 @@ struct Waiting {
     meta: Metadata,
     /// Whether its disk makes clones.
     clones: bool,
+    /// Where it is in `files/` when its folder was copied in one go.
+    within: Option<PathBuf>,
 }
 
 /// What became of a [`Waiting`] file.
 enum Copied {
     Yes {
+        kept: Kept,
         looks: Looks,
         /// Its size on the disk.
         taken: u64,
@@ -101,6 +105,9 @@ pub(crate) struct Keeping {
     /// The size of all files in the copy.
     pub(crate) bytes: u64,
     numbered: u32,
+    /// How many folders were copied in one go, and how often that failed.
+    whole_folders: u32,
+    not_whole: u8,
     /// What is in the copy: single paths, and folders with all they hold.
     seen: HashSet<PathBuf>,
     whole: HashSet<PathBuf>,
@@ -158,6 +165,8 @@ impl Keeping {
             missing: Missing::default(),
             bytes: 0,
             numbered: 0,
+            whole_folders: 0,
+            not_whole: 0,
             seen: HashSet::new(),
             whole: HashSet::new(),
             begun: HashMap::new(),
@@ -592,8 +601,11 @@ impl Keeping {
     }
 
     fn walk(&mut self, of: usize, at: PathBuf, path: PathBuf, meta: Metadata) -> Result<()> {
-        let mut waiting = vec![(at, path, meta)];
-        while let Some((at, path, meta)) = waiting.pop() {
+        let plain = self.plain_folders(&path, &meta);
+        // What a tool makes again waits, but not when it is all there is.
+        let is_rebuilt = find::is_rebuilt(&path);
+        let mut waiting = vec![(at, path, meta, None)];
+        while let Some((at, path, meta, within)) = waiting.pop() {
             if self.own.contains(&(meta.dev(), meta.ino()))
                 || (self.skips_projects && path.join(".git").exists())
             {
@@ -609,10 +621,17 @@ impl Keeping {
             if !self.goes_on(of) {
                 return Ok(());
             }
+            let (whole, within) = match within {
+                None => {
+                    let whole = self.whole(&path, &meta, &plain)?;
+                    (whole.clone().map(Kept::Within), whole)
+                }
+                within => (None, within),
+            };
             self.write(&Item {
                 of,
                 at: at.clone(),
-                is: Is::Folder { looks: Looks::of(&path, &meta) },
+                is: Is::Folder { looks: Looks::of(&path, &meta), whole },
             })?;
             self.count(of);
             if let Some(file) = self.files.get_mut(of) {
@@ -626,20 +645,21 @@ impl Keeping {
                 if is_kept || self.stays.contains(&path) {
                     continue;
                 }
+                let within = within.as_ref().map(|within| within.join(&name));
                 let at = at.join(name);
                 if !meta.is_dir() {
                     let goes_on = if self.is_everyday(&meta) {
-                        self.beside_others(of, at, path, meta)?
+                        self.beside_others(of, at, path, meta, within)?
                     } else {
                         self.one(of, at, &path, &meta)?
                     };
                     if !goes_on {
                         return Ok(());
                     }
-                } else if find::is_rebuilt(&path) {
+                } else if !is_rebuilt && find::is_rebuilt(&path) {
                     self.later.push(Later { of, at, path, meta });
                 } else {
-                    waiting.push((at, path, meta));
+                    waiting.push((at, path, meta, within));
                 }
             }
         }
@@ -687,6 +707,7 @@ impl Keeping {
         at: PathBuf,
         path: PathBuf,
         meta: Metadata,
+        within: Option<PathBuf>,
     ) -> Result<bool> {
         if !self.goes_on(of) {
             return Ok(false);
@@ -695,7 +716,7 @@ impl Keeping {
         if !clones {
             self.bytes_left -= files::taken(&meta);
         }
-        self.batch.push(Waiting { of, at, path, meta, clones });
+        self.batch.push(Waiting { of, at, path, meta, clones, within });
         if self.batch.len() == BATCH {
             self.copy_batch()?;
         }
@@ -711,20 +732,23 @@ impl Keeping {
         self.open_folder()?;
         let first = self.numbered + 1;
         self.numbered += u32::try_from(batch.len()).unwrap_or(u32::MAX - self.numbered);
+        let files = self.folder.join(FILES);
         let done = match &self.open {
-            Some((_, folder)) => copy_all(&batch, first, folder.as_fd(), self.limits.deadline),
+            Some((_, folder)) => {
+                copy_all(&batch, first, (folder.as_fd(), &files), self.limits.deadline)
+            }
             None => Vec::new(),
         };
         let mut done = done.into_iter();
-        for (number, one) in (first..).zip(batch) {
-            let Waiting { of, at, path, meta, clones } = one;
+        for one in batch {
+            let Waiting { of, at, path, meta, clones, .. } = one;
             match done.next().unwrap_or(Copied::No) {
-                Copied::Yes { looks, taken, changed } => {
+                Copied::Yes { kept, looks, taken, changed } => {
                     self.bytes += taken;
                     if changed {
                         self.missing.add(&path, Why::ChangedMeanwhile, 0);
                     }
-                    let is = Is::File { looks, kept: Some(number), inode: None };
+                    let is = Is::File { looks, kept: Some(kept), inode: None };
                     self.write(&Item { of, at, is })?;
                     self.count(of);
                     continue;
@@ -786,6 +810,7 @@ impl Keeping {
         if inode.is_some() {
             self.several_names.insert(number, kept);
         }
+        let kept = kept.map(Kept::Number);
         self.write(&Item { of, at, is: Is::File { looks: Looks::of(path, meta), kept, inode } })?;
         self.count(of);
         Ok(true)
@@ -900,12 +925,12 @@ impl Keeping {
     }
 }
 
-/// Copies files into `folder` under the numbers from `first` on, and says for
+/// Copies files into a folder under the numbers from `first` on, and says for
 /// each what became of it, in their order.
 fn copy_all(
     batch: &[Waiting],
     first: u32,
-    folder: BorrowedFd<'_>,
+    folder: (BorrowedFd<'_>, &Path),
     deadline: Instant,
 ) -> Vec<Copied> {
     let part = |(first, part): (u32, &[Waiting])| -> Vec<Copied> {
@@ -936,9 +961,26 @@ fn copy_all(
     })
 }
 
-fn copy_one(one: &Waiting, number: u32, folder: BorrowedFd<'_>, deadline: Instant) -> Copied {
+fn copy_one(
+    one: &Waiting,
+    number: u32,
+    (folder, files): (BorrowedFd<'_>, &Path),
+    deadline: Instant,
+) -> Copied {
     if Instant::now() > deadline {
         return Copied::Late;
+    }
+    // Its folder was copied before it was looked at, so the same size and time
+    // are the same file. Otherwise it is copied by itself.
+    if let Some(within) = &one.within
+        && files.join(within).symlink_metadata().is_ok_and(|there| is_unchanged(&there, &one.meta))
+    {
+        return Copied::Yes {
+            kept: Kept::Within(within.clone()),
+            looks: Looks::of(&one.path, &one.meta),
+            taken: files::taken(&one.meta),
+            changed: false,
+        };
     }
     let Ok(from) = files::open(&one.path) else { return Copied::No };
     let Ok(meta) = from.metadata() else { return Copied::No };
@@ -959,6 +1001,7 @@ fn copy_one(one: &Waiting, number: u32, folder: BorrowedFd<'_>, deadline: Instan
         }
     }
     Copied::Yes {
+        kept: Kept::Number(number),
         looks: Looks::of(&one.path, &one.meta),
         taken: files::taken(&meta),
         changed: !from.metadata().is_ok_and(|after| is_unchanged(&after, &meta)),

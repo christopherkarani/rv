@@ -98,14 +98,17 @@ pub fn check(host: Host, paths: &Paths) -> Result<Wired> {
     switched_off(host, paths)
 }
 
-/// Whether there is a Claude here that runs the commands in its skills without
-/// asking a hook. A newer one asks, and then `check` misses rv's hook for them.
+/// The first Claude here that runs the commands in its skills without asking a
+/// hook, by the app it is in. A newer one asks, and then `check` misses rv's
+/// hook for them.
 ///
 /// # Errors
 ///
 /// When rv's own line cannot be made.
-pub fn skills_run_unasked(paths: &Paths) -> Result<bool> {
-    Ok(parts::of(Host::Claude, paths)?.iter().any(Part::is_unknown))
+pub fn skills_run_unasked(paths: &Paths) -> Result<Option<Option<&'static str>>> {
+    let is_old = parts::of(Host::Claude, paths)?.iter().any(Part::is_unknown);
+    let path = std::env::var_os("PATH");
+    Ok(is_old.then(|| claude::too_old(paths, path.as_deref()).flatten()))
 }
 
 /// Whether Claude calls rv in this project alone: from the project's own

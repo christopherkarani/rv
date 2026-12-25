@@ -68,8 +68,7 @@ fn gits_own_files_come_back_whole_or_not_at_all() {
     assert!(!world.exists(".git/description") && world.run("git tag").is_empty());
 
     // Too much for the budget.
-    std::fs::write(world.project.join(".git/big"), vec![7; 300_000]).unwrap();
-    let budget = Budget { bytes: 200_000, ..Budget::default() };
+    let budget = Budget { entries: 40, ..Budget::default() };
     let copy = world.keep_in(&world.project, "rm -rf \"$OUT\"", budget).unwrap();
     assert_eq!(copy.missing, Vec::<String>::new());
     std::fs::remove_dir_all(&world.project).unwrap();

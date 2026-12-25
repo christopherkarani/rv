@@ -26,6 +26,12 @@ mod now;
 mod put;
 mod put_git;
 mod staged;
+#[cfg(test)]
+mod whole_tests;
+
+// The tests in `tests/` run once more in here, with folders copied in one go.
+#[cfg(test)]
+extern crate self as rv_undo;
 
 use std::path::PathBuf;
 use std::time::Duration;

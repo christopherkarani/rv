@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use rv_core::Result;
 
-use crate::contents::{FILES, Is, Looks};
+use crate::contents::{FILES, Is, Kept, Looks};
 use crate::git::{self, Git, parts, stash};
 use crate::put::Putter;
 use crate::staged::{Names, Staged, no_files};
@@ -193,6 +193,7 @@ impl Putter<'_> {
                 } else {
                     let mode = if mode == "100755" { 0o755 } else { 0o644 };
                     let kept = self.add_blob(&bytes).map_err(|e| e.to_string())?;
+                    let kept = kept.map(Kept::Number);
                     Is::File { looks: Looks { mode, ..Looks::default() }, kept, inode: None }
                 }
             };
