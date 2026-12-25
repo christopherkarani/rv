@@ -270,9 +270,27 @@ struct ObserveVolumes {
             guard case .simple(let simple) = command, simple.redirects.contains(where: { $0.heredoc != nil }) == false else { continue }
             let range = simple.span.utf8
             let alone = verdict(ShellCommand(rawValue: String(decoding: utf8[range], as: UTF8.self)))
-            if Self.runs(alone.decision) == false { edits.append(Edit(range: range, text: "true")) }
+            if Self.runs(alone.decision) == false { edits.append(Edit(range: range, text: rest(of: simple, depth: depth))) }
         }
         return edits
+    }
+
+    /// `true` for `simple`, a command guarding stops. With what its
+    /// substitutions run, and the command itself where only one of those stops:
+    /// `echo $(git reset --hard; sh x.sh)` still runs `x.sh`.
+    private func rest(of simple: ShellSyntax.SimpleCommand, depth: Int) -> String {
+        let inner = ShellSyntax.Command.simple(simple).innerScripts.map { ShellSyntax.render($0) }
+        guard inner.isEmpty == false, depth < 3, inner.contains(where: { $0.contains("\n") }) == false else { return "true" }
+        let words = ShellSyntax.SimpleCommand(words: simple.words, span: simple.span)
+        let own = ShellSyntax.render(.init(lists: [.init(first: .init(commands: [.simple(words)]))])) { word in
+            word.staticText == nil ? "rv-word" : nil
+        }
+        let ownRest = Self.runs(verdict(ShellCommand(rawValue: own)).decision) ? own : "true"
+        let innerRest = inner.map { text in
+            let utf8 = Array(text.utf8)
+            return Self.applying(quieting(text, except: [], depth: depth + 1), to: utf8, in: 0..<utf8.count)
+        }
+        return ([ownRest] + innerRest).joined(separator: "; ")
     }
 
     /// Whether `script` is one simple command that reads no heredoc.

@@ -88,8 +88,36 @@ struct ProgramMentionTests {
         "git commit -m \"$(cat <<EOF\n$(zfs destroy pool/x)\nEOF\n)\"", "git commit -m \"$(sh <<'EOF'\nzfs destroy pool/x\nEOF\n)\"",
         "git commit -m \"$(cat <<'EOF' | sh\nzfs destroy pool/x\nEOF\n)\"", "git commit -m \"$(cat x <<'EOF' > y\nzfs destroy pool/x\nEOF\n)\"",
         "command lvremove -f vg0/x",
+        // Its place is the whole outer body, which ends where that one does.
+        "cat <<-OUT\n\tx $(git commit -m \"\(body)\")\n\tOUT",
     ])
     func messageThatMayRun(command: String) {
         #expect(withoutMessageText(command) == command)
+    }
+
+    // MARK: Comments
+
+    @Test("a comment goes, with the quote in it", arguments: [
+        ("lvremove -f vg0/x # don't", "lvremove -f vg0/x "),
+        ("echo a # it's\nlvremove -f vg0/x # don't", "echo a \nlvremove -f vg0/x "),
+        ("(echo a # it's\n)", "(echo a \n)"),
+        ("echo $(date # it's\n) # don't", "echo $(date \n) "),
+        ("echo `date # it's`; lvs", "echo `date `; lvs"),
+    ])
+    func commentGoes(command: String, read: String) {
+        #expect(withoutComments(command) == read)
+    }
+
+    @Test("text that is no comment, or has no place of its own, stays", arguments: [
+        "lvremove -f vg0/x", "echo '# x'; lvremove -f vg0/x", "echo a#b", "echo \"#1\"", "echo ${#x}",
+        "cat <<EOF\n# lvremove\nEOF",
+        // Its place is the whole substitution, or the whole body.
+        "echo `lvremove -f vg0/x; echo \\$x # it's` > log",
+        "cat <<-EOF\n# $(lvremove -f vg0/x # now\n\t)\n\tEOF",
+        // zsh ends the group at the first `}`, bash at the second.
+        "{ echo a } # don't\nlvremove -f vg0/x\n}",
+    ])
+    func noCommentStays(command: String) {
+        #expect(withoutComments(command) == command)
     }
 }

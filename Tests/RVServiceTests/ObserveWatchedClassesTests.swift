@@ -305,6 +305,15 @@ struct ObserveWatchedClassesTests {
             "bash <<'EOF'\n# don't forget the backup\ngit reset --hard # it's old\nlvremove -f vg0/x\nEOF",
             "cat > x.sh <<'EOF'\n# Don't run this twice.\ngit reset --hard\nlvremove -f vg0/x\nEOF\nbash x.sh",
             "ssh nas \"\n# don't stop\ngit reset --hard\nzfs destroy -r pool/x\n\"",
+            // A stop beside or around it does not hide what starts the script.
+            "cat > x.sh <<'EOF'\nlvremove -f vg0/x\nEOF\necho $(git reset --hard; sh x.sh)",
+            "cat > x.sh <<'EOF'\nlvremove -f vg0/x\nEOF\necho `git reset --hard; sh x.sh; echo \\$y`",
+            "cat > x.sh <<'EOF'\nlvremove -f vg0/x\nEOF\nsh x.sh $(git reset --hard)",
+            "cat > x.sh <<'EOF'\nlvremove -f vg0/x\nEOF\ngit reset --hard \"$(sh x.sh)\"",
+            // Dropping a comment leaves the commands beside it.
+            "echo `lvremove -f vg0/data 2>&1; echo \\$x # done`", "echo `lvremove -f vg0/data; echo \\$x # done` > log",
+            "cat <<E\n`lvremove -f vg0/data; echo \\$x # done`\nE",
+            "cat <<-EOF\n# $(lvremove -f vg0/data # now\n\t)\n\tEOF",
             // Nothing else stops, and guarding calls the shell unread.
             "timeout 60 bash - <<'EOF'\nzfs destroy pool/x\nEOF", "cat <<'EOF' | sudo bash -\nlvremove -f vg0/x\nEOF",
             "bash <<'EOF'\ngit reset --hard\nssh nas <<'IN'\nzfs destroy pool/x\nIN\nEOF",
