@@ -52,6 +52,8 @@ public enum AuditReasonCode: String, Sendable, CaseIterable {
     case egressSNIMismatch = "rv.egress.sni-mismatch"
     /// Today's budget is spent: a model call from the box was refused.
     case egressBudgetSpent = "rv.egress.budget-spent"
+    /// The proxy already held as many connections as it allows.
+    case egressTooManyConnections = "rv.egress.too-many-connections"
     case egressDeniedOther = "rv.egress.denied-other"
     /// Audit mode let a request past the allowlist that enforcement would have refused.
     case egressObservedDeniedPolicy = "rv.egress.observed-denied-policy"

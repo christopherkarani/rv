@@ -38,6 +38,9 @@ public enum EgressDenialReason: String, Sendable, Equatable, CaseIterable {
     case sniMismatch = "sni-mismatch"
     /// Today's budget is spent (`rv usage`): a new tunnel to a model API is refused.
     case budgetSpent = "budget-spent"
+    /// The request was admitted, but the proxy already relays as many
+    /// connections as it allows (`EgressConnectionSlots`).
+    case tooManyConnections = "too-many-connections"
 }
 
 /// Review-queue intake for one `denied-policy` refusal. The hook calls
@@ -208,8 +211,8 @@ public final class EgressProxy: @unchecked Sendable {
     let proposalWait: TimeInterval
     static let defaultProposalWait: TimeInterval = 0.25
     /// Runs review hooks off the serve thread, one at a time. Serial so a
-    /// hook that blocks parks one thread, not a growing set drawn from the
-    /// root pool the relay queue also uses; the cost is that it delays
+    /// hook that blocks parks one thread, not a growing set drawn from
+    /// GCD's shared pool; the cost is that it delays
     /// later hooks' answers too (each serve thread still gives up after
     /// `proposalWait`, so the deny is never held longer than that).
     private static let reviewDispatch = DispatchQueue(
@@ -217,7 +220,7 @@ public final class EgressProxy: @unchecked Sendable {
     )
     /// At most this many serve threads wait on `review` at once; a flood of
     /// fresh denied hosts past it still files proposals but denies at once,
-    /// so it cannot park the relay queue's threads. Per instance and
+    /// so it cannot park every connection's thread. Per instance and
     /// injectable for tests (small CI hosts run the cap test at 1).
     let maximumProposalWaiters: Int
     static let defaultMaximumProposalWaiters = 4
@@ -249,11 +252,11 @@ public final class EgressProxy: @unchecked Sendable {
     private var supplementGeneration: UInt64 = 0
     private var listenFD: Int32 = -1
     private var running = false
-    private let acceptQueue = DispatchQueue(label: "rv.egress.accept", qos: .userInitiated)
+    /// Counts `start` calls, so an accept loop never outlives its own start.
+    private var starts = 0
+    /// The hard cap on connections this instance serves at once.
+    let connections: EgressConnectionSlots
     let modelCallsRefused = Mutex<(@Sendable () -> Bool)?>(nil)
-    private let relayQueue = DispatchQueue(
-        label: "rv.egress.relay", qos: .userInitiated, attributes: .concurrent
-    )
 
     /// Open mode: any local connector is judged against `policy`. This mode
     /// cannot scope rights per runtime or per workspace; prefer
@@ -325,6 +328,7 @@ public final class EgressProxy: @unchecked Sendable {
         resolverBudget: EgressResolverBudget = EgressResolverBudget(
             limit: EgressResolverBudget.perProxyLimit, parent: .processCeiling
         ),
+        connections: EgressConnectionSlots = EgressConnectionSlots(),
         resolve: (@Sendable (String, Int) -> [EgressDialCandidate])? = nil,
         connect: (@Sendable (EgressDialCandidate) -> Int32?)? = nil
     ) {
@@ -341,6 +345,7 @@ public final class EgressProxy: @unchecked Sendable {
         self.proposalWait = proposalWait
         self.maximumProposalWaiters = maximumProposalWaiters
         self.resolverBudget = resolverBudget
+        self.connections = connections
         self.resolve = resolve ?? EgressProxy.boundedResolver(budget: resolverBudget)
         self.connector = connect ?? EgressProxy.connectCandidate
         admitAttributionPin()
@@ -470,7 +475,7 @@ public final class EgressProxy: @unchecked Sendable {
             close(fd)
             return .failure(.bindFailed(errno: code))
         }
-        guard listen(fd, 16) == 0 else {
+        guard listen(fd, SOMAXCONN) == 0 else {
             let code = errno
             close(fd)
             return .failure(.listenFailed(errno: code))
@@ -494,7 +499,9 @@ public final class EgressProxy: @unchecked Sendable {
         listenFD = fd
         boundPort = bound
         running = true
-        acceptQueue.async { [weak self] in self?.acceptLoop(listen: fd) }
+        starts += 1
+        let started = starts
+        Thread.startEgress { [weak self] in self?.acceptLoop(listen: fd, started: started) }
         return .success(bound)
     }
 
@@ -530,7 +537,7 @@ public final class EgressProxy: @unchecked Sendable {
     /// belonging to a sibling runtime's listener and serve that client
     /// under this proxy's grant. Ownership: `stop()` owns closing
     /// `listen`; this loop owns every accepted fd until `serve` takes it.
-    private func acceptLoop(listen: Int32) {
+    private func acceptLoop(listen: Int32, started: Int) {
         while isRunning() {
             var peer = sockaddr_storage()
             var peerLength = socklen_t(MemoryLayout<sockaddr_storage>.size)
@@ -546,7 +553,7 @@ public final class EgressProxy: @unchecked Sendable {
             // wakes us). If the fd number was already reused, a successful
             // accept may hold a sibling's client: close it unserved.
             lock.lock()
-            let stillMine = running && listenFD == listen
+            let stillMine = running && listenFD == listen && starts == started
             lock.unlock()
             guard stillMine else {
                 if fd >= 0 { close(fd) }
@@ -560,19 +567,27 @@ public final class EgressProxy: @unchecked Sendable {
                 usleep(50_000)
                 continue
             }
-            relayQueue.async { [weak self] in
-                guard let self else {
-                    close(fd)
-                    return
-                }
-                self.serve(client: fd)
+            let slot = connections.take()
+            guard slot != .none else {
+                // A flood. Answered from here, so nothing may block: the
+                // request is not read, and the refusal is not recorded.
+                let response = EgressDenialResponse(reason: .tooManyConnections, host: "", port: 0)
+                EgressProxy.writeAll(fd, bytes: response.bytes)
+                EgressProxy.closeAfterRefusal(fd)
+                continue
+            }
+            Thread.startEgress { [self] in
+                serve(client: fd, overLimit: slot == .refusal)
+                connections.give(slot)
             }
         }
     }
 
-    private func serve(client: Int32) {
+    /// Runs one connection on its own thread and returns once its sockets
+    /// are closed. `overLimit` answers it without dialing.
+    private func serve(client: Int32, overLimit: Bool) {
         EgressProxy.suppressSIGPIPE(client)
-        EgressProxy.setTimeout(client, seconds: 10)
+        EgressProxy.setTimeout(client, seconds: overLimit ? 2 : 10)
         switch EgressProxy.readHeaders(client, maximumBytes: 65_536) {
         case .failure:
             close(client)
@@ -581,13 +596,13 @@ public final class EgressProxy: @unchecked Sendable {
             deny(client: client, host: "", port: 0, reason: .headerTooLarge)
             return
         case .success(let header, let leftover):
-            serveRequest(client: client, header: header, leftover: leftover)
+            serveRequest(client: client, header: header, leftover: leftover, overLimit: overLimit)
         }
     }
 
     /// Shell around the pure admission ladder: parse, gather the effectful
     /// inputs as values, decide, then execute the verdict.
-    private func serveRequest(client: Int32, header: String, leftover: [UInt8]) {
+    private func serveRequest(client: Int32, header: String, leftover: [UInt8], overLimit: Bool) {
         let shape: EgressRequestShape
         let target: EgressTarget
         if let parsed = EgressWire.parseCONNECT(header: header) {
@@ -626,6 +641,9 @@ public final class EgressProxy: @unchecked Sendable {
         )
         if verdict.refuses == false, ModelHosts.contains(target.host), modelCallsRefused.withLock({ $0 })?() == true {
             return deny(client: client, host: target.host, port: target.port, reason: .budgetSpent) // rv usage (SpendLine)
+        }
+        if verdict.refuses == false, overLimit {
+            return deny(client: client, host: target.host, port: target.port, reason: .tooManyConnections)
         }
         execute(verdict, client: client, header: header, target: target, leftover: leftover)
     }
@@ -729,8 +747,6 @@ public final class EgressProxy: @unchecked Sendable {
             close(upstream)
             return
         }
-        EgressProxy.setTimeout(client, seconds: 0)
-        EgressProxy.setTimeout(upstream, seconds: 0)
         relay(client: client, upstream: upstream, outbound: outbound)
     }
 
@@ -760,8 +776,6 @@ public final class EgressProxy: @unchecked Sendable {
             close(upstream)
             return
         }
-        EgressProxy.setTimeout(client, seconds: 0)
-        EgressProxy.setTimeout(upstream, seconds: 0)
         relay(client: client, upstream: upstream, outbound: outbound)
     }
 
@@ -1051,26 +1065,11 @@ public final class EgressProxy: @unchecked Sendable {
 
     /// `outbound` sees each chunk headed upstream before it is written; false closes the relay.
     private func relay(client: Int32, upstream: Int32, outbound: (@Sendable (Int) -> Bool)? = nil) {
-        let group = DispatchGroup()
-        let activity = Mutex(Date())
-        group.enter()
-        relayQueue.async { [weak self] in
-            EgressProxy.copy(
-                from: client, to: upstream, activity: activity, shouldStop: { self?.isRunning() != true },
-                admit: outbound)
-            group.leave()
-        }
-        group.enter()
-        relayQueue.async { [weak self] in
-            EgressProxy.copy(from: upstream, to: client, activity: activity, shouldStop: { self?.isRunning() != true })
-            group.leave()
-        }
-        group.notify(queue: relayQueue) {
-            shutdown(client, Int32(SHUT_RDWR))
-            shutdown(upstream, Int32(SHUT_RDWR))
-            close(client)
-            close(upstream)
-        }
+        EgressRelay(client: client, upstream: upstream, admitOutbound: outbound, isServing: isRunning).run()
+        shutdown(client, Int32(SHUT_RDWR))
+        shutdown(upstream, Int32(SHUT_RDWR))
+        close(client)
+        close(upstream)
     }
 
     private enum HeaderRead {
@@ -1079,11 +1078,17 @@ public final class EgressProxy: @unchecked Sendable {
         case failure
     }
 
+    static let headDeadline: TimeInterval = 10
+
     private static func readHeaders(_ fd: Int32, maximumBytes: Int) -> HeaderRead {
         var bytes = [UInt8]()
         bytes.reserveCapacity(4096)
         var buffer = [UInt8](repeating: 0, count: 4096)
+        // A connection holds a slot while it sends its head, so a client that
+        // trickles bytes is cut off too, not only one that goes silent.
+        let deadline = Date().addingTimeInterval(headDeadline)
         while bytes.count < maximumBytes {
+            guard Date() < deadline else { return .failure }
             var readError: Int32 = 0
             let count = buffer.withUnsafeMutableBytes { pointer -> Int in
                 guard let base = pointer.baseAddress else { return -1 }
@@ -1189,9 +1194,10 @@ public final class EgressProxy: @unchecked Sendable {
         }
     }
 
-    /// Runs `resolve` off the calling thread and waits at most `timeout`.
+    /// Runs `resolve` off the calling thread and waits at most `timeout`,
+    /// first for a budget slot and then for the answer.
     /// Fails closed with an empty answer (which `dial` records as
-    /// `dns-failed`) when the lookup is late or the budget is spent. A late
+    /// `dns-failed`) when no slot frees in time or the lookup is late. A late
     /// lookup keeps its budget slot until it returns, so a resolver that
     /// hangs every query cannot pile up unbounded blocked threads; its
     /// answer is dropped, never dialed. While the deadline runs a lookup
@@ -1204,17 +1210,18 @@ public final class EgressProxy: @unchecked Sendable {
         budget: EgressResolverBudget,
         resolve: @escaping @Sendable (String, Int) -> [EgressDialCandidate]
     ) -> [EgressDialCandidate] {
-        guard budget.acquire() else { return [] }
+        let deadline = DispatchTime.now() + timeout
+        guard budget.acquire(until: deadline) else { return [] }
         let answer = Mutex<[EgressDialCandidate]?>(nil)
         let done = DispatchSemaphore(value: 0)
-        let lookup = { @Sendable in
+        // Not on GCD's pool: a few slow lookups there would hold up every other one.
+        Thread.startEgress {
             let candidates = resolve(host, port)
             answer.withLock { $0 = candidates }
             budget.release()
             done.signal()
         }
-        DispatchQueue.global(qos: .userInitiated).async(execute: lookup)
-        guard done.wait(timeout: .now() + timeout) == .success else { return [] }
+        guard done.wait(timeout: deadline) == .success else { return [] }
         return answer.withLock { $0 } ?? []
     }
 
@@ -1499,40 +1506,6 @@ public final class EgressProxy: @unchecked Sendable {
         }
     }
 
-    private static func copy(
-        from source: Int32, to destination: Int32, activity: borrowing Mutex<Date>, shouldStop: @escaping () -> Bool,
-        admit: ((Int) -> Bool)? = nil
-    ) {
-        var buffer = [UInt8](repeating: 0, count: 32_768)
-        while shouldStop() == false {
-            var item = pollfd(fd: source, events: Int16(POLLIN), revents: 0)
-            let ready = poll(&item, 1, 1000)
-            if ready < 0 {
-                if errno == EINTR { continue }
-                break
-            }
-            if ready == 0 {
-                // Idle bound shared by both directions: a tunnel neither
-                // side speaks on for an hour is closed instead of holding
-                // descriptors forever.
-                if activity.withLock({ Date().timeIntervalSince($0) }) >= 3600 { break }
-                continue
-            }
-            activity.withLock { $0 = Date() }
-            if item.revents & Int16(POLLERR | POLLNVAL) != 0 { break }
-            let count = buffer.withUnsafeMutableBytes { pointer -> Int in
-                guard let base = pointer.baseAddress else { return -1 }
-                return recv(source, base, pointer.count, 0)
-            }
-            if count <= 0 { break }
-            if let admit, admit(count) == false { break }
-            if writeAll(destination, bytes: Array(buffer[..<count])) == false { break }
-            if item.revents & Int16(POLLHUP) != 0 { break }
-        }
-        shutdown(source, Int32(SHUT_RD))
-        shutdown(destination, Int32(SHUT_WR))
-    }
-
     @discardableResult
     private static func writeAll(_ fd: Int32, bytes: [UInt8]) -> Bool {
         // On Darwin too: suppressSIGPIPE is refused on a socket whose peer
@@ -1670,46 +1643,6 @@ private final class ProposalAnswer: Sendable {
     func take(waiting seconds: TimeInterval) -> String? {
         guard ready.wait(timeout: .now() + seconds) == .success else { return nil }
         return state.withLock { $0.id }
-    }
-}
-
-/// Caps how many host lookups may be outstanding at once. A lookup that
-/// outlives the proxy's deadline still holds its slot until `getaddrinfo`
-/// returns; once the budget is spent, new requests deny `dns-failed`
-/// without resolving. Each proxy owns a `perProxyLimit` budget whose
-/// `parent` is `processCeiling`, so a runtime that hangs its own lookups
-/// exhausts only its own slots while total blocked threads stay bounded.
-final class EgressResolverBudget: Sendable {
-    static let perProxyLimit = 32
-    static let processCeiling = EgressResolverBudget(limit: 128)
-
-    let limit: Int
-    /// Also charged on every acquire; nil for a root budget.
-    let parent: EgressResolverBudget?
-    private let inFlight = Mutex(0)
-
-    init(limit: Int, parent: EgressResolverBudget? = nil) {
-        self.limit = limit
-        self.parent = parent
-    }
-
-    func acquire() -> Bool {
-        let local = inFlight.withLock { count in
-            guard count < limit else { return false }
-            count += 1
-            return true
-        }
-        guard local else { return false }
-        guard parent?.acquire() ?? true else {
-            inFlight.withLock { $0 -= 1 }
-            return false
-        }
-        return true
-    }
-
-    func release() {
-        inFlight.withLock { $0 -= 1 }
-        parent?.release()
     }
 }
 

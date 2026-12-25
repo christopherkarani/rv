@@ -31,7 +31,8 @@ not an error to work around.
   whose `schema` is `rv.egress.denied.v1`. Read these fields:
   - `reason`: `denied-policy` (the policy does not allow this host),
     `dial-failed` (rv could not reach it), `denied-credential` (use the proxy
-    URL rv gave you unchanged), `malformed` or `header-too-large`.
+    URL rv gave you unchanged), `malformed`, `header-too-large` or
+    `too-many-connections` (HTTP 503: close some connections and try again).
   - `host` and `port`: the destination that was refused.
   - `message`: one sentence you can quote to the human.
   - `next_step`: the exact command the human runs on the host. When a

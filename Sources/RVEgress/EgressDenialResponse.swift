@@ -65,6 +65,8 @@ struct EgressDenialResponse: Sendable, Equatable {
             return .deniedCredential
         case .budgetSpent:
             return .budgetSpent
+        case .tooManyConnections:
+            return .tooManyConnections
         }
     }
 
@@ -87,9 +89,15 @@ struct EgressDenialResponse: Sendable, Equatable {
     }
 
     var statusLine: String {
-        reason == .deniedCredential
-            ? "HTTP/1.1 407 Proxy Authentication Required"
-            : "HTTP/1.1 403 Forbidden"
+        switch reason {
+        case .deniedCredential:
+            return "HTTP/1.1 407 Proxy Authentication Required"
+        case .tooManyConnections:
+            return "HTTP/1.1 503 Service Unavailable"
+        case .headerTooLarge, .deniedPolicy, .malformed, .dnsFailed, .addressFiltered, .dialFailed,
+            .binaryMismatch, .unattributedPeer, .sniMismatch, .budgetSpent:
+            return "HTTP/1.1 403 Forbidden"
+        }
     }
 
     /// One sentence for the agent to relay. Constant per wire reason.
@@ -111,6 +119,8 @@ struct EgressDenialResponse: Sendable, Equatable {
             return "rv's egress proxy requires this runtime's proxy credential; use the proxy URL rv provided unchanged."
         case .budgetSpent:
             return "rv refused this model call: today's budget is spent. Only the user can raise it, in their own terminal."
+        case .tooManyConnections:
+            return "rv's egress proxy already has as many connections open as it allows; close some and try again."
         }
     }
 
@@ -123,7 +133,7 @@ struct EgressDenialResponse: Sendable, Equatable {
         case .deniedPolicy, .binaryMismatch, .unattributedPeer, .sniMismatch,
             .dnsFailed, .addressFiltered, .dialFailed, .deniedCredential:
             return "rv egress denials"
-        case .headerTooLarge, .malformed:
+        case .headerTooLarge, .malformed, .tooManyConnections:
             return nil
         case .budgetSpent:
             return "rv usage +10 today"
@@ -137,6 +147,8 @@ struct EgressDenialResponse: Sendable, Equatable {
             return "destination_unavailable"
         case .headerTooLarge, .malformed:
             return "http_request_error"
+        case .tooManyConnections:
+            return "connection_limit_reached"
         case .deniedPolicy, .binaryMismatch, .unattributedPeer, .sniMismatch, .deniedCredential, .budgetSpent:
             return "http_request_denied"
         }
