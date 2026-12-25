@@ -325,7 +325,7 @@ fn keeps_in_another_process() {
     let Some(home) = std::env::var_os("RV_TEST_HOME") else { return };
     let home = Path::new(&home);
     let keeper = rv_undo::Keeper::at(home.join(".rv2/undo"));
-    let losses = [Loss::Paths(vec![home.join("project/many")])];
+    let losses = vec![Loss::Paths(vec![home.join("project/many")])].into();
     let id = rv_core::new_id(jiff::Timestamp::now());
     keeper.keep(&id, Host::Claude, "rm -rf many", &losses, Budget::default()).unwrap();
 }

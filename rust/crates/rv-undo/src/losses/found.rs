@@ -43,6 +43,29 @@ pub(super) fn commands(run: &Run, here: &Here<'_>) -> Vec<(Option<Vec<Word>>, Ve
     found
 }
 
+/// Whether a search deletes in a folder rv cannot name, or finds with a
+/// program whose patterns rv does not read.
+pub(super) fn deletes_unnamed(run: &Run, here: &Here<'_>) -> bool {
+    let is_rm = |w: &Word| matches!(w.text.rsplit('/').next(), Some("rm" | "unlink" | "srm"));
+    let words = run.args();
+    let runs_rm = words
+        .windows(2)
+        .any(|two| matches!(two, [runs, rm] if RUNS.contains(&runs.text.as_str()) && is_rm(rm)));
+    if !runs_rm && !words.iter().any(|w| w.text == "-delete") {
+        return false;
+    }
+    !matches!(run.program(), "find" | "gfind")
+        || folders(words).0.iter().any(|folder| here.is_unnamed(folder))
+        || (folders(words).0.is_empty() && here.dir.is_none())
+}
+
+/// The folders a `find` starts from, and its tests.
+fn folders(words: &[Word]) -> (&[Word], &[Word]) {
+    let skip = words.iter().take_while(|w| matches!(&*w.text, "-H" | "-L" | "-P" | "-E")).count();
+    let words = words.get(skip..).unwrap_or(&[]);
+    words.split_at(words.iter().take_while(|w| !w.text.starts_with(['-', '(', '!'])).count())
+}
+
 /// The files a command prints the names of, for `… | xargs rm`: what `find`
 /// finds, or what `ls` was given. Empty when rv cannot tell.
 pub(super) fn names(run: &Run, here: &Here<'_>) -> Vec<PathBuf> {
@@ -54,11 +77,7 @@ pub(super) fn names(run: &Run, here: &Here<'_>) -> Vec<PathBuf> {
 }
 
 fn find(words: &[Word], here: &Here<'_>) -> Vec<PathBuf> {
-    let skip = words.iter().take_while(|w| matches!(&*w.text, "-H" | "-L" | "-P" | "-E")).count();
-    let words = words.get(skip..).unwrap_or(&[]);
-    let test = |w: &&Word| !w.text.starts_with(['-', '(', '!']);
-    let folders = words.iter().take_while(test).count();
-    let (folders, tests) = words.split_at(folders);
+    let (folders, tests) = folders(words);
     let folders =
         if folders.is_empty() { here.all([&Word::plain(".")]) } else { here.all(folders) };
     let depth = tests.iter().position(|w| w.text == "-maxdepth").and_then(|at| tests.get(at + 1));

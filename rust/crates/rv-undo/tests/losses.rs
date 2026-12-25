@@ -4,9 +4,13 @@
 
 use std::path::{Path, PathBuf};
 
-use rv_undo::{Folders, List, Loss, Target, Unknown, losses};
+use rv_undo::{Folders, List, Loss, Losses, Target, Unknown, losses};
 
 fn read(command: &str) -> Vec<Loss> {
+    read_all(command).named
+}
+
+fn read_all(command: &str) -> Losses {
     let reading = rv_shell::read(command, &rv_shell::Limits::default());
     let start = Path::new("/repo");
     let known = Folders { start, home: Path::new("/home/me"), project: Some(start) };
@@ -344,5 +348,50 @@ fn names_that_git_forgets_are_found() {
             .flatten()
             .collect();
         assert_eq!(got, names, "{command}: {found:?}");
+    }
+}
+
+#[test]
+fn a_delete_without_a_name_is_told() {
+    for command in [
+        r#"rm -rf "$OUT""#,
+        r#"rm -rf build "$OUT/x""#,
+        r#"rm -rf "build/$ARCH""#,
+        "rm -rf $(cat list)",
+        "cat list | xargs rm -rf",
+        "xargs rm -f < list",
+        "fd -e log | xargs rm",
+        "fd -e log -x rm",
+        r#"find "$OUT" -name '*.o' -delete"#,
+        r#"find "$OUT" -type f -exec rm {} +"#,
+        r#"cd "$OUT" && rm -rf dist"#,
+        r#"cd "$OUT" && find . -name '*.o' -delete"#,
+        r#"while read f; do rm "$f"; done < list"#,
+        r#"for p in $(ls packages); do rm -rf "packages/$p/dist"; done"#,
+    ] {
+        assert!(read_all(command).has_unnamed, "{command}");
+    }
+    for command in [
+        "rm -rf build",
+        r#"D=build; rm -rf "$D""#,
+        r#"sh -c 'rm -rf "$1"' _ x"#,
+        r#"D=$(mktemp -d); rm -rf "$D""#,
+        r#"rm -rf "$TMPDIR/$X" "/tmp/build-$USER""#,
+        r#"rm -rf "$HOME/x" ~/y"#,
+        "rm -rf ./*",
+        "ls *.log | xargs rm",
+        "echo a b | xargs rm",
+        "find . -name '*.orig' -print0 | xargs -0 rm -f",
+        "find . -name '*.orig' -delete",
+        "find . -type d -empty -delete",
+        "find build -type f -exec rm {} +",
+        "for f in *.txt; do rm \"$f\"; done",
+        r#"cat "$OUT""#,
+        r#"find "$OUT" -name '*.o'"#,
+        r#"find "$OUT" -name '*.o' -exec cat {} +"#,
+        "rm",
+        "git rm --cached a",
+    ] {
+        assert!(!read_all(command).has_unnamed, "{command}");
     }
 }

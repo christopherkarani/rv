@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use rv_core::{Error, Paths, Result, Stop, Unread};
-use rv_log::{Entry, Event, Log};
+use rv_log::{Entry, Event, Log, NotKept};
 use rv_undo::{Copy, Keeper};
 
 use super::{off, undo};
@@ -16,7 +16,7 @@ use crate::look::{
 use crate::person;
 
 /// How far back a screen looks at most, in entries.
-const MOST_READ: usize = 5_000;
+pub(super) const MOST_READ: usize = 5_000;
 
 /// What to show.
 #[derive(Debug, Clone, Copy)]
@@ -135,10 +135,12 @@ pub(super) const fn was_stopped(entry: &Entry) -> bool {
     matches!(entry.event, Event::Judged { stopped: true, .. })
 }
 
-/// Whether it was let through and nothing had to be kept for it.
+/// Whether it was let through and there is nothing to say about a copy.
 const fn is_quiet(entry: &Entry) -> bool {
     match &entry.event {
-        Event::Judged { stopped, kept, .. } => !*stopped && kept.is_none(),
+        Event::Judged { stopped, kept, not_kept, .. } => {
+            !*stopped && kept.is_none() && not_kept.is_none()
+        }
         Event::KeyUsed { .. } => true,
         Event::Served { failed, .. } => !*failed,
         Event::BroughtHome { .. } => false,
@@ -280,6 +282,7 @@ impl Screen<'_> {
                     None => (Mark::Nothing, "copy gone".to_owned()),
                 }
             }
+            Event::Judged { not_kept: Some(_), .. } => (Mark::Partly, "no copy".to_owned()),
             _ => (Mark::Nothing, String::new()),
         };
         let id = if has_id { format!("{}  ", short_id(&entry.id)) } else { String::new() };
@@ -395,13 +398,21 @@ fn explain(entry: &Entry, paths: &Paths) -> Result<ExitCode> {
             }
             look::next("Every stop", "rv log --stopped");
         }
-        Event::Judged { kind, what, unread, kept, .. } => {
+        Event::Judged { kind, what, unread, kept, not_kept, .. } => {
             head.verdict(Tone::Green, "RAN").print();
             let what = if kind == "shell" { what } else { &says };
             look::command(what).iter().for_each(|line| look::point(&look::bold(line)));
             look::blank();
             ran_because(unread);
-            kept_copy(kept.as_deref(), paths);
+            if let Some(why) = not_kept {
+                look::told("Kept", no_copy(*why), Some(Tone::Amber));
+                match why {
+                    NotKept::Unnamed => look::next("Everything agents did", "rv log"),
+                    NotKept::Failed => look::next("Find out why", "rv doctor"),
+                }
+            } else {
+                kept_copy(kept.as_deref(), paths);
+            }
         }
         Event::KeyUsed { request, status, .. } => {
             head.verdict(Tone::Green, "KEY USED").print();
@@ -475,6 +486,16 @@ const fn not_read(unread: Unread) -> &'static str {
         Unread::BadSyntax => "The shell text is broken, so rv judged it piece by piece.",
         Unread::ProgramName => "A program's name is only known once it runs.",
         Unread::Program => "It runs a script, and rv does not look into scripts.",
+    }
+}
+
+/// Why there is no copy of what a command deleted.
+pub(super) const fn no_copy(why: NotKept) -> &'static str {
+    match why {
+        NotKept::Unnamed => {
+            "No copy. The name of what it deletes was only known once the command ran."
+        }
+        NotKept::Failed => "No copy. rv could not write one.",
     }
 }
 

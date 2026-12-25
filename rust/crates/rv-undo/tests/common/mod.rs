@@ -16,7 +16,7 @@ use std::process::{Command, Output};
 
 use jiff::Timestamp;
 use rv_core::{Host, new_id};
-use rv_undo::{Budget, Copy, Folders, Keeper, Loss, PutBack, losses};
+use rv_undo::{Budget, Copy, Folders, Keeper, Losses, PutBack, losses};
 
 /// A name that is hard to handle. A Mac's disk takes only text.
 pub const ODD: &[u8] =
@@ -123,7 +123,7 @@ impl World {
         String::from_utf8_lossy(&done.stdout).into_owned()
     }
 
-    pub fn losses(&self, folder: &Path, command: &str) -> Vec<Loss> {
+    pub fn losses(&self, folder: &Path, command: &str) -> Losses {
         let reading = rv_shell::read(command, &rv_shell::Limits::default());
         let known = Folders { start: folder, home: &self.home, project: Some(&self.project) };
         losses(&reading, &known)

@@ -265,7 +265,9 @@ process end with the log written, took 1.7 ms.
 
 1. `losses()` reads the same parsed command and lists what it takes away:
    paths, uncommitted changes, a branch or stash. It never looks at the disk. A
-   target rv cannot name (`rm -rf "$DIR"`) is not listed, and the command runs.
+   target rv cannot name (`rm -rf "$DIR"`) cannot be kept, and the command runs.
+   The log line then says that there is no copy, and why; so do `rv why` and
+   `rv undo`, which does not put an older copy back in its place unasked.
 2. The keeper copies those things into `~/.rv2/undo/<id>/`. On APFS, Btrfs and
    XFS this is a clone, which takes no space and almost no time. Elsewhere it is
    a real copy.

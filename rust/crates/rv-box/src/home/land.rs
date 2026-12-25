@@ -158,7 +158,8 @@ impl Homecoming {
         }
 
         let keeper = landing.keeper.clone().started_in(&copy.project);
-        let kept = keeper.keep(id, landing.host, landing.command, &losses, Budget::unlimited())?;
+        let (host, command, budget) = (landing.host, landing.command, Budget::unlimited());
+        let kept = keeper.keep(id, host, command, &losses.into(), budget)?;
         check(copy, &staged, kept.as_ref())?;
         landed.kept = kept.map(|kept| kept.id);
         let done = match commits {

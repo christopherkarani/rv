@@ -11,7 +11,7 @@ use rv_core::{Error, Host, Result};
 
 use crate::keep::Keeping;
 use crate::put::Putter;
-use crate::{Budget, Copy, Loss, PutBack, git};
+use crate::{Budget, Copy, Losses, PutBack, git};
 
 /// Written last. A copy without it is unfinished.
 const RECORD: &str = "copy.json";
@@ -23,6 +23,9 @@ pub struct Keeper {
     pub(crate) home: Option<PathBuf>,
     start: Option<PathBuf>,
 }
+
+const UNNAMED: &str =
+    "Something else it deletes was not kept: its name was only known once the command ran.";
 
 impl Keeper {
     /// Total space all copies may take. The oldest go first.
@@ -62,7 +65,8 @@ impl Keeper {
 
     /// Copies what `losses` names, before the command runs. `None` when
     /// nothing was there to lose. Uses file-system clones where it can
-    /// (APFS, Btrfs, XFS) and plain copies inside `budget` elsewhere.
+    /// (APFS, Btrfs, XFS) and plain copies inside `budget` elsewhere. A copy
+    /// says when the command deletes something else too that had no name.
     ///
     /// # Errors
     ///
@@ -73,10 +77,10 @@ impl Keeper {
         id: &str,
         host: Host,
         command: &str,
-        losses: &[Loss],
+        losses: &Losses,
         budget: Budget,
     ) -> Result<Option<Copy>> {
-        if losses.is_empty() {
+        if losses.named.is_empty() {
             return Ok(None);
         }
         self.make_folder()?;
@@ -85,8 +89,11 @@ impl Keeper {
         let start = self.start.as_deref().and_then(|s| s.canonicalize().ok());
         let project = start.as_deref().and_then(git::find).and_then(|place| place.top).or(start);
         keeping.project.clone_from(&project);
-        let kept =
-            losses.iter().try_for_each(|loss| keeping.loss(loss)).and_then(|()| keeping.rest());
+        let mut each = losses.named.iter();
+        let kept = each.try_for_each(|loss| keeping.loss(loss)).and_then(|()| keeping.rest());
+        if losses.has_unnamed && !keeping.is_empty() {
+            keeping.missing.say(UNNAMED.to_owned());
+        }
         let copy = Copy {
             id: id.to_owned(),
             at: Timestamp::now(),

@@ -18,7 +18,7 @@ use rv_core::{CallKind, Config, Host, Judgement, Paths, Stop, ToolCall, Verdict}
 use rv_guard::{Around, DEADLINE, judge_in_time};
 use rv_hooks::wiring::is_proof;
 use rv_hooks::{Codec, Reply, Request, codec};
-use rv_log::{Entry, Event, Log, new_id};
+use rv_log::{Entry, Event, Log, NotKept, new_id};
 use rv_undo::{Budget, Folders, Keeper, losses};
 
 use crate::analytics;
@@ -131,7 +131,7 @@ pub(crate) fn around(call: &ToolCall, paths: Option<&Paths>) -> Around {
 }
 
 /// The nearest folder at or above `from` that holds `.git`.
-fn project(from: &Path) -> Option<PathBuf> {
+pub(crate) fn project(from: &Path) -> Option<PathBuf> {
     from.ancestors().find(|folder| folder.join(".git").exists()).map(Path::to_owned)
 }
 
@@ -148,9 +148,9 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) {
         }
         CallKind::Other(_) => return,
     };
-    let (kept, stop) = match &judgement.verdict {
+    let ((kept, not_kept), stop) = match &judgement.verdict {
         Verdict::Run => (keep(call, &id, &what, paths), None),
-        Verdict::Stop(stop) => (None, Some(stop.clone())),
+        Verdict::Stop(stop) => ((None, None), Some(stop.clone())),
     };
     let entry = Entry {
         id,
@@ -165,6 +165,7 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) {
             stop,
             unread: judgement.unread.clone(),
             kept,
+            not_kept,
             micros,
         },
     };
@@ -187,19 +188,28 @@ fn shown(text: &str) -> String {
 }
 
 /// Keeps a copy of what the command takes away. Its id is the log line's.
-fn keep(call: &ToolCall, id: &str, shown: &str, paths: &Paths) -> Option<String> {
-    let CallKind::Shell(text) = &call.kind else { return None };
-    let start = call.cwd.as_deref()?;
+/// Without one, why there is none when it deletes something, so that nobody
+/// counts on `rv undo` for it.
+fn keep(
+    call: &ToolCall,
+    id: &str,
+    shown: &str,
+    paths: &Paths,
+) -> (Option<String>, Option<NotKept>) {
+    let CallKind::Shell(text) = &call.kind else { return (None, None) };
+    // Without a folder no relative name can be told.
+    let Some(start) = call.cwd.as_deref() else { return (None, None) };
     let reading = rv_guard::read(text);
     let project = project(start);
     let known = Folders { start, home: paths.home(), project: project.as_deref() };
     let losses = losses(&reading, &known);
-    if losses.is_empty() {
-        return None;
-    }
     let keeper = Keeper::at(paths.undo()).with_home(paths.home()).started_in(start);
-    let copy = keeper.keep(id, call.host, shown, &losses, Budget::default()).ok()??;
-    Some(copy.id)
+    match keeper.keep(id, call.host, shown, &losses, Budget::default()) {
+        // The copy itself says what else had no name.
+        Ok(Some(copy)) => (Some(copy.id), None),
+        Ok(None) => (None, losses.has_unnamed.then_some(NotKept::Unnamed)),
+        Err(_) => (None, Some(NotKept::Failed)),
+    }
 }
 
 fn unreadable() -> Stop {

@@ -38,6 +38,16 @@ pub struct Entry {
     pub event: Event,
 }
 
+/// Why there is no copy of something that a command deletes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotKept {
+    /// Its name is only known once the command runs: `rm -rf "$DIR"`.
+    Unnamed,
+    /// The copy could not be written.
+    Failed,
+}
+
 /// What a line records.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "kebab-case")]
@@ -59,6 +69,9 @@ pub enum Event {
         /// The copy `rv undo` can put back.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kept: Option<String>,
+        /// Why something it deletes is in no copy at all.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        not_kept: Option<NotKept>,
         /// How long the guard took.
         micros: u64,
     },
@@ -243,6 +256,7 @@ mod tests {
                 stop: None,
                 unread: Vec::new(),
                 kept: None,
+                not_kept: None,
                 micros: 900,
             },
         }

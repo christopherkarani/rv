@@ -247,6 +247,7 @@ fn judged_again(one: Stopped, host: Host, config: &Config, until: Instant) -> Ev
         stop,
         unread: judgement.unread,
         kept: None,
+        not_kept: None,
         micros: 0,
     }
 }

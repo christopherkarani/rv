@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 
 pub use files::copy_file;
 pub use keeper::Keeper;
-pub use losses::{Folders, losses};
+pub use losses::{Folders, Losses, losses};
 
 /// Something a command would take away.
 ///

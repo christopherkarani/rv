@@ -225,7 +225,7 @@ fn files_outside_the_project_are_kept_and_temporary_ones_are_not() {
 
     let passing = tempfile::Builder::new().prefix("rv-undo").tempdir_in("/tmp").unwrap();
     std::fs::write(passing.path().join("out.txt"), "out").unwrap();
-    let losses = [Loss::Paths(vec![passing.path().join("out.txt")])];
+    let losses = vec![Loss::Paths(vec![passing.path().join("out.txt")])].into();
     let keeper = Keeper::at(world.home.join(".rv2/undo"));
     // The agent works elsewhere.
     let elsewhere = keeper.clone().started_in(&world.project);

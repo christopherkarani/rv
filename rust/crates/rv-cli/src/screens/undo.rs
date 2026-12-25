@@ -6,11 +6,14 @@ use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
 use rv_core::{Paths, Result};
+use rv_log::{Entry, Event, Log, NotKept};
 use rv_undo::{Copy, Keeper, KeptFile, KeptReference, Kind, PutBack};
 
+use super::log;
+use crate::hook::project;
 use crate::look::{
-    self, Key, List, Mark, Row, Stage, agent, ago, beside, count, green, grey, pad, plain, red,
-    sentence, short_id,
+    self, Key, List, Mark, Row, Stage, Tone, agent, ago, beside, count, green, grey, pad, plain,
+    red, sentence, short_id,
 };
 use crate::person;
 
@@ -44,8 +47,60 @@ pub(super) fn show(id: Option<&str>, list: bool, paths: &Paths) -> Result<ExitCo
         return choose(&keeper, &copies, list, paths);
     }
     match waiting_here(&copies).next().or_else(|| last_undo(&copies)) {
-        Some(copy) => put_back(&keeper, copy, paths),
-        None => nothing_here(&copies, paths),
+        Some(copy) => match Lost::newest(&copies, false, paths) {
+            Some(lost) => Ok(lost.is_newer_than(copy, paths)),
+            None => put_back(&keeper, copy, paths),
+        },
+        None => nothing_here(&copies, false, paths),
+    }
+}
+
+/// A command that deleted something, and there is no copy of it.
+struct Lost {
+    entry: Entry,
+    why: NotKept,
+}
+
+impl Lost {
+    /// The newest one from here, or from anywhere, when it ran after
+    /// everything that has a copy. An undo since then has one too.
+    fn newest(copies: &[Copy], all: bool, paths: &Paths) -> Option<Self> {
+        let here = here();
+        let is_here = |project: Option<&Path>| all || is_from(project, here.as_deref());
+        let since = copies.iter().find(|copy| is_here(copy.project.as_deref())).map(|c| c.at);
+        let entries = Log::at(paths.log()).entries().ok()?.take(log::MOST_READ);
+        entries
+            .map_while(rv_core::Result::ok)
+            .take_while(|entry| since.is_none_or(|since| entry.at > since))
+            .find_map(|entry| {
+                let Event::Judged { not_kept: Some(why), .. } = entry.event else { return None };
+                let from = entry.cwd.as_deref();
+                let project = from.map(|from| project(from).unwrap_or_else(|| from.to_owned()));
+                is_here(project.as_deref()).then_some(Self { entry, why })
+            })
+    }
+
+    /// `rm -rf "$OUT", 2m ago`
+    fn title(&self, paths: &Paths) -> String {
+        let says = log::says(&self.entry.event, paths.home());
+        format!("{says}, {}", ago(self.entry.at, Timestamp::now()))
+    }
+
+    /// The command stands above what can come back.
+    fn show(&self, paths: &Paths) {
+        let what = log::says(&self.entry.event, paths.home());
+        let when = ago(self.entry.at, Timestamp::now());
+        look::bar(Tone::Amber, &what, &when, log::no_copy(self.why));
+        look::blank();
+    }
+
+    /// Nobody picked, and what would come back is not what the newest command
+    /// deleted.
+    fn is_newer_than(&self, copy: &Copy, paths: &Paths) -> ExitCode {
+        look::result(Mark::Partly, "The newest command here has no copy", "");
+        look::detail(&format!("{}. {}", self.title(paths), log::no_copy(self.why)));
+        look::next("Undo the one before it", &format!("rv undo {}", short_id(&copy.id)));
+        ExitCode::FAILURE
     }
 }
 
@@ -59,7 +114,7 @@ pub(super) fn put_one_back(id: &str, paths: &Paths) -> Result<ExitCode> {
 /// The commands from this folder that were not undone yet, newest first.
 fn waiting_here(copies: &[Copy]) -> impl Iterator<Item = &Copy> {
     let here = here();
-    waiting(copies).filter(move |copy| is_from(copy, here.as_deref()))
+    waiting(copies).filter(move |copy| is_from(copy.project.as_deref(), here.as_deref()))
 }
 
 /// The commands that took something away that is still in a copy.
@@ -77,7 +132,8 @@ fn last_undo(copies: &[Copy]) -> Option<&Copy> {
     let last = copies.first().filter(|copy| copy.undoes.is_some() && copy.put_back.is_none())?;
     let only_brings = last.brings_back() && last.files.iter().all(|f| f.kind != Kind::Nothing);
     let is_fresh = Timestamp::now().duration_since(last.at) < JUST_MADE;
-    (only_brings && is_fresh && is_from(last, here().as_deref())).then_some(last)
+    let is_here = is_from(last.project.as_deref(), here().as_deref());
+    (only_brings && is_fresh && is_here).then_some(last)
 }
 
 /// The folder this runs in. It may be what was deleted; the shell still knows
@@ -86,16 +142,19 @@ fn here() -> Option<PathBuf> {
     std::env::current_dir().ok().or_else(|| std::env::var_os("PWD").map(PathBuf::from))
 }
 
-fn is_from(copy: &Copy, here: Option<&Path>) -> bool {
-    match (here, copy.project.as_deref()) {
+fn is_from(project: Option<&Path>, here: Option<&Path>) -> bool {
+    match (here, project) {
         (Some(here), Some(project)) => here.starts_with(project) || project.starts_with(here),
         _ => false,
     }
 }
 
-fn nothing_here(copies: &[Copy], paths: &Paths) -> Result<ExitCode> {
+fn nothing_here(copies: &[Copy], all: bool, paths: &Paths) -> Result<ExitCode> {
     look::result(Mark::Off, "Nothing to undo here", "");
-    if let Some(other) = waiting(copies).next() {
+    if let Some(lost) = Lost::newest(copies, all, paths) {
+        look::detail(&format!("The newest command here has no copy: {}", lost.title(paths)));
+        look::next("Why", &format!("rv why {}", short_id(&lost.entry.id)));
+    } else if let Some(other) = waiting(copies).next() {
         let from = other.project.as_deref().map(|p| look::place(p, paths.home()));
         let from = from.map(|from| format!(" from {from}")).unwrap_or_default();
         let ran = ago(other.at, Timestamp::now());
@@ -118,7 +177,8 @@ fn choose(keeper: &Keeper, copies: &[Copy], all: bool, paths: &Paths) -> Result<
     let offers = |copy: &&Copy| {
         // An undo can be undone, also when that only takes files away again.
         let does_something = copy.brings_back() || copy.undoes.is_some();
-        does_something && (all || (copy.put_back.is_none() && is_from(copy, here.as_deref())))
+        let is_here = || is_from(copy.project.as_deref(), here.as_deref());
+        does_something && (all || (copy.put_back.is_none() && is_here()))
     };
     let is_open = person::is_here();
     let offered: Vec<&Copy> = copies
@@ -130,7 +190,10 @@ fn choose(keeper: &Keeper, copies: &[Copy], all: bool, paths: &Paths) -> Result<
     let place = here.as_deref().map(|here| look::place(here, paths.home())).unwrap_or_default();
     look::header("undo", if all { "every folder" } else { &place });
     if offered.is_empty() {
-        return nothing_here(copies, paths);
+        return nothing_here(copies, all, paths);
+    }
+    if let Some(lost) = Lost::newest(copies, all, paths) {
+        lost.show(paths);
     }
     if !is_open {
         print(&offered, paths);

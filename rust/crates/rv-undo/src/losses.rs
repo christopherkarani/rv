@@ -23,15 +23,32 @@ pub struct Folders<'a> {
     pub project: Option<&'a Path>,
 }
 
+/// What a command would take away, as far as its words tell.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Losses {
+    /// What it names.
+    pub named: Vec<Loss>,
+    /// It deletes something too that has no name before it runs:
+    /// `rm -rf "$DIR"`, `… | xargs rm`.
+    pub has_unnamed: bool,
+}
+
+impl From<Vec<Loss>> for Losses {
+    fn from(named: Vec<Loss>) -> Self {
+        Self { named, has_unnamed: false }
+    }
+}
+
 /// The losses in a command, found from its words alone. Nothing here looks at
 /// the disk; the keeper finds out what exists. A loss named for nothing costs
 /// a look at the disk, so where a word may be a file, it is listed.
 ///
-/// A target rv cannot name (`rm -rf "$DIR"`) is not listed: there is nothing
-/// to copy, and the command runs.
+/// A target rv cannot name is not listed: there is nothing to copy, and the
+/// command runs.
 #[must_use]
-pub fn losses(reading: &Reading, known: &Folders<'_>) -> Vec<Loss> {
+pub fn losses(reading: &Reading, known: &Folders<'_>) -> Losses {
     let mut found = Vec::new();
+    let mut has_unnamed = false;
     let own = not_read_twice(&reading.runs);
     for (at, run) in reading.runs.iter().enumerate() {
         if own.get(at) == Some(&false) || run.is_elsewhere() {
@@ -41,7 +58,8 @@ pub fn losses(reading: &Reading, known: &Folders<'_>) -> Vec<Loss> {
         let piped = before.filter(|_| run.joint == Joint::Pipe);
         let here = Here { dir: known.folder(run.dir.as_deref()), known };
         let earlier = reading.runs.get(..at).unwrap_or(&[]);
-        let mut finder = Finder { here, run, piped, earlier, found: &mut found };
+        let (found, has_unnamed) = (&mut found, &mut has_unnamed);
+        let mut finder = Finder { here, run, piped, earlier, found, has_unnamed };
         finder.redirects();
         finder.program(run.program(), run.args());
     }
@@ -52,7 +70,7 @@ pub fn losses(reading: &Reading, known: &Folders<'_>) -> Vec<Loss> {
             once.push(loss);
         }
     }
-    once
+    Losses { named: once, has_unnamed }
 }
 
 /// Marks the commands that another entry also stands for. The reader lists
@@ -110,6 +128,18 @@ impl Folders<'_> {
     }
 }
 
+/// Where a name that is not known in full is still no loss.
+const ELSEWHERE: [&str; 8] = [
+    TEMP,
+    "/dev/",
+    "/proc/",
+    "/tmp/",
+    "/private/tmp/",
+    "/var/tmp/",
+    "/var/folders/",
+    "/private/var/folders/",
+];
+
 /// Where relative names start.
 struct Here<'a> {
     dir: Option<PathBuf>,
@@ -141,6 +171,18 @@ impl Here<'_> {
         if text.starts_with('/') { Some(text.into()) } else { Some(self.dir.as_ref()?.join(text)) }
     }
 
+    /// Whether a word is a file whose name only the shell will know. Not one in
+    /// a folder for temporary files, which no copy would hold, and not what
+    /// a pipe or a search hands over: `found` knows more about that.
+    fn is_unnamed(&self, word: &Word) -> bool {
+        let text = word.text.as_str();
+        let is_nothing = text.is_empty()
+            || text.ends_with("/…")
+            || text.starts_with("$…")
+            || ELSEWHERE.iter().any(|start| text.starts_with(start));
+        !is_nothing && self.place(word).is_none()
+    }
+
     /// A source of a copy: with a `/` at its end when its contents may be what
     /// is copied.
     fn source(&self, word: &Word) -> Option<PathBuf> {
@@ -164,6 +206,7 @@ struct Finder<'a, 'f> {
     /// The commands in front of this one.
     earlier: &'a [Run],
     found: &'f mut Vec<Loss>,
+    has_unnamed: &'f mut bool,
 }
 
 impl Finder<'_, '_> {
@@ -201,11 +244,13 @@ impl Finder<'_, '_> {
                 let mut args = parse(words, "", &[]);
                 // `rm` refuses these.
                 args.plain.retain(|w| name != "rm" || !is_dots(w.text.trim_end_matches('/')));
+                *self.has_unnamed |= args.plain.iter().any(|word| self.here.is_unnamed(word));
                 let mut paths = self.here.all(args.plain);
                 if self.run.under.iter().any(|w| w == "xargs") {
                     paths.extend(
                         self.piped.map(|p| found::names(p, &self.here)).unwrap_or_default(),
                     );
+                    *self.has_unnamed |= paths.is_empty();
                 }
                 self.deleted(paths);
             }
@@ -265,6 +310,7 @@ impl Finder<'_, '_> {
             "apply_patch" | "applypatch" => self.apply_patch(words),
             "sqlite3" => self.sqlite(words),
             "find" | "fd" | "fdfind" => {
+                *self.has_unnamed |= found::deletes_unnamed(self.run, &self.here);
                 for (words, names) in found::commands(self.run, &self.here) {
                     let Some(words) = words else {
                         self.deleted(names);
