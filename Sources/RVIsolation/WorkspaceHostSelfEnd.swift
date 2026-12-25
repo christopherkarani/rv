@@ -185,7 +185,9 @@ enum WorkspaceHostSelfEnd {
         case .applyFailed(let path, _):
             log.append(stuck(project, "rv could not copy \(path)"))
         case .closeRefused(let refusal, _):
-            log.append(stuck(project, refusal.reason))
+            var record = stuck(project, refusal.reason)
+            if supervisor.isOver { record.keptIn = refusal.retainedImage }
+            log.append(record)
             if supervisor.isOver {
                 server.retire(excluding: nil, notify: false)
                 return .closed

@@ -89,7 +89,7 @@ extension SetupRun {
             screen.boxesStarting(homing.count)
             #endif
             for folder in homing {
-                if let why = bringHome(folder, home: env.home, configDirectory: config) {
+                if let why = bringHome(folder, env: env) {
                     #if os(macOS)
                     screen.parkedStuck(folder.folder, why: why, home: home)
                     #else
@@ -208,30 +208,25 @@ extension SetupRun {
 
     /// Brings one parked folder or unclosed box home. nil when it is home;
     /// otherwise why it can't come home (nothing else has been touched).
-    static func bringHome(_ folder: UninstallParked, home homeDirectory: HomeDirectory, configDirectory: URL) -> String? {
-        let home = homeDirectory.rawValue
+    static func bringHome(_ folder: UninstallParked, env: SetupEnvironment) -> String? {
+        if folder.kind == .box {
+            // One rv doesn't list by now has closed, unless it is still there.
+            return UninstallBoxes.close(folder.folder, home: env.home)
+                ?? (env.parked().contains(folder) ? "its box is still open" : nil)
+        }
 #if os(macOS)
+        let home = env.home.rawValue
         switch folder.kind {
-        case .box:
-            let now = Date()
-            guard let box = BoxRun.listings(home: homeDirectory)
-                .first(where: { $0.project == folder.folder })
-            else { return nil }
-            if case .failed(let why) = BoxCloseRun.close(box, now: now, configDirectory: configDirectory) {
-                return "its box didn't close (\(why))"
-            }
-            return nil
         case .saved(let original):
             return WorkspaceHosts.putBack(saved: folder.folder, original: original, home: home)
                 ? nil : "something is at \(SetupScreenWords.tilde(original, home: home)) now"
         case .stuck(let original):
             return "\(SetupScreenWords.tilde(original, home: home)) is there now"
-        case .unknown:
+        case .box, .unknown:
             return nil
         }
 #else
-        guard folder.kind == .box else { return nil }
-        return UninstallBoxes.settle(folder.folder)
+        return nil
 #endif
     }
 

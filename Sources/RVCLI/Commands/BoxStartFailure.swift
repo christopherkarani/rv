@@ -27,7 +27,7 @@ enum BoxStartFailure {
     /// The trust-pin refusal (v4 Contained). `rv repair` does not exist
     /// yet, so the fix is `rv doctor`, which names the root-owned step.
     static let trustPin = BoxRefusal(
-        why: "Boxes can't open on this Mac: the box helper's trust pin doesn't match this rv.",
+        why: "Boxes can't open on \(SetupScreenWords.machine): the box helper's trust pin doesn't match this rv.",
         fix: "see the fix (it needs an administrator): rv doctor")
 
     /// A box helper started before the last rv update still holds the

@@ -328,6 +328,8 @@ public struct BoxLandingRecord: Codable, Equatable, Sendable {
     /// Set when rv could not end the box on its own: why. The box is still
     /// open and nothing landed.
     public var stuck: String? = nil
+    /// Where rv keeps the work of a box that closed all the same.
+    public var keptIn: String? = nil
     /// True when the last agents' edits did not all leave the VM (a failed
     /// or missing export): `files` counts what came home, the rest is still
     /// in the box and its next start keeps it.

@@ -56,7 +56,7 @@ struct BoxEndRenderTests {
             agent: "codex", record: Self.record(files: 2, held: [".git/hooks/pre-commit"], yours: ["notes.md"]),
             place: "~/rv_test", tokens: nil, memoryMiB: nil, resume: nil), ink: Self.ink)
         #expect(text.contains("◐ notes.md you changed it too · yours stays, codex's is beside it"))
-        #expect(text.contains("◐ .git/hooks/pre-commit would run on your Mac · held in rv's trash"))
+        #expect(text.contains("◐ .git/hooks/pre-commit would run on \(BoxEndRender.yourMachine) · held in rv's trash"))
         #expect(text.contains("landed in ~/rv_test · box stopped\n"))
     }
 
@@ -93,7 +93,7 @@ struct BoxEndRenderTests {
             place: "~/rv_test", tokens: nil, memoryMiB: nil, resume: nil), ink: Self.ink)
         #expect(text.contains("◐ .rv/review.md would change what rv review checks · held in rv's trash"))
         #expect(BoxEndRender.heldWhat(".rv/review.md") == "would change what rv review checks")
-        #expect(BoxEndRender.heldWhat(".envrc") == "would run on your Mac")
+        #expect(BoxEndRender.heldWhat(".envrc") == "would run on \(BoxEndRender.yourMachine)")
     }
 
     @Test("another agent still in the box: named, with its terminal and time")
@@ -137,6 +137,35 @@ struct BoxEndRenderTests {
             "  ✓ claude in ~/api ended and rv closed its box · 19:51",
             "    landed 7 files · box stopped · rv undo takes it back",
         ])
+    }
+
+    @Test("bare rv: a box that closed without landing says where its work is")
+    func bareBlockKeptWork() {
+        var record = Self.record(files: 0)
+        record.stuck = "you changed notes.md too"
+        func lines() -> [String] {
+            BoxEndRender.bareBlock(running: [], away: [record], home: "/Users/chris", ink: Self.ink)
+        }
+        #expect(lines() == [
+            "While you were away",
+            "  ◐ ~/rv_test is still open · you changed notes.md too",
+            "    look: cd there && rv box done",
+        ])
+        record.keptIn = "/Users/chris/.config/rv/boxes/ab/kept-1"
+        #expect(lines() == [
+            "While you were away",
+            "  ◐ ~/rv_test's box closed, and none of its work landed · you changed notes.md too",
+            "    it is kept in ~/.config/rv/boxes/ab/kept-1",
+        ])
+    }
+
+    @Test("a refused close: the disk image of a Mac box, the folder of a Linux one")
+    func refusedCloseSaysWhereTheWorkIs() {
+        let refusal = BoxCloseRefusal(reason: "you changed notes.md too", retainedImage: "/k/kept-1")
+        let folder = BoxDoneRender.closeRefused(refusal, trash: nil, .copy)
+        #expect(folder.contains("The box's work is in /k/kept-1\n") && folder.contains("rm -r /k/kept-1"))
+        #expect(folder.contains("disk image") == false && folder.contains("hdiutil") == false)
+        #expect(BoxDoneRender.closeRefused(refusal, trash: nil, .volume).contains("hdiutil"))
     }
 
     @Test("rv undo for a landing: what landed, then the question")

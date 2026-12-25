@@ -113,6 +113,7 @@ struct ProjectCopying {
         let times = [info.st_atim, info.st_mtim]
         guard fchmod(copy.raw, stamp.mode) == 0, futimens(copy.raw, times) == 0 else { throw failure(relative) }
         try record(relative, project: stamp, copy: copy.raw)
+        if GitIndex.isIndex(relative) { baseline[relative]?.staged = GitIndex.digest(of: source.raw) }
     }
 
     private mutating func record(

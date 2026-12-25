@@ -14,6 +14,7 @@ struct ProjectCopySnapshot: Codable, Equatable {
         var kind: String
         var project: ProjectFileStamp
         var copy: ProjectFileStamp
+        var staged: String?
     }
 
     var entries: [Entry]
@@ -22,13 +23,13 @@ struct ProjectCopySnapshot: Codable, Equatable {
         entries = baseline.sorted { $0.key < $1.key }.map { path, was in
             Entry(
                 path: path, device: was.project.device, inode: was.project.inode, linkCount: was.project.links,
-                kind: was.project.kind.recordedName, project: was.project, copy: was.copy)
+                kind: was.project.kind.recordedName, project: was.project, copy: was.copy, staged: was.staged)
         }
     }
 
     /// Nil when two entries give one name.
     var baseline: [String: ProjectBaseline]? {
-        let pairs = entries.map { ($0.path, ProjectBaseline(project: $0.project, copy: $0.copy)) }
+        let pairs = entries.map { ($0.path, ProjectBaseline(project: $0.project, copy: $0.copy, staged: $0.staged)) }
         let named = Dictionary(pairs, uniquingKeysWith: { first, _ in first })
         return named.count == entries.count ? named : nil
     }

@@ -247,11 +247,17 @@ enum BoxDoneRender {
 
     /// A refused close is the end of the box: the host put your project
     /// back as it was outside the box and kept the box's work as an image.
-    static func closeRefused(_ refusal: BoxCloseRefusal, trash: BoxTrashEntry?) -> String {
+    static func closeRefused(
+        _ refusal: BoxCloseRefusal, trash: BoxTrashEntry?, _ keeping: WorkspaceKeeping = .here
+    ) -> String {
         var text = "  \(Glyph.stopped.rawValue) Nothing came home: \(refusal.reason)\n"
         let dropped = trash.map { "  Dropped work is in \(DisplayedText.field($0.path)).\n" } ?? ""
         guard let image = refusal.retainedImage.map(DisplayedText.field) else {
             return text + dropped + "  \(Glyph.next.rawValue) see where the box stands: rv workspace status\n"
+        }
+        if keeping == .copy {
+            return text + "  The box is closed, and your project is as it was outside it. The box's work is in \(image)\n" + dropped
+                + "  \(Glyph.next.rawValue) copy out what you need, then: rm -r \(image)\n"
         }
         text += "  The box is closed, and your project is as it was outside it. The box's work is in a disk image: \(image)\n"
             + "  It sits in the temporary folder, which macOS may clean, so copy out what you need soon.\n"

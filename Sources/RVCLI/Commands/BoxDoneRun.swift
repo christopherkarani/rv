@@ -21,9 +21,7 @@ enum BoxDoneRun {
     /// `rv box done`. `agent` names who worked in the box when rv knows
     /// it; `project` is the box's project when the caller already has it.
     static func run(agent: String? = nil, project known: String? = nil) throws {
-        #if !os(macOS)
-        try BoxRun.refuse(BoxPlan.linuxHostRefusal)
-        #else
+        try BoxRun.require(.landing)
         let project: String
         if let known {
             project = known
@@ -101,7 +99,6 @@ enum BoxDoneRun {
         case .home, .keptInBox: return
         case .failed: throw ExitCode(1)
         }
-        #endif
     }
 
     private static let stdoutPalette = BoxInk.palette(

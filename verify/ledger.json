@@ -623,7 +623,37 @@
           "linux"
         ],
         "needs": "a usable /dev/kvm, Swift 6.4 and docker",
-        "ci": "firecracker-e2e / use rv workspace with a box (x86_64)"
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+      }
+    },
+    {
+      "id": "BOX-08",
+      "tier": "T2",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv box list, rv and rv status name an open box; rv box done and rv box close land its files and its commits in a project that stayed in use, keep your version of a file or branch both sides changed with the box's beside it, and leave nothing of the box running; rv undo asks and then puts every file back; and closing a box whose host died lands nothing and names the folder that keeps its work, which rv box tidy leaves alone",
+      "artifact": "Linux port plan, step D4; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVCLI/Commands/Box*.swift",
+        "Sources/RVIsolation/BoxHelperProbe*.swift",
+        "Sources/RVIsolation/BoxLanding*.swift",
+        "Sources/RVIsolation/BoxVMHold.swift",
+        "Sources/RVIsolation/BoxVMMemory.swift",
+        "Sources/RVIsolation/GitIndex.swift",
+        "Sources/RVIsolation/ProjectCopy*.swift",
+        "Sources/RVIsolation/WorkspaceHostSelfEnd.swift",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-commands-e2e.sh",
+        "Scripts/firecracker-commands-proof.py",
+        "Scripts/firecracker-workspace-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-commands-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4, docker, and an account without an rv of its own",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
       }
     },
     {

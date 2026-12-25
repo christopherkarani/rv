@@ -1,6 +1,6 @@
 # Sources/**/*.swift over 800 lines
 # path count  (may shrink, never grow; regenerate with --rebaseline)
-Sources/RVCLI/Commands/BoxCommand.swift 883
+Sources/RVCLI/Commands/BoxCommand.swift 807
 Sources/RVCLI/Commands/BoxPlan.swift 837
 Sources/RVCLI/Commands/EgressCommand.swift 829
 Sources/RVCLI/Commands/SecretsCommand.swift 1359

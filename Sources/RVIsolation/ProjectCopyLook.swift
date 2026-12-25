@@ -90,8 +90,14 @@ struct ProjectCopyLook {
 
     var facts: ProjectCopyFacts {
         ProjectCopyFacts(
-            project: project.find, sameContent: sameContent, folder: project.names, foldsCase: project.foldsCase,
-            shouldStop: { blockingWorkIsCancelled() })
+            project: project.find, sameContent: sameContent, staged: staged, folder: project.names,
+            foldsCase: project.foldsCase, shouldStop: { blockingWorkIsCancelled() })
+    }
+
+    private func staged(_ relative: String, _ side: ProjectSide) -> String? {
+        let place = side == .project ? project.place(relative) : ProjectTree.place(relative, under: box)
+        guard let place, let file = ProjectTree.openFile(place.name, in: place.folder.raw) else { return nil }
+        return GitIndex.digest(of: file.raw)
     }
 
     private func sameContent(_ relative: String) -> Bool? {

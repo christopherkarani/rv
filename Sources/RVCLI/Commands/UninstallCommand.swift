@@ -118,7 +118,7 @@ struct Uninstall: AsyncParsableCommand {
                 CommandContext.writeStdout("\n")
                 var steps = InkSteps.stdout(palette: palette ?? colorOffPalette)
                 let words = boxes.count == 1 ? "1 box" : "\(boxes.count) boxes"
-                let closed = steps.step("Stopping \(words)", { UninstallBoxes.close(boxes) }, end: { closed, seconds in
+                let closed = steps.step("Stopping \(words)", { UninstallBoxes.close(boxes, home: home) }, end: { closed, seconds in
                     closed ? .done("Stopped \(words)", detail: Ink.worthTiming(seconds)) : .stopped("Couldn't stop it, so nothing was removed")
                 })
                 guard closed else {

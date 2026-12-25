@@ -43,38 +43,41 @@ def check(name):
 
 
 class Proof:
-    """An account's empty home with rv in it, and one project."""
+    """A home with rv in it, and one project; an empty one, or `home`."""
 
-    def __init__(self, binaries, built, folder):
+    def __init__(self, binaries, built, folder, home=None):
         self.bin = folder / "home/.local/bin"
         shutil.copytree(binaries, self.bin)
         self.built = Path(built).resolve()
-        self.home = folder / "home"
+        self.home = home or folder / "home"
         self.config = self.home / ".config/rv"
         self.root = self.config / "microvm"
-        self.project = self.home / "app"
+        self.project = self.home / (folder.name if home else "") / "app"
         run = folder / "run"
         run.mkdir(mode=0o700)
         self.environment = {"PATH": os.environ["PATH"], "HOME": str(self.home), "XDG_RUNTIME_DIR": str(run)}
-        write(self.project / "src/a", "one\n")
-        write(self.project / "src/b", "two\n")
-        write(self.project / ".env", "API_KEY=%s\n" % KEY, 0o600)
-        write(self.project / ".gitignore", ".env\npipe\n")
-        os.mkfifo(self.project / "pipe")
+        self.make(self.project)
+        self.proof = self
+
+    def make(self, project):
+        write(project / "src/a", "one\n")
+        write(project / "src/b", "two\n")
+        write(project / ".env", "API_KEY=%s\n" % KEY, 0o600)
+        write(project / ".gitignore", ".env\npipe\n")
+        os.mkfifo(project / "pipe")
         for step in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "first"]):
             subprocess.run(
-                ["git", "-C", str(self.project), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *step],
+                ["git", "-C", str(project), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *step],
                 check=True, env=self.environment)
-        self.proof = self
 
     def arguments(self, command, options=()):
         """For `Terminal`."""
         return [str(self.bin / "rv"), "workspace", "run", *options, "--", *command]
 
-    def rv(self, *arguments, timeout=120):
+    def rv(self, *arguments, timeout=120, project=None):
         ended = subprocess.run(
-            [str(self.bin / "rv"), *arguments], env=self.environment, cwd=self.project, stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, timeout=timeout)
+            [str(self.bin / "rv"), *arguments], env=self.environment, cwd=project or self.project,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
         return Ended(ended.returncode, ended.stdout, ended.stderr)
 
     def run(self, script):
@@ -97,11 +100,14 @@ class Proof:
     def copies(self):
         return sorted(copy.name.split("-")[0] for copy in self.config.glob("boxes/*/*-*") if copy.is_dir())
 
+    def running(self):
+        return box_proof.processes(str(self.bin)) + box_proof.processes(str(self.config))
+
     def wait_gone(self, seconds=30):
         deadline = time.monotonic() + seconds
-        while box_proof.processes(str(self.home)):
+        while running := self.running():
             if time.monotonic() > deadline:
-                raise AssertionError("still running: %s" % box_proof.processes(str(self.home)))
+                raise AssertionError("still running: %s" % running)
             time.sleep(0.1)
 
 

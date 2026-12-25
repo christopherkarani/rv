@@ -45,6 +45,8 @@ struct ProjectFileStamp: Equatable, Sendable {
 struct ProjectBaseline: Equatable, Sendable {
     var project: ProjectFileStamp
     var copy: ProjectFileStamp
+    /// What a git index had staged (`GitIndex`). Nil for any other file.
+    var staged: String?
 }
 
 /// What the project has under a name now.
@@ -65,12 +67,20 @@ struct ProjectFolderNames: Equatable, Sendable {
     var isOtherCheckout = false
 }
 
+/// The two folders a closing box is about.
+enum ProjectSide: Sendable {
+    case project, box
+}
+
 /// The project as the planner asks about it.
 struct ProjectCopyFacts {
     var project: (String) -> ProjectName
     /// Whether the box and the project hold the same bytes (or link target)
     /// under a name. Nil when either can't be read.
     var sameContent: (String) -> Bool?
+    /// What the git index under a name has staged now (`GitIndex`). Nil when
+    /// it can't be read as one.
+    var staged: (String, ProjectSide) -> String?
     var folder: (String) -> ProjectFolderNames?
     /// Whether a folder of the project takes `a` and `A` for one name.
     var foldsCase: (String) -> Bool
@@ -133,7 +143,11 @@ enum ProjectCopyPlanning: Equatable, Sendable {
 /// Only what the box changed is written. What you changed since the box
 /// opened is never written over: a name both changed, with different
 /// content, refuses the publish, and what the box removed stays when you
-/// changed it. Nothing here writes; the project is read through `facts`.
+/// changed it. Git looks and takes notes in a folder in use, which changes
+/// its files: a git index counts by what it has staged, and where both sides
+/// have notes, yours stay (`GitNotes`).
+///
+/// Nothing here writes; the project is read through `facts`.
 struct ProjectCopyPlanner {
     let baseline: [String: ProjectBaseline]
     let box: ProjectCopyTree
@@ -173,7 +187,7 @@ struct ProjectCopyPlanner {
         for (relative, now) in box.entries.sorted(by: { Self.shallower($0.key, $1.key) }) {
             if facts.shouldStop() { return nil }
             let before = baseline[relative]
-            if let before, Self.untouched(now, since: before.copy) { continue }
+            if let before, untouched(relative, now, since: before) { continue }
             if now.kind == .folder {
                 decideFolder(relative, now: now, before: before)
             } else {
@@ -194,10 +208,15 @@ struct ProjectCopyPlanner {
 
     // MARK: One name
 
-    /// A folder's own times change with every name in it: only its mode counts.
-    private static func untouched(_ now: ProjectFileStamp, since copied: ProjectFileStamp) -> Bool {
-        if now.kind == .folder, copied.kind == .folder { return now.mode == copied.mode }
-        return now == copied
+    /// By the box. A folder's own times change with every name in it: only its
+    /// mode counts.
+    private func untouched(_ relative: String, _ now: ProjectFileStamp, since before: ProjectBaseline) -> Bool {
+        if now.kind == .folder, before.copy.kind == .folder { return now.mode == before.copy.mode }
+        return now == before.copy || now.mode == before.copy.mode && stagesTheSame(relative, .box, as: before)
+    }
+
+    private func stagesTheSame(_ relative: String, _ side: ProjectSide, as before: ProjectBaseline) -> Bool {
+        before.staged != nil && facts.staged(relative, side) == before.staged
     }
 
     private mutating func decideFolder(_ relative: String, now: ProjectFileStamp, before: ProjectBaseline?) {
@@ -211,7 +230,7 @@ struct ProjectCopyPlanner {
             else { return }
             folderModes[relative] = now.mode
         case .found(let live):
-            refuse(relative, unchanged(live, since: before) ? .kindChanged : .changedInProject)
+            refuse(relative, unchanged(relative, live, since: before) ? .kindChanged : .changedInProject)
         case .outOfReach:
             if before == nil { refuse(relative, .changedInProject) }
         }
@@ -232,7 +251,7 @@ struct ProjectCopyPlanner {
                 writes.append(.addFile(relative, mode: now.mode))
             }
         case .found(let live) where live.kind != now.kind:
-            refuse(relative, unchanged(live, since: before) ? .kindChanged : .changedInProject)
+            refuse(relative, unchanged(relative, live, since: before) ? .kindChanged : .changedInProject)
         case .found(let live):
             decideFile(relative, now: now, before: before, live: live, links: links)
         }
@@ -260,8 +279,8 @@ struct ProjectCopyPlanner {
                 ? .replaceFile(relative, mode: mode, over: live) : .setMode(relative, mode: mode, of: live))
             return
         }
-        guard unchanged(live, since: before) else {
-            refuse(relative, .changedInProject)
+        guard unchanged(relative, live, since: before) else {
+            if GitNotes.isNote(relative) == false { refuse(relative, .changedInProject) }
             return
         }
         guard allowed(relative, links: links) else { return }
@@ -277,15 +296,17 @@ struct ProjectCopyPlanner {
         guard case .found(let live) = facts.project(relative) else { return }
         if live.kind == .folder {
             if before.project.kind == .folder { removedFolders[relative] = live }
-        } else if live.holdsContent(of: before.project) {
+        } else if unchanged(relative, live, since: before) {
             removed[relative] = live
         }
     }
 
-    private func unchanged(_ live: ProjectFileStamp, since before: ProjectBaseline?) -> Bool {
+    /// By you.
+    private func unchanged(_ relative: String, _ live: ProjectFileStamp, since before: ProjectBaseline?) -> Bool {
         guard let before else { return false }
         if live.kind == .folder { return before.project.kind == .folder }
         return live.holdsContent(of: before.project)
+            || live.kind == .file && stagesTheSame(relative, .project, as: before)
     }
 
     /// Only links are judged: a new one, or one the box pointed elsewhere.
