@@ -15,13 +15,7 @@ enum UninstallBoxes {
 
     /// Boxes a live workspace host holds now.
     static func open(home: HomeDirectory) -> [Open] {
-        #if os(macOS)
         BoxRun.listings(home: home).filter { $0.state == .open }.map { Open(project: $0.project) }
-        #else
-        WorkspaceHosts.unclosedWorkspaces().compactMap { box in
-            if case .live = box.attachment { Open(project: box.project) } else { nil }
-        }
-        #endif
     }
 
     /// `◐ Your box in ~/rv is still open` and how to bring it home.
@@ -38,28 +32,20 @@ enum UninstallBoxes {
         "\(ink.stopped) rv is still here: a box is open, so nothing was removed\n"
     }
 
-    /// Closes each box through its workspace host, the close `rv box done`
-    /// ends with (the host keeps the box's image when it cannot publish).
-    /// False when any could not be closed: rv is then not removed.
-    static func close(_ boxes: [Open]) -> Bool {
-        for box in boxes {
-            guard case .live(let endpoint) = WorkspaceHosts.inspect(project: box.project),
-                  case .success(let client) = WorkspaceClient.connect(endpoint),
-                  case .success = client.closeWorkspace()
-            else { return false }
-        }
-        return true
+    /// Closes each box as `rv box close` does: its agents end, its work
+    /// lands, its VM stops. False when any could not be closed: rv is then
+    /// not removed.
+    static func close(_ boxes: [Open], home: HomeDirectory) -> Bool {
+        boxes.allSatisfy { close($0.project, home: home) == nil }
     }
 
-    /// Linux: ends a box whose host is idle or died. A new host settles what
-    /// a dead one left: it takes back a landing that was cut short, and keeps
-    /// the copy when there is work in it. Nil when the box is closed.
-    static func settle(_ project: String) -> String? {
-        guard let host = WorkspaceHostExecutable.currentSibling() else { return "rv's box helper is missing" }
-        guard case .success = WorkspaceHosts.ensure(project: project, executable: host, report: { _ in }) else {
-            return "rv couldn't bring it back"
-        }
-        return close([Open(project: project)]) ? nil : "its changes couldn't go into your project"
+    /// Why `project`'s box can't close. Nil when it did, or was closed.
+    static func close(_ project: String, home: HomeDirectory) -> String? {
+        guard let box = BoxRun.listings(home: home).first(where: { $0.project == project }),
+            case .failed(let why) = BoxCloseRun.close(
+                box, now: Date(), configDirectory: RVPolicyPaths.configDirectory(home: home))
+        else { return nil }
+        return "its box didn't close (\(why))"
     }
 }
 

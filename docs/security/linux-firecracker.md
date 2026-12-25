@@ -254,6 +254,39 @@ what `rv box` and the agents are built on. What differs from the Mac:
   writes to nobody.
 - **`rv workspace run --timeout` is refused** until a box has a time limit.
 
+`rv workspace upload`, `download` and the `rv workspace` screen are still
+refused on Linux. `rv box` needs none of them.
+
+## Ending a box on Linux
+
+`rv box list`, `rv box done`, `rv box close`, `rv box tidy` and `rv undo` after
+a box work on Linux with [the switch](#the-switch) on, and bare `rv` and `rv
+status` name the open boxes. They find boxes in the home of your account, as
+on the Mac, and not in `HOME`.
+
+The project stays in use while a box is open, so ending one compares three
+versions of each file: as the box started, as the box left it, and as it is in
+your project now.
+
+- **Changed only in the box:** it lands.
+- **Changed in both:** with `rv box done` and `rv box close` yours stays, and the
+  box's version is put beside it as `<name>.from-box`. (`rv workspace close`
+  writes nothing at all.)
+- **Commits land as commits.** `.git` is compared like every other folder. Git
+  also changes files there when it only looks, so two kinds are judged by what
+  they mean. An index counts as changed when what is staged in it changed
+  (`GitIndex`), not when `git status` has noted new times. A note that git only
+  keeps for itself, such as `COMMIT_EDITMSG`, a reflog or `FETCH_HEAD`
+  (`GitNotes`), stays yours when both sides have a new one.
+- **When both sides committed on one branch**, that branch is a file both
+  changed: yours stays, and the box's commits are on `<branch>.from-box`.
+- **A box whose host died** lands nothing, because nobody was there to say its
+  work was finished. `rv box close` ends it and names the folder under
+  `~/.config/rv/boxes` that keeps the work. `rv box tidy` and `rv uninstall`
+  never delete such a folder.
+
+`rv undo` puts back every file a landing changed, after it asks.
+
 ## Installing, updating and removing
 
 `install.sh` takes the two files with the guard, checks both against the
@@ -340,13 +373,20 @@ the same workflow): `rv`, its workspace host and `rv-microvm` from a
 debug build with the switch on, used as a person uses them. The checks are in
 `Scripts/firecracker-workspace-proof.py`: what a command prints and returns, a
 terminal, that the project is untouched until the close and has every change
-after it, a close while a command runs, a close that is refused, and a host
-that is killed.
+after it, a close while a command runs, a second command beside the first, a
+close that is refused, and a host that is killed.
+
+`Scripts/firecracker-commands-e2e.sh` runs the same and then ends boxes with
+`rv box done`, `rv box close` and `rv undo` (ledger row BOX-08, the same
+workflow). The checks are in `Scripts/firecracker-commands-proof.py`: files and
+commits made in the box, on your side and on both, taking a landing back, and a
+box whose host died. These commands work in the home of the account, so it
+refuses to run from an account that has an rv.
 
 Not proved:
 
-- **`rv box` and the agents on Linux.** Only `rv workspace` is tried with a
-  real VM.
+- **Opening a box with `rv box`, and the agents.** A plain command in a box,
+  and the ways to end one, are tried with a real VM.
 - **arm64.** The parts are pinned, and the kernel and init boot under QEMU,
   but hosted arm64 runners have no KVM. Nothing has run under Firecracker on
   arm64.

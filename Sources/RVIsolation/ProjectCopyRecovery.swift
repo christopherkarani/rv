@@ -162,7 +162,8 @@ struct ProjectCopyRecovery {
             let snapshot = try? JSONDecoder().decode(ProjectCopySnapshot.self, from: data)
         else { return nil }
         return snapshot.baseline?.mapValues {
-            ProjectBaseline(project: $0.project.onDevice(project), copy: $0.copy.onDevice(copy))
+            ProjectBaseline(
+                project: $0.project.onDevice(project), copy: $0.copy.onDevice(copy), staged: $0.staged)
         }
     }
 }

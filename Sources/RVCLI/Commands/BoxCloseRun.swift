@@ -34,8 +34,8 @@ enum BoxCloseRun {
         }
     }
 
-    #if os(macOS)
     static func run(_ request: BoxCloseRequest) throws {
+        try BoxRun.require(.landing)
         guard let homeDirectory = BoxRun.passwdHome(), let configDirectory = BoxEnd.configDirectory() else {
             try BoxRun.refuse(BoxPlan.noHome)
         }
@@ -193,10 +193,11 @@ enum BoxCloseRun {
             let job = jobs[index]
             let began = DispatchTime.now().uptimeNanoseconds
             var outcome = BoxCloseRender.Outcome.cleared
-            var files = 0, memory = 0, stopped: [String] = []
+            var files = 0, memory = 0, stopped: [String] = [], keptWork: [String] = []
             for box in job.boxes {
                 switch close(box, now: now, configDirectory: configDirectory) {
-                case .landed(let landed, let who, let mebibytes):
+                case .landed(let landed, let who, let mebibytes, let kept):
+                    keptWork += kept
                     files += landed
                     memory += mebibytes ?? 0
                     stopped += who
@@ -206,7 +207,9 @@ enum BoxCloseRun {
                     outcome = .failed(why)
                 }
             }
-            if case .landed = outcome { outcome = .landed(files: files, stopped: stopped, memoryMiB: memory == 0 ? nil : memory) }
+            if case .landed = outcome {
+                outcome = .landed(files: files, stopped: stopped, memoryMiB: memory == 0 ? nil : memory, kept: keptWork)
+            }
             // A row spins long enough to be seen, never a flash.
             let shown = DispatchTime.now().uptimeNanoseconds - began
             if line.isLive, shown < InkMotion.minimumStepNs {
@@ -234,12 +237,12 @@ enum BoxCloseRun {
         // the summary doesn't say it again.
         if failures {
             let summary = BoxCloseRender.summary(
-                done.filter { if case .failed = $0.outcome { false } else { true } }, keptRunning: keptRunning, ink: ink)
+                done.filter { if case .failed = $0.outcome { false } else { true } }, keptRunning: keptRunning, home: home, ink: ink)
             line.stop()
             FileHandle.standardError.write(Data(
                 (summary + "  " + ink.detail("what's still on, and why: ") + ink.command("rv doctor") + "\n").utf8))
         } else {
-            let summary = BoxCloseRender.summary(done, keptRunning: keptRunning, ink: ink)
+            let summary = BoxCloseRender.summary(done, keptRunning: keptRunning, home: home, ink: ink)
             line.fold(summary)
         }
         return failures
@@ -259,7 +262,7 @@ enum BoxCloseRun {
         for hold in left {
             guard let workspace = hold.workspace, stopHold(hold, workspace: workspace) else {
                 // What landed is said, even with the VM still on.
-                if case .landed(let files, _, _) = outcome, files > 0 {
+                if case .landed(let files, _, _, _) = outcome, files > 0 {
                     return .failed("\(BoxDoneRender.count(files, "file")) landed · VM still on")
                 }
                 if case .landed = outcome { return .failed("landed · VM still on") }
@@ -268,8 +271,9 @@ enum BoxCloseRun {
             freed = box.memoryInUseMiB ?? 0
         }
         switch outcome {
-        case .landed(let files, let stopped, let memory):
-            return .landed(files: files, stopped: stopped, memoryMiB: freed > 0 ? max(memory ?? 0, freed) : memory)
+        case .landed(let files, let stopped, let memory, let kept):
+            return .landed(
+                files: files, stopped: stopped, memoryMiB: freed > 0 ? max(memory ?? 0, freed) : memory, kept: kept)
         case .cleared where freed > 0:
             return .landed(files: 0, stopped: [], memoryMiB: freed)
         default:
@@ -393,11 +397,22 @@ enum BoxCloseRun {
     }
 
     /// A box whose helper died: a fresh helper brings it back from its
-    /// saved work, then it lands like any other.
+    /// saved work, then it lands like any other. On Linux that helper lands
+    /// none of it, because nobody was there to say it was finished: it keeps
+    /// the work, and the outcome says where.
     static func recoverAndLand(_ project: String, configDirectory: URL) -> BoxCloseRender.Outcome {
         guard let host = WorkspaceHostExecutable.currentSibling() else { return .failed("rv's box helper is missing · rv doctor") }
+        func kept() -> Set<String> {
+            Set(ProjectCopiesLeft.find(configurationDirectory: configDirectory)
+                .filter { $0.isKept && $0.project == project }.map(\.path))
+        }
+        let before = kept()
         switch WorkspaceHosts.ensure(project: project, executable: host, report: { _ in }) {
-        case .success: return land(project, configDirectory: configDirectory)
+        case .success:
+            let new = kept().subtracting(before).sorted()
+            let outcome = land(project, configDirectory: configDirectory)
+            guard case .landed(let files, let stopped, let memory, _) = outcome else { return outcome }
+            return .landed(files: files, stopped: stopped, memoryMiB: memory, kept: new)
         case .failure: return .failed("rv couldn't bring it back · rv doctor")
         }
     }
@@ -436,7 +451,4 @@ enum BoxCloseRun {
     static func same(_ project: String, _ folder: String) -> Bool {
         project == folder || (BoxRun.canonical(project) ?? project) == folder
     }
-    #else
-    static func run(_ request: BoxCloseRequest) throws { try BoxRun.refuse(BoxPlan.linuxHostRefusal) }
-    #endif
 }

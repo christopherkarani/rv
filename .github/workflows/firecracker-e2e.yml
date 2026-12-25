@@ -31,6 +31,13 @@ on:
       - Sources/RVIsolation/ProjectCopy*.swift
       - Sources/RVIsolation/SessionSupervisor.swift
       - Sources/RVIsolation/Workspace*.swift
+      - Sources/RVIsolation/BoxHelperProbe*.swift
+      - Sources/RVIsolation/BoxHolderSpare.swift
+      - Sources/RVIsolation/BoxLanding*.swift
+      - Sources/RVIsolation/BoxVMHold.swift
+      - Sources/RVIsolation/BoxVMMemory.swift
+      - Sources/RVIsolation/GitIndex.swift
+      - Sources/RVCLI/Commands/Box*.swift
       - Sources/RVCLI/Commands/Workspace*.swift
       - Sources/rv-workspace-host/**
       - Sources/RVSecrets/BoxGitHubRelay.swift
@@ -51,6 +58,8 @@ on:
       - Scripts/firecracker-box-proof.py
       - Scripts/firecracker-workspace-e2e.sh
       - Scripts/firecracker-workspace-proof.py
+      - Scripts/firecracker-commands-e2e.sh
+      - Scripts/firecracker-commands-proof.py
       - .github/workflows/firecracker-e2e.yml
   push:
     branches: [main]
@@ -123,8 +132,8 @@ jobs:
         include:
           - name: start boxes with rv-microvm (x86_64)
             script: Scripts/firecracker-box-e2e.sh
-          - name: use rv workspace with a box (x86_64)
-            script: Scripts/firecracker-workspace-e2e.sh
+          - name: use rv's commands with a box (x86_64)
+            script: Scripts/firecracker-commands-e2e.sh
     steps:
       - uses: actions/checkout@v4
 

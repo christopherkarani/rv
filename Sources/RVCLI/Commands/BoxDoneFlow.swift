@@ -36,6 +36,8 @@ struct BoxDoneMachine {
     var write: (String) -> Void
     /// Closes the box: publish, then detach. Nil when it closed.
     var close: () -> BoxCloseRefusal?
+    /// How a refused close keeps the box's work.
+    var keeping: WorkspaceKeeping = .here
     /// Records, before anything is asked, that this box waits for the owner
     /// (`BoxLandingHold`). False when it could not.
     var hold: () -> Bool = { true }
@@ -156,7 +158,7 @@ enum BoxDoneFlow {
             return .keptInBox
         }
         if let refused = machine.close() {
-            machine.write(BoxDoneRender.closeRefused(refused, trash: trash))
+            machine.write(BoxDoneRender.closeRefused(refused, trash: trash, machine.keeping))
             return .failed
         }
         machine.write(BoxDoneRender.done(

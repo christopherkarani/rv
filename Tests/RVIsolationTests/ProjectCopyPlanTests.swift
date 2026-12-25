@@ -202,6 +202,50 @@ struct ProjectCopyPlanTests {
         #expect(world.plan() == .stopped)
     }
 
+    @Test func aGitIndexOnlyLookedAtIsNoChangeOfYours() {
+        var world = PlanWorld([".git/index": .index("a")])
+        world.box[".git/index"] = .index("b", looks: 1)
+        world.project[".git/index"] = .index("a", looks: 2)
+        #expect(world.steps() == ["replaceFile .git/index 644"])
+        world.box[".git/index"] = nil
+        #expect(world.steps() == ["remove .git/index"])
+    }
+
+    @Test func aGitIndexTheBoxOnlyLookedAtStays() {
+        var world = PlanWorld([".git/index": .index("a")])
+        world.box[".git/index"] = .index("a", looks: 1)
+        #expect(world.steps() == [])
+        world.project[".git/index"] = .index("b", looks: 1)
+        #expect(world.steps() == [])
+        world.box[".git/index"]?.mode = 0o600
+        world.project = world.opened
+        #expect(world.steps() == ["replaceFile .git/index 600"])
+    }
+
+    @Test func aGitIndexBothStagedInRefuses() {
+        var world = PlanWorld([".git/index": .index("a")])
+        world.box[".git/index"] = .index("b", looks: 1)
+        world.project[".git/index"] = .index("c", looks: 1)
+        #expect(world.refusals() == [".git/index": .changedInProject])
+        // One rv can't read is any other file.
+        world.project[".git/index"]?.staged = nil
+        #expect(world.refusals() == [".git/index": .changedInProject])
+        var unread = PlanWorld([".git/index": .file("a")])
+        unread.box[".git/index"] = .file("b", at: 1)
+        unread.project[".git/index"] = .file("a ", at: 1)
+        #expect(unread.refusals() == [".git/index": .changedInProject])
+    }
+
+    @Test func gitsNotesStayYoursWhereBothHaveThem() {
+        var world = PlanWorld([".git/logs/HEAD": .file("1"), ".git/logs/refs/heads/main": .file("1")])
+        world.box[".git/logs/HEAD"] = .file("box", at: 1)
+        world.box[".git/logs/refs/heads/main"] = .file("box", at: 1)
+        world.box[".git/ORIG_HEAD"] = .file("box", at: 1)
+        world.project[".git/logs/HEAD"] = .file("mine", at: 1)
+        world.project[".git/ORIG_HEAD"] = .file("mine", at: 1)
+        #expect(world.steps() == ["replaceFile .git/logs/refs/heads/main 644"])
+    }
+
     @Test func everythingThatGoesIsListedWithIt() {
         var world = PlanWorld(["d": .folder(), "d/a": .file("1"), "b": .file("1")])
         for name in ["d", "d/a", "b"] { world.box[name] = nil }
@@ -223,6 +267,12 @@ private struct PlanWorld {
         var written: Int64 = 0
         var changed: Int64 = 0
         var links: UInt64 = 1
+        /// What a git index stages.
+        var staged: String?
+
+        static func index(_ staged: String, looks: Int64 = 0) -> Item {
+            Item(kind: .file, content: "\(staged), looked \(looks) times", written: looks, changed: looks, staged: staged)
+        }
 
         static func file(_ text: String, mode: UInt32 = 0o644, at time: Int64 = 0) -> Item {
             Item(kind: .file, content: text, mode: mode, written: time, changed: time)
@@ -265,7 +315,8 @@ private struct PlanWorld {
 
     func plan() -> ProjectCopyPlanning {
         let baseline = Dictionary(uniqueKeysWithValues: opened.map { name, item in
-            (name, ProjectBaseline(project: stamp(item, name, device: 1), copy: stamp(item, name, device: 2)))
+            (name, ProjectBaseline(
+                project: stamp(item, name, device: 1), copy: stamp(item, name, device: 2), staged: item.staged))
         })
         let tree = ProjectCopyTree(
             entries: Dictionary(uniqueKeysWithValues: box.map { ($0.key, stamp($0.value, $0.key, device: 2)) }),
@@ -280,6 +331,7 @@ private struct PlanWorld {
                 guard world.unreadable.contains(name) == false else { return nil }
                 return world.box[name]?.content == world.project[name]?.content
             },
+            staged: { name, side in (side == .project ? world.project : world.box)[name]?.staged },
             folder: { name in
                 let held = world.project.keys.filter { $0.folderOfRelativePath == name }
                     .map { String($0.dropFirst(name.count + 1)) }

@@ -56,6 +56,37 @@ struct ProjectCopyWorkspaceTests {
         #expect(identity.copy?.path == copy && identity.savedPath == fixture.project && identity.disk.isEmpty)
     }
 
+    /// Looking at the project rewrites git's index there, and so does every
+    /// commit in the box.
+    @Test func commitsLandInAProjectYouLookedAt() throws {
+        let fixture = try ProjectCopyFixture()
+        try fixture.write("a", "one\n")
+        try fixture.write("b", "one\n")
+        try GitFixture.run(fixture.project, ["init", "-q", "-b", "main"])
+        try GitFixture.run(fixture.project, ["add", "-A"])
+        try GitFixture.run(fixture.project, ["commit", "-qm", "first"])
+        let supervisor = try open(fixture, configuration: fixture.config).get()
+        let copy = supervisor.protectedPath
+
+        try ProjectCopyFixture.write(copy + "/a", "box\n")
+        try GitFixture.run(copy, ["commit", "-qam", "from the box"])
+        let index = try #require(FileManager.default.contents(atPath: fixture.project + "/.git/index"))
+        try ProjectCopyFixture.write(fixture.project + "/b", "one\n", inPlace: false)
+        try GitFixture.run(fixture.project, ["update-index", "--refresh"])
+        #expect(FileManager.default.contents(atPath: fixture.project + "/.git/index") != index)
+        // To another branch and back: only git's notes say so.
+        try GitFixture.run(fixture.project, ["checkout", "-qb", "mine"])
+        try GitFixture.run(fixture.project, ["checkout", "-q", "main"])
+        #expect(fixture.text(".git/logs/HEAD") != ProjectCopyFixture.text(copy + "/.git/logs/HEAD"))
+
+        try supervisor.close().get()
+        #expect(try GitFixture.run(fixture.project, ["log", "--format=%s"]) == "from the box\nfirst\n")
+        #expect(try GitFixture.run(fixture.project, ["status", "--porcelain"]) == "")
+        try GitFixture.run(fixture.project, ["fsck", "--strict"])
+        #expect(fixture.text(".git/logs/HEAD")?.contains("mine") == true)
+        #expect(fixture.text("a") == "box\n" && fixture.text("b") == "one\n")
+    }
+
     @Test func aRefusedLandingSaysWhereTheWorkIs() throws {
         let fixture = try ProjectCopyFixture()
         try fixture.write("a", "one")

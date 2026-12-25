@@ -120,7 +120,8 @@ struct BoxDoneFlowTests {
                 close: {
                     self.state.withLock { $0.closed += 1 }
                     return refuseClose
-                })
+                },
+                keeping: .volume)
         }
 
         func text(_ path: String) -> String? {

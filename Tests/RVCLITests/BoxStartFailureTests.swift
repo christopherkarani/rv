@@ -84,7 +84,7 @@ struct BoxStartFailureTests {
     @Test func thePeerTrustRefusalIsTheV4Frame() {
         let refusal = BoxStartFailure.refusal(Self.hostMessages[0])
         #expect(refusal.text == """
-            ✕ Boxes can't open on this Mac: the box helper's trust pin doesn't match this rv.
+            ✕ Boxes can't open on \(SetupScreenWords.machine): the box helper's trust pin doesn't match this rv.
               > see the fix (it needs an administrator): rv doctor
 
             """)

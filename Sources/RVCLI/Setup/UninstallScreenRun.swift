@@ -89,7 +89,7 @@ extension SetupRun {
             screen.boxesStarting(homing.count)
             #endif
             for folder in homing {
-                if let why = bringHome(folder, home: env.home, configDirectory: config) {
+                if let why = bringHome(folder, env: env) {
                     #if os(macOS)
                     screen.parkedStuck(folder.folder, why: why, home: home)
                     #else
@@ -234,13 +234,19 @@ extension SetupRun {
             }
         }
         for folder in parked where folder.kind != .unknown {
-            if let why = bringHome(folder, home: env.home, configDirectory: config) {
-                return stopped("\(shown(folder.folder)) can't go back; \(why)")
+            if let why = bringHome(folder, env: env) {
+                // Linux: the project never left, so only the box is in the way.
+                return stopped(shown(folder.folder)
+                    + (WorkspaceKeeping.here == .copy ? "'s box can't be closed; \(why)" : " can't go back; \(why)"))
             }
         }
         var note = parked.filter { $0.kind == .unknown }.map {
             "\(CommandVocabulary.Glyph.watched.rawValue) Left \(shown($0.folder)) where it is: "
                 + "rv doesn't know where it came from.\n"
+        }.joined()
+        note += ProjectCopiesLeft.find(configurationDirectory: config).map { copy in
+            "\(CommandVocabulary.Glyph.watched.rawValue) Left \(shown(copy.path)) where it is: a box's work that may not be in "
+                + "\(copy.project.map(shown) ?? "its project").\n"
         }.joined()
 
         // 2. Adopted MCP servers go back to their apps.
@@ -300,30 +306,25 @@ extension SetupRun {
 
     /// Brings one parked folder or unclosed box home. nil when it is home;
     /// otherwise why it can't come home (nothing else has been touched).
-    static func bringHome(_ folder: UninstallParked, home homeDirectory: HomeDirectory, configDirectory: URL) -> String? {
-        let home = homeDirectory.rawValue
+    static func bringHome(_ folder: UninstallParked, env: SetupEnvironment) -> String? {
+        if folder.kind == .box {
+            // One rv doesn't list by now has closed, unless it is still there.
+            return UninstallBoxes.close(folder.folder, home: env.home)
+                ?? (env.parked().contains(folder) ? "its box is still open" : nil)
+        }
 #if os(macOS)
+        let home = env.home.rawValue
         switch folder.kind {
-        case .box:
-            let now = Date()
-            guard let box = BoxRun.listings(home: homeDirectory)
-                .first(where: { $0.project == folder.folder })
-            else { return nil }
-            if case .failed(let why) = BoxCloseRun.close(box, now: now, configDirectory: configDirectory) {
-                return "its box didn't close (\(why))"
-            }
-            return nil
         case .saved(let original):
             return WorkspaceHosts.putBack(saved: folder.folder, original: original, home: home)
                 ? nil : "something is at \(SetupScreenWords.tilde(original, home: home)) now"
         case .stuck(let original):
             return "\(SetupScreenWords.tilde(original, home: home)) is there now"
-        case .unknown:
+        case .box, .unknown:
             return nil
         }
 #else
-        guard folder.kind == .box else { return nil }
-        return UninstallBoxes.settle(folder.folder)
+        return nil
 #endif
     }
 

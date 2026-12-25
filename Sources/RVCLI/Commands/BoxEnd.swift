@@ -38,7 +38,6 @@ enum BoxEnd {
         return BoxPlan.resumeCommand(sessionID: hint.sessionID)
     }
 
-    #if os(macOS)
     // MARK: After the agent
 
     /// Right after the agent's own session ended in its terminal.
@@ -147,6 +146,7 @@ enum BoxEnd {
 
     /// `rv box done`: end this project's box now. `--all`: every box.
     static func endNow(all: Bool) throws {
+        try BoxRun.require(.landing)
         guard let configDirectory = configDirectory() else { try BoxRun.refuse(BoxPlan.noHome) }
         if all { return try endAll(configDirectory: configDirectory) }
         let project = try currentProject()
@@ -522,12 +522,14 @@ enum BoxEnd {
                                  memoryMiB: $0.memoryInUseMiB)
         }
         let log = BoxLandingLog(configDirectory: configDirectory)
-        // A stuck box that is no longer open needs nothing.
+        // A stuck box that is no longer open needs nothing, but for the work
+        // rv kept from it.
         let away = log.unseen(now: Date()).filter { record in
-            record.stuck == nil || running.contains { $0.project == record.project }
+            if let kept = record.keptIn { return FileManager.default.fileExists(atPath: kept) }
+            return record.stuck == nil || running.contains { $0.project == record.project }
         }
         let lines = BoxEndRender.bareBlock(running: running, away: away, home: shownHome, ink: Ink(palette))
-        if away.isEmpty == false { log.markSeen(away.filter { $0.stuck == nil }) }
+        if away.isEmpty == false { log.markSeen(away.filter { $0.stuck == nil || $0.keptIn != nil }) }
         return lines
     }
 
@@ -549,9 +551,6 @@ enum BoxEnd {
     }
 
     static var atTerminal: Bool { isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1 }
-    #else
-    static func endNow(all: Bool) throws { try BoxRun.refuse(BoxPlan.linuxHostRefusal) }
-    #endif
 
     /// The project as the person types it (`~/rv_test`).
     static func place(_ project: String, home: String?) -> String {
