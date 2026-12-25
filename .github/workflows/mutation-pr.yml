@@ -140,8 +140,8 @@ jobs:
 
       # What main's nightly runs judged tells a gap main already has from one
       # this PR makes. Any run that uploaded a merged report counts, red ones
-      # too: one shard with a red baseline does not spoil the others. Five
-      # nights, newest first, because no single night judges every mutant.
+      # too: one shard with a red baseline does not spoil the others. Fourteen
+      # nights, newest first, because it takes twelve to judge every mutant.
       # With no report, code already on main is "unknown", never "new".
       - name: Nightly reports from main
         env:
@@ -150,7 +150,7 @@ jobs:
           runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=mutation-report&per_page=50" --jq '
             [.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main"
               and .workflow_run.head_repository_id == .workflow_run.repository_id)]
-            | sort_by(.created_at) | reverse | .[:5][] | .workflow_run.id' || true)"
+            | sort_by(.created_at) | reverse | .[:14][] | .workflow_run.id' || true)"
           mkdir -p nightly
           n=0
           for id in $runs; do
