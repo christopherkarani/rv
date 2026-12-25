@@ -86,7 +86,7 @@ fn counts(today: &Today) -> String {
 fn boxes(paths: &Paths, now: Timestamp) {
     // Only a row: when it can't be told, `rv claude` says why.
     let Ok(others) = Run::others(paths) else { return };
-    for (at, one) in others.records.iter().enumerate() {
+    for (at, one) in others.at_work.iter().map(|one| &one.record).enumerate() {
         let took = now.duration_since(one.started_at).unsigned_abs();
         let place = look::place(&one.copy.project, paths.home());
         let text = format!("{} is working in {place} {}", agent(one.host), {

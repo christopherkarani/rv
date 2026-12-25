@@ -27,8 +27,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use crate::link::{Around, Link};
 use crate::relay::Relay;
 use crate::trouble::Trouble;
-use crate::view::{FIND, Place, Stamp, USE, View};
-use crate::{Server, Servers, activity, offer};
+use crate::view::{At, Boxed, FIND, Place, Served, Stamp, USE, View};
+use crate::{Servers, activity, offer};
 
 /// How soon an app hears that a person turned a server on or off.
 const LOOK: Duration = Duration::from_secs(1);
@@ -105,7 +105,7 @@ fn stops() -> std::io::Result<UnboundedReceiver<()>> {
 
 /// One server's connection, or the place for it. Whoever comes while it is
 /// being made waits for it instead of making another.
-type Seat = Arc<Turn<Option<(Server, Arc<Link>)>>>;
+type Seat = Arc<Turn<Option<(Served, Arc<Link>)>>>;
 
 #[derive(Clone)]
 struct Gateway(Arc<Inner>);
@@ -129,6 +129,8 @@ struct Inner {
 enum No {
     /// The server cannot be used.
     Trouble(Trouble),
+    /// The same of one that runs in the box.
+    InBox(Trouble),
     /// The server answered, and the answer is an error.
     Said(ErrorData),
     /// The app does not want the answer any more.
@@ -144,7 +146,7 @@ impl Gateway {
         changed: UnboundedSender<String>,
     ) -> Self {
         let servers = Servers::at(&around.folder);
-        let view = View::read(app, project, &servers);
+        let view = read(app, project, &around, &servers);
         let project = project.map(Path::to_owned);
         Self(Arc::new(Inner {
             app,
@@ -188,7 +190,9 @@ impl Gateway {
 
     /// Reads the view again, ends what is off now, and tells the app.
     async fn look(&self, app: &Peer<RoleServer>) {
-        let new = Arc::new(View::read(self.0.app, self.0.project.as_deref(), &self.0.servers));
+        let inner = &self.0;
+        let new = read(inner.app, inner.project.as_deref(), &inner.around, &inner.servers);
+        let new = Arc::new(new);
         let old = {
             let mut view = self.0.view.lock().unwrap_or_else(PoisonError::into_inner);
             std::mem::replace(&mut *view, Arc::clone(&new))
@@ -200,8 +204,8 @@ impl Gateway {
         for (name, seat) in seats {
             // One that is being made right now is looked at when it is asked.
             let Ok(mut seat) = seat.try_lock() else { continue };
-            let is_wanted = |(was, _): &(Server, Arc<Link>)| {
-                new.server(&name).is_some_and(|now| is_same(was, now))
+            let is_wanted = |(was, _): &(Served, Arc<Link>)| {
+                new.server(&name).is_some_and(|now| was.is_same(now))
             };
             if !seat.as_ref().is_some_and(is_wanted) {
                 end(seat.take());
@@ -246,7 +250,12 @@ impl Gateway {
             seats.get(name).cloned()
         };
         let Some(seat) = seat else { return };
-        let link = seat.lock().await.as_ref().map(|(_, link)| Arc::clone(link));
+        // What one in a box offers says nothing about the one on this
+        // computer.
+        let link =
+            seat.lock().await.as_ref().and_then(|(server, link)| {
+                matches!(server.at, At::Here(_)).then(|| Arc::clone(link))
+            });
         if let Some(link) = link
             && let Ok(offer) = link.offer().await
         {
@@ -258,7 +267,7 @@ impl Gateway {
     /// The connection to a server, made now when there is none.
     async fn link(
         &self,
-        server: &Server,
+        server: &Served,
         app: &RequestContext<RoleServer>,
     ) -> std::result::Result<Arc<Link>, Trouble> {
         let seat = {
@@ -268,7 +277,7 @@ impl Gateway {
         let mut seat = seat.lock().await;
         if let Some((was, link)) = &*seat
             && !link.is_closed()
-            && is_same(was, server)
+            && was.is_same(server)
         {
             return Ok(Arc::clone(link));
         }
@@ -276,7 +285,12 @@ impl Gateway {
         let known = offer::load(self.0.servers.folder(), &server.name).ok().flatten();
         let no_greeting = known.is_some_and(|known| known.now().no_greeting);
         let relay = Relay::new(&server.name, app, self.0.changed.clone());
-        let link = Link::open(server, &self.0.around, relay, no_greeting).await?;
+        let around = &self.0.around;
+        let link = match &server.at {
+            At::Here(server) => Link::open(server, around, relay, no_greeting).await?,
+            At::InBox(words) => Link::open_in_box(words, around, relay, no_greeting).await?,
+            At::Browser => Link::open_browser(self.0.app, around, relay).await?,
+        };
         let link = Arc::new(link);
         *seat = Some((server.clone(), Arc::clone(&link)));
         // It may offer something else than last time.
@@ -296,16 +310,21 @@ impl Gateway {
             return Err(No::Trouble(Trouble::Other("it is off.".to_owned())));
         };
         let folder = self.0.servers.folder();
+        // The person's list is about the servers of this computer.
+        let is_here = matches!(server.at, At::Here(_));
         let trouble = |why: Trouble| {
-            activity::failed(folder, name, &why);
-            No::Trouble(why)
+            if is_here {
+                activity::failed(folder, name, &why);
+                return No::Trouble(why);
+            }
+            No::InBox(why)
         };
         let link = tokio::select! {
             link = self.link(server, app) => link.map_err(trouble)?,
             () = app.ct.cancelled() => return Err(No::GivenUp),
         };
         let answer = link.send(request, app.meta.get_progress_token(), app.ct.cancelled()).await;
-        if answer.is_ok() {
+        if answer.is_ok() && is_here {
             activity::works(folder, name);
         }
         match answer {
@@ -354,6 +373,7 @@ impl Gateway {
             Err(No::Said(said)) => return Err(said),
             Err(No::GivenUp) => return Ok(sorry("The call was given up.")),
             Err(No::Trouble(why)) => return Ok(sorry(&words(&place.server, &why))),
+            Err(No::InBox(why)) => return Ok(sorry(&words_in_box(&place.server, &why))),
         };
         let result = match answer {
             ServerResult::CallToolResult(result) => result,
@@ -409,13 +429,15 @@ impl Gateway {
     }
 }
 
-/// Whether a connection still fits what the person wants.
-fn is_same(was: &Server, now: &Server) -> bool {
-    was.how == now.how && was.keys == now.keys && was.own == now.own && was.signs_in == now.signs_in
+/// What the app gets to see now.
+fn read(app: App, project: Option<&Path>, around: &Around, servers: &Servers) -> View {
+    let about = around.inside.as_ref().map(|inside| inside.browser.about());
+    let boxed = project.map(|project| Boxed { project, browser: about.as_deref() });
+    View::read(app, boxed, servers)
 }
 
 /// Ends a connection without waiting for it.
-fn end(link: Option<(Server, Arc<Link>)>) {
+fn end(link: Option<(Served, Arc<Link>)>) {
     if let Some((_, link)) = link {
         tokio::spawn(async move { link.stop().await });
     }
@@ -427,6 +449,13 @@ fn words(server: &str, why: &Trouble) -> String {
         "{server} {why} This is not something you can fix. Tell the person to run this in a \
          terminal: {} mcp fix {server}",
         rv_core::paths::COMMAND_NAME
+    )
+}
+
+/// The same about one that runs in the box, which rv has nothing to fix for.
+fn words_in_box(server: &str, why: &Trouble) -> String {
+    format!(
+        "{server} {why} It runs in this box. If it goes on, tell the person: a new box may help."
     )
 }
 
@@ -445,6 +474,7 @@ impl No {
             Self::Said(said) => said,
             Self::GivenUp => ErrorData::internal_error("The request was given up.", None),
             Self::Trouble(why) => ErrorData::internal_error(words(server, &why), None),
+            Self::InBox(why) => ErrorData::internal_error(words_in_box(server, &why), None),
         }
     }
 }

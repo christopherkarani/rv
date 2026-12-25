@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use rv_browser::Logins;
 use rv_core::paths::COMMAND_NAME;
 use rv_core::{Error, Host, Paths, Result};
 use rv_hooks::wiring::{self, Wired};
@@ -159,6 +160,10 @@ pub(super) fn uninstall(paths: &Paths) -> Result<ExitCode> {
         format!("{root}, with {copies} for undo  {size}")
     };
     look::fact(if hooked.is_empty() && apps.is_empty() { "Goes" } else { "" }, &kept);
+    let sites = Logins::count(paths);
+    if sites > 0 {
+        look::fact("", &look::count(sites, "website sign-in", "website sign-ins"));
+    }
     look::fact("Stays", &stays(paths));
     look::blank();
     let this = if cfg!(target_os = "macos") {
@@ -265,6 +270,8 @@ fn take_off(paths: &Paths, vault: &rv_mcp::Vault) -> Result<ExitCode> {
     let kept = [(has_keys, paths.keys()), (held.exists(), held)];
     let kept: Vec<PathBuf> =
         kept.into_iter().filter_map(|(keep, folder)| keep.then_some(folder)).collect();
+    // Before their folder goes: without it rv does not know of their key.
+    Logins::forget_all(paths)?;
     take_away(paths, &kept)?;
     step.done(&if kept.is_empty() {
         format!("{root} is gone")

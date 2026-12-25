@@ -82,7 +82,7 @@ Three rules hold it together.
 
 ## 3. The crates
 
-Twelve small crates. The lines are those in `src`, with comments and with the tests
+Thirteen small crates. The lines are those in `src`, with comments and with the tests
 that sit there. The Swift rv is 340,000 lines.
 
 | Crate | Its one job | Stands on | Lines |
@@ -93,19 +93,20 @@ that sit there. The Swift rv is 340,000 lines.
 | `rv-guard` | A call in, run or stop out | rv-packs | 5,250 |
 | `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 3,120 |
 | `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 5,730 |
-| `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 4,500 |
-| `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`), your own `git` | 6,980 |
+| `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 4,570 |
+| `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`), your own `git` | 7,180 |
+| `rv-browser` | The browser of a box: its tools, website sign-ins, the window to watch it | Chromium in the box, hyper, age | 2,110, and 1,540 of Python and page |
 | `rv-log` | One JSON line per decision | serde_json, jiff | 400 |
-| `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 4,970 |
-| `rv-cli` | The `rv` command and its screens | clap, anstream | 6,830 |
+| `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 5,680 |
+| `rv-cli` | The `rv` command and its screens | clap, anstream | 10,540 |
 | `rv-testkit` | Reads the Swift rv's corpora for the tests. Not shipped | serde_json | 270 |
 
-About 49,000 lines, and 11,000 more of tests.
+About 57,000 lines, and 12,000 more of tests.
 
 Who may use whom: `rv-core` uses nobody. `rv-shell` uses `rv-core`. `rv-packs`
 uses `rv-shell`. `rv-undo` uses `rv-core` and `rv-shell`, and `rv-guard` uses all
-three. `rv-box` uses `rv-keys` and `rv-undo`. `rv-mcp` uses `rv-keys` and
-`rv-log`. `rv-cli` uses everything. No crate reaches upward, and the guard cannot see keys or boxes.
+three. `rv-box` uses `rv-keys` and `rv-undo`. `rv-browser` uses `rv-keys`, and
+`rv-mcp` uses `rv-browser`, `rv-keys` and `rv-log`. `rv-cli` uses everything. No crate reaches upward, and the guard cannot see keys or boxes.
 
 The calls that matter:
 
@@ -423,13 +424,14 @@ One folder, readable only by you.
 | Path | What | Who writes it |
 |---|---|---|
 | `~/.rv2/bin/rv` | the program | the installer |
-| `~/.rv2/lib/` | the Linux rv for boxes; `msb` and `libkrunfw` | the installer; the first `rv claude` |
+| `~/.rv2/lib/` | the Linux rv for boxes; `msb` and `libkrunfw`; the browser for boxes | the installer; the first `rv claude` that needs them |
 | `~/.rv2/config.json` | which extra packs are on. Nothing else | `rv protect` |
 | `~/.rv2/log/2026-12.jsonl` | one line per decision, credentials taken out | every hook |
 | `~/.rv2/undo/<id>/` | one kept copy | every hook |
 | `~/.rv2/keys/index.json` | key names and sites, never values | `rv keys` |
 | `~/.rv2/keys/values.age` | only on Linux without a keyring: values sealed with your password | `rv keys` |
 | `~/.rv2/mcp/` | the MCP servers, what each one offers and what a person said yes to. No values | `rv mcp` |
+| `~/.rv2/browser/<project>/` | a file for each website a person signed in to, sealed; their key is in the key store | `rv browser share` |
 | `~/.rv2/box/` | the image, one home per agent, the copies of running boxes | `rv claude` |
 | `~/.rv2/held/<id>/` | files from a box that would run by themselves here | `rv claude` |
 
@@ -515,8 +517,8 @@ not evidence.
 
 ## 13. The open source we stand on
 
-Everything linked into rv has a permissive licence. I checked all 328 crates
-behind the Mac program and all 346 behind the Linux one.
+Everything linked into rv has a permissive licence. I checked all 318 crates
+behind the Mac program and all 336 behind the Linux one.
 
 | For | Pick | Version, last release | Licence | Why | Runner-up | We switch when |
 |---|---|---|---|---|---|---|
@@ -527,6 +529,7 @@ behind the Mac program and all 346 behind the Linux one.
 | Key store | keyring-core, with the Mac and Secret Service stores | 1.1.0, 2026 | MIT/Apache | One interface, both systems, no C | calling `security` and `secret-tool` | |
 | Sealed key file | age | 0.13.0, Dec 2026 | MIT/Apache | A known format that other tools can open | | |
 | Box | microsandbox, as a program | 0.8.7, Dec 2026 | Apache-2.0 | Real VM on Mac and Linux, no daemon, no Docker | Apple's `container` on Mac with Firecracker on Linux: two systems instead of one | It fails to boot reliably on your Mac, or the project goes quiet |
+| The browser of a box, as a program | Debian's Chromium, the headless shell | 2026.12.1 of rv's own package, Dec 2026 | BSD-3-Clause and others, as Debian lists them in it | Its security fixes come from Debian, and it may be passed on. Google's own builds may not | Playwright's build | Debian falls behind |
 | Hashes of what rv downloads | sha2 | 0.11.3, 2026 | MIT/Apache | The usual one, pure Rust | aws-lc-rs, which is linked already | |
 | Terminal, files, signals | rustix, and tokio's signals | 1.1, 2026 | MIT/Apache | System calls without `unsafe` in rv | nix | |
 | Free copies | reflink-copy | 0.1.34, Dec 2026 | MIT/Apache | Clones on APFS, Btrfs, XFS | plain copies | |
@@ -724,3 +727,55 @@ harmless names is given to a box as harmless.
 It was tried with three public servers from npm. Claude Code, Codex, Gemini and
 OpenCode read the entry, and OpenCode connected through it. Signing in was tested
 against a server of our own, and not yet with a real one.
+
+## 19. The browser of a box
+
+An agent that builds a web page has to look at it. In a box it cannot use the
+browser of this computer, and should not: that one is signed in to everything.
+So a project with a `package.json` at its top gets a box with a browser of its
+own, and with 4 GB of memory instead of 2.
+
+```
+ this computer                       │ the box
+                                     │
+ the person's browser                │   agent ── rv mcp serve
+   ▲ 127.0.0.1, a page of rv         │              │
+ rv browser ──socket── rv claude ◀───┼──────────────┘
+                          │          │
+                          └─ stdin ──┼─▶ service (root) ─▶ Chromium (user 1900)
+```
+
+1. **Where it comes from.** Debian's Chromium with its libraries and fonts, 157
+   MB, once for this computer. rv knows its hash. It is mounted read-only, so
+   the image stays that of Node.js. Without a connection the box starts without
+   it, and says so.
+2. **The service** is a Python program that rv starts in the box as `root`,
+   with `msb exec`. It steers Chromium over a pipe. Only rv can talk to it, over
+   its input and output: no program in the box finds a door to it. Chromium runs
+   as a user of its own, so the agent cannot read its memory or its files.
+3. **The agent's tools** come with rv's other servers (section 18): open, read,
+   screenshot, click, type and a few more. Scripts and the console work only on
+   pages of the box itself. On any other site they would read the sign-in.
+4. **The project's own tools.** Playwright, Puppeteer and Chrome DevTools find a
+   Chrome at the usual place. It is the same Chromium without the sign-ins. MCP
+   servers that steer a browser run in the box too, instead of staying out.
+5. **`rv browser`** shows the screen in a window of the person's own browser. The
+   person can take over; the agent waits meanwhile and sees nothing. The page is
+   on 127.0.0.1. Its address works once, and every request needs a second key
+   that no other page or program is given.
+6. **`rv browser share <site>`** lets the person sign in to one website, by hand,
+   in a place of its own in that Chromium. Only what this site needs is kept: for
+   this project, sealed, with the key in the key store. The agent uses the site
+   and cannot read the sign-in. `rv browser forget <site>` deletes it and signs
+   out in every open box of the project.
+7. **At the sites of lent keys** (section 7) rv answers with a certificate of its
+   own. Chromium accepts exactly that one key, and no other wrong certificate.
+
+**What it does not do.** An agent can do at a shared site what the person can do
+there. A web page may trick it into that, so an account with few rights is the one
+to share. Sign-ins with a passkey or Touch ID do not work, and some sites refuse a
+browser that software steers. A sign-in that is shared in one box reaches other
+boxes that are open only when they start again. Without a keyring, as on a server, a
+sign-in ends with its box. Chromium does not know the certificate authority of a
+company. A Chromium that Playwright downloads by itself lacks libraries in the
+box; the channel `chrome` works.

@@ -21,6 +21,7 @@ clap.workspace = true
 console.workspace = true
 jiff.workspace = true
 rv-box.workspace = true
+rv-browser.workspace = true
 rv-core.workspace = true
 rv-guard.workspace = true
 rv-hooks.workspace = true

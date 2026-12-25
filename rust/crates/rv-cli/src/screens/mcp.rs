@@ -26,7 +26,7 @@ use rv_mcp::{Around, How, Server, Servers, Vault, known};
 use crate::args::Mcp;
 use crate::look::Question;
 use crate::person;
-pub(super) use apps::{check, give_back, put_back, with_rv};
+pub(super) use apps::{check, give_back, open_page, put_back, with_rv};
 
 pub(super) fn show(action: Option<Mcp>, paths: &Paths) -> Result<ExitCode> {
     let person = &AtTheTerminal;

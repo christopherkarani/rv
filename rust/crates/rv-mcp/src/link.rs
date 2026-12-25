@@ -20,18 +20,19 @@ use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig
 use rmcp::transport::{IntoTransport, StreamableHttpClientTransport, TokioChildProcess};
 use rmcp::{RoleClient, ServiceError};
 use rustix::process::Pid;
-use rv_core::Paths;
+use rv_core::{App, Paths};
 use rv_keys::proxy::OnUse;
 use rv_keys::scrub::Scrubber;
 use rv_keys::{Session, Value};
 use tokio::io::{AsyncBufReadExt as _, BufReader};
+use tokio::net::UnixStream;
 use tokio::process::{ChildStderr, Command};
 use tokio::task::JoinHandle;
 
 use crate::relay::Relay;
 use crate::trouble::{Trouble, tidy};
 use crate::vault::Lent;
-use crate::{How, Offer, Server, Vault, servers};
+use crate::{How, Inside, Offer, Server, Vault, servers};
 
 /// `npx` may have to download the program first.
 const TO_START: Duration = Duration::from_secs(120);
@@ -51,13 +52,15 @@ pub struct Around {
     pub folder: PathBuf,
     /// Told when a program used one of rv's keys.
     pub on_use: OnUse,
+    /// For the apps in a box that has a browser.
+    pub inside: Option<Inside>,
 }
 
 impl Around {
     /// For the rv that is installed.
     #[must_use]
     pub fn new(paths: &Paths, vault: Vault, on_use: OnUse) -> Self {
-        Self { vault, folder: paths.servers(), on_use }
+        Self { vault, folder: paths.servers(), on_use, inside: None }
     }
 }
 
@@ -97,6 +100,60 @@ impl Link {
             }
             first => first.map_err(|(trouble, _)| trouble),
         }
+    }
+
+    /// Runs a server's program in the box of the app. It gets no key of rv's.
+    pub(crate) async fn open_in_box(
+        words: &[String],
+        around: &Around,
+        relay: Relay,
+        no_greeting: bool,
+    ) -> Result<Self, Trouble> {
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let command = (inside(around)?.run)(&words);
+        let said = Said::default();
+        let transport = said.start(command.into())?;
+        let greeted = greet(relay, transport, no_greeting, TO_START).await;
+        Self::without_key(greeted, said, no_greeting).await
+    }
+
+    /// Connects an app to the browser of its box.
+    pub(crate) async fn open_browser(
+        app: App,
+        around: &Around,
+        relay: Relay,
+    ) -> Result<Self, Trouble> {
+        let browser = inside(around)?.browser.clone();
+        // It may still be starting.
+        let stream = tokio::task::spawn_blocking(move || browser.connect(app.word())).await;
+        let other = |why: &dyn std::fmt::Display| Trouble::Other(why.to_string());
+        let stream = stream.map_err(|why| other(&why))?.map_err(|why| other(&why))?;
+        stream.set_nonblocking(true).map_err(|why| other(&why))?;
+        let stream = UnixStream::from_std(stream).map_err(|why| other(&why))?;
+        let greeted = greet(relay, tokio::io::split(stream), false, TO_ANSWER).await;
+        Self::without_key(greeted, Said::default(), false).await
+    }
+
+    async fn without_key(
+        greeted: Option<Greeted>,
+        said: Said,
+        no_greeting: bool,
+    ) -> Result<Self, Trouble> {
+        let scrubber = Scrubber::new(&[]);
+        let service = match greeted {
+            Some(Ok(service)) => service,
+            Some(Err(why)) => {
+                let trouble = said.with(Trouble::at_start(&why, false, ""), &scrubber).await;
+                said.ended().await;
+                return Err(trouble);
+            }
+            None => {
+                said.ended().await;
+                return Err(Trouble::Slow);
+            }
+        };
+        let (host, has_key) = (String::new(), false);
+        Ok(Self { service, scrubber, _session: None, said, has_key, host, no_greeting })
     }
 
     /// With the trouble, whether another way to begin may help.
@@ -266,13 +323,20 @@ impl Link {
     }
 }
 
+fn inside(around: &Around) -> Result<&Inside, Trouble> {
+    let none = || Trouble::Other("this box has no browser.".to_owned());
+    around.inside.as_ref().ok_or_else(none)
+}
+
+type Greeted = Result<RunningService<RoleClient, Relay>, ClientInitializeError>;
+
 /// Greets a server, or gives up. `None` when it took too long.
 async fn greet<T, E, A>(
     relay: Relay,
     transport: T,
     no_greeting: bool,
     most: Duration,
-) -> Option<Result<RunningService<RoleClient, Relay>, ClientInitializeError>>
+) -> Option<Greeted>
 where
     T: IntoTransport<RoleClient, E, A>,
     E: std::error::Error + Send + Sync + 'static,

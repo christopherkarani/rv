@@ -51,7 +51,7 @@ const EVERY_DAY: [Page; 3] = [
     },
 ];
 
-const LOOK_AND_SET_UP: [Page; 8] = [
+const LOOK_AND_SET_UP: [Page; 9] = [
     Page {
         word: "log",
         says: "what agents did",
@@ -104,6 +104,19 @@ const LOOK_AND_SET_UP: [Page; 8] = [
             ("rv mcp remove linear", "every agent loses it"),
         ],
         notes: &["No agent sees a server's key or sign-in."],
+    },
+    Page {
+        word: "browser",
+        says: "watch a box's browser, or take over",
+        ways: &[
+            ("rv browser", "live, in a window of your own browser"),
+            ("rv browser share staging.shop.com", "sign in by hand, for this project's agents"),
+            ("rv browser forget staging.shop.com", "sign out, and delete the sign-in"),
+        ],
+        notes: &[
+            "A box has a browser when its folder has a package.json at the top.",
+            "Agents can use a site you signed in to. They can't read the sign-in.",
+        ],
     },
     Page {
         word: "doctor",

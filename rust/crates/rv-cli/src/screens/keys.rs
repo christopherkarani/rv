@@ -410,8 +410,9 @@ fn take_out(kept: &Kept, paths: &Paths, person: &dyn Person) -> Result<ExitCode>
 
 /// `claude is using it now, in ~/shop`, or else who could.
 fn who_uses(kept: &Kept, paths: &Paths) -> String {
-    let boxes = Run::others(paths).map(|others| others.records).unwrap_or_default();
-    if let Some(one) = boxes.iter().find(|one| kept.works_in(&one.copy.project)) {
+    let boxes = Run::others(paths).map(|others| others.at_work).unwrap_or_default();
+    let mut boxes = boxes.iter().map(|one| &one.record);
+    if let Some(one) = boxes.find(|one| kept.works_in(&one.copy.project)) {
         let place = look::place(&one.copy.project, paths.home());
         return format!("{} is using it now, in {place}", one.host.word());
     }

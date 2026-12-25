@@ -353,15 +353,9 @@ class Service(Tools, Logins):
 
     def answer(self, seat, method, words):
         if method == "initialize":
-            signed = ", ".join(sorted(self.logins))
             return {"result": {
                 "protocolVersion": words.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
-                "serverInfo": {"name": "browser", "version": "1"},
-                "instructions": "This box's own browser, on its own screen. Use it to look at and test web pages you build, on localhost, "
-                    "and to read the web. " + ("The person signed it in to: %s. " % signed if signed else "")
-                    + "Playwright and Puppeteer find a Chrome in this box too, as channel 'chrome', at /opt/google/chrome/chrome; it has no "
-                    "window and none of the logins. If a site needs a login, ask the person to run `%s browser share <site>` on their computer; "
-                    "never ask for a password." % COMMAND}}
+                "serverInfo": {"name": "browser", "version": "1"}}}
         if method == "ping":
             return {"result": {}}
         if method == "tools/list":

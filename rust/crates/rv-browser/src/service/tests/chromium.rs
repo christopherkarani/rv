@@ -71,6 +71,7 @@ fn an_agent_uses_a_site_and_never_has_its_login() {
     thread::sleep(Duration::from_millis(500));
     person.say(&json!({"do": "done"}));
     assert_eq!(person.wait("shared"), SITE);
+    assert_eq!(browser.sites(), [SITE]);
     let kept = other.all().unwrap()[SITE].to_string();
     assert!(kept.contains("SITESECRET") && kept.contains("LOCALSECRET"), "{kept}");
     assert!(!kept.contains("COMPANYSECRET"), "{kept}");
@@ -95,8 +96,7 @@ fn an_agent_uses_a_site_and_never_has_its_login() {
     let socket = home.path().join("2.sock");
     let _running = browser.start(world.command(), &[&world.hash], &socket).unwrap();
     let mut codex = End::new(browser.connect("codex").unwrap());
-    let hello = codex.ask("initialize", &json!({}));
-    assert!(hello["result"]["instructions"].as_str().unwrap().contains(SITE), "{hello}");
+    assert_eq!(browser.sites(), [SITE]);
     let address = json!({"url": format!("https://{SITE}/home")});
     let is_in = |codex: &mut End| {
         codex.call("open", &address);
@@ -122,4 +122,23 @@ fn only_rvs_own_certificates_are_taken() {
     let mut claude = End::new(browser.connect("claude").unwrap());
     let opened = claude.call("open", &json!({"url": format!("https://{SITE}/home")}));
     assert!(opened.to_string().contains("ERR_CERT"), "{opened}");
+}
+
+/// At the site of a key that it lends, rv answers itself.
+#[test]
+#[ignore = "needs RV_CHROMIUM and root"]
+fn a_site_whose_key_is_lent_opens() {
+    let home = tempfile::tempdir().unwrap();
+    let world = World::new(home.path().join("box"));
+    let proxy = world.through_the_proxy();
+    let page = json!({"url": format!("https://{SITE}/")});
+    for (trusts, wanted) in [(proxy.own_key_hash(), "Sign in"), (None, "ERR_CERT")] {
+        let browser = Browser::signed_out(nowhere(home.path()));
+        let socket = home.path().join(wanted);
+        let trusts: Vec<&str> = trusts.into_iter().collect();
+        let _running = browser.start(world.command(), &trusts, &socket).unwrap();
+        let mut claude = End::new(browser.connect("claude").unwrap());
+        let opened = claude.call("open", &page);
+        assert!(opened.to_string().contains(wanted), "{opened}");
+    }
 }

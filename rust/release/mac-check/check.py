@@ -41,7 +41,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 FILES = 4000
 MADE_UP = re.compile(r"198\.1[89]\.\d+\.\d+")
 UP = "AGENT-IS-UP"
-QUESTIONS = r"trust the files|auto mode|Choose the text style|Do you want|\(y/N\)"
+QUESTIONS = r"trust the files|auto mode|Choose the text style|Do you want|Let (?:it|them) in\?"
 
 TRYING_OUT = "RV_TEST_MSB" in os.environ
 
@@ -69,7 +69,7 @@ def plain(raw):
 class Rv:
     """One `rv …` on a terminal of its own."""
 
-    def __init__(self, world, *words, under_shell=False):
+    def __init__(self, world, *words, under_shell=False, folder=None):
         self.top, self.bottom = pty.openpty()
         self.resize(30, 100)
         self.before = termios.tcgetattr(self.bottom)
@@ -77,7 +77,7 @@ class Rv:
         self.start = time.monotonic()
         shell = ["/bin/sh", "-c", '"$0" "$@"; sleep 90'] if under_shell else []
         self.process = subprocess.Popen(
-            [*shell, world.rv, *words], cwd=world.shop, env=world.environment,
+            [*shell, world.rv, *words], cwd=folder or world.shop, env=world.environment,
             stdin=self.bottom, stdout=self.bottom, stderr=self.bottom, start_new_session=True,
             preexec_fn=lambda: ioctl(0, termios.TIOCSCTTY, 0))
 
@@ -114,14 +114,13 @@ class Rv:
         return None
 
     def end(self, seconds=180):
-        """Its status, once it ended. Every question is answered with no."""
-        asked = 0
+        """Its status, once it ended. Its one question is answered with no."""
+        asked = False
         while self.process.poll() is None:
             self.read(0.05)
-            questions = self.text().count("(y/N)")
-            if questions > asked:
-                asked = questions
-                self.type(b"n\n")
+            if not asked and re.search(r"Let (it|them) in\?", self.text()):
+                asked = True
+                self.type(b"n")
             if self.took() > seconds:
                 self.process.kill()
                 self.process.wait()
@@ -189,8 +188,8 @@ class World:
             offer = {"accepted": {"tools": [server_program.TOOL]}, "seen": now}
             (folder / f"offers/{server['name']}.json").write_text(json.dumps(offer))
 
-    def git(self, *words):
-        done = subprocess.run(["git", *words], cwd=self.shop, env=self.environment,
+    def git(self, *words, folder=None):
+        done = subprocess.run(["git", *words], cwd=folder or self.shop, env=self.environment,
                               capture_output=True, text=True, check=True)
         return done.stdout.strip()
 
@@ -374,7 +373,7 @@ def what_a_box_sees(world, door):
         told(is_good(said), f"  {what}", seconds, detail if detail and is_good(said) else said[:100])
 
     note("guard", "rv stops git reset --hard in there", lambda said: said == "deny")
-    told("stopped 1: git reset --hard" in seen.text(), "  and the receipt tells it", None)
+    told(re.search(r"Stopped +git reset --hard", seen.text()) is not None, "  and the receipt tells it", None)
     environment = world.read("seen-env.txt")
     stand_ins = re.findall(r"STRIPE_SECRET_KEY=(\S+)", environment)
     told(bool(stand_ins) and world.key not in environment, "  env and .env hold stand-ins only", None)
@@ -390,6 +389,74 @@ def what_a_box_sees(world, door):
     undo.end()
     told(world.read("notes.md") == "mine\n" and not (world.shop / "new.txt").exists()
          and world.git("rev-parse", "HEAD") == first, "rv undo takes all of it back", undo.took())
+
+
+class Watcher:
+    """A person's window on the browser of the box: `rv browser`, without the
+    window."""
+
+    def __init__(self, world):
+        self.connection = socket.socket(socket.AF_UNIX)
+        self.connection.settimeout(20)
+        self.connection.connect(str(next(world.box.glob("copies/*/browser.sock"))))
+        self.lines = self.connection.makefile("rb")
+
+    def hears(self, true):
+        """The first line that this is true of, or None."""
+        try:
+            return next((said for said in map(json.loads, self.lines) if true(said)), None)
+        except OSError:
+            return None
+
+    def says(self, does):
+        self.connection.sendall(json.dumps({"do": does}).encode() + b"\n")
+
+    def drives(self, who):
+        return self.hears(lambda said: said.get("state", {}).get("driver") == who)
+
+
+def a_browser(world):
+    """A web project: its box has a browser, which the person can watch."""
+    before = len(failed)
+    site = world.home / "site"
+    site.mkdir()
+    (site / "package.json").write_text("{}\n")
+    world.git("init", "-q", "-b", "main", folder=site)
+    world.agent()
+    agent = Rv(world, "claude", "page", folder=site)
+    up = agent.sees(UP, 15 * 60)
+    row, seconds = agent.row("Chromium")
+    told(up is not None and bool(agent.row("Browser")[0]), "a web project's box has a browser", seconds or up, row)
+    if up is None:
+        agent.end(30)
+        print(agent.last_lines())
+        return
+    try:
+        watcher = Watcher(world)
+        state = watcher.hears(lambda said: "state" in said)
+        told(state is not None and "localhost:3000" in state["state"]["address"],
+             "  a person sees which page the agent has open", None)
+        told(watcher.hears(lambda said: "frame" in said) is not None, "  and its picture", None)
+        watcher.says("take")
+        taken = watcher.drives("you") is not None
+        watcher.says("give")
+        told(taken and watcher.drives("agent") is not None, "  and can take over and give back", None)
+    except (OSError, StopIteration) as why:
+        told(False, "  a person can watch it", None, str(why))
+    log = "".join(log.read_text() for log in world.box.glob("copies/*/browser.log"))
+    (world.box / "home/claude/go").write_text("")
+    told(agent.end(60) == 0, "  it ends with its box", agent.ended - up)
+    lines = (site / "seen.tsv").read_text().splitlines() if (site / "seen.tsv").exists() else []
+    notes = {row[0]: (int(row[1]) / 1000, row[2].strip()) for row in (line.split("\t") for line in lines) if len(row) == 3}
+    for name, what, wanted in (
+            ("browser", "the agent opens its page, reads it and gets a picture", r"^[0-9]{4,} bytes;.*Pricing from the box"),
+            ("again", "and again, now that Chromium runs", r"^[0-9]{4,} bytes;.*Pricing from the box"),
+            ("chrome", "its own tools find a Chrome", "Pricing from the box"),
+            ("others", "it cannot look into rv's Chromium", "out of reach")):
+        seconds, said = notes.get(name, (None, "the box said nothing about it"))
+        told(re.search(wanted, said) is not None, f"  {what}", seconds, said[:80])
+    if len(failed) > before:
+        print(log[-2000:])
 
 
 def the_terminal(world):
@@ -522,6 +589,7 @@ def main():
             endings(world)
             together(world)
             if not TRYING_OUT:
+                a_browser(world)
                 a_changed_engine(world)
             told(not world.runs() and not world.engines(), "nothing is left of any box", None)
         else:

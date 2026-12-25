@@ -119,6 +119,15 @@ impl Logins {
         gone(std::fs::remove_file(self.file(site)), &self.file(site))
     }
 
+    /// How many sign-ins there are, of all projects.
+    #[must_use]
+    pub fn count(paths: &Paths) -> usize {
+        let within = |folder: &Path| std::fs::read_dir(folder).into_iter().flatten().flatten();
+        let projects = within(&paths.browser());
+        let files = projects.flat_map(|project| within(&project.path()));
+        files.filter(|file| file.path().extension().is_some_and(|kind| kind == "age")).count()
+    }
+
     /// Deletes all sign-ins of all projects, and their key.
     ///
     /// # Errors
@@ -242,6 +251,12 @@ pub(crate) mod tests {
         // Under another site's name it is nothing.
         std::fs::copy(&file, one.folder.join("evil.example.age")).unwrap();
         assert_eq!(two.all().unwrap().len(), 1);
+
+        let paths = Paths::at(home.path().join(".rv2"), home.path());
+        assert_eq!(Logins::count(&paths), 2);
+        std::fs::remove_dir_all(paths.browser()).unwrap();
+        assert_eq!(Logins::count(&paths), 0);
+        Logins::forget_all(&paths).unwrap();
     }
 
     /// Two boxes of one project run. In one, the person signs out of a site.

@@ -8,12 +8,14 @@
 #![cfg(target_os = "linux")]
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
-use std::io::{Read as _, Write as _};
-use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Output, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+mod common;
 
+use std::io::Write as _;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
+
+use common::terminal::Terminal;
 use rv_keys::{Key, KeyKind, Site, Value, index, store};
 
 const REAL: &str = "sk_live_51H8abcdefGHIJKLmnop";
@@ -77,23 +79,7 @@ impl Installed {
     /// Types this line into a new terminal, which `script` makes.
     fn typed(&self, project: &str, line: &str) -> Terminal {
         let line = line.replace("rv ", &format!("{}/.rv2/bin/rv ", self.home.path().display()));
-        let mut child = self
-            .command("script", project)
-            .args(["-qefc", &line, "/dev/null"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let shown = Arc::new(Mutex::new(Vec::new()));
-        let (mut output, seen) = (child.stdout.take().unwrap(), Arc::clone(&shown));
-        let reader = std::thread::spawn(move || {
-            let mut piece = [0; 4096];
-            while let Ok(read @ 1..) = output.read(&mut piece) {
-                seen.lock().unwrap().extend(piece.iter().take(read));
-            }
-        });
-        let input = child.stdin.take().unwrap();
-        Terminal { child, input, shown, reader }
+        Terminal::open(self.command("script", project), &line)
     }
 
     /// The same for `rv run`, with the password it asks for. All that was
@@ -119,39 +105,6 @@ impl Installed {
             }
         }
         found
-    }
-}
-
-struct Terminal {
-    child: Child,
-    input: ChildStdin,
-    shown: Arc<Mutex<Vec<u8>>>,
-    reader: std::thread::JoinHandle<()>,
-}
-
-impl Terminal {
-    fn shown(&self) -> String {
-        String::from_utf8_lossy(&self.shown.lock().unwrap()).replace('\r', "")
-    }
-
-    fn wait_for(&self, text: &str) {
-        let start = Instant::now();
-        while !self.shown().contains(text) {
-            assert!(start.elapsed() < Duration::from_secs(60), "no {text:?} in: {}", self.shown());
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    fn answer(&mut self, question: &str, text: &str) {
-        self.wait_for(question);
-        writeln!(self.input, "{text}").unwrap();
-    }
-
-    fn end(mut self) -> (String, i32) {
-        let code = self.child.wait().unwrap().code().unwrap();
-        self.reader.join().unwrap();
-        let shown = String::from_utf8_lossy(&self.shown.lock().unwrap()).replace('\r', "");
-        (shown, code)
     }
 }
 
@@ -288,9 +241,13 @@ fn a_key_is_never_taken_from_a_command_line_or_a_script() {
 fn a_key_is_not_added_without_a_yes() {
     let rv = Installed::new();
     let mut asking = rv.typed("shop", "rv keys add STRIPE_SECRET_KEY");
-    let _ = writeln!(asking.input, "n");
+    // An agent may be running these tests. What is typed before the question
+    // is no answer to it.
+    let refusal = "Only a person can add a key";
+    asking.wait_for_one_of(&["Add it?", refusal]);
+    let _ = write!(asking.input, "n");
     let (shown, code) = asking.end();
-    let refused = code == 1 && shown.contains("Only a person can add a key");
+    let refused = code == 1 && shown.contains(refusal);
     assert!(refused || (code == 0 && shown.contains("Nothing changed.")), "[{code}] {shown}");
     assert!(!rv.home.path().join(".rv2/keys").exists());
 }

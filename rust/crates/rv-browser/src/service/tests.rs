@@ -94,7 +94,8 @@ fn agents_and_people_each_hear_what_is_theirs() {
     let site = Site::parse("shop.com").unwrap();
     other.keep(&site, json!({"cookies": [], "storage": {}}), true).unwrap();
     let browser = Browser::new(logins).unwrap();
-    assert_eq!(browser.sign_ins(), 1);
+    let about = browser.about();
+    assert!(about.contains("signed it in to: shop.com.") && about.contains("rv2 browser share"));
     let socket = home.path().join(SOCKET);
     // An agent may come before the service is there.
     let early = {
@@ -106,9 +107,7 @@ fn agents_and_people_each_hear_what_is_theirs() {
     let mut codex = End::new(browser.connect("codex").unwrap());
 
     let hello = claude.ask("initialize", &json!({"protocolVersion": "2025-06-18"}));
-    let about = hello["result"]["instructions"].as_str().unwrap();
-    assert!(about.contains("signed it in to: shop.com"), "{about}");
-    assert!(about.contains(rv_core::paths::COMMAND_NAME), "{about}");
+    assert_eq!(hello["result"]["protocolVersion"], "2025-06-18");
     // What needs no answer gets none.
     claude.say(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
     claude.to.write_all(b"not a line of it\n").unwrap();
@@ -134,7 +133,7 @@ fn agents_and_people_each_hear_what_is_theirs() {
     assert!(person.wait("error").as_str().unwrap().contains("rv2 browser"));
     person.say(&json!({"do": "forget", "site": "shop.com"}));
     assert_eq!(person.wait("forgot"), "shop.com");
-    assert!(other.sites().is_empty());
+    assert!(other.sites().is_empty() && browser.sites().is_empty());
 
     // An agent that leaves does not take the others with it.
     drop(codex);

@@ -2,6 +2,7 @@
 //! not edit each other's (LANES.md).
 
 pub(crate) mod boxed;
+mod browser;
 mod doctor;
 mod home;
 mod keys;
@@ -36,6 +37,7 @@ pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
         Some(Command::Why { id }) => log::why(id.as_deref(), paths),
         Some(Command::Keys { action }) => keys::show(action, paths),
         Some(Command::Mcp { action }) => mcp::show(action, paths),
+        Some(Command::Browser { action }) => browser::show(action, paths),
         Some(Command::Setup) => setup::show(paths),
         Some(Command::Doctor) => doctor::show(paths),
         Some(Command::Protect { packs, off }) => protect::show(&packs, off, paths),

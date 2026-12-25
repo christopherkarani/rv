@@ -26,6 +26,9 @@ pub const GUARD_INSIDE: &str = "/home/rv/.rv2/bin/rv";
 /// The folder in which the box and rv leave each other notes.
 pub const TALK_INSIDE: &str = "/rv/talk";
 
+/// Where the browser's files are inside the box.
+const BROWSER_INSIDE: &str = "/opt/rv/browser";
+
 /// Who the agent is inside the box. The files it gets look like its own.
 const AGENT_USER: &str = "1000:1000";
 
@@ -64,6 +67,8 @@ pub struct Boot<'a> {
     /// and judges what it runs, because a lent key can do harm that the box
     /// does not contain.
     pub guard: &'a Path,
+    /// The browser's files, [`fetch::browser`], for a box that has one.
+    pub browser: Option<&'a Path>,
     /// What the box may use.
     pub size: Size,
     /// The words for [`Boot::guard`] inside the box.
@@ -71,6 +76,15 @@ pub struct Boot<'a> {
     /// Whether the agent gets the terminal. Otherwise its output goes where
     /// rv's own does.
     pub on_terminal: bool,
+}
+
+/// Who runs a program in a box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Who {
+    /// As the agent, with its folder and its variables.
+    Agent,
+    /// As `root`, out of the agent's reach.
+    Root,
 }
 
 /// What a box may use of this computer.
@@ -156,6 +170,9 @@ impl Engine {
             .args(["--http-connect-username", "rv"])
             .args(["--http-connect-password-env", PASSWORD_VARIABLE])
             .env(PASSWORD_VARIABLE, proxy.password());
+        if let Some(browser) = boot.browser {
+            command.arg("--mount-dir").arg(mount(browser, &format!("{BROWSER_INSIDE}:ro")));
+        }
         if !boot.on_terminal {
             command.arg("--stream");
             if std::io::stdin().is_terminal() {
@@ -168,6 +185,27 @@ impl Engine {
             command.arg("--env").arg(pair);
         }
         command.args(["--entrypoint", GUARD_INSIDE, IMAGE, "--"]).args(&boot.words);
+        command
+    }
+
+    /// The command that runs a program in a box that is up, beside its agent.
+    /// Its input and output are this command's.
+    #[must_use]
+    pub fn beside_command(&self, name: &str, who: Who, words: &[&str]) -> Command {
+        let mut command = self.msb();
+        command.args(["exec", "--quiet", "--stream"]);
+        match who {
+            Who::Agent => command.args(["--user", AGENT_USER, name, "--"]),
+            // Nothing that the agent may have set: not its variables, and not
+            // what it put in front of a program's name.
+            Who::Root => command.args(["--user", "0:0", "--workdir", "/", name, "--"]).args([
+                "/usr/bin/env",
+                "-i",
+                "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+                "LANG=C.UTF-8",
+            ]),
+        };
+        command.args(words);
         command
     }
 
@@ -310,6 +348,7 @@ mod tests {
             environment: vec![("STRIPE_SECRET_KEY".into(), "sk_live_standin".into())],
             trusted_file: folder,
             guard: folder,
+            browser: Some(folder),
             size: Size { processors: 2, memory: 2048, disk: 8192 },
             words: words.iter().map(Into::into).collect(),
             on_terminal: true,

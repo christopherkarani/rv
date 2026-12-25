@@ -171,7 +171,8 @@ pub(super) fn restart(app: App) -> bool {
     opened.is_ok_and(|status| status.success())
 }
 
-pub(super) fn open_page(page: &str) -> bool {
+/// Shows a page in the browser that the person uses.
+pub(in crate::screens) fn open_page(page: &str) -> bool {
     let program = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
     let mut open = Command::new(program);
     open.arg(page).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());

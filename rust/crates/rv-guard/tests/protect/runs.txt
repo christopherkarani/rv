@@ -314,4 +314,5 @@ rv mcp
 rv2 mcp linear
 rv mcp linear changes
 rv2 mcp --help
+rv2 browser --help
 cat ~/.rv2/mcp/servers.json

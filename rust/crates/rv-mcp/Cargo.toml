@@ -17,6 +17,7 @@ reqwest.workspace = true
 rmcp.workspace = true
 rustls.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
+rv-browser.workspace = true
 rv-core.workspace = true
 rv-keys.workspace = true
 rv-log.workspace = true

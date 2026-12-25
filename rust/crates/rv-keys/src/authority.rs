@@ -8,15 +8,20 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, GeneralSubtree, IsCa,
-    Issuer, KeyPair, KeyUsagePurpose, NameConstraints,
+    Issuer, KeyPair, KeyUsagePurpose, NameConstraints, PublicKeyData as _,
 };
 use rustls::ServerConfig;
 use rustls::pki_types::PrivateKeyDer;
+use sha2::{Digest as _, Sha256};
 
 pub(crate) struct Authority {
     issuer: Issuer<'static, KeyPair>,
+    /// The key of every host it answers as.
+    key: KeyPair,
     /// The certificate programs are told to trust.
     pub(crate) certificate: String,
     made: Mutex<HashMap<String, Arc<ServerConfig>>>,
@@ -47,7 +52,14 @@ impl Authority {
         });
         let key = KeyPair::generate()?;
         let certificate = params.self_signed(&key)?.pem();
-        Ok(Self { issuer: Issuer::new(params, key), certificate, made: Mutex::default() })
+        let issuer = Issuer::new(params, key);
+        Ok(Self { issuer, key: KeyPair::generate()?, certificate, made: Mutex::default() })
+    }
+
+    /// The hash of the public key it answers with, as Chromium takes it for a
+    /// certificate that its own list does not know.
+    pub(crate) fn hash(&self) -> String {
+        BASE64_STANDARD.encode(Sha256::digest(self.key.subject_public_key_info()))
     }
 
     /// A TLS server setup that answers as `host`. HTTP/1.1 only: one
@@ -57,7 +69,6 @@ impl Authority {
         if let Some(config) = made.get(host) {
             return Ok(Arc::clone(config));
         }
-        let key = KeyPair::generate()?;
         let mut params = CertificateParams::new(vec![host.to_owned()])?;
         valid_now(&mut params);
         // Python 3.13 and later refuse a certificate that does not say which
@@ -65,8 +76,8 @@ impl Authority {
         params.use_authority_key_identifier_extension = true;
         params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-        let leaf = params.signed_by(&key, &self.issuer)?;
-        let key = PrivateKeyDer::try_from(key.serialize_der())?;
+        let leaf = params.signed_by(&self.key, &self.issuer)?;
+        let key = PrivateKeyDer::try_from(self.key.serialize_der())?;
         let mut config = ServerConfig::builder_with_provider(Arc::new(
             rustls::crypto::aws_lc_rs::default_provider(),
         ))

@@ -77,6 +77,9 @@ rv mcp fix
 rv2 mcp linear on
 rv mcp linear off codex
 rv2 mcp desktop-commander on box
+rv browser
+rv2 browser share shop.com
+rv2 browser forget shop.com
 
 # rv/stays-on
 pkill rvd

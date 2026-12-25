@@ -42,6 +42,8 @@ struct Told<'a> {
 pub(super) fn end(started: Started, stage: &Stage, paths: &Paths) {
     let Started { run, record, engine, watcher, began, doors, calls, .. } = started;
     let took = began.elapsed();
+    // What a website renewed last is written down by then.
+    drop(doors.browser);
     drop(doors.proxy);
     // Some servers take seconds to end, and nobody has to watch that.
     let servers = std::thread::spawn(move || drop(doors.servers));

@@ -66,10 +66,10 @@ except OSError:
 PY
 }
 
-# Calls a tool of the server that check.py put on the computer outside.
-servers() {
-  python3 - <<'PY'
-import json, os, subprocess
+# Speaks MCP to rv as Claude does, and runs the lines it gets after that.
+mcp() {
+  python3 -c '
+import json, os, subprocess, sys
 entry = json.load(open(os.path.expanduser("~/.claude.json")))["mcpServers"]["rv2"]
 rv = subprocess.Popen([entry["command"], *entry["args"]], text=True,
                       stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -81,15 +81,42 @@ def hear(number):
         if said.get("id") == number:
             return said["result"]
     raise SystemExit("rv said nothing")
+def call(number, name, **arguments):
+    say(id=number, method="tools/call", params={"name": name, "arguments": arguments})
+    return hear(number)["content"]
 say(id=1, method="initialize", params={"protocolVersion": "2025-06-18", "capabilities": {},
     "clientInfo": {"name": "check", "version": "1"}})
 hear(1)
 say(method="notifications/initialized")
 say(id=2, method="tools/list", params={})
 names = [tool["name"] for tool in hear(2)["tools"]]
-say(id=3, method="tools/call", params={"name": "where__where", "arguments": {}})
-print(*names, hear(3)["content"][0]["text"])
-PY
+exec(sys.argv[1])
+rv.stdin.close()
+' "$1"
+}
+
+# Calls a tool of the server that check.py put on the computer outside.
+servers() { mcp 'print(*names, call(3, "where__where")[0]["text"])'; }
+
+# Looks at a page of its own with the browser of the box.
+browser() {
+  mcp '
+import base64
+call(3, "browser__open", url="localhost:3000")
+text = " ".join(call(4, "browser__read")[0]["text"].split())
+shot = next(part for part in call(5, "browser__screenshot") if part["type"] == "image")
+print(len(base64.b64decode(shot["data"])), "bytes;", text)'
+}
+
+# What Playwright and other tools of a project start.
+chrome() { /opt/google/chrome/chrome --headless --dump-dom http://localhost:3000 2> /dev/null | tr -d '\n'; }
+
+# Who the browser belongs to. The agent must not be able to look into it.
+others() {
+  local pid
+  pid=$(pgrep -f -- --remote-debugging-pipe | head -1)
+  [ -n "$pid" ] || { echo "no browser runs"; return; }
+  head -c 1 "/proc/$pid/environ" > /dev/null 2>&1 && echo "the agent reads it" || echo "out of reach"
 }
 
 # Whatever may lead to the computer or the network around the box.
@@ -164,6 +191,19 @@ case "$1" in
       echo "$(date +%s) $code $name" >> "$2.log"
       sleep 0.3
     done
+    ;;
+  page)
+    echo '<title>Shop</title><h1>Pricing from the box</h1>' > index.html
+    python3 -m http.server 3000 --bind 127.0.0.1 > /dev/null 2>&1 &
+    until curl -sf -o /dev/null http://127.0.0.1:3000; do sleep 0.1; done
+    note browser browser
+    note again browser
+    note chrome chrome
+    note others others
+    echo AGENT-IS-UP
+    # Until check.py outside has watched it.
+    until [ -e "$HOME/go" ]; do sleep 0.1; done
+    kill %1
     ;;
   pair)
     touch "$HOME/pair-$2"

@@ -48,6 +48,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: Option<Mcp>,
     },
+    /// Watch the browser of the box in this folder, or take over
+    Browser {
+        #[command(subcommand)]
+        action: Option<Browser>,
+    },
     /// Set rv up, or repair it
     Setup,
     /// Check that everything works
@@ -148,6 +153,21 @@ pub(crate) enum Mcp {
     /// `linear`, `linear off`, `linear off codex`, `linear changes`
     #[command(external_subcommand)]
     One(Vec<String>),
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Browser {
+    /// Sign in to a website by hand, for the agents of this project
+    Share {
+        /// Its name, such as staging.shop.com
+        site: Option<String>,
+    },
+    /// Sign out of a website, and delete the sign-in
+    #[command(aliases = ["remove", "rm", "delete"])]
+    Forget {
+        /// Its name
+        site: Option<String>,
+    },
 }
 
 #[cfg(test)]

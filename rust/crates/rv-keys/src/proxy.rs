@@ -83,6 +83,8 @@ pub struct Proxy {
     names: Option<SocketAddr>,
     password: String,
     bundle: String,
+    /// Of the key it answers with, when it lends any.
+    hash: Option<String>,
     stop: Option<oneshot::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -139,9 +141,11 @@ impl Proxy {
         let failed = |what: &str, why: &dyn std::fmt::Display| {
             Error::NotHere(format!("rv could not {what}: {why}"))
         };
+        let lends = !loans.is_empty();
         let hosts = loans.iter().flat_map(|l| &l.key.sites).map(|s| s.host.clone());
         let authority =
             Authority::new(hosts).map_err(|e| failed("make this run's certificate", &e))?;
+        let hash = lends.then(|| authority.hash());
         let (outside, bundle) = trusted(world.more_roots, &authority.certificate)
             .map_err(|e| failed("set up secure connections", &e))?;
         let password = password().map_err(|e| failed("make a password", &e))?;
@@ -190,7 +194,8 @@ impl Proxy {
                 runtime.shutdown_background();
             })
             .map_err(|e| failed("start its proxy", &e))?;
-        Ok(Self { address, names, password, bundle, stop: Some(stop), thread: Some(thread) })
+        let (stop, thread) = (Some(stop), Some(thread));
+        Ok(Self { address, names, password, bundle, hash, stop, thread })
     }
 
     /// Where it listens. Always `127.0.0.1`.
@@ -223,6 +228,13 @@ impl Proxy {
     #[must_use]
     pub fn password(&self) -> &str {
         &self.password
+    }
+
+    /// The hash of the public key that the proxy answers with at the sites of
+    /// lent keys, for Chromium, which has a list of certificates of its own.
+    #[must_use]
+    pub fn own_key_hash(&self) -> Option<&str> {
+        self.hash.as_deref()
     }
 
     /// Every certificate a program inside the run should trust, as PEM: the

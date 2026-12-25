@@ -16,6 +16,7 @@ pub mod copied;
 mod files;
 mod for_box;
 mod gateway;
+mod inside;
 pub mod known;
 mod link;
 pub mod names;
@@ -32,6 +33,7 @@ pub use for_box::{ForBox, ROOM, Sorted};
 pub use gateway::serve;
 #[doc(hidden)]
 pub use gateway::serve_over;
+pub use inside::{Inside, Runs};
 pub use link::{Around, look};
 pub use offer::{Catalog, Offer};
 pub use reach::{Reach, reach};

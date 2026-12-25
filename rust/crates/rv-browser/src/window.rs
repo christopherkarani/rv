@@ -151,7 +151,7 @@ impl Drop for Window {
         let Some(runtime) = self.runtime.take() else { return };
         if had_pages {
             // For the last line, which tells the person that it is over.
-            runtime.block_on(tokio::time::sleep(LAST_WORDS));
+            runtime.block_on(async { tokio::time::sleep(LAST_WORDS).await });
         }
         runtime.shutdown_background();
     }

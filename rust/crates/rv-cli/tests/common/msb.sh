@@ -29,6 +29,15 @@ rm)
     rm -f "$MSB_HOME/$name.pid"
     exit 0
     ;;
+exec)
+    # Beside the agent only the browser's service runs, as root.
+    case "$*" in
+    "exec --quiet --stream --user 0:0 --workdir / rv-"*" -- /usr/bin/env -i "*" /usr/bin/python3 -I -c "*)
+        exec python3 "$MSB_HOME/browser.py" --keeps
+        ;;
+    esac
+    exit 64
+    ;;
 run) shift ;;
 *) exit 64 ;;
 esac
@@ -49,6 +58,7 @@ while [ $# -gt 0 ]; do
         /home/rv) home="$from" ;;
         /rv/talk) talk="$from" ;;
         /etc/rv/trusted.pem) trusted="$from" ;;
+        /opt/rv/browser) ;;
         *) guard="$from" ;;
         esac
         shift

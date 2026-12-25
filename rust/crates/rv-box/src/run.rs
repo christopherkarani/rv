@@ -41,6 +41,18 @@ pub struct Record {
     pub started_at: Timestamp,
     /// The two copies.
     pub copy: ProjectCopy,
+    /// Whether it has a browser of its own.
+    #[serde(default)]
+    pub has_browser: bool,
+}
+
+/// A box that somebody else looks after now.
+#[derive(Debug, Clone)]
+pub struct AtWork {
+    /// The folder of its run.
+    pub folder: PathBuf,
+    /// What is known of it.
+    pub record: Record,
 }
 
 const RECORD: &str = "box.json";
@@ -50,10 +62,10 @@ const RECORD: &str = "box.json";
 pub struct Others {
     /// Left behind by a crash.
     pub left: Vec<Run>,
-    /// At work now.
-    pub at_work: usize,
-    /// What is known of those: a box that just starts is not among them.
-    pub records: Vec<Record>,
+    /// How many are at work now.
+    pub count: usize,
+    /// Those of them that run: a box that just starts is not among them.
+    pub at_work: Vec<AtWork>,
 }
 
 impl Run {
@@ -92,8 +104,9 @@ impl Run {
             match lock.try_lock() {
                 Ok(()) => others.left.push(Self { id, folder, _lock: lock }),
                 Err(TryLockError::WouldBlock) => {
-                    others.at_work += 1;
-                    others.records.extend(read::<Record>(&folder.join(RECORD)));
+                    others.count += 1;
+                    let record = read::<Record>(&folder.join(RECORD));
+                    others.at_work.extend(record.map(|record| AtWork { folder, record }));
                 }
                 Err(TryLockError::Error(why)) => return Err(Error::file("Locking", &folder)(why)),
             }
@@ -211,7 +224,7 @@ impl Run {
 /// When their folder cannot be read.
 pub fn has_work(paths: &Paths) -> Result<bool> {
     let others = Run::others(paths)?;
-    Ok(others.at_work > 0 || others.left.iter().any(|run| run.record().is_some()))
+    Ok(others.count > 0 || others.left.iter().any(|run| run.record().is_some()))
 }
 
 /// Removes folders that an earlier rv could not remove whole.
@@ -391,7 +404,7 @@ mod tests {
     fn record(run: &Run, project: &Path) -> Record {
         std::fs::create_dir_all(project).unwrap();
         let (copy, _) = ProjectCopy::make(project, run.folder()).unwrap();
-        Record { host: Host::Claude, started_at: Timestamp::now(), copy }
+        Record { host: Host::Claude, started_at: Timestamp::now(), copy, has_browser: false }
     }
 
     #[test]
@@ -401,11 +414,11 @@ mod tests {
         let second = Run::begin(&paths).unwrap();
         second.write(&record(&second, &home.path().join("shop"))).unwrap();
         let others = Run::others(&paths).unwrap();
-        assert_eq!((others.left.len(), others.at_work), (0, 2));
+        assert_eq!((others.left.len(), others.count), (0, 2));
         let id = second.id.clone();
         drop((first, second));
         let others = Run::others(&paths).unwrap();
-        assert_eq!((others.left.len(), others.at_work), (2, 0));
+        assert_eq!((others.left.len(), others.count), (2, 0));
         let with_work: Vec<_> = others.left.iter().filter_map(Run::record).collect();
         assert_eq!(with_work.len(), 1);
         drop(others);

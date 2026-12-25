@@ -2,6 +2,7 @@
 //! an agent in a box of its own, on a copy of this project. When the agent
 //! ends, the box does too, and the work is home.
 
+mod browser;
 mod end;
 mod inside;
 mod start;
@@ -30,10 +31,11 @@ pub(crate) const INSIDE: &str = "box-inside";
 pub(crate) const WATCH: &str = "box-watch";
 
 const COMPUTER: &str = if cfg!(target_os = "macos") { "Mac" } else { "Computer" };
-const THIS_COMPUTER: &str = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+pub(super) const THIS_COMPUTER: &str =
+    if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
 
 /// As a shell reports a program that Ctrl-C ended.
-const INTERRUPTED: u8 = 130;
+pub(super) const INTERRUPTED: u8 = 130;
 
 pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<ExitCode> {
     let agent = rv_box::agent(host)
@@ -75,7 +77,7 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
         stage: &stage,
         interrupt: &interrupt,
     };
-    let started = start.begin(others.at_work);
+    let started = start.begin(others.count);
     let mut started = match started {
         Ok(started) => started,
         Err(why) => {
@@ -105,7 +107,7 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
 
 /// The nearest folder at or above this one with a repository in it, and
 /// where this one is in it.
-fn project(here: &Path, paths: &Paths) -> Result<(PathBuf, PathBuf)> {
+pub(super) fn project(here: &Path, paths: &Paths) -> Result<(PathBuf, PathBuf)> {
     let home = paths.home().canonicalize().unwrap_or_else(|_| paths.home().to_owned());
     if home.starts_with(here) {
         return Err(Error::Usage {
@@ -130,7 +132,7 @@ fn project_name(project: &Path) -> String {
 }
 
 /// The command that made a box, as the screens say it.
-const fn host_command(host: Host) -> &'static str {
+pub(super) const fn host_command(host: Host) -> &'static str {
     match rv_box::agent(host) {
         Some(agent) => agent.program,
         None => host.word(),

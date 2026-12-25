@@ -4,7 +4,7 @@
 //! sign-ins to the disk, and the rest to the people who watch. None of them
 //! can hold up the others.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{self, BufReader, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ use rv_core::{Error, Result};
 use serde_json::{Map, Value, json};
 
 use crate::lines::{self, Listener};
-use crate::{LONGEST, Logins, MOUNT, Site};
+use crate::{CHROME, LONGEST, Logins, MOUNT, Site};
 
 /// What `rv browser` connects to, in the folder of a run.
 pub const SOCKET: &str = "browser.sock";
@@ -95,6 +95,8 @@ struct State {
     agents: HashMap<u64, Listener>,
     watchers: HashMap<u64, Listener>,
     last: u64,
+    /// The sites it is signed in to now.
+    sites: BTreeSet<String>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -125,14 +127,32 @@ impl Browser {
     }
 
     fn with(logins: Logins, signed_in: Map<String, Value>) -> Self {
-        let (state, changed) = (Mutex::default(), Condvar::new());
+        let state = State { sites: signed_in.keys().cloned().collect(), ..State::default() };
+        let (state, changed) = (Mutex::new(state), Condvar::new());
         Self(Arc::new(Inner { logins, signed_in, state, changed }))
     }
 
-    /// How many sites the box is signed in to from its start.
+    /// The sites it is signed in to.
     #[must_use]
-    pub fn sign_ins(&self) -> usize {
-        self.0.signed_in.len()
+    pub fn sites(&self) -> Vec<String> {
+        self.0.state().sites.iter().cloned().collect()
+    }
+
+    /// What an agent should know about it.
+    #[must_use]
+    pub fn about(&self) -> String {
+        let signed_in = match &*self.sites() {
+            [] => String::new(),
+            sites => format!(" The person signed it in to: {}.", sites.join(", ")),
+        };
+        format!(
+            "This box has a browser of its own, on its own screen. Use it to look at and test web \
+             pages that you build, on localhost, and to read the web.{signed_in} Playwright and \
+             Puppeteer find a Chrome in this box too, as channel 'chrome', at {CHROME}; it has no \
+             window and none of the sign-ins. If a site needs a login, ask the person to run \
+             `{} browser share <site>` on their computer; never ask for a password.",
+            rv_core::paths::COMMAND_NAME
+        )
     }
 
     /// Starts the service, once the box runs. `command` runs [`program`] in
@@ -353,6 +373,14 @@ impl Inner {
                 continue;
             }
             let site = said.get("shared").or_else(|| said.get("forgot")).and_then(Value::as_str);
+            if let Some(site) = site {
+                let mut state = self.state();
+                if said.get("shared").is_some() {
+                    state.sites.insert(site.to_owned());
+                } else {
+                    state.sites.remove(site);
+                }
+            }
             let why = site.and_then(|site| lost.get(site)).cloned();
             if let (Some(why), Some(said)) = (why, said.as_object_mut()) {
                 said.insert("lost".to_owned(), why.into());

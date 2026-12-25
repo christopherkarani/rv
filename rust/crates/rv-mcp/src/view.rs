@@ -9,7 +9,7 @@ use rmcp::model::{Prompt, Resource, ResourceTemplate, Tool};
 use rv_core::App;
 use serde_json::{Map, Value, json};
 
-use crate::{Catalog, Server, Servers, names, offer};
+use crate::{Catalog, Server, Servers, inside, names, offer};
 
 /// Apps that put every tool in front of the model get two tools instead of
 /// more than this.
@@ -23,6 +23,65 @@ pub(crate) const FIND: &str = "find_tool";
 /// Calls one that was found.
 pub(crate) const USE: &str = "use_tool";
 
+/// Where a server is, for one app.
+#[derive(Debug, Clone)]
+pub(crate) enum At {
+    /// On this computer, or at an address.
+    Here(Box<Server>),
+    /// Its program runs in the app's box, by these words.
+    InBox(Vec<String>),
+    /// It is the browser of the app's box.
+    Browser,
+}
+
+/// A server that an app gets.
+#[derive(Debug, Clone)]
+pub(crate) struct Served {
+    pub(crate) name: String,
+    pub(crate) at: At,
+}
+
+impl Served {
+    /// Whether a connection made for one is right for the other.
+    pub(crate) fn is_same(&self, now: &Self) -> bool {
+        match (&self.at, &now.at) {
+            (At::Here(was), At::Here(now)) => {
+                was.how == now.how
+                    && was.keys == now.keys
+                    && was.own == now.own
+                    && was.signs_in == now.signs_in
+            }
+            (At::InBox(was), At::InBox(now)) => was == now,
+            (At::Browser, At::Browser) => true,
+            _ => false,
+        }
+    }
+}
+
+/// The box that an app is in.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Boxed<'a> {
+    pub(crate) project: &'a Path,
+    /// What there is to know about its browser, when it has one.
+    pub(crate) browser: Option<&'a str>,
+}
+
+impl Boxed<'_> {
+    /// Where a server is for the agents of this box, if they get it. Of one
+    /// that rv knows nothing about, it cannot say what it reaches.
+    fn place(self, server: &Server, known: Option<&Catalog>) -> Option<At> {
+        let reach = crate::reach(server, &known?.tools());
+        if self.browser.is_some()
+            && server.boxes.get(self.project) != Some(&false)
+            && let Some(words) = inside::words(server)
+        {
+            return Some(At::InBox(words));
+        }
+        let is_in = server.is_in_boxes_of(self.project, reach);
+        is_in.then(|| At::Here(Box::new(server.clone())))
+    }
+}
+
 /// Whose a tool or prompt is, and what it is called there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Place {
@@ -33,7 +92,7 @@ pub(crate) struct Place {
 /// What an app sees at one moment.
 #[derive(Debug, Default)]
 pub(crate) struct View {
-    pub(crate) servers: Vec<Server>,
+    pub(crate) servers: Vec<Served>,
     pub(crate) tools: Vec<Tool>,
     pub(crate) prompts: Vec<Prompt>,
     pub(crate) resources: Vec<Resource>,
@@ -49,33 +108,26 @@ pub(crate) struct View {
 
 impl View {
     /// Reads it from the disk. A server that rv cannot read about is left
-    /// out: the others still work. In a box of a project, only what may be
-    /// there.
-    pub(crate) fn read(app: App, project: Option<&Path>, servers: &Servers) -> Self {
-        let mut view = Self { is_in_box: project.is_some(), ..Self::default() };
+    /// out: the others still work. In a box, only what may be there.
+    pub(crate) fn read(app: App, boxed: Option<Boxed<'_>>, servers: &Servers) -> Self {
+        let mut view = Self { is_in_box: boxed.is_some(), ..Self::default() };
         let all = servers.all().unwrap_or_default();
+        if let Some(about) = boxed.and_then(|boxed| boxed.browser) {
+            view.add_browser(inside::browser_name(&all), about);
+        }
         let known = |server: &Server| offer::load(servers.folder(), &server.name).ok().flatten();
         let all = all.into_iter().filter(|server| server.is_on_for(app));
-        let all = all.map(|server| (known(&server), server));
-        // Of one that rv knows nothing about, it cannot say what it reaches.
-        let may_be_there = |known: &Option<Catalog>, server: &Server| {
-            project.is_none_or(|project| {
-                known.as_ref().is_some_and(|known| {
-                    server.is_in_boxes_of(project, crate::reach(server, &known.tools()))
-                })
-            })
-        };
-        let all = all.filter(|(known, server)| may_be_there(known, server));
-        for (known, server) in all {
-            view.servers.push(server.clone());
+        for server in all {
+            let known = known(&server);
+            let at = match boxed {
+                Some(boxed) => boxed.place(&server, known.as_ref()),
+                None => Some(At::Here(Box::new(server.clone()))),
+            };
+            let Some(at) = at else { continue };
+            let place = if matches!(at, At::InBox(_)) { ", and runs in this box" } else { "" };
+            view.servers.push(Served { name: server.name.clone(), at });
             let Some(catalog) = known else { continue };
-            for mut tool in catalog.tools() {
-                let shown = names::shown(&server.name, &tool.name);
-                let place = Place { server: server.name.clone(), name: tool.name.to_string() };
-                tool.name = shown.clone().into();
-                view.tool_places.insert(shown, place);
-                view.tools.push(tool);
-            }
+            view.add_tools(&server.name, catalog.tools());
             let now = catalog.now();
             for prompt in &now.prompts {
                 let shown = names::shown(&server.name, &prompt.name);
@@ -96,10 +148,32 @@ impl View {
             }
             let title = catalog.accepted.title.as_deref().unwrap_or(&server.name);
             let words = catalog.accepted.about.as_deref().unwrap_or_default().trim();
-            view.about.push_str(&format!("\n\n# {}__… is {title}\n{}", server.name, cut(words)));
+            view.about.push_str(&format!(
+                "\n\n# {}__… is {title}{place}\n{}",
+                server.name,
+                cut(words)
+            ));
         }
         view.is_folded = !matches!(app, App::Claude | App::Codex) && view.tools.len() > MANY;
         view
+    }
+
+    fn add_tools(&mut self, server: &str, tools: Vec<Tool>) {
+        for mut tool in tools {
+            let shown = names::shown(server, &tool.name);
+            let place = Place { server: server.to_owned(), name: tool.name.to_string() };
+            tool.name = shown.clone().into();
+            self.tool_places.insert(shown, place);
+            self.tools.push(tool);
+        }
+    }
+
+    /// The browser of the box, which no person added.
+    fn add_browser(&mut self, name: String, about: &str) {
+        let tools = serde_json::from_value(rv_browser::tools()).unwrap_or_default();
+        self.add_tools(&name, tools);
+        self.about.push_str(&format!("\n\n# {name}__… is this box's browser\n{about}"));
+        self.servers.push(Served { name, at: At::Browser });
     }
 
     /// The tools that the app lists.
@@ -115,8 +189,8 @@ impl View {
             "The name of each tool begins with the server it belongs to.".to_owned()
         };
         let place = if self.is_in_box {
-            "rv connects you to the MCP servers on the computer that this box runs on. They are \
-             outside the box and do not see its files."
+            "rv connects you to the MCP servers on the computer that this box runs on. Unless it \
+             says so below, they are outside the box and do not see its files."
         } else {
             "rv connects you to the MCP servers on this computer."
         };
@@ -142,7 +216,7 @@ impl View {
         exact.or_else(|| shapes.max().map(|(_, server)| server)).map(String::as_str)
     }
 
-    pub(crate) fn server(&self, name: &str) -> Option<&Server> {
+    pub(crate) fn server(&self, name: &str) -> Option<&Served> {
         self.servers.iter().find(|server| server.name == name)
     }
 

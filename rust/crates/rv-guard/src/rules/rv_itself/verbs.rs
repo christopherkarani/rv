@@ -28,6 +28,8 @@ const ALWAYS: &[&[&str]] = &[
     &["audit", "forward"],
     &["box", "close"],
     &["box", "done"],
+    // The window can do what its person can, also at sites they signed in to.
+    &["browser"],
     &["connect", "link"],
     &["egress", "approve"],
     &["keys", "add"],

@@ -11,8 +11,10 @@ use std::thread;
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use rcgen::{CertificateParams, KeyPair, PublicKeyData as _};
-use rustls::pki_types::PrivateKeyDer;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
+use rv_keys::proxy::{Outside, Proxy};
+use rv_keys::{Key, KeyKind, Loan};
 use sha2::{Digest as _, Sha256};
 
 const SHOP: &str = "<title>Shop</title><h1>Pricing</h1><label>Name <input id=n></label>
@@ -32,6 +34,8 @@ pub(super) const SITE: &str = "staging.shop.test";
 
 pub(super) struct World {
     root: PathBuf,
+    secure: u16,
+    certificate: CertificateDer<'static>,
     /// `localhost:PORT`
     pub(super) shop: String,
     /// The hash of the key that the secure sites answer with.
@@ -67,19 +71,67 @@ impl World {
             answer(StreamOwned::new(tls, stream), &seen);
         });
 
-        let bin = root.join("opt/rv/browser/bin");
+        let world = Self {
+            root,
+            secure,
+            certificate: leaf.der().clone(),
+            shop: format!("localhost:{plain}"),
+            hash,
+            company,
+        };
+        world.chromium(&format!("--host-resolver-rules=MAP *.test 127.0.0.1:{secure}"));
+        world
+    }
+
+    /// Puts Chromium in place, with one more word.
+    fn chromium(&self, word: &str) {
+        let bin = self.root.join("opt/rv/browser/bin");
         std::fs::create_dir_all(&bin).unwrap();
         let chromium = std::env::var("RV_CHROMIUM").expect("RV_CHROMIUM names a Chromium");
-        let wrapper = format!(
-            "#!/bin/sh\nexec '{chromium}' '--host-resolver-rules=MAP *.test 127.0.0.1:{secure}' \
-             \"$@\"\n"
-        );
+        let wrapper = format!("#!/bin/sh\nexec '{chromium}' '{word}' \"$@\"\n");
         std::fs::write(bin.join("chromium"), wrapper).unwrap();
         // Chromium runs as another user, who must get there.
-        for folder in [root.clone(), bin.join("chromium")] {
+        for folder in [self.root.clone(), bin.join("chromium")] {
             std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        Self { root, shop: format!("localhost:{plain}"), hash, company }
+    }
+
+    /// The proxy that lends a key for [`SITE`], and Chromium behind it, as in
+    /// a box: there, `msb` gives the password.
+    pub(super) fn through_the_proxy(&self) -> Proxy {
+        let key = Key {
+            name: "SHOP_KEY".to_owned(),
+            sites: vec![rv_keys::Site::new(SITE)],
+            kind: KeyKind::Sent,
+        };
+        let value = rv_keys::Value::new("shop_live_51H8abcdefGHIJKL".to_owned());
+        let outside = Outside {
+            more_roots: vec![self.certificate.clone()],
+            addresses: [(format!("{SITE}:443"), ([127, 0, 0, 1], self.secure).into())].into(),
+        };
+        let loans = vec![Loan::new(key, value).unwrap()];
+        let proxy = Proxy::start(loans, Arc::new(|_| {}), outside).unwrap();
+        let welcome = BASE64_STANDARD.encode(format!("rv:{}", proxy.password()));
+        let address = proxy.address();
+        let door = serve(move |mut browser| {
+            let mut proxy = TcpStream::connect(address).unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                if !matches!(browser.read(&mut byte), Ok(1)) {
+                    return;
+                }
+                head.push(byte[0]);
+            }
+            head.truncate(head.len() - 2);
+            proxy.write_all(&head).unwrap();
+            write!(proxy, "Proxy-Authorization: Basic {welcome}\r\n\r\n").unwrap();
+            let (mut from, mut to) = (proxy.try_clone().unwrap(), browser.try_clone().unwrap());
+            thread::spawn(move || std::io::copy(&mut from, &mut to));
+            let _ = std::io::copy(&mut browser, &mut proxy);
+        });
+        self.chromium(&format!("--proxy-server=http://127.0.0.1:{door}"));
+        proxy
     }
 
     pub(super) fn command(&self) -> std::process::Command {

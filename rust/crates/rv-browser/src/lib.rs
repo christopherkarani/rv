@@ -17,15 +17,21 @@ mod lines;
 mod logins;
 mod service;
 mod site;
+mod watcher;
 mod window;
 
 pub use logins::Logins;
 pub use service::{Browser, Running, SOCKET, program, tools};
 pub use site::Site;
+pub use watcher::{Said, Watcher};
 pub use window::{Event, Window};
 
 /// Where the browser's files are inside a box.
 pub const MOUNT: &str = "/opt/rv/browser";
+
+/// Where every program in a box finds a Chrome: the same Chromium, with no
+/// window and none of the sign-ins.
+pub const CHROME: &str = "/opt/google/chrome/chrome";
 
 /// The longest line rv takes from the service: a picture of a large page.
 const LONGEST: usize = 32 * 1024 * 1024;

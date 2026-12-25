@@ -27,6 +27,7 @@ rustix = { workspace = true, features = ["termios"] }
 rv-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls.workspace = true
@@ -42,6 +43,7 @@ zbus-secret-service-keyring-store.workspace = true
 [build-dependencies]
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 rv-testkit.workspace = true

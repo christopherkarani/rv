@@ -63,6 +63,8 @@ struct Row {
     bar: String,
     beside: String,
     under: String,
+    /// Lines below it, for as long as it runs.
+    more: Vec<String>,
     /// What to say when it takes long.
     slow: &'static str,
     since: Instant,
@@ -158,6 +160,7 @@ impl Stage {
                 bar: String::new(),
                 beside: String::new(),
                 under: String::new(),
+                more: Vec::new(),
                 slow: "",
                 since,
             };
@@ -248,6 +251,11 @@ impl Step {
     /// A second line for when the step waits on something outside rv.
     pub(crate) fn when_slow(&self, text: &'static str) {
         self.change(|row| row.slow = text);
+    }
+
+    /// What a person does meanwhile, below the row.
+    pub(crate) fn more(&self, lines: &[&str]) {
+        self.change(|row| row.more = lines.iter().map(|line| (*line).to_owned()).collect());
     }
 
     /// `━━━━━━━━──── 412 of 1,013 MB          1.2 MB/s`
@@ -375,6 +383,7 @@ impl State {
             if !under.is_empty() {
                 lines.push(format!("{:12}{}", "", grey(under)));
             }
+            lines.extend(row.more.iter().map(|line| format!("  {}", grey(line))));
         }
         let waited = self.rows.first().map_or(Duration::ZERO, |row| row.since.elapsed());
         if let Some(since) = waited.checked_sub(BEFORE_TIPS).filter(|_| !self.tips.is_empty()) {
