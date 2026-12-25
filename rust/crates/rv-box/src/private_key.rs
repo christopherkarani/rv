@@ -4,12 +4,14 @@ use std::path::Path;
 
 use crate::hide::{self, PRIVATE_KEY};
 
-const BY_NAME: [&str; 6] =
-    ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_ed25519_sk", "id_ecdsa_sk"];
+const BY_NAME: [&str; 7] =
+    ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_ed25519_sk", "id_ecdsa_sk", ".pgpass"];
 
 /// Whether a file is a private key: by its name alone, or by a name that
 /// certificates and slides have too and what is in it.
 pub(crate) fn is_one(name: &Path, file: &Path) -> bool {
+    // `secrets/db_password`, as Docker reads them, is one word.
+    let is_in_secrets = name.parent().is_some_and(|folder| folder.ends_with("secrets"));
     let name = name.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
     if BY_NAME.contains(&&*name) {
         return true;
@@ -18,6 +20,9 @@ pub(crate) fn is_one(name: &Path, file: &Path) -> bool {
     match end {
         "p12" | "pfx" | "jks" | "keystore" | "kdbx" | "ppk" => true,
         "pem" | "key" | "p8" | "pk8" | "agekey" => holds_one(file, end == "key"),
+        "" | "txt" | "token" | "password" if is_in_secrets => {
+            hide::text(file).is_some_and(|text| text.split_whitespace().count() == 1)
+        }
         "" | "txt" => {
             let is_called =
                 stem.starts_with("id_") || ["key", "keys"].iter().any(|w| stem.ends_with(w));
@@ -65,8 +70,12 @@ mod tests {
             ("monkey", b"see no evil\n", false),
             ("keys.txt", b"# created\nAGE-SECRET-KEY-1ABC\n", true),
             ("notes.md", pem.as_bytes(), false),
+            ("secrets/db_password", b"hunter2\n", true),
+            ("secrets/README", b"One file for each.\n", false),
+            ("data/db_password", b"hunter2\n", false),
         ] {
             let path = folder.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, bytes).unwrap();
             assert_eq!(is_one(Path::new(name), &path), expected, "{name}");
         }

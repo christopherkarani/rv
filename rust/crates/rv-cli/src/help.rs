@@ -219,7 +219,7 @@ fn agent(word: &str) {
     ways(&all);
     notes(&[
         "Its work comes home when it ends. rv2 undo takes all of it back.",
-        "Your keys stay outside: the box gets stand-ins.",
+        "The keys rv finds stay outside: the box gets stand-ins.",
     ]);
 }
 

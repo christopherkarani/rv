@@ -38,11 +38,24 @@ pub(crate) struct Hidden {
     stand_in: String,
 }
 
+#[derive(Debug)]
+struct Real {
+    value: Value,
+    /// It stood in a file that is known for its keys, so rv looks for it in
+    /// every other file too.
+    is_known: bool,
+}
+
+/// How rv reads a file in which it found keys.
+fn kind_of(file: &Path) -> Kind {
+    mask::kind(file).unwrap_or_else(|| mask::untracked(file))
+}
+
 /// Which stand-in is which value.
 #[derive(Debug, Default)]
 pub(crate) struct Hiding {
     pub(crate) hidden: Vec<Hidden>,
-    values: HashMap<String, Value>,
+    values: HashMap<String, Real>,
     /// The keys whose service rv knows, ready to lend.
     pub(crate) loans: Vec<Loan>,
 }
@@ -66,15 +79,17 @@ impl Hiding {
             *nth += 1;
             Some(stand_in)
         });
-        let is_left = kind != Kind::Addresses && new.contains(PRIVATE_KEY);
+        let is_left = !matches!(kind, Kind::Addresses | Kind::Loose) && new.contains(PRIVATE_KEY);
         (!failed && !is_left).then_some(new)
     }
 
     /// One value has one stand-in, wherever it stands.
     fn stand_in(&mut self, kind: Kind, name: &str, value: &str) -> Option<String> {
-        let known = self.values.iter().find(|(_, known)| known.expose() == value);
+        let known = self.values.iter_mut().find(|(_, known)| known.value.expose() == value);
         let sites = sites(kind, name);
-        if let Some((stand_in, _)) = known {
+        let is_known = kind != Kind::Loose;
+        if let Some((stand_in, real)) = known {
+            real.is_known |= is_known;
             let stand_in = stand_in.clone();
             if let Some(loan) = self.loans.iter_mut().find(|loan| loan.stand_in == stand_in) {
                 loan.key.sites.extend(sites);
@@ -90,11 +105,12 @@ impl Hiding {
             // Too short or too odd to lend. It works nowhere in the box.
             let stand_in =
                 format!("hidden-{}{}", rv_core::new_id(Timestamp::now()), self.values.len());
-            self.values.insert(stand_in.clone(), Value::new(value.to_owned()));
+            let value = Value::new(value.to_owned());
+            self.values.insert(stand_in.clone(), Real { value, is_known });
             return Some(stand_in);
         };
         let stand_in = loan.stand_in.clone();
-        self.values.insert(stand_in.clone(), loan.value.clone());
+        self.values.insert(stand_in.clone(), Real { value: loan.value.clone(), is_known });
         self.loans.push(loan);
         Some(stand_in)
     }
@@ -103,14 +119,16 @@ impl Hiding {
     pub(crate) fn again(project: &Path, hidden: Vec<Hidden>) -> Self {
         let mut values = HashMap::new();
         for file in hidden.iter().map(|one| &one.file).collect::<std::collections::BTreeSet<_>>() {
-            let (Some(kind), Some(text)) = (mask::kind(file), text(&place_of(project, file)))
-            else {
-                continue;
-            };
+            let Some(text) = text(&place_of(project, file)) else { continue };
+            let kind = kind_of(file);
             named(&text, kind, &mut |name, nth, value| {
                 let one =
                     hidden.iter().find(|h| (&h.file, &*h.name, h.nth) == (file, name, nth))?;
-                values.insert(one.stand_in.clone(), Value::new(value.to_owned()));
+                let real = values.entry(one.stand_in.clone()).or_insert_with(|| Real {
+                    value: Value::new(value.to_owned()),
+                    is_known: false,
+                });
+                real.is_known |= kind != Kind::Loose;
                 None
             });
         }
@@ -126,10 +144,11 @@ impl Hiding {
     /// stand-ins, which are as long. In a file that Git tracks, a value like
     /// `change-me-please` is part of the code, and stays.
     fn to_sweep(&self, is_tracked: bool) -> impl Iterator<Item = (&[u8], &[u8])> {
-        self.values.iter().filter_map(move |(stand_in, value)| {
-            let value = value.expose();
-            let is_wanted =
-                value.len() == stand_in.len() && (!is_tracked || mask::is_like_a_key(value));
+        self.values.iter().filter_map(move |(stand_in, real)| {
+            let value = real.value.expose();
+            let is_wanted = real.is_known
+                && value.len() == stand_in.len()
+                && (!is_tracked || mask::is_like_a_key(value));
             is_wanted.then_some((value.as_bytes(), stand_in.as_bytes()))
         })
     }
@@ -159,8 +178,9 @@ impl Hiding {
     /// The person's own version of a file, as the box would have got it.
     pub(crate) fn as_copied(&self, file: &Path, text: &[u8], is_tracked: bool) -> Vec<u8> {
         let mut text = text.to_vec();
-        if let (Some(kind), Ok(plain)) = (mask::kind(file), std::str::from_utf8(&text)) {
-            text = named(plain, kind, &mut |name, nth, _| {
+        let is_read = mask::kind(file).is_some() || self.files().any(|hidden| hidden == file);
+        if let (true, Ok(plain)) = (is_read, std::str::from_utf8(&text)) {
+            text = named(plain, kind_of(file), &mut |name, nth, _| {
                 let is = |h: &&Hidden| (&*h.file, &*h.name, h.nth) == (file, name, nth);
                 self.hidden.iter().find(is).map(|h| h.stand_in.clone())
             })
@@ -198,7 +218,8 @@ impl Hiding {
                             (&*h.file, &*h.name, &*h.stand_in) == (file, name, stand_in)
                         };
                         let value = self.values.get(stand_in);
-                        value.filter(|_| self.hidden.iter().any(is)).map(|v| v.expose().to_owned())
+                        let real = value.filter(|_| self.hidden.iter().any(is));
+                        real.map(|real| real.value.expose().to_owned())
                     };
                     mask::rewrite(part, kind, &mut { value }).into_bytes()
                 }
@@ -210,8 +231,8 @@ impl Hiding {
 
     fn with_values(&self, text: &[u8]) -> Vec<u8> {
         let mut text = text.to_vec();
-        for (stand_in, value) in &self.values {
-            text = replaced(&text, stand_in.as_bytes(), value.expose().as_bytes());
+        for (stand_in, real) in &self.values {
+            text = replaced(&text, stand_in.as_bytes(), real.value.expose().as_bytes());
         }
         text
     }
@@ -254,7 +275,7 @@ fn named(
 fn sites(kind: Kind, name: &str) -> Vec<rv_keys::Site> {
     let service = match kind {
         Kind::Dotenv => known::service(name),
-        Kind::Settings => known::service(&name.to_uppercase()),
+        Kind::Settings | Kind::Loose => known::service(&name.to_uppercase()),
         Kind::Npmrc | Kind::Yarnrc => known::service("NPM_TOKEN"),
         Kind::Pypirc => known::service("PYPI_TOKEN"),
         // `ann@github.com`: a sign-in goes to its own host.

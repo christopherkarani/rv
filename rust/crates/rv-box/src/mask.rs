@@ -3,8 +3,10 @@
 //! Read here: `.env` and its variants, sign-in files (`.npmrc`, `.yarnrc.yml`,
 //! `.netrc`, `.pypirc`), settings that are known to hold keys
 //! (`terraform.tfvars`, `secrets.toml`, `.docker/config.json`), and passwords
-//! inside addresses (`postgres://user:pw@host/db`), also in `.git/config`.
+//! inside addresses (`postgres://user:pw@host/db`), also in `.git/config`. In a
+//! file that Git does not track, rv looks closer: see [`untracked`].
 
+mod loose;
 mod settings;
 
 use std::path::Path;
@@ -22,6 +24,8 @@ pub(crate) enum Kind {
     Settings,
     /// Passwords inside addresses, and Git's `extraheader`.
     Addresses,
+    /// Any other text, where only what is clearly a key counts.
+    Loose,
 }
 
 /// How a file's keys are written, when it is one that holds keys.
@@ -52,15 +56,66 @@ pub(crate) fn kind(path: &Path) -> Option<Kind> {
     }
 }
 
+/// How to look for keys in a file that [`kind`] does not know, when Git does
+/// not track it. In one that Git tracks, a key is in the history as well, and
+/// the box could not commit what it changes there.
+pub(crate) fn untracked(path: &Path) -> Kind {
+    const ENDS: [&str; 10] =
+        ["toml", "yml", "yaml", "json", "ini", "properties", "cfg", "conf", "cnf", "sentryclirc"];
+    const FOLDERS: [&str; 6] =
+        ["config", "conf", "secrets", "credentials", "group_vars", "host_vars"];
+    const BEGINNINGS: [&str; 11] = [
+        "config",
+        "settings",
+        "local.settings",
+        "application",
+        "appsettings",
+        "bootstrap",
+        "database",
+        "docker-compose",
+        "compose",
+        "values",
+        "sentry",
+    ];
+    const WORDS: [&str; 5] = ["secret", "credential", "oauth", "token", "my.cnf"];
+    let lower = |name: Option<&std::ffi::OsStr>| {
+        name.map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default()
+    };
+    let name = lower(path.file_name());
+    let folder = lower(path.parent().and_then(Path::file_name));
+    let (_, end) = name.rsplit_once('.').unwrap_or(("", ""));
+    let is_called = BEGINNINGS.iter().any(|start| name.starts_with(start))
+        || WORDS.iter().any(|word| name.contains(word))
+        || FOLDERS.contains(&&*folder)
+        || end == "sentryclirc";
+    if ENDS.contains(&end) && is_called && !is_example(&name) {
+        Kind::Settings
+    } else {
+        Kind::Loose
+    }
+}
+
+fn is_example(name: &str) -> bool {
+    [".example", ".sample", ".template", ".dist"].iter().any(|word| name.contains(word))
+}
+
+/// Whether there is a key in a text.
+pub(crate) fn has_keys(text: &str, kind: Kind) -> bool {
+    let mut has = false;
+    rewrite(text, kind, &mut |_, _| {
+        has = true;
+        None
+    });
+    has
+}
+
 /// Settings that people keep keys in.
 fn holds_settings_with_keys(name: &str, folder: &str) -> bool {
     const ENDS: [&str; 5] = ["toml", "yml", "yaml", "json", "ini"];
-    let is_example =
-        [".example", ".sample", ".template", ".dist"].iter().any(|word| name.contains(word));
     let (stem, end) = name.rsplit_once('.').unwrap_or((name, ""));
     let stem = stem.trim_start_matches('.');
     let is_called = |names: &[&str]| names.contains(&stem);
-    !is_example
+    !is_example(name)
         && (matches!(
             (folder, name),
             (_, ".secrets" | "credentials" | "kubeconfig" | ".mcp.json" | "mcp.json")
@@ -96,7 +151,9 @@ pub(crate) fn parts(text: &str, kind: Option<Kind>) -> Vec<&str> {
         }
         Some(Kind::Settings) => settings::chunks(text),
         Some(Kind::Yarnrc | Kind::Netrc | Kind::Pypirc) => vec![text],
-        Some(Kind::Npmrc | Kind::Addresses) | None => text.split_inclusive('\n').collect(),
+        Some(Kind::Npmrc | Kind::Addresses | Kind::Loose) | None => {
+            text.split_inclusive('\n').collect()
+        }
     }
 }
 
@@ -110,6 +167,7 @@ pub(crate) fn rewrite(
     match kind {
         Kind::Settings | Kind::Yarnrc | Kind::Pypirc => return settings::rewrite(text, replace),
         Kind::Netrc => return settings::netrc(text, replace),
+        Kind::Loose => return loose::rewrite(text, replace),
         Kind::Dotenv | Kind::Npmrc | Kind::Addresses => {}
     }
     let mut out = String::with_capacity(text.len());
@@ -271,7 +329,37 @@ fn is_key_name(name: &str) -> bool {
     let is_secret =
         |word: &&str| SECRET.contains(word) || ENDS.iter().any(|end| word.ends_with(end));
     // An AWS key's id signs requests together with its secret.
-    upper == "AWS_ACCESS_KEY_ID" || (!is_open(&words) && words.iter().any(is_secret))
+    upper == "AWS_ACCESS_KEY_ID"
+        || (!is_open(&words) && !is_about_one(&words) && words.iter().any(is_secret))
+}
+
+/// `JWT_ALGORITHM` and `--auth-host` say something about a key.
+fn is_about_one(words: &[&str]) -> bool {
+    const ENDS: [&str; 22] = [
+        "ALG",
+        "ALGORITHM",
+        "AUDIENCE",
+        "DOMAIN",
+        "ENABLED",
+        "ENDPOINT",
+        "ENV",
+        "EXPIRES",
+        "EXPIRY",
+        "HOST",
+        "ISSUER",
+        "LENGTH",
+        "METHOD",
+        "MODE",
+        "NAME",
+        "PORT",
+        "PREFIX",
+        "PROVIDER",
+        "SIZE",
+        "TTL",
+        "TYPE",
+        "VERSION",
+    ];
+    words.last().is_some_and(|last| ENDS.contains(last))
 }
 
 /// `clientSecret` as `CLIENT_SECRET`.
@@ -480,6 +568,8 @@ mod tests {
             ("CACHE=/var/cache/0123456789abcdefghij", false),
             ("BUILD_ID=9f86d081884c7d659a2feaa0c55ad015", false),
             ("NODE_ENV=production", false),
+            ("JWT_ALGORITHM=HS256", false),
+            ("AUTH_NAME=9f86d081884c7d659a2feaa0c55ad015", true),
         ] {
             assert_eq!(hidden(line, Kind::Dotenv).1.len() == 1, is_key, "{line}");
         }

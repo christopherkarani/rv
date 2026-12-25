@@ -507,6 +507,31 @@ fn keys_are_back_in_what_comes_home() {
     assert_eq!(landed.stand_ins, [Path::new("leak.js")]);
 }
 
+#[test]
+fn a_key_in_code_is_back_when_its_line_is() {
+    let long = "a1B2c3D4e5F6g7H8i9J0k1L2";
+    let own = format!("const apiKey = '{long}';\nstart(1);\n");
+    let settings = "db:\n  password: hunter2\n  port: 1\n";
+    let world = world(&[("src/a.ts", &own), ("config/app.yml", settings)]);
+    let (copy, _) = world.copy();
+    let code = read(&copy.work, "src/a.ts").replace("start(1)", "start(2)");
+    let changed = read(&copy.work, "config/app.yml").replace("port: 1", "port: 2");
+    assert!(!code.contains(long) && !changed.contains("hunter2"));
+    World::boxed(&copy, &[("src/a.ts", Some(&code)), ("config/app.yml", Some(&changed))]);
+    let landed = world.land(&copy, &[]);
+    assert_eq!(read(&world.project, "src/a.ts"), own.replace("start(1)", "start(2)"));
+    assert_eq!(read(&world.project, "config/app.yml"), settings.replace("port: 1", "port: 2"));
+    assert!(landed.stand_ins.is_empty() && landed.beside.is_empty());
+
+    // The person did not touch it, and rv does not think so either.
+    let (copy, _) = world.copy();
+    change(&world.project, &[("src/a.ts", Some(&read(&world.project, "src/a.ts")))]);
+    let code = read(&copy.work, "src/a.ts") + "end();\n";
+    World::boxed(&copy, &[("src/a.ts", Some(&code))]);
+    assert!(world.land(&copy, &[]).beside.is_empty());
+    assert!(read(&world.project, "src/a.ts").contains(long));
+}
+
 /// The box changed the line a key stood in, so rv cannot tell where the key
 /// belongs. The person's file keeps it.
 #[test]

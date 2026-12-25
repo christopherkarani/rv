@@ -158,7 +158,7 @@ fn command(host: Host) -> String {
 /// Facts for a long wait. Each is true at that moment.
 fn tips(host: Host, has_image: bool) -> Vec<String> {
     let mut tips = vec![
-        format!("Your real keys stay on {THIS_COMPUTER}; {} gets stand-ins.", look::agent(host)),
+        format!("The keys rv finds stay on {THIS_COMPUTER}; {} gets stand-ins.", look::agent(host)),
         format!("{} takes back everything a box brought home.", typed("rv undo")),
     ];
     if !has_image {

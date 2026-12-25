@@ -14,8 +14,8 @@ use rv_core::{Error, Result};
 use rv_keys::Loan;
 use serde::{Deserialize, Serialize};
 
-use crate::hide::{Hidden, Hiding};
-use crate::mask;
+use crate::hide::{self, Hidden, Hiding};
+use crate::mask::{self, Kind};
 use crate::private_key;
 use crate::tree::{self, Seen, Take, Time, Tree, What};
 
@@ -92,6 +92,7 @@ impl ProjectCopy {
         let mut folders = Vec::new();
         let mut files = BTreeMap::new();
         let mut alone = Vec::new();
+        let mut plain = Vec::new();
         for (into, from, tree) in trees {
             for (name, seen) in tree {
                 let (from, to) = (from.join(&name), into.join(&name));
@@ -109,29 +110,39 @@ impl ProjectCopy {
                         alone.push((to, Coming { from, seen, text: None }));
                     }
                     What::File => {
-                        let text = match mask::kind(&to) {
-                            Some(kind) => match hiding.hide(&from, &to, kind) {
-                                None => {
-                                    left_out.push(to);
-                                    continue;
-                                }
-                                text => text,
-                            },
-                            None => None,
+                        let Some(kind) = mask::kind(&to) else {
+                            if !to.starts_with(".git") {
+                                plain.push((from.clone(), to.clone()));
+                            }
+                            files.insert(to, Coming { from, seen, text: None });
+                            continue;
                         };
-                        files.insert(to, Coming { from, seen, text });
+                        match hiding.hide(&from, &to, kind) {
+                            None => left_out.push(to),
+                            text => _ = files.insert(to, Coming { from, seen, text }),
+                        }
                     }
                     What::Other => {}
                 }
             }
         }
-        let is_any = !(alone.is_empty() && hiding.hidden.is_empty() && left_out.is_empty());
-        let tracked = if is_any { tracked(&project) } else { HashSet::new() };
+        let tracked = tracked(&project);
         for (to, file) in alone {
             if tracked.contains(&to) {
                 files.insert(to, file);
             } else {
                 left_out.push(to);
+            }
+        }
+        plain.retain(|(_, to)| !tracked.contains(to));
+        for (from, to) in with_keys(&plain) {
+            let kind = mask::untracked(to);
+            let text = hiding.hide(from, to, kind);
+            if text.is_none() && kind != Kind::Loose {
+                files.remove(to);
+                left_out.push(to.clone());
+            } else if let Some(file) = files.get_mut(to) {
+                file.text = text;
             }
         }
         // Folders first, and open to rv until everything is in them.
@@ -344,6 +355,36 @@ fn git_in(folder: &Path) -> Command {
     git
 }
 
+/// Those of the files that have a key in them. What is no text, or too large
+/// for one, has none.
+fn with_keys(files: &[(PathBuf, PathBuf)]) -> Vec<&(PathBuf, PathBuf)> {
+    let next = AtomicUsize::new(0);
+    let some = || {
+        let mut found = Vec::new();
+        while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let (from, to) = file;
+            let text = hide::text(from);
+            if text.is_some_and(|text| mask::has_keys(&text, mask::untracked(to))) {
+                found.push(file);
+            }
+        }
+        found
+    };
+    let mut found: Vec<_> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..threads()).map(|_| scope.spawn(some)).collect();
+        // A thread that broke says nothing about its files: all are read again.
+        let all: Option<Vec<_>> = threads.into_iter().map(|thread| thread.join().ok()).collect();
+        all.map_or_else(|| files.iter().collect(), |found| found.into_iter().flatten().collect())
+    });
+    // One value has one stand-in, named after the first file it is in.
+    found.sort();
+    found
+}
+
+fn threads() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| n.get().min(8))
+}
+
 /// What became of the files that were copied.
 #[derive(Debug, Default)]
 struct Done {
@@ -401,9 +442,8 @@ fn all(
         }
         Ok(done)
     };
-    let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(8));
     let parts: Vec<Result<Done>> = std::thread::scope(|scope| {
-        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(some)).collect();
+        let threads: Vec<_> = (0..threads()).map(|_| scope.spawn(some)).collect();
         let failed = |_| Err(Error::NotHere("rv broke while it copied the project.".to_owned()));
         threads.into_iter().map(|thread| thread.join().unwrap_or_else(failed)).collect()
     });

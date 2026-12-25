@@ -8,7 +8,10 @@
 
 use std::ops::Range;
 
-use super::{ends_word, in_addresses, is_key_name, key_in_address, password_in, starts_like_a_key};
+use super::{
+    ends_word, in_addresses, is_key_name, is_like_a_key, is_random, key_in_address, password_in,
+    starts_like_a_key,
+};
 
 type Replace<'a> = &'a mut dyn FnMut(&str, &str) -> Option<String>;
 
@@ -176,24 +179,32 @@ fn key_in(name: &str, value: &str) -> Option<Range<usize>> {
     is_key.then(|| part(key))
 }
 
-/// A switch, a number, a name for something else, or what is sealed already.
+/// A switch, a number, a file, a name for something else, or what is sealed
+/// already.
 fn stands_for_another(name: &str, value: &str) -> bool {
     const PLAIN: [&str; 9] = ["true", "false", "yes", "no", "on", "off", "null", "none", "~"];
     const BEGINNINGS: [&str; 11] =
         ["${", "$(", "{", "[", "<", "!", "*", "&", "var.", "local.", "ENC["];
     let is_number = value.len() < 8 && value.bytes().all(|b| b.is_ascii_digit());
     let is_password = ["PASS", "PWD", "PIN"].iter().any(|word| name.to_uppercase().contains(word));
+    let is_switch = is_number && value.len() == 1;
+    let is_file = ["/", "./", "../", "~/"].iter().any(|start| value.starts_with(start))
+        && value.contains('.')
+        && !is_random(value);
     value.is_empty()
+        || is_switch
+        || is_file
         || PLAIN.iter().any(|plain| value.eq_ignore_ascii_case(plain))
         || BEGINNINGS.iter().any(|start| value.starts_with(start))
         || (is_number && !is_password)
 }
 
-/// What stands between two values: an address may hold a password, and any
-/// word may be the key of a known service.
+/// What stands between two values: an address may hold a password, any word may
+/// be the key of a known service, and `"--api-key", "…"` names the next word.
 pub(super) fn between(text: &str, replace: Replace<'_>) -> String {
     let mut out = String::with_capacity(text.len());
     let ends = |c: char| c.is_whitespace() || "\"'`".contains(c);
+    let mut before = "";
     for piece in text.split_inclusive(ends) {
         if piece.contains("://") && password_in(piece.trim_end_matches(ends)).is_some() {
             out.push_str(&in_addresses(piece, replace));
@@ -201,12 +212,31 @@ pub(super) fn between(text: &str, replace: Replace<'_>) -> String {
         }
         for word in piece.split_inclusive(ends_word) {
             let key = word.trim_end_matches(ends_word);
-            let new = starts_like_a_key(key).then(|| replace("", key)).flatten();
+            let new = if starts_like_a_key(key) {
+                replace("", key)
+            } else if is_after_a_flag(before, key) {
+                replace(before, key)
+            } else {
+                None
+            };
             out.push_str(new.as_deref().unwrap_or(key));
             out.push_str(word.get(key.len()..).unwrap_or(""));
+            if !key.is_empty() {
+                before = key;
+            }
         }
     }
     out
+}
+
+/// `--key server.pem` names a file.
+fn is_after_a_flag(flag: &str, word: &str) -> bool {
+    flag.starts_with("--")
+        && !word.is_empty()
+        && !word.starts_with('-')
+        && is_key_name(flag)
+        && !stands_for_another(flag, word)
+        && (is_like_a_key(word) || !word.contains(['/', '.', '@']))
 }
 
 #[cfg(test)]
@@ -254,6 +284,11 @@ mod tests {
                 "aws_access_key_id=X\naws_secret_access_key = X\n",
             ),
             ("Db: \"Host=h;Password=pw;Port=1\"\n", "Db: \"Host=h;Password=X;Port=1\"\n"),
+            // A command's words.
+            (
+                "\"args\": [\"-y\", \"x\", \"--api-key\", \"abc\", \"--key\", \"a.pem\"]",
+                "\"args\": [\"-y\", \"x\", \"--api-key\", \"X\", \"--key\", \"a.pem\"]",
+            ),
             // By its beginning, wherever it stands.
             ("env:\n  - ghp_0123456789012345678901\n", "env:\n  - X\n"),
             ("url: https://ann:pw@db.test/x\n", "url: https://ann:X@db.test/x\n"),
@@ -267,7 +302,7 @@ mod tests {
     /// that puts the keys back finds the same ones.
     #[test]
     fn any_text_stays_whole() {
-        const BITS: [&str; 24] = [
+        const BITS: [&str; 26] = [
             "password",
             "key",
             "=",
@@ -292,6 +327,8 @@ mod tests {
             ",",
             "Bearer ",
             "machine h login l password ",
+            "--api-key ",
+            "-----BEGIN PRIVATE KEY-----",
         ];
         let mut seed = 7_u64;
         for _ in 0..20_000 {
@@ -328,6 +365,7 @@ mod tests {
             "publicKey: abc\nkey_file: /etc/x.pem\n",
             "\"private_key_id\": \"abc\",\n",
             "password: !vault |\n",
+            "ALLOW_EMPTY_PASSWORD: 1\nssl-key = /etc/mysql/server.key\n",
         ] {
             assert_eq!(hidden(text), text);
         }

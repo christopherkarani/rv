@@ -55,6 +55,44 @@ fn a_file_with_keys_that_rv_cannot_read_stays_outside() {
     assert!(!names(&copy.work).iter().any(|name| copy.left_out.contains(&name.into())));
 }
 
+/// Whatever a file is called. One that Git tracks has its keys in the history
+/// too, and a box has to be able to commit what it changes there.
+#[test]
+fn a_key_stays_outside_in_any_file_that_git_does_not_track() {
+    let long = "a1B2c3D4e5F6g7H8i9J0k1L2";
+    let pem = format!("-----BEGIN PRIVATE KEY-----\\n{long}{long}\\n-----END PRIVATE KEY-----\\n");
+    let files = [
+        ("config/database.yml", "production:\n  password: hunter2\n".to_owned(), "hunter2"),
+        ("docker-compose.yml", "  POSTGRES_PASSWORD: hunter2\n".to_owned(), "hunter2"),
+        ("src/client.ts", format!("const apiKey: string = \"{long}\";\n"), long),
+        ("todo.md", format!("- the token is {STRIPE}\n"), STRIPE),
+        ("firebase.json", format!("{{\"private_key\": \"{pem}\"}}\n"), long),
+    ];
+    let world = World::new();
+    put(&world.project, "src/words.ts", "export const labels = { password: 'Password' };\n");
+    put(&world.project, "big.json", format!("{{\"token\": \"{long}\"}}\n").repeat(50_000));
+    for (name, text, _) in &files {
+        put(&world.project, name, text);
+    }
+    let (copy, _) = world.copy();
+    for (name, _, key) in &files {
+        for side in [&copy.before, &copy.work] {
+            assert!(!read(side, name).contains(key), "{name}");
+        }
+    }
+    for name in ["src/words.ts", "big.json"] {
+        assert_eq!(read(&copy.work, name), read(&world.project, name));
+    }
+    assert_eq!(copy.left_out, [] as [&Path; 0]);
+
+    git(&world.project, &["add", "-A"]);
+    git(&world.project, &["commit", "-qm", "all of it"]);
+    let (copy, _) = world.copy();
+    for (name, text, _) in &files {
+        assert_eq!(&read(&copy.work, name), text);
+    }
+}
+
 /// The history has them, and a box without them could only commit that they
 /// are gone.
 #[test]

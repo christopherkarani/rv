@@ -349,7 +349,12 @@ a variable works in a box, where rv controls the certificates, and not under
 4. **Keys come out of the copy.** Their values become stand-ins in `.env` files,
    sign-in files (`.npmrc`, `.netrc`, `.yarnrc.yml`), settings that people keep
    keys in (`terraform.tfvars`, `secrets.toml`, `.docker/config.json`,
-   `.mcp.json`), and in every file that repeats one. A stand-in works only where
+   `.mcp.json`), and in every file that repeats one. In a file that Git does not
+   track, whatever its name, rv also takes out what is clearly a key: a word that
+   begins as a known service's keys do, a random one after a name such as
+   `apiKey`, the inside of a private key, a password in an address
+   (`mask/loose.rs`). In one that Git tracks, the history has it anyway, and the
+   box must be able to commit what it changes there. A stand-in works only where
    rv knows the key's service. A file that is a key itself stays out. The
    history goes along whole, with whatever was committed in it, so a private key
    that Git tracks, as many tests use, is not left out either; and the copy's Git
