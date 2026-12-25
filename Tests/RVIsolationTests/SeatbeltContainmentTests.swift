@@ -36,7 +36,7 @@ struct SeatbeltContainmentTests {
             #expect(FileManager.default.fileExists(atPath: inside))
             expectContainedSeatbelt(run.established, matching: tree.contained)
         case .failure(let error):
-            recordUnexpectedContainmentError(error, expected: "in-workspace touch")
+            recordUnexpectedApplyError(error, expected: "in-workspace touch")
         }
     }
 
@@ -56,7 +56,7 @@ struct SeatbeltContainmentTests {
             #expect(FileManager.default.fileExists(atPath: outside) == false)
             expectContainedSeatbelt(run.established, matching: tree.contained)
         case .failure(let error):
-            recordUnexpectedContainmentError(error, expected: "blocked outside touch with established contained")
+            recordUnexpectedApplyError(error, expected: "blocked outside touch with established contained")
         }
     }
 
@@ -78,7 +78,7 @@ struct SeatbeltContainmentTests {
             #expect(FileManager.default.fileExists(atPath: outside) == false)
             expectContainedSeatbelt(run.established, matching: tree.contained)
         case .failure(let error):
-            recordUnexpectedContainmentError(error, expected: "inherited write deny for /bin/sh child")
+            recordUnexpectedApplyError(error, expected: "inherited write deny for /bin/sh child")
         }
     }
 
@@ -106,7 +106,7 @@ struct SeatbeltContainmentTests {
                 Issue.record("must not establish a micro-VM")
             }
         case .failure(let error):
-            recordUnexpectedContainmentError(error, expected: "unsandboxed observed outside touch")
+            recordUnexpectedApplyError(error, expected: "unsandboxed observed outside touch")
         }
     }
 
@@ -125,7 +125,7 @@ struct SeatbeltContainmentTests {
             #expect(FileManager.default.fileExists(atPath: leak) == false)
             expectContainedSeatbelt(run.established, matching: tree.containedDifferingRoot)
         case .failure(let error):
-            recordUnexpectedContainmentError(
+            recordUnexpectedApplyError(
                 error,
                 expected: "blocked write under repositoryRoot outside workspace"
             )
@@ -196,55 +196,6 @@ private func expectContainedSeatbelt(
         Issue.record("matching plan must be contained, not observed", sourceLocation: sourceLocation)
     case .mediated:
         Issue.record("matching plan must be contained, not mediated", sourceLocation: sourceLocation)
-    }
-}
-
-private func recordUnexpectedContainmentError(
-    _ error: IsolationApplyError,
-    expected: String,
-    sourceLocation: SourceLocation = #_sourceLocation
-) {
-    switch error {
-    case .backendUnavailable:
-        Issue.record("expected \(expected), got backendUnavailable", sourceLocation: sourceLocation)
-    case .backendMismatch:
-        Issue.record("expected \(expected), got backendMismatch", sourceLocation: sourceLocation)
-    case .workspaceMustBeAbsolute:
-        Issue.record("expected \(expected), got workspaceMustBeAbsolute", sourceLocation: sourceLocation)
-    case .workspaceDoesNotExist:
-        Issue.record("expected \(expected), got workspaceDoesNotExist", sourceLocation: sourceLocation)
-    case .workspacePathUnresolvable:
-        Issue.record(
-            "expected \(expected), got workspacePathUnresolvable",
-            sourceLocation: sourceLocation
-        )
-    case .workspacePathUnsafe:
-        Issue.record("expected \(expected), got workspacePathUnsafe", sourceLocation: sourceLocation)
-    case .workspaceContainsInodeAlias:
-        Issue.record("expected \(expected), got workspaceContainsInodeAlias", sourceLocation: sourceLocation)
-    case .workspaceInodeBoundaryFailed:
-        Issue.record("expected \(expected), got workspaceInodeBoundaryFailed", sourceLocation: sourceLocation)
-    case .containedGuaranteesUnsupported:
-        Issue.record(
-            "expected \(expected), got containedGuaranteesUnsupported",
-            sourceLocation: sourceLocation
-        )
-    case .profileNotApplicable:
-        Issue.record("expected \(expected), got profileNotApplicable", sourceLocation: sourceLocation)
-    case .resourceStagingFailed(let detail):
-        Issue.record(
-            "expected \(expected), got resourceStagingFailed(\(detail))",
-            sourceLocation: sourceLocation
-        )
-    case .processSpawnFailed:
-        Issue.record("expected \(expected), got processSpawnFailed", sourceLocation: sourceLocation)
-    case .commandContainsNUL:
-        Issue.record("unexpected NUL command rejection")
-    case .commandExecutableMustBeAbsolute, .sessionRecordFailed, .seatbeltNotEstablished, .lifetimeBoundaryFailed, .cancelled, .workspaceUnresolved:
-        Issue.record(
-            "expected \(expected), got commandExecutableMustBeAbsolute",
-            sourceLocation: sourceLocation
-        )
     }
 }
 #endif

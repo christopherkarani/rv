@@ -144,7 +144,7 @@ struct SecretCommandProviderTests {
             Issue.record("oversized output was accepted")
             return
         }
-        #expect(oversized.message.contains("1 MiB") || oversized.message.contains("did not return"))
+        #expect(oversized.message.contains("1 MiB"))
         #expect(BoundedProcess.run("/bin/sleep", ["2"], environment: [:], timeout: 0.2) == nil)
     }
 

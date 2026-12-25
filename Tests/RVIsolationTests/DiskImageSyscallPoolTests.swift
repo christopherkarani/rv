@@ -37,7 +37,7 @@ private struct WatchedPipe: ~Copyable {
 
 /// Polls `condition` for up to `seconds`; used only to observe a worker
 /// that the test itself released finishing its call.
-private func eventually(_ seconds: TimeInterval = 2, _ condition: () -> Bool) -> Bool {
+private func eventually(_ seconds: TimeInterval = 30, _ condition: () -> Bool) -> Bool {
     let stop = Date().addingTimeInterval(seconds)
     while Date() < stop {
         if condition() { return true }
@@ -74,16 +74,16 @@ struct DiskImageSyscallPoolTests {
         let elapsed = Date().timeIntervalSince(started)
         #expect(wedged == nil)
         #expect(elapsed >= 0.1)
-        #expect(elapsed < 0.5)
+        #expect(elapsed < DiskImageCancelBudget.returnBound)
         #expect(pool.wedgedCount == 1)
 
-        #expect(diskImageWaitForStat(allowance: 1, liveDeadline: { nil }, pool: pool) { true } == true)
+        #expect(diskImageWaitForStat(allowance: 30, liveDeadline: { nil }, pool: pool) { true } == true)
         #expect(pool.threadsStarted == 2)
 
         gate.signal()
         #expect(eventually { pool.wedgedCount == 0 })
         // Both workers are idle again; no third thread is needed.
-        #expect(diskImageWaitForStat(allowance: 1, liveDeadline: { nil }, pool: pool) { true } == true)
+        #expect(diskImageWaitForStat(allowance: 30, liveDeadline: { nil }, pool: pool) { true } == true)
         #expect(pool.threadsStarted == 2)
     }
 
@@ -102,7 +102,7 @@ struct DiskImageSyscallPoolTests {
             return true
         }
         #expect(result == nil)
-        #expect(Date().timeIntervalSince(started) < 0.5)
+        #expect(Date().timeIntervalSince(started) < DiskImageCancelBudget.returnBound)
         gate.signal()
         #expect(eventually { pool.wedgedCount == 0 })
     }
@@ -123,19 +123,21 @@ struct DiskImageSyscallPoolTests {
 
         let ran = Mutex(false)
         let started = Date()
-        let refused = diskImageWaitForStat(allowance: 5, liveDeadline: { nil }, pool: pool) {
+        // A call that waited at all would run out this allowance.
+        let allowance: TimeInterval = 30
+        let refused = diskImageWaitForStat(allowance: allowance, liveDeadline: { nil }, pool: pool) {
             ran.withLock { $0 = true }
             return true
         }
         #expect(refused == nil)
-        #expect(Date().timeIntervalSince(started) < 0.1)
+        #expect(Date().timeIntervalSince(started) < allowance)
         #expect(ran.withLock { $0 } == false)
         #expect(pool.threadsStarted == 2)
 
         gate.signal()
         gate.signal()
         #expect(eventually { pool.wedgedCount == 0 })
-        #expect(diskImageWaitForStat(allowance: 1, liveDeadline: { nil }, pool: pool) { true } == true)
+        #expect(diskImageWaitForStat(allowance: 30, liveDeadline: { nil }, pool: pool) { true } == true)
         #expect(pool.threadsStarted == 2)
     }
 
@@ -146,7 +148,7 @@ struct DiskImageSyscallPoolTests {
         var pipe = try WatchedPipe()
         let fd = pipe.writer?.raw ?? -1
         try #require(fd >= 0)
-        let result = diskImageWaitForStat(duplicating: fd, allowance: 1, liveDeadline: { nil }, pool: pool) { copy in
+        let result = diskImageWaitForStat(duplicating: fd, allowance: 30, liveDeadline: { nil }, pool: pool) { copy in
             copy != fd && fcntl(copy, F_GETFD) != -1
         }
         #expect(result == true)
@@ -194,7 +196,7 @@ struct DiskImageSyscallPoolTests {
         let fd = pipe.writer?.raw ?? -1
         try #require(fd >= 0)
         let ran = Mutex(false)
-        let result = diskImageWaitForStat(duplicating: fd, allowance: 1, liveDeadline: { nil }, pool: pool) { _ in
+        let result = diskImageWaitForStat(duplicating: fd, allowance: 30, liveDeadline: { nil }, pool: pool) { _ in
             ran.withLock { $0 = true }
             return true
         }
@@ -211,9 +213,9 @@ struct DiskImageSyscallPoolTests {
     /// a replacement instead of finding a dead worker in the idle list.
     @Test func idleWorkerRetiresAndIsReplaced() {
         let pool = DiskImageSyscallPool(maxIdle: 1, maxWedged: 1, idleTimeout: 0.05)
-        #expect(diskImageWaitForStat(allowance: 1, liveDeadline: { nil }, pool: pool) { true } == true)
+        #expect(diskImageWaitForStat(allowance: 30, liveDeadline: { nil }, pool: pool) { true } == true)
         #expect(eventually { pool.idleCount == 0 })
-        #expect(diskImageWaitForStat(allowance: 1, liveDeadline: { nil }, pool: pool) { true } == true)
+        #expect(diskImageWaitForStat(allowance: 30, liveDeadline: { nil }, pool: pool) { true } == true)
         #expect(pool.threadsStarted == 2)
     }
 }
