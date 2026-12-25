@@ -25,11 +25,14 @@ extension CodexMCPTables {
     /// `text` with every value that goes on over several lines (an `args`
     /// array, an `env` inline table) joined onto its key's line, comments
     /// inside it dropped. The secret mask and the readers below see one
-    /// line per key.
+    /// line per key. A Windows line ending is one `Character` that is not
+    /// "\n": every line comes out ending in "\n", so no reader after this
+    /// one takes the whole file for a single line.
     static func joiningValues(_ text: String) -> String {
         var out: [String] = []
         var pending: String?
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+        let isLineEnd: (Character) -> Bool = { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }
+        for line in text.split(omittingEmptySubsequences: false, whereSeparator: isLineEnd).map(String.init) {
             if let open = pending {
                 let joined = open + " " + BoxHomeSecretMask.uncommented(line).trimmingCharacters(in: .whitespaces)
                 if BoxHomeSecretMask.opensValue(joined) { pending = joined } else { out.append(joined); pending = nil }

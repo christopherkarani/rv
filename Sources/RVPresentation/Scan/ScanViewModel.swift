@@ -78,10 +78,15 @@ public struct ScanViewModel: Equatable, Sendable {
 
     /// The closing line: what was read, what it held, and what was too old to read.
     public var summary: String {
-        let findingWord = rows.count == 1 ? "finding" : "findings"
-        let counts = "\(filesScanned) files scanned, \(eventsExtracted) events, \(rows.count) \(findingWord)"
+        let files = Self.counted(filesScanned, "file")
+        let events = Self.counted(eventsExtracted, "event")
+        let counts = "\(files) scanned, \(events), \(Self.counted(rows.count, "finding"))"
         guard olderFilesSkipped > 0 else { return counts }
-        return counts + ", \(olderFilesSkipped) older \(olderFilesSkipped == 1 ? "file" : "files") skipped"
+        return counts + ", \(Self.counted(olderFilesSkipped, "older file")) skipped"
+    }
+
+    private static func counted(_ count: Int, _ noun: String) -> String {
+        "\(count) \(noun)\(count == 1 ? "" : "s")"
     }
 }
 

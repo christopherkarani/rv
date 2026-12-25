@@ -57,6 +57,12 @@ private func ansiCRespelled(_ bytes: [UInt8]) -> String? {
             index += 2
             continue
         }
+        // `$$` is the shell's pid: the quote after it is a plain one.
+        if byte == dollar, index + 1 < bytes.count, bytes[index + 1] == dollar {
+            out.append(contentsOf: [dollar, dollar])
+            index += 2
+            continue
+        }
         if byte == dollar, index + 1 < bytes.count, bytes[index + 1] == single {
             guard let (decoded, next) = decodedAnsiC(bytes, from: index + 2) else { return nil }
             out.append(single)

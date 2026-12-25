@@ -221,7 +221,7 @@ public struct MCPApprovalSigning: Sendable {
     static func readKeyFile(_ url: URL) -> MCPSigner? {
         // unsafe: open/fstat get the path as a C string and the local `info`; read writes at most 64 bytes
         // into the 64-byte `text`, inside its closure.
-        let fd = unsafe open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        let fd = unsafe open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var info = stat()

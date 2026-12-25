@@ -456,6 +456,13 @@ struct RollbackRiskGateTests {
         #expect(probe.writeLockHeld)
         #expect(head.revision == 3)
         #expect(try store.loadRepoDocument(workspace: workspace).rules == [keep])
+
+        // A save that lands right after is not the rollback's revision.
+        try store.saveRepo(PolicyDocument(rules: [keep, allow]), workspace: workspace)
+        let again = try store.rollbackRepo(to: 1, workspace: workspace, expected: nil, interlock: RepoRollbackInterlock(
+            afterUnlock: { try? store.saveRepo(PolicyDocument(rules: [keep, allow]), workspace: workspace) }))
+        #expect(again.revision == 5)
+        #expect(try store.listRepoRevisions(workspace: workspace).last?.revision == 6)
     }
 
     @Test func legacyJSONAllowThenDenyRefusesRollbackToTheAllowHead() throws {

@@ -78,11 +78,24 @@ enum KeysForgetRun {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    /// secrets.json as this command reads it: one that can't be read is
+    /// said, never taken for "rv keeps no keys".
+    private static func configuration(_ secrets: SecretsEnvironment) -> Result<SecretsConfiguration, CommandFailure> {
+        SecretsRun.configuration(secrets).mapError {
+            CommandFailure("\(command): \($0.message)\n", exitCode: $0.exitCode)
+        }
+    }
+
+    /// The names to pick from.
+    static func names(_ secrets: SecretsEnvironment) -> Result<[String], CommandFailure> {
+        configuration(secrets).map { $0.secrets.map(\.name) }
+    }
+
     /// The key as on file now, or the typo line and exit 2.
     static func lookUp(_ name: String, secrets: SecretsEnvironment) -> Result<SecretDefinition, CommandFailure> {
-        switch SecretsRun.configuration(secrets) {
+        switch configuration(secrets) {
         case .failure(let failure):
-            return .failure(CommandFailure("\(command): \(failure.message)\n", exitCode: failure.exitCode))
+            return .failure(failure)
         case .success(let configuration):
             guard let secret = configuration.secret(named: name) else {
                 return .failure(CommandFailure(
@@ -155,7 +168,13 @@ struct KeysForget: AsyncParsableCommand {
         if let name {
             chosen = name
         } else {
-            let names = (try? SecretsRun.configuration(secrets).get())?.secrets.map(\.name) ?? []
+            let names: [String]
+            switch KeysForgetRun.names(secrets) {
+            case .success(let found): names = found
+            case .failure(let failure):
+                CommandContext.writeStderr(failure.message)
+                throw ExitCode(failure.exitCode)
+            }
             let environment = CLIProcess.environment()
             guard names.isEmpty == false, CLIProcess.context == nil, InkPicker.available(environment: environment) else {
                 throw KeysForgetRun.nameMissing(names)

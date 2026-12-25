@@ -159,6 +159,29 @@ struct AlwaysAllowRedeemTests {
         #expect(await stops(Self.outside, in: rig.app, rig) == false)
     }
 
+    /// No room for the once grant: the saved exception lets the retry run,
+    /// so the answer is not a refusal.
+    @Test func aSavedExceptionIsReportedWhenTheGrantTableIsFull() async throws {
+        let rig = try rig(FakeAuthenticator(approve: true))
+        defer { try? FileManager.default.removeItem(at: rig.homeURL) }
+        let params = try await issue(Self.outside, in: rig.app, rig)
+        for index in 0..<EphemeralAllowOnceTable.maxGrants {
+            _ = await rig.runtime.grants.plant(
+                fingerprint: GrantFingerprint(rawValue: "f\(index)"), cwd: wd("/tmp"),
+                codeHash: CodeHash(rawValue: "c\(index)"), now: now)
+        }
+        let reply = try #require(await attest(params, rig))
+        #expect(reply.planted == false)
+        #expect(reply.alwaysRepo == rig.app)
+        #expect(reply.alwaysCommand == Self.outside)
+        #expect(allowlist(rig).count == 1)
+        #expect(await stops(Self.outside, in: rig.app, rig) == false)
+        // A lone once has nothing to run by.
+        var once = try await issue("rm -rf /opt/cache/npm", in: rig.app, rig)
+        once.always = nil
+        #expect(await attest(once, rig) == nil)
+    }
+
     @Test func aDeclinedPromptSavesNothing() async throws {
         let rig = try rig(FakeAuthenticator(approve: false))
         defer { try? FileManager.default.removeItem(at: rig.homeURL) }

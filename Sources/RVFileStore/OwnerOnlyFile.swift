@@ -17,7 +17,8 @@ public enum OwnerOnlyFile {
     /// owner-owned, non-group/world-writable file is refused. A
     /// `confidential` read also refuses group/world-readable files.
     public static func read(_ url: URL, maximumBytes: Int, confidential: Bool = false) -> Result<Data?, OwnerOnlyFileError> {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        // O_NONBLOCK: a pipe here is refused below, never waited on.
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         if fd < 0 {
             if errno == ENOENT { return .success(nil) }
             if errno == ELOOP { return .failure(.unsafe("symlink")) }
@@ -114,7 +115,8 @@ public enum OwnerOnlyFile {
         ".\(url.lastPathComponent)."
     }
 
-    private static func syncDirectory(_ directory: URL) -> Bool {
+    /// Makes a rename in `directory` durable.
+    package static func syncDirectory(_ directory: URL) -> Bool {
         let directoryFD = open(directory.path, O_RDONLY | O_CLOEXEC)
         guard directoryFD >= 0 else { return false }
         let directorySynced = fsync(directoryFD) == 0

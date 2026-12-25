@@ -149,8 +149,7 @@ struct ScanSessions: AsyncParsableCommand {
             showCommand: flags.showCommand,
             failOnFindings: flags.failOnFindings,
             setupNudgeRecommended: setupNudge,
-            appearance: ctx.appearance,
-            probe: ctx.probe
+            appearance: ctx.appearance
         )
         try ctx.emit(stdout: outcome.stdout, exitCode: outcome.exitCode)
     }
@@ -169,8 +168,7 @@ enum ScanRun {
         showCommand: Bool,
         failOnFindings: Bool = false,
         setupNudgeRecommended: Bool = false,
-        appearance: CLIAppearance,
-        probe: ThemeProbe
+        appearance: CLIAppearance
     ) throws -> ScanOutcome {
         let exitCode: Int32 = (failOnFindings && report.findings.isEmpty == false) ? 2 : 0
         switch appearance {
@@ -189,12 +187,7 @@ enum ScanRun {
                 showCommand: showCommand,
                 setupNudgeRecommended: setupNudgeRecommended
             )
-            let lines: [String]
-            if probe.isBrowseEligible {
-                lines = ScanBrowseRenderer().render(ScanBrowseState(model: model), palette: palette)
-            } else {
-                lines = ScanPrettyRenderer().render(model, palette: palette)
-            }
+            let lines = ScanPrettyRenderer().render(model, palette: palette)
             return ScanOutcome(stdout: PrettyWriter.join(lines), exitCode: exitCode)
         }
     }

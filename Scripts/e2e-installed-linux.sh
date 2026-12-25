@@ -60,6 +60,8 @@ chmod 0755 "$WORK"
 RESULTS="$WORK/results.tsv"
 : > "$RESULTS"
 PIDS=()
+# Which custodian cleanup removes: 0 none of ours, 1 daemons started by hand,
+# 2 the systemd one `rv mcp custodian install` made.
 CUSTODIAN_OURS=0
 ROOTCOPY="/opt/rv-e2e-$$"
 
@@ -72,19 +74,27 @@ record() { # section status name [detail]
 check() { # section name condition-exit-status [detail]
   if [[ "$3" == "0" ]]; then record "$1" PASS "$2"; else record "$1" FAIL "$2" "${4:-}"; fi
 }
-# Runs a driver that prints PASS/FAIL/SKIP/INFO lines; records each.
+# Runs a driver that prints PASS/FAIL/SKIP/INFO lines; records each. A driver
+# that exits non-zero, or that reports nothing, is a FAIL of its own.
 run_driver() { # section command...
   local section="$1"; shift
-  local line
+  local line results=0 status=unknown
   while IFS= read -r line; do
+    case "$line" in "PASS "*|"FAIL "*|"SKIP "*) results=$((results + 1)) ;; esac
     case "$line" in
+      "rv-e2e-driver-exit "*) status="${line#rv-e2e-driver-exit }" ;;
       "PASS "*) record "$section" PASS "${line#PASS }" ;;
       "FAIL "*) local rest="${line#FAIL }"; local name="${rest%%  \[*}"; local det=""; [[ "$rest" == *"  ["* ]] && det="${rest#*  [}"; record "$section" FAIL "$name" "${det%]}" ;;
       "SKIP "*) record "$section" SKIP "${line#SKIP }" ;;
       "INFO "*) note "${line}" ;;
       *) [[ -n "$line" ]] && note "$line" ;;
     esac
-  done < <("$@" 2>&1)
+  done < <("$@" 2>&1; printf '\nrv-e2e-driver-exit %s\n' "$?")
+  if [[ "$status" != "0" ]]; then
+    record "$section" FAIL "the $section driver ran to its end" "exit $status after $results results"
+  elif [[ "$results" == "0" ]]; then
+    record "$section" FAIL "the $section driver reported a result" "it printed no PASS, FAIL or SKIP"
+  fi
 }
 
 # ---------------------------------------------------------------- cleanup
@@ -97,7 +107,10 @@ cleanup() {
     for pid in "${PIDS[@]}"; do kill -CONT "$pid" 2>/dev/null; kill "$pid" 2>/dev/null; done
     pkill -KILL -u "$OWNER" 2>/dev/null
     find /tmp -maxdepth 1 -name 'rv-install.*' -user "$OWNER" -exec rm -rf {} + 2>/dev/null
-    if [[ "$CUSTODIAN_OURS" == "1" ]]; then
+    if [[ "$CUSTODIAN_OURS" == "2" ]]; then
+      "$ROOTCOPY/rv" mcp custodian uninstall --purge >/dev/null 2>&1 \
+        || printf 'e2e-installed-linux: could not remove the custodian; run: sudo rv mcp custodian uninstall --purge\n' >&2
+    elif [[ "$CUSTODIAN_OURS" == "1" ]]; then
       pkill -f '/usr/local/libexec/rv/rv-mcp-custodian' 2>/dev/null
       sleep 0.5
       rm -rf /run/rv-mcp-custodian /run/rv-mcp-presence /var/lib/rv-mcp-custodian /usr/local/libexec/rv /etc/pam.d/rv-mcp-custodian
@@ -882,10 +895,15 @@ cp -R "$BIN" "$ROOTCOPY"; chown -R root:root "$ROOTCOPY"; chmod -R go-w "$ROOTCO
 "$BIN/rv" mcp custodian install > "$WORK/cust-home.log" 2>&1; st=$?
 [[ "$st" != 0 ]] && grep -q "can be changed by an account other than root" "$WORK/cust-home.log" && grep -q "Nothing was installed" "$WORK/cust-home.log"
 check mcp "sudo rv mcp custodian install from ~/.local/bin is refused with the copy-to-root recipe" $? "$(cat "$WORK/cust-home.log")"
+# One already here is not ours to remove. Set before the install, so one that
+# stops halfway is cleaned up too.
+if [[ -d /run/systemd/system && ! -e /usr/local/libexec/rv && ! -e /var/lib/rv-mcp-custodian ]] \
+  && ! getent passwd "$CUSTODIAN_ACCOUNT" >/dev/null; then
+  CUSTODIAN_OURS=2
+fi
 "$ROOTCOPY/rv" mcp custodian install > "$WORK/cust-root.log" 2>&1; st=$?
 if [[ -d /run/systemd/system ]]; then
   check mcp "sudo rv mcp custodian install from a root-only copy installs (systemd)" $st "$(cat "$WORK/cust-root.log")"
-  [[ "$st" == "0" ]] && CUSTODIAN_OURS=2
 else
   grep -q "does not run systemd" "$WORK/cust-root.log"
   check mcp "custodian install from a root-only copy passes the source check and refuses only for lack of systemd" $? "$(cat "$WORK/cust-root.log")"

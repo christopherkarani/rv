@@ -341,7 +341,7 @@ enum WorkspaceOperatorAuthorizationError: Error, Sendable, Equatable {
     case authenticationFailed
 }
 
-// MARK: - Audit events (sink wiring deferred; event type ready)
+// MARK: - Audit events (`ApprovalStepAudit` writes them)
 
 /// Structured audit event. Carries identities, digests and outcomes only —
 /// never passwords, biometric data, secret environment, capabilities, or argv.

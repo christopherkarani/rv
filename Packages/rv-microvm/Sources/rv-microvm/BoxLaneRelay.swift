@@ -17,7 +17,7 @@ final class BoxLaneRelay: Sendable {
 
     private let listeners: [Int32]
     private let paths: [String]
-    private let targets = Mutex<[Slot: Int]>([:])
+    private let targets = Mutex(BoxLaneTargets())
     private let stopped = Atomic<Bool>(false)
     private let listenerStop = ListenerStop()
     private let budget = BridgeBudget()
@@ -70,22 +70,14 @@ final class BoxLaneRelay: Sendable {
     }
 
     /// Points `lane`'s slots at `ports`, in order; the rest lead nowhere.
-    func open(lane: Int, ports: [Int]) {
-        targets.withLock { targets in
-            for slot in 0..<BoxSeatLanes.portsPerLane {
-                targets[Slot(lane: lane, slot: slot)] = slot < ports.count ? ports[slot] : nil
-            }
-        }
+    func open(lane: Int, ports: [Int]) -> BoxLaneTargets.Lease {
+        targets.withLock { $0.open(lane: lane, ports: ports) }
     }
 
-    /// `lane` leads nowhere again. Returns the ports it led to.
-    @discardableResult
-    func close(lane: Int) -> [Int] {
-        targets.withLock { targets in
-            (0..<BoxSeatLanes.portsPerLane).compactMap { slot in
-                targets.removeValue(forKey: Slot(lane: lane, slot: slot))
-            }
-        }
+    /// The lane leads nowhere again, unless another session opened it
+    /// since. Returns the ports no lane leads to any more.
+    func close(_ lease: BoxLaneTargets.Lease) -> [Int] {
+        targets.withLock { $0.close(lease) }
     }
 
     /// Opens or shuts every slot at once, whatever it leads to.
@@ -93,7 +85,7 @@ final class BoxLaneRelay: Sendable {
 
     func stop() {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
-        targets.withLock { $0 = [:] }
+        targets.withLock { $0.closeAll() }
         listenerStop.fire()
         paths.forEach { unlink($0) }
     }
@@ -104,7 +96,8 @@ final class BoxLaneRelay: Sendable {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             SocketBridge.suppressSigpipe(client)
-            guard isOpen.load(ordering: .acquiring), let port = targets.withLock({ $0[slot] }), budget.tryAcquire()
+            guard isOpen.load(ordering: .acquiring),
+                let port = targets.withLock({ $0.port(lane: slot.lane, slot: slot.slot) }), budget.tryAcquire()
             else {
                 Darwin.close(client)
                 continue

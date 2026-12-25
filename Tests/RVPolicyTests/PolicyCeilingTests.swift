@@ -60,6 +60,8 @@ struct PolicyCeilingTests {
         "schema_version = 1\negress.hosts = [\"github.com:443\"]\n",
         "schema_version = 1\negress.hosts = [\"a.com\"]\negress.hosts = [\"b.com\"]\n",
         "schema_version = 1\n[[rule]]\nid = \"typed.git:a\"\nverdict = \"deny\"\npredicate = \"nope\"\n",
+        // An end date would read as a bound that lifts; a ceiling never ends.
+        "schema_version = 1\n[[rule]]\nid = \"typed.git:a\"\nverdict = \"deny\"\npredicate = \"gitClean\"\nexpires_at = \"1000000000\"\n",
     ])
     func rejectsAnythingThatCouldWidenTheBound(text: String) {
         #expect(throws: PolicyCeilingError.invalidFile) { try PolicyCeilingTOML.parse(text) }
@@ -152,6 +154,17 @@ struct PolicyCeilingTests {
             let after = try workspace.loadEffectiveRules()
             #expect(Array(after.prefix(before.count)) == before)
             #expect(after.dropFirst(before.count).map(\.id.rawValue) == ["typed.git:no-reset"])
+        }
+    }
+
+    /// One an earlier rv saved with an end date still loads, and still holds.
+    @Test func savedCeilingWithAnEndDate_holdsWithoutOne() throws {
+        try withPolicyDirs { workspace in
+            try writeCeiling(
+                "schema_version = 1\n[[rule]]\nid = \"typed.git:a\"\nverdict = \"deny\"\npredicate = \"gitClean\"\nexpires_at = \"1000000000\"\n",
+                workspace)
+            #expect(try workspace.loadEffectiveRules().map(\.id.rawValue) == ["typed.git:a"])
+            #expect(try PolicyCeilingStore(configDirectory: workspace.config).load()?.rules.first?.expiresAt == nil)
         }
     }
 

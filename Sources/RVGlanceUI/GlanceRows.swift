@@ -112,7 +112,7 @@ struct GlanceFooter: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text("Read-only: this menu never changes rv")
+            Text("Only your Touch ID changes rv")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
             Spacer()

@@ -1432,8 +1432,43 @@ private func connectedState(
             before,
             .attachCompleted(runtime: runtimeB, context: .connect, outcome: .readOnly)
         )
-        #expect(transition.effects == [])
+        // No pane shows runtime B, and the host refuses a second subscribe
+        // while this one stands, so it goes back.
+        #expect(transition.effects == [.release(runtime: runtimeB)])
         #expect(transition.state == before)
+    }
+
+    @Test func aReplacementThatLandsAfterDetachChangesNothing() {
+        let before = connectedState()
+        let launching = WorkspaceTUIReducer.reduce(before, .launchQuerySucceeded(
+            target: PrefixTarget(pane: paneID, generation: binding(runtimeA).generation),
+            choice: before.launcher[0],
+            runtime: ListedRuntime(id: runtimeB, hook: nil, running: true, terminal: true), rows: 24, columns: 80
+        )).state
+        guard case .launching(let detail)? = launching.panes[paneID]?.phase, detail.previous != nil,
+              let candidate = detail.candidate?.binding else {
+            Issue.record("no replacement in flight")
+            return
+        }
+        let detached = WorkspaceTUIReducer.reduce(launching, .detachRequested).state
+        for outcome in [SessionAttachOutcome.owned, .readOnly, .unavailable, .disconnected] {
+            let landed = WorkspaceTUIReducer.reduce(
+                detached, .attachCompleted(binding: candidate, context: .launch, outcome: outcome))
+            #expect(landed.state == detached, "\(outcome)")
+            #expect(landed.effects == (outcome == .owned ? [.release(runtime: runtimeB)] : []), "\(outcome)")
+        }
+    }
+
+    @Test func theUnavailableMarkGoesOnceTheTerminalAttaches() {
+        let down = WorkspaceTUIReducer.reduce(
+            connectedState(), .attachCompleted(runtime: runtimeA, context: .ensure, outcome: .disconnected)).state
+        let back = WorkspaceTUIReducer.reduce(down, .reconnectSucceeded(
+            terminals: [ListedRuntime(id: runtimeA, hook: nil, running: true, terminal: true)])).state
+        for outcome in [SessionAttachOutcome.owned, .readOnly] {
+            let landed = WorkspaceTUIReducer.reduce(
+                back, .attachCompleted(runtime: runtimeA, context: .reconnect, outcome: outcome)).state
+            #expect(landed.terminal?.state.title == "shell")
+        }
     }
 
     @Test func hostDisconnectedMarksTheWorkspaceReadOnly() {

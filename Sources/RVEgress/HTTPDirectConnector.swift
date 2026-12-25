@@ -301,22 +301,23 @@ private final class PinnedTLSConnection: @unchecked Sendable {
         let deadline = Date().addingTimeInterval(TimeInterval(waitMilliseconds) / 1_000)
         while Date() < deadline {
             let next = state.withLock { state -> HTTPTransferRead? in
-                if state.failed { return nil }
+                // What arrived before a failure is handed over first.
                 if state.inbound.isEmpty == false {
                     let count = min(maximumBytes, state.inbound.count)
                     let chunk = state.inbound.prefix(count)
                     state.inbound.removeFirst(count)
                     return .bytes(Data(chunk))
                 }
+                if state.failed { return nil }
                 if state.ended { return .end }
                 return .waiting
             }
-            if state.withLock({ $0.failed }) { return .failure(.failed) }
-            if let next, case .waiting = next {
+            guard let next else { return .failure(.failed) }
+            if case .waiting = next {
                 usleep(1_000)
                 continue
             }
-            if let next { return .success(next) }
+            return .success(next)
         }
         return .success(.waiting)
     }

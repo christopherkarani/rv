@@ -12,6 +12,7 @@ public struct ScanPrettyRenderer: FrameRenderer {
         } else {
             for row in model.rows {
                 lines.append(findingLine(row, palette: palette))
+                lines.append(whereLine(row, palette: palette))
             }
         }
         for warning in model.warnings {
@@ -33,5 +34,12 @@ public struct ScanPrettyRenderer: FrameRenderer {
         let command = Ink(palette).name(DisplayedText.field(row.commandDisplay))
         let countSuffix = row.count > 1 ? Ink(palette).detail(" ×\(row.count)") : ""
         return "\(rule)  \(command)\(countSuffix)"
+    }
+
+    /// The agent, the file the command was found in, and its session.
+    private func whereLine(_ row: ScanFindingRow, palette: Palette) -> String {
+        let parts = [row.host.rawValue, DisplayedText.field(row.sourcePath)]
+            + (row.sessionID.map { ["session \(DisplayedText.field($0))"] } ?? [])
+        return "  " + Ink(palette).detail(parts.joined(separator: " · "))
     }
 }

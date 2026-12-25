@@ -203,7 +203,13 @@ public struct SessionScan: Sendable {
         var eventsExtracted = 0
         var eventHosts: Set<ScanHostID> = []
         for candidate in candidates {
-            let data = fileManager.contents(atPath: candidate.url.path) ?? Data()
+            let (data, warning) = ScanWALOverlay.applied(
+                to: fileManager.contents(atPath: candidate.url.path) ?? Data(),
+                path: candidate.url.path,
+                maxBytes: Int64(request.bounds.maxFileBytes),
+                fileManager: fileManager
+            )
+            if let warning, warnings.contains(warning) == false { warnings.append(warning) }
             do {
                 let extracted = try candidate.adapter.extract(fileURL: candidate.url, data: data)
                 eventsExtracted += extracted.count

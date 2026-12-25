@@ -57,6 +57,28 @@ struct MCPSandboxAuditCommandTests {
         ])
     }
 
+    /// Past the bound every new site shares one row a minute.
+    @Test func manyRefusedSitesDoNotFloodTheAudit() {
+        let fixture = Fixture()
+        let record = DenialAudit.forwarder(configDirectory: fixture.config)
+        let start = Date()
+        func deny(_ host: String, _ seconds: Double) {
+            record("gh", EgressProxyDenial(host: host, port: 443, reason: .deniedPolicy, recordedAt: start.addingTimeInterval(seconds)))
+        }
+        func rows() -> [AuditEvent] {
+            AuditLedger(configDirectory: fixture.config).events(AuditFilter(kinds: ["egress.denied"]))
+        }
+        for index in 0..<DenialAudit.maximumSites { deny("h\(index).example.com", 0) }
+        for index in 0..<40 { deny("new\(index % 4).example.com", 1) }
+        #expect(rows().count == DenialAudit.maximumSites + 1)
+        for index in 0..<DenialAudit.maximumSites { deny("k\(index).example.com", 70) }
+        deny("later.example.com", 71)
+        #expect(rows().count == 2 * DenialAudit.maximumSites + 2)
+        let last = rows().first { $0.subject == "later.example.com:443" }
+        #expect(last?.detail["suppressed"] == "39")
+        #expect(last?.detail["sites"] != nil)
+    }
+
     @Test func everyPassThroughIsItsOwnObservedAuditEvent() throws {
         let fixture = Fixture()
         let record = DenialAudit.observed(configDirectory: fixture.config)

@@ -53,7 +53,8 @@ public func scanBrowseReduce(_ state: ScanBrowseState, _ event: ScanBrowseEvent)
     state.applying(event)
 }
 
-/// Paints the scan browse frame. Never opens a TTY.
+/// Paints the scan browse frame. Never opens a TTY. `rv scan` prints
+/// ``ScanPrettyRenderer`` instead: it reads no keys.
 public struct ScanBrowseRenderer: FrameRenderer {
     public init() {}
 
