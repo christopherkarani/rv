@@ -148,11 +148,7 @@ enum BoxDefaultText {
 /// login password at rvd's prompt), and the hook guard refuses it from an
 /// agent (`SelfProtectionGuard`).
 enum BoxDefaultFlow {
-    #if os(macOS)
-    static let platformSupportsBoxes = true
-    #else
-    static let platformSupportsBoxes = false
-    #endif
+    static let platformSupportsBoxes = BoxRun.isOpen(.agents)
 
     static func run(_ request: BoxDefaultRequest, supportsBoxes: Bool = platformSupportsBoxes) async throws {
         let home = try CommandContext.requireHome(command: "box default")
@@ -216,6 +212,13 @@ enum BoxPresentation: Equatable, Sendable {
 extension BoxLaunch {
     /// The agent the review speaks of: the hook host it was launched as.
     var agentName: String? { hook?.rawValue }
+
+    /// The agent, or the command's own name: `npm` for `/usr/bin/env npm test`.
+    var shownName: String {
+        if let agentName { return agentName }
+        let program = executable == "/usr/bin/env" ? arguments.first ?? executable : executable
+        return (program as NSString).lastPathComponent
+    }
 }
 
 extension BoxPlan {

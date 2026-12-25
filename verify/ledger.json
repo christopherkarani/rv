@@ -658,6 +658,41 @@
       }
     },
     {
+      "id": "BOX-09",
+      "tier": "T2",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv box runs a command or a shell in the VM and nowhere else: its output and exit status are its own, public HTTPS works through rv, its changes are in the project when it ends and rv undo takes them back, a second terminal joins the box and the work comes home when the last one leaves, a file hard-linked to a folder outside the project changes in the project alone, Ctrl-C while a box starts ends the start and leaves nothing, and a Mac box, a home folder, an unknown profile or a shell without a terminal is refused in one line with one fix before anything starts",
+      "artifact": "Linux port plan, step D2; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVCLI/Commands/Box*.swift",
+        "Sources/RVCLI/Commands/WorkspaceInteractiveRun.swift",
+        "Sources/RVIsolation/BoxAgentPreflight.swift",
+        "Sources/RVIsolation/BoxPreflight.swift",
+        "Sources/RVIsolation/BoxRunNotes.swift",
+        "Sources/RVIsolation/LinuxBoxBlock.swift",
+        "Sources/RVIsolation/LinuxWallChoice.swift",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-commands-e2e.sh",
+        "Scripts/firecracker-commands-proof.py",
+        "Scripts/firecracker-start-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-commands-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4, docker, and an account without an rv of its own",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "a machine that can't run the VM",
+          "why": "the runner has KVM, so rv's refusals there are not provoked. RVIsolationTests LinuxBoxBlockTests and BoxPreflightTests, and RVCLITests BoxHostTests, check which one is given and its words"
+        }
+      ]
+    },
+    {
       "id": "HELP-01",
       "tier": "T1",
       "artifact": "Product cut page CA8E4akcXx268HzkvkvGLq (Chris chose hide and merge, 2026-12-10)",

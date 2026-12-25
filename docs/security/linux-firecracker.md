@@ -257,6 +257,32 @@ what `rv box` and the agents are built on. What differs from the Mac:
 `rv workspace upload`, `download` and the `rv workspace` screen are still
 refused on Linux. `rv box` needs none of them.
 
+## Opening a box with `rv box`
+
+With [the switch](#the-switch) on, `rv box` opens a box in the project's
+nearest folder with a `.git`, as on the Mac. It differs in these points:
+
+- **There is one wall, the VM.** `rv box`, `rv box -- <command>` and
+  `rv box --linux` are the same box. `--mac` and `rv box setup mac` are
+  refused, because a Mac box needs a Mac.
+- **`rv box` alone is `bash` in the VM.** The Mac opens the `rv workspace`
+  screen there, which Linux does not have.
+- **Without the VM no box starts.** `BoxHost.linux` never falls back to a
+  weaker wall, whatever the reason. Before rv downloads or copies anything it
+  asks `LinuxWallChoice` whether this machine can run the VM, and looks at the
+  memory and the disk. If not, it says why and the one step that would change
+  it (`LinuxBoxBlock`): turn on virtualization, join the `kvm` group, reinstall
+  rv, use a machine with more memory, free some space.
+- **What runs in the VM comes from rv's image.** A bare name is looked up
+  there, never on your own `PATH`.
+- **Keys come from a profile that holds only secrets.** One that also shares
+  files of this machine is refused when you name it and passed over when you
+  don't, as for every VM box.
+
+The work comes home when the last command in the box ends. Ctrl-C while a box
+starts stops the start, closes the box if this start opened it, and leaves the
+project as it was. rv notices that only once the VM is up.
+
 ## Ending a box on Linux
 
 `rv box list`, `rv box done`, `rv box close`, `rv box tidy` and `rv undo` after
@@ -383,10 +409,18 @@ commits made in the box, on your side and on both, taking a landing back, and a
 box whose host died. These commands work in the home of the account, so it
 refuses to run from an account that has an rv.
 
+It then goes on to `Scripts/firecracker-start-proof.py` (ledger row BOX-09),
+which opens boxes with `rv box`: a command and a shell, a second terminal in
+the same box, HTTPS through rv, Ctrl-C during a start, a file hard-linked to a
+store outside the project, and what must be refused before anything starts.
+
 Not proved:
 
-- **Opening a box with `rv box`, and the agents.** A plain command in a box,
-  and the ways to end one, are tried with a real VM.
+- **The agents.** Plain commands and a shell are tried with a real VM; no agent
+  has been started with `rv claude` or the other names yet.
+- **The refusals of a machine that can't run the VM.** GitHub's runners can, so
+  there only `LinuxBoxBlockTests` and `BoxHostTests` check them. The one for a
+  machine without KVM was also seen from the real program.
 - **arm64.** The parts are pinned, and the kernel and init boot under QEMU,
   but hosted arm64 runners have no KVM. Nothing has run under Firecracker on
   arm64.

@@ -113,7 +113,7 @@ struct BoxMCPPickupTests {
             environment: fixture.environment(presence: UserPresence { _, _ in .refused(refusal) }), palette: colorOffPalette,
             say: { line in said.withLock { $0 += line } })
         #expect(off == ["wax"])
-        #expect(said.value.contains("wax stays on your Mac"), "\(said.value)")
+        #expect(said.value.contains("wax stays on \(BoxHost.here.yours)"), "\(said.value)")
         #expect(BoxMCPPickup.readDeclined(fixture.config.appendingPathComponent(BoxMCPPickup.declinedFileName)) == remembered)
     }
 

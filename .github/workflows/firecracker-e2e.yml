@@ -36,6 +36,11 @@ on:
       - Sources/RVIsolation/BoxLanding*.swift
       - Sources/RVIsolation/BoxVMHold.swift
       - Sources/RVIsolation/BoxVMMemory.swift
+      - Sources/RVIsolation/BoxAgentPreflight.swift
+      - Sources/RVIsolation/BoxPreflight.swift
+      - Sources/RVIsolation/BoxRunNotes.swift
+      - Sources/RVIsolation/LinuxBoxBlock.swift
+      - Sources/RVIsolation/LinuxWallChoice.swift
       - Sources/RVIsolation/GitIndex.swift
       - Sources/RVCLI/Commands/Box*.swift
       - Sources/RVCLI/Commands/Workspace*.swift
@@ -60,6 +65,7 @@ on:
       - Scripts/firecracker-workspace-proof.py
       - Scripts/firecracker-commands-e2e.sh
       - Scripts/firecracker-commands-proof.py
+      - Scripts/firecracker-start-proof.py
       - .github/workflows/firecracker-e2e.yml
   push:
     branches: [main]
