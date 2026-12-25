@@ -171,10 +171,9 @@ fn what_would_run_here_waits_and_both_versions_stay() {
     let (said, _) = world.run("claude");
     assert!(!world.shop(".husky").exists());
     assert_eq!(world.read("a.txt"), "one\nperson\n");
-    assert!(
-        said.contains("    .husky/pre-commit would run on this computer at every commit."),
-        "{said}"
-    );
+    let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+    let asked = format!("    .husky/pre-commit would run on {here} at every commit.");
+    assert!(said.contains(&asked), "{said}");
     assert!(
         said.contains("◐ a.txt  you changed it too · yours stays, claude's is beside it"),
         "{said}"
@@ -386,7 +385,7 @@ fn killed_at_each_step() {
 #[test]
 fn the_terminal_is_as_it_was() {
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-    use rustix::termios::{Winsize, tcgetattr, tcsetwinsize};
+    use rustix::termios::{LocalModes, Winsize, tcgetattr, tcsetwinsize};
 
     let world = World::new();
     world.agent(
@@ -400,7 +399,12 @@ fn the_terminal_is_as_it_was() {
     let theirs = std::fs::File::options().read(true).write(true).open(path).unwrap();
     let size = Winsize { ws_row: 30, ws_col: 90, ws_xpixel: 0, ws_ypixel: 0 };
     tcsetwinsize(&theirs, size).unwrap();
-    let modes = |at: &std::fs::File| format!("{:?}", tcgetattr(at).unwrap());
+    let modes = |at: &std::fs::File| {
+        let mut modes = tcgetattr(at).unwrap();
+        // A Mac's own note that something typed waits to be read again.
+        modes.local_modes.remove(LocalModes::PENDIN);
+        format!("{modes:?}")
+    };
     let before = modes(&theirs);
 
     let reader = std::thread::spawn(move || {
