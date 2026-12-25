@@ -6,18 +6,26 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/epoll.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #include <linux/fs.h>
 
+/* The header's names for the system's types. */
+_Static_assert(sizeof(off_t) == sizeof(long) && sizeof(ssize_t) == sizeof(long), "a 64-bit Linux");
+_Static_assert(sizeof(socklen_t) == sizeof(unsigned int) && sizeof(pid_t) == sizeof(int), "a 64-bit Linux");
+
 int rv_linux_pipe(int descriptors[2]) { return pipe2(descriptors, O_CLOEXEC); }
 
-int rv_linux_accept(int listener, struct sockaddr *address, socklen_t *length) {
+int rv_linux_accept(int listener, void *address, unsigned int *length) {
     return accept4(listener, address, length, SOCK_CLOEXEC);
 }
 
@@ -39,14 +47,14 @@ int rv_linux_rename_swap(int left_folder, const char *left, int right_folder, co
 
 int rv_linux_clone_file(int from, int to) { return ioctl(to, FICLONE, from); }
 
-ssize_t rv_linux_copy_range(int from, int to, off_t offset, size_t count) {
+long rv_linux_copy_range(int from, int to, long offset, size_t count) {
     off_t in = offset, out = offset;
     return copy_file_range(from, &in, to, &out, count, 0);
 }
 
-off_t rv_linux_next_data(int file, off_t offset) { return lseek(file, offset, SEEK_DATA); }
+long rv_linux_next_data(int file, long offset) { return lseek(file, offset, SEEK_DATA); }
 
-off_t rv_linux_next_gap(int file, off_t offset) { return lseek(file, offset, SEEK_HOLE); }
+long rv_linux_next_gap(int file, long offset) { return lseek(file, offset, SEEK_HOLE); }
 
 int rv_linux_sync(int file) { return syncfs(file); }
 
@@ -56,7 +64,7 @@ int rv_linux_folds_case(int folder) {
     return (flags & FS_CASEFOLD_FL) != 0;
 }
 
-int rv_linux_process_open(pid_t process) {
+int rv_linux_process_open(int process) {
     /* By number: glibc has the function from 2.36. */
     return (int)syscall(SYS_pidfd_open, process, 0u);
 }
@@ -84,20 +92,37 @@ int rv_linux_mount_number(const char *path, uint64_t *number) {
     return 0;
 }
 
-int rv_linux_created(const char *path, struct timespec *time) {
+int rv_linux_created(const char *path, int64_t *seconds, int64_t *nanoseconds) {
     struct statx facts;
     if (statx(AT_FDCWD, path, AT_NO_AUTOMOUNT, STATX_BTIME, &facts) != 0) return errno;
     if ((facts.stx_mask & STATX_BTIME) == 0) return ENOTSUP;
-    time->tv_sec = facts.stx_btime.tv_sec;
-    time->tv_nsec = facts.stx_btime.tv_nsec;
+    *seconds = facts.stx_btime.tv_sec;
+    *nanoseconds = facts.stx_btime.tv_nsec;
     return 0;
 }
 
-int rv_linux_spawn_close_from(posix_spawn_file_actions_t *actions, int lowest) {
+int rv_linux_watch_open(void) { return epoll_create1(EPOLL_CLOEXEC); }
+
+int rv_linux_watch_add(int watch, int file) {
+    struct epoll_event event = {.events = EPOLLIN | EPOLLET, .data = {.fd = file}};
+    return epoll_ctl(watch, EPOLL_CTL_ADD, file, &event);
+}
+
+int rv_linux_watch_drop(int watch, int file) { return epoll_ctl(watch, EPOLL_CTL_DEL, file, NULL); }
+
+int rv_linux_watch_wait(int watch, int *files, int room, int milliseconds) {
+    struct epoll_event events[16];
+    int most = (int)(sizeof events / sizeof *events);
+    int count = epoll_wait(watch, events, room < most ? room : most, milliseconds);
+    for (int index = 0; index < count; index++) files[index] = events[index].data.fd;
+    return count;
+}
+
+int rv_linux_spawn_close_from(void *actions, int lowest) {
     return posix_spawn_file_actions_addclosefrom_np(actions, lowest);
 }
 
-int rv_linux_spawn_change_folder(posix_spawn_file_actions_t *actions, const char *path) {
+int rv_linux_spawn_change_folder(void *actions, const char *path) {
     return posix_spawn_file_actions_addchdir_np(actions, path);
 }
 
