@@ -76,11 +76,7 @@ fn prepare(host: Host, agent: &Agent, talk: &Talk) -> Result<Paths> {
         talk.say(&Note::Installing)?;
         install(agent, &paths)?;
     }
-    match talk.config() {
-        Some(config) => std::fs::write(paths.config(), config),
-        None => std::fs::remove_file(paths.config()).or(Ok(())),
-    }
-    .map_err(Error::file("Writing", &paths.config()))?;
+    take_config(talk.config().as_deref(), &paths)?;
     let here = std::env::current_dir().unwrap_or_default();
     for project in [Path::new("/work"), &here] {
         install_in_box(host, &paths, &project.to_string_lossy())?;
@@ -95,6 +91,21 @@ fn prepare(host: Host, agent: &Agent, talk: &Talk) -> Result<Paths> {
         std::thread::sleep(Duration::from_millis(10));
     }
     Ok(paths)
+}
+
+/// Puts rv's settings where the hook reads them. An agent in another box may
+/// be asking rv at this moment: it finds the old file or the new one.
+fn take_config(config: Option<&[u8]>, paths: &Paths) -> Result<()> {
+    let file = paths.config();
+    if std::fs::read(&file).ok().as_deref() == config {
+        return Ok(());
+    }
+    let half = file.with_extension(format!("half-{}", std::process::id()));
+    match config {
+        Some(config) => std::fs::write(&half, config).and_then(|()| std::fs::rename(&half, &file)),
+        None => std::fs::remove_file(&file),
+    }
+    .map_err(Error::file("Writing", &file))
 }
 
 /// Runs the installer of the agent's makers.

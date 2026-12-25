@@ -299,15 +299,13 @@ fn two_starts_in_one_folder() {
     std::fs::write(world.boxes("pull-takes"), "1").unwrap();
     // Each waits until the other one works too.
     world.agent(
-        "touch \"$HOME/here-$$\"; while [ $(ls \"$HOME\" | grep -c here-) -lt 2 ]; do sleep 0.05; done; \
+        "touch \"$HOME/here-$$\"; for try in $(seq 200); do \
+         [ $(ls \"$HOME\" | grep -c here-) -ge 2 ] && break; sleep 0.05; done; \
          echo $$ > \"from-$$.txt\"; echo $$ >> a.txt",
     );
-    let (first, second) = (world.start(), world.start());
-    let said = [first, second].map(|rv| {
-        let output = rv.wait_with_output().unwrap();
-        assert!(output.status.success(), "{output:?}");
-        String::from_utf8(output.stderr).unwrap()
-    });
+    let outputs = [world.start(), world.start()].map(|rv| rv.wait_with_output().unwrap());
+    assert!(outputs.iter().all(|output| output.status.success()), "{outputs:#?}");
+    let said = outputs.map(|output| String::from_utf8(output.stderr).unwrap());
     let names = std::fs::read_dir(world.shop("")).unwrap();
     let names: Vec<_> = names.map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     assert_eq!(names.iter().filter(|name| name.starts_with("from-")).count(), 2, "{names:?}");

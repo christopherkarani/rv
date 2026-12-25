@@ -97,8 +97,8 @@ impl Start<'_> {
         let run = Run::begin(self.paths).map_err(at("Box"))?;
         let ready = self.prepare(&run, &engine, has_engine).and_then(|packed| {
             let home = run::home(self.paths, self.host).map_err(at("Box"))?;
-            // Held until the agent is there.
-            let turn = self.turn_to_install(&home)?;
+            // Held until the agent can draw.
+            let turn = self.turn_to_start(&home)?;
             Ok((packed, home, turn))
         });
         let (packed, home, _turn) = match ready {
@@ -304,26 +304,29 @@ impl Start<'_> {
         }
     }
 
-    /// Two first starts at once must not install the agent into one home
-    /// twice. `None` when it is there.
-    fn turn_to_install(&self, home: &Path) -> Step<Option<File>> {
+    /// All boxes of an agent share its home. One start at a time installs the
+    /// agent there and writes its settings.
+    fn turn_to_start(&self, home: &Path) -> Step<File> {
         let program = home.join(".local/bin").join(self.agent.program);
-        let is_missing = || program.symlink_metadata().is_err();
-        let name = look::agent(self.host);
+        let at_start = format!("start-{}", self.host.word());
         let mut waits = None;
-        while is_missing() {
-            if let Some(turn) = run::try_turn(self.paths, "install").map_err(at("Box"))? {
-                return Ok(is_missing().then_some(turn));
+        loop {
+            if let Some(turn) = run::try_turn(self.paths, &at_start).map_err(at("Box"))? {
+                return Ok(turn);
             }
             waits.get_or_insert_with(|| {
-                self.stage.step(name, "another start is installing it, once for both")
+                let doing = if program.symlink_metadata().is_err() {
+                    "another start is installing it, once for both"
+                } else {
+                    "another start goes first"
+                };
+                self.stage.step(look::agent(self.host), doing)
             });
             if self.interrupt.is_typed() {
                 return Err(NotStarted::Stopped(None));
             }
             std::thread::sleep(LOOK);
         }
-        Ok(None)
     }
 
     fn spawn(
