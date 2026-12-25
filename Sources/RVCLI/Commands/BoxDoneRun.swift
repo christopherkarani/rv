@@ -49,6 +49,12 @@ enum BoxDoneRun {
         case let other:
             try BoxRun.refuse(BoxStartFailure.refusal(WorkspaceCommandRun.text(other)))
         }
+        let home = BoxRun.passwdHome()
+        let configDirectory = home.map { RVPolicyPaths.configDirectory(home: $0) }
+        guard let configDirectory else { try BoxRun.refuse(BoxPlan.noHome) }
+        // Before anything that can fail: a review rv couldn't show is no yes.
+        let hold = BoxLandingHold(configDirectory: configDirectory, workspace: endpoint.workspace)
+        let held = hold.hold()
         guard case .success(let client) = WorkspaceClient.connect(endpoint) else {
             try BoxRun.refuse(BoxStartFailure.refusal(WorkspaceCommandRun.hostNotReachableText))
         }
@@ -59,10 +65,6 @@ enum BoxDoneRun {
         if case .failure(let error) = client.listRuntimes() {
             try BoxRun.refuse(BoxStartFailure.refusal(WorkspaceCommandRun.text(error)))
         }
-        let home = BoxRun.passwdHome()
-        let configDirectory = home.map { RVPolicyPaths.configDirectory(home: $0) }
-        guard let configDirectory else { try BoxRun.refuse(BoxPlan.noHome) }
-        let hold = BoxLandingHold(configDirectory: configDirectory, workspace: endpoint.workspace)
         let machine = BoxDoneMachine(
             source: source,
             boxRoot: endpoint.canonicalPath,
@@ -97,7 +99,7 @@ enum BoxDoneRun {
                     return BoxCloseRefusal(reason: WorkspaceCommandRun.text(error), retainedImage: nil)
                 }
             },
-            hold: { hold.hold() },
+            hold: { held },
             release: { hold.release() },
             ink: Ink(stdoutPalette)
         )
