@@ -28,6 +28,11 @@ struct DiskImageResultSlotTests {
         #expect(slot.take() == nil)
     }
 
+    @Test func takeBeforeStoreIsNil() {
+        let slot = DiskImageResultSlot<Int>()
+        #expect(slot.take() == nil)
+    }
+
     @Test func valueStoredAfterAbandonGoesToTheHookOnly() {
         let ledger = AbandonLedger()
         let slot = DiskImageResultSlot<Int>(abandoned: { ledger.note($0) })

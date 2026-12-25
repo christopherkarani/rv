@@ -513,6 +513,27 @@ struct JudgePortThresholdTests {
         #expect(row["wouldBeRule"] as? String == RuleID(pack: .coreJudge, pattern: "laya-block").rawValue)
         #expect(row["action"] as? String == "block")
     }
+
+    @Test("enforce: a judge review on apply reaches the Policy gate and is recorded")
+    func enforceReviewThroughGate() async throws {
+        let home = try guardHome(mode: nil)
+        defer { remove(home) }
+        let door = GatedEvaluate(
+            EvaluateSession(), judge: FixedJudge(run: .verdict(try verdict(choice: "review", risk: 0.5)))
+        )
+        let result = await door.gated(
+            .apply, request(judged), cwd: nil, home: home,
+            grants: EphemeralAllowOnceTable(), now: now,
+            allowlist: { AllowlistSnapshot(entries: []) },
+            host: .tty, tool: .bash, inputs: inputs(.enforce, home: home)
+        )
+        guard case .deny(let deny) = result.decision else {
+            Issue.record("judge review must deny, got \(result.decision)")
+            return
+        }
+        #expect(deny.ruleID == RuleID(pack: .coreJudge, pattern: "laya-review"))
+        #expect(ledgerRows(home).count == 1)
+    }
 }
 
 @Suite("Judge port: packs-only floor through the gated door", .timeLimit(.minutes(3)))

@@ -192,6 +192,25 @@ struct AllowOnceStoreTests {
         #expect((await store.list(now: now)).isEmpty)
     }
 
+    @Test func expiredMemoryGrantDoesNotConsume() async throws {
+        let grants = EphemeralAllowOnceTable()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        #expect(
+            await grants.plant(
+                matchingView: "git reset --hard",
+                cwd: wd("/tmp/ws"),
+                codeHash: "store-expired",
+                now: now,
+                ttl: 1
+            ) == .planted
+        )
+        let later = now.addingTimeInterval(2)
+        #expect(
+            await grants.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: later)
+                == false
+        )
+    }
+
     @Test func corruptJSONLLineSkipped() async throws {
         let store = try isolatedStore()
         let grants = EphemeralAllowOnceTable()

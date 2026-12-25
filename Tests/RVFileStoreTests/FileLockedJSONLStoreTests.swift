@@ -169,6 +169,12 @@ struct FileLockedJSONLStoreTests {
         #expect(store.load() == records)
     }
 
+    @Test func withLockCreatesLockFileOwnerOnly() throws {
+        let store = try makeStore("lock-perms")
+        try store.withLock {}
+        #expect(try storeMode(store.lockURL) == 0o600)
+    }
+
     @Test func withLockBodyErrorRethrowsUnmapped() throws {
         struct ProbeFailure: Error, Equatable {}
         let store = try makeStore("rethrow")

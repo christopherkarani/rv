@@ -615,6 +615,25 @@ struct OperatorRedemptionTests {
     }
 
     #if os(macOS)
+    @Test func redeemPendingResumesExactlyOnce() async throws {
+        // Reply racing timeout: the first finish wins, the second is
+        // dropped. A double resume would trap and fail the test.
+        let won: HostRedeemResponseDTO = try await withCheckedThrowingContinuation { continuation in
+            let pending = OnceResume(continuation)
+            pending.resume(with: .success(HostRedeemResponseDTO(
+                accepted: true, runtimeSessionID: UUID(), agentInstanceID: UUID())))
+            pending.resume(with: .failure(LiveWorkspaceHostError.redeemRPCFailed))
+        }
+        #expect(won.accepted == true)
+        await #expect(throws: LiveWorkspaceHostError.redeemRPCFailed) {
+            let _: HostRedeemResponseDTO = try await withCheckedThrowingContinuation { continuation in
+                let pending = OnceResume(continuation)
+                pending.resume(with: .failure(LiveWorkspaceHostError.redeemRPCFailed))
+                pending.resume(with: .success(HostRedeemResponseDTO(
+                    accepted: false, error: .unknown)))
+            }
+        }
+    }
 
     @Test func redeemBoundHasOneSourceOfTruth() {
         // The rvd-side enforcement aliases the RVIPC wire contract: raising

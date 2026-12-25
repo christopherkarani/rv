@@ -407,6 +407,19 @@ struct ResidualLinuxEdgesTests {
         }
     }
 
+    @Test func scanNudge_emptyHostsIsFalse() throws {
+        let home = try isolatedHome()
+        let scanHome = try #require(ScanHome(validating: home.rawValue))
+        #expect(
+            scanSetupNudgeRecommended(
+                hosts: [],
+                home: scanHome,
+                pathEntries: [],
+                fileManager: .default
+            ) == false
+        )
+    }
+
     @Test func setup_forceOccupiedClaudeWrites() throws {
         try withTempHome { home, layout, launchctl in
             try FileManager.default.createDirectory(
