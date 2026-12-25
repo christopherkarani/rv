@@ -369,7 +369,7 @@ enum PackageScriptGate {
             else { continue }
             let words = argv.dropFirst().flatMap { tokens(in: $0) }.map { basename($0).lowercased() }
             for (index, word) in words.enumerated() where index + 1 < words.count {
-                let runsNodeScript = word == "node"
+                let runsNodeScript = ["node", "nodejs"].contains(word)
                     && (words[index + 1].hasPrefix("--run") || scriptInvocation(in: Array(words[index...])) != nil)
                 if runnerHeads.contains(word) || runsNodeScript {
                     guard remoteHeads.contains(head) else { return .hidden }
@@ -593,7 +593,7 @@ enum PackageScriptGate {
         }
         while i < chars.count {
             let ch = chars[i]
-            if readings[i] == .syntax || readings[i] == .comment {
+            if [.syntax, .comment, .unsure].contains(readings[i]) {
                 if ch == ";" || ch == "\n" { flush(subshellAfter: false); i += 1; continue }
                 // `2>&1`, `&>file`, `<&3` are redirects, not separators.
                 let redirect = ch == "&" && ((i > 0 && "<>".contains(chars[i - 1]))

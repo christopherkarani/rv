@@ -93,7 +93,7 @@ enum PackageRunnerGrammar {
             let command = words.first { !isFlag($0) }
             guard command.map(corepackCommands.contains) ?? true else { return Reading(unresolvable: true) }
             return Reading(runsBin: true)
-        case "node":
+        case "node", "nodejs":
             return readNodeRun(words)
         case "deno":
             // `deno task` runs package.json scripts or deno.json tasks,
@@ -123,7 +123,7 @@ enum PackageRunnerGrammar {
         let names = words.flatMap { PackageScriptGate.tokens(in: $0) }.flatMap(binNames)
         for (index, name) in names.enumerated() {
             if scriptRunningBins.contains(name) { return true }
-            if name == "node", names[(index + 1)...].contains(where: { $0.hasPrefix("--run") }) { return true }
+            if ["node", "nodejs"].contains(name), names[(index + 1)...].contains(where: { $0.hasPrefix("--run") }) { return true }
         }
         return false
     }

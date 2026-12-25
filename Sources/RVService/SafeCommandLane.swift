@@ -37,7 +37,7 @@ func shellChainSegments(_ raw: String, keepingGroups: Bool = false) -> [String] 
     }
     while i < scalars.count {
         let ch = scalars[i]
-        let isLive = readings[i] == .syntax || readings[i] == .doubleQuoted
+        let isLive = [.syntax, .doubleQuoted, .unsure].contains(readings[i])
         if keepingGroups, isLive, ch == "(" { depth += 1 }
         else if keepingGroups, isLive, ch == ")", depth > 0 { depth -= 1 }
         // A brace group (`{ a; b; } > f`) is a group too: `{`/`}` as words.
@@ -46,7 +46,7 @@ func shellChainSegments(_ raw: String, keepingGroups: Bool = false) -> [String] 
             i + 1 == scalars.count || " \t\n;&|)<>".unicodeScalars.contains(scalars[i + 1]),
             ch == "{" || depth > 0
         { depth += ch == "{" ? 1 : -1 }
-        else if readings[i] == .syntax || readings[i] == .comment, depth == 0 {
+        else if [.syntax, .comment, .unsure].contains(readings[i]), depth == 0 {
             if ch == ";" || ch == "\n" || ch == "\r" { cut(); i += 1; continue }
             // A redirect, not a separator: `2>&1`, `<&3`, `&>f`, `>|f`.
             let previous = i > 0 ? scalars[i - 1] : " "

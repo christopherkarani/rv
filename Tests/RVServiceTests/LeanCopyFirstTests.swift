@@ -110,6 +110,9 @@ struct LeanCopyFirstTests {
         "# it's here\ncd %@ && git status --short && git checkout -- README.md # that's it",
         "cat > /tmp/rv-lean-note.txt <<'EOF'\nit's\nEOF\ncd %@ && echo 'x' && git checkout -- README.md",
         #"echo "it's" && cd %@ && git checkout -- README.md"#,
+        #"echo "`echo "it's"`"; cd %@; echo "that's" && git checkout -- README.md"#,
+        #"echo $$'\'; cd %@; echo '\' && git checkout -- README.md"#,
+        "echo \"$(cat <<'EOF'\nit's\nEOF\n)\"; cd %@; echo that\\'s && git checkout -- README.md",
     ])
     func copiesWhereItRuns(_ template: String) async throws {
         let place = try Self.place()
