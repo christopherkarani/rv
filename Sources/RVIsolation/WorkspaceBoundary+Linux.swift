@@ -8,6 +8,11 @@ func establishWorkspaceBoundary(
     at workspacePath: String, configurationDirectory: URL?
 ) -> Result<any WorkspaceBoundary, IsolationApplyError> {
     guard let configurationDirectory else { return .failure(.workspaceInodeBoundaryFailed) }
+    // The VM of the last box has that box's files, and would take this one's
+    // commands.
+    guard BoxVMEnding.end(
+        configDirectory: configurationDirectory, project: workspacePath, limit: BoxVMEnding.openingLimit)
+    else { return .failure(.workspaceUnresolved(BoxVMEnding.stillStopping)) }
     return ProjectCopyBoundary.open(project: workspacePath, configurationDirectory: configurationDirectory)
         .map { $0 as any WorkspaceBoundary }
 }

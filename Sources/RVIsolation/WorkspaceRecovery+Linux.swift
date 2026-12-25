@@ -56,12 +56,26 @@ extension WorkspaceRecovery {
         case .failed: return .failed
         }
         if fault == .afterPublish { return .interrupted(.afterPublish) }
+        guard takeLastWork(settlement, log: log) else { return .failed }
         let settled = settlement.settleCopy(unlanded: settlement.unlanded())
         guard settled != .failed else { return .failed }
+        BoxVMEnding.isOver(configDirectory: log.deletingLastPathComponent(), project: workspace.originalPath)
         guard mark(.originalRestored, workspace, log: log, progress: &progress) else { return .failed }
         if let notice = notice(landing, settled) { HostNotice.tell(notice) }
         if fault == .afterOriginalRestoration { return .interrupted(.afterOriginalRestoration) }
         return nil
+    }
+
+    /// A command that outlived its host leaves its work in the box's VM: into
+    /// the copy with it, while the copy is there. False when the VM does not
+    /// go, or another rv is at its work.
+    private static func takeLastWork(_ settlement: ProjectCopyRecovery, log: URL) -> Bool {
+        let configuration = log.deletingLastPathComponent()
+        guard BoxVMEnding.end(
+            configDirectory: configuration, project: settlement.project, limit: BoxVMEnding.openingLimit)
+        else { return false }
+        return settlement.isThere == false || BoxVMHomecoming.finish(
+            configDirectory: configuration, project: settlement.project, boxRoot: settlement.copy.path)
     }
 
     /// For the owner, when their project or the box's work is not where they
@@ -110,6 +124,7 @@ extension WorkspaceRecovery {
         case .takenBack(let earlier): report.earlierVersions = earlier
         case .changedSince, .failed: return .failed
         }
+        guard takeLastWork(settlement, log: log) else { return .failed }
         // Once the project has nothing more of the box's.
         let unlanded = settlement.unlanded()
         switch settlement.settleCopy(unlanded: unlanded) {
@@ -117,6 +132,7 @@ extension WorkspaceRecovery {
         case .kept(let path): report.retainedImage = path
         case .failed: return .failed
         }
+        BoxVMEnding.isOver(configDirectory: log.deletingLastPathComponent(), project: workspace.originalPath)
         report.discardedCount = unlanded?.count ?? 0
         report.discarded = Array((unlanded ?? []).sorted().prefix(WorkspaceVolumeDiffer.listedLimit))
         report.truncated = report.discarded.count < report.discardedCount

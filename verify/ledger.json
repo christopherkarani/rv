@@ -603,6 +603,7 @@
       "paths": [
         "Sources/RVCLI/Commands/Workspace*.swift",
         "Sources/rv-workspace-host/**",
+        "Sources/RVIsolation/BoxVMEnding.swift",
         "Sources/RVIsolation/BoxVMHome*.swift",
         "Sources/RVIsolation/HostNotice.swift",
         "Sources/RVIsolation/MicroVMLaunch.swift",

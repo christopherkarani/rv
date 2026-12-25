@@ -235,6 +235,13 @@ what `rv box` and the agents are built on. What differs from the Mac:
   `~/.config/rv/boxes/<id>/kept-<token>`, and rv prints that path. The host
   ends either way, so the project can be opened again at once. `rv workspace
   leftovers` lists every such folder with its project.
+- **A close waits for the VM.** What a command wrote is in the VM until it
+  ends. A close ends whatever still runs there as a closed terminal would,
+  takes its work into the copy, and lands that once the VM is off. The next
+  box is a new copy of the project, so it opens only without the last one's
+  VM: rv ends one that outlived its host, puts its work into the copy that is
+  kept, and refuses to open after 20 seconds with it still there. Either way
+  the next VM starts from the project for every name, whatever was kept.
 - **What the host has to say reaches you.** A host has no terminal. While it
   opens a project, the `rv` that started it reads its stderr through a pipe and
   shows the lines that are meant for a person: a key rv masked, a file it left

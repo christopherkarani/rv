@@ -210,6 +210,11 @@ def conflict(proof):
     expect(((kept[0] / "src/a").read_text(), proof.text("src/a")), ("box\n", "mine\n"))
     expect(proof.copies(), ["kept"])
     proof.wait_gone()
+    # The next box has the project as it is, and none of the kept work.
+    expect(proof.run("cat src/a").out, "mine\n")
+    expect(proof.rv("workspace", "close").code, 0)
+    expect((proof.text("src/a"), proof.copies()), ("mine\n", ["kept"]))
+    proof.wait_gone()
 
 
 @check("a host that is killed loses nothing: its box ends, the project is as it was, and the work is kept")
@@ -226,7 +231,9 @@ def killed(proof):
     ended = proof.rv("workspace", "leftovers")
     found = [Path(line.split()[0]) / "src/late" for line in ended.out.splitlines() if "/kept-" in line]
     expect(sorted(path.read_text() for path in found if path.exists()), ["late\n"], ended.out)
+    expect(proof.run("ls src").lines(), ["a", "later"])
     expect(proof.rv("workspace", "close").code, 0)
+    expect(proof.text("src/late"), None)
     proof.wait_gone()
 
 

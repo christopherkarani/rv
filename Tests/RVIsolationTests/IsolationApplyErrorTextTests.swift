@@ -58,6 +58,8 @@ import Testing
         #expect(texts.count == errors.count)
         #expect("\(IsolationApplyError.workspaceUnresolved("liveOwner"))"
             == "another rv process holds this project's protected workspace")
+        #expect("\(IsolationApplyError.workspaceUnresolved(BoxVMEnding.stillStopping))"
+            == "this project's last box has not stopped yet: try again in a minute")
     }
 
     /// Payloads are operator text: quoted and escaped, so no newline or ESC

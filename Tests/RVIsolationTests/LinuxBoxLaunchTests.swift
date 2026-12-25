@@ -151,15 +151,16 @@ struct LinuxBoxLaunchTests {
 
 /// A script that `box` runs in place of `rv-microvm`: it does `work` on a
 /// copy of `--source`, as the agent does in the VM, and leaves the tree where
-/// the VM's keeper leaves it.
-private struct StandInHelper {
+/// the VM's holder leaves it. With `stays` the command goes on after `work`
+/// until its box ends, in a holder of its own as the VM has one.
+struct StandInHelper {
     let box: OpenLinuxBox
-    private let said: String
+    private let folder: String
+    private var said: String { folder + "/arguments" }
 
-    init(for box: OpenLinuxBox, starts: Bool = true, work: String) throws {
+    init(for box: OpenLinuxBox, starts: Bool = true, stays: Bool = false, work: String) throws {
         self.box = box
-        let folder = box.fixture.config.path + "/stand-in-\(UUID().uuidString)"
-        said = folder + "/arguments"
+        folder = box.fixture.config.path + "/stand-in-\(UUID().uuidString)"
         let tar = BoxProjectExport.guestArguments(projectPath: "GUEST")
             .map { $0 == "GUEST" ? "\"$guest\"" : "'\($0)'" }.joined(separator: " ")
         try ProjectCopyFixture.write(folder + "/rv-microvm", """
@@ -175,6 +176,13 @@ private struct StandInHelper {
                 esac
                 shift
             done
+            if \(stays); then
+                setsid '\(folder)/holder' "$root/projects/$id" "$source" > /dev/null 2>&1 &
+                while [ ! -e "$root/projects/$id/seats.json" ]; do sleep 0.02; done
+                printf %s "$nonce" >&3
+                while kill -0 $!; do sleep 0.02; done
+                exit 129
+            fi
             guest='\(folder)/guest'
             cp -a "$source" "$guest"
             cd "$guest"
@@ -185,7 +193,45 @@ private struct StandInHelper {
             \(tar) > "$home/tree.part"
             mv "$home/tree.part" "$home/tree.tar"
             """, mode: 0o755)
+        try ProjectCopyFixture.write(folder + "/holder", """
+            #!/bin/bash
+            set -e
+            guest='\(folder)/guest' home=$1/homecoming
+            mkdir -p "$home"
+            exec 9> "$1/vm.lock"
+            flock 9
+            cp -a "$2" "$guest"
+            cd "$guest"
+            leave() {
+                kill "$command"
+                \(tar) > "$home/tree.part"
+                mv "$home/tree.part" "$home/tree.tar"
+                cp "$home/session" "$home/tree.session"
+                rm "$1/seats.json"
+                exit 0
+            }
+            printf \(String(repeating: "0123456789abcdef", count: 2)) > "$home/session"
+            \(work)
+            sleep 300 9>&- &
+            command=$!
+            trap 'leave "$1"' TERM
+            printf '{"schema":1,"holderPID":%d,"seats":[{"agent":"claude","ordinal":0,"detached":false}]}' $$ > "$1/seats.part"
+            mv "$1/seats.part" "$1/seats.json"
+            wait
+            """, mode: 0o755)
         box.supervisor.boxHelperBox.withLock { $0 = folder + "/rv-microvm" }
+    }
+
+    /// Starts the holder alone, as one that outlived its host.
+    func hold() throws {
+        let place = try box.layout()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/setsid")
+        process.arguments = [folder + "/holder", place.directory, box.root]
+        try BoxVMEndingTests.start(process)
+        let deadline = Date().addingTimeInterval(30)
+        while access(place.seatRoster, F_OK) != 0, Date() < deadline { usleep(20_000) }
+        try #require(access(place.seatRoster, F_OK) == 0)
     }
 
     func launch(

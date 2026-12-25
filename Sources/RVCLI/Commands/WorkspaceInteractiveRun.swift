@@ -51,7 +51,9 @@ extension WorkspaceCommandRun {
         try runInteractive(
             project: project, executable: executable, arguments: arguments, hook: hook, rows: rows,
             columns: columns, resourceProfileID: resourceProfileID, microVM: microVM,
-            timeoutSeconds: timeoutSeconds, resumeHint: &unfiltered, onStartNote: onStartNote, onLaunched: onLaunched)
+            timeoutSeconds: timeoutSeconds, resumeHint: &unfiltered,
+            // A VM has a terminal of its own, and Ctrl-C is for what runs there.
+            agentGetsInterrupts: microVM != nil, onStartNote: onStartNote, onLaunched: onLaunched)
     }
 
     /// As above; a set `resumeHint` keeps Claude's own resume lines off the
