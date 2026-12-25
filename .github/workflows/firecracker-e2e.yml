@@ -48,10 +48,14 @@ on:
       - Sources/RVIsolation/BoxHomeStag*.swift
       - Sources/RVIsolation/BoxMCP*.swift
       - Sources/RVIsolation/HostOnlyPlaces.swift
+      - Sources/RVIsolation/BoxTurn*.swift
       - Sources/RVCLI/Commands/Box*.swift
       - Sources/RVCLI/Commands/Workspace*.swift
       - Sources/RVCLI/Commands/Agent*.swift
       - Sources/RVCLI/Commands/OpenCodeCommand.swift
+      - Sources/RVCLI/Commands/LoginForegroundSpawn.swift
+      - Sources/RVCLI/Commands/Term*.swift
+      - Sources/RVCLI/Commands/UndoTurns.swift
       - Sources/rv-workspace-host/**
       - Sources/RVSecrets/BoxGitHubRelay.swift
       - Sources/rv-isolation-exec/**
