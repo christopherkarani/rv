@@ -562,3 +562,23 @@ if Context.environment["RV_OPTIMIZE_DECISIONS"] == "1" {
         ]
     }
 }
+
+// CI's pull request runs split the Linux tests over several runners (pr.yml):
+// RV_TEST_SHARD keeps one shard's test targets, so `swift build --build-tests`
+// compiles and links only those. Programs are never dropped: the suites run
+// them. `rest` is every test target no other shard names, so a new one is
+// always in exactly one shard. Unset, or `all`, keeps them all (main's run).
+let testShards: [String: Set<String>] = [
+    "service": ["RVServiceTests"],
+    "cli": ["RVCLITests"],
+    "isolation": ["RVIsolationTests", "RVMCPTests"],
+]
+if let shard = Context.environment["RV_TEST_SHARD"], !shard.isEmpty, shard != "all" {
+    let named = testShards.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+    package.targets.removeAll { target in
+        guard target.type == .test else { return false }
+        if shard == "rest" { return named.contains(target.name) }
+        guard let kept = testShards[shard] else { fatalError("RV_TEST_SHARD=\(shard) is not a shard") }
+        return !kept.contains(target.name)
+    }
+}
