@@ -14,11 +14,13 @@
 pub mod activity;
 pub mod copied;
 mod files;
+mod for_box;
 mod gateway;
 pub mod known;
 mod link;
 pub mod names;
 pub mod offer;
+mod reach;
 mod relay;
 pub mod servers;
 mod sign_in;
@@ -26,11 +28,13 @@ mod trouble;
 mod vault;
 mod view;
 
+pub use for_box::{ForBox, ROOM, Sorted};
 pub use gateway::serve;
 #[doc(hidden)]
 pub use gateway::serve_over;
 pub use link::{Around, look};
 pub use offer::{Catalog, Offer};
+pub use reach::{Reach, reach};
 pub use servers::{How, Server, Servers};
 pub use sign_in::{NoSignIn, sign_in};
 pub use trouble::Trouble;

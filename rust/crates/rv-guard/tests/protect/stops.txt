@@ -76,6 +76,7 @@ rv mcp rm linear
 rv mcp fix
 rv2 mcp linear on
 rv mcp linear off codex
+rv2 mcp desktop-commander on box
 
 # rv/stays-on
 pkill rvd

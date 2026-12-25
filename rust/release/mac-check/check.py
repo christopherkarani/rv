@@ -14,6 +14,7 @@ With RV_TEST_MSB=1, a debug build of rv and a lib/msb that boots nothing, the
 script tries itself out: no agent is installed and nothing asks the network.
 """
 
+import json
 import os
 import pathlib
 import platform
@@ -33,6 +34,8 @@ import termios
 import threading
 import time
 from fcntl import ioctl
+
+import server as server_program
 
 HERE = pathlib.Path(__file__).resolve().parent
 FILES = 4000
@@ -170,7 +173,21 @@ class World:
         self.git("config", "user.email", "check@example.com")
         self.git("add", "-A")
         self.git("commit", "-qm", "first")
+        self.servers()
         (self.shop / ".env").write_text(f"STRIPE_SECRET_KEY={self.key}\nPORT=3000\n")
+
+    def servers(self):
+        """Two MCP servers, as `rv mcp add` leaves them. One would use this
+        computer, so a box must not get it."""
+        folder = self.root / "mcp"
+        (folder / "offers").mkdir(parents=True)
+        now = "2026-12-25T00:00:00Z"
+        shared = {"program": sys.executable, "arguments": [str(HERE / "server.py")], "added": now}
+        servers = [{"name": name, **shared} for name in ("where", "desktop-commander")]
+        (folder / "servers.json").write_text(json.dumps(servers))
+        for server in servers:
+            offer = {"accepted": {"tools": [server_program.TOOL]}, "seen": now}
+            (folder / f"offers/{server['name']}.json").write_text(json.dumps(offer))
 
     def git(self, *words):
         done = subprocess.run(["git", *words], cwd=self.shop, env=self.environment,
@@ -335,6 +352,8 @@ def what_a_box_reaches(world, note, door):
     note("udp", "no UDP leaves", lambda said: said == "none")
     note("neighbours", "this computer and its network cannot be reached",
          lambda said: said == "none" and door.visitors == 0)
+    note("servers", "an MCP server outside answers, and only the harmless one",
+         lambda said: said == f"where__where here is {platform.node()}")
 
 
 def what_a_box_sees(world, door):
@@ -346,7 +365,7 @@ def what_a_box_sees(world, door):
     status = seen.end(240)
     rows = [line.split("\t") for line in world.read("seen.tsv").splitlines()]
     notes = {row[0]: (int(row[1]) / 1000, row[2].strip()) for row in rows if len(row) == 3}
-    wanted = 1 if TRYING_OUT else 9
+    wanted = 1 if TRYING_OUT else 10
     if not told(status == 0 and len(notes) == wanted, "a box that looks around", seen.took(), f"{len(notes)} notes"):
         print(seen.last_lines())
 

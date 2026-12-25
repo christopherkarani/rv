@@ -293,6 +293,7 @@ pub fn trust_inside(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::sync::Arc;
 
     use rv_keys::proxy::Outside;
@@ -316,7 +317,9 @@ mod tests {
     }
 
     fn proxy() -> (Proxy, SocketAddr) {
-        let proxy = Proxy::start_for_box(Vec::new(), Arc::new(|_| {}), Outside::default()).unwrap();
+        let proxy =
+            Proxy::start_for_box(Vec::new(), Arc::new(|_| {}), Outside::default(), HashMap::new())
+                .unwrap();
         let names = proxy.names().unwrap();
         (proxy, names)
     }

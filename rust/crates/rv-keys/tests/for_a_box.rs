@@ -11,15 +11,17 @@
 
 mod support;
 
+use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rv_keys::proxy::{Outside, Proxy};
+use rv_keys::proxy::{Outside, Proxy, Room, Visitor};
 use rv_keys::{Key, KeyKind, Loan, Site, Value};
 use support::setup::{REAL, bare};
 use support::{HOST, api};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 fn question(name: &str) -> Vec<u8> {
     let mut text = vec![7, 9, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
@@ -74,7 +76,8 @@ fn a_name_leads_to_its_api_with_the_key() {
         more_roots: vec![api.root.clone()],
         addresses: [(format!("{HOST}:443"), api.address)].into(),
     };
-    let proxy = Proxy::start_for_box(vec![loan.clone()], Arc::new(|_| {}), world).unwrap();
+    let proxy =
+        Proxy::start_for_box(vec![loan.clone()], Arc::new(|_| {}), world, HashMap::new()).unwrap();
     let names = proxy.names().unwrap();
     let address = over_udp(names, HOST);
     assert_eq!(address.octets()[..2], [198, 18]);
@@ -105,16 +108,45 @@ fn this_computer_and_its_network_are_out_of_reach() {
     assert!(open.names().is_none());
     assert!(way_to(&open, &format!("127.0.0.1:{port}")).contains("200"));
 
-    let boxed = Proxy::start_for_box(Vec::new(), Arc::new(|_| {}), Outside::default()).unwrap();
+    let boxed =
+        Proxy::start_for_box(Vec::new(), Arc::new(|_| {}), Outside::default(), HashMap::new())
+            .unwrap();
     for place in ["127.0.0.1", "[::1]", "localhost", "0.0.0.0", "198.18.77.77"] {
         let said = way_to(&boxed, &format!("{place}:{port}"));
         assert!(said.contains("502") && !said.contains("200 OK"), "{place}: {said}");
     }
 }
 
+/// A box can talk to rv itself at a name that nobody on the internet can
+/// have, and at no other.
+#[test]
+fn a_room_is_rvs_own_answer() {
+    let room: Room = Arc::new(|mut visitor: Visitor| {
+        tokio::spawn(async move {
+            let _ = visitor.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 7\r\n\r\ncome in").await;
+            let _ = visitor.read(&mut [0; 512]).await;
+        });
+    });
+    let rooms = HashMap::from([("tea.rv.internal".to_owned(), room)]);
+    let world = Outside::default();
+    let proxy = Proxy::start_for_box(Vec::new(), Arc::new(|_| {}), world, rooms).unwrap();
+    let names = proxy.names().unwrap();
+    let address = over_udp(names, "tea.rv.internal");
+    assert_eq!(address.octets()[..2], [198, 18]);
+    let output = bare("curl")
+        .args(["-s", "-m", "3", "--proxytunnel", "-x", &proxy.url(), &format!("http://{address}/")])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "come in", "{output:?}");
+    let other = way_to(&proxy, "coffee.rv.internal:80");
+    assert!(!other.contains("200 OK"), "{other}");
+}
+
 #[test]
 fn nothing_answers_after_the_box_is_gone() {
-    let proxy = Proxy::start_for_box(Vec::new(), Arc::new(|_| {}), Outside::default()).unwrap();
+    let proxy =
+        Proxy::start_for_box(Vec::new(), Arc::new(|_| {}), Outside::default(), HashMap::new())
+            .unwrap();
     let names = proxy.names().unwrap();
     over_udp(names, "example.com");
     drop(proxy);

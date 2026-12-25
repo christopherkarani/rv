@@ -78,6 +78,12 @@ impl App {
         Self::ALL.into_iter().find(|app| app.word().eq_ignore_ascii_case(word))
     }
 
+    /// The app an agent is, for one that can have MCP servers.
+    #[must_use]
+    pub fn of(host: Host) -> Option<Self> {
+        Self::ALL.into_iter().find(|app| app.host() == Some(host))
+    }
+
     /// The agent rv guards in this app, if any.
     #[must_use]
     pub const fn host(self) -> Option<Host> {
@@ -102,6 +108,12 @@ impl std::fmt::Display for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_is_one_app() {
+        assert_eq!(App::of(Host::Claude), Some(App::Claude));
+        assert_eq!(App::of(Host::Pi), None);
+    }
 
     #[test]
     fn every_word_round_trips() {

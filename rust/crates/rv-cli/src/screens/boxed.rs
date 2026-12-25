@@ -17,6 +17,7 @@ use rv_box::run::{self, Away, Run};
 use rv_box::terminal::{Interrupt, Terminal};
 use rv_core::{Error, Host, Paths, Result};
 
+pub(super) use inside::servers as servers_outside;
 pub(crate) use inside::start as start_inside;
 pub(crate) use watch::watch;
 

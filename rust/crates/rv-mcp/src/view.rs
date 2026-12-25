@@ -9,7 +9,7 @@ use rmcp::model::{Prompt, Resource, ResourceTemplate, Tool};
 use rv_core::App;
 use serde_json::{Map, Value, json};
 
-use crate::{Server, Servers, names, offer};
+use crate::{Catalog, Server, Servers, names, offer};
 
 /// Apps that put every tool in front of the model get two tools instead of
 /// more than this.
@@ -42,19 +42,32 @@ pub(crate) struct View {
     prompt_places: HashMap<String, Place>,
     documents: HashMap<String, String>,
     about: String,
+    is_in_box: bool,
     /// Whether the app gets [`FIND`] and [`USE`].
     pub(crate) is_folded: bool,
 }
 
 impl View {
     /// Reads it from the disk. A server that rv cannot read about is left
-    /// out: the others still work.
-    pub(crate) fn read(app: App, servers: &Servers) -> Self {
-        let mut view = Self::default();
+    /// out: the others still work. In a box of a project, only what may be
+    /// there.
+    pub(crate) fn read(app: App, project: Option<&Path>, servers: &Servers) -> Self {
+        let mut view = Self { is_in_box: project.is_some(), ..Self::default() };
         let all = servers.all().unwrap_or_default();
-        view.servers = all.into_iter().filter(|server| server.is_on_for(app)).collect();
-        for server in &view.servers {
-            let known = offer::load(servers.folder(), &server.name).ok().flatten();
+        let known = |server: &Server| offer::load(servers.folder(), &server.name).ok().flatten();
+        let all = all.into_iter().filter(|server| server.is_on_for(app));
+        let all = all.map(|server| (known(&server), server));
+        // Of one that rv knows nothing about, it cannot say what it reaches.
+        let may_be_there = |known: &Option<Catalog>, server: &Server| {
+            project.is_none_or(|project| {
+                known.as_ref().is_some_and(|known| {
+                    server.is_in_boxes_of(project, crate::reach(server, &known.tools()))
+                })
+            })
+        };
+        let all = all.filter(|(known, server)| may_be_there(known, server));
+        for (known, server) in all {
+            view.servers.push(server.clone());
             let Some(catalog) = known else { continue };
             for mut tool in catalog.tools() {
                 let shown = names::shown(&server.name, &tool.name);
@@ -101,7 +114,13 @@ impl View {
         } else {
             "The name of each tool begins with the server it belongs to.".to_owned()
         };
-        format!("rv connects you to the MCP servers on this computer. {how}{}", self.about)
+        let place = if self.is_in_box {
+            "rv connects you to the MCP servers on the computer that this box runs on. They are \
+             outside the box and do not see its files."
+        } else {
+            "rv connects you to the MCP servers on this computer."
+        };
+        format!("{place} {how}{}", self.about)
     }
 
     pub(crate) fn tool(&self, shown: &str) -> Option<&Place> {
@@ -262,7 +281,7 @@ mod tests {
     fn everything_leads_back_to_its_server() {
         let home = tempfile::tempdir().unwrap();
         let servers = servers(home.path(), &[("linear", &["list", "get.one"]), ("wax", &["list"])]);
-        let view = View::read(App::Cursor, &servers);
+        let view = View::read(App::Cursor, None, &servers);
         assert_eq!(view.listed().len(), 3);
         for tool in &view.tools {
             let place = view.tool(&tool.name).unwrap();
@@ -278,8 +297,8 @@ mod tests {
         assert_eq!(before, Stamp::of(&servers));
         servers.edit("linear", |linear| linear.not_in = vec![App::Cursor]).unwrap();
         assert_ne!(before, Stamp::of(&servers));
-        assert_eq!(View::read(App::Cursor, &servers).tools.len(), 1);
-        assert_eq!(View::read(App::Claude, &servers).tools.len(), 3);
+        assert_eq!(View::read(App::Cursor, None, &servers).tools.len(), 1);
+        assert_eq!(View::read(App::Claude, None, &servers).tools.len(), 3);
     }
 
     #[test]
@@ -289,8 +308,8 @@ mod tests {
         let mut many: Vec<&str> = many.iter().map(String::as_str).collect();
         many.push("create_issue");
         let servers = servers(home.path(), &[("linear", &many)]);
-        assert_eq!(View::read(App::Claude, &servers).listed().len(), 51);
-        let view = View::read(App::Cursor, &servers);
+        assert_eq!(View::read(App::Claude, None, &servers).listed().len(), 51);
+        let view = View::read(App::Cursor, None, &servers);
         assert_eq!(
             view.listed().iter().map(|t| t.name.to_string()).collect::<Vec<_>>(),
             [FIND, USE]
@@ -305,7 +324,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let servers = servers(home.path(), &[("a", &["x"]), ("b", &["y"])]);
         std::fs::write(home.path().join("offers/a.json"), "{").unwrap();
-        let view = View::read(App::Claude, &servers);
+        let view = View::read(App::Claude, None, &servers);
         assert_eq!(view.tools.len(), 1);
         assert!(view.tool("b__y").is_some() && view.server("a").is_some());
     }

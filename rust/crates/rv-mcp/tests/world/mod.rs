@@ -24,6 +24,7 @@ use rv_keys::store::{self, Store};
 use rv_keys::{Key, KeyKind, Site, Value};
 use rv_log::{Entry, Log};
 use rv_mcp::{Around, Catalog, How, Server, Servers, Vault};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::task::JoinHandle;
 
 #[derive(Default)]
@@ -143,9 +144,9 @@ impl World {
         let rv = tokio::spawn(async move {
             rv_mcp::serve_over(app, &paths, around, tokio::io::split(rv)).await.unwrap();
         });
-        let person = Person { asked, tools: Arc::default(), progress: Arc::default() };
-        let service = person.clone().serve(tokio::io::split(mine)).await.unwrap();
-        Talk { service: Arc::new(service), person, rv: Arc::new(Mutex::new(Some(rv))) }
+        let talk = Talk::over(mine, asked).await;
+        *talk.rv.lock().unwrap() = Some(rv);
+        talk
     }
 }
 
@@ -204,6 +205,13 @@ pub struct Talk {
 }
 
 impl Talk {
+    /// An app that reaches rv this way.
+    pub async fn over(way: impl AsyncRead + AsyncWrite + Send + 'static, asked: Asked) -> Self {
+        let person = Person { asked, tools: Arc::default(), progress: Arc::default() };
+        let service = person.clone().serve(tokio::io::split(way)).await.unwrap();
+        Self { service: Arc::new(service), person, rv: Arc::default() }
+    }
+
     pub fn about(&self) -> String {
         self.service.peer().peer_info().unwrap().instructions.clone().unwrap()
     }

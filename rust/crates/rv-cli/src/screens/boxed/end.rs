@@ -28,9 +28,11 @@ const MOST: usize = 3;
 
 /// The agent ended: ends its box, brings the work home and says what came.
 pub(super) fn end(started: Started, stage: &Stage, paths: &Paths) {
-    let Started { run, record, engine, watcher, began, proxy, .. } = started;
+    let Started { run, record, engine, watcher, began, doors, .. } = started;
     let took = began.elapsed();
-    drop(proxy);
+    drop(doors.proxy);
+    // Some servers take seconds to end, and nobody has to watch that.
+    let servers = std::thread::spawn(move || drop(doors.servers));
     let step = stage.act("Stopped", "Stopping the box");
     let landed = run.end_box(&engine).and_then(|()| {
         step.done("micro-VM");
@@ -55,6 +57,7 @@ pub(super) fn end(started: Started, stage: &Stage, paths: &Paths) {
         }
     }
     watcher.dismiss();
+    let _ = servers.join();
 }
 
 fn come_home(record: &Record, stage: &Stage, paths: &Paths) -> Result<Landed> {

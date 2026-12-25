@@ -16,6 +16,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::time::timeout;
 
+use super::Room;
+
 /// Made-up addresses count up from here. 198.18.0.0/15 is set aside for
 /// tests of network devices, so nothing on the internet has one.
 const FIRST: u32 = Ipv4Addr::new(198, 18, 0, 1).to_bits();
@@ -31,6 +33,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 #[derive(Default)]
 pub(super) struct Names {
     given: Mutex<Given>,
+    /// Those that lead to rv itself.
+    rooms: HashMap<String, Room>,
 }
 
 #[derive(Default)]
@@ -40,6 +44,15 @@ struct Given {
 }
 
 impl Names {
+    pub(super) fn new(rooms: HashMap<String, Room>) -> Self {
+        Self { given: Mutex::default(), rooms }
+    }
+
+    /// Who answers at a name, when it is rv.
+    pub(super) fn room(&self, name: &str) -> Option<&Room> {
+        self.rooms.get(name)
+    }
+
     /// The address for a name. `None` when the box has asked for too many.
     fn give(&self, name: &str) -> Option<Ipv4Addr> {
         let mut given = self.given.lock().unwrap_or_else(PoisonError::into_inner);
@@ -136,11 +149,13 @@ fn answer(question: &[u8], names: &Names) -> Option<Vec<u8>> {
     let is_plain = flags & 0x78 == 0;
     let (code, address) = match name {
         _ if !is_plain => (NOT_ANSWERED, None),
-        Some(name) if is_public_name(&name) => match (kind, names.give(&name)) {
-            ((ADDRESS, INTERNET), Some(address)) => (FINE, Some(address)),
-            (_, Some(_)) => (FINE, None),
-            (_, None) => (FAILED, None),
-        },
+        Some(name) if is_public_name(&name) || names.rooms.contains_key(&name) => {
+            match (kind, names.give(&name)) {
+                ((ADDRESS, INTERNET), Some(address)) => (FINE, Some(address)),
+                (_, Some(_)) => (FINE, None),
+                (_, None) => (FAILED, None),
+            }
+        }
         _ => (NO_SUCH_NAME, None),
     };
     let mut said = vec![id_a, id_b, flags | 0x80, 0x80 | code, 0, 1, 0, 0, 0, 0, 0, 0];

@@ -706,10 +706,20 @@ computer has it, and no agent sees its key.
    command that helps, and `rv mcp` and `rv doctor` show the same one. When rv
    ends, nothing that a server started is left running.
 
+9. **In a box.** The agent's one entry is there too, and `rv mcp serve` inside is
+   only a pipe. It connects to `servers.rv.internal`, a name that `rv claude`
+   outside answers itself, over the way that all of the box's traffic takes. So
+   servers run outside, with their keys, and one that is added later reaches a
+   box that is open. A server that would use this computer is a door in the
+   box's wall, so it stays out: one that steers a browser or the screen, writes
+   files or runs commands. rv knows these by their name and by what their tools
+   are called. A person can let one into the boxes of one project.
+
 **What it does not do.** A server that runs on this computer runs as the person,
 with no walls around it, as it did before. Its tools are not judged by the
 guard. A website that speaks only the oldest form of the protocol (`/sse`) is
-tried at `/mcp` and otherwise refused.
+tried at `/mcp` and otherwise refused. A server that hides what it does behind
+harmless names is given to a box as harmless.
 
 It was tried with three public servers from npm. Claude Code, Codex, Gemini and
 OpenCode read the entry, and OpenCode connected through it. Signing in was tested

@@ -12,6 +12,7 @@ mod show;
 #[cfg(test)]
 mod tests;
 
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -122,15 +123,24 @@ fn serve(app: &str, paths: &Paths) -> Result<ExitCode> {
         what: "rv knows no app by that name.".to_owned(),
         try_this: Some("rv mcp"),
     })?;
-    let around = Around::new(paths, Vault::quiet(paths), log_keys(app, paths));
+    if let Some(served) = super::boxed::servers_outside(paths) {
+        return served;
+    }
+    let around = around(app, None, paths);
     rv_mcp::serve(app, paths, around)?;
     Ok(ExitCode::SUCCESS)
 }
 
+/// What the servers of an app get from rv. `project` is the one whose box the
+/// app is in.
+pub(super) fn around(app: App, project: Option<&Path>, paths: &Paths) -> Around {
+    let cwd = project.map(Path::to_owned).or_else(|| std::env::current_dir().ok());
+    Around::new(paths, Vault::quiet(paths), log_keys(app, cwd, paths))
+}
+
 /// Writes down where a server's program used one of rv's keys.
-fn log_keys(app: App, paths: &Paths) -> OnUse {
+fn log_keys(app: App, cwd: Option<PathBuf>, paths: &Paths) -> OnUse {
     let log = Log::at(paths.log());
-    let cwd = std::env::current_dir().ok();
     Arc::new(move |one: Use| {
         for key in &one.keys {
             let at = Timestamp::now();
