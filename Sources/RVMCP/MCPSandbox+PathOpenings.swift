@@ -257,7 +257,7 @@ extension MCPSandbox {
     /// real directory (`x` in `/private/tmp/future-keys/x`, or `future-keys`
     /// in `/private/tmp/anchor/future-keys`) can still be a symlink. A single
     /// missing name can also be `ln -s` to a sibling that already holds
-    /// `id_rsa`; that sibling is added beside the lexical path.
+    /// an SSH key; that sibling is added beside the lexical path.
     private static func collapsedOpeningLiesOnTheParent(_ opened: String, parent: String) -> Bool {
         if opened == parent { return true }
         let prefix = parent == "/" ? "/" : parent + "/"
@@ -270,7 +270,7 @@ extension MCPSandbox {
 
     /// `ln -s future-keys` on one missing name under the creation directory
     /// (`../private/tmp/x`). The sibling is a real directory that already
-    /// contains `id_rsa`. The lexical path stays the only opening when that
+    /// contains an SSH key. The lexical path stays the only opening when that
     /// path is already the directory (`../private/tmp/future-keys`), and when
     /// the directory is absent. A directory with no key file is not an opening.
     private static func openingsIncludingKeySibling(_ primary: [String], parent: String) -> [String] {
@@ -325,7 +325,7 @@ extension MCPSandbox {
 
     /// Openings reached from the first missing component.
     /// `/private/tmp/y` is `ln -s future-keys` onto a sibling that already
-    /// contains `id_rsa`. `/private/tmp/y/future-keys` is `ln -s .` and the
+    /// contains an SSH key. `/private/tmp/y/future-keys` is `ln -s .` and the
     /// suffix names that directory. `/private/tmp/y/future-keys/x` is
     /// `ln -s .` on `y` and again on `x`. `/private/tmp/y/z/future-keys` is
     /// `ln -s .` on each missing name, then the real directory.
@@ -397,14 +397,21 @@ extension MCPSandbox {
         return current
     }
 
-    /// Real directories under `parent` that already contain `id_rsa`.
+    /// File names that make a directory a key directory: the SSH key names of
+    /// `SecretPathCatalog`, and ssh's other default identity files.
+    private static let keyFileNames: [String] = SecretPathCatalog.dayOne.rules.compactMap { rule in
+        guard rule.category == .ssh, case .basename(let name) = rule.kind else { return nil }
+        return name
+    } + ["id_dsa", "id_ecdsa_sk", "id_ed25519_sk"]
+
+    /// Real directories under `parent` that already contain an SSH key.
     private static func keyDirectories(under parent: String) -> [String] {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: parent) else { return [] }
         return names.compactMap { name in
             let child = parent == "/" ? "/" + name : parent + "/" + name
-            guard isRealDirectory(child), FileManager.default.fileExists(atPath: child + "/id_rsa") else {
-                return nil
-            }
+            guard isRealDirectory(child),
+                keyFileNames.contains(where: { FileManager.default.fileExists(atPath: child + "/" + $0) })
+            else { return nil }
             return child
         }
     }
