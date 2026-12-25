@@ -53,12 +53,19 @@ extension ShellPipeline {
                     rewritten.append(trimmed)
                     continue
                 }
-                if unwrapped.workingDirectory != workingDirectory {
-                    return .limited(layers: layers + peeledLayers + unwrapped.layers)
-                }
                 changed = true
                 peeledLayers += unwrapped.layers
-                rewritten.append(unwrapped.command.rawValue)
+                guard unwrapped.workingDirectory != workingDirectory else {
+                    rewritten.append(unwrapped.command.rawValue)
+                    continue
+                }
+                // A launcher's folder is its own command's, not the chain's.
+                // Named as written: a `cd` before it moves a relative one.
+                guard unwrapped.layers.contains(.launcher), unwrapped.command.rawValue.contains("\n") == false,
+                      let folder = peeledSegmentsAndFolder(trimmed).folder
+                else { return .limited(layers: layers + peeledLayers) }
+                let named = renderCommand([Token(lexeme: folder, wasQuoted: folder.hasPrefix("~") == false)])
+                rewritten += ["pushd " + named, unwrapped.command.rawValue, "popd"]
             }
         }
         guard changed else { return nil }
@@ -75,18 +82,23 @@ extension ShellPipeline {
 /// The matching view of a command, extended on chains with the matching view
 /// of its unwrapped form. A later `bash -c '...'` segment has its payload
 /// masked in the matching view; the unwrapped text carries the real inner
-/// command, so segment parsers see both.
+/// command, so segment parsers see both. So does one segment that starts
+/// several commands (`hyperfine 'a' 'b'`).
 func chainSegmentView(of command: ShellCommand) -> String {
     let view = Normalize.matchingView(of: command.rawValue).rawValue
     let segments = splitSegments(view)
-    guard segments.count > 1 || segments.first != view.trimmingCharacters(in: .whitespacesAndNewlines),
-        case .complete(let unwrapped) = unwrapCommand(command),
+    guard case .complete(let unwrapped) = unwrapCommand(command),
         unwrapped.layers.isEmpty == false,
-        unwrapped.command.rawValue != command.rawValue
+        unwrapped.command.rawValue != command.rawValue,
+        segments.count > 1 || segments.first != view.trimmingCharacters(in: .whitespacesAndNewlines)
+            || splitSegments(unwrapped.command.rawValue).count > 1
     else {
         return view
     }
-    return view + " ; " + unwrapped.command.rawValue
+    // The unwrap keeps the body of a heredoc that ends a chain, for the
+    // program it may feed. One that feeds none is no command here either
+    // (`uv run make && cat > notes.md <<'EOF'`).
+    return view + " ; " + maskNonExecutingHeredocBodies(unwrapped.command.rawValue)
 }
 
 /// A chain segment after peeling its own wrappers (`sudo rm -r ~` becomes
@@ -112,6 +124,17 @@ func peeledSegmentsAndFolder(_ segment: String) -> (segments: [String], folder: 
         return ([segment], nil)
     }
     return (splitSegments(unwrapped.command.rawValue), unwrapped.workingDirectory?.rawValue)
+}
+
+/// The commands `segment` starts through wrappers of these `kinds` alone
+/// (`setsid bash -c 'a; b'`), or nil when it has none, has others, or runs
+/// them in another folder.
+package func commandsStarted(by segment: String, through kinds: Set<WrapperKind>) -> [String]? {
+    guard case .complete(let unwrapped) = unwrapCommand(ShellCommand(rawValue: segment)),
+          unwrapped.layers.isEmpty == false, unwrapped.layers.allSatisfy(kinds.contains),
+          unwrapped.workingDirectory == nil
+    else { return nil }
+    return splitSegments(unwrapped.command.rawValue)
 }
 
 /// `text` cut before its last chain segment when that segment feeds a

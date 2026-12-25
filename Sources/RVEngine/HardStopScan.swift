@@ -107,6 +107,9 @@ public enum HardStopScan {
             .joined(separator: "|")
     }()
 
+    /// Launchers before the program a pipe feeds (`| uv run bash`).
+    private static let starter = #"(?:(?:(?:uv|poetry|pipenv|pdm|hatch|rye|rv|conda)\s+run|bundle\s+exec|setsid|flock\s+\S+|stdbuf\s+\S+)\s+(?:-\S+\s+)*)*"#
+
     private static let checks: [Check] = [
         // Deletes: rm with a recursive or force flag, wherever it stands
         // (`$(printf rm) -rf ~/x` too), and each language's tree delete.
@@ -125,9 +128,9 @@ public enum HardStopScan {
             #"\bmkfs|\bdd\s+[^\n]*of=|diskutil\s+(?:erase|partition|zero|unmount)|\bsudo\s|\bdoas\s|['"]sudo['"]|(?:^|[;&\n(]|\|\s)\s*(?:sudo\s+)?(?:shutdown|reboot|halt)\s|['"](?:shutdown|reboot|halt)['"]\s*[,\]]|chmod\s+-R|chown\s+-R|:\(\)\s*\{"#),
         // A download run as code.
         Check("runs a download", #"(?:curl|wget)\b[^\n]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b"#),
-        Check("runs a download", #"(?:curl|wget)\b[^\n]*\|\s*(?:python[0-9.]*|node|ruby|perl)\b"#),
+        Check("runs a download", #"(?:curl|wget)\b[^\n]*\|\s*"# + starter + #"(?:python[0-9.]*|node|ruby|perl)\b"#),
         Check("runs a download", #"[$<]\(\s*(?:curl|wget)\b"#),
-        Check("pipes text to a shell", #"\|\s*(?:\S*/)?(?:env\s+(?:-\S+\s+)*)?(?:ba|z|da|k|fi|c|tc)?sh\b"#),
+        Check("pipes text to a shell", #"\|\s*"# + starter + #"(?:\S*/)?(?:env\s+(?:-\S+\s+)*)?(?:ba|z|da|k|fi|c|tc)?sh\b"#),
         // History that leaves the machine.
         Check(
             "rewrites git history or a remote",

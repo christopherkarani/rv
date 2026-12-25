@@ -2,20 +2,23 @@ import Foundation
 import RVDomain
 
 /// Peels for utility programs that run or hide another command:
-/// `nohup`, `doas`, `rv run`, `find -exec`, `xargs`, and inline `perl`/`php`/`lua`/`awk`
-/// programs. Returns nil when `head` is none of them.
+/// `nohup`, `doas`, `rv run`, `setsid` and other launchers, `find -exec`,
+/// `xargs`, and inline `perl`/`php`/`lua`/`awk` programs. Returns nil when
+/// `head` is none of them.
 func peelUtility(
     _ head: String,
+    text: String,
     tokens: [ShellPipeline.Token],
     workingDirectory: WorkingDirectory?
 ) -> Peel? {
+    if let launched = peelLauncher(head, text: text, tokens: tokens, workingDirectory: workingDirectory) {
+        return launched
+    }
     switch head {
     case "nohup":
         return peelNohup(tokens, workingDirectory: workingDirectory)
     case "doas":
         return peelDoas(tokens, workingDirectory: workingDirectory)
-    case _ where rvProgramNames.contains(head):
-        return peelRVRun(tokens, workingDirectory: workingDirectory)
     case "find":
         return peelFind(tokens, workingDirectory: workingDirectory)
     case "xargs":
@@ -30,19 +33,6 @@ private func peelNohup(_ tokens: [ShellPipeline.Token], workingDirectory: Workin
     if rest.first?.lexeme == "--" { rest.removeFirst() }
     if rest.isEmpty { return .notWrapper }
     return .next(renderCommand(rest), .nohup, workingDirectory)
-}
-
-/// `rv run [--secret NAME]… [--all] [--] CMD`. Every other rv command is
-/// rv's own: nil, for the self-protection guard to judge.
-private func peelRVRun(_ tokens: [ShellPipeline.Token], workingDirectory: WorkingDirectory?) -> Peel? {
-    switch rvRunCommand(tokens.map(\.lexeme)) {
-    case .command(let at) where at < tokens.count:
-        return .next(renderCommand(Array(tokens[at...])), .rvRun, workingDirectory)
-    case .unknown:
-        return .limited(.rvRun)
-    case .command, .shell, nil:
-        return nil
-    }
 }
 
 private let doasValueLetters: Set<Character> = ["u", "C"]
