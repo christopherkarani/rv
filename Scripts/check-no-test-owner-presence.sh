@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Scripts/check-no-test-owner-presence.sh — fails when a binary carries the
-# test owner presence (docs/security/test-owner-presence.md), the debug-only
-# owner check that accepts a password from rvd's environment. A release
-# must never contain it: Scripts/release.sh runs this over its stage.
+# Scripts/check-no-test-owner-presence.sh — fails when a binary comes from a
+# test build: one with the test owner presence
+# (docs/security/test-owner-presence.md), the debug-only owner check that
+# accepts a password from rvd's environment, or one that opens the parts of
+# `rv box` that Linux does not have yet (docs/security/linux-firecracker.md).
+# A release must never contain either: Scripts/release.sh runs this over its
+# stage.
 #
 #   Scripts/check-no-test-owner-presence.sh FILE|DIRECTORY...
 #
@@ -17,7 +20,7 @@ set -euo pipefail
 
 # Not the bare type name TestOwnerPresence: a debug binary names the source
 # file TestOwnerPresence.swift in its debug info even when it compiled to nothing.
-MARKERS="rv-test-owner-presence RV_TEST_OWNER_PASSWORD TestOwnerPasswordChecker"
+MARKERS="rv-test-owner-presence RV_TEST_OWNER_PASSWORD TestOwnerPasswordChecker rv-linux-box-switch"
 
 if [[ $# -eq 0 ]]; then
   printf 'usage: %s FILE|DIRECTORY...\n' "$0" >&2
@@ -65,8 +68,12 @@ for file in "${files[@]}"; do
     LC_ALL=C grep -a -q -F -- "$marker" "$file" || grep_status=$?
     case "$grep_status" in
       0)
-        printf 'check-no-test-owner-presence: %s contains %s: it was built with RV_TEST_OWNER_PRESENCE=1 and must not ship\n' \
-          "$file" "$marker" >&2
+        case "$marker" in
+          rv-linux-box-switch) switch=RV_LINUX_BOX ;;
+          *) switch=RV_TEST_OWNER_PRESENCE ;;
+        esac
+        printf 'check-no-test-owner-presence: %s contains %s: it was built with %s=1 and must not ship\n' \
+          "$file" "$marker" "$switch" >&2
         status=1
         ;;
       1) ;;
@@ -77,6 +84,6 @@ for file in "${files[@]}"; do
 done
 [[ "$checked" -gt 0 ]] || fail "no files checked"
 if [[ "$status" -eq 0 ]]; then
-  printf 'check-no-test-owner-presence: %s files checked, none carries the test owner presence\n' "$checked" >&2
+  printf 'check-no-test-owner-presence: %s files checked, none comes from a test build\n' "$checked" >&2
 fi
 exit "$status"

@@ -7,9 +7,9 @@ struct LinuxBoxSupportTests {
     @Test func onlyProvedPartsAreOpen() {
         let open = LinuxBoxFeature.allCases.filter(LinuxBoxSupport.isOpen)
         #if RV_LINUX_BOX
-        #expect(open == LinuxBoxFeature.allCases)
+        #expect(open == LinuxBoxFeature.allCases && LinuxBoxSupport.buildNote == " (rv-linux-box-switch build)")
         #else
-        #expect(open.isEmpty)
+        #expect(open.isEmpty && LinuxBoxSupport.buildNote.isEmpty)
         #endif
     }
 }

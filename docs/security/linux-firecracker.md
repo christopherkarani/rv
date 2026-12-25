@@ -206,7 +206,11 @@ named by its SHA-256. It is the only part that uses the network.
 | agent image (and add-ons) | an rv release, pinned in `agent-image.json` | hashed at download; before a boot its inode, size and times must be what they were then |
 
 rv never runs a `firecracker` from `PATH`. The VM's startup program is not
-downloaded: it is installed beside `rv-microvm`.
+downloaded: it is installed beside `rv-microvm`. A Linux release carries both,
+as `rv-microvm-<target>` and `rv-guest-init-<target>.cpio`
+(`Scripts/release.sh`). The release workflow checks that they are for the
+right processor, that the startup programs need no libraries, and that
+`rv-microvm` runs on the oldest glibc rv supports.
 
 The `agent-image` workflow makes the kernel and image files with
 `Packages/rv-microvm/image/build-linux.sh`, from the image digest already
@@ -228,7 +232,10 @@ To work on them, build with the switch on:
     RV_LINUX_BOX=1 swift build
 
 That opens all of them, in a debug build only. A release build ignores it, and
-nothing opens a part once rv is built.
+nothing opens a part once rv is built. `rv --version` ends in
+`(rv-linux-box-switch build)` there, `Scripts/release.sh` refuses to run with
+the variable set, and `Scripts/check-no-test-owner-presence.sh` refuses a
+release that has that text in it.
 
 ## The root image and mkfs.erofs
 
