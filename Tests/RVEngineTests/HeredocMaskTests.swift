@@ -32,6 +32,21 @@ struct HeredocMaskTests {
         #expect(maskNonExecutingHeredocBodies(command) == "cat <<A > a\n \nA\ngit reset --hard\ncat <<B > b\nreset\nB")
     }
 
+    /// A script the line writes and then runs is commands, whatever
+    /// launcher and options stand before the runner.
+    @Test(arguments: [
+        ("bash run.sh", true), ("timeout 30 bash run.sh", true), ("timeout -k 5 30 ./run.sh", true),
+        ("nice -n 10 bash run.sh", true), ("nice --adjustment 5 ./run.sh", true), ("sudo -u me bash run.sh", true),
+        ("caffeinate -t 5 bash run.sh", true), ("setsid -w ./run.sh", true), ("bash -c './run.sh a'", true),
+        ("ls | xargs -n 1 bash run.sh", true), ("ls | xargs -0n 1 ./run.sh", true),
+        ("ls -l run.sh", false), ("timeout 30 cat run.sh", false), ("sudo -u me cp run.sh /opt", false),
+        ("nice -n 10 git add run.sh", false), ("ls | xargs -n 1 grep x run.sh", false),
+    ])
+    func writtenScriptStaysVisibleWhenItRuns(later: String, runs: Bool) {
+        let view = maskNonExecutingHeredocBodies("cat > run.sh <<'EOF'\ncat .env\nEOF\n\(later)")
+        #expect(view.contains("cat .env") == runs, "\(later)")
+    }
+
     @Test func multiLineBodyIsBlankedAsBefore() {
         let command = "cat > /tmp/n.md <<'EOF'\n  # Notes\n\ngit status\n  \nEOF\necho ok"
         let (view, masked) = maskNonExecutingHeredocBodiesDetailed(command)

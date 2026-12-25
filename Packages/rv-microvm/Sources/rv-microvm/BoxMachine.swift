@@ -358,7 +358,7 @@ final class BoxMachine: BoxGuestMachine {
 
     func setRelays(openPorts ports: Set<Int>, lanesOpen: Bool) { relays.set(openPorts: ports, lanesOpen: lanesOpen) }
 
-    func openLane(_ lane: Int, ports: [Int]) async -> (any BoxGuestProcess)? {
+    func openLane(_ lane: Int, ports: [Int]) async -> BoxOpenLane? {
         await relays.openLane(
             lane, ports: ports,
             arguments: BoxSeatLanes.relayArguments(
@@ -366,8 +366,8 @@ final class BoxMachine: BoxGuestMachine {
             in: self)
     }
 
-    func closeLane(_ lane: Int, relay: (any BoxGuestProcess)?) async {
-        await relays.closeLane(lane, relay: relay, in: self)
+    func closeLane(_ lane: BoxOpenLane) async {
+        await relays.closeLane(lane, in: self)
     }
 
     func pause() async throws {

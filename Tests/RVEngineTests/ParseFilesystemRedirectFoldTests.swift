@@ -109,12 +109,10 @@ struct ParseFilesystemRedirectFoldTests {
 
     // Failure: an unknown flag fails the verb parse, so only the
     // redirect claim remains — as an overwrite (REQ-T2 redirect-only).
+    // `rm`, `mv` and `chmod` then count as a delete (below).
     @Test(arguments: [
-        FoldCase(tokens: ["rm", "-z", "a", ">", "/out"], operation: "overwrite", paths: ["/out"]),
-        FoldCase(tokens: ["mv", "-z", "a", "b", ">", "/out"], operation: "overwrite", paths: ["/out"]),
         FoldCase(tokens: ["cp", "-z", "a", "b", ">", "/out"], operation: "overwrite", paths: ["/out"]),
         FoldCase(tokens: ["tee", "-z", "/a", ">", "/out"], operation: "overwrite", paths: ["/out"]),
-        FoldCase(tokens: ["chmod", "-z", "644", "f", ">", "/out"], operation: "overwrite", paths: ["/out"]),
         FoldCase(tokens: ["truncate", "-z", "f", ">", "/out"], operation: "overwrite", paths: ["/out"]),
         FoldCase(tokens: ["shred", "--bogus", "f", ">", "/out"], operation: "overwrite", paths: ["/out"]),
         FoldCase(tokens: ["touch", "-z", "f", ">", "/out"], operation: "overwrite", paths: ["/out"]),
@@ -191,7 +189,9 @@ struct ParseFilesystemRedirectFoldTests {
         expectFoldParsed(FoldCase(tokens: ["rm", "a", "2>&1"], operation: "delete", paths: ["a"]))
         expectFoldParsed(FoldCase(tokens: ["mv", "a", "b", "2>&1"], operation: "move", paths: ["a", "b"]))
         #expect(parseFilesystemCommand(["cp", "--help"]) == nil)
-        #expect(parseFilesystemCommand(["rm", "-z", "a"]) == nil)
+        expectFoldParsed(FoldCase(tokens: ["rm", "-z", "a", ">", "/out"], operation: "delete", paths: ["a", "/", "/out"]))
+        expectFoldParsed(FoldCase(tokens: ["mv", "-z", "a", "b", ">", "/out"], operation: "delete", paths: ["a", "b", "/", "/out"]))
+        expectFoldParsed(FoldCase(tokens: ["chmod", "-z", "644", "f", ">", "/out"], operation: "delete", paths: ["f", "/", "/out"]))
         #expect(parseFilesystemCommand(["echo", "hi"]) == nil)
     }
 

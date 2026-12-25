@@ -151,7 +151,11 @@ struct MenuUnlockBridge: UnlockBridge {
         try await client.unlockBind(codeHash: codeHash)
     }
     func complete(_ completion: UIUnlockCompletion) async throws -> UIUnlockStatusDTO {
-        try await client.unlockComplete(completion)
+        do {
+            return try await client.unlockComplete(completion)
+        } catch XPCOperatorUIClientError.denied {
+            throw UnlockFailure.refused
+        }
     }
     func release(codeHash: String) async throws -> UIUnlockStatusDTO {
         try await client.unlockRelease(codeHash: codeHash)
@@ -166,7 +170,11 @@ struct MenuProposalBridge: ProposalBridge {
     func list() async throws -> UIProposalListDTO { try await client.proposalList() }
     func bind(id: ProposalID) async throws -> UIProposalChallengeBundleDTO { try await client.proposalBind(id: id) }
     func complete(_ completion: UIProposalCompletion) async throws -> UIProposalStatusDTO {
-        try await client.proposalComplete(completion)
+        do {
+            return try await client.proposalComplete(completion)
+        } catch XPCOperatorUIClientError.denied {
+            throw UnlockFailure.refused
+        }
     }
     func release(id: ProposalID) async throws -> UIProposalStatusDTO { try await client.proposalRelease(id: id) }
 }

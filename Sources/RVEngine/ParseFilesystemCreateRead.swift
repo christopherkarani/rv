@@ -5,16 +5,25 @@ func parseChmod(_ argv: Argv) -> ParsedFilesystemCommand? {
     var recursive = false
     var mode: String?
     var modeExcused = false
+    var unreadable = false
+    var notMode: [String] = []
     var paths: [String] = []
     for event in flags {
         switch event {
         case .positional(let word):
             if mode == nil, modeExcused == false {
-                guard isChmodMode(word) else { return nil }
-                mode = word
+                if isChmodMode(word) { mode = word } else { notMode.append(word) }
             } else {
                 paths.append(word)
             }
+        case .loneDash:
+            paths.append("-")
+        case .dangling:
+            return nil
+        case .long(let name, _) where onlyPrintsHelp(name, after: paths):
+            return nil
+        case .long(let name, _) where name == "preserve-root":
+            continue
         case .long(let name, nil) where name == "recursive":
             recursive = true
         case .long(let name, _) where name == "reference":
@@ -25,30 +34,36 @@ func parseChmod(_ argv: Argv) -> ParsedFilesystemCommand? {
             continue
         case .long(let name, nil) where chmodSkipLong.contains("--" + name):
             continue
-        // `chmod -w x`: a mode that takes a right away.
-        case .shorts(let letters, nil) where mode == nil && letters.allSatisfy(chmodRights.contains):
+        // `chmod -w x`, `chmod -x,g+w x`: a mode that takes a right away.
+        case .shorts(let letters, nil) where mode == nil && isRightsMode(String(letters)):
             mode = "-" + String(letters)
+        case .shortEquals(let name, let value) where mode == nil && isRightsMode(name):
+            mode = "-" + name + "=" + value
         case .shorts(let letters, _) where letters.allSatisfy(chmodShorts.contains):
             if letters.contains("R") {
                 recursive = true
             }
-            if letters.contains("a") {
-                // `-a` replaces the mode operand with an ACE value.
+            if letters.contains(where: chmodACLShorts.contains) {
+                // These change the ACL, not the mode; `-a` takes the ACE.
                 modeExcused = true
             }
         default:
-            return nil
+            unreadable = true
         }
     }
     for word in rest {
         if mode == nil, modeExcused == false {
-            guard isChmodMode(word) else { return nil }
-            mode = word
+            if isChmodMode(word) { mode = word } else { notMode.append(word) }
         } else {
             paths.append(word)
         }
     }
-    guard paths.isEmpty == false, mode != nil || modeExcused else { return nil }
+    if unreadable {
+        // An option rv does not know may have taken the mode for its value.
+        let named = paths + notMode
+        return named.isEmpty ? nil : unreadableChange(of: named)
+    }
+    guard notMode.isEmpty, paths.isEmpty == false, mode != nil || modeExcused else { return nil }
     return ParsedFilesystemCommand(
         operation: .chmod,
         paths: paths,
@@ -64,22 +79,30 @@ func parseChmod(_ args: [String]) -> ParsedFilesystemCommand? {
 
 private let chmodSkipLong: Set<String> = [
     "--silent", "--quiet", "--verbose", "--changes", "--no-dereference",
-    "--dereference",
+    "--dereference", "--no-preserve-root",
 ]
 
 // `-H`/`-L`/`-P` are macOS-valid (symlink traversal with `-R`); `-a`
 // takes an ACE value on macOS. `-c` is GNU-only (accepted: the tool
 // errors elsewhere, so accepting it only false-positives).
-private let chmodShorts: Set<Character> = ["R", "f", "v", "c", "h", "H", "L", "P", "a"]
+private let chmodShorts: Set<Character> = ["R", "f", "v", "c", "h", "H", "L", "P", "a", "E", "C", "N", "i", "I"]
 
-private let chmodRights: Set<Character> = ["r", "w", "x", "X", "s", "t"]
+/// macOS: the options that edit the ACL and take no mode.
+private let chmodACLShorts: Set<Character> = ["a", "E", "C", "N", "i", "I"]
+
+/// `w`, `x,g+w`: what follows the dash of a mode that begins with one.
+private func isRightsMode(_ text: String) -> Bool {
+    guard let first = text.first, "rwxXst".contains(first) else { return false }
+    return text.allSatisfy { "rwxXstugoa,+-".contains($0) }
+}
 
 private let chmodFlagValues = FlagValueSpec(
     valueShorts: ["a"],
     valueLongs: ["reference", "from"],
     knownLongs: [
         "recursive", "silent", "quiet", "verbose", "changes",
-        "no-dereference", "dereference",
+        "no-dereference", "dereference", "preserve-root", "no-preserve-root",
+        "help", "version",
     ]
 )
 

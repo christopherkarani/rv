@@ -205,7 +205,12 @@ enum LoginCodexChatGPT {
             return .failure(SecretsRun.failure(error))
         }
         let item = CodexChatGPTLogin.refreshItem
-        _ = environment.keychain.delete(item.service, item.account)
+        // The account file stays until the token is gone, so a second logout
+        // tries again.
+        guard environment.keychain.delete(item.service, item.account) else {
+            return .failure(CommandFailure(
+                "could not delete the ChatGPT sign-in from \(SecretKeychain.storeName); run rv auth codex logout again"))
+        }
         _ = unlink(account.path)
         return .success("Disconnected Codex (ChatGPT sign-in).\n")
     }

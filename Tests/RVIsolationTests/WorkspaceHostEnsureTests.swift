@@ -307,6 +307,17 @@ import Testing
         #expect(script.terminated.isEmpty)
     }
 
+    /// A host a signal ended never becomes ready: said at once, as 128
+    /// plus the signal, not at the deadline.
+    @Test func hostEndedByASignalFailsAtOnce() {
+        let script = Script(attachments: [.absent, .starting(nil)])
+        script.exits[4242] = SIGKILL
+        let started = script.now
+        #expect(Self.ensure(script) == .failure(.hostExited(137)))
+        #expect(script.now.timeIntervalSince(started) < 1)
+        #expect(script.terminated.isEmpty)
+    }
+
     /// A recovery block ends with the host exiting by itself; it is not
     /// interrupted mid-recovery.
     @Test func recoveryBlockDoesNotSignalTheSpawnedHost() {
@@ -381,12 +392,15 @@ import Testing
         var diesOn: Int32? = SIGTERM
         var sessionLeader = true
         var ownUser = true
+        /// Lookups fail from here on.
+        var unreadableAfter = Date.distantFuture
         var now = Date(timeIntervalSince1970: 0)
 
         func seams() -> WorkspaceHostLaunchRecord.StopSeams {
             WorkspaceHostLaunchRecord.StopSeams(
                 lookup: { pid in
-                    self.alive
+                    if self.now >= self.unreadableAfter { return .unavailable }
+                    return self.alive
                         ? .found(ProcessIdentity(pid: UInt32(pid), parent: 1, group: UInt32(pid), startSeconds: self.startSeconds, startMicroseconds: 7))
                         : .absent
                 },
@@ -557,6 +571,16 @@ import Testing
         kernel.diesOn = nil
         #expect(Self.stop(kernel) == .stillRunning(777))
         #expect(kernel.signals == [SIGTERM, SIGKILL])
+    }
+
+    /// It outlived SIGTERM and then could not be looked up: not proven
+    /// gone, so not reported stopped, and not sent SIGKILL either.
+    @Test func hostThatCannotBeReadAfterTheGraceIsStillRunning() {
+        let kernel = Kernel()
+        kernel.diesOn = nil
+        kernel.unreadableAfter = Date(timeIntervalSince1970: 1)
+        #expect(Self.stop(kernel) == .stillRunning(777))
+        #expect(kernel.signals == [SIGTERM])
     }
 
     @Test func launchRecordRoundTripsAndRejectsJunk() throws {

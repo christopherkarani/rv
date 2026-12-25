@@ -37,6 +37,7 @@ struct AuditKindClassificationTests {
         Row(kind: .policyManaged, classUID: 5019, activityID: 1, code: "rv.denied-other"),
         Row(kind: .configChanged, classUID: 5019, activityID: 1, code: "rv.denied-other"),
         Row(kind: .ownerAction, classUID: 6002, activityID: 99, code: "rv.owner.refused"),
+        Row(kind: .approvalStep, classUID: 6002, activityID: 99, code: "rv.denied-other"),
         Row(kind: .auditGap, classUID: 6002, activityID: 99, code: "rv.denied-other"),
         Row(kind: .workspace("created"), classUID: 6002, activityID: 99, code: "rv.denied-other"),
         Row(kind: .agent("established"), classUID: 6002, activityID: 99, code: "rv.agent.refused"),

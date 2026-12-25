@@ -332,6 +332,27 @@ class Flow(Box):
             self.assertNotIn("decision", answer)
             self.assertEqual(answer["systemMessage"], "rv review \u25d0 didn't run \u00b7 " + why)
 
+    def test_a_failure_is_blamed_only_on_what_it_names(self):
+        early = "the reviewer stopped early"
+        limit = "paused until your Claude plan resets"
+        signed_out = "Claude isn't signed in on this Mac \u00b7 rv claude signs it in"
+        for text, why in (("failed to generate output", early), ("author name missing", early),
+                          ("the context limit was exceeded", early), ("iterate again", early),
+                          ("disk quota exceeded", early),
+                          ("Claude AI usage limit reached|1766600000", limit), ("rate_limit_error", limit),
+                          ("5-hour limit reached \u2219 resets 3pm", limit), ("You've hit your limit", limit),
+                          ("You've hit your weekly limit", limit), ("quota exceeded", limit),
+                          ("authentication_error: invalid x-api-key", signed_out),
+                          ("OAuth token has expired", signed_out), ("Not logged in", signed_out),
+                          ("401 Unauthorized", signed_out)):
+            self.assertEqual(review.why_failed(text), why, text)
+
+    def test_claude_that_cannot_start_is_not_called_slow(self):
+        self.configure(claude=os.path.join(self.root, "no-such-claude"))
+        self.hook("start")
+        self.write("app.py", "w = 5\n")
+        self.assertEqual(self.stop()["systemMessage"], "rv review \u25d0 didn't run \u00b7 Claude couldn't be started")
+
     def test_broken_input_never_holds_the_agent(self):
         out = subprocess.run([sys.executable, self.script, "stop"], input=b"{not json",
                              capture_output=True, env=self.env, timeout=60)
@@ -441,6 +462,10 @@ class Claims(Box):
         path = self.transcript()
         msg = "I couldn't run them, so I can't confirm the tests pass. Once CI runs, the build succeeds."
         self.assertNotIn("decision", self.stop(msg, transcript_path=path))
+        for said in ("I don't think all tests pass yet.", "It isn't true that the tests pass.",
+                     "That doesn\u2019t mean the build passes."):
+            self.assertEqual(review.check_claims(said, []), [], said)
+        self.assertEqual(len(review.check_claims("I don't see problems. All tests pass.", [])), 1)
 
     def test_common_runners_count_and_unrelated_commands_do_not(self):
         self.assertTrue(review.runs("python3 -m unittest discover -s Tests/RVReview", review.TEST_RUNNERS))

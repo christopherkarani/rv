@@ -615,7 +615,7 @@ struct RuntimeTerminalTests {
             if case .exited(let status, _) = event.body { return status }
             return nil
         }.first
-        #expect(status == SIGINT)
+        #expect(status == 128 + SIGINT)
         #expect(processIsGone(pid))
         #expect(opened.supervisor.snapshot.phase == .active)
         let again = try client.launchRuntime(
@@ -1636,15 +1636,15 @@ private func pidFile(_ url: URL) -> pid_t? {
     return pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))
 }
 
+/// Only a host this test's client started. The caller kills it, so another
+/// box running on this machine must never be the answer.
 private func workspaceHostPID(parent: pid_t) -> pid_t? {
     let table = HostProcessTable.make()
-    var fallback: pid_t?
     for pid in table.userProcesses() ?? [] {
         guard programPath(pid)?.contains("rv-workspace-host") == true else { continue }
         if case .found(let process) = table.lookup(pid), process.parent == UInt32(parent) { return pid }
-        fallback = pid
     }
-    return fallback
+    return nil
 }
 
 private func utf8Path(_ buffer: [CChar], length: Int? = nil) -> String {

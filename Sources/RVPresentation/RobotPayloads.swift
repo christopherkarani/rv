@@ -414,6 +414,7 @@ private func doctorRobotProblems(_ model: DoctorViewModel) -> [DoctorRobotPayloa
             at: 0
         )
     }
+    problems += doctorRobotSetupProblems(model)
     for host in model.lostHooks + model.strippedHooks {
         problems.append(DoctorRobotPayload.Problem(
             id: "hook-lost", severity: DoctorProblemSeverity.fail.rawValue,
@@ -449,6 +450,29 @@ private func doctorRobotProblems(_ model: DoctorViewModel) -> [DoctorRobotPayloa
                 : "at a terminal, rv doctor restarts rvd and times it again; rv doctor --report saves a report"))
     }
     return problems.isEmpty ? nil : problems
+}
+
+/// Rules that didn't load, built-in rules that are off, and settings rv
+/// can't read: each fails doctor.
+private func doctorRobotSetupProblems(_ model: DoctorViewModel) -> [DoctorRobotPayload.Problem] {
+    var problems: [DoctorRobotPayload.Problem] = []
+    let off = model.packs.missingDayOne.map(\.rawValue).sorted()
+    if model.rulesDidNotLoad {
+        problems.append(DoctorRobotPayload.Problem(
+            id: "rules-load", severity: DoctorProblemSeverity.fail.rawValue,
+            summary: "rv's rules didn't load", fix: "reinstall rv"))
+    } else if off.isEmpty == false {
+        problems.append(DoctorRobotPayload.Problem(
+            id: "rules-off", severity: DoctorProblemSeverity.fail.rawValue,
+            summary: "built-in rules are off: \(off.joined(separator: ", "))",
+            fix: "rv packs enable \(off.joined(separator: " "))"))
+    }
+    if model.config == .unreadable {
+        problems.append(DoctorRobotPayload.Problem(
+            id: "settings-unreadable", severity: DoctorProblemSeverity.fail.rawValue,
+            summary: "rv can't read its settings: ~/.config/rv", fix: "chmod u+rwx ~/.config/rv"))
+    }
+    return problems
 }
 
 private func doctorRobotLeftovers(_ view: DoctorLeftoversView) -> DoctorRobotPayload.Leftovers {

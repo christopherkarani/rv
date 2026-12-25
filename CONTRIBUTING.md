@@ -44,6 +44,9 @@ RV_C_SANITIZE=1 Sources/rv-c/tests/run.sh      # C hook units under ASan + UBSan
 (cd sdk/python && mypy)                        # SDK type check, strict
 ```
 
+Each package in a worktree keeps 1 to 10 GB of build output. `Scripts/stale-builds.py`
+lists it, and `--delete` removes what was not built for 3 days.
+
 Tests must not touch your real `~/.config/rv`. CI checks this.
 
 ## Proving it works
@@ -114,7 +117,7 @@ write the change. A skipped check counts as a failure.
 - Required checks: `preflight`, `swift test`, `linux root e2e` and
   `macos essentials`. Everything else (fuzz, SDK, macos full) informs but
   does not block a merge.
-- `linux root e2e` ends with six real agents (Claude Code, Codex, Hermes,
+- `swift test (isolation)` ends with six real agents (Claude Code, Codex, Hermes,
   OpenClaw, Pi, OpenCode) against the rv it built, with a stand-in for the
   model: no account, no key ([`Scripts/real-agents-proof.py`](Scripts/real-agents-proof.py),
   `AGENT-01`). Their versions are pinned there.

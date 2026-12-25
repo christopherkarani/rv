@@ -52,7 +52,7 @@ extension MCPRun {
             approval = try await environment.ownerApprovesSigning(
                 reason: review.reason, sheet: "add \(count) MCP server\(count == 1 ? "" : "s") to rv")
         } catch {
-            return .failure(CommandFailure("not imported: \(error.reason); nothing imported"))
+            return .failure(CommandFailure("not imported: \(error.reason); nothing imported", ownerDeclined: error.declined))
         }
         if let failure = stillConfirmed() { return .failure(failure) }
         var updated = configuration
@@ -70,7 +70,9 @@ extension MCPRun {
         switch updated.signature(signing: environment.approvalSigning) {
         case .success(let mac): signature = mac
         case .failure(let error):
-            return .failure(CommandFailure("not imported: \(approval.asked.signingFailure(error.message)); nothing imported"))
+            return .failure(CommandFailure(
+                "not imported: \(approval.asked.signingFailure(error.message)); nothing imported",
+                ownerDeclined: approval.asked.declined(error, signing: environment.approvalSigning)))
         }
         var stored: [String] = []
         func rollback() -> Bool {

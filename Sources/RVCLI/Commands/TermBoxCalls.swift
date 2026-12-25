@@ -38,7 +38,9 @@ enum TermBoxCalls {
             let listed = BoxTurnQuery.list(project: target.project, id: target.id, seat: nil)
             state.applyTurns(listed.map { $0.map(turn) })
         case .preview(let project, let back):
-            guard let target = TermBox.target(project: project), let number = BoxTurnNumber(back) else { return }
+            guard let target = TermBox.target(project: project), let number = BoxTurnNumber(back) else {
+                return state.applyPreview(nil, unavailable: notRunning)
+            }
             let preview = BoxTurnQuery.preview(project: target.project, id: target.id, seat: nil, turn: number)
             state.applyPreview(preview.map {
                 TermRewindPreview(back: $0.turn, turnsBack: $0.turnsBack, files: $0.stat.listed.map(file), total: $0.stat.files)

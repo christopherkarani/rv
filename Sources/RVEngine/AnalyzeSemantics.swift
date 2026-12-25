@@ -100,7 +100,7 @@ private func filesystemContext(
         return FilesystemAnalysisContext(workingDirectory: workingDirectory)
     case .probed(let context):
         return FilesystemAnalysisContext(
-            workingDirectory: workingDirectory ?? context.workingDirectory,
+            workingDirectory: workingDirectory.map { placingHome($0, home: context.homeDirectory) } ?? context.workingDirectory,
             repositoryRoot: context.repositoryRoot,
             homeDirectory: context.homeDirectory,
             catalog: context.catalog,

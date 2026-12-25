@@ -16,6 +16,7 @@ set -eu
 LAYA_GIT_SHA="${LAYA_GIT_SHA:-60d5ee6ef8e731646e8ca9ac0139d25fcf4fa295}"
 VARIANT="${1:-multilingual}"
 OUT="${2:-build/laya-onnx-$VARIANT}"
+case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -63,9 +64,9 @@ snapshot_download(
 )
 print('downloaded', os.environ['HF_REPO'], '@', os.environ['HF_REVISION'])
 "
-mkdir -p "$OLDPWD/$OUT"
-.venv/bin/python export_onnx.py model "$OLDPWD/$OUT"
-cd "$OLDPWD/$OUT"
+mkdir -p "$OUT"
+.venv/bin/python export_onnx.py model "$OUT"
+cd "$OUT"
 if command -v sha256sum >/dev/null 2>&1; then
   sha256sum laya.onnx laya.onnx.data laya_config.json tokenizer/tokenizer.json | tee SHA256SUMS
 else

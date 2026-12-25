@@ -40,9 +40,9 @@ struct SecretGatewayScrubTests {
         let text = String(decoding: placeholder, as: UTF8.self)
         #expect(scrub("sk-live/REAL-0123456789", #"{"k":"sk-live\/REAL-0123456789"}"#) == #"{"k":"\#(text)"}"#)
         #expect(scrub(#"a"b\c-0123456789"#, #"{"k":"a\"b\\c-0123456789"}"#) == #"{"k":"\#(text)"}"#)
-        #expect(scrub("sk-<live>&0123456789", #"{"k":"sk-<live>&0123456789"}"#) == #"{"k":"\#(text)"}"#)
-        #expect(scrub("pässwörd-0123456789", #"{"k":"pässwörd-0123456789"}"#) == #"{"k":"\#(text)"}"#)
-        #expect(scrub("key-😀-0123456789", #"{"k":"key-😀-0123456789"}"#) == #"{"k":"\#(text)"}"#)
+        #expect(scrub("sk-<live>&0123456789", #"{"k":"sk-\u003clive\u003e\u00260123456789"}"#) == #"{"k":"\#(text)"}"#)
+        #expect(scrub("pässwörd-0123456789", #"{"k":"p\u00e4ssw\u00F6rd-0123456789"}"#) == #"{"k":"\#(text)"}"#)
+        #expect(scrub("key-😀-0123456789", #"{"k":"key-\ud83d\ude00-0123456789"}"#) == #"{"k":"\#(text)"}"#)
         #expect(scrub("line\nbreak-0123456789", #"{"k":"line\nbreak-0123456789"}"#) == #"{"k":"\#(text)"}"#)
     }
 
@@ -134,7 +134,7 @@ struct SecretGatewayScrubTests {
     }
 
     @Test func innocentEscapesPassThroughUnchanged() {
-        let body = #"{"path":"a\/b","pct":"100%","b64":"aGVsbG8=","u":"é"}"#
+        let body = #"{"path":"a\/b","pct":"100%","b64":"aGVsbG8=","u":"\u00e9"}"#
         #expect(scrub("sk-live-REAL-0123456789", body) == body)
     }
 }

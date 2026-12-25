@@ -30,7 +30,8 @@ public enum WorkspaceHostStop: Equatable, Sendable {
     /// it was left alone. The text says why.
     case leftAlone(String)
     case stopped(Int32)
-    /// SIGTERM and SIGKILL were sent but the process is still there.
+    /// It outlived SIGTERM, and SIGKILL too when rv could still prove the
+    /// pid was the host's and send it.
     case stillRunning(Int32)
 }
 
@@ -185,7 +186,11 @@ public enum WorkspaceHostLaunchRecord {
         seams.signal(pid, SIGTERM)
         if waitGone() { return .stopped(launch.pid) }
         // Re-prove identity before the uncatchable signal.
-        guard isRecorded() == true else { return .stopped(launch.pid) }
+        switch isRecorded() {
+        case .some(false): return .stopped(launch.pid)
+        case .none: return .stillRunning(launch.pid)
+        case .some(true): break
+        }
         seams.signal(pid, SIGKILL)
         return waitGone() ? .stopped(launch.pid) : .stillRunning(launch.pid)
     }
