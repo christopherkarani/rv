@@ -308,6 +308,16 @@ from a Mac in these points:
 - **Keys come from the Secret Service**, through `secret-tool`. The box gets
   stand-ins, and rv's gateway puts the key in on its way out.
 
+## Rewinding a running box
+
+`rv undo` in the project of an open box takes back the agent's last turn, in
+the box, and `rv term` shows the box's turns and changes and rewinds to any of
+them. Both ask the box through `rv-microvm turn`, as on a Mac, and only for a
+person at a terminal. The project does not change. `rv term` also starts an
+agent again (`e`) and lands a run's files (`h`): it hands the terminal to
+another `rv`, which stays in its process group. A program outside the group
+would be stopped at its first question.
+
 ## Ending a box on Linux
 
 `rv box list`, `rv box done`, `rv box close`, `rv box tidy` and `rv undo` after
@@ -439,12 +449,17 @@ which opens boxes with `rv box`: a command and a shell, a second terminal in
 the same box, HTTPS through rv, Ctrl-C during a start, a file hard-linked to a
 store outside the project, and what must be refused before anything starts.
 
-`Scripts/firecracker-agents-proof.py` is the last one (ledger row BOX-10). It
+`Scripts/firecracker-agents-proof.py` comes next (ledger row BOX-10). It
 starts all five agents by rv's names and compares their versions with the
 image's, opens Claude Code at a terminal and ends it with Ctrl-C, looks for a
 stored key in the box and finds only its stand-in, and starts Claude with an
 MCP server that only this computer can run. No agent is signed in, and none is
 asked for work.
+
+`Scripts/firecracker-turns-proof.py` (ledger row BOX-12) rewinds a running box
+with `rv undo` and with `rv term`'s keys, reads its changes there, and reopens
+a finished run's agent from it. A shell stands in for the agent and marks its
+turns with the command an agent's hooks run.
 
 Not proved:
 

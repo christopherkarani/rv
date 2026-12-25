@@ -4,7 +4,7 @@ import RVIsolation
 /// Read-only questions about a running box's turns, for `rv term`: the
 /// same helper call as `rv undo` (``UndoTurns/run``), never printing, and
 /// nil on any failure (no helper, no running box, an older image, an
-/// answer that does not read) or off macOS.
+/// answer that does not read).
 enum BoxTurnQuery {
     /// The seat's undoable turns, newest first (`rv-box-turns list`).
     static func list(project: String, id: BoxProjectID, seat: String?) -> [BoxTurn]? {
@@ -80,12 +80,8 @@ enum BoxTurnQuery {
     private static func ask(
         _ call: BoxTurnCall, project: String, id: BoxProjectID, seat: String?
     ) -> (status: Int32, stdout: String, stderr: String)? {
-        #if os(macOS)
         guard let helper = MicroVMHelper.locate(workspace: project) else { return nil }
         return BoxTurnHelper.run(
             BoxTurns.helperArguments(helper: helper, id: id, project: project, call: call, seat: seat))
-        #else
-        return nil
-        #endif
     }
 }

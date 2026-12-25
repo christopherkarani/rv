@@ -749,6 +749,38 @@
       "unproved_because": "it needs a person's own sign-in at a Linux computer with KVM. BOX-06 proves the shared folder with a file in the login's place, and BOX-10 that a signed-out Claude Code opens and ends"
     },
     {
+      "id": "BOX-12",
+      "tier": "T2",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv undo in the project of an open box lists the agent's turns and, at a terminal only, takes the last one back in the box and not in the project; rv term shows the box and what its last turn changed, takes that turn back once you say yes, and reopens a finished run's agent in the same terminal and takes the screen back when it ends",
+      "artifact": "Linux port plan, step D5; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVCLI/Commands/BoxTurnQuery.swift",
+        "Sources/RVCLI/Commands/LoginForegroundSpawn.swift",
+        "Sources/RVCLI/Commands/Term*.swift",
+        "Sources/RVCLI/Commands/UndoTurns.swift",
+        "Sources/RVIsolation/BoxTurn*.swift",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-commands-e2e.sh",
+        "Scripts/firecracker-turns-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-commands-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4, docker, dbus, gnome-keyring, secret-tool, and an account without an rv or a keyring of its own",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "turns that an agent marks itself",
+          "why": "no agent is signed in, so a shell runs the command that the agents' hooks run. BOX-06 checks that the image has it"
+        }
+      ]
+    },
+    {
       "id": "HELP-01",
       "tier": "T1",
       "artifact": "Product cut page CA8E4akcXx268HzkvkvGLq (Chris chose hide and merge, 2026-12-10)",

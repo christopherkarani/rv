@@ -67,6 +67,7 @@ on:
       - Scripts/firecracker-commands-proof.py
       - Scripts/firecracker-start-proof.py
       - Scripts/firecracker-agents-proof.py
+      - Scripts/firecracker-turns-proof.py
       - .github/workflows/firecracker-e2e.yml
   push:
     branches: [main]

@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 import RVIsolation
 import RVTerm
 
@@ -19,7 +20,8 @@ enum TermBox {
 
     /// The box a run's project belongs to, when its holder answers.
     static func target(project: String) -> (project: String, id: BoxProjectID)? {
-        UndoTurns.target(cwd: project)
+        guard BoxRun.isOpen(.term) else { return nil }
+        return UndoTurns.target(cwd: project)
     }
 
     /// One box's answer: the run it is for, whether its holder answered,
@@ -39,16 +41,12 @@ enum TermBox {
 
     /// Asks each box. It runs helper processes and can take seconds, so
     /// the interactive loop calls it off the thread that draws and reads
-    /// keys. A holder that does not answer means the box is not running
-    /// (only on a Mac, where boxes have holders).
+    /// keys. A holder that does not answer means the box is not running,
+    /// where boxes have holders.
     static func ask(_ targets: [(runtime: String, project: String)]) -> [Answer] {
         targets.map { runtime, project in
             guard let target = target(project: project) else {
-                #if os(macOS)
-                return Answer(runtime: runtime, reachable: false)
-                #else
-                return Answer(runtime: runtime, reachable: nil)
-                #endif
+                return Answer(runtime: runtime, reachable: BoxRun.isOpen(.term) ? false : nil)
             }
             let listed = BoxTurnQuery.list(project: target.project, id: target.id, seat: nil).map(Self.turns)
             let marks = BoxTurnQuery.marks(project: target.project, id: target.id, seat: nil)?.map { (busy: $0.busy, at: $0.at) }
@@ -92,31 +90,21 @@ enum TermBox {
     /// Runs this rv's own `rv box done` in `project`, on this terminal,
     /// and returns its exit status (nil when it could not start).
     static func boxDone(in project: String) -> Int32? {
-        guard let rv = Bundle.main.executablePath ?? CommandLine.arguments.first,
-            FileManager.default.fileExists(atPath: project)
-        else { return nil }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: rv)
-        process.arguments = ["box", "done"]
-        process.currentDirectoryURL = URL(fileURLWithPath: project)
-        do { try process.run() } catch { return nil }
-        process.waitUntilExit()
-        return process.terminationStatus
+        run(["box", "done"], in: project)
+    }
+
+    /// This rv again, as this terminal's foreground program: it asks and
+    /// draws there.
+    private static func run(_ arguments: [String], in project: String) -> Int32? {
+        guard let rv = Bundle.main.executablePath ?? CommandLine.arguments.first else { return nil }
+        return LoginForegroundSpawn.run(
+            path: rv, arguments: arguments, environment: CLIProcess.environment(), folder: project)
     }
 
     /// Runs `rv <agent> <arguments>` in a run's folder on this terminal and
     /// waits for the agent to exit. Nil when it could not start.
     static func runAgent(_ request: TermEnterRequest) -> Int32? {
-        guard let rv = Bundle.main.executablePath ?? CommandLine.arguments.first,
-            FileManager.default.fileExists(atPath: request.project)
-        else { return nil }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: rv)
-        process.arguments = [request.agent] + request.arguments
-        process.currentDirectoryURL = URL(fileURLWithPath: request.project)
-        do { try process.run() } catch { return nil }
-        process.waitUntilExit()
-        return process.terminationStatus
+        run([request.agent] + request.arguments, in: request.project)
     }
 
     /// Runs one confirmed undo; the line says what came of it.
@@ -124,7 +112,6 @@ enum TermBox {
         guard let target = target(project: request.project) else {
             return (false, "No agent runs in this box now; turns rewind while one does")
         }
-        #if os(macOS)
         guard let helper = MicroVMHelper.locate(workspace: target.project) else {
             return (false, "\(MicroVMHelper.executableName) is not installed next to rv")
         }
@@ -133,9 +120,6 @@ enum TermBox {
             .map { BoxTurns.outcome(verb: .undo, status: $0.status, stdout: $0.stdout, stderr: $0.stderr) }
             ?? .failed("\(MicroVMHelper.executableName) did not start")
         return line(outcome)
-        #else
-        return (false, "Turns rewind only in a box on a Mac")
-        #endif
     }
 
     static func line(_ outcome: BoxTurnOutcome) -> (ok: Bool, line: String) {
