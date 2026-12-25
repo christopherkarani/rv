@@ -77,6 +77,10 @@ static void test_fail_closed(void) {
     expect_config("dup_flat", "{\"guard.mode\":\"enforce\",\"guard.mode\":\"observe\"}", "claude", 0);
     expect_config("dup_host",
                   "{\"guard\":{\"hosts\":{\"claude\":\"block\",\"claude\":\"observe\"}}}", "claude", 0);
+    /* rvd reads none of these files, so neither may the hook. */
+    expect_config("dup_unrelated", "{\"guard\":{\"mode\":\"observe\"},\"x\":1,\"x\":2}", "claude", 0);
+    expect_config("dup_in_unrelated", "{\"guard\":{\"mode\":\"observe\"},\"x\":{\"y\":1,\"y\":1}}", "claude", 0);
+    expect_config("bad_number", "{\"guard\":{\"mode\":\"observe\"},\"x\":007}", "claude", 0);
     expect_config("nul_in_value", nul_value, "claude", 0);
     /* Swift lowercases Unicode (KELVIN SIGN -> k), so "BLOC\u212A" is block
      * to rvd; any non-ASCII value byte is enforce here, never a fall-through. */

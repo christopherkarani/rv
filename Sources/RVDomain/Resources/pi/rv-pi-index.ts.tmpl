@@ -25,7 +25,8 @@ const RV_DISPLAY_BRAND = "RV";
 const RV_STOP_GLYPH = "✕";
 const RV_STOPPED_TITLE = "✕ Stopped";
 const RV_STOP_PREFIX = "✕ Stopped";
-const RV_STOP_LABEL_WIDTH = 8;
+// What a stop line starts with: its indent, and the label of a Safer or You line.
+const RV_STOP_LABEL = /^ *(?:(?:Safer|You) {2,})?/;
 const RV_CMD_PREVIEW = 96;
 const RV_ADAPTER_ERROR_REASON = "The rv hook adapter hit an unexpected error. Run `rv doctor`.";
 const RV_MALFORMED_REASON = "rv blocked a malformed bash tool call (missing command).";
@@ -745,9 +746,9 @@ function wrapStopLine(line, width) {
   if (line.length <= width) {
     return [line];
   }
-  const pad = "".padEnd(RV_STOP_LABEL_WIDTH, " ");
-  const label = line.slice(0, RV_STOP_LABEL_WIDTH);
-  const parts = wrapText(line.slice(RV_STOP_LABEL_WIDTH), Math.max(1, width - RV_STOP_LABEL_WIDTH));
+  const [label] = line.match(RV_STOP_LABEL);
+  const pad = "".padEnd(label.length, " ");
+  const parts = wrapText(line.slice(label.length), Math.max(1, width - label.length));
   return parts.map((part, index) => (index === 0 ? label : pad) + part);
 }
 

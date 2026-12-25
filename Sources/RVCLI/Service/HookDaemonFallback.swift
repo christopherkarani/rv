@@ -157,7 +157,7 @@ enum HookDaemonFallback {
     static func notesMiss(host: HookHost, failure: HookDaemonFailure, mode: HookWhenDown, ownerObserves: Bool) -> Bool {
         guard failure == .unreachable else { return true }
         if ownerObserves { return false }
-        return mode != .ask || (host != .claude && host != .cursor)
+        return mode != .ask || ask(host: host, message: "") == nil
     }
 
     /// The stop's rule id without its `rv.hook/` prefix is the note's reason

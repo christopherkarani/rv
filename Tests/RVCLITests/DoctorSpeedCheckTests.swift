@@ -279,7 +279,9 @@ struct DoctorSpeedCheckTests {
 
     @Test func observeAndTheNativeAskLeaveNoNote() {
         #expect(HookDaemonFallback.notesMiss(host: .claude, failure: .unreachable, mode: .stop, ownerObserves: true) == false)
-        #expect(HookDaemonFallback.notesMiss(host: .claude, failure: .unreachable, mode: .ask, ownerObserves: false) == false)
+        for host in [HookHost.claude, .cursor, .pi, .opencode] {
+            #expect(HookDaemonFallback.notesMiss(host: host, failure: .unreachable, mode: .ask, ownerObserves: false) == false)
+        }
         #expect(HookDaemonFallback.notesMiss(host: .codex, failure: .unreachable, mode: .ask, ownerObserves: false))
         for failure in HookDaemonFailure.allCases where failure != .unreachable {
             #expect(HookDaemonFallback.notesMiss(host: .claude, failure: failure, mode: .ask, ownerObserves: true))

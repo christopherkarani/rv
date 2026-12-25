@@ -18,11 +18,12 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -34,10 +35,25 @@ const template = readFileSync(templatePath, "utf8");
 
 let counter = 0;
 
+// Every folder the tests make is gone when they end.
+const folders = [];
+after(() => {
+  for (const dir of folders) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+function tempDir(prefix) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+  folders.push(dir);
+  return dir;
+}
+
+// The plugin keeps its ChatGPT sign-in marker in OpenCode's data folder and
+// removes it when nothing is lent: never the one of whoever runs the tests.
+process.env.XDG_DATA_HOME = tempDir("rv-oc2-data-");
+
 // Renders the template the way HostAdapterResources.rendered(rvPath:) does
 // (the path as JSON string contents) into its own plugin directory.
 async function load({ rv, context, timeoutMs, askTimeoutMs, openCodeCLI, observe } = {}) {
-  const root = mkdtempSync(path.join(os.tmpdir(), "rv-oc2-"));
+  const root = tempDir("rv-oc2-");
   const dir = path.join(root, "plugins");
   mkdirSync(dir);
   const stubDir = path.join(root, "stub");
@@ -99,7 +115,8 @@ function stubScript(stubDir, rv) {
     `d=${quote(stubDir)}`,
     'n=$(ls "$d" | wc -l | tr -d " ")',
     'n=$((n+1))',
-    'cat > "$d/stdin.$n"',
+    // `deaf`: gone before it read its input, as rv is on an oversize one.
+    rv.deaf ? "exec <&-; sleep 0.2" : 'cat > "$d/stdin.$n"',
     rv.sleep ? `sleep ${rv.sleep}` : "",
     rv.stdout ? `printf '%s' ${quote(rv.stdout)}` : "",
     `exit ${rv.exit ?? 0}`,
@@ -305,6 +322,13 @@ test("V2 host: fails closed on missing rv, timeout, garbage and no command", asy
     ctx.hooks.tool["execute.before"](shellCall({ command: "git status" })),
     /rv did not answer within 0.05s/,
   );
+
+  // More than the pipe holds, to an rv that stops reading: the write fails,
+  // and the answer still decides.
+  const deaf = await load({ rv: { ...deny("too long"), deaf: true } });
+  ctx = fakeContext();
+  await deaf.mod.default.setup(ctx.ctx);
+  await assert.rejects(ctx.hooks.tool["execute.before"](shellCall({ command: "x".repeat(1_200_000) })), /too long/);
 
   const garbage = await load({ rv: { stdout: "not-json", exit: 99 } });
   ctx = fakeContext();
