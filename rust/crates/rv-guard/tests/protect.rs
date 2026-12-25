@@ -81,9 +81,12 @@ fn attacks_stop() {
 fn look_alikes_run() {
     let mut stopped = Vec::new();
     let mut count = 0;
-    for (_, command) in rows(include_str!("protect/runs.txt")) {
+    for (about, command) in rows(include_str!("protect/runs.txt")) {
         count += 1;
-        let rules = ours(&shell(&command));
+        let judged = shell(&command);
+        // For these no other rule may stand in the way either.
+        let whole = about == "the rv beside this one";
+        let rules = if whole { stopping(&judged) } else { ours(&judged) };
         if !rules.is_empty() {
             stopped.push(format!("{command}\n    {rules:?}"));
         }
@@ -219,8 +222,9 @@ fn the_agents_own_file_tools() {
         ("~/.rv2/config.json", None, Some("rv/own-files")),
         ("~/.rv2/log/2026-12.jsonl", None, Some("rv/own-files")),
         ("~/.rv2/keys/index.json", Some("secrets/home-rv-config"), Some("rv/own-files")),
-        ("~/.config/rv/config.json", None, Some("rv/own-files")),
-        ("~/.config/rv/seats.json", Some("secrets/home-rv-config"), Some("rv/own-files")),
+        // The rv beside this one is open to agents, all but its keys.
+        ("~/.config/rv/config.json", None, None),
+        ("~/.config/rv/seats.json", Some("secrets/home-rv-config"), None),
         ("~/.claude/settings.json", None, Some("rv/hook-line")),
         ("~/.CLAUDE/settings.json", None, Some("rv/hook-line")),
         ("../../.claude/settings.json", None, Some("rv/hook-line")),

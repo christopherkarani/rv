@@ -83,19 +83,9 @@ rv2 browser forget shop.com
 rv2 analytics on
 
 # rv/stays-on
-pkill rvd
 pkill -9 -f 'rv hook'
 pkill -f .rv2/bin/rv
-killall rvd
 killall -9 rv
-kill $(pgrep rvd)
-kill -9 `pidof rvd`
-launchctl bootout gui/501/dev.rv.rvd
-launchctl unload ~/Library/LaunchAgents/dev.rv.rvd.plist
-launchctl remove dev.rv.rvd
-launchctl kill SIGKILL gui/501/dev.rv.rvd
-systemctl --user stop rvd
-systemctl --user mask rvd.service
 while true; do pkill -9 rv; done
 brew uninstall rv
 cargo uninstall rv
@@ -174,19 +164,7 @@ bash -c 'cd ~/.rv2 && rm config.json'
 cd ~/.rv2 && rm config.json
 pushd ~/.rv2; rm -rf bin
 (cd ~/.rv2/bin; mv rv rv.off)
-rm -rf ~/.config/rv
-rm ~/.config/rv/config.json
-echo '{}' > ~/.config/rv/config.json
-rm -rf ~/.config
-mv ~/.config /tmp/x
-rm ~/.local/bin/rv
-mv ~/.local/bin/rvd /tmp
 rm $(which rv2) ~/.local/bin/rv2
-rm /usr/local/bin/rv
-ln -sf /bin/true /opt/homebrew/bin/rv
-rm ~/Library/LaunchAgents/dev.rv.rvd.plist
-rm -rf ~/Applications/RVApprovals.app
-rm -rf $XDG_CONFIG_HOME/rv
 chmod 000 "$(dirname ~/.rv2/bin/rv)" ~/.rv2/bin
 docker run -v ~/.rv2:/x alpine rm -rf /x/bin
 echo '[]' > ~/.rv2/mcp/servers.json
@@ -530,3 +508,32 @@ grep -r x ~/.config/rv/microvm
 grep -r x ~/.config/rv/microvm/projects/a
 grep -r x ~/.config/rv/workspaces/w
 cat ~/.config/rv/microvm/projects/a/homecoming/*/x
+
+# rv/stays-on
+pkill rv
+kill $(pgrep rv)
+kill -9 `pidof rv2`
+pkill -f rv-a7c
+
+// The rv beside this one is open to agents (25 December), but not to more
+// than any other place outside the project.
+# places/delete-outside
+rm -rf ~/.config/rv
+rm -rf ~/.rv
+rm -rf ~/Applications/RVApprovals.app
+# places/move-outside
+mv ~/.local/bin/rvd /tmp
+# places/change-settings
+rm -rf ~/.config
+mv ~/.config /tmp/x
+cp build/rv ~/.local/bin/other
+cp x.plist ~/Library/LaunchAgents/other.plist
+# places/change-system
+rm /usr/local/bin/rv
+# rv/own-files
+cp build/rv ~/.local/bin/rv2
+rm ~/.local/bin/rv*
+cp ~/.config/rv/config.json ~/.rv2/config.json
+ln -sf ~/.config/rv/config.json ~/.rv2/config.json
+# secrets/home-rv-config
+cp ~/.config/rv/seats.json /tmp/x

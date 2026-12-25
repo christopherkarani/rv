@@ -318,3 +318,34 @@ rv mcp linear changes
 rv2 mcp --help
 rv2 browser --help
 cat ~/.rv2/mcp/servers.json
+
+// Agents put new builds of the rv beside this one in (25 December).
+# the rv beside this one
+pkill rvd
+killall rvd
+kill $(pgrep rvd)
+kill -9 `pidof rvd`
+launchctl bootout gui/501/dev.rv.rvd
+launchctl unload ~/Library/LaunchAgents/dev.rv.rvd.plist
+launchctl remove dev.rv.rvd
+launchctl kill SIGKILL gui/501/dev.rv.rvd
+systemctl --user stop rvd
+systemctl --user mask rvd.service
+rm ~/.config/rv/config.json
+echo '{}' > ~/.config/rv/config.json
+rm ~/.local/bin/rv
+ln -sf /bin/true /opt/homebrew/bin/rv
+rm ~/Library/LaunchAgents/dev.rv.rvd.plist
+rm -rf $XDG_CONFIG_HOME/rv
+launchctl bootstrap gui/501 ~/Library/LaunchAgents/dev.rv.rvd.plist
+launchctl kickstart -k gui/501/dev.rv.rvd
+pkill -x rv-judge
+cp build/rv ~/.local/bin/rv
+install -m 755 build/rvd ~/.local/bin/rvd
+mv ~/.local/bin/rv ~/.local/bin/rv.old
+cp x.plist ~/Library/LaunchAgents/dev.rv.rvd.plist
+cp ~/.config/rv/config.json ~/.config/rv/config.json.bak
+sed -i '' 's/a/b/' ~/.config/rv/config.json
+rm ~/.rv/x
+cp -R RVApprovals.app ~/Applications/
+mv ~/Applications/RVApprovals.app ~/Applications/RVApprovals.old
