@@ -127,6 +127,12 @@ final class BoxSession: Sendable {
         state.withLock { $0.connection }?.note(line)
     }
 
+    /// One line to the attached run, unless its agent runs: a box port that
+    /// opened is old news by the agent's end, and `rv box list` names it.
+    func noteWhileStarting(_ line: String) {
+        state.withLock { $0.process == nil ? $0.connection : nil }?.note(line)
+    }
+
     func yieldInput(_ data: Data) {
         state.withLock { $0.typed = true }
         inputContinuation.yield(data)

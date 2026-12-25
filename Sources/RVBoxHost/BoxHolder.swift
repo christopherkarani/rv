@@ -518,9 +518,9 @@ actor BoxHolder {
         return finished.withLock { $0 }
     }
 
-    /// A line for every attached session (box ports opened on the Mac).
+    /// A line for every session still starting (box ports opened on the Mac).
     private func noteAll(_ line: String) {
-        for session in sessions.values { session.note(line) }
+        for session in sessions.values { session.noteWhileStarting(line) }
     }
 
     // MARK: Internals
