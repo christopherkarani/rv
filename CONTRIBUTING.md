@@ -78,7 +78,8 @@ write the change. A skipped check counts as a failure.
 - PR CI ([`.github/workflows/pr.yml`](.github/workflows/pr.yml)) runs the
   full suite on Linux, the Linux root end-to-end checks, and one macOS job
   ("macos essentials": the service and CLI suites; PRs only, not on
-  merges to main). The whole macOS grade
+  merges to main, and skipped when a PR changes only docs, the SDK, fuzz
+  harnesses or other workflows). The whole macOS grade
   (isolation, MCP, release-staged hook grade, macOS 15 smoke, micro-VM)
   is [`.github/workflows/macos-full.yml`](.github/workflows/macos-full.yml):
   nightly on main, by hand, or once on a PR when the `ci:full` label is
@@ -107,6 +108,9 @@ write the change. A skipped check counts as a failure.
   verdict that flips is a bug. Verdict tests are everything in the modules
   `NO_RETRY_MODULES` lists in that script (engine, packs, policy, corpus,
   service, domain and hooks), except the suites in `RETRY_SUITES`.
+- [`Scripts/good-tests.txt`](Scripts/good-tests.txt) names tests that caught
+  a real mistake in a PR. `preflight` fails if one disappears; add yours
+  when it earns it.
 - To re-run a PR's failed checks without the Actions page (agents get 403
   there), add the `ci:retry` label. [`ci-retry.yml`](.github/workflows/ci-retry.yml)
   re-runs the failed jobs of the PR head's latest failed run of each
