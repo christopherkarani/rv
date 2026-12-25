@@ -13,11 +13,18 @@ name: macos full
 #     sandbox, the C hook, the micro-VM, release staging) is opened or
 #     marked ready, so nobody has to remember the label; only the jobs
 #     for the paths it touches run (the label runs them all),
-#   - by hand (Actions > macos full > Run workflow, any branch).
+#   - by hand (Actions > macos full > Run workflow, any branch), every job
+#     or the one named.
 on:
   schedule:
     - cron: "23 23 * * *"
   workflow_dispatch:
+    inputs:
+      only:
+        description: Which jobs to run
+        type: choice
+        default: all
+        options: [all, isolation, mcp, hook, microvm]
   pull_request:
     types: [labeled, opened, ready_for_review]
 
@@ -56,6 +63,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          ONLY: ${{ inputs.only || 'all' }}
           ACTION: ${{ github.event.action }}
           LABEL: ${{ github.event.label.name }}
           DRAFT: ${{ github.event.pull_request.draft }}
@@ -68,7 +76,15 @@ jobs:
           # paths it touches: all six at once fill the whole macOS runner
           # pool, and every other PR's `macos essentials` waits behind them.
           isolation=false mcp=false hook=false microvm=false
-          if [[ "$EVENT" != "pull_request" || "$LABEL" == "ci:full" ]]; then
+          if [[ "$EVENT" == "workflow_dispatch" && "$ONLY" != "all" ]]; then
+            case "$ONLY" in
+              isolation) isolation=true ;;
+              mcp) mcp=true ;;
+              hook) hook=true ;;
+              microvm) microvm=true ;;
+              *) echo "::error::unknown job choice: $ONLY"; exit 1 ;;
+            esac
+          elif [[ "$EVENT" != "pull_request" || "$LABEL" == "ci:full" ]]; then
             isolation=true mcp=true hook=true microvm=true
           elif [[ "$ACTION" != "labeled" && "$DRAFT" != "true" ]]; then
             # Risky Darwin paths: the same list CONTRIBUTING asks a human
@@ -86,7 +102,7 @@ jobs:
             # hook-grade runs the MCP sandbox suites too.
             if touched '^Sources/RVMCP/MCPSandbox'; then mcp=true; hook=true; fi
             if touched '^(Sources/rv-c/|Scripts/(release|sign-macos))'; then hook=true; fi
-            if touched '^(Packages/rv-microvm/|Sources/rv-guest-relay/|Scripts/(build-microvm|build-guest-relay))'; then microvm=true; fi
+            if touched '^(Packages/rv-microvm/|Sources/(rv-guest-relay|RVBoxHost)/|Scripts/(build-microvm|build-guest-relay))'; then microvm=true; fi
           fi
           run=false
           if [[ "$isolation$mcp$hook$microvm" == *true* ]]; then run=true; fi

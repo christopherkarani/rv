@@ -32,9 +32,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # One job for the seven Swift harnesses. They link the same modules, so one
-  # build folder compiles those once; a job each compiled them seven times and
-  # took seven of the runner slots pull requests queue for.
+  # One job for the nine Swift harnesses. They link the same modules, so one
+  # build folder compiles those once; a job each compiled them nine times and
+  # took nine of the runner slots pull requests queue for.
   fuzz:
     name: libfuzzer swift
     runs-on: ubuntu-24.04
@@ -69,7 +69,7 @@ jobs:
       # One product per invocation: SwiftPM honors only one `--product`.
       - name: Build the harnesses
         run: |
-          for harness in gateway-request tls-client-hello normalize shell-parse mcp-json secret-rewrite procfs; do
+          for harness in gateway-request tls-client-hello normalize shell-parse mcp-json secret-rewrite procfs guest-frames folder-share; do
             echo "::group::rv-fuzz-$harness"
             swift build --product "rv-fuzz-$harness" \
               -Xswiftc -sanitize=fuzzer,address --scratch-path .build/fuzz
@@ -80,7 +80,7 @@ jobs:
       - name: Seed corpora
         run: |
           mkdir -p artifacts logs
-          for dir in GatewayRequest TLSClientHello Normalize ShellParse MCPJSON SecretRewrite ProcFS; do
+          for dir in GatewayRequest TLSClientHello Normalize ShellParse MCPJSON SecretRewrite ProcFS GuestFrames FolderShare; do
             mkdir -p "corpus/$dir"
             if [ -d "Fuzz/$dir/seeds" ]; then cp Fuzz/"$dir"/seeds/* "corpus/$dir/"; fi
           done
@@ -126,9 +126,11 @@ jobs:
           mcp-json MCPJSON 120 140000 Fuzz/MCPJSON/json.dict
           secret-rewrite SecretRewrite 120 1600 Fuzz/SecretRewrite/rewrite.dict
           procfs ProcFS 120 4096 Fuzz/ProcFS/procfs.dict
+          guest-frames GuestFrames 120 4096 -
+          folder-share FolderShare 120 4096 -
           LIST
           failed=''
-          for harness in gateway-request tls-client-hello normalize shell-parse mcp-json secret-rewrite procfs; do
+          for harness in gateway-request tls-client-hello normalize shell-parse mcp-json secret-rewrite procfs guest-frames folder-share; do
             status="$(cat "logs/$harness.status" 2>/dev/null || echo 'did not run')"
             echo "::group::$harness (exit $status)"
             cat "logs/$harness.log" || true

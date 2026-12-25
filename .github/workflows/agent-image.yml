@@ -7,6 +7,10 @@ name: agent-image
 # and BoxAgentImage.current in one commit, and `rv claude|codex|agy` boot
 # that exact image.
 #
+# With "linux" it makes, from the image already pinned there, the files an
+# rv box on Linux boots (build-linux.sh), and publishes them as the GitHub
+# release agent-image-<version>. The run prints what to pin under "linux".
+#
 # One click from the Actions tab. Never runs on push or pull requests: a
 # published image is a release decision.
 
@@ -21,6 +25,10 @@ on:
         description: "Build an add-on from agent-image.json's addons (swift) instead of the agent image"
         type: string
         default: ""
+      linux:
+        description: "Instead: publish the files a Linux box boots, made from the image agent-image.json already pins"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,6 +41,7 @@ concurrency:
 jobs:
   build:
     name: build and push rv-agent${{ inputs.addon && format('-{0}', inputs.addon) || '' }}
+    if: ${{ !inputs.linux }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     outputs:
@@ -117,4 +126,99 @@ jobs:
             echo "- \`Sources/RVIsolation/BoxAgentImage.swift\` (\`BoxAgentImage.current\`): \`digest: \"${DIGEST}\"\`"
             echo
             echo "On the Mac: \`rv-microvm prepare --image ${REPOSITORY}@${DIGEST}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  linux:
+    name: publish the Linux files of rv-agent${{ inputs.addon && format('-{0}', inputs.addon) || '' }}
+    if: ${{ inputs.linux }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      packages: read
+    env:
+      ADDON: ${{ inputs.addon }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Name the release
+        id: name
+        run: |
+          set -euo pipefail
+          case "$ADDON" in *[!a-z0-9-]*) echo "bad add-on name: $ADDON" >&2; exit 1 ;; esac
+          version=$(jq -er --arg n "$ADDON" 'if $n == "" then . else (.addons[] | select(.name == $n)) end | .version' \
+            Packages/rv-microvm/image/agent-image.json)
+          echo "tag=agent-image${ADDON:+-$ADDON}-$version" >> "$GITHUB_OUTPUT"
+
+      # Published files are pinned by digest in rv builds people run, so a
+      # release that exists is never changed: bump the version instead.
+      - name: Refuse to replace a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.name.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::release $TAG exists already"
+            exit 1
+          fi
+
+      - name: Install build tools
+        run: Scripts/ci-apt.sh autoconf automake libtool pkg-config make gcc liblz4-dev uuid-dev zstd
+
+      - name: Make the files for both architectures
+        run: |
+          set -euo pipefail
+          Scripts/build-erofs-utils.sh "$RUNNER_TEMP/erofs"
+          for arch in x86_64 aarch64; do
+            Packages/rv-microvm/image/build-linux.sh --arch "$arch" ${ADDON:+--addon "$ADDON"} \
+              --tools "$RUNNER_TEMP/erofs" "$RUNNER_TEMP/files"
+            docker image prune --all --force > /dev/null
+          done
+          jq -s add "$RUNNER_TEMP"/files/*.json > "$RUNNER_TEMP/linux.json"
+          rm "$RUNNER_TEMP"/files/*.json
+
+      # Never the latest release: install.sh takes rv itself from that one.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.name.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # vmlinux-<linux>-<build> <kata release>
+          read -r member kata < <(awk -F'\t' '$1 == "x86_64" && $2 == "kernel" { split($5, url, "/"); print $4, url[8] }' \
+            Packages/rv-microvm/image/linux-assets.tsv)
+          linux=${member#vmlinux-}
+          linux=${linux%%-*}
+          {
+            echo "Files an rv box on Linux boots. rv downloads them by itself; there is nothing to install here."
+            if [ -z "$ADDON" ]; then
+              echo
+              echo "The guest kernel is Linux $linux as Kata Containers $kata builds it, under the GPL version 2. Its source:"
+              echo
+              echo "- https://cdn.kernel.org/pub/linux/kernel/v${linux%%.*}.x/linux-$linux.tar.xz"
+              echo "- https://github.com/kata-containers/kata-containers/tree/$kata/tools/packaging/kernel (configuration and patches)"
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --latest=false --target "$GITHUB_SHA" --title "$TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP"/files/*
+
+      - name: Read the files back
+        run: |
+          set -euo pipefail
+          jq -r '.. | objects | select(has("url")) | "\(.sha256) \(.url)"' "$RUNNER_TEMP/linux.json" |
+            while read -r sha url; do
+              got=$(curl -fsSL --retry 5 --proto '=https' "$url" | sha256sum | cut -d' ' -f1)
+              [ "$got" = "$sha" ] || { echo "::error::$url reads back as $got"; exit 1; }
+            done
+
+      - name: Summary
+        run: |
+          {
+            echo "Pin this under \`linux\` in \`Packages/rv-microvm/image/agent-image.json\`${ADDON:+, in the $ADDON add-on,}"
+            echo "and in \`BoxAgentImage.current\`:"
+            echo
+            echo '```json'
+            cat "$RUNNER_TEMP/linux.json"
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

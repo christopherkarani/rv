@@ -1,5 +1,6 @@
 import Foundation
 import RVIsolation
+import RVPresentation
 import Testing
 @testable import RVCLI
 @testable import RVSecrets
@@ -292,16 +293,19 @@ struct LoginCommandTests {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
         let environment = fixture.environment()
-        let folder = BoxClaudeLoginHost.folder(configDirectory: fixture.directory)
-        #expect(folder == fixture.directory.path + "/microvm/claude-login")
-        #expect(try BoxClaudeLoginHost.logout(environment: environment).get() == "No Claude login was in rv's boxes.\n")
+        let folder = fixture.directory.path + "/microvm/claude-login"
+        func logout() throws -> String {
+            try BoxClaudeLoginHost.logout(environment: environment).get()
+        }
+        let signIn = BoxClaudeLoginHost.signIn(configDirectory: fixture.directory)
+        #expect(try logout() == "No Claude login was in rv's boxes.\n")
 
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         // Unreadable: rv must not need to open it to remove it.
         let file = folder + "/.credentials.json"
         #expect(FileManager.default.createFile(atPath: file, contents: Data(#"{"claudeAiOauth":{}}"#.utf8)))
         chmod(file, 0o000)
-        #expect(BoxClaudeLoginHost.hasLogin(configDirectory: fixture.directory))
+        #expect(signIn.isSignedIn)
         // A token an earlier rv kept, written the way `login connect` did.
         _ = try SecretsRun.set(
             name: "CLAUDE_CODE_OAUTH_TOKEN", value: Data(("sk-ant-oat01-" + String(repeating: "q", count: 40)).utf8),
@@ -311,12 +315,12 @@ struct LoginCommandTests {
             agents: [], description: "Claude Code (subscription) login (signed in with claude setup-token)",
             environment: environment).get()
 
-        let said = try BoxClaudeLoginHost.logout(environment: environment).get()
+        let said = try logout()
         #expect(said.contains("Signed out of Claude in every box"))
         #expect(said.contains("Removed the Claude token an earlier rv kept."))
         #expect(FileManager.default.fileExists(atPath: file) == false)
         #expect(FileManager.default.fileExists(atPath: folder), "the folder stays; only the login goes")
-        #expect(BoxClaudeLoginHost.hasLogin(configDirectory: fixture.directory) == false)
+        #expect(signIn.isSignedIn == false)
         #expect(try SecretsRun.configuration(environment).get().secret(named: "CLAUDE_CODE_OAUTH_TOKEN") == nil)
     }
 
@@ -338,18 +342,21 @@ struct LoginCommandTests {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
         let config = fixture.directory
-        #expect(BoxClaudeLoginHost.hint(agent: .claude, wall: .linux, configDirectory: config) == BoxClaudeLoginHost.signInHint)
-        #expect(BoxClaudeLoginHost.hint(agent: .claude, wall: .cage, configDirectory: config) == nil)
-        #expect(BoxClaudeLoginHost.hint(agent: .codex, wall: .linux, configDirectory: config) == nil)
-        #expect(BoxClaudeLoginHost.hint(agent: nil, wall: .linux, configDirectory: config) == nil)
-        let folder = BoxClaudeLoginHost.folder(configDirectory: config)
+        func hint(_ agent: BoxAgentLogin?, _ wall: BoxWall) -> String? {
+            BoxClaudeLoginHost.hint(agent: agent, wall: wall, configDirectory: config)
+        }
+        #expect(hint(.claude, .linux) == ClaudeSignInWords.hint)
+        #expect(hint(.claude, .cage) == nil)
+        #expect(hint(.codex, .linux) == nil)
+        #expect(hint(nil, .linux) == nil)
+        let folder = config.path + "/microvm/claude-login"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         // A link is not Claude's login.
         try FileManager.default.createSymbolicLink(atPath: folder + "/.credentials.json", withDestinationPath: "/etc/hosts")
-        #expect(BoxClaudeLoginHost.hint(agent: .claude, wall: .linux, configDirectory: config) != nil)
+        #expect(hint(.claude, .linux) != nil)
         try FileManager.default.removeItem(atPath: folder + "/.credentials.json")
         #expect(FileManager.default.createFile(atPath: folder + "/.credentials.json", contents: Data("{}".utf8)))
-        #expect(BoxClaudeLoginHost.hint(agent: .claude, wall: .linux, configDirectory: config) == nil)
+        #expect(hint(.claude, .linux) == nil)
     }
 
     @Test func firstBoxRunOffersTheSignInOnlyWhenNoLoginIsHeld() throws {

@@ -195,11 +195,20 @@ package enum BoxSeatLanes {
     /// loopback, forwarded to its slot's socket. Nil for an unknown lane,
     /// too many ports or a port out of range.
     package static func relayArguments(relayPath: String, socketDirectory: String, lane: Int, ports: [Int]) -> [String]? {
+        relayArguments(relayPath: relayPath, lane: lane, ports: ports) { slot in
+            guestSocket(socketDirectory: socketDirectory, lane: lane, slot: slot)
+        }
+    }
+
+    /// The same with the way out of the guest that `end` names for a slot.
+    package static func relayArguments(
+        relayPath: String, lane: Int, ports: [Int], end: (_ slot: Int) -> String
+    ) -> [String]? {
         guard (0..<lanes).contains(lane), ports.count <= portsPerLane, ports.allSatisfy(BoxPortGrants.isPort),
             Set(ports).count == ports.count
         else { return nil }
         return [relayPath] + ports.enumerated().map { slot, port in
-            "\(port)=\(guestSocket(socketDirectory: socketDirectory, lane: lane, slot: slot))"
+            "\(port)=\(end(slot))"
         }
     }
 }

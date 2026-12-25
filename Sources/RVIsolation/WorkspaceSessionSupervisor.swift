@@ -2155,11 +2155,11 @@ final class WorkspaceSessionSupervisor: Sendable {
                 hookHost: child.live.session.host?.rawValue,
                 running: child.watchFinished == false && exited == false,
                 terminal: terminal,
-                rows: terminal ? window?.rows : nil,
-                columns: terminal ? window?.columns : nil,
+                rows: terminal ? window?.rows : nil, columns: terminal ? window?.columns : nil,
                 inputOwner: child.live.pty?.hasInputOwner ?? false,
                 backend: child.live.session.backend, subscribed: child.live.pty?.hasSubscribers ?? false,
-                left: child.live.pty?.wasLeft ?? false, unattended: child.live.pty?.neverAttached ?? false
+                established: child.live.isEstablished, left: child.live.pty?.wasLeft ?? false,
+                unattended: child.live.pty?.neverAttached ?? false
             )
         }
         .sorted { $0.id.uuidString < $1.id.uuidString }

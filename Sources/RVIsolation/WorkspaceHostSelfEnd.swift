@@ -119,6 +119,18 @@ enum WorkspaceHostSelfEnd {
         return now - since >= landGrace ? .land : .wait
     }
 
+    /// The runtimes whose rv attached and let go.
+    static func left(among facts: [WorkspaceRuntimeFact]) -> [UUID] {
+        facts.filter { $0.running && $0.backend == .microvm && $0.left }.map(\.id)
+    }
+
+    /// The runtimes no rv has attached to yet. One whose VM is still coming
+    /// up is not among them: whoever started it attaches once it runs, and
+    /// a boot can take longer than any grace here.
+    static func unattended(among facts: [WorkspaceRuntimeFact]) -> [UUID] {
+        facts.filter { $0.running && $0.backend == .microvm && $0.established && $0.unattended }.map(\.id)
+    }
+
     static func watch(_ server: WorkspaceHostServer) {
         guard let configDirectory = server.supervisor.boxConfigDirectory else { return }
         let thread = Thread { run(server, configDirectory: configDirectory) }
@@ -138,8 +150,7 @@ enum WorkspaceHostSelfEnd {
             let look = Look(
                 everRan: facts.isEmpty == false,
                 running: facts.filter(\.running).count,
-                left: facts.filter { $0.running && $0.backend == .microvm && $0.left }.map(\.id),
-                unattended: facts.filter { $0.running && $0.backend == .microvm && $0.unattended }.map(\.id),
+                left: left(among: facts), unattended: unattended(among: facts),
                 detachedSeats: seats.filter(\.detached).count,
                 connections: server.registry.withLock { $0.connections.count },
                 accepting: supervisor.snapshot.phase.acceptsRuntime,

@@ -9,7 +9,7 @@ import Glibc
 /// only `Reads.live` touches the machine:
 ///
 /// - KVM: `/dev/kvm` opened read-write (what Firecracker needs);
-/// - Firecracker: the first executable `firecracker` on PATH;
+/// - the micro-VM: `rv-microvm` beside this program;
 /// - Landlock and seccomp: `rv-isolation-exec --landlock-abi`, which
 ///   asks the kernel (`landlock_create_ruleset` with
 ///   `LANDLOCK_CREATE_RULESET_VERSION`); never inferred from `uname -r`;
@@ -22,22 +22,22 @@ public enum LinuxHostProbe {
         public let file: @Sendable (String) -> String?
         /// What opening `/dev/kvm` read-write did.
         public var openKVM: @Sendable () -> LinuxHostFacts.KVM
-        /// Whether a path is an executable file.
-        public var isExecutable: @Sendable (String) -> Bool
+        /// `rv-microvm` beside rv, or nil.
+        public var microVMHelper: @Sendable () -> String? = { nil }
         /// `rv-isolation-exec --landlock-abi`'s output, or nil when the
         /// helper is missing or failed.
         public let landlockReport: @Sendable () -> String?
         /// Whether a caged `/bin/true` with a connector ran (the
         /// connector's own check passed).
         public var connectorRuns: @Sendable () -> Bool = { true }
-        public var path: String
     }
 
     public static func facts(_ reads: Reads) -> LinuxHostFacts {
         let report = parseLandlockReport(reads.landlockReport())
         return LinuxHostFacts(
             kvm: reads.openKVM(),
-            firecracker: firecracker(path: reads.path, isExecutable: reads.isExecutable),
+            microVMHelper: reads.microVMHelper(),
+            architecture: architecture,
             landlockABI: report?.abi,
             socketFilter: report?.socketFilter ?? false,
             // Only asked where the cage could otherwise run.
@@ -77,12 +77,12 @@ public enum LinuxHostProbe {
         return maxUserNamespaces == nil ? .disabled : .available
     }
 
-    public static func firecracker(path: String, isExecutable: (String) -> Bool) -> String? {
-        for directory in path.split(separator: ":") where directory.hasPrefix("/") {
-            let candidate = String(directory) + (directory.hasSuffix("/") ? "firecracker" : "/firecracker")
-            if isExecutable(candidate) { return candidate }
-        }
-        return nil
+    static var architecture: String {
+        #if arch(arm64)
+        "aarch64"
+        #else
+        "x86_64"
+        #endif
     }
 
     static func trimmed(_ text: String) -> String {
@@ -93,10 +93,7 @@ public enum LinuxHostProbe {
 #if os(Linux)
 extension LinuxHostProbe.Reads {
     /// This machine. `helper` is `rv-isolation-exec` beside rv, or nil.
-    package static func live(
-        helper: String? = SecretRunLauncher.path(),
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> LinuxHostProbe.Reads {
+    package static func live(helper: String? = SecretRunLauncher.path()) -> LinuxHostProbe.Reads {
         LinuxHostProbe.Reads(
             file: { path in
                 guard let data = FileManager.default.contents(atPath: path), data.count < 4096 else { return nil }
@@ -110,10 +107,7 @@ extension LinuxHostProbe.Reads {
                 }
                 return errno == ENOENT || errno == ENXIO || errno == ENODEV ? .absent : .notPermitted
             },
-            isExecutable: { path in
-                var info = stat()
-                return stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && access(path, X_OK) == 0
-            },
+            microVMHelper: { SecretRunLauncher.path(named: MicroVMHelper.executableName) },
             landlockReport: {
                 guard let helper,
                     let outcome = BoundedProcess.run(
@@ -133,8 +127,7 @@ extension LinuxHostProbe.Reads {
                 let outcome = BoundedProcess.run(
                     helper, arguments, environment: [:], timeout: 10, workingDirectory: "/")
                 return outcome?.status == 0
-            },
-            path: environment["PATH"] ?? "/usr/local/bin:/usr/bin:/bin"
+            }
         )
     }
 }

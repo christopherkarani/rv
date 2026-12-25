@@ -156,7 +156,9 @@ struct WorkspaceRuntimeFact: Sendable, Equatable {
     var terminal: Bool
     var rows: Int?, columns: Int?
     var inputOwner: Bool
-    var backend: RuntimeIsolationBackend? = nil, subscribed = false, left = false, unattended = false  // WorkspaceHostSelfEnd reads these
+    var backend: RuntimeIsolationBackend? = nil, subscribed = false
+    /// Its command runs; its rv attached once and let go; no rv attached yet.
+    var established = false, left = false, unattended = false
 }
 
 struct WorkspaceOwnerCredential: Sendable, Equatable {

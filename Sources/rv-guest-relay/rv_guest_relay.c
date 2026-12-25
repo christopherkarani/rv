@@ -24,6 +24,23 @@
  * a port number joins the connection to guest 127.0.0.1:<port> (::1 when
  * that refuses). Anything else, or a connect nobody answers, closes.
  *
+ * A Firecracker VM shares no unix sockets with its host, only vsock. There
+ * `vsock:<port>` stands wherever a unix socket path does above: the relay
+ * connects to that port of the host, or listens on it in the guest and
+ * answers the host alone. At most one more argument, outside the limit too,
+ * gives other programs in the guest a unix socket that leads to the host:
+ *
+ *                  [sock:<absolute unix socket path>=vsock:<port>]
+ *
+ * Firecracker turns a host that stops sending into one that hung up, never
+ * tells the host that the guest stopped, and drops what is on its way to a
+ * slow host two seconds after the guest closes. So bytes on vsock travel in
+ * frames: a 4-byte big-endian length, at most RV_FRAME_MAX, then that many
+ * bytes. Length 0 means this side sends nothing more. A connection that
+ * closes without it was cut off. The guest closes after the host has.
+ * `framed:<absolute unix socket path>` is the same on a unix socket, for
+ * tests/run.sh.
+ *
  * It is the container's init process. With no pairs it only idles, so a
  * launch without relayed services still has a long-lived init.
  *
@@ -41,7 +58,18 @@
  * `npm test` and every child it started, not only the first process. Exits
  * with the command's status (128+n when a signal ended it).
  *
- * Prints "ready\n" on stdout once every listener is bound. Setup failures
+ *   rv-guest-relay --share <user> <absolute folder> <endpoint>
+ *
+ * Fourth role, under Firecracker, which has no virtiofs: mount a folder of
+ * the host at <absolute folder>, for <user>. The guest's kernel speaks FUSE,
+ * and this carries its messages to rv on the host (`FolderShare`), which
+ * answers them; it reads none of them. The connection starts with the
+ * user's and the group's number, 4 bytes little-endian each. FUSE messages
+ * begin with their own length, so there are no frames on this one, and it
+ * lasts as long as the VM.
+ *
+ * Prints "ready\n" on stdout once every listener is bound, or the folder
+ * answers. Setup failures
  * exit 1 before "ready". Not an SPM target: built statically for Linux by
  * Scripts/build-guest-relay.sh and natively by tests/run.sh.
  */
@@ -66,26 +94,108 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <linux/vm_sockets.h>
+#include <pwd.h>
+#include <sys/mount.h>
+#endif
 
 #define RV_RELAY_MAX_PAIRS 8
 #define RV_RELAY_BUFFER 65536
+#define RV_FRAME_HEADER 4
+#define RV_FRAME_MAX 32768
 
-struct relay_pair {
-    int port;
+/* The end of a relay that leads out of the guest. */
+struct endpoint {
     char path[sizeof(((struct sockaddr_un *)0)->sun_path)];
-    int listener;
-    /* 1 for a pub: pair: listen on the unix socket, connect to the port. */
-    int publish;
+    /* The port instead of a path, which is then empty. */
+    unsigned int vsock;
+    int framed;
 };
 
+enum relay_kind {
+    /* Listen on guest loopback, connect to the endpoint. */
+    RELAY_LOOPBACK,
+    /* pub: listen on the endpoint, connect to guest loopback. */
+    RELAY_PUBLISH,
+    /* sock: listen on a unix socket, connect to the endpoint. */
+    RELAY_SOCKET,
+    /* fwd: listen on the endpoint, connect where each connection says. */
+    RELAY_FORWARD
+};
+
+struct relay_pair {
+    enum relay_kind kind;
+    /* The loopback port; 0 where there is none. */
+    int port;
+    struct endpoint end;
+    /* sock: where the guest's programs connect. */
+    struct endpoint local;
+    int listener;
+};
+
+static int parse_path(const char *path, struct endpoint *end) {
+    size_t length = strlen(path);
+    if (path[0] != '/' || length >= sizeof(end->path)) {
+        return -1;
+    }
+    memcpy(end->path, path, length + 1);
+    return 0;
+}
+
+static int parse_endpoint(const char *text, struct endpoint *end) {
+    memset(end, 0, sizeof(*end));
+    if (strncmp(text, "framed:", 7) == 0) {
+        end->framed = 1;
+        return parse_path(text + 7, end);
+    }
+#ifdef __linux__
+    if (strncmp(text, "vsock:", 6) == 0) {
+        char *rest = NULL;
+        errno = 0;
+        unsigned long port = strtoul(text + 6, &rest, 10);
+        if (errno != 0 || text[6] < '1' || text[6] > '9' || *rest != '\0' || port >= VMADDR_PORT_ANY) {
+            return -1;
+        }
+        end->framed = 1;
+        end->vsock = (unsigned int)port;
+        return 0;
+    }
+#endif
+    return parse_path(text, end);
+}
+
+static int same_endpoint(const struct endpoint *a, const struct endpoint *b) {
+    return a->vsock == b->vsock && strcmp(a->path, b->path) == 0;
+}
+
 static int parse_pair(const char *argument, struct relay_pair *pair) {
-    int publish = 0;
-    if (strncmp(argument, "pub:", 4) == 0) {
-        publish = 1;
-        argument += 4;
+    memset(pair, 0, sizeof(*pair));
+    pair->listener = -1;
+    if (strncmp(argument, "fwd=", 4) == 0) {
+        pair->kind = RELAY_FORWARD;
+        return parse_endpoint(argument + 4, &pair->end);
     }
     const char *equals = strchr(argument, '=');
-    if (equals == NULL || equals == argument) {
+    if (equals == NULL) {
+        return -1;
+    }
+    if (strncmp(argument, "sock:", 5) == 0) {
+        char path[sizeof(pair->local.path)];
+        size_t length = (size_t)(equals - argument) - 5;
+        if (length >= sizeof(path)) {
+            return -1;
+        }
+        memcpy(path, argument + 5, length);
+        path[length] = '\0';
+        pair->kind = RELAY_SOCKET;
+        return parse_path(path, &pair->local) != 0 ? -1 : parse_endpoint(equals + 1, &pair->end);
+    }
+    if (strncmp(argument, "pub:", 4) == 0) {
+        pair->kind = RELAY_PUBLISH;
+        argument += 4;
+    }
+    if (equals == argument) {
         return -1;
     }
     char *end = NULL;
@@ -94,16 +204,8 @@ static int parse_pair(const char *argument, struct relay_pair *pair) {
     if (errno != 0 || end != equals || port < 1 || port > 65535) {
         return -1;
     }
-    const char *path = equals + 1;
-    size_t length = strlen(path);
-    if (path[0] != '/' || length >= sizeof(pair->path)) {
-        return -1;
-    }
     pair->port = (int)port;
-    memcpy(pair->path, path, length + 1);
-    pair->listener = -1;
-    pair->publish = publish;
-    return 0;
+    return parse_endpoint(equals + 1, &pair->end);
 }
 
 static int bind_loopback(int port) {
@@ -128,7 +230,7 @@ static int bind_loopback(int port) {
 }
 
 /* Listens on a fresh unix socket at `path`, replacing a stale one. */
-static int bind_unix(const char *path) {
+static int bind_unix(const char *path, mode_t mode) {
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) {
         return -1;
@@ -138,7 +240,7 @@ static int bind_unix(const char *path) {
     address.sun_family = AF_UNIX;
     memcpy(address.sun_path, path, strlen(path) + 1);
     (void)unlink(path);
-    if (bind(fd, (struct sockaddr *)&address, sizeof(address)) != 0 || chmod(path, 0600) != 0 ||
+    if (bind(fd, (struct sockaddr *)&address, sizeof(address)) != 0 || chmod(path, mode) != 0 ||
         listen(fd, 64) != 0) {
         close(fd);
         return -1;
@@ -180,6 +282,64 @@ static int connect_unix(const char *path) {
     return fd;
 }
 
+#ifdef __linux__
+static int vsock_socket(unsigned int cid, unsigned int port, struct sockaddr_vm *address) {
+    memset(address, 0, sizeof(*address));
+    address->svm_family = AF_VSOCK;
+    address->svm_cid = cid;
+    address->svm_port = port;
+    return socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);
+}
+#endif
+
+static int listen_on(const struct endpoint *end) {
+#ifdef __linux__
+    if (end->vsock != 0) {
+        struct sockaddr_vm address;
+        int fd = vsock_socket(VMADDR_CID_ANY, end->vsock, &address);
+        if (fd >= 0 && (bind(fd, (struct sockaddr *)&address, sizeof(address)) != 0 || listen(fd, 64) != 0)) {
+            close(fd);
+            fd = -1;
+        }
+        return fd;
+    }
+#endif
+    return bind_unix(end->path, 0600);
+}
+
+static int connect_to(const struct endpoint *end) {
+#ifdef __linux__
+    if (end->vsock != 0) {
+        struct sockaddr_vm address;
+        int fd = vsock_socket(VMADDR_CID_HOST, end->vsock, &address);
+        if (fd >= 0 && connect(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
+            close(fd);
+            fd = -1;
+        }
+        return fd;
+    }
+#endif
+    return connect_unix(end->path);
+}
+
+/* The next connection, or -1. On vsock only the host is answered: any
+ * program in the guest can connect there too. */
+static int accept_from(const struct relay_pair *pair) {
+#ifdef __linux__
+    if ((pair->kind == RELAY_PUBLISH || pair->kind == RELAY_FORWARD) && pair->end.vsock != 0) {
+        struct sockaddr_vm peer;
+        socklen_t length = sizeof(peer);
+        int client = accept(pair->listener, (struct sockaddr *)&peer, &length);
+        if (client >= 0 && (length != sizeof(peer) || peer.svm_cid != VMADDR_CID_HOST)) {
+            close(client);
+            client = -1;
+        }
+        return client;
+    }
+#endif
+    return accept(pair->listener, NULL, NULL);
+}
+
 static int write_all(int fd, const char *buffer, ssize_t length) {
     while (length > 0) {
         ssize_t written = write(fd, buffer, (size_t)length);
@@ -203,6 +363,13 @@ static int write_all(int fd, const char *buffer, ssize_t length) {
 struct direction {
     int from;
     int to;
+    /* Whether `from` sends frames, and whether `to` wants them. */
+    int unframes;
+    int frames;
+    unsigned char header[RV_FRAME_HEADER];
+    size_t header_read;
+    /* What is still to come of the frame being read. */
+    size_t frame_left;
     char buffer[RV_RELAY_BUFFER];
     size_t start;
     size_t end;
@@ -210,13 +377,67 @@ struct direction {
     int done;
 };
 
-static void direction_init(struct direction *d, int from, int to) {
+static void direction_init(struct direction *d, int from, int unframes, int to, int frames) {
+    memset(d, 0, sizeof(*d));
     d->from = from;
     d->to = to;
+    d->unframes = unframes;
+    d->frames = frames;
+}
+
+/* Returns -1 unless reading again later may still work. */
+static int read_failed(void) { return errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK ? 0 : -1; }
+
+/* The length in front of the next frame. */
+static int read_header(struct direction *d) {
+    ssize_t got = read(d->from, d->header + d->header_read, sizeof(d->header) - d->header_read);
+    if (got <= 0) {
+        return got == 0 ? -1 : read_failed();
+    }
+    d->header_read += (size_t)got;
+    if (d->header_read < sizeof(d->header)) {
+        return 0;
+    }
+    d->header_read = 0;
+    d->frame_left = ((size_t)d->header[0] << 24) | ((size_t)d->header[1] << 16) | ((size_t)d->header[2] << 8) |
+                    d->header[3];
+    d->eof = d->frame_left == 0;
+    return d->frame_left > RV_FRAME_MAX ? -1 : 0;
+}
+
+/* Fills the empty buffer with what may go to `to` as it is. Returns -1 when
+ * `from` broke off. */
+static int direction_fill(struct direction *d) {
+    if (d->unframes && d->frame_left == 0) {
+        return read_header(d);
+    }
+    size_t space = sizeof(d->buffer);
+    size_t front = 0;
+    if (d->unframes && d->frame_left < space) {
+        space = d->frame_left;
+    } else if (d->frames) {
+        /* The header too: QEMU's vsock device, which Scripts/ can boot a
+         * box with, loses what is written past 32 KB at once. */
+        front = RV_FRAME_HEADER;
+        space = RV_FRAME_MAX - RV_FRAME_HEADER;
+    }
+    ssize_t got = read(d->from, d->buffer + front, space);
+    if (got < 0 || (got == 0 && d->unframes)) {
+        return got == 0 ? -1 : read_failed();
+    }
+    d->eof = got == 0;
     d->start = 0;
-    d->end = 0;
-    d->eof = 0;
-    d->done = 0;
+    d->end = front + (size_t)got;
+    if (d->unframes) {
+        d->frame_left -= (size_t)got;
+    }
+    if (d->frames) {
+        d->buffer[0] = (char)((size_t)got >> 24);
+        d->buffer[1] = (char)((size_t)got >> 16);
+        d->buffer[2] = (char)((size_t)got >> 8);
+        d->buffer[3] = (char)got;
+    }
+    return 0;
 }
 
 /* Returns -1 when the connection must be torn down. */
@@ -224,16 +445,9 @@ static int direction_step(struct direction *d, short from_events, short to_event
     if (d->done) {
         return 0;
     }
-    if (d->start == d->end && d->eof == 0 && (from_events & (POLLIN | POLLHUP | POLLERR)) != 0) {
-        ssize_t got = read(d->from, d->buffer, sizeof(d->buffer));
-        if (got > 0) {
-            d->start = 0;
-            d->end = (size_t)got;
-        } else if (got == 0) {
-            d->eof = 1;
-        } else if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
-            return -1;
-        }
+    if (d->start == d->end && d->eof == 0 && (from_events & (POLLIN | POLLHUP | POLLERR)) != 0 &&
+        direction_fill(d) != 0) {
+        return -1;
     }
     if (d->start < d->end && (to_events & (POLLOUT | POLLERR | POLLHUP)) != 0) {
         ssize_t sent = write(d->to, d->buffer + d->start, d->end - d->start);
@@ -244,7 +458,10 @@ static int direction_step(struct direction *d, short from_events, short to_event
         }
     }
     if (d->eof && d->start == d->end) {
-        (void)shutdown(d->to, SHUT_WR);
+        /* A framed end was told with the empty frame. */
+        if (d->frames == 0) {
+            (void)shutdown(d->to, SHUT_WR);
+        }
         d->done = 1;
     }
     return 0;
@@ -258,46 +475,73 @@ static short direction_write_events(const struct direction *d) {
     return (d->done == 0 && d->start < d->end) ? POLLOUT : 0;
 }
 
-/* Copy both directions until both reach EOF or either side fails. */
-static void splice_pair(int a, int b) {
+/* Waits for the peer to close, whatever it still sends. */
+static void wait_for_close(int fd) {
+    char rest[256];
+    for (;;) {
+        struct pollfd wait = {fd, POLLIN, 0};
+        if (poll(&wait, 1, -1) < 0 && errno != EINTR) {
+            return;
+        }
+        ssize_t got = read(fd, rest, sizeof(rest));
+        if (got == 0 || (got < 0 && read_failed() != 0)) {
+            return;
+        }
+    }
+}
+
+/* Copies both directions until both reach EOF. Returns -1 when either side
+ * broke off before that. `b_framed`: b's end speaks frames; a's never does. */
+static int splice_pair(int a, int b, int b_framed) {
     static struct direction up;
     static struct direction down;
     if (fcntl(a, F_SETFL, fcntl(a, F_GETFL) | O_NONBLOCK) != 0 ||
         fcntl(b, F_SETFL, fcntl(b, F_GETFL) | O_NONBLOCK) != 0) {
-        return;
+        return -1;
     }
-    direction_init(&up, a, b);
-    direction_init(&down, b, a);
+    direction_init(&up, a, 0, b, b_framed);
+    direction_init(&down, b, b_framed, a, 0);
     while (up.done == 0 || down.done == 0) {
         struct pollfd fds[2];
-        fds[0].fd = a;
         fds[0].events = (short)(direction_read_events(&up) | direction_write_events(&down));
-        fds[1].fd = b;
         fds[1].events = (short)(direction_read_events(&down) | direction_write_events(&up));
+        /* A host that said its end has only its close left to send. */
+        const int only_close = b_framed && down.eof;
+        if (only_close) {
+            fds[1].events |= POLLIN;
+        }
+        /* A closed end this waits for nothing from would end every poll. */
+        fds[0].fd = fds[0].events == 0 ? -1 : a;
+        fds[1].fd = fds[1].events == 0 ? -1 : b;
         fds[0].revents = 0;
         fds[1].revents = 0;
         if (poll(fds, 2, -1) < 0) {
             if (errno == EINTR) {
                 continue;
             }
-            return;
+            return -1;
+        }
+        if (only_close && (fds[1].revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
+            return -1;
         }
         if (direction_step(&up, fds[0].revents, fds[1].revents) != 0 ||
             direction_step(&down, fds[1].revents, fds[0].revents) != 0) {
-            return;
+            return -1;
         }
     }
+    if (b_framed) {
+        wait_for_close(b);
+    }
+    return 0;
 }
 
-static void serve_connection(int client, const struct relay_pair *pair) {
-    int upstream = pair->publish ? connect_loopback(pair->port) : connect_unix(pair->path);
-    if (upstream < 0) {
-        close(client);
-        _exit(0);
+/* Joins a connection in the guest to one that leads out of it. */
+static void __attribute__((noreturn)) join(int inside, int outside, int framed) {
+    if (inside >= 0 && outside >= 0 && splice_pair(inside, outside, framed) != 0) {
+        /* A reset, so that what was cut off does not look complete. */
+        struct linger reset = {1, 0};
+        (void)setsockopt(inside, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset));
     }
-    splice_pair(client, upstream);
-    close(upstream);
-    close(client);
     _exit(0);
 }
 
@@ -358,8 +602,28 @@ static void copy_file_to(const char *path, int to) {
     close(fd);
 }
 
+/* The plain end of a framed connection: another process copies between. */
+static int unframed(int framed) {
+    int ends[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, ends) != 0) {
+        return -1;
+    }
+    pid_t child = fork();
+    if (child == 0) {
+        close(ends[0]);
+        join(ends[1], framed, 1);
+    }
+    close(ends[1]);
+    close(framed);
+    if (child < 0) {
+        close(ends[0]);
+        return -1;
+    }
+    return ends[0];
+}
+
 /* One connection on the fwd= socket (child process). */
-static void serve_forward(int client) {
+static void __attribute__((noreturn)) serve_forward(int client) {
     struct timeval wait = {5, 0};
     (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
     char line[16];
@@ -387,14 +651,24 @@ static void serve_forward(int client) {
     if (upstream < 0) {
         upstream = connect_loopback6((int)port);
     }
-    if (upstream < 0) {
-        close(client);
+    join(upstream, client, 0);
+}
+
+static void __attribute__((noreturn)) serve(int client, const struct relay_pair *pair) {
+    switch (pair->kind) {
+    case RELAY_LOOPBACK:
+    case RELAY_SOCKET:
+        join(client, connect_to(&pair->end), pair->end.framed);
+    case RELAY_PUBLISH:
+        join(connect_loopback(pair->port), client, pair->end.framed);
+    case RELAY_FORWARD:
+        break;
+    }
+    int plain = pair->end.framed ? unframed(client) : client;
+    if (plain < 0) {
         _exit(0);
     }
-    splice_pair(client, upstream);
-    close(upstream);
-    close(client);
-    _exit(0);
+    serve_forward(plain);
 }
 
 static int exec_when_sized(int argc, char **argv) {
@@ -490,102 +764,210 @@ static int exec_in_group(int argc, char **argv) {
     return 1;
 }
 
+#ifdef __linux__
+/* The longest FUSE message either way: `FuseWire.maximumMessage`. The kernel
+ * hands out no message that is longer than the buffer it reads into, and
+ * refuses one that is too short for a write of `FuseWire.maximumData`. */
+#define RV_SHARE_DATA_MAX 16384
+#define RV_SHARE_MESSAGE_MAX (40 + 40 + RV_SHARE_DATA_MAX)
+
+/* The kernel's requests, one whole message a read, to the host. */
+static void share_requests(int kernel, int host) {
+    static char message[RV_SHARE_MESSAGE_MAX];
+    for (;;) {
+        ssize_t got = read(kernel, message, sizeof(message));
+        /* ENOENT: the program that asked was stopped meanwhile. */
+        if (got < 0 && (errno == EINTR || errno == EAGAIN || errno == ENOENT)) {
+            continue;
+        }
+        if (got <= 0 || write_all(host, message, got) != 0) {
+            return;
+        }
+    }
+}
+
+static int read_exactly(int fd, char *buffer, size_t length) {
+    while (length > 0) {
+        ssize_t got = read(fd, buffer, length);
+        if (got < 0 && errno == EINTR) {
+            continue;
+        }
+        if (got <= 0) {
+            return -1;
+        }
+        buffer += got;
+        length -= (size_t)got;
+    }
+    return 0;
+}
+
+/* The host's answers, one whole message a write, to the kernel. */
+static void share_answers(int host, int kernel) {
+    static char message[RV_SHARE_MESSAGE_MAX];
+    for (;;) {
+        unsigned int length;
+        if (read_exactly(host, message, sizeof(length)) != 0) {
+            return;
+        }
+        memcpy(&length, message, sizeof(length));
+        if (length < sizeof(length) || length > sizeof(message) ||
+            read_exactly(host, message + sizeof(length), length - sizeof(length)) != 0) {
+            return;
+        }
+        ssize_t wrote;
+        do {
+            wrote = write(kernel, message, length);
+        } while (wrote < 0 && errno == EINTR);
+        /* ENOENT, as above. */
+        if (wrote != (ssize_t)length && errno != ENOENT) {
+            return;
+        }
+    }
+}
+
+static int share_failed(const char *what) {
+    fprintf(stderr, "rv-guest-relay: cannot share %s: %s\n", what, strerror(errno));
+    return 1;
+}
+
+static int share(int argc, char **argv) {
+    struct endpoint end;
+    if (argc != 3 || argv[1][0] != '/' || parse_endpoint(argv[2], &end) != 0) {
+        fprintf(stderr, "usage: rv-guest-relay --share <user> <absolute folder> <endpoint>\n");
+        return 1;
+    }
+    const char *folder = argv[1];
+    const struct passwd *user = getpwnam(argv[0]);
+    if (user == NULL) {
+        return share_failed(argv[0]);
+    }
+    unsigned int owner[2] = {user->pw_uid, user->pw_gid};
+    (void)signal(SIGPIPE, SIG_IGN);
+    int kernel = open("/dev/fuse", O_RDWR | O_CLOEXEC);
+    int host = connect_to(&end);
+    if (kernel < 0 || host < 0 || write_all(host, (const char *)owner, sizeof(owner)) != 0) {
+        return share_failed(folder);
+    }
+    if (mkdir(folder, 0700) != 0 && errno != EEXIST) {
+        return share_failed(folder);
+    }
+    char options[160];
+    (void)snprintf(options, sizeof(options),
+                   "fd=%d,rootmode=40700,user_id=%u,group_id=%u,default_permissions,allow_other,max_read=%d", kernel,
+                   owner[0], owner[1], RV_SHARE_DATA_MAX);
+    if (mount("rv", folder, "fuse", MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_NOATIME, options) != 0) {
+        return share_failed(folder);
+    }
+    pid_t requests = fork();
+    if (requests == 0) {
+        share_requests(kernel, host);
+        /* The other half reads the end of the connection. */
+        (void)shutdown(host, SHUT_RDWR);
+        _exit(0);
+    }
+    pid_t answers = requests < 0 ? -1 : fork();
+    if (answers == 0) {
+        share_answers(host, kernel);
+        /* Nothing answers any more: programs must not wait for it. */
+        (void)umount2(folder, MNT_FORCE | MNT_DETACH);
+        _exit(0);
+    }
+    if (answers < 0) {
+        return share_failed(folder);
+    }
+    close(kernel);
+    close(host);
+    /* Waits for the host's first answers; fails when it gives none. */
+    struct stat info;
+    if (stat(folder, &info) != 0) {
+        return share_failed(folder);
+    }
+    if (write_all(STDOUT_FILENO, "ready\n", 6) != 0) {
+        return 1;
+    }
+    while (waitpid(answers, NULL, 0) < 0 && errno == EINTR) {
+    }
+    fprintf(stderr, "rv-guest-relay: %s is no longer shared\n", folder);
+    return 1;
+}
+#endif
+
 int main(int argc, char **argv) {
+#ifdef __linux__
+    if (argc >= 2 && strcmp(argv[1], "--share") == 0) {
+        return share(argc - 2, argv + 2);
+    }
+#endif
     if (argc >= 2 && strcmp(argv[1], "--exec-sized") == 0) {
         return exec_when_sized(argc - 2, argv + 2);
     }
     if (argc >= 2 && strcmp(argv[1], "--exec-group") == 0) {
         return exec_in_group(argc - 2, argv + 2);
     }
-    /* The one fwd= socket, pulled out before the pairs are counted. */
-    const char *forward_path = NULL;
-    int kept = 1;
+    /* One fwd= and one sock: beside the counted pairs. */
+    struct relay_pair pairs[RV_RELAY_MAX_PAIRS + 2];
+    int count = 0;
+    int counted[RELAY_FORWARD + 1] = {0};
     for (int i = 1; i < argc; i++) {
-        if (strncmp(argv[i], "fwd=", 4) == 0) {
-            const char *path = argv[i] + 4;
-            if (forward_path != NULL || path[0] != '/' ||
-                strlen(path) >= sizeof(((struct sockaddr_un *)0)->sun_path)) {
-                fprintf(stderr, "rv-guest-relay: invalid relay %s\n", argv[i]);
-                return 1;
-            }
-            forward_path = path;
-            continue;
-        }
-        argv[kept++] = argv[i];
-    }
-    argc = kept;
-    if (argc < 1 || argc - 1 > RV_RELAY_MAX_PAIRS) {
-        fprintf(stderr, "usage: rv-guest-relay [[pub:]<port>=<unix socket path> ...] (at most %d)\n",
-                RV_RELAY_MAX_PAIRS);
-        return 1;
-    }
-    struct relay_pair pairs[RV_RELAY_MAX_PAIRS];
-    int count = argc - 1;
-    for (int i = 0; i < count; i++) {
-        if (parse_pair(argv[i + 1], &pairs[i]) != 0) {
-            fprintf(stderr, "rv-guest-relay: invalid relay %s\n", argv[i + 1]);
+        struct relay_pair pair;
+        if (parse_pair(argv[i], &pair) != 0) {
+            fprintf(stderr, "rv-guest-relay: invalid relay %s\n", argv[i]);
             return 1;
         }
-        for (int j = 0; j < i; j++) {
-            if (pairs[j].port == pairs[i].port || strcmp(pairs[j].path, pairs[i].path) == 0) {
-                fprintf(stderr, "rv-guest-relay: duplicate port %d or socket %s\n", pairs[i].port,
-                        pairs[i].path);
+        counted[pair.kind]++;
+        if (counted[RELAY_LOOPBACK] + counted[RELAY_PUBLISH] > RV_RELAY_MAX_PAIRS ||
+            counted[RELAY_FORWARD] > 1 || counted[RELAY_SOCKET] > 1) {
+            fprintf(stderr,
+                    "usage: rv-guest-relay [[pub:]<port>=<socket> ...] [fwd=<socket>] [sock:<path>=<socket>] "
+                    "(at most %d ports)\n",
+                    RV_RELAY_MAX_PAIRS);
+            return 1;
+        }
+        for (int j = 0; j < count; j++) {
+            if ((pair.port != 0 && pairs[j].port == pair.port) || same_endpoint(&pairs[j].end, &pair.end)) {
+                fprintf(stderr, "rv-guest-relay: duplicate port or socket in %s\n", argv[i]);
                 return 1;
             }
         }
+        pairs[count++] = pair;
     }
     /* Children are not waited for. A peer that closes early is not fatal. */
     signal(SIGCHLD, SIG_IGN);
     signal(SIGPIPE, SIG_IGN);
     for (int i = 0; i < count; i++) {
-        if (pairs[i].publish) {
-            pairs[i].listener = bind_unix(pairs[i].path);
-            if (pairs[i].listener < 0) {
-                fprintf(stderr, "rv-guest-relay: cannot listen on %s: %s\n", pairs[i].path, strerror(errno));
-                return 1;
-            }
-            continue;
+        switch (pairs[i].kind) {
+        case RELAY_LOOPBACK:
+            pairs[i].listener = bind_loopback(pairs[i].port);
+            break;
+        case RELAY_SOCKET:
+            /* The guest's user runs what connects here. */
+            pairs[i].listener = bind_unix(pairs[i].local.path, 0666);
+            break;
+        case RELAY_PUBLISH:
+        case RELAY_FORWARD:
+            pairs[i].listener = listen_on(&pairs[i].end);
+            break;
         }
-        pairs[i].listener = bind_loopback(pairs[i].port);
         if (pairs[i].listener < 0) {
-            fprintf(stderr, "rv-guest-relay: cannot listen on 127.0.0.1:%d: %s\n", pairs[i].port,
-                    strerror(errno));
-            return 1;
-        }
-    }
-    int forward_listener = -1;
-    if (forward_path != NULL) {
-        for (int i = 0; i < count; i++) {
-            if (strcmp(pairs[i].path, forward_path) == 0) {
-                fprintf(stderr, "rv-guest-relay: duplicate socket %s\n", forward_path);
-                return 1;
-            }
-        }
-        forward_listener = bind_unix(forward_path);
-        if (forward_listener < 0) {
-            fprintf(stderr, "rv-guest-relay: cannot listen on %s: %s\n", forward_path, strerror(errno));
+            fprintf(stderr, "rv-guest-relay: cannot listen for %s: %s\n", argv[i + 1], strerror(errno));
             return 1;
         }
     }
     if (write_all(STDOUT_FILENO, "ready\n", 6) != 0) {
         return 1;
     }
-    if (count == 0 && forward_listener < 0) {
+    if (count == 0) {
         for (;;) {
             pause();
         }
     }
-    struct pollfd fds[RV_RELAY_MAX_PAIRS + 1];
+    struct pollfd fds[RV_RELAY_MAX_PAIRS + 2];
     for (int i = 0; i < count; i++) {
         fds[i].fd = pairs[i].listener;
         fds[i].events = POLLIN;
     }
-    /* A negative fd is ignored by poll. */
-    fds[count].fd = forward_listener;
-    fds[count].events = POLLIN;
-    fds[count].revents = 0;
     for (;;) {
-        if (poll(fds, (nfds_t)count + 1, -1) < 0) {
+        if (poll(fds, (nfds_t)count, -1) < 0) {
             if (errno == EINTR) {
                 continue;
             }
@@ -596,7 +978,7 @@ int main(int argc, char **argv) {
             if ((fds[i].revents & POLLIN) == 0) {
                 continue;
             }
-            int client = accept(pairs[i].listener, NULL, NULL);
+            int client = accept_from(&pairs[i]);
             if (client < 0) {
                 continue;
             }
@@ -605,23 +987,9 @@ int main(int argc, char **argv) {
                 for (int j = 0; j < count; j++) {
                     close(pairs[j].listener);
                 }
-                serve_connection(client, &pairs[i]);
+                serve(client, &pairs[i]);
             }
             close(client);
-        }
-        if (forward_listener >= 0 && (fds[count].revents & POLLIN) != 0) {
-            int client = accept(forward_listener, NULL, NULL);
-            if (client >= 0) {
-                pid_t child = fork();
-                if (child == 0) {
-                    for (int j = 0; j < count; j++) {
-                        close(pairs[j].listener);
-                    }
-                    close(forward_listener);
-                    serve_forward(client);
-                }
-                close(client);
-            }
         }
     }
 }
