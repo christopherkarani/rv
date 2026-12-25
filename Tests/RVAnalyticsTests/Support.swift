@@ -7,6 +7,7 @@ import Glibc
 #elseif canImport(Darwin)
 import Darwin
 #endif
+import Synchronization
 import Testing
 @testable import RVAnalytics
 
@@ -85,11 +86,12 @@ struct LoopbackHTTPError: Error, Sendable {}
 /// Loopback HTTP/1.1 listener for sink transport tests. Never leaves 127.0.0.1.
 final class LoopbackHTTPServer: Sendable {
     let port: Int
-    private let listenFD: Int32
+    /// Nil once the accepting thread has closed it.
+    private let listenFD: Mutex<Int32?>
 
     private init(port: Int, listenFD: Int32) {
         self.port = port
-        self.listenFD = listenFD
+        self.listenFD = Mutex(listenFD)
     }
 
     var origin: URL {
@@ -146,12 +148,17 @@ final class LoopbackHTTPServer: Sendable {
                 Self.reply(client: client, statusCode: statusCode)
                 close(client)
             }
+            server.listenFD.withLock { $0 = nil }
+            close(fd)
         }
         return server
     }
 
+    /// Shut down, not closed: the accepting thread closes the descriptor.
+    /// Closed here, the number could be the next test's listener by the time
+    /// that thread accepts again, and it would send this server's status.
     func stop() {
-        close(listenFD)
+        listenFD.withLock { if let fd = $0 { shutdown(fd, Int32(SHUT_RDWR)) } }
     }
 
     private static func reply(client: Int32, statusCode: Int) {
