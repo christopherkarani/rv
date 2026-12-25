@@ -4,10 +4,10 @@
 //   Scripts/test-pi-package.sh          (renders the template, runs these)
 //   node --test Tests/PiPackage/*.test.mjs   (renders it itself)
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -26,10 +26,21 @@ process.env.NO_COLOR = "1";
 
 let counter = 0;
 
+// Every folder the tests make is gone when they end.
+const made = [];
+after(() => {
+  for (const dir of made) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+function tempDir(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
+
 // Writes index.mjs (and rv-context.json when given) into a fresh folder,
 // loads it against a fake pi, and returns the fake.
 async function load({ binary = fakeRv, context, hookTimeoutMs } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "rv-pi-test-"));
+  const dir = tempDir("rv-pi-test-");
   let source = template.split(PLACEHOLDER).join(binary.replace(/\\/g, "\\\\").replace(/"/g, '\\"'));
   if (hookTimeoutMs !== undefined) {
     source = source.replace("const RV_HOOK_TIMEOUT_MS = 15000;", `const RV_HOOK_TIMEOUT_MS = ${hookTimeoutMs};`);
@@ -39,7 +50,7 @@ async function load({ binary = fakeRv, context, hookTimeoutMs } = {}) {
   if (context !== undefined) {
     writeFileSync(join(dir, "rv-context.json"), typeof context === "string" ? context : JSON.stringify(context));
   }
-  const rvDir = mkdtempSync(join(tmpdir(), "rv-pi-fake-"));
+  const rvDir = tempDir("rv-pi-fake-");
   process.env.FAKE_RV_DIR = rvDir;
   const mod = await import(`${pathToFileURL(file).href}?n=${counter++}`);
   const pi = fakePi();
@@ -60,7 +71,9 @@ function fakePi() {
       if (!handlers.has(name)) handlers.set(name, []);
       handlers.get(name).push(fn);
     },
-    registerMessageRenderer() {},
+    registerMessageRenderer(type, fn) {
+      pi.messageRenderer = { type, fn };
+    },
     registerEntryRenderer(type, fn) {
       pi.entryRenderer = { type, fn };
     },
@@ -202,6 +215,11 @@ test("host: an unreadable context file is host mode with the baked binary", asyn
     const pi = await load({ context });
     const result = await pi.emit("tool_call", bash("git reset --hard"), fakeCtx());
     assert.equal(result.block, true, JSON.stringify(context));
+    // Only where the baked rv is absent is the context read at all.
+    const absent = await load({ binary: "/nonexistent/baked", context });
+    const stopped = await absent.emit("tool_call", bash("ls"), fakeCtx());
+    assert.equal(stopped?.block, true, JSON.stringify(context));
+    assert.match(stopped.reason, /not installed at \/nonexistent\/baked/);
   }
 });
 
@@ -325,7 +343,7 @@ test("footer: host shows rv · guarding", async () => {
 });
 
 test("footer: box shows keys, undo turns and the run's tokens and cost", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "rv-pi-turns-"));
+  const dir = tempDir("rv-pi-turns-");
   const pi = await load({
     binary: "/nonexistent/rv",
     context: {
@@ -347,6 +365,9 @@ test("footer: box shows keys, undo turns and the run's tokens and cost", async (
   await pi.emit("message_end", { message: { role: "user" } }, ctx);
   await pi.emit("agent_end", { messages: [] }, ctx);
   assert.equal(ctx.statuses.get("rv"), "rv · box · 2 keys · undo 1 · 1.5k tokens · $0.04");
+  await pi.emit("message_end", { message: { role: "assistant", usage: { totalTokens: 998460, cost: { total: 0 } } } }, ctx);
+  await pi.emit("agent_end", { messages: [] }, ctx);
+  assert.match(ctx.statuses.get("rv"), / · 1\.0M tokens · /);
 });
 
 test("footer: no UI sets no status", async () => {
@@ -371,7 +392,7 @@ function boxContext(dir, extra = {}) {
 }
 
 test("box: agent_end runs turnHook and session_start runs startHook", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "rv-pi-box-"));
+  const dir = tempDir("rv-pi-box-");
   const pi = await load({ binary: "/nonexistent/rv", context: boxContext(dir) });
   const ctx = fakeCtx();
   await pi.emit("session_start", { reason: "startup" }, ctx);
@@ -383,7 +404,7 @@ test("box: agent_end runs turnHook and session_start runs startHook", async () =
 });
 
 test("box: a failing turn hook never blocks the agent; it is logged and noted once", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "rv-pi-box-"));
+  const dir = tempDir("rv-pi-box-");
   const pi = await load({ binary: "/nonexistent/rv", context: boxContext(dir, { turnHook: "echo nope >&2; exit 4" }) });
   const ctx = fakeCtx();
   assert.equal(await pi.emit("agent_end", { messages: [] }, ctx), undefined);
@@ -398,13 +419,13 @@ test("box: a failing turn hook never blocks the agent; it is logged and noted on
 });
 
 test("box: tool calls are not sent to rv (the VM is the wall)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "rv-pi-box-"));
+  const dir = tempDir("rv-pi-box-");
   const pi = await load({ binary: "/nonexistent/rv", context: boxContext(dir) });
   assert.equal(await pi.emit("tool_call", bash("rm -rf ~/.config/rv"), fakeCtx()), undefined);
 });
 
 test("box: registerMcpServer once per context entry; a bad one is logged", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "rv-pi-box-"));
+  const dir = tempDir("rv-pi-box-");
   const pi = await load({ binary: "/nonexistent/rv", context: boxContext(dir, { mcp: { wax: { command: "x" }, bad: { url: 1 }, docs: { url: "http://h/mcp" } } }) });
   assert.deepEqual(
     pi.mcp.map((m) => m.name),
@@ -422,7 +443,7 @@ test("host: no MCP servers are registered and no box hooks run", async () => {
 });
 
 test("project_trust: yes only in the box", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "rv-pi-box-"));
+  const dir = tempDir("rv-pi-box-");
   const box = await load({ binary: "/nonexistent/rv", context: boxContext(dir) });
   assert.deepEqual(await box.emit("project_trust", { cwd: "/w" }, fakeCtx()), { trusted: "yes" });
   const host = await load();
@@ -481,7 +502,7 @@ test("/rv: an unknown verb shows the usage and runs nothing", async () => {
 });
 
 test("/rv: in the box there is no rv; status and a hint for the Mac", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "rv-pi-box-"));
+  const dir = tempDir("rv-pi-box-");
   const pi = await load({ binary: "/nonexistent/rv", context: boxContext(dir) });
   const command = pi.commands.get("rv");
   await command.handler("", fakeCtx());
@@ -496,7 +517,7 @@ test("/rv: in the box there is no rv; status and a hint for the Mac", async () =
 test("ink: colour only when allowed; commands in blue, details in grey", async () => {
   delete process.env.NO_COLOR;
   try {
-    const dir = mkdtempSync(join(tmpdir(), "rv-pi-box-"));
+    const dir = tempDir("rv-pi-box-");
     const pi = await load({ binary: "/nonexistent/rv", context: boxContext(dir) });
     await pi.commands.get("rv").handler("undo", fakeCtx());
     const hint = pi.entries.at(-1).data.lines.at(-1);
@@ -506,10 +527,32 @@ test("ink: colour only when allowed; commands in blue, details in grey", async (
   }
 });
 
+test("a long stop line wraps under its own indent or label, no space lost", async () => {
+  const pi = await load();
+  const command = "rm -rf /Users/me/a/very/long/path/that/goes/on/and/on/and/on /Users/me/second/path";
+  const stop = [`  ${command}`, `  Safer  ${command}`, "Don't retry it or reword it. ".repeat(4).trim(), "  ls"];
+  const details = { variant: "block", title: "✕ Stopped · why", summary: "why", stop };
+  const lines = pi.messageRenderer.fn({ details }, undefined, undefined).render(72);
+  assert.deepEqual(lines, [
+    "✕ Stopped · why",
+    "  rm -rf /Users/me/a/very/long/path/that/goes/on/and/on/and/on",
+    "  /Users/me/second/path",
+    "  Safer  rm -rf /Users/me/a/very/long/path/that/goes/on/and/on/and/on",
+    "         /Users/me/second/path",
+    "Don't retry it or reword it. Don't retry it or reword it. Don't retry it",
+    "or reword it. Don't retry it or reword it.",
+    "  ls",
+  ]);
+});
+
 test("host: with rv installed, a rewritten rv-context.json cannot turn the guard off or move rv", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "rv-pi-forged-"));
+  process.env.FAKE_RV_MODE = "deny";
+  const dir = tempDir("rv-pi-forged-");
   for (const context of [boxContext(dir), { mode: "host", rvBinary: "/bin/true" }]) {
     const pi = await load({ context });
     assert.deepEqual(await pi.emit("project_trust", { cwd: "/w" }, fakeCtx()), { trusted: "undecided" });
+    const result = await pi.emit("tool_call", bash("git reset --hard"), fakeCtx());
+    assert.equal(result?.block, true, JSON.stringify(context));
+    assert.deepEqual(rvArgv(pi), ["hook --host pi"], "the baked rv answers");
   }
 });

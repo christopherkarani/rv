@@ -83,6 +83,12 @@ struct PublishAndCloudEdgeTests {
         (AWSEdgeCall(service: "s3", method: "POST", path: "/bucket/key", query: "select&select-type=2"), "pass"),
         (AWSEdgeCall(service: "bedrock-runtime", method: "POST", path: "/model/anthropic.claude/invoke"), "pass"),
         (AWSEdgeCall(service: "lambda", method: "POST", path: "/2015-03-31/functions/f/invocations"), "ask"),
+        // The path names IoT's calls that return a private key.
+        (AWSEdgeCall(service: "iot", method: "POST", path: "/keys-and-certificate", query: "setAsActive=true"), "stop"),
+        (AWSEdgeCall(service: "iot", method: "POST", path: "/keys%2Dand-certificate/", target: "x.ListThings"), "stop"),
+        (AWSEdgeCall(service: "iot", method: "POST", path: "/provisioning-templates/t/provisioning-claim"), "stop"),
+        (AWSEdgeCall(service: "iot", method: "POST", path: "/things/t"), "ask"),
+        (AWSEdgeCall(service: "iot", method: "GET", path: "/things"), "pass"),
     ])
     func awsCalls(call: AWSEdgeCall, expected: String) {
         #expect(Self.kind(AWSEdgeRules.verdict(call)) == expected)

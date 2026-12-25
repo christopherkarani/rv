@@ -360,10 +360,10 @@ struct SecretRunPlanTests {
         #expect(sent.all.isEmpty)
     }
 
+    #if os(macOS)
     /// The command gets the default for every signal rv resets, except one
     /// rv inherited ignored (`nohup`, a parent that ignores SIGPIPE).
     @Test func theCommandKeepsEverySignalRvInheritedIgnored() {
-        #if os(macOS)
         let reset: Set<Int32> = [SIGINT, SIGQUIT, SIGHUP, SIGTERM, SIGTSTP, SIGTTIN, SIGTTOU, SIGPIPE, SIGWINCH, SIGINFO]
         #expect(SecretRunProcess.defaultedSignals(keepIgnored: []).count == reset.count)
         #expect(Set(SecretRunProcess.defaultedSignals(keepIgnored: [])) == reset)
@@ -371,14 +371,12 @@ struct SecretRunPlanTests {
         #expect(Set(SecretRunProcess.defaultedSignals(keepIgnored: kept)) == reset.subtracting(kept))
         // What rv reads as inherited ignored covers every signal it resets.
         #expect(Set(SecretRunSignals.forwarded + [SIGTTOU] + SecretRunSignals.untouched) == reset)
-        #endif
     }
 
     @Test func rvForwardsQuitAsWellAsInterruptTerminateAndHangup() {
-        #if os(macOS)
         #expect(Set(SecretRunSignals.forwarded) == [SIGINT, SIGQUIT, SIGTERM, SIGHUP])
-        #endif
     }
+    #endif
 
     @Test func waitStatusesMapToShellExitCodes() {
         #expect(SecretRunExit.code(waitStatus: 0) == 0)

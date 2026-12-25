@@ -77,12 +77,12 @@ package final class FirecrackerBox: BoxGuestMachine {
         ways.relays.set(openPorts: ports, lanesOpen: lanesOpen)
     }
 
-    package func openLane(_ lane: Int, ports: [Int]) async -> (any BoxGuestProcess)? {
+    package func openLane(_ lane: Int, ports: [Int]) async -> BoxOpenLane? {
         await ways.relays.openLane(lane, ports: ports, arguments: BoxWays.laneArguments(lane, ports: ports), in: self)
     }
 
-    package func closeLane(_ lane: Int, relay: (any BoxGuestProcess)?) async {
-        await ways.relays.closeLane(lane, relay: relay, in: self)
+    package func closeLane(_ lane: BoxOpenLane) async {
+        await ways.relays.closeLane(lane, in: self)
     }
 
     /// The guest's end of every way. It relays for as long as the VM runs.

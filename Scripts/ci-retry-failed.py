@@ -5,7 +5,9 @@ Runs a `swift test` COMMAND (optionally behind Scripts/ci-watchdog.sh) with
 `--xunit-output`. If it fails, the failed tests named in the xUnit files
 run once more, alone, with `--skip-build`. When every one of them passes
 the second time the step passes, with a ::warning naming each test as
-flaky so it can go on Scripts/ci-timing-tests.txt or get fixed.
+flaky so it can go on Scripts/ci-timing-tests.txt or get fixed. "Passes"
+means the second run's xUnit file names the test and it was not skipped or
+cancelled: `swift test` also exits 0 when no test matched.
 
 No second chance when the first run left no xUnit file (a crash, a
 watchdog kill, a build error), when it names no failed test, or when more
@@ -28,20 +30,40 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
-def failed_tests(xunit_dir: Path) -> list[tuple[str, str]] | None:
-    files = sorted(xunit_dir.glob("first*.xml"))
+def test_cases(xunit_dir: Path, run: str) -> list[ET.Element] | None:
+    """Every testcase in the xUnit files of `run`; None when there is none to read."""
+    files = sorted(xunit_dir.glob(f"{run}*.xml"))
     if not files:
         return None
-    failed = []
-    for f in files:
-        try:
-            tree = ET.parse(f)
-        except ET.ParseError:
-            return None
-        for case in tree.iter("testcase"):
-            if case.find("failure") is not None or case.find("error") is not None:
-                failed.append((case.get("classname", ""), case.get("name", "")))
-    return sorted(set(failed))
+    try:
+        return [case for f in files for case in ET.parse(f).iter("testcase")]
+    except ET.ParseError:
+        return None
+
+
+def test_id(case: ET.Element) -> tuple[str, str]:
+    return case.get("classname", ""), case.get("name", "")
+
+
+def failed_tests(xunit_dir: Path) -> list[tuple[str, str]] | None:
+    cases = test_cases(xunit_dir, "first")
+    if cases is None:
+        return None
+    return sorted({test_id(c) for c in cases if c.find("failure") is not None or c.find("error") is not None})
+
+
+# A test that cancels itself (Test.cancel) is a plain pass in the xUnit file;
+# only the console names it.
+CANCELLED = re.compile(r"^\W*Test .* was cancelled after ", re.M)
+COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def not_passed(xunit_dir: Path, tests: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The tests the second run does not report as run and passed."""
+    cases = test_cases(xunit_dir, "retry") or []
+    passed = {test_id(c) for c in cases if len(c) == 0}
+    other = {test_id(c) for c in cases if len(c) > 0}  # <failure>, <error> or <skipped>
+    return [t for t in tests if t not in passed or t in other]
 
 
 # Test modules whose failures are verdicts: retrying one could pass an
@@ -122,11 +144,21 @@ def main() -> int:
         print(f"  {n}")
     print("::endgroup::", flush=True)
     pattern = "|".join(filter_for(c, n) for c, n in failed)
-    second = subprocess.call(retry_argv(command, pattern, xunit_dir / "retry.xml"))
-    sys.stdout.flush()
+    # To a file, not a pipe: test children that outlive the runner hold a pipe open.
+    log = xunit_dir / "retry.log"
+    with open(log, "wb") as out:
+        second = subprocess.call(retry_argv(command, pattern, xunit_dir / "retry.xml"), stdout=out, stderr=out)
+    said = log.read_text(encoding="utf-8", errors="replace")
+    print(said, end="", flush=True)
     if second != 0:
         print(f"ci-retry: {name}: still failing on the second run (exit {second})")
         return second
+    missing = failed if CANCELLED.search(COLOUR.sub("", said)) else not_passed(xunit_dir, failed)
+    if missing:
+        print(f"ci-retry: {name}: the second run did not run these to a pass, so the first failure stands:")
+        for c, n in missing:
+            print(f"  {c}/{n}")
+        return first
     for n in names:
         print(f"::warning title=flaky test (passed on retry)::{name}: {n} failed, then passed alone. "
               "Fix it or add it to Scripts/ci-timing-tests.txt.")

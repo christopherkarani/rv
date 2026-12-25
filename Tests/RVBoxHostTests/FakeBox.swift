@@ -64,12 +64,15 @@ final class FakeMachine: BoxGuestMachine {
         record("relays \(ports.sorted()) lanes \(lanesOpen ? "open" : "shut")")
     }
 
-    func openLane(_ lane: Int, ports: [Int]) async -> (any BoxGuestProcess)? {
+    func openLane(_ lane: Int, ports: [Int]) async -> BoxOpenLane? {
         record("open lane \(lane) \(ports)")
-        return FakeProcess(BoxGuestCommand(name: "rv-lane-\(lane)", arguments: []), machine: self)
+        var targets = BoxLaneTargets()
+        return BoxOpenLane(
+            lease: targets.open(lane: lane, ports: ports),
+            relay: FakeProcess(BoxGuestCommand(name: "rv-lane-\(lane)", arguments: []), machine: self))
     }
 
-    func closeLane(_ lane: Int, relay: (any BoxGuestProcess)?) async { record("close lane \(lane)") }
+    func closeLane(_ lane: BoxOpenLane) async { record("close lane \(lane.lease.lane)") }
     func stageHome(token: String, home: String?) async -> Bool { true }
     func usage() async -> BoxGuestUsage? { nil }
     func rest() async throws { record("rest") }

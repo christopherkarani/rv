@@ -22,6 +22,7 @@ struct MicroVMWorkspaceEndToEndTests {
 
     @Test func guestRunsIsolatedReachesOnlyTheProxyAndPublishesOnClose() throws {
         let stub = try #require(E2EStubServer(reply: "PONG\n"))
+        defer { stub.stop() }
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         try "hello-from-host\n".write(to: tree.workspaceURL.appendingPathComponent("host.txt"), atomically: true, encoding: .utf8)
@@ -299,11 +300,12 @@ final class E2ETranscript: Sendable {
     }
 }
 
-/// Loopback TCP server that writes `reply` to every connection.
-final class E2EStubServer: @unchecked Sendable {
+/// Loopback TCP server that writes `reply` to every connection until `stop()`.
+final class E2EStubServer: Sendable {
     let port: Int
     private let listenFD: Int32
     private let reply: [UInt8]
+    private let stopped = Mutex(false)
 
     init?(reply: String) {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
@@ -322,7 +324,7 @@ final class E2EStubServer: @unchecked Sendable {
         let named = withUnsafeMutablePointer(to: &name) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
         }
-        guard bound == 0, listen(fd, 16) == 0, named == 0 else {
+        guard bound == 0, listen(fd, 16) == 0, named == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
             close(fd)
             return nil
         }
@@ -332,15 +334,19 @@ final class E2EStubServer: @unchecked Sendable {
         DispatchQueue.global().async { [self] in acceptLoop() }
     }
 
-    deinit {
-        shutdown(listenFD, SHUT_RDWR)
-        close(listenFD)
+    func stop() {
+        stopped.withLock { $0 = true }
     }
 
+    /// The loop keeps this server alive and is the only user of the socket,
+    /// so it also closes it, within 100 ms of `stop()`.
     private func acceptLoop() {
-        while true {
+        defer { close(listenFD) }
+        while stopped.withLock({ $0 }) == false {
+            var ready = pollfd(fd: listenFD, events: Int16(POLLIN), revents: 0)
+            guard poll(&ready, 1, 100) > 0 else { continue }
             let client = accept(listenFD, nil, nil)
-            guard client >= 0 else { return }
+            guard client >= 0 else { continue }
             _ = reply.withUnsafeBytes { write(client, $0.baseAddress, $0.count) }
             close(client)
         }

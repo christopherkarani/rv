@@ -269,7 +269,8 @@ def get_embeddings(splits):
     never loads when there is nothing new). Returns
     ({name: ndarray}, index, cache_hit, encoder_info).
     """
-    EMB_DIR.mkdir(parents=True, exist_ok=True)
+    # Owner-only: finetune.py reads this cache and refuses a wider mode.
+    EMB_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     meta_path = EMB_DIR / "meta.json"
     index_path = EMB_DIR / "index.json"
     want = {

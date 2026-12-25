@@ -340,6 +340,12 @@ enum BudgetRun {
                 "your team sets this budget in the console, so it can't change here",
                 detail: ["ask an admin to raise it in the console"]), EX_NOPERM)
         }
+        // A raise lifts a line; with none it would be saved and do nothing.
+        if case .raise = change, current.daily == nil {
+            return failure(CLIErrorLine.text(
+                problem == nil ? "there is no daily budget to raise" : "rv can't read budget.json, so there is no daily budget to raise",
+                label: "Set one first:", commands: ["rv usage 20 a day"]), EX_USAGE)
+        }
         let updated = applied(change, to: current, on: today)
         let loosens = needsOwner(change, current: current, problem: problem)
         var authority = ChangeAuthority.notAsked

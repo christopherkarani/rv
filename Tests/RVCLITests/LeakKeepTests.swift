@@ -42,12 +42,50 @@ struct LeakRewriteTests {
         (".env", "KEY=\(key)suffix"),
         (".env", "KEY=\(key) trailing"),
         ("ci.yml", "api_key: prefix-\(key)"),
+        ("a.js", "run('curl -H \"\(key)\" https://x')"),
+        ("bot.py", "run('curl -H \"\(key)\"')"),
+        ("a.js", "const seen = { \"\(key)\": true };"),
+        ("a.js", "  \"\(key)\": true,"),
     ])
     func leavesAnythingElseAlone(path: String, line: String) throws {
         let language = try #require(LeakLanguage(path: path))
         #expect(LeakRewrite.rewrite(
             line: line, token: Self.key, name: "ANTHROPIC_API_KEY", language: language,
             file: "import os\nimport Foundation\n") == nil)
+    }
+
+    /// Where code would not be code: a JSX attribute or text, and a line
+    /// inside a string opened higher up.
+    @Test(arguments: [
+        ("App.tsx", "<Client apiKey=\"\(key)\" />", "<Client apiKey=\"\(key)\" />\n"),
+        ("App.tsx", "  apiKey=\"\(key)\"", "<Client\n  apiKey=\"\(key)\"\n/>\n"),
+        ("App.tsx", "<p>\"\(key)\"</p>", "<p>\"\(key)\"</p>\n"),
+        ("a.js", "  key: \"\(key)\"", "const y = `\n  key: \"\(key)\"\n`;\n"),
+        ("bot.py", "  key: \"\(key)\"", "import os\ny = \"\"\"\n  key: \"\(key)\"\n\"\"\"\n"),
+        ("C.swift", "  key: \"\(key)\"", "import Foundation\nlet y = \"\"\"\n  key: \"\(key)\"\n\"\"\"\n"),
+    ])
+    func leavesTextThatIsNotCodeAlone(path: String, line: String, file: String) throws {
+        let language = try #require(LeakLanguage(path: path))
+        #expect(LeakRewrite.rewrite(
+            line: line, token: Self.key, name: "ANTHROPIC_API_KEY", language: language, file: file) == nil)
+    }
+
+    /// Code in a file that also has JSX is still rewritten.
+    @Test(arguments: [
+        ("const key = \"\(key)\";", "const key = process.env.N;"),
+        ("<Client apiKey={\"\(key)\"} />", "<Client apiKey={process.env.N} />"),
+        ("client.key = '\(key)';", "client.key = process.env.N;"),
+    ])
+    func rewritesCodeBesideJSX(line: String, expected: String) {
+        let file = "const a = `x`;\n\(line)\nexport const B = () => <br />;\n"
+        #expect(LeakRewrite.rewrite(
+            line: line, token: Self.key, name: "N", language: .javascript, file: file)?.line == expected)
+    }
+
+    /// `import os` inside a function does not reach the line.
+    @Test func anIndentedPythonImportDoesNotCount() {
+        #expect(LeakRewrite.importsModule("def f():\n    import os\n", python: true) == false)
+        #expect(LeakRewrite.importsModule("import os  \r\nk = 1\n", python: true))
     }
 
     @Test func pythonAndSwiftNeedTheirImport() {

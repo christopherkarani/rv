@@ -110,7 +110,6 @@ func copyOneXattrObservingClock(
         needed = count
     }
     guard needed >= 0 else { return false }
-    if needed == 0 { return mayContinue() }
     let step = max(1, chunkBytes)
     var gathered = [UInt8]()
     if needed > step {
@@ -118,7 +117,7 @@ func copyOneXattrObservingClock(
         guard let whole = readXattr(source, name), whole.count == needed else { return false }
         trace.noteRead(whole.count)
         gathered = whole
-    } else {
+    } else if needed > 0 {
         gathered.reserveCapacity(needed)
         if mayContinue() == false { return false }
         guard let window = readXattrWindow(source, name, offset: 0, length: needed) else {
@@ -219,11 +218,14 @@ func readXattr(_ fd: Int32, _ name: String) -> [UInt8]? {
 
 func writeXattr(_ fd: Int32, _ name: String, _ value: [UInt8]) -> Bool {
     let label = name
-    let payload = value
+    // An empty value still needs an address: the empty attribute is set, so
+    // an older value on the destination does not survive.
+    let payload = value.isEmpty ? [0] : value
+    let count = value.count
     let ok = diskImagePerformWithinCopyClock(duplicating: fd) { copy in
         payload.withUnsafeBytes { raw in
             label.withCString { item in
-                xattrWrite(copy, item, raw.baseAddress, payload.count) == 0
+                xattrWrite(copy, item, raw.baseAddress, count) == 0
             }
         }
     }

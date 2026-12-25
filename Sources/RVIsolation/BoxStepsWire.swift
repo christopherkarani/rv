@@ -50,7 +50,8 @@ package enum BoxStepsWire {
 # A "use" row is one model call's usage, for rv usage: m (model), i, o, cr,
 # cw (input, output, cache read and cache write tokens), c (the cost in
 # millionths of a dollar, when the agent wrote one) and id (the call: the
-# last row of an id counts, once). Numbers and a model name only.
+# last row of an id counts, once). Numbers and a model name only. One with
+# no numbers names the model of the Codex rows after it.
 import difflib, json, os, pwd, re, sys, time
 
 
@@ -76,22 +77,30 @@ PATTERNS = (
 SECRET = re.compile(
     r"(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}"
     r"|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
-    r"|(?i:(?:key|token|secret|password|passwd)[A-Za-z0-9_]*\s*[=:]\s*)['\"]?[^\s'\"]{8,})"
+    # A secret's name (its closing quote too, as in JSON), a flag, an
+    # Authorization header or `-u name:`, kept; then the whole value, to its
+    # closing quote.
+    r"|(?P<name>(?i:(?:key|token|secret|password|passwd)[A-Za-z0-9_]*(?:\\*['\"])?\s*[=:]"
+    r"|--?(?:(?:[a-z0-9]+-)*(?:token|secret|password|passwd|apikey)|(?:[a-z0-9]+-)+key) (?!-)"
+    r"|authorization(?:\\*['\"])?\s*[=:]\s*(?:\\*['\"])?(?:(?:bearer|basic|token) )?"
+    r"|(?<!\S)(?:-u|--user)[ =]?['\"]?[^\s:'\"]+:))"
+    r"\s*(?:\$?\"(?:\\.|[^\"\\]){8,}|\$?'(?:\\.|[^'\\]){8,}|\\+\"[^\"]{8,}|\\+'[^']{8,}|[^\s'\"]{8,}))"
 )
+URL_PASSWORD = re.compile(r"(://[^\s/?#:@'\"]*:)[^\s/?#'\"]+(?=@)")
 
 
 def mask(text):
-    def hide(m):
-        word = m.group(0)
-        cut = max(word.find("="), word.find(":"))
-        return (word[: cut + 1] if cut >= 0 and not word.startswith(("sk-", "gh", "xox", "AKIA", "AIza", "eyJ")) else "") + "•••"
-    return SECRET.sub(hide, text)
+    return URL_PASSWORD.sub(r"\1•••", SECRET.sub(lambda m: (m.group("name") or "") + "•••", text))
 
 
 def subject(text):
     if not isinstance(text, str):
         return ""
     one = " ".join(text.split())
+    # A whole file can be in one command, and only its start is shown: the
+    # patterns above take the square of the length on some text.
+    if len(one) > 2000:
+        one = one[:2000].rsplit(" ", 1)[0] + "…"
     one = mask(one)
     return one if len(one) <= SUBJECT else one[: SUBJECT - 1] + "…"
 
@@ -293,6 +302,9 @@ def codex(rows, entry, pending):
     ptype = p.get("type")
     if kind == "turn_context" and isinstance(p.get("model"), str):
         pending["model"] = p.get("model")
+        # The turn's token rows may come in a later read, which starts with
+        # no model: this row names it for them.
+        rows.add(t=t, k="use", m=p.get("model"))
         return
     if kind == "event_msg" and ptype == "token_count":
         info = p.get("info") or {}

@@ -135,6 +135,8 @@ final class WorkspaceHostServer: Sendable {
     private let admission: RuntimeAdmissionConfiguration
     private let listenFD: Int32
     private let endpointFile: URL
+    /// Where every redemption attempt is recorded.
+    private let redemptionAudit: URL
     private let socketDirectory: String
     private let removeSocketDirectory: Bool
     let registry = Mutex<Registry>(Registry())
@@ -165,6 +167,7 @@ final class WorkspaceHostServer: Sendable {
         admission: RuntimeAdmissionConfiguration,
         listenFD: Int32,
         endpointFile: URL,
+        redemptionAudit: URL,
         socketDirectory: String,
         removeSocketDirectory: Bool
     ) {
@@ -185,6 +188,7 @@ final class WorkspaceHostServer: Sendable {
         self.admission = admission
         self.listenFD = listenFD
         self.endpointFile = endpointFile
+        self.redemptionAudit = redemptionAudit
         self.socketDirectory = socketDirectory
         self.removeSocketDirectory = removeSocketDirectory
     }
@@ -281,6 +285,7 @@ final class WorkspaceHostServer: Sendable {
             admission: admission,
             listenFD: listened.0,
             endpointFile: endpointFile,
+            redemptionAudit: WorkspaceHostRedemptionAudit.file(in: configurationDirectory),
             socketDirectory: prepared.directory,
             removeSocketDirectory: prepared.removeDirectory
         )
@@ -854,14 +859,15 @@ final class WorkspaceHostServer: Sendable {
     /// permit; the supervisor's acceptance fence makes any duplicate commit
     /// safe.
     func makeRedeemHandler() -> HostRedeemHandler {
-        { [supervisor, sessionStore, admission, hostID, generation = principalAuthority.generation] request in
+        { [supervisor, sessionStore, admission, hostID, redemptionAudit, generation = principalAuthority.generation] request in
             WorkspaceHostRedeemHandler.redeem(
                 request,
                 supervisor: supervisor,
                 sessionStore: sessionStore,
                 admission: admission,
                 host: hostID,
-                generation: generation)
+                generation: generation,
+                audit: { WorkspaceHostRedemptionAudit.append($0, to: redemptionAudit) })
         }
     }
 
@@ -1064,11 +1070,7 @@ final class WorkspaceHostServer: Sendable {
         _ message: WorkspaceControlRequestFrame,
         connection: WorkspaceControlConnection
     ) -> Reply {
-        // The child dies during `close`, and its exit is on the terminal
-        // stream before this call returns. Tell the other clients first so
-        // they report the close instead of the signal.
-        announceClosed(excluding: connection.id)
-        let result = supervisor.close()
+        let result = closeAnnounced(excluding: connection.id)
         let closed = supervisor.snapshot.phase == .closed
         let response: WorkspaceControlResponseFrame
         switch result {
@@ -1100,16 +1102,27 @@ final class WorkspaceHostServer: Sendable {
         WorkspaceControlResponseFrame.failure(request: message, code: code, detail: detail)
     }
 
-    func announceClosed(excluding: UUID?) {
+    /// Closes the workspace and tells the other clients. The child dies
+    /// during `close`, and its exit is on the terminal stream before that
+    /// returns, so they hear `closing` first and report the close instead of
+    /// the signal. The outcome follows once it is known.
+    func closeAnnounced(excluding: UUID?) -> Result<Void, WorkspaceSessionError> {
+        announce(.closing, excluding: excluding)
+        let result = supervisor.close()
+        announce(supervisor.snapshot.phase == .closed ? .closed : .failed, excluding: excluding)
+        return result
+    }
+
+    private func announce(_ notice: WorkspaceControlResponseFrame.CloseNotice, excluding: UUID?) {
         let others = registry.withLock { state in
             Array(state.connections.values.filter { $0.id != excluding })
         }
         let event = WorkspaceControlResponseFrame(
-            ok: true,
+            ok: notice != .failed,
             payload: .workspaceClosed(.init(
                 workspace: supervisor.id.rawValue,
                 host: hostID.rawValue,
-                phase: WorkspaceLifecycle.closed.rawValue,
+                phase: (notice == .closed ? WorkspaceLifecycle.closed : .closing).rawValue,
                 project: supervisor.snapshot.originalPath.rawValue,
                 attached: 0
             ))
@@ -1133,7 +1146,7 @@ final class WorkspaceHostServer: Sendable {
         _ = Foundation.shutdown(listenFD, Int32(SHUT_RDWR))
         Foundation.close(listenFD)
         if notify {
-            announceClosed(excluding: excluding)
+            announce(.closed, excluding: excluding)
         }
         for connection in snapshot.others {
             connection.interrupt()
@@ -1191,71 +1204,6 @@ final class WorkspaceHostServer: Sendable {
         let connections = registry.withLock { Array($0.connections.values) }
         guard connections.isEmpty == false else { return false }
         return connections.contains { $0.send(message) }
-    }
-}
-
-func workspaceTerminalMessage(
-    _ notice: TerminalNotice,
-    runtime: UUID,
-    exitReasons: Bool
-) -> WorkspaceControlResponseFrame {
-    switch notice {
-    case .replayBegin(let batch, let truncated, let byteCount):
-        WorkspaceControlResponseFrame(
-            ok: true,
-            payload: .terminalReplayBegin(.init(
-                runtime: runtime,
-                batch: batch,
-                truncated: truncated,
-                replayLength: byteCount
-            ))
-        )
-    case .replay(let sequence, let bytes):
-        WorkspaceControlResponseFrame(
-            ok: true,
-            payload: .terminalReplay(.init(
-                runtime: runtime,
-                sequence: sequence,
-                bytes: TerminalBytesCodec.encode(bytes)
-            ))
-        )
-    case .replayEnd(let batch):
-        WorkspaceControlResponseFrame(
-            ok: true,
-            payload: .terminalReplayEnd(.init(runtime: runtime, batch: batch))
-        )
-    case .output(let sequence, let bytes):
-        WorkspaceControlResponseFrame(
-            ok: true,
-            payload: .terminalOutput(.init(
-                runtime: runtime,
-                sequence: sequence,
-                bytes: TerminalBytesCodec.encode(bytes)
-            ))
-        )
-    case .inputOwner(let owned):
-        WorkspaceControlResponseFrame(
-            ok: true,
-            payload: .terminalInputOwner(.init(runtime: runtime, inputOwner: owned))
-        )
-    case .window(let rows, let columns):
-        WorkspaceControlResponseFrame(
-            ok: true,
-            payload: .terminalWindow(.init(runtime: runtime, rows: rows, columns: columns))
-        )
-    case .exited(let status, let timedOutAfter):
-        WorkspaceControlResponseFrame(
-            ok: true,
-            payload: .runtimeExited(.init(
-                runtime: runtime, running: false, exitStatus: status,
-                timedOutAfter: exitReasons ? timedOutAfter : nil
-            ))
-        )
-    case .overflow:
-        WorkspaceControlResponseFrame(
-            ok: true,
-            payload: .terminalOverflow(.init(runtime: runtime))
-        )
     }
 }
 #endif

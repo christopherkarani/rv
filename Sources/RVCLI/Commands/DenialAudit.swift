@@ -18,29 +18,43 @@ import Synchronization
 /// fsync'd audit append, so any local process that found the proxy port
 /// could force unbounded audit growth. One denial per (server, host, port,
 /// reason) is audited per minute; repeats are counted into the next entry.
+/// Past ``maximumSites`` names in a minute, every new one shares one entry.
 enum DenialAudit {
+    static let maximumSites = 512
+
+    private typealias Site = (last: Date, suppressed: Int)
+
+    /// The repeats counted since `site` was last audited, or nil when this
+    /// one falls within the minute.
+    private static func due(_ site: inout Site?, at now: Date) -> Int? {
+        if let seen = site, now.timeIntervalSince(seen.last) < 60 {
+            site = (seen.last, seen.suppressed + 1)
+            return nil
+        }
+        let count = site?.suppressed ?? 0
+        site = (now, 0)
+        return count
+    }
+
     static func forwarder(configDirectory: URL) -> @Sendable (String, EgressProxyDenial) -> Void {
-        let state = Mutex<[String: (last: Date, suppressed: Int)]>([:])
+        let state = Mutex<(sites: [String: Site], overflow: Site?)>(([:], nil))
         return { server, denial in
             let key = "\(server)\u{0}\(denial.host)\u{0}\(denial.port)\u{0}\(denial.reason.rawValue)"
-            let suppressed: Int? = state.withLock { table in
-                if let entry = table[key], denial.recordedAt.timeIntervalSince(entry.last) < 60 {
-                    table[key] = (entry.last, entry.suppressed + 1)
-                    return nil
-                }
-                let count = table[key]?.suppressed ?? 0
+            let now = denial.recordedAt
+            let (suppressed, shared): (Int?, Bool) = state.withLock { state in
                 // Host is attacker-chosen: bound the table or it grows with
                 // distinct names for the life of the serve process.
-                if table[key] == nil, table.count >= 512 {
-                    table = table.filter { denial.recordedAt.timeIntervalSince($0.value.last) < 60 }
-                    if table.count >= 512 { return 0 }
+                if state.sites[key] == nil, state.sites.count >= maximumSites {
+                    state.sites = state.sites.filter { now.timeIntervalSince($0.value.last) < 60 }
+                    if state.sites.count >= maximumSites { return (due(&state.overflow, at: now), true) }
                 }
-                table[key] = (denial.recordedAt, 0)
-                return count
+                return (due(&state.sites[key], at: now), false)
             }
             guard let suppressed else { return }
             var detail = ["server": server]
             if suppressed > 0 { detail["suppressed"] = "\(suppressed)" }
+            // One row stands for every site past the bound, not only its subject.
+            if shared { detail["sites"] = "over \(maximumSites) in a minute" }
             MCPRun.auditOrLog(
                 AuditEvent(
                     time: denial.recordedAt, kind: .egressDenied, decision: .denied,

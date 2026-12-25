@@ -146,7 +146,9 @@ public enum PacksFacade {
         else { return [] }
         let on = Set(config.enabled), off = Set(config.disabled)
         return library.custom.refused.filter { problem in
-            guard let id = problem.packID?.rawValue else { return false }
+            guard let id = problem.packID?.rawValue else {
+                return problem.fileName == CustomPackScan.folderName && on.contains(CustomPack.namespace)
+            }
             return (on.contains(id) || on.contains(CustomPack.namespace)) && off.contains(id) == false
         }
     }
