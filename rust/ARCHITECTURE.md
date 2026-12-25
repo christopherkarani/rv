@@ -615,7 +615,9 @@ Opening the sealed file takes 1.1 to 1.2 seconds, on purpose.
 practice project: a delete came back with `rv undo`, and `git reset --hard`
 stopped.
 
-**Copies.** 20,000 small files take 0.35 s without cloning. `git status` on this
+**Copies.** Small files are copied four at a time. 20,000 of them take 0.3 s
+on Linux without cloning. On a busy Mac, cloning them one by one took 3.3 s and
+four at a time 1.1 s. `git status` on this
 repository takes 73 ms.
 
 ### What is not proven yet

@@ -40,6 +40,36 @@ fn files_that_are_deleted_or_written_over_come_back() {
     }
 }
 
+/// So many that they are copied several at once, with everything among them
+/// that is copied by itself.
+#[test]
+fn a_big_folder_comes_back_the_same() {
+    let world = World::new();
+    world.run(
+        "mkdir many && cd many && for f in 1 2 3 4 5 6 7 8; do mkdir -p $f/in; \
+         seq 1 400 | split -l 1 -a 3 - $f/in/f; done; \
+         chmod 400 1/in/faaa; chmod 755 2/in/fabc; chmod 040 3/in/faaa; touch -t 202001010101 4/in/fa*; \
+         ln 5/in/faaa 5/twin; ln -s in/faaa 6/link; : > 7/empty; \
+         head -c 300000 /dev/zero > 8/large; truncate -s 10M 8/holes",
+    );
+    let back = world.round_trip("rm -rf many");
+    assert_eq!((back.files, back.left.len()), (3205, 0));
+}
+
+/// The bytes are counted before a file is copied beside others.
+#[test]
+fn a_big_folder_over_the_budget_is_kept_up_to_it() {
+    let world = World::empty();
+    world.run("mkdir many && seq -w 1 300 | split -l 1 -a 3 - many/f");
+    let whole = world.keep("rm -rf many").unwrap().bytes;
+    let budget = rv_undo::Budget { bytes: whole / 2, ..rv_undo::Budget::default() };
+    let copy = world.keep_in(&world.project, "rm -rf many", budget).unwrap();
+    // On a disk that makes clones, nothing is written.
+    let kept = copy.files[0].entries;
+    assert!(kept == 301 || kept == 151, "{kept}: {:?}", copy.missing);
+    assert_eq!(kept == 301, copy.missing.is_empty(), "{:?}", copy.missing);
+}
+
 #[test]
 fn a_file_that_moves_twice_is_not_lost() {
     let world = World::new();

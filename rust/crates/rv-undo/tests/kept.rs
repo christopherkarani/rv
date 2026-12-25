@@ -350,6 +350,11 @@ fn a_file_too_big_for_the_copy_costs_only_itself() {
     world.write("notes.txt", "mine\n");
     let small = Budget { bytes: 5000, ..Budget::default() };
     let copy = world.keep_in(&world.project, "rm big.bin notes.txt", small).unwrap();
+    if copy.missing.is_empty() {
+        // This disk makes clones, which cost nothing.
+        assert_eq!(paths(&world, &copy), ["project/big.bin", "project/notes.txt"]);
+        return;
+    }
     assert_eq!(paths(&world, &copy), ["project/notes.txt"]);
     assert_eq!(
         copy.missing,

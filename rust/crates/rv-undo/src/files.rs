@@ -79,7 +79,7 @@ pub fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Files up to this size are read whole.
-const SMALL: u64 = 64 * 1024;
+pub(crate) const SMALL: u64 = 64 * 1024;
 /// How much is copied between two looks at the clock.
 const STEP: u64 = 8 * 1024 * 1024;
 
@@ -100,23 +100,55 @@ fn copy_range(from: &File, to: &File, length: u64, deadline: Instant) -> io::Res
 }
 
 /// Makes the file `name` in `folder` share the disk space of `from`, which
-/// takes no time. An error means that this disk cannot, and that no file was
-/// made.
-#[cfg(target_vendor = "apple")]
+/// takes no time. Only its owner can read it. An error means that this disk
+/// cannot, and that no file was made.
 pub(crate) fn clone(from: &File, folder: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
-    use rustix::fs::{CloneFlags, chmodat, fclonefileat};
-    fclonefileat(from, folder, name, CloneFlags::NOFOLLOW | CloneFlags::NOOWNERCOPY)?;
-    Ok(chmodat(folder, name, PRIVATE, AtFlags::SYMLINK_NOFOLLOW)?)
+    share(from, folder, name)?;
+    make_private(folder, name)
 }
 
-/// See above.
+/// The same for a folder that nobody else can enter: the file may keep the
+/// permissions of `from`, as long as its owner can read it. On a Mac, setting
+/// them takes a quarter of the time.
+pub(crate) fn clone_inside(
+    from: &File,
+    meta: &Metadata,
+    folder: BorrowedFd<'_>,
+    name: &OsStr,
+) -> io::Result<()> {
+    share(from, folder, name)?;
+    if meta.mode() & 0o400 == 0 { make_private(folder, name) } else { Ok(()) }
+}
+
+#[cfg(target_vendor = "apple")]
+fn share(from: &File, folder: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
+    use rustix::fs::{CloneFlags, fclonefileat};
+    Ok(fclonefileat(from, folder, name, CloneFlags::NOFOLLOW | CloneFlags::NOOWNERCOPY)?)
+}
+
+/// A clone on a Mac has the permissions of the first file.
+#[cfg(target_vendor = "apple")]
+fn make_private(folder: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
+    rustix::fs::chmodat(folder, name, PRIVATE, AtFlags::SYMLINK_NOFOLLOW).map_err(|e| {
+        let _ = rustix::fs::unlinkat(folder, name, AtFlags::empty());
+        e.into()
+    })
+}
+
 #[cfg(not(target_vendor = "apple"))]
-pub(crate) fn clone(from: &File, folder: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
+fn share(from: &File, folder: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
     let made = create(folder, name)?;
     rustix::fs::ioctl_ficlone(&made, from).map_err(|e| {
         let _ = rustix::fs::unlinkat(folder, name, AtFlags::empty());
         e.into()
     })
+}
+
+/// [`create`] made it private.
+#[cfg(not(target_vendor = "apple"))]
+#[allow(clippy::unnecessary_wraps, reason = "it can fail on a Mac")]
+const fn make_private(_folder: BorrowedFd<'_>, _name: &OsStr) -> io::Result<()> {
+    Ok(())
 }
 
 const PRIVATE: Mode = Mode::RUSR.union(Mode::WUSR);

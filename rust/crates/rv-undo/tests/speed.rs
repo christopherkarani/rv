@@ -57,10 +57,12 @@ fn two_hundred_thousand_files_stop_at_the_budget() {
     eprintln!("200,000 files: {kept} kept in {time:?}: {:?}", copy.missing);
     assert!(time < Duration::from_millis(2_600), "{time:?}");
     assert!(kept <= 50_000);
-    assert_eq!(
-        copy.missing,
-        ["The rest of many was not kept: rv keeps up to 50,000 files before a command."]
-    );
+    let why = if kept == 50_000 {
+        "rv keeps up to 50,000 files before a command"
+    } else {
+        "copying took longer than 2 seconds"
+    };
+    assert_eq!(copy.missing, [format!("The rest of many was not kept: {why}.")]);
     // What was kept comes back.
     world.run("rm -rf many");
     let back = world.undo(&copy);

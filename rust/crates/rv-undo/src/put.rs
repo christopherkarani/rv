@@ -64,6 +64,12 @@ impl Stood {
             changed: (stat.st_mtime as i64, stat.st_mtime_nsec as i64),
         }
     }
+
+    /// The file itself. How many names it has changes while undo takes
+    /// another one of them away.
+    const fn itself(self) -> (FileType, (u64, u64), i64, (i64, i64)) {
+        (self.kind, self.inode, self.size, self.changed)
+    }
 }
 
 pub(crate) struct Putter<'a> {
@@ -439,7 +445,8 @@ impl<'a> Putter<'a> {
     fn remove(&mut self, step: &Step) {
         let is_folder = step.is == Is::NoFolder;
         let flags = if is_folder { AtFlags::REMOVEDIR } else { AtFlags::empty() };
-        let same = self.look(&step.path).ok().flatten() == step.stood;
+        let now = self.look(&step.path).ok().flatten();
+        let same = now.map(Stood::itself) == step.stood.map(Stood::itself);
         let removed = self.place(&step.path).and_then(|(folder, name)| {
             if is_folder || same {
                 rustix::fs::unlinkat(folder, name, flags)
@@ -483,9 +490,7 @@ impl<'a> Putter<'a> {
             let (folder, name) = self.place(&step.path)?;
             rustix::fs::unlinkat(folder, name, AtFlags::REMOVEDIR)?;
             self.folders.forget();
-        } else if now.map(|s| (s.kind, s.inode, s.size, s.changed))
-            != step.stood.map(|s| (s.kind, s.inode, s.size, s.changed))
-        {
+        } else if now.map(Stood::itself) != step.stood.map(Stood::itself) {
             return Err(None);
         }
         match &step.is {
