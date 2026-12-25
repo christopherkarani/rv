@@ -1,6 +1,7 @@
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
+import CRVLinux
 import Glibc
 #endif
 import Foundation
@@ -157,7 +158,7 @@ final class MCPProcessGroup: MCPSupervisedGroup {
         // unsafe: posix_spawn attributes, file actions and signal sets are locals initialised and destroyed
         // here; argv/envp come from CStringVector, released after posix_spawn returns; strerror's text is
         // copied at once.
-        guard unsafe systemSpawnAddCloseFrom(&actions, STDERR_FILENO + 1) == 0 else {
+        guard unsafe rv_linux_spawn_close_from(&actions, STDERR_FILENO + 1) == 0 else {
             return .failure(MCPStartFailure("spawn file actions"))
         }
         #endif
@@ -194,28 +195,10 @@ final class MCPProcessGroup: MCPSupervisedGroup {
     #else
     private static func addChangeDirectory(_ actions: inout posix_spawn_file_actions_t, _ path: String) -> Int32 {
         // unsafe: the path passes as a C string that lives for the call.
-        unsafe systemSpawnAddChangeDirectory(&actions, path)
+        unsafe rv_linux_spawn_change_folder(&actions, path)
     }
     #endif
 }
-
-#if !canImport(Darwin)
-/// glibc's `pipe2`, which the Glibc module does not export (it is declared
-/// only under `_GNU_SOURCE`).
-@_silgen_name("pipe2")
-private func systemPipe2(_ fds: UnsafeMutablePointer<Int32>, _ flags: Int32) -> Int32
-
-/// glibc 2.34's `posix_spawn_file_actions_addclosefrom_np` and 2.29's
-/// `posix_spawn_file_actions_addchdir_np`, also declared only under
-/// `_GNU_SOURCE`: Ubuntu 22.04's Glibc module (where Linux releases are
-/// built) does not export them, though 24.04's does.
-@_silgen_name("posix_spawn_file_actions_addclosefrom_np")
-private func systemSpawnAddCloseFrom(_ actions: UnsafeMutablePointer<posix_spawn_file_actions_t>, _ from: Int32) -> Int32
-
-@_silgen_name("posix_spawn_file_actions_addchdir_np")
-private func systemSpawnAddChangeDirectory(
-    _ actions: UnsafeMutablePointer<posix_spawn_file_actions_t>, _ path: UnsafePointer<CChar>) -> Int32
-#endif
 
 /// One pipe, both ends close-on-exec and numbered above 2, so a spawn can
 /// always `dup2` them onto a child's standard descriptors.
@@ -233,7 +216,7 @@ struct MCPPipe {
             guard let base = buffer.baseAddress else { return -1 }
             // unsafe: pipe2 writes two descriptors into the local two-element array through its own buffer
             // pointer.
-            return unsafe systemPipe2(base, Int32(O_CLOEXEC))
+            return unsafe rv_linux_pipe(base)
         }
         guard made == 0 else { return nil }
         #endif

@@ -1,7 +1,9 @@
 #if os(Linux)
+import CRVLinux
 import Foundation
 import Glibc
 import RVIsolationCore
+import Synchronization
 
 /// How `rv run` starts a command stopped on Linux. glibc's `posix_spawn`
 /// has no `POSIX_SPAWN_START_SUSPENDED`, so the child is a launcher,
@@ -48,11 +50,13 @@ package enum SecretRunLauncher {
     }
 
     /// The launcher's argv: the floor, the pid that must be its parent
-    /// before and after its stop (this rv), the executable, then the
-    /// command's own argv.
-    static func arguments(floor: Floor, parent: pid_t, executable: String, arguments: [String]) -> [String] {
-        [IsolationBackends.isolationExecName, "--stopped", String(floor.rawValue), String(parent), "--", executable]
-            + arguments
+    /// before and after its stop (this rv), the terminal it takes, the
+    /// executable, then the command's own argv.
+    static func arguments(
+        floor: Floor, parent: pid_t, terminal: String? = nil, executable: String, arguments: [String]
+    ) -> [String] {
+        [IsolationBackends.isolationExecName, "--stopped", String(floor.rawValue), String(parent)]
+            + (terminal.map { ["--terminal", $0] } ?? []) + ["--", executable] + arguments
     }
 
     /// What `waitid` reported about the launcher before rv resumed it.
@@ -90,6 +94,47 @@ package enum SecretRunLauncher {
     }
 }
 
+/// One thread that starts terminal children, one at a time, and lasts as
+/// long as rv does.
+private final class LastingThread: Sendable {
+    typealias Started = Result<pid_t, SecretRunRefusal>
+
+    private final class Start: Sendable {
+        let body: @Sendable () -> Started
+        let result = Mutex<Started?>(nil)
+        let done = DispatchSemaphore(value: 0)
+
+        init(_ body: @escaping @Sendable () -> Started) { self.body = body }
+    }
+
+    static let shared = LastingThread()
+
+    private let starts = Mutex<[Start]>([])
+    private let waiting = DispatchSemaphore(value: 0)
+
+    private init() {
+        let thread = Thread { [self] in
+            while true {
+                waiting.wait()
+                let start = starts.withLock { $0.removeFirst() }
+                let started = start.body()
+                start.result.withLock { $0 = started }
+                start.done.signal()
+            }
+        }
+        thread.name = "rv-spawn"
+        thread.start()
+    }
+
+    func run(_ body: @escaping @Sendable () -> Started) -> Started {
+        let start = Start(body)
+        starts.withLock { $0.append(start) }
+        waiting.signal()
+        start.done.wait()
+        return start.result.withLock { $0 } ?? .failure(.spawnFailed("it was not started"))
+    }
+}
+
 extension siginfo_t {
     /// `si_pid` and `si_status` of a `SIGCHLD` report, which glibc defines
     /// as macros over a union that Swift does not import.
@@ -109,8 +154,15 @@ extension SecretRunProcess {
     /// returned: it is dead and reaped, and the command never ran. A signal
     /// in `keepIgnored` is one rv's guard left ignored, as rv inherited it:
     /// it is not reset, so it stays ignored for the child.
+    ///
+    /// With `terminal`, the path of a pseudo-terminal's other end, the child
+    /// is the leader of a session of its own on that terminal, which is its
+    /// stdio, and its group is in the foreground. While stopped it ends when
+    /// rv does. `directory` is where the command starts; without it, where
+    /// rv is.
     static func spawnSuspended(
         executable: String, arguments: [String], environment: [String], descriptors: [Int32: Int32],
+        terminal: String? = nil, directory: String? = nil,
         keepIgnored: Set<Int32> = [], launcher: String? = SecretRunLauncher.path(),
         deadline: TimeInterval = launcherDeadline
     ) -> Result<pid_t, SecretRunRefusal> {
@@ -122,6 +174,24 @@ extension SecretRunProcess {
         guard let floor = SecretRunLauncher.Floor(keeping: descriptors.keys) else {
             return .failure(.spawnFailed("spawn file actions"))
         }
+        let start: @Sendable () -> Result<pid_t, SecretRunRefusal> = {
+            startLauncher(
+                launcher,
+                arguments: SecretRunLauncher.arguments(
+                    floor: floor, parent: getpid(), terminal: terminal, executable: executable, arguments: arguments),
+                environment: environment, descriptors: descriptors, floor: floor,
+                ownGroup: terminal == nil, directory: directory, keepIgnored: keepIgnored)
+        }
+        // The kernel ends a stopped terminal child with the thread that
+        // started it, not with the process: that thread must be rv's last.
+        return (terminal == nil ? start() : LastingThread.shared.run(start))
+            .flatMap { awaitStop($0, deadline: deadline) }
+    }
+
+    private static func startLauncher(
+        _ launcher: String, arguments: [String], environment: [String], descriptors: [Int32: Int32],
+        floor: SecretRunLauncher.Floor, ownGroup: Bool, directory: String?, keepIgnored: Set<Int32>
+    ) -> Result<pid_t, SecretRunRefusal> {
         var attributes = posix_spawnattr_t()
         guard posix_spawnattr_init(&attributes) == 0 else { return .failure(.spawnFailed("spawn attributes")) }
         defer { posix_spawnattr_destroy(&attributes) }
@@ -134,9 +204,12 @@ extension SecretRunProcess {
         where keepIgnored.contains(number) == false {
             sigaddset(&defaulted, number)
         }
+        // A group leader cannot start a session: with a terminal, the
+        // launcher's own setsid makes the group.
+        let group = ownGroup ? POSIX_SPAWN_SETPGROUP : 0
         guard
             posix_spawnattr_setflags(
-                &attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF)) == 0,
+                &attributes, Int16(group | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF)) == 0,
             posix_spawnattr_setpgroup(&attributes, 0) == 0,
             posix_spawnattr_setsigmask(&attributes, &emptyMask) == 0,
             posix_spawnattr_setsigdefault(&attributes, &defaulted) == 0
@@ -158,8 +231,10 @@ extension SecretRunProcess {
             }
             guard added == 0 else { return .failure(.spawnFailed("spawn file actions")) }
         }
-        let argv = SpawnPointers(
-            SecretRunLauncher.arguments(floor: floor, parent: getpid(), executable: executable, arguments: arguments))
+        if let directory, rv_linux_spawn_change_folder(&actions, directory) != 0 {
+            return .failure(.spawnFailed("spawn file actions"))
+        }
+        let argv = SpawnPointers(arguments)
         let envp = SpawnPointers(environment)
         defer {
             argv.release()
@@ -173,7 +248,7 @@ extension SecretRunProcess {
         }
         guard let spawned, let status = spawned else { return .failure(.spawnFailed("spawn arguments")) }
         guard status == 0, pid > 1 else { return .failure(.spawnFailed(String(cString: strerror(status)))) }
-        return awaitStop(pid, deadline: deadline)
+        return .success(pid)
     }
 
     /// Waits for the launcher's own stop and consumes its report, so the

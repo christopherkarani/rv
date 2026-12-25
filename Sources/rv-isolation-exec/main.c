@@ -24,6 +24,12 @@
  * as does a parent that is not PARENT before or after it (rv is gone); a
  * failed execve says why on stderr and exits 126.
  *
+ *   rv-isolation-exec --stopped FLOOR PARENT --terminal PATH -- EXECUTABLE ARGV0 [ARG...]
+ * does the same in a session of its own whose controlling terminal, standard
+ * input, output and error are the terminal at PATH, with its own process
+ * group in the foreground. Nothing in that session would continue or end it
+ * once rv is gone, so the kernel kills it while it is stopped.
+ *
  * Third form, for an MCP server (Sources/RVIsolation/landlock_confine.c):
  *   rv-isolation-exec --confine FLOOR [--read PATH]... [--write PATH]...
  *                     [--temp PATH]... [--device PATH]... [--tcp PORT]
@@ -51,10 +57,13 @@
 #include "../RVIsolation/proxy_connector.c"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/ioctl.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <string.h>
 #include <unistd.h>
@@ -92,22 +101,54 @@ static int rv_parse_number(const char *text, unsigned long least, unsigned int *
     return 0;
 }
 
+/* Makes this process the leader of a new session on the terminal at `path`,
+ * which becomes its standard input, output and error. */
+static int rv_take_terminal(const char *path) {
+    int terminal;
+
+    if (path[0] != '/' || setsid() < 0) {
+        return -1;
+    }
+    terminal = open(path, O_RDWR | O_NOCTTY);
+    /* 0: a terminal that another session has is not taken from it. */
+    if (terminal < 0 || ioctl(terminal, TIOCSCTTY, 0) != 0) {
+        return -1;
+    }
+    if (dup2(terminal, STDIN_FILENO) < 0 || dup2(terminal, STDOUT_FILENO) < 0
+        || dup2(terminal, STDERR_FILENO) < 0) {
+        return -1;
+    }
+    if (terminal > STDERR_FILENO && close(terminal) != 0) {
+        return -1;
+    }
+    return tcgetpgrp(STDIN_FILENO) == getpid() ? 0 : -1;
+}
+
 static int rv_run_stopped(int argc, char **argv) {
+    const char *terminal = NULL;
     unsigned int floor;
     unsigned int parent;
+    int command = 5;
     int failure;
 
     /* PARENT: any pid. rv is pid 1 or 2 when it is a container's entry point. */
     if (argc < 7 || rv_parse_number(argv[2], 3, &floor) != 0 || rv_parse_number(argv[3], 1, &parent) != 0) {
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
     }
-    if (strcmp(argv[4], "--") != 0 || argv[5][0] != '/') {
+    if (strcmp(argv[4], "--terminal") == 0) {
+        terminal = argv[5];
+        command = 7;
+    }
+    if (argc < command + 2 || strcmp(argv[command - 1], "--") != 0 || argv[command][0] != '/') {
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
     }
     /* Everything rv had open that is not close-on-exec is still open here.
      * None of it may reach the command; a kernel without close_range
      * (before 5.9) or a filter that refuses it must not run the command. */
     if (syscall(SYS_close_range, floor, UINT_MAX, 0u) != 0) {
+        return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
+    }
+    if (terminal != NULL && (rv_take_terminal(terminal) != 0 || prctl(PR_SET_PDEATHSIG, SIGKILL) != 0)) {
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
     }
     /* The rv that started this must still be the parent, or nobody will
@@ -127,7 +168,12 @@ static int rv_run_stopped(int argc, char **argv) {
     if ((unsigned int)getppid() != parent) {
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
     }
-    execve(argv[5], &argv[6], environ);
+    /* That was for the stop alone: the command outlives the thread of rv's
+     * that started it. */
+    if (terminal != NULL && prctl(PR_SET_PDEATHSIG, 0) != 0) {
+        return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
+    }
+    execve(argv[command], &argv[command + 1], environ);
     failure = errno;
     dprintf(STDERR_FILENO, "rv run: could not start the command: %s\n", strerror(failure));
     return RV_ISOLATION_EXEC_EXEC_FAILED;

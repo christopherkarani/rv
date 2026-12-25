@@ -227,7 +227,7 @@ enum RetainedImage {
 /// sweeps: `rv-rejected-<token>-<UTC>.sparseimage` beside it. The
 /// `rv-inode-` prefix is what `rv workspace leftovers` lists for deletion,
 /// and recovery unlinks only the recorded path, so the new name is neither.
-/// `RENAME_EXCL` never replaces a file. The image sits in a directory the
+/// `renameToNewName` never replaces a file. The image sits in a directory the
 /// cage can write, so the path is untrusted: it is `lstat`ed and must be the
 /// recorded regular file with one link before the move (`.notOurs`
 /// otherwise), and the mode is narrowed to 0600 through a descriptor opened
@@ -295,12 +295,7 @@ private func moveRecordedImage(
     else {
         return .notOurs
     }
-    let renamed = source.withCString { from in
-        destination.withCString { to in
-            renamex_np(from, to, UInt32(RENAME_EXCL)) == 0
-        }
-    }
-    guard renamed else { return .nameTaken }
+    guard renameToNewName(source, to: destination) == 0 else { return .nameTaken }
     let fd = destination.withCString { open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC) }
     guard fd >= 0 else { return .moved }
     defer { close(fd) }

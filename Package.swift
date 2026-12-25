@@ -33,6 +33,15 @@ let policyTargetDependencies: [Target.Dependency] = [
 let scanLinkerSettings: [LinkerSetting] = []
 #endif
 
+// Linux calls that Swift's Glibc module leaves out on some systems.
+#if os(Linux)
+let linuxSystemTargets: [Target] = [.target(name: "CRVLinux")]
+let linuxSystem: [Target.Dependency] = ["CRVLinux"]
+#else
+let linuxSystemTargets: [Target] = []
+let linuxSystem: [Target.Dependency] = []
+#endif
+
 // Landlock trampoline: restrict_self + exec in a fresh process. Never
 // Landlock the Swift caller (tests / later rvd). Linux-only.
 #if os(Linux)
@@ -125,7 +134,7 @@ let coreLibraryTargets: [Target] = [
     // The host-process primitives under every isolation module: process
     // tables, spawn and socket helpers, the approval-ask port. Nothing here
     // imports another RVIsolation* module.
-    .target(name: "RVIsolationCore", dependencies: ["RVDomain", "RVIPC"]),
+    .target(name: "RVIsolationCore", dependencies: ["RVDomain", "RVIPC"] + linuxSystem),
     // Secrets: the store and its providers, the leases a launch gets, and
     // the loopback gateway that swaps a placeholder for the real value. It
     // knows nothing about cages, boxes or workspaces.
@@ -137,7 +146,8 @@ let coreLibraryTargets: [Target] = [
     .target(
         name: "RVIsolation",
         // RVHooks: the OpenCode plugin a box of OpenCode gets (`BoxOpenCodeHome`).
-        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVHooks", "RVIsolationCore", "RVSecrets"],
+        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVHooks", "RVIsolationCore", "RVSecrets"]
+            + linuxSystem,
         // SwiftPM rejects mixed-language targets. The C shim is compiled
         // only into Linux `rv-isolation-exec`.
         exclude: [
@@ -192,7 +202,8 @@ let coreLibraryTargets: [Target] = [
     .target(name: "RVAnalytics", dependencies: ["RVDomain"]),
     .target(
         name: "RVMCP",
-        dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVIsolationCore", "RVPolicy", "RVSecrets"],
+        dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVIsolationCore", "RVPolicy", "RVSecrets"]
+            + linuxSystem,
         swiftSettings: memorySafe
     ),
     // The Laya judge worker pool (docs/architecture/judge-pool.md): wire,
@@ -355,7 +366,7 @@ let serviceLibraryAndDaemon: [Target] = [
             // K2: rvd words the unlock sheet's plain line (PlainTemplate)
             // from its own raw copy of the command. Display only.
             "RVGlance",
-        ],
+        ] + linuxSystem,
         swiftSettings: testOwnerPresence + memorySafe
     ),
     .executableTarget(
@@ -508,7 +519,7 @@ let boxHostTargets: [Target] = [
     ),
     // Never RVIsolation too: RVMicroVMCore holds the same types under its
     // own module.
-    .target(name: "RVBoxHost", dependencies: ["RVMicroVMCore"]),
+    .target(name: "RVBoxHost", dependencies: ["RVMicroVMCore", "CRVLinux"]),
     // Firecracker behind the holder.
     .target(
         name: "RVFirecracker",
@@ -567,7 +578,7 @@ let package = Package(
         // runtime calls unavailable on the macOS 26 release runner.
         .package(url: "https://github.com/apple/swift-collections.git", exact: "1.6.0"),
     ] + extraPackageDependencies,
-    targets: coreLibraryTargets + isolationExecTargets + terminalProbeTargets + serviceLibraryAndDaemon + cliTargets
+    targets: linuxSystemTargets + coreLibraryTargets + isolationExecTargets + terminalProbeTargets + serviceLibraryAndDaemon + cliTargets
         + linuxCustodianTargets + boxHostTargets + boxHostTestTargets + coreTestTargets + serviceTestTargets + cliTestTargets + fuzzTargets
         + boxHostFuzzTargets + macOSMenuTargets + macOSMenuTestTargets,
     swiftLanguageModes: [.v6]

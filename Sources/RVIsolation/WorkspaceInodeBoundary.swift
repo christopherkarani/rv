@@ -974,7 +974,7 @@ final class WorkspaceInodeBoundary: Sendable {
         return (savedMutation(fchmodWithinCopyClock(dest.raw, mode)), undo)
     }
 
-    /// Rename a finished stage onto its name. `RENAME_EXCL` never replaces
+    /// Rename a finished stage onto its name. `renameToNewName` never replaces
     /// an inode that appeared at that name.
     private func installStagedFile(_ relative: String) -> StepResult {
         guard let parent = savedParent(relative) else { return (false, []) }
@@ -984,9 +984,7 @@ final class WorkspaceInodeBoundary: Sendable {
         }
         let name = parent.name
         let renamed = renameatWithinCopyClock(parent.fd) { fd in
-            stage.withCString { from in
-                name.withCString { to in renameatx_np(fd, from, fd, to, UInt32(RENAME_EXCL)) }
-            }
+            renameToNewName(stage, in: fd, to: name, in: fd)
         }
         guard savedMutation(renamed) else { return (false, []) }
         return (true, [.removeCreated(relative, stamp)])
@@ -1010,11 +1008,7 @@ final class WorkspaceInodeBoundary: Sendable {
         let destination = (rollbackPath as NSString).appendingPathComponent(retired)
         let name = parent.name
         let renamed = renameatWithinCopyClock(parent.fd) { fd in
-            name.withCString { from in
-                destination.withCString { to in
-                    renameatx_np(fd, from, AT_FDCWD, to, UInt32(RENAME_EXCL))
-                }
-            }
+            renameToNewName(name, in: fd, to: destination)
         }
         guard savedMutation(renamed) else { return (false, []) }
         return (true, [.unretire(relative, retired: retired)])
@@ -1182,11 +1176,7 @@ final class WorkspaceInodeBoundary: Sendable {
             let source = (rollbackPath as NSString).appendingPathComponent(retired)
             let name = parent.name
             let renamed = renameatWithinCopyClock(parent.fd) { fd in
-                source.withCString { from in
-                    name.withCString { to in
-                        renameatx_np(AT_FDCWD, from, fd, to, UInt32(RENAME_EXCL))
-                    }
-                }
+                renameToNewName(source, to: name, in: fd)
             }
             return savedMutation(renamed)
         }

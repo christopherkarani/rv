@@ -1,21 +1,12 @@
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
+import CRVLinux
 import Glibc
 #endif
 import Foundation
 import RVMicroVMCore
 import Synchronization
-
-#if !canImport(Darwin)
-/// glibc 2.34's, declared only under `_GNU_SOURCE`: Ubuntu 22.04's Glibc
-/// module (where Linux releases are built) does not export it.
-@_silgen_name("posix_spawn_file_actions_addclosefrom_np")
-private func systemSpawnAddCloseFrom(_ actions: UnsafeMutablePointer<posix_spawn_file_actions_t>, _ from: Int32) -> Int32
-
-/// `POSIX_SPAWN_SETSID` of glibc's <spawn.h>, under `_GNU_SOURCE` too.
-private let spawnSetSID: Int16 = 0x80
-#endif
 
 /// `rv-microvm run --box-id <id> --box-agent <name>`: one agent session in
 /// the project's warm VM (plan pieces 1.5, 1.6).
@@ -202,8 +193,8 @@ package struct BoxRunClient {
             &attributes,
             Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
         #else
-        posix_spawnattr_setflags(&attributes, spawnSetSID | Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
-        guard systemSpawnAddCloseFrom(&actions, 4) == 0 else {
+        posix_spawnattr_setflags(&attributes, rv_linux_spawn_new_session() | Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        guard rv_linux_spawn_close_from(&actions, 4) == 0 else {
             close(writeEnd)
             return .failure(SetupError("cannot keep this run's descriptors out of the box holder"))
         }

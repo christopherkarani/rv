@@ -161,6 +161,11 @@ extension SecretRunLaunchTests {
         ["--stopped", "3", "", "--", "/bin/true", "true"],
         ["--stopped", "3", "SELFx", "--", "/bin/true", "true"],
         ["--stopped", "3", "-SELF", "--", "/bin/true", "true"],
+        ["--stopped", "3", "SELF", "--terminal", "--", "/bin/true", "true"],
+        ["--stopped", "3", "SELF", "--terminal", "/dev/ptmx", "/bin/true", "true"],
+        ["--stopped", "3", "SELF", "--terminal", "/dev/ptmx", "--", "/bin/true"],
+        ["--stopped", "3", "SELF", "--terminal", "/dev/ptmx", "--", "true", "true"],
+        ["--stopped", "3", "SELF", "--terminal", "", "--", "/bin/true", "true"],
     ])
     func theLauncherRefusesArgumentsItDoesNotUnderstand(arguments: [String]) throws {
         // SELF: this process, the launcher's real parent. PARENT: its parent.

@@ -395,6 +395,7 @@
         "Sources/RVIsolationCore/**",
         "Sources/RVSecrets/**",
         "Sources/rv-run-probe/**",
+        "Sources/CRVLinux/**",
         "Scripts/linux-rv-run-e2e.*"
       ],
       "proof": {
@@ -558,6 +559,7 @@
         "Sources/rv-microvm/**",
         "Sources/RVBoxHost/**",
         "Sources/RVFirecracker/**",
+        "Sources/CRVLinux/**",
         "Sources/RVIsolation/BoxProjectVM.swift",
         "Sources/RVIsolation/BoxVMBoot.swift",
         "Sources/RVIsolation/BoxLandedSettle.swift",

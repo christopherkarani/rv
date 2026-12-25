@@ -251,7 +251,7 @@ def check_core_imports(_: bool) -> list[str]:
 
 MODULE_LAYERS = {
     # 0 — leaves: no first-party imports.
-    "RVDomain": 0, "RVFileStore": 0, "RVTheme": 0, "CRVPAM": 0,
+    "RVDomain": 0, "RVFileStore": 0, "RVTheme": 0, "CRVPAM": 0, "CRVLinux": 0,
     # 1 — pure logic and wire formats over RVDomain.
     "RVEngine": 1, "RVPacks": 1, "RVHooks": 1, "RVIPC": 1, "RVLaya": 1,
     "RVHistory": 1, "RVUndo": 1, "RVAnalytics": 1, "RVPresentation": 1,
