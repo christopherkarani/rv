@@ -83,3 +83,26 @@ package enum WorkspaceHostStaleBuild {
     }
 }
 #endif
+
+#if os(Linux)
+import Foundation
+import RVIsolationCore
+
+/// Whether the live workspace host is a build an rv update has since
+/// replaced on disk. rv refuses such a host, because its file is not the
+/// installed one (`LinuxPeerIdentity`). Wording only, as on the Mac: nothing
+/// is trusted or stopped because of it.
+package enum WorkspaceHostStaleBuild {
+    static let hostExecutableName = "rv-workspace-host"
+
+    /// The endpoint's host pid when that process is a replaced build.
+    package static func stalePID(of endpoint: WorkspaceEndpoint) -> Int32? {
+        let table = HostProcessTable.make()
+        guard let pid = endpoint.hostPID, pid > 1, table.isOwnUser(pid),
+            case .file(let path, _) = table.executable(pid),
+            path.hasSuffix("/" + hostExecutableName + ProcFSParse.deletedSuffix)
+        else { return nil }
+        return pid
+    }
+}
+#endif

@@ -69,6 +69,17 @@ int rv_linux_process_open(int process) {
     return (int)syscall(SYS_pidfd_open, process, 0u);
 }
 
+/* Newer than the headers of Ubuntu 22.04; the number of x86_64 and arm64. */
+#ifndef SO_PEERPIDFD
+#define SO_PEERPIDFD 77
+#endif
+
+int rv_linux_peer_process(int socket) {
+    int process = -1;
+    socklen_t size = sizeof process;
+    return getsockopt(socket, SOL_SOCKET, SO_PEERPIDFD, &process, &size) == 0 ? process : -1;
+}
+
 int rv_linux_file_handle(int folder, const char *name) {
     return openat(folder, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
 }
