@@ -429,8 +429,11 @@ fn either(names: String, many: usize, before: usize) -> String {
     if wrapped(&names, before).len() > 1 { count(many, "agent", "agents") } else { names }
 }
 
-/// With a capital, to stand alone.
+/// With a capital, to stand alone. rv's own name has none.
 pub(crate) fn sentence(text: &str) -> String {
+    if text.strip_prefix("rv").is_some_and(|rest| !rest.starts_with(char::is_alphanumeric)) {
+        return text.to_owned();
+    }
     let mut letters = text.chars();
     letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
@@ -461,6 +464,12 @@ pub(crate) const fn agent(host: Host) -> &'static str {
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sentence_leaves_the_name_of_rv_alone() {
+        assert_eq!(sentence("rv's own file is missing"), "rv's own file is missing");
+        assert_eq!(sentence("open Codex"), "Open Codex");
+    }
 
     #[test]
     fn nothing_a_terminal_acts_on_is_shown() {
