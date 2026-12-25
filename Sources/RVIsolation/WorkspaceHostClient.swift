@@ -129,6 +129,10 @@ public final class WorkspaceClient: Sendable {
         io.withLock { $0.supportsIdentityAgentLaunch }
     }
 
+    var supportsAgentCageLaunch: Bool {
+        io.withLock { $0.supportsAgentCageLaunch }
+    }
+
     var supportsMicroVMLaunch: Bool {
         io.withLock { $0.supportsMicroVMLaunch }
     }
@@ -144,6 +148,7 @@ public final class WorkspaceClient: Sendable {
         var supportsResourceProfiles: Bool
         var supportsIdentityAgentLaunch: Bool
         var supportsMicroVMLaunch: Bool = false
+        var supportsAgentCageLaunch = false
         var supportsRuntimeTimeout: Bool = false
     }
 
@@ -228,6 +233,9 @@ public final class WorkspaceClient: Sendable {
                     $0.supportsMicroVMLaunch = features.contains(
                         WorkspaceControlFeature.microVMLaunchV1
                     )
+                    $0.supportsAgentCageLaunch = features.contains(
+                        WorkspaceControlFeature.agentCageLaunchV1
+                    )
                     $0.supportsRuntimeTimeout = features.contains(
                         WorkspaceControlFeature.runtimeTimeoutV1
                     )
@@ -277,6 +285,7 @@ public final class WorkspaceClient: Sendable {
         terminalColumns: Int? = nil,
         resourceProfileID: String? = nil,
         microVM: MicroVMLaunchOptions? = nil,
+        agentCage: Bool = false,
         timeoutSeconds: UInt64? = nil
     ) -> Result<WorkspaceRuntimeReport, WorkspaceClientFailure> {
         guard WorkspaceControlCodec.launchFits(executable: executable, arguments: arguments) else {
@@ -300,11 +309,15 @@ public final class WorkspaceClient: Sendable {
         if microVM != nil, supportsMicroVMLaunch == false {
             return .failure(.incompatibleProtocol)
         }
+        if agentCage, supportsAgentCageLaunch == false {
+            return .failure(.incompatibleProtocol)
+        }
         var fields = WorkspaceControlRequestPayload.Launch(
             executable: executable,
             arguments: arguments,
             resourceProfileID: resourceProfileID,
             microvm: microVM,
+            agentCage: agentCage ? true : nil,
             hook: hookHost?.rawValue,
             timeoutSeconds: timeoutSeconds
         )

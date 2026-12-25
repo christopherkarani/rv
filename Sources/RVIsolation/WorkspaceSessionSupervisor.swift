@@ -489,9 +489,9 @@ final class WorkspaceSessionSupervisor: Sendable {
         let children = state.withLock { Array($0.children.values) }
         for child in children {
             child.stop.request()
-            _ = stopOwnedSession(leader: child.live.pid, reap: false)
+            child.live.stop()
         }
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(children.contains { $0.live.endsItself } ? 9 : 5)
         while Date() < deadline, children.contains(where: { $0.watchFinished == false }) {
             usleep(10_000)
         }
@@ -1218,12 +1218,13 @@ final class WorkspaceSessionSupervisor: Sendable {
     func launchLegacy(
         host: HookHost?, command: IsolatedCommand,
         plan: ContainedPlan, io: IsolatedIO, resourceProfile: RuntimeResourceProfile? = nil,
-        microVM: MicroVMLaunchOptions? = nil,
+        microVM: MicroVMLaunchOptions? = nil, agentCage: Bool = false,
         admission: RuntimeAdmissionConfiguration, sessionStore: RuntimeSessionStore,
         runningLimit: Int? = nil, timeoutSeconds: UInt64? = nil
     ) -> Result<RunningRuntime, WorkspaceSessionError> {
         launch(host: host, stagingAgent: nil, command: command, plan: plan,
-               io: io, resourceProfile: resourceProfile, microVM: microVM, admission: admission,
+               io: io, resourceProfile: resourceProfile, microVM: microVM, agentCage: agentCage,
+               admission: admission,
                sessionStore: sessionStore, runningLimit: runningLimit, agentDefinition: nil,
                runtimeIdentity: BoxRuntimeIdentity.definition(host: host),
                timeoutSeconds: timeoutSeconds)
@@ -1241,6 +1242,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         io: IsolatedIO = .discard,
         resourceProfile: RuntimeResourceProfile? = nil,
         microVM: MicroVMLaunchOptions? = nil,
+        agentCage: Bool = false,
         admission: RuntimeAdmissionConfiguration = .failClosed,
         sessionStore: RuntimeSessionStore,
         runningLimit: Int? = nil,
@@ -1251,7 +1253,14 @@ final class WorkspaceSessionSupervisor: Sendable {
         timeoutSeconds: UInt64? = nil
     ) -> Result<RunningRuntime, WorkspaceSessionError> {
         let prepared: Result<IsolatedLaunchRequest, IsolationApplyError>
-        if let microVM {
+        if agentCage {
+            // Asked for by name each time, and never beside another wall.
+            guard microVM == nil, agentDefinition == nil else {
+                return .failure(.apply(.backendMismatch))
+            }
+            prepared = prepareAgentCage(
+                plan.isolationPlan(), command, resourceProfile: resourceProfile, home: agentCageHome())
+        } else if let microVM {
             // An identity launch reaches a VM only through prepare, permit,
             // redeem (`prepareIdentityLaunch(wall:)`, plan piece 1.2), where
             // the wall is bound into the intent the owner reviewed. This
@@ -1294,6 +1303,15 @@ final class WorkspaceSessionSupervisor: Sendable {
         )
     }
 
+    /// Where a run in the lighter box has its home; only Linux has the box.
+    private func agentCageHome() -> String? {
+        #if os(Linux)
+        boxConfigDirectory.flatMap { AgentCageHome.path(configuration: $0, project: original.rawValue) }
+        #else
+        nil
+        #endif
+    }
+
     /// Establishes one runtime from a decided launch. Shared by the direct
     /// path, prepared dispatch and redemption; `spec.provenance` says which,
     /// and so what the spawn commit checks again. The workspace check pins
@@ -1314,6 +1332,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             let session = child.live.session
             let live = child.live
             child.start {
+                if live.mayHaveLeftSomething { self.boundary.programsMayBeLeft() }
                 self.noteRuntimeEnded(session, endReason: live.endReason)
             } deathObserved: {
                 self.noteDeathObserved(session)
@@ -1409,7 +1428,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         // keeps no route out either. Siblings are untouched.
         child.egressProxy.stop()
         child.stop.request()
-        _ = stopOwnedSession(leader: child.live.pid, reap: false)
+        child.live.stop()
         guard waitForChildren([child], seconds: 45) else {
             return .failure(.childTeardownFailed)
         }
@@ -1896,7 +1915,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         while Date() < deadline {
             if blockingWorkIsCancelled() {
                 child.stop.request()
-                _ = stopOwnedSession(leader: child.live.pid, reap: false)
+                child.live.stop()
             }
             if child.live.isEstablished {
                 return .success(
@@ -1914,7 +1933,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             usleep(10_000)
         }
         child.stop.request()
-        _ = stopOwnedSession(leader: child.live.pid, reap: false)
+        child.live.stop()
         _ = waitForChildren([child], seconds: 45)
         return .failure(.apply(child.live.terminalError ?? .seatbeltNotEstablished))
     }
@@ -1964,7 +1983,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         BoxVMEnding.end(configDirectory: boxConfigDirectory, project: original.rawValue)
         for child in children where child.watchFinished == false {
             child.stop.request()
-            _ = stopOwnedSession(leader: child.live.pid, reap: false)
+            child.live.stop()
         }
         guard waitForChildren(children, seconds: 45) else {
             return .failure(.childTeardownFailed)

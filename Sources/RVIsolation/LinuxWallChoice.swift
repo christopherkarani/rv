@@ -9,7 +9,8 @@
 /// 1. with a usable `/dev/kvm`, `rv-microvm` installed and an architecture
 ///    the box is proved on: the Firecracker micro-VM (the same agent image
 ///    and relays as the Mac micro-VM, no network card);
-/// 2. otherwise the agent cage (`LinuxAgentCage`);
+/// 2. otherwise the agent cage (`LinuxAgentCage`), but not for root: its
+///    files in `/etc` would be the agent's to read;
 /// 3. user namespaces, when this rv has a namespace wall (piece 8.9; no
 ///    build has one yet, so this step never picks today);
 /// 4. otherwise no box: one line says why, and agents run on the lean
@@ -58,6 +59,8 @@ public struct LinuxHostFacts: Equatable, Sendable {
     /// `uname -r`, for the doctor line only: never used to infer an ABI.
     public var kernelRelease: String?
     public var userNamespaces: UserNamespaces
+    /// rv runs as root, and so would an agent in the cage.
+    public var root: Bool
 
     public init(
         kvm: KVM,
@@ -67,7 +70,8 @@ public struct LinuxHostFacts: Equatable, Sendable {
         socketFilter: Bool,
         connector: Bool = true,
         kernelRelease: String?,
-        userNamespaces: UserNamespaces
+        userNamespaces: UserNamespaces,
+        root: Bool = false
     ) {
         self.kvm = kvm
         self.microVMHelper = microVMHelper
@@ -77,6 +81,7 @@ public struct LinuxHostFacts: Equatable, Sendable {
         self.connector = connector
         self.kernelRelease = kernelRelease
         self.userNamespaces = userNamespaces
+        self.root = root
     }
 }
 
@@ -137,6 +142,8 @@ public struct LinuxWallChoice: Equatable, Sendable {
         case noSocketFilter
         /// The connector cannot copy a caged process's sockets.
         case connectorBlocked
+        /// The VM is all root gets.
+        case cageAsRoot
     }
 
     public enum Outcome: Equatable, Sendable {
@@ -200,6 +207,10 @@ public struct LinuxWallChoice: Equatable, Sendable {
             cage = .connectorBlocked
         case let abi?:
             if let microVM { return LinuxWallChoice(outcome: .wall(.firecracker(helper: microVM))) }
+            if facts.root {
+                return LinuxWallChoice(
+                    outcome: .none(.cageAsRoot), passedOver: passedOver, namespacesAvailable: namespaces)
+            }
             return LinuxWallChoice(
                 outcome: .wall(.agentCage(landlockABI: abi)), passedOver: passedOver,
                 gaps: LinuxAgentCageGap.open(atABI: abi), namespacesAvailable: namespaces)
@@ -272,6 +283,8 @@ extension LinuxWallChoice.NoWall {
         case .connectorBlocked:
             "this host does not let rv read a caged process's sockets (a container without "
                 + "CAP_SYS_PTRACE, or kernel.yama.ptrace_scope 2 or 3)"
+        case .cageAsRoot:
+            "an agent that runs as root could read root's own files, such as the keys in /etc"
         }
     }
 }

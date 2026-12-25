@@ -153,6 +153,10 @@ final class LiveSeatbeltChild: Sendable {
     /// A box seat's `rv-microvm`: the box holder it may start is spared
     /// when this run ends (``BoxHolderSpare``). Nil for every other run.
     let boxHolderHelper: String?
+    /// Whether the leader is a cage's helper, which ends what it started
+    /// and says so (``AgentCageEnd``).
+    var endsItself: Bool { session.backend == .landlock }
+    private let leftSomething = Mutex(false)
     private let timedOut = Mutex(false)
     private let handshakeIO = Mutex<HandshakeIO>(HandshakeIO())
 
@@ -233,6 +237,31 @@ final class LiveSeatbeltChild: Sendable {
 
     func markTimedOut() {
         timedOut.withLock { $0 = true }
+    }
+
+    /// A run in the lighter box ended without its helper saying that nothing
+    /// of it is left. What it left could still write in the box's copy.
+    var mayHaveLeftSomething: Bool { leftSomething.withLock { $0 } }
+
+    func markLeftSomething() {
+        leftSomething.withLock { $0 = true }
+    }
+
+    /// Stops it from another thread than its watch, which finds it over and
+    /// collects it.
+    func stop() {
+        if endsItself {
+            _ = kill(pid, SIGTERM)
+        } else {
+            _ = stopOwnedSession(leader: pid, reap: false)
+        }
+    }
+
+    /// Ends it, waits, and collects it: a start that failed.
+    func end(budget: TimeInterval = DiskImageCancelBudget.sessionDeathWait) -> Bool {
+        if endsItself { AgentCageEnd.ask(pid, limit: AgentCageEnd.limit) }
+        terminateSession(pgid: pid, also: [pid])
+        return waitUntilSessionIsDead(pgid: pid, also: [pid], budget: budget)
     }
 
     /// The deadline that stopped this runtime, nil for any other end.
@@ -354,8 +383,7 @@ final class LiveSeatbeltChild: Sendable {
             close(fd)
         }
         admission.finish()
-        terminateSession(pgid: pid, also: [pid])
-        _ = waitUntilSessionIsDead(pgid: pid, also: [pid])
+        _ = end()
         pty?.shutdownMaster()
     }
 }
@@ -481,6 +509,7 @@ func spawnSeatbeltProcessBody(
     let spawnPath: String
     let arguments: [String]
     let environment: [String]
+    var directory = workspace
     let productive: ProductiveWorkspaceResolution?
     // Placeholders for missing control paths are held from here until the
     // watch sees the session dead (`watchSeatbeltProcess`).
@@ -579,9 +608,23 @@ func spawnSeatbeltProcessBody(
             environment = setup.environment
             productive = setup.productive
         }
+    case .agentCage:
+        return .failure(.backendUnavailable)
     #else
     case .seatbelt:
         return .failure(.backendUnavailable)
+    case .agentCage(let cage, _):
+        switch AgentCageStart.make(spec, cage: cage, bindings: bindings, copy: boundary.boxRoot, nonce: nonce) {
+        case .failure(let error):
+            request.resources?.removeReportingFailure()
+            return .failure(error)
+        case .success(let start):
+            spawnPath = start.path
+            arguments = start.arguments
+            environment = start.environment
+            directory = start.directory
+            productive = nil
+        }
     #endif
     }
     var resourceStageHandedOff = false
@@ -593,7 +636,7 @@ func spawnSeatbeltProcessBody(
     }
 
     let start = SupervisedStart(
-        path: spawnPath, arguments: arguments, environment: environment, directory: workspace,
+        path: spawnPath, arguments: arguments, environment: environment, directory: directory,
         io: request.io, terminalPath: terminal?.slavePath,
         handshake: (read: readEnd, write: writeEnd), admission: admissionPipes)
     // Redemption cwd verification, immediately before the start: the
@@ -613,6 +656,13 @@ func spawnSeatbeltProcessBody(
     case .success(let started):
         pid = started
     }
+    #if os(Linux)
+    if case .agentCage(_, let limits) = spec.wall, AgentCageStart.limit(pid, to: limits) == false {
+        terminateSession(pgid: pid, also: [pid])
+        _ = waitUntilSessionIsDead(pgid: pid, also: [pid])
+        return .failure(.lifetimeBoundaryFailed)
+    }
+    #endif
     close(writeEnd)
     writeEnd = -1
     close(admissionPipes.requestWrite)
@@ -1193,8 +1243,10 @@ func watchSeatbeltProcess(
             guard let helper = live.boxHolderHelper else { return [] }
             return BoxHolderSpare.holdersAndTheirs(
                 among: recorded, root: live.pid, helper: helper, in: HostProcessTable.make())
-        }
+        },
+        endsItself: live.endsItself
     )
+    if outcome.leftSomething { live.markLeftSomething() }
     if outcome.cancelled {
         // The clock starts at cancel, which is before this poll. The poll
         // stops at what that clock has left. It does not run its own two
@@ -1227,7 +1279,7 @@ func watchSeatbeltProcess(
         // lifecycle record carries `endReason` "timeout" (`live.endReason`).
         mounted = MountedSeatbeltOutcome(
             result: .failure(.cancelled),
-            publish: outcome.established
+            publish: outcome.established && outcome.leftSomething == false
         )
     case .leaderStillAlive:
         // Cancel was requested and the leader is still alive. This is not
@@ -1242,14 +1294,9 @@ func watchSeatbeltProcess(
         if outcome.established, let status = outcome.status {
             mounted = MountedSeatbeltOutcome(
                 result: .success(
-                    IsolatedRunResult(
-                        established: live.session.backend == .microvm
-                            ? .microvm(live.session)
-                            : .seatbelt(live.session),
-                        exitStatus: status
-                    )
+                    IsolatedRunResult(established: EstablishedIsolation(live.session), exitStatus: status)
                 ),
-                publish: true
+                publish: outcome.leftSomething == false
             )
         } else {
             mounted = MountedSeatbeltOutcome(
@@ -1276,6 +1323,7 @@ private struct SeatbeltWaitOutcome {
     var cancelled = false
     var status: Int32?
     var recordedPIDs: Set<pid_t> = []
+    var leftSomething = false
 }
 
 private func waitForSeatbeltSession(
@@ -1290,7 +1338,8 @@ private func waitForSeatbeltSession(
     onEstablished: () -> Void,
     drain: () -> Void,
     onDeathObserved: (() -> Void)? = nil,
-    spared: (Set<pid_t>) -> Set<pid_t> = { _ in [] }
+    spared: (Set<pid_t>) -> Set<pid_t> = { _ in [] },
+    endsItself: Bool = false
 ) -> SeatbeltWaitOutcome {
     var outcome = SeatbeltWaitOutcome()
     let expected = Data(nonce.utf8)
@@ -1367,6 +1416,9 @@ private func waitForSeatbeltSession(
             if rootGone {
                 onDeathObserved?()
             }
+            if endsItself, rootGone == false {
+                AgentCageEnd.ask(root, limit: CooperativeLaunchStop.boundedWaitSinceCancel(cap: AgentCageEnd.limit))
+            }
             recorded.formUnion(visibleSessionPIDs(root: root))
             // A box holder this run started keeps the VM the box's other
             // agents run in, and stops it itself after the last one.
@@ -1386,6 +1438,10 @@ private func waitForSeatbeltSession(
                     : DiskImageCancelBudget.leaderReap
                 outcome.status = reapLeaderStatus(root, budget: budget)
             }
+            // The helper's last word is in the pipe once it is gone. A box
+            // that never was ran nothing.
+            outcome.leftSomething = endsItself && outcome.established
+                && AgentCageEnd.saidOver(readAvailable(readEnd, limit: 2 * expected.count), nonce: nonce) == false
             outcome.recordedPIDs = recorded
             return outcome
         }
@@ -1460,19 +1516,17 @@ func resumeAndClaimForeground(_ child: LiveSeatbeltChild) -> Result<Void, Isolat
         terminal.startReader()
         return .success(())
     case .cancelled:
-        terminateSession(pgid: child.pid, also: [child.pid])
         CooperativeLaunchStop.noteCancel()
         let budget = CooperativeLaunchStop.boundedWaitSinceCancel(
             cap: DiskImageCancelBudget.sessionDeathWait
         )
-        let dead = waitUntilSessionIsDead(pgid: child.pid, also: [child.pid], budget: budget)
+        let dead = child.end(budget: budget)
         if seatbeltWatchDisposition(cancelled: true, leaderDead: dead) == .cancelled {
             return .failure(.cancelled)
         }
         return .failure(.workspaceInodeBoundaryFailed)
     case .failed:
-        terminateSession(pgid: child.pid, also: [child.pid])
-        _ = waitUntilSessionIsDead(pgid: child.pid, also: [child.pid])
+        _ = child.end()
         return .failure(.lifetimeBoundaryFailed)
     }
 }
