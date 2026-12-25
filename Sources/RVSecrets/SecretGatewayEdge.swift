@@ -212,21 +212,7 @@ extension GitHubEdgeScope {
 
     /// Pure half of `read`.
     static func parse(config: String, originHead: String?) -> GitHubEdgeScope {
-        var inOrigin = false
-        var url: String?
-        for raw in config.split(separator: "\n") {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("[") {
-                inOrigin = line.replacingOccurrences(of: " ", with: "") == "[remote\"origin\"]"
-                continue
-            }
-            if inOrigin, line.hasPrefix("url") {
-                let parts = line.split(separator: "=", maxSplits: 1)
-                if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == "url" {
-                    url = parts[1].trimmingCharacters(in: .whitespaces)
-                }
-            }
-        }
+        let url = BoxGitConfigText.value(config, section: "remote \"origin\"", key: "url")
         let prefix = "ref: refs/remotes/origin/"
         let branch = originHead.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .flatMap { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : nil }
