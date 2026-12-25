@@ -16,6 +16,7 @@ import Synchronization
 ///   and no client has come for ``landGrace``, the host lands the work
 ///   (``BoxLanding``, nothing that runs on the Mac let in), closes the box
 ///   and exits. The VM's helper stops the VM when its last agent ends.
+///   Never while the owner is being asked, or said no (``BoxLandingHold``).
 ///
 /// A box the host can't land on its own (a path changed kind, a name was
 /// replaced outside it) stays open, with a record bare `rv` shows.
@@ -33,6 +34,8 @@ enum WorkspaceHostSelfEnd {
         var detachedSeats: Int
         var connections: Int
         var accepting: Bool
+        /// The owner kept the work in the box: only they bring it home.
+        var held = false
     }
 
     enum Act: Equatable, Sendable {
@@ -64,7 +67,7 @@ enum WorkspaceHostSelfEnd {
             clock.hungUp.formUnion(due)
             return .hangUp(due.sorted { $0.uuidString < $1.uuidString })
         }
-        let idle = look.everRan && look.running == 0 && look.detachedSeats == 0 && look.connections == 0
+        let idle = look.held == false && look.everRan && look.running == 0 && look.detachedSeats == 0 && look.connections == 0
         guard idle else {
             clock.idleSince = nil
             return .wait
@@ -96,7 +99,8 @@ enum WorkspaceHostSelfEnd {
                 left: facts.filter { $0.running && $0.backend == .microvm && $0.subscribed == false }.map(\.id),
                 detachedSeats: seats.filter(\.detached).count,
                 connections: server.registry.withLock { $0.connections.count },
-                accepting: supervisor.snapshot.phase.acceptsRuntime)
+                accepting: supervisor.snapshot.phase.acceptsRuntime,
+                held: BoxLandingHold(configDirectory: configDirectory, workspace: supervisor.id.rawValue).isHeld)
             switch next(look, clock: &clock, now: Date().timeIntervalSince(origin)) {
             case .wait:
                 continue
@@ -135,6 +139,7 @@ enum WorkspaceHostSelfEnd {
                 let seats = BoxSharedBox.roster(configDirectory: configDirectory, project: project)?.seats ?? []
                 return running + seats.filter(\.detached).count
                     + (server.registry.withLock { $0.connections.count } > 0 ? 1 : 0)
+                    + (BoxLandingHold(configDirectory: configDirectory, workspace: supervisor.id.rawValue).isHeld ? 1 : 0)
             },
             letIn: { _ in [] },
             close: {

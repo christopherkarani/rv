@@ -494,7 +494,7 @@ func failPackMutation(_ error: PacksCommandError, home: HomeDirectory) throws ->
             + problems.flatMap { $0.lines(file: file) }
         try CommandContext.fail(lines.joined(separator: "\n") + "\n")
     case .unknownID(let token):
-        try CommandContext.fail("unknown pack id: \(token.rawValue)\n")
+        try CommandContext.fail("unknown pack id: \(DisplayedText.field(token.rawValue))\n")
     case .criticalPatternUncompilable(let rule):
         try CommandContext.fail("critical pattern uncompilable: \(rule.rawValue)\n")
     case .configUnreadable:
@@ -504,8 +504,10 @@ func failPackMutation(_ error: PacksCommandError, home: HomeDirectory) throws ->
         try CommandContext.failError("that change would turn a pack off, which needs the owner; nothing changed.")
     case .customPackRefused(let problem):
         try CommandContext.fail(CustomPackText.refusedChange(problem))
-    case .packNotFound, .configUnwritable:
-        throw ExitCode(1)
+    case .packNotFound(let id):
+        try CommandContext.fail("unknown pack id: \(DisplayedText.field(id.rawValue))\n")
+    case .configUnwritable:
+        try CommandContext.failError("\(PacksConfigStore.configURL(home: home).path) could not be written; nothing changed.")
     }
 }
 
@@ -520,12 +522,12 @@ func applyPackMutation(ids: [String], enabling: Bool, by authority: borrowing Ch
         result = enabling
             ? try PacksFacade.enableTightening(home: home, ids: ids)
             : try PacksFacade.disable(home: home, ids: ids, by: authority)
-    } catch let error as PacksCommandError where error != .configUnwritable {
+    } catch let error as PacksCommandError {
         try failPackMutation(error, home: home)
     } catch let unrecorded as ConfigChangeUnrecorded {
         try ConfigChangeRefusal.fail(command: "packs", unrecorded)
     } catch {
-        throw ExitCode(1)
+        try failPackMutation(.configUnwritable, home: home)
     }
     let verb = enabling ? "enabled" : "disabled"
     let changed = result.changed.isEmpty ? "none" : result.changed.map(\.rawValue).joined(separator: ", ")

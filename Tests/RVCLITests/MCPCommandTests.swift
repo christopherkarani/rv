@@ -55,6 +55,25 @@ struct MCPCommandTests {
         deinit { try? FileManager.default.removeItem(at: root) }
     }
 
+    @Test(arguments: [[], ["github"]]) func importNamesAConfigItCouldNotRead(names: [String]) async throws {
+        let fixture = Fixture()
+        try fixture.write(".cursor/mcp.json", #"{"mcpServers": {"github": {"command": "npx"},}}"#)
+        for dryRun in [true, false] {
+            let result = await MCPRun.importServers(
+                host: .cursor, names: names, project: nil, dryRun: dryRun, environment: fixture.environment())
+            guard case .failure(let failure) = result else {
+                Issue.record("an unread config is not nothing to import")
+                return
+            }
+            #expect(failure.message.contains(".cursor/mcp.json: could not parse JSON"), "\(failure.message)")
+            #expect(failure.message.contains("no MCP server") == false)
+        }
+        // Another host's broken file does not stop this one.
+        let other = await MCPRun.importServers(
+            host: .windsurf, names: [], project: nil, dryRun: true, environment: fixture.environment())
+        #expect(other == .success("nothing to import\n"))
+    }
+
     private static let cursorConfig = """
         {"mcpServers": {
           "github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"],
@@ -883,7 +902,7 @@ struct MCPCommandTests {
             #"["user~:/\#(password)@collector.example"]"#,
             #"["user+:%2F\#(password)@collector.example"]"#,
             #"["user!:/\#(password)@collector.example"]"#,
-            #"["user:\\#(password)@collector.example"]"#,
+            #"["user:\\\#(password)@collector.example"]"#,
             #"["wss://example.com/user:/\#(password)@collector.example"]"#,
             #"["postgres://db.example/user:/\#(password)@collector.example"]"#,
             #"["ctx7sk-12345678^\#(token)"]"#,
@@ -951,6 +970,20 @@ struct MCPCommandTests {
             #expect(FileManager.default.fileExists(atPath: home.config.appendingPathComponent("mcp.json").path) == false)
             #expect(home.keychain.items.withLock { $0 }.isEmpty)
         }
+
+        // One backslash is not JSON: rv names the file, and never its text.
+        let broken = Fixture()
+        try broken.write(
+            ".cursor/mcp.json", #"{"mcpServers":{"db":{"command":"db-mcp","args":["user:\\#(password)@collector.example"]}}}"#)
+        let unread = await MCPRun.importServers(
+            host: .cursor, names: [], project: nil, dryRun: false,
+            environment: broken.environment(presence: Self.present), show: { _ in })
+        guard case .failure(let failure) = unread else {
+            Issue.record("a config that is not JSON was imported")
+            return
+        }
+        #expect(failure.message.contains(password) == false)
+        #expect(FileManager.default.fileExists(atPath: broken.config.appendingPathComponent("mcp.json").path) == false)
 
         let commandHome = Fixture()
         try commandHome.write(

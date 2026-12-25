@@ -60,16 +60,27 @@ enum BoxEnd {
         }
         let roster = BoxSharedBox.roster(configDirectory: configDirectory, project: session.project)
         if let agent = session.agent, roster?.seats.contains(where: { $0.agent == agent && $0.detached }) == true,
-            running(client, roster: roster) > 0
+            running(client, roster: roster, project: session.project) > 0
         {
             write(BoxEndRender.steppedAway(agent: agent, ink: ink))
             return
         }
-        if running(client, roster: roster) > 0 {
+        if running(client, roster: roster, project: session.project) > 0 {
             write(BoxEndRender.stillHere(
                 agent: session.agent, seconds: elapsed,
                 others: others(session.project, client: client, configDirectory: configDirectory, roster: roster),
                 resume: resume, ink: ink))
+            return
+        }
+        if WorkspaceHosts.inspect(project: session.project) == .absent {
+            // Another tab ended it since rv connected.
+            write(landedElsewhere(session, configDirectory: configDirectory, resume: resume, ink: ink))
+            return
+        }
+        // The owner was asked about this box's work and did not say yes: it
+        // stays until they bring it home themselves.
+        if BoxLandingHold(configDirectory: configDirectory, workspace: endpoint.workspace).isHeld {
+            write(BoxDoneRender.keptInBox(ink))
             return
         }
         guard let source = BoxHomecomingSource.live(workspace: endpoint.workspace) else {
@@ -77,7 +88,7 @@ enum BoxEnd {
             return
         }
         let outcome = land(
-            source: source, boxRoot: endpoint.canonicalPath, client: client, agent: session.agent,
+            source: source, workspace: endpoint.workspace, boxRoot: endpoint.canonicalPath, client: client, agent: session.agent,
             configDirectory: configDirectory, memoryMiB: session.memoryMiB, tokens: session.resume?.tokens,
             askAtTerminal: atTerminal)
         show(outcome.outcome, session: session, folded: outcome.folded, configDirectory: configDirectory,
@@ -161,7 +172,7 @@ enum BoxEnd {
         // Read now: once the VM stops there is nothing left to read.
         let memory = BoxVMMemory.inUse(project: project)
         var stoppedOthers: [BoxEndRender.Other] = []
-        if running(client, roster: roster) > 0 {
+        if running(client, roster: roster, project: project) > 0 {
             let found = others(project, client: client, configDirectory: configDirectory, roster: roster)
             guard atTerminal else {
                 write(BoxEndRender.endNowQuestion(found, ink: ink).components(separatedBy: "\n").dropLast().joined(separator: "\n")
@@ -188,12 +199,18 @@ enum BoxEnd {
             stoppedOthers = found
             roster = nil
         }
+        let elsewhere = Session(project: project, agent: nil, startedAt: started, memoryMiB: memory, home: home, resume: nil)
+        if WorkspaceHosts.inspect(project: project) == .absent {
+            // Another tab ended it since rv connected.
+            write(landedElsewhere(elsewhere, configDirectory: configDirectory, resume: nil, ink: ink))
+            return
+        }
         guard let source = BoxHomecomingSource.live(workspace: endpoint.workspace) else {
             write(BoxDoneRender.noSource)
             throw ExitCode(1)
         }
         let landed = land(
-            source: source, boxRoot: endpoint.canonicalPath, client: client, agent: nil,
+            source: source, workspace: endpoint.workspace, boxRoot: endpoint.canonicalPath, client: client, agent: nil,
             configDirectory: configDirectory, memoryMiB: memory, tokens: nil, askAtTerminal: atTerminal)
         switch landed.outcome {
         case .landed(var record, _):
@@ -209,9 +226,7 @@ enum BoxEnd {
             throw ExitCode(1)
         case let other:
             if WorkspaceHosts.inspect(project: project) == .absent {
-                write(landedElsewhere(
-                    Session(project: project, agent: nil, startedAt: started, memoryMiB: memory, home: home, resume: nil),
-                    configDirectory: configDirectory, resume: nil, ink: ink))
+                write(landedElsewhere(elsewhere, configDirectory: configDirectory, resume: nil, ink: ink))
                 return
             }
             if let text = BoxEndRender.failure(other, project: project) { write(text) }
@@ -231,15 +246,20 @@ enum BoxEnd {
             return
         }
         var boxes: [(project: String, client: WorkspaceClient, endpoint: WorkspaceEndpoint, roster: BoxSeatRoster?)] = []
+        var unreachable: [String] = []
         for listing in open {
             guard case .live(let endpoint) = WorkspaceHosts.inspect(project: listing.project),
                 case .success(let client) = WorkspaceClient.connect(endpoint)
-            else { continue }
+            else {
+                // Gone since the list was read: it ended.
+                if WorkspaceHosts.inspect(project: listing.project) != .absent { unreachable.append(listing.project) }
+                continue
+            }
             boxes.append((listing.project, client, endpoint,
                           BoxSharedBox.roster(configDirectory: configDirectory, project: listing.project)))
         }
         let busy = boxes.flatMap { box in
-            running(box.client, roster: box.roster) > 0
+            running(box.client, roster: box.roster, project: box.project) > 0
                 ? others(box.project, client: box.client, configDirectory: configDirectory, roster: box.roster) : []
         }
         if busy.isEmpty == false {
@@ -258,22 +278,30 @@ enum BoxEnd {
         var ended = 0
         var files = 0
         var memory = 0
-        var failures: [String] = []
+        // Boxes still open at the end, and what else to say about them.
+        var stillOpen = unreachable.count
+        var failures = unreachable.map { BoxEndRender.unreachable(place: place($0, home: home), ink: ink) }
         var steps = InkSteps.stdout(palette: palette)
         for box in boxes {
             let where_ = place(box.project, home: home)
             steps.begin("Ending \(where_)")
-            if running(box.client, roster: box.roster) > 0, stopAgents(box.client, roster: box.roster, project: box.project, configDirectory: configDirectory) == false {
+            if running(box.client, roster: box.roster, project: box.project) > 0, stopAgents(box.client, roster: box.roster, project: box.project, configDirectory: configDirectory) == false {
+                stillOpen += 1
                 steps.finish { _ in .watched("\(where_) " + ink.detail("an agent did not stop · rv box done there")) }
                 continue
             }
+            if WorkspaceHosts.inspect(project: box.project) == .absent {
+                steps.finish { _ in .done("\(where_)  " + ink.detail("already ended")) }
+                continue
+            }
             guard let source = BoxHomecomingSource.live(workspace: box.endpoint.workspace) else {
+                stillOpen += 1
                 steps.finish { _ in .stopped("\(where_) " + ink.detail("rv can't find what it started from")) }
                 continue
             }
             let held = BoxVMMemory.inUse(project: box.project)
             let landed = land(
-                source: source, boxRoot: box.endpoint.canonicalPath, client: box.client, agent: nil,
+                source: source, workspace: box.endpoint.workspace, boxRoot: box.endpoint.canonicalPath, client: box.client, agent: nil,
                 configDirectory: configDirectory, memoryMiB: nil, tokens: nil, askAtTerminal: false, animate: false)
             switch landed.outcome {
             case .landed(let record, _):
@@ -284,18 +312,18 @@ enum BoxEnd {
                     .done("\(where_)  " + ink.detail("\(BoxDoneRender.count(record.files, "file")) landed"),
                           detail: Ink.worthTiming(seconds))
                 }
+            case _ where WorkspaceHosts.inspect(project: box.project) == .absent:
+                steps.finish { _ in .done("\(where_)  " + ink.detail("already ended")) }
             case let other:
+                stillOpen += 1
                 steps.finish { _ in .stopped("\(where_) " + ink.detail("still open")) }
                 if let text = BoxEndRender.failure(other, project: box.project) { failures.append(text) }
             }
         }
-        var summary = "\(ink.done) \(ended == 1 ? "1 box" : "\(ended) boxes") ended"
-            + ink.detail(" · \(BoxDoneRender.count(files, "file")) landed")
-        if memory > 0 { summary += ink.detail(" · \(BoxEndRender.memory(memory)) back") }
-        write(summary + "\n")
+        write(BoxEndRender.allEnded(ended, files: files, memoryMiB: memory, stillOpen: stillOpen, ink: ink))
         if files > 0 { write("  " + ink.command("rv undo") + ink.detail(" in a project takes its landing back") + "\n") }
         failures.forEach(write)
-        if failures.isEmpty == false { throw ExitCode(1) }
+        if stillOpen > 0 { throw ExitCode(1) }
     }
 
     // MARK: The landing
@@ -304,10 +332,11 @@ enum BoxEnd {
     /// folded away once the receipt is ready. `folded` says the rows were
     /// shown and removed.
     static func land(
-        source: BoxHomecomingSource, boxRoot: String, client: WorkspaceClient, agent: String?, configDirectory: URL,
+        source: BoxHomecomingSource, workspace: UUID, boxRoot: String, client: WorkspaceClient, agent: String?, configDirectory: URL,
         memoryMiB: Int?, tokens: Int?, askAtTerminal: Bool, animate: Bool = true
     ) -> (outcome: BoxLanding.Outcome, folded: Bool) {
         let ink = Ink(palette)
+        let hold = BoxLandingHold(configDirectory: configDirectory, workspace: workspace)
         var rows = StepRows(steps: InkSteps.stdout(palette: palette), show: animate)
         let machine = BoxLandingMachine(
             source: source, boxRoot: boxRoot, trash: BoxTrash(configDirectory: configDirectory),
@@ -342,6 +371,7 @@ enum BoxEnd {
             })
         let outcome = BoxLanding.run(machine)
         let landed = if case .landed = outcome { true } else { false }
+        if landed { hold.release() }
         return (outcome, rows.end(landed: landed, memoryMiB: memoryMiB))
     }
 
@@ -401,12 +431,12 @@ enum BoxEnd {
     /// stepped away from the VM (they have no runtime on the host).
     /// A host rv can't ask counts as one running: nothing ends over it.
     /// A host that closed since (another tab landed the box) runs nothing.
-    static func running(_ client: WorkspaceClient, roster: BoxSeatRoster?, project: String? = nil) -> Int {
+    static func running(_ client: WorkspaceClient, roster: BoxSeatRoster?, project: String) -> Int {
         let detached = roster?.seats.filter(\.detached).count ?? 0
         switch client.listRuntimes() {
         case .success(let runtimes): return runtimes.filter(\.running).count + detached
         case .failure:
-            if let project, WorkspaceHosts.inspect(project: project) == .absent { return detached }
+            if WorkspaceHosts.inspect(project: project) == .absent { return detached }
             return 1 + detached
         }
     }
@@ -426,7 +456,7 @@ enum BoxEnd {
         let attached: Int
         switch client.listRuntimes() {
         case .success(let runtimes): attached = runtimes.filter(\.running).count
-        case .failure: attached = 1
+        case .failure: attached = WorkspaceHosts.inspect(project: project) == .absent ? 0 : 1
         }
         let unnamed = attached - notes.count
         if unnamed > 0 { found += Array(repeating: .init(agent: "an agent", place: nil, seconds: nil), count: unnamed) }

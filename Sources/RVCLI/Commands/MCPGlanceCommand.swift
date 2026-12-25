@@ -50,7 +50,8 @@ enum MCPGlanceRun {
             try ctx.failError("\(failure.message)")
         case .success(let input):
             let palette = ctx.appearance == .robot ? colorOffPalette : ctx.appearance.palette
-            ctx.writeStdout(MCPGlance.text(MCPGlance.glance(input, home: environment.home), palette: palette))
+            ctx.writeStdout(MCPGlance.text(MCPGlance.glance(input, home: environment.home), palette: palette,
+                width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
         }
         return true
     }

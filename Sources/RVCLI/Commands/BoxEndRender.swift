@@ -166,6 +166,20 @@ enum BoxEndRender {
             + "  " + ink.detail("try again in a moment: ") + ink.command("rv box done") + "\n"
     }
 
+    /// `rv box done --all`'s last line: a tick only when every box ended.
+    static func allEnded(_ ended: Int, files: Int, memoryMiB: Int, stillOpen: Int, ink: Ink) -> String {
+        var line = "\(stillOpen == 0 ? ink.done : ink.stopped) \(ended == 1 ? "1 box" : "\(ended) boxes") ended"
+        if stillOpen > 0 { line += " · \(stillOpen) still open" }
+        line += ink.detail(" · \(BoxDoneRender.count(files, "file")) landed")
+        if memoryMiB > 0 { line += ink.detail(" · \(memory(memoryMiB)) back") }
+        return line + "\n"
+    }
+
+    /// A box `rv box done --all` could not ask to end.
+    static func unreachable(place: String, ink: Ink) -> String {
+        "\(ink.stopped) \(place) " + ink.detail("still open: rv can't reach its helper · ") + ink.command("rv doctor") + "\n"
+    }
+
     /// `rv box done` where the box's helper is gone.
     static func unfinished(place: String, ink: Ink) -> String {
         "\(ink.watched) This box's run never finished, so there is no box to end here.\n"
