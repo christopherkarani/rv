@@ -472,7 +472,7 @@ enum SecretVaultProvider {
     static func vaultAddress(_ text: String) -> URL? {
         if let https = SecretsDecoding.httpsOrigin(text) { return https }
         guard let components = URLComponents(string: text), components.scheme == "http",
-            let host = components.host, ["127.0.0.1", "localhost", "::1"].contains(host),
+            let host = components.host, ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host),
             components.path.isEmpty || components.path == "/"
         else { return nil }
         var normalized = components

@@ -192,7 +192,8 @@ build_initramfs
 
 failed=()
 for lane in "${lanes_requested[@]}"; do
-  row="$(awk -F'\t' -v lane="$lane" '$1 == lane' "$KERNELS")"
+  # Compared as text: as numbers, 6.10 is 6.1.
+  row="$(awk -F'\t' -v lane="$lane" '$1 "" == lane ""' "$KERNELS")"
   [[ -n "$row" ]] || die "unknown lane '$lane' (have: $(lanes | tr '\n' ' '))" 2
   IFS=$'\t' read -r _ abi sha url <<< "$row"
   if ! run_lane "$lane" "$abi" "$sha" "$url" "$ACCEL_RESOLVED"; then

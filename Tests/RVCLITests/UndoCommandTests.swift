@@ -1,3 +1,4 @@
+import ArgumentParser
 import Foundation
 import RVTheme
 import Testing
@@ -121,6 +122,16 @@ struct UndoCommandTests {
         #expect(screen.list(moments) == ["  14:03  claude  rm -rf txt.exebuild   no copy   20270115-140300-abcd"])
         #expect(screen.restored(.files(restored: 1, leftInPlace: ["a\u{1B}]0;x\u{07}b"]), store: UndoStore(root: URL(fileURLWithPath: "/s")),
                                 manifest: manifest)[1] == "  Already there, so left alone: a]0;xb.")
+    }
+
+    @Test("an id no copy has says so and fails")
+    func unknownID() async throws {
+        let home = try isolatedHome()
+        await #expect(throws: ExitCode(1)) {
+            try await withCLIProcess(home: home) { try await Undo.parse(["wrong-id"]).run() }
+        }
+        #expect(UndoScreen(palette: colorOffPalette, home: "/Users/chris").unknown("wrong\u{1B}[2J-id")
+            == ["✕ No copy kept here has the id wrong[2J-id. Nothing changed.", "> Every copy, with its id: rv undo --list"])
     }
 
     @Test("an agent without a terminal is sent to the person")

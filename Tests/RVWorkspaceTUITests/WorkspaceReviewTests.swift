@@ -597,6 +597,26 @@ private func isReviewEffect(_ effect: TUIRuntimeEffect) -> Bool {
         #expect(press(reloaded, .character("a")).effects.isEmpty)
     }
 
+    /// A denied path in wide characters takes two cells a character: the
+    /// whole review has to fit in cells, or approve is refused.
+    @Test func wideTextCountsInCells() {
+        let path = String(repeating: "写", count: 100)
+        let wide = ReviewItem(id: .block("b1"), kind: .block, at: reviewEpoch, summary: path + ".txt", detail: [path])
+        let items = [egress("p1", "api.example.com", ageSeconds: 5), wide]
+        for columns in [22, 31, 100] {
+            for selected in [0, 1] {
+                var state = openReview(items, pane: (rows: 60, columns: columns))
+                if selected == 1 { state = press(state, .character("j")).state }
+                let lines = WorkspaceReviewText.lines(state.review, mode: state.mode, now: reviewEpoch, columns: columns)
+                #expect(lines.allSatisfy { WorkspaceCells.width($0) <= columns }, "\(columns) \(selected)")
+            }
+        }
+        let wrapped = WorkspaceReviewText.wrap("ab" + path, width: 7)
+        #expect(wrapped.joined() == "ab" + path, "nothing is dropped")
+        #expect(WorkspaceReviewText.shortened("abcdefghij", to: 7, keepingTail: 0) == "abc…hij")
+        #expect(WorkspaceCells.width("✅") == 2)
+    }
+
     /// Render and reducer read the same predicate, so they cannot drift.
     @Test func approveRefusedExactlyWhenTheRenderRefuses() {
         for rows in 1...24 {

@@ -136,13 +136,15 @@ extension SecretPathGuard {
     /// A name in rv's own config folder (`~/.config/rv`, `…/.config/rv/x`),
     /// spelled plainly: no `..`, glob or expansion that may leave it.
     static func isRVConfigListing(_ path: String) -> Bool {
-        guard path.contains("..") == false, path.contains(where: { "*?[{$`".contains($0) }) == false,
-              let range = path.range(of: "/.config/rv")
-        else { return false }
+        guard path.contains("..") == false, let range = path.range(of: "/.config/rv") else { return false }
         let prefix = path[..<range.lowerBound]
+        let isHomeVariable = prefix == "$HOME" || prefix == "${HOME}"
+        guard (isHomeVariable ? path[range.lowerBound...] : path[...])
+            .contains(where: { "*?[{$`".contains($0) }) == false
+        else { return false }
         // A home folder: `~`, `$HOME`, or `/Users/NAME`, `/home/NAME`, `/root`.
         let parts = prefix.split(separator: "/", omittingEmptySubsequences: false)
-        let homeLike = ["~", "$HOME", "${HOME}", "/root"].contains(String(prefix))
+        let homeLike = isHomeVariable || prefix == "~" || prefix == "/root"
             || (parts.count == 3 && parts[0].isEmpty && ["Users", "home"].contains(parts[1]) && parts[2].isEmpty == false)
         guard homeLike else { return false }
         let after = path[range.upperBound...]

@@ -94,9 +94,9 @@ DecisionWord.testResultWord  # spec-named free function
 ExplainViewModel.decisionWord  # spec-named view-model field
 PacksViewModel.packsViewModel  # spec-named free function over PacksViewModel.make
 Display.displayRuleID  # spec-named free function over RuleID.slashDisplay
-ScanBrowse.scanBrowseState  # spec-named reducer API; ScanCommand uses ScanBrowseState directly
-ScanBrowse.scanBrowseReduce  # spec-named reducer API
-ScanBrowse.scanBrowseRender  # spec-named reducer API; ScanCommand uses ScanBrowseRenderer directly
+ScanBrowse.scanBrowseState  # spec-named reducer API; rv scan prints once and does not browse
+ScanBrowse.scanBrowseReduce  # spec-named reducer API; rv scan prints once and does not browse
+ScanBrowse.scanBrowseRender  # spec-named reducer API; rv scan prints once and does not browse
 ColorCapability.colorCapability  # deprecated spec name kept for source compatibility
 OutputMode.resolveOutputMode  # deprecated spec name kept for source compatibility
 RegexPaint.paintedRegex  # pure renderer of regex spans proven by render tests

@@ -345,6 +345,8 @@ enum BoxCloseRun {
         }
     }
 
+    private static let landing = Locked(())
+
     /// An open box: any agent stops, the work lands, the box stops.
     static func land(_ project: String, configDirectory: URL) -> BoxCloseRender.Outcome {
         guard case .live(let endpoint) = WorkspaceHosts.inspect(project: project) else {
@@ -368,14 +370,19 @@ enum BoxCloseRun {
         guard let source = BoxHomecomingSource.live(workspace: endpoint.workspace) else {
             return .failed("rv can't find what it started from · rv doctor")
         }
-        let landed = BoxEnd.land(
-            source: source, client: client, agent: nil,
-            configDirectory: configDirectory, memoryMiB: memory, tokens: nil, askAtTerminal: false, animate: false)
+        // One landing at a time on a Mac (`BoxLandingLock`), and each gives up
+        // after 30 s: the boxes closed here queue for it instead.
+        let landed = landing.withLock { _ in
+            BoxEnd.land(
+                source: source, workspace: endpoint.workspace, client: client, agent: nil,
+                configDirectory: configDirectory, memoryMiB: memory, tokens: nil, askAtTerminal: false, animate: false)
+        }
         switch landed.outcome {
         case .landed(let record, _):
             return .landed(files: record.files, stopped: stopped, memoryMiB: memory)
-        case .stillRunning:
-            return .failed("an agent is still starting · try again")
+        case .stillRunning(_, let trash):
+            return .failed("an agent is still starting · try again"
+                + (trash.map { " · set aside: \(DisplayedText.field($0.path))" } ?? ""))
         default:
             // Its own helper may have landed it in the meantime.
             if WorkspaceHosts.inspect(project: project) == .absent {

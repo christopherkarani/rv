@@ -519,6 +519,19 @@ struct ProtectRuleTests {
         #expect(view.stdout.contains("✓ \"never force-push main\""), "\(view.stdout)")
     }
 
+    @Test func aPolicyFileWithATypo_isNamed() async throws {
+        let home = try isolatedHome()
+        let file = RVPolicyPaths.configDirectory(home: home).appendingPathComponent("policy.toml")
+        // A first save, so the file has a history to check against.
+        _ = try await Self.run(home, ["never force-push main"], probe: Self.stops)
+        try Data("this is = = not toml\n".utf8).write(to: file)
+        let result = try await Self.run(home, ["never force-push main"], probe: Self.stops)
+        #expect(result.exit == 1)
+        #expect(result.stderr.contains("policy.toml:1"), "\(result.stderr)")
+        #expect(result.stderr.contains("can't be written") == false)
+        #expect(result.stderr.contains("Nothing changed"))
+    }
+
     /// Fail closed: rvd answering without the rule's stop is ✕, exit 1.
     @Test func rvdLetsTheTestThrough_isAStop() async throws {
         let home = try isolatedHome()

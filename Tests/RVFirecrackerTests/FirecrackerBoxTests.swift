@@ -199,11 +199,11 @@ struct FirecrackerBoxTests {
             #expect(await fixture.box.openLane(3, ports: [5001]) == nil)
             #expect(await fixture.box.openLane(0, ports: [1, 2, 3, 4]) == nil)
             #expect(script.commands.isEmpty)
-            let relay = try #require(await fixture.box.openLane(1, ports: [5001, 5002]))
+            let lane = try #require(await fixture.box.openLane(1, ports: [5001, 5002]))
             #expect(
                 script.commands.first?.filter { $0.hasPrefix("A ") }.dropFirst()
                     == ["A 5001=vsock:65795", "A 5002=vsock:65796"])
-            await fixture.box.closeLane(1, relay: relay)
+            await fixture.box.closeLane(lane)
         }
         try await withBox(Script([("rv-guest-relay", 1, "")])) { fixture in
             #expect(await fixture.box.openLane(0, ports: [5001]) == nil)

@@ -6,10 +6,10 @@
 // Run: node --test Tests/RVHooksTests/Fixtures/adapters/opencode-v2-tui.test.mjs
 
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -34,8 +34,19 @@ export function createSignal(initial) {
 `;
 
 let counter = 0;
+
+// Every folder the tests make is gone when they end.
+const made = [];
+after(() => {
+  for (const dir of made) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+function tempDir(prefix) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
 async function loadTui() {
-  const root = mkdtempSync(path.join(os.tmpdir(), "rv-oc2-tui-"));
+  const root = tempDir("rv-oc2-tui-");
   const solid = path.join(root, "node_modules", "@opentui", "solid");
   const solidJs = path.join(root, "node_modules", "solid-js");
   mkdirSync(solid, { recursive: true });
@@ -121,6 +132,11 @@ test("footer: rv pi's shape, with stops and $", async () => {
   const [brand, rest] = tui.footerLine(boxState);
   assert.equal(brand.bold, true);
   assert.equal(rest.fg, tui.INK.grey);
+});
+
+test("tokens: just under a million reads in millions", async () => {
+  const tui = await loadTui();
+  assert.deepEqual([999949, 999950, 1200000].map(tui.formatTokens), ["999.9k", "1.0M", "1.2M"]);
 });
 
 test("panel: rows from the run state, newest step first", async () => {

@@ -59,12 +59,26 @@ public enum MCPReview {
 
     /// Terminal-safe spelling. CR, ESC, C1, line separators, and bidi marks stay
     /// visible as text so a password cannot be erased, concealed, or reordered.
+    /// A literal backslash is doubled, so `\n` typed as text and a line break
+    /// never look alike.
     public static func visible(_ text: String) -> String {
+        visible(text, doublingBackslash: true)
+    }
+
+    /// `visible` for JSON text, which escapes its own backslashes and line
+    /// breaks: doubling them again would only make it harder to read.
+    public static func visibleJSON(_ json: String) -> String {
+        visible(json, doublingBackslash: false)
+    }
+
+    private static func visible(_ text: String, doublingBackslash: Bool) -> String {
         var output = ""
         output.reserveCapacity(text.utf8.count)
         for scalar in text.unicodeScalars {
             if scalar == "\n" {
                 output += "\\n"
+            } else if scalar == "\\", doublingBackslash {
+                output += "\\\\"
             } else if concealsOnATerminal(scalar) {
                 switch scalar.value {
                 case 0x09: output += "\\t"
@@ -82,12 +96,11 @@ public enum MCPReview {
     /// A review that still contains a raw control or bidi mark would hide text on a terminal.
     /// True when the rendered review still carries a raw scalar the display
     /// layer escapes (controls, separators, format/bidi) — such a scalar
-    /// could redraw or reorder what the person approved. This is the
-    /// renderer's own predicate: scalars it deliberately leaves raw
-    /// (joiners, variation selectors) are shown, not concealing.
+    /// could redraw or reorder what the person approved, or pass for a
+    /// plain space or for nothing. This is the renderer's own predicate.
     public static func reviewConceals(_ review: String) -> Bool {
         review.unicodeScalars.contains { scalar in
-            scalar != "\n" && DisplayedText.needsEscape(scalar)
+            scalar != "\n" && DisplayedText.needsApprovalEscape(scalar)
         }
     }
 
@@ -95,9 +108,10 @@ public enum MCPReview {
     /// property: controls, format characters (zero-width spaces, bidi
     /// controls, tag characters), line/paragraph separators, unassigned
     /// scalars, and default-ignorable code points (variation selectors,
-    /// the combining grapheme joiner). Ordinary combining accents print.
+    /// the combining grapheme joiner), and scalars that show as a plain space
+    /// (U+00A0, U+2800, U+3000). Ordinary combining accents print.
     public static func concealsOnATerminal(_ scalar: Unicode.Scalar) -> Bool {
-        if scalar.properties.isDefaultIgnorableCodePoint { return true }
+        if DisplayedText.needsApprovalEscape(scalar) { return true }
         switch scalar.properties.generalCategory {
         case .control, .format, .lineSeparator, .paragraphSeparator, .unassigned, .privateUse:
             return true

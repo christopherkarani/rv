@@ -193,6 +193,18 @@ struct HiddenLinePromptTests {
         }
     }
 
+    /// The owner's password goes through this prompt, so Ctrl-C at it leaves
+    /// a terminal that echoes. What the prompt read, as the password:
+    @Test func ownerPasswordTakesOnlyAWholeLine() {
+        let limit = OwnerConfirmation.maximumPasswordBytes
+        #expect(OwnerConfirmation.password(.line(Data("pass word".utf8))) == "pass word")
+        #expect(OwnerConfirmation.password(.line(Data())) == nil)
+        #expect(OwnerConfirmation.password(.cancelled) == nil)
+        #expect(OwnerConfirmation.password(.unavailable) == nil)
+        #expect(OwnerConfirmation.password(.line(Data(repeating: 97, count: limit)))?.count == limit)
+        #expect(OwnerConfirmation.password(.line(Data(repeating: 97, count: limit + 1))) == nil)
+    }
+
     @Test func aPipeIsNotATerminal() throws {
         var fds: [Int32] = [0, 0]
         #expect(pipe(&fds) == 0)

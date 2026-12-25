@@ -7,8 +7,7 @@ struct Seat {
     /// Its worktree, seat name and branch; nil in the shared tree.
     var worktree: (directory: String, name: String, branch: String)?
     var home: String?
-    /// Its relay lane and the guest relay listening for it.
-    var lane: (number: Int, relay: any BoxGuestProcess)?
+    var lane: BoxOpenLane?
 }
 
 /// One agent's guest command and where its output goes.
@@ -34,6 +33,8 @@ final class BoxSession: Sendable {
         var parked: [BoxConnection] = []
         /// Its terminal sent something.
         var typed = false
+        /// The detach keys came before the guest command was up.
+        var detachAsked = false
     }
 
     private let state = Mutex(State())
@@ -49,6 +50,9 @@ final class BoxSession: Sendable {
     }
 
     var process: (any BoxGuestProcess)? { state.withLock { $0.process } }
+
+    var detachAsked: Bool { state.withLock { $0.detachAsked } }
+    func askDetach() { state.withLock { $0.detachAsked = true } }
 
     /// Quiet, it waits on the person at its terminal (``BoxRest``).
     var waitsForPerson: Bool {

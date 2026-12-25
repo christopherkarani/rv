@@ -62,7 +62,7 @@ package enum WaitingShell {
         case let name where runners.contains(name):
             return opensThrough(name, words, depth: depth, state: &state)
         case let name where OpaqueExecution.shells.contains(name) || ["$shell", "${shell}"].contains(name):
-            switch OpaqueExecution.shellProgram(withoutStartupFile(words)) {
+            switch OpaqueExecution.shellProgram(withoutStartupFile(words), shell: name) {
             case .text(let payload):
                 return payload.map { isOpened(by: $0.lexeme, depth: depth + 1, state: &state) } ?? false
             case .file(let script):

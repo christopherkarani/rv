@@ -271,7 +271,7 @@ final class OpenLinuxBox {
         return BoxLandingMachine(
             source: source, boxRoot: source.boxRoot, trash: BoxTrash(configDirectory: fixture.config),
             log: BoxLandingLog(configDirectory: fixture.config), agent: "claude", by: .you, now: Date.init,
-            stillRunning: { [supervisor] in supervisor.runtimeFacts().filter(\.running).count }, letIn: { _ in [] },
+            stillRunning: { [supervisor] in supervisor.runtimeFacts().count(where: \.running) }, letIn: { _ in [] },
             step: step,
             close: { [supervisor] in
                 guard case .failure(let error) = supervisor.close() else { return nil }

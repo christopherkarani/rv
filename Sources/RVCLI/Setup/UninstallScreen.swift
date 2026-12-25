@@ -70,7 +70,12 @@ struct UninstallKept: Equatable, Sendable {
         if boxWords.isEmpty == false {
             rows.append(Row(label: "boxes", detail: boxWords.joined(separator: ", "), bytes: boxBytes))
         }
-        let skip = Set(["undo"] + boxParts.map(\.name))
+        // Named on their own: they are most of the size, and "rules and log" is not them.
+        let models = configDirectory + "/models"
+        if files.fileExists(models) {
+            rows.append(Row(label: "judge weights", detail: "the judge's model files", bytes: clock.size(models)))
+        }
+        let skip = Set(["undo", "models"] + boxParts.map(\.name))
         var restBytes: Int64? = 0
         var anyRest = false
         let entries = (try? files.fileManager.contentsOfDirectory(atPath: configDirectory)) ?? []

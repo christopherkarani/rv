@@ -20,7 +20,8 @@ struct BoxDefaultTests {
             try await BoxDefaultFlow.run(.show, supportsBoxes: true)
         }
         #expect(capture.stdout == """
-            ◆ rv · boxed by default is off · boxed agents leave their changes in the box until rv box done
+            ◆ rv · boxed by default is off · a boxed agent's changes land in your project when it exits
+              > take them back: rv undo
               > turn it on: rv box default on
 
             """)
@@ -70,7 +71,8 @@ struct BoxDefaultTests {
             try await BoxDefaultFlow.run(.turn(on: true), supportsBoxes: true)
         }
         #expect(capture.stdout == """
-              ✓ Boxed by default. rv opencode starts in a box, and its changes come home as a review.
+              ✓ Boxed by default is on. rv opencode --workspace or --executable asks before its changes land.
+                any other boxed agent's changes land in your project when it exits; rv undo takes them back
               ◐ claude isn't boxed yet: rv hears its tool calls, not its start · rv box claude boxes it
               ◐ codex isn't boxed yet: rv hears its tool calls, not its start · rv box codex boxes it
               ◐ cursor isn't boxed yet: it's an app, and rv can't start an app in a box
@@ -91,7 +93,8 @@ struct BoxDefaultTests {
             try await BoxDefaultFlow.run(.show, supportsBoxes: true)
         }
         #expect(status.stdout == """
-            ◆ rv · boxed by default is on · changes come home as a review
+            ◆ rv · boxed by default is on · rv opencode --workspace or --executable asks before its changes land
+                any other boxed agent's changes land in your project when it exits; rv undo takes them back
               ✓ opencode · rv opencode starts in a box
               ◐ claude isn't boxed yet: rv hears its tool calls, not its start · rv box claude boxes it
               ◐ codex isn't boxed yet: rv hears its tool calls, not its start · rv box codex boxes it
@@ -112,7 +115,8 @@ struct BoxDefaultTests {
             try await BoxDefaultFlow.run(.turn(on: false), supportsBoxes: true)
         }
         #expect(capture.stdout == """
-              ✓ Boxed by default is off. Boxed agents leave their changes in the box until rv box done.
+              ✓ Boxed by default is off. A boxed agent's changes land in your project when it exits.
+              > take them back: rv undo
               > Turn it back on: rv box default on
 
             """)
