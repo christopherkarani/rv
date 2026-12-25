@@ -33,6 +33,15 @@ struct DoctorMoreFacts: Equatable {
         var unattachedImageFiles: Int
     }
 
+    /// What rv's box needs from this Linux machine.
+    struct LinuxBox: Equatable {
+        /// Why no box can start; nil when one can.
+        var blocked: String?
+        /// The step that would change it, when there is one.
+        var fix: String?
+        var freeBytes: UInt64?
+    }
+
     /// rv's agent image against this rv.
     struct AgentImage: Equatable {
         var version: String
@@ -86,6 +95,7 @@ struct DoctorMoreFacts: Equatable {
     var rvdLaunchAgent: RvdLaunchAgent?
     var approvals: Approvals?
     var microVM: MicroVM?
+    var linuxBox: LinuxBox?
     var agentImage: AgentImage?
     var logins: [ExpiredLogin] = []
     var path: PathOrder?
@@ -108,7 +118,8 @@ enum DoctorMoreChecks {
             facts.approvals.flatMap(approvals),
             facts.microVM.flatMap { microVMHost($0, minimumMacOS: minimumMacOS) },
             facts.microVM.flatMap(microVMDisk),
-            facts.agentImage.flatMap(agentImage),
+            facts.linuxBox.flatMap(linuxBox),
+            facts.agentImage.flatMap { agentImage($0, on: facts.linuxBox == nil ? .mac : .linux) },
         ].compactMap { $0 } + facts.logins.map(login)
     }
 
@@ -274,14 +285,28 @@ enum DoctorMoreChecks {
             tier: .info)
     }
 
+    /// The first thing that keeps a box from starting on Linux.
+    static func linuxBox(_ facts: DoctorMoreFacts.LinuxBox) -> DoctorMoreCheck? {
+        guard let why = facts.blocked else { return disk(free: facts.freeBytes, oldImageFiles: 0, on: .linux) }
+        return DoctorMoreCheck(
+            id: "microvm-host", row: .boxes, severity: .warn, what: "\(BoxHost.linux.thisFirst) can't run rv's box",
+            body: ["No box can start here: \(why)."],
+            detail: "KVM, the kernel's limits and rv-microvm: \(why)", rowNote: "can't start here",
+            fix: facts.fix, tier: facts.fix == nil ? .info : .you)
+    }
+
     static func microVMDisk(_ facts: DoctorMoreFacts.MicroVM) -> DoctorMoreCheck? {
-        guard let free = facts.freeBytes, free < minimumFreeBytes else { return nil }
+        disk(free: facts.freeBytes, oldImageFiles: facts.unattachedImageFiles, on: .mac)
+    }
+
+    private static func disk(free: UInt64?, oldImageFiles: Int, on host: BoxHost) -> DoctorMoreCheck? {
+        guard let free, free < minimumFreeBytes else { return nil }
         let shown = "\(BoxDiskWords.bytes(free)) is free; a box needs \(BoxDiskWords.bytes(minimumFreeBytes))."
         var check = DoctorMoreCheck(
-            id: "microvm-disk", row: .boxes, severity: .warn, what: "This Mac is low on disk for a box",
+            id: "microvm-disk", row: .boxes, severity: .warn, what: "\(host.thisFirst) is low on disk for a box",
             body: [shown], detail: "free disk: \(BoxDiskWords.bytes(free))", rowNote: "low disk", tier: .info)
-        if facts.unattachedImageFiles > 0 {
-            check.action = .tidyImageFiles(count: facts.unattachedImageFiles)
+        if oldImageFiles > 0 {
+            check.action = .tidyImageFiles(count: oldImageFiles)
             check.tier = .oneYes
             check.body.append("Old box image files nothing has attached can go; attached ones stay.")
         } else {
@@ -290,11 +315,11 @@ enum DoctorMoreChecks {
         return check
     }
 
-    static func agentImage(_ facts: DoctorMoreFacts.AgentImage) -> DoctorMoreCheck? {
+    static func agentImage(_ facts: DoctorMoreFacts.AgentImage, on host: BoxHost = .mac) -> DoctorMoreCheck? {
         guard facts.ready == false else { return nil }
         var check = DoctorMoreCheck(
             id: "agent-image", row: .boxes, severity: .warn,
-            what: "The agent image for this rv isn't on this Mac",
+            what: "The agent image for this rv isn't on \(host.this)",
             body: ["rv \(ProductVersion.semver) boots agent image \(facts.version); it is missing or older."],
             detail: "\(facts.reference): not prepared", rowNote: "agent image missing", tier: .oneYes)
         if facts.published {
@@ -302,7 +327,8 @@ enum DoctorMoreChecks {
         } else {
             let folder = "/tmp/rv-agent-image"
             check.body.append("No agent image \(facts.version) has been published yet, so there is nothing to download. Build it here:")
-            check.fix = "Packages/rv-microvm/image/build.sh --oci arm64 \(folder) && "
+            let build = host == .mac ? "build.sh --oci arm64" : "build-linux.sh"
+            check.fix = "Packages/rv-microvm/image/\(build) \(folder) && "
                 + "rv-microvm prepare --image \(facts.reference) --load \(folder)"
             check.fixIsCommand = true
             check.tier = .you

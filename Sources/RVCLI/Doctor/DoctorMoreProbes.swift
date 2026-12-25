@@ -44,9 +44,49 @@ enum DoctorMoreProbes {
                 modelInstalled: install.judgeBundleInstalled,
                 canRestart: FileManager.default.isExecutableFile(atPath: judge))
         }
+        #elseif os(Linux)
+        if LinuxBoxSupport.isOpen(.box) {
+            let box = linuxBox(LinuxHostProbe.facts(.live()), free: freeBytes(home: paths.home.rawValue))
+            facts.linuxBox = box
+            // A first box downloads its image by itself, so only a machine
+            // that had a box can miss one.
+            if box.blocked == nil, hadBox() { facts.agentImage = agentImage() }
+        }
         #endif
         return facts
     }
+
+    // MARK: - Boxes
+
+    static func freeBytes(home: String) -> UInt64? {
+        ((try? FileManager.default.attributesOfFileSystem(forPath: home))?[.systemFreeSize] as? NSNumber)?.uint64Value
+    }
+
+    static func linuxBox(_ machine: LinuxHostFacts, free: UInt64?) -> DoctorMoreFacts.LinuxBox {
+        let block = LinuxBoxBlock(machine)
+        return DoctorMoreFacts.LinuxBox(blocked: block?.reason, fix: block?.fix, freeBytes: free)
+    }
+
+    static func agentImage() -> DoctorMoreFacts.AgentImage? {
+        let image = BoxAgentImage.current
+        // Doctor opens no box, so no folder is the workspace. The folder it
+        // runs in would be: from home, ~/.local/bin/rv-microvm sits inside
+        // it, locate refuses it, and the image check silently never ran.
+        guard let options = MicroVMLaunchOptions(image: image.reference),
+              let helper = MicroVMHelper.locate(workspace: MicroVMHelper.noWorkspace, guest: .linux)
+        else { return nil }
+        return DoctorMoreFacts.AgentImage(
+            version: image.version, reference: image.reference, published: image.digest != nil,
+            ready: WorkspaceMicroVM.imageReady(options, helper: helper))
+    }
+
+    #if os(Linux)
+    /// Whether a project ever had a box here: its disks stay.
+    private static func hadBox() -> Bool {
+        guard let projects = MicroVMHelper.currentStateRoot().map({ $0 + "/projects" }) else { return false }
+        return (try? FileManager.default.contentsOfDirectory(atPath: projects))?.isEmpty == false
+    }
+    #endif
 
     // MARK: - rvd launch agent
 
@@ -196,12 +236,11 @@ enum DoctorMoreProbes {
     }
 
     static func microVM(home: String, unattachedImageFiles: Int) -> DoctorMoreFacts.MicroVM {
-        let free = (try? FileManager.default.attributesOfFileSystem(forPath: home))?[.systemFreeSize] as? NSNumber
-        return DoctorMoreFacts.MicroVM(
+        DoctorMoreFacts.MicroVM(
             appleSilicon: sysctlFlag("hw.optional.arm64") == true,
             macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
             virtualizationAllowed: sysctlFlag("kern.hv_support"),
-            freeBytes: free?.uint64Value, unattachedImageFiles: unattachedImageFiles)
+            freeBytes: freeBytes(home: home), unattachedImageFiles: unattachedImageFiles)
     }
 
     /// A 0/1 sysctl; nil when it can't be read.
@@ -210,19 +249,6 @@ enum DoctorMoreProbes {
         var size = MemoryLayout<Int32>.size
         guard sysctlbyname(name, &value, &size, nil, 0) == 0 else { return nil }
         return value != 0
-    }
-
-    static func agentImage() -> DoctorMoreFacts.AgentImage? {
-        let image = BoxAgentImage.current
-        // Doctor opens no box, so no folder is the workspace. The folder it
-        // runs in would be: from home, ~/.local/bin/rv-microvm sits inside
-        // it, locate refuses it, and the image check silently never ran.
-        guard let options = MicroVMLaunchOptions(image: image.reference),
-              let helper = MicroVMHelper.locate(workspace: MicroVMHelper.noWorkspace, guest: .linux)
-        else { return nil }
-        return DoctorMoreFacts.AgentImage(
-            version: image.version, reference: image.reference, published: image.digest != nil,
-            ready: WorkspaceMicroVM.imageReady(options, helper: helper))
     }
     #endif
 }

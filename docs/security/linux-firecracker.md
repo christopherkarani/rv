@@ -352,6 +352,30 @@ your project now.
 
 `rv undo` puts back every file a landing changed, after it asks.
 
+## What `rv doctor` says
+
+With [the switch](#the-switch) on, `rv doctor` checks what a box needs and
+what boxes have left, as on the Mac:
+
+- **Whether a box can start here.** It names the first thing in the way (no
+  KVM, a `/dev/kvm` you may not open, a kernel older than 6.7, a missing or
+  unpaired `rv-microvm`) and the step that would change it. These are the
+  checks `rv box` makes (`LinuxBoxBlock`), so the two never disagree.
+- **Less than 10 GB of free disk**, and an agent image that is missing or
+  older. A first box downloads its image by itself, so rv looks for the image
+  only where a project has had a box.
+- **A run that never finished.** On the Mac its changes wait in a disk image.
+  Here only a finished run lands, so the fix is `rv box close <path>`, which
+  ends it and says where its work is kept.
+- **Kept copies**: folders under `~/.config/rv/boxes` with work that is not in
+  the project. rv only names them, because nobody but you can say whether that
+  work is still needed. `--json` has them as `leftovers.kept_copies`.
+- **A box's VM or helper that nothing uses** is turned off after a yes. The
+  Mac's keeper, which does that by itself, has no timer on Linux yet.
+
+Without the switch it says that `rv box` isn't on Linux yet and what this
+machine could run.
+
 ## Installing, updating and removing
 
 `install.sh` takes the two files with the guard, checks both against the
@@ -444,8 +468,9 @@ close that is refused, and a host that is killed.
 `Scripts/firecracker-commands-e2e.sh` runs the same and then ends boxes with
 `rv box done`, `rv box close` and `rv undo` (ledger row BOX-08, the same
 workflow). The checks are in `Scripts/firecracker-commands-proof.py`: files and
-commits made in the box, on your side and on both, taking a landing back, and a
-box whose host died. These commands work in the home of the account, so it
+commits made in the box, on your side and on both, taking a landing back, a
+box whose host died, and what `rv doctor` says with a box open, cut off and
+closed. These commands work in the home of the account, so it
 refuses to run from an account that has an rv.
 
 It then goes on to `Scripts/firecracker-start-proof.py` (ledger row BOX-09),

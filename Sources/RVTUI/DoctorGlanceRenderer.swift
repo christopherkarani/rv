@@ -146,10 +146,13 @@ public struct DoctorGlanceRenderer: Sendable {
         if case .summary(let summary) = before.leftovers { was = summary }
         let oldRuns = Set(was.unfinished.map(\.place))
         let oldParked = Set(was.parked.map(\.path))
+        let oldCopies = Set((was.copies ?? []).map(\.path))
         var fresh = now
+        fresh.copies = now.copies?.filter { oldCopies.contains($0.path) == false }
         fresh.unfinished = now.unfinished.filter { oldRuns.contains($0.place) == false }
         fresh.parked = now.parked.filter { oldParked.contains($0.path) == false }
         var kept = now
+        kept.copies = now.copies?.filter { oldCopies.contains($0.path) }
         kept.unfinished = now.unfinished.filter { oldRuns.contains($0.place) }
         kept.parked = now.parked.filter { oldParked.contains($0.path) }
         var freshModel = model
@@ -290,6 +293,9 @@ public struct DoctorGlanceRenderer: Sendable {
         }
         if case .summary(let summary) = model.leftovers, summary.parked.isEmpty == false {
             boxes.append(summary.parked.count == 1 ? "1 folder set aside" : "\(summary.parked.count) folders set aside")
+        }
+        if case .summary(let summary) = model.leftovers, let copies = summary.copies, copies.isEmpty == false {
+            boxes.append(copies.count == 1 ? "1 kept copy" : "\(copies.count) kept copies")
         }
         // Old disk images aren't a problem (the Vercel mockup's seams), so
         // they are a grey count, never amber; low disk offers to clear them.
@@ -441,7 +447,8 @@ public struct DoctorGlanceRenderer: Sendable {
     }
 
     /// Each box run that never finished, by its folder, with what to do.
-    static func unfinishedFindings(_ runs: [DoctorUnfinishedRun]) -> [Finding] {
+    /// `keepsCopy`: Linux, where closing the run keeps its copy.
+    static func unfinishedFindings(_ runs: [DoctorUnfinishedRun], keepsCopy: Bool = false) -> [Finding] {
         let program = CommandVocabulary.program
         let open = runs.filter { $0.blocked == false }
         var out: [Finding] = []
@@ -450,17 +457,21 @@ public struct DoctorGlanceRenderer: Sendable {
             // words. Several runs are one finding, one command each.
             out.append(Finding(
                 fail: false, what: "\(open.count) box runs never finished", detail: nil, fix: nil,
-                body: BoxHelperWords.wrap("Their changes were never kept or dropped. Bring each back as it was, then keep or drop them with rv box done in that folder:", width: bodyWidth),
-                commands: open.map { FixLine(command: boxDone($0.path), note: $0.since.map { "from \($0)" }) }))
+                body: BoxHelperWords.wrap("Their changes were never kept or dropped. " + (keepsCopy
+                    ? "Close each, and rv says where its work is kept:"
+                    : "Bring each back as it was, then keep or drop them with rv box done in that folder:"), width: bodyWidth),
+                commands: open.map { FixLine(command: boxDone($0.path, keepsCopy: keepsCopy), note: $0.since.map { "from \($0)" }) }))
         }
         for run in runs where run.blocked || open.count == 1 {
             out.append(Finding(
                 fail: false, what: "A box run in \(run.place) never finished",
                 detail: run.since.map { "from \($0)" },
-                fix: run.blocked ? "\(program) workspace leftovers" : boxDone(run.path),
+                fix: run.blocked ? "\(program) workspace leftovers" : boxDone(run.path, keepsCopy: keepsCopy),
                 body: BoxHelperWords.wrap(run.blocked
                     ? "Its changes were never kept or dropped, and rv can't tell which box they belong to, so it left them alone. See what rv knows:"
-                    : "Its changes were never kept or dropped. Bring it back as it was, then keep or drop them with rv box done in that folder:", width: bodyWidth)))
+                    : "Its changes were never kept or dropped. " + (keepsCopy
+                        ? "Close it, and rv says where its work is kept:"
+                        : "Bring it back as it was, then keep or drop them with rv box done in that folder:"), width: bodyWidth)))
         }
         return out
     }
@@ -468,8 +479,10 @@ public struct DoctorGlanceRenderer: Sendable {
     /// `rv workspace start --workspace ~/rv_test`: a run whose helper is
     /// gone comes back as it was, then is kept or dropped (rv box done
     /// needs a live helper; rv box list prints the same command).
-    static func boxDone(_ path: String) -> String {
-        "\(CommandVocabulary.program) workspace start --workspace \(path)"
+    /// Nothing lands from a Linux copy whose run was cut off, so there it
+    /// is closed.
+    static func boxDone(_ path: String, keepsCopy: Bool = false) -> String {
+        "\(CommandVocabulary.program) " + (keepsCopy ? "box close \(path)" : "workspace start --workspace \(path)")
     }
 
     /// Box leftovers: said even when rv isn't set up, which rv setup
@@ -481,7 +494,7 @@ public struct DoctorGlanceRenderer: Sendable {
         let hidden = summary.hiddenFolders.map { folder in
             Finding(fail: true, what: "\(folder) is hidden under an old box", detail: nil, fix: "\(program) workspace leftovers")
         }
-        var runs = unfinishedFindings(summary.unfinished)
+        var runs = unfinishedFindings(summary.unfinished, keepsCopy: summary.copies != nil)
         // A VM beside an unfinished run is left to that run: said, never
         // turned off here.
         let withRuns = model.vmsWithUnfinishedRuns
@@ -493,7 +506,21 @@ public struct DoctorGlanceRenderer: Sendable {
                 "\(places) \(verb) on" + (mib > 0 ? ", up to \(DoctorMemoryWords.memory(mib))." : "."), width: bodyWidth)
                 + runs[0].body
         }
-        return hidden + runs + vms + parkedFindings(summary.parked)
+        return hidden + runs + vms + parkedFindings(summary.parked) + copyFindings(summary.copies ?? [])
+    }
+
+    /// Linux: work rv could not put into its project. Only its owner may
+    /// delete a copy, so rv says where each one is.
+    static func copyFindings(_ copies: [DoctorKeptCopy]) -> [Finding] {
+        guard let first = copies.first else { return [] }
+        let one = copies.count == 1
+        let what = one
+            ? "\(first.place.map { "\($0)'s box" } ?? "A box") left work that may not be in \(first.place == nil ? "its" : "the") project"
+            : "\(copies.count) boxes left work that may not be in their projects"
+        let lead = "rv couldn't put it in, so it kept the \(one ? "box's copy" : "boxes' copies"). See where, and copy out what you need:"
+        return [Finding(
+            fail: false, what: what, detail: nil, fix: "\(CommandVocabulary.program) workspace leftovers",
+            body: BoxHelperWords.wrap(lead, width: bodyWidth))]
     }
 
     /// 19 Dec: box VMs an earlier rv left on with no helper (pid 30892,

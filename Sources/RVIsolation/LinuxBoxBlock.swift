@@ -28,7 +28,7 @@ package enum LinuxBoxBlock: Equatable, Sendable {
     }
 
     /// Follows "No box can start here: ".
-    var reason: String {
+    package var reason: String {
         switch self {
         case .noKVM: "it runs in a virtual machine of its own, and this machine has no KVM"
         case .kvmNotPermitted: "it runs in a virtual machine of its own, and you may not open /dev/kvm"
@@ -39,7 +39,7 @@ package enum LinuxBoxBlock: Equatable, Sendable {
     }
 
     /// The step that would change it; nil when nothing here does.
-    var fix: String? {
+    package var fix: String? {
         switch self {
         case .noKVM:
             "turn on virtualization in the BIOS, or on a cloud server choose one with nested virtualization"

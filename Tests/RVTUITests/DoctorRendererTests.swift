@@ -358,6 +358,19 @@ private let doctorRendererFixture = DoctorViewModel(
     #expect(linux.contains("  Next") == false)
 }
 
+@Test func doctorRenderer_linuxCountsKeptCopiesNotDiskImages() {
+    var fixture = doctorRendererFixture
+    fixture.leftovers = .summary(DoctorLeftoversSummary(
+        sessions: 1, strandedImages: 0, unattachedImageFiles: 0,
+        copies: [DoctorKeptCopy(path: "~/a", place: "app"), DoctorKeptCopy(path: "~/b", place: nil)]))
+    let lines = DoctorRenderer().render(fixture, palette: colorOffPalette)
+    #expect(lines.contains("    1 unfinished session · 2 kept copies"))
+    #expect(lines.contains { $0.contains("rv workspace leftovers    Review unfinished sessions and kept copies") })
+    fixture.leftovers = .summary(DoctorLeftoversSummary(
+        sessions: 0, strandedImages: 0, unattachedImageFiles: 0, copies: []))
+    #expect(DoctorRenderer().render(fixture, palette: colorOffPalette).contains("    no leftovers"))
+}
+
 @Test func doctorRenderer_nextLeadsWithTheServiceFixAndShowsTheModeWord() {
     var fixture = doctorRendererFixture
     fixture.hosts = [DoctorHostView(host: .grok, state: .wired)]

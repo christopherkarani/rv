@@ -170,7 +170,6 @@ enum DoctorCheckFix {
 
     /// `rv-microvm prepare`, its progress on stderr.
     static func prepareImage(_ reference: String) -> Bool {
-        #if os(macOS)
         guard let options = MicroVMLaunchOptions(image: reference) else { return false }
         do {
             _ = try WorkspaceMicroVM.prepare(options, project: FileManager.default.currentDirectoryPath)
@@ -179,9 +178,6 @@ enum DoctorCheckFix {
             write("\(CommandVocabulary.Glyph.stopped.rawValue) \(CLIErrorLine.sentence(error.message))")
             return false
         }
-        #else
-        return false
-        #endif
     }
 
     // MARK: - The password tier

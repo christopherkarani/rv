@@ -209,6 +209,28 @@ struct DoctorGlanceBoxHelperTests {
         #expect(lines[0] == "◐ rv is guarding this Mac · 1 thing needs you")
     }
 
+    /// Linux: work that didn't get into its project is said, with where it
+    /// is; a run that was cut off is closed, not brought back.
+    @Test func linuxSaysWhatABoxLeftBehind() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.leftovers = .summary(DoctorLeftoversSummary(
+            sessions: 0, strandedImages: 0, unattachedImageFiles: 0, copies: [DoctorKeptCopy(path: "~/a", place: "app")]))
+        let renderer = DoctorGlanceRenderer(machine: "this machine")
+        var lines = renderer.render(model, palette: colorOffPalette).belowHeader
+        #expect(lines.contains("  Boxes     1 kept copy"))
+        #expect(lines.contains("  ◐ app's box left work that may not be in the project"))
+        #expect(lines.contains("    rv workspace leftovers"))
+
+        model.leftovers = .summary(DoctorLeftoversSummary(
+            sessions: 1, strandedImages: 0, unattachedImageFiles: 0,
+            unfinished: [DoctorUnfinishedRun(place: "site", path: "~/site")],
+            copies: [DoctorKeptCopy(path: "~/a", place: nil), DoctorKeptCopy(path: "~/b", place: "app")]))
+        lines = renderer.render(model, palette: colorOffPalette).belowHeader
+        #expect(lines.contains("  ◐ 2 boxes left work that may not be in their projects"))
+        #expect(lines.contains("    rv box close ~/site"))
+        #expect(lines.contains { $0.contains("workspace start") } == false)
+    }
+
     /// 18 Dec, Chris's Mac right after `rv uninstall`: one "isn't set up"
     /// finding, not ten "lost rv's hook" ones and a missing rvd, each
     /// fixed by the same rv setup. Box leftovers still show.

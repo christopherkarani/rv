@@ -631,10 +631,13 @@
     {
       "id": "BOX-08",
       "tier": "T2",
-      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv box list, rv and rv status name an open box; rv box done and rv box close land its files and its commits in a project that stayed in use, keep your version of a file or branch both sides changed with the box's beside it, and leave nothing of the box running; rv undo asks and then puts every file back; and closing a box whose host died lands nothing and names the folder that keeps its work, which rv box tidy leaves alone",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv box list, rv and rv status name an open box; rv box done and rv box close land its files and its commits in a project that stayed in use, keep your version of a file or branch both sides changed with the box's beside it, and leave nothing of the box running; rv undo asks and then puts every file back; and closing a box whose host died lands nothing and names the folder that keeps its work, which rv box tidy leaves alone. rv doctor finds nothing wrong in an open box, names a box whose host died with the command that closes it, and then names the folder that keeps its work",
       "artifact": "Linux port plan, step D4; docs/security/linux-firecracker.md",
       "paths": [
         "Sources/RVCLI/Commands/Box*.swift",
+        "Sources/RVCLI/Doctor/BoxHelperFix.swift",
+        "Sources/RVCLI/Doctor/DoctorMore*.swift",
+        "Sources/RVCLI/Doctor/DoctorRun.swift",
         "Sources/RVIsolation/BoxHelperProbe*.swift",
         "Sources/RVIsolation/BoxLanding*.swift",
         "Sources/RVIsolation/BoxVMHold.swift",

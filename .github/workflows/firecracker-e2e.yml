@@ -56,6 +56,9 @@ on:
       - Sources/RVCLI/Commands/LoginForegroundSpawn.swift
       - Sources/RVCLI/Commands/Term*.swift
       - Sources/RVCLI/Commands/UndoTurns.swift
+      - Sources/RVCLI/Doctor/BoxHelperFix.swift
+      - Sources/RVCLI/Doctor/DoctorMore*.swift
+      - Sources/RVCLI/Doctor/DoctorRun.swift
       - Sources/rv-workspace-host/**
       - Sources/RVSecrets/BoxGitHubRelay.swift
       - Sources/rv-isolation-exec/**

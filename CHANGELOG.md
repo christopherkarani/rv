@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - `rv safety` and the `rv allowlist` commands tell an agent why they stopped as one JSON line on stderr, as rv's parser errors already do: what happened, why, the exit code, a command to try when there is one, and `"reason":"needs_owner"` when only you can do it. So does any command whose proposal to loosen rv can't be saved (`rv packs disable`, `rv protect <tool> off --propose`). A person at a terminal reads the same words as before.
 - At a terminal with `CI=false`, `CI=0` or an empty `CI`, `rv allowlist add`, `add-command` and `remove` work, as `rv safety` does. Before, `add` took your approval and then refused.
 - `rv scan` opens only the sessions that can hold something from the last 7 days (or your `--days`), and judges a command once however often it was repeated. It used to read and judge the whole history first. The last line says how many files it left out (`18 files scanned, 420 events, 3 findings, 211 older files skipped`; `older_files_skipped` with `--json`), and `N events` counts only the files it read. A file with an old date is still read when its last lines are recent or have no time. When the sessions left still pass the 256 MB limit, rv now keeps the newest; before, old sessions used up the limit and recent ones could be missed. `--all` still reads everything, up to that limit.
+- On Linux, `rv doctor --details` says that `rv box` isn't there yet and what this computer could run. It named a wall as if a box could use it.
 
 ### Fixed
 
