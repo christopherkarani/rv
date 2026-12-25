@@ -35,6 +35,7 @@ jobs:
       - run: python3 Scripts/verify.py check
       # The JSON reporter agents read from Scripts/gate.sh --json.
       - run: python3 Scripts/gate-report.py --self-test
+      - run: Scripts/build-slot.py --self-test
       # A changed file must never be passed off as already built.
       - run: Scripts/ci-source-mtimes.py --self-test
       # rv's code review script for boxes (python3 + git, no Swift).
