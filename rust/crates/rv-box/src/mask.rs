@@ -20,7 +20,10 @@ pub(crate) enum Kind {
 /// How a file's keys are written, when it is one that holds keys.
 pub(crate) fn kind(path: &Path) -> Option<Kind> {
     let name = path.file_name()?.to_string_lossy().to_lowercase();
-    if name == ".env" || name.starts_with(".env.") || name.ends_with(".env") {
+    // `.env.local`, `.env-local`, `.envrc`, and Cloudflare's own.
+    if [".env", ".dev.vars"].iter().any(|start| name.starts_with(start))
+        || [".env", ".flaskenv"].iter().any(|end| name.ends_with(end))
+    {
         // A template holds examples.
         let examples = [".example", ".sample", ".template", ".dist", ".schema"];
         return (!examples.iter().any(|end| name.ends_with(end))).then_some(Kind::Dotenv);
@@ -92,12 +95,15 @@ fn entry(text: &str) -> (&str, &str) {
     text.split_at(whole().unwrap_or(end))
 }
 
-/// The name, and what follows the `=`.
+/// The name, and what follows the `=`, or the `:` that some readers take too.
 fn assigned(line: &str) -> Option<(&str, &str)> {
-    let (name, value) = line.trim_start().split_once('=')?;
-    let name = name.trim_start_matches("export ").trim();
-    let is_name =
-        !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || "_.-".contains(c));
+    let (name, value) = line.trim_start_matches('\u{feff}').split_once(['=', ':'])?;
+    let mut words = name.split_whitespace();
+    let name = match (words.next(), words.next(), words.next()) {
+        (Some("export"), Some(name), None) | (Some(name), None, _) => name,
+        _ => return None,
+    };
+    let is_name = name.chars().all(|c| c.is_alphanumeric() || "_.-".contains(c));
     is_name.then(|| (name, value.trim_start_matches([' ', '\t'])))
 }
 
@@ -114,6 +120,27 @@ fn closing(text: &str, quote: char) -> Option<usize> {
 }
 
 fn in_dotenv(entry: &str) -> Option<Found<'_>> {
+    let Some(note) = entry.trim_start().strip_prefix('#') else {
+        return in_assignment(entry).or_else(|| by_its_beginning(entry));
+    };
+    // A key that is switched off is still one, and a sentence is none.
+    let off = in_assignment(note.trim_start_matches(['#', ' ', '\t']));
+    off.filter(|found| !found.value.contains(char::is_whitespace))
+        .or_else(|| by_its_beginning(note))
+}
+
+/// The first word that starts as the keys of a known service do.
+fn by_its_beginning(text: &str) -> Option<Found<'_>> {
+    let ends = |c: char| c.is_whitespace() || "\"'`=:,;&?#<>()".contains(c);
+    let mut name = "";
+    text.split(ends).filter(|word| !word.is_empty()).find_map(|value| {
+        let found = starts_like_a_key(value).then_some(Found { name, value });
+        name = value;
+        found
+    })
+}
+
+fn in_assignment(entry: &str) -> Option<Found<'_>> {
     let (name, rest) = assigned(entry)?;
     let quote = rest.chars().next().filter(|c| "\"'`".contains(*c));
     let quoted = quote.and_then(|quote| {
@@ -245,7 +272,8 @@ fn in_netrc(line: &str) -> Option<Found<'_>> {
     words.next().map(|value| Found { name: "password", value })
 }
 
-/// Replaces the password of every `scheme://user:password@host`.
+/// Replaces the password of every `scheme://user:password@host`, and a key
+/// that stands there alone: `https://ghp_…@github.com`.
 fn in_addresses(text: &str, replace: &mut dyn FnMut(&str, &str) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -254,11 +282,10 @@ fn in_addresses(text: &str, replace: &mut dyn FnMut(&str, &str) -> Option<String
         out.push_str(before);
         rest = after;
         let Some((user, password)) = sign_in(rest) else { continue };
-        let tail = rest.get(user.len() + 1 + password.len()..).unwrap_or("");
+        let tail = rest.get(user.len() + password.len()..).unwrap_or("");
         let host = tail.split(ENDS_HOST).next().unwrap_or("");
         out.push_str(user);
-        out.push(':');
-        match replace(&format!("{user}{host}"), password) {
+        match replace(&format!("{}{host}", user.trim_end_matches(':')), password) {
             Some(new) => out.push_str(&new),
             None => out.push_str(password),
         }
@@ -269,7 +296,7 @@ fn in_addresses(text: &str, replace: &mut dyn FnMut(&str, &str) -> Option<String
 
 const ENDS_HOST: [char; 9] = ['/', '?', '#', ' ', '\t', '"', '\'', '\n', '`'];
 
-/// The user and password at the start of `user:password@host`.
+/// `user:` and the password at the start of `user:password@host`.
 fn sign_in(text: &str) -> Option<(&str, &str)> {
     // A password can hold a `/` or a `#` that nobody escaped, but never the
     // end of the line.
@@ -277,7 +304,11 @@ fn sign_in(text: &str) -> Option<(&str, &str)> {
     let host = line.split(ENDS_HOST).next()?;
     let place = if host.contains('@') { host } else { line };
     let (sign_in, _) = place.rsplit_once('@')?;
-    let (user, password) = sign_in.split_once(':')?;
+    let Some(colon) = sign_in.find(':') else {
+        let is_key = starts_like_a_key(sign_in) || is_random(sign_in);
+        return (is_key && !sign_in.contains('/')).then_some(("", sign_in));
+    };
+    let (user, password) = sign_in.split_at_checked(colon + 1)?;
     (!password.is_empty() && !user.contains('/')).then_some((user, password))
 }
 
@@ -338,6 +369,28 @@ mod tests {
     }
 
     #[test]
+    fn a_key_is_found_however_its_line_is_written() {
+        let key = "sk_live_51H8abcdefGHIJKLmnop";
+        for line in [
+            "STRIPE_KEY: %",
+            "export\tSTRIPE_KEY=%",
+            "\u{feff}STRIPE_KEY=%",
+            "#STRIPE_KEY=%",
+            "# old: STRIPE_KEY=% # until May",
+            "setenv STRIPE_KEY %",
+            "API=https://api.test/v1?key=%&x=1",
+            "%",
+        ] {
+            let (new, _) = hidden(&line.replace('%', key), Kind::Dotenv);
+            assert!(!new.contains("51H8"), "{new}");
+        }
+        assert_eq!(hidden("#DB_PASSWORD=hunter2\n", Kind::Dotenv).0, "#DB_PASSWORD=X\n");
+        // A note does not swallow the lines below it.
+        let (new, _) = hidden("# NOTE=\"odd\nA_KEY=\"abc\"\n", Kind::Dotenv);
+        assert_eq!(new, "# NOTE=\"odd\nA_KEY=\"X\"\n");
+    }
+
+    #[test]
     fn a_quote_that_never_ends_hides_its_line() {
         let (new, _) = hidden("A_KEY=\"abc\nB_KEY=def\n", Kind::Dotenv);
         assert_eq!(new, "A_KEY=X\nB_KEY=X\n");
@@ -365,6 +418,11 @@ mod tests {
                 "url = https://ann:X@github.com/a/b.git\nurl = git@github.com:a/b\n",
             ),
             (Kind::Addresses, "https://ann:a/b#c@h.test\n", "https://ann:X@h.test\n"),
+            (
+                Kind::Addresses,
+                "url = https://ghp_0123456789012345678901@github.com/a/b\nurl = ssh://git@h.test/a\n",
+                "url = https://X@github.com/a/b\nurl = ssh://git@h.test/a\n",
+            ),
         ] {
             assert_eq!(hidden(text, kind).0, expected);
         }
@@ -376,6 +434,10 @@ mod tests {
         assert_eq!(is("app/.env"), Some(Kind::Dotenv));
         assert_eq!(is(".ENV.local"), Some(Kind::Dotenv));
         assert_eq!(is("prod.env"), Some(Kind::Dotenv));
+        assert_eq!(is(".envrc"), Some(Kind::Dotenv));
+        assert_eq!(is(".env-local"), Some(Kind::Dotenv));
+        assert_eq!(is(".dev.vars"), Some(Kind::Dotenv));
+        assert_eq!(is("bin/setenv"), None);
         assert_eq!(is(".env.example"), None);
         assert_eq!(is(".git/config"), Some(Kind::Addresses));
         assert_eq!(is("src/config"), None);

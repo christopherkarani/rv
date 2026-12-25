@@ -52,7 +52,7 @@ pub(super) fn when(path: &Path, is_link: bool, runs: &[String]) -> Option<&'stat
     let is_in = |folder: &str| {
         path.starts_with(&format!("{folder}/")) || path.contains(&format!("/{folder}/"))
     };
-    if path.starts_with(".husky/") || path.starts_with(".lefthook/") {
+    if is_in(".husky") || is_in(".lefthook") {
         return Some(AT_A_COMMIT);
     }
     if is_in(".claude/hooks") {
@@ -170,6 +170,7 @@ mod tests {
             "packages/app/.claude/settings.json",
             ".claude/hooks/check.sh",
             ".HUSKY/pre-push",
+            "web/.husky/pre-commit",
             ".hu\u{17f}ky/pre-commit",
             ".MCP.json",
             "sub/.mcp.json",

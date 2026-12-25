@@ -47,7 +47,8 @@ pub struct ProjectCopy {
 }
 
 /// Files that are nothing but a key.
-const PRIVATE_KEYS: [&str; 5] = ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_ed25519_sk"];
+const PRIVATE_KEYS: [&str; 6] =
+    ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_ed25519_sk", "id_ecdsa_sk"];
 
 /// One file on its way into the copy.
 struct Coming {
@@ -278,7 +279,8 @@ pub(crate) fn git_folders(project: &Path) -> Option<(PathBuf, PathBuf)> {
 }
 
 fn is_private_key(path: &Path) -> bool {
-    path.file_name().is_some_and(|name| PRIVATE_KEYS.iter().any(|key| name == *key))
+    path.file_name()
+        .is_some_and(|name| PRIVATE_KEYS.iter().any(|key| name.eq_ignore_ascii_case(key)))
 }
 
 /// Copies files side by side, as many at once as the computer has
@@ -377,7 +379,7 @@ fn copy(from: &Path, to: &Path, clones: &AtomicBool) -> io::Result<()> {
         Err(why) if !tree::is_absent(&why) => return Err(why),
         _ => {}
     }
-    std::fs::copy(from, to)?;
+    rv_undo::copy_file(from, to)?;
     plain_mode(to)
 }
 

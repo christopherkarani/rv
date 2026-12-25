@@ -219,6 +219,79 @@ fn a_shallow_clone_and_packed_objects_come_home() {
     git(&clone, &["fsck"]);
 }
 
+/// Git has `feature` and `feature/a` only as one of them.
+#[test]
+fn a_branch_with_no_room_for_its_name_gets_another() {
+    let (world, copy) = committed();
+    git(&copy.work, &["switch", "-qc", "feature/a"]);
+    git(&world.project, &["branch", "feature"]);
+    let landed = world.land(&copy, &[]);
+    assert_eq!(landed.branches[0].1, "refs/heads/feature-a-from-box");
+    let project = &world.project;
+    assert_eq!(git(project, &["branch", "--show-current"]), "feature-a-from-box\n");
+    assert_eq!(git(project, &["log", "--format=%s", "main"]), "second\nfirst\n");
+}
+
+/// A rebase moves its branch when it ends, and fails when somebody else did.
+#[test]
+fn a_branch_in_the_middle_of_a_rebase_stays() {
+    let world = World::new();
+    let project = &world.project;
+    git(project, &["switch", "-qc", "topic"]);
+    commit(project, "README.md", "topic\n", "topic");
+    git(project, &["switch", "-q", "main"]);
+    commit(project, "README.md", "main\n", "on main");
+    git(project, &["switch", "-q", "topic"]);
+    let (copy, _) = world.copy();
+    commit(&copy.work, "a", "a\n", "from the box");
+    let rebase = |words: &str| {
+        let line = format!(
+            "git -C {} -c user.name=t -c user.email=t@localhost {words}",
+            project.display()
+        );
+        std::process::Command::new("sh").args(["-c", &line]).output().unwrap().status.success()
+    };
+    assert!(!rebase("-c commit.gpgsign=false rebase -q main"));
+    let landed = world.land(&copy, &[]);
+    assert_eq!(landed.branches[0].1, "refs/heads/topic-from-box");
+    put(project, "README.md", "both\n");
+    git(project, &["add", "README.md"]);
+    assert!(rebase("-c core.editor=true rebase --continue"));
+    assert_eq!(git(project, &["log", "--format=%s", "topic"]), "topic\non main\nfirst\n");
+}
+
+/// The branch had moved, and the list of staged files had not.
+#[test]
+fn a_landing_that_was_killed_between_two_steps_of_git_goes_on() {
+    let world = World::new();
+    let (copy, _) = world.copy();
+    commit(&copy.work, "a", "a\n", "second");
+    put(&world.project, "a", "a\n");
+    let from = copy.work.to_str().unwrap();
+    git(&world.project, &["-c", "protocol.file.allow=always", "fetch", "-q", from, "main"]);
+    git(&world.project, &["update-ref", "refs/heads/main", "FETCH_HEAD"]);
+    assert_ne!(git(&world.project, &["status", "--porcelain"]), "");
+    world.land(&copy, &[]);
+    assert_eq!(git(&world.project, &["status", "--porcelain"]), "");
+}
+
+/// The person's home folder can be a repository too, and rv must not take
+/// that one for the box's.
+#[test]
+fn a_damaged_repository_does_not_keep_the_files_back() {
+    let world = World::new();
+    git(&world.home, &["init", "-q", "-b", "dotfiles"]);
+    commit(&world.home, "profile", "x\n", "mine");
+    let (copy, _) = world.copy();
+    commit(&copy.work, "a", "a\n", "second");
+    put(&copy.work, ".git/HEAD", "garbage\n");
+    let landed = world.land(&copy, &[]);
+    assert_eq!(held(&landed), ["commits.git"]);
+    assert!(landed.held[0].why.contains("not a git repository"), "{:?}", landed.held);
+    assert_eq!(read(&world.project, "a"), "a\n");
+    assert!(landed.held_in.unwrap().join("commits.git/refs/heads/main").exists());
+}
+
 // What must run nothing.
 
 /// Everything in a repository that starts a program, in the box's own.
@@ -274,6 +347,27 @@ fn a_hook_lands_after_a_yes_and_plain_settings_without_one() {
     assert!(!read(&world.project, ".git/config").contains("github.com"));
 }
 
+/// With these, a plain `git push` deletes the branches of others.
+#[test]
+fn settings_that_aim_at_other_branches_are_held() {
+    let world = World::new();
+    let (copy, _) = world.copy();
+    git(&copy.work, &["remote", "add", "--mirror=push", "origin", "https://github.com/a/b.git"]);
+    let landed = world.land(&copy, &[]);
+    assert_eq!(held(&landed), [".git/config"]);
+    assert!(!read(&world.project, ".git/config").contains("mirror"));
+}
+
+/// The commits land with the person's own settings, so Git can read them.
+#[test]
+fn settings_that_would_break_the_repository_are_held() {
+    let (world, copy) = committed();
+    git(&copy.work, &["config", "core.repositoryformatversion", "99"]);
+    let landed = world.land(&copy, &[]);
+    assert_eq!((held(&landed), landed.commits), (vec![".git/config".to_owned()], 1));
+    assert_eq!(git(&world.project, &["log", "--format=%s"]), "second\nfirst\n");
+}
+
 #[test]
 fn hooks_in_another_folder_that_the_persons_settings_name_are_held() {
     let world = World::new();
@@ -300,6 +394,27 @@ fn hooks_in_another_folder_that_the_persons_settings_name_are_held() {
     assert_eq!(held(&landed), [".gitconfig", ".githooks/pre-commit", "tools/clean.sh"]);
     assert_eq!(read(project, ".githooks/pre-commit"), "ok\n");
     assert_eq!(read(project, "tools/other.sh") + &read(project, "test/a.txt"), "fine\nfine\n");
+}
+
+/// `husky` in a folder below, and hooks that are links into the project.
+#[test]
+fn files_that_a_hook_starts_are_held() {
+    let world = World::new();
+    let project = &world.project;
+    git(project, &["config", "core.hooksPath", "web/.husky/_"]);
+    put(project, "web/.husky/pre-commit", "ok\n");
+    put(project, "web/.husky/_/pre-commit", ". ../pre-commit\n");
+    let (copy, _) = world.copy();
+    World::boxed(&copy, &[("web/.husky/pre-commit", Some("agent\n"))]);
+    assert_eq!(held(&world.land(&copy, &[])), ["web/.husky/pre-commit"]);
+
+    git(project, &["config", "--unset", "core.hooksPath"]);
+    put(project, "scripts/check", "ok\n");
+    symlink("../../scripts/check", project.join(".git/hooks/pre-commit")).unwrap();
+    symlink("../../scripts/later", project.join(".git/hooks/pre-push")).unwrap();
+    let (copy, _) = world.copy();
+    World::boxed(&copy, &[("scripts/check", Some("agent\n")), ("scripts/later", Some("agent\n"))]);
+    assert_eq!(held(&world.land(&copy, &[])), ["scripts/check", "scripts/later"]);
 }
 
 #[test]

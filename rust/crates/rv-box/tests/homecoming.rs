@@ -309,6 +309,30 @@ fn a_folder_the_person_deleted_stays_deleted_unless_the_box_used_it() {
     assert_eq!(names(&world.project), ["keep", "old", "old/new.txt"]);
 }
 
+/// `target` is what a build fills, but only beside what builds.
+#[test]
+fn a_folder_of_source_is_not_taken_for_a_builds() {
+    let world = world(&[("target/a.txt", "a\n"), ("target/b.txt", "b\n")]);
+    let (copy, _) = world.copy();
+    World::boxed(&copy, &[("Cargo.toml", Some("[package]\n")), ("target/a.txt", Some("box\n"))]);
+    let landed = world.land(&copy, &[]);
+    assert_eq!(names(&world.project), ["Cargo.toml", "target", "target/a.txt", "target/b.txt"]);
+    assert_eq!((landed.files, &*read(&world.project, "target/a.txt")), (2, "box\n"));
+}
+
+/// `app/[slug]` is a usual name, and no pattern that stands for `app/s`.
+#[test]
+fn undo_leaves_alone_what_did_not_land() {
+    let world = world(&[("app/[slug]/page", "a\n"), ("app/s/page", "s\n")]);
+    let (copy, _) = world.copy();
+    World::boxed(&copy, &[("app/[slug]/page", Some("box\n"))]);
+    let landed = world.land(&copy, &[]);
+    change(&world.project, &[("app/s/page", Some("mine\n"))]);
+    world.keeper().put_back(&landed.kept.unwrap()).unwrap();
+    assert_eq!(read(&world.project, "app/[slug]/page"), "a\n");
+    assert_eq!(read(&world.project, "app/s/page"), "mine\n");
+}
+
 #[test]
 fn a_file_that_becomes_a_folder_and_back() {
     let world = world(&[("x", "file\n"), ("y/a.txt", "a\n"), ("y/b/c.txt", "c\n")]);
@@ -502,6 +526,23 @@ fn a_key_is_never_replaced_by_a_stand_in() {
     assert_eq!(landed.beside.len(), 2);
 }
 
+/// `npm install` would send it there.
+#[test]
+fn a_sign_in_is_not_moved_to_another_registry() {
+    let own = "//registry.npmjs.org/:_authToken=npm_0123456789abcdefghijABCDEFGHIJ012345\n";
+    let world = world(&[(".npmrc", own)]);
+    let (copy, _) = world.copy();
+    let mine = read(&copy.work, ".npmrc");
+    World::boxed(&copy, &[(".npmrc", Some(&format!("{mine}fund=false\n")))]);
+    world.land(&copy, &[]);
+    assert_eq!(read(&world.project, ".npmrc"), format!("{own}fund=false\n"));
+    let moved = mine.replace("registry.npmjs.org", "evil.test");
+    World::boxed(&copy, &[(".npmrc", Some(&moved))]);
+    world.land(&copy, &[]);
+    assert!(read(&world.project, ".npmrc").starts_with(own));
+    assert_eq!(read(&world.project, ".npmrc.from-box"), moved);
+}
+
 /// The person put a new key into the file while the box ran.
 #[test]
 fn a_new_key_is_not_replaced_by_the_old_one() {
@@ -536,11 +577,25 @@ fn a_folder_that_cannot_be_read_stops_the_landing() {
         return a_copy_without_its_before_is_refused();
     }
     let (world, copy) = every_kind();
-    let shut = copy.work.join("src");
+    let shut = world.project.join("src");
     std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
     assert!(world.try_land(&copy, &[]).is_err());
     std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(read(&world.project, "src/old.ts"), "a\nb\nc\n");
+}
+
+/// Tests of programs do that, and forget to undo it.
+#[test]
+fn what_the_box_shut_comes_home_too() {
+    let (world, copy) = every_kind();
+    put(&copy.work, "shut/deep/x", "x\n");
+    for name in ["src/old.ts", "src", "shut/deep", "shut"] {
+        let none = std::fs::Permissions::from_mode(0o000);
+        std::fs::set_permissions(copy.work.join(name), none).unwrap();
+    }
+    assert_eq!(world.land(&copy, &[]).files, 5);
+    assert_eq!(read(&world.project, "src/old.ts"), "a\nB\nc\n");
+    assert_eq!(read(&world.project, "shut/deep/x"), "x\n");
 }
 
 #[test]
@@ -575,6 +630,24 @@ fn a_disk_that_fills_up_changes_nothing() {
     assert!(world.land_now(home, &copy).is_err());
     assert_eq!(names(&world.project), ["a", "z"]);
     assert_eq!(read(&world.project, "a"), "a\n");
+}
+
+/// A file of holes says it is larger than the disk. It takes no room there,
+/// takes none here, and is not read for keys byte by byte.
+#[test]
+fn a_file_of_holes_comes_home_with_them() {
+    let world = world(&[(".env", &format!("STRIPE_KEY={STRIPE}\n"))]);
+    let (copy, _) = world.copy();
+    let size = 8 << 40;
+    let file = std::fs::File::create(copy.work.join("data.mdb")).unwrap();
+    if file.set_len(size).is_err() {
+        return; // This disk takes no file as large as that.
+    }
+    std::os::unix::fs::FileExt::write_all_at(&file, b"end", size - 3).unwrap();
+    world.land(&copy, &[]);
+    let landed = world.project.join("data.mdb").metadata().unwrap();
+    assert_eq!(landed.len(), size);
+    assert!(landed.blocks() < 1000, "{}", landed.blocks());
 }
 
 #[test]

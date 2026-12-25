@@ -1,14 +1,14 @@
 //! From the agent's last line to the receipt.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anstyle::{AnsiColor, Style};
 use jiff::Timestamp;
 use rv_box::home::{Change, Homecoming, Landed, Landing, Lines};
 use rv_box::run::{self, Record, Run};
 use rv_box::talk::{Note, Stopped};
-use rv_core::{CallKind, Config, Host, Paths, Result, ToolCall, Verdict, new_id};
+use rv_core::{CallKind, Config, Host, Judgement, Paths, Result, ToolCall, Verdict, new_id};
 use rv_guard::{Around, DEADLINE, judge_in_time};
 use rv_log::{Entry, Event, Log};
 use rv_undo::Keeper;
@@ -142,6 +142,8 @@ pub(super) fn log_stops(paths: &Paths, run: &Run, record: &Record) -> Vec<Entry>
     let Some(Note::Ended { stops }) = run.talk().heard() else { return Vec::new() };
     let is_id = |id: &str| (6..=16).contains(&id.len()) && id.chars().all(char::is_alphanumeric);
     let config = Config::load_or_default(&paths.config());
+    // One deadline for all: the commands are the box's.
+    let until = Instant::now() + DEADLINE;
     let mut all = Vec::new();
     for one in stops.into_iter().take(MOST_STOPS).filter(|one| is_id(&one.id)) {
         let entry = Entry {
@@ -150,7 +152,7 @@ pub(super) fn log_stops(paths: &Paths, run: &Run, record: &Record) -> Vec<Entry>
             host: record.host,
             session: None,
             cwd: Some(record.copy.project.clone()),
-            event: judged_again(one, record.host, &config),
+            event: judged_again(one, record.host, &config, until),
         };
         let _ = Log::at(paths.log()).add(&entry);
         all.push(entry);
@@ -158,7 +160,7 @@ pub(super) fn log_stops(paths: &Paths, run: &Run, record: &Record) -> Vec<Entry>
     all
 }
 
-fn judged_again(one: Stopped, host: Host, config: &Config) -> Event {
+fn judged_again(one: Stopped, host: Host, config: &Config, until: Instant) -> Event {
     let kind = match &*one.kind {
         "shell" => CallKind::Shell(one.what.clone()),
         "read" => CallKind::Read(one.what.clone().into()),
@@ -172,7 +174,10 @@ fn judged_again(one: Stopped, host: Host, config: &Config) -> Event {
         project: Some("/work".into()),
     };
     let call = ToolCall { host, session: None, cwd: one.cwd, kind };
-    let judgement = judge_in_time(&call, &around, DEADLINE);
+    let judgement = match until.saturating_duration_since(Instant::now()) {
+        Duration::ZERO => Judgement::run(),
+        left => judge_in_time(&call, &around, left),
+    };
     let stop = match judgement.verdict {
         Verdict::Stop(stop) => Some(stop),
         // It took more than the words to tell.

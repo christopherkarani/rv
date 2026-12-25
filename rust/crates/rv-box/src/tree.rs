@@ -2,9 +2,9 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
-use std::fs::{File, Metadata};
+use std::fs::{File, Metadata, Permissions};
 use std::io::{self, Read as _};
-use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{Mode, OFlags};
@@ -138,6 +138,29 @@ pub(crate) fn read(
         }
     }
     Ok(tree)
+}
+
+/// Lets rv read all of a folder of its own in which a box shut something:
+/// `chmod 000`. What cannot be opened stays shut, and stops who reads it.
+pub(crate) fn open_up(root: &Path) {
+    let mut folders = vec![root.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for name in names(&folder).unwrap_or_default() {
+            let path = folder.join(name);
+            let Ok(Some(seen)) = look(&path) else { continue };
+            let needed = match seen.what {
+                What::Folder => 0o700,
+                What::File => 0o400,
+                What::Link(_) | What::Other => continue,
+            };
+            if seen.mode & needed != needed {
+                let _ = std::fs::set_permissions(&path, Permissions::from_mode(seen.mode | needed));
+            }
+            if seen.what == What::Folder {
+                folders.push(path);
+            }
+        }
+    }
 }
 
 fn names(folder: &Path) -> io::Result<HashSet<OsString>> {

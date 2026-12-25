@@ -29,6 +29,8 @@ pub(super) struct Commits {
     /// Entries of `git stash`, the newest first, and what they say.
     stashes: Vec<(String, String)>,
     pub(super) count: usize,
+    /// Why Git cannot read the box's repository. Its files come home without.
+    broken: Option<String>,
 }
 
 /// A branch, a tag or a note of where another repository was.
@@ -74,6 +76,31 @@ impl Commits {
         let is_new = !is_folder(&before);
         let inbox = make_inbox(copy, &boxed, &before, is_new)?;
         let old = if is_new { BTreeMap::new() } else { names(&before)? };
+        let start = if is_new { Head::Branch(String::new()) } else { self::head(&before)? };
+        let commits = Self::read(inbox.clone(), &before, is_new, &old, start.clone());
+        let commits = commits.unwrap_or_else(|why| Self {
+            inbox,
+            moved: Vec::new(),
+            head: start.clone(),
+            start,
+            stashes: Vec::new(),
+            count: 0,
+            broken: Some(why.to_string()),
+        });
+        let is_nothing = commits.moved.is_empty()
+            && commits.stashes.is_empty()
+            && commits.head == commits.start
+            && commits.broken.is_none();
+        Ok((!is_nothing).then_some(commits))
+    }
+
+    fn read(
+        inbox: PathBuf,
+        before: &Path,
+        is_new: bool,
+        old: &BTreeMap<String, String>,
+        start: Head,
+    ) -> Result<Self> {
         let new = names(&inbox)?;
         let is_wanted = |name: &str| {
             ["refs/heads/", "refs/tags/", "refs/remotes/", "refs/notes/"]
@@ -91,16 +118,13 @@ impl Commits {
         let had: HashSet<String> = if is_new {
             HashSet::new()
         } else {
-            stashes(&before).into_iter().map(|s| s.0).collect()
+            stashes(before).into_iter().map(|s| s.0).collect()
         };
         let stashes = stashes(&inbox).into_iter().filter(|(id, _)| !had.contains(id)).collect();
         let head = head(&inbox)?;
-        let start = if is_new { Head::Branch(String::new()) } else { self::head(&before)? };
-        let mut commits = Self { inbox, moved, head, start, stashes, count: 0 };
-        commits.count = commits.count(&old)?;
-        let is_nothing =
-            commits.moved.is_empty() && commits.stashes.is_empty() && commits.head == commits.start;
-        Ok((!is_nothing).then_some(commits))
+        let mut commits = Self { inbox, moved, head, start, stashes, count: 0, broken: None };
+        commits.count = commits.count(old)?;
+        Ok(commits)
     }
 
     /// How many commits the box made, without those it only fetched.
@@ -126,6 +150,9 @@ impl Commits {
 
     /// Takes the objects into the project. Nothing in it names them yet.
     pub(super) fn fetch(&self, project: &Path) -> Result<()> {
+        if let Some(why) = &self.broken {
+            return Err(Error::NotHere(why.clone()));
+        }
         let mut wanted: Vec<&str> = self.moved.iter().map(|moved| &*moved.now).collect();
         wanted.extend(self.stashes.iter().map(|(id, _)| &**id));
         if let Head::Commit(id) = &self.head {
@@ -154,6 +181,9 @@ impl Commits {
     pub(super) fn plan(&self, copy: &ProjectCopy) -> Result<Plan> {
         let project = &copy.project;
         let mut plan = Plan::default();
+        if self.broken.is_some() {
+            return Ok(plan);
+        }
         if !project.join(".git").exists() {
             plan.updates =
                 self.moved.iter().map(|m| (m.name.clone(), m.now.clone(), None)).collect();
@@ -162,10 +192,16 @@ impl Commits {
         }
         let own = names(project)?;
         let own_head = head(project)?;
-        let is_as_it_was = copy.before.join(".git").exists()
-            && own_head == self.start
-            && commit_of(&own_head, &own) == commit_of(&self.start, &names(&copy.before)?)
-            && staged(project)? == staged(&copy.before)?;
+        let own_commit = commit_of(&own_head, &own);
+        let (mut is_as_it_was, mut is_half_home) = (false, false);
+        if copy.before.join(".git").exists() && staged(project)? == staged(&copy.before)? {
+            let is_at_start = own_commit == commit_of(&self.start, &names(&copy.before)?);
+            is_as_it_was = is_at_start && own_head == self.start;
+            // A landing that died before it wrote the list of staged files.
+            is_half_home = !is_at_start
+                && own_head == self.head
+                && own_commit == commit_of(&self.head, &names(&self.inbox)?);
+        }
         let elsewhere = checked_out_elsewhere(project, &own_head)?;
         for moved in &self.moved {
             let now = own.get(&moved.name);
@@ -174,6 +210,7 @@ impl Commits {
             }
             let is_current = own_head == Head::Branch(moved.name.clone());
             let is_free = now == moved.was.as_ref()
+                && !plan.has_no_room_for(&moved.name, &own)
                 && !elsewhere.contains(&moved.name)
                 && (!is_current || is_as_it_was);
             if is_free {
@@ -204,7 +241,7 @@ impl Commits {
         let mut then = own.clone();
         then.extend(plan.updates.iter().map(|(name, to, _)| (name.clone(), to.clone())));
         let then = commit_of(plan.head.as_ref().unwrap_or(&own_head), &then);
-        plan.then = then.filter(|then| commit_of(&own_head, &own).as_ref() != Some(then));
+        plan.then = then.filter(|then| is_half_home || own_commit.as_ref() != Some(then));
         if let Head::Branch(name) = own_head {
             plan.current = Some(name);
         }
@@ -281,14 +318,29 @@ impl Commits {
 }
 
 impl Plan {
+    /// Whether a name is a folder of another one, or the other way round. Git
+    /// has both only as one.
+    fn has_no_room_for(&self, name: &str, own: &BTreeMap<String, String>) -> bool {
+        let is_in = |one: &str, other: &str| {
+            one.strip_prefix(other).is_some_and(|rest| rest.starts_with('/'))
+        };
+        let updates = self.updates.iter().map(|(name, ..)| name);
+        own.keys().chain(updates).any(|other| is_in(name, other) || is_in(other, name))
+    }
+
     fn beside(&mut self, name: &str, to: &str, own: &BTreeMap<String, String>) {
-        let names = (1..).map(|number| match number {
-            1 => format!("{name}-from-box"),
-            _ => format!("{name}-from-box-{number}"),
+        // `feature/a` has no room beside a `feature`, and `feature-a` has.
+        let kind = name.match_indices('/').nth(1).map_or(0, |(at, _)| at + 1);
+        let (kind, short) = name.split_at_checked(kind).unwrap_or(("", name));
+        let flat = format!("{kind}{}", short.replace('/', "-"));
+        let names = (1..).flat_map(|number| {
+            let end = if number == 1 { String::new() } else { format!("-{number}") };
+            [name, &flat].map(|name| format!("{name}-from-box{end}"))
         });
         let is_free = |new: &String| {
             own.get(new).is_none_or(|id| id == to)
                 && !self.updates.iter().any(|(name, ..)| name == new)
+                && !self.has_no_room_for(new, own)
         };
         let Some(new) = names.into_iter().find(is_free) else { return };
         if own.get(&new).is_none() {
@@ -460,11 +512,19 @@ fn stashes(repository: &Path) -> Vec<(String, String)> {
     text.lines().filter_map(line).collect()
 }
 
-/// Branches that another checkout of the project stands on.
+/// Branches that another checkout of the project stands on, and the one that a
+/// rebase here will move when it ends.
 fn checked_out_elsewhere(project: &Path, own: &Head) -> Result<HashSet<String>> {
     let text = git(project, &["worktree", "list", "--porcelain"], "")?;
     let names = text.lines().filter_map(|line| line.strip_prefix("branch "));
-    Ok(names.filter(|name| *own != Head::Branch((*name).to_owned())).map(str::to_owned).collect())
+    let names = names.filter(|name| *own != Head::Branch((*name).to_owned()));
+    let mut all: HashSet<String> = names.map(str::to_owned).collect();
+    for notes in ["rebase-merge/head-name", "rebase-apply/head-name"] {
+        let words = ["rev-parse", "--path-format=absolute", "--git-path", notes];
+        let place = git(project, &words, "")?;
+        all.extend(std::fs::read_to_string(place.trim_end()).map(|name| name.trim().to_owned()));
+    }
+    Ok(all)
 }
 
 /// Runs Git in a repository of the person's or of rv's own, without any
@@ -478,6 +538,8 @@ pub(super) fn git(folder: &Path, words: &[&str], input: &str) -> Result<String> 
         .args(words)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
+        // A damaged repository must not make Git look for one further up.
+        .env("GIT_CEILING_DIRECTORIES", folder.parent().unwrap_or(folder))
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")

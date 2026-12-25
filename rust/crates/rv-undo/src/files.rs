@@ -57,6 +57,27 @@ pub(crate) fn copy(from: &File, meta: &Metadata, to: &File, deadline: Instant) -
     to.set_len(size)
 }
 
+/// Makes the new file `to` with the contents and permissions of `from`: a
+/// clone where the disk can make one, and otherwise a copy whose holes stay
+/// holes.
+///
+/// # Errors
+///
+/// When `from` is no file, `to` is there already, or the disk is full.
+pub fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+    let from = open(from)?;
+    let meta = from.metadata()?;
+    let (Some(folder), Some(name)) = (to.parent(), to.file_name()) else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    let folder = File::open(folder)?;
+    if clone(&from, folder.as_fd(), name).is_err() {
+        let far = Instant::now() + crate::Budget::unlimited().time;
+        copy(&from, &meta, &create(folder.as_fd(), name)?, far)?;
+    }
+    std::fs::set_permissions(to, meta.permissions())
+}
+
 /// Files up to this size are read whole.
 const SMALL: u64 = 64 * 1024;
 /// How much is copied between two looks at the clock.

@@ -45,16 +45,46 @@ fn setting(text: &str) -> Setting {
 pub(crate) fn adds_risk(boxed: &Path, own: Option<&Path>) -> bool {
     let Some(new) = in_file(boxed) else { return true };
     let had: HashSet<Setting> = own.and_then(in_file).unwrap_or_default().into_iter().collect();
-    new.iter().any(|setting| !had.contains(setting) && !setting.is_plain())
+    let formats = |all: &HashSet<Setting>| -> HashSet<Setting> {
+        all.iter().filter(|setting| setting.is_format()).cloned().collect()
+    };
+    let new: HashSet<Setting> = new.into_iter().collect();
+    new.difference(&had).any(|setting| !setting.is_plain())
+        || (own.is_some() && formats(&new) != formats(&had))
 }
 
 impl Setting {
+    /// Whether it says how the repository's data is written. With another
+    /// value, Git cannot read what is there.
+    fn is_format(&self) -> bool {
+        match (&*self.name, self.value.as_deref()) {
+            ("core.repositoryformatversion", Some("0" | "1")) | ("core.bare", Some("false")) => {
+                false
+            }
+            (name, _) => [
+                "core.repositoryformatversion",
+                "core.bare",
+                "extensions.objectformat",
+                "extensions.refstorage",
+            ]
+            .contains(&name),
+        }
+    }
+
     /// Whether it is one that Git, clones, branches and forge tools write as
     /// they work, none of which starts a program or reads another settings
     /// file. Everything else might: Git keeps adding such names.
     pub(crate) fn is_plain(&self) -> bool {
         // `ext::sh -c …` starts a program.
         if self.value.as_ref().is_some_and(|value| value.contains("::")) {
+            return false;
+        }
+        // `git fetch` would write over the person's own branches.
+        if self
+            .value
+            .as_ref()
+            .is_some_and(|value| value.contains(":refs/heads/") || value.contains(":refs/*"))
+        {
             return false;
         }
         let Some((section, rest)) = self.name.split_once('.') else { return false };
@@ -104,8 +134,9 @@ const BRANCH: [&str; 8] = [
     "github-pr-owner-number",
     "gh-merge-base",
 ];
-const REMOTE: [&str; 8] =
-    ["url", "pushurl", "fetch", "push", "tagopt", "prune", "mirror", "gh-resolved"];
+/// Not `push` and `mirror`: they make a plain `git push` write over branches, or
+/// delete them.
+const REMOTE: [&str; 6] = ["url", "pushurl", "fetch", "tagopt", "prune", "gh-resolved"];
 const HABITS: [&str; 22] = [
     "rebase",
     "ff",
@@ -167,9 +198,29 @@ pub(crate) fn runs(project: &Path) -> Vec<PathBuf> {
             runs.extend(words.filter_map(|word| inside(project, project, word)));
         }
     }
+    runs.extend(linked_hooks(project));
     runs.sort();
     runs.dedup();
     runs
+}
+
+/// Files of the project that a hook is a link to:
+/// `.git/hooks/pre-commit -> ../../scripts/check`.
+fn linked_hooks(project: &Path) -> Vec<PathBuf> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(["rev-parse", "--path-format=absolute", "--git-path", "hooks"])
+        .output();
+    let Ok(output) = output else { return Vec::new() };
+    let folder = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim_end());
+    let hooks = folder.read_dir().into_iter().flatten().flatten().map(|hook| hook.path());
+    // One that leads to nothing yet waits for the box to make it.
+    let end = |hook: PathBuf| hook.canonicalize().or_else(|_| hook.read_link()).ok();
+    let ends = hooks.chain([folder.clone()]).filter_map(end);
+    ends.filter_map(|end| inside(project, &folder, &end.to_string_lossy()))
+        .filter(|end| !end.starts_with(".git"))
+        .collect()
 }
 
 /// A path from the project's root, `None` when it is elsewhere.
@@ -222,6 +273,9 @@ mod tests {
             "[credential \"https://github.com\"]\n\thelper = ./x\n",
             "[core.x]\n\tbare = true\n",
             "\u{feff}[core]\n\tfsmonitor = ./x\n",
+            "[remote \"origin\"]\n\tmirror = true\n",
+            "[remote \"origin\"]\n\tpush = +refs/heads/x:refs/heads/main\n",
+            "[remote \"origin\"]\n\tfetch = +refs/heads/*:refs/heads/*\n",
         ] {
             assert!(adds(text, None), "{text}");
         }
@@ -244,5 +298,22 @@ mod tests {
         let own = "[credential]\n\thelper = osxkeychain\n";
         assert!(!adds(&format!("{own}[branch \"x\"]\n\tremote = origin\n"), Some(own)));
         assert!(adds("[credential]\n\thelper = ./x\n", Some(own)));
+    }
+
+    #[test]
+    fn settings_that_make_a_repository_unreadable_are_not_plain() {
+        let own = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n";
+        for text in [
+            "[core]\n\trepositoryformatversion = 99\n",
+            "[core]\n\tbare = true\n",
+            "[extensions]\n\tobjectFormat = sha256\n",
+            "[extensions]\n\trefStorage = reftable\n",
+        ] {
+            assert!(adds(&format!("{own}{text}"), Some(own)), "{text}");
+            assert!(adds(own, Some(&format!("{own}{text}"))), "{text} taken away");
+        }
+        let sparse = "[core]\n\trepositoryformatversion = 1\n\tsparseCheckout = true\n\
+                      [extensions]\n\tworktreeConfig = true\n";
+        assert!(!adds(&format!("{own}{sparse}"), Some(own)));
     }
 }
