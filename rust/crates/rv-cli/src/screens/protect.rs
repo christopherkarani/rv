@@ -1,22 +1,20 @@
-//! `rv protect`. Lane B.
+//! `rv protect`: what else rv stops, tool by tool.
 
 use std::process::ExitCode;
 
-use anstream::println;
-use rv_core::paths::COMMAND_NAME;
 use rv_core::{Config, Error, Paths, Result};
 use rv_packs::{PACKS, Pack, called};
 
-use super::setup::{Mark, row};
-use crate::{look, person};
+use crate::look::{self, Key, List, Mark, Question, Row, Tone, beside, grey, pad};
+use crate::person;
 
-/// Turns rule packs on or off. Those that are always on stay on.
+/// Turns tools on or off. What is always on stays on.
 pub(super) fn show(names: &[String], off: bool, paths: &Paths) -> Result<ExitCode> {
     if names.is_empty() {
         if off {
             return Err(Error::Usage {
-                what: "Say which pack to turn off.".to_owned(),
-                try_this: Some("rv2 protect --off terraform"),
+                what: "Say which tool to turn off.".to_owned(),
+                try_this: Some("rv protect --off terraform"),
             });
         }
         return list(paths);
@@ -24,8 +22,8 @@ pub(super) fn show(names: &[String], off: bool, paths: &Paths) -> Result<ExitCod
     let mut chosen: Vec<&Pack> = Vec::new();
     for name in names {
         let pack = called(name).ok_or_else(|| Error::NotFound {
-            what: format!("No rule pack called {name}."),
-            try_this: Some("rv2 protect"),
+            what: format!("rv has no rules for {name}.\nIt knows {}.", known()),
+            try_this: Some("rv protect"),
         })?;
         if !chosen.iter().any(|other| other.id == pack.id) {
             chosen.push(pack);
@@ -40,6 +38,24 @@ pub(super) fn show(names: &[String], off: bool, paths: &Paths) -> Result<ExitCod
     if off { turn_off(&chosen, &mut config, paths) } else { turn_on(&chosen, &mut config, paths) }
 }
 
+/// The words that can be typed after `rv protect`.
+fn known() -> String {
+    let words: Vec<String> = choices().map(|pack| pack.id.to_owned()).collect();
+    look::and(&words)
+}
+
+fn choices() -> impl Iterator<Item = &'static Pack> {
+    PACKS.iter().filter(|pack| !pack.always_on)
+}
+
+/// `terraform destroy · terraform state rm aws_instance.web`: a command for
+/// each of its first rules.
+fn examples(pack: &Pack) -> Vec<&'static str> {
+    const MOST: usize = 3;
+    let rules = pack.tools.iter().flat_map(|tool| tool.rules);
+    rules.filter_map(|rule| rule.stops.first().copied()).take(MOST).collect()
+}
+
 fn turn_on(chosen: &[&Pack], config: &mut Config, paths: &Paths) -> Result<ExitCode> {
     let new: Vec<&&Pack> =
         chosen.iter().filter(|pack| !pack.always_on && !config.packs.contains(pack.id)).collect();
@@ -47,13 +63,18 @@ fn turn_on(chosen: &[&Pack], config: &mut Config, paths: &Paths) -> Result<ExitC
     if !new.is_empty() {
         config.save(&paths.config())?;
     }
-    look::header("protect");
     for pack in chosen {
-        let was = !new.iter().any(|new| new.id == pack.id);
-        let text = if was { "was on already" } else { "is on, from the next command" };
-        row(Mark::On, pack.title, text);
+        if new.iter().any(|new| new.id == pack.id) {
+            look::success(&format!("{} is on", pack.title), "from the next command");
+        } else {
+            look::result(Mark::On, &format!("{} was on already", pack.title), "");
+        }
+        look::detail(&format!("Stops {}", examples(pack).join(" · ")));
     }
-    look::next("Try it:", &format!("{COMMAND_NAME} test \"the command\""));
+    let example = chosen.first().and_then(|pack| examples(pack).first().copied());
+    if let Some(example) = example.filter(|example| !example.contains('"')) {
+        look::next("Try it", &format!("rv test \"{example}\""));
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -61,41 +82,84 @@ fn turn_off(chosen: &[&Pack], config: &mut Config, paths: &Paths) -> Result<Exit
     if let Some(pack) = chosen.iter().find(|pack| pack.always_on) {
         return Err(Error::NotHere(format!("{} is always on.", pack.title)));
     }
-    let on: Vec<&&Pack> = chosen.iter().filter(|pack| config.packs.contains(pack.id)).collect();
+    let on: Vec<&Pack> =
+        chosen.iter().filter(|pack| config.packs.contains(pack.id)).copied().collect();
+    let titles: Vec<String> = on.iter().map(|pack| pack.title.to_owned()).collect();
     if on.is_empty() {
-        look::header("protect");
-        chosen.iter().for_each(|pack| row(Mark::Off, pack.title, "was off already"));
+        for pack in chosen {
+            look::result(Mark::Off, &format!("{} was off already", pack.title), "");
+        }
         return Ok(ExitCode::SUCCESS);
     }
-    let titles: Vec<&str> = on.iter().map(|pack| pack.title).collect();
-    let question = format!("Stop guarding {}?", titles.join(", "));
-    if !person::agrees(&question)? {
-        println!("\nNothing was changed.");
+    let question = format!("Stop guarding {}?", look::and(&titles));
+    if !person::agrees("turn protection off", &Question::no(&question))? {
+        look::detail("Still on.");
         return Ok(ExitCode::SUCCESS);
     }
     config.packs.retain(|id| !on.iter().any(|pack| pack.id == id));
     config.save(&paths.config())?;
-    println!();
-    look::header("protect");
-    on.iter().for_each(|pack| row(Mark::Off, pack.title, "is off, from the next command"));
+    for pack in &on {
+        look::result(Mark::Done, &format!("{} is off", pack.title), "from the next command");
+    }
+    let ids: Vec<&str> = on.iter().map(|pack| pack.id).collect();
+    look::next("Turn it on again", &format!("rv protect {}", ids.join(" ")));
     Ok(ExitCode::SUCCESS)
 }
 
-/// What is on, and what else there is. Each word on the left can be typed
-/// after `rv protect`.
+/// What is on, and what else there is. A person switches with the space bar.
 fn list(paths: &Paths) -> Result<ExitCode> {
-    let config = Config::load(&paths.config())?;
-    look::header("protect");
-    row(Mark::On, "always on", "deleting folders, losing Git work, erasing disks, keys, rv itself");
-    let (on, off): (Vec<&Pack>, Vec<&Pack>) = PACKS
-        .iter()
-        .filter(|pack| !pack.always_on)
-        .partition(|pack| config.packs.contains(pack.id));
-    on.iter().for_each(|pack| row(Mark::On, pack.id, pack.title));
-    println!();
-    off.iter().for_each(|pack| row(Mark::Off, pack.id, pack.title));
-    if let Some(pack) = off.first() {
-        look::next("Turn one on:", &format!("{COMMAND_NAME} protect {}", pack.id));
+    let mut config = Config::load(&paths.config())?;
+    look::header("protect", "");
+    look::detail("Always on   folders, Git work, disks, your keys, and rv itself");
+    look::blank();
+    let packs: Vec<&Pack> = choices().collect();
+    let mut new: Vec<&str> = Vec::new();
+    if !person::is_here() {
+        rows(&packs, &config, &new).iter().for_each(|row| look::say(&row.text));
+        if let Some(off) = packs.iter().find(|pack| !config.packs.contains(pack.id)) {
+            look::next("Turn one on", &format!("rv protect {}", off.id));
+        }
+        return Ok(ExitCode::SUCCESS);
     }
-    Ok(ExitCode::SUCCESS)
+    let foot = "↑↓ move   space on or off   esc done";
+    let mut list = List::new(rows(&packs, &config, &new), foot);
+    loop {
+        let view = |at: usize| {
+            let Some(pack) = packs.get(at) else { return Vec::new() };
+            let word = if config.packs.contains(pack.id) { "Stops" } else { "Would stop" };
+            let line = format!("  {}  {}", grey(word), examples(pack).join(" · "));
+            vec![beside(&line, "")]
+        };
+        let (at, key) = list.wait(&[Key::Letter(' '), Key::Enter], &view);
+        let Some(pack) = packs.get(at).filter(|_| key != Key::Leave) else {
+            list.leave();
+            look::next("Try it", "rv test \"terraform destroy\"");
+            return Ok(ExitCode::SUCCESS);
+        };
+        if config.packs.contains(pack.id) {
+            list.leave();
+            look::blank();
+            return turn_off(&[*pack], &mut config, paths);
+        }
+        config.packs.insert(pack.id.to_owned());
+        config.save(&paths.config())?;
+        new.push(pack.id);
+        list.change(rows(&packs, &config, &new));
+    }
+}
+
+/// `  ● terraform    Terraform and OpenTofu`
+fn rows(packs: &[&Pack], config: &Config, new: &[&str]) -> Vec<Row> {
+    let row = |pack: &&Pack| {
+        let is_on = config.packs.contains(pack.id);
+        let mark = if is_on { Mark::On } else { Mark::Off };
+        let news = if is_on && new.contains(&pack.id) {
+            look::paint(Tone::Green, "on, from the next command")
+        } else {
+            String::new()
+        };
+        let title = format!("{} {}{}", mark, pad(pack.id, 13), grey(pack.title));
+        Row::new(beside(&format!("  {title}"), &news))
+    };
+    packs.iter().map(row).collect()
 }

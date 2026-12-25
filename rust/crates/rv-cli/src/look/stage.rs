@@ -9,26 +9,29 @@ use std::io::{IsTerminal as _, Write as _};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use anstyle::{AnsiColor, Style};
-use console::{Term, measure_text_width, strip_ansi_codes, truncate_str};
+use console::{Term, truncate_str};
 
-use crate::look::{GREY, Mark};
+use super::paint::{Surface, beside, columns, finish, surface};
+use super::{LABEL, Mark, blue, bold, grey, pad};
 
-const CYAN: Style = AnsiColor::Cyan.on_default();
 const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-const BETWEEN_FRAMES: Duration = Duration::from_millis(80);
+pub(super) const BETWEEN_FRAMES: Duration = Duration::from_millis(80);
 /// How long a step stays on the screen at least, so that it can be read.
 const LEAST: Duration = Duration::from_millis(450);
 /// How long the finished rows stay before they fold.
 const BEFORE_FOLD: Duration = Duration::from_millis(500);
-/// Below this many columns, times go behind the text.
+/// Nobody waited for less.
+const WORTH_A_TIME: Duration = Duration::from_millis(200);
+/// A step that runs for so long shows for how long.
+const WAITS: Duration = Duration::from_secs(2);
+/// In a narrower window a download's bar is short.
 const WIDE: usize = 70;
 const SLOW: Duration = Duration::from_secs(8);
 const BETWEEN_TIPS: Duration = Duration::from_millis(2200);
 /// No tips for a wait that is over at once.
 const BEFORE_TIPS: Duration = Duration::from_millis(1500);
 
-pub(super) struct Stage {
+pub(crate) struct Stage {
     state: Arc<Mutex<State>>,
     painter: Option<std::thread::JoinHandle<()>>,
 }
@@ -36,7 +39,7 @@ pub(super) struct Stage {
 #[derive(Default)]
 struct State {
     is_live: bool,
-    has_colour: bool,
+    surface: Option<Surface>,
     /// Running steps, the oldest first.
     rows: Vec<Row>,
     /// How many of its lines are on the screen, below everything else.
@@ -52,9 +55,10 @@ struct State {
 
 struct Row {
     id: usize,
-    /// Without one, the row shows how long it has been.
     label: &'static str,
     doing: String,
+    /// A download shows its label and how far it is.
+    bar: String,
     beside: String,
     under: String,
     /// What to say when it takes long.
@@ -63,7 +67,7 @@ struct Row {
 }
 
 /// One running step. Dropped without a word, its row goes away.
-pub(super) struct Step {
+pub(crate) struct Step {
     state: Arc<Mutex<State>>,
     id: Option<usize>,
     label: &'static str,
@@ -71,12 +75,12 @@ pub(super) struct Step {
 }
 
 impl Stage {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let stderr = std::io::stderr();
-        let has_colour = anstream::AutoStream::choice(&stderr) != anstream::ColorChoice::Never;
+        let surface = Some(surface(&stderr));
         let is_live =
             stderr.is_terminal() && std::env::var_os("TERM").is_none_or(|term| term != "dumb");
-        let state = Arc::new(Mutex::new(State { is_live, has_colour, ..Default::default() }));
+        let state = Arc::new(Mutex::new(State { is_live, surface, ..Default::default() }));
         let painter = is_live.then(|| {
             let state = Arc::clone(&state);
             std::thread::spawn(move || {
@@ -93,38 +97,38 @@ impl Stage {
         Self { state, painter }
     }
 
-    /// `◆ rv claude  ~/shop              first start on this Mac`
-    pub(super) fn header(&self, what: &str, place: &str, note: &str) {
-        let bold = crate::look::BOLD;
-        let left = format!("{bold}◆ rv {what}{bold:#}  {GREY}{place}{GREY:#}");
-        lock(&self.state).print(&[beside(&left, note, false)]);
+    /// The window's title, while there is something to tell there.
+    pub(crate) fn title(&self, text: &str) {
+        let state = lock(&self.state);
+        if state.is_live {
+            let text = super::plain(text);
+            let mut stderr = std::io::stderr().lock();
+            let _ = write!(stderr, "\x1b]0;{text}\x07").and_then(|()| stderr.flush());
+        }
     }
 
-    pub(super) fn is_live(&self) -> bool {
+    pub(crate) fn is_live(&self) -> bool {
         lock(&self.state).is_live
     }
 
     /// From here on only what [`Stage::always`] starts is shown.
-    pub(super) fn be_brief(&self) {
+    pub(crate) fn be_brief(&self) {
         lock(&self.state).is_brief = true;
     }
 
-    /// Starts a step: `⠋ Folder    packing shop for its box`
-    pub(super) fn step(&self, label: &'static str, doing: &str) -> Step {
+    /// Starts a step: `⠋ Copying shop`, and then `✓ Folder    shop · 9 files`.
+    pub(crate) fn step(&self, label: &'static str, doing: &str) -> Step {
         let is_shown = !lock(&self.state).is_brief;
         self.start(label, doing, is_shown)
     }
 
-    /// Starts a step of an end: `⠋ Stopping the box      0.4s`, and then
-    /// `✓ Stopped   …`.
-    pub(super) fn act(&self, label: &'static str, doing: &str) -> Step {
-        let mut step = self.start("", doing, true);
-        step.label = label;
-        step
+    /// Starts a step that a brief start shows too.
+    pub(crate) fn act(&self, label: &'static str, doing: &str) -> Step {
+        self.start(label, doing, true)
     }
 
     /// In a brief start, the one row that stands for all steps.
-    pub(super) fn whole(&self, label: &'static str, doing: &str) -> Option<Step> {
+    pub(crate) fn whole(&self, label: &'static str, doing: &str) -> Option<Step> {
         let is_brief = lock(&self.state).is_brief;
         is_brief.then(|| self.start(label, doing, true))
     }
@@ -139,6 +143,7 @@ impl Stage {
                 id,
                 label,
                 doing: doing.to_owned(),
+                bar: String::new(),
                 beside: String::new(),
                 under: String::new(),
                 slow: "",
@@ -151,18 +156,18 @@ impl Stage {
     }
 
     /// True things to read during a long wait.
-    pub(super) fn tips(&self, tips: Vec<String>) {
+    pub(crate) fn tips(&self, tips: Vec<String>) {
         lock(&self.state).tips = tips;
     }
 
     /// Lines that stay.
-    pub(super) fn print(&self, lines: &[String]) {
+    pub(crate) fn print(&self, lines: &[String]) {
         lock(&self.state).print(lines);
     }
 
     /// Puts these lines in the place of the finished rows, when there is a
     /// terminal to do that in. A pipe has the rows and gets the lines too.
-    pub(super) fn fold(&self, lines: &[String]) {
+    pub(crate) fn fold(&self, lines: &[String]) {
         let can_fold = {
             let state = lock(&self.state);
             state.is_live && state.foldable > 0
@@ -179,30 +184,25 @@ impl Stage {
         state.print(lines);
     }
 
-    /// So many lines were written below the rows by somebody else, and fold
-    /// with them.
-    pub(super) fn wrote(&self, lines: usize) {
-        lock(&self.state).foldable += lines;
-    }
-
     /// The finished rows stay as they are.
-    pub(super) fn keep_rows(&self) {
+    pub(crate) fn keep_rows(&self) {
         lock(&self.state).foldable = 0;
     }
 
     /// Runs something that asks on the terminal by itself. No row moves
-    /// meanwhile.
-    pub(super) fn hold<T>(&self, ask: impl FnOnce() -> T) -> T {
+    /// meanwhile. `lines` is how many it leaves on the screen.
+    pub(crate) fn hold<T>(&self, lines: usize, ask: impl FnOnce() -> T) -> T {
         let mut state = lock(&self.state);
         let rows = std::mem::take(&mut state.rows);
         state.paint(&[]);
         let answer = ask();
         state.rows = rows;
+        state.foldable += lines;
         answer
     }
 
     /// Nothing moves any more: somebody else has the terminal.
-    pub(super) fn rest(&mut self) {
+    pub(crate) fn rest(&mut self) {
         {
             let mut state = lock(&self.state);
             state.rows.clear();
@@ -229,36 +229,56 @@ impl Step {
         }
     }
 
-    pub(super) fn doing(&self, text: &str) {
+    pub(crate) fn doing(&self, text: &str) {
         self.change(|row| text.clone_into(&mut row.doing));
     }
 
     /// A second line for when the step waits on something outside rv.
-    pub(super) fn when_slow(&self, text: &'static str) {
+    pub(crate) fn when_slow(&self, text: &'static str) {
         self.change(|row| row.slow = text);
     }
 
     /// `━━━━━━━━──── 412 of 1,013 MB          1.2 MB/s`
-    pub(super) fn bar(&self, arrived: &Arrived) {
-        let width = if columns() < WIDE { 14 } else { 26 };
+    pub(crate) fn bar(&self, arrived: &Arrived) {
+        let width = if columns(&Term::stderr()) < WIDE { 12 } else { 24 };
         self.change(|row| {
-            row.doing = format!("{} {}", bar(arrived.share(), width), arrived.of());
+            row.bar = format!("{}  {}", bar(arrived.share(), width), grey(&arrived.of()));
             row.beside = arrived.speed();
             row.under = arrived.left();
         });
     }
 
     /// The step is done: `✓ Folder    shop · 412 files                1.2s`
-    pub(super) fn done(self, found: &str) {
+    pub(crate) fn done(self, found: &str) {
+        self.became(Mark::Done, found);
+    }
+
+    /// The step ended in some other way.
+    pub(crate) fn became(self, mark: Mark, found: &str) {
         let Some(id) = self.id else { return };
         let took = self.since.elapsed();
-        if let Some(rest) = LEAST.checked_sub(took).filter(|_| lock(&self.state).is_live) {
-            std::thread::sleep(rest);
-        }
+        self.rest();
         let mut state = lock(&self.state);
         state.rows.retain(|row| row.id != id);
-        state.print(&[line(Mark::Done, self.label, found, &short(took))]);
+        let time = if took < WORTH_A_TIME { String::new() } else { short(took) };
+        state.print(&[line(mark, self.label, found, &time)]);
         state.foldable += 1;
+    }
+
+    /// The step is done and has nothing to tell by itself. It goes away once
+    /// it could be read.
+    pub(crate) fn shown(self) {
+        self.rest();
+    }
+
+    /// Waits until the row was there for long enough.
+    fn rest(&self) {
+        if self.id.is_some()
+            && let Some(rest) = LEAST.checked_sub(self.since.elapsed())
+            && lock(&self.state).is_live
+        {
+            std::thread::sleep(rest);
+        }
     }
 }
 
@@ -281,7 +301,8 @@ impl State {
 
     /// Writes the lines in the place of the live rows, and those below again.
     fn paint(&mut self, lines: &[String]) {
-        let columns = columns();
+        let columns = columns(&Term::stderr());
+        let on = self.surface.unwrap_or(Surface::Pipe);
         let mut text = String::new();
         if self.painted > 0 {
             text = format!("\x1b[{}A\r\x1b[J", self.painted);
@@ -291,10 +312,12 @@ impl State {
         let end = if self.is_live { "\r\n" } else { "\n" };
         let live = self.live();
         for line in lines.iter().chain(&live) {
-            let line = if self.is_live { truncate_str(line, columns, "…") } else { line.into() };
-            let line =
-                if self.has_colour { line } else { strip_ansi_codes(&line).into_owned().into() };
-            text.push_str(&line);
+            let line = finish(line, on, columns);
+            text.push_str(&if self.is_live {
+                truncate_str(&line, columns, "…")
+            } else {
+                (&line).into()
+            });
             text.push_str(end);
         }
         self.painted = live.len();
@@ -310,57 +333,45 @@ impl State {
         }
         let mut lines = Vec::new();
         for (at, row) in self.rows.iter().enumerate() {
-            let frame = row.since.elapsed().as_millis() / BETWEEN_FRAMES.as_millis();
-            let frame = usize::try_from(frame).unwrap_or(0) + at * 3;
-            let frame = FRAMES.get(frame % FRAMES.len()).copied().unwrap_or(' ');
-            lines.push(if row.label.is_empty() {
-                let left = format!("{CYAN}{frame}{CYAN:#} {}", row.doing);
-                beside(&left, &short(row.since.elapsed()), true)
+            let since = row.since.elapsed();
+            let turn = blue(
+                &frame(since + BETWEEN_FRAMES * 3 * u32::try_from(at).unwrap_or(0)).to_string(),
+            );
+            lines.push(if row.bar.is_empty() {
+                let time = if since < WAITS { String::new() } else { short(since) };
+                beside(&format!("{turn} {}", grey(&row.doing)), &grey(&time))
             } else {
-                let left = format!("{CYAN}{frame}{CYAN:#} {:<9} {}", row.label, row.doing);
-                beside(&left, &row.beside, false)
+                let left = format!("{turn} {}{}", bold(&pad(row.label, LABEL)), row.bar);
+                beside(&left, &grey(&row.beside))
             });
             let is_slow = !row.slow.is_empty() && row.since.elapsed() > SLOW;
             let under = if is_slow { row.slow } else { &row.under };
             if !under.is_empty() {
-                lines.push(format!("{:12}{GREY}{under}{GREY:#}", ""));
+                lines.push(format!("{:12}{}", "", grey(under)));
             }
         }
         let waited = self.rows.first().map_or(Duration::ZERO, |row| row.since.elapsed());
         if let Some(since) = waited.checked_sub(BEFORE_TIPS).filter(|_| !self.tips.is_empty()) {
             let at = since.as_millis() / BETWEEN_TIPS.as_millis();
             let at = usize::try_from(at).unwrap_or(0) % self.tips.len();
-            let ahead = if columns() < WIDE { "" } else { "while you wait · " };
+            let ahead = if columns(&Term::stderr()) < WIDE { "" } else { "while you wait · " };
             let tip = self.tips.get(at).map_or("", String::as_str);
-            lines.extend([String::new(), format!("  {GREY}{ahead}{tip}{GREY:#}")]);
+            lines.extend([String::new(), format!("  {}", grey(&format!("{ahead}{tip}")))]);
         }
         lines
     }
 }
 
 /// `✓ Folder    shop · 412 files                                   1.2s`
-pub(super) fn line(mark: Mark, label: &str, text: &str, took: &str) -> String {
-    beside(&format!("{mark} {label:<9} {GREY}{text}{GREY:#}"), took, true)
+pub(crate) fn line(mark: Mark, label: &str, text: &str, right: &str) -> String {
+    beside(&format!("{mark} {}{}", bold(&pad(label, LABEL)), grey(text)), &grey(right))
 }
 
-/// Puts a short text at the right edge of the window. A narrow one, or none,
-/// has it behind the text.
-fn beside(left: &str, right: &str, is_time: bool) -> String {
-    let columns = columns();
-    let taken = measure_text_width(left) + measure_text_width(right);
-    if right.is_empty() {
-        left.to_owned()
-    } else if columns < WIDE || !Term::stderr().is_term() {
-        let right = if is_time { format!("[{right}]") } else { format!("· {right}") };
-        format!("{left} {GREY}{right}{GREY:#}")
-    } else {
-        let gap = columns.saturating_sub(taken).max(2);
-        format!("{left}{:gap$}{GREY}{right}{GREY:#}", "")
-    }
-}
-
-fn columns() -> usize {
-    Term::stderr().size_checked().map_or(80, |(_, columns)| usize::from(columns))
+/// The spinner after so much time.
+pub(super) fn frame(since: Duration) -> char {
+    let at = since.as_millis() / BETWEEN_FRAMES.as_millis();
+    let at = usize::try_from(at).unwrap_or(0) % FRAMES.len();
+    FRAMES.get(at).copied().unwrap_or(' ')
 }
 
 fn bar(share: f64, width: usize) -> String {
@@ -368,12 +379,12 @@ fn bar(share: f64, width: usize) -> String {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
     let full = (share.clamp(0.0, 1.0) * width as f64).round() as usize;
     let (full, rest) = ("━".repeat(full), "─".repeat(width - full));
-    format!("{CYAN}{full}{CYAN:#}{GREY}{rest}{GREY:#}")
+    format!("{}{}", blue(&full), grey(&rest))
 }
 
 /// How much of a download is here.
 #[derive(Debug, Clone)]
-pub(super) struct Arrived {
+pub(crate) struct Arrived {
     since: Instant,
     /// What an earlier start got already.
     before: Option<u64>,
@@ -382,17 +393,21 @@ pub(super) struct Arrived {
 }
 
 impl Arrived {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { since: Instant::now(), before: None, now: 0, all: 0 }
     }
 
-    pub(super) fn now(&mut self, now: u64, all: u64) {
+    pub(crate) fn now(&mut self, now: u64, all: u64) {
         self.before.get_or_insert(now);
         (self.now, self.all) = (now, all);
     }
 
+    pub(crate) fn percent(&self) -> u64 {
+        (self.now * 100).checked_div(self.all).map_or(0, |percent| percent.min(100))
+    }
+
     /// `412 of 1,013 MB`
-    pub(super) fn of(&self) -> String {
+    pub(crate) fn of(&self) -> String {
         format!("{} of {} MB", megabytes(self.now), megabytes(self.all))
     }
 
@@ -424,13 +439,13 @@ impl Arrived {
     }
 }
 
-pub(super) fn megabytes(bytes: u64) -> String {
+pub(crate) fn megabytes(bytes: u64) -> String {
     let number = usize::try_from(bytes / 1_000_000).unwrap_or(usize::MAX);
-    crate::look::count(number, "", "").trim_end().to_owned()
+    super::count(number, "", "")
 }
 
 /// `0.3s`, `14m 31s`
-pub(super) fn short(took: Duration) -> String {
+pub(crate) fn short(took: Duration) -> String {
     match took.as_secs() {
         ..60 => format!("{:.1}s", took.as_secs_f64()),
         all @ 60..3600 => format!("{}m {:02}s", all / 60, all % 60),
@@ -439,7 +454,7 @@ pub(super) fn short(took: Duration) -> String {
 }
 
 /// `18 min`
-pub(super) fn long(took: Duration) -> String {
+pub(crate) fn long(took: Duration) -> String {
     match took.as_secs() {
         all @ ..60 => format!("{} s", all.max(1)),
         all @ 60..3600 => format!("{} min", all / 60),
@@ -473,12 +488,12 @@ mod tests {
         assert_eq!(arrived.of(), "412 of 1,000 MB");
         assert_eq!(arrived.speed(), "1.2 MB/s");
         assert_eq!(arrived.left(), "about 8 min left");
-        assert_eq!(strip_ansi_codes(&bar(0.5, 4)), "━━──");
+        assert_eq!(console::strip_ansi_codes(&bar(0.5, 4)), "━━──");
     }
 
     #[test]
     fn a_pipe_gets_plain_lines() {
         let row = line(Mark::Done, "Folder", "shop · 412 files", "1.2s");
-        assert_eq!(strip_ansi_codes(&row), "✓ Folder    shop · 412 files [1.2s]");
+        assert_eq!(finish(&row, Surface::Pipe, 80), "✓ Folder    shop · 412 files  1.2s");
     }
 }

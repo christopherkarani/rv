@@ -60,6 +60,9 @@ pub(crate) enum Command {
         /// How many lines
         #[arg(short, default_value_t = 20)]
         n: usize,
+        /// Every command on a line of its own
+        #[arg(long)]
+        all: bool,
         /// Only what was stopped
         #[arg(long)]
         stopped: bool,
@@ -102,8 +105,9 @@ pub(crate) enum Keys {
         #[arg(long = "for")]
         site: Option<String>,
     },
-    /// Forget a key
-    Forget {
+    /// Remove a key
+    #[command(aliases = ["forget", "rm", "delete"])]
+    Remove {
         /// Its name
         name: String,
     },

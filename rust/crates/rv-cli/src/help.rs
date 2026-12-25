@@ -1,0 +1,235 @@
+//! `rv --help`, and a short page for each word with examples in place of a
+//! grammar.
+
+use rv_core::paths::COMMAND_NAME;
+
+use crate::look::{self, blue, bold, grey, pad, typed};
+
+/// The page of one word.
+struct Page {
+    word: &'static str,
+    /// What it is for, as the front page says it.
+    says: &'static str,
+    /// What can be typed, and what it does.
+    ways: &'static [(&'static str, &'static str)],
+    /// Good to know.
+    notes: &'static [&'static str],
+}
+
+const AGENTS: [&str; 5] = ["claude", "codex", "opencode", "pi", "agy"];
+
+const EVERY_DAY: [Page; 3] = [
+    Page {
+        word: "undo",
+        says: "put back what an agent took away",
+        ways: &[
+            ("rv undo", "pick a moment and see what comes back"),
+            ("rv undo dx8jzr", "that one, at once"),
+            ("rv undo --list", "every folder's"),
+        ],
+        notes: &[
+            "rv can't take back pushes, uploads or calls to other services.",
+            "Copies stay for 14 days.",
+        ],
+    },
+    Page {
+        word: "why",
+        says: "why a command was stopped",
+        ways: &[("rv why", "the last stop"), ("rv why dx8jzr", "that command, also when it ran")],
+        notes: &["Each line of the log has an id. Enter opens it there."],
+    },
+    Page {
+        word: "keys",
+        says: "keys your agents use and never see",
+        ways: &[
+            ("rv keys", "your keys, and who used them last"),
+            ("rv keys add STRIPE_SECRET_KEY", "rv asks for the key, and it stays hidden"),
+            ("rv keys add ACME_KEY --for api.acme.com", "say which site it may go to"),
+            ("rv keys remove STRIPE_SECRET_KEY", "take one off this computer"),
+        ],
+        notes: &["A key works in the project where you added it, and only at its own site."],
+    },
+];
+
+const LOOK_AND_SET_UP: [Page; 7] = [
+    Page {
+        word: "log",
+        says: "what agents did",
+        ways: &[
+            ("rv log", "the last 20 lines, newest first"),
+            ("rv log --stopped", "only what rv stopped"),
+            ("rv log --all", "also each command that changed nothing"),
+            ("rv log -n 100", "more of them"),
+            ("rv log --json", "one JSON object a line, for a script"),
+        ],
+        notes: &[],
+    },
+    Page {
+        word: "test",
+        says: "ask rv about a command without running it",
+        ways: &[
+            ("rv test \"git push --force\"", "would rv stop it, and why"),
+            ("rv test --json \"rm -rf dist\"", "the answer for a script"),
+        ],
+        notes: &["It ends with 1 when rv would stop the command, and with 0 when not."],
+    },
+    Page {
+        word: "run",
+        says: "run a program with your keys",
+        ways: &[("rv run npm test", "it gets stand-ins, and its calls get the real keys")],
+        notes: &[
+            "The exit code is the program's own. 125 means that rv refused to start it.",
+            "What rv says goes to standard error, so you can pipe the program's output.",
+        ],
+    },
+    Page {
+        word: "protect",
+        says: "choose what else rv stops",
+        ways: &[
+            ("rv protect", "the tools, to switch with the space bar"),
+            ("rv protect terraform", "turn one on"),
+            ("rv protect --off terraform", "turn one off, which asks you"),
+        ],
+        notes: &["Folders, Git work, disks, your keys and rv itself are always on."],
+    },
+    Page {
+        word: "doctor",
+        says: "check that everything works",
+        ways: &[("rv doctor", "asks every hook, and says what to do about a fault")],
+        notes: &["It ends with 1 when something doesn't work."],
+    },
+    Page {
+        word: "setup",
+        says: "set rv up, or repair it",
+        ways: &[("rv setup", "finds your agents and puts rv before their commands")],
+        notes: &["It is safe to run again. Your own settings stay as they are."],
+    },
+    Page {
+        word: "uninstall",
+        says: "take rv off",
+        ways: &[("rv uninstall", "says what goes and what stays, and then asks")],
+        notes: &["Your keys and your projects stay."],
+    },
+];
+
+/// The page for this word, or the front page. Whether there is one.
+pub(crate) fn show(word: Option<&str>) -> bool {
+    let Some(word) = word else {
+        front();
+        return true;
+    };
+    if AGENTS.contains(&word) {
+        agent(word);
+        return true;
+    }
+    let Some(page) = EVERY_DAY.iter().chain(&LOOK_AND_SET_UP).find(|page| page.word == word) else {
+        return false;
+    };
+    look::header(page.word, page.says);
+    ways(page.ways);
+    notes(page.notes);
+    true
+}
+
+pub(crate) fn version() {
+    look::say(&format!("{COMMAND_NAME} {}", env!("CARGO_PKG_VERSION")));
+}
+
+fn front() {
+    look::header("", env!("CARGO_PKG_VERSION"));
+    look::point("Your agent gets its own computer. You keep yours.");
+    group("Start an agent");
+    look::say(&format!(
+        "  {}   {}",
+        bold(&AGENTS.join("  ")),
+        grey("each in a box, on a copy of your project")
+    ));
+    for (title, pages) in [("Every day", &EVERY_DAY[..]), ("Look and set up", &LOOK_AND_SET_UP)] {
+        group(title);
+        for page in pages {
+            look::say(&format!("  {}{}", bold(&pad(page.word, 12)), grey(page.says)));
+        }
+    }
+    look::next("One word's page", "rv undo --help");
+}
+
+fn group(title: &str) {
+    look::blank();
+    look::say(&grey(title));
+}
+
+fn agent(word: &str) {
+    look::header(word, "in a box, on a copy of your project");
+    let (alone, more) = (format!("rv {word}"), format!("rv {word} --model opus"));
+    let mut all = vec![(alone.as_str(), "start it in this project")];
+    if word == "claude" {
+        all.push((&more, "what follows goes to the agent"));
+    }
+    ways(&all);
+    notes(&[
+        "Its work comes home when it ends. rv2 undo takes all of it back.",
+        "Your keys stay outside: the box gets stand-ins.",
+    ]);
+}
+
+fn ways(all: &[(&str, &str)]) {
+    const LEAST: usize = 22;
+    let wide = all.iter().map(|(command, _)| typed(command).chars().count()).max().unwrap_or(0);
+    // A long command has its line for itself.
+    let is_long = wide > 34;
+    for (at, (command, says)) in all.iter().enumerate() {
+        if is_long {
+            if at > 0 {
+                look::blank();
+            }
+            look::say(&format!("  {}", blue(&typed(command))));
+            look::say(&format!("  {}", grey(says)));
+        } else {
+            let command = pad(&typed(command), wide.max(LEAST) + 2);
+            look::say(&format!("  {}{says}", blue(&command)));
+        }
+    }
+}
+
+fn notes(all: &[&str]) {
+    if !all.is_empty() {
+        look::blank();
+    }
+    all.iter().for_each(|note| look::detail(note));
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory as _;
+
+    use super::*;
+
+    /// A new command gets its line on the front page and a page of its own.
+    #[test]
+    fn every_command_has_a_page() {
+        for command in crate::args::Rv::command().get_subcommands() {
+            let word = command.get_name();
+            let pages = EVERY_DAY.iter().chain(&LOOK_AND_SET_UP);
+            let has_page = AGENTS.contains(&word) || pages.into_iter().any(|p| p.word == word);
+            assert!(has_page, "{word} is not in help.rs");
+        }
+    }
+
+    /// Every example is a command line that rv takes.
+    #[test]
+    fn the_examples_can_be_typed() {
+        use clap::Parser as _;
+        for (example, _) in EVERY_DAY.iter().chain(&LOOK_AND_SET_UP).flat_map(|page| page.ways) {
+            // As a shell splits it: the quoted part is one word.
+            let mut words = Vec::new();
+            for (at, part) in example.split('"').enumerate() {
+                if at % 2 == 1 {
+                    words.push(part);
+                } else {
+                    words.extend(part.split_whitespace());
+                }
+            }
+            assert!(crate::args::Rv::try_parse_from(&words).is_ok(), "{example}");
+        }
+    }
+}

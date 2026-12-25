@@ -37,7 +37,9 @@ pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
         Some(Command::Setup) => setup::show(paths),
         Some(Command::Doctor) => doctor::show(paths),
         Some(Command::Protect { packs, off }) => protect::show(&packs, off, paths),
-        Some(Command::Log { n, stopped, json }) => log::show(n, stopped, json, paths),
+        Some(Command::Log { n, all, stopped, json }) => {
+            log::show(log::Wanted { most: n, stopped, all, json }, paths)
+        }
         Some(Command::Test { command, json }) => Ok(test::show(&command, json, Some(paths))),
         Some(Command::Run { program }) => run::show(&program, paths),
         Some(Command::Uninstall) => setup::uninstall(paths),

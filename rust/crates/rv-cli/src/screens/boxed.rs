@@ -4,7 +4,6 @@
 
 mod end;
 mod inside;
-mod stage;
 mod start;
 mod watch;
 
@@ -21,8 +20,7 @@ pub(crate) use inside::start as start_inside;
 pub(crate) use watch::watch;
 
 use super::keys::here;
-use crate::look::{self, GREY, Mark, plain, typed};
-use stage::{Stage, line};
+use crate::look::{self, Header, Mark, Stage, Tone, bold, grey, line, plain, typed};
 use start::{NotStarted, Start};
 
 /// What rv calls itself with inside a box, and to wait next to one. Nobody
@@ -48,15 +46,13 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
 
     let folders = Folders::load(paths);
     let has_image = Engine::installed(paths).has_image();
-    let note = match (has_image, folders.know(&project)) {
-        (false, _) => format!("first start on {THIS_COMPUTER}"),
-        (true, false) => "first start in this folder".to_owned(),
-        (true, true) => {
-            stage.be_brief();
-            String::new()
-        }
-    };
-    stage.header(host_command(host), &look::place(&project.join(&start_in), paths.home()), &note);
+    if has_image && folders.know(&project) {
+        stage.be_brief();
+    }
+    let place = look::place(&project.join(&start_in), paths.home());
+    let word = host_command(host);
+    stage.print(&[Header::new(word, &place).tone(Tone::Green).line(), String::new()]);
+    stage.title(&format!("rv {word} · starting"));
     if let Some(terminal) = &terminal {
         terminal.hide_typing();
     }
@@ -83,6 +79,7 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
         Ok(started) => started,
         Err(why) => {
             stage.print(&not_started(&why, host));
+            stage.title(&place);
             stage.rest();
             if let Some(terminal) = &terminal {
                 terminal.show_typing();
@@ -99,7 +96,9 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
     if let Some(terminal) = &terminal {
         terminal.restore();
     }
-    end::end(started, &Stage::new(), paths);
+    let stage = Stage::new();
+    stage.title(&place);
+    end::end(started, &stage, paths);
     Ok(ExitCode::from(status.map_or(1, super::run::code)))
 }
 
@@ -109,8 +108,8 @@ fn project(here: &Path, paths: &Paths) -> Result<(PathBuf, PathBuf)> {
     let home = paths.home().canonicalize().unwrap_or_else(|_| paths.home().to_owned());
     if home.starts_with(here) {
         return Err(Error::Usage {
-            what: "A box gets a copy of the folder it starts in, and this one holds all of your \
-                   files. Go to a project first."
+            what: "Go to a project first.\nA box gets a copy of the folder it starts in, and this \
+                   one holds all of your files."
                 .to_owned(),
             try_this: Some("cd ~/my-project"),
         });
@@ -146,7 +145,7 @@ fn command(host: Host) -> String {
 fn tips(host: Host, has_image: bool) -> Vec<String> {
     let mut tips = vec![
         format!("Your real keys stay on {THIS_COMPUTER}; {} gets stand-ins.", look::agent(host)),
-        format!("{} puts back everything a box brought home.", typed("rv undo")),
+        format!("{} takes back everything a box brought home.", typed("rv undo")),
     ];
     if !has_image {
         tips.push("Ctrl-C keeps what arrived; the next start picks it up.".to_owned());
@@ -182,7 +181,7 @@ fn told(away: &Away, paths: &Paths) -> (Mark, String) {
             let mut text = landed_files(landed);
             text = format!("{text} of {name}'s came home to {place}");
             if let Some(held) = end::held_and_why(landed, paths.home()) {
-                text.push_str(&format!(" · {held}"));
+                text.push_str(&format!(" · held {held}"));
             }
             (Mark::Done, text)
         }
@@ -202,34 +201,35 @@ pub(super) fn while_away(paths: &Paths) -> Vec<String> {
     if away.is_empty() {
         return Vec::new();
     }
-    let mut lines = vec![format!("  {}While you were away{:#}", look::BOLD, look::BOLD)];
+    let mut lines = vec![format!("  {}", bold("While you were away"))];
     for one in away {
         let (name, place) = (host_command(one.host), look::place(&one.project, paths.home()));
         let at = look::ago(one.at, jiff::Timestamp::now());
-        let head = format!("{name} in {place} ended when its window closed {GREY}· {at}{GREY:#}");
+        let head = format!("{name} in {place} ended when its window closed");
+        let mark = if one.landed.is_ok() { Mark::Done } else { Mark::Partly };
+        lines.push(look::beside(&format!("  {mark} {head}"), &grey(&at)));
+        let mut under = |text: &str| lines.push(format!("    {}", grey(text)));
         match &one.landed {
             Ok(landed) => {
-                lines.push(format!("  {} {head}", Mark::Done));
-                let mut facts = vec!["nothing changed".to_owned(), "box stopped".to_owned()];
+                let mut said = "Nothing had changed.".to_owned();
                 if !landed.is_nothing() {
-                    facts = vec![format!("landed {}", landed_files(landed)), "box stopped".into()];
+                    said = format!("Brought home {}.", landed_files(landed));
                 }
                 if landed.kept.is_some() {
-                    facts.push(format!("{} there takes it back", typed("rv undo")));
+                    said.push_str(&format!(" {} there takes it back.", typed("rv undo")));
                 }
-                lines.push(format!("  {}", end::grey(&facts.join(" · "))));
+                under(&said);
+                if let Some(held) = end::held_and_why(landed, paths.home()) {
+                    under(&format!("Held {held}."));
+                }
                 lines.extend(end::news(one.host, landed).iter().map(|line| format!("  {line}")));
-                let held = end::held_and_why(landed, paths.home());
-                lines.extend(held.map(|held| format!("  {}", end::grey(&held))));
             }
             Err(why) => {
-                lines.push(format!("  {} {head}", Mark::Partly));
-                lines.push(format!("  {}", end::grey(&plain(why))));
-                let then = format!(
-                    "the work is kept · the next {} brings it home",
+                under(&plain(why));
+                under(&format!(
+                    "The work is kept. The next {} brings it home.",
                     typed(&command(one.host))
-                );
-                lines.push(format!("  {}", end::grey(&then)));
+                ));
             }
         }
     }
@@ -242,18 +242,21 @@ fn not_started(why: &NotStarted, host: Host) -> Vec<String> {
     match why {
         NotStarted::Stopped(kept) => {
             let kept = kept.as_ref().map_or(String::new(), |kept| format!(" · {kept}"));
-            let say = if kept.is_empty() { "start it again:" } else { "pick it up:" };
+            let say = if kept.is_empty() { "Start it again" } else { "Pick it up" };
             vec![
                 line(Mark::Stopped, "Stopped", &format!("nothing started{kept}"), ""),
+                String::new(),
                 look::way(say, &command),
             ]
         }
         NotStarted::Failed { label, why, then } => {
             let mut lines = vec![line(Mark::Stopped, label, &plain(why), "")];
+            let mut next = look::way("See what is wrong", "rv doctor");
             if let Some((what, say)) = then {
-                lines.push(end::grey(what));
-                lines.push(look::way(say, &command));
+                lines.push(format!("  {}", grey(what)));
+                next = look::way(say, &command);
             }
+            lines.extend([String::new(), next]);
             lines
         }
     }

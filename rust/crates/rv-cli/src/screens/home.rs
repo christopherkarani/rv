@@ -1,70 +1,104 @@
 //! `rv` alone.
 
+use std::path::Path;
 use std::process::ExitCode;
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
+use rv_box::run::Run;
 use rv_core::{Error, Host, Paths, Result};
 use rv_hooks::wiring::{self, Wired};
-use rv_log::{Entry, Log};
-use rv_undo::Keeper;
+use rv_log::Event;
 
-use super::{boxed, log, undo};
-use crate::look::{self, Mark, agent, ago};
+use super::log::{self, Today};
+use super::{boxed, doctor, keys};
+use crate::look::{self, Header, Tone, agent, ago, blue, bold, grey, red};
 
-/// What still counts as lately.
-const LATELY: SignedDuration = SignedDuration::from_hours(24);
-
-/// What is guarded, what was stopped lately, what can come back, and the one
+/// Who is guarded, what happened today, the last stop in full, and the one
 /// next step.
 pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     let guard = Guard::of(|host| wiring::check(host, paths));
     let now = Timestamp::now();
-    let stops = stopped_lately(paths, now)?;
-    let copies = Keeper::at(paths.undo()).list()?;
-    let copy = undo::newest_here(&copies);
+    let today = Today::read(paths, now)?;
+    let here = keys::here().ok();
 
-    look::header("");
+    let place = here.as_deref().map(|here| look::place(here, paths.home())).unwrap_or_default();
+    Header::new("", &place).tone(guard.tone()).print();
     for line in boxed::while_away(paths) {
-        anstream::println!("{line}");
+        look::say(&line);
     }
     guard.show();
-    if let Some(last) = stops.first() {
-        let more = match stops.len() - 1 {
-            0 => String::new(),
-            more => format!(", and {} in the last day", look::count(more, "more", "more")),
+    look::fact("Today", &counts(&today));
+    boxes(paths, now);
+    if let Some(here) = &here {
+        keys_here(paths, here);
+    }
+
+    // One bar at most: what is broken comes before what was stopped.
+    let (say, command) = if let Some((name, why)) = guard.broken.first() {
+        look::blank();
+        look::bar(Tone::Red, &format!("{name} is not guarded"), "", &look::sentence(why));
+        ("Repair it", "rv doctor")
+    } else if guard.guarded.is_empty() && guard.waiting.is_empty() {
+        ("Set rv up for your agents", "rv setup")
+    } else if let Some((name, why)) = guard.waiting.first() {
+        look::blank();
+        let why = format!("{}.", look::sentence(why));
+        look::bar(Tone::Amber, &format!("{name} waits for your yes"), "", &why);
+        ("Check it", "rv doctor")
+    } else if let Some(last) = &today.last_stop {
+        look::blank();
+        let right = format!("{} · {}", agent(last.host), ago(last.at, now));
+        let why = match &last.event {
+            Event::Judged { stop: Some(stop), .. } => log::reason(stop),
+            _ => String::new(),
         };
-        let what = look::cut(&log::says(&last.event, paths.home()), 50);
-        look::fact(Mark::Stopped, "Stopped", &format!("{what}, {}{more}", ago(last.at, now)));
+        look::bar(Tone::Red, &log::says(&last.event, paths.home()), &right, &why);
+        ("See why", "rv why")
+    } else if today.back > 0 {
+        ("Put something back", "rv undo")
     } else {
-        look::fact(Mark::Off, "Stopped", "Nothing in the last day");
-    }
-    if let Some(copy) = copy {
-        let holds = undo::holds(copy, paths.home());
-        look::fact(undo::mark(copy), "Undo", &format!("{holds}, {}", ago(copy.at, now)));
-    }
-    let (say, command) = match guard.next() {
-        Some(next) => next,
-        None if copy.is_some() => ("Put it back:", "rv undo"),
-        None if !stops.is_empty() => ("Why it was stopped:", "rv why"),
-        None => ("What agents did:", "rv log"),
+        ("See what agents did", "rv log")
     };
     look::next(say, command);
     Ok(ExitCode::SUCCESS)
 }
 
-fn stopped_lately(paths: &Paths, now: Timestamp) -> Result<Vec<Entry>> {
-    let mut stops = Vec::new();
-    // Entries stand in the order of their time: the first old one ends it.
-    for entry in Log::at(paths.log()).entries()? {
-        let entry = entry?;
-        if now.duration_since(entry.at) > LATELY {
-            break;
-        }
-        if log::was_stopped(&entry) {
-            stops.push(entry);
-        }
+/// `214 commands ran · 3 stopped · 5 can come back`
+fn counts(today: &Today) -> String {
+    if today.ran + today.stopped + today.back == 0 {
+        return grey("nothing yet");
     }
-    Ok(stops)
+    let what = if today.ran == 1 { "command ran" } else { "commands ran" };
+    let mut parts = vec![format!("{} {what}", bold(&look::count(today.ran, "", "")))];
+    if today.stopped > 0 {
+        parts.push(red(&format!("{} stopped", look::count(today.stopped, "", ""))));
+    }
+    if today.back > 0 {
+        parts.push(blue(&format!("{} can come back", look::count(today.back, "", ""))));
+    }
+    parts.join(&grey(" · "))
+}
+
+/// `Box       Claude is working in ~/shop · 18 min`
+fn boxes(paths: &Paths, now: Timestamp) {
+    // Only a row: when it can't be told, `rv claude` says why.
+    let Ok(others) = Run::others(paths) else { return };
+    for (at, one) in others.records.iter().enumerate() {
+        let took = now.duration_since(one.started_at).unsigned_abs();
+        let place = look::place(&one.copy.project, paths.home());
+        let text = format!("{} is working in {place} {}", agent(one.host), {
+            grey(&format!("· {}", look::long(took)))
+        });
+        look::fact(if at == 0 { "Box" } else { "" }, &text);
+    }
+}
+
+fn keys_here(paths: &Paths, here: &Path) {
+    let Ok(all) = rv_keys::index::load(&paths.keys()) else { return };
+    let work = all.iter().filter(|kept| kept.works_in(here)).count();
+    if work > 0 {
+        look::fact("Keys", &format!("{work} work{} here", if work == 1 { "s" } else { "" }));
+    }
 }
 
 /// Which agents call rv.
@@ -72,8 +106,9 @@ fn stopped_lately(paths: &Paths, now: Timestamp) -> Result<Vec<Entry>> {
 struct Guard {
     guarded: Vec<String>,
     open: Vec<String>,
-    broken: Vec<String>,
-    waiting: Vec<String>,
+    /// The agent and why.
+    broken: Vec<(String, String)>,
+    waiting: Vec<(String, String)>,
 }
 
 impl Guard {
@@ -83,52 +118,47 @@ impl Guard {
             let name = agent(host).to_owned();
             match check(host) {
                 Ok(Wired::Yes) => guard.guarded.push(name),
-                Ok(Wired::Waiting(why)) => guard.waiting.push(format!("{name}: {why}")),
+                Ok(Wired::Waiting(why)) => {
+                    guard.waiting.push((name, doctor::waits(host, &why)));
+                }
                 Ok(Wired::No) => guard.open.push(name),
                 Ok(Wired::NoAgent) => {}
-                Ok(Wired::Broken(why)) => guard.broken.push(format!("{name}: {why}")),
+                Ok(Wired::Broken(why)) => guard.broken.push((name, format!("{why}."))),
                 Err(Error::File { path, source, .. }) => {
-                    guard
-                        .broken
-                        .push(format!("{name}: {} can't be read: {source}", path.display()));
+                    let why = format!("{} can't be read: {source}.", path.display());
+                    guard.broken.push((name, why));
                 }
-                Err(e) => guard.broken.push(format!("{name}: {e}")),
+                Err(e) => guard.broken.push((name, e.to_string())),
             }
         }
         guard
     }
 
-    fn show(&self) {
-        if !self.guarded.is_empty() {
-            look::fact(Mark::Done, "Guarded", &look::and(&self.guarded));
-        } else if self.broken.is_empty() && self.waiting.is_empty() {
-            look::fact(Mark::Off, "Guarded", "No agent yet");
-        }
-        for broken in &self.broken {
-            look::fact(Mark::Stopped, "Broken", &look::plain(broken));
-        }
-        for waiting in &self.waiting {
-            look::fact(Mark::Partly, "Waiting", &look::plain(waiting));
-        }
-        if !self.open.is_empty() {
-            look::fact(Mark::Off, "Open", &format!("{} can do anything", look::and(&self.open)));
+    const fn tone(&self) -> Tone {
+        if !self.broken.is_empty() {
+            Tone::Red
+        } else if !self.waiting.is_empty() || self.guarded.is_empty() {
+            Tone::Amber
+        } else {
+            Tone::Green
         }
     }
 
-    /// What to do about it, before anything else.
-    fn next(&self) -> Option<(&'static str, &'static str)> {
-        if !self.broken.is_empty() {
-            Some(("Repair it:", "rv doctor"))
-        } else if self.guarded.is_empty() && self.waiting.is_empty() {
-            Some(("Set rv up for your agents:", "rv setup"))
+    fn show(&self) {
+        let who = if self.guarded.is_empty() {
+            "no agent yet".to_owned()
         } else {
-            None
-        }
+            self.guarded.join(" · ")
+        };
+        let open = match &*self.open {
+            [] => String::new(),
+            open => format!("  {}", grey(&format!("not {}", look::and(open)))),
+        };
+        look::fact("Guarding", &format!("{who}{open}"));
     }
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -140,29 +170,22 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_hook_comes_before_everything_else() {
+    fn each_agent_is_told_by_what_its_hook_does() {
         let broken = Wired::Broken("its settings name an rv that is gone".to_owned());
         let found =
             guard(&[(Host::Pi, Wired::Yes), (Host::Codex, broken), (Host::Grok, Wired::No)]);
-        assert_eq!(found.guarded, ["Pi"]);
-        assert_eq!(found.open, ["Grok"]);
-        assert_eq!(found.broken, ["Codex: its settings name an rv that is gone"]);
-        assert_eq!(found.next().unwrap().1, "rv doctor");
+        assert_eq!((&*found.guarded, &*found.open), (&["Pi".into()][..], &["Grok".into()][..]));
+        assert_eq!(found.broken[0].0, "Codex");
+        assert_eq!(found.tone(), Tone::Red);
     }
 
     #[test]
     fn an_agent_that_waits_for_a_yes_is_not_guarded() {
         let found = guard(&[(Host::Codex, Wired::Waiting("say yes to rv in /hooks".to_owned()))]);
-        assert_eq!(found.waiting, ["Codex: say yes to rv in /hooks"]);
-        assert!(found.guarded.is_empty());
-        assert_eq!(found.next(), None);
-    }
-
-    #[test]
-    fn without_a_guarded_agent_setup_is_next() {
-        assert_eq!(guard(&[]).next().unwrap().1, "rv setup");
-        assert_eq!(guard(&[(Host::Claude, Wired::No)]).next().unwrap().1, "rv setup");
-        assert_eq!(guard(&[(Host::Claude, Wired::Yes)]).next(), None);
+        assert!(found.guarded.is_empty() && found.waiting.len() == 1);
+        assert_eq!(found.tone(), Tone::Amber);
+        assert_eq!(guard(&[]).tone(), Tone::Amber);
+        assert_eq!(guard(&[(Host::Claude, Wired::Yes)]).tone(), Tone::Green);
     }
 
     #[test]
@@ -171,6 +194,6 @@ mod tests {
             Host::Claude => Err(Error::NotHere("odd".to_owned())),
             _ => Ok(Wired::NoAgent),
         });
-        assert_eq!(guard.broken, ["Claude: odd"]);
+        assert_eq!(guard.broken, [("Claude".to_owned(), "odd".to_owned())]);
     }
 }

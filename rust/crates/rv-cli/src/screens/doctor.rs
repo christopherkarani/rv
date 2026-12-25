@@ -1,6 +1,6 @@
-//! `rv doctor`. Lane B.
+//! `rv doctor`: the answer first, then only what needs the person.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rv_box::Readiness;
@@ -9,87 +9,160 @@ use rv_core::{Config, Host, Paths, Result};
 use rv_guard::rules::agent_settings::turns_hooks_off;
 use rv_hooks::wiring::{self, Wired};
 
-use super::setup::{Mark, name, plainly, row, short};
-use crate::look;
+use crate::look::{self, Mark, Stage, Tone, agent, sentence};
+
+/// Something that is not right.
+struct Issue {
+    /// It does not work. Otherwise it only needs a look.
+    failed: bool,
+    what: String,
+    /// Why, and how to put it right.
+    then: String,
+}
 
 /// What was found.
 #[derive(Default)]
 struct Found {
-    failed: bool,
+    issues: Vec<Issue>,
+    /// What works, in a word or two each.
+    working: Vec<String>,
     /// `rv setup` can repair it.
     setup_helps: bool,
 }
 
 impl Found {
-    fn say(&mut self, mark: Mark, label: &str, text: &str) {
-        self.failed |= mark == Mark::Failed;
-        row(mark, label, text);
+    fn works(&mut self, what: impl Into<String>) {
+        self.working.push(what.into());
+    }
+
+    fn failed(&mut self, what: impl Into<String>, then: &str) {
+        self.issue(true, what.into(), then);
+    }
+
+    fn look(&mut self, what: impl Into<String>, then: &str) {
+        self.issue(false, what.into(), then);
+    }
+
+    fn issue(&mut self, failed: bool, what: String, then: &str) {
+        let end = if then.ends_with(['.', '!', '?']) { "" } else { "." };
+        self.issues.push(Issue { failed, what, then: format!("{}{end}", sentence(then)) });
     }
 }
 
 /// Each agent's hook, a real call through it, the log folder, the key store
 /// and whether boxes can run, with the one command that fixes each problem.
 pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
-    look::header("doctor");
+    look::header("doctor", "");
     let mut found = Found::default();
+    let stage = Stage::new();
     let mut any = false;
     for host in Host::ALL {
-        any |= agent(host, paths, &mut found);
+        any |= check(host, paths, &stage, &mut found);
     }
     if !any {
-        found.say(Mark::Off, "No agents", "on this computer");
+        found.look(
+            "There is no agent on this computer",
+            &format!("Install one, such as Claude Code, and run {COMMAND_NAME} setup"),
+        );
     }
+    let step = stage.step("", "Checking keys, log and boxes");
     hooks_turned_off_here(paths, &mut found);
     settings_elsewhere(paths, &mut found);
     command(paths, &mut found);
-    packs(paths, &mut found);
     log(paths, &mut found);
     keys(paths, &mut found);
     match rv_box::readiness(paths) {
-        Readiness::Ready { computer, .. } => {
-            found.say(Mark::Done, "Boxes", &format!("{computer} · ready"));
+        Readiness::Ready { .. } => found.works("boxes"),
+        Readiness::No(why) => found.look("Boxes can't start here", &why),
+    }
+    tools(paths, &mut found);
+    step.shown();
+    drop(stage);
+    Ok(report(&found))
+}
+
+fn report(found: &Found) -> ExitCode {
+    // What failed comes first.
+    let (failed, looks): (Vec<&Issue>, Vec<&Issue>) =
+        found.issues.iter().partition(|issue| issue.failed);
+    let checks = format!("{} checks", found.working.len() + found.issues.len());
+    match (failed.len(), looks.len()) {
+        (0, 0) => look::success("Everything works", &checks),
+        (0, 1) => look::result(Mark::Partly, "One thing needs you", &checks),
+        (0, many) => {
+            look::result(Mark::Partly, &format!("{} things need you", look::number(many)), &checks);
         }
-        Readiness::No(why) => found.say(Mark::Look, "Boxes", &why),
+        (1, _) => look::result(Mark::Stopped, "One thing doesn't work", &checks),
+        (many, _) => {
+            let text = format!("{} things don't work", look::number(many));
+            look::result(Mark::Stopped, &text, &checks);
+        }
+    }
+    for issue in failed.iter().chain(&looks) {
+        look::blank();
+        let tone = if issue.failed { Tone::Red } else { Tone::Amber };
+        look::bar(tone, &issue.what, "", &look::plain(&issue.then));
+    }
+    if !found.working.is_empty() {
+        look::blank();
+        look::detail(&format!("Working: {}", found.working.join(" · ")));
     }
     if found.setup_helps {
-        look::next("Repair the agents:", &format!("{COMMAND_NAME} setup"));
-    } else if !found.failed {
-        look::next("See what agents did:", &format!("{COMMAND_NAME} log"));
+        look::next("Repair the agents", "rv setup");
+    } else if found.issues.is_empty() {
+        look::next("See what agents did", "rv log");
+    } else {
+        look::next("Check again", "rv doctor");
     }
-    Ok(if found.failed { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+    if failed.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
 /// One agent. `false` when it is not on this computer.
-fn agent(host: Host, paths: &Paths, found: &mut Found) -> bool {
-    let label = name(host);
+fn check(host: Host, paths: &Paths, stage: &Stage, found: &mut Found) -> bool {
+    let name = agent(host);
+    let not_guarded = format!("{name} is not guarded");
     let wired = match wiring::check(host, paths) {
         Ok(wired) => wired,
         Err(error) => {
-            found.say(Mark::Failed, label, &plainly(&error, paths));
+            found.failed(not_guarded, &look::plainly(&error, paths.home()));
             return true;
         }
     };
-    let (mark, text) = match wired {
-        Wired::NoAgent => return false,
+    if wired == Wired::NoAgent {
+        return false;
+    }
+    let step = stage.step("", &format!("Asking {name}'s hook"));
+    match wired {
+        Wired::NoAgent => {}
         Wired::No => {
             found.setup_helps = true;
-            (Mark::Failed, "does not ask rv".to_owned())
+            found.failed(not_guarded, "Its settings do not name rv");
         }
         Wired::Broken(why) => {
             found.setup_helps |= !why.starts_with("its settings");
-            (Mark::Failed, why)
+            found.failed(not_guarded, &why);
         }
         Wired::Yes | Wired::Waiting(_) => match (wiring::prove(host, paths), wired) {
             (Err(why), _) => {
                 found.setup_helps = true;
-                (Mark::Failed, why)
+                found.failed(not_guarded, &why);
             }
-            (Ok(_), Wired::Waiting(what)) => (Mark::Look, what),
-            (Ok(took), _) => (Mark::Done, format!("asks rv, which answers in {took:.0?}")),
+            (Ok(_), Wired::Waiting(what)) => {
+                found.look(format!("{name} waits for your yes"), &waits(host, &what));
+            }
+            (Ok(took), _) => found.works(format!("{name} (answers in {took:.0?})")),
         },
-    };
-    found.say(mark, label, &text);
+    }
+    step.shown();
     true
+}
+
+/// What the person has to do before the agent asks rv.
+pub(super) fn waits(host: Host, otherwise: &str) -> String {
+    match host {
+        Host::Codex => format!("Open Codex, type {} and say yes to rv", "/hooks"),
+        _ => otherwise.to_owned(),
+    }
 }
 
 /// A project can turn hooks off for Claude in its own settings, and those
@@ -100,8 +173,9 @@ fn hooks_turned_off_here(paths: &Paths, found: &mut Found) {
         for file in ["settings.json", "settings.local.json"] {
             let file = folder.join(".claude").join(file);
             if std::fs::read_to_string(&file).is_ok_and(|text| turns_hooks_off(&text)) {
-                let text = format!("{} keeps Claude from asking rv here", short(&file, paths));
-                found.say(Mark::Failed, "This project", &text);
+                let file = look::place(&file, paths.home());
+                let then = format!("Take disableAllHooks out of {file}");
+                found.failed("This project keeps Claude from asking rv", &then);
             }
         }
     }
@@ -122,8 +196,8 @@ fn settings_elsewhere(paths: &Paths, found: &mut Found) {
         if folder.as_os_str().is_empty() || folder == paths.home().join(usual) {
             continue;
         }
-        let text = format!("{variable} is set, and rv does not wire the folder it names");
-        found.say(Mark::Look, name(host), &text);
+        let then = format!("{variable} is set, and rv does not wire the folder it names");
+        found.look(format!("{} reads its settings from elsewhere", agent(host)), &then);
     }
 }
 
@@ -135,28 +209,30 @@ fn command(paths: &Paths, found: &mut Found) {
             program.is_ok_and(|program| Some(program) == paths.binary().canonicalize().ok())
         })
     });
-    if !on_path {
-        let text = format!("{COMMAND_NAME} is not on your PATH");
-        found.say(Mark::Look, "Command", &text);
+    if on_path {
+        found.works("command");
+    } else {
+        found.look(
+            format!("{COMMAND_NAME} can't be typed everywhere"),
+            "Add ~/.local/bin to the PATH in your shell's settings",
+        );
     }
 }
 
-fn packs(paths: &Paths, found: &mut Found) {
+/// The tools the person turned on.
+fn tools(paths: &Paths, found: &mut Found) {
     match Config::load(&paths.config()) {
         Ok(config) => {
-            let is_on = |pack: &&rv_packs::Pack| config.packs.contains(pack.id);
-            let on: Vec<&str> = rv_packs::PACKS.iter().filter(is_on).map(|pack| pack.id).collect();
-            if !on.is_empty() {
-                found.say(Mark::On, "Also stops", &on.join(", "));
-            }
+            let on = rv_packs::PACKS.iter().filter(|pack| config.packs.contains(pack.id));
+            on.for_each(|pack| found.works(pack.title));
         }
         Err(_) => {
-            let text = format!(
-                "{} is damaged, so the packs you turned on are off. Turn them on again: \
-                 {COMMAND_NAME} protect NAME",
-                short(&paths.config(), paths)
+            let file = look::place(&paths.config(), paths.home());
+            let then = format!(
+                "{file} is damaged. Turn them on again with {COMMAND_NAME} protect and the \
+                 tool's name"
             );
-            found.say(Mark::Failed, "Rule packs", &text);
+            found.failed("The tools you turned on are off", &then);
         }
     }
 }
@@ -164,34 +240,36 @@ fn packs(paths: &Paths, found: &mut Found) {
 /// Which keys rv keeps. Not whether they open: that may ask the person.
 fn keys(paths: &Paths, found: &mut Found) {
     match rv_keys::index::load(&paths.keys()) {
-        Ok(kept) if kept.is_empty() => found.say(Mark::Off, "Keys", "none kept"),
-        Ok(kept) => {
-            let keys = look::count(kept.len(), "key", "keys");
-            found.say(Mark::Done, "Keys", &format!("{keys} kept"));
+        Ok(kept) if kept.is_empty() => {}
+        Ok(kept) => found.works(look::count(kept.len(), "key", "keys")),
+        Err(error) => {
+            found.failed("rv can't read its list of keys", &look::plainly(&error, paths.home()));
         }
-        Err(error) => found.say(Mark::Failed, "Keys", &plainly(&error, paths)),
     }
 }
 
 /// Whether a line can be added to this month's file, or a file to the folder.
 fn log(paths: &Paths, found: &mut Found) {
     let folder = paths.log();
-    let newest = std::fs::read_dir(&folder)
+    match try_log(&folder) {
+        Ok(()) => found.works("log"),
+        Err(error) => {
+            let folder = look::place(&folder, paths.home());
+            found.failed("rv can't write its log", &format!("{folder} can't be written: {error}"));
+        }
+    }
+}
+
+fn try_log(folder: &Path) -> std::io::Result<()> {
+    let newest = std::fs::read_dir(folder)
         .ok()
         .and_then(|all| all.filter_map(|entry| Some(entry.ok()?.path())).max());
     let trial = folder.join(format!(".doctor-{}", std::process::id()));
-    let opened = std::fs::create_dir_all(&folder)
-        .and_then(|()| std::fs::write(&trial, ""))
-        .and_then(|()| std::fs::remove_file(&trial))
-        .and_then(|()| match &newest {
-            Some(file) => std::fs::OpenOptions::new().append(true).open(file).map(|_| ()),
-            None => Ok(()),
-        });
-    match opened {
-        Ok(()) => found.say(Mark::Done, "Log", &short(&folder, paths)),
-        Err(error) => {
-            let text = format!("{} can't be written: {error}", short(&folder, paths));
-            found.say(Mark::Failed, "Log", &text);
-        }
+    std::fs::create_dir_all(folder)?;
+    std::fs::write(&trial, "")?;
+    std::fs::remove_file(&trial)?;
+    if let Some(file) = newest {
+        std::fs::OpenOptions::new().append(true).open(file)?;
     }
+    Ok(())
 }

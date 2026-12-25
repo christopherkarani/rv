@@ -56,12 +56,11 @@ rustix = { version = "1.1", features = ["fs", "process"] }
 clap = { version = "4.6", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "suggestions"] }
 anstream = "1.0"
 anstyle = "1.0"
-cliclack = "0.5.8"
-# The terminal's width, and cutting text to it. `cliclack` uses it too.
+# The terminal's width, and cutting text to it.
 console = "0.16"
 reflink-copy = "0.1.34"
 tempfile = "3.27"
-jiff = { version = "1.1", default-features = false, features = ["std", "alloc", "serde"] }
+jiff = { version = "1.1", default-features = false, features = ["std", "alloc", "serde", "tz-system", "tzdb-zoneinfo"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

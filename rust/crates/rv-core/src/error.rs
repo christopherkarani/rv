@@ -54,6 +54,14 @@ pub enum Error {
     /// This machine cannot do it.
     #[error("{0}")]
     NotHere(String),
+    /// It weakens rv or hands out a key, and no person is here to say yes.
+    #[error("Only a person can {deed}.")]
+    NeedsPerson {
+        /// "add a key", "take rv off this computer".
+        deed: String,
+        /// The agent that started the command, when there is one.
+        by: Option<String>,
+    },
 }
 
 impl Error {
@@ -69,7 +77,11 @@ impl Error {
         match self {
             Self::NotFound { .. } => 2,
             Self::Usage { .. } => 64,
-            Self::File { .. } | Self::Damaged { .. } | Self::Program { .. } | Self::NotHere(_) => 1,
+            Self::File { .. }
+            | Self::Damaged { .. }
+            | Self::Program { .. }
+            | Self::NotHere(_)
+            | Self::NeedsPerson { .. } => 1,
         }
     }
 }

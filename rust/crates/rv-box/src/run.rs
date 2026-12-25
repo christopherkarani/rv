@@ -52,6 +52,8 @@ pub struct Others {
     pub left: Vec<Run>,
     /// At work now.
     pub at_work: usize,
+    /// What is known of those: a box that just starts is not among them.
+    pub records: Vec<Record>,
 }
 
 impl Run {
@@ -89,7 +91,10 @@ impl Run {
             let lock = open_lock(&folder, "lock")?;
             match lock.try_lock() {
                 Ok(()) => others.left.push(Self { id, folder, _lock: lock }),
-                Err(TryLockError::WouldBlock) => others.at_work += 1,
+                Err(TryLockError::WouldBlock) => {
+                    others.at_work += 1;
+                    others.records.extend(read::<Record>(&folder.join(RECORD)));
+                }
                 Err(TryLockError::Error(why)) => return Err(Error::file("Locking", &folder)(why)),
             }
         }

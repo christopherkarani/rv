@@ -6,10 +6,12 @@
 //! no agent among the programs that started this one?
 
 use std::collections::HashMap;
-use std::io::{BufRead as _, IsTerminal as _, Write as _};
+use std::io::IsTerminal as _;
 use std::process::Command;
 
 use rv_core::{Error, Result};
+
+use crate::look::{self, Question};
 
 /// What the agents' programs are called.
 const AGENTS: [&str; 12] = [
@@ -41,35 +43,46 @@ const MARKS: [(&str, &str); 9] = [
     ("HERMES_SESSION_ID", "hermes"),
 ];
 
-/// Asks a yes or no question. Anything but `y` or `yes` is no.
+/// Asks a person, and says whether the answer was the first one. `deed` is
+/// what only a person can do: `add a key`.
 ///
 /// # Errors
 ///
 /// When no person can be asked: no terminal, or an agent started this.
-pub(crate) fn agrees(question: &str) -> Result<bool> {
-    let refuse = |why: &str| Err(Error::NotHere(why.to_owned()));
-    if let Some(agent) = agent_above() {
-        return refuse(&format!(
-            "Only a person can do this, and {agent} started this command. \
-             Run it yourself, in another terminal."
-        ));
+pub(crate) fn agrees(deed: &str, question: &Question<'_>) -> Result<bool> {
+    check(deed)?;
+    Ok(question.put() == 0)
+}
+
+/// Whether a person can be asked.
+///
+/// # Errors
+///
+/// When not, with what to tell them.
+pub(crate) fn check(deed: &str) -> Result<()> {
+    let by = agent_above();
+    if by.is_some() || !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return Err(Error::NeedsPerson { deed: deed.to_owned(), by });
     }
-    let mut output = std::io::stdout();
-    if !std::io::stdin().is_terminal() || !output.is_terminal() {
-        return refuse("Only a person can do this. Run it yourself, in a terminal.");
-    }
-    let asked = write!(output, "{question} (y/N) ").and_then(|()| output.flush());
-    let mut answer = String::new();
-    let read = asked.and_then(|()| std::io::stdin().lock().read_line(&mut answer));
-    Ok(read.is_ok() && matches!(answer.trim(), "y" | "Y" | "yes" | "Yes"))
+    Ok(())
+}
+
+/// Whether a list can stay open here: a person looks at it, and no agent
+/// waits for it to end.
+pub(crate) fn is_here() -> bool {
+    look::is_live() && check("").is_ok()
+}
+
+/// The agent whose mark is in the environment.
+pub(crate) fn marked() -> Option<&'static str> {
+    MARKS.iter().find(|(name, _)| std::env::var_os(name).is_some()).map(|(_, agent)| *agent)
 }
 
 /// The agent this process runs under, if any. Without `ps` there is no
 /// telling, and the question on the terminal is what is left.
 fn agent_above() -> Option<String> {
-    let marked = MARKS.iter().find(|(name, _)| std::env::var_os(name).is_some());
-    if let Some((_, agent)) = marked {
-        return Some((*agent).to_owned());
+    if let Some(agent) = marked() {
+        return Some(agent.to_owned());
     }
     let listing =
         Command::new("/bin/ps").args(["-A", "-ww", "-o", "pid=,ppid=,args="]).output().ok()?;

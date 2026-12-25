@@ -34,7 +34,9 @@ pub fn hidden(question: &str) -> Result<Value> {
     quiet.special_codes[SpecialCodeIndex::VTIME] = 0;
     tcsetattr(&terminal, OptionalActions::Now, &quiet).map_err(|e| nobody(e.into()))?;
     let restore = Restore { terminal: &terminal, before };
-    let _ = write!(&terminal, "{question}: ");
+    // A question that ends in a space brings its own look.
+    let colon = if question.ends_with(' ') { "" } else { ": " };
+    let _ = write!(&terminal, "{question}{colon}");
     let typed = read(&terminal);
     drop(restore);
     // As many dots every time: the length says something about the key.

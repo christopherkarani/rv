@@ -1,24 +1,23 @@
-//! `rv keys`, `rv keys add`, `rv keys forget`. Lane C.
+//! `rv keys`: the list, adding a key and removing one. Lane C.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anstream::{eprintln, println};
-use anstyle::{AnsiColor, Style};
-use rv_core::{Error, Paths, Result, redact};
+use jiff::Timestamp;
+use rv_box::run::Run;
+use rv_core::{Error, Host, Paths, Result, redact};
 use rv_keys::index::{self, Kept};
 use rv_keys::scrub::Scrubber;
 use rv_keys::store::Store;
 use rv_keys::{Key, KeyKind, Loan, Site, Value, hidden, known, store};
+use rv_log::{Event, Log};
 
 use crate::args::Keys;
-use crate::look::{self, BOLD, GREY};
+use crate::look::{self, List, Mark, Question, Row, Stage, Tone, ago, beside, bold, grey, pad};
 use crate::person;
 
-/// Needs a look.
-const AMBER: Style = AnsiColor::Yellow.on_default();
-
-/// Lists the keys, or adds or forgets one. A value is typed into rv, never
+/// Lists the keys, or adds or removes one. A value is typed into rv, never
 /// put on the command line.
 pub(super) fn show(action: Option<Keys>, paths: &Paths) -> Result<ExitCode> {
     match action {
@@ -26,14 +25,15 @@ pub(super) fn show(action: Option<Keys>, paths: &Paths) -> Result<ExitCode> {
         Some(Keys::Add { name, site }) => {
             add(&name, site.as_deref(), &here()?, paths, &AtTheTerminal)
         }
-        Some(Keys::Forget { name }) => forget(&name, paths, &AtTheTerminal),
+        Some(Keys::Remove { name }) => remove(&name, paths, &AtTheTerminal),
     }
 }
 
 /// Whoever answers rv's questions, and the place their keys go.
 trait Person {
-    /// Yes or no. An error when no person can be asked.
-    fn agrees(&self, question: &str) -> Result<bool>;
+    /// An error when no person can be asked. `deed` is what only they can do.
+    fn check(&self, deed: &str) -> Result<()>;
+    fn says_yes(&self, question: &Question<'_>) -> bool;
     /// Something that must not show.
     fn types(&self, question: &str) -> Result<Value>;
     /// The store of this computer.
@@ -43,12 +43,18 @@ trait Person {
 struct AtTheTerminal;
 
 impl Person for AtTheTerminal {
-    fn agrees(&self, question: &str) -> Result<bool> {
-        person::agrees(question)
+    fn check(&self, deed: &str) -> Result<()> {
+        person::check(deed)
+    }
+
+    fn says_yes(&self, question: &Question<'_>) -> bool {
+        question.put() == 0
     }
 
     fn types(&self, question: &str) -> Result<Value> {
-        hidden(question)
+        let value = hidden(&look::asking(&format!("{question}  {}", grey("it stays hidden"))))?;
+        look::instead(&look::asking(&format!("{question}  {}", grey(&ending(&value)))));
+        Ok(value)
     }
 
     fn store(&self, folder: &Path) -> Result<Box<dyn Store>> {
@@ -56,35 +62,179 @@ impl Person for AtTheTerminal {
     }
 }
 
+/// `•••••••••••• ends in mnop`: enough to see that the right one was pasted.
+fn ending(value: &Value) -> String {
+    const SHOWN: usize = 4;
+    let letters: Vec<char> = value.expose().chars().collect();
+    let end = letters.len().checked_sub(SHOWN).filter(|hidden| *hidden >= 3 * SHOWN);
+    let end = end.and_then(|at| letters.get(at..)).map(|end| end.iter().collect::<String>());
+    match end {
+        Some(end) => format!("•••••••••••• ends in {}", look::plain(&end)),
+        None => "••••••••••••".to_owned(),
+    }
+}
+
+/// How a screen calls a key.
+struct Called {
+    /// `Stripe`, or the site when rv does not know the service.
+    name: String,
+    /// `STRIPE_SECRET_KEY`
+    variable: String,
+}
+
+impl Called {
+    fn of(key: &Key) -> Self {
+        let name = if key.kind == KeyKind::AwsSigning {
+            "AWS".to_owned()
+        } else if let Some(service) = known::service(&key.name) {
+            service.name.to_owned()
+        } else {
+            let site = key.sites.first().map(ToString::to_string).unwrap_or_default();
+            site.strip_prefix("api.").unwrap_or(&site).to_owned()
+        };
+        Self { name, variable: key.name.clone() }
+    }
+
+    /// `  Stripe  STRIPE_SECRET_KEY`
+    fn line(&self) -> String {
+        format!("  {}  {}", bold(&self.name), grey(&self.variable))
+    }
+}
+
+/// When each key was last used, and by whom.
+fn last_uses(paths: &Paths) -> HashMap<String, (Host, Timestamp)> {
+    let mut uses = HashMap::new();
+    for entry in Log::at(paths.log()).entries().into_iter().flatten().flatten() {
+        if let Event::KeyUsed { key, .. } = entry.event {
+            uses.insert(key, (entry.host, entry.at));
+        }
+    }
+    uses
+}
+
+/// `in Keychain`, when that can be told without opening it.
+fn held_in(paths: &Paths) -> &'static str {
+    let is_sealed = paths.keys().join("values.age").exists();
+    match (is_sealed, cfg!(target_os = "macos")) {
+        (true, _) => " · in a sealed file",
+        (false, true) => " · in Keychain",
+        (false, false) => "",
+    }
+}
+
 fn list(paths: &Paths) -> Result<ExitCode> {
     let all = index::load(&paths.keys())?;
-    look::header("keys");
     if all.is_empty() {
-        println!("No keys yet. An agent can use a key that rv keeps, and never sees it.");
-        look::next("Add one:", "rv keys add STRIPE_SECRET_KEY");
+        look::header("keys", "");
+        look::result(Mark::Off, "No keys yet", "");
+        look::detail("An agent can use a key that rv keeps, and never sees it.");
+        look::next("Add one", "rv keys add STRIPE_SECRET_KEY");
         return Ok(ExitCode::SUCCESS);
     }
     let here = here()?;
-    let wide = |text: &dyn Fn(&Kept) -> String| all.iter().map(|k| text(k).chars().count()).max();
-    let names = wide(&|kept| kept.key.name.clone()).unwrap_or(0);
-    let sites = wide(&|kept| places(&kept.key.sites)).unwrap_or(0);
-    let mut works_here = None;
-    for kept in &all {
-        let mark = if kept.works_in(&here) { "●" } else { "○" };
-        works_here = works_here.or(kept.works_in(&here).then_some(kept));
-        let (name, at) = (&kept.key.name, places(&kept.key.sites));
-        let folders = folders(kept, paths);
-        println!("{mark} {BOLD}{name:names$}{BOLD:#}  {at:sites$}  {GREY}{folders}{GREY:#}");
-    }
-    println!("\n{GREY}● works in this folder  ○ only elsewhere{GREY:#}");
-    match (works_here, all.first()) {
-        (Some(_), _) => look::next("Use what works here:", "rv run <program>"),
-        (None, Some(kept)) => {
-            look::next("Use one here too:", &format!("rv keys add {}", kept.key.name));
+    let right = format!("{}{}", look::count(all.len(), "key", "keys"), held_in(paths));
+    look::Header::new("keys", &right).tone(Tone::Green).print();
+
+    let (work, elsewhere): (Vec<Kept>, Vec<Kept>) =
+        all.into_iter().partition(|kept| kept.works_in(&here));
+    let work_here = work.len();
+    let all: Vec<Kept> = work.into_iter().chain(elsewhere).collect();
+    let uses = last_uses(paths);
+    let rows = rows(&all, work_here, &uses);
+    if !person::is_here() {
+        for row in rows {
+            if !row.top.is_empty() {
+                look::detail(&row.top);
+            }
+            look::say(&row.text);
         }
-        (None, None) => {}
+        use_them(&all, work_here);
+        return Ok(ExitCode::SUCCESS);
     }
-    Ok(ExitCode::SUCCESS)
+    let mut list = List::new(rows, "↑↓ move   ⏎ open   a add   x remove   esc");
+    let (at, key) = list
+        .wait(&[look::Key::Enter, look::Key::Letter('a'), look::Key::Letter('x')], &|_| Vec::new());
+    let Some(kept) = all.get(at).filter(|_| key != look::Key::Leave) else {
+        list.leave();
+        use_them(&all, work_here);
+        return Ok(ExitCode::SUCCESS);
+    };
+    list.clear();
+    match key {
+        look::Key::Letter('a') => ask_and_add(&here, paths),
+        look::Key::Letter(_) => take_out(kept, paths, &AtTheTerminal),
+        _ => {
+            page(kept, &uses, paths);
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+fn use_them(all: &[Kept], work_here: usize) {
+    match all.first() {
+        Some(kept) if work_here == 0 => {
+            look::next("Use one here too", &format!("rv keys add {}", kept.key.name));
+        }
+        _ => look::next("Use them", &run_line(&here().unwrap_or_default())),
+    }
+}
+
+/// `  ● Stripe    STRIPE_SECRET_KEY                       claude · 2m ago`
+fn rows(all: &[Kept], work_here: usize, uses: &HashMap<String, (Host, Timestamp)>) -> Vec<Row> {
+    const WIDEST: usize = 24;
+    let called: Vec<Called> = all.iter().map(|kept| Called::of(&kept.key)).collect();
+    let wide = called.iter().map(|one| one.name.chars().count()).max().unwrap_or(0);
+    let wide = wide.clamp(8, WIDEST) + 2;
+    let rows = called.iter().enumerate().map(|(at, one)| {
+        let works = at < work_here;
+        let top = match at {
+            0 if works => "Work in this folder",
+            _ if at == work_here => "Elsewhere",
+            _ => "",
+        };
+        let mark = if works { Mark::On } else { Mark::Off };
+        let used = grey(&last_use(uses.get(&one.variable)));
+        let text = format!("  {mark} {}{}", pad(&one.name, wide), grey(&one.variable));
+        Row { top: top.to_owned(), text: beside(&text, &used) }
+    });
+    rows.collect()
+}
+
+fn last_use(used: Option<&(Host, Timestamp)>) -> String {
+    match used {
+        Some((host, at)) => format!("{} · {}", host.word(), ago(*at, Timestamp::now())),
+        None => "not used yet".to_owned(),
+    }
+}
+
+fn page(kept: &Kept, uses: &HashMap<String, (Host, Timestamp)>, paths: &Paths) {
+    look::say(&Called::of(&kept.key).line());
+    look::blank();
+    look::fact("Goes to", &goes_to(&kept.key.sites));
+    look::fact("Used", &last_use(uses.get(&kept.key.name)));
+    look::fact("Programs", "get a stand-in, never the key");
+    look::fact("Works in", &folders(kept, paths));
+    look::next("Remove it", &format!("rv keys remove {}", kept.key.name));
+}
+
+fn goes_to(sites: &[Site]) -> String {
+    format!("{} {}", places(sites), grey("and nowhere else"))
+}
+
+/// Adds a key from the list, where its name was not typed yet.
+fn ask_and_add(here: &Path, paths: &Paths) -> Result<ExitCode> {
+    let ask = format!("Which variable holds it?  {}", grey("such as STRIPE_SECRET_KEY"));
+    let Some(name) = look::words(&ask) else { return unchanged() };
+    let is_known = known::service(&name).is_some() || redact::command(&name) != name;
+    let site = if is_known || known::check_name(&name).is_err() {
+        None
+    } else {
+        let ask = format!("Which site may it go to?  {}", grey("such as api.acme.com"));
+        let Some(site) = look::words(&ask) else { return unchanged() };
+        Some(site)
+    };
+    look::blank();
+    add(&name, site.as_deref(), here, paths, &AtTheTerminal)
 }
 
 fn add(
@@ -96,7 +246,7 @@ fn add(
 ) -> Result<ExitCode> {
     if redact::command(name) != name {
         return Err(Error::Usage {
-            what: "This looks like the key itself. Type its name; rv then asks for the key."
+            what: "This looks like the key itself.\nType its name; rv then asks for the key."
                 .to_owned(),
             try_this: Some("rv keys add STRIPE_SECRET_KEY"),
         });
@@ -116,29 +266,38 @@ fn add(
         (None, None) => usual_sites(name, kind)?,
     };
     let key = Key { name: name.to_owned(), sites, kind };
-    let (place, only) = (place(&project, paths), places(&key.sites));
+    let (place, called) = (place(&project, paths), Called::of(&key));
+    person.check("add a key")?;
 
-    look::header(&format!("keys add {name}"));
-    if let Some(kept) = kept.filter(|kept| kept.key == key) {
-        if !kept.works_in(&project) {
-            let ask = format!(
-                "rv keeps {name} already. Let programs in {place} use it too, only at {only}?"
-            );
-            if !person.agrees(&ask)? {
-                return unchanged();
-            }
-            index::allow(&folder, name, &project)?;
-            println!();
-            look::done(&format!("{name} works in {place}"));
-            return added(&project);
-        }
-        if !person
-            .agrees(&format!("{name} works in {place} already. Put a new key in its place?"))?
-        {
-            return unchanged();
-        }
-    } else if !person.agrees(&format!("Let programs in {place} use {name}, only at {only}?"))? {
+    look::header("keys add", &place);
+    look::say(&called.line());
+    look::blank();
+    look::fact("Goes to", &goes_to(&key.sites));
+    look::fact("Used by", &format!("programs in {place}, as a stand-in"));
+    let same = kept.as_ref().filter(|kept| kept.key == key);
+    let works = same.is_some_and(|kept| kept.works_in(&project));
+    if works {
+        look::fact("Now", "rv keeps it already, and it works here");
+    } else if same.is_some() {
+        look::fact("Now", "rv keeps it already, for other folders");
+    }
+    look::blank();
+    let question = if works {
+        Question::no("Put a new key in its place?")
+    } else if same.is_some() {
+        Question::yes("Let it work here too?")
+    } else if kept.is_some() {
+        Question::no("Put this in place of the one rv keeps?")
+    } else {
+        Question::yes("Add it?")
+    };
+    if !person.says_yes(&question) {
         return unchanged();
+    }
+    if same.is_some() && !works {
+        index::allow(&folder, name, &project)?;
+        look::success(&format!("{} is ready", called.name), &format!("in {place} too"));
+        return added(&project);
     }
 
     let store = person.store(&folder)?;
@@ -150,51 +309,113 @@ fn add(
             Value::new(format!("{}:{}", id.expose(), secret.expose()))
         }
     };
-    store::add(&folder, store.as_ref(), &key, &value)?;
-    index::allow(&folder, name, &project)?;
-    println!();
-    look::done(&format!("{name} is kept"));
-    look::detail(&format!("{} holds it. It goes only to {only}.", store.called()));
-    look::detail(&format!("Programs in {place} get a stand-in for it."));
+    let place = in_store(store.as_ref());
+    let stage = Stage::new();
+    let step = stage.act("", &format!("Putting it {place}"));
+    let put = store::add(&folder, store.as_ref(), &key, &value)
+        .and_then(|()| index::allow(&folder, name, &project));
+    if put.is_ok() {
+        step.shown();
+    }
+    drop(stage);
+    put?;
+    look::success(&format!("{} is ready", called.name), &place);
     if let Ok(loan) = Loan::new(key, value) {
-        warn_about_files(&[loan], &project);
+        for (file, _, line) in files_with_keys(&[loan], &project) {
+            look::blank();
+            let at = line.map(|line| format!(", on line {line}")).unwrap_or_default();
+            look::bar(
+                Tone::Amber,
+                &format!("{file} still holds the real key{at}."),
+                "",
+                "Every program can read it there. Delete that line.",
+            );
+        }
     }
     added(&project)
 }
 
+/// `in Keychain`
+fn in_store(store: &dyn Store) -> String {
+    let called = store.called();
+    let called = called.strip_prefix("The ").unwrap_or(called);
+    match called.strip_prefix("This ") {
+        Some(rest) => format!("in this {rest}"),
+        None => format!("in {called}"),
+    }
+}
+
 fn added(project: &Path) -> Result<ExitCode> {
-    let node = project.join("package.json").exists();
-    look::next("Use it:", if node { "rv run npm test" } else { "rv run <program>" });
+    look::next("Use it", &run_line(project));
     Ok(ExitCode::SUCCESS)
+}
+
+fn run_line(project: &Path) -> String {
+    let node = project.join("package.json").exists();
+    if node { "rv run npm test" } else { "rv run <program>" }.to_owned()
 }
 
 fn unchanged() -> Result<ExitCode> {
-    println!("\nNothing changed.");
+    look::detail("Nothing changed.");
     Ok(ExitCode::SUCCESS)
 }
 
-fn forget(name: &str, paths: &Paths, person: &dyn Person) -> Result<ExitCode> {
+fn remove(name: &str, paths: &Paths, person: &dyn Person) -> Result<ExitCode> {
     let name = if name == known::AWS_KEY_ID { known::AWS_SECRET } else { name };
-    let folder = paths.keys();
-    let Some(kept) = index::load(&folder)?.into_iter().find(|kept| kept.key.name == name) else {
+    let Some(kept) = index::load(&paths.keys())?.into_iter().find(|kept| kept.key.name == name)
+    else {
         return Err(Error::NotFound {
             what: "rv keeps no key by that name.".to_owned(),
             try_this: Some("rv keys"),
         });
     };
-    look::header(&format!("keys forget {name}"));
-    let folders = folders(&kept, paths);
-    if !person.agrees(&format!("Forget {name}? It works in {folders}."))? {
+    person.check("remove a key")?;
+    look::header("keys remove", "");
+    take_out(&kept, paths, person)
+}
+
+/// Says who loses the key, asks, and takes it out.
+fn take_out(kept: &Kept, paths: &Paths, person: &dyn Person) -> Result<ExitCode> {
+    let (folder, name) = (paths.keys(), &kept.key.name);
+    let called = Called::of(&kept.key);
+    person.check("remove a key")?;
+    look::say(&called.line());
+    look::point(&format!("{} {}", Mark::Partly, who_uses(kept, paths)));
+    look::blank();
+    if !person.says_yes(&Question::yes(&format!("Remove {name}?"))) {
         return unchanged();
     }
     let store = person.store(&folder)?;
-    store::forget(&folder, store.as_ref(), name)?;
-    println!();
-    look::done(&format!("{name} is gone from this computer"));
+    let stage = Stage::new();
+    let place = in_store(store.as_ref());
+    let step = stage.act("", &format!("Taking it out of {}", place.trim_start_matches("in ")));
+    let gone = store::forget(&folder, store.as_ref(), name);
+    if gone.is_ok() {
+        step.shown();
+    }
+    drop(stage);
+    gone?;
+    let this = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+    look::success(&format!("{} is gone from {this}", called.name), "");
     let places = places(&kept.key.sites);
-    look::detail(&format!("The key itself still works at {places}. Revoke it there if you must."));
-    look::next("What is left:", "rv keys");
+    look::detail(&format!("It still works at {places} until you delete it there."));
+    look::next("Put it back", &format!("rv keys add {name}"));
     Ok(ExitCode::SUCCESS)
+}
+
+/// `claude is using it now, in ~/shop`, or else who could.
+fn who_uses(kept: &Kept, paths: &Paths) -> String {
+    let boxes = Run::others(paths).map(|others| others.records).unwrap_or_default();
+    if let Some(one) = boxes.iter().find(|one| kept.works_in(&one.copy.project)) {
+        let place = look::place(&one.copy.project, paths.home());
+        return format!("{} is using it now, in {place}", one.host.word());
+    }
+    let folders = folders(kept, paths);
+    match &*kept.folders {
+        [] => "no folder can use it".to_owned(),
+        _ if folders == EVERYWHERE => "every folder can use it".to_owned(),
+        _ => format!("only {folders} can use it"),
+    }
 }
 
 /// The sites of a service rv knows by the variable's name.
@@ -202,7 +423,7 @@ fn usual_sites(name: &str, kind: KeyKind) -> Result<Vec<Site>> {
     let refuse = |what: String, example| Err(Error::Usage { what, try_this: Some(example) });
     if kind == KeyKind::AwsSigning {
         return refuse(
-            "Which part of AWS is it for? A key works for the ones you name, in their region."
+            "Which part of AWS is it for?\nA key works for the ones you name, in their region."
                 .to_owned(),
             "rv keys add AWS_SECRET_ACCESS_KEY --for s3.eu-central-1.amazonaws.com",
         );
@@ -210,25 +431,19 @@ fn usual_sites(name: &str, kind: KeyKind) -> Result<Vec<Site>> {
     match known::service(name) {
         Some(service) => Ok(service.hosts.iter().map(|host| Site::new(host)).collect()),
         None => refuse(
-            format!("rv does not know what {name} opens. Say which site it may go to."),
+            format!("rv does not know what {name} opens.\nSay which site it may go to."),
             "rv keys add ACME_API_KEY --for api.acme.com",
         ),
     }
 }
 
-/// Says so when a file in the project holds the real key: then an agent can
-/// read it there, whatever rv does.
-pub(super) fn warn_about_files(loans: &[Loan], project: &Path) {
-    for (file, name) in files_with_keys(loans, project) {
-        eprintln!(
-            "{AMBER}◐{AMBER:#} {BOLD}{file} still holds the real {name}.{BOLD:#} {GREY}Every \
-             program can read it there. Take that line out.{GREY:#}"
-        );
-    }
-}
-
-/// The `.env` files right in this folder that hold a real value.
-fn files_with_keys(loans: &[Loan], folder: &Path) -> Vec<(String, String)> {
+/// The `.env` files right in this folder that hold a real value: then an
+/// agent can read it there, whatever rv does. The file, the key's name and
+/// the line.
+pub(super) fn files_with_keys(
+    loans: &[Loan],
+    folder: &Path,
+) -> Vec<(String, String, Option<usize>)> {
     const LARGEST: u64 = 1024 * 1024;
     let mut found = Vec::new();
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -239,10 +454,15 @@ fn files_with_keys(loans: &[Loan], folder: &Path) -> Vec<(String, String)> {
         }
         let Ok(text) = std::fs::read(entry.path()) else { continue };
         for loan in loans {
-            let mut scrubber = Scrubber::new([loan]);
-            let _ = scrubber.whole(&text);
-            if scrubber.found > 0 {
-                found.push((file.clone(), loan.key.name.clone()));
+            let holds = |text: &[u8]| {
+                let mut scrubber = Scrubber::new([loan]);
+                let _ = scrubber.whole(text);
+                scrubber.found > 0
+            };
+            if holds(&text) {
+                let line = text.split(|byte| *byte == b'\n').position(holds);
+                let file = look::plain(&file);
+                found.push((file, loan.key.name.clone(), line.map(|line| line + 1)));
             }
         }
     }
@@ -260,34 +480,24 @@ pub(super) fn here() -> Result<PathBuf> {
 /// `api.github.com and github.com`
 pub(super) fn places(sites: &[Site]) -> String {
     let all: Vec<String> = sites.iter().map(ToString::to_string).collect();
-    sentence(&all)
+    if all.is_empty() { "nowhere".to_owned() } else { look::and(&all) }
 }
 
-/// `a, b and c`
-pub(super) fn sentence(words: &[String]) -> String {
-    match words {
-        [] => "nowhere".to_owned(),
-        [one] => one.clone(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    }
-}
+const EVERYWHERE: &str = "every folder";
 
 fn folders(kept: &Kept, paths: &Paths) -> String {
     let all: Vec<String> = kept.folders.iter().map(|folder| place(folder, paths)).collect();
-    if all.is_empty() { "no folder yet".to_owned() } else { sentence(&all) }
+    if all.iter().any(|one| one == EVERYWHERE) {
+        return EVERYWHERE.to_owned();
+    }
+    if all.is_empty() { "no folder yet".to_owned() } else { look::and(&all) }
 }
 
 /// `~/work/shop`, or what the home folder and those above it stand for.
 fn place(folder: &Path, paths: &Paths) -> String {
     let home = paths.home().canonicalize();
     let home = home.as_deref().unwrap_or(paths.home());
-    if home.starts_with(folder) {
-        return "every folder".to_owned();
-    }
-    match folder.strip_prefix(home) {
-        Ok(inside) => format!("~/{}", inside.display()),
-        Err(_) => folder.display().to_string(),
-    }
+    if home.starts_with(folder) { EVERYWHERE.to_owned() } else { look::place(folder, home) }
 }
 
 #[cfg(test)]
@@ -329,13 +539,14 @@ mod tests {
     }
 
     impl Person for Scripted {
-        fn agrees(&self, question: &str) -> Result<bool> {
-            std::println!("{question} (y/N) {}", if self.yes { "y" } else { "n" });
-            self.asked.borrow_mut().push(question.to_owned());
-            Ok(self.yes)
+        fn check(&self, _: &str) -> Result<()> {
+            Ok(())
         }
-        fn types(&self, question: &str) -> Result<Value> {
-            std::println!("{question}: ••••••••");
+        fn says_yes(&self, question: &Question<'_>) -> bool {
+            self.asked.borrow_mut().push(question.ask.to_owned());
+            self.yes
+        }
+        fn types(&self, _: &str) -> Result<Value> {
             Ok(Value::new(self.types.borrow_mut().remove(0).to_owned()))
         }
         fn store(&self, _: &Path) -> Result<Box<dyn Store>> {
@@ -390,13 +601,10 @@ mod tests {
     #[test]
     fn a_known_key_needs_only_its_name() {
         let home = Home::new();
-        std::fs::write(home.folder.path().join("shop/.env"), format!("K={REAL}\n")).unwrap();
+        std::fs::write(home.folder.path().join("shop/.env"), format!("A=1\nK={REAL}\n")).unwrap();
         let (asked, ended) = home.add(("STRIPE_SECRET_KEY", None, "shop"), true, &[REAL]);
         ended.unwrap();
-        assert_eq!(
-            asked,
-            ["Let programs in ~/shop use STRIPE_SECRET_KEY, only at api.stripe.com?"]
-        );
+        assert_eq!(asked, ["Add it?"]);
         let kept = home.kept();
         assert_eq!(kept.len(), 1);
         let loan = store::lend(&home.store, &kept[0].key).unwrap();
@@ -404,7 +612,7 @@ mod tests {
         assert!(home.works("shop") && !home.works("blog"));
         let project = home.folder.path().join("shop");
         let warned = files_with_keys(&[loan], &project);
-        assert_eq!(warned, [(".env".to_owned(), "STRIPE_SECRET_KEY".to_owned())]);
+        assert_eq!(warned, [(".env".to_owned(), "STRIPE_SECRET_KEY".to_owned(), Some(2))]);
         list(&home.paths).unwrap();
     }
 
@@ -414,16 +622,22 @@ mod tests {
         home.add(("STRIPE_SECRET_KEY", None, "shop"), true, &[REAL]).1.unwrap();
         let (asked, ended) = home.add(("STRIPE_SECRET_KEY", None, "blog"), true, &[]);
         ended.unwrap();
-        assert!(asked[0].contains("already") && asked[0].contains("~/blog"), "{asked:?}");
+        assert_eq!(asked, ["Let it work here too?"]);
         assert!(home.works("shop") && home.works("blog"));
         // Asked here once more, it is about a new value.
         const NEXT: &str = "sk_live_anotherVALUE1234567";
         let (asked, ended) = home.add(("STRIPE_SECRET_KEY", None, "blog"), true, &[NEXT]);
         ended.unwrap();
-        assert!(asked[0].contains("Put a new key in its place?"), "{asked:?}");
+        assert_eq!(asked, ["Put a new key in its place?"]);
         let key = &home.kept()[0].key;
         assert_eq!(store::lend(&home.store, key).unwrap().value.expose(), NEXT);
         assert!(home.works("shop") && home.works("blog"));
+    }
+
+    #[test]
+    fn a_pasted_key_shows_only_its_end() {
+        assert_eq!(ending(&Value::new(REAL.to_owned())), "•••••••••••• ends in mnop");
+        assert_eq!(ending(&Value::new("short-key".to_owned())), "••••••••••••");
     }
 
     #[test]
@@ -434,25 +648,24 @@ mod tests {
         home.add(("STRIPE_SECRET_KEY", None, "shop"), true, &[REAL]).1.unwrap();
         home.add(("STRIPE_SECRET_KEY", None, "blog"), false, &[]).1.unwrap();
         assert!(!home.works("blog"));
-        forget("STRIPE_SECRET_KEY", &home.paths, &home.person(false, &[])).unwrap();
+        remove("STRIPE_SECRET_KEY", &home.paths, &home.person(false, &[])).unwrap();
         assert!(home.works("shop"));
-        forget("STRIPE_SECRET_KEY", &home.paths, &home.person(true, &[])).unwrap();
+        remove("STRIPE_SECRET_KEY", &home.paths, &home.person(true, &[])).unwrap();
         assert!(home.kept().is_empty() && home.store.0.lock().unwrap().is_empty());
-        let again = forget("STRIPE_SECRET_KEY", &home.paths, &home.person(true, &[]));
+        let again = remove("STRIPE_SECRET_KEY", &home.paths, &home.person(true, &[]));
         assert_eq!(again.unwrap_err().exit_code(), 2);
     }
 
     #[test]
-    fn a_key_for_every_folder_is_asked_about_as_such() {
+    fn a_key_added_at_home_works_in_every_folder() {
         let home = Home::new();
-        let (asked, ended) =
-            home.add(("GITHUB_TOKEN", None, "."), true, &["ghp_0123456789abcdefghij"]);
-        ended.unwrap();
+        home.add(("GITHUB_TOKEN", None, "."), true, &["ghp_0123456789abcdefghij"]).1.unwrap();
+        let kept = &home.kept()[0];
+        assert_eq!(folders(kept, &home.paths), "every folder");
+        assert_eq!(who_uses(kept, &home.paths), "every folder can use it");
         assert_eq!(
-            asked,
-            [
-                "Let programs in every folder use GITHUB_TOKEN, only at api.github.com and github.com?"
-            ]
+            goes_to(&kept.key.sites).split('\u{1b}').next().unwrap(),
+            "api.github.com and github.com "
         );
         assert!(home.works("shop") && home.works("blog"));
     }
