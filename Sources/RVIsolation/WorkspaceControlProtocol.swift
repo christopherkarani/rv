@@ -102,6 +102,9 @@ enum WorkspaceControlFeature {
     static let terminalReplayBatchesV1 = "terminalReplayBatchesV1"
     /// `launchRuntime` accepts `microvm`: run the command in a Linux micro-VM.
     static let microVMLaunchV1 = "microVMLaunchV1"
+    /// `launchRuntime` accepts `agentCage`: run the command in the lighter
+    /// box of a Linux machine.
+    static let agentCageLaunchV1 = "agentCageLaunchV1"
     /// `launchRuntime` accepts `timeout`: a wall-clock deadline in seconds.
     static let runtimeTimeoutV1 = "runtimeTimeoutV1"
     /// A subscriber opts in by naming this feature in its subscribe request.
@@ -325,7 +328,7 @@ private struct WorkspaceControlEnvelope: Decodable {
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case v, id, op, token, executable, arguments, resourceProfileID, agentDefinitionID, customDefinitionDigest
-        case microvm, runtime, hook, ok, error, detail, workspace, host, phase, project, runtimes, attached, running
+        case microvm, agentCage, runtime, hook, ok, error, detail, workspace, host, phase, project, runtimes, attached, running
         case io, rows, cols, sequence, batch, truncated, replayLength, bytes, exit, terminal, input, created
         case features, timeout, timedOutAfter
     }
@@ -333,6 +336,7 @@ private struct WorkspaceControlEnvelope: Decodable {
     let v: Int, id: UUID?, op: String, token: UUID?
     let executable: String?, arguments: [String]?, resourceProfileID: String?
     let agentDefinitionID: String?, customDefinitionDigest: String?, microvm: MicroVMLaunchOptions?
+    let agentCage: Bool?
     let runtime: UUID?, hook: String?, ok: Bool?, error: String?, detail: String?
     let workspace: UUID?, host: UUID?, phase: String?, project: String?
     let runtimes: [WorkspaceRuntimeReport]?, attached: Int?, running: Bool?
@@ -350,8 +354,8 @@ private struct WorkspaceControlEnvelope: Decodable {
         return envelope
     }
 
-    /// A deadline on an op that does not carry one is refused, not dropped:
-    /// a requested deadline must never silently not apply.
+    /// A deadline or a wall on an op that does not carry one is refused, not
+    /// dropped: neither may silently not apply.
     private var withinLimits: Bool {
         typealias Limits = WorkspaceControlLimits
         typealias Codec = WorkspaceControlCodec
@@ -369,6 +373,7 @@ private struct WorkspaceControlEnvelope: Decodable {
             && Codec.fits(features, count: Limits.maxFeatures, bytes: Limits.maxFeatureBytes)
             && Codec.timeoutFits(timeout)
             && (timeout == nil || op == WorkspaceControlOp.launchRuntime.rawValue)
+            && (agentCage == nil || op == WorkspaceControlOp.launchRuntime.rawValue)
             && Codec.timeoutFits(timedOutAfter)
             && (timedOutAfter == nil || op == WorkspaceControlOp.runtimeExited.rawValue)
             && Codec.within(attached, 0...Limits.maxConnections)

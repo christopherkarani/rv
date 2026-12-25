@@ -565,7 +565,13 @@ extension WorkspaceRecovery {
         if sessions.contains(where: { accounted.contains($0.id) == false }) {
             return .blocked(.unprovenProcess)
         }
+        let lighter = Set(sessions.filter { $0.backend == RuntimeIsolationBackend.landlock.rawValue }.map(\.id))
         for group in workspace.groups {
+            // Its helper saw rv go and is ending the box. Only it finds a
+            // program that left the group.
+            if lighter.contains(group.runtime) {
+                ProcessGroupRecovery.waitForEnd(group, limit: AgentCageEnd.limit)
+            }
             switch ProcessGroupRecovery.terminate(group) {
             case .success:
                 break

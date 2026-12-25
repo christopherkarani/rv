@@ -538,6 +538,7 @@
         "Sources/RVIsolation/landlock_confine.c",
         "Sources/RVIsolation/socket_filter.c",
         "Sources/RVIsolation/proxy_connector.c",
+        "Sources/RVIsolation/box_cage.c",
         "Sources/rv-c/tests/vmm_cage_probe.c",
         "Packages/rv-microvm/image/agent-image.json",
         "Packages/rv-microvm/image/build-linux.sh",
@@ -610,6 +611,7 @@
         "Sources/RVIsolation/HostNotice.swift",
         "Sources/RVIsolation/MicroVMLaunch.swift",
         "Sources/RVIsolation/ProjectCopy*.swift",
+        "Sources/RVIsolation/SessionEnding.swift",
         "Sources/RVIsolation/SessionSupervisor.swift",
         "Sources/RVIsolation/Workspace*.swift",
         "Scripts/firecracker-box-e2e.sh",
@@ -631,10 +633,13 @@
     {
       "id": "BOX-08",
       "tier": "T2",
-      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv box list, rv and rv status name an open box; rv box done and rv box close land its files and its commits in a project that stayed in use, keep your version of a file or branch both sides changed with the box's beside it, and leave nothing of the box running; rv undo asks and then puts every file back; and closing a box whose host died lands nothing and names the folder that keeps its work, which rv box tidy leaves alone",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv box list, rv and rv status name an open box; rv box done and rv box close land its files and its commits in a project that stayed in use, keep your version of a file or branch both sides changed with the box's beside it, and leave nothing of the box running; rv undo asks and then puts every file back; and closing a box whose host died lands nothing and names the folder that keeps its work, which rv box tidy leaves alone. rv doctor finds nothing wrong in an open box, names a box whose host died with the command that closes it, and then names the folder that keeps its work",
       "artifact": "Linux port plan, step D4; docs/security/linux-firecracker.md",
       "paths": [
         "Sources/RVCLI/Commands/Box*.swift",
+        "Sources/RVCLI/Doctor/BoxHelperFix.swift",
+        "Sources/RVCLI/Doctor/DoctorMore*.swift",
+        "Sources/RVCLI/Doctor/DoctorRun.swift",
         "Sources/RVIsolation/BoxHelperProbe*.swift",
         "Sources/RVIsolation/BoxLanding*.swift",
         "Sources/RVIsolation/BoxVMHold.swift",
@@ -778,6 +783,77 @@
         {
           "check": "turns that an agent marks itself",
           "why": "no agent is signed in, so a shell runs the command that the agents' hooks run. BOX-06 checks that the image has it"
+        }
+      ]
+    },
+    {
+      "id": "BOX-13",
+      "tier": "T2",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, a port that a program in a box listens on stays closed on this computer until the person at the box's terminal types y and Enter; it then opens on 127.0.0.1 alone, and its page opens once in their browser. The answer is remembered for the project. A no, any other word, keys typed as the question appears, a run without a terminal, and what the box prints open nothing",
+      "artifact": "Linux port plan, step D6; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVBoxHost/BoxHolder+Ports.swift",
+        "Sources/RVBoxHost/BoxRunScreen.swift",
+        "Sources/RVBoxHost/PortForwarder.swift",
+        "Sources/RVCLI/Commands/BoxPage.swift",
+        "Sources/RVCLI/Commands/WorkspaceInteractiveRun.swift",
+        "Sources/RVIsolation/BoxPortForward.swift",
+        "Packages/rv-microvm/Sources/RVMicroVMCore/BoxPortPrompt.swift",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-commands-e2e.sh",
+        "Scripts/firecracker-ports-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-commands-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4, docker, dbus, gnome-keyring, secret-tool, xdg-open, and an account without an rv or a keyring of its own",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "a real browser",
+          "why": "the runner has no desktop, so xdg-open is given a script that writes down the address"
+        }
+      ]
+    },
+    {
+      "id": "BOX-14",
+      "tier": "T2",
+      "promise": "On Linux without KVM, in a build made with RV_LINUX_BOX=1, rv box and rv claude start a lighter box only after a yes at the terminal or with --lighter, and say each time that it shares the machine's kernel; the program there works on a masked copy and reaches the internet through rv alone; it can't read, change, watch or signal what is the owner's outside its copy, its own home and the tools on the PATH, nor open their other terminals or reach their servers; its changes land when it ends and rv undo takes them back; every program it started ends with it, and where rv can't tell that they did, nothing lands and the work is kept",
+      "artifact": "Linux port plan, step E1; decision 2026-12-25 (offer a lighter box, and ask each time); docs/security/linux-lighter-box.md",
+      "paths": [
+        "Sources/rv-isolation-exec/**",
+        "Sources/RVIsolation/AgentCage*.swift",
+        "Sources/RVIsolation/LinuxAgentCage*.swift",
+        "Sources/RVIsolation/LinuxWallChoice.swift",
+        "Sources/RVIsolation/box_cage.c",
+        "Sources/RVIsolation/landlock_confine.c",
+        "Sources/RVIsolation/proxy_connector.c",
+        "Sources/RVIsolation/socket_filter.c",
+        "Sources/RVCLI/Commands/BoxLighter.swift",
+        "Sources/rv-c/tests/agent_cage_probe.c",
+        "Sources/rv-c/tests/agent_cage_test.sh",
+        "Scripts/lighter-box-e2e.sh",
+        "Scripts/lighter-box-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/lighter-box-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "Linux 6.7 or newer, Swift 6.4, clang, curl, no /dev/kvm this account may open, and an account that is not root's and has no rv of its own",
+        "ci": "lighter-box-e2e / use the lighter box (x86_64)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "a signed-in agent at work in the lighter box",
+          "why": "no agent is signed in on GitHub's machines, so a stand-in runs in the agent's place. Claude Code, Codex, OpenCode and Pi were started there by hand, signed out"
         }
       ]
     },

@@ -79,6 +79,9 @@ private let fieldRows: [FieldRow] = [
     FieldRow(
         key: "microvm", op: "launchRuntime", accepted: ["null", #"{"image":"rv"}"#],
         refused: ["{}", #"{"image":"-x"}"#, #"{"image":"rv","extra":1}"#]),
+    FieldRow(key: "agentCage", op: "launchRuntime", accepted: ["null", "true", "false"], refused: ["1", #""yes""#]),
+    // A wall never rides an op that would ignore it.
+    FieldRow(key: "agentCage", op: "ensureTerminalRuntime", accepted: ["null"], refused: ["true", "false"]),
     FieldRow(
         key: "runtimes",
         accepted: [

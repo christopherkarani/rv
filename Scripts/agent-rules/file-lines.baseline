@@ -17,12 +17,12 @@ Sources/RVIsolation/IsolationApply.swift 913
 Sources/RVIsolation/RuntimeAdmission.swift 1409
 Sources/RVIsolation/RuntimeTerminal.swift 945
 Sources/RVIsolation/SeatbeltProfile.swift 1348
-Sources/RVIsolation/SessionSupervisor.swift 1634
-Sources/RVIsolation/WorkspaceHostClient.swift 1583
+Sources/RVIsolation/SessionSupervisor.swift 1583
+Sources/RVIsolation/WorkspaceHostClient.swift 1548
 Sources/RVIsolation/WorkspaceHostServer.swift 1209
 Sources/RVIsolation/WorkspaceInodeBoundary.swift 1272
 Sources/RVIsolation/WorkspaceRecovery.swift 876
-Sources/RVIsolation/WorkspaceSessionSupervisor.swift 2394
+Sources/RVIsolation/WorkspaceSessionSupervisor.swift 2340
 Sources/RVIsolation/WorkspaceTransfer.swift 846
 Sources/RVMCP/MCPConfiguration.swift 906
 Sources/RVMCP/MCPGatewayRuntime.swift 1360

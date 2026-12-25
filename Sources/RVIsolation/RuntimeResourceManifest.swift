@@ -43,6 +43,12 @@ struct RuntimeResourceManifest: Sendable, Equatable {
         #endif
     }
 
+    /// With its private home at `home`, where nothing is yet.
+    init(_ profile: RuntimeResourceProfile, home: String) {
+        self.profile = profile
+        privateHome = home
+    }
+
     var bin: String { "\(privateHome)/bin" }
     var tmp: String { "\(privateHome)/tmp" }
 
@@ -92,6 +98,9 @@ struct RuntimeResourceManifest: Sendable, Equatable {
     /// gone is success: more than one teardown path may remove it. Any
     /// other failure leaves credential copies on disk and is returned.
     func remove() -> Result<Void, ResourceStagingError> {
+        #if os(Linux)
+        AgentCageHome.remove(privateHome) ? .success(()) : .failure(.cleanup)
+        #else
         guard FileManager.default.fileExists(atPath: privateHome) else { return .success(()) }
         do {
             try FileManager.default.removeItem(atPath: privateHome)
@@ -100,6 +109,7 @@ struct RuntimeResourceManifest: Sendable, Equatable {
             guard FileManager.default.fileExists(atPath: privateHome) else { return .success(()) }
             return .failure(.cleanup)
         }
+        #endif
     }
 
     /// `remove` for teardown paths that have no caller to fail: a cleanup

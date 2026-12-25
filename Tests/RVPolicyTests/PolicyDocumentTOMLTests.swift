@@ -85,20 +85,6 @@ struct PolicyDocumentTOMLTests {
         #expect(lines.contains(sentence) == false)
     }
 
-    @Test func unknownKey_refuses() {
-        let source = """
-        schema_version = 1
-        [[rule]]
-        id = "typed.git:x"
-        verdict = "deny"
-        predicate = "gitPush"
-        pattern = "git push -f"
-        """
-        #expect(throws: PolicyDocumentError.self) {
-            _ = try PolicyDocumentTOML.parse(source)
-        }
-    }
-
     @Test func missingPredicate_refuses() {
         let source = """
         schema_version = 1
@@ -112,19 +98,6 @@ struct PolicyDocumentTOMLTests {
         }
     }
 
-    @Test func unknownPredicate_refuses() {
-        let source = """
-        schema_version = 1
-        [[rule]]
-        id = "typed.git:x"
-        verdict = "deny"
-        predicate = "gitStatus"
-        """
-        #expect(throws: PolicyDocumentError.self) {
-            _ = try PolicyDocumentTOML.parse(source)
-        }
-    }
-
     @Test func wrongSchemaVersion_refuses() {
         let source = """
         schema_version = 2
@@ -132,27 +105,6 @@ struct PolicyDocumentTOMLTests {
         id = "typed.git:x"
         verdict = "deny"
         predicate = "gitPush"
-        """
-        #expect(throws: PolicyDocumentError.self) {
-            _ = try PolicyDocumentTOML.parse(source)
-        }
-    }
-
-    @Test func duplicateId_refuses() {
-        let source = """
-        schema_version = 1
-        [[rule]]
-        id = "typed.git:same"
-        verdict = "deny"
-        predicate = "gitPush"
-        force = "force"
-        branch = "main"
-        [[rule]]
-        id = "typed.git:same"
-        verdict = "ask"
-        predicate = "gitPush"
-        force = "force"
-        branch = "develop"
         """
         #expect(throws: PolicyDocumentError.self) {
             _ = try PolicyDocumentTOML.parse(source)

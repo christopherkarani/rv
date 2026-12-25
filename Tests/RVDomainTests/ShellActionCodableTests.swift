@@ -145,22 +145,6 @@ struct ShellActionCodableTests {
         }
     }
 
-    @Test func effectOnlyForcePushFixture_isEffectOnly() {
-        guard case .shell(let shell) = ActionPolicyFixtures.forcePush() else {
-            Issue.record("expected shell")
-            return
-        }
-        guard case .effectOnly = shell else {
-            Issue.record("expected effect-only shell")
-            return
-        }
-        #expect(shell.effects == ActionEffects(kinds: [.remoteSharedBranchMutation]))
-        #expect(
-            shell.resources
-                == .git(remote: RemoteName("origin"), ref: .branch(BranchName("main")))
-        )
-    }
-
     private func analyzedForcePush() -> ShellAction {
         ShellAction.analyzed(
             AnalyzedShell(

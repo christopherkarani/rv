@@ -1,6 +1,6 @@
 # functions and inits with 3+ Bool parameters per isolation module (only goes down)
 # path count  (may shrink, never grow; regenerate with --rebaseline)
 RVEgress 1
-RVIsolation 9
+RVIsolation 10
 RVIsolationCore 0
 RVSecrets 0

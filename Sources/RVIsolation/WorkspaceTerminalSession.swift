@@ -86,7 +86,8 @@ public enum WorkspaceTerminalSession {
         closesOnInterrupt: Bool = false,
         onFirstOutput: (_ wait: (Double) -> Void) -> Void = { _ in },
         onStartNote: ((String) -> Void)? = nil,
-        readyAtAgentStart: Bool = false
+        readyAtAgentStart: Bool = false,
+        onBoxPage: ((_ port: Int) -> Void)? = nil
     ) throws(WorkspaceTerminalSessionFailure) -> WorkspaceTerminalOutcome {
         var restorer: LocalTerminalRestorer?
         var bridge: TerminalStdinBridge?
@@ -126,6 +127,8 @@ public enum WorkspaceTerminalSession {
         // A box run that stepped away (Ctrl-] d) stays up for the agent:
         // its marker gives the shell back (``BoxSteppedAway``).
         var steppedAway = onStartNote == nil ? nil : BoxSteppedAway.Scanner()
+        // A box port the person said yes to is open (``BoxPageMark``).
+        var pages = BoxPageMark.Scanner()
         if case .failure(let error) = client.subscribeTerminal(runtime) {
             throw .client(error)
         }
@@ -157,6 +160,7 @@ public enum WorkspaceTerminalSession {
         var agentStarted = false
         func shown(_ bytes: Data) -> Data {
             var bytes = bytes
+            if let onBoxPage { pages.feed(bytes).forEach(onBoxPage) }
             if let onStartNote, notes.passing == false {
                 let taken = notes.take(bytes)
                 for note in taken.notes {

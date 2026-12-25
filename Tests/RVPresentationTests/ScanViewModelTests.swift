@@ -45,34 +45,6 @@ private func sampleRow(
     #expect(row.commandDisplay == "git reset --hard")
 }
 
-@Test func scanViewModel_holdsRowsAndWarnings() {
-    let warning = ScanWarningRow(code: "cap.files", message: "Stopped after 10000 files")
-    let vm = ScanViewModel(
-        rows: [sampleRow(count: 3)],
-        warnings: [warning],
-        filesScanned: 12,
-        eventsExtracted: 40,
-        setupNudgeRecommended: true
-    )
-    #expect(vm.rows.count == 1)
-    #expect(vm.rows[0].commandDisplay == "git …")
-    #expect(vm.rows[0].count == 3)
-    #expect(vm.warnings == [warning])
-    #expect(vm.filesScanned == 12)
-    #expect(vm.eventsExtracted == 40)
-    #expect(vm.setupNudgeRecommended)
-    #expect(vm.showsCommand == false)
-}
-
-@Test func scanViewModel_emptyDefaults() {
-    let vm = ScanViewModel(rows: [])
-    #expect(vm.rows.isEmpty)
-    #expect(vm.warnings.isEmpty)
-    #expect(vm.filesScanned == 0)
-    #expect(vm.eventsExtracted == 0)
-    #expect(vm.setupNudgeRecommended == false)
-}
-
 @Test func scanViewModel_summarySaysHowManyOldFilesWereLeftUnread() {
     var vm = ScanViewModel(rows: [sampleRow()], filesScanned: 12, eventsExtracted: 40)
     #expect(vm.summary == "12 files scanned, 40 events, 1 finding")

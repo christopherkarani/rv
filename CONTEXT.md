@@ -59,7 +59,9 @@ The module map is [`Sources/RVIsolation/README.md`](Sources/RVIsolation/README.m
 
 **Agent run** — one agent session as the audit trail groups it: the runtime of a contained launch, else the hook session id a host agent sent. Forwarded as OCSF `actor.session.uid` and `rv_agent_run`; the run's Agent Instance id (when rv minted one) goes as `actor.app_uid` and `rv_agent_instance`. `AuditEvent.agentRun`, `AuditEvent.agentInstance`.
 
-**Backend** — what builds the walls for a runtime. `IsolationBackendFamily` has `.none`, `.seatbelt` (macOS), `.landlock` (Linux, compiled but refused before exec) and `.microvm`. Both VM guests are `.microvm`; `MicroVMGuest` picks `.linux` (`rv-microvm`) or `.macOS` (`rv-macvm`).
+**Backend** — what builds the walls for a runtime. `IsolationBackendFamily` has `.none`, `.seatbelt` (macOS), `.landlock` (Linux: refused before exec, but for the lighter box) and `.microvm`. Both VM guests are `.microvm`; `MicroVMGuest` picks `.linux` (`rv-microvm`) or `.macOS` (`rv-macvm`).
+
+**Lighter box** — a box on a Linux machine that can't run the box's VM: the agent is a program of this machine inside the agent cage (Landlock, seccomp filters and a connector outside it), so it shares the machine's kernel. Weaker than the VM, and started only after a yes at the terminal or with `--lighter`, each time. Not the MCP server cage, which rv uses without asking. `BoxWall.lighter`, `AgentCageProfile`, `LinuxAgentCage`.
 
 **Control path** — a workspace path that rv or git reads or runs later, outside any cage: `.git/hooks`, `.git/config`, `.rv`, `.config/rv`. `ProtectedWorkspacePaths.controlPaths`.
 

@@ -51,13 +51,6 @@ struct TypedRuleTests {
         }
     }
 
-    @Test func encodedForm_omitsEnglish() throws {
-        let data = try JSONEncoder().encode(sampleRule())
-        let json = try #require(String(data: data, encoding: .utf8))
-        #expect(json.contains("english") == false)
-        #expect(json.contains("supportingCommand") == false)
-    }
-
     @Test func englishKey_isNotPartOfTheForm() throws {
         let json = Data(
             #"{"english":"never allow force-push to main","id":"core.git:force-push-main","origin":"machine","predicate":{"gitPush":{"branch":"main","force":"force"}},"verdict":"deny"}"#

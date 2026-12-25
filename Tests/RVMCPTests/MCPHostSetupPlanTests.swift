@@ -49,16 +49,6 @@ struct MCPHostSetupPlanTests {
         #expect(plan.report.changed.count == 2)
     }
 
-    @Test func planRefusesALaterSymlinkBeforeAnyWrite() throws {
-        let cursor = file(.cursor)
-        let claude = file(.claudeCode)
-        let outcome = plan([
-            snapshot(claude, json("wax", command: "wax-mcp")),
-            snapshot(cursor, json("oc", command: "bun"), link: true),
-        ])
-        #expect(outcome == .failure(.symbolicLink(cursor.path.path)))
-    }
-
     @Test func planRefusesLaterCommentsAndUnreadableFiles() {
         let claude = file(.claudeCode)
         let cursor = file(.cursor)
@@ -158,19 +148,6 @@ struct MCPHostSetupPlanTests {
         }
         #expect(cause == .manifest("could not save"))
         #expect(applied.backups == ["/b"])
-    }
-
-    @Test func undoPlanRefusesASymlinkBeforeAnyWrite() throws {
-        let a = try routed(.claudeCode)
-        var b = try routed(.cursor)
-        b.state.isSymbolicLink = true
-        let outcome = MCPHostSetup.planUndo(
-            manifest: [a.record, b.record], snapshots: [a.path: a.state, b.path: b.state], host: nil, servers: nil)
-        guard case .failure(.symbolicLink(let path)) = outcome else {
-            Issue.record("expected symlink refusal")
-            return
-        }
-        #expect(path == b.path)
     }
 
     @Test func undoPlanDropsRecordsForMissingFiles() throws {

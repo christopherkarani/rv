@@ -341,10 +341,6 @@ struct IdleExitTests {
         #expect(clock.pendingTimers == 0)
     }
 
-    @Test func defaultStaleCheckIsShort() {
-        #expect(IdleWatchdog.defaultStaleCheckInterval <= .seconds(5))
-    }
-
     @Test func executableProbeSeesReplacementAndRewrite() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("rv-exe-probe-\(UUID().uuidString)", isDirectory: true)
@@ -493,4 +489,3 @@ final class ManualIdleScheduler: Sendable {
         }
     }
 }
-

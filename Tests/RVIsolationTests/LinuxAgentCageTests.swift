@@ -25,7 +25,8 @@ struct LinuxAgentCageTests {
         shared.sharedScratch = LinuxAgentCage.sharedScratchRoots
         let opted = shared.arguments(executable: "/bin/true", argv: ["true"])
         #expect(zip(opted, opted.dropFirst()).filter { $0.0 == "--temp" }.map(\.1) == ["/tmp", "/dev/shm"])
-        #expect(values("--device") == ["/dev/ptmx", "/dev/pts", "/dev/tty"])
+        #expect(values("--device") == ["/dev/ptmx", "/dev/pts/ptmx", "/dev/tty"])
+        #expect(values("--terminal") == ["own"])
         #expect(values("--tcp") == ["41000"])
         #expect(values("--listen") == ["loopback"])
         // The user's home is never a read root.
@@ -59,6 +60,65 @@ struct LinuxAgentCageTests {
         var root = cage
         root.sharedScratch = ["/"]
         #expect(root.validate(protecting: []) == .exposes(path: "/", protected: "/"))
+    }
+
+    @Test("a folder of the box's own may be inside rv's, and nothing else there")
+    func ownFolders() {
+        let protected: Set<String> = ["/home/u/.config/rv", "/home/u/.ssh"]
+        var box = cage
+        box.project = "/home/u/.config/rv/boxes/p1/copy-a"
+        box.agentHome = "/home/u/.config/rv/cage/p1-a"
+        let own = [box.project, box.agentHome]
+        #expect(box.validate(protecting: protected, home: "/home/u", ownFolders: own) == nil)
+        #expect(box.validate(protecting: protected, home: "/home/u", ownFolders: [box.project])
+            == .exposes(path: box.agentHome, protected: "/home/u/.config/rv"))
+        // It holds what is protected, so no box owns it.
+        box.extraWritable = ["/home/u/.config/rv"]
+        #expect(box.validate(protecting: protected, home: "/home/u", ownFolders: own + box.extraWritable)
+            == .exposes(path: "/home/u/.config/rv", protected: "/home/u/.config/rv"))
+        // The box's own to write is not a reason to read more.
+        box.extraWritable = []
+        box.extraReadable = ["/home/u/.config/rv/boxes/p1/copy-a/tools"]
+        #expect(box.validate(protecting: protected, home: "/home/u", ownFolders: own)
+            == .exposes(path: box.extraReadable[0], protected: "/home/u/.config/rv"))
+    }
+
+    @Test("a person's home, or what holds it, is never a root; a tool inside it may be read", arguments: [
+        ("/home/u", false), ("/home", false), ("/home/u/.cargo", true), ("/home/user2", true),
+    ])
+    func home(path: String, allowed: Bool) {
+        var box = cage
+        box.extraReadable = [path]
+        #expect((box.validate(protecting: [], home: "/home/u") == nil) == allowed)
+        box.extraReadable = []
+        box.extraWritable = [path]
+        #expect((box.validate(protecting: [], home: "/home/u") == nil) == allowed)
+    }
+
+    @Test("what a box of rv's adds: a folder to write, rv's second port, and the word it says at the end")
+    func boxArguments() {
+        var box = cage
+        box.extraWritable = ["/home/u/.config/rv/microvm/claude-login"]
+        box.relayPorts = [41_001, 41_000]
+        box.box = "0123456789abcdef"
+        let arguments = box.arguments(executable: "/bin/true", argv: ["true"])
+        func values(_ flag: String) -> [String] {
+            zip(arguments, arguments.dropFirst()).filter { $0.0 == flag }.map(\.1)
+        }
+        #expect(values("--write") == [box.project, box.agentHome] + box.extraWritable + LinuxAgentCage.plainDevices)
+        // Each port once, the proxy's first.
+        #expect(values("--tcp") == ["41000", "41001"])
+        #expect(values("--box") == ["0123456789abcdef"])
+        #expect(cage.arguments(executable: "/bin/true", argv: ["true"]).contains("--box") == false)
+    }
+
+    @Test("more of rv's ports than the connector takes are refused, not dropped")
+    func ports() {
+        var box = cage
+        box.relayPorts = [1, 2, 3]
+        #expect(box.validate(protecting: []) == nil)
+        box.relayPorts.append(4)
+        #expect(box.validate(protecting: []) == .tooManyPorts(5))
     }
 
     @Test("roots must be absolute and normalized", arguments: ["relative", "/a/../b", "/a/./b", "/a//b", "/a/"])

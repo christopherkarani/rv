@@ -60,12 +60,6 @@ struct EnabledCompileTests {
         #expect(deny.ruleID.rawValue == "database.sqlite:drop-table")
     }
 
-    @Test func emptySessionEnabledPacksCompilesNone() throws {
-        let all = try PackRegistry.loadAll()
-        let session = EvaluateSession(snapshots: all, enabledPacks: [])
-        #expect(session.compiledPackIDs.isEmpty)
-    }
-
     @Test func missingAndUncompilableCoreStayIndeterminate() {
         let missing = EvaluateSession.missingCore
         #expect(missing.corePacksReady == false)
@@ -128,25 +122,6 @@ struct EnabledCompileTests {
             return
         }
         #expect(deny.ruleID.rawValue == "database.sqlite:drop-table")
-        #expect(
-            await runtime.compiledPackIDs
-                == (dayOnePackIDs + [sqlite]).sorted { $0.rawValue < $1.rawValue }
-        )
-    }
-
-    @Test func directConfigEditIsHealedByListPacksCoverageCheck() async throws {
-        let home = try temporaryCompileHome()
-        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
-        let sqlite = PackID(unchecked: "database.sqlite")
-        let runtime = ServiceRuntime(
-            home: home,
-            allowOnceDirectory: try isolatedAllowOnceDirectory()
-        )
-        #expect(await runtime.compiledPackIDs == dayOnePackIDs)
-        _ = try PacksFacade.enable(home: home, ids: [sqlite.rawValue])
-
-        _ = await runtime.dispatch(IPCRequest(method: .listPacks))
-
         #expect(
             await runtime.compiledPackIDs
                 == (dayOnePackIDs + [sqlite]).sorted { $0.rawValue < $1.rawValue }

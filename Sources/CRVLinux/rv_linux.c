@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <sys/epoll.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -116,6 +117,14 @@ int rv_linux_watch_wait(int watch, int *files, int room, int milliseconds) {
     int count = epoll_wait(watch, events, room < most ? room : most, milliseconds);
     for (int index = 0; index < count; index++) files[index] = events[index].data.fd;
     return count;
+}
+
+int rv_linux_lower_limit(int process, int resource, uint64_t most) {
+    struct rlimit limit;
+    if (prlimit(process, resource, NULL, &limit) != 0) return errno;
+    if (limit.rlim_max > most) limit.rlim_max = most;
+    if (limit.rlim_cur > limit.rlim_max) limit.rlim_cur = limit.rlim_max;
+    return prlimit(process, resource, &limit, NULL) == 0 ? 0 : errno;
 }
 
 int rv_linux_spawn_close_from(void *actions, int lowest) {

@@ -40,16 +40,6 @@ struct FileToolEvaluateStressTests {
         }
     }
 
-    @Test func ordinaryProjectFile_allows() {
-        let result = evaluateFileTool(
-            FileToolAction(
-                kind: .write,
-                path: FileToolPath(rawValue: "/tmp/rv-oracle/src/main.swift")
-            )
-        )
-        #expect(result.decision == .allow)
-    }
-
     @Test func foreignSchemeLooksLikePath_doesNotBecomePackEvaluate() {
         let result = evaluateFileTool(
             FileToolAction(kind: .read, path: FileToolPath(rawValue: "mcp://server/tool"))

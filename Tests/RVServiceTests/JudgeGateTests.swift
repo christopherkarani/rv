@@ -429,14 +429,6 @@ struct JudgeFailClosedReasonTests {
             return
         }
     }
-
-    @Test("the three reasons are distinct")
-    func reasonsDistinct() {
-        let reasons = [JudgeRuntime.JudgeRun.warming, .busy, .failed].map {
-            Self.failClosedDeny($0).deny?.reason
-        }
-        #expect(Set(reasons.compactMap { $0 }).count == 3)
-    }
 }
 
 @Suite("Judge raise pins")

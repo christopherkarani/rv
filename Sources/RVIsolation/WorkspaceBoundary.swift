@@ -56,6 +56,9 @@ protocol WorkspaceBoundary: Sendable {
     ) -> WorkspaceDurableIdentity
     /// The lifecycle log now says where everything is.
     func wasRecorded()
+    /// A program of the box may still run, and write in the copy: nothing of
+    /// it lands any more.
+    func programsMayBeLeft()
     /// Lands the box's work in the project, then removes the copy.
     func publishAndRestore() -> Result<Void, IsolationApplyError>
     /// Removes the copy; nothing lands.

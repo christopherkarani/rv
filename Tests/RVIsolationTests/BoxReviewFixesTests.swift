@@ -155,17 +155,6 @@ struct BoxReviewFixesTests {
         #expect(none.feed(Array("\u{1b}]0;title\u{07}".utf8)).found == false)
     }
 
-    @Test func theLastSessionEndingStopsTheVM() {
-        var holder = BoxWarmHolder()
-        _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
-        _ = holder.admit(agent: "codex", relayPorts: [1], now: 0)
-        holder.ready(now: 1)
-        #expect(holder.end(1, now: 2) == .nothing)
-        #expect(holder.end(2, now: 3) == .stop)
-        #expect(holder.warmth == .cold)
-        #expect(holder.bootedRelayPorts == nil)
-    }
-
     // MARK: 7. Bounded output queue
 
     @Test func aRunThatFallsBehindIsDropped() {

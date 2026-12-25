@@ -9,7 +9,8 @@
 /// 1. with a usable `/dev/kvm`, `rv-microvm` installed and an architecture
 ///    the box is proved on: the Firecracker micro-VM (the same agent image
 ///    and relays as the Mac micro-VM, no network card);
-/// 2. otherwise the agent cage (`LinuxAgentCage`);
+/// 2. otherwise the agent cage (`LinuxAgentCage`), but not for root: its
+///    files in `/etc` would be the agent's to read;
 /// 3. user namespaces, when this rv has a namespace wall (piece 8.9; no
 ///    build has one yet, so this step never picks today);
 /// 4. otherwise no box: one line says why, and agents run on the lean
@@ -58,6 +59,8 @@ public struct LinuxHostFacts: Equatable, Sendable {
     /// `uname -r`, for the doctor line only: never used to infer an ABI.
     public var kernelRelease: String?
     public var userNamespaces: UserNamespaces
+    /// rv runs as root, and so would an agent in the cage.
+    public var root: Bool
 
     public init(
         kvm: KVM,
@@ -67,7 +70,8 @@ public struct LinuxHostFacts: Equatable, Sendable {
         socketFilter: Bool,
         connector: Bool = true,
         kernelRelease: String?,
-        userNamespaces: UserNamespaces
+        userNamespaces: UserNamespaces,
+        root: Bool = false
     ) {
         self.kvm = kvm
         self.microVMHelper = microVMHelper
@@ -77,6 +81,7 @@ public struct LinuxHostFacts: Equatable, Sendable {
         self.connector = connector
         self.kernelRelease = kernelRelease
         self.userNamespaces = userNamespaces
+        self.root = root
     }
 }
 
@@ -126,7 +131,10 @@ public struct LinuxWallChoice: Equatable, Sendable {
     }
 
     /// Why this machine gets no box.
-    public enum NoWall: Equatable, Sendable {
+    public enum NoWall: Error, Equatable, Sendable, CustomStringConvertible {
+        /// `"\(error)"` prints `summary`, never the case name.
+        public var description: String { summary }
+
         /// `rv-isolation-exec` is missing or did not answer.
         case cageHelperUnavailable
         /// No Landlock, or it is disabled.
@@ -137,6 +145,8 @@ public struct LinuxWallChoice: Equatable, Sendable {
         case noSocketFilter
         /// The connector cannot copy a caged process's sockets.
         case connectorBlocked
+        /// The VM is all root gets.
+        case cageAsRoot
     }
 
     public enum Outcome: Equatable, Sendable {
@@ -186,30 +196,34 @@ public struct LinuxWallChoice: Equatable, Sendable {
             break
         }
         let namespaces = facts.userNamespaces == .available
-        let cage: NoWall?
-        switch facts.landlockABI {
-        case nil:
-            cage = .cageHelperUnavailable
-        case let abi? where abi <= 0:
-            cage = .noLandlock
-        case let abi? where abi < cageFloorABI:
-            cage = .landlockTooOld(abi: abi)
-        case .some where facts.socketFilter == false:
-            cage = .noSocketFilter
-        case .some where facts.connector == false:
-            cage = .connectorBlocked
-        case let abi?:
-            if let microVM { return LinuxWallChoice(outcome: .wall(.firecracker(helper: microVM))) }
+        if let microVM, case .success = kernelFloor(facts) {
+            return LinuxWallChoice(outcome: .wall(.firecracker(helper: microVM)))
+        }
+        switch cage(facts) {
+        case .success(let abi):
             return LinuxWallChoice(
                 outcome: .wall(.agentCage(landlockABI: abi)), passedOver: passedOver,
                 gaps: LinuxAgentCageGap.open(atABI: abi), namespacesAvailable: namespaces)
-        }
-        if namespaceWallBuilt, namespaces {
+        case .failure where namespaceWallBuilt && namespaces:
             return LinuxWallChoice(outcome: .wall(.namespaceWall), passedOver: passedOver, namespacesAvailable: true)
+        case .failure(let reason):
+            return LinuxWallChoice(outcome: .none(reason), passedOver: passedOver, namespacesAvailable: namespaces)
         }
-        // `cage` is set on every path that reaches here.
-        return LinuxWallChoice(
-            outcome: .none(cage ?? .noLandlock), passedOver: passedOver, namespacesAvailable: namespaces)
+    }
+
+    /// The Landlock ABI the agent cage would run under here, whether or not
+    /// the VM could, or why it can't.
+    public static func cage(_ facts: LinuxHostFacts) -> Result<Int, NoWall> {
+        kernelFloor(facts).flatMap { facts.root ? .failure(.cageAsRoot) : .success($0) }
+    }
+
+    /// What both walls need of the kernel.
+    private static func kernelFloor(_ facts: LinuxHostFacts) -> Result<Int, NoWall> {
+        guard let abi = facts.landlockABI else { return .failure(.cageHelperUnavailable) }
+        guard abi > 0 else { return .failure(.noLandlock) }
+        guard abi >= cageFloorABI else { return .failure(.landlockTooOld(abi: abi)) }
+        guard facts.socketFilter else { return .failure(.noSocketFilter) }
+        return facts.connector ? .success(abi) : .failure(.connectorBlocked)
     }
 
     /// Short machine name of the outcome, for `--json`.
@@ -272,6 +286,8 @@ extension LinuxWallChoice.NoWall {
         case .connectorBlocked:
             "this host does not let rv read a caged process's sockets (a container without "
                 + "CAP_SYS_PTRACE, or kernel.yama.ptrace_scope 2 or 3)"
+        case .cageAsRoot:
+            "an agent that runs as root could read root's own files, such as the keys in /etc"
         }
     }
 }

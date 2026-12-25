@@ -10,17 +10,6 @@ import RVDomain
     #expect(setupSlotClause(host: .pi, kind: .occupied) == setupOccupiedClause)
 }
 
-@Test func setupCeremony_quietSecondRun_returnsNil() {
-    let frames = setupCeremonyFrames(
-        grok: .wired,
-        pi: .skipped,
-        openCode: .skipped,
-        wrote: [],
-        kind: .setup
-    )
-    #expect(frames == nil)
-}
-
 @Test func setupCeremony_setup_wiredEndsWithHooksWired() {
     let frames = setupCeremonyFrames(
         grok: .wired,

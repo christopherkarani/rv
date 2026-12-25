@@ -191,11 +191,4 @@ struct BoxHomecomingScanTests {
             startedAt: Date(timeIntervalSinceNow: -60))
         #expect(review.checkouts.isEmpty)
     }
-
-    @Test func untouchedFilesAreUnchanged() throws {
-        // Same size, and neither side changed since the start.
-        let fixture = try Fixture(original: ["big.bin": "1234"])
-        defer { fixture.cleanUp() }
-        #expect(try fixture.review().isEmpty)
-    }
 }

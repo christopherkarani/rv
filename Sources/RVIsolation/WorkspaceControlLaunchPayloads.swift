@@ -8,13 +8,15 @@ import RVDomain
 
 /// Validated `launchRuntime` fields: an absolute command, resolved IO, an
 /// optional hook participant, the resolved resource profile (nil selects
-/// the base fence), and an optional micro-VM backend (nil selects Seatbelt).
+/// the base fence), and an optional micro-VM or agent cage (neither selects
+/// Seatbelt).
 struct LaunchRuntimePayload: Sendable, Equatable {
     var command: IsolatedCommand
     var io: IsolatedIO
     var hook: HookHost?
     var resourceProfile: RuntimeResourceProfile?
     var microVM: MicroVMLaunchOptions? = nil
+    var agentCage = false
     var timeoutSeconds: UInt64? = nil
 
     /// Ordered exactly like the legacy handler: executable, profile, hook,
@@ -45,7 +47,9 @@ struct LaunchRuntimePayload: Sendable, Equatable {
         resourcePolicy: RuntimeResourcePolicy,
         project: String
     ) throws(WorkspaceControlCode) -> LaunchRuntimePayload {
-        guard let executable = fields.executable, executable.hasPrefix("/") else {
+        guard let executable = fields.executable, executable.hasPrefix("/"),
+            fields.agentCage != true || fields.microvm == nil
+        else {
             throw .invalidRequest
         }
         // Explicit selection only: a missing ID always means the base fence.
@@ -72,6 +76,7 @@ struct LaunchRuntimePayload: Sendable, Equatable {
             hook: hook,
             resourceProfile: resourceProfile,
             microVM: fields.microvm,
+            agentCage: fields.agentCage == true,
             timeoutSeconds: fields.timeoutSeconds
         )
     }
@@ -91,10 +96,11 @@ struct EnsureTerminalRuntimePayload: Sendable, Equatable {
     static func parse(
         _ fields: WorkspaceControlRequestPayload.Launch
     ) throws(WorkspaceControlCode) -> EnsureTerminalRuntimePayload {
-        // The reuse shortcut is backend-agnostic; a micro-VM launch must not
-        // silently attach to (or start) a Seatbelt runtime. A reused
-        // runtime keeps its own deadline, so a new one is refused too.
-        guard fields.microvm == nil, fields.timeoutSeconds == nil,
+        // The reuse shortcut is backend-agnostic; a launch in a micro-VM or
+        // the agent cage must not silently attach to (or start) a Seatbelt
+        // runtime. A reused runtime keeps its own deadline, so a new one is
+        // refused too.
+        guard fields.microvm == nil, fields.agentCage != true, fields.timeoutSeconds == nil,
             let executable = fields.executable, executable.hasPrefix("/"),
             let command = IsolatedCommand(
                 executable: executable,

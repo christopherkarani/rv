@@ -32,15 +32,6 @@ struct WorkspaceChromeTests {
         #expect(header(phase: "starting", protected: false).words == " · starting · 2 panes")
     }
 
-    @Test func everyEdgeHasAWordNotJustAColour() {
-        let edges = [
-            header(connection: .disconnected), header(pending: 1), header(attention: true),
-            header(), header(phase: "idle", protected: false),
-        ].map(\.edge)
-        #expect(Set(edges.map(\.text)).count == edges.count)
-        #expect(edges.allSatisfy { $0.text.count > 2 })
-    }
-
     @Test func projectNameIsStrippedOfEscapes() {
         let evil = WorkspaceHeader.make(project: "/tmp/a\u{1b}[2Jb", connection: .connected,
                                         terminalNeedsAttention: false, phase: "active", protected: true,

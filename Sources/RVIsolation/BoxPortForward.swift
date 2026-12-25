@@ -1,7 +1,9 @@
-/// Dev servers in the box, opened on the Mac (plan piece 1.9, run time):
+/// Dev servers in the box, opened on this computer (plan piece 1.9, run time):
 /// a server the agent starts on guest 127.0.0.1 or 0.0.0.0 is found while
 /// the VM runs, the owner is asked once per port per project, and a yes
-/// opens the same port on the Mac's 127.0.0.1 into the guest's.
+/// opens the same port on the Mac's 127.0.0.1 into the guest's. A Mac asks
+/// in a dialog; Linux asks in the terminal of an agent that runs in the box
+/// (``BoxPortPrompt``), which works over SSH too.
 ///
 /// Boot-time `--publish-port` (``BoxRunRequest/publishPorts``) is the
 /// owner's own flag and needs no question. These are ports nobody named, so
@@ -102,6 +104,23 @@ extension BoxVMRecord {
     }
 }
 
+/// What the owner said about one port.
+package enum BoxPortAnswer: UInt16, Equatable, Sendable {
+    /// Nothing: no question was put, or it went unanswered. Opens nothing
+    /// and records nothing.
+    case none
+    case yes
+    case no
+
+    package var allows: Bool? {
+        switch self {
+        case .none: nil
+        case .yes: true
+        case .no: false
+        }
+    }
+}
+
 /// Why a listening box port is not offered to the Mac.
 package enum BoxForwardSkip: Equatable, Sendable {
     /// Below 1024: the Mac side would need privileges rv never takes.
@@ -145,17 +164,29 @@ package enum BoxPortForward {
 
     package static func url(port: Int) -> String { "http://localhost:\(port)" }
 
+    /// What the lines call the computer rv runs on.
+    #if os(macOS)
+    package static let here = "this Mac"
+    #else
+    package static let here = "this computer"
+    #endif
+
     /// The line attached sessions see when a port opens.
-    package static func openedLine(port: Int) -> String {
-        "box port \(port) is open on this Mac: \(url(port: port))"
+    package static func openedLine(port: Int, on here: String = here) -> String {
+        "box port \(port) is open on \(here): \(url(port: port))"
     }
 
-    package static func busyLine(port: Int) -> String {
-        "box port \(port) is serving, but this Mac already uses \(port); not opened"
+    package static func busyLine(port: Int, on here: String = here) -> String {
+        "box port \(port) is serving, but \(here) already uses \(port); not opened"
     }
 
     package static func refusedLine(port: Int) -> String {
         "box port \(port) stays in the box (you said no for this project)"
+    }
+
+    /// A question on a terminal that got no answer.
+    package static func laterLine(port: Int) -> String {
+        "box port \(port) stays in the box; rv asks again the next time this box starts"
     }
 
     /// The question, asked once per port per project. The project name and
@@ -224,6 +255,80 @@ extension String {
         while let first = view.first, set.contains(first) { view.removeFirst() }
         while let last = view.last, set.contains(last) { view.removeLast() }
         return String(view)
+    }
+}
+
+// MARK: - The page
+
+/// What `rv-microvm run` writes to its terminal when a dev server's page
+/// should open: `rv`, which has the person's desktop, reads it there. A
+/// private OSC, as ``BoxSteppedAway``: a terminal that sees one ignores it.
+/// Only the run may write one, so ``Guard`` breaks any the box prints.
+package enum BoxPageMark {
+    static let privateOSC = Array("\u{1B}]6973;".utf8)
+    private static let opening = privateOSC + Array("rv-open-port;".utf8)
+    private static let end: UInt8 = 0x07
+
+    package static func mark(port: Int) -> [UInt8] {
+        opening + Array(String(port).utf8) + [end]
+    }
+
+    /// Finds the marks in what `rv` reads. The bytes themselves go on.
+    package struct Scanner: Sendable {
+        private var matched = 0
+        private var digits: [UInt8] = []
+
+        package init() {}
+
+        /// The ports whose marks end in `chunk`.
+        package mutating func feed(_ chunk: some Sequence<UInt8>) -> [Int] {
+            var ports: [Int] = []
+            for byte in chunk {
+                guard matched == opening.count else {
+                    matched = byte == opening[matched] ? matched + 1 : (byte == opening[0] ? 1 : 0)
+                    continue
+                }
+                if (0x30...0x39).contains(byte), digits.count < 5 {
+                    digits.append(byte)
+                    continue
+                }
+                if byte == end, let port = Int(String(decoding: digits, as: UTF8.self)), BoxPortGrants.isPort(port) {
+                    ports.append(port)
+                }
+                digits = []
+                matched = byte == opening[0] ? 1 : 0
+            }
+            return ports
+        }
+    }
+
+    /// Breaks rv's private marks in what the box prints, also one split
+    /// over several writes: a cancel byte goes in before its last byte, where
+    /// a terminal drops the sequence.
+    package struct Guard: Sendable {
+        private static let cancel: UInt8 = 0x18
+        private var matched = 0
+
+        package init() {}
+
+        package mutating func pass(_ chunk: [UInt8]) -> [UInt8] {
+            var breaks: [Int] = []
+            for (index, byte) in chunk.enumerated() {
+                guard byte == privateOSC[matched] else {
+                    matched = byte == privateOSC[0] ? 1 : 0
+                    continue
+                }
+                matched += 1
+                if matched == privateOSC.count {
+                    breaks.append(index)
+                    matched = 0
+                }
+            }
+            guard breaks.isEmpty == false else { return chunk }
+            var out = chunk
+            for index in breaks.reversed() { out.insert(Self.cancel, at: index) }
+            return out
+        }
     }
 }
 
@@ -341,6 +446,16 @@ package struct BoxPortWatch: Equatable, Sendable {
         else { return [] }
         open.insert(port)
         return [.open(port, browse: BoxPortForward.shouldBrowse(port: port))]
+    }
+
+    /// The open question, while its port still listens. One whose port has
+    /// gone is dropped, and its port asked about again if it comes back: a
+    /// terminal question can wait long for someone to come.
+    package mutating func question() -> Int? {
+        guard let port = pending, listening.contains(port) == false else { return pending }
+        pending = nil
+        asked.remove(port)
+        return nil
     }
 
     /// The Mac port was taken: the box port stays in the box until it

@@ -23,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import secrets
 import select
 import shutil
@@ -140,15 +141,19 @@ class Terminal:
         while wanted not in self.text:
             left = deadline - time.monotonic()
             if left <= 0 or not select.select([self.main], [], [], left)[0]:
-                raise AssertionError("no %r on the terminal, only %r" % (wanted, self.text[-600:]))
+                raise AssertionError("no %r on the terminal, only %r" % (wanted, self.plain()))
             try:
                 got = os.read(self.main, 65536)
             except OSError:
                 got = b""
             if not got:
-                raise AssertionError("the terminal closed before %r: %r" % (wanted, self.text[-600:]))
+                raise AssertionError("the terminal closed before %r: %r" % (wanted, self.plain()))
             self.text += got.decode("utf-8", "replace")
         return self.text
+
+    def plain(self):
+        """The end of what came, without colours and cursor moves."""
+        return re.sub(r"\x1b(\[[0-9;?<>=]*[@-~]|\][^\x07]*\x07|.)", "", self.text)[-3000:]
 
     def rest(self):
         """Reads until the terminal closes; all that came."""

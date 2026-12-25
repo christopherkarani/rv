@@ -172,6 +172,8 @@ struct DescriptorHygieneTests {
             Issue.record("probe must establish seatbelt")
         case .microvm:
             Issue.record("must not establish a micro-VM")
+        case .agentCage:
+            Issue.record("must not establish the agent cage")
         }
     }
 
@@ -532,6 +534,8 @@ private func runProbe(
         Issue.record("probe must establish seatbelt")
     case .microvm:
         Issue.record("must not establish a micro-VM")
+    case .agentCage:
+        Issue.record("must not establish the agent cage")
     }
     let text = try String(contentsOf: reportURL, encoding: .utf8)
     return try parseProbeReport(text, run: run)

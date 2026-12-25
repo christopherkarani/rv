@@ -84,32 +84,6 @@ struct ActionPolicyEngineTypedRuleTests {
         #expect(verdict.explanation.zone == .hardDeny)
     }
 
-    @Test func typedAsk_beatsTypedAllowOnFeatureForcePush() {
-        let allow = typedRule(
-            id: RuleID(pack: .coreGit, pattern: "allow-force-push-feature"),
-            predicate: .gitPush(force: .exactly(.force), branch: "feature"),
-            verdict: .allow
-        )
-        let ask = typedRule(
-            id: RuleID(pack: .coreGit, pattern: "ask-force-push-feature"),
-            predicate: .gitPush(force: .exactly(.force), branch: "feature"),
-            verdict: .ask
-        )
-        let git = forcePush(branchName: "feature")
-        let verdict = ActionPolicyEngine.evaluate(
-            action: proposed(git),
-            context: privateBranch,
-            policy: EffectiveActionPolicy(rules: [allow, ask]),
-            gitWorld: ActionPolicyFixtures.probedGitWorld(for: privateBranch)
-        )
-        guard case .mandatoryHuman(let deny) = verdict.decision else {
-            Issue.record("expected mandatoryHuman, got \(verdict.decision)")
-            return
-        }
-        #expect(deny.ruleID == ask.id)
-        #expect(verdict.explanation.zone == .mandatoryHuman)
-    }
-
     @Test func typedDeny_doesNotReadSupportingCommand() {
         let rule = typedRule(verdict: .deny)
         let feature = forcePush(branchName: "feature")

@@ -85,7 +85,7 @@ enum WorkspaceHostSelfEnd {
     /// them: whoever started it attaches once it runs, and its VM can take
     /// longer to come up than ``leftGrace``.
     static func left(among facts: [WorkspaceRuntimeFact]) -> [UUID] {
-        facts.filter { $0.running && $0.backend == .microvm && $0.established && $0.subscribed == false }.map(\.id)
+        facts.filter { $0.running && $0.backend != .seatbelt && $0.established && $0.subscribed == false }.map(\.id)
     }
 
     static func watch(_ server: WorkspaceHostServer) {

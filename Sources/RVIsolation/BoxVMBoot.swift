@@ -495,6 +495,8 @@ package struct BoxTerminalModes: Equatable, Sendable {
         }
     }
 
+    package var alternate: Bool { on.isDisjoint(with: Self.alternateScreens) == false }
+
     /// Turns every tracked mode that is on off, the alternate screen last.
     package var leaving: [UInt8] {
         var text = keyboard == nil ? "" : "\u{1B}[<u"
@@ -610,11 +612,13 @@ package struct BoxAttachRequest: Codable, Equatable, Sendable {
     /// Linux: rv's masked copy of the project, sent into the box when this
     /// run boots it. A Mac shares it with the VM at the project's own path.
     package var source: String?
+    /// The run can put a port question to its person (``BoxAttachFrame/askPort(_:)``).
+    package var asksPorts: Bool?
 
     package init(
         project: String, image: String, agent: String, command: [String], environment: [String], terminal: Bool,
         terminalEnvironment: [String] = [], relayPorts: [Int], publishPorts: [Int], homeStage: String? = nil,
-        gatewayPort: Int? = nil, source: String? = nil
+        gatewayPort: Int? = nil, source: String? = nil, asksPorts: Bool? = nil
     ) {
         self.project = project
         self.image = image
@@ -628,6 +632,7 @@ package struct BoxAttachRequest: Codable, Equatable, Sendable {
         self.homeStage = homeStage
         self.gatewayPort = gatewayPort
         self.source = source
+        self.asksPorts = asksPorts
     }
 }
 
@@ -664,6 +669,12 @@ package enum BoxAttachFrame: Equatable, Sendable {
     /// holder -> run: guest output.
     case stdout([UInt8])
     case stderr([UInt8])
+    /// holder -> run: ask the person whether this box port may open here.
+    case askPort(UInt16)
+    /// run -> holder: what they said.
+    case portAnswer(UInt16, BoxPortAnswer)
+    /// holder -> run: the port they said yes to is open; show its page.
+    case showPage(UInt16)
 
     package static let maxPayload = 1 << 20
 
@@ -684,6 +695,9 @@ package enum BoxAttachFrame: Equatable, Sendable {
         case .stdout: 13
         case .stderr: 14
         case .proceed: 15
+        case .askPort: 16
+        case .portAnswer: 17
+        case .showPage: 18
         }
     }
 
@@ -697,6 +711,10 @@ package enum BoxAttachFrame: Equatable, Sendable {
             payload = Self.bigEndian(UInt32(bitPattern: value))
         case .resize(let columns, let rows):
             payload = Self.bigEndian(UInt32(columns) << 16 | UInt32(rows))
+        case .askPort(let port), .showPage(let port):
+            payload = Self.bigEndian(UInt32(port))
+        case .portAnswer(let port, let answer):
+            payload = Self.bigEndian(UInt32(port) << 16 | UInt32(answer.rawValue))
         case .started, .proceed, .reattached, .detach, .detached, .stdinClosed:
             payload = []
         }
@@ -772,6 +790,12 @@ package enum BoxAttachFrame: Equatable, Sendable {
             case 13: frame = .stdout(payload)
             case 14: frame = .stderr(payload)
             case 15: frame = payload.isEmpty ? .proceed : nil
+            case 16: frame = word.flatMap(UInt16.init(exactly:)).map { .askPort($0) }
+            case 17:
+                frame = word.flatMap { word in
+                    BoxPortAnswer(rawValue: UInt16(word & 0xffff)).map { .portAnswer(UInt16(word >> 16), $0) }
+                }
+            case 18: frame = word.flatMap(UInt16.init(exactly:)).map { .showPage($0) }
             default: return .failure(.unknownType(type))
             }
             guard let frame else { return .failure(.badLength(type: type, length: length)) }

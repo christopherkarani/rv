@@ -23,6 +23,7 @@ Current boundary and policy:
 - [Runtime adversarial test inventory](security/adversarial-inventory.md)
 - [Linux kernel e2e](security/linux-kernel-e2e.md)
 - [The Linux box under Firecracker](security/linux-firecracker.md)
+- [The lighter box on Linux](security/linux-lighter-box.md), without KVM
 - [MCP approvals key custodian on Linux](security/mcp-linux-custodian.md)
 - [MCP server sandbox on Linux](security/mcp-linux-sandbox.md)
 - [Test owner presence](security/test-owner-presence.md) (test builds only)

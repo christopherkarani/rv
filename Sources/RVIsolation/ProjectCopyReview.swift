@@ -137,7 +137,7 @@ struct ProjectCopyReview {
             }
             return change(relative, .bothKept, saved: live)
         case .kindChanged, .inodeChanged, .unexpectedNameInRemovedDirectory, .caseCollision, .unsupportedFileType,
-            .projectMoved:
+            .projectMoved, .programsLeft:
             return change(relative, .kindChanged, saved: live)
         }
     }

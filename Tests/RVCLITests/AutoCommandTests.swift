@@ -43,12 +43,6 @@ struct AutoCommandTests {
 
     // MARK: Command
 
-    @Test func registeredWithHelpTopic() {
-        let names = RV.configuration.subcommands.map { $0.configuration.commandName }
-        #expect(names.contains("auto"))
-        #expect(HelpDispatch.topic(arguments: ["auto", "--help"]) == .auto)
-    }
-
     @Test(arguments: ["maybe", "ON", "shadow", "live", "1"])
     func onlyOnOrOff(_ word: String) {
         #expect(throws: (any Error).self) { _ = try AutoCommand.parse([word]) }

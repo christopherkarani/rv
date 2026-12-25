@@ -27,12 +27,6 @@ struct ObserveCommandTests {
         }
     }
 
-    @Test func registeredWithHelpTopic() {
-        let names = RV.configuration.subcommands.map { $0.configuration.commandName }
-        #expect(names.contains("observe"))
-        #expect(HelpDispatch.topic(arguments: ["observe", "--help"]) == .observe)
-    }
-
     @Test(arguments: ["maybe", "ON", "all", "1"])
     func onlyOnOrOff(_ word: String) {
         #expect(throws: (any Error).self) { _ = try ObserveCommand.parse([word]) }

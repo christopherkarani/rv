@@ -33,7 +33,17 @@
  *             `kill`, `tkill`, `tgkill`, `rt_sigqueueinfo`,
  *             `rt_tgsigqueueinfo` and `pidfd_send_signal` are handed to
  *             the connector, which lets through only those aimed at the
- *             cage's own processes
+ *             cage's own processes. So is `fcntl` with F_SETOWN, which
+ *             names the process a descriptor's signals (F_SETSIG: any)
+ *             go to; F_SETOWN_EX and the `ioctl`s that do the same name
+ *             it in memory, and are refused
+ *   terminals  in the agent cage, `open` and `openat` with O_RDWR and
+ *             O_NOCTTY, as a program opens the other end of a terminal it
+ *             made: the connector opens it when it is one of the cage's
+ *             (box_cage.c), and hands every other path to the kernel
+ *   files     in a box (--box), the calls that change a file's mode or
+ *             times, or watch a folder, are handed to the connector:
+ *             Landlock covers none of them (box_cage.c)
  *   Firecracker  (--vsock SOCKET) Unix stream and sequenced-packet
  *             sockets on every kernel, and no other: its `bind` and
  *             `connect` are handed to the connector, which knows the few
@@ -91,6 +101,18 @@
 #ifndef SYS_clone3
 #define SYS_clone3 435
 #endif
+#ifndef SYS_fchmodat2
+#define SYS_fchmodat2 452
+#endif
+#ifndef F_SETOWN_EX
+#define F_SETOWN_EX 15
+#endif
+#ifndef FIOSETOWN
+#define FIOSETOWN 0x8901
+#endif
+#ifndef SIOCSPGRP
+#define SIOCSPGRP 0x8902
+#endif
 #ifndef SECCOMP_GET_ACTION_AVAIL
 #define SECCOMP_GET_ACTION_AVAIL 2
 #endif
@@ -102,6 +124,7 @@
 #define RV_SECCOMP_DENY (SECCOMP_RET_ERRNO | EACCES)
 #define RV_SECCOMP_FOREIGN SECCOMP_RET_KILL_PROCESS
 #define RV_SECCOMP_UNSUPPORTED (SECCOMP_RET_ERRNO | ENOSYS)
+#define RV_SECCOMP_NOT_PERMITTED (SECCOMP_RET_ERRNO | EPERM)
 
 /* The low 32 bits of system call argument `n`: what the kernel reads of
  * an `int` or `unsigned int` argument. Both architectures are
@@ -109,6 +132,10 @@
 #define RV_SECCOMP_ARG(n) (offsetof(struct seccomp_data, args) + 8 * (n))
 
 #define RV_LOAD(offset) BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (offset))
+/* How a program opens a terminal that is not to become its own. The first
+ * part is O_ACCMODE, which has a further bit in some libraries. */
+#define RV_OPEN_TERMINAL_BITS (3 | O_NOCTTY)
+#define RV_OPEN_TERMINAL (O_RDWR | O_NOCTTY)
 #define RV_IF_EQUAL(value, then, otherwise) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (value), (then), (otherwise))
 #define RV_RETURN(verdict) BPF_STMT(BPF_RET | BPF_K, (verdict))
 
@@ -121,13 +148,18 @@
  * (only with `loopback_listen` or `vsock`): the connector judges each
  * signal the cage sends. `vsock` (never with `inet_allowed` or
  * `unix_allowed`): the cage is Firecracker's, and the connector carries
- * out its `bind` and `connect`. 0, or -1 with errno set. */
-static int rv_socket_filter_install(
-    int inet_allowed, int unix_allowed, int loopback_listen, int mediate_signals, int vsock, int *listener) {
+ * out its `bind` and `connect`. `files` (only with `loopback_listen`):
+ * the cage is a box, and the connector carries out its changes of modes
+ * and times and its watches. 0, or -1 with errno set. */
+static int rv_socket_filter_install(int inet_allowed, int unix_allowed, int loopback_listen, int mediate_signals,
+    int vsock, int files, int *listener) {
     const int serves = inet_allowed && loopback_listen;
     const int connector = inet_allowed || vsock;
     const unsigned int signalling =
         (serves || vsock) && mediate_signals ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
+    const unsigned int naming = signalling == SECCOMP_RET_USER_NOTIF ? RV_SECCOMP_NOT_PERMITTED : RV_SECCOMP_ALLOW;
+    const unsigned int opening = serves ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
+    const unsigned int filing = serves && files ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
     const unsigned int inet = inet_allowed ? RV_SECCOMP_ALLOW : RV_SECCOMP_DENY;
     const unsigned int local = unix_allowed ? RV_SECCOMP_ALLOW : RV_SECCOMP_DENY;
     const unsigned int listening =
@@ -161,6 +193,44 @@ static int rv_socket_filter_install(
         RV_IF_EQUAL(SYS_rt_tgsigqueueinfo, 1, 0),
         RV_IF_EQUAL(SYS_pidfd_send_signal, 0, 1),
         RV_RETURN(signalling),
+        /* fcntl(fd, command, ...) */
+        RV_IF_EQUAL(SYS_fcntl, 0, 6),
+        RV_LOAD(RV_SECCOMP_ARG(1)),
+        RV_IF_EQUAL(F_SETOWN, 0, 1),
+        RV_RETURN(signalling),
+        RV_IF_EQUAL(F_SETOWN_EX, 0, 1),
+        RV_RETURN(naming),
+        RV_RETURN(RV_SECCOMP_ALLOW),
+        /* ioctl(fd, request, ...) */
+        RV_IF_EQUAL(SYS_ioctl, 0, 5),
+        RV_LOAD(RV_SECCOMP_ARG(1)),
+        RV_IF_EQUAL(FIOSETOWN, 1, 0),
+        RV_IF_EQUAL(SIOCSPGRP, 0, 1),
+        RV_RETURN(naming),
+        RV_RETURN(RV_SECCOMP_ALLOW),
+
+        /* open(path, flags, ...), openat(folder, path, flags, ...) */
+#if defined(__x86_64__)
+        RV_IF_EQUAL(SYS_open, 0, 2),
+        RV_LOAD(RV_SECCOMP_ARG(1)),
+        BPF_STMT(BPF_JMP | BPF_JA, 2),
+#endif
+        RV_IF_EQUAL(SYS_openat, 0, 5),
+        RV_LOAD(RV_SECCOMP_ARG(2)),
+        BPF_STMT(BPF_ALU | BPF_AND | BPF_K, RV_OPEN_TERMINAL_BITS),
+        RV_IF_EQUAL(RV_OPEN_TERMINAL, 0, 1),
+        RV_RETURN(opening),
+        RV_RETURN(RV_SECCOMP_ALLOW),
+
+#if defined(__x86_64__)
+        RV_IF_EQUAL(SYS_chmod, 5, 0),
+#endif
+        RV_IF_EQUAL(SYS_fchmod, 4, 0),
+        RV_IF_EQUAL(SYS_fchmodat, 3, 0),
+        RV_IF_EQUAL(SYS_fchmodat2, 2, 0),
+        RV_IF_EQUAL(SYS_utimensat, 1, 0),
+        RV_IF_EQUAL(SYS_inotify_add_watch, 0, 1),
+        RV_RETURN(filing),
 
         RV_IF_EQUAL(SYS_clone3, 0, 1),
         RV_RETURN(vsock ? RV_SECCOMP_UNSUPPORTED : RV_SECCOMP_ALLOW),
@@ -274,13 +344,14 @@ static int rv_socket_filter_available(void) {
 
 #else
 
-static int rv_socket_filter_install(
-    int inet_allowed, int unix_allowed, int loopback_listen, int mediate_signals, int vsock, int *listener) {
+static int rv_socket_filter_install(int inet_allowed, int unix_allowed, int loopback_listen, int mediate_signals,
+    int vsock, int files, int *listener) {
     (void)inet_allowed;
     (void)unix_allowed;
     (void)loopback_listen;
     (void)mediate_signals;
     (void)vsock;
+    (void)files;
     (void)listener;
     return -1;
 }

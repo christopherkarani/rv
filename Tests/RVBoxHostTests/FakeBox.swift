@@ -25,7 +25,7 @@ final class FakeMachine: BoxGuestMachine {
 
     private let state = Mutex(State())
 
-    init(options: BoxHoldOptions, request: BoxAttachRequest) throws {
+    init(options: BoxHoldOptions, request: BoxAttachRequest, guestPorts: String?) throws {
         project = options.project
         let box = try #require(try BoxRunRequest.validate(
             project: options.project, id: options.id.rawValue, agent: request.agent,
@@ -33,10 +33,10 @@ final class FakeMachine: BoxGuestMachine {
         plan = try BoxVMBoot.plan(
             request: box, layout: options.boxLayout, home: "/home/rv", user: "rv", seeded: true, treeBytes: 0,
             servicePorts: request.relayPorts, grants: BoxPortGrants())
-        // Nothing listens there: the forwarder finds no ports and asks nothing.
+        // By default nothing listens there: the forwarder finds no ports and asks nothing.
         ports = BoxPortForwarder.start(
-            hostSocket: "\(options.layout.root.path)/no-such.sock", project: project, layout: options.boxLayout,
-            reserved: [])
+            hostSocket: guestPorts ?? "\(options.layout.root.path)/no-such.sock", project: project,
+            layout: options.boxLayout, reserved: [], asksAtTerminal: true)
     }
 
     var events: [String] { state.withLock { $0.events } }
@@ -127,7 +127,8 @@ final class FakeHost: Sendable {
     let done = OneShot()
     private let machines: FakeMachines
 
-    init() throws {
+    /// `guestPorts`: the socket of a ``FakeGuestPorts``.
+    init(guestPorts: String? = nil) throws {
         signal(SIGPIPE, SIG_IGN)
         root = FileManager.default.temporaryDirectory.appendingPathComponent("rv-holder-\(UUID().uuidString)").path
         let id = try #require(BoxProjectID(String(repeating: "ab", count: 16)))
@@ -138,7 +139,7 @@ final class FakeHost: Sendable {
             atPath: options.boxLayout.directory, withIntermediateDirectories: true)
         let machines = FakeMachines()
         holder = BoxHolder(options: options, done: done) { options, request, _, _ in
-            try machines.boot(options, request)
+            try machines.boot(options, request, guestPorts)
         }
         self.machines = machines
         holder.activity.onWake { [holder] in Task { await holder.wake() } }
@@ -151,12 +152,13 @@ final class FakeHost: Sendable {
     }
 
     func request(
-        _ agent: String, relayPorts: [Int] = [41000], terminal: Bool = true, homeStage: String? = nil
+        _ agent: String, relayPorts: [Int] = [41000], terminal: Bool = true, homeStage: String? = nil,
+        asksPorts: Bool? = nil
     ) -> BoxAttachRequest {
         BoxAttachRequest(
             project: options.project, image: options.image, agent: agent, command: ["/usr/local/bin/\(agent)"],
             environment: ["TOKEN=stand-in"], terminal: terminal, relayPorts: relayPorts, publishPorts: [],
-            homeStage: homeStage)
+            homeStage: homeStage, asksPorts: asksPorts)
     }
 
     func attach() throws -> FakeRun { try FakeRun(holder: holder) }
@@ -168,8 +170,8 @@ final class FakeMachines: Sendable {
     private let booted = Mutex<[FakeMachine]>([])
     var all: [FakeMachine] { booted.withLock { $0 } }
 
-    func boot(_ options: BoxHoldOptions, _ request: BoxAttachRequest) throws -> FakeMachine {
-        let machine = try FakeMachine(options: options, request: request)
+    func boot(_ options: BoxHoldOptions, _ request: BoxAttachRequest, _ guestPorts: String?) throws -> FakeMachine {
+        let machine = try FakeMachine(options: options, request: request, guestPorts: guestPorts)
         booted.withLock { $0.append(machine) }
         return machine
     }

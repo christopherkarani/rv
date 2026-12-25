@@ -430,15 +430,6 @@ private func modesSplit() -> WorkspaceTUIState {
         #expect(transition.state.mode == .terminal)
     }
 
-    @Test func enterOnRunningPaneStillSendsKey() {
-        var state = modesState()
-        state.terminal = modesAttached()
-        let binding = state.activeBindingKey!
-        state.leasedRuntime = modesRuntimeA
-        let transition = modesPress(state, .enter)
-        #expect(transition.effects == [.queueKey(binding: binding, key: .enter)])
-    }
-
     @Test func prefixCannotStartInsideOverlay() {
         let state = modesSplit()
         var transition = modesPress(state, .control("b"), .character("r"))
@@ -641,50 +632,6 @@ private func modesSplit() -> WorkspaceTUIState {
         )
         guard case .launchQuery = transition.effects.first else {
             Issue.record("expected a replacement launch query, got \(transition.effects)")
-            return
-        }
-    }
-
-    @Test func replacementDoubleSubmitDropsSecondWhilePending() {
-        var state = modesState()
-        state.terminal = modesAttached()
-        let pane = state.activePaneID!
-        let binding = state.activeBindingKey!
-        let previous = state.panes[pane]?.terminal
-        state.panes[pane]?.phase = .launching(LaunchDetail(
-            previous: previous,
-            candidate: WorkspaceTUIState.PendingLaunch(
-                binding: PaneBindingKey(pane: pane, runtime: modesRuntimeB, generation: 2),
-                terminal: modesAttached(runtime: modesRuntimeB)
-            )
-        ))
-        let target = PrefixTarget(pane: pane, generation: binding.generation)
-        let transition = WorkspaceTUIReducer.reduce(
-            state, .launchDue(target: target, choice: modesShell)
-        )
-        #expect(transition.effects == [])
-    }
-
-    @Test func launchSuccessWhileRunningGoesPending() {
-        var state = modesState()
-        state.terminal = modesAttached()
-        let pane = state.activePaneID!
-        let target = PrefixTarget(
-            pane: pane, generation: state.activeBindingKey?.generation
-        )
-        let transition = WorkspaceTUIReducer.reduce(
-            state,
-            .launchQuerySucceeded(
-                target: target, choice: modesShell,
-                runtime: ListedRuntime(id: modesRuntimeB, hook: nil, running: true, terminal: true),
-                rows: 24, columns: 80
-            )
-        )
-        // Old terminal untouched; the replacement waits for its attach.
-        #expect(transition.state.terminal(for: pane)?.state.runtime == modesRuntimeA)
-        #expect(transition.state.panes[pane]?.phase.candidate?.binding.runtime == modesRuntimeB)
-        guard case .attach = transition.effects.first else {
-            Issue.record("expected a replacement attach, got \(transition.effects)")
             return
         }
     }

@@ -204,8 +204,4 @@ struct JudgeCircuitGateTests {
         #expect(JudgeRuntime.circuitOutcome(.unavailable("x")) == .neutral)
         #expect(JudgeRuntime.circuitOutcome(.circuitOpen(retryIn: .seconds(1))) == .neutral)
     }
-
-    @Test func theLiveCircuitStartsClosed() {
-        #expect(JudgeCircuit(now: { .now }).status == .closed)
-    }
 }

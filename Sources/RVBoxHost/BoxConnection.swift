@@ -225,6 +225,9 @@ final class BoxConnection: Sendable {
                     Task { await holder.detach(self) }
                 case .proceed:
                     proceed()
+                case .portAnswer(let port, let answer):
+                    holder.activity.touch()
+                    Task { await holder.portAnswered(port, answer, from: self) }
                 default:
                     break reading
                 }

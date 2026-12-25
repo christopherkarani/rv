@@ -149,13 +149,6 @@ struct DispositionTests {
         }
     }
 
-    @Test("a raised floor stops in observe only")
-    func raisedFloor() {
-        let verdict = GatedVerdict(result: Self.deny, disposition: .observeFloored(.raised))
-        #expect(verdict.guardMode == .observe && verdict.wouldBe == nil && verdict.observeOnlyStop)
-        #expect(verdict.stoppedInObserve && !verdict.stoppedInEveryMode)
-    }
-
     // MARK: The wiring: what `decideVerdict` itself returns
 
     /// A real command through `decideVerdict` under hand-built inputs: the

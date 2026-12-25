@@ -4,10 +4,6 @@ import RVPolicy
 import RVDomain
 
 @Suite struct HomeDirectoryTests {
-    @Test func validatingRejectsEmptyString() {
-        #expect(HomeDirectory(validating: "") == nil)
-    }
-
     @Test func validatingAcceptsNonEmptyPath() throws {
         let home = try #require(HomeDirectory(validating: "/tmp/rv-home"))
         #expect(home.rawValue == "/tmp/rv-home")

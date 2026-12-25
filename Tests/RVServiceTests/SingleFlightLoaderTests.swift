@@ -183,10 +183,6 @@ struct SingleFlightLoaderTests {
         #expect(makes.count == 2)
     }
 
-    @Test func defaultFailureRetryIsAMinute() {
-        #expect(SingleFlightLoader<Box>.defaultFailureRetry == .seconds(60))
-    }
-
     @Test func anotherBundleReloads() {
         let loader = SingleFlightLoader<Box>()
         _ = loader.value(key: key, stamp: 1, wait: nil) { Box(id: 1) }

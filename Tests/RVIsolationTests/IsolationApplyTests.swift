@@ -768,22 +768,6 @@ struct IsolationApplyTests {
         }
     }
 
-    @Test func isolationBackendFamily_hasExactlyNoneSeatbeltAndLandlock() {
-        let families: [IsolationBackendFamily] = [.none, .seatbelt, .landlock]
-        for family in families {
-            switch family {
-            case .none:
-                break
-            case .seatbelt:
-                break
-            case .landlock:
-                break
-            case .microvm:
-                Issue.record("must not establish a micro-VM")
-            }
-        }
-    }
-
     @Test func isolatedCommand_rejectsEmptyAndRelativeExecutable() {
         #expect(IsolatedCommand(executable: "") == nil)
         #expect(IsolatedCommand(executable: "touch") == nil)
@@ -1175,6 +1159,8 @@ struct IsolationApplyTests {
                     Issue.record("contained \(label) must establish seatbelt")
                 case .microvm:
                     Issue.record("must not establish a micro-VM")
+                case .agentCage:
+                    Issue.record("must not establish the agent cage")
                 }
             case .failure(let error):
                 Issue.record("contained \(label) must run, got \(error)")
@@ -1361,6 +1347,9 @@ private func probeLine(
         case .microvm:
             established = "microvm"
             family = "microvm"
+        case .agentCage:
+            established = "agent-cage"
+            family = "agent-cage"
         }
         return
             "requested=\(requestedLabel) established=\(established) family=\(family) exit=\(run.exitStatus) error=none"

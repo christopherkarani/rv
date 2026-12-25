@@ -240,6 +240,11 @@ int main(int argc, char **argv) {
     if (strcmp(op, "kill-parent") == 0) {
         return kill(getppid(), 0) == 0 ? 0 : FAILED("kill");
     }
+    if (strcmp(op, "descriptor-owner") == 0) {
+        /* The process the kernel signals when the socket can be read. */
+        int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        return fd >= 0 && fcntl(fd, F_SETOWN, atoi(a)) == 0 ? 0 : FAILED("fcntl");
+    }
     if (strcmp(op, "kick") == 0) {
         /* A thread of its own, as Firecracker stops a vCPU. */
         signal(SIGUSR1, SIG_IGN);
