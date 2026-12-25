@@ -30,6 +30,7 @@ public enum LinuxHostProbe {
         /// Whether a caged `/bin/true` with a connector ran (the
         /// connector's own check passed).
         public var connectorRuns: @Sendable () -> Bool = { true }
+        public var runsAsRoot: @Sendable () -> Bool = { false }
     }
 
     public static func facts(_ reads: Reads) -> LinuxHostFacts {
@@ -48,7 +49,8 @@ public enum LinuxHostProbe {
                 maxUserNamespaces: reads.file("/proc/sys/user/max_user_namespaces"),
                 unprivilegedClone: reads.file("/proc/sys/kernel/unprivileged_userns_clone"),
                 appArmorRestrict: reads.file("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
-            )
+            ),
+            root: reads.runsAsRoot()
         )
     }
 
@@ -127,7 +129,8 @@ extension LinuxHostProbe.Reads {
                 let outcome = BoundedProcess.run(
                     helper, arguments, environment: [:], timeout: 10, workingDirectory: "/")
                 return outcome?.status == 0
-            }
+            },
+            runsAsRoot: { geteuid() == 0 }
         )
     }
 }

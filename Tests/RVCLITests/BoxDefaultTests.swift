@@ -146,7 +146,10 @@ struct BoxDefaultTests {
         #expect(capture.stdout == "  ✓ Boxed by default is already off.\n")
     }
 
-    @Test func whereBoxesCantRunItWontTurnOn() async throws {
+    @Test(arguments: [
+        (false, "✕ Boxes run on macOS only today"), (true, "✕ There is nothing to turn on here: on Linux"),
+    ])
+    func whereBoxesCantRunItWontTurnOn(agentsBoxed: Bool, refusal: String) async throws {
         let home = try isolatedHome()
         let capture = CLIOutputCapture()
         try await withCLIProcess(
@@ -154,10 +157,10 @@ struct BoxDefaultTests {
             ownerAuthOutcome: .authenticated, output: capture
         ) {
             await #expect(throws: ExitCode(1)) {
-                try await BoxDefaultFlow.run(.turn(on: true), supportsBoxes: false)
+                try await BoxDefaultFlow.run(.turn(on: true), supportsBoxes: false, agentsBoxed: agentsBoxed)
             }
         }
-        #expect(capture.stderr.hasPrefix("✕ Boxes run on macOS only today"))
+        #expect(capture.stderr.hasPrefix(refusal))
         #expect(BoxDefaultSetting.isOn(home: home) == false)
     }
 
@@ -171,7 +174,7 @@ struct BoxDefaultTests {
             ownerAuthOutcome: .authenticated, output: capture
         ) {
             await #expect(throws: ExitCode(1)) {
-                try await BoxDefaultFlow.run(.turn(on: true), supportsBoxes: false)
+                try await BoxDefaultFlow.run(.turn(on: true), supportsBoxes: false, agentsBoxed: false)
             }
         }
         #expect(capture.stderr.hasPrefix("✕ Boxes run on macOS only today"))

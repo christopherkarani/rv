@@ -136,6 +136,9 @@ public struct DoctorRobotPayload: Equatable, Sendable, Encodable {
         public var hiddenFolders: [String]?
         /// Folders rv set aside for a box that is gone; omitted when none.
         public var parkedFolders: [String]?
+        /// Linux: copies with a box's work that may not be in its project;
+        /// omitted when none.
+        public var keptCopies: [String]?
 
         enum CodingKeys: String, CodingKey {
             case applicable
@@ -144,6 +147,7 @@ public struct DoctorRobotPayload: Equatable, Sendable, Encodable {
             case unattachedImageFiles = "unattached_image_files"
             case hiddenFolders = "hidden_folders"
             case parkedFolders = "parked_folders"
+            case keptCopies = "kept_copies"
         }
     }
 
@@ -486,7 +490,8 @@ private func doctorRobotLeftovers(_ view: DoctorLeftoversView) -> DoctorRobotPay
             strandedImages: summary.strandedImages,
             unattachedImageFiles: summary.unattachedImageFiles,
             hiddenFolders: summary.hiddenFolders.isEmpty ? nil : summary.hiddenFolders,
-            parkedFolders: summary.parked.isEmpty ? nil : summary.parked.map(\.path)
+            parkedFolders: summary.parked.isEmpty ? nil : summary.parked.map(\.path),
+            keptCopies: summary.copies.flatMap { $0.isEmpty ? nil : $0.map(\.path) }
         )
     }
 }

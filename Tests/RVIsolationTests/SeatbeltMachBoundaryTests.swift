@@ -347,6 +347,8 @@ struct SeatbeltMachBoundaryTests {
             Issue.record("hardened contained run must establish seatbelt")
         case .microvm:
             Issue.record("must not establish a micro-VM")
+        case .agentCage:
+            Issue.record("must not establish the agent cage")
         }
     }
 

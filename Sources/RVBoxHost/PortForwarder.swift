@@ -7,15 +7,17 @@ import Foundation
 import RVMicroVMCore
 import Synchronization
 
-/// Dev servers in the box, opened on the Mac (``BoxPortWatch``): the
+/// Dev servers in the box, opened on this computer (``BoxPortWatch``): the
 /// holder asks the guest relay's `fwd=` socket which ports are listening
 /// (every second while the box is busy, every ``quietPollSeconds`` once
-/// it has been quiet a while, and not at all while it rests), asks the owner once per new port (a dialog, since the agent
-/// owns the terminal), remembers the answer in `vm.json`, and binds the
-/// Mac's 127.0.0.1:<port> for a yes. Each accepted connection opens a new
-/// `fwd=` connection whose first line names the port.
+/// it has been quiet a while, and not at all while it rests), has the owner
+/// asked once per new port (on a Mac in a dialog, since the agent owns the
+/// terminal; on Linux ``BoxHolder`` borrows an agent's terminal for it),
+/// remembers the answer in `vm.json`, and binds 127.0.0.1:<port> here for a
+/// yes. Each accepted connection opens a new `fwd=` connection whose first
+/// line names the port.
 ///
-/// Fail closed: a dialog that fails, times out or prints anything but yes
+/// Fail closed: a question that fails, times out or gets anything but yes
 /// or no opens nothing and records nothing; a `list` that fails or is cut
 /// is read as what arrived (a port seen nowhere is never opened).
 package final class BoxPortForwarder: Sendable {
@@ -24,6 +26,7 @@ package final class BoxPortForwarder: Sendable {
         var grants: BoxPortGrants
         var listeners: [Int: (fd: Int32, stop: ListenerStop)] = [:]
         var note: (@Sendable (String) -> Void)?
+        var onQuestion: (@Sendable () -> Void)?
     }
 
     /// Busy: something happened in the box this recently.
@@ -39,6 +42,7 @@ package final class BoxPortForwarder: Sendable {
     private let stopped = Atomic<Bool>(false)
     private let budget = BridgeBudget()
     private let activity: BoxActivity?
+    private let asksAtTerminal: Bool
     /// Set while the VM rests: a paused guest answers nothing.
     private let resting = Atomic<Bool>(false)
     /// Ends the poll's sleep early: on stop, and on waking from a rest.
@@ -46,23 +50,27 @@ package final class BoxPortForwarder: Sendable {
 
     private init(
         hostSocket: String, projectName: String, layout: BoxProjectVMLayout, reserved: Set<Int>,
-        grants: BoxPortGrants, activity: BoxActivity?
+        grants: BoxPortGrants, activity: BoxActivity?, asksAtTerminal: Bool
     ) {
         self.hostSocket = hostSocket
         self.projectName = projectName
         self.layout = layout
         self.activity = activity
+        self.asksAtTerminal = asksAtTerminal
         self.state = Mutex(State(watch: BoxPortWatch(reserved: reserved), grants: grants))
     }
 
     /// `reserved`: rv's relayed ports and the ports published at boot.
+    /// `asksAtTerminal`: a question waits for someone to put it
+    /// (``onQuestion(_:)``) instead of opening the Mac's dialog.
     package static func start(
         hostSocket: String, project: String, layout: BoxProjectVMLayout, reserved: Set<Int>,
-        activity: BoxActivity? = nil
+        activity: BoxActivity? = nil, asksAtTerminal: Bool = false
     ) -> BoxPortForwarder {
         let forwarder = BoxPortForwarder(
             hostSocket: hostSocket, projectName: (project as NSString).lastPathComponent, layout: layout,
-            reserved: reserved, grants: BoxVMRecordFile.read(layout).forwardGrants, activity: activity)
+            reserved: reserved, grants: BoxVMRecordFile.read(layout).forwardGrants, activity: activity,
+            asksAtTerminal: asksAtTerminal)
         Thread.detachNewThread { [forwarder] in forwarder.pollLoop() }
         return forwarder
     }
@@ -151,9 +159,13 @@ package final class BoxPortForwarder: Sendable {
         for action in actions {
             switch action {
             case .ask(let port):
-                Thread.detachNewThread { [self] in ask(port) }
-            case .open(let port, let browse):
-                open(port, browse: browse)
+                if asksAtTerminal {
+                    state.withLock { $0.onQuestion }?()
+                } else {
+                    Thread.detachNewThread { [self] in askInDialog(port) }
+                }
+            case .open(let port, _):
+                open(port)
             case .close(let port):
                 state.withLock { $0.listeners.removeValue(forKey: port) }?.stop.fire()
             case .note(let line):
@@ -168,17 +180,43 @@ package final class BoxPortForwarder: Sendable {
 
     // MARK: The question
 
-    private func ask(_ port: Int) {
-        let yes = Self.dialog(projectName: projectName, port: port)
-        if let yes {
+    /// `ask` hears when there is a ``question()`` to put, one that came
+    /// before it too.
+    package func onQuestion(_ ask: @escaping @Sendable () -> Void) {
+        let waiting = state.withLock { state -> Bool in
+            state.onQuestion = ask
+            return state.watch.pending != nil
+        }
+        if waiting { ask() }
+    }
+
+    /// The port to ask the owner about now, if any.
+    package func question() -> Int? { state.withLock { $0.watch.question() } }
+
+    /// The owner's answer about `port`. True when it opened a page to show.
+    @discardableResult
+    package func answered(_ port: Int, _ answer: BoxPortAnswer) -> Bool {
+        let actions = state.withLock { state -> [BoxPortWatch.Action]? in
+            guard state.watch.pending == port else { return nil }
+            if let yes = answer.allows { state.grants.record(port, yes: yes) }
+            return state.watch.answered(port, yes: answer.allows)
+        }
+        guard let actions else { return false }
+        if let yes = answer.allows {
             BoxVMRecordFile.update(layout) { $0.recordForward(port, yes: yes) }
         }
-        let actions = state.withLock { state -> [BoxPortWatch.Action] in
-            if let yes { state.grants.record(port, yes: yes) }
-            return state.watch.answered(port, yes: yes)
-        }
-        guard stopped.load(ordering: .acquiring) == false else { return }
+        guard stopped.load(ordering: .acquiring) == false else { return false }
         perform(actions)
+        return actions.contains(.open(port, browse: true)) && state.withLock { $0.listeners[port] != nil }
+    }
+
+    private func askInDialog(_ port: Int) {
+        let yes = Self.dialog(projectName: projectName, port: port)
+        guard answered(port, yes.map { $0 ? .yes : .no } ?? .none) else { return }
+        let browser = Process()
+        browser.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        browser.arguments = [BoxPortForward.url(port: port)]
+        try? browser.run()
     }
 
     /// The owner's answer, nil when there was none.
@@ -197,9 +235,9 @@ package final class BoxPortForwarder: Sendable {
             osascriptOutput: String(decoding: data.prefix(64), as: UTF8.self), exitStatus: process.terminationStatus)
     }
 
-    // MARK: The Mac side
+    // MARK: This side
 
-    private func open(_ port: Int, browse: Bool) {
+    private func open(_ port: Int) {
         guard stopped.load(ordering: .acquiring) == false else { return }
         guard let fd = PublishRelay.bindLoopback(port: port) else {
             perform(state.withLock { $0.watch.openFailed(port) })
@@ -212,12 +250,6 @@ package final class BoxPortForwarder: Sendable {
         // agent's own server, a sign-in callback) is nothing to visit, so
         // it opens quietly.
         if BoxPortForward.isEphemeral(port) == false { note(BoxPortForward.openedLine(port: port)) }
-        if browse {
-            let browser = Process()
-            browser.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            browser.arguments = [BoxPortForward.url(port: port)]
-            try? browser.run()
-        }
     }
 
     private func isCurrent(port: Int, listener: Int32) -> Bool {

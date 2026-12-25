@@ -162,14 +162,26 @@ func failedPrivateHomeCleanupIsReportedNotSilent() throws {
         id: "cleanup", projects: [root.path],
         credentials: [.init(source: source.path, destination: ".config/synthetic.auth")]
     )
-    let manifest = RuntimeResourceManifest(profile)
+    let parent = root.appendingPathComponent("homes").path
+    try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: false)
+    let manifest = RuntimeResourceManifest(profile, home: parent + "/one")
     #expect(manifest.stage().isSuccess)
     let locked = manifest.privateHome + "/.config"
     // A read-only parent keeps the credential copy from being unlinked.
     #expect(chmod(locked, 0o500) == 0)
+    #if os(Linux)
+    // rv opens a folder of the home itself, so what an agent locked goes
+    // too; the folder the home is in is another matter.
+    #expect(chmod(parent, 0o500) == 0)
+    #expect(manifest.remove().isFailure(.cleanup))
+    #expect(FileManager.default.fileExists(atPath: manifest.privateHome))
+    #expect(FileManager.default.fileExists(atPath: locked + "/synthetic.auth") == false)
+    #expect(chmod(parent, 0o700) == 0)
+    #else
     #expect(manifest.remove().isFailure(.cleanup))
     #expect(FileManager.default.fileExists(atPath: locked + "/synthetic.auth"))
     #expect(chmod(locked, 0o700) == 0)
+    #endif
     #expect(manifest.remove().isSuccess)
     #expect(FileManager.default.fileExists(atPath: manifest.privateHome) == false)
     // Already gone is not a failure: teardown paths may race to remove.
