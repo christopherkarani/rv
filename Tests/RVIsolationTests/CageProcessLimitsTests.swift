@@ -393,7 +393,7 @@ struct CageProcessLimitsSeatbeltTests {
         defer { opened.close() }
         let notices = try opened.terminalNotices("kill -9 $$", timeoutSeconds: 60)
         let exit = try #require(limitsExit(notices, seconds: 60))
-        #expect(exit.status == SIGKILL)
+        #expect(exit.status == 128 + SIGKILL)
         #expect(exit.timedOutAfter == nil)
     }
 

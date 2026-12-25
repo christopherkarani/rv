@@ -599,7 +599,7 @@ struct RuntimeTerminalTests {
             if case .exited(let status, _) = event.body { return status }
             return nil
         }.first
-        #expect(status == SIGINT)
+        #expect(status == 128 + SIGINT)
         #expect(processIsGone(pid))
         #expect(opened.supervisor.snapshot.phase == .active)
         let again = try client.launchRuntime(
