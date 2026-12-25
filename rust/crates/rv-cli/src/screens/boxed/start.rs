@@ -498,7 +498,9 @@ impl Start<'_> {
                 let event = Event::KeyUsed { key, to, request, status: one.status };
                 let cwd = Some(project.clone());
                 // A full disk must not stop work.
-                let _ = log.add(&Entry { id: new_id(at), at, host, session: None, cwd, event });
+                let entry =
+                    Entry { id: new_id(at), at, host: Some(host), session: None, cwd, event };
+                let _ = log.add(&entry);
             }
         })
     }

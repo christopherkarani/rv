@@ -76,10 +76,19 @@ fn item(entry: &Entry, copies: &[Copy], now: Timestamp, home: &Path) -> Item {
         mark,
         id: short_id(&entry.id).to_owned(),
         when: ago(entry.at, now),
-        who: agent(entry.host),
+        who: who(entry),
         text: says(&entry.event, home),
         under,
         quiet: !matches!(mark, Mark::Stopped | Mark::Partly),
+    }
+}
+
+/// The agent, or the app that is no agent rv guards.
+fn who(entry: &Entry) -> &'static str {
+    match (entry.host, &entry.event) {
+        (Some(host), _) => agent(host),
+        (None, Event::Served { app, .. }) => app.name(),
+        (None, _) => "",
     }
 }
 
@@ -91,6 +100,10 @@ pub(super) fn says(event: &Event, home: &Path) -> String {
             format!("{} {}", plain(kind), look::place(Path::new(what), home))
         }
         Event::KeyUsed { key, to, .. } => format!("used {} at {}", plain(key), plain(to)),
+        Event::Served { server, tool, failed, .. } => {
+            let end = if *failed { ", and it failed" } else { "" };
+            format!("used {} in {}{end}", plain(tool), plain(server))
+        }
         Event::BroughtHome { files, .. } => {
             format!("{} came home from the box", look::count(*files, "file", "files"))
         }
@@ -141,12 +154,22 @@ pub(super) fn why(id: Option<&str>, paths: &Paths) -> Result<ExitCode> {
             look::row("Answer", &answer);
             None
         }
+        Event::Served { failed, millis, .. } => {
+            let text = look::sentence(&says(&entry.event, paths.home()));
+            if *failed {
+                look::result(Mark::Partly, &text)
+            } else {
+                look::done(&text)
+            }
+            look::row("Took", &format!("{:.1}s", *millis as f64 / 1000.0));
+            None
+        }
         Event::BroughtHome { kept, .. } => {
             look::done(&look::sentence(&says(&entry.event, paths.home())));
             kept.as_deref().and_then(|id| kept_copy(id, paths))
         }
     };
-    look::row("Agent", &format!("{}, {}", agent(entry.host), ago(entry.at, Timestamp::now())));
+    look::row("Agent", &format!("{}, {}", who(&entry), ago(entry.at, Timestamp::now())));
     if let Some(cwd) = &entry.cwd {
         look::row("Folder", &look::place(cwd, paths.home()));
     }
