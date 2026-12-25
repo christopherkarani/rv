@@ -396,11 +396,9 @@ the seatbelt profile is untouched.
   records it in a `pending-rejection-reasons.jsonl` sidecar; approvals
   with a reason are rejected as caller errors.
 - CLI: `rv egress pending|show|approve|deny|denials` (pretty + `--json`).
-  Reads work today. Mutations are implemented behind
-  `LocalControlBoundary` like every other local control mutation: they
-  refuse until authenticated service routes land. The ceremony (TTY +
-  device-owner authentication + TOCTOU re-read) mirrors the allow-once
-  redeem tripwire.
+  Approve and deny run a ceremony (TTY, no robot mode, device-owner
+  authentication, TOCTOU re-read) that mirrors the allow-once redeem
+  tripwire.
 
 #### Trust analysis
 

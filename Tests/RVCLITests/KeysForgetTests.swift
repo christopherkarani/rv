@@ -169,4 +169,19 @@ struct KeysForgetTests {
         #expect(try SecretsRun.remove(name: "GITHUB_TOKEN", environment: environment).get()
             == "Deleted GITHUB_TOKEN from \(SecretKeychain.storeName) (rv.secrets).\nRemoved GITHUB_TOKEN from secrets.json.\n")
     }
+
+    /// With no name, a secrets.json rv can't read is said, not taken for
+    /// "rv keeps no keys yet".
+    @Test func anUnreadableStoreIsNotNoKeys() throws {
+        let fixture = try fixture()
+        defer { fixture.tearDown() }
+        #expect(try KeysForgetRun.names(fixture.environment()).get() == ["GITHUB_TOKEN", "OPEN_KEY", "ENV_KEY"])
+        try Data("{ not json".utf8).write(to: fixture.directory.appendingPathComponent(SecretsConfiguration.fileName))
+        guard case .failure(let failure) = KeysForgetRun.names(fixture.environment()) else {
+            Issue.record("expected the configuration error")
+            return
+        }
+        #expect(failure.message.hasPrefix("rv keys forget: "))
+        #expect(failure.exitCode != 0)
+    }
 }
