@@ -1,6 +1,7 @@
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
+import CDispatch // The compiler looks for `pthread_attr_t.init` here.
 import Glibc
 #endif
 import Foundation
