@@ -133,6 +133,42 @@ struct UnwrapPrefixTests {
         )
     }
 
+    /// A shell's options before its commands: each `o` and `O` takes a word,
+    /// and `+` starts options too.
+    @Test func shellOptionsNeverHideTheCommands() {
+        for line in [
+            "bash -euo pipefail -c", "bash +e -c", "bash -eo pipefail -c", "bash -o pipefail -O extglob -c", "bash -cO extglob",
+            "bash -c -e", "bash -c --", "bash +c", "bash --rcfile x -c", "bash --norc -lc", "sh -ec", "zsh -oshwordsplit -c",
+            "zsh -ec", "bash 2>/dev/null -c", "bash 2> /dev/null -c", "bash -c >/dev/null", "timeout 5 bash -euo pipefail -c", "true | bash -euo pipefail -c",
+            "dash -c", "ksh -o errexit -c", "mksh -ec", "fish -c", "tcsh -c", "rbash -c", "timeout -fk 1 5 dash -c",
+        ] {
+            let outcome = unwrapCommand(ShellCommand(rawValue: line + " 'rm -r /w'"))
+            guard case .complete(let unwrapped) = outcome else {
+                Issue.record("\(line): \(outcome)")
+                continue
+            }
+            #expect(unwrapped.command.rawValue.hasSuffix("rm -r /w"), "\(line): \(unwrapped.command.rawValue)")
+        }
+        for line in ["bash -euo pipefail run.sh", "bash -e run.sh -c 'rm -r /w'", "bash +x run.sh", "bash"] {
+            guard case .complete(let unwrapped) = unwrapCommand(ShellCommand(rawValue: line)) else {
+                Issue.record("\(line) must stay a script run")
+                continue
+            }
+            #expect(unwrapped.layers.isEmpty, "\(line)")
+        }
+    }
+
+    @Test func sshOptions_neverHideTheRemoteCommand() {
+        for line in ["-B en0 host", "-P tag host", "-vP tag host", "-2 host", "host -v", "host -p 22 -t", "-- host", "host --"] {
+            let outcome = unwrapCommand(ShellCommand(rawValue: "ssh \(line) 'rm -r /w'"))
+            guard case .complete(let unwrapped) = outcome else {
+                Issue.record("\(line): \(outcome)")
+                continue
+            }
+            #expect(unwrapped.command.rawValue == "rm -r /w", "\(line)")
+        }
+    }
+
     @Test func sshUnquotedTrailingTokens_extract() {
         expectComplete(
             "ssh example git reset --hard",

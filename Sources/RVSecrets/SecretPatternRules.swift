@@ -129,7 +129,7 @@ package enum SecretPatternRules {
     static func isPlaceholder(_ secret: String, generic: Bool) -> Bool {
         let lowered = secret.lowercased()
         if lowered.contains(generic ? "xxx" : "xxxxxx") { return true }
-        if lowered.contains("xxx"), lowered.count { $0 == "x" } * 3 >= lowered.count { return true }
+        if lowered.contains("xxx"), lowered.count(where: { $0 == "x" }) * 3 >= lowered.count { return true }
         let markers = [
             "rvph_", "your-", "your_", "example", "changeme", "change-me", "change_me",
             "placeholder", "redacted", "dummy", "sample", "replace",

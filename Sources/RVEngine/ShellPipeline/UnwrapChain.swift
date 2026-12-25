@@ -62,7 +62,7 @@ extension ShellPipeline {
                 // A launcher's folder is its own command's, not the chain's.
                 // Named as written: a `cd` before it moves a relative one.
                 guard unwrapped.layers.contains(.launcher), unwrapped.command.rawValue.contains("\n") == false,
-                      let folder = peeledSegmentsAndFolder(trimmed).folder
+                      let folder = peeledStepsAndFolder(trimmed).folder
                 else { return .limited(layers: layers + peeledLayers) }
                 let named = renderCommand([Token(lexeme: folder, wasQuoted: folder.hasPrefix("~") == false)])
                 rewritten += ["pushd " + named, unwrapped.command.rawValue, "popd"]

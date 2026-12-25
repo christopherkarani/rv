@@ -81,13 +81,46 @@ struct OpaqueExecutionTests {
         ])
     }
 
+    @Test("options that take no value never hide what xargs runs")
+    func xargsOptions() {
+        check(true, [
+            "cat f | xargs -l kill", "cat f | xargs -l launchctl", "cat f | xargs -l python3 -c", "cat f | xargs -e launchctl",
+            "cat f | xargs -i sh", "cat f | xargs --replace kill {}", "cat f | xargs --max-lines kill", "cat f | xargs --eof kill",
+            "cat f | xargs -l5 kill", "cat f | xargs -0n 1 kill", "cat f | xargs -rI % sh -c %", "cat f | xargs -in kill",
+            "cat f | xargs --max-a 1 --max-p 2 kill", "cat f | xargs -n 1 kill",
+        ])
+        check(false, ["cat f | xargs -l wc", "cat f | xargs -0n 1 -P 4 wc -l", "cat f | xargs -i cp {} d", "cat f | xargs -r ls"])
+    }
+
+    @Test("options before a program, joined or apart, never hide it")
+    func optionsBeforePrograms() {
+        check(true, [
+            "bash -euo pipefail -c \"$X\"", "bash +e -c \"$X\"", "bash \"-c\" \"$X\"", "sudo --user root $X", "/usr/bin/time -o f $X",
+            "sudo --user root sh -c \"$X\"", "nice --adj 5 sh -c \"$X\"", "env 'A=b c' sh -c \"$X\"", "env a.b=1 sh -c \"$X\"",
+            "python3 -uc 'exec(input())' < f", "python3 -W ignore -c'exec(input())' < f", "ssh -vp 22 host $X", "ssh host -v $X",
+            "sudo --bogus ls", "env -iS \"$X\"", "env --spl \"$X\"", "arch -arm64 sh -c \"$X\"", "xcrun -sdk macosx sh -c \"$X\"",
+        ])
+        check(false, [
+            "bash -euo pipefail -c 'ls -l'", "bash -euo pipefail x.sh", "sudo --user root ls", "nice -n 5 make", "nice -5 make",
+            "python3 -uc 'print(1)'", "python3 -m pytest -q", "node --max-old-space-size=4096 b.js", "ssh -p 22 host ls", "ssh host -v ls",
+            "env 'A=b c' make", "arch -arm64 make", "arch -arch x86_64 make", "xcrun -sdk macosx swift build",
+        ])
+    }
+
     @Test("awk programs")
     func awk() {
         check(true, [
             "awk $prog file", "awk -f - file", "awk $'BEGIN{print 1}'", "awk 'BEGIN{system(\"ls\")}'",
             "awk '@include \"x\"; BEGIN{}'",
+            "gawk -i inplace '{system($0)}' f", "gawk '--source=BEGIN{getline c < \"f\"; system(c)}'",
+            "gawk -e'{system($0)}' f", "gawk -be '{system($0)}' f", "gawk --sou '{system($0)}' f",
+            "gawk --include=inplace '{system($0)}' f", "gawk -W source='{system($0)}' f", "gawk -i /dev/stdin 'BEGIN{}'",
+            "gawk --bogus x '{print}' f",
             // A regex cannot span lines: rv lost its place in the program.
             "awk '/abc\n/{print}'",
+        ])
+        check(false, [
+            "gawk -i inplace '{print $1}' f", "gawk -F: -v x=1 -e '{print $1}' f", "awk -F'|' '{print $2}' f",
         ])
         check(false, ["awk", "awk -v x=1", "awk '{print $1}' file", "awk '/a[/]b/{print}' f"])
     }

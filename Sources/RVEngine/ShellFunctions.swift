@@ -177,6 +177,10 @@ private func inliningCalls(
         let before = ns.substring(to: match.range.location)
         guard startsCommand(before) else { return nil }
         let afterStart = match.range.location + match.range.length
+        // `NAME/x` and `NAME=x` are other words: the shell runs or assigns
+        // those, never the function.
+        if afterStart < ns.length,
+           " \t;|&\n)".contains(Character(UnicodeScalar(ns.character(at: afterStart)) ?? "?")) == false { return nil }
         var end = afterStart
         while end < ns.length, ";|&\n)".contains(Character(UnicodeScalar(ns.character(at: end)) ?? " ")) == false {
             end += 1
@@ -290,22 +294,31 @@ private func startsCommand(_ before: String) -> Bool {
 }
 
 /// `body` with `$1`…`$9` (bare or in double quotes, never in single
-/// quotes) replaced by the call's arguments (a missing one is empty).
+/// quotes) replaced by the call's arguments (a missing one is empty). Nil
+/// for a body whose quotes a comment (`# don't`) or `$'…'` makes hard to
+/// tell: a `$1` left in it would hide what the call hands over.
 private func fillingPositionals(_ body: String, with args: [String]) -> String? {
     var out = ""
-    var inSingle = false
-    var chars = Array(body)
+    var quote: Character?
+    let chars = Array(body)
     var index = 0
     while index < chars.count {
         let char = chars[index]
-        if char == "'" { inSingle.toggle() }
-        if inSingle == false, char == "\\", index + 1 < chars.count {
+        let previous = index > 0 ? chars[index - 1] : "\n"
+        if quote == nil, char == "#", " \t\n;&|(".contains(previous) { return nil }
+        if quote == nil, char == "'", previous == "$" { return nil }
+        if quote == nil, char == "'" || char == "\"" {
+            quote = char
+        } else if char == quote {
+            quote = nil
+        }
+        if quote != "'", char == "\\", index + 1 < chars.count {
             out.append(char)
             out.append(chars[index + 1])
             index += 2
             continue
         }
-        if inSingle == false, char == "$", index + 1 < chars.count, let digit = chars[index + 1].wholeNumberValue, digit > 0 {
+        if quote != "'", char == "$", index + 1 < chars.count, let digit = chars[index + 1].wholeNumberValue, digit > 0 {
             out += digit <= args.count ? args[digit - 1] : ""
             index += 2
             continue
@@ -313,7 +326,6 @@ private func fillingPositionals(_ body: String, with args: [String]) -> String? 
         out.append(char)
         index += 1
     }
-    chars.removeAll()
     return out
 }
 
