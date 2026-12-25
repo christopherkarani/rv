@@ -42,10 +42,14 @@ impl World {
     }
 
     pub fn copy_of(&self, project: &Path) -> (ProjectCopy, Vec<Loan>) {
+        self.try_copy_of(project).unwrap()
+    }
+
+    pub fn try_copy_of(&self, project: &Path) -> rv_core::Result<(ProjectCopy, Vec<Loan>)> {
         let copies = self.home.join(".rv2/box/copies");
         std::fs::create_dir_all(&copies).unwrap();
         let folder = tempfile::Builder::new().tempdir_in(copies).unwrap().keep();
-        ProjectCopy::make(project, &folder).unwrap()
+        ProjectCopy::make(project, &folder)
     }
 
     pub fn keeper(&self) -> Keeper {

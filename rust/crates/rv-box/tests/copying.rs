@@ -12,6 +12,7 @@ mod common;
 
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use common::{World, files, git, names, put, read};
@@ -193,6 +194,45 @@ fn borrowed_objects_come_along() {
     let (copy, _) = world.copy_of(&clone);
     git(&copy.work, &["fsck", "--strict"]);
     assert!(!copy.work.join(".git/objects/info/alternates").exists());
+}
+
+/// Git packs by itself after a commit, and other agents commit meanwhile.
+#[test]
+fn a_history_that_git_tidies_up_meanwhile_comes_whole() {
+    let world = World::new();
+    for number in 0..40 {
+        put(&world.project, &format!("src/{number}.txt"), format!("{number}\n"));
+        git(&world.project, &["add", "-A"]);
+        git(&world.project, &["commit", "-qm", "more"]);
+    }
+    let is_over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut round = 0;
+            while !is_over.load(Ordering::Relaxed) {
+                for number in 0..5 {
+                    put(&world.project, &format!("new/{number}.txt"), format!("{round}\n"));
+                    git(&world.project, &["add", "-A"]);
+                    git(&world.project, &["commit", "-qm", "again"]);
+                    git(&world.project, &["branch", &format!("b{round}-{number}")]);
+                }
+                let tidy: &[&str] =
+                    if round % 2 == 0 { &["gc", "-q", "--prune=now"] } else { &["repack", "-adq"] };
+                git(&world.project, tidy);
+                round += 1;
+            }
+        });
+        let copies: Vec<_> = (0..25).map(|_| world.try_copy_of(&world.project)).collect();
+        is_over.store(true, Ordering::Relaxed);
+        for copy in copies {
+            let (copy, _) = copy.unwrap();
+            assert_eq!(copy.left_out, Vec::<std::path::PathBuf>::new());
+            for side in [&copy.before, &copy.work] {
+                git(side, &["fsck", "--strict", "--no-dangling"]);
+                assert!(!git(side, &["log", "--oneline", "--all"]).is_empty());
+            }
+        }
+    });
 }
 
 #[test]

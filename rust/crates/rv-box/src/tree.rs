@@ -116,7 +116,15 @@ pub(crate) fn read(
     let mut folders = vec![PathBuf::new()];
     while let Some(folder) = folders.pop() {
         let place = root.join(&folder);
-        let names = names(&place).map_err(Error::file("Reading", &place))?;
+        let names = match names(&place) {
+            Ok(names) => names,
+            // Deleted since its name was read, as Git does with `objects/22`.
+            Err(why) if is_absent(&why) && !folder.as_os_str().is_empty() => {
+                tree.remove(&folder);
+                continue;
+            }
+            Err(why) => return Err(Error::file("Reading", &place)(why)),
+        };
         for name in &names {
             let inside = folder.join(name);
             let path = root.join(&inside);

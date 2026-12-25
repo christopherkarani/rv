@@ -107,19 +107,6 @@ pub(crate) fn clone(from: &File, folder: BorrowedFd<'_>, name: &OsStr) -> io::Re
     make_private(folder, name)
 }
 
-/// The same for a folder that nobody else can enter: the file may keep the
-/// permissions of `from`, as long as its owner can read it. On a Mac, setting
-/// them takes a quarter of the time.
-pub(crate) fn clone_inside(
-    from: &File,
-    meta: &Metadata,
-    folder: BorrowedFd<'_>,
-    name: &OsStr,
-) -> io::Result<()> {
-    share(from, folder, name)?;
-    if meta.mode() & 0o400 == 0 { make_private(folder, name) } else { Ok(()) }
-}
-
 #[cfg(target_vendor = "apple")]
 fn share(from: &File, folder: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
     use rustix::fs::{CloneFlags, fclonefileat};

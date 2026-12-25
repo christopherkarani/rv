@@ -417,8 +417,16 @@ mod tests {
         assert_eq!((others.left.len(), others.count), (0, 2));
         let id = second.id.clone();
         drop((first, second));
-        let others = Run::others(&paths).unwrap();
-        assert_eq!((others.left.len(), others.count), (2, 0));
+        // Another test that starts a program holds a copy of the locks until
+        // that program runs.
+        let others = (0..200)
+            .map(|_| {
+                std::thread::sleep(Duration::from_millis(5));
+                Run::others(&paths).unwrap()
+            })
+            .find(|others| others.count == 0)
+            .unwrap();
+        assert_eq!(others.left.len(), 2);
         let with_work: Vec<_> = others.left.iter().filter_map(Run::record).collect();
         assert_eq!(with_work.len(), 1);
         drop(others);

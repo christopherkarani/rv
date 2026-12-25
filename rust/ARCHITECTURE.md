@@ -336,7 +336,9 @@ a variable works in a box, where rv controls the certificates, and not under
    touches. Comparing them later shows exactly what the box did. On APFS and
    Btrfs a copy is a clone and takes no space. Folders that a build fills again,
    and other checkouts inside the project, stay out, and are never read as
-   deleted.
+   deleted. Git may pack the history, or another agent may commit, while rv
+   copies: the branches go first, then the single objects, then the packs, so
+   that what is gone from one is in the next (`copy/history.rs`).
 4. **Keys come out of the copy.** Their values become stand-ins in `.env` files,
    sign-in files (`.npmrc`, `.netrc`, `.yarnrc.yml`), settings that people keep
    keys in (`terraform.tfvars`, `secrets.toml`, `.docker/config.json`,
@@ -623,28 +625,29 @@ stopped.
 
 **Copies.** Small files are copied four at a time. 20,000 of them take 0.3 s
 on Linux without cloning. On a busy Mac, cloning them one by one took 3.3 s and
-four at a time 1.1 s. `git status` on this
-repository takes 73 ms.
+four at a time 1.1 s. `git status` on this repository takes 73 ms.
 
 ### What is not proven yet
 
+A real box has run on one Mac (25 December): `mac-check` started Claude Code,
+Codex, OpenCode, Pi and Antigravity in one, a made-up Stripe key was swapped on
+the way out, nothing in the box reached the Mac or its network, and the work
+came home after rv, its window and the box were killed.
+
 None of this has been tried:
 
-- on a real Mac: a signed program, Keychain prompts, and what Go programs and
-  Apple's own `curl` trust;
-- a box that rv itself started. On a Mac
-  `python3 rust/release/mac-check/check.py` starts some and checks each promise
-  of section 8. Signing in, and a computer that sleeps, stay for a person;
+- signing in to an agent in a box, and a computer that sleeps meanwhile;
+- Keychain prompts, and what Go programs and Apple's own `curl` trust;
+- an agent that uses the browser of a box on a Mac, and an engine whose files
+  were changed;
 - a real agent other than Claude Code calling the hook, as opposed to its
   recorded requests, and whether each agent treats the exit code 2 of a missing
-  rv as a stop;
-- real APIs, as opposed to a local server.
+  rv as a stop.
 
 ## 16. Risks, worst first
 
 1. **The box does not boot reliably on a Mac.** It is one young project
-   (0.8.7, beta). It booted by hand on one Mac; `mac-check` is the test for the
-   others.
+   (0.8.7, beta). It boots on one Mac; `mac-check` is the test for others.
 2. **The hook line disappears** from an agent's settings, by an update or by
    another tool, and nobody notices. The agent then runs everything. `rv` alone
    on the command line shows which agents are guarded, and `rv doctor` checks

@@ -549,7 +549,8 @@ fn commits_that_git_has_thrown_away_are_said_to_be_gone() {
 #[test]
 fn a_very_deep_folder_comes_back() {
     let world = World::empty();
-    world.run("d=; for i in $(seq 1 300); do d=$d/abcdefghi; done; mkdir -p deep$d 2>/dev/null; echo x > deep$d/x 2>/dev/null; true");
+    // One step at a time: a Mac knows no path of more than 1,024 letters.
+    world.run("mkdir deep && cd deep && for i in $(seq 1 300); do mkdir abcdefghi && cd -P abcdefghi; done; echo x > x");
     let copy = world.does("rm -rf deep").unwrap();
     assert!(copy.missing.is_empty() && copy.files[0].entries > 300, "{:?}", copy.missing);
     let back = world.undo(&copy);

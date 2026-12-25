@@ -19,6 +19,10 @@ use crate::mask;
 use crate::private_key;
 use crate::tree::{self, Seen, Take, Time, Tree, What};
 
+mod history;
+
+use history::History;
+
 /// Two copies of a project.
 ///
 /// The box changes `work`, and nobody changes `before`. Comparing the two
@@ -138,8 +142,12 @@ impl ProjectCopy {
             }
         }
         let files: Vec<_> = files.into_iter().collect();
-        let Done { unread, swept } = all(&files, &hiding, &tracked, &before, &work)?;
-        let is_there = |to: &PathBuf| !to.starts_with(".git") && !unread.contains(to);
+        let Done { unread, gone, swept } = all(&files, &hiding, &tracked, &before, &work)?;
+        if let Some(history) = history(&project) {
+            history.complete(&gone, [&before, &work])?;
+        }
+        let is_there =
+            |to: &PathBuf| !to.starts_with(".git") && !unread.contains(to) && !gone.contains(to);
         let files = files.iter().filter(|(to, _)| is_there(to)).count();
         left_out.extend(unread);
         for (name, mode) in folders.iter().rev() {
@@ -246,12 +254,9 @@ type Source = (PathBuf, PathBuf, Tree);
 /// objects that its repository borrows from another one. The copy gets a
 /// `.git` folder of its own with all of it.
 fn git_elsewhere(project: &Path) -> Result<Vec<Source>> {
-    let git = project.join(".git");
     let mut sources = Vec::new();
-    let mut objects = git.join("objects");
     if git_is_elsewhere(project) {
         let Some((own, common)) = git_folders(project) else { return Ok(sources) };
-        objects = common.join("objects");
         let shared = tree::read(&common, |path, seen, _| {
             // What a checkout has of its own.
             let own_names = ["HEAD", "index", "ORIG_HEAD", "FETCH_HEAD", "worktrees", "logs/HEAD"];
@@ -268,8 +273,8 @@ fn git_elsewhere(project: &Path) -> Result<Vec<Source>> {
             sources.push((PathBuf::from(".git"), own, mine));
         }
     }
-    let borrowed = std::fs::read_to_string(objects.join("info/alternates")).unwrap_or_default();
-    for from in borrowed.lines().map(|line| objects.join(line)).filter(|from| from.is_dir()) {
+    let borrowed = history(project).map(|history| history.objects).unwrap_or_default();
+    for from in borrowed.into_iter().skip(1) {
         let tree =
             tree::read(
                 &from,
@@ -280,6 +285,16 @@ fn git_elsewhere(project: &Path) -> Result<Vec<Source>> {
         sources.push((PathBuf::from(".git/objects"), from, tree));
     }
     Ok(sources)
+}
+
+/// Where the objects of a project's repository are, if it has one.
+fn history(project: &Path) -> Option<History> {
+    let common = if git_is_elsewhere(project) {
+        git_folders(project)?.1
+    } else {
+        Some(project.join(".git")).filter(|git| git.is_dir())?
+    };
+    Some(History::of(common))
 }
 
 /// A checkout's own Git folder, and the one it shares with others.
@@ -334,6 +349,8 @@ fn git_in(folder: &Path) -> Command {
 struct Done {
     /// They could not be read.
     unread: Vec<PathBuf>,
+    /// They were deleted between the reading and the copying.
+    gone: Vec<PathBuf>,
     /// A value of a key file was in them.
     swept: Vec<PathBuf>,
 }
@@ -354,10 +371,25 @@ fn all(
         while let Some((to, file)) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
             let is_packed = to.starts_with(".git/objects");
             let hiding = (!is_packed).then(|| (hiding, tracked.contains(to)));
-            let copied = one(file, hiding, &before.join(to), &work.join(to), &clones);
+            let sides = [before.join(to), work.join(to)];
+            let mut copied = one(file, hiding, &sides[0], &sides[1], &clones);
+            for _ in 0..3 {
+                if !copied.as_ref().is_err_and(tree::is_absent) {
+                    break;
+                }
+                for side in &sides {
+                    history::remove(side).map_err(Error::file("Copying", side))?;
+                }
+                if history::is_gone(&file.from) {
+                    break;
+                }
+                // Gone, and there again: a program wrote it anew.
+                copied = one(file, hiding, &sides[0], &sides[1], &clones);
+            }
             match copied {
                 Ok(false) => {}
                 Ok(true) => done.swept.push(to.clone()),
+                Err(why) if tree::is_absent(&why) => done.gone.push(to.clone()),
                 Err(why) if is_unreadable(&why) && !is_readable(&file.from) => {
                     done.unread.push(to.clone());
                 }
@@ -379,6 +411,7 @@ fn all(
     for part in parts {
         let part = part?;
         done.unread.extend(part.unread);
+        done.gone.extend(part.gone);
         done.swept.extend(part.swept);
     }
     Ok(done)

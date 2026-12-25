@@ -797,7 +797,7 @@ impl Keeping {
             return false;
         }
         let Some((_, folder)) = &self.open else { return false };
-        let cloned = files::clone_inside(from, meta, folder.as_fd(), name).is_ok();
+        let cloned = files::clone(from, folder.as_fd(), name).is_ok();
         let state = if cloned { (true, 0) } else { (works, failed.saturating_add(1)) };
         self.clones.insert(meta.dev(), state);
         cloned
@@ -905,7 +905,7 @@ fn copy_one(one: &Waiting, number: u32, folder: BorrowedFd<'_>, deadline: Instan
     }
     let name = OsString::from(number.to_string());
     if one.clones {
-        if files::clone_inside(&from, &meta, folder, &name).is_err() {
+        if files::clone(&from, folder, &name).is_err() {
             return Copied::No;
         }
     } else {

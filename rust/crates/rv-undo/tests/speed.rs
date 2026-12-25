@@ -3,9 +3,16 @@
 
 mod common;
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use common::World;
+
+/// One test at a time, so that each has the disk for itself.
+fn alone() -> MutexGuard<'static, ()> {
+    static DISK: Mutex<()> = Mutex::new(());
+    DISK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Many small files, a hundred to a folder, as in a source tree.
 fn many(world: &World, count: usize) {
@@ -20,6 +27,7 @@ fn many(world: &World, count: usize) {
 
 #[test]
 fn twenty_thousand_small_files_are_kept_in_time() {
+    let _alone = alone();
     let world = World::empty();
     many(&world, 20_000);
     // The best of three: the machine may be busy with something else.
@@ -48,6 +56,7 @@ fn twenty_thousand_small_files_are_kept_in_time() {
 
 #[test]
 fn two_hundred_thousand_files_stop_at_the_budget() {
+    let _alone = alone();
     let world = World::empty();
     world.run("mkdir many && cd many && seq 1 200000 | split -l 1 -a 5 - f");
     let start = Instant::now();
@@ -71,6 +80,7 @@ fn two_hundred_thousand_files_stop_at_the_budget() {
 
 #[test]
 fn a_command_that_takes_nothing_away_costs_next_to_nothing() {
+    let _alone = alone();
     let world = World::new();
     for command in [
         "git status",
