@@ -203,6 +203,21 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
         }
     }
 
+    /// An uninstall for another HOME stops no service, so the login home's
+    /// running rvd is not a leftover of it.
+    @Test func uninstallForAnotherHomeIgnoresTheLoginHomesRvd() throws {
+        try withTempHome { home, layout, launchctl in
+            try touch(layout.localRv)
+            var environment = env(home: home, launchctl: launchctl)
+            environment.touchLaunchd = false
+            environment.touchSystemd = false
+            environment.rvdStillRunning = { true }
+            let outcome = SetupRun.uninstall(environment, appearance: .robot)
+            #expect(outcome.exitCode == 0, "\(outcome.stderr)")
+            #expect(outcome.stderr.contains("still here") == false, "\(outcome.stderr)")
+        }
+    }
+
     /// rv never deletes itself while a hook that calls it is still in place:
     /// every tool call of that agent would fail.
     @Test(.enabled(if: geteuid() != 0, "root writes through a read-only folder"))

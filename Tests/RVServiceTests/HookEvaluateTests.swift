@@ -207,7 +207,7 @@ struct HookEvaluateTests {
         }
         let json = try grokDenyJSON(reply.stdout)
         #expect(json["decision"] as? String == "deny")
-        #expect(json["reason"] as? String == malformedHookSentence(.unreadable))
+        #expect(json["reason"] as? String == malformedHookSentence(.unreadable, voice: .live))
     }
 
     @Test func stdinOverlay_winsOverJSONAllowStdin() async throws {

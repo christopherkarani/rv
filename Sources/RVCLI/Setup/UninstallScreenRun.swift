@@ -325,7 +325,9 @@ extension SetupRun {
                         layout.custodianLaunchAgent, keeperLaunchAgent(layout), AgentWatch.plistPath(layout: layout)]
         if services.contains(where: { files.fileExists($0) }) { left.append("a service file") }
         if files.fileExists(layout.localRv) || files.fileExists(layout.localRvd) { left.append("rv's binaries") }
-        if env.rvdStillRunning() { left.append("rvd") }
+        // For another HOME, rv never stopped a service: a running rvd is the
+        // login home's, not this install's.
+        if env.managesService, env.rvdStillRunning() { left.append("rvd") }
         return left
     }
 
