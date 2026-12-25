@@ -3,7 +3,7 @@
 #
 #   Scripts/firecracker-box-e2e.sh [--cache DIR]
 #
-# Builds what rv installs (rv-microvm, rv-isolation-exec, rv-guest-init.cpio)
+# Builds what rv installs, as a release does (rv-microvm, rv-isolation-exec, rv-guest-init.cpio)
 # and the files a release holds (image/build-linux.sh), then runs
 # firecracker-box-proof.py: from an empty home it prepares a box, starts it
 # again and again, and checks what came in, what came out, what the agent
@@ -54,8 +54,8 @@ mkdir "$RUN/bin"
 image=$!
 cd "$ROOT"
 for product in rv-microvm rv-isolation-exec; do
-  swift build --product "$product" >&2 || die "cannot build $product"
-  cp "$(swift build --show-bin-path)/$product" "$RUN/bin/"
+  swift build -c release --product "$product" >&2 || die "cannot build $product"
+  cp "$(swift build -c release --show-bin-path)/$product" "$RUN/bin/"
 done
 "$ROOT/Scripts/build-guest-init.sh" "$RUN/bin/rv-guest-init.cpio"
 wait "$image" || { cat "$RUN/image.log" >&2; die "cannot build the box's files"; }

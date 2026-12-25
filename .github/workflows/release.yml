@@ -276,7 +276,8 @@ jobs:
             binutils gcc git gnupg2 libc6-dev libcurl4-openssl-dev \
             libedit2 libgcc-11-dev libncurses-dev libpython3-dev \
             libsqlite3-0 libsqlite3-dev libstdc++-11-dev libxml2-dev \
-            libz3-dev pkg-config tzdata zip unzip zlib1g-dev file
+            libz3-dev pkg-config tzdata zip unzip zlib1g-dev file \
+            musl-tools cpio
           if dpkg-query -W -f='${Status}\n' swift swiftlang 2>/dev/null \
             | grep -q 'install ok installed'; then
             printf 'release: apt swift/swiftlang is present; refuse\n' >&2
@@ -307,7 +308,7 @@ jobs:
         run: |
           set -euo pipefail
           stage=.build/release-stage
-          for bin in rv rv-cli rvd rv-workspace-host rv-isolation-exec rv-mcp-custodian; do
+          for bin in rv rv-cli rvd rv-workspace-host rv-isolation-exec rv-mcp-custodian rv-microvm; do
             file "$stage/$bin"
             file "$stage/$bin" | grep -q 'ELF'
             case "${{ matrix.target }}" in
@@ -315,6 +316,17 @@ jobs:
               linux-aarch64) file "$stage/$bin" | grep -q 'ARM aarch64' ;;
             esac
           done
+          # A box's VM starts with these two programs. It has no libraries yet.
+          mkdir /tmp/init
+          (cd /tmp/init && cpio -id --quiet) < "$stage/rv-guest-init.cpio"
+          for part in init rv-guest-relay; do
+            file "/tmp/init/$part" | grep -q 'statically linked' || { echo "::error::$part in rv-guest-init.cpio is not static"; file "/tmp/init/$part"; exit 1; }
+            case "${{ matrix.target }}" in
+              linux-x86_64) file "/tmp/init/$part" | grep -q 'x86-64' ;;
+              linux-aarch64) file "/tmp/init/$part" | grep -q 'ARM aarch64' ;;
+            esac
+          done
+          "$stage/rv-microvm" --help > /tmp/rv-microvm-help.txt || { echo "::error::rv-microvm --help exited $?"; cat /tmp/rv-microvm-help.txt; exit 1; }
           "$stage/rv-cli" --help > /tmp/rv-cli-help.txt || { echo "::error::rv-cli --help exited $?"; cat /tmp/rv-cli-help.txt; exit 1; }
           grep -q 'undo' /tmp/rv-cli-help.txt || { echo '::error::smoke check failed: grep -q undo /tmp/rv-cli-help.txt'; cat /tmp/rv-cli-help.txt; exit 1; }
           "$stage/rvd" --version > /tmp/rvd-version.txt || { echo "::error::rvd --version exited $?"; exit 1; }
@@ -343,9 +355,9 @@ jobs:
           floor="$(sed -n 's/^linux_glibc_min="\([0-9.]*\)"$/\1/p' install.sh)"
           test -n "$floor"
           needed="$(for f in "$stage"/rv "$stage"/rv-cli "$stage"/rvd "$stage"/rv-workspace-host \
-              "$stage"/rv-isolation-exec "$stage"/rv-mcp-custodian "$stage"/*.so; do objdump -T "$f"; done \
+              "$stage"/rv-isolation-exec "$stage"/rv-mcp-custodian "$stage"/rv-microvm "$stage"/*.so; do objdump -T "$f"; done \
             | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)"
-          cxx="$(for f in "$stage"/rv-cli "$stage"/rvd "$stage"/*.so; do objdump -T "$f"; done \
+          cxx="$(for f in "$stage"/rv-cli "$stage"/rvd "$stage"/rv-microvm "$stage"/*.so; do objdump -T "$f"; done \
             | { grep -o 'GLIBCXX_[0-9][0-9.]*' || true; } | sed 's/^GLIBCXX_//' | sort -uV | tail -n 1)"
           {
             echo "### Linux runtime requirements (${{ matrix.target }})"
