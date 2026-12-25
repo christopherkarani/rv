@@ -106,7 +106,8 @@ function clean(value, max = 120) {
 }
 
 export function formatTokens(count) {
-  if (count >= 1000000) return `${(count / 1000000).toFixed(1)}M`;
+  // From 999950 the thousands would round to "1000.0k".
+  if (count >= 999950) return `${(count / 1000000).toFixed(1)}M`;
   if (count >= 1000) return `${(count / 1000).toFixed(1)}k`;
   return String(Math.round(count));
 }

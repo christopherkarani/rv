@@ -150,6 +150,16 @@ struct BoxMCPBridgeTests {
         #expect(BoxMCPBridge.command(codex, configPath: path) == codex)
     }
 
+    @Test("a brief shortage does not end the bridge; a dead socket does")
+    func acceptFailures() {
+        #expect(BoxMCPBridge.acceptPause(after: EINTR) == 0)
+        #expect(BoxMCPBridge.acceptPause(after: ECONNABORTED) == 0)
+        for code in [EMFILE, ENFILE, ENOBUFS, ENOMEM] {
+            #expect((BoxMCPBridge.acceptPause(after: code) ?? 0) > 0, "\(code)")
+        }
+        for code in [EBADF, EINVAL, ENOTSOCK] { #expect(BoxMCPBridge.acceptPause(after: code) == nil, "\(code)") }
+    }
+
     @Test("the guest client is valid Python")
     func clientScriptCompiles() throws {
         let python = ["/usr/bin/python3", "/usr/local/bin/python3"].first { FileManager.default.isExecutableFile(atPath: $0) }

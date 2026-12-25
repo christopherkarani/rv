@@ -219,7 +219,7 @@ extension MCPRun {
                 let name = "\(MCPReview.visible(server))/\(MCPReview.visible(tool))"
                 lines.append("MCP tool \(name) (\(state)) sha256 \(hash)")
                 for (key, value) in definition.objectValue?.entries ?? [] where key != "name" {
-                    lines.append("    \(MCPReview.visible(key)): \(MCPReview.visible(value.canonicalText))")
+                    lines.append("    \(MCPReview.visible(key)): \(MCPReview.visibleJSON(value.canonicalText))")
                 }
                 summary.append("\(name) sha256 \(hash)")
                 review.reviewed[server, default: [:]][tool] = definition

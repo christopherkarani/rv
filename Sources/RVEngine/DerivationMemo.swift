@@ -30,7 +30,7 @@ package struct DerivationMemo: Sendable {
     }
 
     var tokens = Table<ExactText, [ShellPipeline.Token]>()
-    var segments = Table<ExactText, [String]>()
+    var segments = Table<ExactText, [SegmentStep]>()
     var heredocs = Table<ExactText, HeredocMatch?>()
     var sinks = Table<SinkQuestion, Peel?>()
     var views = Table<ViewQuestion, ShellPipeline.MatchingDerivation>()
@@ -138,6 +138,15 @@ extension ViewQuestion: MemoSized {
 
 extension ShellPipeline.Token: MemoSized {
     var memoBytes: Int { lexeme.memoBytes + 8 }
+}
+
+extension SegmentStep: MemoSized {
+    var memoBytes: Int {
+        switch self {
+        case .command(let segment): segment.memoBytes
+        case .enters, .leaves: 24
+        }
+    }
 }
 
 extension HeredocMatch: MemoSized {

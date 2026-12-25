@@ -53,7 +53,8 @@ public func scanBrowseReduce(_ state: ScanBrowseState, _ event: ScanBrowseEvent)
     state.applying(event)
 }
 
-/// Paints the scan browse frame. Never opens a TTY.
+/// Paints the scan browse frame. Never opens a TTY. `rv scan` prints
+/// ``ScanPrettyRenderer`` instead: it reads no keys.
 public struct ScanBrowseRenderer: FrameRenderer {
     public init() {}
 
@@ -75,7 +76,7 @@ public struct ScanBrowseRenderer: FrameRenderer {
             )
         }
         lines.append("")
-        lines.append(summaryBrowseLine(state.model, palette: palette))
+        lines.append(ScanPrettyRenderer().summaryLine(state.model, palette: palette))
         if state.model.setupNudgeRecommended {
             lines.append(
                 Ink(palette).detail("Some hosts are not wired. Run rv setup or rv doctor.")
@@ -114,11 +115,4 @@ private func browseDetail(_ row: ScanFindingRow, palette: Palette) -> [String] {
         children.append(.leaf(label: "Count", value: String(row.count), emphasis: .plain))
     }
     return renderTree(root: "Finding", emphasis: .heading, children: children, palette: palette)
-}
-
-private func summaryBrowseLine(_ model: ScanViewModel, palette: Palette) -> String {
-    let findingWord = model.rows.count == 1 ? "finding" : "findings"
-    let text =
-        "\(model.filesScanned) files scanned, \(model.eventsExtracted) events, \(model.rows.count) \(findingWord)"
-    return Ink(palette).detail(text)
 }

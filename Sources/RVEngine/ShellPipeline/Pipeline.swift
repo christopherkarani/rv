@@ -540,6 +540,10 @@ extension ShellPipeline {
         /// Substitution-carrying assignment values: the analyze layer's
         /// exemption budget.
         let assignmentValues: [String]
+        /// Masking took a command separator glued to a masked word with it
+        /// (`python3 -c 'print(1)'; rm -r ~/work`), or read past one: the
+        /// view may hide the commands after it (`readableSpelling`).
+        var hidesSeparator = false
     }
 
     /// Derives the matching bundle for raw input in one pass.
@@ -600,7 +604,7 @@ extension ShellPipeline {
             assignmentValues.append(contentsOf: part.values)
             return part.stripped
         }
-        let (maskedView, quoteMasked) = applyRoleAwareQuotesDetailed(
+        let (maskedView, quoteMasked, hidesSeparator) = applyRoleAwareQuotesDetailed(
             tokens: grantKeyTokens(stripped, keepingQuotedOperators: keepingQuotedOperators),
             revealSearchOperands: revealSearchOperands, wholeCommand: peeled)
         var current = maskedView
@@ -637,7 +641,8 @@ extension ShellPipeline {
             view: MatchingView(stripAbsolutePathOnArgv0(current)),
             masked: heredocMasked + quoteMasked,
             prefix: prefix,
-            assignmentValues: assignmentValues
+            assignmentValues: assignmentValues,
+            hidesSeparator: hidesSeparator
         )
     }
 

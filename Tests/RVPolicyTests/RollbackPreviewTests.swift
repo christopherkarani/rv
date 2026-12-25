@@ -166,6 +166,14 @@ struct RollbackPreviewTests {
         #expect(restored.map(\.predicate) == [previewDeny.predicate, previewAsk.predicate])
         #expect(restored.contains { $0.predicate == previewAllow.predicate } == false)
 
+        // The organization's rules are enforced, so both sides list them.
+        let organization = [TypedRule(
+            id: RuleID(pack: .typedGit, pattern: "org"), predicate: .filesystemMove, verdict: .deny, origin: .machine)]
+        let managed = try session.previewRollback(layer: .machine, to: 1, organization: organization, now: Date())
+        #expect(managed.currentEffective?.map(\.predicate) == current.map(\.predicate) + [.filesystemMove])
+        #expect(managed.restoredEffective?.map(\.predicate) == restored.map(\.predicate) + [.filesystemMove])
+        #expect(session.loadStatus(organization: organization, now: Date()).effectiveRuleCount == current.count + 1)
+
         let repo = try session.previewRollback(layer: .repo, to: 1, now: Date())
         #expect(repo.layer == .repo)
         #expect(throws: TypedRuleStoreError.unknownRevision) {

@@ -26,10 +26,17 @@ extension ShellPipeline {
         dropping([:], from: text)
     }
 
-    /// `execWrappers` and `peeledLaunchers` that only start their command.
-    private static let startersByName: [String: ExecWrapperGrammar] = execWrappers
-        .merging(peeledLaunchers) { wrapper, _ in wrapper }
-        .filter(\.value.onlyStarts)
+    /// The launchers that only start their command. `time` does unless it
+    /// writes a file, so `-o FILE` is left unread here.
+    private static let startersByName: [String: ExecWrapperGrammar] = {
+        var time = timeGrammar
+        time.valued.remove("o")
+        time.longValued.removeAll { $0 == "output" }
+        time.onlyStarts = true
+        return execWrappers.merging(plainLauncherGrammars) { wrapper, _ in wrapper }
+            .merging(["time": time]) { _, time in time }
+            .filter(\.value.onlyStarts)
+    }()
 
     private static func dropping(_ starters: [String: ExecWrapperGrammar], from text: String) -> String? {
         let mayStart = text.split { isPlain($0) == false }.contains { word in

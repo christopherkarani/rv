@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import RVDomain
 import Testing
@@ -184,6 +189,17 @@ struct AuditChainTests {
         if case .success = AuditChain.verify(fileURL: link) {
             Issue.record("verifying through a symlink must fail")
         }
+    }
+
+    /// `rv audit verify` used to wait on it for good.
+    @Test(.timeLimit(.minutes(1))) func aPipeIsRefusedNotWaitedOn() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(mkfifo(AuditLog.fileURL(configDirectory: dir).path, 0o600) == 0)
+        if case .success = AuditChain.verify(fileURL: AuditLog.fileURL(configDirectory: dir)) {
+            Issue.record("verifying a pipe must fail")
+        }
+        #expect(AuditLedger(configDirectory: dir).events(after: AuditCursor(), limit: 10).events.isEmpty)
     }
 
     @Test func forwardedEventsCarryTheirLinkAndHead() throws {

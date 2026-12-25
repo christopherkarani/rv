@@ -142,6 +142,31 @@ private let pinned = "manifest pins rv-workspace-host cdhash a5331737d2161ce1dc7
     #expect(busy.exitCode == 1)
 }
 
+/// Connected, then no answer to describe: the same words, never exit 0.
+@Test func statusOfAHostThatConnectsThenGoesSilentExitsNonZero() {
+    let cases: [(WorkspaceClientFailure, String)] = [
+        (.timedOut, "not answering: "), (.disconnected, "disconnected: "), (.queueOverloaded, "busy: "),
+        (.malformed, WorkspaceCommandRun.text(WorkspaceClientFailure.malformed)),
+    ]
+    for (failure, prefix) in cases {
+        let report = WorkspaceCommandRun.statusReport(.live(endpoint)) { _ in .described(.failure(failure)) }
+        #expect(report.text.hasPrefix(prefix), "\(failure)")
+        #expect(report.exitCode == 1, "\(failure)")
+    }
+}
+
+/// The names in the box are the agent's: none reaches the terminal raw.
+@Test func abandonEscapesNamesFromTheBox() {
+    let raw = "a\u{1B}[2J\nrestored /etc"
+    var report = WorkspaceAbandonReport(
+        workspace: endpoint.workspace, originalPath: raw, volumePresent: true, discarded: [raw], discardedCount: 1,
+        retained: [raw], retainedCount: 1, uncomparedCount: 0, truncated: false)
+    report.buildOutput = [raw]
+    let text = WorkspaceCommandRun.lines(report)
+    #expect(text.contains("\u{1B}") == false)
+    #expect(text.contains("\nrestored /etc") == false)
+}
+
 /// A host that does not answer in time is not a stale file either.
 @Test func statusOfASilentHostSaysNotAnswering() {
     let report = WorkspaceCommandRun.statusReport(.live(endpoint)) { _ in .connectFailed(.timedOut) }

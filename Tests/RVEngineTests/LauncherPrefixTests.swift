@@ -50,6 +50,8 @@ struct LauncherPrefixTests {
             ("caffeinate -i $EDITOR x", "$EDITOR x"),
             ("time -p make && ls", "make && ls"),
             ("chrt 5 make", "make"),
+            ("nice -5 make", "make"),
+            ("time -f %e make", "make"),
             ("time { make; }", "{ make; }"),
         ])
     func aLauncherThatOnlyStartsIsTakenOff(line: String, started: String) {
@@ -63,7 +65,8 @@ struct LauncherPrefixTests {
             "timeout 60 cd /tmp", "time A=b make", "PATH=/tmp/x:$PATH setsid git push",
             "setsid() { sh -c \"$1\"; }; setsid 'git push'", "alias nohup=sh; nohup git push",
             // These do more than start it, or their own words choose what runs.
-            "flock /tmp/l git push", "uv run git push", "xcrun git push", "strace -o f git push", "firejail git push",
+            "flock /tmp/l git push", "time -o f git push", "time --out f git push",
+            "uv run git push", "xcrun git push", "strace -o f git push", "firejail git push",
             "faketime x git push", "unbuffer git push", "setsid >f git push", "sudo git push", "env git push",
         ])
     func anyOtherLauncherStaysAsWritten(line: String) {

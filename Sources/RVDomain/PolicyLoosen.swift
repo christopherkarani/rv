@@ -87,6 +87,8 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
     private static func reasonProblem(_ reason: String) -> String? {
         let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return "a reason is required" }
+        // What follows a line break does not read as the reason any more.
+        if reason.contains(where: \.isNewline) { return "the reason must be one line" }
         if reason.utf8.count > maxReasonBytes { return "the reason is longer than \(maxReasonBytes) bytes" }
         return nil
     }

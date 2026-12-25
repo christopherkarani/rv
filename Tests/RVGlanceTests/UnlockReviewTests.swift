@@ -282,6 +282,31 @@ struct UnlockReviewTests {
         #expect(bridge.completions.withLock { $0.map(\.outcome) } == [.authenticated])
     }
 
+    /// The answer left for rvd and its reply was lost: the sheet may not say
+    /// nothing was allowed.
+    @Test(arguments: [
+        (UIAuthenticationOutcome.authenticated, false, UnlockFailure.unlockUnknown),
+        (.authenticated, true, .refused),
+        (.cancelled, false, .unreachable),
+    ])
+    func aLostReplyIsNotReportedAsNothingAllowed(
+        outcome: UIAuthenticationOutcome, rvdRefused: Bool, expected: UnlockFailure
+    ) async {
+        let lost: any Error = rvdRefused ? UnlockFailure.refused : CancellationError()
+        let bridge = FakeBridge(bundle: Self.bundle(), completeError: lost)
+        let authenticator = CountingAuthenticator(outcome)
+        var review = UnlockReview()
+        await UnlockReviewRunner.send(
+            .openTapped(codeHash: Self.hash), to: &review, bridge: bridge, authenticator: authenticator)
+        await UnlockReviewRunner.send(
+            .allowTapped(challenge: bridge.bundle.challenge.challengeID, .allowOnce), to: &review,
+            bridge: bridge, authenticator: authenticator)
+        #expect(bridge.completions.withLock { $0.count } == 1)
+        #expect(review.phase == .idle)
+        #expect(review.notice == expected.message)
+        #expect(UnlockFailure.unlockUnknown.message.contains("Nothing was allowed") == false)
+    }
+
     @Test func oneUnlockableStopGetsABannerThatCanOpenItAndNoCommandText() {
         var etiquette = GlanceEtiquette()
         var empty = GlanceSamples.state(.guarding)
@@ -316,9 +341,12 @@ struct UnlockReviewTests {
 final class FakeBridge: UnlockBridge {
     let bundle: UIUnlockChallengeBundleDTO
     let completions = Mutex<[UIUnlockCompletion]>([])
+    /// Thrown after the answer is taken, as when the reply is lost.
+    let completeError: (any Error)?
 
-    init(bundle: UIUnlockChallengeBundleDTO) {
+    init(bundle: UIUnlockChallengeBundleDTO, completeError: (any Error)? = nil) {
         self.bundle = bundle
+        self.completeError = completeError
     }
 
     func list() async throws -> UIUnlockListDTO {
@@ -329,6 +357,7 @@ final class FakeBridge: UnlockBridge {
     func bind(codeHash: String) async throws -> UIUnlockChallengeBundleDTO { bundle }
     func complete(_ completion: UIUnlockCompletion) async throws -> UIUnlockStatusDTO {
         completions.withLock { $0.append(completion) }
+        if let completeError { throw completeError }
         return UIUnlockStatusDTO(codeHash: completion.codeHash, status: .allowedOnce)
     }
     func release(codeHash: String) async throws -> UIUnlockStatusDTO {

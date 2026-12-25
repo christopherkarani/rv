@@ -232,6 +232,32 @@ private func processArguments() -> [String] {
         #expect(left.contains(".rv-microvm.installing") == false, "\(left)")
     }
 
+    /// A copy that fails stops the install and leaves no half-written file.
+    @Test(arguments: ["rv-judge", "rv-pty-claim", "rv-microvm", "RVApprovals.app"])
+    func aFailedCopyLeavesNoHalfWrittenFile(name: String) throws {
+        let box = try Sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        #expect(try box.run(try box.stage("0.3.0")).status == 0)
+        let src = try box.stage("0.4.0", extra: ["rv-judge", "rv-pty-claim", "rv-microvm", "rv-guest-relay"])
+        try FileManager.default.createDirectory(
+            at: src.appendingPathComponent("RVApprovals.app/Contents"), withIntermediateDirectories: true)
+        try writeExecutableScript(at: box.shim.appendingPathComponent("cp"), source: """
+        #!/bin/sh
+        for last in "$@"; do :; done
+        case "$last" in
+          */.\(name).installing) printf 'short' > "$last"; exit 1 ;;
+        esac
+        exec /bin/cp "$@"
+
+        """)
+        let run = try box.run(src)
+        #expect(run.status != 0)
+        for directory in [box.bin, box.home.appendingPathComponent("Applications")] {
+            let left = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+            #expect(left.contains { $0.hasSuffix(".installing") } == false, "\(left)")
+        }
+    }
+
     /// Linux has no box parts to fetch later: nothing waits.
     @Test func linuxFreshInstallHasNoBoxPartsJob() throws {
         let box = try Sandbox(darwin: false)
@@ -283,6 +309,73 @@ private func processArguments() -> [String] {
         let log = box.setupLog
         #expect(log.contains("v=0.4.0 from=upgrade fromver=0.3.0"), "\(log)")
         #expect(log.contains("v=0.3.0 from=rollback fromver= started= argv=setup\n"), "\(log)")
+    }
+
+    /// A full disk between the first and the last file: the old version comes
+    /// back whole, and no setup runs on a mix of two versions.
+    @Test func anUpgradeThatStopsHalfwayPutsTheOldVersionBack() throws {
+        let box = try Sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let rules = "rv_RVPacks.bundle"
+        func stage(_ version: String, extra: [String] = []) throws -> URL {
+            let src = try box.stage(version, extra: extra)
+            let packs = src.appendingPathComponent(rules)
+            try FileManager.default.createDirectory(at: packs, withIntermediateDirectories: true)
+            try Data("rules \(version)\n".utf8).write(to: packs.appendingPathComponent("core.json"))
+            return src
+        }
+        #expect(try box.run(try stage("0.3.0")).status == 0)
+        let src = try stage("0.4.0", extra: ["rv-judge"])
+        try writeExecutableScript(at: box.shim.appendingPathComponent("cp"), source: """
+        #!/bin/sh
+        for last in "$@"; do :; done
+        case "$last" in
+          */.local/bin/\(rules)) mkdir -p "$last"; echo "cp: No space left on device" >&2; exit 1 ;;
+        esac
+        exec /bin/cp "$@"
+
+        """)
+        let run = try box.run(src)
+        #expect(run.status != 0)
+        #expect(run.stderr.contains("The upgrade stopped halfway. rv 0.3.0 is back in place."), "\(run.stderr)")
+        #expect(box.body("rv").contains("echo \"0.3.0\""))
+        for name in ["rv-cli", "rvd", "rv-workspace-host"] {
+            #expect(box.body(name).contains("\(name) 0.3.0"), "\(name): \(box.body(name))")
+        }
+        #expect(box.body("\(rules)/core.json") == "rules 0.3.0\n")
+        for name in ["rv-judge", ".rv-previous"] {
+            #expect(FileManager.default.fileExists(atPath: box.bin.appendingPathComponent(name).path) == false, "\(name)")
+        }
+        #expect(box.setupLog.contains("0.4.0") == false, "\(box.setupLog)")
+    }
+
+    /// macOS's bash 3.2 can read a letter beyond ASCII as part of the name
+    /// before it, and `set -u` then stops the installer: `${name}◐`.
+    @Test func variablesBeforeOtherLettersAreBraced() throws {
+        let text = try String(contentsOf: Self.script, encoding: .utf8)
+        let glued = text.matches(of: /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/).map { String($0.output) }
+        #expect(glued == [], "write ${name} there")
+    }
+
+    /// The runtime libraries a new version brought leave with it, also when
+    /// the old install had no list of its own. One that was already there
+    /// goes back to what it was.
+    @Test func rollbackTakesTheNewVersionsLibrariesOut() throws {
+        let box = try Sandbox(darwin: false)
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        // A Linux install needs rvd's runtime directory; a macOS runner has no /run/user.
+        let runtime = box.root.appendingPathComponent("runtime")
+        try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let env = ["XDG_RUNTIME_DIR": runtime.path]
+        #expect(try box.run(try box.stage("0.3.0"), env).status == 0)
+        try Data("mine\n".utf8).write(to: box.bin.appendingPathComponent("libFoundation.so"))
+        let src = try box.stage("0.4.0", setupExit: 75, extra: ["libswiftCore.so", "libFoundation.so"])
+        let run = try box.run(src, env)
+        #expect(run.status == 75, "\(run.stderr)")
+        for name in ["libswiftCore.so", ".rv-swiftlibs"] {
+            #expect(FileManager.default.fileExists(atPath: box.bin.appendingPathComponent(name).path) == false, "\(name)")
+        }
+        #expect(box.body("libFoundation.so") == "mine\n")
     }
 
     /// Setup exits 70 when the new rvd answers but lets the test stop

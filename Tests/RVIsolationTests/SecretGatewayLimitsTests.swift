@@ -16,6 +16,14 @@ struct SecretGatewayLimitsTests {
         SecretDefinition(name: "A", source: .hostEnvironment(variable: "A"), delivery: delivery)
     }
 
+    /// Running out of descriptors or memory passes: the gateway keeps
+    /// listening. Only a descriptor that is no listener ends the loop.
+    @Test func aShortageNeverEndsTheAcceptLoop() {
+        for code in [EMFILE, ENFILE, ENOBUFS, ENOMEM] { #expect(SecretGateway.AcceptFailure(code) == .pause) }
+        for code in [EINTR, EAGAIN, ECONNABORTED] { #expect(SecretGateway.AcceptFailure(code) == .retry) }
+        for code in [EBADF, EINVAL] { #expect(SecretGateway.AcceptFailure(code) == .stop) }
+    }
+
     @Test func setRefreshSetsAndClearsOnGatewayPayloads() throws {
         let interval = try #require(SecretRefreshInterval("15m"))
         for delivery in [Self.gateway, Self.aws] {

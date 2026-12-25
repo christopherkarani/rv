@@ -8,6 +8,7 @@ import Synchronization
 final class AuditDropLog: Sendable {
     enum Kind: String, Sendable, CaseIterable {
         case ownerAction = "owner.action"
+        case approvalStep = "approval.step"
         case commandOverride = "command.override"
         case commandDenied = "command.denied"
         case commandObserved = "command.observed"
@@ -20,7 +21,7 @@ final class AuditDropLog: Sendable {
         /// Rows of `audit.jsonl`, the hash chain `rv audit verify` checks.
         var isChained: Bool {
             switch self {
-            case .ownerAction, .commandOverride, .commandDenied, .commandObserved: true
+            case .ownerAction, .approvalStep, .commandOverride, .commandDenied, .commandObserved: true
             case .judgeLog, .denialLedger, .exemptionDrops: false
             }
         }

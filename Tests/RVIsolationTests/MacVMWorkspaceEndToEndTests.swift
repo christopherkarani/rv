@@ -25,6 +25,7 @@ struct MacVMWorkspaceEndToEndTests {
 
     @Test func guestRunsIsolatedReachesOnlyTheProxyAndPublishesOnClose() throws {
         let stub = try #require(E2EStubServer(reply: "PONG\n"))
+        defer { stub.stop() }
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         try "hello-from-host\n".write(to: tree.workspaceURL.appendingPathComponent("host.txt"), atomically: true, encoding: .utf8)
