@@ -26,10 +26,13 @@ import RVIsolationCore
 /// prompt gives on macOS for the command line.
 package enum SecretServiceTool {
     package static let candidates = ["/usr/bin/secret-tool", "/bin/secret-tool"]
+    static let busctlCandidates = ["/usr/bin/busctl", "/bin/busctl"]
     /// The Debian/Ubuntu package that ships `secret-tool` (Fedora: libsecret).
     package static let packageName = "libsecret-tools"
     /// A person may have to unlock the keyring for a store.
-    static let storeTimeout: TimeInterval = 60
+    package static let storeTimeout: TimeInterval = 60
+    /// A store with nobody at a prompt: an MCP host waits on `rv mcp serve`.
+    package static let unattendedStoreTimeout: TimeInterval = 15
     /// rvd reads at launch; an unanswered unlock prompt must not hold it.
     static let lookupTimeout: TimeInterval = 15
 
@@ -69,15 +72,38 @@ package enum SecretServiceTool {
     }
 
     package static func store(
-        service: String, account: String, value: Data, availability: Availability = availability(),
-        run: Runner = BoundedProcess.runner
+        service: String, account: String, value: Data, timeout: TimeInterval = storeTimeout,
+        availability: Availability = availability(), run: Runner = BoundedProcess.runner
     ) -> Bool {
         guard case .available(let tool, let environment) = availability, value.isEmpty == false else { return false }
         let outcome = run(
             tool,
             ["store", "--label=\(label(service: service, account: account))", "service", service, "account", account],
-            environment, storeTimeout, [UInt8](value))
+            environment, timeout, [UInt8](value))
         return outcome?.status == 0
+    }
+
+    /// True when a store would go through now without a password prompt:
+    /// the default collection, where `secret-tool store` puts an item, is
+    /// there and unlocked. `secret-tool` cannot ask that without prompting,
+    /// so this reads the collection's `Locked` property with systemd's
+    /// `busctl`. No `busctl`, no default collection or any other answer is
+    /// false. So is a bus only `DBUS_SESSION_BUS_ADDRESS` names: rv moves a
+    /// value on its own only to the keyring of the account's own session.
+    package static func takesValuesUnasked(
+        _ probe: Probe = .live, timeout: TimeInterval = 5, run: Runner = BoundedProcess.runner
+    ) -> Bool {
+        guard case .available(_, let environment) = availability(probe),
+            environment["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=\(SessionBus.userRuntimeRoot)/\(probe.uid)/bus",
+            let busctl = busctlCandidates.first(where: probe.isExecutable),
+            let answer = run(
+                busctl,
+                ["--user", "get-property", "org.freedesktop.secrets", "/org/freedesktop/secrets/aliases/default",
+                 "org.freedesktop.Secret.Collection", "Locked"],
+                environment, timeout, nil)
+        else { return false }
+        return answer.status == 0
+            && String(decoding: answer.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "b false"
     }
 
     /// True when no item is left: cleared, or there was none. `secret-tool

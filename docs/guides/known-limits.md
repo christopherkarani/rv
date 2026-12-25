@@ -86,9 +86,11 @@ See [Secrets placeholders](secrets-placeholders.md#what-is-protected-and-what-is
   controls the MCP host can answer rv's in-client prompt. With an agent
   that controls its host, only `deny`, and calls held for
   `rv mcp approve`, are protected by the custodian.
-- **On Linux, OAuth tokens from `rv mcp connect` are a file** in
-  `~/.config/rv/mcp-oauth/` (mode 0600), readable by anything running as
-  you.
+- **On Linux without a keyring, OAuth tokens from `rv mcp connect` are a
+  file** in `~/.config/rv/mcp-oauth/` (mode 0600), readable by anything
+  running as you. `rv doctor` says so. In the desktop keyring they are
+  encrypted on disk, but any program of yours can ask an unlocked keyring
+  for them: it has no prompt per app, as the Mac's Keychain does.
 - **Some fields of a pinned tool are forwarded as the server sent them**
   (vendor schema keywords, `enum` and `default` values, `icons`,
   `_meta`), and `rv mcp trust` does not cap how long a field it shows may

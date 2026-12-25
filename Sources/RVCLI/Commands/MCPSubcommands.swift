@@ -170,7 +170,8 @@ struct MCPConnect: AsyncParsableCommand {
     func run() throws {
         let ctx = CommandContext.current(command: "mcp connect", json: false, robot: false, plain: true, noColor: true)
         let home = try ctx.requireHome()
-        let environment = MCPEnvironment.live(home: home)
+        var environment = MCPEnvironment.live(home: home)
+        environment.oauthTokens = .live(configDirectory: environment.configDirectory, personPresent: true)
         let name = server
         let openBrowser = noBrowser == false
         let flow = MCPOAuthFlow(present: { url in

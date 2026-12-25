@@ -8,7 +8,8 @@ import Foundation
 /// Where this person's desktop session listens on Linux (D-Bus), for the few
 /// system tools rv runs that need it.
 package enum SessionBus {
-    private static let userRuntimeRoot = "/run/user"
+    /// Where systemd keeps each account's own runtime folder.
+    package static let userRuntimeRoot = "/run/user"
 
     /// The variables that name it: the uid's own `/run/user/<uid>/bus` when
     /// that is a socket this uid owns, only without it what `environment`

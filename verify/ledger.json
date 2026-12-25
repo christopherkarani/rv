@@ -423,14 +423,15 @@
     {
       "id": "MCP-01",
       "tier": "T2",
-      "promise": "MCP approvals custodian installs, gates an approval, refuses a replayed grant and a rolled-back mcp.json; rv mcp trust and serve gate servers through it",
+      "promise": "MCP approvals custodian installs, gates an approval, refuses a replayed grant and a rolled-back mcp.json; rv mcp trust and serve gate servers through it; the OAuth tokens of a remote server go to the desktop keyring, and a file that held them goes only once the keyring gave the same ones back",
       "artifact": "MCP Gateway (simplified), docs/security/mcp-linux-custodian.md",
       "paths": [
         "Sources/RVMCP/**",
         "Sources/RVMCPCustodianCore/**",
         "Sources/rv-mcp-custodian*/**",
         "Scripts/linux-custodian-e2e.*",
-        "Scripts/mcp-phase7-proof.py"
+        "Scripts/mcp-phase7-proof.py",
+        "Sources/RVSecrets/SecretServiceStore.swift"
       ],
       "proof": {
         "run": [

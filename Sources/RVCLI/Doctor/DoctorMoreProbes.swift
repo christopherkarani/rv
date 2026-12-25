@@ -54,6 +54,8 @@ enum DoctorMoreProbes {
             // that had a box can miss one.
             if box.blocked == nil, hadBox() { facts.agentImage = agentImage() }
         }
+        facts.tokenFiles = tokenFiles(
+            configDirectory: URL(fileURLWithPath: paths.configDirectory, isDirectory: true))
         #endif
         return facts
     }

@@ -60,7 +60,9 @@ extension MCPRun {
                 removed.withLock { $0 = environment.oauthTokens.remove(name) }
             }
             guard removed.withLock({ $0 }) == true else {
-                return .failure(CommandFailure("could not delete the stored OAuth tokens for \(name)"))
+                let left = environment.oauthTokens.place(name) == .keyring
+                    ? " from your keyring; unlock it, or run this from your desktop session" : ""
+                return .failure(CommandFailure("could not delete the stored OAuth tokens for \(name)\(left)"))
             }
             audit("OAuth tokens deleted", [:])
             return .success("deleted the OAuth tokens rv stored for \(name)\n")
@@ -96,18 +98,33 @@ extension MCPRun {
             saved.withLock { $0 = environment.oauthTokens.save(name, tokens) }
         }
         guard saved.withLock({ $0 }) else {
-            return .failure(CommandFailure("could not store the OAuth tokens for \(name) (\(oauthStoreLabel(name, environment)))"))
+            return .failure(CommandFailure("could not store the OAuth tokens for \(name) (\(oauthLastPlace(name, environment)))"))
         }
         audit("OAuth connected", ["resource": tokens.resource, "scope": tokens.scope ?? "", "client": tokens.clientID])
-        var lines = ["connected \(name); tokens stored in \(oauthStoreLabel(name, environment))"]
+        let place = environment.oauthTokens.place(name)
+        var lines = ["connected \(name); tokens stored in \(place.map { oauthPlaceLabel($0, server: name) } ?? oauthLastPlace(name, environment))"]
+        if case .file(_, let advice?) = place {
+            lines.append("any program you run can read that file: \(advice)")
+        }
         if let granted = tokens.scope { lines.append("scope: \(granted)") }
         lines.append("`rv mcp serve` sends the token and refreshes it; `rv mcp connect \(name) --forget` deletes it")
         return .success(lines.joined(separator: "\n") + "\n")
     }
 
-    static func oauthStoreLabel(_ server: String, _ environment: MCPEnvironment) -> String {
+    static func oauthPlaceLabel(_ place: MCPOAuthTokenPlace, server: String) -> String {
+        let item = "(service \(MCPOAuthTokenStore.keychainService), account \(server))"
+        return switch place {
+        case .keychain: "the Keychain \(item)"
+        case .keyring: "your keyring \(item)"
+        case .file(let path, _): path + " (0600)"
+        }
+    }
+
+    /// The last place a save tries: the Keychain, or on Linux the file that
+    /// takes what the keyring did not.
+    private static func oauthLastPlace(_ server: String, _ environment: MCPEnvironment) -> String {
         #if os(macOS)
-        "the Keychain (service \(MCPOAuthTokenStore.keychainService), account \(server))"
+        oauthPlaceLabel(.keychain, server: server)
         #else
         environment.configDirectory.appendingPathComponent("\(MCPOAuthTokenStore.directoryName)/\(server).json").path + " (0600)"
         #endif
