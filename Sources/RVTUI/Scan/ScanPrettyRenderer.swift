@@ -43,7 +43,8 @@ public struct ScanPrettyRenderer: FrameRenderer {
         return "  " + Ink(palette).detail(parts.joined(separator: " · "))
     }
 
-    private func summaryLine(_ model: ScanViewModel, palette: Palette) -> String {
+    /// "1 file scanned, 1 event, 2 findings".
+    func summaryLine(_ model: ScanViewModel, palette: Palette) -> String {
         let files = Self.counted(model.filesScanned, "file")
         let events = Self.counted(model.eventsExtracted, "event")
         let findings = Self.counted(model.rows.count, "finding")
