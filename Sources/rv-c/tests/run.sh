@@ -500,6 +500,8 @@ if [[ "$down_ready" -eq 1 ]]; then
   # An explicit ask keeps the native prompt for an absent daemon.
   expect_down claude-ask claude ask 0 '"permissionDecision":"ask"'
   expect_down cursor-ask cursor ask 0 '"permission":"ask"'
+  expect_down pi-ask pi ask 0 '"decision":"ask"'
+  expect_down opencode-ask opencode ask 0 '"decision":"ask"'
   expect_down claude-deny claude deny 0 '"permissionDecision":"deny"'
   # "allow" is not a bypass: it parses as the default stop.
   expect_down claude-allow claude allow 0 '"permissionDecision":"deny"'
@@ -639,7 +641,8 @@ if [[ "$down_ready" -eq 1 ]]; then
     [[ -n "$input" ]] || input='{"tool_name":"Bash","tool_input":{"command":"ls"}}'
     started=$(date +%s%N)
     set +e
-    printf '%s' "$input" \
+    # %b: a variable can't hold a NUL byte, so a case writes it as \0.
+    printf '%b' "$input" \
       | env ${DOWN_ENV[@]+"${DOWN_ENV[@]}"} RV_HOOK_WHEN_DOWN=deny \
         RV_C_ARGV_LOG="$OUT/all-$name.argv" "$PROBE/rv" hook --host "$host" \
         >"$OUT/all-$name.json" 2>"$OUT/all-$name.err"
@@ -666,7 +669,7 @@ if [[ "$down_ready" -eq 1 ]]; then
   expect_observe_all down-codex codex '' "$NOTICE_UNCHECKED"
   expect_observe_all down-cursor cursor '{"permission":"allow"}' "$NOTICE_UNCHECKED"
   expect_observe_all down-antigravity antigravity '{"decision":"allow"}' "$NOTICE_UNCHECKED"
-  expect_observe_all input-nul claude '' "$NOTICE_UNCHECKED" $'a\x01b'
+  expect_observe_all input-nul claude '' "$NOTICE_UNCHECKED" 'a\0b'
   rm -f "$RVD_STATE"
   # Only exactly "all" under guard, read before rvd is asked.
   for config in '{"guard":{"observe":"ALL"}}' '{"guard":{"observe":"all","observe":"all"}}' \

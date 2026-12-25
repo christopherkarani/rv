@@ -693,7 +693,7 @@ int rv_guard_config_observes(const char *json, size_t n, const char *host) {
     int host_mode = RV_GUARD_UNSET;
     int nested = RV_GUARD_UNSET;
     int flat = RV_GUARD_UNSET;
-    if (json == NULL || host == NULL) {
+    if (host == NULL || !rv_json_strict_object(json, n)) {
         return 0;
     }
     c.p = json;
