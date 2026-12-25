@@ -727,7 +727,9 @@ def ends_clean(proof):
     # Longer is a VM that was asked to end and had to be killed.
     proof.box.wait_ended(seconds=10)
     state = proof.box.state
-    for name in ("project", "home", "build", "login"):
+    # Claude's login is a folder of this host's, never a disk of the box's.
+    expect(sorted(disk.stem for disk in state.glob("*.ext4")), ["build", "home", "project"])
+    for name in ("project", "home", "build"):
         disk = str(state / (name + ".ext4"))
         expect(subprocess.run(["e2fsck", "-fn", disk], capture_output=True).returncode, 0, "e2fsck " + name)
         header = subprocess.run(["dumpe2fs", "-h", disk], capture_output=True, text=True, check=True).stdout
