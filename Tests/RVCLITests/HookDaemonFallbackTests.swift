@@ -455,8 +455,8 @@ struct HookDaemonFallbackTests {
         #expect(proof == HookDaemonFallback.wire(host: .claude, failure: .unreachable, mode: .deny, owner: .unknown))
         // No transport proves nothing about rvd: `.connection`, a stop
         // under the default too.
-        let unset = await CLIProcess.$context.withValue(CLIProcess.Context(environment: [:])) {
-            await ServiceClient(transport: nil).hookEvaluate(host: .claude, stdin: "{}")
+        let unset = try await CLIProcess.$context.withValue(CLIProcess.Context(environment: [:])) {
+            try await isolatedClient().hookEvaluate(host: .claude, stdin: "{}")
         }
         #expect(unset == HookDaemonFallback.wire(host: .claude, failure: .connection, mode: .allow, owner: .unknown))
         #expect(unset == HookDaemonFallback.wire(host: .claude, failure: .connection, mode: .deny, owner: .unknown))
