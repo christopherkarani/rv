@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import RVDomain
 import Testing
 @testable import RVIsolation
 
@@ -21,6 +22,23 @@ struct WorkspaceHostSelfEndTests {
         #expect(End.next(Self.look(running: 1, left: [runtime]), clock: &clock, now: 0) == .wait)
         #expect(End.next(Self.look(running: 1, left: [runtime]), clock: &clock, now: End.leftGrace) == .hangUp([runtime]))
         #expect(End.next(Self.look(running: 1, left: [runtime]), clock: &clock, now: End.leftGrace + 2) == .wait)
+    }
+
+    @Test("a command whose VM is still starting is not one nobody is at")
+    func aStartingRuntimeIsNotLeft() {
+        func fact(established: Bool, subscribed: Bool = false, running: Bool = true) -> WorkspaceRuntimeFact {
+            WorkspaceRuntimeFact(
+                id: UUID(), hookHost: nil, running: running, terminal: true, rows: 24, columns: 80, inputOwner: false,
+                backend: .microvm, established: established, subscribed: subscribed)
+        }
+        let nobody = fact(established: true)
+        let facts = [
+            fact(established: false), fact(established: true, subscribed: true), fact(established: true, running: false),
+            nobody,
+        ]
+        #expect(End.left(among: facts) == [nobody.id])
+        // It still counts as running, so the box does not close under it.
+        #expect(facts.count(where: \.running) == 3)
     }
 
     @Test("an idle box lands after the grace; an agent, a stepped-away seat or a client holds it")

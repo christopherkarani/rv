@@ -53,6 +53,12 @@
 
 #define HELPER "/bin/rv-isolation-exec"
 #define SELF "/init"
+/* Sources/rv-c/tests/vmm_cage_probe.c, and its copy inside. */
+#define VMM_PROBE "/bin/vmm_cage_probe"
+#define VMM_INNER "/e2e/workspace/vmm_cage_probe"
+#define VMM_FOLDER ROOT "/vmm"
+#define VMM_SOCKET VMM_FOLDER "/v.sock"
+#define VMM_DISK VMM_FOLDER "/disk"
 #define INNER "/e2e/workspace/probe"
 #define ROOT "/e2e"
 #define WORKSPACE ROOT "/workspace"
@@ -705,12 +711,63 @@ static int confine_setup(char *port_a, char *port_b, size_t size) {
         && listen(fd, 8) == 0;
 }
 
+/* Firecracker's cage (--vsock) with the probe in its place. The probe is
+ * rv too: it listens on VMM_SOCKET_5000 and starts the helper. */
+static int vmm(const char *op, const char *a, const char *b) {
+    char *argv[] = { VMM_INNER, "holder", VMM_SOCKET, VMM_FOLDER "/pid", HELPER, "--confine", "4", "--read",
+        VMM_INNER, "--write", VMM_DISK, "--device", "/dev/null", "--vsock", VMM_SOCKET, "--parent", "PARENT", "--",
+        VMM_INNER, "vmm_cage_probe", (char *)op, (char *)a, (char *)b, NULL };
+    unlink(VMM_SOCKET);
+    return run(argv);
+}
+
+/* The same on every ABI from 4: the connector and the socket filter
+ * decide what Landlock learned to later. */
+static void vmm_cases(long abi) {
+    static const struct {
+        const char *name;
+        const char *op;
+        const char *a;
+        const char *b;
+        int want;
+    } cases[] = {
+        { "vmm-limits", "limits", "-", "-", 0 },
+        { "vmm-write-own-disk", "write", VMM_DISK, "-", 0 },
+        { "vmm-write-outside-refused", "write", OUTSIDE "/seed.txt", "-", EACCES },
+        { "vmm-write-beside-its-socket-refused", "write", VMM_FOLDER "/other", "-", EACCES },
+        { "vmm-read-outside-refused", "read", OUTSIDE "/seed.txt", "-", EACCES },
+        { "vmm-bind-its-socket", "bind", VMM_SOCKET, "-", 0 },
+        { "vmm-bind-elsewhere-refused", "bind", VMM_FOLDER "/other.sock", "-", EACCES },
+        { "vmm-bind-abstract-refused", "bind", "@rv-vmm-own", "-", EACCES },
+        { "vmm-connect-a-relay", "connect", VMM_SOCKET "_5000", "-", 0 },
+        { "vmm-connect-outside-refused", "connect", UNIX_SOCKET, "-", EACCES },
+        { "vmm-connect-abstract-refused", "connect", "@" ABSTRACT_SOCKET, "-", EACCES },
+        { "vmm-flip-never-reaches-outside", "flip", VMM_SOCKET "_5000", UNIX_SOCKET, 0 },
+        { "vmm-tcp-socket-refused", "socket", "2", "1", EACCES },
+        { "vmm-vsock-socket-refused", "socket", "40", "1", EACCES },
+        { "vmm-datagram-refused", "datagram", VMM_SOCKET, "-", EACCES },
+        { "vmm-kick-own-thread", "kick", "-", "-", 0 },
+        { "vmm-signal-outside-refused", "kill", "1", "-", EPERM },
+        { "vmm-signal-the-helper-refused", "kill-parent", "-", "-", EPERM },
+        { "vmm-start-a-thread", "thread", "-", "-", 0 },
+        { "vmm-fork-refused", "fork", "-", "-", EACCES },
+    };
+    size_t index;
+    for (index = 0; index < sizeof(cases) / sizeof(cases[0]); index++) {
+        int status = vmm(cases[index].op, cases[index].a, cases[index].b);
+        check(status == cases[index].want, cases[index].name, "abi %ld exit %d, want %d", abi, status,
+            cases[index].want);
+    }
+}
+
 /* Below ABI 4 nothing is confined and nothing runs. */
 static void confine_refusal_cases(void) {
     const char *marker = WORKSPACE "/confine-refusal-ran";
     int status = confined("4", NULL, "write", marker);
     check(status == ESTABLISH_FAILED, "confine-refuses-125", "exit %d", status);
     check(!exists(marker), "confine-refusal-never-execs", "inner wrote %s", marker);
+    status = vmm("limits", "-", "-");
+    check(status == ESTABLISH_FAILED, "vmm-refuses-125", "exit %d", status);
 }
 
 /* ABI 4 and up: files and the network always; Unix sockets not at all
@@ -942,6 +999,9 @@ static int setup(void) {
         && symlink(WORKSPACE, ROOT "/workspace-link") == 0
         && symlink(OUTSIDE "/via-link.txt", WORKSPACE "/escape") == 0
         && copy_file(SELF, INNER, 0755)
+        && copy_file(VMM_PROBE, VMM_INNER, 0755)
+        && mkdir(VMM_FOLDER, 0755) == 0
+        && seed(VMM_DISK, "disk\n")
         && seed(OUTSIDE "/seed.txt", "keep-me\n")
         && seed(WORKSPACE "/note.txt", "inside-note\n");
 }
@@ -1008,6 +1068,7 @@ int main(int argc, char **argv) {
     }
     if (live >= 4) {
         confine_cases(live);
+        vmm_cases(live);
     } else {
         confine_refusal_cases();
     }
