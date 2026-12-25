@@ -9,9 +9,11 @@ use jiff::Timestamp;
 use rustix::fs::FlockOperation;
 use rv_core::{Error, Host, Result};
 
+use crate::contents;
 use crate::keep::Keeping;
+use crate::now::Now;
 use crate::put::Putter;
-use crate::{Budget, Copy, Losses, PutBack, git};
+use crate::{Budget, Copy, Doubt, Losses, PutBack, git};
 
 /// Written last. A copy without it is unfinished.
 const RECORD: &str = "copy.json";
@@ -32,6 +34,11 @@ impl Keeper {
     pub const MOST_BYTES: u64 = 5 * 1024 * 1024 * 1024;
     /// How long a copy is kept.
     pub const MOST_DAYS: u32 = 14;
+    /// What copies in case may take of [`Self::MOST_BYTES`], and how many there
+    /// may be. Most of them bring nothing back, so they must not push out those
+    /// that would.
+    const IN_CASE_BYTES: u64 = 1024 * 1024 * 1024;
+    const IN_CASE: usize = 10;
     /// An unfinished copy this old belongs to a process that was stopped.
     const UNFINISHED: Duration = Duration::from_secs(10 * 60);
 
@@ -80,7 +87,7 @@ impl Keeper {
         losses: &Losses,
         budget: Budget,
     ) -> Result<Option<Copy>> {
-        if losses.named.is_empty() {
+        if losses.named.is_empty() && losses.doubt == Doubt::None {
             return Ok(None);
         }
         self.make_folder()?;
@@ -90,9 +97,13 @@ impl Keeper {
         let project = start.as_deref().and_then(git::find).and_then(|place| place.top).or(start);
         keeping.project.clone_from(&project);
         let mut each = losses.named.iter();
-        let kept = each.try_for_each(|loss| keeping.loss(loss)).and_then(|()| keeping.rest());
-        if losses.has_unnamed && !keeping.is_empty() {
-            keeping.missing.say(UNNAMED.to_owned());
+        let mut kept = each.try_for_each(|loss| keeping.loss(loss)).and_then(|()| keeping.rest());
+        if losses.doubt > Doubt::None && kept.is_ok() {
+            kept = keeping.in_case(losses).map(|found| {
+                if !found && losses.has_unnamed() && !keeping.is_empty() {
+                    keeping.missing.say(UNNAMED.to_owned());
+                }
+            });
         }
         let copy = Copy {
             id: id.to_owned(),
@@ -149,6 +160,19 @@ impl Keeper {
             self.folders()?.iter().filter_map(|folder| read(folder)).collect();
         copies.sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
         Ok(copies)
+    }
+
+    /// The same copy with only what putting it back would bring now. What was
+    /// kept in case is named by what is gone of it. A copy without anything
+    /// of that kind stays as it is.
+    #[must_use]
+    pub fn now(&self, copy: Copy) -> Copy {
+        if !copy.is_in_case() {
+            return copy;
+        }
+        let Ok(items) = contents::read(&self.folder.join(&copy.id)) else { return copy };
+        let files = Now::default().files(&copy.files, &items);
+        Copy { files, ..copy }
     }
 
     /// The copy with this id, or whose id ends in it.
@@ -242,11 +266,20 @@ impl Keeper {
         let oldest =
             Timestamp::now() - jiff::SignedDuration::from_hours(24 * i64::from(Self::MOST_DAYS));
         let mut bytes = 0_u64;
+        let (mut in_case, mut in_case_bytes) = (0, 0_u64);
         for (at, copy) in copies.iter().enumerate() {
-            bytes = bytes.saturating_add(copy.bytes);
+            let mut is_over = false;
+            if copy.is_in_case() && copy.undoes.is_none() {
+                in_case += 1;
+                in_case_bytes = in_case_bytes.saturating_add(copy.bytes);
+                is_over = in_case > Self::IN_CASE || in_case_bytes > Self::IN_CASE_BYTES;
+            }
+            is_over |= bytes.saturating_add(copy.bytes) > Self::MOST_BYTES;
             // The newest stays, whatever its size.
-            if copy.at < oldest || (at > 0 && bytes > Self::MOST_BYTES) {
+            if copy.at < oldest || (at > 0 && is_over) {
                 gone += usize::from(discard(&self.folder.join(&copy.id)));
+            } else {
+                bytes = bytes.saturating_add(copy.bytes);
             }
         }
         Ok(gone)

@@ -4,6 +4,7 @@ mod args;
 mod code;
 mod found;
 mod git;
+mod scripts;
 
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,7 @@ use rv_shell::{Joint, Reading, RedirectKind, Run, START, TEMP, TOP, Word};
 
 use crate::{List, Loss};
 use args::{Args, parse};
+pub use scripts::losses_in_scripts;
 
 /// The folders a command can name without saying where they are.
 #[derive(Debug, Clone, Copy)]
@@ -28,14 +30,57 @@ pub struct Folders<'a> {
 pub struct Losses {
     /// What it names.
     pub named: Vec<Loss>,
-    /// It deletes something too that has no name before it runs:
-    /// `rm -rf "$DIR"`, `… | xargs rm`.
-    pub has_unnamed: bool,
+    /// Whether it takes away something without a name too.
+    pub doubt: Doubt,
+    /// The folders it does that in, as far as rv can tell.
+    pub within: Vec<PathBuf>,
+    /// What else it names, which may be where that is:
+    /// `rm $(find ~/Documents -name '*.old')`.
+    pub near: Vec<PathBuf>,
+}
+
+/// What a command may delete that has no name before it runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Doubt {
+    /// Everything it deletes has a name.
+    #[default]
+    None,
+    /// Perhaps something: `make clean`.
+    Perhaps,
+    /// Files: `… | xargs rm`.
+    Files,
+    /// Folders with all they hold: `rm -rf "$DIR"`.
+    Folders,
+}
+
+impl Losses {
+    /// Whether it surely deletes something that has no name.
+    #[must_use]
+    pub fn has_unnamed(&self) -> bool {
+        self.doubt >= Doubt::Files
+    }
+
+    /// Adds what a script of the command takes away.
+    #[must_use]
+    pub fn and(mut self, more: Self) -> Self {
+        fn add<T: PartialEq>(own: &mut Vec<T>, more: Vec<T>) {
+            for one in more {
+                if !own.contains(&one) {
+                    own.push(one);
+                }
+            }
+        }
+        add(&mut self.named, more.named);
+        add(&mut self.within, more.within);
+        add(&mut self.near, more.near);
+        self.doubt = self.doubt.max(more.doubt);
+        self
+    }
 }
 
 impl From<Vec<Loss>> for Losses {
     fn from(named: Vec<Loss>) -> Self {
-        Self { named, has_unnamed: false }
+        Self { named, ..Self::default() }
     }
 }
 
@@ -43,12 +88,11 @@ impl From<Vec<Loss>> for Losses {
 /// the disk; the keeper finds out what exists. A loss named for nothing costs
 /// a look at the disk, so where a word may be a file, it is listed.
 ///
-/// A target rv cannot name is not listed: there is nothing to copy, and the
-/// command runs.
+/// A target that rv cannot name is in doubt: the keeper then keeps what is
+/// around it.
 #[must_use]
 pub fn losses(reading: &Reading, known: &Folders<'_>) -> Losses {
-    let mut found = Vec::new();
-    let mut has_unnamed = false;
+    let mut all = Losses::default();
     let own = not_read_twice(&reading.runs);
     for (at, run) in reading.runs.iter().enumerate() {
         if own.get(at) == Some(&false) || run.is_elsewhere() {
@@ -58,19 +102,48 @@ pub fn losses(reading: &Reading, known: &Folders<'_>) -> Losses {
         let piped = before.filter(|_| run.joint == Joint::Pipe);
         let here = Here { dir: known.folder(run.dir.as_deref()), known };
         let earlier = reading.runs.get(..at).unwrap_or(&[]);
-        let (found, has_unnamed) = (&mut found, &mut has_unnamed);
-        let mut finder = Finder { here, run, piped, earlier, found, has_unnamed };
+        let (found, near) = (&mut all.named, &mut all.near);
+        let mut finder = Finder { here, run, piped, earlier, found, near, doubt: Doubt::None };
         finder.redirects();
         finder.program(run.program(), run.args());
+        if finder.doubt > Doubt::None {
+            let within = finder.here.dir.take().unwrap_or_else(|| known.start.to_owned());
+            all.doubt = all.doubt.max(finder.doubt);
+            if !all.within.contains(&within) {
+                all.within.push(within);
+            }
+        }
     }
     // The reader and the finder can both know what a program writes.
-    let mut once: Vec<Loss> = Vec::with_capacity(found.len());
-    for loss in found {
+    let mut once: Vec<Loss> = Vec::with_capacity(all.named.len());
+    for loss in all.named {
         if !once.contains(&loss) {
             once.push(loss);
         }
     }
-    Losses { named: once, has_unnamed }
+    all.named = once;
+    if all.has_unnamed() {
+        near(reading, known, &mut all.near);
+    }
+    all
+}
+
+/// Adds what the commands name outside the project.
+fn near(reading: &Reading, known: &Folders<'_>, found: &mut Vec<PathBuf>) {
+    const MOST: usize = 8;
+    // A home folder is not kept as a project is.
+    let project = known.project.unwrap_or(known.start);
+    let project = Some(project).filter(|project| !known.home.starts_with(project));
+    for run in reading.runs.iter().filter(|run| !run.is_elsewhere()) {
+        let here = Here { dir: known.folder(run.dir.as_deref()), known };
+        for path in here.all(run.args().iter().filter(|w| !w.text.contains("://"))) {
+            let is_far = !project.is_some_and(|project| path.starts_with(project))
+                && !known.home.starts_with(&path);
+            if is_far && found.len() < MOST && !found.contains(&path) {
+                found.push(path);
+            }
+        }
+    }
 }
 
 /// Marks the commands that another entry also stands for. The reader lists
@@ -206,10 +279,15 @@ struct Finder<'a, 'f> {
     /// The commands in front of this one.
     earlier: &'a [Run],
     found: &'f mut Vec<Loss>,
-    has_unnamed: &'f mut bool,
+    near: &'f mut Vec<PathBuf>,
+    doubt: Doubt,
 }
 
 impl Finder<'_, '_> {
+    fn unnamed(&mut self, folders: bool) {
+        self.doubt = self.doubt.max(if folders { Doubt::Folders } else { Doubt::Files });
+    }
+
     fn deleted(&mut self, paths: Vec<PathBuf>) {
         if !paths.is_empty() {
             self.found.push(Loss::Paths(paths));
@@ -231,6 +309,12 @@ impl Finder<'_, '_> {
             .filter(|r| r.kind == RedirectKind::Overwrite)
             .map(|r| &r.target)
             .collect();
+        // Something always writes to a `"$LOG"`. What only empties one is
+        // meant for the file.
+        let only_empties = matches!(self.run.program(), "" | ":" | "true");
+        if only_empties && targets.iter().any(|word| self.here.is_unnamed(word)) {
+            self.unnamed(false);
+        }
         let paths = self.here.all(targets);
         self.written(paths);
     }
@@ -244,13 +328,20 @@ impl Finder<'_, '_> {
                 let mut args = parse(words, "", &[]);
                 // `rm` refuses these.
                 args.plain.retain(|w| name != "rm" || !is_dots(w.text.trim_end_matches('/')));
-                *self.has_unnamed |= args.plain.iter().any(|word| self.here.is_unnamed(word));
+                let folders = !matches!(name, "rm" | "unlink")
+                    || args.has('r', "--recursive")
+                    || args.has('R', "");
+                if args.plain.iter().any(|word| self.here.is_unnamed(word)) {
+                    self.unnamed(folders);
+                }
                 let mut paths = self.here.all(args.plain);
                 if self.run.under.iter().any(|w| w == "xargs") {
                     paths.extend(
                         self.piped.map(|p| found::names(p, &self.here)).unwrap_or_default(),
                     );
-                    *self.has_unnamed |= paths.is_empty();
+                    if paths.is_empty() {
+                        self.unnamed(folders);
+                    }
                 }
                 self.deleted(paths);
             }
@@ -285,8 +376,14 @@ impl Finder<'_, '_> {
             "sed" => {
                 self.in_place(&parse(words, "efl", &["--expression", "--file", "--line-length"]))
             }
-            "perl" => self.in_place(&parse(words, "eEIMmF", &[])),
-            "ruby" => self.in_place(&parse(words, "eIrCEK", &[])),
+            "perl" => {
+                self.in_place(&parse(words, "eEIMmF", &[]));
+                self.other(name, words);
+            }
+            "ruby" => {
+                self.in_place(&parse(words, "eIrCEK", &[]));
+                self.other(name, words);
+            }
             "awk" | "gawk" | "mawk" | "nawk" => self.awk(words),
             "sort" | "shuf" => {
                 let short = if name == "sort" { "koSTt" } else { "inor" };
@@ -310,7 +407,9 @@ impl Finder<'_, '_> {
             "apply_patch" | "applypatch" => self.apply_patch(words),
             "sqlite3" => self.sqlite(words),
             "find" | "fd" | "fdfind" => {
-                *self.has_unnamed |= found::deletes_unnamed(self.run, &self.here);
+                if found::deletes_unnamed(self.run, &self.here) {
+                    self.unnamed(true);
+                }
                 for (words, names) in found::commands(self.run, &self.here) {
                     let Some(words) = words else {
                         self.deleted(names);
@@ -329,17 +428,26 @@ impl Finder<'_, '_> {
     /// A program in another language, given on the command line or typed into
     /// the interpreter: `python3 - <<EOF`.
     fn other(&mut self, name: &str, words: &[Word]) {
-        let plain = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
-        if !matches!(plain, "python" | "node" | "bun" | "deno" | "php") {
+        if !is_language(name) {
+            if cleans(name, words) {
+                self.doubt = self.doubt.max(Doubt::Perhaps);
+            }
             return;
         }
         let given = self.run.code.and_then(|at| self.run.words.get(at)).map(|w| w.text.as_str());
         let reads_input = words.iter().all(|w| w.text == "-" || w.text.starts_with("--"));
         let fed = self.run.fed.as_deref().filter(|_| reads_input);
         if let Some(text) = given.or(fed) {
-            let here = &self.here;
-            self.found.extend(code::losses(text, &|name| here.place(&Word::plain(name))));
+            self.code(text);
         }
+    }
+
+    fn code(&mut self, text: &str) {
+        let here = &self.here;
+        let taken = code::losses(text, &|name| here.place(&Word::plain(name)));
+        self.found.extend(taken.named);
+        self.near.extend(taken.near);
+        self.doubt = self.doubt.max(taken.doubt);
     }
 
     /// `mv`, `cp` and their kind: sources first, the destination last.
@@ -371,6 +479,17 @@ impl Finder<'_, '_> {
             args.values('t', "--target-directory").first().copied()
         };
         let mut from = args.plain.clone();
+        // Nothing comes out of there again.
+        let throws_away = name == "mv" && from.last().is_some_and(|to| to.text == "/dev/null");
+        if throws_away {
+            from.pop();
+            if from.iter().any(|word| self.here.is_unnamed(word)) {
+                self.unnamed(true);
+            }
+            let paths = self.here.all(from);
+            self.deleted(paths);
+            return;
+        }
         let Some(to) = named.or_else(|| from.pop()).filter(|to| !is_remote(name, to)) else {
             return;
         };
@@ -570,6 +689,31 @@ impl Finder<'_, '_> {
             self.written([file, log.into()]);
         }
     }
+}
+
+/// Whether rv reads the language of this interpreter: `python3.12`.
+fn is_language(name: &str) -> bool {
+    let plain = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    matches!(plain, "python" | "node" | "bun" | "deno" | "php" | "perl" | "ruby")
+}
+
+/// Whether a program that runs tasks is asked for one that cleans up:
+/// `make clean`, `just reset-db`.
+fn cleans(name: &str, words: &[Word]) -> bool {
+    matches!(name, "make" | "gmake" | "just" | "task" | "rake" | "mage")
+        && words.iter().any(|word| !word.text.starts_with('-') && is_cleaning(&word.text))
+}
+
+/// Whether a task or a script by this name says that it takes things away.
+fn is_cleaning(name: &str) -> bool {
+    const CLEANS: [&str; 10] = [
+        "clean", "cleanup", "clear", "reset", "wipe", "purge", "nuke", "remove", "delete", "prune",
+    ];
+    let mut parts = name.split(|c: char| !c.is_alphanumeric());
+    parts.any(|part| {
+        let part = part.to_ascii_lowercase();
+        CLEANS.contains(&part.as_str()) || part.starts_with("clean") || part.ends_with("clean")
+    })
 }
 
 /// `.`, `..`, or a path that ends in one.

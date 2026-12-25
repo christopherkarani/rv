@@ -21,7 +21,7 @@ use rv_guard::{Around, DEADLINE, judge_in_time, places};
 use rv_hooks::wiring::{commands_in_settings, is_proof};
 use rv_hooks::{Reply, Request, codec};
 use rv_log::{Entry, Event, Log, NotKept, new_id};
-use rv_undo::{Budget, Folders, Keeper, Loss, Losses, losses};
+use rv_undo::{Budget, Folders, Keeper, Loss, Losses, losses, losses_in_scripts};
 
 use crate::analytics;
 
@@ -250,7 +250,8 @@ fn keep(
         (CallKind::Shell(text), Some(start)) => {
             let project = project(start);
             let known = Folders { start, home: paths.home(), project: project.as_deref() };
-            losses(&rv_guard::read(text), &known)
+            let reading = rv_guard::read(text);
+            losses(&reading, &known).and(losses_in_scripts(&reading, &known, &rv_guard::read))
         }
         (CallKind::Write(_) | CallKind::WriteText { .. }, _) if !call.takes.is_empty() => {
             let around = around(call, Some(paths));
@@ -264,9 +265,16 @@ fn keep(
         _ => return (None, None),
     };
     match keeper.keep(id, call.host, shown, &losses, Budget::default()) {
-        // The copy itself says what else had no name.
-        Ok(Some(copy)) => (Some(copy.id), None),
-        Ok(None) => (None, losses.has_unnamed.then_some(NotKept::Unnamed)),
+        // Without the project in it, the copy itself says what else had no name.
+        Ok(Some(copy)) => {
+            if copy.is_in_case() {
+                // Each is as large as a project where files can't be cloned.
+                beside(SWEEP, paths);
+            }
+            let is_unsure = losses.has_unnamed() && copy.is_in_case();
+            (Some(copy.id), is_unsure.then_some(NotKept::Elsewhere))
+        }
+        Ok(None) => (None, losses.has_unnamed().then_some(NotKept::Unnamed)),
         Err(_) => (None, Some(NotKept::Failed)),
     }
 }

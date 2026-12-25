@@ -2,12 +2,13 @@
 //! it says their names: `open('a.txt', 'w')`, `fs.rmSync("dist")`.
 //!
 //! Agents edit files this way all day. rv reads only what is written out: a
-//! string, or a name that was given a string before. Everything else is left
-//! alone.
+//! string, or a name that was given a string before. A delete of anything else
+//! is in doubt. Everything else is left alone.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use super::Doubt;
 use crate::Loss;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -26,18 +27,20 @@ enum Does {
     /// Writes over it when another argument is a mode such as `'w'`.
     Opens,
     Deletes,
+    /// The same with a folder and all it holds.
+    DeletesAll,
     /// Puts it in the place of the second one.
     Moves,
     Copies,
 }
 
 /// The last part of a call's name, and whether the part before it matters.
-const CALLS: [(&str, Does); 30] = [
+const CALLS: [(&str, Does); 38] = [
     ("open", Does::Opens),
     ("os.remove", Does::Deletes),
     ("os.unlink", Does::Deletes),
-    ("shutil.rmtree", Does::Deletes),
-    ("rmtree", Does::Deletes),
+    ("shutil.rmtree", Does::DeletesAll),
+    ("rmtree", Does::DeletesAll),
     ("shutil.move", Does::Moves),
     ("os.rename", Does::Moves),
     ("os.replace", Does::Moves),
@@ -49,44 +52,65 @@ const CALLS: [(&str, Does); 30] = [
     ("createWriteStream", Does::Writes),
     ("truncateSync", Does::Writes),
     ("unlinkSync", Does::Deletes),
-    ("rmSync", Does::Deletes),
+    ("rmSync", Does::DeletesAll),
     ("rmdirSync", Does::Deletes),
-    ("fs.rm", Does::Deletes),
+    ("fs.rm", Does::DeletesAll),
     ("fs.unlink", Does::Deletes),
-    ("promises.rm", Does::Deletes),
+    ("promises.rm", Does::DeletesAll),
     ("promises.unlink", Does::Deletes),
     ("renameSync", Does::Moves),
     ("copyFileSync", Does::Copies),
     ("Bun.write", Does::Writes),
     ("Deno.writeTextFile", Does::Writes),
     ("Deno.writeTextFileSync", Does::Writes),
-    ("Deno.remove", Does::Deletes),
+    ("Deno.remove", Does::DeletesAll),
     ("file_put_contents", Does::Writes),
     ("unlink", Does::Deletes),
+    ("remove_tree", Does::DeletesAll),
+    ("File.delete", Does::Deletes),
+    ("FileUtils.rm", Does::Deletes),
+    ("FileUtils.rm_f", Does::Deletes),
+    ("FileUtils.rm_r", Does::DeletesAll),
+    ("FileUtils.rm_rf", Does::DeletesAll),
+    ("rimrafSync", Does::DeletesAll),
+    ("rimraf", Does::DeletesAll),
 ];
 
-/// The losses in a program's text. `place` turns a name into a full path.
-pub(super) fn losses(text: &str, place: &dyn Fn(&str) -> Option<PathBuf>) -> Vec<Loss> {
-    let tokens = tokens(text);
-    let mut known: HashMap<&str, &str> = HashMap::new();
-    let mut found = Vec::new();
+/// What a name was given.
+enum Known<'t> {
+    Text(&'t str),
+    /// A new folder or file among the temporary ones.
+    Temporary,
+}
+
+/// What a program takes away.
+#[derive(Default)]
+pub(super) struct Taken {
+    pub(super) named: Vec<Loss>,
+    pub(super) doubt: Doubt,
+    /// Places it names that may be what it deletes.
+    pub(super) near: Vec<PathBuf>,
+}
+
+/// What a program's text takes away. `place` turns a name into a full path.
+pub(super) fn losses(text: &str, place: &dyn Fn(&str) -> Option<PathBuf>) -> Taken {
+    // Perl and Ruby write a home folder into a string.
+    let text = ["$ENV{HOME}", "#{ENV['HOME']}", "#{Dir.home}"]
+        .iter()
+        .fold(text.to_owned(), |text, home| text.replace(home, "~"));
+    let tokens = tokens(&text);
+    let mut known: HashMap<&str, Known<'_>> = HashMap::new();
+    let mut taken = Taken::default();
     for at in 0..tokens.len() {
         let after = tokens.get(at..).unwrap_or(&[]);
-        // `name = "text"` and `name = Path("text")`.
         match after {
-            [Token::Name(name), Token::Sign('='), Token::Text(value), ..] => {
-                known.insert(name, value);
-            }
-            [
-                Token::Name(name),
-                Token::Sign('='),
-                Token::Name(path),
-                Token::Sign('('),
-                Token::Text(value),
-                Token::Sign(')'),
-                ..,
-            ] if is_path(path) => {
-                known.insert(name, value);
+            // `name = "text"` and `name = Path("text")`.
+            [Token::Name(name), Token::Sign('='), rest @ ..] => {
+                if let Some(value) = written(rest) {
+                    known.insert(name, Known::Text(value));
+                } else if matches!(rest, [Token::Name(made), ..] if is_temporary(made)) {
+                    known.insert(name, Known::Temporary);
+                }
             }
             [
                 Token::Name(path),
@@ -97,33 +121,124 @@ pub(super) fn losses(text: &str, place: &dyn Fn(&str) -> Option<PathBuf>) -> Vec
                 Token::Sign('('),
                 ..,
             ] if is_path(path) => {
-                method(call, value, place, &mut found);
+                method(call, value, place, &mut taken.named);
+            }
+            // Perl and Ruby need no brackets: `unlink "a.txt"`.
+            [Token::Name(call), Token::Text(name), ..] => {
+                if let Some(does @ (Does::Deletes | Does::DeletesAll)) = does(call) {
+                    add(does, place(name), None, place, &mut taken.named);
+                }
             }
             [Token::Name(call), Token::Sign('('), arguments @ ..] => {
-                let value = |argument: Option<&Token>| match argument {
-                    Some(Token::Text(text)) => Some(text.clone()),
-                    Some(Token::Name(name)) => known.get(name.as_str()).map(|v| (*v).to_owned()),
-                    _ => None,
+                let value = |arguments: &[Token]| match arguments.first() {
+                    Some(Token::Name(name)) => match known.get(name.as_str()) {
+                        Some(Known::Text(text)) => Some((*text).to_owned()),
+                        _ => written(arguments).map(ToOwned::to_owned),
+                    },
+                    _ => written(arguments).map(ToOwned::to_owned),
                 };
                 if let Some((name, method_name)) = call.rsplit_once('.')
-                    && let Some(path) = known.get(name)
+                    && let Some(Known::Text(path)) = known.get(name)
                 {
-                    method(method_name, path, place, &mut found);
+                    method(method_name, path, place, &mut taken.named);
                     continue;
                 }
-                let does =
-                    CALLS.iter().find(|(name, _)| ends_with(call, name)).map(|(_, does)| *does);
-                let Some(does) = does else { continue };
-                let first = value(arguments.first()).and_then(|name| place(&name));
+                let Some(does) = does(call) else { continue };
+                let first = value(arguments).and_then(|name| place(&name));
+                if first.is_none() && !is_known_temporary(call, arguments, &known) {
+                    taken.doubt = taken.doubt.max(match does {
+                        Does::Deletes => Doubt::Files,
+                        Does::DeletesAll => Doubt::Folders,
+                        _ => Doubt::None,
+                    });
+                }
                 let second = matches!(arguments.get(1), Some(Token::Sign(',')))
-                    .then(|| value(arguments.get(2)))
+                    .then(|| value(arguments.get(2..).unwrap_or(&[])))
                     .flatten();
-                add(does, first, second, place, &mut found);
+                add(does, first, second, place, &mut taken.named);
+            }
+            // `unlink <src/*.txt>`
+            [Token::Name(call), Token::Sign('<' | '$' | '@') | Token::Name(_), ..]
+                if matches!(call.as_str(), "unlink" | "rmtree" | "remove_tree") =>
+            {
+                taken.doubt = taken.doubt.max(Doubt::Files);
             }
             _ => {}
         }
     }
-    found
+    if taken.doubt > Doubt::None {
+        taken.near = near(&tokens, place);
+    }
+    taken
+}
+
+/// Text at the start of these, also in the brackets of something that keeps it
+/// a path: `Path("a")`, `glob("a/*")`.
+fn written(tokens: &[Token]) -> Option<&str> {
+    match tokens {
+        [Token::Text(text), after @ ..] if !goes_on(after) => Some(text),
+        [Token::Name(path), Token::Sign('('), Token::Text(text), Token::Sign(')'), after @ ..]
+            if is_path(path) && !goes_on(after) =>
+        {
+            Some(text)
+        }
+        _ => None,
+    }
+}
+
+/// `"a" + b`, `"a".b`, `Path("a") / b`: the text is only a part of the name.
+fn goes_on(after: &[Token]) -> bool {
+    match after.first() {
+        Some(Token::Sign(sign)) => matches!(sign, '+' | '/' | '%'),
+        Some(Token::Name(name)) => name.starts_with('.') && name.len() > 1,
+        _ => false,
+    }
+}
+
+fn does(call: &str) -> Option<Does> {
+    CALLS.iter().find(|(name, _)| ends_with(call, name)).map(|(_, does)| *does)
+}
+
+fn is_temporary(call: &str) -> bool {
+    ["mkdtemp", "mkstemp", "mkdtempSync", "gettempdir", "tmpdir", "TemporaryDirectory"]
+        .iter()
+        .any(|name| ends_with(call, name))
+}
+
+/// Whether what goes is a temporary folder that the program made itself.
+fn is_known_temporary(call: &str, arguments: &[Token], known: &HashMap<&str, Known<'_>>) -> bool {
+    let own = call.rsplit_once('.').map(|(name, _)| name);
+    let first = arguments.first().and_then(|token| match token {
+        Token::Name(name) => Some(name.as_str()),
+        _ => None,
+    });
+    let is = |name: &str| matches!(known.get(name), Some(Known::Temporary)) || is_temporary(name);
+    own.into_iter().chain(first).any(is)
+}
+
+/// The places a program writes down: `/data/x`, `~/x`, and in the home folder
+/// when it asks for that one, whatever it puts behind it.
+fn near(tokens: &[Token], place: &dyn Fn(&str) -> Option<PathBuf>) -> Vec<PathBuf> {
+    const MOST: usize = 8;
+    let asks_home = tokens.iter().any(|token| match token {
+        Token::Name(name) => {
+            ["home", "homedir", "expanduser", "HOME"].iter().any(|home| ends_with(name, home))
+        }
+        Token::Text(text) => text == "HOME" || text == "~",
+        Token::Sign(_) => false,
+    });
+    let texts = tokens.iter().filter_map(|token| match token {
+        Token::Text(text) if !text.is_empty() && text.len() < 256 => Some(text.as_str()),
+        _ => None,
+    });
+    let mut seen = HashSet::new();
+    let named = texts.flat_map(|text| {
+        let own = text.starts_with(['/', '~']).then(|| place(text)).flatten();
+        let below = text.trim_start_matches('/');
+        let is_below = asks_home && !text.starts_with('~') && !below.is_empty();
+        [own, is_below.then(|| place(&format!("~/{below}"))).flatten()]
+    });
+    named.flatten().filter(|path| seen.insert(path.clone())).take(MOST).collect()
 }
 
 fn add(
@@ -140,7 +255,7 @@ fn add(
             found.extend(first.map(written));
         }
         Does::Opens => {}
-        Does::Deletes => found.extend(first.map(|path| Loss::Paths(vec![path]))),
+        Does::Deletes | Does::DeletesAll => found.extend(first.map(|path| Loss::Paths(vec![path]))),
         Does::Moves | Does::Copies => {
             if let (Some(from), Some(at)) = (first, second.and_then(|name| place(&name))) {
                 let moves = matches!(does, Does::Moves);
@@ -161,7 +276,7 @@ fn method(name: &str, path: &str, place: &dyn Fn(&str) -> Option<PathBuf>, found
 }
 
 fn is_path(name: &str) -> bool {
-    ends_with(name, "Path")
+    ["Path", "expanduser", "glob"].iter().any(|path| ends_with(name, path))
 }
 
 /// Whether a dotted name is this one, or ends in it: `require.fs.rm`.

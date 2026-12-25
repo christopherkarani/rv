@@ -19,8 +19,9 @@ use crate::contents::{self, FILES, Is, Item, Looks};
 use crate::files::{self, Folders, Way};
 use crate::keep::{Fate, Keeping};
 use crate::missing::short;
+use crate::now::{Now, is_empty};
 use crate::put_git::GitStep;
-use crate::{Budget, Copy, Keeper, PutBack};
+use crate::{Budget, Copy, Keeper, Only, PutBack};
 
 /// The mode of a folder that was not in the copy, only on the way to it.
 const NEW_FOLDER: u32 = 0o755;
@@ -144,6 +145,23 @@ impl<'a> Putter<'a> {
 
     /// Finds out what differs, and keeps what stands there now.
     pub(crate) fn plan(&mut self) -> Result<()> {
+        let mut now = Now::default();
+        let mut stays = HashSet::new();
+        for (of, file) in self.copy.files.iter().enumerate() {
+            if file.only != Some(Only::Whole) {
+                continue;
+            }
+            let is_gone = now.is_gone(&file.was_at);
+            if is_gone && file.entries == 0 {
+                let what = self.short(&file.was_at);
+                self.left(format!(
+                    "{what} was not kept: it was too big, or there was no time for it."
+                ));
+            }
+            if !is_gone || file.entries == 0 {
+                stays.insert(of);
+            }
+        }
         for item in std::mem::take(&mut self.items) {
             let Some(file) = self.copy.files.get(item.of) else { continue };
             let path = if item.at.as_os_str().is_empty() {
@@ -151,6 +169,13 @@ impl<'a> Putter<'a> {
             } else {
                 file.was_at.join(&item.at)
             };
+            let is_there = |now: &mut Now| {
+                let holds_something = matches!(item.is, Is::File { kept: Some(_), .. });
+                !now.is_gone(&path) && !(holds_something && is_empty(&path))
+            };
+            if stays.contains(&item.of) || (file.only.is_some() && is_there(&mut now)) {
+                continue;
+            }
             self.plan_one(path, item, file.of_git)?;
         }
         self.plan_git()?;

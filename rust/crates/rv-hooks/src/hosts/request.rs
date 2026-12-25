@@ -124,7 +124,15 @@ fn settings(host: Host, session: Option<String>, sent: &Fields) -> Request {
     Request::Settings(ToolCall { host, session, cwd, kind, takes: Takes::default() })
 }
 
-/// The files that a file tool deletes, or writes anew as a whole.
+/// How many more lines than it adds an edit takes out until its file counts as
+/// written anew.
+const MANY_LINES: usize = 20;
+/// The same for one place in a patch where nothing comes. Its lines stand
+/// between others that stay, so a few of them are everyday work.
+const SOME_LINES: usize = 5;
+
+/// The files that a file tool deletes, or writes anew as a whole. An edit that
+/// only takes text away, or much more than it adds, is one of them.
 fn takes(host: Host, tool: &str, input: &Fields, kind: &CallKind) -> Takes {
     let mut takes = Takes::default();
     let (CallKind::Write(paths) | CallKind::WriteText { paths, .. }) = kind else { return takes };
@@ -133,7 +141,11 @@ fn takes(host: Host, tool: &str, input: &Fields, kind: &CallKind) -> Takes {
         "delete" | "deletefile" => takes.deleted.clone_from(paths),
         "patch" | "applypatch" => {
             let mut last = None;
-            for (what, file) in patch(input).into_iter().flat_map(patched) {
+            let text = patch(input).unwrap_or_default();
+            for (what, file) in patched(text) {
+                if what == "updatefile" && cuts(&lines_of(text, file), SOME_LINES) {
+                    takes.replaced.push(place(host, file));
+                }
                 let file = place(host, file);
                 match what.as_str() {
                     "addfile" => takes.replaced.push(file),
@@ -146,9 +158,65 @@ fn takes(host: Host, tool: &str, input: &Fields, kind: &CallKind) -> Takes {
                 }
             }
         }
-        _ => {}
+        _ => {
+            let mut edits = Vec::new();
+            input.values().for_each(|value| edits_in(value, &mut edits));
+            edits.extend(edit(input));
+            if cuts(&edits, 1) {
+                takes.replaced.clone_from(paths);
+            }
+        }
     }
     takes
+}
+
+/// The text that goes and the text that comes in one place of a file, in lines.
+type Edit = (usize, usize);
+
+fn cuts(edits: &[Edit], least: usize) -> bool {
+    let (gone, come) = edits.iter().fold((0, 0), |all, one| (all.0 + one.0, all.1 + one.1));
+    edits.iter().any(|(gone, come)| *gone >= least && *come == 0) || gone >= come + MANY_LINES
+}
+
+/// `old_string` and `new_string`, under the names that each agent has for them.
+fn edit(fields: &Fields) -> Option<Edit> {
+    let lines = |names: &[&str]| {
+        let value = fields.iter().find(|(name, _)| names.contains(&plain(name).as_str()))?.1;
+        Some(value.as_str()?.lines().filter(|line| !line.trim().is_empty()).count())
+    };
+    let old = lines(&["oldstring", "oldtext", "oldstr", "targetcontent"])?;
+    Some((old, lines(&["newstring", "newtext", "newstr", "replacementcontent"]).unwrap_or(0)))
+}
+
+fn edits_in(value: &Value, found: &mut Vec<Edit>) {
+    match value {
+        Value::Array(all) => all.iter().for_each(|one| edits_in(one, found)),
+        Value::Object(fields) => {
+            found.extend(edit(fields));
+            fields.values().for_each(|one| edits_in(one, found));
+        }
+        _ => {}
+    }
+}
+
+/// The hunks of one file in a patch, as edits.
+fn lines_of(patch: &str, file: &str) -> Vec<Edit> {
+    let is_head = |line: &&str| line.trim_start().starts_with("***");
+    let mut rest = patch.lines().skip_while(|line| {
+        !(is_head(line) && line.split_once(':').is_some_and(|(_, name)| name.trim() == file))
+    });
+    rest.next();
+    let mut edits: Vec<Edit> = vec![(0, 0)];
+    for line in rest.skip_while(is_head).take_while(|line| !is_head(line)) {
+        let Some(edit) = edits.last_mut() else { break };
+        match line.as_bytes().first() {
+            Some(b'@') => edits.push((0, 0)),
+            Some(b'-') if line.len() > 1 => edit.0 += 1,
+            Some(b'+') => edit.1 += 1,
+            _ => {}
+        }
+    }
+    edits
 }
 
 /// What the call does. `None` when it names no command or no file: then

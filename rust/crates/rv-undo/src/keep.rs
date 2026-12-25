@@ -1,5 +1,7 @@
 //! Copies what a command would take away into the copy's folder.
 
+mod in_case;
+
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{DirBuilder, File, Metadata};
@@ -115,6 +117,10 @@ pub(crate) struct Keeping {
     pub(crate) stays: HashSet<PathBuf>,
     /// Whether it leaves other Git projects in them alone.
     pub(crate) skips_projects: bool,
+    /// Whether what is copied now is only kept in case.
+    in_case: bool,
+    /// The `.git` folders in there.
+    gits: Vec<PathBuf>,
     /// Set when the disk is full, or time or room ran out for good.
     over: Option<Why>,
 }
@@ -154,6 +160,8 @@ impl Keeping {
             moved_onto: false,
             stays: HashSet::new(),
             skips_projects: false,
+            in_case: false,
+            gits: Vec::new(),
             over: None,
         }
     }
@@ -353,7 +361,14 @@ impl Keeping {
             Kind::File
         };
         let of = self.files.len();
-        self.files.push(KeptFile { was_at: path.clone(), kind, entries: 0, folders: 0, of_git });
+        self.files.push(KeptFile {
+            was_at: path.clone(),
+            kind,
+            entries: 0,
+            folders: 0,
+            of_git,
+            only: None,
+        });
         self.seen.insert(path.clone());
         if kind == Kind::Folder {
             self.whole.insert(path.clone());
@@ -411,6 +426,7 @@ impl Keeping {
                 entries: 1,
                 folders: 0,
                 of_git: None,
+                only: None,
             });
             self.write(&Item { of, at: PathBuf::new(), is })?;
         }
@@ -435,6 +451,7 @@ impl Keeping {
                 entries: 0,
                 folders: 0,
                 of_git,
+                only: None,
             });
             self.files.len() - 1
         });
@@ -574,7 +591,7 @@ impl Keeping {
             for entry in entries.flatten() {
                 let (path, name): (PathBuf, OsString) = (entry.path(), entry.file_name());
                 let Ok(meta) = entry.metadata() else { continue };
-                if self.stays.contains(&path) {
+                if self.stays.contains(&path) || (self.in_case && self.is_not_for(&path, &meta)) {
                     continue;
                 }
                 let at = at.join(name);

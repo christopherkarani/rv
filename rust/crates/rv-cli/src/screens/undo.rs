@@ -21,6 +21,10 @@ use crate::person;
 /// which `rv log` shows.
 const MOST_LISTED: usize = 30;
 
+/// Why more, or less, may be back than what the command deleted.
+const IN_CASE: &str = "The command did not say what it deletes, so rv kept the project in case. \
+                       What is gone elsewhere may have no copy.";
+
 /// How long the spinner shows at least.
 const LEAST: Duration = Duration::from_millis(450);
 
@@ -39,10 +43,10 @@ pub(super) fn show(id: Option<&str>, list: bool, paths: &Paths) -> Result<ExitCo
             return put_back(&keeper, &copy, paths);
         }
         look::header("undo", "");
-        print(&[&copy], paths);
+        print(&[&by_now(&keeper, copy)], paths);
         return Ok(ExitCode::SUCCESS);
     }
-    let copies = keeper.list()?;
+    let copies = copies(&keeper)?;
     if list || person::is_here() {
         return choose(&keeper, &copies, list, paths);
     }
@@ -53,6 +57,25 @@ pub(super) fn show(id: Option<&str>, list: bool, paths: &Paths) -> Result<ExitCo
         },
         None => nothing_here(&copies, false, paths),
     }
+}
+
+/// Every copy, newest first, with what it would bring back by now.
+pub(super) fn copies(keeper: &Keeper) -> Result<Vec<Copy>> {
+    Ok(keeper.list()?.into_iter().map(|copy| by_now(keeper, copy)).collect())
+}
+
+/// What was put back already, or takes files away again, stays as it was.
+pub(super) fn by_now(keeper: &Keeper, copy: Copy) -> Copy {
+    let is_waiting = copy.put_back.is_none() && copy.undoes.is_none();
+    if is_waiting { keeper.now(copy) } else { copy }
+}
+
+/// Whether rv kept something in case, and nothing of it is gone.
+pub(super) fn is_idle(copy: &Copy) -> bool {
+    copy.put_back.is_none()
+        && copy.undoes.is_none()
+        && copy.missing.is_empty()
+        && !copy.brings_back()
 }
 
 /// A command that deleted something, and there is no copy of it.
@@ -67,7 +90,8 @@ impl Lost {
     fn newest(copies: &[Copy], all: bool, paths: &Paths) -> Option<Self> {
         let here = here();
         let is_here = |project: Option<&Path>| all || is_from(project, here.as_deref());
-        let since = copies.iter().find(|copy| is_here(copy.project.as_deref())).map(|c| c.at);
+        let mut from_here = copies.iter().filter(|copy| is_here(copy.project.as_deref()));
+        let since = from_here.find(|copy| !is_idle(copy)).map(|copy| copy.at);
         let entries = Log::at(paths.log()).entries().ok()?.take(log::MOST_READ);
         entries
             .map_while(rv_core::Result::ok)
@@ -427,6 +451,14 @@ fn reference(kept: &KeptReference) -> String {
 }
 
 fn put_back(keeper: &Keeper, copy: &Copy, paths: &Paths) -> Result<ExitCode> {
+    let kept = keeper.find(&copy.id)?;
+    let in_case = kept.is_in_case();
+    let copy = &by_now(keeper, kept);
+    if in_case && is_idle(copy) {
+        look::result(Mark::Off, "Nothing of this project is gone", "");
+        look::detail(IN_CASE);
+        return Ok(ExitCode::SUCCESS);
+    }
     let stage = Stage::new();
     let step = stage.act("", "Putting it back");
     let began = Instant::now();
@@ -457,6 +489,9 @@ fn put_back(keeper: &Keeper, copy: &Copy, paths: &Paths) -> Result<ExitCode> {
     look::say(&beside(&format!("  {}", grey(&format!("Undid: {} · {who}", title(copy)))), ""));
     if done.removed > 0 && done.files + done.folders + done.references > 0 {
         look::detail(&format!("{}.", gone_again(done.removed)));
+    }
+    if in_case {
+        look::detail(IN_CASE);
     }
     if done.git {
         look::detail("Git has its branch and its staged files as they were.");

@@ -256,7 +256,7 @@ fn undo_says_what_is_not_back() {
 }
 
 #[test]
-fn a_delete_without_a_copy_is_told() {
+fn a_delete_without_a_name_comes_back() {
     let rv = Installed::with_project();
     let here = rv.project();
     let deletes = "OUT=$(cat out.txt); rm -r \"$OUT\"";
@@ -264,10 +264,34 @@ fn a_delete_without_a_copy_is_told() {
     assert!(rv.agent_runs("echo second > a.txt"));
     assert!(rv.agent_runs(deletes) && !here.join("dist").exists());
     let (log, _) = rv.screen(&here, "log");
+    assert!(log.contains(&format!("{deletes}  2 files kept")), "{log}");
+    // The agent went on working. That stays.
+    rv.sh("echo third > a.txt; echo new > new.txt");
+    let (screen, code) = rv.screen(&here, "undo");
+    assert!(code == 0 && screen.contains("✓ dist is back  2 files, just now"), "{screen}");
+    assert!(screen.contains("  The command did not say what it deletes"), "{screen}");
+    assert_eq!((rv.read("dist/1.js").as_str(), rv.read("a.txt").as_str()), ("js\n", "third\n"));
+    assert_eq!(rv.read("new.txt"), "new\n");
+    let (screen, code) = rv.screen(&here, "undo");
+    assert!(code == 0 && screen.contains("✓ a.txt is back"), "{screen}");
+}
+
+#[test]
+fn a_delete_without_a_copy_is_told() {
+    let rv = Installed::with_project();
+    let here = rv.project();
+    let deletes = "OUT=$(cat out.txt); rm -r \"$OUT\"";
+    let blog = here.parent().unwrap().join("blog");
+    rv.sh("echo ../blog > out.txt; mkdir ../blog; touch ../blog/1.md");
+    assert!(rv.agent_runs("echo second > a.txt"));
+    assert!(rv.agent_runs(deletes) && !blog.exists());
+    let (log, _) = rv.screen(&here, "log");
     assert!(log.contains(&format!("◐ {deletes}  no copy")), "{log}");
     let id = rv.entries().last().unwrap()["id"].as_str().unwrap().to_owned();
     let (why, _) = rv.screen(&here, &format!("why {id}"));
-    assert!(why.contains("Kept      No copy. The name of what it deletes"), "{why}");
+    assert!(why.contains("Kept      The project, in case. Nothing of it is gone"), "{why}");
+    let (one, code) = rv.screen(&here, &format!("undo {id}"));
+    assert!(code == 0 && one.contains("○ Nothing of this project is gone"), "{one}");
     // Not the older one in its place, unless somebody asks for that.
     let (list, _) = rv.screen(&here, "undo --list");
     assert!(list.contains(deletes) && list.contains("echo second > a.txt"), "{list}");
@@ -281,7 +305,7 @@ fn a_delete_without_a_copy_is_told() {
     let (screen, code) = rv.screen(&here, "undo");
     assert!(code == 0 && screen.contains("✓ a.txt is back"), "{screen}");
 
-    rv.sh("mkdir dist");
+    rv.sh("mkdir ../blog");
     assert!(rv.agent_runs(deletes));
     rv.sh("rm -rf ~/.rv2/undo");
     let (screen, code) = rv.screen(&here, "undo");

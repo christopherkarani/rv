@@ -59,7 +59,7 @@ pub(super) fn show(wanted: Wanted, paths: &Paths) -> Result<ExitCode> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    let copies = Keeper::at(paths.undo()).list().unwrap_or_default();
+    let copies = undo::copies(&Keeper::at(paths.undo())).unwrap_or_default();
     let screen = Screen { copies, now, paths, stopped: wanted.stopped };
     if person::is_here() {
         screen.open(&entries, wanted.all)
@@ -116,7 +116,7 @@ impl Today {
                 today.ran += usize::from(is_today);
             }
         }
-        let copies = Keeper::at(paths.undo()).list().unwrap_or_default();
+        let copies = undo::copies(&Keeper::at(paths.undo())).unwrap_or_default();
         today.back = undo::waiting(&copies).filter(|copy| is_today(copy.at)).count();
         Ok(today)
     }
@@ -275,6 +275,13 @@ impl Screen<'_> {
             Event::Judged { kept: Some(_), .. } | Event::BroughtHome { kept: Some(_), .. } => {
                 match self.copy(entry) {
                     Some(copy) if copy.put_back.is_some() => (Mark::Done, "put back".to_owned()),
+                    // Kept in case, and nothing of it is gone.
+                    Some(copy) if undo::is_idle(copy) => match &entry.event {
+                        Event::Judged { not_kept: Some(_), .. } => {
+                            (Mark::Partly, "no copy".to_owned())
+                        }
+                        _ => (Mark::Nothing, String::new()),
+                    },
                     Some(copy) if !copy.missing.is_empty() => {
                         (Mark::Partly, "not all of it kept".to_owned())
                     }
@@ -404,14 +411,17 @@ fn explain(entry: &Entry, paths: &Paths) -> Result<ExitCode> {
             look::command(what).iter().for_each(|line| look::point(&look::bold(line)));
             look::blank();
             ran_because(unread);
-            if let Some(why) = not_kept {
-                look::told("Kept", no_copy(*why), Some(Tone::Amber));
-                match why {
-                    NotKept::Unnamed => look::next("Everything agents did", "rv log"),
-                    NotKept::Failed => look::next("Find out why", "rv doctor"),
+            match not_kept {
+                Some(why @ NotKept::Unnamed) => {
+                    look::told("Kept", no_copy(*why), Some(Tone::Amber));
+                    look::next("Everything agents did", "rv log");
                 }
-            } else {
-                kept_copy(kept.as_deref(), paths);
+                Some(why @ NotKept::Failed) => {
+                    look::told("Kept", no_copy(*why), Some(Tone::Amber));
+                    look::next("Find out why", "rv doctor");
+                }
+                // Kept in case.
+                Some(NotKept::Elsewhere) | None => kept_copy(kept.as_deref(), paths),
             }
         }
         Event::KeyUsed { request, status, .. } => {
@@ -495,6 +505,9 @@ pub(super) const fn no_copy(why: NotKept) -> &'static str {
         NotKept::Unnamed => {
             "No copy. The name of what it deletes was only known once the command ran."
         }
+        NotKept::Elsewhere => {
+            "No copy. If it deleted anything, that was outside this project, or your tools make it again."
+        }
         NotKept::Failed => "No copy. rv could not write one.",
     }
 }
@@ -503,8 +516,9 @@ pub(super) const fn no_copy(why: NotKept) -> &'static str {
 fn kept_copy(id: Option<&str>, paths: &Paths) {
     let every = || look::next("Everything agents did", "rv log");
     let Some(id) = id else { return every() };
-    let copy = match Keeper::at(paths.undo()).find(id) {
-        Ok(copy) => copy,
+    let keeper = Keeper::at(paths.undo());
+    let copy = match keeper.find(id) {
+        Ok(copy) => undo::by_now(&keeper, copy),
         Err(Error::NotFound { .. }) => {
             look::fact("Kept", &format!("Gone. Copies stay for {} days.", Keeper::MOST_DAYS));
             return every();
@@ -514,6 +528,10 @@ fn kept_copy(id: Option<&str>, paths: &Paths) {
             return every();
         }
     };
+    if undo::is_idle(&copy) {
+        look::told("Kept", "The project, in case. Nothing of it is gone since then.", None);
+        return every();
+    }
     look::told("Kept", &undo::holds(&copy, paths.home()), None);
     for sentence in &copy.missing {
         look::told("", &plain(sentence), Some(Tone::Amber));

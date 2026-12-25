@@ -172,14 +172,32 @@ fn files_that_go_as_a_whole() {
     };
     let write = json!({"file_path": "/w/a", "content": "x"});
     assert_eq!(takes(Host::Claude, "Write", write), of(&[], &["/w/a"]));
-    let edit = json!({"file_path": "/w/a", "old_string": "x", "new_string": ""});
-    assert_eq!(takes(Host::Claude, "Edit", edit), Takes::default());
+    let long = "x\n".repeat(30);
+    for (host, tool, edit, cuts) in [
+        (Host::Claude, "Edit", json!({"old_string": "x", "new_string": "y"}), false),
+        (Host::Claude, "Edit", json!({"old_string": "x", "new_string": ""}), true),
+        (Host::Claude, "Edit", json!({"old_string": long, "new_string": "y"}), true),
+        (Host::Claude, "Edit", json!({"old_string": "x", "new_string": long}), false),
+        (Host::Claude, "MultiEdit", json!({"edits": [{"old_string": "x"}]}), true),
+        (Host::Opencode, "edit", json!({"oldString": "x", "newString": ""}), true),
+        (Host::Pi, "edit", json!({"edits": [{"oldText": "x", "newText": "y"}]}), false),
+    ] {
+        let mut edit = edit;
+        edit["file_path"] = "/w/a".into();
+        let want = if cuts { of(&[], &["/w/a"]) } else { Takes::default() };
+        assert_eq!(takes(host, tool, edit.clone()), want, "{tool} {edit}");
+    }
     assert_eq!(takes(Host::Cursor, "Delete", json!({"path": "/w/a"})), of(&["/w/a"], &[]));
     assert_eq!(takes(Host::Claude, "Read", json!({"file_path": "/w/a"})), Takes::default());
     let patch = "*** Begin Patch\n*** Update File: a\n*** Move to: b\n@@\n-x\n+y\n\
                  *** Update File: c\n@@\n-x\n+y\n*** Delete File: d\n*** Add File: e\n+z\n";
     let patch = json!({"command": patch});
     assert_eq!(takes(Host::Codex, "apply_patch", patch), of(&["a", "d"], &["b", "e"]));
+    for (gone, cuts) in [("-x\n", false), ("-x\n-x\n-x\n-x\n-x\n", true)] {
+        let patch = format!("*** Begin Patch\n*** Update File: a\n@@\n y\n{gone}*** End Patch");
+        let want = if cuts { of(&[], &["a"]) } else { Takes::default() };
+        assert_eq!(takes(Host::Codex, "apply_patch", json!({"command": patch})), want);
+    }
 }
 
 /// Claude asks before it takes up a project's changed settings.

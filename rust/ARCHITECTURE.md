@@ -268,10 +268,22 @@ process end with the log written, took 1.7 ms.
 ## 6. The life of a copy
 
 1. `losses()` reads the same parsed command and lists what it takes away:
-   paths, uncommitted changes, a branch or stash. It never looks at the disk. A
-   target rv cannot name (`rm -rf "$DIR"`) cannot be kept, and the command runs.
-   The log line then says that there is no copy, and why; so do `rv why` and
-   `rv undo`, which does not put an older copy back in its place unasked.
+   paths, uncommitted changes, a branch or stash. It never looks at the disk.
+   `losses_in_scripts()` does: it reads what a script of the command deletes
+   (`./clean.sh`, `npm run clean`, `python3 tools/clean.py`), three scripts deep.
+   Nothing is stopped for what a script says.
+   - **A target without a name** (`rm -rf "$DIR"`, `… | xargs rm`, `make clean`):
+     rv keeps the project around the command *in case*, and outside of it what
+     the command names (`rm $(find ~/Documents …)`). Undo then brings back only
+     what is gone or empty by then, and never changes another file. Files that
+     Git does not have are copied first. `.git` comes last, and back only as a
+     whole. What tools make again (`node_modules`) is left out, and so are the
+     home folder itself and `~/Library`.
+   - What such a command deletes elsewhere has no copy. When nothing of the
+     project is gone, `rv log`, `rv why` and `rv undo` say so, and `rv undo`
+     does not put an older copy back in its place unasked.
+   - The agents' own file tools count too: a file that is deleted or written
+     anew, and an edit that takes out much more than it adds.
 2. The keeper copies those things into `~/.rv2/undo/<id>/`. On APFS, Btrfs and
    XFS this is a clone, which takes no space and almost no time. Elsewhere it is
    a real copy.
@@ -281,7 +293,8 @@ process end with the log written, took 1.7 ms.
    asks your own `git` what changed. It never writes into the project's Git
    data.
 5. `copy.json` is written last. A folder without one is unfinished and gets
-   swept. rv keeps 14 days or 5 GB, whichever is less.
+   swept. rv keeps 14 days or 5 GB, whichever is less. Of copies in case it
+   keeps ten, or 1 GB, so that they never push out the others.
 6. `rv undo` first keeps what stands there now, then puts the copy back. So an
    undo can be undone.
 
@@ -514,7 +527,8 @@ does, unless it is in the box.
 
 **The guard cannot see:**
 
-- what a script does, when the agent writes it to a file and then runs it;
+- what a script does, when the agent writes it to a file and then runs it. rv
+  reads it for undo only, and does not see what it writes over;
 - what a program does by itself, such as `npm install` or a compiled binary;
 - a command whose dangerous part comes from a variable, a download or an
   encoding. Those run and are logged as "could not read".

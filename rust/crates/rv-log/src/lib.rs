@@ -44,6 +44,9 @@ pub struct Entry {
 pub enum NotKept {
     /// Its name is only known once the command runs: `rm -rf "$DIR"`.
     Unnamed,
+    /// The same, but rv kept the project in case. Only what goes elsewhere has
+    /// no copy.
+    Elsewhere,
     /// The copy could not be written.
     Failed,
 }

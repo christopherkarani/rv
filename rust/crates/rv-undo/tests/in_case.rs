@@ -1,0 +1,179 @@
+//! A command that does not say what it deletes: rv keeps the project, and undo
+//! brings back only what is missing.
+#![allow(missing_docs, clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+
+mod common;
+
+use std::path::Path;
+
+use common::World;
+use rv_undo::{Budget, Copy, Doubt, Folders, Losses, losses_in_scripts};
+
+/// What a copy would bring back now, by name.
+fn gone(world: &World, copy: &Copy) -> Vec<String> {
+    let now = world.keeper.now(copy.clone());
+    let name =
+        |path: &Path| path.strip_prefix(&world.project).unwrap_or(path).display().to_string();
+    now.files.iter().map(|file| name(&file.was_at)).collect()
+}
+
+#[test]
+fn only_what_is_missing_comes_back() {
+    let world = World::new();
+    let copy = world.keep("rm -rf \"$OUT\"").unwrap();
+    assert_eq!((gone(&world, &copy), &*copy.missing), (vec![], &[][..]));
+    let before = world.tree();
+    world.run("rm -r src notes; rm link debug.log; : > unknown.txt");
+    world.run("echo later > b.txt; echo new > c.txt; chmod 600 a.txt; git commit -qam later");
+    let git = world.git_state();
+    assert_eq!(gone(&world, &copy), ["debug.log", "link", "notes", "src", "unknown.txt"]);
+    let back = world.undo(&copy);
+    assert_eq!(back.left, Vec::<String>::new());
+    let after = world.tree();
+    for name in ["src/deep/x.txt", "src/main.rs", "notes", "notes/n.md", "link", "unknown.txt"] {
+        assert_eq!(after[Path::new(name)], before[Path::new(name)], "{name}");
+    }
+    // What was done since then stays.
+    assert_eq!((world.read("b.txt").as_str(), world.read("c.txt").as_str()), ("later\n", "new\n"));
+    assert_ne!(after[Path::new("a.txt")], before[Path::new("a.txt")]);
+    assert_eq!(world.run("git log -1 --format=%s"), "later\n");
+    assert!(git.contains("branch.head main"));
+    // And back again.
+    world.keeper.put_back(&back.replaced.unwrap()).unwrap();
+    assert!(!world.exists("src") && !world.exists("link") && world.read("unknown.txt").is_empty());
+}
+
+#[test]
+fn a_whole_project_comes_back_with_its_history() {
+    let world = World::new();
+    let (tree, git) = (world.tree(), world.git_state());
+    let copy = world.keep("rm -rf \"$OUT\"").unwrap();
+    std::fs::remove_dir_all(&world.project).unwrap();
+    assert_eq!(gone(&world, &copy), ["", ".git"]);
+    let back = world.undo(&copy);
+    assert_eq!(back.left, Vec::<String>::new());
+    common::same(&world.tree(), &tree, "the project");
+    assert_eq!(world.git_state(), git);
+}
+
+/// Half of a `.git` from then and half from now fit nothing.
+#[test]
+fn gits_own_files_come_back_whole_or_not_at_all() {
+    let world = World::new();
+    world.run("git tag old");
+    let copy = world.keep("rm -rf \"$OUT\"").unwrap();
+    world.run("git tag -d old; git pack-refs --all; rm .git/description");
+    assert_eq!(gone(&world, &copy), [""; 0]);
+    world.undo(&copy);
+    assert!(!world.exists(".git/description") && world.run("git tag").is_empty());
+
+    // Too much for the budget.
+    std::fs::write(world.project.join(".git/big"), vec![7; 300_000]).unwrap();
+    let budget = Budget { bytes: 200_000, ..Budget::default() };
+    let copy = world.keep_in(&world.project, "rm -rf \"$OUT\"", budget).unwrap();
+    assert_eq!(copy.missing, Vec::<String>::new());
+    std::fs::remove_dir_all(&world.project).unwrap();
+    let back = world.undo(&copy);
+    assert_eq!(back.left, [".git was not kept: it was too big, or there was no time for it."]);
+    assert!(world.exists("src/main.rs") && !world.exists(".git"));
+}
+
+/// Git has the rest.
+#[test]
+fn what_git_does_not_have_is_kept_first() {
+    let world = World::new();
+    world.run("mkdir many; for i in $(seq 200); do echo $i > many/$i; done; git add many");
+    world.run("git commit -qm many; mkdir drafts; echo mine > drafts/1.md; mkdir node_modules");
+    world.write("node_modules/x/index.js", "x");
+    let budget = Budget { entries: 60, ..Budget::default() };
+    let copy = world.keep_in(&world.project, "rm -rf \"$OUT\"", budget).unwrap();
+    assert!(copy.missing[0].starts_with("The rest of "), "{:?}", copy.missing);
+    world.run("rm -r *");
+    world.undo(&copy);
+    assert_eq!(world.read("drafts/1.md"), "mine\n");
+    assert_eq!(world.read("a.txt"), "one\nedited\n");
+    // Tools make that again.
+    assert!(!world.exists("node_modules"));
+}
+
+#[test]
+fn a_home_folder_is_never_kept_whole() {
+    let world = World::new();
+    std::fs::write(world.home.join("letter.txt"), "x").unwrap();
+    let losses = |command: &str| {
+        let reading = rv_shell::read(command, &rv_shell::Limits::default());
+        let known = Folders { start: &world.home, home: &world.home, project: None };
+        rv_undo::losses(&reading, &known)
+    };
+    let keeper = world.keeper.clone().started_in(&world.home);
+    for command in ["rm -rf \"$OUT\"", "cd /; rm -rf \"$OUT\"", "cd /usr/lib; rm -rf \"$OUT\""] {
+        let losses = losses(command);
+        assert!(losses.has_unnamed());
+        let copy =
+            keeper.keep(&world.id(), rv_core::Host::Claude, command, &losses, Budget::default());
+        assert_eq!(copy.unwrap(), None, "{command}");
+    }
+    // A folder that the command names is.
+    let command = "rm $(find project -name '*.md')";
+    let copy = keeper
+        .keep(&world.id(), rv_core::Host::Claude, command, &losses(command), Budget::default())
+        .unwrap()
+        .unwrap();
+    std::fs::remove_file(world.project.join("notes/n.md")).unwrap();
+    assert_eq!(gone(&world, &copy), ["notes/n.md"]);
+}
+
+/// The scripts a command starts, and what they delete.
+#[test]
+fn scripts_are_read_for_what_they_delete() {
+    let world = World::new();
+    world.write(
+        "clean.sh",
+        "#!/bin/bash\ncd \"$(dirname \"$0\")\"\nrm -rf src notes\necho x > a.txt\n",
+    );
+    world.write("tools/one.py", "import shutil\nshutil.rmtree('src')\nopen('a.txt', 'w')\n");
+    world.write("tools/some.py", "import shutil, sys\nshutil.rmtree(sys.argv[1])\n");
+    world.write("tools/log.sh", "rm -f \"$LOG\"\necho hi\n");
+    world.write("tools/outer.sh", "./clean.sh\n");
+    world.write("tools/clean.js", "require('x').go()\n");
+    world.write("Makefile", "clean:\n\trm -rf src\n");
+    let scripts = "{\"clean\": \"rm -rf src\", \"prebuild\": \"rimraf out\", \"build\": \"tsc\"}";
+    world.write("package.json", format!("{{\"scripts\": {scripts}}}"));
+    std::process::Command::new("mkfifo").arg(world.project.join("pipe.sh")).status().unwrap();
+
+    let read = |text: &str| rv_shell::read(text, &rv_shell::Limits::default());
+    let of = |command: &str| -> (Vec<String>, Doubt) {
+        let known =
+            Folders { start: &world.project, home: &world.home, project: Some(&world.project) };
+        let Losses { named, doubt, .. } = losses_in_scripts(&read(command), &known, &read);
+        let names = named.iter().flat_map(|loss| match loss {
+            rv_undo::Loss::Paths(paths) => paths.clone(),
+            other => panic!("{command}: {other:?}"),
+        });
+        let name = |path: std::path::PathBuf| {
+            let path = path.canonicalize().unwrap();
+            path.strip_prefix(&world.project).unwrap().display().to_string()
+        };
+        (names.map(name).collect(), doubt)
+    };
+    for (command, names, doubt) in [
+        ("bash clean.sh", &["src", "notes"][..], Doubt::None),
+        ("./clean.sh --all", &["src", "notes"], Doubt::None),
+        ("cd tools && ../clean.sh", &["src", "notes"], Doubt::None),
+        ("bash tools/outer.sh", &["src", "notes"], Doubt::None),
+        ("python3 tools/one.py", &["src"], Doubt::None),
+        ("python3 tools/some.py out", &[], Doubt::Perhaps),
+        ("node tools/clean.js", &[], Doubt::Perhaps),
+        ("bash tools/log.sh", &[], Doubt::None),
+        ("npm run clean", &["src"], Doubt::None),
+        ("pnpm build", &["out"], Doubt::None),
+        ("npm test", &[], Doubt::None),
+        ("printf 'rm -rf src\\n' > x.sh; bash x.sh", &["src"], Doubt::None),
+        ("cat > x.sh <<'E'\nrm -rf out\nE\nsh x.sh", &["out"], Doubt::None),
+        ("bash missing.sh; bash pipe.sh; python3 -m pytest", &[], Doubt::None),
+        ("ssh host ./clean.sh", &[], Doubt::None),
+    ] {
+        let names: Vec<String> = names.iter().map(ToString::to_string).collect();
+        assert_eq!(of(command), (names, doubt), "{command}");
+    }
+}

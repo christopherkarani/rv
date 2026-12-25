@@ -22,6 +22,7 @@ mod key_files;
 mod losses;
 mod missing;
 mod names;
+mod now;
 mod put;
 mod put_git;
 mod staged;
@@ -35,7 +36,7 @@ use serde::{Deserialize, Serialize};
 
 pub use files::copy_file;
 pub use keeper::Keeper;
-pub use losses::{Folders, Losses, losses};
+pub use losses::{Doubt, Folders, Losses, losses, losses_in_scripts};
 
 /// Something a command would take away.
 ///
@@ -223,6 +224,13 @@ impl Copy {
             || self.references.iter().any(|r| r.commit.is_some())
             || (self.undoes.is_none() && (!self.git.is_empty() || self.new_files() > 0))
     }
+
+    /// Whether something in it was kept in case. Then ask [`Keeper::now`] what
+    /// it would bring back.
+    #[must_use]
+    pub fn is_in_case(&self) -> bool {
+        self.files.iter().any(|file| file.only.is_some())
+    }
 }
 
 /// One file or folder.
@@ -243,6 +251,22 @@ pub struct KeptFile {
     /// place in [`Copy::git`] they belong to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of_git: Option<usize>,
+    /// Set when it was kept in case, because nobody could tell what the
+    /// command deletes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Only>,
+}
+
+/// What undo brings back of something that was kept in case. It never changes
+/// a file that is still there and holds something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Only {
+    /// Each file of it that is gone by then, or empty.
+    Missing,
+    /// All of it, when nothing of it is there. Half of a `.git` folder from
+    /// then and half from now fit nothing.
+    Whole,
 }
 
 /// What was at a path.

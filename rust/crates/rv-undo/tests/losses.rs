@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rv_undo::{Folders, List, Loss, Losses, Target, Unknown, losses};
+use rv_undo::{Doubt, Folders, List, Loss, Losses, Target, Unknown, losses};
 
 fn read(command: &str) -> Vec<Loss> {
     read_all(command).named
@@ -368,8 +368,14 @@ fn a_delete_without_a_name_is_told() {
         r#"cd "$OUT" && find . -name '*.o' -delete"#,
         r#"while read f; do rm "$f"; done < list"#,
         r#"for p in $(ls packages); do rm -rf "packages/$p/dist"; done"#,
+        r#"while read f; do : > "$f"; done < list"#,
+        r#"for f in $(cat list); do mv "$f" /dev/null; done"#,
+        "python3 -c 'import os; os.remove(name.strip())'",
+        "node -e 'fs.rmSync(folder, {recursive: true})'",
+        "perl -e 'unlink <src/*.txt>'",
+        "ruby -e 'FileUtils.rm_rf(old)'",
     ] {
-        assert!(read_all(command).has_unnamed, "{command}");
+        assert!(read_all(command).has_unnamed(), "{command}");
     }
     for command in [
         "rm -rf build",
@@ -391,7 +397,58 @@ fn a_delete_without_a_name_is_told() {
         r#"find "$OUT" -name '*.o' -exec cat {} +"#,
         "rm",
         "git rm --cached a",
+        r#"make test > "$LOG""#,
+        "make test clean-room=1",
+        "python3 -c 'import shutil; shutil.rmtree(\"build\")'",
+        "python3 -c 'd = tempfile.mkdtemp(); shutil.rmtree(d)'",
+        "node -e 'fs.rmSync(path.join(os.tmpdir(), \"x\"))'",
     ] {
-        assert!(!read_all(command).has_unnamed, "{command}");
+        assert!(!read_all(command).has_unnamed(), "{command}");
+    }
+}
+
+#[test]
+fn a_doubt_says_where_to_look() {
+    let of = |command: &str| {
+        let found = read_all(command);
+        let names = |paths: Vec<PathBuf>| paths.iter().map(|p| clean(p)).collect::<Vec<_>>();
+        (found.doubt, names(found.within), names(found.near))
+    };
+    let here = || vec!["/repo".to_owned()];
+    for (command, doubt, within, near) in [
+        ("rm -rf build", Doubt::None, vec![], vec![]),
+        ("make clean", Doubt::Perhaps, here(), vec![]),
+        ("just reset-db", Doubt::Perhaps, here(), vec![]),
+        ("make test", Doubt::None, vec![], vec![]),
+        ("rm \"$F\"", Doubt::Files, here(), vec![]),
+        ("cd ../other && rm -rf \"$D\"", Doubt::Folders, vec!["/other".to_owned()], vec![]),
+        (
+            "rm $(find ~/Documents -name '*.old')",
+            Doubt::Files,
+            here(),
+            vec!["/home/me/Documents".to_owned()],
+        ),
+        (
+            "python3 -c \"shutil.rmtree(os.path.join(os.path.expanduser('~'), 'Documents'))\"",
+            Doubt::Folders,
+            here(),
+            vec!["/home/me".to_owned(), "/home/me/Documents".to_owned()],
+        ),
+    ] {
+        assert_eq!(of(command), (doubt, within, near), "{command}");
+    }
+}
+
+#[test]
+fn python_and_perl_say_a_home_folder() {
+    for (command, name) in [
+        ("python3 -c \"shutil.rmtree(os.path.expanduser('~/x'))\"", "/home/me/x"),
+        ("python3 -c \"shutil.rmtree(Path('x'))\"", "/repo/x"),
+        ("perl -e 'unlink glob(\"$ENV{HOME}/x/*.txt\")'", "/home/me/x/*.txt"),
+        ("perl -e 'use File::Path; rmtree(\"/data/x\")'", "/data/x"),
+        ("perl -e 'unlink \"x\"'", "/repo/x"),
+        ("mv x /dev/null", "/repo/x"),
+    ] {
+        assert_eq!(deleted(command), [name], "{command}");
     }
 }

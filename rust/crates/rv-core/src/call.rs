@@ -83,13 +83,14 @@ pub struct ToolCall {
     pub takes: Takes,
 }
 
-/// Files that are gone, as they were, once a file tool is done. What an edit
-/// changes inside a file is not here: the host shows it, and can take it back.
+/// Files that are gone, as they were, once a file tool is done. An edit that
+/// only changes some lines is not here: the host shows it, and can take it
+/// back.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Takes {
     /// Deleted, or given another name.
     pub deleted: Vec<PathBuf>,
-    /// Written anew as a whole, when they are there already.
+    /// Written anew as a whole, or much of them taken out.
     pub replaced: Vec<PathBuf>,
 }
 
