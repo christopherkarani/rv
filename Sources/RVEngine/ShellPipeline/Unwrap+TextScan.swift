@@ -418,27 +418,28 @@ private func headerLineEndsCleanly(
 /// to the delimiter. Nil without a terminator line, when a line matches the
 /// delimiter only once its CRs are dropped, or when the trimmed bounds are
 /// not Character boundaries.
-private func placeBody(
+func placeBody(
     in text: String,
     from bodyStart: String.Index,
     delimiter: String,
     stripTabs: Bool
 ) -> Range<String.Index>? {
     let scalars = text.unicodeScalars
+    let utf8 = text.utf8
     var lineStart = bodyStart
     var terminatorStart: String.Index?
-    while lineStart < scalars.endIndex {
-        let lineEnd = scalars[lineStart...].firstIndex(of: "\n") ?? scalars.endIndex
-        let line = String(String.UnicodeScalarView(scalars[lineStart..<lineEnd]))
-        let compared = stripTabs ? String(line.drop(while: { $0 == "\t" })) : line
+    while lineStart < utf8.endIndex {
+        let lineEnd = utf8[lineStart...].firstIndex(of: UInt8(ascii: "\n")) ?? utf8.endIndex
+        let compared = heredocLine(text, lineStart..<lineEnd, stripTabs: stripTabs)
         if compared == delimiter {
             terminatorStart = lineStart
             break
         }
         // `EOF\r` ends the body for a shell that drops CRs, not for bash.
-        if compared.replacingOccurrences(of: "\r", with: "") == delimiter { return nil }
-        guard lineEnd < scalars.endIndex else { break }
-        lineStart = scalars.index(after: lineEnd)
+        if compared.utf8.contains(UInt8(ascii: "\r")),
+            String(compared).replacingOccurrences(of: "\r", with: "") == delimiter { return nil }
+        guard lineEnd < utf8.endIndex else { break }
+        lineStart = utf8.index(after: lineEnd)
     }
     guard let terminatorStart else { return nil }
     let raw = scalars[bodyStart..<terminatorStart]
@@ -450,23 +451,29 @@ private func placeBody(
     return first..<end
 }
 
-private func heredocBody(_ rest: String, delimiter: String, stripTabs: Bool) -> String {
-    var lines: [String] = []
-    var remaining = rest[...]
-    while remaining.isEmpty == false {
-        let line: Substring
-        if let newline = remaining.firstIndex(of: "\n") {
-            line = remaining[..<newline]
-            remaining = remaining[remaining.index(after: newline)...]
-        } else {
-            line = remaining
-            remaining = remaining[remaining.endIndex...]
+func heredocBody(_ rest: String, delimiter: String, stripTabs: Bool) -> String {
+    let utf8 = rest.utf8
+    var lineStart = utf8.startIndex
+    var bodyEnd = utf8.endIndex
+    while lineStart < utf8.endIndex {
+        var lineEnd = utf8[lineStart...].firstIndex(of: UInt8(ascii: "\n")) ?? utf8.endIndex
+        // A `\r\n` is one Character and ends no line here.
+        while lineEnd < utf8.endIndex, lineEnd > lineStart, utf8[utf8.index(before: lineEnd)] == UInt8(ascii: "\r") {
+            lineEnd = utf8[utf8.index(after: lineEnd)...].firstIndex(of: UInt8(ascii: "\n")) ?? utf8.endIndex
         }
-        let compared = stripTabs ? String(line.drop(while: { $0 == "\t" })) : String(line)
-        if compared == delimiter {
+        if heredocLine(rest, lineStart..<lineEnd, stripTabs: stripTabs) == delimiter {
+            bodyEnd = lineStart
             break
         }
-        lines.append(String(line))
+        lineStart = lineEnd < utf8.endIndex ? utf8.index(after: lineEnd) : lineEnd
     }
-    return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    return String(rest[..<bodyEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// One line of a heredoc body as its delimiter is compared to it: without
+/// its leading tabs for `<<-`.
+private func heredocLine(_ text: String, _ line: Range<String.Index>, stripTabs: Bool) -> Substring {
+    guard stripTabs else { return text[line] }
+    let start = text.utf8[line].firstIndex { $0 != UInt8(ascii: "\t") } ?? line.upperBound
+    return text[start..<line.upperBound]
 }

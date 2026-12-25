@@ -52,6 +52,9 @@ private func resolvingVisibleAssignments(_ raw: String, home: String?, asWords: 
     let (prefix, parts) = splitTopLevelWithGaps(raw)
     var pieces = parts.map(\.piece)
     let operators = parts.map { separatorOperator($0.gap) }
+    let characters = Array(raw)
+    let homeReassigned = raw.contains("HOME=")
+    let tmpdirSet = raw.contains("TMPDIR")
     var changed = false
     var depth = 0
     for index in pieces.indices {
@@ -59,10 +62,10 @@ private func resolvingVisibleAssignments(_ raw: String, home: String?, asWords: 
         depth = max(0, depth + compoundDepthChange(pieces[index]))
         guard outside, startsCompound(pieces[index]) == false else { continue }
         for (name, value) in literalAssignments(
-            pieces[index], home: home, homeReassigned: raw.contains("HOME="), tmpdirSet: raw.contains("TMPDIR"), asWords: asWords
+            pieces[index], home: home, homeReassigned: homeReassigned, tmpdirSet: tmpdirSet, asWords: asWords
         ) {
-            guard nameAppearsOnlyAsUses(name, in: raw, assignments: 1) else { continue }
-            for use in usesReached(from: index, operators: operators, pieces: pieces) {
+            guard nameAppearsOnlyAsUses(name, in: characters, assignments: 1) else { continue }
+            for use in usesReached(from: index, operators: operators, pieces: pieces) where pieces[use].contains("$") {
                 let resolved = substitute(name, with: value, in: pieces[use], asWords: asWords)
                 if resolved != pieces[use] {
                     pieces[use] = resolved
@@ -227,13 +230,12 @@ private let hiddenAssigners: Set<String> = [
 /// (`printf -vX`, `wait -pX`, `compgen -VX`), a zsh assignment or modifier
 /// form (`${X::=v}`, `${X:-v}`, `$X:h`, `$X:A`), a subscript or glob
 /// qualifier (`$X[1]`, `$X(/)`), so nothing resolves.
-private func nameAppearsOnlyAsUses(_ name: String, in raw: String, assignments: Int) -> Bool {
-    let chars = Array(raw)
+func nameAppearsOnlyAsUses(_ name: String, in chars: [Character], assignments: Int) -> Bool {
     let target = Array(name)
     var bare = 0
     var index = 0
     while index + target.count <= chars.count {
-        let matches = Array(chars[index..<index + target.count]) == target
+        let matches = chars[index...].starts(with: target)
         let before: Character? = index > 0 ? chars[index - 1] : nil
         let after: Character? = index + target.count < chars.count ? chars[index + target.count] : nil
         if matches, after.map(isNameCharacter) != true {
@@ -246,7 +248,7 @@ private func nameAppearsOnlyAsUses(_ name: String, in raw: String, assignments: 
     return bare == assignments
 }
 
-private func isNameCharacter(_ character: Character) -> Bool {
+func isNameCharacter(_ character: Character) -> Bool {
     character == "_" || (character.isASCII && (character.isLetter || character.isNumber))
 }
 
@@ -267,14 +269,14 @@ private let compoundWords: Set<String> = [
 /// expands them: not in single quotes (also inside `$(...)` and backticks),
 /// not after a backslash. `asWords`: only where it stands alone outside
 /// quotes, and so becomes the words of `value`.
-private func substitute(_ name: String, with value: String, in text: String, asWords: Bool) -> String {
+func substitute(_ name: String, with value: String, in text: String, asWords: Bool) -> String {
     let chars = Array(text)
     let target = Array(name)
     var out = ""
     var stack: [Character] = []  // `"` double quotes, `)` a `$(`, `p` a nested `(`, `` ` `` backticks
     var index = 0
     func matchesName(at start: Int) -> Bool {
-        guard start + target.count <= chars.count, Array(chars[start..<start + target.count]) == target
+        guard start + target.count <= chars.count, chars[start...].starts(with: target)
         else { return false }
         let after = start + target.count
         return after == chars.count || isNameCharacter(chars[after]) == false
@@ -343,6 +345,7 @@ private func substitute(_ name: String, with value: String, in text: String, asW
 /// Whether any of `needles` starts outside single and double quotes.
 func containsUnquoted(_ raw: String, _ needles: [String]) -> Bool {
     let chars = Array(raw)
+    let needles = needles.map(Array.init)
     var quote: Character?
     var index = 0
     while index < chars.count {
@@ -358,7 +361,7 @@ func containsUnquoted(_ raw: String, _ needles: [String]) -> Bool {
             index += 1
             continue
         }
-        for needle in needles where chars[index...].starts(with: Array(needle)) { return true }
+        for needle in needles where chars[index...].starts(with: needle) { return true }
         index += 1
     }
     return false

@@ -15,21 +15,40 @@ extension ShellPipeline {
     /// or nil when none does or rv cannot be sure what the line runs.
     package static func droppingRVRun(_ text: String) -> String? {
         guard text.contains("run") else { return nil }
-        var before = ""
-        var keep = false
+        let pieces = splitTopLevel(text)
+        let started = pieces.map(rvRunStarts)
+        guard let last = started.lastIndex(where: { $0 != nil }) else { return nil }
+        let trusted = piecesTrustingRV(pieces[...last])
+        var index = 0
         let dropped = mapTopLevelPieces(text) { piece in
-            defer { before += piece + "\n" }
-            // Earlier work may make `rv`, or CMD, another program (a PATH
-            // change, an alias, `git() { …; }`), and the lines after a
-            // heredoc's are its body, not commands.
-            keep = keep || rvHeadIsTrusted(before) == false || matches(before, pattern: #"\(\s*\)|<<"#)
-            return keep ? piece : rvRunStarts(piece) ?? piece
+            defer { index += 1 }
+            return index < trusted ? started[index] ?? piece : piece
         }
         return dropped == text ? nil : dropped
     }
 
+    /// How many of `pieces`, from the first, run before anything that may
+    /// make `rv`, or CMD, another program (a PATH change, an alias,
+    /// `git() { …; }`) or start a heredoc, whose body's lines are no commands.
+    /// Text once found stays found as more follows it, so the count is
+    /// searched for by halves, not by reading the text again at each piece.
+    private static func piecesTrustingRV(_ pieces: ArraySlice<String>) -> Int {
+        func trusts(at index: Int) -> Bool {
+            let before = pieces[..<index].map { $0 + "\n" }.joined()
+            return rvHeadIsTrusted(before) && matches(before, pattern: #"\(\s*\)|<<"#) == false
+        }
+        if trusts(at: pieces.count - 1) { return pieces.count }
+        var low = 0
+        var high = pieces.count - 1
+        while low < high {
+            let middle = (low + high) / 2
+            if trusts(at: middle) { low = middle + 1 } else { high = middle }
+        }
+        return low
+    }
+
     /// The command a piece that starts with a plain `rv run` starts.
-    private static func rvRunStarts(_ piece: String) -> String? {
+    static func rvRunStarts(_ piece: String) -> String? {
         let words = piece.split(whereSeparator: { $0 == " " || $0 == "\t" })
         let plain = words.prefix { $0.allSatisfy(isPlain) }.map(String.init)
         guard let head = plain.first, isLiteralRVHead(head) else { return nil }
