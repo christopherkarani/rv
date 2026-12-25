@@ -24,29 +24,6 @@ struct BoxCommand: AsyncParsableCommand {
         abstract: "Run an agent in a box for this project."
     )
 
-    static let usage = [
-        HelpRow(
-            name: "rv box [--linux | --mac] [--profile <id>] [<agent> [args...]]",
-            description: "Run an agent in a box for this repo, found on your PATH; with no agent, open the box shell"),
-        HelpRow(
-            name: "rv box [--linux | --mac] [--profile <id>] -- <command> [args...]",
-            description: "Run any command in the box"),
-        HelpRow(name: "rv box list [--json]", description: "Every box: what runs in it, for how long, its memory, and the ones that didn't end; --json writes schema rv.boxes.v1"),
-        HelpRow(name: "rv box close [<folder> | --all]", description: "End boxes now: their work lands (rv undo in the folder takes it back) and they stop. With no folder, pick at your terminal; the ones that didn't end are ticked"),
-        HelpRow(name: "rv box sent [--all] [--json]", description: "What the agent sent out, from rv's audit trail: uploads to new sites with bytes, API calls by service with refusals, pushes by repo and branch, and what rv blocked. Last session by default; --all for 30 days; --json writes schema rv.box.sent.v1. Never a secret value"),
-        HelpRow(name: "rv box setup mac", description: "Build the Mac box image now, in the foreground (about 26 GB)"),
-        HelpRow(name: "rv box tidy [--yes]", description: "Move old box images to a 7-day trash; boxes with unsaved work are never touched. --yes answers the one question, so a script or an agent may run it"),
-        HelpRow(name: "rv box done [--all]", description: "End this folder's box now: its work lands and it stops. A box ends by itself when its last agent exits; --all ends every box"),
-        HelpRow(name: "rv box default [on | off]", description: "Whether rv opencode --workspace or --executable asks before its changes land in your project. A boxed agent's changes otherwise land when it exits; rv undo takes them back. Off until you turn it on; on or off needs you at your terminal and Touch ID or your password"),
-    ]
-
-    static let flags = [
-        HelpRow(name: "--linux", description: "A network-less Linux micro-VM booted from \(BoxWall.linuxImage), fetched once (macOS 26+, Apple silicon); a bare name runs from the VM's PATH"),
-        HelpRow(name: "--mac", description: "A network-less macOS VM cloned from the Mac box image (macOS 27); build it once with rv box setup mac"),
-        HelpRow(name: "--verbose", description: "When a box can't start, also print the workspace host's own words"),
-        HelpRow(name: "--profile", description: "Resource profile to stage. Default: the one profile that serves this agent here, else the defaultProfile in runtime-resources.json, else none. A VM box never stages a profile that shares host files"),
-    ]
-
     /// Words offered after `rv box`: the known agents, `list` and `setup`.
     static let completions = RuntimeAgentEntries.known + ["list", "close", "sent", "setup", "tidy", "done", "default"]
 
@@ -55,6 +32,9 @@ struct BoxCommand: AsyncParsableCommand {
 
     @Flag(name: .long, help: "Run in a network-less macOS VM.")
     var mac = false
+
+    @Flag(name: .long, help: "Linux: run in a lighter box, which shares this machine's kernel.")
+    var lighter = false
 
     @Option(name: .long, help: "Owner resource profile ID to stage. Default: the profile that serves this agent here.")
     var profile: String?
@@ -74,7 +54,8 @@ struct BoxCommand: AsyncParsableCommand {
         case .failure(let refusal): try BoxRun.refuse(refusal)
         case .success(let value): target = value
         }
-        if let refusal = BoxPlan.checkFlags(linux: linux, mac: mac, profile: profile, target: target) {
+        if let refusal = BoxPlan.checkFlags(
+            linux: linux, mac: mac, lighter: lighter, profile: profile, target: target, host: .here) {
             try BoxRun.refuse(refusal)
         }
         switch target {
@@ -120,9 +101,11 @@ struct BoxCommand: AsyncParsableCommand {
         case .agent(let name, let arguments) where BoxAgentLogin(agentName: name) != nil:
             // `rv box claude` is `rv claude` spelled long: the same wall choice.
             try await BoxAgentFrontDoor.run(
-                agent: name, arguments: arguments, linux: linux, mac: mac, profile: profile, verbose: verbose)
+                agent: name, arguments: arguments, linux: linux, mac: mac, lighter: lighter, profile: profile,
+                verbose: verbose)
         case .shell, .agent, .command:
-            try await BoxRun.run(linux: linux, mac: mac, profile: profile, captured: words, verbose: verbose)
+            try await BoxRun.run(
+                linux: linux, mac: mac, lighter: lighter, profile: profile, captured: words, verbose: verbose)
         }
     }
 }
@@ -170,23 +153,38 @@ struct BoxListCommand: ParsableCommand {
 /// launch `BoxPlan` resolved to `WorkspaceCommandRun`.
 enum BoxRun {
     static func run(
-        linux: Bool, mac: Bool, profile: String?, captured: [String], verbose: Bool = false,
+        linux: Bool, mac: Bool, lighter: Bool = false, profile: String?, captured: [String], verbose: Bool = false,
         presentation: BoxPresentation = .asked, offerSignIn: Bool = true, line: InkLiveLine? = nil,
         steps: BoxStartSteps? = nil
     ) async throws {
-        #if !os(macOS)
-        try refuse(BoxPlan.linuxHostRefusal)
-        #else
+        try require(.box)
         let clock = ContinuousClock()
         let started = clock.now
         // The front door's spinner steps aside before any refusal here.
         guard let surroundings = live() else { line?.stop(); try refuse(BoxPlan.missingFolder) }
-        let start: BoxStart
-        switch BoxPlan.start(
-            linux: linux, mac: mac, profile: profile, captured: captured, surroundings: surroundings)
-        {
-        case .failure(let refusal): line?.stop(); try refuse(refusal)
-        case .success(let value): start = value
+        func resolve(lighter: Bool) throws -> BoxStart {
+            switch BoxPlan.start(
+                linux: linux, mac: mac, lighter: lighter, profile: profile, captured: captured,
+                surroundings: surroundings)
+            {
+            case .failure(let refusal): line?.stop(); try refuse(refusal)
+            case .success(let value): return value
+            }
+        }
+        var start = try resolve(lighter: lighter)
+        if case .launch(let launch) = start, launch.host == .linux {
+            if captured.isEmpty, isatty(STDIN_FILENO) == 0 || isatty(STDOUT_FILENO) == 0 {
+                line?.stop()
+                try refuse(BoxPlan.shellNeedsTerminal)
+            }
+            // The front door looked already.
+            if presentation.isFrontDoor == false {
+                line?.stop()
+                let wall = try linuxWall(
+                    project: launch.project, agent: launch.shownName, linux: linux, lighter: lighter,
+                    again: BoxPlan.lighterCommand(captured, profile: profile), beforeAsking: {})
+                if wall != launch.wall { start = try resolve(lighter: wall == .lighter) }
+            }
         }
         switch start {
         case .shell(let project):
@@ -216,7 +214,6 @@ enum BoxRun {
                 return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
             }
         }
-        #endif
     }
 
     static func seconds(since start: ContinuousClock.Instant) -> Double {
@@ -227,7 +224,7 @@ enum BoxRun {
     /// `rv box setup mac`: the Mac image's one-time build, in the foreground.
     static func setupMac() throws {
         #if !os(macOS)
-        try refuse(BoxPlan.linuxHostRefusal)
+        try refuse(BoxHost.macBoxNeedsAMac)
         #else
         guard let options = BoxWall.mac.microVM else { return }
         let directory = canonical(FileManager.default.currentDirectoryPath) ?? "/"
@@ -242,7 +239,6 @@ enum BoxRun {
         #endif
     }
 
-    #if os(macOS)
     /// One add-on (Swift) before the box starts: nothing shows when it is
     /// already on this Mac; otherwise a row downloads it once. True when
     /// the box will have it. A stopped download is not a refusal: the box
@@ -308,13 +304,11 @@ enum BoxRun {
         let launchBegan = Date()
         let again = BoxImageAgain.command(agent: launch.agentName, presentation: presentation)
         if case .frontDoor = presentation { steps.showHeader() }
-        #if os(macOS)
         // Leftovers from an older rv go first, with one row (choice 8).
         if let tidied = BoxEnd.tidyAtStart(home: surroundings.home, project: launch.project) {
             steps.expand()
             steps.done("Tidied", tidied, seconds: nil)
         }
-        #endif
         let boxWord = BoxStartLine.wallWord(launch.wall)
         // The Box row spins from here: a quick image check is part of the
         // start; a download or unpack gets its own row first.
@@ -403,11 +397,9 @@ enum BoxRun {
         // 7.4: read before the launch, so the box's own servers are not listed.
         let cagePorts = launch.wall == .cage && presentation == .asked ? CageLocalPorts.discover() : nil
         let launchedAt = Date()
-        #if os(macOS)
         // What the VM really holds, read while it runs: the receipt says
         // what stopping it gave back, and a stopped VM can't be read.
         let memorySampler = launch.wall == .linux ? BoxVMMemory.Sampler(project: launch.project) : nil
-        #endif
         let comeHome = { (resumeHint: ClaudeResumeHint?, exitStatus: Int32) in
             // The agent can leave the cursor mid-line; rv's lines start at
             // the left edge, on a line of their own (B26).
@@ -434,12 +426,10 @@ enum BoxRun {
             defer { if let receipt { print(receipt.hints().joined(separator: "\n")) } }
             // The box ends when its last agent does: the work lands, the box
             // stops, a short receipt (approved 19 Dec 2026).
-            #if os(macOS)
             BoxEnd.afterAgent(BoxEnd.Session(
                 project: launch.project, agent: launch.agentName, startedAt: launchedAt,
-                memoryMiB: memorySampler?.finish(), home: home,
+                memoryMiB: memorySampler?.finish(), lighter: launch.wall == .lighter, home: home,
                 resume: resumeHint, exitStatus: exitStatus))
-            #endif
         }
         let boxStarted = boxBegan
         line.resume()
@@ -496,16 +486,17 @@ enum BoxRun {
             if finished.value == false, stopping.value == false { steps.expand() }
         }
         DispatchQueue.global().asyncAfter(deadline: .now() + BoxImageAgain.slowLaunchAfter) {
-            guard launchDone.value == false, stopping.value == false, finished.value == false else { return }
-            steps.update("Box", BoxImageAgain.slowLaunchRow(boxWord))
+            guard launchDone.value == false, stopping.value == false, finished.value == false,
+                let row = BoxImageAgain.slowLaunchRow(boxWord)
+            else { return }
+            steps.update("Box", row)
         }
         defer { launchDone.set(true) }
         // Who works in which box, for the lines that name the agents still there.
         let runNotes = passwdHome().map { BoxRunNotes(configDirectory: RVPolicyPaths.configDirectory(home: $0)) }
         runNotes?.write(BoxRunNote(
-            project: launch.project, agent: launch.agentName ?? (launch.executable as NSString).lastPathComponent,
-            pid: getpid(),
-            tty: ttyname(STDIN_FILENO).map { (String(cString: $0) as NSString).lastPathComponent }, startedAt: launchedAt))
+            project: launch.project, agent: launch.shownName, pid: getpid(),
+            tty: BoxRunNote.terminal(STDIN_FILENO), startedAt: launchedAt))
         defer { runNotes?.remove(pid: getpid()) }
         do {
             // The ✓ lines wait for the host's launch, so a refused launch
@@ -519,6 +510,19 @@ enum BoxRun {
                 columns: nil,
                 resourceProfileID: launch.profile?.id,
                 microVM: microVM,
+                agentCage: launch.wall == .lighter,
+                hostNotices: { notice in
+                    let text = BoxInk.paint(
+                        "  \(CommandVocabulary.Glyph.watched.rawValue) \(DisplayedText.field(notice))\n", palette: stderrPalette)
+                    if ProjectSecretMask.isSummary(notice) {
+                        // Ready counts the keys: this may fold away into it.
+                        line.say(text)
+                    } else {
+                        line.pause()
+                        writeStderr(text)
+                    }
+                    line.resume()
+                },
                 resumeHint: &resumeHint,
                 agentGetsInterrupts: true,
                 interrupted: { interrupt.happened },
@@ -555,11 +559,15 @@ enum BoxRun {
                 onLaunched: {
                     launchDone.set(true)
                     launchedSeconds = elapsed()
+                    // Stopped while it started: nothing here is ready.
+                    guard interrupt.happened == false else { return }
                     switch presentation {
                     case .asked:
                         line.say(BoxInk.paint(BoxPlan.launchedLines(
                             launch, seconds: elapsed(), home: home, workingDirectory: workingDirectory,
-                            wallLines: launch.wall == .cage ? BoxPlan.cageLines(ports: cagePorts) : []),
+                            wallLines: launch.wall == .cage
+                                ? BoxPlan.cageLines(ports: cagePorts)
+                                : launch.wall == .lighter ? [BoxLighter.wallLine] : []),
                             palette: stderrPalette))
                     case .byDefault:
                         line.say(BoxInk.paint(BoxPlan.boxedLine(launch, home: home), palette: stderrPalette))
@@ -623,8 +631,6 @@ enum BoxRun {
         comeHome(resumeHint, 0)
     }
 
-    #endif
-
     /// The machine, as `BoxPlan` reads it; nil when the current folder
     /// can no longer be resolved.
     static func live() -> BoxSurroundings? {
@@ -654,6 +660,7 @@ enum BoxRun {
             try? SecretsConfiguration.load(configDirectory: RVPolicyPaths.configDirectory(home: home)).get()
         } ?? .empty
         return BoxSurroundings(
+            host: .here,
             workingDirectory: workingDirectory,
             home: canonicalHome,
             homeAliases: canonicalHome.map(homeAliases) ?? [],
@@ -759,7 +766,7 @@ enum BoxRun {
     private static let stderrPalette = BoxInk.palette(
         isTerminal: isatty(STDERR_FILENO) == 1, environment: CLIProcess.environment())
 
-    private static func writeStderr(_ text: String) {
+    static func writeStderr(_ text: String) {
         FileHandle.standardError.write(Data(BoxInk.paint(text, palette: stderrPalette).utf8))
     }
 
@@ -778,28 +785,4 @@ enum BoxRun {
             FileHandle.standardError.write(Data((line + end).utf8))
         }
     }
-}
-
-extension HelpCatalog {
-    static let box = HelpViewModel(
-        title: "",
-        blurb: "",
-        sections: [
-            HelpSection(heading: "Usage", rows: BoxCommand.usage),
-            HelpSection(heading: "Flags", rows: BoxCommand.flags),
-            HelpSection(heading: "Walls", rows: [
-                HelpRow(name: "cage", description: "rv box's default with no flag. Seatbelt on the workspace host: starts at once, public HTTPS through rv, LAN closed"),
-                HelpRow(name: "linux", description: "--linux: its own Linux kernel and no network card; public HTTPS through rv. rv claude, codex, agy and pi pick it when this Mac can run it"),
-                HelpRow(name: "mac", description: "--mac: a whole macOS VM with no network card, cloned fresh for each run"),
-            ]),
-            HelpSection(heading: "Notes", rows: [
-                HelpRow(name: "project", description: "The nearest folder at or above this one that holds .git, else this folder; never your home folder or one that holds it"),
-                HelpRow(name: "start", description: "The box starts in the project root; a relative path you name is taken from this folder"),
-                HelpRow(name: "writes", description: "Land when the box ends; rv undo in the folder takes them back"),
-                HelpRow(name: "keys", description: "Only what the resource profile stages; rv init writes one for this project. With a profile staged, an agent found on PATH inside the project is refused"),
-                HelpRow(name: "platform", description: "macOS only; on Linux rv box refuses rather than use a weaker wall"),
-            ]),
-        ],
-        examples: ["rv box claude", "rv box --linux -- npm test", "rv box list", "rv box close", "rv box tidy"]
-    )
 }

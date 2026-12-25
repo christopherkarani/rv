@@ -18,7 +18,8 @@ package enum BoxProjectIdentity {
 struct BoxPreflightFacts: Equatable, Sendable {
     enum Host: Equatable, Sendable {
         case macOS(major: Int, appleSilicon: Bool)
-        case linux(kvm: Bool)
+        /// Nil when the machine can run the VM.
+        case linux(LinuxBoxBlock?)
     }
 
     var host: Host
@@ -50,6 +51,8 @@ struct BoxPreflightVerdict: Equatable, Sendable {
     var wall: Wall
     /// Why this wall, in plain words.
     var reason: String
+    /// What would get the VM, when something would.
+    var fix: String?
     /// Disk the start needs (copy, disk metadata, image download).
     var diskBytes: UInt64
     var memoryMiB: Int
@@ -67,27 +70,31 @@ enum BoxPreflight {
     ) -> BoxPreflightVerdict {
         let disk = (facts.projectSeeded ? 0 : BoxDiskSizing.firstStartBytes(treeBytes: facts.projectTreeBytes))
             + facts.imageDownloadBytes
-        func lean(_ reason: String) -> BoxPreflightVerdict {
+        func lean(_ reason: String, fix: String? = nil) -> BoxPreflightVerdict {
             BoxPreflightVerdict(
-                wall: .lean, reason: reason, diskBytes: 0, memoryMiB: 0,
+                wall: .lean, reason: reason, fix: fix, diskBytes: 0, memoryMiB: 0,
                 line: "box: lean defaults · \(reason) · \(agent) runs unboxed with rv's lean stop list")
         }
         switch facts.host {
         case .macOS(let major, let appleSilicon):
             guard appleSilicon else { return lean("the micro-VM needs Apple silicon") }
             guard major >= minimumMacOS else { return lean("the micro-VM needs macOS \(minimumMacOS) or later") }
-        case .linux(let kvm):
-            guard kvm else { return lean("this machine has no /dev/kvm for a micro-VM") }
+        case .linux(let block):
+            if let block { return lean(block.reason, fix: block.fix) }
         }
         guard facts.helperInstalled else { return lean("rv-microvm is not installed next to rv") }
         if let marker = facts.macOnlyMarkers.sorted().first {
             return lean("\(marker) needs macOS and the micro-VM runs Linux")
         }
         guard facts.physicalMemoryMiB >= size.memoryMiB + hostHeadroomMiB else {
-            return lean("the box needs \(memory(size.memoryMiB)) of memory and this machine has \(memory(facts.physicalMemoryMiB))")
+            return lean(
+                "the box needs \(memory(size.memoryMiB)) of memory and this machine has \(memory(facts.physicalMemoryMiB))",
+                fix: "use a machine with at least \(memory(size.memoryMiB + hostHeadroomMiB))")
         }
         guard facts.freeDiskBytes >= disk else {
-            return lean("the box needs \(bytes(disk)) free disk and \(bytes(facts.freeDiskBytes)) is free")
+            return lean(
+                "the box needs \(bytes(disk)) free disk and \(bytes(facts.freeDiskBytes)) is free",
+                fix: "free some space, then start it again")
         }
         var parts = ["box: Linux micro-VM", "your folder stays untouched until you keep changes"]
         var needs = "needs \(memory(size.memoryMiB)) memory, \(size.cpus) CPUs"

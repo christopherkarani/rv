@@ -39,17 +39,22 @@ public struct ScanReport: Sendable, Equatable {
     public var findings: [ScanFinding]
     public var warnings: [ScanWarning]
     public var filesScanned: Int
+    /// Sessions left unread because they ended before the time window.
+    public var olderFilesSkipped: Int
+    /// Shell commands in the files that were read, whatever their age.
     public var eventsExtracted: Int
 
     public init(
         findings: [ScanFinding] = [],
         warnings: [ScanWarning] = [],
         filesScanned: Int = 0,
+        olderFilesSkipped: Int = 0,
         eventsExtracted: Int = 0
     ) {
         self.findings = findings
         self.warnings = warnings
         self.filesScanned = filesScanned
+        self.olderFilesSkipped = olderFilesSkipped
         self.eventsExtracted = eventsExtracted
     }
 }
@@ -120,6 +125,9 @@ public struct SessionScan: Sendable {
         var warnings: [ScanWarning] = []
         var candidates: [ExtractCandidate] = []
         var filesScanned = 0
+        let staleSessions = StaleSessions(window: request.timeWindow, now: request.now)
+        var older: [(url: URL, adapter: any SessionStoreAdapter)] = []
+        var olderFilesSkipped = 0
 
         if let rootPath = request.rootPath {
             let root = URL(fileURLWithPath: rootPath, isDirectory: true).standardizedFileURL
@@ -129,26 +137,30 @@ public struct SessionScan: Sendable {
             else {
                 throw SessionScanError.pathNotFound(rootPath)
             }
-            let walk = try walkMapped(walker: walker, root: root, fileManager: fileManager)
+            let walk = try walkMapped(walker: walker, root: root, fileManager: fileManager) { url, modified in
+                let recognized = selected.filter { $0.recognizes(fileURL: url) }
+                if recognized.isEmpty {
+                    // An unknown layout has no last line to trust, so its age is not asked.
+                    return matchesIncludeGlob(fileURL: url, scanRoot: root, patterns: request.includeGlobs)
+                        ? .read : .ignored
+                }
+                return staleSessions?.isStale(url, modified: modified, adapters: recognized) == true ? .stale : .read
+            }
             warnings.append(contentsOf: walk.warnings)
-            filesScanned = walk.filesVisited
+            filesScanned = walk.filesVisited - walk.staleURLs.count
+            olderFilesSkipped = walk.staleURLs.count
+            for fileURL in walk.staleURLs {
+                for adapter in selected where adapter.recognizes(fileURL: fileURL) {
+                    older.append((fileURL, adapter))
+                }
+            }
             for fileURL in walk.fileURLs {
                 let recognized = selected.filter { $0.recognizes(fileURL: fileURL) }
                 if recognized.isEmpty {
-                    if matchesIncludeGlob(
-                        fileURL: fileURL,
-                        scanRoot: root,
-                        patterns: request.includeGlobs
-                    ) {
-                        for adapter in selected {
-                            candidates.append(
-                                ExtractCandidate(
-                                    url: fileURL,
-                                    adapter: adapter,
-                                    includeGlobOnly: true
-                                )
-                            )
-                        }
+                    for adapter in selected {
+                        candidates.append(
+                            ExtractCandidate(url: fileURL, adapter: adapter, includeGlobOnly: true)
+                        )
                     }
                     continue
                 }
@@ -167,11 +179,16 @@ public struct SessionScan: Sendable {
                     else {
                         continue
                     }
-                    let walk = try walkMapped(walker: walker, root: root, fileManager: fileManager)
+                    let walk = try walkMapped(walker: walker, root: root, fileManager: fileManager) { url, modified in
+                        guard adapter.recognizes(fileURL: url) else { return .ignored }
+                        return staleSessions?.isStale(url, modified: modified, adapters: [adapter]) == true
+                            ? .stale : .read
+                    }
                     warnings.append(contentsOf: walk.warnings)
-                    filesScanned += walk.filesVisited
+                    filesScanned += walk.filesVisited - walk.staleURLs.count
+                    olderFilesSkipped += walk.staleURLs.count
+                    older.append(contentsOf: walk.staleURLs.map { ($0, adapter) })
                     for fileURL in walk.fileURLs {
-                        guard adapter.recognizes(fileURL: fileURL) else { continue }
                         candidates.append(
                             ExtractCandidate(url: fileURL, adapter: adapter, includeGlobOnly: false)
                         )
@@ -180,8 +197,11 @@ public struct SessionScan: Sendable {
             }
         }
 
+        let resolver = fileInstantResolver()
+        let cutoff = request.timeWindow.cutoff(now: request.now)
         var events: [ExtractedEvent] = []
-        events.reserveCapacity(candidates.count)
+        var eventsExtracted = 0
+        var eventHosts: Set<ScanHostID> = []
         for candidate in candidates {
             let (data, warning) = ScanWALOverlay.applied(
                 to: fileManager.contents(atPath: candidate.url.path) ?? Data(),
@@ -191,8 +211,20 @@ public struct SessionScan: Sendable {
             )
             if let warning, warnings.contains(warning) == false { warnings.append(warning) }
             do {
+                let extracted = try candidate.adapter.extract(fileURL: candidate.url, data: data)
+                eventsExtracted += extracted.count
+                eventHosts.formUnion(extracted.map(\.host))
+                guard let cutoff else {
+                    events.append(contentsOf: extracted)
+                    continue
+                }
+                // Before the packs run, not after: a finding's instant is its event's.
+                let fileInstant = extracted.contains { $0.occurredAt == nil }
+                    ? resolver.fileModificationTime(candidate.url.path) : nil
                 events.append(
-                    contentsOf: try candidate.adapter.extract(fileURL: candidate.url, data: data)
+                    contentsOf: extracted.filter { event in
+                        (event.occurredAt ?? fileInstant).map { $0 >= cutoff } ?? false
+                    }
                 )
             } catch ScanStoreError.prepareFailed {
                 // Same glob-only pass as below: unknown layouts must not
@@ -218,11 +250,8 @@ public struct SessionScan: Sendable {
             // `ScanClassifyError.packsUnavailable`.
             throw SessionScanError.packsUnavailable
         }
-        let resolver = fileInstantResolver()
-        let rawFindings = classify.classify(events)
-        let inWindow = request.timeWindow.filter(rawFindings, now: request.now, resolver: resolver)
         let findings = ScanDedupe.grouped(
-            inWindow,
+            classify.classify(events),
             reportsEveryEvent: request.reportsEveryEvent,
             resolver: resolver
         )
@@ -232,20 +261,45 @@ public struct SessionScan: Sendable {
                 findings: findings,
                 warnings: warnings,
                 filesScanned: filesScanned,
-                eventsExtracted: events.count
+                olderFilesSkipped: olderFilesSkipped,
+                eventsExtracted: eventsExtracted
             ),
-            eventHosts: Set(events.map(\.host))
+            eventHosts: eventHosts.union(hostsSeen(in: older, besides: eventHosts, fileManager: fileManager))
         )
     }
+}
+
+/// Hosts that ran a command only in sessions too old to report, so the setup
+/// nudge still knows them. Reads each host's few newest and stops at the first
+/// command; one that cannot be read says nothing.
+private func hostsSeen(
+    in older: [(url: URL, adapter: any SessionStoreAdapter)],
+    besides known: Set<ScanHostID>,
+    fileManager: FileManager
+) -> Set<ScanHostID> {
+    var seen: Set<ScanHostID> = []
+    var tries: [ScanHostID: Int] = [:]
+    for (url, adapter) in older {
+        let host = adapter.host
+        guard known.contains(host) == false, seen.contains(host) == false, tries[host, default: 0] < 3
+        else { continue }
+        tries[host, default: 0] += 1
+        let data = fileManager.contents(atPath: url.path) ?? Data()
+        if let events = try? adapter.extract(fileURL: url, data: data), events.isEmpty == false {
+            seen.insert(host)
+        }
+    }
+    return seen
 }
 
 private func walkMapped(
     walker: DirectoryWalker,
     root: URL,
-    fileManager: FileManager
+    fileManager: FileManager,
+    use: (URL, Date?) -> WalkedFileUse
 ) throws(SessionScanError) -> DirectoryWalkResult {
     do {
-        return try walker.walk(at: root, fileManager: fileManager)
+        return try walker.walk(at: root, fileManager: fileManager, use: use)
     } catch DirectoryWalkError.listingFailed(let path) {
         throw SessionScanError.listingFailed(path)
     } catch {

@@ -186,7 +186,7 @@ struct BoxPlanTests {
         #expect(BoxPlan.wall(linux: true, mac: false, target: target) == .success(.linux))
         #expect(BoxPlan.wall(linux: false, mac: true, target: target) == .success(.mac))
         #expect(BoxWall.cage.microVM == nil)
-        #expect(BoxWall.linux.microVM == MicroVMLaunchOptions(image: "alpine:3.20"))
+        #expect(BoxWall.linux.microVM(on: .mac) == MicroVMLaunchOptions(image: "alpine:3.20"))
         #expect(BoxWall.mac.microVM == MicroVMLaunchOptions(image: "dev", guest: .macOS))
     }
 
@@ -578,7 +578,7 @@ struct BoxPlanTests {
         let linux = MicroVMLaunchOptions(image: "alpine:3.20")!
         #expect(BoxPlan.refusal(.notPrepared(mac)).text
             == "◐ Mac boxes need a one-time setup: about 26 GB to download.\n  > rv box setup mac\n")
-        #expect(BoxPlan.refusal(.helperMissing(.linux)).text
+        #expect(BoxPlan.refusal(.helperMissing(.linux), host: .mac).text
             == "✕ Linux boxes need rv-microvm next to rv.\n  > reinstall rv, or build it: Scripts/build-microvm.sh\n")
         #expect(BoxPlan.refusal(.prepareFailed(linux, status: 3)).text
             == "✕ The Linux image alpine:3.20 could not be fetched (rv-microvm exit 3).\n  > rv doctor\n")

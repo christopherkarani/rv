@@ -30,8 +30,10 @@ jobs:
       - run: Scripts/ci-timing-tests.sh check
       # The Linux test shards below must be the ones Package.swift defines.
       - run: Scripts/ci-test-shards.py --self-test && Scripts/ci-test-shards.py check
-      # The feature ledger must parse, every proof script must exist, and
-      # every unproved row must say why (VERIFY.md).
+      # The feature ledger must parse, every proof script must exist, every
+      # unproved row must say why, and the CI job a row names must run its
+      # proof (VERIFY.md).
+      - run: python3 Scripts/verify.py self-test
       - run: python3 Scripts/verify.py check
       # The JSON reporter agents read from Scripts/gate.sh --json.
       - run: python3 Scripts/gate-report.py --self-test
@@ -329,10 +331,11 @@ jobs:
       # hook against a throwaway rvd, where any stop fails (NEVER-01), then
       # rv secrets (KEYS-01), changes to rv's own rules (GATE-01, 2 seconds),
       # proposals over rvd's socket (PROP-01, 2 seconds) and MCP approvals
-      # (MCP-02). Under a minute.
-      - name: Proofs (NEVER-01, KEYS-01, GATE-01, PROP-01, MCP-02)
+      # (MCP-02). KEYS-02 and GUARD-01 are more rows of NEVER-01's script.
+      # Under a minute.
+      - name: Proofs (NEVER-01, KEYS-01, KEYS-02, GUARD-01, GATE-01, PROP-01, MCP-02)
         if: ${{ matrix.shard == 'cli' || matrix.shard == 'all' }}
-        run: python3 Scripts/verify.py run NEVER-01 KEYS-01 GATE-01 PROP-01 MCP-02 --bin .build/debug --out "$RUNNER_TEMP/verify" --summary "$GITHUB_STEP_SUMMARY"
+        run: python3 Scripts/verify.py run NEVER-01 KEYS-01 KEYS-02 GUARD-01 GATE-01 PROP-01 MCP-02 --bin .build/debug --out "$RUNNER_TEMP/verify" --summary "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (matrix.shard == 'cli' || matrix.shard == 'all') }}
@@ -569,8 +572,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           test -d /run/systemd/system
-          Scripts/ci-apt.sh patchelf
-          sudo env "PATH=$PATH" RV_E2E_PROOFS=1 Scripts/linux-custodian-e2e.sh
+          Scripts/ci-apt.sh patchelf dbus gnome-keyring libsecret-tools
+          sudo env "PATH=$PATH" RV_E2E_PROOFS=1 RV_E2E_KEYRING=1 Scripts/linux-custodian-e2e.sh
+
+      # rv audit forward --install with a real systemd user manager: a
+      # throwaway account, a timer that fires, then rv uninstall.
+      - name: rv audit forward, scheduled by systemd
+        if: ${{ !cancelled() }}
+        run: sudo env "PATH=$PATH" python3 Scripts/forward-timer-e2e.py .build/debug
 
       # check-no-test-owner-presence.sh must catch what it guards against: a
       # debug rvd built with RV_TEST_OWNER_PRESENCE=1, in a scratch path of
@@ -621,7 +630,7 @@ jobs:
   # Isolation, MCP, the release-staged hook grade, the macOS 15 smoke and
   # the micro-VM backend run in macos-full.yml (nightly, `ci:full` label,
   # or by hand). One job per push keeps PRs off the macOS runner queue.
-  # The box door proof rides at the end of this job for the same reason.
+  # The box door proof is box-door.yml: it needs sudo, so it can't run here.
   # PRs only. A merge to main does not queue it again: the PR already ran
   # it, the macOS pool has five runners, and every merge burst used to hold
   # one for 26 minutes while open PRs waited. Main gets the whole Darwin
@@ -632,8 +641,8 @@ jobs:
   # from this repository's own branches; a fork PR always gets a GitHub
   # Mac (and fork workflows need a maintainer's approval). On that runner
   # the job keeps `.build` between runs (a symlink outside the checkout),
-  # uses the toolchain already installed there, and skips the box door
-  # steps that need sudo. Set RV_MAC_RUNNER to 0 to go back to GitHub.
+  # and uses the toolchain already installed there. Set RV_MAC_RUNNER to 0
+  # to go back to GitHub.
   macos-essentials:
     name: macos essentials
     if: github.event_name == 'pull_request'
@@ -743,45 +752,6 @@ jobs:
       # A test process killed by a signal (e.g. SIGBUS) leaves only
       # "unexpected signal code N" in the log. Keep the Darwin crash
       # reports so the faulting thread and frame are visible.
-      # The box door (box-first plan M0: pieces 0.3, 0.4, 0.6). The real
-      # `rv box` through the installed, pinned CLI and the workspace host:
-      # start a box, try the escapes every wall must refuse from inside it,
-      # time the start, bring the work home. These steps come after the
-      # tests so the development trust they install cannot colour them, and
-      # the trust is always removed. Micro-VM walls need nested
-      # virtualization, which hosted runners lack: this proves the cage.
-      # Needs sudo and writes /Library/Application Support/RV: GitHub
-      # Macs only, never a developer's own Mac.
-      - name: Install development peer trust
-        if: ${{ !cancelled() && runner.environment == 'github-hosted' }}
-        run: |
-          set -euo pipefail
-          bin="$(Scripts/swift-6.4 build --show-bin-path)"
-          sudo Scripts/phase2a-development-trust.sh install \
-            --host "$bin/rv-workspace-host" --service "$bin/rvd" --cli "$bin/rv"
-
-      - name: Box door, breakout suite and start time
-        if: ${{ !cancelled() && runner.environment == 'github-hosted' }}
-        run: |
-          python3 Scripts/box-door-proof.py \
-            --cli "/Library/Application Support/RV/phase2a-development/rv" \
-            --warm 3 --report "$RUNNER_TEMP/box-door.jsonl" --summary "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: box-door-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/box-door.jsonl
-          if-no-files-found: ignore
-          retention-days: 30
-
-      - name: Remove development peer trust
-        if: ${{ always() && runner.environment == 'github-hosted' }}
-        run: |
-          if [ -e "/Library/Application Support/RV/peer-trust.json" ]; then
-            sudo Scripts/phase2a-development-trust.sh uninstall
-          fi
-
       - name: Collect crash reports
         if: failure()
         run: |

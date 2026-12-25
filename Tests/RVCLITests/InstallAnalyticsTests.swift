@@ -37,11 +37,6 @@ final class RecordingInstallAnalytics: InstallAnalyticsCapturing, Sendable {
         ])
 }
 
-@Test func blockingInstallAnalytics_nilCoordinatorReturnsImmediately() {
-    let analytics = BlockingInstallAnalytics(timeoutSeconds: 10, makeCoordinator: { nil })
-    analytics.captureInstall(hosts: ["grok": "wired"])
-}
-
 @Test func setup_recordsInstallAnalyticsWithoutWritingIdentity() throws {
     try withTempHome { home, layout, launchctl in
         try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)

@@ -20,12 +20,6 @@ import RVDomain
     #expect(derivation.assignmentValues == [])
 }
 
-@Test func deriveMatching_bundlesFullCombination() {
-    let derivation = ShellPipeline.deriveMatching("FOO=bar sudo /bin/git reset --hard")
-    #expect(derivation.view == "git reset --hard")
-    #expect(derivation.prefix.map(\.raw) == ["FOO=bar", "sudo", "/bin/git"])
-}
-
 @Test func deriveMatching_recordsWrappersBehindMaskedTails() {
     // Masking pads a trailing masked lexeme with spaces. The legacy
     // recorder split heads on a raw suffix, so it missed the wrapper

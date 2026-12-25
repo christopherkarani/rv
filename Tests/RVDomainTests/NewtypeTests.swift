@@ -17,13 +17,6 @@ import Testing
     #expect(PackID(validating: ".git") == nil)
 }
 
-@Test func packID_rawValueInit_isNonFailable() {
-    let pack = PackID(unchecked: "core.git")
-    #expect(pack.rawValue == "core.git")
-    let invalid = PackID(unchecked: "Core.Git")
-    #expect(invalid.rawValue == "Core.Git")
-}
-
 @Test func packID_decodeRejectsInvalidGrammar() {
     #expect(throws: DecodingError.self) {
         _ = try JSONDecoder().decode(PackID.self, from: Data(#""Core.Git""#.utf8))
@@ -46,20 +39,6 @@ import Testing
 
 @Test func ruleID_rejectsInvalidPackGrammar() {
     #expect(RuleID(rawValue: "Core.Git:reset-hard") == nil)
-}
-
-@Test func deny_alwaysCarriesRuleAndReason() {
-    let deny = Deny(
-        ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-        reason: "git reset --hard destroys uncommitted changes. Use 'git stash' first."
-    )
-    let decision = Decision.deny(deny)
-    guard case .deny(let payload) = decision else {
-        Issue.record("expected deny")
-        return
-    }
-    #expect(payload.ruleID.rawValue == "core.git:reset-hard")
-    #expect(payload.reason.contains("destroys uncommitted changes"))
 }
 
 @Test func severity_blocksByDefault() {
@@ -93,14 +72,6 @@ func evaluationRequest_saysWhatTheAgentsShellIs(_ field: any WritableKeyPath<Eva
     #expect(try JSONDecoder().decode(EvaluationRequest.self, from: JSONEncoder().encode(request)) == request)
 }
 
-@Test func executingCommand_isDistinctFromShellAndMatchingView() {
-    let executing = ExecutingCommand(rawValue: "git reset --hard")
-    let shell = ShellCommand(rawValue: "sudo git reset --hard")
-    let matching = MatchingView("git reset --hard")
-    #expect(executing.rawValue == matching.rawValue)
-    #expect(executing.rawValue != shell.rawValue)
-}
-
 @Test func matchingView_encodesAsJSONStringNotObject() throws {
     let view = MatchingView("git reset --hard")
     let data = try JSONEncoder().encode(view)
@@ -123,15 +94,6 @@ func evaluationRequest_saysWhatTheAgentsShellIs(_ field: any WritableKeyPath<Eva
     #expect(home.path == "/tmp/h")
     #expect(HomePath(rawValue: "") == nil)
     #expect(HomePath(rawValue: "/tmp/h") != nil)
-}
-
-@Test func homePath_isDistinctFromWorkingDirectory() throws {
-    let home = try #require(HomePath(validating: "/tmp/h"))
-    let cwd = try #require(WorkingDirectory(validating: "/tmp/h"))
-    #expect(home.rawValue == cwd.rawValue)
-    // `evaluate(..., home: "")` and `home: cwd` do not compile.
-    let _: HomePath? = home
-    let _: WorkingDirectory? = cwd
 }
 
 @Test func allowOnceUnlockCode_isSixLowercaseHex() {

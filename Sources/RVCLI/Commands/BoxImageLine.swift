@@ -139,7 +139,7 @@ struct BoxImageProgress: Equatable, Sendable {
 
     /// The ✕ for a stopped download: what happened, what is kept, and the
     /// command that picks it up. `again` is the command the person typed.
-    func refusal(_ why: MicroVMPrepareFailure, again: String) -> BoxRefusal {
+    func refusal(_ why: MicroVMPrepareFailure, again: String, host: BoxHost = .here) -> BoxRefusal {
         let name = BoxImageWords.name(asset ?? .image)
         let at = done > 0 ? " at " + BoxImageWords.amount(done: done, total: total) : ""
         switch why {
@@ -150,7 +150,7 @@ struct BoxImageProgress: Equatable, Sendable {
         case .disk:
             let needed = total > done ? " about " + BoxImageWords.size((total - done) * 2) + " free," : ""
             return BoxRefusal(
-                why: "This Mac's disk is full, so \(name) could not download.",
+                why: "\(host.thisFirst)'s disk is full, so \(name) could not download.",
                 fix: "free\(needed) then: \(again)")
         case .verify:
             return BoxRefusal(
@@ -168,10 +168,10 @@ enum BoxImageWords {
 
     /// One true thing about the box, said under a long download (after
     /// ``factsAfter`` seconds), a new one every ``factSeconds``.
-    static func fact(agent: String, seconds: Double) -> String? {
+    static func fact(agent: String, seconds: Double, host: BoxHost = .here) -> String? {
         guard seconds >= factsAfter else { return nil }
         let facts = [
-            "Your real keys stay on this Mac; \(BoxStartSteps.agentLabel(agent)) gets stand-ins.",
+            "Your real keys stay on \(host.this); \(BoxStartSteps.agentLabel(agent)) gets stand-ins.",
             "rv undo rewinds any turn, even one that deleted files.",
             "Ctrl-C keeps what arrived; the next start picks it up.",
             "This happens once. Later starts take about a second.",

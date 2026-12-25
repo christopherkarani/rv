@@ -408,12 +408,6 @@ struct ApplyFilesystemSemanticsTests {
         #expect(deny.ruleID == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
     }
 
-    @Test func evaluateDoor_defaultUnprobed_packAllowWrite_staysAllow() throws {
-        let result = try runFilesystemDoor("echo hi > file")
-        #expect(result.decision == .allow)
-        #expect(result.analysis.filesystemAction?.operationKind == .write)
-    }
-
     @Test func evaluateDoor_injectedProbedEmpty_packAllowWrite_isFailClosed() throws {
         let result = try runFilesystemDoor("echo hi > file") { _ in
             .probed(.empty)

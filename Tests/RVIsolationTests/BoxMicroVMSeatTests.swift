@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import RVIsolation
 
@@ -20,6 +21,26 @@ struct BoxMicroVMSeatTests {
             "--relay-port", "41000", "--forward-env", "HTTPS_PROXY",
             "--handshake-fd", "3", "--nonce", "n", "--", "/usr/local/bin/codex", "--full-auto",
         ])
+    }
+
+    /// Linux: with someone at the terminal, a box port's question goes there.
+    @Test func onlyALaunchWithSomeoneAtItsTerminalAsksAboutPorts() throws {
+        let options = try #require(MicroVMLaunchOptions(image: Self.agentImage))
+        let codex = try #require(IsolatedCommand(executable: "/usr/local/bin/codex", arguments: []))
+        func asks(_ options: MicroVMLaunchOptions) -> Bool {
+            microVMSpawnCommand(
+                helper: "/opt/rv/rv-microvm", claim: nil, profile: MicroVMProfile(workspacePath: "/w", options: options),
+                stateRoot: "/s", relayPorts: [], forwardedNames: [], nonce: "n", command: codex
+            ).arguments.prefix { $0 != "--" }.contains("--ask-ports")
+        }
+        #expect(asks(options) == false && asks(options.askingPorts()))
+        // As the host gets it; a launch that doesn't ask reads as it always did.
+        let sent = try JSONEncoder().encode(options.askingPorts())
+        #expect(try JSONDecoder().decode(MicroVMLaunchOptions.self, from: sent) == options.askingPorts())
+        #expect(try String(decoding: JSONEncoder().encode(options), as: UTF8.self).contains("asksPorts") == false)
+        // A macOS guest has its own window.
+        let mac = try #require(MicroVMLaunchOptions(image: "tahoe", guest: .macOS))
+        #expect(mac.askingPorts() == mac)
     }
 
     @Test func aBoxSeatCarriesItsHomeStageToken() throws {

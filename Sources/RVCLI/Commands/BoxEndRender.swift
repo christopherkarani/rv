@@ -355,13 +355,7 @@ enum BoxEndRender {
     // MARK: Held files
 
     /// `your Mac`, and `your machine` on Linux.
-    static var yourMachine: String {
-        #if os(macOS)
-        "your Mac"
-        #else
-        "your machine"
-        #endif
-    }
+    static var yourMachine: String { BoxHost.here.yours }
 
     /// `◐ .git/hooks/pre-commit would run on your Mac at every commit`.
     static func heldQuestion(_ hold: BoxRunOnMac.Hold, ink: Ink) -> String {
@@ -392,8 +386,10 @@ enum BoxEndRender {
 
     static let stoppingBox = "Stopping the box"
 
-    static func stoppedBoxStep(memoryMiB: Int?) -> String {
-        memoryMiB.map { "Stopped   micro-VM, helper, box disk · \(memory($0)) back" } ?? "Stopped   cage, helper, box disk"
+    static func stoppedBoxStep(memoryMiB: Int?, lighter: Bool = false, host: BoxHost = .here) -> String {
+        if lighter { return "Stopped   lighter box" }
+        let wall = memoryMiB == nil && host.wall == .cage ? "cage" : "micro-VM"
+        return "Stopped   \(wall), helper, box disk" + (memoryMiB.map { " · \(memory($0)) back" } ?? "")
     }
 
     // MARK: Numbers

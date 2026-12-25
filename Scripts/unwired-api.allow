@@ -33,7 +33,7 @@ MCPGatewayRuntime.performOnQueue  # documented test seam: drives the runtime pas
 MCPRemoteUpstream.postSessionsLive  # documented test seam
 MCPLogRelay.waitUntilIdle  # test synchronisation over the outbox
 MCPApprovalStore.hasCode  # test observer: proves a code MAC is stored
-FirstSaveNotice.runningCount  # test observer of held notification runs
+DesktopNotice.runningCount  # test observer of held notice runs
 LiveEventBus.wireWaiters  # test observer of wire poll waiters
 LiveWorkspaceHostRegistry.retiredConnectionCount  # test observer: "For tests"
 HookLocalSpoolDrainer.drainNow  # test seam: one awaited drain ("(tests)")

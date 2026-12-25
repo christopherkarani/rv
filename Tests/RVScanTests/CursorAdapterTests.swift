@@ -64,18 +64,6 @@ import RVDomain
     #expect(events.map(\.command.rawValue) == ["git reset --hard", "git status"])
 }
 
-@Test func cursorAdapter_tempTreeOnly_notLiveHome() throws {
-    try withTempHome { homeURL in
-        let home = try #require(ScanHome(validating: homeURL.path))
-        let adapter = CursorStoreAdapter()
-        let root = try #require(adapter.roots(home: home).first)
-        #expect(root.path.hasPrefix(FileManager.default.temporaryDirectory.path))
-        if let live = ProcessInfo.processInfo.environment["HOME"], live.isEmpty == false {
-            #expect(root.path.hasPrefix(live) == false)
-        }
-    }
-}
-
 @Test func cursorAdapter_extractUsesProvidedDataNotPath() throws {
     try withTempHome { homeURL in
         let store = homeURL

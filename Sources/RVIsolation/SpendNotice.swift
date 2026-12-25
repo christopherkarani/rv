@@ -6,7 +6,7 @@ import Glibc
 import Foundation
 import RVDomain
 
-/// The Mac notification at 80% of today's budget and at the line (choice
+/// The desktop notice at 80% of today's budget and at the line (choice
 /// 8): once each per day, however many boxes ask. A day's claim is a file
 /// created with O_EXCL beside budget.json, so two boxes can't both post.
 public enum SpendNotice {
@@ -42,19 +42,5 @@ public enum SpendNotice {
             unlink(configDirectory.appendingPathComponent(old).path)
         }
         return true
-    }
-
-    /// macOS: a Notification Center banner through `osascript`, the text
-    /// passed as an argument. Elsewhere nothing.
-    public static func post(_ text: String) {
-        #if os(macOS)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", "on run argv", "-e", "display notification (item 1 of argv) with title \"rv\"", "-e", "end run", text]
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try? process.run() // swallow: a banner that can't show changes nothing
-        #endif
     }
 }

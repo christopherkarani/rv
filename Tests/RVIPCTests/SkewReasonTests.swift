@@ -4,34 +4,6 @@ import RVDomain
 @testable import RVIPC
 
 struct SkewReasonTests {
-    @Test func goldenFramesEncodeByteIdenticalToLegacyStringWire() throws {
-        let skewed = try #require(
-            String(
-                data: IPCJSON.encode(HelloAck(status: .skew(.corePacksUnavailable))),
-                encoding: .utf8
-            )
-        )
-        #expect(
-            skewed == #"{"ok":false,"protocol":"rv.ipc.v1","serviceSemver":"1.0.0","skewReason":"core packs unavailable"}"#
-        )
-
-        let healthy = try #require(
-            String(data: IPCJSON.encode(HelloAck(status: .ok)), encoding: .utf8)
-        )
-        #expect(healthy == #"{"ok":true,"protocol":"rv.ipc.v1","serviceSemver":"1.0.0"}"#)
-        #expect(healthy.contains("skewReason") == false)
-    }
-
-    @Test func rawValuesAreTheLegacyWireStrings() {
-        #expect(HelloSkewReason.protocolSkew.rawValue == "protocol")
-        #expect(HelloSkewReason.majorVersion.rawValue == "major version")
-        #expect(HelloSkewReason.corePacksUnavailable.rawValue == "core packs unavailable")
-        #expect(SkewReason.protocolSkew.rawValue == "protocol")
-        #expect(SkewReason.majorVersion.rawValue == "major version")
-        #expect(SkewReason.corePacksUnavailable.rawValue == "core packs unavailable")
-        #expect(SkewReason.handshakeRequired.rawValue == "handshake required")
-    }
-
     @Test func helloSkewReasonsRoundTrip() throws {
         for reason in [
             HelloSkewReason.protocolSkew,

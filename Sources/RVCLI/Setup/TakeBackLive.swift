@@ -30,7 +30,8 @@ extension TakeBackInputs {
             (layout.auditForwardLaunchAgent, "audit forward"),
             (SetupRun.keeperLaunchAgent(layout), "keeper"),
             (AgentWatch.plistPath(layout: layout), "agent watch"),
-        ] + SetupRun.keeperSystemdUnits(layout).map { ($0, "keeper") }
+        ] + layout.auditForwardUnits.map { ($0, "audit forward") }
+            + SetupRun.keeperSystemdUnits(layout).map { ($0, "keeper") }
             + [AgentWatch.pathUnitPath(layout: layout), AgentWatch.serviceUnitPath(layout: layout)].map { ($0, "agent watch") }
         var seen = Set<String>()
         for (path, word) in services where files.fileExists(path) && seen.insert(path).inserted {

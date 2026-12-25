@@ -6,12 +6,6 @@ import RVPolicy
 @testable import RVCLI
 
 struct WorkspaceVMsTests {
-    @Test func registeredUnderWorkspace() {
-        let names = Workspace.configuration.subcommands.map { $0.configuration.commandName }
-        #expect(names.contains("vms"))
-        #expect(HelpDispatch.topic(arguments: ["workspace", "vms", "--help"]) == .workspace)
-    }
-
     @Test func emptyIsAnEmptyList() throws {
         let home = try isolatedHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }

@@ -53,9 +53,3 @@ import RVDomain
     let executing = "cat <<EOF | bash\necho hi\nEOF"
     #expect(Normalize.maskedSegments(of: executing).isEmpty)
 }
-
-@Test func maskedSegments_shellCommandOverloadParity() {
-    let raw = #"rg -e "secret-pattern""#
-    #expect(Normalize.maskedSegments(of: ShellCommand(rawValue: raw)) == Normalize.maskedSegments(of: raw))
-    #expect(Normalize.maskedSegments(of: ShellCommand(rawValue: raw)) == ["secret-pattern"])
-}

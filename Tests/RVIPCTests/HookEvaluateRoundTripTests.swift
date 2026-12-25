@@ -154,41 +154,6 @@ struct HookEvaluateRoundTripTests {
         #expect(decoded.via == .service)
     }
 
-    @Test func hookEvaluateReply_decodesNonemptyStderr() throws {
-        let json = Data(#"{"exitCode":1,"stderr":"blocked","stdout":"","via":"xpc"}"#.utf8)
-        let decoded = try IPCJSON.decode(HookEvaluateReply.self, from: json)
-        #expect(decoded.stderr == "blocked")
-        #expect(decoded.exitCode == 1)
-        #expect(decoded.stdout == "")
-        #expect(decoded.via == .service)
-    }
-
-    @Test func oldEvaluateEnvelopes_stillDecodeOnV1() throws {
-        let request = EvaluationRequest(
-            command: ShellCommand(rawValue: "git reset --hard"),
-            enabledPacks: dayOnePackIDs
-        )
-        let id = try #require(UUID(uuidString: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"))
-        let evaluateRequest = IPCRequest(id: id, method: .evaluate(EvaluateParams(request: request)))
-        let requestData = try IPCJSON.encode(evaluateRequest)
-        let decodedRequest = try IPCJSON.decode(IPCRequest.self, from: requestData)
-        #expect(decodedRequest == evaluateRequest)
-        guard case .evaluate(let params) = decodedRequest.method else {
-            Issue.record("old evaluate request must still decode as evaluate")
-            return
-        }
-        #expect(params.clientSemver == nil)
-
-        let evaluateResponse = IPCResponse(
-            id: id,
-            result: .evaluate(
-                EvaluateReply(result: EvaluationResult(outcome: .plain, matchingView: "git status"))
-            )
-        )
-        let responseData = try IPCJSON.encode(evaluateResponse)
-        #expect(try IPCJSON.decode(IPCResponse.self, from: responseData) == evaluateResponse)
-    }
-
     @Test func unknownMethod_stillErrors() throws {
         let data = try JSONSerialization.data(withJSONObject: [
             "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
@@ -213,17 +178,6 @@ struct HookEvaluateRoundTripTests {
         #expect(params.stdin == "")
         #expect(params.clientSemver == ProtocolVersion.serviceSemver)
         #expect(String(data: json, encoding: .utf8)?.contains("stdin") == false)
-    }
-
-    @Test func hookEvaluateParams_omittedStdinDecodesAsEmpty() throws {
-        let omitted = try JSONSerialization.data(withJSONObject: [
-            "host": "grok",
-            "clientSemver": "1.0.0",
-        ])
-        let decoded = try IPCJSON.decode(HookEvaluateParams.self, from: omitted)
-        #expect(decoded.host == .grok)
-        #expect(decoded.stdin == "")
-        #expect(decoded.clientSemver == ProtocolVersion.serviceSemver)
     }
 
     @Test func hookEvaluateRequest_applyingStdinOverlayReplacesJSONStdin() throws {

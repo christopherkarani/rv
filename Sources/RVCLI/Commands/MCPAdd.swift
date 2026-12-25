@@ -264,11 +264,8 @@ enum MCPAdoptRun {
     ) async -> Result<Void, CommandFailure> {
         let body = lines.joined(separator: "\n")
         let reason = "rv: \(action) sha256 \(RVDigest.sha256Hex(Array(body.utf8)))\n\(body)"
-        switch await environment.presence.confirm(reason, .deviceOwner(sheet: sheet)) {
-        case .confirmed: return .success(())
-        case .refused(let why):
-            return .failure(CommandFailure("\(CommandVocabulary.Glyph.stopped.rawValue) not confirmed: \(why); nothing changed"))
-        }
+        guard let why = await environment.presence.confirm(reason, .deviceOwner(sheet: sheet)).refusal else { return .success(()) }
+        return .failure(CommandFailure("\(CommandVocabulary.Glyph.stopped.rawValue) not confirmed: \(why); nothing changed"))
     }
 
     /// Writes exactly the rewrites the owner confirmed (`MCPAdoption.route`:

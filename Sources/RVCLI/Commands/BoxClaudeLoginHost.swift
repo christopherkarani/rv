@@ -15,10 +15,10 @@ enum BoxClaudeLoginHost {
     }
 
     /// The hint for a launch of `agent` in `wall`: only Claude, only in the
-    /// Linux micro-VM (the one wall that shares the login's folder), and
-    /// only while no login is there.
+    /// walls that share the login's folder (the Linux micro-VM and the
+    /// lighter box), and only while no login is there.
     static func hint(agent: BoxAgentLogin?, wall: BoxWall, configDirectory: URL) -> String? {
-        guard wall == .linux, agent == .claude, signIn(configDirectory: configDirectory).isSignedIn == false
+        guard wall == .linux || wall == .lighter, agent == .claude, signIn(configDirectory: configDirectory).isSignedIn == false
         else { return nil }
         return ClaudeSignInWords.hint
     }

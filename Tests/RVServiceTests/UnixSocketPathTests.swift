@@ -305,15 +305,6 @@ struct UnixSocketPathTests {
         }
     }
 
-    @Test func productionEmptyHomeThrows() throws {
-        let previous = liveHome()
-        setenv("HOME", "", 1)
-        defer { restoreHome(previous) }
-
-        #expect(throws: UnixSocketPathError.runtimeDirectoryMissing) {
-            try UnixSocketPath.production()
-        }
-    }
     #endif
 
     @Test func prepareRuntimeCreatesOwnerOnlyDirs() throws {

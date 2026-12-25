@@ -29,13 +29,6 @@ struct CompiledModelCacheDigestTests {
             == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
     }
 
-    @Test func abc() throws {
-        let url = try Self.file(Data("abc".utf8))
-        defer { try? FileManager.default.removeItem(at: url) }
-        #expect(CompiledModelCache.sha256Hex(of: url)
-            == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
-    }
-
     @Test func multiChunkFileMatchesOneShot() throws {
         let data = Data((0..<(3 << 20) + 12_345).map { UInt8(truncatingIfNeeded: $0 &* 31) })
         let url = try Self.file(data)

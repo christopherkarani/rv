@@ -53,12 +53,12 @@ enum BoxImageAgain {
     /// The spinner's words once Ctrl-C was pressed.
     static let stopping = "Stopping the box start"
 
-    /// The spinner's words when the box's start takes long: the usual
-    /// cause is a macOS window (Keychain, password) nobody has seen.
     /// The Box row once a start waits past `slowLaunchAfter`: most often a
     /// macOS window (Keychain, a password) wants an answer.
-    static func slowLaunchRow(_ boxWord: String) -> InkLiveRow {
-        InkLiveRow(
+    /// Linux has no such window: nothing changes.
+    static func slowLaunchRow(_ boxWord: String, on host: BoxHost = .here) -> InkLiveRow? {
+        guard host == .mac else { return nil }
+        return InkLiveRow(
             "starting the \(boxWord)", right: "waiting on a Mac window?", rightWarns: true,
             under: "If a Mac window asks to use rv's keys, choose Always Allow.", underWarns: true)
     }
@@ -91,7 +91,6 @@ enum BoxImageAgain {
     }
 }
 
-#if os(macOS)
 /// A box whose last session can't come back on its own (its volume went
 /// with a logout or restart) is sorted out before anything downloads, and
 /// rv offers the fix itself instead of naming a command (B25).
@@ -144,7 +143,6 @@ enum BoxRecoveryOffer {
         }
     }
 }
-#endif
 
 /// Moves to the start of a clean line whether or not the cursor was at the
 /// left edge, without a blank line when it was: a full row of spaces wraps

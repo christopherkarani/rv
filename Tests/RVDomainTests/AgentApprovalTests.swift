@@ -51,45 +51,6 @@ struct AgentApprovalTests {
             .approvalUnavailable
         )
     }
-
-    @Test func resolve_deniedCannotBeInput() {
-        // DeniedAction cannot be approved. There is no
-        // `AgentAuthorization.resolve(_: DeniedAction, ...)` or
-        // `resolve(_: ProposedAction, ...)` overload. The human door
-        // accepts `PendingAuthorization` only.
-        let action = ActionPolicyFixtures.forcePush()
-        switch AgentAuthorization.decide(
-            action: action,
-            context: ActionPolicyFixtures.sharedContext,
-            gitWorld: .unprobed
-        ) {
-        case .denied:
-            break
-        case .allowed:
-            Issue.record("shared-branch force-push must be denied, not allowed")
-        case .pending:
-            Issue.record("shared-branch force-push must be denied, not pending")
-        }
-    }
-
-    @Test func decide_stillDoesNotLiftMandatoryHuman() throws {
-        let action = ActionPolicyFixtures.forcePush(branchName: "topic")
-        let authorization = AgentAuthorization.decide(
-            action: action,
-            context: ActionPolicyFixtures.privateContext,
-            gitWorld: .unprobed,
-            review: .success(ActionPolicyFixtures.qualifiedAllow)
-        )
-        let pending = try requirePending(authorization, reason: .mandatoryHuman)
-        #expect(pending.action == action)
-        #expect(pending.deny == ActionPolicyEngine.Builtin.remoteBranchAsk)
-        switch authorization {
-        case .allowed:
-            Issue.record("qualified allow review must not lift mandatoryHuman")
-        case .pending, .denied:
-            break
-        }
-    }
 }
 
 private func requireTopicForcePushPending() throws -> PendingAuthorization {

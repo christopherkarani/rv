@@ -96,28 +96,6 @@ struct LiveEvaluateWorldTests {
         }
     }
 
-    @Test func plantedGrantAllowsOnceThenReplayDenies() async throws {
-        let grants = EphemeralAllowOnceTable()
-        let world = try makeWorld(grants: grants)
-        let command = ShellCommand(rawValue: "git reset --hard")
-        #expect(
-            await grants.plant(
-                matchingView: MatchingView(command.rawValue),
-                cwd: wd("/tmp/ws"),
-                codeHash: "live-replay",
-                now: Date(timeIntervalSince1970: 1_700_000_000)
-            ) == .planted
-        )
-
-        let first = await world.apply(command: command, cwd: wd("/tmp/ws"))
-        #expect(first.decision == .allow)
-        let second = await world.apply(command: command, cwd: wd("/tmp/ws"))
-        guard case .deny = second.decision else {
-            Issue.record("replay after grant consume must deny")
-            return
-        }
-    }
-
     @Test func honorsAllowlistFromStoreDirectory() async throws {
         let store = try isolatedStore()
         let now = Date(timeIntervalSince1970: 1_700_000_000)

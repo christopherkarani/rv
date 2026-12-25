@@ -239,6 +239,22 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
                 source: "docker.io/library/swift:6.4.4-bookworm@sha256:37ae0d69ba39e61cd452d1ec0f0767bbf79885a3a2049c7bb9cd81ada3831b5a",
                 repository: "ghcr.io/christopherkarani/rv-agent-swift", digest: "sha256:911ee2b5e92590da4c4d5becf43678cf69d43a5d2d5670ddc2fe24f6641fe355",
                 guestMount: "/opt/rv/swift", memoryMiB: 4096, marker: "Package.swift"),
+        ],
+        linux: [
+            "x86_64": LinuxFiles(
+                root: Download(
+                    url: "https://github.com/christopherkarani/rv/releases/download/agent-image-2026.12.2/rv-agent-2026.12.2-x86_64.erofs",
+                    sha256: "110a3cc16667d03f7a0a51259c026759bd5b1c3937cf0bf156049d87d26d599f", bytes: 1_577_472_000),
+                kernel: Download(
+                    url: "https://github.com/christopherkarani/rv/releases/download/agent-image-2026.12.2/rv-guest-kernel-6.18.35-197-x86_64",
+                    sha256: "43701715ae2885f936bbe5c66a2de7c14dc51de7d19412d04833e4bbcf205bd0", bytes: 40_855_000)),
+            "aarch64": LinuxFiles(
+                root: Download(
+                    url: "https://github.com/christopherkarani/rv/releases/download/agent-image-2026.12.2/rv-agent-2026.12.2-aarch64.erofs",
+                    sha256: "6d5de9b0b6b92c38d092326696d0d084a575c26b3785a4564fc183bd369cf97d", bytes: 1_251_872_768),
+                kernel: Download(
+                    url: "https://github.com/christopherkarani/rv/releases/download/agent-image-2026.12.2/rv-guest-kernel-6.18.35-197-debug-aarch64",
+                    sha256: "fb2cfb79eb1ae19447a85d75682d7fa5cfec97e24beb2609a492b806e8072c8d", bytes: 30_423_552)),
         ]
     )
 }

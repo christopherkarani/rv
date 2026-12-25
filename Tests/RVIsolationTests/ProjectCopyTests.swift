@@ -3,8 +3,13 @@ import CRVLinux
 import Foundation
 import Glibc
 import RVDomain
+// `timespec` is this module's or Glibc's, by which the compiler loads first.
+import SwiftOverlayShims
 import Testing
 @testable import RVIsolation
+// MemberImportVisibility files timespec members under the toolchain's shim
+// module when another file of the same compiler run reads that one first.
+import SwiftOverlayShims
 
 /// rv's private copy of a project on Linux, and what opening one leaves.
 @Suite("Project copy")

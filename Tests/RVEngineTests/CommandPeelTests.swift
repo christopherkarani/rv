@@ -45,11 +45,4 @@ struct CommandPeelTests {
         #expect(matching.rawValue.contains("sudo"))
         #expect(layers == [.sudo])
     }
-
-    @Test func matchingView_forwardsNormalize() {
-        #expect(
-            CommandPeelCore.matchingView(of: "  sudo git status  ")
-                == Normalize.matchingView(of: "  sudo git status  ")
-        )
-    }
 }

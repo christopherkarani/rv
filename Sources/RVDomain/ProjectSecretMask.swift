@@ -105,11 +105,18 @@ public enum ProjectSecretMask {
     public static func summary(count: Int, files: [String], urlPasswords: Bool) -> String? {
         guard count > 0 else { return nil }
         let noun = count == 1 ? "key" : "keys"
-        var line = "rv masked \(count) \(noun) in the box copy (\(files.joined(separator: ", ")))."
+        var line = "\(summaryStart)\(count) \(noun) in the box copy (\(files.joined(separator: ", ")))."
         if urlPasswords {
             line += " Passwords in database or other non-HTTPS URLs stay masked in the box, so those connections fail there."
         }
         return line
+    }
+
+    private static let summaryStart = "rv masked "
+
+    /// Whether `line` is a `summary`.
+    public static func isSummary(_ line: String) -> Bool {
+        line.hasPrefix(summaryStart)
     }
 
     // MARK: dotenv

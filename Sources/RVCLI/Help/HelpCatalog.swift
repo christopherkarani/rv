@@ -128,7 +128,7 @@ enum HelpCatalog {
         ]
     )
 
-    static let opencode = HelpViewModel(
+    static let opencode = BoxHelp.isLinux ? BoxHelp.openCodeOnLinux : HelpViewModel(
         title: "",
         blurb: "",
         sections: [
@@ -145,7 +145,7 @@ enum HelpCatalog {
                 HelpRow(name: "files", description: "Workspace read and write, plus the system locations needed to start programs. Children inherit those rules"),
                 HelpRow(name: "limits", description: "Public HTTPS through the RV proxy; loopback allowed. Direct public, LAN, and metadata connections denied, as are Unix-socket connections to host sockets. Signals outside the sandbox are denied. Linux refuses launch until it can enforce the same limits. Limits: \(AcceptedRuntimeLimits.line)"),
                 HelpRow(name: "failure", description: "Sandbox initialization failure stops execution; no unrestricted fallback"),
-                HelpRow(name: "platform", description: "Contained runtime is macOS-only today. Hook guard (rv hook) works on Linux and macOS; on Linux this launch is refused instead of using a weaker sandbox. See docs/security/runtime-boundary.md for why"),
+                BoxHelp.platform(closed: "Contained runtime is macOS-only today. Hook guard (rv hook) works on Linux and macOS; on Linux this launch is refused instead of using a weaker sandbox. See docs/security/runtime-boundary.md for why"),
             ]),
         ],
         examples: ["rv opencode", "rv opencode --workspace /path/to/repo -- run 'describe this project'"]
@@ -158,7 +158,7 @@ enum HelpCatalog {
             HelpSection(heading: "Usage", rows: UsageRows.under(Workspace.self)),
             HelpSection(heading: "Flags", rows: Workspace.flags),
             HelpSection(heading: "Platform", rows: [
-                HelpRow(name: "platform", description: "Contained runtime is macOS-only today. Hook guard (rv hook) works on Linux and macOS; on Linux the workspace host refuses instead of using a weaker sandbox. See docs/security/runtime-boundary.md for why"),
+                BoxHelp.platform(closed: "Contained runtime is macOS-only today. Hook guard (rv hook) works on Linux and macOS; on Linux the workspace host refuses instead of using a weaker sandbox. See docs/security/runtime-boundary.md for why"),
             ]),
             HelpSection(heading: "Exit codes", rows: [
                 HelpRow(name: "0", description: "Done; for status, the host answered or the printed state needs no host"),
@@ -385,7 +385,7 @@ enum HelpCatalog {
                 HelpRow(name: "--host <host>", description: "Host codec: grok (default), pi, opencode, claude, openclaw, hermes, codex, cursor, antigravity, muse"),
             ]),
             HelpSection(heading: "Platform", rows: [
-                HelpRow(name: "platform", description: "Hook guard works on Linux and macOS. Contained runtime (rv opencode / rv workspace) is macOS-only today; on Linux it refuses instead of using a weaker sandbox. See docs/security/runtime-boundary.md for why"),
+                BoxHelp.platform(closed: "Hook guard works on Linux and macOS. Contained runtime (rv opencode / rv workspace) is macOS-only today; on Linux it refuses instead of using a weaker sandbox. See docs/security/runtime-boundary.md for why"),
             ]),
         ]
     )
@@ -743,7 +743,7 @@ enum HelpCatalog {
                 HelpRow(name: "export", description: "JSON Lines, oldest first, for SIEM ingest (OCSF 1.3.0 with --format ocsf)"),
                 HelpRow(name: "forward", description: "POSTs new events in batches; cursor advances only on 2xx (at-least-once)"),
                 HelpRow(name: "forward --to", description: "https, or http to localhost; default is the org policy audit.forward; fails if the org policy is invalid"),
-                HelpRow(name: "--install", description: "macOS LaunchAgent every 5 min; prints a LaunchDaemon template for root"),
+                HelpRow(name: "--install", description: "Runs it every 5 min: a LaunchAgent on macOS (prints a LaunchDaemon template for root), a systemd user timer on Linux"),
                 HelpRow(name: "chain", description: "Each audit.jsonl line holds prev, the SHA-256 of the line before it (unkeyed: anchoring needs the forwarded head)"),
                 HelpRow(name: "verify", description: "Finds edits, deletions, and reordering that did not recompute the chain; exit 1 at the first break"),
                 HelpRow(name: "head", description: "Forwarded events carry rv_chain_head; compare it off-machine to spot a cut or recomputed tail"),

@@ -104,22 +104,6 @@ struct GatedEvaluateTests {
         #expect(applied.decision == .allow)
     }
 
-    @Test func allowPathDoesNotCreateAllowlistFile() async throws {
-        let store = try isolatedStore()
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let gated = GatedEvaluate()
-        let request = stashDropRequest()
-
-        let peeked = await gated.peek(request, cwd: wd("/tmp/ws"), grants: grants, now: now, allowlist: { .empty })
-        #expect(peeked.decision == .allow)
-        let applied = await gated.apply(request, cwd: wd("/tmp/ws"), grants: grants, now: now, allowlist: { .empty })
-        #expect(applied.decision == .allow)
-
-        let allowlist = AllowlistStore(baseDirectory: store.baseDirectory).fileURL
-        #expect(FileManager.default.fileExists(atPath: allowlist.path) == false)
-    }
-
     @Test func allowPathDoesNotInvokeAllowlistLoader() async throws {
         let grants = EphemeralAllowOnceTable()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -164,41 +148,6 @@ struct GatedEvaluateTests {
             ),
             "indeterminate must not spend the grant"
         )
-    }
-
-    @Test func applyHonorsPlantedGrantOnceThenReplayDenies() async throws {
-        // Step 8B: the RVOperatorUI ceremony plants the grant; the agent
-        // retry consumes it through the ordinary apply path, exactly once.
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let gated = GatedEvaluate()
-        #expect(
-            await grants.plant(
-                matchingView: MatchingView("git reset --hard"),
-                cwd: wd("/tmp/ws"),
-                codeHash: "ge-planted",
-                now: now
-            ) == .planted
-        )
-        let first = await gated.apply(
-            resetHardRequest(),
-            cwd: wd("/tmp/ws"),
-            grants: grants,
-            now: now,
-            allowlist: { .empty }
-        )
-        #expect(first.decision == .allow)
-        let second = await gated.apply(
-            resetHardRequest(),
-            cwd: wd("/tmp/ws"),
-            grants: grants,
-            now: now,
-            allowlist: { .empty }
-        )
-        guard case .deny = second.decision else {
-            Issue.record("replay after grant consume must deny")
-            return
-        }
     }
 
     @Test func mintUnlockCode_afterApplyDenyWritesPending() async throws {

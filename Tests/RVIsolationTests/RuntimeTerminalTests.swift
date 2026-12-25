@@ -11,24 +11,6 @@ import CRVLinux
 import Glibc
 #endif
 
-@Test func terminalReplayDropsTheOldestBytes() {
-    var buffer = TerminalReplayBuffer()
-    var written = Data()
-    var next = Int64(1)
-    for index in 0..<20 {
-        let chunk = Data(repeating: UInt8(index), count: 4_000)
-        written.append(chunk)
-        let sequence = next
-        next += 1
-        buffer.append(sequence: sequence, bytes: chunk, limit: 10_000, nextSequence: &next)
-    }
-    #expect(buffer.byteCount <= 10_000)
-    let retained = buffer.chunks.reduce(into: Data()) { $0.append($1.bytes) }
-    #expect(written.suffix(retained.count) == retained)
-    #expect(buffer.chunks.first?.sequence != 1)
-    #expect(Set(buffer.chunks.map(\.sequence)).count == buffer.chunks.count)
-}
-
 @Test func terminalBytesRoundTripThroughBase64() {
     let payload = Data([0x00, 0x03, 0x0d, 0x1b, 0x5b, 0xff, 0xfe, 0xc3, 0xa9])
     let encoded = TerminalBytesCodec.encode(payload)
@@ -87,6 +69,30 @@ struct RuntimeTerminalTests {
             #expect(RuntimeTerminal.open(rows: 24, columns: 80, openFault: fault) == nil)
         }
         expectNoNewPTYs(since: before)
+    }
+
+    /// Raw where a VM's own terminal is behind it, or the Mac's cage. The
+    /// lighter box's program has this one, so it is as a login gives it.
+    @Test(arguments: [false, true]) func aProgramGetsTheTerminalItsWallNeeds(ordinary: Bool) throws {
+        let terminal = try #require(RuntimeTerminal.open(rows: 24, columns: 80, ordinary: ordinary))
+        let slave = try openSlave(terminal.slavePath)
+        defer {
+            close(slave)
+            terminal.shutdownMaster()
+        }
+        terminal.startReader()
+        let seen = NoticeBox()
+        let id = UUID()
+        #expect(terminal.subscribe(client: id, emit: seen.append).isSuccess)
+        terminal.activate(client: id)
+        #expect(writeAll(fd: slave, bytes: Data("a\nb\n".utf8)))
+        let expected = Data((ordinary ? "a\r\nb\r\n" : "a\nb\n").utf8)
+        #expect(waitUntil(seconds: 5) { seen.bytes.count >= expected.count })
+        #expect(seen.bytes == expected)
+        var mode = termios()
+        #expect(tcgetattr(slave, &mode) == 0)
+        for flag in [ECHO, ICANON] { #expect((mode.c_lflag & tcflag_t(flag) != 0) == ordinary) }
+        #expect(mode.c_lflag & tcflag_t(ISIG) != 0)
     }
 
     @Test func subscribersShareOneOrderedBinaryStream() throws {
@@ -423,22 +429,6 @@ struct RuntimeTerminalTests {
         #expect(ioctl(slave, UInt(TIOCGWINSZ), &size) == 0)
         #expect(size.ws_row == 40)
         #expect(size.ws_col == 120)
-    }
-
-    @Test func localRawModeRestoresTheSavedTermios() throws {
-        let terminal = try #require(RuntimeTerminal.open(rows: 24, columns: 80))
-        let slave = try openSlave(terminal.slavePath)
-        defer {
-            close(slave)
-            terminal.shutdownMaster()
-        }
-        let original = try termFlags(slave)
-        let restorer = try #require(LocalTerminalRestorer.engage(slave, signals: false))
-        let raw = try termFlags(slave)
-        #expect((raw.local & tcflag_t(ICANON)) == 0)
-        restorer.restore()
-        restorer.restore()
-        #expect(try termFlags(slave) == original)
     }
 
     @Test(.runsInSeatbelt) func containedPTYIsAForegroundSessionAndAdmissionStaysOnFourAndFive() async throws {

@@ -40,6 +40,9 @@ public protocol SessionStoreAdapter: Sendable {
     /// list. Breaking (T2): the requirement narrowed from untyped `throws`
     /// to `throws(ScanStoreError)`; out-of-tree witnesses must narrow too.
     func extract(fileURL: URL, data: Data) throws(ScanStoreError) -> [ExtractedEvent]
+    /// When the store last recorded something, from its last lines alone, read
+    /// by the same rule `extract` dates events with. The default is `.unknown`.
+    func lastInstant(inTail tail: Data) -> ScanTailInstant
 }
 
 /// Cwd already present in a session store. Lexical only — no `FileManager`,

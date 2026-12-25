@@ -32,8 +32,8 @@
         "platforms": [
           "macos"
         ],
-        "needs": "development peer trust installed: sudo Scripts/phase2a-development-trust.sh install (see pr.yml)",
-        "ci": "pr / macos essentials"
+        "needs": "development peer trust installed: sudo Scripts/phase2a-development-trust.sh install (see box-door.yml)",
+        "ci": "box-door / rv box on a Mac"
       }
     },
     {
@@ -108,7 +108,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "last_run": "2026-12-08 linux: PROVED, no known gaps after the lean list allows named /tmp deletes"
     },
@@ -131,7 +131,7 @@
           "linux",
           "macos"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "last_run": "2026-12-08 linux container: needs node to play OpenClaw (CI has it)"
     },
@@ -170,7 +170,7 @@
         "platforms": [
           "macos"
         ],
-        "ci": "macos-full / release"
+        "ci": "macos-full / macos hook grade"
       }
     },
     {
@@ -220,7 +220,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test",
+        "ci": "pr / swift test (isolation)",
         "timeout": 600
       }
     },
@@ -250,7 +250,7 @@
           "linux",
           "macos"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "last_run": "2026-12-08 linux: PROVED 14/14 after the proof was brought up to the current hook and provider rules (c1f0fbd2)"
     },
@@ -282,7 +282,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       }
     },
     {
@@ -305,7 +305,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "allowed_gaps": [
         {
@@ -345,7 +345,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "allowed_gaps": [
         {
@@ -385,7 +385,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "allowed_gaps": [
         {
@@ -423,14 +423,15 @@
     {
       "id": "MCP-01",
       "tier": "T2",
-      "promise": "MCP approvals custodian installs, gates an approval, refuses a replayed grant and a rolled-back mcp.json; rv mcp trust and serve gate servers through it",
+      "promise": "MCP approvals custodian installs, gates an approval, refuses a replayed grant and a rolled-back mcp.json; rv mcp trust and serve gate servers through it; the OAuth tokens of a remote server go to the desktop keyring, and a file that held them goes only once the keyring gave the same ones back",
       "artifact": "MCP Gateway (simplified), docs/security/mcp-linux-custodian.md",
       "paths": [
         "Sources/RVMCP/**",
         "Sources/RVMCPCustodianCore/**",
         "Sources/rv-mcp-custodian*/**",
         "Scripts/linux-custodian-e2e.*",
-        "Scripts/mcp-phase7-proof.py"
+        "Scripts/mcp-phase7-proof.py",
+        "Sources/RVSecrets/SecretServiceStore.swift"
       ],
       "proof": {
         "run": [
@@ -466,7 +467,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "last_run": "2026-12-08 linux: PROVED 16/16 (1273c1ad)"
     },
@@ -508,7 +509,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (isolation)"
       }
     },
     {
@@ -538,6 +539,7 @@
         "Sources/RVIsolation/landlock_confine.c",
         "Sources/RVIsolation/socket_filter.c",
         "Sources/RVIsolation/proxy_connector.c",
+        "Sources/RVIsolation/box_cage.c",
         "Sources/rv-c/tests/vmm_cage_probe.c",
         "Packages/rv-microvm/image/agent-image.json",
         "Packages/rv-microvm/image/build-linux.sh",
@@ -610,6 +612,7 @@
         "Sources/RVIsolation/HostNotice.swift",
         "Sources/RVIsolation/MicroVMLaunch.swift",
         "Sources/RVIsolation/ProjectCopy*.swift",
+        "Sources/RVIsolation/SessionEnding.swift",
         "Sources/RVIsolation/SessionSupervisor.swift",
         "Sources/RVIsolation/Workspace*.swift",
         "Scripts/firecracker-box-e2e.sh",
@@ -624,16 +627,20 @@
           "linux"
         ],
         "needs": "a usable /dev/kvm, Swift 6.4 and docker",
-        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)",
+        "ci_script": "Scripts/firecracker-commands-e2e.sh"
       }
     },
     {
       "id": "BOX-08",
       "tier": "T2",
-      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv box list, rv and rv status name an open box; rv box done and rv box close land its files and its commits in a project that stayed in use, keep your version of a file or branch both sides changed with the box's beside it, and leave nothing of the box running; rv undo asks and then puts every file back; and closing a box whose host died lands nothing and names the folder that keeps its work, which rv box tidy leaves alone",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv box list, rv and rv status name an open box; rv box done and rv box close land its files and its commits in a project that stayed in use, keep your version of a file or branch both sides changed with the box's beside it, and leave nothing of the box running; rv undo asks and then puts every file back; and closing a box whose host died lands nothing and names the folder that keeps its work, which rv box tidy leaves alone. rv doctor finds nothing wrong in an open box, names a box whose host died with the command that closes it, and then names the folder that keeps its work",
       "artifact": "Linux port plan, step D4; docs/security/linux-firecracker.md",
       "paths": [
         "Sources/RVCLI/Commands/Box*.swift",
+        "Sources/RVCLI/Doctor/BoxHelperFix.swift",
+        "Sources/RVCLI/Doctor/DoctorMore*.swift",
+        "Sources/RVCLI/Doctor/DoctorRun.swift",
         "Sources/RVIsolation/BoxHelperProbe*.swift",
         "Sources/RVIsolation/BoxLanding*.swift",
         "Sources/RVIsolation/BoxVMHold.swift",
@@ -656,6 +663,206 @@
         "needs": "a usable /dev/kvm, Swift 6.4, docker, and an account without an rv of its own",
         "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
       }
+    },
+    {
+      "id": "BOX-09",
+      "tier": "T2",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv box runs a command or a shell in the VM and nowhere else: its output and exit status are its own, public HTTPS works through rv, its changes are in the project when it ends and rv undo takes them back, a second terminal joins the box and the work comes home when the last one leaves, a file hard-linked to a folder outside the project changes in the project alone, Ctrl-C while a box starts ends the start and leaves nothing, and a Mac box, a home folder, an unknown profile or a shell without a terminal is refused in one line with one fix before anything starts",
+      "artifact": "Linux port plan, step D2; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVCLI/Commands/Box*.swift",
+        "Sources/RVCLI/Commands/WorkspaceInteractiveRun.swift",
+        "Sources/RVIsolation/BoxAgentPreflight.swift",
+        "Sources/RVIsolation/BoxPreflight.swift",
+        "Sources/RVIsolation/BoxRunNotes.swift",
+        "Sources/RVIsolation/LinuxBoxBlock.swift",
+        "Sources/RVIsolation/LinuxWallChoice.swift",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-commands-e2e.sh",
+        "Scripts/firecracker-commands-proof.py",
+        "Scripts/firecracker-start-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-commands-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4, docker, and an account without an rv of its own",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "a machine that can't run the VM",
+          "why": "the runner has KVM, so rv's refusals there are not provoked. RVIsolationTests LinuxBoxBlockTests and BoxPreflightTests, and RVCLITests BoxHostTests, check which one is given and its words"
+        }
+      ]
+    },
+    {
+      "id": "BOX-10",
+      "tier": "T2",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv claude, codex, agy, opencode and pi start the agent of rv's image in the VM and nowhere else, and its exit status is rv's; an agent is listed by its name while it is open, keeps the files rv laid out for it until it ends, and Ctrl-C ends it; a key rv holds reaches it only as a stand-in; an MCP server that only this computer can run never starts in the box, and rv says so once with the one step that changes it; with rv review on, Claude's box has rv's review script, only root there can change it, and Claude's settings run it; and rv opencode without a box is refused",
+      "artifact": "Linux port plan, step D3; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVBoxHost/BoxGuestMachine.swift",
+        "Sources/RVBoxHost/BoxHolder.swift",
+        "Sources/RVCLI/Commands/Agent*.swift",
+        "Sources/RVCLI/Commands/BoxHost.swift",
+        "Sources/RVCLI/Commands/BoxMCP*.swift",
+        "Sources/RVCLI/Commands/OpenCodeCommand.swift",
+        "Sources/RVFirecracker/FirecrackerBox+Guest.swift",
+        "Sources/RVHooks/Resources/hosts/rv-review.py",
+        "Sources/RVIsolation/BoxCodeReview.swift",
+        "Sources/RVIsolation/BoxHomeStag*.swift",
+        "Sources/RVIsolation/BoxMCP*.swift",
+        "Sources/RVIsolation/HostOnlyPlaces.swift",
+        "Packages/rv-microvm/image/agent-image.json",
+        "Scripts/firecracker-agents-proof.py",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-commands-e2e.sh"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-commands-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4, docker, dbus, gnome-keyring, secret-tool, and an account without an rv or a keyring of its own",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "an MCP server that a box reaches through rv's gateway",
+          "why": "it needs the approvals custodian, which only root can install. RVCLITests BoxMCPPickupTests and RVIsolationTests HostOnlyPlacesTests check what rv does with and without it"
+        },
+        {
+          "check": "the first start of an agent that sets rv up",
+          "why": "it would change the account the proof runs in, so the proof sets CI=1, which turns it off"
+        },
+        {
+          "check": "a review of finished code",
+          "why": "nobody is signed in, so Claude never finishes any. The review's start hook runs in the box, and Tests/RVReview runs the rest with a stand-in reviewer"
+        }
+      ]
+    },
+    {
+      "id": "BOX-11",
+      "tier": "T3",
+      "promise": "On Linux with KVM, once Claude Code is signed in in one box, rv claude opens it signed in in every project's box, and it does a task there",
+      "artifact": "Linux port plan, steps C1 and D3; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVCLI/Commands/Agent*.swift",
+        "Sources/RVFirecracker/FolderShare*.swift",
+        "Sources/RVIsolation/BoxClaudeLogin.swift",
+        "Sources/RVIsolation/BoxClaudeSignIn.swift"
+      ],
+      "proof": null,
+      "unproved_because": "it needs a person's own sign-in at a Linux computer with KVM. BOX-06 proves the shared folder with a file in the login's place, and BOX-10 that a signed-out Claude Code opens and ends"
+    },
+    {
+      "id": "BOX-12",
+      "tier": "T2",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv undo in the project of an open box lists the agent's turns and, at a terminal only, takes the last one back in the box and not in the project; rv term shows the box and what its last turn changed, takes that turn back once you say yes, and reopens a finished run's agent in the same terminal and takes the screen back when it ends",
+      "artifact": "Linux port plan, step D5; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVCLI/Commands/BoxTurnQuery.swift",
+        "Sources/RVCLI/Commands/LoginForegroundSpawn.swift",
+        "Sources/RVCLI/Commands/Term*.swift",
+        "Sources/RVCLI/Commands/UndoTurns.swift",
+        "Sources/RVIsolation/BoxTurn*.swift",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-commands-e2e.sh",
+        "Scripts/firecracker-turns-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-commands-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4, docker, dbus, gnome-keyring, secret-tool, and an account without an rv or a keyring of its own",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "turns that an agent marks itself",
+          "why": "no agent is signed in, so a shell runs the command that the agents' hooks run. BOX-06 checks that the image has it"
+        }
+      ]
+    },
+    {
+      "id": "BOX-13",
+      "tier": "T2",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, a port that a program in a box listens on stays closed on this computer until the person at the box's terminal types y and Enter; it then opens on 127.0.0.1 alone, and its page opens once in their browser. The answer is remembered for the project. A no, any other word, keys typed as the question appears, a run without a terminal, and what the box prints open nothing",
+      "artifact": "Linux port plan, step D6; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVBoxHost/BoxHolder+Ports.swift",
+        "Sources/RVBoxHost/BoxRunScreen.swift",
+        "Sources/RVBoxHost/PortForwarder.swift",
+        "Sources/RVCLI/Commands/BoxPage.swift",
+        "Sources/RVCLI/Commands/WorkspaceInteractiveRun.swift",
+        "Sources/RVIsolation/BoxPortForward.swift",
+        "Packages/rv-microvm/Sources/RVMicroVMCore/BoxPortPrompt.swift",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-commands-e2e.sh",
+        "Scripts/firecracker-ports-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-commands-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4, docker, dbus, gnome-keyring, secret-tool, xdg-open, and an account without an rv or a keyring of its own",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "a real browser",
+          "why": "the runner has no desktop, so xdg-open is given a script that writes down the address"
+        }
+      ]
+    },
+    {
+      "id": "BOX-14",
+      "tier": "T2",
+      "promise": "On Linux without KVM, in a build made with RV_LINUX_BOX=1, rv box and rv claude start a lighter box only after a yes at the terminal or with --lighter, and say each time that it shares the machine's kernel; the program there works on a masked copy and reaches the internet through rv alone; it can't read, change, watch or signal what is the owner's outside its copy, its own home and the tools on the PATH, nor open their other terminals or reach their servers; its changes land when it ends and rv undo takes them back; every program it started ends with it, and where rv can't tell that they did, nothing lands and the work is kept",
+      "artifact": "Linux port plan, step E1; decision 2026-12-25 (offer a lighter box, and ask each time); docs/security/linux-lighter-box.md",
+      "paths": [
+        "Sources/rv-isolation-exec/**",
+        "Sources/RVIsolation/AgentCage*.swift",
+        "Sources/RVIsolation/LinuxAgentCage*.swift",
+        "Sources/RVIsolation/LinuxWallChoice.swift",
+        "Sources/RVIsolation/box_cage.c",
+        "Sources/RVIsolation/landlock_confine.c",
+        "Sources/RVIsolation/proxy_connector.c",
+        "Sources/RVIsolation/socket_filter.c",
+        "Sources/RVCLI/Commands/BoxLighter.swift",
+        "Sources/rv-c/tests/agent_cage_probe.c",
+        "Sources/rv-c/tests/agent_cage_test.sh",
+        "Scripts/lighter-box-e2e.sh",
+        "Scripts/lighter-box-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/lighter-box-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "Linux 6.7 or newer, Swift 6.4, clang, curl, no /dev/kvm this account may open, and an account that is not root's and has no rv of its own",
+        "ci": "lighter-box-e2e / use the lighter box (x86_64)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "a signed-in agent at work in the lighter box",
+          "why": "no agent is signed in on GitHub's machines, so a stand-in runs in the agent's place. Claude Code, Codex, OpenCode and Pi were started there by hand, signed out"
+        }
+      ]
     },
     {
       "id": "HELP-01",
@@ -690,7 +897,32 @@
           "linux",
           "macos"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (isolation)"
+      }
+    },
+    {
+      "id": "AUDIT-02",
+      "tier": "T2",
+      "artifact": "rv on Linux, step G2 (schedules)",
+      "promise": "On Linux rv audit forward --install (and rv connect) schedules the forward itself: a systemd user timer that sends the audit trail every five minutes with no more commands, never holds a credential, and goes away with rv uninstall; without a systemd user manager nothing is written and rv gives the crontab line",
+      "paths": [
+        "Sources/RVCLI/Commands/AuditForwardTimer.swift",
+        "Sources/RVCLI/Commands/AuditForwardInstall.swift",
+        "Sources/RVCLI/Setup/SystemdUserTemplate.swift",
+        "Sources/RVCLI/Setup/SystemctlApplying.swift",
+        "Scripts/forward-timer-e2e.py"
+      ],
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/forward-timer-e2e.py",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "root": true,
+        "ci": "pr / linux root e2e"
       }
     },
     {
@@ -717,7 +949,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (isolation)"
       }
     },
     {
@@ -747,7 +979,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (isolation)"
       },
       "allowed_gaps": [
         {

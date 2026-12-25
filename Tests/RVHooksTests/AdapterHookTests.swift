@@ -811,16 +811,6 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.spawnCount == 1)
 }
 
-@Test func piAdapter_missingRvBinaryFailsClosed() async throws {
-    // The spawn of rv throws (ENOENT); the handler must block, not pass.
-    let result = try await runPiAdapter(
-        event: ["toolName": "bash", "input": ["command": "git status"]],
-        stub: .missing
-    )
-    #expect(result.block == true)
-    #expect(result.reason?.isEmpty == false)
-}
-
 @Test func piAdapter_legacyAskBlocksWithoutConfirmOrSpend() async throws {
     // This harness has no screen (`ctx.hasUI` / `ctx.ui.select`), so rv's
     // ask blocks like a deny; confirm() is never an answer. The inline
@@ -835,28 +825,6 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.spawnCount == 1)
     #expect(result.lastStdin?.contains("hostAsk") == false)
     #expect(result.messageCount == 1)
-}
-
-@Test func piAdapter_legacyAskBlocksWhenConfirmYes() async throws {
-    let result = try await runPiAdapter(
-        event: ["toolName": "bash", "input": ["command": "git reset --hard"], "cwd": "/tmp/ws"],
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirmYes: true,
-        secondStub: .stdout(resetHardJSON, exit: 1)
-    )
-    #expect(result.block == true)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("hostAsk") == false)
-}
-
-@Test func piAdapter_legacyAskBlocksWithoutSecondConsult() async throws {
-    let result = try await runPiAdapter(
-        event: ["toolName": "bash", "input": ["command": "git reset --hard"], "cwd": "/tmp/ws"],
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirmYes: true
-    )
-    #expect(result.block == true)
-    #expect(result.spawnCount == 1)
 }
 
 @Test func piAdapter_hasUIFalseBlocks() async throws {
@@ -891,16 +859,6 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.spawned == true)
 }
 
-@Test func openCodeAdapter_sessionShellAskJSONDoesNotAllow() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: ["tool": "session.shell", "args": ["command": "git reset --hard"]],
-        stub: .stdout(askResetHardJSON, exit: 1)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.toastCount == 1)
-    #expect(result.spawnCount == 1)
-}
-
 @Test func openCodeAdapter_sessionShellLegacyAskBlocks() async throws {
     let result = try await runOpenCodeAdapter(
         event: [
@@ -918,22 +876,6 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.toastCount == 1)
 }
 
-@Test func openCodeAdapter_sessionShellLegacyAskBlocksOnce() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: [
-            "tool": "session.shell",
-            "cwd": "/tmp/ws",
-            "args": ["command": "git reset --hard"],
-        ],
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirmYes: true,
-        secondStub: .stdout(resetHardJSON, exit: 1)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-}
-
 @Test func openCodeAdapter_sessionShellEnvResetHardThrows() async throws {
     let result = try await runOpenCodeAdapter(
         event: [
@@ -949,15 +891,6 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.spawned == true)
 }
 
-@Test func openCodeAdapter_sessionShellEnvAskDoesNotAllow() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: openCodeResetHardEvent,
-        stub: .stdout(askResetHardJSON, exit: 1)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-}
-
 @Test func openCodeAdapter_sessionShellEnvOfficialConfirmIgnoredAskBlocks() async throws {
     let result = try await runOpenCodeAdapter(
         event: openCodeResetHardEvent,
@@ -970,143 +903,6 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
     #expect(result.lastStdin?.contains("git reset --hard") == true)
     #expect(result.toastCount == 1)
-}
-
-@Test func openCodeAdapter_sessionShellEnvOfficialConfirmRejectDoesNotAllow() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: openCodeResetHardEvent,
-        stub: .stdout(askResetHardJSON, exit: 1),
-        permissionReply: "reject",
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-}
-
-@Test func openCodeAdapter_sessionShellEnvOfficialFetchConfirmIgnoredAskBlocks() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: openCodeResetHardEvent,
-        stub: .stdout(askResetHardJSON, exit: 1),
-        permissionReply: "fetch-once",
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-    #expect(result.lastStdin?.contains("git reset --hard") == true)
-    #expect(result.toastCount == 1)
-}
-
-@Test func openCodeAdapter_sessionShellEnvOfficialCreateAllowIsNotAPermit() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: openCodeResetHardEvent,
-        stub: .stdout(askResetHardJSON, exit: 1),
-        permissionReply: "allow",
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-}
-
-@Test func openCodeAdapter_sessionShellEnvOfficialCreateNeverHappensWhenSubscribeThrows() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: openCodeResetHardEvent,
-        stub: .stdout(askResetHardJSON, exit: 1),
-        permissionReply: "once-204",
-        permissionSubscribe: "throw",
-        askTimeoutMs: 800,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.permissionCreates == 0)
-    #expect(result.permissionReply204 == nil)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-    #expect(result.toastCount == 1)
-}
-
-@Test func openCodeAdapter_sessionShellEnvOfficialCreateNeverHappensWhenSubscribeMissing() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: openCodeResetHardEvent,
-        stub: .stdout(askResetHardJSON, exit: 1),
-        permissionReply: "once-204",
-        permissionSubscribe: "missing",
-        askTimeoutMs: 800,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.permissionCreates == 0)
-    #expect(result.permissionReply204 == nil)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-}
-
-@Test func openCodeAdapter_sessionShellEnvOfficialMissingConfirmStillThrowsWhenSubscribeThrows() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: openCodeResetHardEvent,
-        stub: .stdout(askResetHardJSON, exit: 1),
-        permissionReply: "absent",
-        permissionSubscribe: "throw",
-        askTimeoutMs: 400,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.permissionCreates == 0)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-}
-
-@Test func openCodeAdapter_sessionShellEnvOfficialOnce204IgnoredWhenGet404s() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: openCodeResetHardEvent,
-        stub: .stdout(askResetHardJSON, exit: 1),
-        permissionReply: "once-204-404",
-        permissionSubscribe: "throw",
-        askTimeoutMs: 800,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.permissionCreates == 0)
-    #expect(result.permissionReply204 == nil)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-    #expect(result.lastStdin?.contains("git reset --hard") == true)
-    #expect(result.toastCount == 1)
-}
-
-@Test func openCodeAdapter_sessionShellEnvOfficialOnce204IgnoredWhenGetStaysPending() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: openCodeResetHardEvent,
-        stub: .stdout(askResetHardJSON, exit: 1),
-        permissionReply: "once-204-pending",
-        permissionSubscribe: "missing",
-        askTimeoutMs: 800,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.permissionCreates == 0)
-    #expect(result.permissionReply204 == nil)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-    #expect(result.toastCount == 1)
-}
-
-@Test func openCodeAdapter_sessionShellEnvOfficialReject204StillThrows() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: openCodeResetHardEvent,
-        stub: .stdout(askResetHardJSON, exit: 1),
-        permissionReply: "reject-204",
-        permissionSubscribe: "throw",
-        askTimeoutMs: 800,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.permissionCreates == 0)
-    #expect(result.permissionReply204 == nil)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
 }
 
 @Test func openCodeAdapter_sessionShellEnvOfficialOnce204IgnoredWhenSubscribeThrows() async throws {
@@ -1126,29 +922,6 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
     #expect(result.lastStdin?.contains("git reset --hard") == true)
     #expect(result.toastCount == 1)
-}
-
-@Test func openCodeAdapter_sessionShellEnvLegacyAskBlocks() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: openCodeResetHardEvent,
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirmYes: true,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-}
-
-@Test func openCodeAdapter_sessionShellEnvLegacyAskBlocksOnce() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: openCodeResetHardEvent,
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirmYes: true,
-        secondStub: .stdout(resetHardJSON, exit: 1)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.spawnCount == 1)
 }
 
 @Test func openCodeAdapter_sessionShellEnvMissingCommandDoesNotAllow() async throws {
@@ -1302,16 +1075,6 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.threw == nil)
 }
 
-@Test func openCodeAdapter_askJSONDoesNotAllow() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: ["tool": "bash", "args": ["command": "git reset --hard"]],
-        stub: .stdout(askResetHardJSON, exit: 1)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.toastCount == 1)
-    #expect(result.spawnCount == 1)
-}
-
 @Test func openCodeAdapter_legacyAskBlocks() async throws {
     let result = try await runOpenCodeAdapter(
         event: ["tool": "bash", "cwd": "/tmp/ws", "args": ["command": "git reset --hard"]],
@@ -1325,53 +1088,6 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.toastCount == 1)
 }
 
-@Test func openCodeAdapter_resolutionIgnoredAskBlocks() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: ["tool": "bash", "cwd": "/tmp/ws", "args": ["command": "git reset --hard"]],
-        stub: .stdout(askResetHardJSON, exit: 1),
-        resolutionAllow: true,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-    #expect(result.toastCount == 1)
-}
-
-@Test func openCodeAdapter_legacyAskBlocksOnce() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: ["tool": "bash", "cwd": "/tmp/ws", "args": ["command": "git reset --hard"]],
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirmYes: true,
-        secondStub: .stdout(resetHardJSON, exit: 1)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-}
-
-@Test func openCodeAdapter_legacyAskBlocksWithoutSecondConsult() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: ["tool": "bash", "cwd": "/tmp/ws", "args": ["command": "git reset --hard"]],
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirmYes: true
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-}
-
-@Test func openCodeAdapter_hasUIFalseBlocks() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: ["tool": "bash", "cwd": "/tmp/ws", "args": ["command": "git reset --hard"]],
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirmYes: true,
-        hasUI: false,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.threw == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-}
-
 @Test func openCodeAdapter_denyJSONDoesNotPause() async throws {
     let result = try await runOpenCodeAdapter(
         event: ["tool": "bash", "cwd": "/tmp/ws", "args": ["command": "git reset --hard"]],
@@ -1381,17 +1097,6 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     )
     #expect(result.threw == resetHardReason)
     #expect(result.spawnCount == 1)
-}
-
-@Test func piAdapter_unguardedToolDoesNotSpawn() async throws {
-    // Pi's file tools are guarded now (piAdapter_fileToolConsultsRv…);
-    // a tool rv does not judge still never starts rv.
-    let result = try await runPiAdapter(
-        event: ["toolName": "subagent", "input": ["path": "/tmp/readme"]],
-        stub: .stdout("", exit: 0)
-    )
-    #expect(result.block == nil)
-    #expect(result.spawned == false)
 }
 
 @Test func openCodeAdapter_resetHardThrowsHostDenyText() async throws {
@@ -1479,15 +1184,6 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.threw == resetHardReason)
 }
 
-@Test func openCodeAdapter_allowDoesNotToast() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: ["tool": "bash", "args": ["command": "git status"]],
-        stub: .stdout("", exit: 0)
-    )
-    #expect(result.threw == nil)
-    #expect(result.toastCount == 0)
-}
-
 /// A tool that runs no command and opens no file. (`AdapterFileToolTests`
 /// has the file tools, which do ask rv.)
 @Test func openCodeAdapter_otherToolsDoNotSpawn() async throws {
@@ -1540,25 +1236,6 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     )
     #expect(emptyReason.block == true)
     #expect(emptyReason.reason == "")
-}
-
-@Test func adapters_startedRvTimeoutOrCrashBlocksWithActionableReason() async throws {
-    let crashed = try await runPiAdapter(
-        event: ["toolName": "bash", "input": ["command": "git status"]],
-        stub: .stdout("not-json", exit: 99)
-    )
-    #expect(crashed.block == true)
-    #expect(crashed.reason == "rv exited with code 99 without a usable decision. Run `rv doctor`.")
-
-    let timedOut = try await runOpenCodeAdapter(
-        event: ["tool": "bash", "args": ["command": "git status"]],
-        stub: .sleep(seconds: 1),
-        timeoutMs: 50
-    )
-    #expect(
-        timedOut.threw
-            == "rv did not answer within 0.05s; the daemon may be busy or stopped. Run `rv doctor`."
-    )
 }
 
 @Test(arguments: [

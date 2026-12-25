@@ -8,6 +8,12 @@ public enum ScanTimeWindow: Sendable, Equatable {
 
     public static let defaultDayCount: UInt = 7
     public static let `default` = lastDays(defaultDayCount)
+
+    /// The oldest instant in the window. Nil for `.all`.
+    func cutoff(now: Date) -> Date? {
+        guard case .lastDays(let dayCount) = self else { return nil }
+        return now.addingTimeInterval(-TimeInterval(dayCount) * 86_400)
+    }
 }
 
 /// Resolves a finding's instant for time-window checks. Nil `occurredAt` falls back to file mtime.
@@ -29,15 +35,10 @@ extension ScanTimeWindow {
         now: Date,
         resolver: ScanFindingInstantResolver = ScanFindingInstantResolver()
     ) -> [ScanFinding] {
-        switch self {
-        case .all:
-            return findings
-        case .lastDays(let dayCount):
-            let cutoff = now.addingTimeInterval(-TimeInterval(dayCount) * 86_400)
-            return findings.filter { finding in
-                guard let instant = resolver.instant(for: finding) else { return false }
-                return instant >= cutoff
-            }
+        guard let cutoff = cutoff(now: now) else { return findings }
+        return findings.filter { finding in
+            guard let instant = resolver.instant(for: finding) else { return false }
+            return instant >= cutoff
         }
     }
 }

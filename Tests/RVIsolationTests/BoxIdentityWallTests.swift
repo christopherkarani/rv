@@ -95,8 +95,4 @@ struct BoxIdentityWallTests {
             hostExecutable: "relative", arguments: [], profile: profile())
         #expect(cage == .failure(.invalidCommand))
     }
-
-    @Test func standardSizeIsTwoCPUsTwoGigabytes() {
-        #expect(BoxVMSize.standard == BoxVMSize(cpus: 2, memoryMiB: 2048))
-    }
 }

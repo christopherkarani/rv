@@ -35,7 +35,7 @@ package struct RecordedProcessGroup: Equatable, Sendable {
     /// leader's start time), which a reused pgid cannot spoof: a record
     /// naming a live group names that group no matter which runtime label
     /// it carries.
-    var runtime: UUID
+    package var runtime: UUID
     package var pgid: ValidatedPGID
     var startSeconds: Int64
     var startMicroseconds: Int64
@@ -126,6 +126,13 @@ package enum ProcessGroupRecovery {
         case .owned, .refusedIdentity:
             return .failure(.queryFailed)
         }
+    }
+
+    /// Gives a leader that ends its own programs the time to do it.
+    package static func waitForEnd(_ group: RecordedProcessGroup, limit: TimeInterval) {
+        let table = HostProcessTable.make()
+        let deadline = Date().addingTimeInterval(limit)
+        while prove(group, in: table) == .owned, Date() < deadline { usleep(20_000) }
     }
 
     private enum Proof: Equatable {

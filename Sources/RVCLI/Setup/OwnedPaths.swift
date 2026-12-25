@@ -60,6 +60,10 @@ struct OwnedPaths: Equatable, Sendable {
     var judgeLaunchAgent: String { home.rawValue + "/Library/LaunchAgents/dev.rv.judge.plist" }
     /// Written by `rv audit forward --install` (`AuditForwardInstall.label`).
     var auditForwardLaunchAgent: String { home.rawValue + "/Library/LaunchAgents/dev.rv.audit-forward.plist" }
+    var auditForwardTimer: String { home.rawValue + "/.config/systemd/user/" + AuditForwardInstall.timerUnit }
+    var auditForwardUnits: [String] {
+        [auditForwardTimer, home.rawValue + "/.config/systemd/user/" + AuditForwardInstall.serviceUnit]
+    }
     var custodianAppExecutable: String {
         home.rawValue + "/Applications/RVApprovals.app/Contents/MacOS/rv-mcp-custodian"
     }

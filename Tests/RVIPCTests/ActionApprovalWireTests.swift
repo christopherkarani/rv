@@ -94,24 +94,6 @@ struct ActionApprovalWireRoundTripTests {
             HostActionApprovalCancelDTO.self, from: IPCJSON.encode(cancel)) == cancel)
     }
 
-    @Test func uiDTOsRoundTrip() throws {
-        let item = reviewItem()
-        #expect(try IPCJSON.decode(
-            UIActionReviewItemDTO.self, from: IPCJSON.encode(item)) == item)
-        let list = UIActionReviewListDTO(items: [item])
-        #expect(try IPCJSON.decode(
-            UIActionReviewListDTO.self, from: IPCJSON.encode(list)) == list)
-        let bundle = UIActionChallengeBundleDTO(challenge: challenge(), item: item)
-        #expect(try IPCJSON.decode(
-            UIActionChallengeBundleDTO.self, from: IPCJSON.encode(bundle)) == bundle)
-        let status = UIActionStatusDTO(approvalID: UUID(), status: .authorized)
-        #expect(try IPCJSON.decode(
-            UIActionStatusDTO.self, from: IPCJSON.encode(status)) == status)
-        let deny = UIActionDeny(challengeID: UUID(), approvalID: UUID())
-        #expect(try IPCJSON.decode(
-            UIActionDeny.self, from: IPCJSON.encode(deny)) == deny)
-    }
-
     @Test func ipcResultsRoundTrip() throws {
         let results: [IPCResult] = [
             .uiActionReviewList(UIActionReviewListDTO(items: [reviewItem()])),

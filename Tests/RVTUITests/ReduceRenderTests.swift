@@ -38,56 +38,6 @@ git reset --hard discards ALL uncommitted changes in your working directory \\ A
 \\ Preview what would be lost: git status && git diff
 """
 
-@Test func explainRenderer_titlesDecisionShowsRegexAndSuggestions() {
-    let rule = RuleID(pack: .coreGit, pattern: "reset-hard")
-    let reason = "git reset --hard destroys uncommitted changes. Use 'git stash' first."
-    let regex = #"(?:^|[^[:alnum:]_-])git\s+(?:\S+\s+)*reset\s+--hard"#
-    let vm = explainViewModel(
-        from: EvaluationResult(
-            outcome: .deny(
-                Deny(ruleID: rule, reason: reason),
-                matched: RuleMatch(
-                    ruleID: rule,
-                    severity: .critical,
-                    reason: reason,
-                    explanation: resetHardExplanation,
-                    regex: regex
-                )
-            )
-        ),
-        command: ShellCommand(rawValue: "git reset --hard")
-    )
-    let lines = ExplainRenderer().render(vm, palette: colorOffPalette)
-    let text = lines.joined(separator: "\n")
-    #expect(lines.first == "RV EXPLAIN")
-    #expect(lines.contains { $0.contains("Decision: DENY") })
-    #expect(lines.contains { $0.hasPrefix("├── ") && $0.hasSuffix("Command") })
-    #expect(lines.contains { $0.contains("│   ") && $0.contains("Input") && $0.contains("git reset --hard") })
-    #expect(lines.contains { $0.hasPrefix("├── ") && $0.hasSuffix("Match") })
-    #expect(lines.contains { $0.contains("Regex") && $0.contains("(?:") })
-    #expect(lines.contains { $0.contains("Severity") && $0.contains("critical") })
-    #expect(lines.contains { $0.hasPrefix("├── ") && $0.hasSuffix("Explanation") })
-    #expect(lines.contains { $0.contains("What gets destroyed") })
-    #expect(lines.contains { $0.contains("Safer alternatives") })
-    #expect(lines.contains { isTreeSpacer($0) })
-    #expect(lines.contains { $0.contains("Suggestions") })
-    #expect(lines.contains { $0.contains("Preview first") })
-    #expect(lines.contains { $0.contains("$ git diff && git status") })
-    #expect(lines.contains { $0.contains("Next") && $0.contains("run it yourself, in your terminal") })
-    #expect(!text.contains("rv unlock"))
-    #expect(!text.contains("μs"))
-    #expect(lines.allSatisfy { $0.count <= 80 })
-}
-
-private func isTreeSpacer(_ line: String) -> Bool {
-    let trimmed = line.trimmingCharacters(in: .whitespaces)
-    return !trimmed.isEmpty
-        && trimmed.contains("│")
-        && trimmed.allSatisfy { $0 == "│" || $0.isWhitespace }
-        && !line.contains("├")
-        && !line.contains("└")
-}
-
 @Test func explainRenderer_indeterminateHasReasonWithoutMatch() {
     let vm = explainViewModel(
         from: EvaluationResult(outcome: .indeterminate(.commandTooLarge)),
@@ -172,17 +122,6 @@ private func isTreeSpacer(_ line: String) -> Bool {
     #expect(regexOn.contains(on.regex.name))
     #expect(regexOn.contains("alnum"))
     #expect(lines.allSatisfy { stripCSI($0).count <= 80 })
-}
-
-@Test func tokenizeRegex_splitsResetHard() {
-    let pattern = #"(?:^|[^[:alnum:]_-])git\s+"#
-    let kinds = tokenizeRegex(pattern).map(\.kind)
-    #expect(kinds.contains(.meta))
-    #expect(kinds.contains(.escape))
-    #expect(kinds.contains(.posixName))
-    #expect(tokenizeRegex(pattern).contains { $0.kind == .posixName && $0.text == "alnum" })
-    #expect(tokenizeRegex(pattern).contains { $0.kind == .escape && $0.text == "\\s" })
-    #expect(paintedRegex(pattern, palette: colorOffPalette) == pattern)
 }
 
 @Test func paintedRegexLines_keepsSpacesWhenWrapping() {

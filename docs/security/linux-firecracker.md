@@ -3,7 +3,8 @@
 On a Linux machine with KVM, a box is a Firecracker micro-VM. This page says
 how one boots and what has been proved. `rv-microvm`, the program rv will call,
 starts one. **No released rv does yet**: `rv box` on Linux still refuses. See
-[the switch](#the-switch).
+[the switch](#the-switch). A machine without KVM is offered
+[a lighter box](linux-lighter-box.md).
 
 ## How a box boots
 
@@ -17,6 +18,7 @@ socket. The only way in or out of the VM is vsock.
 | Guest kernel 6.18.35 | the one the Mac's box uses, from Kata Containers 3.32.0, pinned by SHA-256 |
 | Initramfs | two static programs: `rv-guest-init`, and `rv-guest-relay`, which it puts at `/.rv/rv-guest-relay` for root to change and everyone to run |
 | Root disk | the pinned `rv-agent` image as one read-only EROFS file |
+| `/.rv/rv-review` | with `rv review on`, the script that reviews the agent's code, copied in before each agent starts for root to change and everyone to run |
 
 Firecracker's own tests cover guest kernels 5.10 and 6.1. rv uses 6.18 so
 that one agent image has one kernel on both systems.
@@ -93,8 +95,8 @@ bytes travel in frames, an empty one marks an end, and the host closes first
 (`RelayFrames`, and the top of `rv_guest_relay.c`). A connection that breaks
 off without the mark is closed on both sides.
 
-On Linux nothing asks yet whether a port that a box opened may be reached from
-the host. Only a published port, or one the owner allowed before, is opened.
+A port that a program in the box opens stays in the box until you say yes; see
+"A box's dev server in your browser".
 
 ## Rest, stepping away, undo and crashes
 
@@ -215,9 +217,13 @@ right processor, that the startup programs need no libraries, and that
 The `agent-image` workflow makes the kernel and image files with
 `Packages/rv-microvm/image/build-linux.sh`, from the image digest already
 pinned, and publishes them as the GitHub release `agent-image-<version>`. It
-is started by hand and never replaces a release. Until one is pinned, an image
-built here can be installed with `rv-microvm prepare --image <reference>
---load <folder>`. Once it is pinned, `--load` takes only the same bytes.
+is started by hand and never replaces a release. The agent image is pinned
+since `2026.12.2`; the Swift add-on is not published for Linux yet. Until one
+is pinned, an image built here can be installed with `rv-microvm prepare
+--image <reference> --load <folder>`. Once it is pinned, `--load` takes only
+the same bytes, and `build-linux.sh --published` fetches those. CI starts its
+boxes from them. A new image version starts without a pin: take the old
+`linux` files out of `agent-image.json` with it.
 
 ## `rv workspace` on Linux
 
@@ -257,6 +263,96 @@ what `rv box` and the agents are built on. What differs from the Mac:
 `rv workspace upload`, `download` and the `rv workspace` screen are still
 refused on Linux. `rv box` needs none of them.
 
+## Opening a box with `rv box`
+
+With [the switch](#the-switch) on, `rv box` opens a box in the project's
+nearest folder with a `.git`, as on the Mac. It differs in these points:
+
+- **The wall is the VM.** `rv box`, `rv box -- <command>` and
+  `rv box --linux` are the same box. `--mac` and `rv box setup mac` are
+  refused, because a Mac box needs a Mac.
+- **`rv box` alone is `bash` in the VM.** The Mac opens the `rv workspace`
+  screen there, which Linux does not have.
+- **Without the VM nothing starts by itself.** rv never falls back to a weaker
+  wall, whatever the reason. Before it downloads or copies anything it asks
+  `LinuxWallChoice` whether this machine can run the VM, and looks at the
+  memory and the disk. If not, it says why and the one step that would change
+  it (`LinuxBoxBlock`): turn on virtualization, join the `kvm` group, reinstall
+  rv, use a machine with more memory, free some space. Then it offers
+  [the lighter box](linux-lighter-box.md), which starts only after a yes, each
+  time. `--lighter` asks for it by name.
+- **What runs in the VM comes from rv's image.** A bare name is looked up
+  there, never on your own `PATH`.
+- **Keys come from a profile that holds only secrets.** One that also shares
+  files of this machine is refused when you name it and passed over when you
+  don't, as for every VM box.
+
+The work comes home when the last command in the box ends. Ctrl-C while a box
+starts stops the start, closes the box if this start opened it, and leaves the
+project as it was. rv notices that only once the VM is up.
+
+## Opening an agent
+
+`rv claude`, `rv codex`, `rv agy`, `rv opencode` and `rv pi` open the agent
+that rv's image holds, in the same box and by the same rules. They differ
+from a Mac in these points:
+
+- **`rv opencode` is a box command here.** On a Mac it starts your own OpenCode
+  in the cage unless you ask for a box. Linux has no such cage, so
+  `--executable` and `--workspace` are refused.
+- **The files rv lays out for an agent stay for as long as it runs.** Most are
+  copied into the box's home at the start. Claude Code reads its list of MCP
+  servers where rv put it, in `/run/rv/home-stage/<run>`, which is mounted
+  read-only. A Mac serves the folder from its own disk. Here it is copied into
+  the VM, and goes when the agent ends.
+- **MCP servers of this computer.** One that only this computer can run, from
+  your home or a package folder such as `/home/linuxbrew`, never runs in the
+  box (`HostOnlyPlaces`). rv can run it here and hand the box a stand-in, once
+  the approvals custodian is installed. Without it rv says once that the server
+  is off in boxes and that `sudo rv mcp custodian install` lets boxes reach it.
+- **rv asks in the terminal.** Where a Mac shows a sheet, rv asks for your
+  login password, which `rvd` checks. A wrong one is no answer: rv asks again
+  at the next start.
+- **Keys come from the Secret Service**, through `secret-tool`. The box gets
+  stand-ins, and rv's gateway puts the key in on its way out.
+
+## Rewinding a running box
+
+`rv undo` in the project of an open box takes back the agent's last turn, in
+the box, and `rv term` shows the box's turns and changes and rewinds to any of
+them. Both ask the box through `rv-microvm turn`, as on a Mac, and only for a
+person at a terminal. The project does not change. `rv term` also starts an
+agent again (`e`) and lands a run's files (`h`): it hands the terminal to
+another `rv`, which stays in its process group. A program outside the group
+would be stopped at its first question.
+
+## A box's dev server in your browser
+
+When something in the box starts to listen on a port, rv asks once per port
+and project whether it may open on this computer. A yes opens the same port on
+`127.0.0.1` and nowhere else, and is remembered, as on a Mac. These differ:
+
+- **The question is in the terminal.** A Mac shows a dialog. Here the question
+  takes the terminal of the agent you last typed to, on a screen of its own,
+  and works over SSH. What the agent prints meanwhile comes after it.
+- **Only `y` or `n` and then Enter answers.** You may be typing to the agent
+  when the question appears, so keys from its first half second don't count,
+  nor does the line they began. Esc and Ctrl-C put it off to the box's next
+  start, as do two minutes without an answer.
+- **It waits for someone to ask.** When nobody is at a terminal, for example
+  because you stepped away, the question comes when you are back. A command
+  whose input or output is not a terminal is never interrupted, so its ports
+  stay in the box.
+- **`rv` itself opens the page**, with `/usr/bin/xdg-open`, because it runs in
+  your desktop session. Without `DISPLAY` or `WAYLAND_DISPLAY` it opens none,
+  and you have the address from the question. Over SSH, forward the port:
+  `ssh -L 3000:localhost:3000 host`.
+
+`rv-microvm` tells `rv` which page to open with a mark in the terminal's
+stream (`BoxPageMark`). It breaks any such mark that the box prints, so only a
+yes opens a page. Other users of this computer can reach a port on `127.0.0.1`,
+as with any dev server you start yourself.
+
 ## Ending a box on Linux
 
 `rv box list`, `rv box done`, `rv box close`, `rv box tidy` and `rv undo` after
@@ -286,6 +382,31 @@ your project now.
   never delete such a folder.
 
 `rv undo` puts back every file a landing changed, after it asks.
+
+## What `rv doctor` says
+
+With [the switch](#the-switch) on, `rv doctor` checks what a box needs and
+what boxes have left, as on the Mac:
+
+- **Whether a box can start here.** It names the first thing in the way (no
+  KVM, a `/dev/kvm` you may not open, a kernel older than 6.7, a missing or
+  unpaired `rv-microvm`) and the step that would change it. These are the
+  checks `rv box` makes (`LinuxBoxBlock`), so the two never disagree. Where a
+  [lighter box](linux-lighter-box.md) can start, it says that too.
+- **Less than 10 GB of free disk**, and an agent image that is missing or
+  older. A first box downloads its image by itself, so rv looks for the image
+  only where a project has had a box.
+- **A run that never finished.** On the Mac its changes wait in a disk image.
+  Here only a finished run lands, so the fix is `rv box close <path>`, which
+  ends it and says where its work is kept.
+- **Kept copies**: folders under `~/.config/rv/boxes` with work that is not in
+  the project. rv only names them, because nobody but you can say whether that
+  work is still needed. `--json` has them as `leftovers.kept_copies`.
+- **A box's VM or helper that nothing uses** is turned off after a yes. The
+  Mac's keeper, which does that by itself, has no timer on Linux yet.
+
+Without the switch it says that `rv box` isn't on Linux yet and what this
+machine could run.
 
 ## Installing, updating and removing
 
@@ -379,14 +500,45 @@ close that is refused, and a host that is killed.
 `Scripts/firecracker-commands-e2e.sh` runs the same and then ends boxes with
 `rv box done`, `rv box close` and `rv undo` (ledger row BOX-08, the same
 workflow). The checks are in `Scripts/firecracker-commands-proof.py`: files and
-commits made in the box, on your side and on both, taking a landing back, and a
-box whose host died. These commands work in the home of the account, so it
+commits made in the box, on your side and on both, taking a landing back, a
+box whose host died, and what `rv doctor` says with a box open, cut off and
+closed. These commands work in the home of the account, so it
 refuses to run from an account that has an rv.
+
+It then goes on to `Scripts/firecracker-start-proof.py` (ledger row BOX-09),
+which opens boxes with `rv box`: a command and a shell, a second terminal in
+the same box, HTTPS through rv, Ctrl-C during a start, a file hard-linked to a
+store outside the project, and what must be refused before anything starts.
+
+`Scripts/firecracker-agents-proof.py` comes next (ledger row BOX-10). It
+starts all five agents by rv's names and compares their versions with the
+image's, opens Claude Code at a terminal and ends it with Ctrl-C, looks for a
+stored key in the box and finds only its stand-in, and starts Claude with an
+MCP server that only this computer can run. No agent is signed in, and none is
+asked for work.
+
+`Scripts/firecracker-turns-proof.py` (ledger row BOX-12) rewinds a running box
+with `rv undo` and with `rv term`'s keys, reads its changes there, and reopens
+a finished run's agent from it. A shell stands in for the agent and marks its
+turns with the command an agent's hooks run.
+
+`Scripts/firecracker-ports-proof.py` (ledger row BOX-13) starts a web server in
+a box and answers the question about its port with a yes, a no and other
+words. It reads a page from this computer, looks at the addresses the port
+listens on, opens the next box to see the answer remembered, and prints rv's
+own page mark from inside the box. A script takes the browser's place.
 
 Not proved:
 
-- **Opening a box with `rv box`, and the agents.** A plain command in a box,
-  and the ways to end one, are tried with a real VM.
+- **An agent at work.** All five start and end in a real VM, but nobody has
+  signed one in there or given it a task (ledger row BOX-11 for Claude).
+- **An MCP server through rv's gateway.** That needs the approvals custodian.
+  With a real VM, only what rv says and does without one is tried.
+- **An agent's first start setting rv up.** The proof turns that off
+  (`CI=1`), to leave the account it runs in alone.
+- **The refusals of a machine that can't run the VM.** GitHub's runners can, so
+  there only `LinuxBoxBlockTests` and `BoxHostTests` check them. The one for a
+  machine without KVM was also seen from the real program.
 - **arm64.** The parts are pinned, and the kernel and init boot under QEMU,
   but hosted arm64 runners have no KVM. Nothing has run under Firecracker on
   arm64.

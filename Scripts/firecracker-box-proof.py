@@ -14,6 +14,7 @@ removes it; stops no program it did not start.
 """
 
 import argparse
+import contextlib
 import fcntl
 import getpass
 import hashlib
@@ -22,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import secrets
 import select
 import shutil
@@ -121,7 +123,9 @@ class Terminal:
         self.resize(rows, columns)
         self.process = subprocess.Popen(
             box.arguments(command, **options), env=dict(box.proof.environment, TERM="xterm-256color"),
-            stdin=side, stdout=side, stderr=side, start_new_session=True)
+            stdin=side, stdout=side, stderr=side, start_new_session=True,
+            # Its own: Ctrl-C reaches rv until rv takes the keys itself.
+            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
         os.close(side)
         self.text = ""
 
@@ -137,15 +141,30 @@ class Terminal:
         while wanted not in self.text:
             left = deadline - time.monotonic()
             if left <= 0 or not select.select([self.main], [], [], left)[0]:
-                raise AssertionError("no %r on the terminal, only %r" % (wanted, self.text[-600:]))
+                raise AssertionError("no %r on the terminal, only %r" % (wanted, self.plain()))
             try:
                 got = os.read(self.main, 65536)
             except OSError:
                 got = b""
             if not got:
-                raise AssertionError("the terminal closed before %r: %r" % (wanted, self.text[-600:]))
+                raise AssertionError("the terminal closed before %r: %r" % (wanted, self.plain()))
             self.text += got.decode("utf-8", "replace")
         return self.text
+
+    def plain(self):
+        """The end of what came, without colours and cursor moves."""
+        return re.sub(r"\x1b(\[[0-9;?<>=]*[@-~]|\][^\x07]*\x07|.)", "", self.text)[-3000:]
+
+    def rest(self):
+        """Reads until the terminal closes; all that came."""
+        while True:
+            try:
+                got = os.read(self.main, 65536)
+            except OSError:
+                got = b""
+            if not got:
+                return self.text
+            self.text += got.decode("utf-8", "replace")
 
     def end(self, seconds=30):
         try:
@@ -567,17 +586,20 @@ def persists(proof):
     expect(proof.box.run("cat ~/kept node_modules/built").lines(), ["kept", "built"])
 
 
-@check("rv's home files reach the agent's home, and only there")
+@check("rv's home files reach the agent's home, and it can read them where they came from but not change them")
 def home_files(proof):
     token = "ab" * 16
     stage = proof.box.state / "home-stage" / token
     write(stage / "owned/.codex/auth.json", '{"stand": "in"}\n', 0o600)
     write(stage / "copied/.config/tool/settings", "mine\n", 0o600)
     ended = proof.box.run(
-        "cat .codex/auth.json .config/tool/settings; stat -c '%a %U' .codex/auth.json; ls /run/rv/home-stage | wc -l"
-        .replace(" .c", " ~/.c"), options=["--box-home-stage", token])
-    expect(ended.lines(), ['{"stand": "in"}', "mine", "600 rv", "0"])
+        "cat .codex/auth.json .config/tool/settings; stat -c '%a %U' .codex/auth.json;"
+        .replace(" .c", " ~/.c") +
+        "cd /run/rv/home-stage; ls; cat */owned/.codex/auth.json; (echo x > */owned/.codex/auth.json; rm -rf *) 2>/dev/null;"
+        "cat */owned/.codex/auth.json", options=["--box-home-stage", token])
+    expect(ended.lines(), ['{"stand": "in"}', "mine", "600 rv", token, '{"stand": "in"}', '{"stand": "in"}'])
     expect(stage.exists(), False, "the stage is still there")
+    expect(proof.box.run("ls /run/rv/home-stage | wc -l").lines(), ["0"])
 
 
 # ---- Claude's sign-in ----
@@ -803,7 +825,9 @@ def main():
         return 1 if prove(proof, CHECKS, (prepared, first_start), options.only) else 0
     finally:
         for line in processes(str(proof.root)):
-            os.kill(int(line.split()[0]), signal.SIGKILL)
+            # Or it has ended by now.
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(line.split()[0]), signal.SIGKILL)
         shutil.rmtree(folder, ignore_errors=True)
 
 

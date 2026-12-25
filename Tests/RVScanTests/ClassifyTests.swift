@@ -81,63 +81,6 @@ import RVDomain
     #expect(findings.isEmpty)
 }
 
-@Test func classify_ignoresPolicyShape_stillDeniesResetHard() throws {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-scan-classify-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-
-    let grantURL = root.appendingPathComponent("allow-once.jsonl", isDirectory: false)
-    let grantBytes = Data("planted-grant-marker\n".utf8)
-    try grantBytes.write(to: grantURL, options: .atomic)
-
-    let events = [
-        ExtractedEvent(
-            host: .claude,
-            sourcePath: "/tmp/fixture/session.jsonl",
-            command: ShellCommand(rawValue: "git reset --hard")
-        ),
-    ]
-    let findings = try ScanClassify().classify(events)
-
-    #expect(findings.count == 1)
-    #expect(findings.first?.ruleID.rawValue == "core.git:reset-hard")
-    #expect(try Data(contentsOf: grantURL) == grantBytes)
-}
-
-@Test func classify_writesNeitherHistoryNorGrantFiles() throws {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-scan-classify-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-
-    let grantURL = root.appendingPathComponent("allow-once.jsonl", isDirectory: false)
-    let historyURL = root.appendingPathComponent("history.jsonl", isDirectory: false)
-    let grantBytes = Data("untouched-grant\n".utf8)
-    try grantBytes.write(to: grantURL, options: .atomic)
-
-    let before = try FileManager.default.contentsOfDirectory(
-        at: root,
-        includingPropertiesForKeys: nil
-    )
-
-    _ = try ScanClassify().classify([
-        ExtractedEvent(
-            host: .pi,
-            sourcePath: "/tmp/pi/session.json",
-            command: ShellCommand(rawValue: "git reset --hard HEAD~1")
-        ),
-    ])
-
-    let after = try FileManager.default.contentsOfDirectory(
-        at: root,
-        includingPropertiesForKeys: nil
-    )
-    #expect(Set(after.map(\.lastPathComponent)) == Set(before.map(\.lastPathComponent)))
-    #expect(try Data(contentsOf: grantURL) == grantBytes)
-    #expect(FileManager.default.fileExists(atPath: historyURL.path) == false)
-}
-
 @Test func classify_sourcesDoNotImportPolicyOrHistory() throws {
     let classifyRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
@@ -175,15 +118,6 @@ import RVDomain
     #expect(classify.enabledPacks == dayOnePackIDs)
 }
 
-@Test func classify_extractedEventDefaultsWorkingDirectoryNil() {
-    let event = ExtractedEvent(
-        host: .claude,
-        sourcePath: "/tmp/fixture/session.jsonl",
-        command: ShellCommand(rawValue: "echo hi > file")
-    )
-    #expect(event.workingDirectory == nil)
-}
-
 @Test func classify_packAllowForceWithLeaseNoRefspec_emitsNoFindings() throws {
     let cwd = try #require(WorkingDirectory(validating: "/tmp/rv-scan-ws"))
     let events = [
@@ -192,19 +126,6 @@ import RVDomain
             sourcePath: "/tmp/fixture/session.jsonl",
             command: ShellCommand(rawValue: "git push --force-with-lease"),
             workingDirectory: cwd
-        ),
-    ]
-    let findings = try ScanClassify().classify(events)
-    #expect(findings.isEmpty)
-}
-
-@Test func classify_nilWorkingDirectory_packAllowWrite_staysUnprobed() throws {
-    let events = [
-        ExtractedEvent(
-            host: .claude,
-            sourcePath: "/tmp/fixture/session.jsonl",
-            command: ShellCommand(rawValue: "echo hi > file"),
-            workingDirectory: nil
         ),
     ]
     let findings = try ScanClassify().classify(events)

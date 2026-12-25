@@ -250,8 +250,14 @@ public enum TermRunScreen {
     }
 
     static func host(_ state: TermState) -> String {
-        state.hostName.map { TermScreen.fit($0, 18) } ?? "this Mac"
+        state.hostName.map { TermScreen.fit($0, 18) } ?? unnamedHost
     }
+
+    #if os(macOS)
+    private static let unnamedHost = "this Mac"
+    #else
+    private static let unnamedHost = "this computer"
+    #endif
 }
 
 /// `%.1f`, as before. `String(format:)` is `@unsafe` in Darwin Foundation

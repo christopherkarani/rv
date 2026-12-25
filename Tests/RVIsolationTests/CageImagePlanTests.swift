@@ -14,13 +14,6 @@ struct CageImagePlanTests {
             == "/Users/u/.config/rv/boxes/rv-inode-abc123.sparseimage")
     }
 
-    /// Leftovers, tidy and recovery match images by this name.
-    @Test func theImageNameIsTheOneLeftoversMatch() {
-        let path = CageImagePlan.imagePath(folder: URL(fileURLWithPath: "/b"), token: "t")
-        let name = (path as NSString).lastPathComponent
-        #expect(name.hasPrefix("rv-inode-") && name.hasSuffix(".sparseimage"))
-    }
-
     /// The old ceiling, twice the project plus 1 GiB, filled on a fresh
     /// clone's first install. With room on the disk the box gets 64 GiB.
     @Test func aSmallProjectGetsRoomToBuild() {

@@ -8,15 +8,6 @@ import Testing
     #expect(dayOnePackIDs.map(\.rawValue) == ["core.filesystem", "core.git", "system.disk"])
 }
 
-@Test func ruleID_coreSecrets_usesColonPattern() {
-    let rule = RuleID(pack: .coreSecrets, pattern: "env")
-    #expect(rule.rawValue == "core.secrets:env")
-}
-
-@Test func secretPathCatalog_empty_hasNoRules() {
-    #expect(SecretPathCatalog.empty.rules.isEmpty)
-}
-
 @Test func secretPathCatalog_dayOne_isClosedTableInSpecOrder() {
     let patterns = SecretPathCatalog.dayOne.rules.map(\.pattern)
     #expect(

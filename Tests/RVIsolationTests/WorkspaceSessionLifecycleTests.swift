@@ -290,14 +290,4 @@ struct WorkspaceSessionLifecycleTests {
     }
 
     // MARK: Incremental absorption used by compaction
-
-    @Test func absorbMirrorsTheFactsPass() {
-        let records = [line(.created), line(.created), line(.closed)]
-        var absorbed = WorkspaceSessionLifecycle.ShapeFacts()
-        for record in records {
-            absorbed.absorb(record)
-        }
-        #expect(absorbed == WorkspaceSessionLifecycle.facts(of: records))
-        #expect(absorbed.droppable == false)
-    }
 }

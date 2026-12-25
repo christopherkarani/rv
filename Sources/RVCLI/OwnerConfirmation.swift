@@ -38,9 +38,13 @@ enum OwnerConfirmation {
         let message: String
         let label: String?
         let commands: [String]
+        /// The password prompt was left empty or cancelled, or there was no
+        /// terminal to ask at.
+        let nothingTyped: Bool
         var description: String { message }
 
-        init(_ message: String, label: String? = nil, commands: [String] = []) {
+        init(_ message: String, label: String? = nil, commands: [String] = [], nothingTyped: Bool = false) {
+            self.nothingTyped = nothingTyped
             self.message = message
             self.label = label
             self.commands = commands
@@ -119,7 +123,7 @@ enum OwnerConfirmation {
             throw Refused("\(summary) was not done: \(locked)")
         }
         guard let password = ownerPasswordForRvd(prompt: "\(CLIErrorLine.sentence(summary))\nPassword for \(UserName.current ?? "your account"): ") else {
-            throw Refused("\(summary) needs your login password, typed in your own terminal")
+            throw Refused("\(summary) needs your login password, typed in your own terminal", nothingTyped: true)
         }
         try await confirm(summary, proof: OwnerProof(password: password), client: client)
         return OwnerApproval(checked: authorization)
