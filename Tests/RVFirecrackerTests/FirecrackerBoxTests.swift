@@ -80,8 +80,8 @@ struct FirecrackerBoxTests {
         let process = try await FirecrackerProcess.launch("/bin/sleep", ["60"]).get()
         defer { process.kill() }
         let box = FirecrackerBox(
-            plan: plan, project: "/work/app", channel: guest.channel, ways: ways, process: process,
-            folders: try BootFolders.make(files: "\(folder)/boot"))
+            plan: plan, project: "/work/app", review: "\(folder)/rv-review", channel: guest.channel, ways: ways,
+            process: process, folders: try BootFolders.make(files: "\(folder)/boot"))
         try await body(Fixture(folder: folder, guest: guest, box: box, process: process, layout: layout))
     }
 
@@ -156,6 +156,44 @@ struct FirecrackerBoxTests {
             let error = await #expect(throws: SetupError.self) { _ = try await setUp(fixture) }
             #expect("\(try #require(error))".contains("/d/d/"))
             #expect(script.commands.contains { $0.contains { $0.contains(BoxVMBoot.initPath) } } == false)
+        }
+    }
+
+    @Test("rv's review goes in as root's own file before an agent starts, and again only when it changed")
+    func review() async throws {
+        let script = Script()
+        try await withBox(script) { fixture in
+            await fixture.box.bringReview()
+            #expect(script.commands.isEmpty)
+
+            try "#!/bin/sh\n".write(toFile: fixture.box.review, atomically: true, encoding: .utf8)
+            _ = await fixture.box.stageHome(token: String(repeating: "7", count: 32), home: nil)
+            await fixture.box.bringReview()
+            let command = try #require(script.commands.first)
+            #expect(command.contains("U root"))
+            #expect(command.filter { $0.hasPrefix("A ") }.suffix(2) == ["A /.rv/rv-review", "A 10"])
+            #expect(script.commands.count { $0.contains("A rv-review") } == 1)
+
+            try "#!/bin/sh\nexit\n".write(toFile: fixture.box.review, atomically: true, encoding: .utf8)
+            await fixture.box.bringReview()
+            #expect(script.commands.last?.contains("A 15") == true)
+
+            // Nothing but a file of the owner's goes in.
+            try FileManager.default.removeItem(atPath: fixture.box.review)
+            try #require(symlink("/etc/passwd", fixture.box.review) == 0)
+            await fixture.box.bringReview()
+            #expect(script.commands.count { $0.contains("A rv-review") } == 2)
+        }
+    }
+
+    @Test("a review that did not arrive whole is sent again at the next start")
+    func reviewFails() async throws {
+        let script = Script([("rv-review", 1, "no room\n")])
+        try await withBox(script) { fixture in
+            try "#!/bin/sh\n".write(toFile: fixture.box.review, atomically: true, encoding: .utf8)
+            await fixture.box.bringReview()
+            await fixture.box.bringReview()
+            #expect(script.commands.count == 2)
         }
     }
 

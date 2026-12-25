@@ -732,6 +732,8 @@ struct IsolationApplyLandlockTests {
                 Issue.record("Darwin apply(contained) must not establish mediated")
             case .microvm:
                 Issue.record("must not establish a micro-VM")
+            case .agentCage:
+                Issue.record("must not establish the agent cage")
             }
         case .failure(let error):
             recordUnexpectedApplyError(error, expected: "Darwin apply(contained) seatbelt establish")

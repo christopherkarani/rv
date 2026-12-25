@@ -176,6 +176,7 @@ let coreLibraryTargets: [Target] = [
             "landlock_confine.c",
             "socket_filter.c",
             "proxy_connector.c",
+            "box_cage.c",
             "include",
             "README.md",
         ]

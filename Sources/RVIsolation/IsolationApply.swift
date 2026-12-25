@@ -121,6 +121,7 @@ public struct IsolatedLaunchRequest: Sendable, Equatable {
         case seatbelt(SealedSeatbeltProfile)
         case landlock(LandlockRuleset)
         case microvm(MicroVMProfile)
+        case agentCage(AgentCageProfile)
         case unsandboxed
     }
 
@@ -151,7 +152,7 @@ public struct IsolatedLaunchRequest: Sendable, Equatable {
         switch launch {
         case .seatbelt(let profile):
             return profile
-        case .landlock, .microvm, .unsandboxed:
+        case .landlock, .microvm, .agentCage, .unsandboxed:
             return nil
         }
     }
@@ -165,7 +166,7 @@ public struct IsolatedLaunchRequest: Sendable, Equatable {
         switch launch {
         case .landlock(let ruleset):
             return ruleset
-        case .seatbelt, .microvm, .unsandboxed:
+        case .seatbelt, .microvm, .agentCage, .unsandboxed:
             return nil
         }
     }
@@ -177,6 +178,7 @@ public struct IsolatedLaunchRequest: Sendable, Equatable {
         case .seatbelt(let profile): profile.workspacePath
         case .landlock(let ruleset): ruleset.workspacePath
         case .microvm(let profile): profile.workspacePath
+        case .agentCage(let profile): profile.workspacePath
         case .unsandboxed: nil
         }
     }
@@ -195,7 +197,7 @@ public struct IsolatedLaunchRequest: Sendable, Equatable {
         switch (launch, plan.mode) {
         case (.seatbelt, .contained):
             self.family = .seatbelt
-        case (.landlock, .contained):
+        case (.landlock, .contained), (.agentCage, .contained):
             self.family = .landlock
         case (.microvm, .contained):
             self.family = .microvm
@@ -204,6 +206,7 @@ public struct IsolatedLaunchRequest: Sendable, Equatable {
         case (.seatbelt, .observed), (.seatbelt, .mediated),
             (.landlock, .observed), (.landlock, .mediated),
             (.microvm, .observed), (.microvm, .mediated),
+            (.agentCage, .observed), (.agentCage, .mediated),
             (.unsandboxed, .contained):
             return nil
         }
@@ -263,7 +266,7 @@ public struct IsolatedLaunchRequest: Sendable, Equatable {
         switch launch {
         case .seatbelt:
             return IsolationBackends.sandboxExecPath
-        case .landlock:
+        case .landlock, .agentCage:
             return IsolationBackends.isolationExecName
         case .microvm:
             return MicroVMHelper.executableName
@@ -279,9 +282,9 @@ public struct IsolatedLaunchRequest: Sendable, Equatable {
         case .landlock(let ruleset):
             return ["--workspace", ruleset.workspacePath, "--", command.executable]
                 + command.arguments
-        case .microvm:
-            // Built per spawn by `microVMSpawnCommand`: it needs the live
-            // relay ports, forwarded names and handshake nonce.
+        case .microvm, .agentCage:
+            // Built per spawn (`microVMSpawnCommand`, `AgentCageStart`): it
+            // needs the live ports, forwarded names and handshake nonce.
             return []
         case .unsandboxed:
             return command.arguments
@@ -301,31 +304,42 @@ public struct IsolatedLaunchRequest: Sendable, Equatable {
             case .contained:
                 return nil
             }
-        case .seatbelt, .landlock, .microvm:
+        case .seatbelt, .landlock, .microvm, .agentCage:
             return nil
         }
     }
 }
 
-/// What a successful run established. Seatbelt and micro-VM carry the
-/// runtime session that reached establishment. Observed and mediated do
-/// not. Landlock is not an establishment.
+/// What a successful run established. Seatbelt, micro-VM and agent cage
+/// carry the runtime session that reached establishment. Observed and
+/// mediated do not. Landlock alone is not an establishment.
 public enum EstablishedIsolation: Sendable, Equatable {
     case observed
     case mediated
     case seatbelt(RuntimeSession)
     case microvm(RuntimeSession)
+    case agentCage(RuntimeSession)
+
+    /// What `session` established.
+    init(_ session: RuntimeSession) {
+        self =
+            switch session.backend {
+            case .seatbelt: .seatbelt(session)
+            case .microvm: .microvm(session)
+            case .landlock: .agentCage(session)
+            }
+    }
 }
 
 public struct IsolatedRunResult: Sendable, Equatable {
     public let established: EstablishedIsolation
     public let exitStatus: Int32
 
-    /// The session carried by `.seatbelt` or `.microvm`. Observed and
-    /// mediated runs have none.
+    /// The session of a contained run. Observed and mediated runs have
+    /// none.
     public var session: RuntimeSession? {
         switch established {
-        case .seatbelt(let session), .microvm(let session): session
+        case .seatbelt(let session), .microvm(let session), .agentCage(let session): session
         case .observed, .mediated: nil
         }
     }
@@ -341,6 +355,11 @@ public struct IsolatedRunResult: Sendable, Equatable {
             precondition(
                 session.backend == .microvm,
                 "Micro-VM establishment requires a micro-VM runtime session"
+            )
+        case .agentCage(let session):
+            precondition(
+                session.backend == .landlock,
+                "Agent cage establishment requires a landlock runtime session"
             )
         case .observed, .mediated:
             break

@@ -1,0 +1,101 @@
+name: lighter-box-e2e
+
+# rv's lighter box on Linux: rv box and rv claude where a machine can't run the
+# VM, what a program in the box can't reach, and how a box ends (ledger row
+# BOX-14). See docs/security/linux-lighter-box.md.
+#
+# Hosted runners fit as they are: x86-64 ones have a /dev/kvm this account may
+# not open, and arm64 ones have none.
+
+on:
+  pull_request:
+    paths: &paths
+      - Sources/rv-isolation-exec/**
+      - Sources/RVIsolation/*.c
+      - Sources/RVIsolation/include/rv_landlock_apply.h
+      - Sources/RVIsolation/AgentCage*.swift
+      - Sources/RVIsolation/LinuxAgentCage*.swift
+      - Sources/RVIsolation/LinuxHostProbe.swift
+      - Sources/RVIsolation/LinuxWallChoice.swift
+      - Sources/RVIsolation/BoxAgentPreflight.swift
+      - Sources/RVIsolation/BoxHomeStag*.swift
+      - Sources/RVIsolation/ContainedEnvironmentPolicy.swift
+      - Sources/RVIsolation/IsolationApply.swift
+      - Sources/RVIsolation/LaunchSpec.swift
+      - Sources/RVIsolation/ProjectCopy*.swift
+      - Sources/RVIsolation/RuntimeResourceManifest.swift
+      - Sources/RVIsolation/RuntimeTerminal.swift
+      - Sources/RVIsolation/Session*.swift
+      - Sources/RVIsolation/Workspace*.swift
+      - Sources/RVIsolationCore/ProcessGroupRecovery.swift
+      - Sources/RVEgress/**
+      - Sources/CRVLinux/**
+      - Sources/RVCLI/Commands/Agent*.swift
+      - Sources/RVCLI/Commands/Box*.swift
+      - Sources/RVCLI/Commands/Workspace*.swift
+      - Sources/rv-workspace-host/**
+      - Sources/rv-c/tests/agent_cage_probe.c
+      - Sources/rv-c/tests/agent_cage_test.sh
+      - Scripts/lighter-box-e2e.sh
+      - Scripts/lighter-box-proof.py
+      - Scripts/firecracker-box-proof.py
+      - Scripts/firecracker-commands-proof.py
+      - Scripts/firecracker-workspace-proof.py
+      - .github/workflows/lighter-box-e2e.yml
+  push:
+    branches: [main]
+    paths: *paths
+  # Weekly, so a new kernel on the runners shows up without a PR touching this.
+  schedule:
+    - cron: "13 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lighter-box-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  use:
+    name: use the lighter box (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: What this machine has
+        run: |
+          uname -rm
+          ls -l /dev/kvm || true
+          sysctl kernel.yama.ptrace_scope || true
+          df -h / | tail -n 1
+
+      - name: Cache official Swift Linux tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/swift
+          key: official-swift-${{ hashFiles('.swift-version') }}-ubuntu24.04-${{ runner.arch }}
+
+      - name: Install build tools (not apt swift)
+        run: |
+          Scripts/ci-apt.sh \
+            binutils clang curl git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev \
+            libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev pkg-config tzdata unzip zlib1g-dev
+
+      - name: Install official Swift 6.4 Linux tarball
+        run: |
+          bin="$(Scripts/install-official-swift-linux.sh --print-bin)"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Use the lighter box
+        run: Scripts/lighter-box-e2e.sh

@@ -23,8 +23,13 @@ enum WorkspaceMicroVM {
     /// Says the box helper's own lines before the command starts. They are
     /// no part of the command's output, which may go to a file or a program.
     /// In a raw terminal a line has to say that it starts at the left.
-    static func notes(of options: MicroVMLaunchOptions?) -> ((String) -> Void)? {
-        options.map { _ in say }
+    ///
+    /// Nil without a VM: no helper speaks there, and lines or marks that look
+    /// like one's come from the agent, which could send rv away with them.
+    static func notes(
+        of options: MicroVMLaunchOptions?, to hear: @escaping (String) -> Void = say
+    ) -> ((String) -> Void)? {
+        options.map { _ in hear }
     }
 
     /// A command whose VM never started it. The host knows only that much;

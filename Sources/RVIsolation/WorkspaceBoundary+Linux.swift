@@ -13,6 +13,7 @@ func establishWorkspaceBoundary(
     guard BoxVMEnding.end(
         configDirectory: configurationDirectory, project: workspacePath, limit: BoxVMEnding.openingLimit)
     else { return .failure(.workspaceUnresolved(BoxVMEnding.stillStopping)) }
+    AgentCageHome.sweep(configuration: configurationDirectory, project: workspacePath)
     return ProjectCopyBoundary.open(project: workspacePath, configurationDirectory: configurationDirectory)
         .map { $0 as any WorkspaceBoundary }
 }

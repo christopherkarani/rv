@@ -90,6 +90,10 @@ int rv_linux_watch_drop(int watch, int file);
 /* How many of `files` (`room` at most) changed within `milliseconds`. */
 int rv_linux_watch_wait(int watch, int *files, int room, int milliseconds);
 
+/* Lowers one of a process's limits (RLIMIT_...) to `most`, soft and hard.
+ * One that is lower already stays. An error number, 0 on success. */
+int rv_linux_lower_limit(int process, int resource, uint64_t most);
+
 /* Steps of a posix_spawn_file_actions_t. An error number, 0 on success. */
 int rv_linux_spawn_close_from(void *actions, int lowest);
 int rv_linux_spawn_change_folder(void *actions, const char *path);

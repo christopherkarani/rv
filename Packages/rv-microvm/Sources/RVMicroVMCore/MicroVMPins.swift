@@ -44,6 +44,7 @@ public struct MicroVMLayout: Sendable, Equatable {
     /// Read-only share mounted at `/.rv` in every guest.
     public var guestTools: URL { root.appendingPathComponent("guest", isDirectory: true) }
     public var guestRelay: URL { guestTools.appendingPathComponent(MicroVMGuest.relayName) }
+    public var guestReview: URL { guestTools.appendingPathComponent(MicroVMGuest.reviewName) }
     public var lockFile: URL { root.appendingPathComponent(".lock") }
 
     /// Cached root filesystem for one image manifest digest (`sha256:<hex>`).
@@ -69,6 +70,8 @@ public enum MicroVMDigest {
 /// Fixed guest-side names.
 public enum MicroVMGuest {
     public static let relayName = "rv-guest-relay"
+    /// rv's review of a box's code (`BoxCodeReview` in RVIsolation).
+    public static let reviewName = "rv-review"
     public static let toolsMount = "/.rv"
     public static var relayPath: String { "\(toolsMount)/\(relayName)" }
     public static let socketDirectory = "/run/rv"

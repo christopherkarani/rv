@@ -164,12 +164,8 @@ enum KeeperRun {
             },
             rewire: { host in await rewireAndProve(host, home: home) },
             stopHelpers: { helpers in
-                #if os(macOS)
                 let report = BoxHelperProbe.stopper().stop(helpers.map(\.facts))
                 return report.allGone ? .healed : .failed("a helper is still running")
-                #else
-                return .skipped
-                #endif
             },
             restartJudge: { DoctorCheckFix.restartJudge() ? .healed : .failed("the pool didn't restart") },
             detachVolume: { device in
@@ -180,12 +176,8 @@ enum KeeperRun {
                 #endif
             },
             stopVMs: { vms in
-                #if os(macOS)
                 let left = vms.filter { BoxHelperProbe.stopHold(pid: $0.pid, workspace: $0.workspace) == false }
                 return left.isEmpty ? .healed : .failed("a box VM is still on")
-                #else
-                return .skipped
-                #endif
             })
     }
 

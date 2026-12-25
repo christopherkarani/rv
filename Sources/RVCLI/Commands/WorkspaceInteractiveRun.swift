@@ -77,6 +77,7 @@ extension WorkspaceCommandRun {
         columns: Int?,
         resourceProfileID: String? = nil,
         microVM: MicroVMLaunchOptions? = nil,
+        agentCage: Bool = false,
         timeoutSeconds: UInt64? = nil,
         hostNotices: @escaping WorkspaceHosts.Report = WorkspaceHosts.standardErrorReport,
         resumeHint: inout ClaudeResumeHint?,
@@ -92,7 +93,7 @@ extension WorkspaceCommandRun {
             project: project,
             selection: .legacy(executable: executable, hook: hook),
             arguments: arguments, rows: rows, columns: columns, resourceProfileID: resourceProfileID,
-            microVM: microVM, timeoutSeconds: timeoutSeconds, hostNotices: hostNotices, resumeHint: &resumeHint,
+            microVM: microVM, agentCage: agentCage, timeoutSeconds: timeoutSeconds, hostNotices: hostNotices, resumeHint: &resumeHint,
             agentGetsInterrupts: agentGetsInterrupts, interrupted: interrupted, closesOnInterrupt: closesOnInterrupt,
             onFirstOutput: onFirstOutput, onStartNote: onStartNote, readyAtAgentStart: readyAtAgentStart,
             onLaunched: onLaunched
@@ -107,6 +108,7 @@ extension WorkspaceCommandRun {
         columns: Int?,
         resourceProfileID: String? = nil,
         microVM: MicroVMLaunchOptions? = nil,
+        agentCage: Bool = false,
         timeoutSeconds: UInt64? = nil,
         hostNotices: @escaping WorkspaceHosts.Report = WorkspaceHosts.standardErrorReport,
         resumeHint: inout ClaudeResumeHint?,
@@ -140,6 +142,8 @@ extension WorkspaceCommandRun {
         guard TerminalStreamLimits.accepts(rows: rows, columns: columns) else {
             throw ValidationError("terminal size is out of range")
         }
+        let atTerminal = isatty(STDIN_FILENO) == 1
+        let asksPorts = BoxPage.asks(microVM, atTerminal: atTerminal && isatty(STDOUT_FILENO) == 1)
         let outcome: WorkspaceTerminalOutcome
         do {
             // A pipe or /dev/null EOFs immediately; only a terminal EOF
@@ -155,7 +159,8 @@ extension WorkspaceCommandRun {
                             executable: executable, arguments: arguments, hookHost: hook,
                             terminalRows: rows, terminalColumns: columns,
                             resourceProfileID: resourceProfileID,
-                            microVM: microVM,
+                            microVM: asksPorts ? microVM?.askingPorts() : microVM,
+                            agentCage: agentCage,
                             timeoutSeconds: timeoutSeconds
                         )
                         if case .success = launched { onLaunched() }
@@ -174,7 +179,7 @@ extension WorkspaceCommandRun {
                 },
                 rows: rows,
                 columns: columns,
-                abandonOnInputEnd: isatty(STDIN_FILENO) == 1,
+                abandonOnInputEnd: atTerminal,
                 // An agent's own Ctrl-C (Claude, Pi and Codex use it) goes
                 // to the agent. Raising SIGINT here instead killed rv and
                 // left the box running with nobody attached.
@@ -185,8 +190,9 @@ extension WorkspaceCommandRun {
                 interrupted: interrupted,
                 closesOnInterrupt: closesOnInterrupt,
                 onFirstOutput: onFirstOutput,
-                onStartNote: onStartNote,
-                readyAtAgentStart: readyAtAgentStart
+                onStartNote: onStartNote.flatMap { WorkspaceMicroVM.notes(of: microVM, to: $0) },
+                readyAtAgentStart: readyAtAgentStart,
+                onBoxPage: asksPorts ? { BoxPage.open(port: $0) } : nil
             )
         } catch {
             // A launch the person stopped, or one the host never answered,

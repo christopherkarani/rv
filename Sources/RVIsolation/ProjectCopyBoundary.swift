@@ -21,6 +21,7 @@ final class ProjectCopyBoundary: WorkspaceBoundary {
         var folder: OwnedDescriptor?
         var baseline: [String: ProjectBaseline]
         var outcome = WorkspacePublishOutcome.notRun
+        var programsLeft = false
         var keptAt: String?
 
         var unlanded: WorkspaceUnlanded {
@@ -251,7 +252,12 @@ final class ProjectCopyBoundary: WorkspaceBoundary {
         return .failure(.workspaceInodeBoundaryFailed)
     }
 
+    func programsMayBeLeft() { held.withLock { $0.programsLeft = true } }
+
     private func publish(_ look: ProjectCopyLook) -> WorkspacePublishOutcome {
+        guard held.withLock({ $0.programsLeft }) == false else {
+            return .rejected([WorkspacePublishRejection(relative: "the box's copy", reason: .programsLeft)])
+        }
         guard project.isAt(projectPath) else {
             return .rejected([WorkspacePublishRejection(relative: projectPath, reason: .projectMoved)])
         }
