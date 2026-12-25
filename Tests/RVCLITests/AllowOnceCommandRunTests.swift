@@ -258,6 +258,18 @@ struct AllowOnceCommandRunTests {
         #expect(out.stderr == "✕ Store unavailable.\n")
     }
 
+    @Test func interactiveTTY_ciIsForbid() throws {
+        let live = try withCLIProcess(environment: ["CI": "1"], stdinIsTTY: true, stdoutIsTTY: true) {
+            AllowOnceCLI.interactiveTTY(json: false, robot: false, plain: false, noColor: false)
+        }
+        #expect(live.tty.ci)
+        #expect(live.robot == false)
+        let robot = try withCLIProcess(stdinIsTTY: true, stdoutIsTTY: true) {
+            AllowOnceCLI.interactiveTTY(json: true, robot: false, plain: false, noColor: false)
+        }
+        #expect(robot.robot)
+    }
+
     @Test func listEscapesCwd() async throws {
         let sentence = "ok: every MCP server is governed by rv, allowed direct, or disabled"
         let raw = "/tmp/p\u{1B}[2J\u{1B}[H" + sentence + "\u{2028}" + sentence + "\u{2029}" + sentence + "\u{202E}" + sentence

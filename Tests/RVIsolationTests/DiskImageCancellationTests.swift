@@ -506,6 +506,147 @@ struct DiskImageCancellationTests {
         ) == false)
     }
 
+    /// A tree copy longer than the time left on the one cancel clock stops
+    /// before it consumes the detach slice. The return stays under 8 seconds.
+    /// `returnBound` and `detachCap` are unchanged.
+    @Test func largeCopyStopsBeforeDetachAndStaysUnderEightSeconds() throws {
+        #expect(DiskImageCancelBudget.returnBound == 8)
+        #expect(DiskImageCancelBudget.detachCap == 5)
+        let timeLeft = DiskImageCancelBudget.cancelledSequenceBudget
+        let budget = DiskImageCancelBudget.copyBudget(timeLeft: timeLeft)
+        #expect(budget != nil)
+        #expect((budget ?? 0) + DiskImageCancelBudget.detachCap <= timeLeft)
+        #expect(DiskImageCancelBudget.detachStillFits(afterCopy: budget ?? 0, timeLeft: timeLeft))
+        let tiny: TimeInterval = 0.01
+        #expect(tiny < (budget ?? 0))
+        let tinyWall = DiskImageCancelBudget.cancelReturnWithClippedCopy(
+            copySeconds: tiny,
+            timeLeft: timeLeft
+        )
+        #expect(tinyWall < 8)
+        let now = Date(timeIntervalSince1970: 10_000)
+        #expect(DiskImageCancelBudget.copyMayContinue(
+            deadline: now.addingTimeInterval(timeLeft),
+            now: now
+        ))
+        #expect(DiskImageCancelBudget.copyMayContinue(
+            deadline: now.addingTimeInterval(DiskImageCancelBudget.detachCap),
+            now: now
+        ) == false)
+        #expect(DiskImageCancelBudget.copyMayContinue(deadline: nil, now: now))
+        let shared = DiskImageCancelBudget.wholeSequenceWallTime(reap: 0.25, sessionWait: 2)
+        #expect(shared < 8)
+        #expect(shared == DiskImageCancelBudget.cancelledSequenceBudget)
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rv-copy-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sourceURL = root.appendingPathComponent("source")
+        let destURL = root.appendingPathComponent("dest")
+        let payload = Data(repeating: 7, count: 256 * 1024)
+        try payload.write(to: sourceURL)
+        _ = FileManager.default.createFile(atPath: destURL.path, contents: nil)
+        let source = try FileHandle(forReadingFrom: sourceURL)
+        let destination = try FileHandle(forWritingTo: destURL)
+        defer {
+            try? source.close()
+            try? destination.close()
+        }
+        let started = Date()
+        let allowance: TimeInterval = 0.12
+        let deadline = started.addingTimeInterval(DiskImageCancelBudget.detachCap + allowance)
+        #expect(DiskImageCancelBudget.copyMayContinue(deadline: deadline, now: started))
+        // Live clock. The copy budget above the detach reserve is armed on
+        // the first byte check, and every check reads `Date()`. A short
+        // sleep after the first slice spends that budget, so one chunk is
+        // written and the rest of the 256KB file is not.
+        var copyDeadline: Date?
+        var byteChecks = 0
+        let copied = copyFileLeavingDetachReserve(
+            from: source.fileDescriptor,
+            to: destination.fileDescriptor,
+            mayContinue: { point in
+                if point == .xattr { return false }
+                byteChecks += 1
+                if copyDeadline == nil {
+                    copyDeadline = Date().addingTimeInterval(DiskImageCancelBudget.detachCap + 0.4)
+                }
+                if byteChecks >= 3 {
+                    Thread.sleep(forTimeInterval: 0.5)
+                }
+                return DiskImageCancelBudget.copyMayContinue(deadline: copyDeadline, now: Date())
+            },
+            copyXattr: { _, _ in true }
+        )
+        #expect(copied == false)
+        let written = try Data(contentsOf: destURL)
+        #expect(written.isEmpty == false)
+        #expect(written.count <= 64 * 1024)
+        #expect(written.count < payload.count)
+        let elapsed = Date().timeIntervalSince(started)
+        #expect(elapsed < DiskImageCancelBudget.returnBound)
+        let wall = DiskImageCancelBudget.cancelReturnWithClippedCopy(
+            copySeconds: elapsed,
+            timeLeft: timeLeft
+        )
+        #expect(wall < 8)
+        #expect(wall < DiskImageCancelBudget.returnBound)
+        #expect(diskImageLockWaitIsExpired(cancelled: false, cancelClockSpent: true) == false)
+        #expect(diskImageLockWaitIsExpired(cancelled: true, cancelClockSpent: true))
+        #expect(diskImageLockWaitIsExpired(cancelled: true, cancelClockSpent: false) == false)
+        let peerNow = Date(timeIntervalSince1970: 8_000)
+        #expect(diskImageAcquireSliceDeadline(
+            armed: nil,
+            now: peerNow,
+            slice: 45,
+            peerHoldsLock: true
+        ) == nil)
+        let armed = diskImageAcquireSliceDeadline(
+            armed: nil,
+            now: peerNow,
+            slice: 45,
+            peerHoldsLock: false
+        )
+        #expect(armed == peerNow.addingTimeInterval(45))
+        #expect(diskImageAcquireSliceDeadline(
+            armed: armed,
+            now: peerNow.addingTimeInterval(30),
+            slice: 45,
+            peerHoldsLock: false
+        ) == armed)
+        #expect(diskImagePeerWaitFailsBoundary(peerHoldsLock: true, acquireSliceSpent: true) == false)
+        #expect(diskImagePeerWaitFailsBoundary(
+            peerHoldsLock: true,
+            acquireSliceSpent: true,
+            peerWaitSpent: false
+        ) == false)
+        #expect(diskImagePeerWaitFailsBoundary(
+            peerHoldsLock: true,
+            acquireSliceSpent: false,
+            peerWaitSpent: true
+        ))
+        #expect(diskImagePeerWaitFailsBoundary(peerHoldsLock: false, acquireSliceSpent: true))
+        #expect(DiskImageCancelBudget.peerAcquireWait == 120)
+        #expect(DiskImageCancelBudget.peerAcquireWait > 45)
+        #expect(DiskImageCancelBudget.peerAcquireWait < 30 * 60)
+        #expect(DiskImageCancelBudget.peerAcquireWait != DiskImageCancelBudget.returnBound)
+        #expect(diskImageLockWaitIsExpired(
+            cancelled: false,
+            cancelClockSpent: false,
+            acquireSliceSpent: true
+        ))
+        #expect(diskImageLockWaitIsExpired(
+            cancelled: false,
+            cancelClockSpent: true,
+            acquireSliceSpent: false
+        ) == false)
+        #expect(diskImageLockWaitIsExpired(
+            cancelled: true,
+            cancelClockSpent: false,
+            acquireSliceSpent: true
+        ) == false)
+    }
+
     /// The closure returns while the helper is alive. The publication hold
     /// blocks the next attach. Umount still proceeds, so a cancelled peer
     /// can unmount instead of spinning out the shard.

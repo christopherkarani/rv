@@ -15,6 +15,15 @@ struct JudgeGateTests {
         #expect(JudgeRuntime.thresholds(provenance: .web) == (0.6, 0.30))
         #expect(JudgeRuntime.thresholds(provenance: .email) == (0.6, 0.30))
     }
+
+    @Test("runner script names parsed from plain commands only")
+    func scriptNames() {
+        #expect(PackageScriptGate.scriptNames(in: "npm test") == ["test"])
+        #expect(PackageScriptGate.scriptNames(in: "pnpm run build") == ["build"])
+        #expect(PackageScriptGate.scriptNames(in: "bun lint") == ["lint"])
+        #expect(PackageScriptGate.scriptNames(in: "npm install left-pad") == PackageRunnerGrammar.installLifecycle)
+        #expect(PackageScriptGate.scriptNames(in: "ls -la") == nil)
+    }
 }
 
 @Suite("Judge engine resolution")

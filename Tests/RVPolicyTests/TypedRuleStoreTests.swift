@@ -52,6 +52,36 @@ struct TypedRuleStoreTests {
         #expect(merged == [builtinDeny])
     }
 
+    @Test func repoAllowCannotDropMachineDenyFromDisk() throws {
+        let config = try isolatedTypedRuleDirectory()
+        let workspace = try isolatedTypedRuleDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: config)
+            try? FileManager.default.removeItem(at: workspace)
+        }
+        let store = TypedRuleStore(baseDirectory: config)
+        let predicate = PolicyPredicate.gitPush(force: .exactly(.force), branch: "main")
+        let machineDeny = TypedRule(
+            id: RuleID(pack: .coreGit, pattern: "force-push-main"),
+            predicate: predicate,
+            verdict: .deny,
+            origin: .machine
+        )
+        let repoAllow = TypedRule(
+            id: RuleID(pack: .coreGit, pattern: "force-push-main-allow"),
+            predicate: predicate,
+            verdict: .allow,
+            origin: .repo
+        )
+
+        try store.saveMachine([machineDeny])
+        try store.saveRepo([repoAllow], workspace: workspace)
+        let merged = try PolicyWorkspace(configDirectory: config, workspace: workspace).loadEffectiveRules(now: Date())
+
+        #expect(merged == [machineDeny])
+        #expect(try store.loadRepo(workspace: workspace, now: Date()) == [repoAllow])
+    }
+
     @Test func missingMachineFileLoadsEmpty() throws {
         let root = try isolatedTypedRuleDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

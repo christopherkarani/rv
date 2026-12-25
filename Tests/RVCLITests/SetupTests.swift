@@ -1459,6 +1459,12 @@ final class DomainRecordingLaunchctl: LaunchctlApplying {
     #expect(outcome.exitCode == 1)
 }
 
+@Test func setupFlow_uninstallMissingHOME_prefixesUninstall() {
+    let outcome = SetupFlow(makeEnvironment: { nil }).run(SetupIntent(kind: .uninstall))
+    #expect(outcome.stderr == "✕ HOME is not set, so rv cannot find its folder.\n")
+    #expect(outcome.exitCode == 1)
+}
+
 @Test func setupFlow_oneEntry_routesIntentsToSetupAndUninstallOrchestrations() throws {
     try withTempHome { home, _, launchctl in
         var consultations = 0

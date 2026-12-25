@@ -424,6 +424,18 @@ struct CompiledModelStoreTests {
         #expect(try Self.mode(dir.appendingPathComponent("weights/weight.bin")) == 0o600)
     }
 
+    @Test("only ENOENT is a missing model; any other lstat error refuses")
+    func packagePresence() throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        #expect(try CompiledModelStore<String>.packageExists(f.package) == true)
+        #expect(try CompiledModelStore<String>.packageExists(f.base.appendingPathComponent("absent")) == false)
+        // One component over NAME_MAX (255 on Darwin and Linux) is
+        // ENAMETOOLONG on both; a long path alone is not (Linux PATH_MAX is 4096).
+        let tooLong = URL(fileURLWithPath: "/" + String(repeating: "a", count: 300) + "/model.mlpackage")
+        #expect(throws: CoreMLLoadRefusal.self) { try CompiledModelStore<String>.packageExists(tooLong) }
+    }
+
     static func mode(_ url: URL) throws -> mode_t {
         var info = stat()
         try #require(lstat(url.path, &info) == 0)
