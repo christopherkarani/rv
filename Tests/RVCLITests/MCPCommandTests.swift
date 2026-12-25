@@ -6178,6 +6178,12 @@ struct MCPCommandTests {
         #expect(fixture.approvalEvents().last?.reason == "OAuth tokens deleted")
     }
 
+    @Test func connectNamesThePlaceThatHoldsTheTokens() {
+        #expect(MCPRun.oauthPlaceLabel(.keychain, server: "linear") == "the Keychain (service rv.mcp.oauth, account linear)")
+        #expect(MCPRun.oauthPlaceLabel(.keyring, server: "linear") == "your keyring (service rv.mcp.oauth, account linear)")
+        #expect(MCPRun.oauthPlaceLabel(.file(path: "/h/linear.json", advice: nil), server: "linear") == "/h/linear.json (0600)")
+    }
+
     private static let oauthAnswers: [String: MCPHTTPResponse] = [
         "/mcp": MCPHTTPResponse(
             status: 401,

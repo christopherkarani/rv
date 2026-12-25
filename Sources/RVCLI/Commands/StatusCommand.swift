@@ -251,11 +251,11 @@ enum StatusRun {
     }
 
     /// The console counts as connected once audit forwarding is installed
-    /// (the LaunchAgent) or has run (a cursor under `audit-forward/`).
+    /// (the LaunchAgent or systemd timer) or has run (a cursor under
+    /// `audit-forward/`).
     static func consoleConnected(home: HomeDirectory, configDirectory: URL, fileManager: FileManager) -> Bool {
-        let agent = URL(fileURLWithPath: home.rawValue, isDirectory: true)
-            .appendingPathComponent("Library/LaunchAgents/\(AuditForwardInstall.label).plist")
-        if fileManager.fileExists(atPath: agent.path) { return true }
+        let layout = OwnedPaths(home: home)
+        if [layout.auditForwardLaunchAgent, layout.auditForwardTimer].contains(where: fileManager.fileExists(atPath:)) { return true }
         let state = AuditForwardRun.stateDirectory(configDirectory)
         let files = (try? fileManager.contentsOfDirectory(atPath: state.path)) ?? []
         return files.contains { $0.hasSuffix(".json") }

@@ -5,6 +5,9 @@ Usage: Scripts/mcp-phase7-proof.py <path-to-rv>
 
 Runs rv under a throwaway HOME in a temp dir, never the real ~/.config/rv;
 on Linux under the home of the throwaway account it runs as (see below).
+With RV_PROOF_KEYRING=1 (Linux) it also gives that account a session bus and
+a GNOME keyring, in the account's empty /run/user/<uid>, and proves that the
+OAuth tokens move there (7.1).
 Each section writes mcp.json by hand, trusts it as the owner would, lists
 its tools once through `rv mcp serve` and trusts again to pin them, then
 drives `rv mcp serve` as an MCP client would.
@@ -20,7 +23,7 @@ Keychain and asks for Touch ID or the password itself, so the script
 refuses there unless RV_LIVE_KEYCHAIN=1, and you answer each prompt.
 Exit 0 when every step passes.
 """
-import atexit, json, os, pty, re, select, shutil, subprocess, sys, time
+import atexit, json, os, pty, re, select, shutil, stat, subprocess, sys, time
 
 if len(sys.argv) != 2:
     sys.exit(__doc__)
@@ -249,6 +252,115 @@ def host_cages():
 
 
 HOST_CAGES = host_cages()
+
+# The keyring half of 7.1, on Linux when the caller made /run/user/<uid>.
+KEYRING = os.environ.pop("RV_PROOF_KEYRING", None) == "1"
+RUNTIME = f"/run/user/{os.getuid()}"
+
+
+def until(ready, seconds=10):
+    """Whether `ready()` came true in time."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if ready():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def session_env():
+    return {**ENV, "XDG_RUNTIME_DIR": RUNTIME, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={RUNTIME}/bus"}
+
+
+def start_bus():
+    """This account's session bus, where a login session has it. It starts no
+    service by itself, so the keyring is there only when this script says so."""
+    config = f"{ROOT}/bus.conf"
+    with open(config, "w") as f:
+        f.write(f"""<busconfig><type>session</type><listen>unix:path={RUNTIME}/bus</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy>
+</busconfig>""")
+    bus = subprocess.Popen(["dbus-daemon", f"--config-file={config}", "--nofork", "--nopidfile"], env=session_env())
+    atexit.register(bus.kill)
+    is_socket = lambda: os.path.exists(f"{RUNTIME}/bus") and stat.S_ISSOCK(os.stat(f"{RUNTIME}/bus").st_mode)
+    if not until(is_socket):
+        sys.exit(f"no session bus came up at {RUNTIME}/bus")
+
+
+def start_keyring():
+    """An unlocked GNOME keyring on that bus."""
+    ring = subprocess.Popen(["gnome-keyring-daemon", "--foreground", "--unlock", "--components=secrets"], env=session_env(),
+                            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ring.stdin.write(b"proof")
+    ring.stdin.close()
+    atexit.register(ring.kill)
+    unlocked = lambda: "b false" in subprocess.run(
+        ["busctl", "--user", "get-property", "org.freedesktop.secrets", "/org/freedesktop/secrets/aliases/default",
+         "org.freedesktop.Secret.Collection", "Locked"], env=session_env(), capture_output=True, text=True).stdout
+    if not until(unlocked):
+        sys.exit("the GNOME keyring did not come up unlocked")
+    return ring
+
+
+def keyring_tokens():
+    """What the keyring holds for acme, asked the way any program can."""
+    found = subprocess.run(["secret-tool", "lookup", "service", "rv.mcp.oauth", "account", "acme"], env=session_env(),
+                           capture_output=True, text=True, timeout=30)
+    return json.loads(found.stdout) if found.stdout else None
+
+
+def keyring_steps(store, server_base, in_file):
+    """Tokens that sit in a file go into the keyring once there is one that
+    asks nobody for a password, and the file goes last."""
+    marker = os.path.join(os.path.dirname(store), ".acme.keyring")
+    in_doctor = lambda: [c["summary"] for c in json.loads(rv("doctor", "--json").stdout)["problems"] if c["id"] == "mcp-token-files"]
+    step("7.1 doctor names a sign-in kept in a file", in_doctor() == ["An MCP server's sign-in is in a plain file"])
+    start_bus()
+    started = time.time()
+    g = Gateway()
+    reply = g.call(32, "whoami", {})
+    g.close()
+    step("7.1 a session bus without a keyring: serve works and the file stays", "OAUTH_ACCESS_TOKEN" in text_of(reply)
+         and json.load(open(store)) == in_file and not os.path.exists(marker), f"{time.time() - started:.1f} s")
+    ring = start_keyring()
+    subprocess.run(["busctl", "--user", "call", "org.freedesktop.secrets", "/org/freedesktop/secrets", "org.freedesktop.Secret.Service",
+                    "Lock", "ao", "1", "/org/freedesktop/secrets/aliases/default"], env=session_env(), check=True, capture_output=True)
+    started = time.time()
+    Gateway().close()
+    step("7.1 a locked keyring is not asked for its password, and the file stays", json.load(open(store)) == in_file
+         and not os.path.exists(marker), f"{time.time() - started:.1f} s")
+    ring.kill()
+    ring.wait()
+    ring = start_keyring()
+    g = Gateway()
+    reply = g.call(33, "whoami", {})
+    step("7.1 with an open keyring serve moves the tokens there", "OAUTH_ACCESS_TOKEN" in text_of(reply)
+         and keyring_tokens() == in_file and not os.path.exists(store) and os.path.exists(marker), ", ".join(sorted(os.listdir(os.path.dirname(store)))))
+    urllib.request.urlopen(urllib.request.Request(f"{server_base}/auth/expire", method="POST"), timeout=5).read()
+    reply = g.call(34, "whoami", {})
+    g.close()
+    third = keyring_tokens()
+    step("7.1 a refresh saves the new tokens in the keyring, not in a file", "OAUTH_ACCESS_TOKEN" in text_of(reply) and third is not None
+         and third["accessToken"] != in_file["accessToken"] and third["refreshToken"] != in_file["refreshToken"] and not os.path.exists(store))
+    step("7.1 doctor has nothing to say about a sign-in in the keyring", in_doctor() == [])
+    ring.kill()
+    ring.wait()
+    r = rv("mcp", "connect", "acme", "--forget")
+    step("7.1 --forget fails while the keyring cannot be asked", r.returncode != 0 and "from your keyring" in r.stderr and os.path.exists(marker),
+         r.stderr.strip()[:160])
+    r = rv("mcp", "serve")
+    step("7.1 serve says that the sign-in is in a keyring it cannot read", "its sign-in is in the desktop keyring" in r.stderr, r.stderr.strip()[:160])
+    start_keyring()
+    r = rv("mcp", "connect", "acme", "--forget")
+    step("7.1 --forget deletes the tokens from the keyring", r.returncode == 0 and keyring_tokens() is None and not os.path.exists(marker),
+         (r.stdout + r.stderr).strip()[:160])
+    # A new sign-in with the keyring there never touches a file.
+    connect = subprocess.Popen([RV, "mcp", "connect", "acme", "--no-browser"], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    connect.stderr.readline()
+    urllib.request.urlopen(connect.stderr.readline().strip(), timeout=10).read()
+    stdout, stderr = connect.communicate(timeout=60)
+    step("7.1 connect stores the tokens in the keyring", connect.returncode == 0 and "tokens stored in your keyring" in stdout
+         and keyring_tokens() is not None and not os.path.exists(store), (stdout + stderr).strip()[:160])
 
 
 def server(**extra):
@@ -504,6 +616,8 @@ if sys.platform != "darwin":
     step("7.1 refreshed (rotated) tokens saved", second["accessToken"] != first["accessToken"] and second["refreshToken"] != first["refreshToken"])
     step("7.1 audit holds no OAuth token", all(t not in open(AUDIT).read() for t in
                                               (first["accessToken"], first["refreshToken"], second["accessToken"], second["refreshToken"])))
+if KEYRING:
+    keyring_steps(store, obase, second)
 events = [json.loads(l) for l in open(AUDIT) if '"rv mcp connect"' in l]
 step("7.1 audit records the sign-in", any(e["reason"] == "OAuth connected" and e["subject"] == "acme" for e in events))
 r = rv("mcp", "connect", "acme", "--forget")

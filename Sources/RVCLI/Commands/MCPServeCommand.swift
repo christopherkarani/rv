@@ -25,7 +25,10 @@ struct MCPServe: AsyncParsableCommand {
     func run() throws {
         let ctx = CommandContext.current(command: "mcp serve", json: false, robot: false, plain: true, noColor: true)
         let home = try ctx.requireHome()
-        let environment = MCPEnvironment.live(home: home)
+        var environment = MCPEnvironment.live(home: home)
+        environment.oauthTokens = environment.oauthTokens.reporting { message in
+            MCPGatewayRuntime.writeStderrLine("[rv mcp] \(message)\n")
+        }
         do {
             try serve(home: home, environment: environment)
         } catch let refusal as MCPServeRefusal {

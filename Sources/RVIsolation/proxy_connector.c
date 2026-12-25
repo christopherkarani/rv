@@ -34,7 +34,7 @@
  *     the socket's inode;
  *   - `listen`: on an internet socket only one this process bound, still
  *     on loopback; a Unix socket listens as asked;
- *   - `connect` to loopback on a port other than the proxy's: made only
+ *   - `connect` to loopback on a port other than rv's own: made only
  *     when the socket listening there (read from /proc/net/tcp and tcp6)
  *     is one this process bound for the cage, and made to that socket's
  *     own address. A port the cage closed and another program took is
@@ -72,7 +72,13 @@
  * short of the target exiting and its pid being reused in between. A
  * pidfd is not a number: the cage could point the descriptor at another
  * process after it was judged, so this process sends that signal itself,
- * through its own copy of the descriptor it judged.
+ * through its own copy of the descriptor it judged. `fcntl` with F_SETOWN,
+ * after which the kernel signals the process it names whenever there is
+ * something to read, is judged as `kill` is.
+ *
+ * The agent cage opens the terminals it made through this process, and a
+ * box's calls that change modes and times and watch folders come here too,
+ * on every kernel (box_cage.c).
  *
  * A `bind` on a socket that is not an internet socket is handed back to
  * the kernel unread (Landlock decides where a socket file may be made;
@@ -97,6 +103,16 @@
  * The gateway holds this process, not the server: it relays the
  * server's exit and the signals sent to it, kills a server that outlives
  * SIGTERM, and the server is killed if this process is.
+ *
+ * In a box (--box NONCE) more hangs on the end: the project's copy comes
+ * home once it is over, so no process of the cage may still be writing
+ * then. This process is every one's ancestor (a subreaper), so when the
+ * agent ends it kills what is left, however it was started, and waits
+ * for the last. rv reads both facts from descriptor 3, which no caged
+ * process has: NONCE once when the cage is in force and once more when
+ * it is empty. Without the second rv must not take the end for one. The
+ * box ends when rv says so (SIGTERM, SIGHUP) and when rv is gone (nobody
+ * reads descriptor 3 any more).
  */
 #ifdef __linux__
 
@@ -151,6 +167,14 @@ struct seccomp_notif_addfd {
  * gateway kills what it holds a second after its own SIGTERM, and that
  * would be this process, not the server. */
 #define RV_CONNECTOR_GRACE_MILLISECONDS 500
+/* The same for a box's agent, which writes its session down first. */
+#define RV_CONNECTOR_BOX_GRACE_MILLISECONDS 2000
+/* How long the processes a box's agent leaves may take to die. */
+#define RV_CONNECTOR_END_MILLISECONDS 5000
+/* What rv watches a box through, and its request and answer pipes, which
+ * stay open here for as long as the box runs. */
+#define RV_CONNECTOR_BOX_FD 3
+#define RV_CONNECTOR_BOX_LAST_FD 5
 
 /* Sends descriptor `fd` over the Unix socket `channel`. 0 or -1. */
 static int rv_connector_send(int channel, int fd) {
@@ -285,15 +309,32 @@ static int rv_connector_can_serve(pid_t server) {
  * forgotten one is refused. */
 #define RV_CONNECTOR_BOUND_LIMIT 1024
 
-struct rv_connector_state {
-    unsigned short proxy_port;
+/* What a request asks of the connector. */
+struct rv_box_folders;
+struct rv_connector_job {
+    /* rv's own ports on 127.0.0.1: its proxy, a box's secrets gateway. */
+    unsigned short ports[RV_CONFINE_PORTS];
+    int port_count;
     int loopback_listen;
-    /* The kernel's Landlock ABI: abstract Unix sockets are scoped from 6. */
-    int abi;
     /* Firecracker's cage: its vsock device's socket, and the process that
      * listens on SOCKET_<port>. NULL in the other cages. */
     const char *vsock;
     pid_t parent;
+    /* The nonce of the box, or NULL, and the folders its programs may
+     * change and watch (box_cage.c). */
+    const char *box;
+    const struct rv_box_folders *folders;
+};
+
+static int rv_cage_terminal(int listener, const struct seccomp_notif *request, pid_t process, __s64 *value);
+static int rv_connector_in_cage(pid_t pid);
+static int rv_box_file(int listener, const struct seccomp_notif *request, pid_t process,
+    const struct rv_box_folders *folders, __s64 *value);
+
+struct rv_connector_state {
+    struct rv_connector_job job;
+    /* The kernel's Landlock ABI: abstract Unix sockets are scoped from 6. */
+    int abi;
     /* Inodes of the sockets bound for the cage, a ring. */
     unsigned long bound[RV_CONNECTOR_BOUND_LIMIT];
     size_t bound_count;
@@ -312,6 +353,17 @@ static int rv_connector_remembers(const struct rv_connector_state *state, unsign
     size_t index;
     for (index = 0; index < state->bound_count; index++) {
         if (state->bound[index] == inode) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Whether loopback port `port`, in network order, is one of rv's own. */
+static int rv_connector_is_rvs(const struct rv_connector_state *state, in_port_t port) {
+    int index;
+    for (index = 0; index < state->job.port_count; index++) {
+        if (htons(state->job.ports[index]) == port) {
             return 1;
         }
     }
@@ -647,16 +699,16 @@ static int rv_connector_vsock(
     memset(&target, 0, sizeof(target));
     target.sun_family = AF_UNIX;
     if (request->data.nr == SYS_bind) {
-        if (strcmp(path, state->vsock) != 0) {
+        if (strcmp(path, state->job.vsock) != 0) {
             return -EACCES;
         }
-        snprintf(target.sun_path, sizeof(target.sun_path), "%s", state->vsock);
+        snprintf(target.sun_path, sizeof(target.sun_path), "%s", state->job.vsock);
         return bind(sock, (const struct sockaddr *)&target, sizeof(target)) == 0 ? 0 : -errno;
     }
-    if (rv_connector_vsock_port(path, state->vsock, &port) != 0) {
+    if (rv_connector_vsock_port(path, state->job.vsock, &port) != 0) {
         return -EACCES;
     }
-    snprintf(target.sun_path, sizeof(target.sun_path), "%s_%lu", state->vsock, port);
+    snprintf(target.sun_path, sizeof(target.sun_path), "%s_%lu", state->job.vsock, port);
     fresh = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fresh < 0) {
         return -errno;
@@ -664,7 +716,7 @@ static int rv_connector_vsock(
     result = connect(fresh, (const struct sockaddr *)&target, sizeof(target)) == 0 ? 0 : -errno;
     size = sizeof(credentials);
     if (result == 0
-        && (getsockopt(fresh, SOL_SOCKET, SO_PEERCRED, &credentials, &size) != 0 || credentials.pid != state->parent)) {
+        && (getsockopt(fresh, SOL_SOCKET, SO_PEERCRED, &credentials, &size) != 0 || credentials.pid != state->job.parent)) {
         /* Not rv's holder: what listens here was not opened for this VM. */
         result = -EACCES;
     }
@@ -906,7 +958,7 @@ static int rv_connector_listen(struct rv_connector_state *state, int sock, int d
     return 0;
 }
 
-/* `connect` to loopback `port` that is not the proxy's: to a socket this
+/* `connect` to loopback `port` that is not one of rv's: to a socket this
  * process bound for the cage, at that socket's own address. */
 static int rv_connector_connect_local(const struct rv_connector_state *state, int sock, int domain, unsigned short port) {
     struct sockaddr_storage target;
@@ -1011,7 +1063,7 @@ static int rv_connector_group_in_cage(pid_t group) {
  * when this process sent it, or a negative errno. */
 static int rv_connector_signal(int listener, const struct seccomp_notif *request, pid_t caller) {
     const int nr = request->data.nr;
-    const pid_t first = (pid_t)(int)request->data.args[0];
+    const pid_t first = (pid_t)(int)request->data.args[nr == SYS_fcntl ? 2 : 0];
     pid_t target;
     int group;
 
@@ -1085,6 +1137,10 @@ static int rv_connector_signal(int listener, const struct seccomp_notif *request
     if (nr == SYS_tgkill || nr == SYS_rt_tgsigqueueinfo) {
         return first == caller || rv_connector_in_cage(first) ? 1 : -EPERM;
     }
+    /* fcntl(fd, F_SETOWN, 0): nobody. -1 is group 1, and refused below. */
+    if (nr == SYS_fcntl && first == 0) {
+        return 1;
+    }
     /* kill and rt_sigqueueinfo: a process, a group, or everyone. */
     if (first > 0) {
         return first == caller || rv_connector_in_cage(first) ? 1 : -EPERM;
@@ -1096,10 +1152,18 @@ static int rv_connector_signal(int listener, const struct seccomp_notif *request
     return group == 1 ? 1 : (group < 0 ? group : -EPERM);
 }
 
-/* The answer to one `connect`, `bind` or `listen` the cage made. */
+/* Whether the call is an `open` the filter sends here (socket_filter.c). */
+static int rv_opens_terminal(const struct seccomp_data *call) {
+#if defined(__x86_64__)
+    return call->nr == SYS_openat || call->nr == SYS_open;
+#else
+    return call->nr == SYS_openat;
+#endif
+}
+
+/* The answer to one call the cage made. */
 static void rv_connector_answer(int listener, const struct seccomp_notif *request,
     struct seccomp_notif_resp *answer, struct rv_connector_state *state) {
-    const unsigned short port = state->proxy_port;
     struct sockaddr_storage asked;
     struct sockaddr_in to_proxy;
     struct sockaddr_in6 to_proxy6;
@@ -1118,9 +1182,9 @@ static void rv_connector_answer(int listener, const struct seccomp_notif *reques
     answer->val = 0;
     answer->flags = 0;
     answer->error = -EACCES;
-    if ((state->loopback_listen || state->vsock != NULL)
+    if ((state->job.loopback_listen || state->job.vsock != NULL)
         && (nr == SYS_kill || nr == SYS_tkill || nr == SYS_tgkill || nr == SYS_rt_sigqueueinfo
-            || nr == SYS_rt_tgsigqueueinfo || nr == SYS_pidfd_send_signal)) {
+            || nr == SYS_rt_tgsigqueueinfo || nr == SYS_pidfd_send_signal || nr == SYS_fcntl)) {
         process = rv_connector_process((pid_t)request->pid);
         result = process > 0 ? rv_connector_signal(listener, request, process) : -EPERM;
         if (result == 1) {
@@ -1132,8 +1196,24 @@ static void rv_connector_answer(int listener, const struct seccomp_notif *reques
         }
         return;
     }
-    if (nr != SYS_connect && !(state->loopback_listen && (nr == SYS_bind || nr == SYS_listen))
-        && !(state->vsock != NULL && nr == SYS_bind)) {
+    if (state->job.loopback_listen && rv_opens_terminal(&request->data)) {
+        process = rv_connector_process((pid_t)request->pid);
+        result = process > 0 ? rv_cage_terminal(listener, request, process, &answer->val) : -EACCES;
+        /* 1: no terminal of the cage's. The kernel reads the path again, and
+         * Landlock decides on what it finds there, as for any other file. */
+        answer->error = result == 1 ? 0 : result;
+        answer->flags = result == 1 ? SECCOMP_USER_NOTIF_FLAG_CONTINUE : 0;
+        return;
+    }
+    if (state->job.folders != NULL && nr != SYS_connect && nr != SYS_bind && nr != SYS_listen) {
+        process = rv_connector_process((pid_t)request->pid);
+        if (process > 0) {
+            answer->error = rv_box_file(listener, request, process, state->job.folders, &answer->val);
+        }
+        return;
+    }
+    if (nr != SYS_connect && !(state->job.loopback_listen && (nr == SYS_bind || nr == SYS_listen))
+        && !(state->job.vsock != NULL && nr == SYS_bind)) {
         return;
     }
     process = rv_connector_process((pid_t)request->pid);
@@ -1152,7 +1232,7 @@ static void rv_connector_answer(int listener, const struct seccomp_notif *reques
         close(sock);
         return;
     }
-    if (state->vsock != NULL) {
+    if (state->job.vsock != NULL) {
         /* The filter makes no other socket here. */
         answer->error = domain == AF_UNIX ? rv_connector_vsock(state, listener, request, process, sock) : -EACCES;
         close(sock);
@@ -1163,7 +1243,7 @@ static void rv_connector_answer(int listener, const struct seccomp_notif *reques
         close(sock);
         return;
     }
-    if (domain == AF_UNIX && state->loopback_listen) {
+    if (domain == AF_UNIX && state->job.loopback_listen) {
         if (nr == SYS_bind) {
             /* Handed to the kernel unread: Landlock decides where a
              * socket file is made, and an abstract name is judged at
@@ -1206,32 +1286,30 @@ static void rv_connector_answer(int listener, const struct seccomp_notif *reques
         unspecified.sa_family = AF_UNSPEC;
         result = connect(sock, &unspecified, sizeof(unspecified));
     } else if (domain == AF_INET && asked.ss_family == AF_INET && length >= sizeof(*asked4)
-        && asked4->sin_port == htons(port) && (ntohl(asked4->sin_addr.s_addr) >> 24) == IN_LOOPBACKNET) {
+        && rv_connector_is_rvs(state, asked4->sin_port) && rv_connector_is_loopback4(asked4)) {
         memset(&to_proxy, 0, sizeof(to_proxy));
         to_proxy.sin_family = AF_INET;
-        to_proxy.sin_port = htons(port);
+        to_proxy.sin_port = asked4->sin_port;
         to_proxy.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         result = connect(sock, (const struct sockaddr *)&to_proxy, sizeof(to_proxy));
     } else if (domain == AF_INET6 && asked.ss_family == AF_INET6 && length >= sizeof(*asked6)
-        && asked6->sin6_port == htons(port)
-        && (IN6_IS_ADDR_LOOPBACK(&asked6->sin6_addr)
-            || (IN6_IS_ADDR_V4MAPPED(&asked6->sin6_addr) && asked6->sin6_addr.s6_addr[12] == IN_LOOPBACKNET))) {
+        && rv_connector_is_rvs(state, asked6->sin6_port) && rv_connector_is_loopback6(asked6)) {
         /* The proxy listens on 127.0.0.1: reached from an IPv6 socket as
          * ::ffff:127.0.0.1. */
         memset(&to_proxy6, 0, sizeof(to_proxy6));
         to_proxy6.sin6_family = AF_INET6;
-        to_proxy6.sin6_port = htons(port);
+        to_proxy6.sin6_port = asked6->sin6_port;
         to_proxy6.sin6_addr.s6_addr[10] = 0xff;
         to_proxy6.sin6_addr.s6_addr[11] = 0xff;
         to_proxy6.sin6_addr.s6_addr[12] = IN_LOOPBACKNET;
         to_proxy6.sin6_addr.s6_addr[15] = 1;
         result = connect(sock, (const struct sockaddr *)&to_proxy6, sizeof(to_proxy6));
-    } else if (state->loopback_listen && domain == AF_INET && asked.ss_family == AF_INET && length >= sizeof(*asked4)
+    } else if (state->job.loopback_listen && domain == AF_INET && asked.ss_family == AF_INET && length >= sizeof(*asked4)
         && rv_connector_is_loopback4(asked4)) {
         answer->error = rv_connector_connect_local(state, sock, domain, ntohs(asked4->sin_port));
         close(sock);
         return;
-    } else if (state->loopback_listen && domain == AF_INET6 && asked.ss_family == AF_INET6
+    } else if (state->job.loopback_listen && domain == AF_INET6 && asked.ss_family == AF_INET6
         && length >= sizeof(*asked6) && rv_connector_is_loopback6(asked6)) {
         answer->error = rv_connector_connect_local(state, sock, domain, ntohs(asked6->sin6_port));
         close(sock);
@@ -1281,32 +1359,111 @@ static void rv_connector_signals(sigset_t *signals) {
     sigaddset(signals, SIGQUIT);
 }
 
+/* Kills every child of this process. A child's pid stays its own until
+ * this process waits for it, so no other process is hit. */
+static void rv_connector_kill_children(void) {
+    const pid_t self = getpid();
+    struct dirent *entry;
+    FILE *children = fopen("/proc/thread-self/children", "re");
+    DIR *processes;
+    int child;
+
+    if (children != NULL) {
+        while (fscanf(children, "%d", &child) == 1) {
+            kill((pid_t)child, SIGKILL);
+        }
+        fclose(children);
+        return;
+    }
+    /* A kernel without that list (CONFIG_PROC_CHILDREN). */
+    processes = opendir("/proc");
+    while (processes != NULL && (entry = readdir(processes)) != NULL) {
+        char *end;
+        long pid = strtol(entry->d_name, &end, 10);
+        if (*end == '\0' && pid > 0 && rv_connector_parent((pid_t)pid) == self) {
+            kill((pid_t)pid, SIGKILL);
+        }
+    }
+    if (processes != NULL) {
+        closedir(processes);
+    }
+}
+
+/* Kills every process of the cage and waits for it: 0 when none is left,
+ * -1 when some outlive RV_CONNECTOR_END_MILLISECONDS. What a dead one
+ * leaves becomes this process's child, so killing children until there
+ * are none reaches all of them, and one that keeps starting another in
+ * its place is caught as this process's child too. */
+static int rv_connector_end_cage(void) {
+    const struct timespec pause = { .tv_sec = 0, .tv_nsec = 200000 };
+    const long give_up = rv_connector_now() + RV_CONNECTOR_END_MILLISECONDS;
+
+    for (;;) {
+        int ended = 0;
+        pid_t child;
+
+        rv_connector_kill_children();
+        while ((child = waitpid(-1, NULL, WNOHANG)) > 0) {
+            ended = 1;
+        }
+        if (child < 0 && errno == ECHILD) {
+            return 0;
+        }
+        if (rv_connector_now() >= give_up) {
+            return -1;
+        }
+        if (!ended) {
+            nanosleep(&pause, NULL);
+        }
+    }
+}
+
+/* Tells rv, through descriptor 3, that the box's cage is in force or,
+ * the second time, that it is empty. 0 or -1. */
+static int rv_connector_tell(const char *nonce) {
+    const size_t length = strlen(nonce);
+    /* With rv gone this fails, and is no reason to stop here. */
+    signal(SIGPIPE, SIG_IGN);
+    return write(RV_CONNECTOR_BOX_FD, nonce, length) == (ssize_t)length ? 0 : -1;
+}
+
+/* The agent ended with `status`: what is left of its cage ends, and this
+ * process ends as the agent did. */
+static int rv_connector_leave(const struct rv_connector_state *state, int status) {
+    if (state->job.box != NULL) {
+        if (rv_connector_end_cage() != 0) {
+            dprintf(STDERR_FILENO, "rv box: programs the agent started could not be ended\n");
+        } else {
+            (void)rv_connector_tell(state->job.box);
+        }
+    }
+    return rv_connector_finish(status);
+}
+
 /* Serves the cage's connections until `server` ends; returns the exit
- * status for this process (or dies of the signal the server died of).
- * `vsock` and `parent` are Firecracker's, else NULL and 0. */
-static int rv_connector_serve(
-    int listener, pid_t server, unsigned short port, int loopback_listen, const char *vsock, pid_t parent) {
+ * status for this process (or dies of the signal the server died of). */
+static int rv_connector_serve(int listener, pid_t server, const struct rv_connector_job *job) {
     static struct rv_connector_state state;
     struct seccomp_notif_sizes sizes;
     struct seccomp_notif *request;
     struct seccomp_notif_resp *answer;
     struct signalfd_siginfo heard;
-    struct pollfd watched[2];
+    struct pollfd watched[3];
     sigset_t signals;
     size_t request_size;
     size_t answer_size;
     long kill_at = 0;
+    /* A box's: rv reads the other end for as long as it is there. */
+    int rv = job->box != NULL ? RV_CONNECTOR_BOX_FD : -1;
+    const long grace = job->box != NULL ? RV_CONNECTOR_BOX_GRACE_MILLISECONDS : RV_CONNECTOR_GRACE_MILLISECONDS;
     int signal_fd;
     int status;
     int ready;
     int wait;
 
     memset(&state, 0, sizeof(state));
-    state.proxy_port = port;
-    state.loopback_listen = loopback_listen;
+    state.job = *job;
     state.abi = rv_landlock_abi();
-    state.vsock = vsock;
-    state.parent = parent;
     rv_connector_signals(&signals);
     signal_fd = signalfd(-1, &signals, SFD_CLOEXEC);
     request_size = sizeof(*request);
@@ -1338,7 +1495,10 @@ static int rv_connector_serve(
         watched[1].fd = signal_fd;
         watched[1].events = POLLIN;
         watched[1].revents = 0;
-        ready = poll(watched, 2, wait);
+        watched[2].fd = rv;
+        watched[2].events = 0;
+        watched[2].revents = 0;
+        ready = poll(watched, 3, wait);
         if (ready < 0 && errno != EINTR) {
             kill(server, SIGKILL);
             return 125;
@@ -1346,24 +1506,36 @@ static int rv_connector_serve(
         if (ready <= 0) {
             continue;
         }
+        if ((watched[2].revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+            /* rv is gone, and nobody would end this box or bring its
+             * work home while it runs. */
+            rv = -1;
+            kill(server, SIGTERM);
+            if (kill_at == 0) {
+                kill_at = rv_connector_now() + grace;
+            }
+        }
         if ((watched[1].revents & POLLIN) != 0 && read(signal_fd, &heard, sizeof(heard)) == (ssize_t)sizeof(heard)) {
             if (heard.ssi_signo == SIGCHLD) {
                 pid_t ended;
                 int other;
                 if (waitpid(server, &status, WNOHANG) == server) {
-                    return rv_connector_finish(status);
+                    return rv_connector_leave(&state, status);
                 }
                 /* Orphans of the cage this process adopted (a subreaper). */
                 do {
                     ended = waitpid(-1, &other, WNOHANG);
                 } while (ended > 0 && ended != server);
                 if (ended == server) {
-                    return rv_connector_finish(other);
+                    return rv_connector_leave(&state, other);
                 }
+            } else if (job->box != NULL && (heard.ssi_signo == SIGINT || heard.ssi_signo == SIGQUIT)) {
+                /* The box's terminal gives these to its foreground group,
+                 * which the agent is in too: it has its own already. */
             } else {
                 kill(server, (int)heard.ssi_signo);
-                if (heard.ssi_signo == SIGTERM && kill_at == 0) {
-                    kill_at = rv_connector_now() + RV_CONNECTOR_GRACE_MILLISECONDS;
+                if ((heard.ssi_signo == SIGTERM || (job->box != NULL && heard.ssi_signo == SIGHUP)) && kill_at == 0) {
+                    kill_at = rv_connector_now() + grace;
                 }
             }
         }

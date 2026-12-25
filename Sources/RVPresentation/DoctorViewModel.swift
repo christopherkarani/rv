@@ -192,6 +192,9 @@ public struct DoctorLeftoversSummary: Equatable, Sendable {
     public var unfinished: [DoctorUnfinishedRun]
     /// Project folders rv set aside for a box that is gone (`.rv-saved-*`).
     public var parked: [DoctorParkedFolder]
+    /// Linux: copies of projects with a box's work that may not be in the
+    /// project. Nil on a Mac, where a box is a disk image.
+    public var copies: [DoctorKeptCopy]?
     /// rv's box lifecycle log was read (or there is none): `unfinished`
     /// is the whole list. False: a run may be missing from it.
     public var runsKnown: Bool = true
@@ -199,7 +202,7 @@ public struct DoctorLeftoversSummary: Equatable, Sendable {
     /// Creates leftover counts.
     public init(
         sessions: Int, strandedImages: Int?, unattachedImageFiles: Int, hiddenFolders: [String] = [],
-        unfinished: [DoctorUnfinishedRun] = [], parked: [DoctorParkedFolder] = []
+        unfinished: [DoctorUnfinishedRun] = [], parked: [DoctorParkedFolder] = [], copies: [DoctorKeptCopy]? = nil
     ) {
         self.sessions = sessions
         self.strandedImages = strandedImages
@@ -207,11 +210,27 @@ public struct DoctorLeftoversSummary: Equatable, Sendable {
         self.hiddenFolders = hiddenFolders
         self.unfinished = unfinished
         self.parked = parked
+        self.copies = copies
     }
 
     /// Whether every count is known to be zero.
     public var isEmpty: Bool {
-        sessions == 0 && strandedImages == 0 && unattachedImageFiles == 0 && parked.isEmpty
+        sessions == 0 && strandedImages == 0 && unattachedImageFiles == 0 && parked.isEmpty && copies?.isEmpty != false
+    }
+}
+
+/// A box's copy of a project that rv kept, because it could not put the
+/// box's work into the project.
+public struct DoctorKeptCopy: Equatable, Sendable {
+    /// As a command takes it: `~/.config/rv/boxes/1f…/kept-9a…`.
+    public var path: String
+    /// Its project, home-relative (`ncba_demo`); nil when rv's records
+    /// don't say.
+    public var place: String?
+
+    public init(path: String, place: String?) {
+        self.path = path
+        self.place = place
     }
 }
 

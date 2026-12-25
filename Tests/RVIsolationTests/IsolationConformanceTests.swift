@@ -800,10 +800,12 @@ private func expectPlatformContainedFamily(
         )
     case .microvm:
         Issue.record("must not establish a micro-VM", sourceLocation: sourceLocation)
+    case .agentCage:
+        Issue.record("must not establish the agent cage", sourceLocation: sourceLocation)
     }
     #elseif os(Linux)
     switch established {
-    case .observed, .mediated, .seatbelt, .microvm:
+    case .observed, .mediated, .seatbelt, .microvm, .agentCage:
         Issue.record(
             "id=\(id.rawValue) Linux contained success must not mint IsolatedRunResult",
             sourceLocation: sourceLocation
@@ -815,7 +817,7 @@ private func expectPlatformContainedFamily(
         sourceLocation: sourceLocation
     )
     switch established {
-    case .observed, .mediated, .seatbelt, .microvm:
+    case .observed, .mediated, .seatbelt, .microvm, .agentCage:
         break
     }
     #endif
@@ -831,6 +833,8 @@ private func recordMintedContained(id: IsolationConformanceID, established: Esta
         Issue.record("id=\(id.rawValue) fail-closed must be Result.failure, got mediated")
     case .microvm:
         Issue.record("must not establish a micro-VM")
+    case .agentCage:
+        Issue.record("must not establish the agent cage")
     }
 }
 
@@ -888,6 +892,9 @@ private func formatProbe(
     case .microvm:
         established = "microvm"
         family = "microvm"
+    case .agentCage:
+        established = "agent-cage"
+        family = "agent-cage"
     }
     return formatProbe(
         id: id,

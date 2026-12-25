@@ -1,11 +1,9 @@
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVIsolation
 import RVPresentation
 import RVTheme
-#if os(macOS) || os(Linux)
-import RVIsolation
-#endif
 
 /// Box helpers from an older rv that are still running (2026-12-11: rv's
 /// binaries were replaced under a running `rv-workspace-host`, code
@@ -13,22 +11,23 @@ import RVIsolation
 /// The one shell `rv doctor` and a refused `rv box` / `rv claude` start
 /// share: the scan, how doctor shows it, and the stop after a yes.
 enum BoxHelperFix {
-    /// This user's running helpers. Not applicable off macOS.
-    static func scan() -> BoxHelperScan {
+    /// Whether this rv opens boxes here at all.
+    private static var hasBoxes: Bool {
         #if os(macOS)
-        BoxHelperProbe.scan()
+        true
         #else
-        .notApplicable
+        LinuxBoxSupport.isOpen(.box)
         #endif
+    }
+
+    /// This user's running helpers. Not applicable where rv opens no box.
+    static func scan() -> BoxHelperScan {
+        hasBoxes ? BoxHelperProbe.scan() : .notApplicable
     }
 
     /// Project micro-VMs still on, each by its folder.
     static func vmsOn(home: String?) -> [DoctorVMOn] {
-        #if os(macOS)
-        vmsOn(BoxHelperProbe.vmHolds() ?? [], home: home)
-        #else
-        []
-        #endif
+        hasBoxes ? vmsOn(BoxHelperProbe.vmHolds() ?? [], home: home) : []
     }
 
     static func vmsOn(
@@ -160,7 +159,6 @@ enum BoxHelperFix {
     /// `closing`: that yes was to closing their boxes, agents and all
     /// (`BoxHelperStopper.mayStop`).
     static func stop(_ helpers: [DoctorBoxHelper], palette: Palette, closing: Bool = false) -> Bool {
-        #if os(macOS)
         let clock = ContinuousClock()
         let started = clock.now
         let words = closing
@@ -176,9 +174,6 @@ enum BoxHelperFix {
         let indent = closing ? "  " : ""
         CommandContext.writeStderr(lines.map { indent + $0 + "\n" }.joined())
         return report.allGone
-        #else
-        return false
-        #endif
     }
 
     /// A folder path compared by where it really is.
@@ -190,7 +185,6 @@ enum BoxHelperFix {
     /// one ✓ line for those that ended, one ✕ line for the rest.
     static func stopVMs(_ vms: [DoctorVMOn], palette: Palette, indent: String = "", askedPerson: Bool = false) {
         guard vms.isEmpty == false else { return }
-        #if os(macOS)
         let ink = Ink(palette)
         let started = ContinuousClock.now
         let spinner = InkSpinner.start(
@@ -224,6 +218,5 @@ enum BoxHelperFix {
                 + ink.detail("see: ") + ink.command("rv doctor --details"))
         }
         CommandContext.writeStderr(lines.map { indent + $0 + "\n" }.joined())
-        #endif
     }
 }

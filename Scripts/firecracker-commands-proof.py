@@ -14,6 +14,7 @@ removes what it made at the end.
 
 import argparse
 import importlib.util
+import json
 import os
 from pathlib import Path
 import pwd
@@ -62,6 +63,10 @@ class Proof(workspace_proof.Proof):
         finally:
             os.chdir(here)
 
+    def doctor(self):
+        """What rv doctor finds. It is never well: this account has no rvd."""
+        return json.loads(self.rv("doctor", "--json").out)
+
     def state(self):
         """The files of the project, but for git's own."""
         return {
@@ -83,6 +88,9 @@ def named(proof):
     for arguments in (["box", "list"], [], ["status"]):
         ended = proof.rv(*arguments)
         expect(proof.shown in ended.out, True, "rv %s: %s%s" % (" ".join(arguments), ended.out, ended.err))
+    found = proof.doctor()
+    expect((found["box"]["wall"], found["leftovers"]), ("firecracker", {
+        "applicable": True, "sessions": 0, "stranded_images": 0, "unattached_image_files": 0}))
 
 
 @check("rv box done puts the changes into the project, and ends the box")
@@ -158,11 +166,15 @@ def cut_off(proof):
     before = proof.state()
     for pid in proof.hosts():
         os.kill(pid, signal.SIGKILL)
+    ended = proof.rv("doctor")
+    expect(("never finished" in ended.out, "rv box close %s" % proof.shown in ended.out), (True, True), ended.out + ended.err)
     ended = proof.rv("box", "close", ".")
     expect((ended.code, "was cut off, so its work is kept in" in ended.err), (0, True), ended.out + ended.err)
-    kept = Path(ended.err.split("its work is kept in ")[1].splitlines()[0].replace("~", str(proof.home), 1))
+    where = ended.err.split("its work is kept in ")[1].splitlines()[0]
+    kept = Path(where.replace("~", str(proof.home), 1))
     expect(((kept / "src/a").read_text(), proof.state()), ("lost\n", before))
     proof.wait_gone()
+    expect(proof.doctor()["leftovers"].get("kept_copies"), [where])
     # Tidying up never takes a box's work with it.
     ended = proof.rv("box", "tidy")
     expect((ended.code, (kept / "src/a").exists()), (0, True), ended.out + ended.err)

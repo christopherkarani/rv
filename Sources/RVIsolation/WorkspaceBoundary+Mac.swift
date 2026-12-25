@@ -18,6 +18,8 @@ extension WorkspaceInodeBoundary: WorkspaceBoundary {
     var boxRoot: String { workspacePath }
     var openingNotice: String? { nil }
     var unlanded: WorkspaceUnlanded { .hostStays }
+    /// A Mac has no box that could leave one.
+    func programsMayBeLeft() {}
 
     func isWorkspaceFolder(device: UInt64, inode _: UInt64) -> Bool { device == volumeDeviceIdentifier }
 

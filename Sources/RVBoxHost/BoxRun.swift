@@ -69,7 +69,8 @@ package struct BoxRunClient {
             close(fd)
             return MicroVMExit.couldNotEstablish
         }
-        let session = BoxClientSession(fd: fd, terminal: terminal, handshake: options.handshake)
+        let session = BoxClientSession(
+            fd: fd, terminal: terminal, handshake: options.handshake, project: (box.project as NSString).lastPathComponent)
         guard session.send(.request(Array(body))) else {
             report("the box holder closed the connection")
             BoxStartFailureNote.write(["the box holder closed the connection"], directory: noteDirectory)
@@ -112,7 +113,7 @@ package struct BoxRunClient {
             environment: environment,
             terminal: terminal, terminalEnvironment: terminalEnvironment, relayPorts: options.relayPorts,
             publishPorts: box.publishPorts, homeStage: box.homeStage, gatewayPort: options.gatewayPort,
-            source: options.source)
+            source: options.source, asksPorts: options.asksPorts && terminal ? true : nil)
     }
 
     private func removeHomeStage() {
@@ -260,6 +261,8 @@ final class BoxClientSession: Sendable {
     private let fd: Int32
     let terminal: Bool
     private let handshake: RunOptions.Handshake?
+    private let project: String
+    private let screen = BoxRunScreen(terminal: STDOUT_FILENO)
     private let writer = Mutex(false)
     private let finished = OneShotStatus()
 
@@ -267,8 +270,6 @@ final class BoxClientSession: Sendable {
         var started = false
         var relaying = false
         var savedTerminal: termios?
-        /// The agent's terminal modes, so stepping away turns them off.
-        var modes = BoxTerminalModes()
         /// What the holder and this run said before the agent started:
         /// the reason a start that never got going gives rv.
         var said: [String] = []
@@ -277,10 +278,11 @@ final class BoxClientSession: Sendable {
 
     private let state = Mutex(State())
 
-    init(fd: Int32, terminal: Bool, handshake: RunOptions.Handshake?) {
+    init(fd: Int32, terminal: Bool, handshake: RunOptions.Handshake?, project: String) {
         self.fd = fd
         self.terminal = terminal
         self.handshake = handshake
+        self.project = project
     }
 
     @discardableResult
@@ -318,6 +320,7 @@ final class BoxClientSession: Sendable {
     func run() async -> Int32 {
         Thread.detachNewThread { [self] in readLoop() }
         let status = await finished.wait()
+        screen.finish(.none)
         writer.withLock { closed in
             if !closed {
                 closed = true
@@ -335,7 +338,7 @@ final class BoxClientSession: Sendable {
 
     /// Reports `line` and keeps it while the agent has not started.
     private func say(_ line: String) {
-        report(line)
+        screen.say(line)
         state.withLock { state in
             guard state.started == false else { return }
             state.said.append(line)
@@ -395,18 +398,22 @@ final class BoxClientSession: Sendable {
                     beginRelaying()
                     if terminal { sendSize() }
                 case .stdout(let bytes):
-                    if terminal { state.withLock { $0.modes.feed(bytes) } }
-                    _ = writeAll(STDOUT_FILENO, bytes)
+                    if terminal { screen.show(bytes, on: STDOUT_FILENO) } else { _ = writeAll(STDOUT_FILENO, bytes) }
                 case .stderr(let bytes):
-                    _ = writeAll(STDERR_FILENO, bytes)
+                    if terminal { screen.show(bytes, on: STDERR_FILENO) } else { _ = writeAll(STDERR_FILENO, bytes) }
+                case .askPort(let port):
+                    guard terminal else {
+                        send(.portAnswer(port, .none))
+                        continue
+                    }
+                    screen.ask(port: Int(port), project: project) { [weak self] in self?.send(.portAnswer(port, $0)) }
+                case .showPage(let port):
+                    screen.showPage(port: Int(port))
                 case .exit(let status):
                     finished.signal(status)
                     return
                 case .detached:
-                    // Off the agent's alternate screen and mouse modes, so
-                    // the shell is not left under the agent's last frame.
-                    let leaving = state.withLock { $0.modes.leaving }
-                    if leaving.isEmpty == false { _ = writeAll(STDOUT_FILENO, leaving) }
+                    screen.leave()
                     restoreTerminal()
                     // Parked: this run stays up, so its rv runtime (proxy,
                     // gateway) keeps serving the agent, and ends with the
@@ -478,6 +485,8 @@ final class BoxClientSession: Sendable {
                 guard send(.stdin(chunk)) else { return }
                 continue
             }
+            // Ctrl-] ends a question and starts the detach keys.
+            if screen.typed(chunk), chunk != [BoxDetachKeys.prefix] { continue }
             let (forward, detach) = keys.feed(chunk)
             if !forward.isEmpty, !send(.stdin(forward)) { return }
             if detach {

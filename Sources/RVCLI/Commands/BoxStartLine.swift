@@ -63,6 +63,7 @@ enum BoxStartLine {
         case .linux: "micro-VM"
         case .cage: "Mac cage"
         case .mac: "macOS VM"
+        case .lighter: "lighter box"
         }
     }
 
@@ -166,6 +167,7 @@ enum BoxStartLine {
     /// `micro-VM · 2 CPUs · 2 GB`. The box helper's own defaults stand in
     /// when the launch names none.
     static func boxDetail(wall: BoxWall, cpus: Int?, memoryMiB: Int?) -> String {
+        if wall == .lighter { return "lighter box · shares this machine's kernel" }
         guard wall == .linux else { return wallWord(wall) }
         let cpus = cpus ?? 2
         let gigabytes = Double(memoryMiB ?? 2048) / 1024

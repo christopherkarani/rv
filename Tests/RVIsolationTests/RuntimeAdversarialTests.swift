@@ -672,6 +672,8 @@ private func runIsolated(
         Issue.record("contained run must establish seatbelt")
     case .microvm:
         Issue.record("must not establish a micro-VM")
+    case .agentCage:
+        Issue.record("must not establish the agent cage")
     }
     return run
 }
@@ -739,6 +741,8 @@ private func assertProbeCannotSurvive(_ tree: ContainmentTree, executable: Strin
             Issue.record("probe must establish seatbelt")
         case .microvm:
             Issue.record("must not establish a micro-VM")
+        case .agentCage:
+            Issue.record("must not establish the agent cage")
         }
     case .failure(let error):
         Issue.record("probe must run under Seatbelt, got \(error)")

@@ -42,8 +42,9 @@ struct ConnectStatusReport: Equatable, Sendable {
 
     var connection: ConsoleConnection?
     var destinations: [Destination]
-    /// Whether the forward LaunchAgent is installed; nil where launchd is not
-    /// how forwarding is scheduled (Linux: cron, which rv cannot see).
+    /// Whether the forward's LaunchAgent (macOS) or systemd timer (Linux) is
+    /// installed; nil on Linux without the timer, where cron may run it,
+    /// which rv cannot see.
     var scheduled: Bool?
 
     /// Gathers the report from `configDirectory`. With a console connection

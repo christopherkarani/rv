@@ -867,7 +867,7 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             let store = RecordingSecretStore()
             var environment = env(home: home, launchctl: launchctl)
             environment.secretKeychain = store.writer
-            environment.mcpOAuthInKeychain = true
+            environment.mcpOAuthItems = .keychain
 
             let outcome = SetupRun.uninstall(environment, purge: true)
 
@@ -886,7 +886,7 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             try writeOAuthLocks(layout, servers: ["github", "linear"])
             var environment = env(home: home, launchctl: launchctl)
             environment.secretKeychain = RecordingSecretStore(failing: ["github"]).writer
-            environment.mcpOAuthInKeychain = true
+            environment.mcpOAuthItems = .keychain
 
             let outcome = SetupRun.uninstall(environment, purge: true)
 
@@ -905,7 +905,7 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             let store = RecordingSecretStore()
             var environment = env(home: home, launchctl: launchctl)
             environment.secretKeychain = store.writer
-            environment.mcpOAuthInKeychain = true
+            environment.mcpOAuthItems = .keychain
 
             let outcome = SetupRun.uninstall(environment)
 
@@ -913,6 +913,69 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             #expect(store.deleted.withLock { $0 }.isEmpty)
             #expect(outcome.stderr.contains("1 MCP server's OAuth tokens"), "\(outcome.stderr)")
             #expect(outcome.stderr.contains("security delete-generic-password -s rv.mcp.oauth -a github"), "\(outcome.stderr)")
+        }
+    }
+
+    /// Linux keeps them in the Secret Service keyring; `.<server>.keyring`
+    /// names one. A lock file alone is a server whose tokens are a file.
+    @Test func purgeDeletesTheMCPOAuthTokensInTheKeyring() throws {
+        try withTempHome { home, layout, launchctl in
+            try writeOAuthLocks(layout, servers: ["github", "linear"])
+            try touch(layout.configDirectory + "/mcp-oauth/.github.keyring", "")
+            try touch(layout.configDirectory + "/mcp-oauth/linear.json", "{}")
+            let store = RecordingSecretStore()
+            var environment = env(home: home, launchctl: launchctl)
+            environment.secretKeychain = store.writer
+            environment.mcpOAuthItems = .keyring
+
+            let outcome = SetupRun.uninstall(environment, purge: true)
+
+            #expect(outcome.exitCode == 0, "\(outcome.stderr)")
+            #expect(store.deleted.withLock { $0 } == ["rv.mcp.oauth/github"])
+            #expect(exists(layout.configDirectory) == false)
+        }
+    }
+
+    /// A keyring rv cannot ask, or that refuses, may still hold them: the
+    /// file that names the server stays, the other servers' tokens do not.
+    @Test(arguments: [true, false])
+    func purgeNamesTheKeyringTokensItCouldNotDelete(_ reachable: Bool) throws {
+        try withTempHome { home, layout, launchctl in
+            try touch(layout.configDirectory + "/mcp-oauth/.github.keyring", "")
+            try touch(layout.configDirectory + "/mcp-oauth/linear.json", "{}")
+            let store = RecordingSecretStore(failing: ["github"])
+            var environment = env(home: home, launchctl: launchctl)
+            environment.secretKeychain = store.writer
+            environment.mcpOAuthItems = .keyring
+            environment.mcpOAuthItemsReachable = { reachable }
+
+            let outcome = SetupRun.uninstall(environment, purge: true)
+
+            #expect(outcome.exitCode != 0)
+            #expect(store.deleted.withLock { $0 } == (reachable ? ["rv.mcp.oauth/github"] : []))
+            #expect(outcome.stderr.contains(
+                "could not delete 1 MCP server's OAuth tokens rv stored in the Secret Service keyring"), "\(outcome.stderr)")
+            #expect(outcome.stderr.contains("secret-tool clear service rv.mcp.oauth account github"), "\(outcome.stderr)")
+            #expect(exists(layout.configDirectory + "/mcp-oauth/.github.keyring"))
+            #expect(exists(layout.configDirectory + "/mcp-oauth/linear.json") == false)
+        }
+    }
+
+    /// `mcp-oauth` as a link: purge does not empty the folder it points at.
+    @Test func purgeDoesNotFollowALinkedOAuthFolder() throws {
+        try withTempHome { home, layout, launchctl in
+            let elsewhere = home.appendingPathComponent("elsewhere").path
+            try touch(elsewhere + "/.github.keyring", "")
+            try touch(elsewhere + "/notes.txt", "mine")
+            try touch(layout.configDirectory + "/mcp.json", "{}")
+            try FileManager.default.createSymbolicLink(
+                atPath: layout.configDirectory + "/mcp-oauth", withDestinationPath: elsewhere)
+            var environment = env(home: home, launchctl: launchctl)
+            environment.secretKeychain = RecordingSecretStore(failing: ["github"]).writer
+            environment.mcpOAuthItems = .keyring
+
+            #expect(SetupRun.uninstall(environment, purge: true).exitCode != 0)
+            #expect(exists(elsewhere + "/notes.txt"))
         }
     }
 

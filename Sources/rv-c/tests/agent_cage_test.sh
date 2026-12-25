@@ -50,7 +50,7 @@ HOST_PORT="$(cat "$WORK/host.port")"
 READS=()
 for path in /usr /bin /sbin /lib /lib64 /etc /proc "$OUT"; do READS+=(--read "$path"); done
 BASE=(--confine 4 "${READS[@]}" --write "$WORK/project" --write "$WORK/agent-home" --write /dev/null)
-AGENT=("${BASE[@]}" --device /dev/ptmx --device /dev/pts --tcp "$PROXY_PORT" --listen loopback)
+AGENT=("${BASE[@]}" --device /dev/ptmx --device /dev/pts/ptmx --device /dev/tty --terminal own --tcp "$PROXY_PORT" --listen loopback)
 
 failures=0
 passes=0
@@ -143,6 +143,8 @@ expect signal-outside-refused-by-connector "$EPERM" judged signal "$OUTSIDE_PID"
 expect signal-everyone-refused-by-connector "$EPERM" judged signal-everyone
 expect signal-shared-group-refused-by-connector "$EPERM" judged signal-group
 expect signal-own-group-by-connector 0 judged setpgid-group
+expect owner-signal-outside-refused-by-connector "$EPERM" judged owner-signal "$OUTSIDE_PID"
+expect owner-signal-own-by-connector 0 judged owner-signal-own
 expect signal-child-by-connector 0 judged signal-child
 expect signal-orphan-by-connector 0 judged signal-orphan
 expect pidfd-signal-outside-refused-by-connector "$EPERM" judged pidfd-signal "$OUTSIDE_PID"
@@ -168,6 +170,135 @@ if [[ "$ABI" -ge 6 ]]; then
 fi
 expect signals-needs-listen 125 "$HELPER" "${BASE[@]}" --tcp "$PROXY_PORT" --signals connector -- "$PROBE" agent_cage_probe write "$WORK/project/no"
 
+# More than one port of rv's (its proxy and a box's secrets gateway), each
+# named, and no other.
+two_ports() { "$HELPER" "${AGENT[@]}" --tcp "$HOST_PORT" -- "$PROBE" agent_cage_probe "$@"; }
+expect connect-proxy-of-two 0 two_ports connect "$PROXY_PORT"
+expect connect-second-port 0 two_ports connect "$HOST_PORT"
+expect same-port-twice-refused 125 "$HELPER" "${AGENT[@]}" --tcp "$PROXY_PORT" -- "$PROBE" agent_cage_probe write "$WORK/project/no"
+expect five-ports-refused 125 "$HELPER" "${AGENT[@]}" --tcp 1 --tcp 2 --tcp 3 --tcp 4 -- "$PROBE" agent_cage_probe write "$WORK/project/no"
+expect mcp-second-port-refused 125 "$HELPER" "${BASE[@]}" --tcp "$PROXY_PORT" --tcp "$HOST_PORT" -- "$PROBE" agent_cage_probe write "$WORK/project/no"
+
+# A box (--box): rv reads the nonce once when the cage is in force and
+# once more when no process of it is left, whatever the agent started.
+NONCE=1f2e3d4c
+box() { # HOW WORDS... : what rv heard is in $WORK/told
+  local how="$1"; shift
+  "$PROBE" box "$how" "$WORK/told" "$HELPER" "${AGENT[@]}" --box "$NONCE" -- "$PROBE" agent_cage_probe "$@"
+}
+told() { # NAME WANT : what rv heard
+  if [[ "$(cat "$WORK/told")" == "$2" ]]; then
+    passes=$((passes + 1))
+  else
+    printf "FAIL agent cage %s: rv heard '%s', want '%s'\n" "$1" "$(cat "$WORK/told")" "$2" >&2
+    failures=$((failures + 1))
+  fi
+}
+gone() { # NAME PIDFILE : the process left behind is no more
+  local pid; pid="$(cat "$2" 2>/dev/null || echo none)"
+  if [[ "$pid" != none && ! -d "/proc/$pid" ]]; then
+    passes=$((passes + 1))
+  else
+    printf "FAIL agent cage %s: process %s outlived the box\n" "$1" "$pid" >&2
+    failures=$((failures + 1))
+  fi
+}
+SIGKILLED=137
+expect box-no-descriptors 0 box wait no-descriptors
+told box-says-it-is-over "$NONCE$NONCE"
+expect box-left-behind 7 box wait leave "$WORK/project/left.pid"
+told box-left-behind-told "$NONCE$NONCE"
+gone box-left-behind-ended "$WORK/project/left.pid"
+expect box-hopping 7 box wait hop "$WORK/project/hop.pid"
+told box-hopping-told "$NONCE$NONCE"
+expect box-ended-by-rv "$SIGKILLED" box "term=$WORK/project/term.pid" stay "$WORK/project/term.pid"
+told box-ended-by-rv-told "$NONCE$NONCE"
+expect box-hung-up "$SIGKILLED" box "hup=$WORK/project/hup.pid" stay "$WORK/project/hup.pid"
+told box-hung-up-told "$NONCE$NONCE"
+expect box-without-rv "$SIGKILLED" box "gone=$WORK/project/gone.pid" stay "$WORK/project/gone.pid"
+told box-without-rv-told "$NONCE"
+gone box-ended-by-rv-gone "$WORK/project/term.pid"
+gone box-hung-up-gone "$WORK/project/hup.pid"
+gone box-without-rv-gone "$WORK/project/gone.pid"
+# A hopping process has no pid to look up: none of the probe's may be left.
+left=0
+for exe in /proc/[0-9]*/exe; do
+  [[ "$(readlink "$exe" 2>/dev/null)" == "$PROBE" ]] || continue
+  tr '\0' '\n' <"${exe%/exe}/cmdline" 2>/dev/null | grep -qxE 'leave|hop|stay' && left=$((left + 1))
+done
+expect box-leaves-nothing 0 test "$left" == 0
+# Parts of the kernel a box does without: EPERM whatever the kernel itself
+# would say, and ENOSYS for clone3, after which libraries use clone.
+EPERM=1
+ENOSYS=38
+for part in unshare-user unshare-net unshare-time clone-user setns bpf perf userfaultfd add-key request-key keyctl \
+  log fanotify limits; do
+  expect "box-kernel-$part" "$EPERM" box wait kernel "$part"
+done
+for part in clone3 shm sem msg mq; do
+  expect "box-kernel-$part" "$ENOSYS" box wait kernel "$part"
+done
+if [[ "$(uname -m)" == x86_64 ]]; then
+  expect box-kernel-old-times "$ENOSYS" box wait kernel old-times
+fi
+expect box-own-limits 0 box wait own-limits x
+expect box-threads-and-children 0 box wait threads x
+
+# What Landlock covers on no kernel: the modes, times, owners and
+# attributes of files, and watching a folder. The connector carries the
+# calls out in the box's own folders, and nowhere else.
+is_mode() { # NAME PATH MODE
+  expect "$1" 0 test "$(stat -c %a "$2")" == "$3"
+}
+EOPNOTSUPP=95
+SECRET="$WORK/outside/secret"
+OWN="$WORK/project/own"
+TOOL="$OUT/agent-cage-tool"
+touch "$OWN" "$TOOL"
+chmod 600 "$SECRET" "$OWN" "$TOOL"
+chmod 700 "$WORK/outside"
+touch -d @1000 "$SECRET" "$TOOL"
+ln -s "$SECRET" "$WORK/project/way-out"
+ln -s own "$WORK/project/way-in"
+ln -s "$WORK/outside" "$WORK/project/folder-out"
+expect box-mode-inside 0 box wait mode "$OWN"
+is_mode box-mode-inside-set "$OWN" 640
+chmod 600 "$OWN"
+expect box-mode-through-link 0 box wait mode-one "$WORK/project/way-in"
+is_mode box-mode-through-link-set "$OWN" 640
+expect box-mode-open 0 box wait mode-open "$OWN"
+expect box-mode-errors 0 box wait mode-missing "$WORK/project/missing"
+expect box-mode-outside "$EACCES" box wait mode "$SECRET"
+expect box-mode-link-out "$EACCES" box wait mode-one "$WORK/project/way-out"
+expect box-mode-folder-link-out "$EACCES" box wait mode-one "$WORK/project/folder-out/secret"
+expect box-mode-dots-out "$EACCES" box wait mode-one "$WORK/project/../outside/secret"
+expect box-mode-folder-outside "$EACCES" box wait mode-one "$WORK/outside"
+expect box-mode-neighbour-outside "$EACCES" box wait mode-one "$WORK"
+expect box-mode-of-a-tool "$EACCES" box wait mode-open "$TOOL"
+printf -v FLIP "%s/%0$((${#SECRET} - ${#WORK} - 9))d" "$WORK/project" 0
+touch "$FLIP"
+chmod 600 "$FLIP"
+expect box-mode-flip 0 box wait mode-flip "$SECRET" "$FLIP"
+is_mode box-mode-flip-reached-inside "$FLIP" 640
+expect box-times-inside 0 box wait times "$OWN"
+expect box-times-open 0 box wait times-open "$OWN"
+expect box-times-outside "$EACCES" box wait times "$SECRET"
+expect box-times-of-a-tool "$EACCES" box wait times-open "$TOOL"
+expect box-watch-inside 0 box wait watch "$WORK/project"
+expect box-watch-system 0 box wait watch-only /etc
+expect box-watch-outside "$EACCES" box wait watch-only "$WORK/outside"
+expect box-owner-as-it-is 0 box wait owner "$OWN" "$(id -g)"
+expect box-owner-other "$EPERM" box wait owner "$OWN" 12345
+expect box-attribute "$EOPNOTSUPP" box wait attribute "$OWN"
+is_mode box-outside-as-it-was "$SECRET" 600
+is_mode box-outside-folder-as-it-was "$WORK/outside" 700
+is_mode box-tool-as-it-was "$TOOL" 600
+expect box-outside-times 0 test "$(stat -c %Y "$SECRET") $(stat -c %Y "$TOOL")" == "1000 1000"
+rm -f "$TOOL"
+expect box-needs-listen 125 "$PROBE" box wait "$WORK/told" "$HELPER" "${BASE[@]}" --tcp "$PROXY_PORT" --box "$NONCE" -- "$PROBE" agent_cage_probe write "$WORK/project/no"
+expect box-nonce-is-plain 125 "$PROBE" box wait "$WORK/told" "$HELPER" "${AGENT[@]}" --box "a b" -- "$PROBE" agent_cage_probe write "$WORK/project/no"
+expect box-needs-its-watcher 125 "$HELPER" "${AGENT[@]}" --box "$NONCE" -- "$PROBE" agent_cage_probe write "$WORK/project/no"
+
 # The MCP server cage is unchanged: no listening, no other port.
 expect mcp-serve-refused "$EACCES" mcp serve 127.0.0.1
 expect mcp-connect-host-port-refused "$EACCES" mcp connect "$HOST_PORT"
@@ -176,6 +307,19 @@ expect mcp-connect-proxy 0 mcp connect "$PROXY_PORT"
 # Terminals: from ABI 5 Landlock handles device ioctl, and only --device
 # paths carry it.
 expect pty-with-device 0 agent pty
+expect pty-child 0 agent pty-child
+expect pty-library 0 agent pty-library
+# The user's other terminals: who opens one reads what is typed in it.
+"$PROBE" terminal "$WORK/terminal" </dev/null >/dev/null 2>&1 &
+OUTSIDE_PIDS+=("$!")
+for _ in $(seq 1 100); do [[ -s "$WORK/terminal" ]] && break; sleep 0.05; done
+OTHER_TERMINAL="$(cat "$WORK/terminal")"
+expect terminal-uncaged 0 "$PROBE" terminal-open "$OTHER_TERMINAL"
+expect terminal-outside-refused "$EACCES" agent terminal-open "$OTHER_TERMINAL"
+expect box-terminal-outside-refused "$EACCES" box wait terminal-open "$OTHER_TERMINAL"
+expect box-pty-child 0 box wait pty-child
+expect own-terminal 0 "$PROBE" terminal-run "$HELPER" "${AGENT[@]}" -- "$PROBE" agent_cage_probe own-terminal
+expect terminal-own-only 125 "$HELPER" "${BASE[@]}" --terminal other -- "$PROBE" agent_cage_probe write "$WORK/project/no"
 if [[ "$ABI" -ge 5 ]]; then
   pty_status=0
   mcp pty 2>/dev/null </dev/null || pty_status=$?

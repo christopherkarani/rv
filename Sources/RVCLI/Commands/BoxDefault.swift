@@ -156,7 +156,11 @@ enum BoxDefaultText {
 enum BoxDefaultFlow {
     static let platformSupportsBoxes = BoxHost.here == .mac
 
-    static func run(_ request: BoxDefaultRequest, supportsBoxes: Bool = platformSupportsBoxes) async throws {
+    /// `agentsBoxed`: whether this computer boxes agents at all.
+    static func run(
+        _ request: BoxDefaultRequest, supportsBoxes: Bool = platformSupportsBoxes,
+        agentsBoxed: Bool = BoxRun.isOpen(.agents)
+    ) async throws {
         let home = try CommandContext.requireHome(command: "box default")
         let current = BoxDefaultSetting.isOn(home: home)
         switch request {
@@ -164,7 +168,7 @@ enum BoxDefaultFlow {
             write(BoxDefaultText.status(on: current, supported: supportsBoxes))
         case .turn(let on):
             if on, supportsBoxes == false {
-                try refuse(BoxRun.isOpen(.agents) ? BoxDefaultText.macOnly : BoxPlan.linuxHostRefusal)
+                try refuse(agentsBoxed ? BoxDefaultText.macOnly : BoxPlan.linuxHostRefusal)
             }
             if current == on {
                 write(BoxDefaultText.already(on: on))
@@ -215,6 +219,10 @@ enum BoxPresentation: Equatable, Sendable {
     /// `summary` (nil with `--verbose` off the front door) makes it the
     /// one start line (`BoxStartLine`) instead.
     case frontDoor(firstStart: Bool, summary: BoxStartSummary? = nil)
+
+    var isFrontDoor: Bool {
+        if case .frontDoor = self { true } else { false }
+    }
 }
 
 extension BoxLaunch {

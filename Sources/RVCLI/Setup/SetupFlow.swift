@@ -227,7 +227,12 @@ extension SetupEnvironment {
 #endif
         setup.secretKeychain = .live
 #if os(macOS)
-        setup.mcpOAuthInKeychain = true
+        setup.mcpOAuthItems = .keychain
+#else
+        setup.mcpOAuthItems = .keyring
+        setup.mcpOAuthItemsReachable = {
+            if case .available = SecretServiceTool.availability() { true } else { false }
+        }
 #endif
         setup.resolveInterpreter = { AdapterRuntime.chooseRunnable($0, pathEntries: pathEntries) }
         setup.judgeBundleInstalled = { JudgeRuntime.selectsBundle(home: $0) }

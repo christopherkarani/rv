@@ -27,6 +27,8 @@ struct WorkspacePublishRejection: Equatable, Sendable {
         case changedInProject
         /// The folder at the project's path is not the one the box opened.
         case projectMoved
+        /// rv could not end every program of the box.
+        case programsLeft
     }
 
     var relative: String
@@ -77,6 +79,8 @@ extension WorkspacePublishRejection.Reason {
             "changed in the box and in the project while the box was open"
         case .projectMoved:
             "is no longer the folder the box was opened from"
+        case .programsLeft:
+            "may still be written by a program of the box that rv could not end"
         }
     }
 }

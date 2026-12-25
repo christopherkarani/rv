@@ -17,6 +17,7 @@ final class BoxSession: Sendable {
     let id: Int
     let terminal: Bool
     let input: AsyncStream<Data>
+    private let startedAt = ContinuousClock.now
     private let command: [String]
     /// The agent's output counts as the box being busy (``BoxRest``).
     private let activity: BoxActivity?
@@ -33,8 +34,10 @@ final class BoxSession: Sendable {
         var modesAtDetach: BoxTerminalModes?
         /// Runs that stepped away from this session and stay up for it.
         var parked: [BoxConnection] = []
-        /// Its terminal sent something.
-        var typed = false
+        /// When its terminal last sent something.
+        var typedAt: ContinuousClock.Instant?
+        /// Its run can put a port question to the person.
+        var asksPorts = false
         /// The detach keys came before the guest command was up.
         var detachAsked = false
     }
@@ -58,7 +61,7 @@ final class BoxSession: Sendable {
 
     /// Quiet, it waits on the person at its terminal (``BoxRest``).
     var waitsForPerson: Bool {
-        BoxRest.waitsForPerson(terminal: terminal, typed: state.withLock { $0.typed }, command: command)
+        BoxRest.waitsForPerson(terminal: terminal, typed: state.withLock { $0.typedAt != nil }, command: command)
     }
 
     /// Guest output: to the attached run, else into the backlog. Sent
@@ -77,9 +80,10 @@ final class BoxSession: Sendable {
         }
     }
 
-    func attach(_ connection: BoxConnection) {
+    func attach(_ connection: BoxConnection, asksPorts: Bool) {
         state.withLock { state in
             state.connection = connection
+            state.asksPorts = asksPorts
             // Coming back: the agent's modes as it left them, before
             // what it drew meanwhile and its repaint.
             let restoring = state.modesAtDetach.map(\.restoring) ?? []
@@ -103,8 +107,21 @@ final class BoxSession: Sendable {
         state.withLock { $0.connection }?.note(line)
     }
 
+    /// When the person last typed at its terminal, for a running agent whose
+    /// attached run can ask them something; nil for any other.
+    var canAskSince: ContinuousClock.Instant? {
+        state.withLock { state in
+            guard terminal, state.asksPorts, state.connection != nil, state.process != nil else { return nil }
+            return state.typedAt ?? startedAt
+        }
+    }
+
+    func askPort(_ port: UInt16) -> Bool {
+        state.withLock { $0.connection }?.send(.askPort(port)) ?? false
+    }
+
     func yieldInput(_ data: Data) {
-        state.withLock { $0.typed = true }
+        state.withLock { $0.typedAt = .now }
         inputContinuation.yield(data)
     }
 
@@ -127,6 +144,12 @@ final class BoxSession: Sendable {
         }
         guard terminal, let process, columns > 0, rows > 0 else { return }
         try? await process.resize(columns: columns, rows: rows)
+    }
+
+    /// What a full-screen agent had on its screen is gone after a question:
+    /// it draws again. Any other's screen came back by itself.
+    func redrawAfterQuestion() async {
+        if state.withLock({ $0.modes.alternate }) { await redraw() }
     }
 
     /// A reattached TUI repaints on SIGWINCH, which only a size change
