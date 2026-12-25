@@ -24,6 +24,8 @@ struct PrintedWordsTests {
         "git branch $(date +%F)", "git branch $(cat name)", "cat $(echo $x)", "cat $(echo a | tr a b)",
         "cat $(printf '%d' 3)", "cat $(echo -e hi)", "cat $(echo hi > f)", "cat a$(echo b c)", "cat $x$(echo b)",
         "cat $(echo)",
+        // bash prints the two characters, dash a line break.
+        #"cat $(echo 'a\nb')"#,
         "echo $(echo a)",
     ])
     func leftAsWritten(command: String) {

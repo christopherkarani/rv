@@ -34,6 +34,7 @@ struct WrappedTextTests {
         ##"git commit -m "fix #12 and 'quotes'""##,
         "cat > a.sh <<'E'\necho hi\nE\ncat a.sh | sh",
         "cat > a.md <<'E'\ngit reset --hard\nE\ncat a.md | wc -l",
+        "cat > a.sh <<'E'\ngit reset --hard\nE\ncat a.sh && bash --version",
         "git branch `printf %s topic`",
     ])
     func runs(_ command: String) throws {

@@ -46,7 +46,7 @@ enum WrappedText {
     /// on its own, and whether a wrapper runs it in another folder. A
     /// wrapper rv cannot read stops the written command already.
     static func run(by command: String) -> (text: String, movesFolder: Bool)? {
-        guard needsReading(command) else { return nil }
+        guard needsReading(command) else { return nil } // mutate:skip: a shortcut, the unwrapped text is checked below
         let outcome = ShellPipeline.unwrap(
             command, workingDirectory: nil, budget: .default, depth: 0, layers: [], splitChains: false)
         guard case .complete(let unwrapped) = outcome, unwrapped.layers.isEmpty == false,

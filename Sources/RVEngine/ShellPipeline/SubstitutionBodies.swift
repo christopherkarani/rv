@@ -31,7 +31,7 @@ extension ShellPipeline {
     /// The bodies the parse found, and whether they are all of them.
     static func readableBodies(of command: String) -> (bodies: [String], areAll: Bool) {
         let holdsBody = mayHoldBody(Array(command.utf8))
-        guard holdsBody || WrappedText.mayHold(command) else { return ([], true) }
+        guard holdsBody || WrappedText.mayHold(command) else { return ([], true) } // mutate:skip: a shortcut, the walk finds nothing either
         let command = closingEmptyHeredocs(command)
         let utf8 = Array(command.utf8)
         let parse = ShellSyntax.parse(command)
