@@ -4,7 +4,7 @@
 #   Scripts/firecracker-box-e2e.sh [--commands | --box-commands] [--cache DIR]
 #
 # Builds what rv installs, as a release does (rv-microvm, rv-isolation-exec, rv-guest-init.cpio)
-# and the files a release holds (image/build-linux.sh), then runs
+# and gets the image and kernel rv downloads (image/build-linux.sh), then runs
 # firecracker-box-proof.py: from an empty home it prepares a box, starts it
 # again and again, and checks what came in, what came out, what the agent
 # cannot reach and what is left when it ends.
@@ -69,8 +69,15 @@ mkdir "$RUN/bin"
 
 # The image needs the network and the disk, the build the processors.
 {
-  "$ROOT/Scripts/build-erofs-utils.sh" "$RUN/erofs"
-  "$IMAGE/build-linux.sh" --arch "$(uname -m)" --fast --cache "$CACHE" --tools "$RUN/erofs" "$RUN/image"
+  # The published files, once agent-image.json pins them. Before that, ones
+  # made the same way.
+  if python3 -I -c 'import json, sys; sys.exit(sys.argv[2] not in json.load(open(sys.argv[1])).get("linux", {}))' \
+    "$IMAGE/agent-image.json" "$(uname -m)"; then
+    "$IMAGE/build-linux.sh" --published --cache "$CACHE" "$RUN/image"
+  else
+    "$ROOT/Scripts/build-erofs-utils.sh" "$RUN/erofs"
+    "$IMAGE/build-linux.sh" --fast --cache "$CACHE" --tools "$RUN/erofs" "$RUN/image"
+  fi
 } > "$RUN/image.log" 2>&1 &
 image=$!
 cd "$ROOT"
