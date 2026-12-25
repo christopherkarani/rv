@@ -202,7 +202,8 @@ they do to which path. The rules are in `rules/folders.rs`:
 | `/`, the home folder, system folders, disks | stops | system files and disks stop |
 | Settings in the home folder: `~/.zshrc`, `~/.ssh` | stops | stops |
 | Anywhere else outside the project | `rm -rf` stops; a move runs only from one folder in the home folder to another | runs |
-| Only a variable says where: `rm -rf "$X"` | stops | runs |
+| Below `~/.cache`, `~/Library/Caches` and Xcode's `DerivedData` | runs | runs |
+| Only a variable says where: `rm -rf "$X"` | runs; `"$X/"` and `"$X"/*` stop, for they are `/` when X is empty | runs |
 | On another computer or in a container | `rm -rf` stops, but for its temporary folder | system and home folders stop |
 
 One file outside the project may go: rv keeps a copy first. That is also why
@@ -574,8 +575,14 @@ row wants. 96 are settled, each with its reason. None of 649 ordinary commands i
 stopped.
 
 **A private set of 1,179 recorded agent commands**, never copied into the repo:
-16 stop. 70 had a part rv could not read, and that alone stopped none of them.
+14 stop. 70 had a part rv could not read, and that alone stopped none of them.
 Judging took 0.06 ms for the median command and 1.0 ms for the slowest.
+
+**Beside the Swift rv** of the main branch, 2,513 commands: the recorded ones and
+the lists in `rv-guard/tests`. Both give the same answer to 2,253. The Swift one
+stops 229 that this one runs, nearly all of them words about harm, temporary
+folders, and programs it could not read. This one stops 31 that the Swift one
+runs, such as `sudo cp x /etc/x` and `echo --hard | xargs git reset`.
 
 **Key swap, end to end, against a local HTTPS server.** curl, Python, Node and
 `git ls-remote` work unchanged, and so do Python requests and a Go program on
@@ -585,23 +592,26 @@ impostor site gets nothing. Another site sees only the stand-in.
 **Key store.** Put, replace, read and forget work against a real GNOME Keyring.
 Opening the sealed file takes 1.1 to 1.2 seconds, on purpose.
 
-**Mac.** The whole workspace type-checks for Apple Silicon from Linux, and the
-guard links into a 3.0 MB Mac program.
+**Mac.** On one Apple Silicon Mac: built in 2 minutes, 9.8 MB. The hook answers in
+8.1 ms from start to end, 10.1 ms at the slowest. Claude Code itself asked it in a
+practice project: a delete came back with `rv undo`, and `git reset --hard`
+stopped.
 
 **Copies.** 20,000 small files take 0.35 s without cloning. `git status` on this
 repository takes 73 ms.
 
 ### What is not proven yet
 
-None of this could be tried here:
+None of this has been tried:
 
-- anything on a real Mac: the time to start a signed program, Keychain prompts,
-  what Go programs and Apple's own `curl` trust, APFS clones;
+- on a real Mac: a signed program, Keychain prompts, and what Go programs and
+  Apple's own `curl` trust;
 - a box that rv itself started. On a Mac
   `python3 rust/release/mac-check/check.py` starts some and checks each promise
   of section 8. Signing in, and a computer that sleeps, stay for a person;
-- a real agent calling the hook, as opposed to its recorded requests, and
-  whether each agent treats the exit code 2 of a missing rv as a stop;
+- a real agent other than Claude Code calling the hook, as opposed to its
+  recorded requests, and whether each agent treats the exit code 2 of a missing
+  rv as a stop;
 - real APIs, as opposed to a local server.
 
 ## 16. Risks, worst first
