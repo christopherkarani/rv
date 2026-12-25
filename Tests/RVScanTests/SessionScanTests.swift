@@ -56,7 +56,7 @@ import RVDomain
     #expect(labels.contains("setupNudge") == false)
     #expect(labels.contains("setup_nudge") == false)
     #expect(labels.contains("eventHosts") == false)
-    #expect(labels == ["findings", "warnings", "filesScanned", "eventsExtracted"])
+    #expect(labels == ["findings", "warnings", "filesScanned", "olderFilesSkipped", "eventsExtracted"])
 }
 
 @Test func sessionScanResult_carriesReportAndEventHosts() {

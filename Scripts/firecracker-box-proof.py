@@ -14,6 +14,7 @@ removes it; stops no program it did not start.
 """
 
 import argparse
+import contextlib
 import fcntl
 import getpass
 import hashlib
@@ -819,7 +820,9 @@ def main():
         return 1 if prove(proof, CHECKS, (prepared, first_start), options.only) else 0
     finally:
         for line in processes(str(proof.root)):
-            os.kill(int(line.split()[0]), signal.SIGKILL)
+            # Or it has ended by now.
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(line.split()[0]), signal.SIGKILL)
         shutil.rmtree(folder, ignore_errors=True)
 
 

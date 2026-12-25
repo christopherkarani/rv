@@ -21,7 +21,7 @@ extension SecretPathGuard {
     /// Commands that only read their file operands and print to stdout.
     /// Never one with an output-file operand or option (`sort -o`, `uniq
     /// in out`, `file -C`).
-    private static let logReaders: Set<String> = [
+    static let logReaders: Set<String> = [
         "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "jq", "cut",
         "shasum", "sha256sum", "md5", "md5sum", "stat", "ls",
     ]
@@ -39,7 +39,10 @@ extension SecretPathGuard {
         var blanked = view
         for segment in segments {
             let words = ShellPipeline.tokenize(segment)
-            guard let head = words.first, head.wasQuoted == false, logReaders.contains(head.lexeme),
+            guard let head = words.first, head.wasQuoted == false, logReaders.contains(head.lexeme) else { continue }
+            // Most reads name no rv log: asked before the scans of the whole view.
+            let named = words.dropFirst().map(\.lexeme).filter { $0.contains(".config/rv") }
+            guard named.isEmpty == false, named.allSatisfy(isReadableRVLog),
                   segment.replacingOccurrences(of: "2>/dev/null", with: "").replacingOccurrences(of: "2>&1", with: "")
                       .contains(where: { "`()<>".contains($0) }) == false,
                   let range = boundedRange(of: segment, in: blanked),
@@ -53,8 +56,6 @@ extension SecretPathGuard {
                 word.lexeme.hasPrefix("-L") || word.lexeme.hasPrefix("--library-path")
                     || word.lexeme.contains("import") || word.lexeme.contains("include")
             }) { continue }
-            let named = words.dropFirst().map(\.lexeme).filter { $0.contains(".config/rv") }
-            guard named.isEmpty == false, named.allSatisfy(isReadableRVLog) else { continue }
             var inSegment = String(blanked[range])
             for word in named {
                 guard let found = boundedRange(of: word, in: inSegment) else { continue }

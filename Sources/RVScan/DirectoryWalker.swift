@@ -23,20 +23,34 @@ public struct DirectoryWalkResult: Sendable, Equatable {
     public var filesVisited: Int
     public var bytesAccounted: Int64
     public var skippedOversize: Int
+    /// `stale` files, newest first. Counted in `filesVisited`.
+    public var staleURLs: [URL]
 
     public init(
         fileURLs: [URL] = [],
         warnings: [ScanWarning] = [],
         filesVisited: Int = 0,
         bytesAccounted: Int64 = 0,
-        skippedOversize: Int = 0
+        skippedOversize: Int = 0,
+        staleURLs: [URL] = []
     ) {
         self.fileURLs = fileURLs
         self.warnings = warnings
         self.filesVisited = filesVisited
         self.bytesAccounted = bytesAccounted
         self.skippedOversize = skippedOversize
+        self.staleURLs = staleURLs
     }
+}
+
+/// What the caller of a walk will do with a file.
+public enum WalkedFileUse: Sendable, Equatable {
+    /// Read it: listed in `fileURLs`, and its bytes count toward the cap.
+    case read
+    /// Leave it unread because it is too old: listed in `staleURLs`.
+    case stale
+    /// Not a file the caller reads. Counted in `filesVisited`, nothing more.
+    case ignored
 }
 
 /// Walks a tree under `ScanBounds`, emitting structured cap warnings.
@@ -47,7 +61,13 @@ public struct DirectoryWalker: Sendable {
         self.bounds = bounds
     }
 
-    public func walk(at root: URL, fileManager: FileManager = .default) throws -> DirectoryWalkResult {
+    /// `use` gets each file within the size cap and its modification time.
+    /// When the files to read hold more than `maxTotalBytes`, the newest are kept.
+    public func walk(
+        at root: URL,
+        fileManager: FileManager = .default,
+        use: (URL, Date?) -> WalkedFileUse = { _, _ in .read }
+    ) throws -> DirectoryWalkResult {
         let root = root.standardizedFileURL
         var isDirectory: ObjCBool = false
         guard fileManager.fileExists(atPath: root.path, isDirectory: &isDirectory),
@@ -56,14 +76,13 @@ public struct DirectoryWalker: Sendable {
             throw DirectoryWalkError.listingFailed(root.path)
         }
 
-        var fileURLs: [URL] = []
+        var files: [WalkedFile] = []
+        var stale: [WalkedFile] = []
         var warnings: [ScanWarning] = []
-        var bytesAccounted: Int64 = 0
         var filesVisited = 0
         var skippedOversize = 0
         var stopped = false
         var depthWarned = false
-        var bytesWarned = false
         var filesWarned = false
         var fileSizeWarned = false
 
@@ -72,6 +91,7 @@ public struct DirectoryWalker: Sendable {
             .isDirectoryKey,
             .fileSizeKey,
             .isSymbolicLinkKey,
+            .contentModificationDateKey,
         ]
         let resourceKeys = Array(keys)
 
@@ -184,32 +204,66 @@ public struct DirectoryWalker: Sendable {
                     continue
                 }
 
-                if bytesAccounted + size > bounds.maxTotalBytes {
-                    if bytesWarned == false {
-                        warnings.append(
-                            ScanWarning(
-                                code: "cap.bytes",
-                                message: "Stopped after \(bounds.maxTotalBytes) total bytes"
-                            )
-                        )
-                        bytesWarned = true
-                    }
-                    stopped = true
-                    break
-                }
-
-                fileURLs.append(item.standardizedFileURL)
+                let file = WalkedFile(
+                    url: item.standardizedFileURL,
+                    size: size,
+                    modified: values.contentModificationDate
+                )
                 filesVisited += 1
-                bytesAccounted += size
+                switch use(file.url, file.modified) {
+                case .read: files.append(file)
+                case .stale: stale.append(file)
+                case .ignored: break
+                }
             }
         }
 
+        let kept = newestWithinByteCap(files)
+        if kept.count < files.count {
+            warnings.append(
+                ScanWarning(
+                    code: "cap.bytes",
+                    message: "Stopped after \(bounds.maxTotalBytes) total bytes"
+                )
+            )
+            filesVisited -= files.count - kept.count
+        }
+
         return DirectoryWalkResult(
-            fileURLs: fileURLs,
+            fileURLs: kept.map(\.url),
             warnings: warnings,
             filesVisited: filesVisited,
-            bytesAccounted: bytesAccounted,
-            skippedOversize: skippedOversize
+            bytesAccounted: kept.reduce(0) { $0 + $1.size },
+            skippedOversize: skippedOversize,
+            staleURLs: newestFirst(stale).map { stale[$0].url }
         )
     }
+
+    /// The newest files that fit the byte cap, still in walk order.
+    private func newestWithinByteCap(_ files: [WalkedFile]) -> [WalkedFile] {
+        guard files.reduce(0, { $0 + $1.size }) > bounds.maxTotalBytes else { return files }
+        var kept: [Int] = []
+        var bytes: Int64 = 0
+        for index in newestFirst(files) {
+            bytes += files[index].size
+            guard bytes <= bounds.maxTotalBytes else { break }
+            kept.append(index)
+        }
+        return kept.sorted().map { files[$0] }
+    }
+
+    /// Indices by modification time, then walk order. No time counts as newest.
+    private func newestFirst(_ files: [WalkedFile]) -> [Int] {
+        files.indices.sorted { lhs, rhs in
+            let left = files[lhs].modified ?? .distantFuture
+            let right = files[rhs].modified ?? .distantFuture
+            return left == right ? lhs < rhs : left > right
+        }
+    }
+}
+
+private struct WalkedFile {
+    var url: URL
+    var size: Int64
+    var modified: Date?
 }

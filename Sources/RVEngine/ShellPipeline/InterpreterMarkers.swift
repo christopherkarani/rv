@@ -30,9 +30,10 @@ func containsAnyWord(_ code: String, _ words: [String]) -> Bool {
 }
 
 /// Whether `code` has a match for `pattern`. Every caller asks "is this
-/// program suspect?", so a pattern that does not compile matches.
+/// program suspect?", so a pattern that does not compile matches. `pattern`
+/// is compiled once and kept, so it holds no text from the command.
 func matches(_ code: String, pattern: String) -> Bool {
-    EngineRegex(pattern).isMatched(in: code, whenBroken: true)
+    EngineRegex.fixed(pattern).isMatched(in: code, whenBroken: true)
 }
 
 // MARK: python

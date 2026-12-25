@@ -215,9 +215,13 @@ right processor, that the startup programs need no libraries, and that
 The `agent-image` workflow makes the kernel and image files with
 `Packages/rv-microvm/image/build-linux.sh`, from the image digest already
 pinned, and publishes them as the GitHub release `agent-image-<version>`. It
-is started by hand and never replaces a release. Until one is pinned, an image
-built here can be installed with `rv-microvm prepare --image <reference>
---load <folder>`. Once it is pinned, `--load` takes only the same bytes.
+is started by hand and never replaces a release. The agent image is pinned
+since `2026.12.2`; the Swift add-on is not published for Linux yet. Until one
+is pinned, an image built here can be installed with `rv-microvm prepare
+--image <reference> --load <folder>`. Once it is pinned, `--load` takes only
+the same bytes, and `build-linux.sh --published` fetches those. CI starts its
+boxes from them. A new image version starts without a pin: take the old
+`linux` files out of `agent-image.json` with it.
 
 ## `rv workspace` on Linux
 

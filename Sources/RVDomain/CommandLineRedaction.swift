@@ -480,9 +480,13 @@ package enum CommandLineRedaction {
             + slack + gitlab + cloud + ai + saas + [jwt]
     }()
 
+    /// `tokenPrefixes` by first character, each group in list order.
+    private static let tokenPrefixesByFirst: [Character: [(characters: [Character], entry: TokenPrefix)]] =
+        Dictionary(grouping: tokenPrefixes.map { (Array($0.prefix), $0) }, by: { $0.0[0] })
+
     /// Each known token prefix at a word boundary, with a tail its issuer
     /// would write, becomes the placeholder.
-    private static func tokenPrefixesRedacted(_ text: String) -> String {
+    static func tokenPrefixesRedacted(_ text: String) -> String {
         let characters = Array(text)
         var output = ""
         var index = 0
@@ -491,10 +495,8 @@ package enum CommandLineRedaction {
         }
         while index < characters.count {
             let atBoundary = index == 0 || isTokenCharacter(characters[index - 1]) == false
-            if atBoundary, let end = tokenPrefixes.lazy.compactMap({ entry -> Int? in
-                let prefix = Array(entry.prefix)
-                guard characters.count - index >= prefix.count,
-                      Array(characters[index..<index + prefix.count]) == prefix else { return nil }
+            if atBoundary, let end = tokenPrefixesByFirst[characters[index]]?.lazy.compactMap({ prefix, entry -> Int? in
+                guard characters[index...].starts(with: prefix) else { return nil }
                 var end = index + prefix.count
                 while end < characters.count, entry.allows(characters[end]) { end += 1 }
                 return entry.accepts(characters[(index + prefix.count)..<end]) ? end : nil

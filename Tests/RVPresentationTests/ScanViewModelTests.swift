@@ -72,3 +72,12 @@ private func sampleRow(
     #expect(vm.eventsExtracted == 0)
     #expect(vm.setupNudgeRecommended == false)
 }
+
+@Test func scanViewModel_summarySaysHowManyOldFilesWereLeftUnread() {
+    var vm = ScanViewModel(rows: [sampleRow()], filesScanned: 12, eventsExtracted: 40)
+    #expect(vm.summary == "12 files scanned, 40 events, 1 finding")
+    vm.olderFilesSkipped = 1
+    #expect(vm.summary == "12 files scanned, 40 events, 1 finding, 1 older file skipped")
+    vm.olderFilesSkipped = 9
+    #expect(vm.summary == "12 files scanned, 40 events, 1 finding, 9 older files skipped")
+}
