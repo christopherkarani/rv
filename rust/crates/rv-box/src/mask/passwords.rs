@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use super::looks::{is_example, is_hash};
-use super::names::is_password_name;
+use super::names::{in_words, is_password_name, words};
 use super::{closing, ends_word};
 
 /// The passwords in a text, each with its name. Where a text is `for_show`, as
@@ -19,7 +19,8 @@ pub(super) fn passwords(text: &str, for_show: bool) -> Vec<(&str, Range<usize>)>
     };
     let mut found = Vec::new();
     let (mut start, mut last) = (0, "");
-    // `- name: DB_PASSWORD`, with `value: …` below it.
+    // `- name: DB_PASSWORD`, with `value: …` below it, and Terraform's
+    // `variable "db_password"` with its `default`.
     let mut label = ("", 0);
     for line in text.split_inclusive('\n') {
         let mut at = start;
@@ -31,15 +32,22 @@ pub(super) fn passwords(text: &str, for_show: bool) -> Vec<(&str, Range<usize>)>
                 continue;
             }
             if is_password_name(word) {
-                if ["name", "key", "Name", "Key"].contains(&last) {
+                if ["name", "key", "Name", "Key", "variable"].contains(&last) {
                     label = (word, place.end);
                 }
                 let value = after_a_name(text, &place).filter(is_one);
                 found.extend(value.map(|value| (word, value)));
-            } else if word == "value" && !label.0.is_empty() && place.start - label.1 <= NEAR {
+            } else if ["value", "default"].contains(&word)
+                && !label.0.is_empty()
+                && place.start - label.1 <= NEAR
+            {
                 let value = after_a_name(text, &place).filter(is_one);
                 found.extend(value.map(|value| (label.0, value)));
                 label = ("", 0);
+            } else if word == "auth"
+                && let Some(value) = after_a_user(text, &place).filter(is_one)
+            {
+                found.push((word, value));
             } else if let Some(value) = in_quotes(text, place.start)
                 && text.get(value.clone()).is_some_and(is_by_the_rules)
             {
@@ -85,6 +93,14 @@ fn after_a_name(text: &str, name: &Range<usize>) -> Option<Range<usize>> {
     let is_flag = text.get(name.clone())?.starts_with('-');
     // `key="Password" value="…"`
     let after = after.strip_prefix("value").filter(|_| was_in_quotes).unwrap_or(after);
+    if let Some(below) = in_a_block(text, name.end, after) {
+        return Some(below);
+    }
+    if let Some(value) = after.strip_prefix('(').filter(|_| is_a_setter(text, name)) {
+        let quote = value.chars().next().filter(|c| "\"'".contains(*c))?;
+        let inside = value.get(1..)?;
+        return place(inside.get(..closing(inside, quote)?)?);
+    }
     let marks = [":=", "=>", "===", "==", "=", "<-", "::", ":", ","];
     let mark = marks.iter().find(|mark| after.starts_with(**mark)).copied().unwrap_or("");
     // A comparison, or `Password::new`.
@@ -116,6 +132,38 @@ fn after_a_name(text: &str, name: &Range<usize>) -> Option<Range<usize>> {
     let (value, after) = value.split_at(value.find(ends).unwrap_or(value.len()));
     let is_close = is_close && mark == "=";
     place(value).filter(|_| is_flag || is_a_plain_value(value, after, is_close, mark == ":"))
+}
+
+/// `setPassword("…")` and `.password("…")`, and not `findPassword("db-2")`.
+fn is_a_setter(text: &str, name: &Range<usize>) -> bool {
+    let name = in_words(text.get(name.clone()).unwrap_or("").rsplit('.').next().unwrap_or(""));
+    let words = words(&name);
+    words.len() == 1 || words.first().is_some_and(|word| ["SET", "WITH"].contains(word))
+}
+
+/// `password: >-` in YAML, with the value on the next line.
+fn in_a_block(text: &str, from: usize, after: &str) -> Option<Range<usize>> {
+    let mark = after.strip_prefix(':')?.trim();
+    let is_one = [">", "|"]
+        .iter()
+        .any(|start| mark.strip_prefix(start).is_some_and(|rest| ["", "-", "+"].contains(&rest)));
+    let start = from + text.get(from..)?.find('\n').filter(|_| is_one)? + 1;
+    let line = on_line(text.get(start..)?);
+    let value = line.trim();
+    let start = start + (line.len() - line.trim_start().len());
+    (!value.is_empty() && line.starts_with([' ', '\t'])).then_some(start..start + value.len())
+}
+
+/// `auth=("app", "…")`, as Python's libraries take a sign-in.
+fn after_a_user(text: &str, name: &Range<usize>) -> Option<Range<usize>> {
+    let line = on_line(text.get(name.end..)?);
+    let pair = line.trim_start().strip_prefix('=')?.trim_start().strip_prefix('(')?;
+    let (_, value) = pair.split_once(')')?.0.split_once(',')?;
+    let value = value.trim();
+    let quote = value.chars().next().filter(|c| "\"'".contains(*c))?;
+    let value = value.strip_prefix(quote)?.strip_suffix(quote)?;
+    let start = value.as_ptr() as usize - text.as_ptr() as usize;
+    Some(start..start + value.len())
 }
 
 /// Whether what stands after a name without quotes is a value, as in a shell
@@ -160,8 +208,12 @@ fn in_a_command(line: &str, start: usize) -> Option<(&str, Range<usize>)> {
     let (mut before, mut before_that) = ("", "");
     line.split(ends).filter(|word| !word.is_empty()).find_map(|word| {
         let value = match before {
-            "-u" | "--user" => word.split_once(':').map(|(_, password)| password),
+            // And not `ncat -u ff02::12`.
+            "-u" | "--user" => {
+                word.split_once(':').map(|(_, password)| password).filter(|p| !p.starts_with(':'))
+            }
             "-p" if is_sign_in => Some(word),
+            "-a" if line.contains("redis-cli") => Some(word),
             "by" | "BY" if before_that.eq_ignore_ascii_case("identified") => Some(word),
             _ => word.strip_prefix("-p").filter(|_| is_sql),
         };
@@ -250,7 +302,7 @@ fn is_by_the_rules(value: &str) -> bool {
 /// Whether nothing is left without words that people put where a password will
 /// be, or that name a way to keep one.
 pub(super) fn is_made_of_examples(value: &str) -> bool {
-    const WORDS: [&str; 95] = [
+    const WORDS: [&str; 91] = [
         "password",
         "passwort",
         "passwd",
@@ -289,10 +341,6 @@ pub(super) fn is_made_of_examples(value: &str) -> bool {
         "the",
         "new",
         "old",
-        "correct",
-        "horse",
-        "battery",
-        "staple",
         "change",
         "me",
         "this",
@@ -396,6 +444,12 @@ mod tests {
             "curl -u ann:% https://api.test",
             "sshpass -p % ssh ann@host",
             "mysqldump -uroot -p% shop",
+            "redis-cli -h db -a % ping",
+            "ds.setPassword(\"%\");",
+            "Db.builder().password('%').build()",
+            "variable \"db_password\" {\n  type = string\n  default = \"%\"\n}",
+            "get(url, auth=('app', '%'))",
+            "db:\n  password: >-\n    %\n  user: ann",
         ] {
             let line = line.replace("%h", "h");
             assert_eq!(hidden(&line.replace('%', "river77lamp"), false), line.replace('%', "X"));

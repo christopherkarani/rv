@@ -94,7 +94,7 @@ that sit there. The Swift rv is 340,000 lines.
 | `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 3,810 |
 | `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 6,860 |
 | `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 4,720 |
-| `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`), your own `git` | 9,310 |
+| `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`), your own `git` | 10,040 |
 | `rv-browser` | The browser of a box: its tools, website sign-ins, the window to watch it | Chromium in the box, hyper, age | 2,110, and 1,540 of Python and page |
 | `rv-log` | One JSON line per decision | serde_json, jiff | 410 |
 | `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 5,700 |
@@ -372,15 +372,20 @@ a variable works in a box, where rv controls the certificates, and not under
    stays out.
 
    In a file that Git does not track, whatever its name, rv also takes out what
-   is clearly a key (`mask/`): a word that begins as a known service's keys do,
-   a random one after a name such as `apiKey`, a password after a name such as
-   `dbpass` or one that follows the rules of a sign-up form, the inside of a
-   private key, a password in an address or a command, the values of a
-   Kubernetes secret, the key columns of a database dump or a table, a wallet
-   and its words. An example (`password123`, `…EXAMPLE`, `0123456789`) stays, and
-   in tests and handbooks a password only counts when it follows the rules. A
-   file with more than 1,000 keys, or with a key and letters that rv cannot
-   write, stays out.
+   is a key (`mask/`): a word that begins as a known service's keys do, a
+   password after a name such as `dbpass` or one that follows the rules of a
+   sign-up form, the inside of a private key, a password in an address or a
+   command, the values of a Kubernetes secret, the key columns of a database
+   dump or a table, a wallet and its words. No list of names is ever complete,
+   so every other random word counts too, unless something says that it is a
+   sum, an id, a place, a name in code or a piece of data (`mask/unnamed.rs`).
+   In notes a password may be a plain word (`mask/notes.rs`). An example
+   (`password123`, `…EXAMPLE`, `0123456789`) stays. In tests and handbooks a
+   password only counts when it follows the rules, and there, in what tools
+   write, and where more than 100 random words have no name, only a named or
+   known key does. A file with more than 1,000 keys, or with a key and letters
+   that rv cannot write, stays out, and so does a database or a zip in which rv
+   sees a key (`closed.rs`).
 
    In a file that Git tracks, the history has the key anyway, and the box must be
    able to commit what it changes there. The history goes along whole, with

@@ -13,6 +13,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing))]
 
 mod agents;
+mod closed;
 mod copy;
 pub mod engine;
 pub mod fetch;

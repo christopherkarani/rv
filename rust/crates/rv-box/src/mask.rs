@@ -10,9 +10,11 @@ mod data;
 mod looks;
 mod loose;
 mod names;
+mod notes;
 mod parts;
 mod passwords;
 mod settings;
+mod unnamed;
 
 use std::path::Path;
 
@@ -40,6 +42,8 @@ pub(crate) enum Kind {
     Passwords,
     /// A file that is called like a key, and may be nothing else.
     OneKey,
+    /// What a person wrote down for themselves.
+    Notes,
     /// Any other text, where only what is clearly a key counts.
     Loose,
     /// A test, an example or a handbook, where passwords are made up.
@@ -49,7 +53,7 @@ pub(crate) enum Kind {
 impl Kind {
     /// Whether rv only came upon a key in a file, which may hold none at all.
     pub(crate) fn is_by_chance(self) -> bool {
-        matches!(self, Self::Guessed | Self::OneKey | Self::Loose | Self::Shown)
+        matches!(self, Self::Guessed | Self::OneKey | Self::Notes | Self::Loose | Self::Shown)
     }
 }
 
@@ -115,12 +119,14 @@ pub(crate) fn untracked(path: &Path) -> Kind {
         || FOLDERS.contains(&&*folder)
         || end == "sentryclirc";
     let is_for_show = is_for_show(path, &name);
-    if is_for_show || is_example(&name) {
+    if is_for_show || is_example(&name) || is_made_by_tools(path, &name) {
         Kind::Shown
     } else if ENDS.contains(&end) && is_called {
         Kind::Guessed
     } else if is_one_key(&name) {
         Kind::OneKey
+    } else if ["txt", "md", "markdown", "org", "text"].contains(&end) {
+        Kind::Notes
     } else {
         Kind::Loose
     }
@@ -130,6 +136,28 @@ pub(crate) fn untracked(path: &Path) -> Kind {
 fn is_one_key(name: &str) -> bool {
     let (stem, end) = name.trim_start_matches('.').rsplit_once('.').unwrap_or((name, ""));
     ["", "txt", "key", "token", "pass", "secret"].contains(&end) && names::is_key_name(stem)
+}
+
+/// Lists of sums, and the code of others, which are full of random words. A
+/// key there still counts when it is one for sure.
+fn is_made_by_tools(path: &Path, name: &str) -> bool {
+    const FOLDERS: [&str; 7] =
+        ["node_modules", "vendor", "Pods", "third_party", "site-packages", ".venv", "venv"];
+    const ENDS: [&str; 11] = [
+        ".lock",
+        "-lock.json",
+        "-lock.yaml",
+        ".lockb",
+        "go.sum",
+        ".resolved",
+        ".map",
+        ".min.js",
+        ".snap",
+        ".tsbuildinfo",
+        ".svg",
+    ];
+    ENDS.iter().any(|end| name.ends_with(end))
+        || path.iter().any(|part| FOLDERS.iter().any(|folder| part == *folder))
 }
 
 /// Tests, examples and handbooks.
@@ -177,6 +205,32 @@ pub(crate) fn has_keys(text: &str, kind: Kind) -> bool {
     has
 }
 
+/// Whether a piece of a database makes a table or a column for keys. Every
+/// table has a `PRIMARY KEY`.
+pub(crate) fn makes_a_place_for_keys(sql: &str) -> bool {
+    let mut names = sql.split(|c: char| !(c.is_alphanumeric() || "_-".contains(c)));
+    sql.contains("CREATE TABLE")
+        && names.any(|name| {
+            let is_bare = ["key", "keys"].iter().any(|key| name.eq_ignore_ascii_case(key));
+            !is_bare && names::is_name_of_keys(name)
+        })
+}
+
+/// Whether a piece of data has the key of a known service in it, and whether
+/// it has a word that chance made.
+pub(crate) fn random_in_data(text: &str) -> (bool, bool) {
+    let (mut is_known, mut is_random, mut at) = (false, false, 0);
+    for piece in text.split_inclusive(ends_word) {
+        let word = piece.trim_end_matches(ends_word);
+        is_known |= looks::is_known_key(word);
+        is_random |= looks::is_mixed(word)
+            && !looks::is_example(word)
+            && unnamed::is_a_key(text, &(at..at + word.len()), "", "");
+        at += piece.len();
+    }
+    (is_known, is_random)
+}
+
 /// Settings that people keep keys in.
 fn holds_settings_with_keys(name: &str, folder: &str) -> bool {
     const ENDS: [&str; 5] = ["toml", "yml", "yaml", "json", "ini"];
@@ -213,17 +267,30 @@ pub(crate) fn rewrite(
     match kind {
         Kind::Settings | Kind::Guessed | Kind::Yarnrc | Kind::Pypirc => {
             let mut keys = settings::keys(text, kind == Kind::Guessed);
-            let others = loose::keys(text, false).into_iter();
+            let others = loose::keys(text, false, loose::MANY).into_iter();
             keys.extend(others.map(|(name, place)| (name.to_owned(), place)));
             return loose::rewrite(text, keys, replace);
         }
         Kind::Netrc => return settings::netrc(text, replace),
         Kind::Passwords => return loose::rewrite(text, data::after_colons(text), replace),
+        Kind::Notes => {
+            let mut keys = loose::keys(text, false, loose::MANY);
+            keys.extend(notes::passwords(text, false));
+            if keys.iter().any(|(name, _)| names::is_password_name(name)) {
+                keys.extend(notes::passwords(text, true));
+            }
+            return loose::rewrite(text, keys, replace);
+        }
         Kind::OneKey | Kind::Loose | Kind::Shown => {
             let word = data::only_word(text).filter(|_| kind == Kind::OneKey);
+            let unnamed = match kind {
+                Kind::Shown => 0,
+                Kind::OneKey => usize::MAX,
+                _ => loose::MANY,
+            };
             let keys = match word {
                 Some(place) => vec![("KEY", place)],
-                None => loose::keys(text, kind == Kind::Shown),
+                None => loose::keys(text, kind == Kind::Shown, unnamed),
             };
             return loose::rewrite(text, keys, replace);
         }

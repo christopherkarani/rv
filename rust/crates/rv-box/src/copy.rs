@@ -15,9 +15,9 @@ use rv_keys::Loan;
 use serde::{Deserialize, Serialize};
 
 use crate::hide::{self, Hidden, Hiding};
-use crate::mask;
 use crate::private_key;
 use crate::tree::{self, Seen, Take, Time, Tree, What};
+use crate::{closed, mask};
 
 mod history;
 
@@ -138,9 +138,8 @@ impl ProjectCopy {
         for (from, to) in with_keys(&plain) {
             let kind = mask::untracked(to);
             let text = hiding.hide(from, to, kind);
-            // Without a text it has a key that rv cannot take out, or was
-            // no text to begin with.
-            if text.is_none() && (!kind.is_by_chance() || hide::text(from).is_some()) {
+            // Without a text it has a key that rv cannot take out.
+            if text.is_none() {
                 files.remove(to);
                 left_out.push(to.clone());
             } else if let Some(file) = files.get_mut(to) {
@@ -365,8 +364,11 @@ fn with_keys(files: &[(PathBuf, PathBuf)]) -> Vec<&(PathBuf, PathBuf)> {
         let mut found = Vec::new();
         while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
             let (from, to) = file;
-            let text = hide::text(from);
-            if text.is_some_and(|text| mask::has_keys(&text, mask::untracked(to))) {
+            let has_keys = match hide::text(from) {
+                Some(text) => mask::has_keys(&text, mask::untracked(to)),
+                None => closed::has_keys(from),
+            };
+            if has_keys {
                 found.push(file);
             }
         }

@@ -30,8 +30,9 @@ const LARGEST: u64 = 16 * 1024 * 1024;
 /// The most keys rv takes out of one file. One with more is left out.
 const MOST: usize = 1000;
 
-/// How a private key begins, in any file that holds one.
-pub(crate) const PRIVATE_KEY: &str = "PRIVATE KEY-----";
+/// How the line ends that begins a private key, in any file that holds one.
+/// The other one is GnuPG's.
+pub(crate) const PRIVATE_KEYS: [&str; 2] = ["PRIVATE KEY-----", "PRIVATE KEY BLOCK-----"];
 
 /// One key in one file of the project. Never its value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +88,7 @@ impl Hiding {
             Some(stand_in)
         });
         let may_name_one = kind == Kind::Addresses || kind.is_by_chance();
-        let is_left = !may_name_one && new.contains(PRIVATE_KEY);
+        let is_left = !may_name_one && PRIVATE_KEYS.iter().any(|head| new.contains(head));
         letters.write(&new).filter(|_| !failed && !is_left)
     }
 
@@ -326,6 +327,7 @@ fn sites(kind: Kind, name: &str) -> Vec<rv_keys::Site> {
         | Kind::Passwords
         | Kind::Guessed
         | Kind::OneKey
+        | Kind::Notes
         | Kind::Loose
         | Kind::Shown => known::service(&name.to_uppercase()),
         Kind::Npmrc | Kind::Yarnrc => known::service("NPM_TOKEN"),

@@ -1,7 +1,7 @@
 //! What a value looks like, whatever its name.
 
 /// How keys of known services start.
-const BEGINNINGS: [&str; 47] = [
+const BEGINNINGS: [&str; 55] = [
     "eyJ",
     "sk-",
     "sk_live_",
@@ -49,6 +49,14 @@ const BEGINNINGS: [&str; 47] = [
     "hvs.",
     "tskey-",
     "PMAK-",
+    "secret_",
+    "sb_secret_",
+    "r8_",
+    "dapi",
+    "sntrys_",
+    "glsa_",
+    "NRAK-",
+    "AGE-SECRET-KEY-1",
 ];
 
 pub(super) fn starts_like_a_key(value: &str) -> bool {

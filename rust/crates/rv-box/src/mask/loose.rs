@@ -10,8 +10,8 @@ use std::ops::Range;
 
 use super::looks::{is_example, is_known_key, is_mixed, is_random, is_uuid};
 use super::names::is_key_name;
-use super::{data, ends_word, key_in_address, passwords, sign_in};
-use crate::hide::PRIVATE_KEY;
+use super::{data, ends_word, key_in_address, passwords, sign_in, unnamed};
+use crate::hide::PRIVATE_KEYS;
 
 /// Each key's name, which can be empty, and where the key stands.
 pub(super) type Keys<'a> = Vec<(&'a str, Range<usize>)>;
@@ -38,9 +38,14 @@ pub(super) fn rewrite<N: AsRef<str>>(
     out + text.get(done..).unwrap_or("")
 }
 
+/// More random words than this without a name are data, such as a list of
+/// everything that a shop sells.
+pub(super) const MANY: usize = 100;
+
 /// The keys of a text. It is `for_show` when it is a test or an example, where
-/// passwords are made up.
-pub(super) fn keys(text: &str, for_show: bool) -> Keys<'_> {
+/// passwords are made up. `unnamed` is how many random words count as keys
+/// although nothing calls them so; with more of them, none does.
+pub(super) fn keys(text: &str, for_show: bool, unnamed: usize) -> Keys<'_> {
     let mut found = private_keys(text);
     found.extend(addresses(text));
     found.extend(passwords::passwords(text, for_show));
@@ -49,7 +54,11 @@ pub(super) fn keys(text: &str, for_show: bool) -> Keys<'_> {
     found.extend(data::in_a_cluster_secret(text));
     found.extend(data::phrases(text));
     found.extend(data::wallet(text).map(|place| ("", place)));
-    found.extend(words(text));
+    let (named, others) = words(text, unnamed > 0);
+    found.extend(named);
+    if others.len() <= unnamed {
+        found.extend(others);
+    }
     found
 }
 
@@ -57,12 +66,16 @@ pub(super) fn keys(text: &str, for_show: bool) -> Keys<'_> {
 const NEAR: usize = 200;
 
 /// The words that begin as a known service's keys do, and the random ones
-/// whose name says that they are keys.
-fn words(text: &str) -> Keys<'_> {
+/// whose name says that they are keys. Then the other random ones, if they are
+/// asked for.
+fn words(text: &str, with_others: bool) -> (Keys<'_>, Keys<'_>) {
     // A browser's cookies, however each is called.
     let are_cookies = text.contains("\"cookies\"");
     let is_cookie_file = text.contains("HTTP Cookie File");
-    let (mut found, mut aws_secrets, mut has_aws_id) = (Vec::new(), Vec::new(), false);
+    let (mut found, mut others) = (Vec::new(), Vec::new());
+    let (mut aws_secrets, mut has_aws_id) = (Vec::new(), false);
+    // `Client.new('AC…', '…')`: Twilio's account, and its token.
+    let mut is_after_account = false;
     let (mut at, mut before, mut last) = (0, "", "");
     let mut label = ("", 0);
     for piece in text.split_inclusive(ends_word) {
@@ -70,13 +83,15 @@ fn words(text: &str) -> Keys<'_> {
         let place = at..at + word.len();
         at += piece.len();
         if word.contains(|c: char| c.is_alphanumeric()) {
-            if is_known_key(word) {
+            if is_known_key(word) || is_a_bots_token(text, &place, last) {
                 has_aws_id |= word.len() == 20;
                 found.push((if is_key_name(before) { before } else { "" }, place.clone()));
             } else if last.eq_ignore_ascii_case("basic") {
                 if is_sign_in(word).unwrap_or_else(|| is_a_kind_of_random(word)) {
                     found.push((last, place.clone()));
                 }
+            } else if is_an_account(word) {
+                is_after_account = true;
             } else if is_a_kind_of_random(word) {
                 let near = (place.start - label.1 <= NEAR).then_some(label.0);
                 let is_given = text.get(..place.start).is_some_and(|text| text.ends_with('='));
@@ -87,20 +102,32 @@ fn words(text: &str) -> Keys<'_> {
                     _ if is_cookie_file || (are_cookies && is_given) => Some("cookie"),
                     // `{"key": "token", "value": "…"}`, `<key>Token</key><string>…`
                     "value" | "Value" if are_cookies => Some("cookie"),
-                    "value" | "Value" | "string" if !is_key_name(before) => near,
+                    "value" | "Value" | "string" | "default" if !is_key_name(before) => near,
                     // The id says which key it is, and Google's files have both.
                     _ if before == "private_key_id" => Some(before),
-                    _ if before == "accounts" && is_wallet_key(word) => Some("PRIVATE_KEY"),
+                    _ if (before == "accounts" || before.ends_with("Wallet"))
+                        && is_wallet_key(word) =>
+                    {
+                        Some("PRIVATE_KEY")
+                    }
                     _ => Some(before).filter(|name| is_key_name(name) && !name.contains('/')),
                 };
                 let name = name.filter(|name| !name.is_empty());
-                if let Some(name) = name.filter(|_| is_header || is_value(text, &place)) {
+                let is_token = std::mem::take(&mut is_after_account) && word.len() == 32;
+                if is_token {
+                    found.push(("AUTH_TOKEN", place.clone()));
+                } else if let Some(name) = name.filter(|_| is_header || is_value(text, &place)) {
                     found.push((name, place.clone()));
-                } else if is_an_aws_secret(word) {
-                    aws_secrets.push(("AWS_SECRET_ACCESS_KEY", place.clone()));
+                } else {
+                    if is_an_aws_secret(word) {
+                        aws_secrets.push(("AWS_SECRET_ACCESS_KEY", place.clone()));
+                    }
+                    if with_others && unnamed::is_a_key(text, &place, before, last) {
+                        others.push(("", place.clone()));
+                    }
                 }
             }
-            if ["name", "key", "Name", "Key"].contains(&last) {
+            if ["name", "key", "Name", "Key", "variable"].contains(&last) {
                 label = if is_key_name(word) { (word, place.end) } else { ("", 0) };
             }
             last = word;
@@ -110,14 +137,14 @@ fn words(text: &str) -> Keys<'_> {
             }
         }
         if piece.ends_with('\n') {
-            before = "";
+            (before, is_after_account) = ("", false);
         }
     }
     if has_aws_id {
         // `Credentials.new('AKIA…', '…')`
         found.extend(aws_secrets);
     }
-    found
+    (found, others)
 }
 
 /// Whether a password in base64, as `user:password`, is no example. `None` when
@@ -146,14 +173,15 @@ fn is_sign_in(word: &str) -> Option<bool> {
 }
 
 /// Whether a word is what a name was given: it stands in quotes or in a tag,
-/// right after a `=`, or at the end of the line. A type or another name in code
-/// does not.
+/// right after a `=`, at the end of the line, or at the end of a header in
+/// quotes. A type or another name in code does not.
 fn is_value(text: &str, place: &Range<usize>) -> bool {
     let before = text.get(..place.start).unwrap_or("");
     // Base64 can end in `==`.
     let after = text.get(place.end..).unwrap_or("").trim_start_matches(['=', '\r', ' ']);
     before.ends_with(['"', '\'', '`', '='])
         || (before.ends_with('>') && after.starts_with('<') && !after.starts_with("</key>"))
+        || (before.ends_with(": ") && after.starts_with(['"', '\'']))
         || after.is_empty()
         || after.starts_with('\n')
 }
@@ -180,6 +208,23 @@ fn is_an_aws_secret(word: &str) -> bool {
         && has(u8::is_ascii_uppercase)
 }
 
+/// `AC` and 32 hexadecimal digits: the name of an account at Twilio.
+fn is_an_account(word: &str) -> bool {
+    let id = word.strip_prefix("AC").unwrap_or("");
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// `123456789:AA…`: Telegram's, with the number of the bot before it.
+fn is_a_bots_token(text: &str, place: &Range<usize>, last: &str) -> bool {
+    let word = text.get(place.clone()).unwrap_or("");
+    word.len() == 35
+        && word.starts_with("AA")
+        && (8..=10).contains(&last.len())
+        && last.bytes().all(|b| b.is_ascii_digit())
+        && text.get(..place.start).is_some_and(|text| text.ends_with(':'))
+        && !is_example(word)
+}
+
 /// `accounts: ['0x…']`, as the settings of Ethereum's tools have it.
 fn is_wallet_key(word: &str) -> bool {
     let key = word.strip_prefix("0x").unwrap_or(word);
@@ -191,17 +236,13 @@ fn is_wallet_key(word: &str) -> bool {
 /// has a word or two there, and a sentence goes on.
 fn private_keys(text: &str) -> Keys<'_> {
     let mut found = Vec::new();
-    let mut from = 0;
-    while let Some(at) = text.get(from..).and_then(|rest| rest.find(PRIVATE_KEY)) {
-        let start = from + at + PRIVATE_KEY.len();
-        let head = text.get(..from + at).unwrap_or("");
-        let is_begin = head.rsplit("-----").next().is_some_and(|kind| kind.starts_with("BEGIN"));
-        let rest = text.get(start..).unwrap_or("");
+    for (at, head) in PRIVATE_KEYS.iter().flat_map(|head| text.match_indices(head)) {
+        let kind = text.get(..at).and_then(|before| before.rsplit("-----").next());
+        let rest = text.get(at + head.len()..).unwrap_or("");
         let inside = rest.split("-----END").next().unwrap_or("");
-        from = if is_begin { start + inside.len() } else { start };
         let key = inside.trim();
-        if is_begin && begins_as_a_key(key) {
-            let start = start + (inside.len() - inside.trim_start().len());
+        if kind.is_some_and(|kind| kind.starts_with("BEGIN")) && begins_as_a_key(key) {
+            let start = key.as_ptr() as usize - text.as_ptr() as usize;
             found.push(("PRIVATE_KEY", start..start + key.len()));
         }
     }
@@ -274,7 +315,19 @@ mod tests {
     use super::*;
 
     fn hidden(text: &str) -> String {
-        rewrite(text, keys(text, false), &mut |_, _| Some("X".to_owned()))
+        rewrite(text, keys(text, false, MANY), &mut |_, _| Some("X".to_owned()))
+    }
+
+    #[test]
+    fn many_random_words_are_data() {
+        let words = |count: usize| {
+            let one = |at: usize| format!("item {at:03}a1B2c3D4e5F6g7H8i9J0k1L2\n");
+            (0..count).map(one).collect::<String>()
+        };
+        assert_eq!(keys(&words(MANY), false, MANY).len(), MANY);
+        assert_eq!(keys(&words(MANY + 1), false, MANY).len(), 0);
+        let named = words(MANY + 1) + "token: a1B2c3D4e5F6g7H8i9J0k1L2\n";
+        assert_eq!(keys(&named, false, MANY).len(), 1);
     }
 
     #[test]
@@ -294,6 +347,8 @@ mod tests {
             "the prod token is %",
             "db = connect('postgres://app:%@db.test/x')",
             "const dsn = \"app:%@tcp(db:3306)/shop\"",
+            "curl -H 'X-Auth-Token: %' https://a.test",
+            "variable \"api_token\" {\n  default = \"%\"\n}",
             "curl -H 'Cookie: sid=1' -H 'Authorization: Basic %'",
             "see https://hooks.slack.com/services/T01/B02/% there",
         ] {
@@ -310,6 +365,8 @@ mod tests {
         );
         let pem = format!("-----BEGIN RSA PRIVATE KEY-----\n{long}{long}\n{long}\n-----END RSA");
         assert_eq!(hidden(&pem), "-----BEGIN RSA PRIVATE KEY-----\nX\n-----END RSA");
+        let pgp = pem.replace("RSA", "PGP").replace("KEY-----\n", "KEY BLOCK-----\n\n");
+        assert_eq!(hidden(&pgp), "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nX\n-----END PGP");
         let json =
             format!("{{\"private_key\": \"-----BEGIN PRIVATE KEY-----\\n{long}{long}\\n\"}}");
         assert!(!hidden(&json).contains("a1B2"));
@@ -331,10 +388,9 @@ mod tests {
             "pub const STORAGE_KEY: TPM12IDBINDING3FLAGS4WITHMORE = 8i32;",
             "EXCHANGE_KEY => ECDHKeyExchangeX963SHA224AndMore,",
             "Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request",
-            &format!("-----END PRIVATE KEY-----\n{long}{long}\n{long}\n"),
             &format!("\"integrity\": \"sha512-{long}\""),
             &format!("publicKey: '{long}', userId: '{long}'"),
-            &format!("commit {long}\n{long}"),
+            "commit 9f86d081884c7d659a2feaa0c55ad01500112233\n9f86d081884c7d659a2feaa0c55ad015",
         ] {
             assert_eq!(hidden(text), text);
         }
@@ -351,14 +407,16 @@ mod tests {
             "{\"cookies\": [{\"name\": \"sid\", \"value\": \"%\"}]}",
             "# Netscape HTTP Cookie File\n.a.test\tTRUE\t/\tTRUE\t0\tsid\t%\n",
             "curl -H 'Authorization: Bearer %' https://api.test",
+            // Nothing says what these are.
+            "{\"key\": \"size\", \"value\": \"%\"}",
+            "client.login('%');",
+            "SET-COOKIE: sid=%; Path=/",
+            "API key - %",
+            "proxy_set_header X-Api-Key %;",
         ] {
             assert_eq!(hidden(&text.replace('%', long)), text.replace('%', "X"));
         }
-        for text in [
-            "<key>BuildId</key><string>%</string>",
-            "{\"key\": \"size\", \"value\": \"%\"}",
-            "{\"Sources/Session.swift\": \"%\"}",
-        ] {
+        for text in ["<key>BuildId</key><string>%</string>", "{\"Sources/Session.swift\": \"%\"}"] {
             let text = text.replace('%', long);
             assert_eq!(hidden(&text), text);
         }
