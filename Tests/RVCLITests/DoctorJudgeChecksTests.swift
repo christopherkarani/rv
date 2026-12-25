@@ -204,6 +204,8 @@ import RVIsolation
         #expect(problem.summary.contains(config + "/cache (mode 777)"))
         #expect(problem.summary.contains(models + " (mode 770)"))
         #expect(!problem.summary.contains(config + "/cache/laya ("))
+        // Only what is wrong is changed, and nothing changes owner.
+        #expect(problem.fix == "chmod go-w '\(config)/cache' && chmod go-w '\(models)'")
     }
 
     @Test("a symlinked cache level is named, never followed")
@@ -219,5 +221,8 @@ import RVIsolation
         try FileManager.default.createSymbolicLink(atPath: config + "/cache", withDestinationPath: elsewhere)
         let problem = try #require(DoctorJudgeChecks.cacheExposure(configDirectory: config))
         #expect(problem.summary.contains(config + "/cache (a symlink)"))
+        // chmod would follow the link to a folder that isn't rv's.
+        #expect(problem.fix == "rm '\(config)/cache'")
+        #expect(DoctorJudgeChecks.exposure("/", follow: true) == (geteuid() == 0 ? nil : .foreignOwner(0)))
     }
 }

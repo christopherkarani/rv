@@ -162,6 +162,9 @@ function spawnRvHook(host, stdin) {
     });
 
     try {
+      child.stdin.on("error", () => {
+        // A child that exits before reading stdin: its exit decides.
+      });
       child.stdin.end(stdin, "utf8");
     } catch (error) {
       done({ error });

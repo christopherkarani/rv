@@ -20,6 +20,12 @@ import Testing
         #expect(SplitMix64(fnv1aOf: Array("a".utf8)).state == 0xAF63_DC4C_8601_EC8C)
     }
 
+    @Test func fuzzFailureFilesAreNamedAfterTheTest() {
+        let budget = FuzzBudget(seed: 7, iterations: 1)
+        #expect(budget.attachment(["x"], testID: nil).name == "fuzz-seed-7.txt")
+        #expect(budget.attachment(["x"], testID: "M.S/f()/F.swift:1:2").name == "M_S-f__-seed-7.txt")
+    }
+
     @Test func sameSeedSameValues() {
         let gen = Gen.int(in: -50...50).array(count: 0...10)
         #expect(gen.samples(20, seed: 9) == gen.samples(20, seed: 9))

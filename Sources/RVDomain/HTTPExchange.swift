@@ -461,7 +461,7 @@ private struct HTTPResponseReader {
             }
             let line = buffer[..<marker.lowerBound]
             if line.count > 16 || line.isEmpty { return .failure(.malformedResponse) }
-            guard let text = String(bytes: line, encoding: .utf8), text.contains(";") == false,
+            guard let text = String(bytes: line, encoding: .utf8), text.allSatisfy({ $0.isASCII && $0.isHexDigit }),
                 let size = Int(text, radix: 16), size >= 0
             else {
                 return .failure(.malformedResponse)

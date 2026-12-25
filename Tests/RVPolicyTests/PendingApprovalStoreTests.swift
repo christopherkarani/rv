@@ -48,6 +48,18 @@ struct PendingApprovalStoreTests {
         }
     }
 
+    /// rv never writes an id twice; a file edited by hand may hold one.
+    @Test func aRepeatedIDInTheFileDoesNotCrash() async throws {
+        let root = try isolatedDirectory()
+        _ = try await PendingApprovalStore(baseDirectory: root).create(Self.request(id: "twice"), now: Self.now)
+        let file = RVPolicyPaths.pendingApprovalsFile(inConfigDir: root)
+        let row = try Data(contentsOf: file)
+        try (row + row).write(to: file)
+        let store = PendingApprovalStore(baseDirectory: root)
+        let asked = try await store.create(Self.request(id: "next"), now: Self.now)
+        #expect(asked.id.rawValue == "twice", "the same request joins the first row")
+    }
+
     @Test func concurrentResolveWinsOnce() async throws {
         let root = try isolatedDirectory()
         let writer = PendingApprovalStore(baseDirectory: root)

@@ -231,7 +231,7 @@ extension MCPAdoption {
     }
 
     /// The command a Codex server needs the person to run.
-    public static func codexStep(name: String, rvPath: String) -> String {
-        MCPHostSetup.codexStep(name: name, rvPath: rvPath)
+    public static func codexStep(name: String, server: String, rvPath: String) -> String {
+        MCPHostSetup.codexStep(name: name, server: server, rvPath: rvPath)
     }
 }

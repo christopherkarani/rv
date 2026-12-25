@@ -20,6 +20,7 @@ import Synchronization
 ///   and no client has come for ``landGrace``, the host lands the work
 ///   (``BoxLanding``, nothing that runs on the Mac let in), closes the box
 ///   and exits. The VM's helper stops the VM when its last agent ends.
+///   Never while the owner is being asked, or said no (``BoxLandingHold``).
 ///
 /// A box the host can't land on its own (a path changed kind, a name was
 /// replaced outside it) stays open, with a record bare `rv` shows.
@@ -37,6 +38,8 @@ enum WorkspaceHostSelfEnd {
         var detachedSeats: Int
         var connections: Int
         var accepting: Bool
+        /// The owner kept the work in the box: only they bring it home.
+        var held = false
     }
 
     enum Act: Equatable, Sendable {
@@ -68,7 +71,7 @@ enum WorkspaceHostSelfEnd {
             clock.hungUp.formUnion(due)
             return .hangUp(due.sorted { $0.uuidString < $1.uuidString })
         }
-        let idle = look.everRan && look.running == 0 && look.detachedSeats == 0 && look.connections == 0
+        let idle = look.held == false && look.everRan && look.running == 0 && look.detachedSeats == 0 && look.connections == 0
         guard idle else {
             clock.idleSince = nil
             return .wait
@@ -107,7 +110,8 @@ enum WorkspaceHostSelfEnd {
                 left: left(among: facts),
                 detachedSeats: seats.filter(\.detached).count,
                 connections: server.registry.withLock { $0.connections.count },
-                accepting: supervisor.snapshot.phase.acceptsRuntime)
+                accepting: supervisor.snapshot.phase.acceptsRuntime,
+                held: BoxLandingHold(configDirectory: configDirectory, workspace: supervisor.id.rawValue).isHeld)
             switch next(look, clock: &clock, now: Date().timeIntervalSince(origin)) {
             case .wait:
                 continue
@@ -146,11 +150,11 @@ enum WorkspaceHostSelfEnd {
                 let seats = BoxSharedBox.roster(configDirectory: configDirectory, project: project)?.seats ?? []
                 return running + seats.filter(\.detached).count
                     + (server.registry.withLock { $0.connections.count } > 0 ? 1 : 0)
+                    + (BoxLandingHold(configDirectory: configDirectory, workspace: supervisor.id.rawValue).isHeld ? 1 : 0)
             },
             letIn: { _ in [] },
             close: {
-                server.announceClosed(excluding: nil)
-                switch supervisor.close() {
+                switch server.closeAnnounced(excluding: nil) {
                 case .success where supervisor.snapshot.phase == .closed:
                     return nil
                 case .success:
@@ -168,16 +172,20 @@ enum WorkspaceHostSelfEnd {
         case .landed:
             server.retire(excluding: nil, notify: false)
             return .closed
-        case .stillRunning, .busy:
+        case .stillRunning(_, let trash?):
+            // Landed next time, but without what was set aside now.
+            log.append(stuck(project, "an agent came back while it landed" + setAside(trash)))
+            return .again
+        case .stillRunning(_, nil), .busy:
             return .again
         case .blocked(let paths):
             log.append(stuck(project, "\(paths.first ?? "a path") changed between a file and a folder"))
-        case .replaced(let names):
-            log.append(stuck(project, "\(names.first ?? "a file") was replaced outside the box"))
+        case .replaced(let names, let trash):
+            log.append(stuck(project, "\(names.first ?? "a file") was replaced outside the box" + setAside(trash)))
         case .editedWhileLanding(let names, _):
             log.append(stuck(project, "you edited \(names.first ?? "a file") while it landed"))
-        case .unreadable(let path):
-            log.append(stuck(project, "rv can't read \(path)"))
+        case .unreadable(let path, let trash):
+            log.append(stuck(project, "rv can't read \(path)" + setAside(trash)))
         case .tooLarge:
             log.append(stuck(project, "the box holds too many files to review"))
         case .notTheBox:
@@ -192,6 +200,11 @@ enum WorkspaceHostSelfEnd {
             }
         }
         return .stuck
+    }
+
+    /// Where a landing that stopped partway left what it took out of the box.
+    static func setAside(_ trash: BoxTrashEntry?) -> String {
+        trash.map { "; what rv set aside is in \($0.path)" } ?? ""
     }
 
     /// A record for bare `rv`: this box is still open and needs you.

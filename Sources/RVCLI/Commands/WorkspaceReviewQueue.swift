@@ -51,9 +51,7 @@ struct WorkspaceReviewQueue: ReviewQueueSource {
                 basis: .shown(reviewToken.map(EgressReviewToken.init(rawValue:))),
                 ctx: Self.context("approve")
             )
-            return .completed(
-                "approved \(DisplayedText.field(view.host)):\(view.port) (live within seconds; no restart)"
-            )
+            return .completed(EgressReviewRun.approvedText(view))
         } catch {
             return .refused("approve refused: \(Self.refusal(error))")
         }

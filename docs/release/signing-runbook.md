@@ -427,7 +427,7 @@ verified here for a signed run.
 
 | Job | Runner | Does | v0.2.1 time |
 |---|---|---|---|
-| `gate` | macos-26 | Installs Swift 6.4; preflight and module tests (≈10 min); isolation tests in three shards (≈14 min); `Scripts/release.sh` builds and stages everything, including `RVApprovals.app` (≈6 min); **Sign and notarize** (`Scripts/sign-macos.sh --keychain-from-env`); C hook and host-attach proofs against the signed stage; uploads `rv-<tag>` (the stage) and `release-assets-darwin-arm64` (renamed by `Scripts/release-assets.sh`, with `RVApprovals.app` zipped as `rv-approvals-darwin-arm64.zip`). Timeout 120 min. | 33 min (+ notarization) |
+| `gate` | macos-26 | Installs Swift 6.4; preflight and module tests (≈10 min); isolation tests in three shards (≈14 min); `Scripts/release.sh` builds and stages everything, including `RVApprovals.app` (≈6 min); **Sign and notarize** (`Scripts/sign-macos.sh --keychain-from-env`); C hook and host-attach proofs against the signed stage; uploads `rv-macos-stage` and `release-assets-darwin-arm64` (renamed by `Scripts/release-assets.sh`, with `RVApprovals.app` zipped as `rv-approvals-darwin-arm64.zip`). Timeout 120 min. | 33 min (+ notarization) |
 | `linux` ×2 | ubuntu-22.04 / -arm | Builds and stages the Linux binaries, smoke-runs them, checks the glibc floor against `install.sh`, uploads `release-assets-linux-*`. Runs in parallel with gate. | 8–11 min |
 | `sequoia-smoke` | macos-15 | Checks `minos 15.0`; when gate reports `signed=1`, verifies the hardened Developer ID signature and Gatekeeper `source=Notarized Developer ID` for `rv`, `rv-cli`, `rvd`, `rv-workspace-host`, `rv-pty-claim`; runs the binaries. | < 1 min |
 | `install-smoke` ×4 | macos-15, ubuntu-24.04, ubuntu-24.04-arm, ubuntu-22.04 | Runs the repo's `install.sh` against the renamed assets over loopback (`Scripts/install-smoke.sh --local`). | ≈1 min each |
@@ -747,7 +747,7 @@ secrets and Actions settings, since anyone who can push a `v*` tag or change
 | gate: Sign and notarize | `Gatekeeper does not accept <name> as notarized` | Ticket propagation took longer than 60 s. Re-run the failed job. |
 | gate: Sign and notarize | `RVApprovals.app left unsigned` warning | Secret 7 is missing or empty. The run still passes. Set it and re-run; do not publish such a release once section 5 is done. |
 | gate: proofs | C hook or host-attach proof fails only on a signed stage | Not verified here: these proofs have never run against a signed stage. Read the proof log; this is a pipeline bug, not a credential problem. |
-| sequoia-smoke | `is not hardened Developer ID code` or Gatekeeper rejects | Should not happen if gate passed. Re-run once for ticket propagation; otherwise compare with 4.1–4.2 on the downloaded `rv-<tag>` artifact. |
+| sequoia-smoke | `is not hardened Developer ID code` or Gatekeeper rejects | Should not happen if gate passed. Re-run once for ticket propagation; otherwise compare with 4.1–4.2 on the downloaded `rv-macos-stage` artifact. |
 | linux | glibc floor or stage smoke fails | Not related to signing; see the step's message. |
 | install-smoke (darwin) | `refusing to install: some release files are signed and some are not` | Only once a team is pinned: a file, usually `RVApprovals.app`, was not signed. Fix secret 7. |
 | publish: Sign SHA256SUMS | `the signing key does not match install.sh's release_ssh_allowed_signers pin` | Secret 8 is not the key the pin names. Store the right key (2.8). |

@@ -9,10 +9,10 @@ import Testing
 @Suite("A workspace host's notices")
 struct HostNoticeTests {
     @Test func onlyMarkedLinesAreNoticesAndTheyArePlainText() {
-        let said = "rv: left \"pipe\" out\nSwift/x.swift:3: Fatal error\n\nrv: a \u{1B}[31mred\u{1B}[0m name\nrv:no space\n"
+        let said = "rv-host: left \"pipe\" out\nSwift/x.swift:3: Fatal error\n\nrv-host: a \u{1B}[31mred\u{1B}[0m name\nrv-host:no space\n"
         #expect(HostEar.notices(in: Array(said.utf8)) == ["left \"pipe\" out", "a [31mred[0m name"])
         #expect(HostEar.notices(in: []).isEmpty)
-        #expect(HostEar.notices(in: [0xFF, 0x0A] + Array("rv: after\n".utf8)) == ["after"])
+        #expect(HostEar.notices(in: [0xFF, 0x0A] + Array("rv-host: after\n".utf8)) == ["after"])
     }
 
     /// A program in the host's place, started as a host is.
@@ -31,7 +31,7 @@ struct HostNoticeTests {
     }
 
     @Test func theStarterHearsThem() throws {
-        #expect(try hear("echo \"rv: opened $2\" >&2; echo noise >&2; echo 'rv: not here'") == ["opened /w"])
+        #expect(try hear("echo \"rv-host: opened $2\" >&2; echo noise >&2; echo 'rv-host: not here'") == ["opened /w"])
     }
 
     /// A host that writes more than a pipe holds is never stuck on it, and

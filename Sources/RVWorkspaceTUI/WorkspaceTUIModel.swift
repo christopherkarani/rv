@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import Synchronization
 
 /// Presentation state for one workspace shell.
 ///
@@ -160,8 +161,11 @@ public final class WorkspaceTUIModel: @unchecked Sendable {
         _ = now
         drain(.key(key), route: {
             switch $0 {
-            case .queueSend, .queueKey, .queuePaste, .queueEmulatorResponse, .releaseInput: .terminal
-            case .queueLaunch, .refreshInventory: .command
+            // Each of these is a host RPC that can wait: a key press must
+            // not hold the drawing thread for it.
+            case .queueSend, .queueKey, .queuePaste, .queueEmulatorResponse, .releaseInput,
+                 .attach, .acquire, .release: .terminal
+            case .queueLaunch, .refreshInventory, .cancel: .command
             default: .inline
             }
         })
@@ -365,15 +369,22 @@ public final class WorkspaceTUIModel: @unchecked Sendable {
     /// this call, and any re-read it chained, has landed; false after
     /// `timeout` seconds. The review work runs on the cooperative pool, so
     /// the caller suspends instead of blocking a pool thread (a blocked
-    /// pool thread can starve that very work on a small runner); the
-    /// bounded wait parks a GCD thread.
+    /// pool thread can starve that very work on a small runner).
     func waitForReviewWork(timeout: TimeInterval = 10) async -> Bool {
         let group = reviewWork
         let deadline = DispatchTime.now() + timeout
         return await withCheckedContinuation { continuation in
-            DispatchQueue.global().async {
-                continuation.resume(returning: group.wait(timeout: deadline) == .success)
+            // Never block here: the global queue is also Swift's task pool
+            // on Linux, and the work waited for needs a thread of it.
+            let waiter = Mutex<CheckedContinuation<Bool, Never>?>(continuation)
+            let answer: @Sendable (Bool) -> Void = { done in
+                waiter.withLock { waiting in
+                    defer { waiting = nil }
+                    return waiting
+                }?.resume(returning: done)
             }
+            group.notify(queue: .global()) { answer(true) }
+            DispatchQueue.global().asyncAfter(deadline: deadline) { answer(false) }
         }
     }
 
@@ -389,7 +400,7 @@ public final class WorkspaceTUIModel: @unchecked Sendable {
 
     /// Reduces one event under the lock and executes its effects. Inline
     /// effects run in the current context; routed effects hop to their queue,
-    /// where the worker re-checks `commandsAllowed()` before executing. This
+    /// where the worker re-checks `commandsAllowed(for:)` before executing. This
     /// preserves the previous per-method dispatch: key sends and emulator
     /// replies ride the terminal queue, launches ride the command queue, and
     /// synchronous queries (connect, ensure) run on the caller.
@@ -405,7 +416,7 @@ public final class WorkspaceTUIModel: @unchecked Sendable {
                     runInline(effect, followups: &events)
                 case .terminal:
                     terminalQueue.async { [weak self] in
-                        guard let self, self.commandsAllowed() else { return }
+                        guard let self, self.commandsAllowed(for: effect) else { return }
                         self.runRouted(effect)
                     }
                 case .command:
@@ -499,16 +510,33 @@ public final class WorkspaceTUIModel: @unchecked Sendable {
                 remaining.append(effect)
             }
         }
-        let viewChanged = transition.state.view != state.view
+        var committed = transition.state
+        clampScrollAnchors(in: &committed)
+        let viewChanged = committed.view != state.view
         let hook = viewChanged ? onViewChanged : nil
         let durableHook = viewChanged
-            && transition.state.view.equalIgnoringFocus(state.view) == false ? onDurableViewChanged : nil
-        let durableView = transition.state.view
-        state = transition.state
+            && committed.view.equalIgnoringFocus(state.view) == false ? onDurableViewChanged : nil
+        let durableView = committed.view
+        state = committed
         lock.unlock()
         hook?()
         if let durableHook { durableHook(durableView) }
         return (remaining, followups)
+    }
+
+    /// The reducer cannot see how much history an emulator keeps, so an
+    /// anchor may point past the top; left there, scrolling back down would
+    /// move nothing until it came back in range. Called under `lock`. The
+    /// alternate screen has no history of its own and leaves the anchor be.
+    private func clampScrollAnchors(in next: inout WorkspaceTUIState) {
+        for (pane, runtime) in next.panes {
+            guard let anchor = runtime.scroll?.anchor, anchor > 0,
+                  let slot = emulatorSlots[pane], slot.binding == next.bindingKey(for: pane) else { continue }
+            let history = slot.emulator.historyDescription()
+            if history.alternateScreen == false, anchor > history.linesAbove {
+                next.setScrollAnchor(history.linesAbove, for: pane)
+            }
+        }
     }
 
     /// Executes one effect in the current context. RPCs run outside the lock.
@@ -796,21 +824,21 @@ public final class WorkspaceTUIModel: @unchecked Sendable {
         return state.lifecycle == .connected
     }
 
-    private func commandsAllowed() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return state.lifecycle == .connected && state.shouldExit == false
-    }
-
     private func commandsAllowed(for effect: TUIRuntimeEffect) -> Bool {
         lock.lock()
         defer { lock.unlock() }
+        switch effect {
         // Reconnect is the one command-queue effect that must run while
         // disconnected; everything else stays gated on a live session.
-        if case .reconnectQuery = effect {
+        case .reconnectQuery:
             return state.lifecycle == .disconnected && state.shouldExit == false
+        // The user asked for these before quitting; `detachSession` drains
+        // both queues before it closes the session.
+        case .cancel, .release:
+            return true
+        default:
+            return state.lifecycle == .connected && state.shouldExit == false
         }
-        return state.lifecycle == .connected && state.shouldExit == false
     }
 
     private func setConnectError(_ error: WorkspaceTUIError) {

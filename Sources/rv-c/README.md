@@ -36,13 +36,16 @@ distinct, actionable message. Nothing ever replays to `rv-cli`.
 `RV_HOOK_WHEN_DOWN` (read from the hook's environment; applies only to
 `unreachable`, `timeout`, `connection` and `stopped`):
 
-- `ask` (default; also any unrecognized value): Claude and Cursor get their
-  native ask wire (exit 0) so the human decides in the host; hosts without
-  an ask primitive get their deny shape.
-- `deny`: the host's deny shape and deny exit code (Codex: `decision:
-  block` + stderr + exit 2; Pi/OpenCode/OpenClaw/Hermes exit 1; others 0).
+- `stop` (default; also any unrecognized value): the host's deny shape and
+  deny exit code (Codex: `decision: block` + stderr + exit 2;
+  Pi/OpenCode/OpenClaw/Hermes exit 1; others 0).
+- `ask`: only for `unreachable`, Claude, Cursor, Pi and OpenCode get their
+  native ask wire (exit 0) so the human decides in the host. Pi with no
+  screen and OpenCode 1 block on it. Every other host, and every other
+  class, gets the deny shape.
+- `deny`: as `stop`, and the owner's observe mode never steps aside.
 
-There is deliberately no `allow`/bypass value (it parses as `ask`): the
+There is deliberately no `allow`/bypass value (it parses as `stop`): the
 variable can reach the hook from project-scoped host config that an agent
 can write, and a same-user agent can make rvd unreachable on purpose.
 

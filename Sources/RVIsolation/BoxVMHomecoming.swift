@@ -46,8 +46,10 @@ enum BoxVMHomecoming {
         var digest: String?
 
         /// Folders change mtime whenever a name inside them does: only
-        /// their kind and mode count.
+        /// their kind and mode count. A symlink is its target: its mode is
+        /// 0777 in a tar and 0755 on a Mac, and means nothing on either.
         func matches(_ other: Stamp) -> Bool {
+            if kind == .symlink, other.kind == .symlink { return target == other.target }
             guard kind == other.kind, mode == other.mode else { return false }
             if kind == .directory { return true }
             return size == other.size && mtime == other.mtime && target == other.target
@@ -176,10 +178,12 @@ enum BoxVMHomecoming {
             guard let block = readBlock(descriptor, at: offset, count: 512) else { return .failure(.unreadable) }
             if block.allSatisfy({ $0 == 0 }) { return .success(members) }
             guard checksumMatches(block) else { return .failure(.malformed("a header checksum is wrong")) }
-            guard let size = number(block[124..<136]), let mtime = number(block[136..<148]),
+            guard let size = number(block[124..<136]), let mtime = time(block[136..<148]),
                 let mode = number(block[100..<108])
             else { return .failure(.malformed("a header number is unreadable")) }
             let dataStart = offset + 512
+            // Before the rounding, which a made-up size would overflow.
+            guard size <= length - dataStart else { return .failure(.malformed("a member ends early")) }
             let padded = (size + 511) / 512 * 512
             guard dataStart + padded <= length else { return .failure(.malformed("a member ends early")) }
             offset = dataStart + padded
@@ -218,7 +222,7 @@ enum BoxVMHomecoming {
                 path: path,
                 stamp: Stamp(
                     kind: kind, mode: UInt16(truncatingIfNeeded: mode) & 0o777, size: kind == .file ? size : 0,
-                    mtime: Int64(clamping: mtime), target: kind == .symlink ? rawLink : nil),
+                    mtime: mtime, target: kind == .symlink ? rawLink : nil),
                 offset: dataStart))
             guard members.count <= maximumMembers else { return .failure(.tooLarge) }
         }
@@ -263,6 +267,18 @@ enum BoxVMHomecoming {
             guard byte >= 48, byte <= 55, value >> 60 == 0 else { return nil }
             value = value * 8 + UInt64(byte - 48)
             seen = true
+        }
+        return value
+    }
+
+    /// A time field: ``number(_:)``, or before 1970 GNU's negative base-256
+    /// (two's complement, first byte 0xff).
+    static func time(_ field: ArraySlice<UInt8>) -> Int64? {
+        guard field.first == 0xff else { return number(field).map(Int64.init(clamping:)) }
+        var value: Int64 = -1
+        for byte in field.dropFirst() {
+            guard value >= Int64.min >> 8 else { return nil }
+            value = value << 8 | Int64(byte)
         }
         return value
     }

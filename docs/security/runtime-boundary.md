@@ -316,7 +316,9 @@ both the new reasons and the new key.
 
 Blocked CONNECTs produce scoped proposals on the shared pending-approval
 review queue; a human approves or denies them; approvals load into the
-running egress proxy without restart. Filesystem and process posture stay
+running egress proxy without restart where that proxy honors live rules.
+Per-runtime proxies do not yet (below), so `rv egress approve` says the
+approval is recorded and the box stays blocked. Filesystem and process posture stay
 startup-fixed: the live channel carries exact `host:port` rules only, and
 the seatbelt profile is untouched.
 
@@ -402,11 +404,9 @@ the seatbelt profile is untouched.
   records it in a `pending-rejection-reasons.jsonl` sidecar; approvals
   with a reason are rejected as caller errors.
 - CLI: `rv egress pending|show|approve|deny|denials` (pretty + `--json`).
-  Reads work today. Mutations are implemented behind
-  `LocalControlBoundary` like every other local control mutation: they
-  refuse until authenticated service routes land. The ceremony (TTY +
-  device-owner authentication + TOCTOU re-read) mirrors the allow-once
-  redeem tripwire.
+  Approve and deny run a ceremony (TTY, no robot mode, device-owner
+  authentication, TOCTOU re-read) that mirrors the allow-once redeem
+  tripwire.
 
 #### Trust analysis
 
@@ -1449,6 +1449,11 @@ Fix: `EgressProxy.stripProxyAuthorization` drops every
 extended to colon-less malformed lines; similarly-named fields
 kept) and the forward sends the stripped head. The CONNECT path
 forwards no headers (tunnel bytes only) and is unchanged.
+A later request on the same connection used to skip the strip and the
+admission check. An absolute-URI connection now carries one request
+(`EgressSingleRequest`): the proxy forwards the body its header announces
+and nothing after it, sends `Connection: close` upstream, drops `Upgrade`,
+and refuses a header whose body length is not certain as `malformed`.
 Verification: socket-level
 `egressProxyStripsProxyAuthorizationOnAbsoluteHTTPForward`
 (upstream stub sees the POST but neither the field nor the

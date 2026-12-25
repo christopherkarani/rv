@@ -117,7 +117,7 @@ extension MCPHostSetup {
                     switch MCPCodexRewrite.rewrite(text, name: entry.name, server: server, rvPath: rvPath) {
                     case .failure:
                         // Not its own table (an inline table, a dotted key): the one command instead.
-                        report.manualSteps.append(codexStep(name: entry.name, rvPath: rvPath))
+                        report.manualSteps.append(codexStep(name: entry.name, server: server, rvPath: rvPath))
                     case .success(let rewritten):
                         text = rewritten.text
                         let before = tables[entry.name].map(MCPCodexRewrite.json) ?? .object([:])
@@ -277,19 +277,30 @@ extension MCPHostSetup {
             var changedLines: [String] = []
             for index in mine.reversed() {
                 let record = records[index]
-                retired.insert(index)
+                let shown = "\(MCPDisplayedText.field(record.name)) (\(record.host)"
                 // `.null` stands for no entry: rv's own `rv` entry had no
                 // original, and an entry the one-entry setup took out has
                 // no written value.
-                let servers = value(at: record.keyPath, in: root)?.objectValue ?? (record.written == .null ? JSONObject() : nil)
-                guard var servers, (servers[record.name] ?? .null) == record.written else {
-                    report.skipped.append("\(MCPDisplayedText.field(record.name)) (\(record.host)): changed since setup; left as is")
+                let present = value(at: record.keyPath, in: root)?.objectValue
+                guard (present?[record.name] ?? .null) == record.written, present != nil || record.written == .null else {
+                    retired.insert(index)
+                    report.skipped.append("\(shown)): changed since setup; left as is")
                     continue
                 }
+                var servers = present ?? JSONObject()
                 servers[record.name] = record.original == .null ? nil : record.original
-                guard let updated = replacing(record.keyPath, in: root, with: .object(servers)) else { continue }
+                // The server list may be gone since; it is made again. When
+                // something else sits in its place, the record stays, so a
+                // later undo can still put the entry back.
+                guard let updated = setting(record.keyPath, in: root, to: .object(servers)) else {
+                    report.skipped.append(
+                        "\(shown)): \(MCPDisplayedText.field(record.keyPath.joined(separator: "."))) is not a server list now; "
+                            + "fix it, then undo again")
+                    continue
+                }
+                retired.insert(index)
                 root = updated
-                changedLines.append("\(MCPDisplayedText.field(record.name)) (\(record.host), \(MCPDisplayedText.field(path)))")
+                changedLines.append("\(shown), \(MCPDisplayedText.field(path)))")
             }
             if changedLines.isEmpty == false {
                 report.changed += changedLines

@@ -430,25 +430,25 @@ enum WorkspaceCommandRun {
             return (staleEndpointText, statusUnreachableExitCode)
         case .live(let endpoint):
             switch describe(endpoint) {
-            case .connectFailed(.unauthorizedClient):
+            case .connectFailed(.unauthorizedClient), .described(.failure(.unauthorizedClient)):
                 if let pid = staleHostPID(endpoint) {
                     return (statusStaleHostText(pid: pid, .here), statusUnreachableExitCode)
                 }
                 return (statusRefusedText, statusUnreachableExitCode)
-            case .connectFailed(.timedOut):
+            case .connectFailed(.timedOut), .described(.failure(.timedOut)):
                 return (statusNotAnsweringText, statusUnreachableExitCode)
-            case .connectFailed(.incompatibleProtocol):
+            case .connectFailed(.incompatibleProtocol), .described(.failure(.incompatibleProtocol)):
                 return (statusIncompatibleText, statusUnreachableExitCode)
-            case .connectFailed(.disconnected):
+            case .connectFailed(.disconnected), .described(.failure(.disconnected)):
                 return (statusDisconnectedText, statusUnreachableExitCode)
-            case .connectFailed(.queueOverloaded):
+            case .connectFailed(.queueOverloaded), .described(.failure(.queueOverloaded)):
                 return (statusBusyText, statusUnreachableExitCode)
             case .connectFailed:
                 return (staleEndpointText, statusUnreachableExitCode)
             case .described(.success(let description)):
                 return (lines(description), 0)
-            case .described(.failure):
-                return (text(attachment), 0)
+            case .described(.failure(let error)):
+                return (text(error), statusUnreachableExitCode)
             }
         default:
             return (text(attachment), 0)

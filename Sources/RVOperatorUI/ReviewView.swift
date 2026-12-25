@@ -112,7 +112,7 @@ private struct ReviewDetailView: View {
                     row("Wall", "Cage on this Mac")
                 }
                 row("Working directory", bundle.item.workingDirectory)
-                row("Arguments", bundle.item.arguments.joined(separator: " "))
+                escapedRow("Arguments", ReviewDisplayEscape.arguments(bundle.item.arguments))
                 row("IO", ioText(bundle.item.io))
                 row("Environment", bundle.item.environmentPolicy)
                 row("Intent digest", short(bundle.item.intentDigestHex))
@@ -144,11 +144,16 @@ private struct ReviewDetailView: View {
     }
 
     private func row(_ label: String, _ value: String) -> some View {
+        escapedRow(label, ReviewDisplayEscape.escape(value))
+    }
+
+    /// A row whose value went through `ReviewDisplayEscape` already.
+    private func escapedRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .top) {
             Text(label)
                 .foregroundStyle(.secondary)
                 .frame(width: 130, alignment: .leading)
-            Text(verbatim: ReviewDisplayEscape.escape(value.isEmpty ? "—" : value))
+            Text(verbatim: value.isEmpty ? "—" : value)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

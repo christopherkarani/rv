@@ -91,28 +91,30 @@ extension WorkspaceCommandRun {
         if keeping == .copy { return copyLines(report) }
         var emitted = [
             "abandoned \(report.workspace.uuidString)",
-            "restored \(report.originalPath)",
+            "restored \(DisplayedText.field(report.originalPath))",
         ]
         emitted.append(report.volumePresent ? "volume discarded" : "volume missing")
         emitted.append("discarded \(report.discardedCount)")
         for relative in report.discarded {
-            emitted.append("discarded-path \(relative)")
+            emitted.append("discarded-path \(DisplayedText.field(relative))")
         }
         emitted.append("retained \(report.retainedCount)")
         for relative in report.retained {
-            emitted.append("retained-path \(relative)")
+            emitted.append("retained-path \(DisplayedText.field(relative))")
         }
         if report.uncomparedCount > 0 {
             emitted.append("uncompared \(report.uncomparedCount)")
         }
         if report.buildOutput.isEmpty == false {  // build folders the box made: gone with the volume
             emitted.append("build-output \(report.buildOutput.count)")
-            emitted += report.buildOutput.map { "build-output-path \($0)" }
+            emitted += report.buildOutput.map { "build-output-path \(DisplayedText.field($0))" }
         }
         if report.truncated {
             emitted.append("truncated")
         }
         if let image = report.retainedImage { emitted += retainedImageLines(image) }
+        let earlier = report.earlierVersions.map(DisplayedText.field)
+        emitted += [earlier].compactMap(\.self).map { "earlier versions of files you changed since: \($0)" }
         return emitted.joined(separator: "\n")
     }
 

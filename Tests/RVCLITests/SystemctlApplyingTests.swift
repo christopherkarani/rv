@@ -72,7 +72,7 @@ struct SystemctlApplyingTests {
     @Test func processSystemctl_disableWithoutSystemctlIsDone() throws {
         let missing = URL(fileURLWithPath: "/nonexistent/systemctl")
         try ProcessSystemctl(executableURL: missing).disableNow(unit: "dev.rv.evaluate.service")
-        #expect(throws: (any Error).self) {
+        #expect(throws: CocoaError.self) {
             try ProcessSystemctl(executableURL: missing).enableNow(unit: "dev.rv.evaluate.service")
         }
     }

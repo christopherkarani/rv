@@ -130,13 +130,13 @@ public enum PolicyDocumentTOML {
         }
         if document.allowPaths.isEmpty == false {
             let quoted = document.allowPaths
-                .map { "\"\(escapeTOMLDisplayed($0))\"" }
+                .map { "\"\(escapeTOMLString($0))\"" }
                 .joined(separator: ", ")
             parts.append("secret.allow_paths = [\(quoted)]")
         }
         for rule in document.rules {
             var lines = ["[[rule]]"]
-            lines.append("id = \"\(escapeTOMLDisplayed(rule.id.rawValue))\"")
+            lines.append("id = \"\(escapeTOMLString(rule.id.rawValue))\"")
             lines.append("verdict = \"\(rule.verdict.rawValue)\"")
             switch rule.predicate {
             case .gitPush(let force, let branch):
@@ -145,12 +145,12 @@ public enum PolicyDocumentTOML {
                     lines.append("force = \"\(value.rawValue)\"")
                 }
                 if let branch {
-                    lines.append("branch = \"\(escapeTOMLDisplayed(branch))\"")
+                    lines.append("branch = \"\(escapeTOMLString(branch))\"")
                 }
             case .gitDiscardWorktree(let pathspec):
                 lines.append("predicate = \"gitDiscardWorktree\"")
                 if let pathspec {
-                    lines.append("pathspec = \"\(escapeTOMLDisplayed(pathspec))\"")
+                    lines.append("pathspec = \"\(escapeTOMLString(pathspec))\"")
                 }
             case .gitReset(let mode):
                 lines.append("predicate = \"gitReset\"")
@@ -177,7 +177,7 @@ public enum PolicyDocumentTOML {
                 lines.append("predicate = \"filesystemMove\"")
             }
             if let english = rule.english {
-                lines.append("english = \"\(escapeTOMLDisplayed(english))\"")
+                lines.append("english = \"\(escapeTOMLString(english))\"")
             }
             if let expiresAt = rule.expiresAt {
                 lines.append("expires_at = \"\(Int64(expiresAt.timeIntervalSince1970))\"")
@@ -411,6 +411,18 @@ public enum PolicyDocumentTOML {
                 predicateEntry.line, "predicate", "predicate \(shown(predicateEntry.value)) is not one rv knows",
                 choices(predicateEntry.value, Self.predicates))
         }
+        // A key the predicate does not read would leave the rule matching
+        // more than its author wrote.
+        let applying = ManagedShellRules.predicateKeys.first { $0.name == predicateEntry.value }?.keys ?? []
+        let ofPredicates = Set(ManagedShellRules.predicateKeys.flatMap(\.keys))
+        if let stray = values.filter({ ofPredicates.contains($0.key) && applying.contains($0.key) == false })
+            .min(by: { $0.value.line.number < $1.value.line.number }) {
+            throw problem(
+                stray.value.line, stray.key, "\(stray.key) does not apply to \(predicateEntry.value)",
+                applying.isEmpty
+                    ? "remove the \(stray.key) line; \(predicateEntry.value) takes no settings"
+                    : "remove the \(stray.key) line; \(predicateEntry.value) takes " + applying.joined(separator: ", "))
+        }
         var expiresAt: Date?
         if let entry = values["expires_at"] {
             guard shared == false else {
@@ -464,13 +476,10 @@ public enum PolicyDocumentTOML {
         var inQuote = false
         var escape = false
         for character in inner {
-            if escape {
+            // Escapes are kept here and read once, by `parseTOMLString`.
+            if escape || (character == "\\" && inQuote) {
                 current.append(character)
-                escape = false
-                continue
-            }
-            if character == "\\", inQuote {
-                escape = true
+                escape.toggle()
                 continue
             }
             if character == "\"" {

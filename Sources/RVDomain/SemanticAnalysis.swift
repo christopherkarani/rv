@@ -17,6 +17,9 @@ public enum WrapperKind: String, Sendable, Equatable, Codable {
     case nohup
     /// `rv run -- CMD`: starts CMD on this machine, in no box.
     case rvRun
+    /// Any other program that starts the command it is given (`setsid`,
+    /// `flock`, `uv run`).
+    case launcher
     case find
     case xargs
     case perl

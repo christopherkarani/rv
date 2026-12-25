@@ -99,6 +99,35 @@ struct LeanCopyFirstTests {
         #expect(roots.count == 2 && roots.allSatisfy { $0 == UndoKeeper.realPath(place.repo.path) })
     }
 
+    /// A quote that opens nothing (escaped, in a comment, in `$'…'`, in a
+    /// heredoc) must not hide the `cd` after it: the copy is of the folder
+    /// the checkout runs in, or the command stops.
+    @Test("the copy is of the repository the checkout runs in", arguments: [
+        #"echo it\'s && cd %@ && echo that\'s && git checkout -- README.md"#,
+        #"echo it\'s; cd %@; echo that\'s && git checkout -- README.md"#,
+        #"echo it\'s; cd ../%#; echo that\'s && git checkout -- README.md"#,
+        #"echo $'it\'s' && cd %@ && echo $'that\'s' && git checkout -- README.md"#,
+        "# it's here\ncd %@ && git status --short && git checkout -- README.md # that's it",
+        "cat > /tmp/rv-lean-note.txt <<'EOF'\nit's\nEOF\ncd %@ && echo 'x' && git checkout -- README.md",
+        #"echo "it's" && cd %@ && git checkout -- README.md"#,
+        #"echo "`echo "it's"`"; cd %@; echo "that's" && git checkout -- README.md"#,
+        #"echo $$'\'; cd %@; echo '\' && git checkout -- README.md"#,
+        "echo \"$(cat <<'EOF'\nit's\nEOF\n)\"; cd %@; echo that\\'s && git checkout -- README.md",
+    ])
+    func copiesWhereItRuns(_ template: String) async throws {
+        let place = try Self.place()
+        defer { LeanStopsTests.remove(place) }
+        let other = try GitFixture.repository()
+        defer { try? FileManager.default.removeItem(at: other) }
+        try "other's work".write(to: other.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        let command = template.replacingOccurrences(of: "%@", with: other.path)
+            .replacingOccurrences(of: "%#", with: other.lastPathComponent)
+        let result = await Self.apply(command, place: place)
+        let copied = Self.store(place).list().map { UndoKeeper.realPath($0.repoRoot) }
+        #expect(result.decision != .allow || copied.contains(UndoKeeper.realPath(other.path)), "\(command)")
+        if template.contains("&& cd %@ &&") { #expect(result.decision == .allow, "\(command): \(result.decision)") }
+    }
+
     @Test("kept: no whole copy, no run")
     func noCopyStops() async throws {
         let place = try Self.place()

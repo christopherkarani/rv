@@ -38,7 +38,7 @@ struct WorkspaceHostSelfEndTests {
         ]
         #expect(End.left(among: facts) == [nobody.id])
         // It still counts as running, so the box does not close under it.
-        #expect(facts.filter(\.running).count == 3)
+        #expect(facts.count(where: \.running) == 3)
     }
 
     @Test("an idle box lands after the grace; an agent, a stepped-away seat or a client holds it")
@@ -51,6 +51,15 @@ struct WorkspaceHostSelfEndTests {
             #expect(End.next(busy, clock: &held, now: 100) == .wait)
             #expect(End.next(busy, clock: &held, now: 200) == .wait)
         }
+    }
+
+    @Test("a box whose owner said no stays open until they bring it home")
+    func ownerSaidNo() {
+        var kept = Self.look()
+        kept.held = true
+        var clock = End.Clock()
+        #expect(End.next(kept, clock: &clock, now: 0) == .wait)
+        #expect(End.next(kept, clock: &clock, now: 1000) == .wait)
     }
 
     @Test("a box that never ran an agent, or that rv gave up on, is left alone")

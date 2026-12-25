@@ -489,7 +489,7 @@ public final class SecretGateway: @unchecked Sendable {
             var state = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             let polled = poll(&state, 1, 200)
             if polled < 0 {
-                if errno == EINTR { continue }
+                if Self.shouldAcceptAgain(after: errno) { continue }
                 return
             }
             lock.lock()
@@ -499,9 +499,7 @@ public final class SecretGateway: @unchecked Sendable {
             if polled == 0 { continue }
             let client = accept(fd, nil, nil)
             if client < 0 {
-                // A client that reset its connection before it was accepted
-                // ends only that connection, never the listener.
-                if errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED { continue }
+                if Self.shouldAcceptAgain(after: errno) { continue }
                 return
             }
             lock.lock()
@@ -971,6 +969,8 @@ final class GatewayResponseWriter: SecretResponseSink, @unchecked Sendable {
         closed = true
         if held != nil {
             held = nil
+            // What was held back never left, so none of it counts.
+            bytesWritten = 0
             status = refused.status
             _ = transmit(fd, GatewaySocket.plainResponse(status: refused.status, reason: refused.reason))
         } else if framed {

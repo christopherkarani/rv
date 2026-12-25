@@ -19,7 +19,7 @@ enum ShellParseKnownDifferences {
     static let allowRowFlips: Set<String> = []
 
     /// Metamorphic rewrites of allow rows the shadow verdict would deny.
-    static let rewrittenAllowDenies: Set<String> = []
+    static let rewrittenAllowDenies = ShellRewriteFalseStops.keys
 
     /// Corpus allow rows the door itself moves off allow since S1 judges
     /// resolved spellings too (`DoorBypassCorpusTests`).
