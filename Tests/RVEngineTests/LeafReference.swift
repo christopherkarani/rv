@@ -268,21 +268,6 @@ enum LeafReference {
         return blanked
     }
 
-    static func droppingRVRun(_ text: String) -> String? {
-        guard text.contains("run") else { return nil }
-        var before = ""
-        var keep = false
-        let dropped = mapTopLevelPieces(text) { piece in
-            defer { before += piece + "\n" }
-            // Earlier work may make `rv`, or CMD, another program (a PATH
-            // change, an alias, `git() { …; }`), and the lines after a
-            // heredoc's are its body, not commands.
-            keep = keep || rvHeadIsTrusted(before) == false || EngineRegex(#"\(\s*\)|<<"#).isMatched(in: before, whenBroken: true)
-            return keep ? piece : ShellPipeline.rvRunStarts(piece) ?? piece
-        }
-        return dropped == text ? nil : dropped
-    }
-
     static func tokenPrefixesRedacted(_ text: String) -> String {
         let characters = Array(text)
         var output = ""

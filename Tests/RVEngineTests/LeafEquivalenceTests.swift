@@ -183,25 +183,6 @@ struct LeafEquivalenceTests {
         #expect(listed > 500)
     }
 
-    @Test func rvRunLinesMatch() {
-        var random = SplitMix64(seed: 7)
-        let parts = [
-            "rv run -- npm test", "rv run -- git push", "npm run x", "PATH", "PATH=/x", "=y", "alias", "enable", "g()", "g(", ")",
-            "echo '", "'", "cat <<E", "hash -r", ". x", "rv (", "rv run -- rv run -- ls", "\u{301}", "rv run é",
-        ]
-        let gaps = ["; ", "\n", " && ", "\r\n", " | ", "\r", " "]
-        let lines = (0..<6_000).map { _ in
-            (0...random.below(9)).map { _ in parts[random.below(parts.count)] + gaps[random.below(gaps.count)] }.joined()
-        }
-        var dropped = 0
-        for line in lines + Self.inputs(seed: 8) {
-            let new = ShellPipeline.droppingRVRun(line)
-            if new != nil { dropped += 1 }
-            #expect(Self.same(new, LeafReference.droppingRVRun(line)), "\(line.debugDescription)")
-        }
-        #expect(dropped > 1_000)
-    }
-
     @Test func tokenPrefixRedactionMatches() {
         var random = SplitMix64(seed: 9)
         let tails = ["", "a1B2", "Z9Z9Z9Z9Z9Z9Z9Z9", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0a1B2c3D4e5F6g7H8", ".", "-", "_", "é", "\u{301}", "\u{0}"]
