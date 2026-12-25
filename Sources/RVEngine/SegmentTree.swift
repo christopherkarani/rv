@@ -39,27 +39,6 @@ struct SegmentTree<Command> {
     var isWhole = true
 }
 
-/// The steps of a text, its commands in the order `splitSegments` lists them.
-struct SegmentSteps: SegmentSink {
-    enum Step {
-        case command(String)
-        case word(ShellStructureWord)
-        case opens(SegmentScope)
-        case closes
-        case gap(SegmentConnector)
-    }
-
-    private(set) var steps: [Step] = []
-
-    init(_ text: String) { splitSegments(text, into: &self) }
-
-    mutating func command(_ text: String) { steps.append(.command(text)) }
-    mutating func word(_ word: ShellStructureWord) { steps.append(.word(word)) }
-    mutating func opens(_ scope: SegmentScope) { steps.append(.opens(scope)) }
-    mutating func closes() { steps.append(.closes) }
-    mutating func gap(_ text: String) { steps.append(.gap(SegmentConnector(gap: text))) }
-}
-
 extension SegmentTree {
     /// Reads `text`; `command` is asked about each segment once, in order.
     init(_ text: String, command: (String) -> Command) {

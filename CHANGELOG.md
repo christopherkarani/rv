@@ -17,6 +17,16 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Files an agent deletes in a project's first box are deleted in your project too when the box lands. They used to stay, because rv had not noted what that first box started with.
+- A refusal that takes more than one line is shown whole again. When `rv workspace close` could not bring a box's work home it kept the work and printed only its first line, not where the work is or how to get it back. An agent gets the other lines as `"why"`.
+- `rv workspace run --microvm` prints the box's own lines (`rv-microvm: first start: …`) on stderr. They were mixed into the command's output, so a file or a program that read it got them too.
+- When a second agent joins a box, rv's Ready line names the branch it works on. It said "same files", and the lines `joined · worktree …` and `rv-microvm: agent starting` were printed as if the agent had said them.
+- When a box's VM stops while it starts, `rv workspace run --microvm` says why, as `rv box` does. It said only that the sandbox was not shown to be in force.
+- Ctrl-C in `rv workspace run --microvm` goes to the command in the VM. It ended `rv` instead, and the command ran on with nobody at it.
+- `rv workspace close` brings home what a command still running in the VM had written so far: the command ends as in a closed terminal, and hands over its work first. rv ended it at once before, and that work stayed in the VM until the next run. A file you put back in your project after a close no longer returns to the VM's older version either.
+- When rv's box helper dies while it takes an agent's work out of the VM, the box's next command or its landing takes it out again. Before, the landing said some edits were still in the box, though the VM had handed them all over.
+- An edit an agent makes in a box within the second a file was last written, and to the same length, comes home. rv told an edit by size and by the time in whole seconds, and took such a file for one the agent had left alone.
+- On a Linux without systemd, `rv uninstall` finishes. Where there was no `systemctl` at all it stopped at "Couldn't stop rvd" and left everything in place.
 - On Linux, `rv undo` no longer crashes after it puts back a file with a one-letter name (`x`) that the agent had written over. The file was back, but rv died before it said so.
 - `eval` nested many times (`eval $(eval $(…))`) is read several times faster: ten levels took rv 14 seconds in a debug build and now take 2 to 3.
 - A lost or damaged policy history no longer leaves you unable to save a rule. `rv rule`, `rv protect` and `rv policy apply` say that the history is the problem and name `rv policy reset-log`, which shows the rules in use now and, with `--save` and your approval, starts the history over from them. The rules stay as they are; earlier revisions can't be restored after that. An intact history, or one save that was cut short, is left alone. `rv policy list` says the same instead of "invalid policy file".
@@ -35,6 +45,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - A patch or a note in a heredoc no longer stops as a package script. A line such as `*** Update File: a.txt`, in `apply_patch <<'X'` or `cat > notes.md <<'X'`, read as a package runner whose name rv couldn't tell. What a shell reads from a heredoc is still checked.
 - A full disk no longer breaks the audit log. rv takes back a line it has no room to finish, so `rv audit verify` and `rv audit forward` go on working once there is space again. A line a crash cut short is named as that (`line 97 stops before the end`, `cutShort` in `--json`) and the chain goes on after it; before, one such line read as "edited, removed, inserted, or reordered" for good, and `rv audit forward` refused to send anything after it.
 - A database client's heredoc no longer hides the client's own shell escapes. `mysql <<EOF` holding `system rm -rf ~` (also `\!`, `pager`; psql `\!`, `\g |cmd` and backticks; sqlite and duckdb `.shell`, `.system`, `.output |cmd`, short names included; sqlcmd `!!`) is judged as the command it runs. Plain SQL in a heredoc still runs without a stop. Escapes rv cannot read (`.load`, `COPY … PROGRAM`, mongo program runners, an escape with an open quote) stop.
+- `rv term` opens at once however busy the week was. Its first frame took about 10 seconds after a week of 35,000 commands and minutes after 140,000. `rv status` is several times faster after a week with many stops. Both show what they showed before.
 - A command that lists your secret files stops again when its output is piped on over a line break (`ls ~/.ssh |` with `xargs cat` on the next line), and a shell function called by a quoted name is read before it runs.
 - `rv undo` keeps the landed files it replaces, and box work that did not reach your Mac is never recorded as landed: the receipt says when some edits, or the uncommitted files of a git worktree the agent made, are still in the box.
 - A box whose VM takes longer than about six seconds to start is no longer ended while it starts. rv read an agent that was still starting as one whose window had closed.
@@ -53,6 +64,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - A box start no longer remembers a failed MCP pickup as your no. Only your own no is remembered.
 - `rv auth codex logout` fails when the ChatGPT sign-in could not be deleted, and can be run again. `rv auth pi login` exits 1 when it stored no key.
 - `rv auth github login` never runs a `gh` found through a relative folder in PATH.
+- rv answers sooner, long command lines most: about a third less processor time on everyday commands and two fifths less on a 4 KB chain of `&&`. One check read the same piece of a command dozens of times and now reads each once.
 - `rv mcp import` names an app config it could not read instead of saying there is nothing to import.
 - `rv policy show`, `rv policy validate` and `rv workspace abandon` show control characters in file names and paths as text.
 - `rv policy draft --save` prints the refusal once and exits 77 when you are not confirmed.
@@ -62,6 +74,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ctrl-C at an `rv mcp add` or `rv box close` question cancels and leaves your terminal as it was. Ctrl-C during the review in `rv term` no longer quits `rv term`. Bare `rv mcp` fits the terminal's width.
 - Many blocked sites at once no longer fill the audit log: past 512 in a minute, new ones share one row.
 - `rv auto on` works on a Mac. It asked `rvd` to judge its test command with a request `rvd` never answers there, so it always said "rvd didn't answer" and put the switch back. It now asks for an explanation, which `rvd` gives any caller and which logs nothing. Under observe it reads what guarding would do, so a judge that isn't answering can't pass for one that is.
+- rv answers long commands faster: a 16 KB heredoc, or a line of hundreds of commands joined with `&&` or `;`, now takes rv's checks about half the time or less, and hiding keys before a command is logged about a fifth. What stops and what is hidden are unchanged.
 - A failed `rv auto on` says what auto is now: "Auto is still watching only" when it was watching, not "Auto stays off". `--json` says the same. When one of your own rules stops the test command, it says so at once instead of waiting 20 seconds and blaming the judge.
 - `rv uninstall --json` and `--robot` do everything plain `rv uninstall` does: MCP servers go back to their apps, a project folder a box set aside goes home (or nothing is removed), and rv looks again before it says it is gone. Before, your apps were left pointing at a gateway that was no longer there.
 - `rv uninstall` stops, with rv still whole, when an agent's hook file can't be removed, and names the file. Before, it deleted itself and left a hook that stopped every tool call.

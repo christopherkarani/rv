@@ -11,7 +11,7 @@ import RVIsolationCore
 import RVPolicy
 import Synchronization
 
-private struct Reply {
+struct Reply {
     var message: WorkspaceControlResponseFrame
     var endConnection = false
     var retire = false
@@ -542,7 +542,7 @@ final class WorkspaceHostServer: Sendable {
             .ensureTerminalRuntime, .cancelRuntime:
             return launchFamily(message)
         case .closeWorkspace:
-            return close(message, connection: connection)
+            return close(message, asking: connection.id)
         case .detach:
             return Reply(
                 message: WorkspaceControlResponseFrame(
@@ -1066,11 +1066,10 @@ final class WorkspaceHostServer: Sendable {
         }
     }
 
-    private func close(
-        _ message: WorkspaceControlRequestFrame,
-        connection: WorkspaceControlConnection
-    ) -> Reply {
-        let result = closeAnnounced(excluding: connection.id)
+    /// Internal, without a connection to spare, for tests: they have no peer
+    /// the host would let in.
+    func close(_ message: WorkspaceControlRequestFrame, asking: UUID? = nil) -> Reply {
+        let result = closeAnnounced(excluding: asking)
         let closed = supervisor.snapshot.phase == .closed
         let response: WorkspaceControlResponseFrame
         switch result {
@@ -1091,7 +1090,7 @@ final class WorkspaceHostServer: Sendable {
         case .success:
             response = failure(message, .workspaceClosed)
         }
-        return Reply(message: response, retire: closed)
+        return Reply(message: response, retire: supervisor.isOver)
     }
 
     private func failure(

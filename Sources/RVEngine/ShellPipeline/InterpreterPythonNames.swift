@@ -29,9 +29,12 @@ private func pythonLiteralBindings(_ name: String, in code: String) -> [String]?
         #"\b(?:__dict__|__builtins__|builtins|modules|chdir|fchdir)\b"#,
         #"(?m)^\s*(?:match|case)\b"#,
         #"\bimport\s*\*"#,
-        #"\b(?:for|import|as|global|nonlocal|del|def|class|lambda)\b[^\n:;]*\b"# + word + #"\b"#,
     ]
-    guard rebinding.allSatisfy({ matches(masked, pattern: $0) == false }) else { return nil }
+    let rebindingName = EngineRegex(
+        #"\b(?:for|import|as|global|nonlocal|del|def|class|lambda)\b[^\n:;]*\b"# + word + #"\b"#)
+    guard rebinding.allSatisfy({ matches(masked, pattern: $0) == false }),
+        rebindingName.isMatched(in: masked, whenBroken: true) == false
+    else { return nil }
     // Each store a whole statement; every other mention a load inside a
     // call's parentheses.
     var stores: [Range<String.Index>] = []

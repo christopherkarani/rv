@@ -15,6 +15,18 @@ struct BoxVMMemoryTests {
         #expect(BoxVMMemory.boxID(diskPath: "/x/other/\(id)/project.ext4") == nil)
     }
 
+    @Test func aFirecrackerNamesItsBoxByWhatItWasStartedWith() {
+        let id = String(repeating: "ab", count: 16)
+        func box(_ arguments: [String]) -> String? { BoxVMMemory.boxID(firecracker: arguments) }
+        let machine = "/home/me/.config/rv/microvm/projects/\(id)/boot/machine.json"
+        #expect(box(["firecracker", "--no-api", "--config-file", machine]) == id)
+        #expect(box(["other", "--no-api", "--config-file", machine]) == nil)
+        #expect(box(["firecracker", "--config-file"]) == nil)
+        #expect(box(["firecracker", "--config-file", "/x/projects/NOT-HEX/boot/machine.json"]) == nil)
+        #expect(box(["firecracker", "--config-file", "/x/projects/\(id)/machine.json"]) == nil)
+        #expect(box([]) == nil)
+    }
+
     @Test func aProjectFolderNamesTheSameBoxTheHolderDoes() {
         #expect(BoxVMMemory.boxID(project: "/no/such/folder")
             == BoxProjectIdentity.id(forCanonicalProject: "/no/such/folder")?.rawValue)

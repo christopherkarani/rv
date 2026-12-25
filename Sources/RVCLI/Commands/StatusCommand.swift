@@ -42,11 +42,10 @@ public enum BareStatus {
         let since = DoctorHistoryRun.sinceBlock(
             home: home, now: Int64(Date().timeIntervalSince1970), palette: ctx.appearance.palette)
         if since.isEmpty == false { ctx.writeStdout("\n" + PrettyWriter.join(since)) }
-        #if os(macOS)
+        guard BoxRun.isOpen(.landing) else { return }
         // Boxes on now, and the ones rv ended while you were away.
         let boxes = BoxEnd.bareBlock(home: home, palette: ctx.appearance.palette)
         if boxes.isEmpty == false { ctx.writeStdout("\n" + PrettyWriter.join(boxes)) }
-        #endif
     }
 }
 
@@ -194,6 +193,9 @@ enum StatusRun {
         }
         let probes = Set(decisions?.records.filter(isProbe).compactMap(\.id) ?? [])
         decisions?.records.removeAll(where: isProbe)
+        // Status shows no command, and redacting a week of them is most of
+        // its time.
+        for index in decisions?.records.indices ?? 0..<0 { decisions?.records[index].command = nil }
         let ledger = DenialLedger(configDirectory: configDirectory).records(asOf: now)
             .filter { record in record.id.map(probes.contains) != true && isProofSession(record.session) == false }
         let entries = LogSources.entries(

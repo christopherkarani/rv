@@ -236,17 +236,6 @@ private func readsExactly(_ inner: String) -> Bool {
     return words.contains("case") == false
 }
 
-/// Splits shell text into executable segments. Separators: `&&`, `||`,
-/// `;`, `|`, newline, and single `&` (background). Grouping
-/// (`(...)`, `{...}`) is peeled and re-split; `$(...)`/backtick inners
-/// are emitted as extra segments (they execute). Step 8B §24: a benign
-/// prefix must not hide a risky later segment.
-func splitSegments(_ text: String) -> [String] {
-    var list = SegmentList()
-    splitSegments(text, into: &list)
-    return list.segments
-}
-
 /// Tokenizes for the filesystem parsers, splitting mid-word redirect
 /// operators quoting-aware: `b>/tmp/x` → `["b", ">", "/tmp/x"]`, `a2>>b` →
 /// `["a2", ">>", "b"]`. Without this, attached redirects hide their target in an

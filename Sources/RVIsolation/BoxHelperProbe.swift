@@ -1,8 +1,11 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import RVDomain
-import Security
 import RVIsolationCore
 
 /// The live reads behind `BoxHelperFacts`: this user's running
@@ -17,7 +20,7 @@ public enum BoxHelperProbe {
     /// Every running helper of this user's. `unavailable` when the process
     /// list itself could not be read.
     public static func scan(expected: URL? = WorkspaceHostExecutable.currentSibling()) -> BoxHelperScan {
-        let table = LibprocProcessTable()
+        let table = HostProcessTable.make()
         guard let pids = table.userProcesses() else { return .unavailable }
         let expectedPath = expected.flatMap { posixRealpath($0.path) }
         let me = getpid()
@@ -52,7 +55,7 @@ public enum BoxHelperProbe {
 
     /// One pid, read again right before a signal.
     public static func recheck(_ pid: Int32, expected: URL?) -> BoxHelperRecheck {
-        switch LibprocProcessTable().lookup(pid) {
+        switch HostProcessTable.make().lookup(pid) {
         case .absent: return .gone
         case .unavailable: return .unknown
         case .found: break
@@ -62,7 +65,7 @@ public enum BoxHelperProbe {
             return .unknown
         case .scanned(let helpers, _):
             if let found = helpers.first(where: { $0.pid == pid }) { return .found(found) }
-            switch LibprocProcessTable().lookup(pid) {
+            switch HostProcessTable.make().lookup(pid) {
             case .absent: return .gone
             case .unavailable: return .unknown
             case .found:
@@ -87,80 +90,43 @@ public enum BoxHelperProbe {
         case unknown
     }
 
+    /// What a process runs, as this system says it.
+    struct Program {
+        /// Every name its file has.
+        var names: [String]
+        /// The file it runs.
+        var running: String?
+        /// Where it was launched from: an update writes the new file there.
+        var launched: String?
+        /// Nil when they could not be read.
+        var arguments: [String]?
+        /// In seconds since 1970; nil when it could not be read.
+        var startedAt: UInt64?
+    }
+
     static func read(_ pid: pid_t, identity: ProcessIdentity, expectedPath: String?) -> Read {
-        let running = GatewayBinaryScan.executablePath(pid)
-        let launch = arguments(pid)
-        let names = [running, launch?.executablePath].compactMap { $0 }.map { ($0 as NSString).lastPathComponent }
-        if names.isEmpty { return .unknown }
-        guard names.contains(executableName) else { return .other }
-        // The path it was launched from is where an update writes the new
-        // file; the kernel's own path is the fallback.
-        let launchPath = launch.map(\.executablePath).flatMap { $0.hasPrefix("/") ? $0 : nil } ?? running
+        guard let program = program(pid, identity: identity) else { return .unknown }
+        guard program.names.contains(executableName) else { return .other }
         return .helper(BoxHelperFacts(
             pid: pid,
-            startSeconds: identity.startSeconds,
+            startSeconds: program.startedAt ?? identity.startSeconds,
             startMicroseconds: identity.startMicroseconds,
-            workspace: launch.flatMap { ProcessArguments.workspace($0.arguments) },
-            executablePath: launchPath,
-            replacedSinceLaunch: launchPath.flatMap {
-                replaced(path: $0, startSeconds: identity.startSeconds, startMicroseconds: identity.startMicroseconds)
-            },
+            workspace: program.arguments.flatMap(ProcessArguments.workspace),
+            executablePath: program.launched,
+            replacedSinceLaunch: isReplaced(pid, program, identity: identity),
             signatureInvalid: signatureInvalid(pid),
             otherInstall: expectedPath.flatMap { expected in
-                launchPath.flatMap(posixRealpath).map { $0 != expected }
+                program.launched.flatMap(posixRealpath).map { $0 != expected }
             }
         ))
     }
 
     private static func isReadableNonHelper(_ pid: pid_t) -> Bool {
-        let running = GatewayBinaryScan.executablePath(pid)
-        let launch = arguments(pid)
-        let names = [running, launch?.executablePath].compactMap { $0 }.map { ($0 as NSString).lastPathComponent }
-        return names.isEmpty == false && names.contains(executableName) == false
+        guard case .found(let identity) = HostProcessTable.make().lookup(pid),
+            let program = program(pid, identity: identity)
+        else { return false }
+        return program.names.contains(executableName) == false
     }
-
-    /// `sysctl(KERN_PROCARGS2)`, parsed; nil when unreadable.
-    static func arguments(_ pid: pid_t) -> ProcessArguments.Parsed? {
-        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
-        var size = 0
-        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0, size <= 1 << 22 else { return nil }
-        var buffer = [UInt8](repeating: 0, count: size)
-        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return nil }
-        return ProcessArguments.parse(Array(buffer.prefix(size)))
-    }
-
-    /// The file at `path` was born after the process started (an update
-    /// put a new file there), or is gone. Nil when it could not be read.
-    static func replaced(path: String, startSeconds: UInt64, startMicroseconds: UInt64) -> Bool? {
-        var info = stat()
-        guard stat(path, &info) == 0 else { return errno == ENOENT ? true : nil }
-        let born = info.st_birthtimespec
-        let bornSeconds = UInt64(clamping: born.tv_sec)
-        let bornMicroseconds = UInt64(clamping: born.tv_nsec / 1000)
-        return (bornSeconds, bornMicroseconds) > (startSeconds, startMicroseconds)
-    }
-
-    /// Code signing's own check of the running process, as
-    /// `codesign --verify +<pid>` runs it. True only for the answers that
-    /// mean the running code or its file is no longer what was signed;
-    /// any other failure is unknown.
-    static func signatureInvalid(_ pid: pid_t) -> Bool? {
-        var code: SecCode?
-        let attributes = [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary
-        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code else {
-            return nil
-        }
-        let status = SecCodeCheckValidity(code, [], nil)
-        if status == errSecSuccess { return false }
-        return definitelyInvalid.contains(status) ? true : nil
-    }
-
-    static let definitelyInvalid: Set<OSStatus> = [
-        errSecCSSignatureFailed,  // "code or signature have been modified"
-        errSecCSStaticCodeChanged,  // the file on disk is not the running code
-        errSecCSGuestInvalid,  // the kernel revoked the process's validity
-        errSecCSSignatureInvalid,
-        errSecCSUnsigned,
-    ]
 }
 #endif
+

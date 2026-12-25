@@ -41,7 +41,11 @@ enum WorkspaceRunTimeout {
     ) throws -> UInt64? {
         guard let raw else { return nil }
         guard microVM == false else {
+            #if os(macOS)
             throw ValidationError("--timeout applies to Seatbelt runtimes; it cannot be combined with --microvm or --macvm")
+            #else
+            throw ValidationError("--timeout is not available on Linux yet: a box has no time limit")
+            #endif
         }
         let range = RuntimeProcessLimits.timeoutSecondsRange
         guard let seconds = parse(raw) else {
@@ -65,7 +69,6 @@ enum WorkspaceRunTimeout {
         return (timedOutExitCode, "\(CommandVocabulary.Glyph.stopped.rawValue) The runtime stopped after its \(timedOutAfter)-second timeout.\n")
     }
 
-    #if os(macOS)
     /// The policy limits the workspace host enforces: read from the
     /// passwd home, as the host does, never from HOME.
     static func ownerPolicyLimits() -> RuntimeProcessLimits? {
@@ -74,5 +77,4 @@ enum WorkspaceRunTimeout {
         guard home.hasPrefix("/"), let validated = HomeDirectory(validating: home) else { return nil }
         return WorkspaceTUICommand.loadResourceProfiles(home: validated).limits
     }
-    #endif
 }

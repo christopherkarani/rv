@@ -122,6 +122,13 @@ let testOwnerPresence: [SwiftSetting] = Context.environment["RV_TEST_OWNER_PRESE
     ? [.define("RV_TEST_OWNER_PRESENCE", .when(configuration: .debug))]
     : []
 
+// The parts of `rv box` that Linux does not have yet (`LinuxBoxSupport`,
+// docs/security/linux-firecracker.md): open in a debug build made with
+// RV_LINUX_BOX=1 in the build's environment, never in a release build.
+let linuxBox: [SwiftSetting] = Context.environment["RV_LINUX_BOX"] == "1"
+    ? [.define("RV_LINUX_BOX", .when(configuration: .debug))]
+    : []
+
 // Strict memory safety (SE-0458): every use of an unsafe API is marked
 // `unsafe` under an `// unsafe:` comment saying why it holds, and an unmarked
 // one fails the build. Modules join this list as they reach zero unmarked
@@ -133,7 +140,7 @@ let memorySafe: [SwiftSetting] = [
 ]
 
 let coreLibraryTargets: [Target] = [
-    .target(name: "RVDomain", resources: [.embedInCode("Resources/pi")], swiftSettings: memorySafe),
+    .target(name: "RVDomain", resources: [.embedInCode("Resources/pi")], swiftSettings: linuxBox + memorySafe),
     .target(name: "RVFileStore"),
     // `rv undo`'s copies (workstream H3): the plan from an analysis, the
     // owner-only store, the bounded copier and the hardened git runner.
@@ -270,7 +277,7 @@ let coreTestTargets: [Target] = [
     // Shared test laws (Comparable, …). No dependencies, no `import Testing`;
     // preflight test-target-isolation does not count it.
     .target(name: "RVTestLaws", path: "Tests/RVTestLaws"),
-    .testTarget(name: "RVDomainTests", dependencies: ["RVDomain", "RVTestLaws"]),
+    .testTarget(name: "RVDomainTests", dependencies: ["RVDomain", "RVTestLaws"], swiftSettings: linuxBox),
     .testTarget(name: "RVFileStoreTests", dependencies: ["RVFileStore"]),
     .testTarget(name: "RVUndoTests", dependencies: ["RVUndo"]),
     .testTarget(name: "RVIsolationTests", dependencies: isolationTestDependencies),
@@ -308,7 +315,7 @@ let coreTestTargets: [Target] = [
         dependencies: ["RVWorkspaceTUI", "RVIsolation", "RVTestLaws"]
     ),
     .testTarget(name: "RVHistoryTests", dependencies: ["RVHistory"], exclude: ["Fixtures"]),
-    .testTarget(name: "RVTermTests", dependencies: ["RVTerm"]),
+    .testTarget(name: "RVTermTests", dependencies: ["RVTerm", "RVTestLaws"]),
     .testTarget(name: "RVAnalyticsTests", dependencies: ["RVAnalytics"]),
     .testTarget(name: "RVMCPTests", dependencies: mcpTestDependencies),
     .testTarget(

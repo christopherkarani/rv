@@ -3,7 +3,7 @@ import Foundation
 /// A word that shapes which commands run, and in which order: what
 /// `SegmentHeadState` takes off a segment, and the `fi`, `done` and `for`
 /// it leaves on.
-enum ShellStructureWord: Equatable {
+enum ShellStructureWord: Equatable, Sendable {
     case `if`, then, elif, `else`, fi
     case `while`, until, `for`, `do`, done
     case `case`, arm, esac
@@ -48,7 +48,7 @@ enum ShellStructureWord: Equatable {
 }
 
 /// What stands between two commands.
-enum SegmentConnector: Equatable {
+enum SegmentConnector: Equatable, Sendable {
     case next, and, or, pipe, background
     /// `;&` and `;;&`: the next arm of a `case` runs too.
     case fallThrough
@@ -76,7 +76,7 @@ enum SegmentConnector: Equatable {
 }
 
 /// Commands that run together, apart from the ones around them.
-enum SegmentScope: Equatable {
+enum SegmentScope: Equatable, Sendable {
     /// `{ …; }`: in the same shell.
     case group
     /// `( … )`: in a shell of its own.
@@ -86,36 +86,52 @@ enum SegmentScope: Equatable {
     case aside
 }
 
-/// Takes what `splitSegments` finds, in order.
-protocol SegmentSink {
-    mutating func command(_ text: String)
-    mutating func word(_ word: ShellStructureWord)
-    mutating func opens(_ scope: SegmentScope)
-    mutating func closes()
-    mutating func gap(_ text: String)
+/// The steps of a text, its commands in the order `splitSegments` lists them.
+struct SegmentSteps: Sendable {
+    enum Step: Sendable {
+        case command(String)
+        case word(ShellStructureWord)
+        case opens(SegmentScope)
+        case closes
+        case gap(SegmentConnector)
+    }
+
+    private(set) var steps: [Step] = []
+
+    init(_ text: String) {
+        self = DerivationMemo.remember(\.segments, ExactText(text)) {
+            var found = SegmentSteps()
+            expandSegment(text, depth: 0, numbers: numericShellNames(text), into: &found)
+            return found
+        }
+    }
+
+    private init() {}
+
+    /// The commands alone.
+    var commands: [String] {
+        steps.compactMap { if case .command(let segment) = $0 { segment } else { nil } }
+    }
+
+    fileprivate mutating func command(_ text: String) { steps.append(.command(text)) }
+    fileprivate mutating func word(_ word: ShellStructureWord) { steps.append(.word(word)) }
+    fileprivate mutating func opens(_ scope: SegmentScope) { steps.append(.opens(scope)) }
+    fileprivate mutating func closes() { steps.append(.closes) }
+    fileprivate mutating func gap(_ text: String) { steps.append(.gap(SegmentConnector(gap: text))) }
 }
 
-/// The commands alone.
-struct SegmentList: SegmentSink {
-    private(set) var segments: [String] = []
-
-    mutating func command(_ text: String) { segments.append(text) }
-    mutating func word(_ word: ShellStructureWord) {}
-    mutating func opens(_ scope: SegmentScope) {}
-    mutating func closes() {}
-    mutating func gap(_ text: String) {}
-}
-
-/// `splitSegments`, with the structure around the commands.
-func splitSegments(_ text: String, into sink: inout some SegmentSink) {
-    expandSegment(text, depth: 0, numbers: numericShellNames(text), into: &sink)
-}
+/// Splits shell text into executable segments. Separators: `&&`, `||`,
+/// `;`, `|`, newline, and single `&` (background). Grouping
+/// (`(...)`, `{...}`) is peeled and re-split; `$(...)`/backtick inners
+/// are emitted as extra segments (they execute). Step 8B §24: a benign
+/// prefix must not hide a risky later segment.
+func splitSegments(_ text: String) -> [String] { SegmentSteps(text).commands }
 
 /// Bounded recursion over grouping/substitution. Every recursion strictly
 /// shortens its input; the depth cap is a backstop.
 private let maxSegmentDepth = 8
 
-private func expandSegment(_ text: String, depth: Int, numbers: Set<String>, into sink: inout some SegmentSink) {
+private func expandSegment(_ text: String, depth: Int, numbers: Set<String>, into sink: inout SegmentSteps) {
     let parts = splitTopLevelWithGaps(text).parts
     guard depth < maxSegmentDepth else {
         for part in parts {
@@ -125,12 +141,12 @@ private func expandSegment(_ text: String, depth: Int, numbers: Set<String>, int
         sink.command(unscannableSegment)
         return
     }
-    func expand(_ inner: String, as scope: SegmentScope, into sink: inout some SegmentSink) {
+    func expand(_ inner: String, as scope: SegmentScope, into sink: inout SegmentSteps) {
         sink.opens(scope)
         expandSegment(inner, depth: depth + 1, numbers: numbers, into: &sink)
         sink.closes()
     }
-    func expandSubstitutions(of text: String, into sink: inout some SegmentSink) {
+    func expandSubstitutions(of text: String, into sink: inout SegmentSteps) {
         for inner in substitutionInners(text, numbers: numbers) { expand(inner, as: .aside, into: &sink) }
     }
     var heads = SegmentHeadState()
