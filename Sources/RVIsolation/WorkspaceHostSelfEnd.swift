@@ -157,16 +157,20 @@ enum WorkspaceHostSelfEnd {
         case .landed:
             server.retire(excluding: nil, notify: false)
             return .closed
-        case .stillRunning, .busy:
+        case .stillRunning(_, let trash?):
+            // Landed next time, but without what was set aside now.
+            log.append(stuck(project, "an agent came back while it landed" + setAside(trash)))
+            return .again
+        case .stillRunning(_, nil), .busy:
             return .again
         case .blocked(let paths):
             log.append(stuck(project, "\(paths.first ?? "a path") changed between a file and a folder"))
-        case .replaced(let names):
-            log.append(stuck(project, "\(names.first ?? "a file") was replaced outside the box"))
+        case .replaced(let names, let trash):
+            log.append(stuck(project, "\(names.first ?? "a file") was replaced outside the box" + setAside(trash)))
         case .editedWhileLanding(let names, _):
             log.append(stuck(project, "you edited \(names.first ?? "a file") while it landed"))
-        case .unreadable(let path):
-            log.append(stuck(project, "rv can't read \(path)"))
+        case .unreadable(let path, let trash):
+            log.append(stuck(project, "rv can't read \(path)" + setAside(trash)))
         case .tooLarge:
             log.append(stuck(project, "the box holds too many files to review"))
         case .notTheBox:
@@ -177,6 +181,11 @@ enum WorkspaceHostSelfEnd {
             log.append(stuck(project, refusal.reason))
         }
         return .stuck
+    }
+
+    /// Where a landing that stopped partway left what it took out of the box.
+    static func setAside(_ trash: BoxTrashEntry?) -> String {
+        trash.map { "; what rv set aside is in \($0.path)" } ?? ""
     }
 
     /// A record for bare `rv`: this box is still open and needs you.

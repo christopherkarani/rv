@@ -127,7 +127,7 @@ enum BoxDoneFlow {
             case .success(let names) where names.isEmpty:
                 break
             case .success(let names):
-                machine.write(BoxDoneRender.replaced(names))
+                machine.write(BoxDoneRender.replaced(names) + BoxEndRender.setAside(trash))
                 return .keptInBox
             case .failure:
                 machine.write(BoxDoneRender.unreadable(machine.source.savedRoot))

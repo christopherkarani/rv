@@ -262,6 +262,20 @@ struct BoxSharedSeatTests {
         #expect(BoxSeatHomecoming.waiting(layout: scratch.layout).isEmpty)
     }
 
+    /// `url.<base>.insteadOf` rewrites any path a fetch names, the bundle's too.
+    @Test func aURLRewriteInYourGitSettingsDoesNotRedirectTheBundle() throws {
+        let scratch = try Self.scratch()
+        defer { try? FileManager.default.removeItem(at: scratch.root) }
+        #expect(try Self.seat(scratch) == 0)
+        try "two\n".write(toFile: scratch.worktree + "/b.txt", atomically: true, encoding: .utf8)
+        _ = try Self.export(scratch)
+        // The repository's own config is read like the global one.
+        try Self.sh(["git", "-C", scratch.real, "config", "url./elsewhere/.insteadOf",
+                     (scratch.layout.seatBundles as NSString).deletingLastPathComponent + "/"])
+        let outcomes = BoxSeatHomecoming.bringHome(layout: scratch.layout, repository: scratch.real, git: Self.git)
+        #expect(outcomes == [.brought(seat: "codex-1", branch: "rv/codex-1")])
+    }
+
     /// Your own branch of that name, or one checked out, is never moved:
     /// the work lands on the next free name.
     @Test func aBranchYouMovedOrCheckedOutIsNeverOverwritten() throws {

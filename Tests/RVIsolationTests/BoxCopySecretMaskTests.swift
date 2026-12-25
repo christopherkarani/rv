@@ -104,6 +104,15 @@ struct BoxCopySecretMaskTests {
             .contains("OPENAI_API_KEY=sk-proj-NEWNEWNEWNEWNEWNEWNEWNEW"))
     }
 
+    /// Windows line endings: "\r\n" is one `Character`, and a URL whose
+    /// authority runs past it took the next line's `@` for its own.
+    @Test(arguments: ["\n", "\r\n"]) func aLineAddedAfterAURLPasswordComesHome(end: String) {
+        let saved = ["DB=postgres://u:pw@h", "MAIL=old@d", ""].joined(separator: end)
+        let placeholder = SecretPlaceholder.mint(prefix: "").text
+        let boxed = ["DB=postgres://u:\(placeholder)@h", "MAIL=old@d", "CC=new@d", ""].joined(separator: end)
+        #expect(BoxCopySecretMask.restore(boxText: boxed, savedText: saved, kind: .dotenv) == saved + "CC=new@d" + end)
+    }
+
     /// The real value is with the gateway: a request carrying the placeholder
     /// goes upstream with the key, and only for the masked name's upstream.
     @Test func theGatewaySwapsAMaskedKeyBack() throws {

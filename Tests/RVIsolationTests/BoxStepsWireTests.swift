@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 import Testing
 @testable import RVIsolation
 
@@ -86,6 +87,9 @@ struct BoxStepsWireTests {
                 #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t3","name":"Bash","input":{"command":"TOKEN=abcdefgh12345678 ./deploy"}}]},"timestamp":"2026-12-19T11:00:06.000Z"}"#,
                 #"{"type":"assistant","message":{"content":[{"type":"text","text":"Done.\nDetails."}]},"timestamp":"2026-12-19T11:00:07.000Z"}"#,
                 #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t4","name":"Bash","input":{"command":"curl -H \"X-Api-Key: c2VjcmV0dG9rZW4xMjM0NQ==\" a.dev password=hunter2hunter:tail API_KEY=c2VjcmV0dG9rZW4xMjM0NQ== PORT=8080"}}]},"timestamp":"2026-12-19T11:00:08.000Z"}"#,
+                #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t5","name":"Bash","input":{"command":"curl -d '{\"password\": \"hunter2hunter2\",\"user\":\"bob\"}' -d \"{\\\"api_key\\\":\\\"hunter2hunter2\\\"}\" -H 'Authorization: Bearer hunter2hunter2' a.dev"}}]},"timestamp":"2026-12-19T11:00:09.000Z"}"#,
+                #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t6","name":"Bash","input":{"command":"PASSWORD=\"hunter2 hunter2 hunter2\" ./x --password hunter2hunter2 postgres://u:hunter2@h/db"}}]},"timestamp":"2026-12-19T11:00:10.000Z"}"#,
+                #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t7","name":"Bash","input":{"command":"grep -rn token src/ && git clone https://a.dev:8080/a@b --key-file server.pem"}}]},"timestamp":"2026-12-19T11:00:11.000Z"}"#,
             ]),
             (".codex/sessions/2026/12/19/rollout-2026-12-19T11-00-00-a.jsonl", [
                 #"{"timestamp":"2026-12-19T11:00:00.000Z","type":"event_msg","payload":{"type":"user_message","message":"fix CI"}}"#,
@@ -123,7 +127,7 @@ struct BoxStepsWireTests {
             return rows.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
         }
         let claude = try rows(logs[0].0)
-        #expect(claude.map { $0["k"] as? String } == ["prompt", "run", "done", "edit", "run", "said", "run"])
+        #expect(claude.map { $0["k"] as? String } == ["prompt", "run", "done", "edit", "run", "said", "run", "run", "run", "run"])
         #expect(claude[0]["s"] as? String == "add a login form")
         #expect(claude[2]["ok"] as? Bool == false)
         #expect(claude[2]["x"] as? Int == 1)
@@ -134,6 +138,12 @@ struct BoxStepsWireTests {
         #expect(claude[5]["s"] as? String == "Done.")
         // The name stays, the whole value goes, "=" and ":" inside it too.
         #expect(claude[6]["s"] as? String == "curl -H \"X-Api-Key:•••\" a.dev password=••• API_KEY=••• PORT=8080")
+        // JSON, quoted values, flags, headers and URLs are the same secret in other spellings.
+        #expect(claude[7]["s"] as? String
+            == #"curl -d '{"password":•••","user":"bob"}' -d "{\"api_key\":•••"}" -H 'Authorization: Bearer •••' a.dev"#)
+        #expect(claude[8]["s"] as? String == #"PASSWORD=•••" ./x --password ••• postgres://u:•••@h/db"#)
+        #expect(claude[9]["s"] as? String
+            == "grep -rn token src/ && git clone https://a.dev:8080/a@b --key-file server.pem", "ordinary words stay")
         let raw = try run(try words(logs[0].0), home: home)
         #expect(raw.contains("all the output") == false, "no command output leaves the box")
 
@@ -159,6 +169,34 @@ struct BoxStepsWireTests {
         let again = BoxStepsAnswer.parse(try run(try words(logs[2].0), home: home), read: true)
         guard case .read(let next, _, _) = try #require(again) else { return }
         #expect(next < size)
+    }
+
+    /// The holder reads every couple of seconds: a Codex turn's model line
+    /// and its token rows often come in different reads.
+    @Test(.enabled(if: python != nil)) func aCodexModelReadBeforeItsTokenRowsStillCountsForThem() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("rv-steps-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let log = try #require(BoxStepsLog(".codex/sessions/2026/12/19/rollout-2026-12-19T11-00-00-a.jsonl"))
+        let url = home.appendingPathComponent(log.path)
+        let steps = home.appendingPathComponent("steps/0123abcd")
+        for folder in [url.deletingLastPathComponent(), steps] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let turn = #"{"timestamp":"2026-12-19T11:00:00.000Z","type":"turn_context","payload":{"model":"gpt-5.2-codex"}}"# + "\n"
+        let tokens = #"{"timestamp":"2026-12-19T11:00:05.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":50},"total_token_usage":{"total_tokens":1050}}}}"# + "\n"
+        var mirrored: [String] = []
+        for (from, text) in [(0, turn), (turn.utf8.count, turn + tokens)] {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            let words = BoxTurnCall.steps(log, from: try #require(BoxStepsOffset(from))).words
+            guard case .read(_, _, let rows) = try #require(BoxStepsAnswer.parse(try run(words, home: home), read: true))
+            else { return }
+            mirrored += rows
+        }
+        try (mirrored.joined(separator: "\n") + "\n").write(
+            to: steps.appendingPathComponent(BoxStepsRecord.fileName(log)), atomically: true, encoding: .utf8)
+        let samples = SpendMirror(stateRoot: home.path).samples()
+        #expect(samples.count == 1, "the model's own row counts no call")
+        #expect(samples.first?.model == "gpt-5.2-codex")
     }
 
     private func run(_ words: [String], home: URL) throws -> String {

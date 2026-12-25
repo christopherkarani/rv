@@ -259,7 +259,7 @@ enum BoxCopySecretMask {
     static func read(_ relative: String, in root: String, limit: Int) -> Data? {
         var data: Data?
         _ = BoxFolder.with(BoxPath.parent(relative), in: root, making: .existing) { folder in
-            let file = openat(folder, BoxPath.name(relative), O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            let file = openat(folder, BoxPath.name(relative), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
             guard file >= 0 else { return false }
             defer { close(file) }
             var info = stat()
@@ -336,14 +336,15 @@ enum BoxCopySecretMask {
 
     /// `text` with each URL password replaced by what `replace` returns for
     /// it (nil keeps it), `replace` getting the authority without the
-    /// password as its key. Authorities end where `ProjectSecretMask` ends them.
+    /// password as its key. An authority ends at the latest with its line, a
+    /// Windows one (`\r\n`, one `Character`) too.
     private static func rewriteURLPasswords(_ text: String, _ replace: (String, String) -> String?) -> String {
         var out = ""
         var rest = Substring(text)
         while let scheme = rest.range(of: "://") {
             out += rest[..<scheme.upperBound]
             rest = rest[scheme.upperBound...]
-            let end = rest.firstIndex(where: { "/?# \t\"'\n".contains($0) }) ?? rest.endIndex
+            let end = rest.firstIndex(where: { "/?# \t\"'\n".contains($0) || $0 == "\r\n" || $0 == "\r" }) ?? rest.endIndex
             let authority = rest[..<end]
             guard let at = authority.lastIndex(of: "@"), let colon = authority[..<at].firstIndex(of: ":") else { continue }
             let password = String(authority[authority.index(after: colon)..<at])
