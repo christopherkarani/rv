@@ -2,6 +2,7 @@ import Foundation
 import Glibc
 import RVBoxHost
 import RVMicroVMCore
+import Synchronization
 
 // What rv does in a new box before an agent runs in it, as root and
 // through the same channel as every other command.
@@ -33,6 +34,20 @@ extension FirecrackerBox {
 
     /// Unpacks a tar stream into a new folder, for root alone.
     private static let unpackScript = #"mkdir -p "$1" && exec tar -x -p --no-same-owner -f - -C "$1""#
+
+    /// `sh -c script name <file> <bytes>`, with the file on its stdin:
+    /// a tool of rv's that only root can change, whole or not at all. An
+    /// agent may be running the one it replaces.
+    private static let toolScript = """
+        set -eu
+        umask 022
+        new="$1.$$"
+        trap 'rm -f "$new"' EXIT
+        cat > "$new"
+        [ "$(wc -c < "$new")" -eq "$2" ]
+        chmod 755 "$new"
+        mv -f "$new" "$1"
+        """
 
     /// Everything between the VM's start and the first agent. Returns the
     /// lines worth telling the owner.
@@ -77,6 +92,7 @@ extension FirecrackerBox {
 
     package func stageHome(token: String, home: String?) async -> Bool {
         guard BoxHomeStage.isToken(token) else { return false }
+        await bringReview()
         let staged = "\(Self.homeStage)/\(token)"
         do {
             try await unpack(TreeArchive("\(plan.homeStageShare)/\(token)"), into: staged)
@@ -88,6 +104,32 @@ extension FirecrackerBox {
             return false
         }
         return await copyStagedHome(token: token, home: home)
+    }
+
+    /// rv's review of the agent's code. On the Mac the VM shares rv's tools
+    /// folder; here the script goes in before each agent starts, when it is
+    /// not there yet. Without it Claude's review hooks do nothing, so a
+    /// failure is said and the agent starts.
+    func bringReview() async {
+        let script: Data
+        do {
+            guard let found = try BoxDiskFiles.smallFile(review) else { return }
+            script = found
+        } catch {
+            report("rv review does not run in this box: \(error)")
+            return
+        }
+        guard reviewInGuest.withLock({ $0 }) != script else { return }
+        let target = "\(MicroVMGuest.toolsMount)/\(MicroVMGuest.reviewName)"
+        do {
+            let brought = try await asRoot(
+                "rv-review", ["/bin/sh", "-c", Self.toolScript, "rv-review", target, String(script.count)],
+                input: Self.one(script))
+            guard brought.status == 0 else { throw Self.failure("cannot copy the script", brought) }
+            reviewInGuest.withLock { $0 = script }
+        } catch {
+            report("rv review does not run in this box: \(error)")
+        }
     }
 
     package func dropHome(token: String) async {

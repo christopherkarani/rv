@@ -108,7 +108,11 @@ final class RuntimeTerminal: @unchecked Sendable {
 
     /// Allocates a PTY, configures termios and the initial window, and keeps
     /// only the master. The slave path is opened again by the child.
-    static func open(rows: Int, columns: Int, openFault: TerminalOpenFault? = nil) -> RuntimeTerminal? {
+    /// `ordinary`: the terminal a shell expects, for a run that no other
+    /// terminal stands before.
+    static func open(
+        rows: Int, columns: Int, ordinary: Bool = false, openFault: TerminalOpenFault? = nil
+    ) -> RuntimeTerminal? {
         func injected(_ fault: TerminalOpenFault) -> Bool { fault == openFault }
         guard TerminalStreamLimits.accepts(rows: rows, columns: columns) else { return nil }
         if injected(.master) { return nil }
@@ -161,7 +165,7 @@ final class RuntimeTerminal: @unchecked Sendable {
             Foundation.close(master)
             return nil
         }
-        guard configureSlave(slave), applyWindow(rows: rows, columns: columns, fd: slave),
+        guard configureSlave(slave, ordinary: ordinary), applyWindow(rows: rows, columns: columns, fd: slave),
             applyWindow(rows: rows, columns: columns, fd: master)
         else {
             Foundation.close(slave)
@@ -827,9 +831,14 @@ final class RuntimeTerminal: @unchecked Sendable {
 
     /// Output bytes are not translated. `ISIG` still turns VINTR into SIGINT
     /// for the foreground process group. Applications can enable cooked mode.
-    private static func configureSlave(_ fd: Int32) -> Bool {
+    /// An `ordinary` one stays as the kernel makes it: lines, echo and all.
+    private static func configureSlave(_ fd: Int32, ordinary: Bool) -> Bool {
         var term = termios()
         guard tcgetattr(fd, &term) == 0 else { return false }
+        if ordinary {
+            term.c_iflag |= tcflag_t(IUTF8)
+            return tcsetattr(fd, TCSANOW, &term) == 0
+        }
         cfmakeraw(&term)
         term.c_lflag |= tcflag_t(ISIG)
         setControlCharacter(&term, VINTR, 3)

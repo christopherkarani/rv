@@ -52,6 +52,8 @@ enum WorkspaceControlRequestPayload: Sendable, Equatable {
         var arguments: [String]?
         var resourceProfileID: String?
         var microvm: MicroVMLaunchOptions?
+        /// The lighter box on Linux. Never what a launch gets without it.
+        var agentCage: Bool?
         var hook: String?
         var io: String?
         var rows: Int?
@@ -60,7 +62,7 @@ enum WorkspaceControlRequestPayload: Sendable, Equatable {
         var timeoutSeconds: UInt64?
 
         private enum CodingKeys: String, CodingKey {
-            case executable, arguments, resourceProfileID, microvm, hook, io, rows, columns = "cols"
+            case executable, arguments, resourceProfileID, microvm, agentCage, hook, io, rows, columns = "cols"
             case timeoutSeconds = "timeout"
         }
     }

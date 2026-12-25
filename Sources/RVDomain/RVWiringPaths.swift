@@ -178,6 +178,7 @@ public enum RVWiringPaths {
         let inside = [
             ".local/bin/rv", ".local/bin/rv-cli", ".local/bin/rvd", ".local/bin/rv-judge",
             ".config/systemd/user/dev.rv.evaluate.service",
+            ".config/systemd/user/dev.rv.audit-forward.service", ".config/systemd/user/dev.rv.audit-forward.timer",
             ".openclaw/extensions/rv-guard/index.js",
             ".pi/agent/extensions/rv/index.ts", ".pi/agent/extensions/rv/package.json",
             ".pi/agent/extensions/rv/rv-context.json",

@@ -71,6 +71,30 @@ struct RuntimeTerminalTests {
         expectNoNewPTYs(since: before)
     }
 
+    /// Raw where a VM's own terminal is behind it, or the Mac's cage. The
+    /// lighter box's program has this one, so it is as a login gives it.
+    @Test(arguments: [false, true]) func aProgramGetsTheTerminalItsWallNeeds(ordinary: Bool) throws {
+        let terminal = try #require(RuntimeTerminal.open(rows: 24, columns: 80, ordinary: ordinary))
+        let slave = try openSlave(terminal.slavePath)
+        defer {
+            close(slave)
+            terminal.shutdownMaster()
+        }
+        terminal.startReader()
+        let seen = NoticeBox()
+        let id = UUID()
+        #expect(terminal.subscribe(client: id, emit: seen.append).isSuccess)
+        terminal.activate(client: id)
+        #expect(writeAll(fd: slave, bytes: Data("a\nb\n".utf8)))
+        let expected = Data((ordinary ? "a\r\nb\r\n" : "a\nb\n").utf8)
+        #expect(waitUntil(seconds: 5) { seen.bytes.count >= expected.count })
+        #expect(seen.bytes == expected)
+        var mode = termios()
+        #expect(tcgetattr(slave, &mode) == 0)
+        for flag in [ECHO, ICANON] { #expect((mode.c_lflag & tcflag_t(flag) != 0) == ordinary) }
+        #expect(mode.c_lflag & tcflag_t(ISIG) != 0)
+    }
+
     @Test func subscribersShareOneOrderedBinaryStream() throws {
         let terminal = try #require(RuntimeTerminal.open(rows: 24, columns: 80))
         let slave = try openSlave(terminal.slavePath)

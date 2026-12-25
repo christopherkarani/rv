@@ -7,7 +7,8 @@ import Testing
 
 @testable import RVCLI
 
-/// `rv box` on a Linux machine: one wall, the VM, and nothing weaker.
+/// `rv box` on a Linux machine: the VM, and nothing weaker unless its owner
+/// says so (`BoxLighterTests`).
 @Suite("rv box on Linux")
 struct BoxHostTests {
     private static let home = "/home/chris"
@@ -103,9 +104,10 @@ struct BoxHostTests {
         for word in ["--mac", "--linux", "setup mac", "Mac", "cage", "Seatbelt", "Touch ID", "Apple"] {
             #expect(linux.contains(word) == false, "\(word)")
         }
-        #expect(linux.contains("KVM"))
+        #expect(linux.contains("KVM") && linux.contains("rv box [--lighter]"))
         let mac = HelpText.words(BoxHelp.box(linux: false))
         #expect(mac.contains("--mac") && mac.contains("Seatbelt") && mac.contains("rv box setup mac"))
+        #expect(mac.contains("--lighter") == false)
     }
 
     @Test("rv's words name the machine they are read on")

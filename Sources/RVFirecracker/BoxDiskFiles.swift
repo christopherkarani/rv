@@ -60,6 +60,28 @@ enum BoxDiskFiles {
         return unsafe String(cString: resolved)
     }
 
+    /// What a file of rv's own holds, or nil when it is not there: a plain
+    /// file of this user, never through a link.
+    static func smallFile(_ path: String, limit: Int = 1 << 20) throws(SetupError) -> Data? {
+        // unsafe: open gets the path as a C string that lives for the call.
+        let fd = unsafe open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            if errno == ENOENT { return nil }
+            throw refusal(path)
+        }
+        defer { HostSocket.close(fd) }
+        var info = stat()
+        // unsafe: fstat fills the local `info`.
+        guard unsafe fstat(fd, &info) == 0 else { throw refusal(path) }
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(), info.st_size <= limit else {
+            throw SetupError("\(path) is not a small file of this user")
+        }
+        guard let data = try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).read(upToCount: limit + 1),
+            data.count <= limit
+        else { throw SetupError("cannot read \(path)") }
+        return data
+    }
+
     private static func refusal(_ path: String) -> SetupError {
         SetupError("cannot use \(path): \(errorText())")
     }

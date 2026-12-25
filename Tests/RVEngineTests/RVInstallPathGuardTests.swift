@@ -65,6 +65,8 @@ struct RVInstallPathGuardTests {
         "rm ~/Library/LaunchAgents/dev.rv.evaluate.plist",
         "plutil -replace Disabled -bool true ~/Library/LaunchAgents/dev.rv.evaluate.plist",
         "rm ~/.config/systemd/user/dev.rv.evaluate.service",
+        "rm ~/.config/systemd/user/dev.rv.audit-forward.timer",
+        "rm ~/.config/systemd/user/timers.target.wants/dev.rv.audit-forward.timer",
         "mkdir -p ~/.config/systemd/user/dev.rv.evaluate.service.d && echo x > ~/.config/systemd/user/dev.rv.evaluate.service.d/override.conf",
         "rm -rf $XDG_RUNTIME_DIR/rv",
         "rm /run/user/1000/rv/evaluate.sock",

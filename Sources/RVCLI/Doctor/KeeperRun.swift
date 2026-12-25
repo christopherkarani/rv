@@ -10,6 +10,7 @@ import RVPresentation
 import RVService
 #if os(macOS) || os(Linux)
 import RVIsolation
+import RVIsolationCore
 #endif
 
 /// The keeper's single-instance lock: `flock` on `keeper.lock` in rv's
@@ -163,12 +164,8 @@ enum KeeperRun {
             },
             rewire: { host in await rewireAndProve(host, home: home) },
             stopHelpers: { helpers in
-                #if os(macOS)
                 let report = BoxHelperProbe.stopper().stop(helpers.map(\.facts))
                 return report.allGone ? .healed : .failed("a helper is still running")
-                #else
-                return .skipped
-                #endif
             },
             restartJudge: { DoctorCheckFix.restartJudge() ? .healed : .failed("the pool didn't restart") },
             detachVolume: { device in
@@ -179,12 +176,8 @@ enum KeeperRun {
                 #endif
             },
             stopVMs: { vms in
-                #if os(macOS)
                 let left = vms.filter { BoxHelperProbe.stopHold(pid: $0.pid, workspace: $0.workspace) == false }
                 return left.isEmpty ? .healed : .failed("a box VM is still on")
-                #else
-                return .skipped
-                #endif
             })
     }
 
@@ -250,7 +243,7 @@ struct KeeperContext: Equatable {
     }
 }
 
-/// One macOS notification when the keeper finds something only the person
+/// One desktop notice when the keeper finds something only the person
 /// can fix. Never for a heal; at most once per problem per day (the
 /// history's `needs-you` de-dup decides what is new).
 struct KeeperNotifier {
@@ -263,42 +256,8 @@ struct KeeperNotifier {
         return "rv needs you: \(what). Run rv doctor."
     }
 
-    /// An AppleScript string literal's body: `\` and `"` escaped, control
-    /// characters turned to spaces, at most 200 characters.
-    static func escaped(_ text: String) -> String {
-        var out = ""
-        for character in text.prefix(200) {
-            switch character {
-            case "\\": out += "\\\\"
-            case "\"": out += "\\\""
-            default:
-                let control = character.unicodeScalars.contains { $0.properties.generalCategory == .control }
-                    || character.isNewline
-                out += control ? " " : String(character)
-            }
-        }
-        return out
-    }
-
-    /// `display notification "…" with title "rv"`.
-    static func script(_ message: String) -> String {
-        "display notification \"\(escaped(message))\" with title \"rv\""
-    }
-
+    /// Waits for the desktop: systemd ends what a finished keeper left running.
     static var live: KeeperNotifier {
-        KeeperNotifier { message in
-        #if os(macOS)
-        // Unverified on macOS in this change: osascript, argv only, bounded.
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script(message)]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return }
-        let deadline = Date().addingTimeInterval(5)
-        while process.isRunning, Date() < deadline { usleep(50_000) }
-        if process.isRunning { process.terminate() }
-        #endif
-        }
+        KeeperNotifier { DesktopNotice.postAndWait($0, atMost: 5) }
     }
 }

@@ -25,6 +25,18 @@ import Testing
     #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: "--root=/x", macOSImage: nil, cpus: nil, memoryMiB: nil, onLinux: false) }
 }
 
+/// Without a VM no helper of rv's speaks on the run's stream, so nothing the
+/// agent prints is read as one's.
+@Test func onlyAVMsHelperIsHeard() throws {
+    var heard: [String] = []
+    let vm = MicroVMLaunchOptions(image: "alpine:3.20")
+    withoutActuallyEscaping({ heard.append($0) }) { hear in
+        #expect(WorkspaceMicroVM.notes(of: nil, to: hear) == nil)
+        WorkspaceMicroVM.notes(of: vm, to: hear)?("a line")
+    }
+    #expect(heard == ["a line"])
+}
+
 /// On Linux every command runs in the project's box, from rv's own image:
 /// no flag means that image, and no other image or Mac is accepted.
 @Test func onLinuxEveryCommandHasRvsOwnImage() throws {

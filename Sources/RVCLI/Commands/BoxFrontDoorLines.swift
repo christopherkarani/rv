@@ -20,6 +20,7 @@ enum BoxFrontDoorLines {
         case .linux: "Linux micro-VM"
         case .cage: "Mac cage"
         case .mac: "macOS VM"
+        case .lighter: "lighter box"
         }
     }
 

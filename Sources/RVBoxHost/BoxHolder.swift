@@ -40,7 +40,9 @@ actor BoxHolder {
     /// another run joined on that boot.
     private var bootsFor: Int?
     var sessions: [Int: BoxSession] = [:]
-    private var owners: [ObjectIdentifier: Int] = [:]
+    var owners: [ObjectIdentifier: Int] = [:]
+    /// The port question on one session's terminal (`BoxHolder+Ports`).
+    var portAsked: (session: Int, port: UInt16)?
     /// Joining sessions' seats: worktree, branch, home, and the guest relay
     /// of the lane they took.
     private var seats: [Int: Seat] = [:]
@@ -132,10 +134,11 @@ actor BoxHolder {
             }
             owners[ObjectIdentifier(connection)] = id
             _ = connection.send(.reattached)
-            session.attach(connection)
+            session.attach(connection, asksPorts: request.asksPorts == true)
             await connection.bind(session)
             await session.redraw()
             writeRoster()
+            putPortQuestion()
         case .start(let id, let ordinal, let stopFirst, let action, let ending, let lane, let lanePorts):
             // Detached sessions whose rv services ended with their run:
             // they stop with the VM, which boots on this run's relays.
@@ -156,7 +159,7 @@ actor BoxHolder {
             // The seat is on the list from admission, before the VM boots:
             // a box starting now is never read as empty.
             writeRoster()
-            session.attach(connection)
+            session.attach(connection, asksPorts: request.asksPorts == true)
             await connection.bind(session)
             do {
                 while let stopping {
@@ -246,6 +249,7 @@ actor BoxHolder {
                 }
                 // The detach keys came before the command was up.
                 if session.detachAsked { detach(connection) }
+                putPortQuestion()
             } catch {
                 connection.refuse("\(error)")
                 sessions[id] = nil
@@ -340,6 +344,7 @@ actor BoxHolder {
         core.detach(id, parked: true)
         writeRoster()
         _ = connection.send(.detached)
+        portQuestionLeft(id)
     }
 
     /// The run's connection ended. Without a detach first, its guest
@@ -353,6 +358,7 @@ actor BoxHolder {
         guard let id = owners.removeValue(forKey: ObjectIdentifier(connection)), let session = sessions[id] else { return }
         session.detach()
         session.finishInput()
+        portQuestionLeft(id)
         guard let process = session.process else {
             // Still booting or seating: the admission sees it gone.
             sessions[id] = nil
@@ -524,6 +530,7 @@ actor BoxHolder {
                 unlink(layout.homecomingArchive)
                 BoxHomeProof.dropClaim(layout: layout)
                 booted.ports.onNote { [weak self] line in Task { await self?.noteAll(line) } }
+                booted.ports.onQuestion { [weak self] in Task { await self?.putPortQuestion() } }
                 core.ready(now: now)
                 bootedAt = activity.now
                 peakAnon = 0
@@ -648,6 +655,7 @@ actor BoxHolder {
         sessions[id]?.finish(status: status)
         sessions[id] = nil
         owners = owners.filter { $0.value != id }
+        portQuestionLeft(id)
         if await endSession(id) == .stop { await stopIdleMachine() }
     }
 

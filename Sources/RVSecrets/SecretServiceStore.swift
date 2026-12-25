@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVIsolationCore
 
 /// Linux store for the values rv keeps itself (`rv secrets set`, `rv login
 /// connect`, `rv mcp import`) and for `keychain` sources: the freedesktop
@@ -15,10 +16,8 @@ import Foundation
 /// - Values travel on stdin and stdout only, never in argv or the
 ///   environment.
 /// - `secret-tool` is resolved from root-owned system paths, never PATH.
-/// - The session bus is the uid's own `/run/user/<uid>/bus` when that is a
-///   socket this uid owns; only without it does `DBUS_SESSION_BUS_ADDRESS`
-///   count. With neither, nothing runs: `secret-tool` must never autolaunch
-///   a bus of its own.
+/// - The session bus is ``SessionBus``'s. Without one nothing runs:
+///   `secret-tool` must never autolaunch a bus of its own.
 ///
 /// The Secret Service has no per-application access control: any process
 /// of this user on the bus can read an unlocked item. rv's hook guard
@@ -30,7 +29,6 @@ package enum SecretServiceTool {
     static let busctlCandidates = ["/usr/bin/busctl", "/bin/busctl"]
     /// The Debian/Ubuntu package that ships `secret-tool` (Fedora: libsecret).
     package static let packageName = "libsecret-tools"
-    package static let userRuntimeRoot = "/run/user"
     /// A person may have to unlock the keyring for a store.
     package static let storeTimeout: TimeInterval = 60
     /// A store with nobody at a prompt: an MCP host waits on `rv mcp serve`.
@@ -56,30 +54,15 @@ package enum SecretServiceTool {
                 environment: ProcessInfo.processInfo.environment,
                 uid: UInt32(getuid()),
                 isExecutable: { FileManager.default.isExecutableFile(atPath: $0) },
-                isOwnedSocket: { path, uid in
-                    var info = stat()
-                    guard lstat(path, &info) == 0 else { return false }
-                    return (info.st_mode & S_IFMT) == S_IFSOCK && UInt32(info.st_uid) == uid
-                })
+                isOwnedSocket: { SessionBus.isOwnedSocket($0, $1) })
         }
     }
 
     package static func availability(_ probe: Probe = .live) -> Availability {
         guard let tool = candidates.first(where: probe.isExecutable) else { return .missingTool }
-        let runtime = "\(userRuntimeRoot)/\(probe.uid)"
-        var environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"]
-        if probe.isOwnedSocket("\(runtime)/bus", probe.uid) {
-            environment["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=\(runtime)/bus"
-            environment["XDG_RUNTIME_DIR"] = runtime
-        } else if let address = probe.environment["DBUS_SESSION_BUS_ADDRESS"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines), address.isEmpty == false,
-            address.contains("\n") == false
-        {
-            environment["DBUS_SESSION_BUS_ADDRESS"] = address
-            if let xdg = probe.environment["XDG_RUNTIME_DIR"], xdg.isEmpty == false { environment["XDG_RUNTIME_DIR"] = xdg }
-        } else {
-            return .noSessionBus
-        }
+        guard let bus = SessionBus.variables(in: probe.environment, uid: probe.uid, isOwnedSocket: probe.isOwnedSocket)
+        else { return .noSessionBus }
+        let environment = bus.merging(["PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"]) { $1 }
         return .available(tool: tool, environment: environment)
     }
 
@@ -111,7 +94,7 @@ package enum SecretServiceTool {
         _ probe: Probe = .live, timeout: TimeInterval = 5, run: Runner = BoundedProcess.runner
     ) -> Bool {
         guard case .available(_, let environment) = availability(probe),
-            environment["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=\(userRuntimeRoot)/\(probe.uid)/bus",
+            environment["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=\(SessionBus.userRuntimeRoot)/\(probe.uid)/bus",
             let busctl = busctlCandidates.first(where: probe.isExecutable),
             let answer = run(
                 busctl,

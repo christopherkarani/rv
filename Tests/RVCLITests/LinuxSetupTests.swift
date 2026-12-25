@@ -67,6 +67,32 @@ import Testing
     }
 }
 
+@Test func uninstall_linuxStopsAndTakesAwayTheAuditForwardTimer() throws {
+    // `rv audit forward --install` writes these units; "remove everything
+    // rv owns" must include them.
+    try withTempHome { home, layout, launchctl in
+        let systemctl = RecordingSystemctl()
+        let setupEnv = env(
+            home: home, launchctl: launchctl, systemctl: systemctl, touchSystemd: true, supervisor: .systemdUser)
+        #expect(SetupRun.setup(setupEnv).exitCode == 0)
+        let plan = AuditForwardInstall.Plan(
+            home: home, rvExecutable: "/usr/local/bin/rv", userID: 501, userName: "alice",
+            forwardArguments: ["--to", "https://siem.example.com/rv"])
+        #expect(AuditForwardInstall.installTimer(plan, systemctl: systemctl, lingers: { _ in true })
+            == .success(.installed(lingers: true)))
+        #expect(StatusRun.consoleConnected(
+            home: layout.home, configDirectory: home.appendingPathComponent("none"), fileManager: .default))
+        #expect(TakeBackInputs.live(env: setupEnv, includeBoxes: false).services
+            .filter { $0.label == "audit forward" }.map(\.target) == layout.auditForwardUnits)
+
+        #expect(SetupRun.uninstall(setupEnv).exitCode == 0)
+        #expect(layout.auditForwardUnits.contains(where: FileManager.default.fileExists(atPath:)) == false)
+        #expect(systemctl.disabled == [
+            "dev.rv.audit-forward.timer", "dev.rv.audit-forward.service", SystemdUserTemplate.unitName,
+        ])
+    }
+}
+
 @Test func setup_linuxSystemctlEnableFails_mapsToUnavailable() throws {
     try withTempHome { home, _, launchctl in
         let outcome = SetupRun.setup(
@@ -101,5 +127,17 @@ import Testing
     }
     let unit = try SystemdUserTemplate.rendered(rvdPath: "/home/a b/.local/bin/rvd")
     #expect(unit.contains("ExecStart=\"/home/a b/.local/bin/rvd\" --socket --idle-exit-seconds=31536000"))
+}
+
+@Test func systemdExecStart_readsBackTheWordsItWrote() throws {
+    let words = ["/home/a b/rv", "100%", "$HOME ${secret:X}", "q\"\\", "\\\"", "", "\"\u{301}e\u{301}", "é"]
+    let value = try words.map(SystemdUserTemplate.execStartQuoted).joined(separator: " ")
+    #expect(SystemdUserTemplate.execStartWords(Substring(value)) == words)
+    let torn = [
+        "", "rv", "\"rv", "\"rv\\\"", "\"a\"x", "\"a\"  \"b\"", "\"a\" ", "\"$HOME\"", "\"%h\"", "\"\\n\"",
+    ]
+    for value in torn {
+        #expect(SystemdUserTemplate.execStartWords(Substring(value)) == nil, "\(value)")
+    }
 }
 #endif
