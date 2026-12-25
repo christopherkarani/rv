@@ -18,7 +18,7 @@ use rmcp::service::{
 use rmcp::transport::auth::{AuthClient, AuthError, AuthorizationManager};
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::transport::{IntoTransport, StreamableHttpClientTransport, TokioChildProcess};
-use rmcp::{RoleClient, ServiceError};
+use rmcp::{ErrorData, RoleClient, ServiceError};
 use rustix::process::Pid;
 use rv_core::{App, Paths};
 use rv_keys::proxy::OnUse;
@@ -29,6 +29,7 @@ use tokio::net::UnixStream;
 use tokio::process::{ChildStderr, Command};
 use tokio::task::JoinHandle;
 
+use crate::clean::clean;
 use crate::relay::Relay;
 use crate::trouble::{Trouble, tidy};
 use crate::vault::Lent;
@@ -288,19 +289,16 @@ impl Link {
     }
 
     /// An answer without the values that rv gave the server.
-    pub(crate) fn scrub<T>(&self, answer: T) -> T
+    pub(crate) fn scrub<T>(&self, answer: T) -> Result<T, ErrorData>
     where
         T: serde::Serialize + serde::de::DeserializeOwned,
     {
-        if !self.has_key {
-            return answer;
-        }
-        let mut scrubber = self.scrubber.clone();
-        let clean = serde_json::to_vec(&answer).map(|text| scrubber.whole(&text));
-        if scrubber.found == 0 {
-            return answer;
-        }
-        clean.ok().and_then(|clean| serde_json::from_slice(&clean).ok()).unwrap_or(answer)
+        if self.has_key { clean(answer, &self.scrubber) } else { Ok(answer) }
+    }
+
+    /// The same of an answer that is an error.
+    pub(crate) fn scrub_error(&self, said: ErrorData) -> ErrorData {
+        self.scrub(said).unwrap_or_else(|kept_back| kept_back)
     }
 
     /// Why a request failed.

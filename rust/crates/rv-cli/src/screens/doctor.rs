@@ -1,6 +1,6 @@
 //! `rv doctor`: the answer first, then only what needs the person.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use rv_box::Readiness;
@@ -130,7 +130,7 @@ fn report(found: &Found) -> ExitCode {
 }
 
 /// Whether there are agents, and rv was never set up for any of them.
-fn is_not_set_up(paths: &Paths) -> bool {
+pub(super) fn is_not_set_up(paths: &Paths) -> bool {
     let all = Host::ALL.map(|host| wiring::check(host, paths));
     let is_open = |one: &Result<Wired>| matches!(one, Ok(Wired::No));
     all.iter().any(is_open)
@@ -229,23 +229,9 @@ fn agents_that_are_off_here(paths: &Paths, found: &mut Found) {
     }
 }
 
-/// Variables that make an agent read its settings from another folder than
-/// the one `rv setup` writes to.
 fn settings_elsewhere(paths: &Paths, found: &mut Found) {
-    for (variable, host, usual) in [
-        ("CLAUDE_CONFIG_DIR", Host::Claude, ".claude"),
-        ("CODEX_HOME", Host::Codex, ".codex"),
-        ("OPENCODE_CONFIG_DIR", Host::Opencode, ".config/opencode"),
-        ("PI_CODING_AGENT_DIR", Host::Pi, ".pi/agent"),
-        ("HERMES_HOME", Host::Hermes, ".hermes"),
-        ("OPENCLAW_STATE_DIR", Host::Openclaw, ".openclaw"),
-    ] {
-        let Some(folder) = std::env::var_os(variable).map(PathBuf::from) else { continue };
-        if folder.as_os_str().is_empty() || folder == paths.home().join(usual) {
-            continue;
-        }
-        let then = format!("{variable} is set, and rv does not wire the folder it names");
-        found.look(format!("{} reads its settings from elsewhere", agent(host)), &then);
+    for (host, why) in off::elsewhere(paths) {
+        found.look(format!("{} reads its settings from elsewhere", agent(host)), &why);
     }
 }
 

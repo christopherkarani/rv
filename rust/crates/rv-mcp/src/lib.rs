@@ -12,6 +12,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing))]
 
 pub mod activity;
+mod clean;
 pub mod copied;
 mod files;
 mod for_box;

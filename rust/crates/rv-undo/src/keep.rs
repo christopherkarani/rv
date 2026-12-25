@@ -85,6 +85,8 @@ pub(crate) struct Keeping {
     pub(crate) budget: Budget,
     pub(crate) limits: Limits,
     bytes_left: u64,
+    /// The disk has less room than rv may use.
+    is_disk_short: bool,
     pub(crate) home: Option<PathBuf>,
     /// Where the command runs. Files in the system's temporary folders are
     /// kept only when they are in here.
@@ -140,6 +142,7 @@ impl Keeping {
             budget,
             limits: Limits { deadline: Instant::now() + budget.time, names: budget.entries },
             bytes_left: budget.bytes,
+            is_disk_short: false,
             home: None,
             project: None,
             files: Vec::new(),
@@ -777,13 +780,9 @@ impl Keeping {
         if !self.cloned(&from, &meta, &name) {
             let size = files::taken(&meta);
             if size > self.bytes_left {
-                return Ok(Err(
-                    if self.bytes_left < self.budget.bytes.min(size) && self.disk_is_full() {
-                        Why::DiskFull
-                    } else {
-                        Why::TooBig
-                    },
-                ));
+                // One that never fits is too big, however full the disk is.
+                let is_full = self.is_disk_short && size <= self.budget.bytes;
+                return Ok(Err(if is_full { Why::DiskFull } else { Why::TooBig }));
             }
             let Some((_, folder)) = &self.open else { return Ok(Err(Why::Unreadable)) };
             let copied = files::create(folder.as_fd(), &name)
@@ -820,10 +819,6 @@ impl Keeping {
         cloned
     }
 
-    fn disk_is_full(&self) -> bool {
-        free(&self.folder).is_some_and(|(free, leave)| free < leave.saturating_mul(2))
-    }
-
     // rv's own folder.
 
     /// Makes the copy's folder, once.
@@ -836,7 +831,9 @@ impl Keeping {
             DirBuilder::new().mode(0o700).create(folder).map_err(Error::file("Making", folder))?;
         }
         if let Some((free, leave)) = free(&self.folder) {
-            self.bytes_left = self.bytes_left.min(free.saturating_sub(leave));
+            let room = free.saturating_sub(leave);
+            self.is_disk_short = room < self.bytes_left;
+            self.bytes_left = self.bytes_left.min(room);
         }
         let folder = File::open(&files).map_err(Error::file("Opening", &files))?;
         let list = self.folder.join(FILE);

@@ -329,7 +329,7 @@ impl Gateway {
         }
         match answer {
             Ok(answer) => Ok((answer, link)),
-            Err(ServiceError::McpError(said)) => Err(No::Said(link.scrub(said))),
+            Err(ServiceError::McpError(said)) => Err(No::Said(link.scrub_error(said))),
             Err(ServiceError::Cancelled { .. }) => Err(No::GivenUp),
             Err(why) => Err(trouble(link.trouble(&why).await)),
         }
@@ -379,13 +379,13 @@ impl Gateway {
             ServerResult::CallToolResult(result) => result,
             // The server wants to know something first.
             ServerResult::InputRequiredResult(asks) if link.service().service().is_modern => {
-                return Ok(CallToolResponse::InputRequired(link.scrub(asks)));
+                return Ok(CallToolResponse::InputRequired(link.scrub(asks)?));
             }
             // An older app is asked in the older way, and the answers go into
             // a call that starts again.
             ServerResult::InputRequiredResult(_) => match link.service().call_tool(params).await {
                 Ok(result) => result,
-                Err(ServiceError::McpError(said)) => return Err(link.scrub(said)),
+                Err(ServiceError::McpError(said)) => return Err(link.scrub_error(said)),
                 Err(why) => {
                     let why = link.trouble(&why).await;
                     return Ok(sorry(&words(&place.server, &why)));
@@ -394,7 +394,7 @@ impl Gateway {
             ServerResult::EmptyResult(_) => CallToolResult::success(Vec::new()),
             _ => return Ok(sorry(&format!("{} gave an answer rv cannot read.", place.server))),
         };
-        Ok(CallToolResponse::Complete(link.scrub(result)))
+        Ok(CallToolResponse::Complete(link.scrub(result)?))
     }
 
     fn write_down(&self, event: Event) {
@@ -479,6 +479,14 @@ impl No {
     }
 }
 
+/// Why a call that rv made again brought nothing.
+async fn why_not(link: &Link, why: ServiceError) -> No {
+    match why {
+        ServiceError::McpError(said) => No::Said(link.scrub_error(said)),
+        why => No::Trouble(link.trouble(&why).await),
+    }
+}
+
 type Answer<T> = std::result::Result<T, ErrorData>;
 
 impl ServerHandler for Gateway {
@@ -560,16 +568,17 @@ impl ServerHandler for Gateway {
         let (answer, link) = answer.map_err(|no| no.into_error(&place.server))?;
         match answer {
             ServerResult::GetPromptResult(result) => {
-                Ok(GetPromptResponse::Complete(link.scrub(result)))
+                Ok(GetPromptResponse::Complete(link.scrub(result)?))
             }
             ServerResult::InputRequiredResult(asks) if link.service().service().is_modern => {
-                Ok(GetPromptResponse::InputRequired(link.scrub(asks)))
+                Ok(GetPromptResponse::InputRequired(link.scrub(asks)?))
             }
             ServerResult::InputRequiredResult(_) => {
-                let result = link.service().get_prompt(params).await;
-                let result =
-                    result.map_err(|why| ErrorData::internal_error(why.to_string(), None))?;
-                Ok(GetPromptResponse::Complete(link.scrub(result)))
+                let result = match link.service().get_prompt(params).await {
+                    Ok(result) => result,
+                    Err(why) => return Err(why_not(&link, why).await.into_error(&place.server)),
+                };
+                Ok(GetPromptResponse::Complete(link.scrub(result)?))
             }
             _ => Err(unreadable(&place.server)),
         }
@@ -606,16 +615,17 @@ impl ServerHandler for Gateway {
         let (answer, link) = answer.map_err(|no| no.into_error(server))?;
         match answer {
             ServerResult::ReadResourceResult(result) => {
-                Ok(ReadResourceResponse::Complete(link.scrub(result)))
+                Ok(ReadResourceResponse::Complete(link.scrub(result)?))
             }
             ServerResult::InputRequiredResult(asks) if link.service().service().is_modern => {
-                Ok(ReadResourceResponse::InputRequired(link.scrub(asks)))
+                Ok(ReadResourceResponse::InputRequired(link.scrub(asks)?))
             }
             ServerResult::InputRequiredResult(_) => {
-                let result = link.service().read_resource(params).await;
-                let result =
-                    result.map_err(|why| ErrorData::internal_error(why.to_string(), None))?;
-                Ok(ReadResourceResponse::Complete(link.scrub(result)))
+                let result = match link.service().read_resource(params).await {
+                    Ok(result) => result,
+                    Err(why) => return Err(why_not(&link, why).await.into_error(server)),
+                };
+                Ok(ReadResourceResponse::Complete(link.scrub(result)?))
             }
             _ => Err(unreadable(server)),
         }
@@ -640,7 +650,7 @@ impl ServerHandler for Gateway {
         let request = ClientRequest::CompleteRequest(CompleteRequest::new(params));
         // Only a help while typing: without an answer there is none.
         match self.ask(server, request, &app).await {
-            Ok((ServerResult::CompleteResult(result), link)) => Ok(link.scrub(result)),
+            Ok((ServerResult::CompleteResult(result), link)) => link.scrub(result),
             _ => Ok(CompleteResult::default()),
         }
     }

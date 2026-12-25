@@ -9,7 +9,7 @@ use rv_core::{Error, Paths, Result, Stop, Unread};
 use rv_log::{Entry, Event, Log, NotKept};
 use rv_undo::{Copy, Keeper};
 
-use super::{off, undo};
+use super::{doctor, off, undo};
 use crate::look::{
     self, Header, Key, List, Mark, Row, Tone, agent, ago, beside, blue, grey, pad, plain, short_id,
 };
@@ -55,7 +55,10 @@ pub(super) fn show(wanted: Wanted, paths: &Paths) -> Result<ExitCode> {
         look::result(Mark::Off, nothing, "");
         match wanted.stopped {
             true => look::next("Everything agents did", "rv log"),
-            false => look::next("Set rv up for your agents", "rv setup"),
+            false if doctor::is_not_set_up(paths) => {
+                look::next("Set rv up for your agents", "rv setup");
+            }
+            false => look::next("See who is guarded", "rv"),
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -274,7 +277,12 @@ impl Screen<'_> {
             Event::Judged { stopped: true, .. } => (Mark::Stopped, String::new()),
             Event::Judged { kept: Some(_), .. } | Event::BroughtHome { kept: Some(_), .. } => {
                 match self.copy(entry) {
-                    Some(copy) if copy.put_back.is_some() => (Mark::Done, "put back".to_owned()),
+                    Some(copy) if copy.put_back.is_some() && copy.missing.is_empty() => {
+                        (Mark::Done, "put back".to_owned())
+                    }
+                    Some(copy) if copy.put_back.is_some() => {
+                        (Mark::Partly, "partly put back".to_owned())
+                    }
                     // Kept in case, and nothing of it is gone.
                     Some(copy) if undo::is_idle(copy) => match &entry.event {
                         Event::Judged { not_kept: Some(_), .. } => {

@@ -1,7 +1,7 @@
 //! A project's own settings can keep an agent from asking rv, and those come
 //! along with a clone.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rv_core::{Host, Paths};
 use rv_guard::rules::agent_settings::turns_hooks_off;
@@ -58,4 +58,31 @@ fn what_is_off(host: Host, settings: &str) -> Option<String> {
         Host::Opencode => leaves_out_opencode_plugin(settings).map(|entry| look::plain(&entry)),
         _ => None,
     }
+}
+
+/// The agents that a variable sends to another folder for their settings than
+/// the one `rv setup` writes to, and why that matters.
+pub(super) fn elsewhere(paths: &Paths) -> Vec<(Host, String)> {
+    const VARIABLES: [(&str, Host, &str); 6] = [
+        ("CLAUDE_CONFIG_DIR", Host::Claude, ".claude"),
+        ("CODEX_HOME", Host::Codex, ".codex"),
+        ("OPENCODE_CONFIG_DIR", Host::Opencode, ".config/opencode"),
+        ("PI_CODING_AGENT_DIR", Host::Pi, ".pi/agent"),
+        ("HERMES_HOME", Host::Hermes, ".hermes"),
+        ("OPENCLAW_STATE_DIR", Host::Openclaw, ".openclaw"),
+    ];
+    let mut found = Vec::new();
+    for (variable, host, usual) in VARIABLES {
+        let Some(folder) = std::env::var_os(variable).map(PathBuf::from) else { continue };
+        let usual = paths.home().join(usual);
+        let is_usual = folder == usual
+            || folder
+                .canonicalize()
+                .is_ok_and(|real| usual.canonicalize().is_ok_and(|u| u == real));
+        if !folder.as_os_str().is_empty() && !is_usual {
+            let why = format!("{variable} is set, and rv does not wire the folder it names");
+            found.push((host, why));
+        }
+    }
+    found
 }

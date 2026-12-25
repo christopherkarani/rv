@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use rv_box::Readiness;
 use rv_browser::Logins;
 use rv_core::paths::COMMAND_NAME;
 use rv_core::{Error, Host, Paths, Result};
@@ -112,7 +113,10 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
         let out = look::typed("rv analytics off");
         look::detail(&format!("Anonymized analytics on · opt out: {out}"));
     }
-    look::next("Start Claude in a box", "rv claude");
+    match rv_box::readiness(paths) {
+        Readiness::Ready { .. } => look::next("Start Claude in a box", "rv claude"),
+        Readiness::No(_) => look::next("See what agents do", "rv log"),
+    }
     Ok(ExitCode::SUCCESS)
 }
 

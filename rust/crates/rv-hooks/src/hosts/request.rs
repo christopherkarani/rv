@@ -50,7 +50,7 @@ fn does(tool: &str) -> Option<Does> {
         | "terminal" | "runcommand" | "runterminalcommand" | "runterminalcmd" | "localshell"
         | "session.shell" | "shellcommand" | "runshellcommand" => Does::Shell,
         "executecode" => Does::Python,
-        "process" | "writestdin" => Does::Type,
+        "process" | "writestdin" | "managetask" => Does::Type,
         "read" | "readfile" | "viewfile" | "viewimage" | "openfile" | "notebookread" => Does::Read,
         "write"
         | "writefile"
@@ -236,7 +236,7 @@ fn kind(host: Host, tool: &str, input: &Fields, sent: &Fields) -> Option<CallKin
         }
         // It may be a shell that waits there, so the text is read as one.
         // To look at the program or to stop it types nothing.
-        Does::Type => Some(match text(input, &["data", "text", "literal", "chars"]) {
+        Does::Type => Some(match text(input, &["data", "text", "literal", "chars", "input"]) {
             Some(typed) => CallKind::Shell(typed.to_owned()),
             None => CallKind::Other(tool.to_owned()),
         }),

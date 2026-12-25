@@ -137,6 +137,12 @@ fn todays_names() {
     assert_eq!(kind(Host::Hermes, &typed), shell("git status"));
     let looks = process(json!({"action": "poll", "session_id": "1"}));
     assert_eq!(kind(Host::Openclaw, &looks), CallKind::Other("process".to_owned()));
+    // Antigravity too.
+    let task = |args: Value| json!({"toolCall": {"name": "manage_task", "args": args}});
+    let typed = task(json!({"Action": "send_input", "TaskId": "1", "Input": "git status\n"}));
+    assert_eq!(kind(Host::Antigravity, &typed), shell("git status\n"));
+    let looks = task(json!({"Action": "status", "TaskId": "1"}));
+    assert_eq!(kind(Host::Antigravity, &looks), CallKind::Other("manage_task".to_owned()));
 
     // Codex names every file in one patch.
     let patch = "*** Begin Patch\n*** Update File: a.rs\n*** Move to: b.rs\n@@\n-old\n+new\n\

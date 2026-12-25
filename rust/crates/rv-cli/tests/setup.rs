@@ -178,6 +178,29 @@ fn a_project_that_turns_hooks_off_is_not_called_guarded() {
     assert!(text.contains("Pi  not Claude and OpenCode in this folder"), "{text}");
 }
 
+#[test]
+fn an_agent_that_reads_other_settings_is_not_called_guarded() {
+    let rv = Installed::with(&[".claude", ".pi"]);
+    let (_, text) = rv.rv(&["log"]);
+    assert!(text.contains("rv2 setup"), "{text}");
+    rv.rv(&["setup"]);
+    let (_, text) = rv.rv(&["log"]);
+    assert!(!text.contains("rv2 setup") && text.contains("See who is guarded: rv2"), "{text}");
+    let with = |folder: PathBuf| {
+        let mut command = rv.command(&rv.at(".rv2/bin/rv"));
+        said(&command.env("CLAUDE_CONFIG_DIR", folder).output().unwrap()).1
+    };
+    std::os::unix::fs::symlink(rv.at(".claude"), rv.at("same")).unwrap();
+    for same in [".claude", "same"] {
+        assert!(with(rv.at(same)).contains("Claude · Pi"), "{same}");
+    }
+    let text = with(rv.at("work"));
+    for line in ["Claude is not guarded", "CLAUDE_CONFIG_DIR is set"] {
+        assert!(text.contains(line), "{line} is not in\n{text}");
+    }
+    assert!(!text.contains("Claude · Pi"), "{text}");
+}
+
 /// Agents, and nobody typed `rv setup` yet. A project can still have rv in its
 /// own settings.
 #[test]

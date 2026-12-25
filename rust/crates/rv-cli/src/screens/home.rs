@@ -21,6 +21,7 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     let today = Today::read(paths, now)?;
     let here = keys::here().ok();
     let mut guard = Guard::of(|host| wiring::check(host, paths));
+    guard.elsewhere(off::elsewhere(paths));
     if let Some(here) = &here {
         guard.only_here(wiring::check_project(here, paths));
         guard.off_here(&off::here(here, paths));
@@ -174,6 +175,17 @@ impl Guard {
             self.off.insert(0, name.to_owned());
             let why = format!("This project switches rv off for it. {}.", off.then);
             self.broken.insert(0, (format!("In this folder {name}"), why));
+        }
+    }
+
+    /// An agent that reads other settings than the ones rv wrote to.
+    fn elsewhere(&mut self, all: Vec<(Host, String)>) {
+        for (host, why) in all {
+            let name = agent(host);
+            if self.guarded.iter().any(|guarded| guarded == name) {
+                self.guarded.retain(|guarded| guarded != name);
+                self.broken.push((name.to_owned(), format!("{why}.")));
+            }
         }
     }
 
