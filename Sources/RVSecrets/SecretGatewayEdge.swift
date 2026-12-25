@@ -55,8 +55,13 @@ extension SecretGateway {
         let rawPath = SecretPlaceholder.redacted(basePath + remainder[..<queryStart])
         let query = String(remainder[queryStart...].dropFirst())
         let host = entry.upstream.host?.lowercased() ?? ""
-        let encoding = headers.first { $0.name.lowercased() == "content-encoding" }?.value.lowercased()
-        let encoded = encoding.map { $0 != "identity" && $0.isEmpty == false } ?? false
+        // Every header of that name: a second one must not hide behind the first.
+        func header(_ name: String) -> String? {
+            let values = headers.filter { $0.name.lowercased() == name }.map(\.value)
+            return values.isEmpty ? nil : values.joined(separator: ", ")
+        }
+        let encoding = header("content-encoding")?.lowercased()
+        let encoded = GatewayHeaders.isIdentityEncoded(headers) == false
         switch table {
         case .github(let scope):
             guard let path = GatewayAccess.normalizedPath(rawPath.isEmpty ? "/" : rawPath) else {
@@ -79,9 +84,8 @@ extension SecretGateway {
         case .aws(let service):
             let call = AWSEdgeCall(
                 service: service, method: method, path: rawPath, query: query,
-                target: headers.first { $0.name.lowercased() == "x-amz-target" }?.value,
-                contentType: headers.first { $0.name.lowercased() == "content-type" }?.value,
-                body: encoded ? [] : Array(body))
+                target: header("x-amz-target"), contentType: header("content-type"),
+                body: Array(body), isBodyEncoded: encoded)
             return (AWSEdgeRules.verdict(call), nil)
         }
     }

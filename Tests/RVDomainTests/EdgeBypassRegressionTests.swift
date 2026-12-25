@@ -197,11 +197,32 @@ struct EdgeBypassRegressionTests {
         ("execute-api", "POST", "/", "", "x.GetThing", "ask"),
         ("s3", "GET", "/bucket", "Action=GetObject&prefix=a%2Fb", nil, "pass"),
         ("dynamodb", "POST", "/", "", "DynamoDB_20120810.GetItem", "pass"),
+        // The header sent twice, or beside an `Action` it disagrees with.
+        ("dynamodb", "POST", "/", "", "DynamoDB_20120810.DeleteTable, DynamoDB_20120810.GetItem", "ask"),
+        ("monitoring", "POST", "/", "Action=DescribeAlarms", "GraniteServiceVersion20100801.DeleteAlarms", "ask"),
+        // The path names the operation here, not the parameter.
+        ("monitoring", "POST", "/service/GraniteServiceVersion20100801/operation/DeleteAlarms", "Action=DescribeAlarms", nil, "ask"),
+        ("s3", "POST", "/bucket", "delete&select", nil, "ask"),
+        ("s3", "POST", "/bucket/key", "select=&select-type=2&x-id=SelectObjectContent", nil, "pass"),
     ])
     func awsNamesCannotHideAWrite(
         service: String, method: String, path: String, query: String, target: String?, expected: String
     ) {
         let call = AWSEdgeCall(service: service, method: method, path: path, query: query, target: target)
+        #expect(PublishAndCloudEdgeTests.kind(AWSEdgeRules.verdict(call)) == expected)
+    }
+
+    /// A body's `Action` counts whatever its type says, and one rv can't read asks.
+    @Test(arguments: [
+        ("text/plain", "Action=TerminateInstances", false, "ask"),
+        ("text/plain, application/x-www-form-urlencoded", "Action=TerminateInstances", false, "ask"),
+        ("application/x-www-form-urlencoded", "\u{1F}gzipped", true, "ask"),
+        ("application/x-www-form-urlencoded", "Action=DescribeInstances", false, "pass"),
+    ])
+    func awsBodiesCannotHideAWrite(type: String, body: String, isEncoded: Bool, expected: String) {
+        let call = AWSEdgeCall(
+            service: "ec2", method: "POST", path: "/", query: "Action=DescribeInstances", contentType: type,
+            body: Array(body.utf8), isBodyEncoded: isEncoded)
         #expect(PublishAndCloudEdgeTests.kind(AWSEdgeRules.verdict(call)) == expected)
     }
 
