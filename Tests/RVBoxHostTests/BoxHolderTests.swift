@@ -93,7 +93,7 @@ struct BoxHolderTests {
         #expect(machine.events.contains("rv-seat"))
         let seat = try #require(BoxAgentSeat.workingDirectory(projectPath: "/work/app", agent: "codex", ordinal: 1))
         #expect(codex.request.directory == seat && seat != "/work/app")
-        #expect(codex.request.environment?.filter { $0.hasPrefix("HOME=") }.count == 1)
+        #expect(codex.request.environment?.count { $0.hasPrefix("HOME=") } == 1)
         #expect(codex.request.environment?.contains("HOME=/home/rv") == false)
         // It leaves: its branch comes home, its lane closes, the box stays.
         codex.exits(0)

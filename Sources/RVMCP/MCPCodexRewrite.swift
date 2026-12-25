@@ -73,7 +73,7 @@ enum MCPCodexRewrite {
     static func locate(_ text: String, name: String) -> Result<Located, Failure> {
         let lines = splitLines(text)
         let tables = tableHeaders(lines)
-        guard let own = tables.firstIndex(where: { $0.path == ["mcp_servers", name] }) else { return .failure(.notATable) }
+        guard let own = tables.firstIndex(where: { $0.path == ["mcp_servers", name] && $0.isArray == false }) else { return .failure(.notATable) }
         var last = own
         while last + 1 < tables.count, tables[last + 1].path.starts(with: ["mcp_servers", name]) { last += 1 }
         if tables[(last + 1)...].contains(where: { $0.path.starts(with: ["mcp_servers", name]) }) { return .failure(.split) }
@@ -227,7 +227,9 @@ enum MCPCodexRewrite {
 
     struct Header: Equatable {
         var line: Int
+        /// Empty when the header could not be read: it belongs to no server.
         var path: [String]
+        var isArray = false
     }
 
     /// Lines with their endings kept, so joining them gives `text` back.
@@ -245,14 +247,16 @@ enum MCPCodexRewrite {
         return lines
     }
 
-    /// Every `[table]` header outside a multi-line value, with its key path.
+    /// Every `[table]` and `[[array of tables]]` header outside a multi-line
+    /// value, with its key path. Each one ends the table before it.
     static func tableHeaders(_ lines: [String]) -> [Header] {
         var headers: [Header] = []
         var index = 0
         while index < lines.count {
             let trimmed = lines[index].trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("["), let path = headerPath(trimmed) {
-                headers.append(Header(line: index, path: path))
+            if trimmed.hasPrefix("[") {
+                let header = MiniTOML.header(lines[index])
+                headers.append(Header(line: index, path: header?.path ?? [], isArray: header?.isArray ?? false))
                 index += 1
             } else if trimmed.isEmpty || trimmed.hasPrefix("#") {
                 index += 1
@@ -261,53 +265,6 @@ enum MCPCodexRewrite {
             }
         }
         return headers
-    }
-
-    /// `[a."b c".d]` → `["a", "b c", "d"]`; nil for `[[array]]` or bad text.
-    static func headerPath(_ line: String) -> [String]? {
-        guard line.hasPrefix("["), line.hasPrefix("[[") == false else { return nil }
-        var path: [String] = []
-        var scalars = Array(line.unicodeScalars.dropFirst())
-        func skipSpaces() { while scalars.first == " " || scalars.first == "\t" { scalars.removeFirst() } }
-        while true {
-            skipSpaces()
-            guard let first = scalars.first else { return nil }
-            var key = ""
-            if first == "\"" || first == "'" {
-                scalars.removeFirst()
-                while let next = scalars.first, next != first {
-                    scalars.removeFirst()
-                    if next == "\\", first == "\"" {
-                        guard let escaped = scalars.first else { return nil }
-                        scalars.removeFirst()
-                        switch escaped {
-                        case "\"": key.unicodeScalars.append("\"")
-                        case "\\": key.unicodeScalars.append("\\")
-                        default: return nil
-                        }
-                    } else {
-                        key.unicodeScalars.append(next)
-                    }
-                }
-                guard scalars.first == first else { return nil }
-                scalars.removeFirst()
-            } else {
-                while let next = scalars.first, next.properties.isAlphabetic || ("0"..."9").contains(next) || next == "-" || next == "_" {
-                    key.unicodeScalars.append(next)
-                    scalars.removeFirst()
-                }
-                guard key.isEmpty == false else { return nil }
-            }
-            path.append(key)
-            skipSpaces()
-            guard let separator = scalars.first else { return nil }
-            scalars.removeFirst()
-            if separator == "." { continue }
-            guard separator == "]" else { return nil }
-            skipSpaces()
-            guard scalars.isEmpty || scalars.first == "#" || scalars.allSatisfy({ $0 == "\r" || $0 == "\n" }) else { return nil }
-            return path
-        }
     }
 
     /// The bare or quoted first key of a `key = value` line.

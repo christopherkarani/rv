@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - A lost or damaged policy history no longer leaves you unable to save a rule. `rv rule`, `rv protect` and `rv policy apply` say that the history is the problem and name `rv policy reset-log`, which shows the rules in use now and, with `--save` and your approval, starts the history over from them. The rules stay as they are; earlier revisions can't be restored after that. An intact history, or one save that was cut short, is left alone. `rv policy list` says the same instead of "invalid policy file".
 - On Linux, `rv proposals` lists what your agents asked for, so you can approve or decline it from a terminal. It said "rvd is not reachable" while `rvd` was running, because it asked before it had said hello. `rv proposals`, and a command that files a proposal, now say "not reachable" only when `rvd` can't be reached. If its answer to an approval gets lost, rv no longer says "nothing changed": it says the proposal may be approved and how to check. A mistyped password while declining is called that.
 - `rv run -- CMD` is judged as `CMD` typed alone. Before, rv saw only `rv run`, so `rv run -- git push origin +main` and `rv run -- cp x ~/.bashrc` ran although they stop on their own, and `rv run -- npm test` or `rv run -- git commit -m "undo git reset --hard"` stopped although they run on their own.
+- rv sees through every other launcher too. Before, `setsid git push origin +main` ran although `git push origin +main` stops, and so did the same push behind `stdbuf`, `flock`, `caffeinate`, `watch`, `script -c`, `xcrun`, `uv run`, `poetry run`, `bundle exec`, `direnv exec`, `op run`, `doppler run`, `conda run`, `nix develop -c` and about 30 more. A launcher that only starts its command (`timeout 60`, `nohup`, `nice`, `time`, `setsid`, `caffeinate`) also no longer causes a stop: `timeout 60 git commit -m "undo git reset --hard"` runs.
 - Leaving a secret file out is no longer read as opening it. `grep -rn KEY . --exclude=.env`, `rg KEY -g '!.env'`, `find . ! -name '.env*' -exec cat {} +`, `tar czf x.tgz --exclude=.env .` and `rsync -a --exclude .env src/ dst/` stopped because they name the file; they now run.
 - `rv doctor` no longer says an agent is guarded when that agent never asks rv. It used to run rv's own hook and call that proof, while Codex skipped the hook because nobody had trusted it (right after `rv setup`, and again after an upgrade that changed it), and Claude Code had dropped its whole settings file over one bad value, or had `disableAllHooks` set. rv now asks the agents themselves (`claude doctor`, Codex's own list of hooks, `hermes plugins list`, OpenClaw's settings), and "Codex isn't asking rv" comes with the reason and the fix. It also names Codex when its hooks still ask rv about commands and no longer about file edits. `rv doctor --details` and `--json` (`last_asked`) say when each agent last asked rv.
 - `rv setup` turns rv's plugin on in Hermes and OpenClaw. Both keep a new plugin off until it is turned on, so rv guarded nothing there although setup and doctor said it did. rv runs the agent's own command for it and first keeps a copy of the settings file, because the command drops the comments in it; `rv uninstall` takes the plugin out of OpenClaw's settings again.
@@ -44,6 +45,200 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - When a gateway secret rotates while a request waits for your OK, an upstream that echoes the login the request carried answers the agent with its own placeholder again, not with a cut-off redacted one. The value itself was already hidden.
 - On Linux, `rv doctor` no longer reports a hook as too slow because its script uses `wait`. rv started the hook with signals held back, so the script never heard that its own child had ended.
 - On Linux, the hidden prompt of `rv secrets set` no longer keeps waiting when a signal arrives just as you type.
+- `rv opencode --workspace`: answering no now keeps the work in the box until `rv box done`. Before, rv landed it in your project a few seconds later. Ctrl-C at the question counts as no too.
+- `rv box default` says what really happens: a boxed agent's changes land when it exits, and the setting only decides whether `rv opencode --workspace` or `--executable` asks first.
+- `rv box done --all` ends with ✕ and exit 1 when a box is still open, and names boxes it could not reach.
+- `rv box close` with many boxes lands them one after another, so none is left open for waiting too long.
+- `rv box sent` finds the session from a shell that was in the project when its box opened.
+- A box start no longer remembers a failed MCP pickup as your no. Only your own no is remembered.
+- `rv auth codex logout` fails when the ChatGPT sign-in could not be deleted, and can be run again. `rv auth pi login` exits 1 when it stored no key.
+- `rv auth github login` never runs a `gh` found through a relative folder in PATH.
+- `rv mcp import` names an app config it could not read instead of saying there is nothing to import.
+- `rv policy show`, `rv policy validate` and `rv workspace abandon` show control characters in file names and paths as text.
+- `rv policy draft --save` prints the refusal once and exits 77 when you are not confirmed.
+- `rv protect` names the line with a typo in your policy file, and `rv packs enable` says when the config can't be written.
+- `rv log other` works with `--json`, `--all`, `--host` and `--rule`. `rv undo <id>` says when no copy has that id, and exits 1.
+- `rv connect` fails when it could not save which console it connected to. `rv workspace status` exits 1 when the host connects but does not answer.
+- Ctrl-C at an `rv mcp add` or `rv box close` question cancels and leaves your terminal as it was. Ctrl-C during the review in `rv term` no longer quits `rv term`. Bare `rv mcp` fits the terminal's width.
+- Many blocked sites at once no longer fill the audit log: past 512 in a minute, new ones share one row.
+- `rv auto on` works on a Mac. It asked `rvd` to judge its test command with a request `rvd` never answers there, so it always said "rvd didn't answer" and put the switch back. It now asks for an explanation, which `rvd` gives any caller and which logs nothing. Under observe it reads what guarding would do, so a judge that isn't answering can't pass for one that is.
+- A failed `rv auto on` says what auto is now: "Auto is still watching only" when it was watching, not "Auto stays off". `--json` says the same. When one of your own rules stops the test command, it says so at once instead of waiting 20 seconds and blaming the judge.
+- `rv uninstall --json` and `--robot` do everything plain `rv uninstall` does: MCP servers go back to their apps, a project folder a box set aside goes home (or nothing is removed), and rv looks again before it says it is gone. Before, your apps were left pointing at a gateway that was no longer there.
+- `rv uninstall` stops, with rv still whole, when an agent's hook file can't be removed, and names the file. Before, it deleted itself and left a hook that stopped every tool call.
+- `rv uninstall` takes rv's block out of each git hook `rv secrets hook install` wrote, and leaves the rest of the hook alone. Hooks installed before this version are not on record; run `rv secrets hook uninstall` in those projects.
+- `rv uninstall` lists the judge's model files on a line of their own instead of counting them under "rules and log".
+- `rv setup --dry-run` says what setup would really do: an agent you turned off, one whose hook needs a program you don't have, and a missing `rvd` are shown as skipped.
+- `rv doctor history` finds every `rvd` hang of the last week and when each one ended. It read only the end of the log, and two hangs could read as one.
+- `rv doctor` shows why the background run that guards new agents could not act.
+- `rv doctor` gives a repair that fits when the judge's cache is exposed: it no longer changes folders that are fine, nor follows a link to someone else's.
+- `rv doctor` finds Homebrew's own line (`eval "$(/opt/homebrew/bin/brew shellenv)"`) when another `rv` comes first on your PATH.
+- `rv doctor` says "Removed the stale socket" only when it did.
+- The commit check no longer offers to rewrite a leaked key where the new line would not run: inside another string, a template, an object key or a JSX attribute. In Python it counts only an `import os` at the top level.
+- `rv usage +10 today` with no daily budget says to set one first. Before, it asked for Touch ID and then did nothing.
+- `rv keys forget` says when `secrets.json` can't be read. It used to say rv keeps no keys.
+- Ctrl-C at rv's password prompt no longer leaves your terminal without echo.
+- `rv pause --end` and `rv host mode` that can't finish writing say what is in force now: whether rv is still paused, or that the mode was saved and only the agent's block is left.
+- rv's pickers erase cleanly when a row is wider than the terminal.
+- `rv egress --help` no longer says approve and deny are not available. They are yours to run, in your own terminal.
+- With `RV_HOOK_WHEN_DOWN=ask`, a prompt in Pi or OpenCode while `rvd` is down no longer counts as a stopped command in `rv doctor`.
+- Tab completion offers `rv status` in every shell, and `rv week` in zsh and fish.
+- Keys in a `.env` or `.npmrc` saved with Windows line endings are now masked in the box copy.
+- A token written as the user name in a git URL (`https://ghp_…@github.com/…`) is now masked in the box copy.
+- `.netrc` passwords after a tab or on their own line are now masked in the box copy.
+- An AWS write can no longer hide its name (`%41ction=…`, or a read's name on an S3 or Lambda call) to skip the ask.
+- AWS IoT calls that return a new private key are stopped, like every other call that makes keys.
+- A GraphQL commit to a repo that is not your project's now asks first.
+- Your own GitHub repo is recognised when its remote names a port (`ssh://git@github.com:22/…`).
+- A GraphQL request with huge or deeply nested fragments is refused as too complex instead of hanging or crashing the box's gateway.
+- rv keeps `%26`, `%3D`, `%2B` and other escapes in a web address as the agent wrote them.
+- A token in quotes is hidden on the approval panel.
+- `rv log` says what was stopped for `git clean`, deleted branches and Docker removals, not "Force-pushing" or "Deleting files".
+- The daily usage report is sent once a day even when commands arrive while it is being sent, and turning reports off works at once, without restarting rvd.
+- Token counts just under a million read `1.0M`, and rows with equal spend keep one order.
+- A `cd` inside `( )`, a pipe, `$( )`, a background job or a function no longer hides where the next command runs: `cd /etc && (cd ~/app) && rm passwd` stops.
+- `D=$HOME/.claude; cp -r x/. $D` stops, as it did with `~`. rv reads the folder behind `$HOME` or `${HOME}` in a variable.
+- `rm`, `rmdir`, `mv` and `chmod` with `--preserve-root=all`, `--no-preserve-root`, `--update=all` and the like are read. An option rv does not know now stops them.
+- `tar -xf a.tar -C /etc -C .` stops: every `-C` folder counts.
+- `cat .env>out.txt` and `rm -rf .git&>/dev/null` stop with no space before the redirect. `rm -rf .git1>/dev/null` runs: that deletes `.git1`.
+- `grep -eKEY .env` and `grep - .env` stop, like `grep -e KEY .env`.
+- `git log -p --pretty ".env"` and `git grep -eKEY ".env"` stop: they print that file.
+- `git config -t path core.hooksPath x` stops, like `git config core.hooksPath x`.
+- `git clean -d -f -- -n` and `git clean -d -f --exclude=x` stop.
+- `find $HOME/.config/rv` runs, like `find ~/.config/rv`.
+- An option in front of a command no longer hides the command from rv. `nice --adjustment 5 …`, `time -o FILE …`, `sudo --command-timeout 5 …`, `bash -euo pipefail -c '…'`, `ssh -B en0 host '…'` and `python3 -I -c '…'` now stop on what stops when the command stands alone.
+- `X+=1` in front of a command no longer switches off the stops for rv's own commands and for the Linux keyring.
+- A program written right against its flag (`perl -e'…'`, `php -r'…'`, `python3 -uc '…'`, `ruby -ne'…'`, `node --eval='…'`) is read like one after a space.
+- A script an agent writes and then runs behind a launcher with options (`timeout 30 bash run.sh`, `nice -n 10 ./run.sh`) is checked, secret files included, as `bash run.sh` already was.
+- A small shell function no longer hides a command: `bin(){ :; }; bin/rm …` runs the real program and is read as that, and an apostrophe in a function's message (`"don't"`) no longer hides the file it is given.
+- With an agent on observe, `gawk -i inplace`, `gawk --source=…` and `xargs -l`, `-i` or `-e` stop when rv can't read what they run, as plain `awk` and `xargs` do.
+- A search such as `Grep` with `.env*` is judged by every secret file it would print. Allowing `.env` no longer lets it show `.env.local` or `.env.production`.
+- A shell command over 1 MB is stopped in OpenCode and OpenClaw. It used to crash the plugin's process.
+- When rvd is down and `config.json` repeats a key or is not valid JSON, the hook no longer takes an observe setting from it.
+- Prompts shown in Pi and OpenCode while rvd is down are no longer counted as stops.
+- A file call with no file name now says so. It used to say the request carried no command.
+- Pi's stop card keeps the space in long commands such as `rm -rf /Users/...`.
+- `rv review` no longer reads "I don't think all tests pass yet" as a claim that tests passed.
+- `rv review` blames your plan limit or sign-in only when the error names it, and says when Claude couldn't be started.
+- The installer stops and changes nothing when the download of the rules breaks off. Before, it went on and installed rv without them.
+- The installer no longer leaves out a helper program (`rv-hook-local`, `rv-judge`, `rv-mcp-custodian`, box parts) because one size check failed. A file the release lists is always downloaded.
+- Stopping the installer with Ctrl-C also stops its download, and a copy that fails leaves no half-written files behind.
+- When an upgrade on Linux is put back, the new version's library files go too.
+- `RV_INSTALL_MODELS=1` also gets the judge's weights when that version of rv is already installed.
+- zsh completions work on the first Tab when they are loaded from `fpath`.
+- Python SDK: `watch_approvals` stops at its deadline instead of up to one poll later; a wrong `RV_RVD` or an `rvd` that reports no version is named instead of "not found on PATH"; an unknown wrapper shape in an analysis no longer ends in a `RecursionError`.
+- Docs: the install guide says the judge's weights are opt-in (`RV_INSTALL_MODELS=1`), and the security pages describe signed releases and the workspace files an agent in a box cannot write.
+- `rv term`'s steps list hides more secrets in an agent's command: JSON (`"password":"…"`), quoted values with spaces, `--password …`, `Authorization: Bearer …` and passwords in URLs.
+- Agent box: a Codex config with Windows line endings no longer brings its secrets into the box.
+- Agent box: a line the agent adds to a `.env` file with Windows line endings is no longer lost when the box ends.
+- Agent box: a named pipe called `.git` in the project no longer makes ending the box hang.
+- Agent box: one file dated before 1970 no longer keeps all of the box's changes from coming home.
+- Agent box: a damaged project archive from the box is refused instead of crashing rv.
+- Agent box: when an agent starts while its box is landing, rv says where it put the files it held back.
+- Agent box: a URL rewrite in your git settings no longer keeps a joining agent's branch from coming home.
+- Agent box: rv no longer says the box changed your project when only a symlink's mode differs.
+- Agent box: Mac-side MCP servers stay reachable after a brief shortage of open files.
+- Agent box: Esc right after Ctrl-] reaches the agent at once.
+- Agent box: masking a Codex MCP server's arguments no longer writes a config Codex can't read.
+- `rv usage` prices Codex calls in a box from the first turn, and right after a model switch.
+- A diff cut short keeps its changed lines in files with Windows line endings.
+- When saving a file fails and putting the old one back fails too, rv keeps the last good copy and names it in its host log.
+- File attributes with an empty value are copied when a workspace is saved.
+- A box's network proxy checks every plain `http://` request on its own. Before, a second request sent down the same connection went to the first site unchecked, with the proxy's password in it. Each such connection now carries one request; `https://` is unchanged.
+- The network proxy no longer cuts off the end of a download when the connection closes.
+- `rv secrets hook install` puts the commit check where git runs it when `core.hooksPath` starts with `~`, or when you run it from a folder inside the repository. Before, it said "installed" and the next commit was not scanned.
+- `rv egress approve` no longer says a host is "live within seconds". Boxes don't use these approvals yet, so the host stays blocked there, and it now says so.
+- An action you approve in a box runs once, even when another request is being checked at the same moment.
+- Every launch approval that reaches a box's host is recorded in `~/.config/rv/workspace-redemptions.jsonl`, refused, repeated and failed ones too.
+- Ctrl-C of an agent on the Mac cage is no longer reported as an error, and a command a signal ended reports 128 plus the signal (137, not 9).
+- When a box's helper is killed as it starts, rv says so at once instead of waiting up to 90 seconds.
+- `rv workspace close` no longer says a stuck host was stopped when it could not check.
+- Other windows on a box hear that it closed only once it has. If the close fails, they are told they were disconnected.
+- A box process with more than 512 children no longer leaves some of them running after the box ends.
+- `rv mcp add` no longer deletes `[[hooks...]]` tables that follow an MCP server in Codex's `config.toml`. A guard you had set up there could stop running while rv reported success. If it happened to you, the old file is in rv's backups, and `rv mcp remove` puts the old text back.
+- `rv mcp remove` puts a server back even when the app's whole server list was deleted in the meantime. If something else now sits in the list's place, rv says so and keeps the record, so you can fix the file and try again.
+- `rv mcp add` no longer imports a server whose password starts with a dash or is glued to a short flag (`--api-key -Ab3...`, `-aTOKEN...`). It skips the server and says how to pass the password, as it already did for other passwords in arguments.
+- MCP tool rules: a tool whose name holds a `*` is matched like any other, so `delete*` also covers `delete*all`.
+- MCP reviews show special blanks (a no-break space, an empty braille cell, an invisible joiner) as visible codes, and double a typed backslash, so two different values never look the same.
+- The command rv prints for a Codex server it can't rewrite names the right server after a rename.
+- An MCP sign-in server that claims an absurdly long token lifetime no longer crashes rv.
+- The MCP sandbox protects a neighbouring key folder whatever the SSH key is called, not only `id_rsa`.
+- macOS: rv's key helper no longer quits while it is waiting for your approval.
+- The commit check and `rv secrets scan` no longer skip a real token because it happens to contain `xxx`. A stand-in made mostly of `x` is still skipped.
+- `secrets.json`: a Google Cloud `"version": 3` without quotes is refused. rv used to read the latest version instead, without a word. Write `"version": "3"`.
+- A full disk at first use no longer leaves an empty `audit.key` for good. rv makes the key again once there is room.
+- A local Vault at `http://[::1]:8200` works.
+- rv knows your own GitHub repo when `.git/config` has Windows line endings, quotes or a comment after the address. It used to ask about every write there.
+- The secret gateway keeps taking requests after a moment without free file handles, and its log no longer counts bytes it held back and never sent.
+- An agent can no longer hide a second permanent exception in the reason of a proposal: a reason must be one line, and every field rv writes to `allowlist.toml`, `denylist.toml` and `policy.toml` is escaped.
+- Allowing a command that spans two lines no longer breaks `allowlist.toml`.
+- An organization's MCP deny and ask rules now match text that itself contains a `*`, like `SELECT * FROM secrets`.
+- During a stopped rebase only a plain `git checkout` or `git restore` is let through. One with a redirect, a substitution, an assignment or a second command stays stopped.
+- When rv cannot open a folder outside the project, it no longer takes a file in it for missing and lets a command write over it without a copy.
+- A `git checkout` that would clear away a new folder standing where a tracked file was is stopped, because rv has no copy of that folder.
+- `rv undo` says so when a command wrote over too many files outside the project to copy.
+- A named pipe in place of one of rv's own files is refused at once instead of hanging rv.
+- Allow-once approvals no longer stay throttled after the clock is set back.
+- `rv egress` still shows the good rules when one row of its file is damaged.
+- A repeated id in the approvals file no longer crashes `rvd`.
+- `rv policy ceiling set` refuses a rule with an end date; a ceiling never ends. One saved earlier keeps holding.
+- A policy rule with a setting that belongs to another predicate is refused, with the line and the fix, instead of matching more than you wrote.
+- `rv policy show --effective`, `rv policy status` and the rollback preview now include your organization's rules.
+- `rv uninstall` also deletes the policy ceiling and its log.
+- A full disk during a project policy save no longer leaves a log that blocks every later save.
+- The approval windows on a Mac show a real line break and a typed `\n` differently, and make blank-looking characters visible. The launch window puts each argument in its own quotes.
+- The menu bar no longer says "Nothing was allowed" when `rvd`'s answer to your approval got lost. It says the command may be allowed, or the change may have gone through.
+- The menu bar counts a waiting proposal as soon as it knows of it, and no longer says it missed events from before it was opened. Its footer says only your Touch ID changes rv.
+- The approval screen in a workspace measures wide letters and emoji as the terminal draws them, so none of the request can fall off the edge.
+- Cancelling a program in a workspace no longer freezes the screen until the program ends.
+- Keys typed just before you switch panes in a workspace reach the pane you typed them in.
+- A workspace pane shows that its program exited or failed even after a long session. It drops "(unavailable)" from its title once its terminal is back.
+- Closing a view-only pane while it reconnects no longer leaves its program impossible to open again, and a late launch no longer reopens a session you left.
+- Scrolling down from the top of a workspace pane's history moves at once.
+- `rv term`: the rewind page says so when the box doesn't answer, and ⏎ asks again. It used to spin forever.
+- `rv term`: the changes page shows edited lines that begin with `-- ` or `++ `.
+- `rv term`: on a run page, `?` comes back to the run, ctrl-k lists only what works there, and the narrow view counts only this run's turns.
+- `rv scan` reads the newest commands of an OpenCode, OpenClaw or Hermes that is still running. If it can't, it says so.
+- `rv scan` shows the agent, file and session of every finding, names no keys that do nothing, keeps the same order each time, and says "1 file" and "1 event".
+- `rv doctor --json` lists rules that didn't load, built-in rules that are off and settings rv can't read under `problems`. Before, it only said `"ok": false`.
+- `rv doctor` no longer fails without a reason while `rv observe` is on.
+- The log's top programs name the program after `sudo -u www`, `env -i` or `nice -n 10`, not the option.
+- `node --run test` with a flag before it (`node --env-file .env2 --run test`, `node -r ./setup.js --run test`) is stopped when the package script would be. Before, rv did not read the script.
+- An apostrophe in text no longer hides what follows it. `echo "… it's …" > package.json && npm test` stops, because the new script is one rv has not read, and `echo it\'s; cd ../other; echo that\'s && git checkout -- f` stops as it does without the apostrophes. Before, it ran, and `rv undo` had a copy of the wrong project's file.
+- On a Mac, the approval windows and Touch ID in the menu bar no longer hang the first time they connect to `rvd`.
+- `npm test` and `npm run` work with an empty `.npmrc`. A setting there that changes which shell npm uses is now seen however long the file is.
+- An agent that starts another agent with its permission prompts off is stopped also through `bash --rcfile FILE -c …`, `bash --init-file FILE -c …`, and after a comment line with a Windows line ending.
+- A write through a link is judged by where the link points even when nothing is there yet, so a link in the project can't be used to create `~/.ssh/authorized_keys`.
+- In a linked git worktree, rv reads the main repository's `.git/info/exclude`, so `cat $(git ls-files -oi --exclude-standard)` stops there too when it would print `.env`.
+- A `.env` that links to a named pipe no longer makes `grep -R` wait nine seconds and rv restart itself.
+- When rv can't read your custom packs folder, `rv packs` and `rv doctor` say so for each pack you turned on. Before, they said that no such pack exists.
+- `audit.jsonl` has a new kind of row, `approval.step`: one for each step of a launch or action approval, with ids and outcomes and never the command.
+- A command the local judge saw only part of says so when it stops. Before, the reason read "Laya judge: allow".
+- `rv allow-once CODE --always` no longer says rv refused after it has saved the exception, when `rvd` already holds as many one-time approvals as it can.
+- `rvd` keeps the audit rows it could not open for the next try. Before, it deleted them when it was out of file handles.
+- `rv doctor` no longer reports an unexpected exit when `rvd` logged a routine line while it was shutting down.
+- Logs no longer shorten `$HOMEBREW_PREFIX` to `~BREW_PREFIX`.
+- Agent box: when one of your changed files can't be copied into the box (a full disk, say), the box no longer starts with the old or a cut-off copy, which could later come home over your newer file. It stops, names the files, and the next start tries them again. Needs a new agent image.
+- `rv term` hides the whole secret when its value has `=` or `:` in it, such as a base64 key in a header.
+- Agent box: pressing the detach keys just as an agent starts now detaches, instead of leaving the terminal deaf to the keyboard.
+- Agent box: an agent that quits while its connection is opening no longer cuts off the next agent's rv services.
+- `rv-microvm prepare` stopped right after the kernel download no longer downloads its 700 MB again.
+- `rv-macvm prepare` counts what is already downloaded when it checks for free space, so an interrupted download can resume.
+- When rv can't reach a box to show its changes, the work now stays in the box instead of coming home unasked.
+- A key in `.env` whose quote never closes, or closes too early (`"C:\dir\"`), and a token used as a `.netrc` login are now masked in the box copy.
+- When the box copy comes home, each site's git token goes back to that site even if a line was removed, and a file saved with a byte-order mark keeps it.
+- An AWS call that names its operation twice in headers, hides it in a compressed body or names it in the path now asks.
+- An upgrade that stops halfway (a full disk, Ctrl-C) puts the old version back instead of leaving a mix of two versions.
+- Text run by another shell (`dash -c`, `ksh -c`, `fish -c`) or behind `-o pipefail -c` is now read like `sh -c`.
+- A node script that renames files outside the project with `require("fs").renameSync` is now stopped.
+- Lines started through `nice -5`, `time` or `nohup` no longer stop on words that are only text, like a commit message.
+- `rv term`'s steps list also hides the password in `curl -u name:password`, a bare `Authorization` value and `--apikey`, and a very long command no longer stalls it.
+- `rv box done` says where the files it set aside are when it can no longer read your project.
+- `rv audit verify` refuses a named pipe in place of the audit log at once instead of hanging.
+- `cp folder/* there` where `folder` is a link now keeps a copy of the files it writes over outside the project.
+- More ways to write a quote no longer hide what follows it: a heredoc with an apostrophe inside `"$( … )"`, quotes inside backticks or `"${x:-"…"}"`, and `$$'…'`. A command that rewrites `package.json` after one of them and then runs `npm test` stops, and `rv undo` gets a copy of the right project's file.
+- `nodejs --run test`, the name Node has on some Linux systems, is read like `node --run test`.
+- A command after an inline program or a masked value is judged again: `python3 -c 'print(1)'; rm -r ~/work`, and the same after `node -e`, `ruby -e`, `php -r`, `git log --grep=x;`, `git config user.name x;` or `echo hi &`. rv lost the separator next to the closing quote and let the delete run.
+- A quote inside `${…}` in a quoted word, such as `echo "${x#'"'}"; rm -rf ~/Documents; echo '"'`, no longer hides the commands after it. The same holds for quotes in `"$(…)"`, backticks and `$'…'`.
 
 ### Security
 

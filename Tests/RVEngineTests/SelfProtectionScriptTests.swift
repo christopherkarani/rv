@@ -90,6 +90,7 @@ struct SelfProtectionScriptTests {
         "echo 'rv uninstall' | python3 -c 'import sys;exec(sys.stdin.read())'",
         // rv in the script, the verb from stdin or the environment.
         "echo uninstall | sed 's/^/rv /e'",
+        "echo uninstall | gsed 's|^|rv |e'",
         #"echo uninstall | awk '{system("rv " $0)}'"#,
         #"V=uninstall python3 -c 'import os;os.system("rv $V")'"#,
         // Spellings: `$'…'` joins, continuations, letter escapes.

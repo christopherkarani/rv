@@ -197,7 +197,7 @@ def get_v2_embeddings(splits):
     overwritten, and meta.json entries are merged (old keys preserved).
     Returns ({name: ndarray}, n_reused, n_encoded, enc_info).
     """
-    EMB_DIR.mkdir(parents=True, exist_ok=True)
+    EMB_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     pool = {}
     for tp in sorted(EMB_DIR.glob("texts_*.json")):
         name = tp.name[len("texts_"):-len(".json")]
@@ -613,7 +613,8 @@ def main():
     # writable: refuse any artifact directory another user could have
     # written to. Pickle is only ever loaded from owner-only dirs.
     for d in (OUT_DIR, EMB_DIR):
-        d.mkdir(parents=True, exist_ok=True)
+        # Owner-only from the start: the usual umask leaves 0755.
+        d.mkdir(mode=0o700, parents=True, exist_ok=True)
         st = os.stat(d)
         if st.st_uid != os.getuid() or (st.st_mode & 0o077):
             raise SystemExit(

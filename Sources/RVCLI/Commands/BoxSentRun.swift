@@ -34,7 +34,15 @@ enum BoxSentRun {
     /// This folder's project, as `rv box` finds it, and its rows. A folder
     /// rv box would refuse (home, /) reads as itself and so finds no session.
     static func report(home: String, all: Bool, now: Date) -> BoxSentGlance.Report {
-        let directory = BoxRun.canonical(FileManager.default.currentDirectoryPath) ?? FileManager.default.currentDirectoryPath
+        // As `rv box` reads it: a shell that was in the project when its box
+        // opened sits in the folder rv set aside.
+        let current = FileManager.default.currentDirectoryPath
+        #if os(macOS)
+        let directory = BoxRun.live()?.workingDirectory ?? current
+        #else
+        let directory = BoxRun.workingDirectory(
+            current: current, shellPWD: CLIProcess.environment()["PWD"], resolve: BoxRun.canonical) ?? current
+        #endif
         let passwd = BoxRun.passwdHome()?.rawValue ?? home
         let project = (try? BoxPlan.projectRoot(
             from: directory, home: passwd, homeAliases: BoxRun.homeAliases(passwd),

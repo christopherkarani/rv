@@ -1,21 +1,49 @@
 import RVDomain
 
+/// `--help` or `--version`, which end the command before it changes
+/// anything. Behind an operand a BSD tool reads them as one more operand.
+func onlyPrintsHelp(_ name: String, after paths: [String]) -> Bool {
+    paths.isEmpty && (name == "help" || name == "version")
+}
+
+/// A command that names files and carries an option rv does not know, which
+/// may change what it reaches: read as a delete of its words and of `/`, so
+/// it stops whatever it names.
+func unreadableChange(of paths: [String]) -> ParsedFilesystemCommand {
+    ParsedFilesystemCommand(
+        operation: .delete, paths: paths + [unboundedWriteSentinel], recursive: false, force: false, mode: nil)
+}
+
+/// Whether a command in `text` stops only for an option rv does not know.
+func carriesUnreadableOption(_ text: String) -> Bool {
+    splitSegments(text).flatMap(peeledSegments).contains { segment in
+        let words = tokenizeFilesystemWords(segment)
+        return words.contains(unboundedWriteSentinel) == false && words.first.map(filesystemVerb) == "rm"
+            && parseFilesystemCommand(words)?.paths.contains(unboundedWriteSentinel) == true
+    }
+}
+
 func parseRm(_ argv: Argv) -> ParsedFilesystemCommand? {
     let (flags, rest) = ShellPipeline.splitFlagTerminator(argv, values: rmFlagValues)
     var recursive = false
     var force = false
+    var unreadable = false
     var paths: [String] = []
     for event in flags {
         switch event {
         case .positional(let word):
             paths.append(word)
+        case .loneDash:
+            paths.append("-")
         case .long(let name, nil)
             where name == "recursive" || name == "dir" || name == "directory":
             recursive = true
         case .long(let name, nil) where name == "force":
             force = true
-        case .long(let name, _) where name == "interactive":
+        case .long(let name, _) where name == "interactive" || name == "preserve-root":
             continue
+        case .long(let name, _) where onlyPrintsHelp(name, after: paths):
+            return nil
         case .long(let name, nil) where rmSkipLong.contains("--" + name):
             continue
         case .shorts(let letters, _) where letters.allSatisfy(rmShorts.contains):
@@ -26,11 +54,12 @@ func parseRm(_ argv: Argv) -> ParsedFilesystemCommand? {
                 force = true
             }
         default:
-            return nil
+            unreadable = true
         }
     }
     paths += rest
     guard paths.isEmpty == false else { return nil }
+    if unreadable { return unreadableChange(of: paths) }
     return ParsedFilesystemCommand(
         operation: .delete,
         paths: paths,
@@ -45,8 +74,7 @@ func parseRm(_ args: [String]) -> ParsedFilesystemCommand? {
 }
 
 private let rmSkipLong: Set<String> = [
-    "--verbose", "--interactive", "--one-file-system",
-    "--preserve-root", "--no-preserve-root",
+    "--verbose", "--one-file-system", "--no-preserve-root",
 ]
 
 // `-W`/`-x` are macOS-valid (whiteouts, stay-on-filesystem); `-P` is
@@ -58,7 +86,7 @@ private let rmShorts: Set<Character> = ["r", "R", "d", "f", "v", "i", "I", "W", 
 /// (`rm --rec` reads `--recursive`, exactly like getopt_long).
 private let rmFlagValues = FlagValueSpec(knownLongs: [
     "recursive", "dir", "directory", "force", "verbose", "interactive",
-    "one-file-system", "preserve-root", "no-preserve-root",
+    "one-file-system", "preserve-root", "no-preserve-root", "help", "version",
 ])
 
 func parseUnlink(_ argv: Argv) -> ParsedFilesystemCommand? {
@@ -89,21 +117,27 @@ func parseUnlink(_ args: [String]) -> ParsedFilesystemCommand? {
 
 func parseRmdir(_ argv: Argv) -> ParsedFilesystemCommand? {
     let (flags, rest) = ShellPipeline.splitFlagTerminator(argv, values: rmdirFlagValues)
+    var unreadable = false
     var paths: [String] = []
     for event in flags {
         switch event {
         case .positional(let word):
             paths.append(word)
+        case .loneDash:
+            paths.append("-")
+        case .long(let name, _) where onlyPrintsHelp(name, after: paths):
+            return nil
         case .long(let name, nil) where rmdirSkip.contains("--" + name):
             continue
         case .shorts(let letters, _) where letters.allSatisfy(rmdirShorts.contains):
             continue
         default:
-            return nil
+            unreadable = true
         }
     }
     paths += rest
     guard paths.isEmpty == false else { return nil }
+    if unreadable { return unreadableChange(of: paths) }
     return ParsedFilesystemCommand(
         operation: .delete,
         paths: paths,
@@ -125,7 +159,7 @@ private let rmdirShorts: Set<Character> = ["p", "v"]
 
 /// Bare-only spec: unique-prefix longs resolve, nothing consumes.
 private let rmdirFlagValues = FlagValueSpec(knownLongs: [
-    "parents", "verbose", "ignore-fail-on-non-empty",
+    "parents", "verbose", "ignore-fail-on-non-empty", "help", "version",
 ])
 
 func parseMv(_ argv: Argv) -> ParsedFilesystemCommand? {
@@ -140,11 +174,18 @@ func parseMv(_ argv: Argv) -> ParsedFilesystemCommand? {
         Argv(program: argv.program, args: reduced),
         values: mvFlagValues
     )
+    var unreadable = false
     var paths: [String] = []
     for event in flags {
         switch event {
         case .positional(let word):
             paths.append(word)
+        case .loneDash:
+            paths.append("-")
+        case .long(let name, _) where onlyPrintsHelp(name, after: paths):
+            return nil
+        case .dangling:
+            return nil
         case .long(let name, nil) where mvSkipLong.contains("--" + name):
             continue
         case .long(let name, _) where mvValueSkipLong.contains(name):
@@ -157,12 +198,13 @@ func parseMv(_ argv: Argv) -> ParsedFilesystemCommand? {
         case .shorts(let letters, _) where letters.allSatisfy(mvShorts.contains):
             continue
         default:
-            return nil
+            unreadable = true
         }
     }
     paths += rest
     paths += targetDirs
     guard paths.count >= 2 else { return nil }
+    if unreadable { return unreadableChange(of: paths) }
     return ParsedFilesystemCommand(
         operation: .move,
         paths: paths,
@@ -177,13 +219,13 @@ func parseMv(_ args: [String]) -> ParsedFilesystemCommand? {
 }
 
 private let mvSkipLong: Set<String> = [
-    "--force", "--interactive", "--no-clobber", "--verbose", "--update",
-    "--strip-trailing-slashes", "--no-target-directory",
+    "--force", "--interactive", "--no-clobber", "--verbose",
+    "--strip-trailing-slashes", "--no-target-directory", "--no-copy", "--exchange", "--debug",
 ]
 
-// Consumed-or-attached: `--suffix` (required value), `--backup` and
-// `--context` (optional-`=`, bare here, attached accepted).
-private let mvValueSkipLong: Set<String> = ["suffix", "backup", "context"]
+// Consumed-or-attached: `--suffix` (required value), `--backup`,
+// `--context` and `--update` (optional-`=`, bare here, attached accepted).
+private let mvValueSkipLong: Set<String> = ["suffix", "backup", "context", "update"]
 
 // `-h` is macOS-valid (no-dereference); `-S` takes the backup suffix,
 // `-T`/`-Z`/`-b` are GNU-only (the tool errors elsewhere, so accepting
@@ -196,6 +238,7 @@ private let mvFlagValues = FlagValueSpec(
     knownLongs: [
         "force", "interactive", "no-clobber", "verbose", "update",
         "strip-trailing-slashes", "no-target-directory", "backup", "context",
+        "no-copy", "exchange", "debug", "help", "version",
     ]
 )
 

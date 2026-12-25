@@ -80,6 +80,11 @@ public enum DisplayedText {
         escaped(text, needsEscape: needsApprovalEscape, escapeQuote: true)
     }
 
+    /// `approvalField` with quotes as they are, for text shown on its own line.
+    public static func approvalText(_ text: String) -> String {
+        escaped(text, needsEscape: needsApprovalEscape, escapeQuote: false)
+    }
+
     private static func escaped(
         _ text: String, needsEscape: (Unicode.Scalar) -> Bool, escapeQuote: Bool
     ) -> String {

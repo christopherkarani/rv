@@ -45,6 +45,7 @@ struct IPCErrorGoldenFrameTests {
 
     @Test func existingUnitErrorsStayByteCompatible() throws {
         let cases: [(IPCError, String)] = [
+            (.authorizationDenied, "authorizationDenied"),
             (.unknownMethod, "unknownMethod"),
             (.decodeFailed, "decodeFailed"),
             (.allowOnceNotFound, "allowOnceNotFound"),
@@ -56,6 +57,12 @@ struct IPCErrorGoldenFrameTests {
             #expect(String(data: encoded, encoding: .utf8) == #"{"\#(key)":true}"#)
             #expect(try IPCJSON.decode(IPCError.self, from: encoded) == error)
         }
+    }
+
+    @Test func launchProposalFailedCarriesItsReason() throws {
+        let encoded = try IPCJSON.encode(IPCError.launchProposalFailed("unknownHost"))
+        #expect(String(data: encoded, encoding: .utf8) == #"{"launchProposalFailed":"unknownHost"}"#)
+        #expect(try IPCJSON.decode(IPCError.self, from: encoded) == .launchProposalFailed("unknownHost"))
     }
 
     @Test(arguments: [

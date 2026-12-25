@@ -345,9 +345,11 @@ enum BoxFileRead {
         return String(decoding: buffer[0..<count].map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
+    /// Without waiting: opening a named pipe an agent left under a file's
+    /// name would block until someone writes to it.
     static func openRegular(_ path: String) -> OwnedDescriptor? {
         guard path.contains("\0") == false,
-            let descriptor = OwnedDescriptor(open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC))
+            let descriptor = OwnedDescriptor(open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK))
         else { return nil }
         var info = stat()
         guard fstat(descriptor.raw, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }

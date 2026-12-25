@@ -42,7 +42,11 @@ enum ObserveShellPayloads {
                 let option = words[next]
                 next += 1
                 if option == "--" { break }
-                if option.hasPrefix("--") { continue }
+                if option.hasPrefix("--") {
+                    // bash's two long options with a file as the next word.
+                    if option == "--rcfile" || option == "--init-file" { next += 1 }
+                    continue
+                }
                 if option.dropFirst().contains("c") && first == "-" { runsText = true }
                 if option.dropFirst().contains(where: { $0 == "o" || $0 == "O" }) { next += 1 }
             }
@@ -55,7 +59,9 @@ enum ObserveShellPayloads {
     /// `;`, `&`, `|`, newlines and parentheses. Redirect operators split
     /// words; `$(…)` and backticks stay as written inside their word.
     static func simpleCommands(_ text: String) -> [[String]] {
-        let chars = Array(text)
+        // One scalar each: as one Character, `\r\n` would not end a comment
+        // and a quote with a combining mark would not close.
+        let chars = text.unicodeScalars.map(Character.init)
         var commands: [[String]] = []
         var words: [String] = []
         var word = ""
@@ -93,7 +99,7 @@ enum ObserveShellPayloads {
             case " ", "\t":
                 endWord()
                 index += 1
-            case "\n", "\r", "\r\n", ";", "&", "|", "(", ")":
+            case "\n", "\r", ";", "&", "|", "(", ")":
                 endCommand()
                 index += 1
             case "<", ">":

@@ -211,7 +211,10 @@ struct SecretGatewayLinuxAttackTests {
             #expect(access("/proc/self/net/tcp6", F_OK) != 0, "tcp6 exists, so a dual-stack socket should too")
             try Self.unavailable("IPv6")
         }
-        defer { sockets.close() }
+        defer {
+            _ = Glibc.close(sockets.client)
+            sockets.close()
+        }
         let client = try inode(sockets.client)
         let peer = sockets.peer
         #expect(rows("/proc/self/net/tcp6").contains {
@@ -230,7 +233,10 @@ struct SecretGatewayLinuxAttackTests {
     /// usual, whichever listener accepted it.
     @Test func listenersSharingAPortDoNotConfuseAConnection() throws {
         let sockets = try #require(try Loopback(sharedListeners: true))
-        defer { sockets.close() }
+        defer {
+            _ = Glibc.close(sockets.client)
+            sockets.close()
+        }
         let peer = sockets.peer
         #expect(rows("/proc/self/net/tcp").filter { $0.local.port == peer.gatewayPort && $0.state == 0x0A }.count == 2)
         #expect(ProcFSProcessTable().holdsSocket(getpid(), peer) == true)
@@ -558,7 +564,8 @@ private struct Loopback {
         peer = try #require(GatewayPeer.of(server))
     }
 
-    /// The client may already be closed by the test; closing it again is harmless here.
+    /// Leaves `client` to the test: one closes it early, and its number may
+    /// be another test's descriptor by the time this runs.
     func close() {
         _ = Glibc.close(server)
         listeners.forEach { _ = Glibc.close($0) }

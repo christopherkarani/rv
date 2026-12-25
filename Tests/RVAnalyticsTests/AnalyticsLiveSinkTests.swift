@@ -37,6 +37,10 @@ struct URLSessionHTTPPosterTests {
     @Test func closedPortThrowsWithoutLeavingLoopback() async throws {
         let server = try LoopbackHTTPServer.start(statusCode: 200)
         let url = server.origin
+        // One served request puts the server back in `accept`: the state
+        // where a bare close still answers one more client.
+        try await URLSessionHTTPPoster().post(to: url, body: Data("{}".utf8), contentType: "application/json")
+        try await Task.sleep(for: .milliseconds(50))
         server.stop()
         await #expect(throws: (any Error).self) {
             try await URLSessionHTTPPoster().post(

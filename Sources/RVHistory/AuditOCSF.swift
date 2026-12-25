@@ -165,7 +165,7 @@ public enum AuditOCSF {
                 return Class(uid: 6002, name: lifecycle.name, category: 6, categoryName: lifecycle.categoryName, activity: 4, activityName: "Stop", profiles: hostProfiles)
             // Today's classification (the old fallthrough), not a reviewed choice.
             case .commandOverride, .egressUpload, .admission, .runtimeSession, .mcpToolChanged, .mcpHostsUngoverned,
-                 .ownerAction, .auditGap:
+                 .ownerAction, .approvalStep, .auditGap:
                 return lifecycle
             }
         case .workspace, .agent, .unrecognized:

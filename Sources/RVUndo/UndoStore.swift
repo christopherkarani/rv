@@ -177,7 +177,7 @@ public struct UndoStore: Sendable {
 
     /// Reads a small regular file that is ours and not a link.
     static func readOwnerOnly(_ path: String) throws -> Data {
-        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { throw UndoSkip.io(path, errno: errno) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var info = stat()

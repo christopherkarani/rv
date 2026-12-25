@@ -365,8 +365,7 @@ enum LoginAcquire {
 
     /// `gh auth token` from the installed GitHub CLI, bounded and silent.
     static func ghAuthToken(variables: [String: String]) -> Data? {
-        let searched = (variables["PATH"] ?? "").split(separator: ":").map(String.init)
-            + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+        let searched = LoginAgentSignIn.searchDirectories(path: variables["PATH"] ?? "")
         guard let gh = searched.lazy.map({ ($0 as NSString).appendingPathComponent("gh") })
             .first(where: { access($0, X_OK) == 0 })
         else { return nil }
@@ -516,7 +515,8 @@ struct LoginConnect: AsyncParsableCommand {
         let home = try ctx.requireHome()
         let environment = SecretsEnvironment.live(home: home)
         if BoxAgentLogin(agentName: provider) == .pi {
-            LoginPiSignIn.run(home: home, forced: true, say: { ctx.writeStderr($0) })
+            // Why nothing was stored is said on the way.
+            guard LoginPiSignIn.run(home: home, forced: true, say: { ctx.writeStderr($0) }) else { throw ExitCode(1) }
             return
         }
         guard let known = LoginProvider.named(provider) else {

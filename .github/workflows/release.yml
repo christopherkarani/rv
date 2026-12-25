@@ -146,7 +146,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rv-${{ github.ref_name }}
+          # Not the ref's name: a branch can hold a slash, which an artifact name can't.
+          name: rv-macos-stage
           path: .build/release-stage/
           if-no-files-found: error
 
@@ -169,7 +170,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: rv-${{ github.ref_name }}
+          name: rv-macos-stage
           path: stage
 
       - name: Load commands are macOS 15

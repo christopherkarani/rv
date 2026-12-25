@@ -216,7 +216,8 @@ infer_filters() {
           rv|rvd) ;;
           rv-judge) add_filter "RVLayaTests" ;;
           rv-c)
-            add_filter "CHookPipeTests"
+            add_filter "CHookPipeTests"   # macOS, by hand
+            add_filter "LinuxCHookTests"
             RUN_C_UNITS=1
             ;;
           rv-guest-relay) RUN_GUEST_RELAY_UNITS=1 ;;
@@ -258,11 +259,6 @@ infer_filters() {
     else
       printf "gate: could not read the package graph; dependents' tests not added\n" >&2
     fi
-  fi
-
-  # Session forensics suite once the module exists (AC-015).
-  if [[ -d Tests/RVScanTests ]]; then
-    add_filter "RVScanTests"
   fi
 }
 
@@ -316,8 +312,23 @@ if [[ -n "$FILTERS" ]]; then
     "$SWIFT_WRAP" test --filter "$FILTER_REGEX" >"$LOGS/swift-test.log" 2>&1 || code=$?
     python3 "$REPORT" swift-test "$LOGS/swift-test.log" "$code" "$FILTER_REGEX" | record
     tail -n 1 "$RECORDS" | grep -q '"status":"PASS"' || fail=1
-  elif ! "$SWIFT_WRAP" test --filter "$FILTER_REGEX"; then
-    fail=1
+  else
+    # A log file and `tail -f`, not a pipe, for the same reason. The report
+    # reads the log because `swift test` exits 0 when no test matched.
+    code=0
+    log="$(mktemp "${TMPDIR:-/tmp}/rv-gate-swift-test.XXXXXX")"
+    tail -n +1 -f "$log" &
+    follow=$!
+    trap 'kill "$follow" 2>/dev/null || true; rm -f "$log"' EXIT
+    "$SWIFT_WRAP" test --filter "$FILTER_REGEX" >"$log" 2>&1 || code=$?
+    sleep 1  # let tail print the last lines
+    kill "$follow" 2>/dev/null || true
+    result="$(python3 "$REPORT" swift-test "$log" "$code" "$FILTER_REGEX")"
+    if [[ "$result" != *'"status":"PASS"'* ]]; then
+      printf 'gate: swift test --filter %s: %s\n' "$FILTER_REGEX" \
+        "$(printf '%s' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("why", "failed"))')" >&2
+      fail=1
+    fi
   fi
 fi
 

@@ -182,6 +182,50 @@ struct EdgeBypassRegressionTests {
         #expect(Self.isPass(AWSEdgeRules.verdict(agree)))
     }
 
+    @Test(arguments: [
+        ("ec2", "GET", "/", "%41ction=TerminateInstances&InstanceId.1=i-1", nil, "ask"),
+        ("ec2", "GET", "/", "Action=DescribeInstances&%41ctio%6E=TerminateInstances", nil, "ask"),
+        ("ec2", "GET", "/", "Action=DescribeInstances&Act%ion=TerminateInstances", nil, "ask"),
+        ("ec2", "GET", "/", "%zz=1", nil, "ask"),
+        ("ec2", "GET", "/", "action=TerminateInstances", nil, "ask"),
+        ("ec2", "GET", "/", "%41ction=Describe%49nstances", nil, "pass"),
+        ("sqs", "GET", "/123/queue", "Action=GetQueueAttributes", nil, "pass"),
+        // A REST service ignores the name; it must not cover for the method.
+        ("s3", "DELETE", "/bucket/key", "Action=GetObject", nil, "ask"),
+        ("s3", "POST", "/", "delete&Action=GetObject", nil, "ask"),
+        ("lambda", "DELETE", "/2015-03-31/functions/f", "", "x.GetFunction", "ask"),
+        ("execute-api", "POST", "/", "", "x.GetThing", "ask"),
+        ("s3", "GET", "/bucket", "Action=GetObject&prefix=a%2Fb", nil, "pass"),
+        ("dynamodb", "POST", "/", "", "DynamoDB_20120810.GetItem", "pass"),
+        // The header sent twice, or beside an `Action` it disagrees with.
+        ("dynamodb", "POST", "/", "", "DynamoDB_20120810.DeleteTable, DynamoDB_20120810.GetItem", "ask"),
+        ("monitoring", "POST", "/", "Action=DescribeAlarms", "GraniteServiceVersion20100801.DeleteAlarms", "ask"),
+        // The path names the operation here, not the parameter.
+        ("monitoring", "POST", "/service/GraniteServiceVersion20100801/operation/DeleteAlarms", "Action=DescribeAlarms", nil, "ask"),
+        ("s3", "POST", "/bucket", "delete&select", nil, "ask"),
+        ("s3", "POST", "/bucket/key", "select=&select-type=2&x-id=SelectObjectContent", nil, "pass"),
+    ])
+    func awsNamesCannotHideAWrite(
+        service: String, method: String, path: String, query: String, target: String?, expected: String
+    ) {
+        let call = AWSEdgeCall(service: service, method: method, path: path, query: query, target: target)
+        #expect(PublishAndCloudEdgeTests.kind(AWSEdgeRules.verdict(call)) == expected)
+    }
+
+    /// A body's `Action` counts whatever its type says, and one rv can't read asks.
+    @Test(arguments: [
+        ("text/plain", "Action=TerminateInstances", false, "ask"),
+        ("text/plain, application/x-www-form-urlencoded", "Action=TerminateInstances", false, "ask"),
+        ("application/x-www-form-urlencoded", "\u{1F}gzipped", true, "ask"),
+        ("application/x-www-form-urlencoded", "Action=DescribeInstances", false, "pass"),
+    ])
+    func awsBodiesCannotHideAWrite(type: String, body: String, isEncoded: Bool, expected: String) {
+        let call = AWSEdgeCall(
+            service: "ec2", method: "POST", path: "/", query: "Action=DescribeInstances", contentType: type,
+            body: Array(body.utf8), isBodyEncoded: isEncoded)
+        #expect(PublishAndCloudEdgeTests.kind(AWSEdgeRules.verdict(call)) == expected)
+    }
+
     // MARK: 6. unknown origin
 
     @Test func unknownOriginMakesEveryWriteForeign() {

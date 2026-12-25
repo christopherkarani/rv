@@ -179,24 +179,45 @@ enum WorkspaceReviewText {
         return item.detail.prefix(detailRows).map { clean($0) } + ["… \(hidden) more \(hidden == 1 ? "line" : "lines")"]
     }
 
-    /// Hard wrap at `width` characters; every character is kept.
+    /// Hard wrap at `width` terminal cells; every character is kept.
     static func wrap(_ line: String, width: Int) -> [String] {
-        let characters = Array(line)
-        guard characters.count > width else { return [line] }
-        return stride(from: 0, to: characters.count, by: width).map {
-            String(characters[$0..<min(characters.count, $0 + width)])
+        guard WorkspaceCells.width(line) > width else { return [line] }
+        var lines: [String] = []
+        var current = ""
+        var used = 0
+        for character in line {
+            let cells = WorkspaceCells.width(of: character)
+            if used + cells > width, current.isEmpty == false {
+                lines.append(current)
+                current = ""
+                used = 0
+            }
+            current.append(character)
+            used += cells
         }
+        return lines + [current]
     }
 
-    /// `text` within `budget` characters, cut in the middle with a visible
-    /// `…`. At least `keepingTail` trailing characters always stay, even
-    /// when that overruns the budget (the line then wraps).
+    /// `text` within `budget` terminal cells, cut in the middle with a
+    /// visible `…`. At least `keepingTail` trailing characters always stay,
+    /// even when that overruns the budget (the line then wraps).
     static func shortened(_ text: String, to budget: Int, keepingTail minimumTail: Int) -> String {
-        let characters = Array(text)
-        guard characters.count > budget else { return text }
-        let tail = min(characters.count, max(minimumTail, (budget - 1) / 2))
-        let head = max(0, budget - 1 - tail)
-        return String(characters.prefix(head)) + "…" + String(characters.suffix(tail))
+        guard WorkspaceCells.width(text) > budget else { return text }
+        var tail: [Character] = []
+        var used = 0
+        for character in text.reversed() {
+            let cells = WorkspaceCells.width(of: character)
+            if tail.count >= minimumTail, used + cells > (budget - 1) / 2 { break }
+            tail.append(character)
+            used += cells
+        }
+        var head = ""
+        for character in text.dropLast(tail.count) {
+            used += WorkspaceCells.width(of: character)
+            guard used <= budget - 1 else { break }
+            head.append(character)
+        }
+        return head + "…" + String(tail.reversed())
     }
 
     /// Characters of `host:port` that must stay visible: the registrable
@@ -222,7 +243,7 @@ enum WorkspaceReviewText {
             let trail = " · \(age(item.at, now: now))"
             let summary = clean(item.summary)
             let tail = item.kind == .pendingEgress ? registrableTailLength(summary) : 0
-            return lead + shortened(summary, to: width - lead.count - trail.count, keepingTail: tail) + trail
+            return lead + shortened(summary, to: width - WorkspaceCells.width(lead + trail), keepingTail: tail) + trail
         }
     }
 }

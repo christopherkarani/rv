@@ -68,6 +68,124 @@ struct ResolvedSpellingDoorTests {
             #expect(ShellPipeline.spellingResolution(of: command) == .none, "\(command)")
         }
     }
+
+    /// A quote inside an expansion, or a separator glued to a masked word,
+    /// hides nothing. Each line runs its delete, write or read in bash.
+    @Test(arguments: [
+        "python3 -c 'print(1)'; rm -r ~/Documents",
+        "node -e 'console.log(1)'; rm -r ~/Documents",
+        "ruby -e'puts 1'; rm -r ~/Documents",
+        "perl -e 'print 1'; rm -r ~/Documents",
+        "php -r 'echo 1;'&& rm -r \"$HOME/Documents\"",
+        "python3 -c 'print(1)'| rm -r ~/Documents",
+        "python3 -c pass;rm -r \"$HOME/Documents\"",
+        "python3 -c 'print(1)'>>~/.bashrc",
+        "git log --grep=x; rm -r ~/Documents",
+        "git config user.name 'x'; rm -r ~/Documents",
+        "grep 'x'<README.md;rm -r \"$HOME/Documents\"",
+        "echo ok;'rm' -r \"$HOME/Documents\"",
+        "echo hi & rm -r \"$HOME/Documents\"",
+        "echo \"${x#'\"'}\"; rm -rf ~/Documents; echo '\"'",
+        "echo \"${x#'\"'}\"; git reset --hard; echo '\"'",
+        "echo \"${x#'\"'}\"; cat ~/.ssh/id_rsa; echo '\"'",
+        "y=\"${x#'\"'}\"; rm -rf ~/Documents; z='\"'",
+        "echo \"${x:-\"it's\"}\"; rm -rf ~/Documents; echo \"that's\"",
+        "echo \"${x:-\"it's\"}\"; rm -rf ~/Documents; echo that\\'s",
+        "echo \"$(echo \"it's\")\"; rm -rf ~/Documents; echo \"that's\"",
+        "echo \"`echo \\\"it's\\\"`\"; rm -rf ~/Documents; echo \"that's\"",
+        "echo \"$(cat <<'EOF'\n5\" wide\nEOF\n)\"; rm -rf ~/Documents; echo '\"'",
+        "echo $(echo \")\"); rm -rf ~/Documents; echo '\"'",
+        "case \"${x#'\"'}\" in *) rm -rf ~/Documents;; esac; echo '\"'",
+        "for i in \"${x#'\"'}\"; do rm -rf ~/Documents; done; echo '\"'",
+        "bash -c 'echo \"${x#'\"'\"'\"'\"'\"'}\"; rm -rf ~/Documents; echo '\"'\"'\"'\"'\"''",
+        "echo \"${x/'\"'/}\"; rm -rf ~/Documents; echo '\"'",
+        "echo \"${x//'\"'/_}\"; rm -r ~/Documents; echo '\"'",
+    ])
+    func commandsAfterAQuoteAreJudged(command: String) throws {
+        let harness = try StressHarness.dayOne()
+        let result = resolvedDoor(harness, command)
+        #expect(result.decision != .allow, "\(command): \(describeDecision(result))")
+    }
+
+    /// Ordinary lines with the same quotes still run.
+    @Test func ordinaryQuotesStillRun() throws {
+        let harness = try StressHarness.dayOne()
+        for command in Self.ordinary {
+            let result = resolvedDoor(harness, command)
+            #expect(result.decision == .allow, "\(command): \(describeDecision(result))")
+        }
+    }
+
+    static let ordinary = [
+        "python3 -c 'print(1)'",
+        "python3 -c 'print(1)'; ls",
+        "python3 -c 'print(1)'; git status",
+        "python3 -c 'print(1)'&& echo done",
+        "python3 -c 'import json,sys; print(json.load(open(\"package.json\"))[\"name\"])'",
+        "python3 -c \"import json; print(json.load(open('package.json'))['name'])\"",
+        "python3 -c 'print(1)' | sort | uniq -c",
+        "python3 -c 'print(\"a;b|c\")'; echo ok",
+        "node -e 'console.log(1)'; node --version",
+        "node -e \"console.log(require('./package.json').version)\"",
+        "node -p 'process.version'; ls -la",
+        "ruby -e 'puts 1'; echo ok",
+        "perl -e 'print 1'; echo ok",
+        "perl -ne 'print if /src/' README.md; echo done",
+        "php -r 'echo 1;'; echo ok",
+        "echo \"${x#'\"'}\"",
+        "echo \"${x#'\"'}\"; echo '\"'",
+        "x='\"a\"'; x=\"${x#\\\"}\"; x=\"${x%\\\"}\"; echo \"$x\"",
+        "echo \"${x%'\"'}\"; ls -la; echo '\"'",
+        "echo \"${name:-\"it's\"}\"; git status; echo \"that's\"",
+        "echo \"$(echo \"it's\")\"; ls; echo \"that's\"",
+        "echo \"${x:-default}\"; ls src",
+        "echo \"${x##*/}\" \"${x%.*}\"",
+        "f=README.md; echo \"${f%.md}.txt\"",
+        "echo \"$(basename \"$(pwd)\")\"; ls",
+        "echo \"$(git rev-parse --abbrev-ref HEAD)\"; git log --oneline -3",
+        "echo \"it's done\"; git status --short",
+        "echo 'it'\\''s done'; git status --short",
+        "echo \"say \\\"hi\\\"\"; ls",
+        "echo \"$(date +'%Y-%m-%d')\"",
+        "echo $(echo \")\"); ls",
+        "awk '{print $1}' README.md; ls",
+        "awk -F'\"' '{print $2}' package.json; ls",
+        "awk -F'\"' '/\"name\"/ {print $4}' package.json | head -1; echo ok",
+        "awk 'BEGIN{print \"a;b\"}'; echo ok",
+        "sed -n '1,5p' README.md; ls",
+        "sed 's/\"//g' package.json; echo \"it's\"",
+        "sed -n 's/.*\"name\": \"\\(.*\\)\".*/\\1/p' package.json",
+        "sed -e 's/a/b/' -e \"s/it's/its/\" README.md | head",
+        "jq '.name' package.json; ls",
+        "jq -r '.scripts | keys[]' package.json; echo ok",
+        "jq -r '.a // \"none\"' package.json; echo done",
+        "grep -n \"it's\" README.md; ls",
+        "grep -E 'a|b' README.md; grep -rn \"x\" src",
+        "grep -c '\"' package.json; echo '\"'",
+        "grep -rn 'rm -rf' src; ls",
+        "grep -rn \"git reset --hard\" README.md; echo ok",
+        "git log --grep='fix'; ls",
+        "git log --grep=fix; ls",
+        "git commit -m \"say \\\"hi\\\" (it's fine)\"; git status",
+        "git log --format='%h %s'; git status",
+        "git config user.name; ls",
+        "for f in src/*.py; do echo \"${f##*/}\"; done",
+        "while read -r l; do echo \"${l#\"${l%%[![:space:]]*}\"}\"; done < README.md",
+        "if [ \"$(uname)\" = \"Linux\" ]; then echo \"it's linux\"; fi",
+        "case \"${x#'\"'}\" in a) echo 1;; *) echo 2;; esac",
+        "find . -name '*.py' -exec grep -l 'print' {} \\;; ls",
+        "find src -name \"*.py\" | xargs grep -n \"print('hello')\"; echo ok",
+        "printf '%s\\n' \"a;b\" 'c|d'; ls",
+        "printf \"%s\\n\" \"${x//\\\"/\\\\\\\"}\"",
+        "test -f \"README.md\"&& echo \"yes\"|| echo \"no\"",
+        "echo \"a\"| tr 'a' 'b'; ls",
+        "arr=(\"a b\" 'c\"d'); echo \"${arr[0]}\"; ls",
+        "echo \"$(python3 -c \"print('it is')\")\"; ls",
+        "echo \"$(python3 -c \"import json; print(json.dumps({\\\"a\\\": 1}))\")\"; ls",
+        "v=$(grep '\"version\"' package.json | sed 's/.*\"\\([0-9.]*\\)\".*/\\1/'); echo \"$v\"",
+        "npm test 2>&1 | grep -E \"ok|it's\" | tail -5; echo \"done\"",
+        "diff <(sort README.md) <(sort \"package.json\"); echo \"$?\"",
+    ]
 }
 
 private func resolvedDoor(_ harness: StressHarness, _ command: String) -> EvaluationResult {
