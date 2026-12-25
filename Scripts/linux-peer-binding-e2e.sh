@@ -117,6 +117,9 @@ regime_yama() {
   fi
   local before scope
   before="$(cat "$knob")"
+  # A failing run ends the script here: put the host's setting back then too.
+  # shellcheck disable=SC2064  # $before and $knob are local: expand them now
+  trap "echo '$before' 2>/dev/null >'$knob' || true" EXIT
   for scope in 1 2; do
     log "regime yama: ptrace_scope=$scope"
     echo "$scope" >"$knob"
@@ -133,6 +136,7 @@ regime_yama() {
     echo "$before" >"$knob"
     log "regime yama: ptrace_scope=3 not run (set RV_YAMA_IRREVERSIBLE=1; it cannot be undone)"
   fi
+  trap - EXIT
 }
 
 regime_container() {
@@ -191,7 +195,7 @@ for regime in "${regimes[@]}"; do
     yama) regime_yama ;;
     *) die "unknown regime $regime" ;;
   esac
-  log "regime $regime: ok"
+  [[ " ${skipped[*]-} " == *" $regime "* ]] || log "regime $regime: ok"
 done
 
 if [[ ${#skipped[@]} -gt 0 ]]; then

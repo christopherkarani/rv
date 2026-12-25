@@ -225,7 +225,7 @@ enum ReleaseNotes {
             ReleaseNote("rv claude, codex, pi, opencode: each agent works in its own box with your sign-ins"),
             ReleaseNote("What rv can't read runs after a copy; rv undo puts it back"),
             ReleaseNote("One plain stop card: no asks, no unlock codes"),
-            ReleaseNote("rv observe on: nothing stops, every would-stop is logged"),
+            ReleaseNote("rv observe on stops nothing and logs every would-stop"),
             ReleaseNote("rv usage shows what box agents spent, with an optional daily line"),
             ReleaseNote("rv term and rv log tell each run's story"),
             ReleaseNote("rv upgrade --undo goes back to the version you had"),
@@ -255,7 +255,7 @@ enum ReleaseNotes {
             ReleaseNote("rv undo puts back what a reset or delete removed"),
             ReleaseNote("Agents can't loosen rv; they send you a proposal (rv proposals)"),
             ReleaseNote("rv box runs an agent on a copy; rv box done brings its work home"),
-            ReleaseNote("rv term: a full-screen view of what rv is doing"),
+            ReleaseNote("rv term is a full-screen view of what rv is doing"),
         ],
         "0.2.2": [
             ReleaseNote("Watch mode keeps a record of what guarding would stop (rv blocks)", measure: .watched),

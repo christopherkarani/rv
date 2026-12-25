@@ -335,6 +335,7 @@ REASON_OVERSIZE="rv couldn't read this request, so nothing ran"
 REASON_UNREACHABLE="rv wasn't running, so nothing ran"
 REASON_CONNECTION='rv lost its connection before it answered'
 REASON_REJECTED="rv's background service failed its identity check"
+REASON_PROTOCOL="rv's background service sent a reply rv can't read"
 REASON_TIMEOUT="rv was too slow to answer, so nothing ran"
 REASON_STOPPED="rv's background service stopped or crashed"
 
@@ -882,7 +883,7 @@ LOCAL_INPUT='{"tool_name":"Bash","tool_input":{"command":"ls"}}'
 # without an rvd mode no rvd is reachable (Linux: no socket on the
 # uid-derived path; Darwin: this rv asks an unregistered Mach service, so a
 # live dev.rv.evaluate is never sent a test call). An rvd mode (Linux only)
-# starts fake_rvd with it on the uid-derived socket: "answer", "drop", or
+# starts fake_rvd with it on the uid-derived socket: "answer", "skew", "drop", or
 # "untrusted" (a drop daemon outside rv's dir, which the peer check refuses).
 run_local() {
   local name="$1" evaluator="$2" rvd_mode="${3:-}" dir="$LOCAL/case-$1" rvd_pid=""
@@ -995,6 +996,15 @@ if [[ "$OS" == "Linux" ]]; then
     printf 'rv-c tests: the hook-local door must not run when rvd answers\n' >&2
     exit 1
   fi
+  # A trusted rvd of another major version, answering this very request: its
+  # allow is refused as a reply rv can't read, and the door never runs.
+  run_local rvd-skew "$LOCAL/fake-final" skew
+  if [[ ! -s "$LOCAL/rvd-skew.rvd-record" || -e "$LOCAL/final.log" ]] \
+    || ! check_deny claude "$LOCAL/rvd-skew.out" "$LOCAL/rvd-skew.err" "$LOCAL_STATUS" "$REASON_PROTOCOL"; then
+    printf 'rv-c tests: an rvd of another major version must be refused (exit %s)\n' "$LOCAL_STATUS" >&2
+    cat "$LOCAL/rvd-skew.out" "$LOCAL/rvd-skew.err" >&2
+    exit 1
+  fi
   # rvd took the request and dropped it (CONNECTION): the door decides.
   run_local rvd-drops "$LOCAL/fake-final" drop
   if [[ "$LOCAL_STATUS" -ne 0 || "$(cat "$LOCAL/rvd-drops.out")" != "LOCAL-FINAL-MARKER" ]]; then
@@ -1014,7 +1024,7 @@ if [[ "$OS" == "Linux" ]]; then
     printf 'rv-c tests: an untrusted rvd must keep its deny\n' >&2
     exit 1
   fi
-  printf 'rv-c hook-local door: only after rvd fails (answer, drop, untrusted) passed\n'
+  printf 'rv-c hook-local door: only after rvd fails (answer, skew, drop, untrusted) passed\n'
 fi
 
 printf 'rv-c hook fallback boundary: %s host denial cases, no-daemon causes, and oversized input passed\n' "$host_count"
