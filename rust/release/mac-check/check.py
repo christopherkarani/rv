@@ -95,13 +95,15 @@ class Rv:
 
     def read(self, seconds):
         ready, _, _ = select.select([self.top], [], [], seconds)
+        new = b""
         if ready:
             new = os.read(self.top, 65536)
             # Agents ask what the terminal is, and wait for the answer.
             if b"\x1b[c" in new or b"\x1b[>0q" in new:
                 self.type(b"\x1b[?62;c")
             self.raw += new
-        return bool(ready)
+        # On a Mac it stays ready, with nothing to read, once its program ended.
+        return bool(new)
 
     def sees(self, pattern, seconds):
         """When the terminal first showed this, or None."""
@@ -115,15 +117,16 @@ class Rv:
 
     def end(self, seconds=180):
         """Its status, once it ended. Its one question is answered with no."""
-        asked = False
+        asked, until = False, time.monotonic() + seconds
         while self.process.poll() is None:
             self.read(0.05)
             if not asked and re.search(r"Let (it|them) in\?", self.text()):
                 asked = True
                 self.type(b"n")
-            if self.took() > seconds:
+            if time.monotonic() > until:
                 self.process.kill()
                 self.process.wait()
+                self.ended = self.took()
                 return "it did not end"
         self.ended = self.took()
         while self.read(0.1):
@@ -295,9 +298,8 @@ def first_starts(world):
         return told(start.end() == 0, "first start", start.took()) or print(start.last_lines())
     doctor = Rv(world, "doctor")
     doctor.end()
-    boxes = re.search(r"Boxes +(.*)", doctor.text())
-    told(bool(boxes) and "ready" in boxes[1], "rv doctor: this computer can run a box",
-         doctor.took(), boxes[1].strip() if boxes else "")
+    told(re.search(r"Working: .*\bboxes\b", doctor.text()) is not None,
+         "rv doctor: this computer can run a box", doctor.took())
 
     first = Rv(world, "claude", "--version")
     status = first.end(45 * 60)
@@ -473,7 +475,7 @@ def the_terminal(world):
     modes = {mode: way for mode, way in re.findall(rb"\x1b\[\?(\d+)([hl])", agent.raw)}
     # 1047 leaves the other screen as 1049 does, and lets the cursor stay.
     is_reset = all(modes.get(mode) == b"l" for mode in (b"1047", b"1000", b"1006", b"2004"))
-    told(is_reset and modes.get(b"25") == b"h" and termios.tcgetattr(agent.bottom) == agent.before,
+    told(is_reset and modes.get(b"25") == b"h" and termios.tcgetattr(agent.top) == agent.before,
          "the terminal is as it was", None)
 
 

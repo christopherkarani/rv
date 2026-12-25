@@ -349,8 +349,14 @@ fn settings_that_silence_hooks_are_seen() {
 
 #[test]
 fn an_agent_that_is_not_here() {
+    // This computer may have it: the test asks again without its programs.
+    if std::env::var_os("PATH").is_some_and(|path| !path.is_empty()) {
+        let mut again = Command::new(std::env::current_exe().unwrap());
+        again.args(["--exact", "an_agent_that_is_not_here"]).env("PATH", "");
+        assert!(again.output().unwrap().status.success());
+        return;
+    }
     let home = Home::new("nobody");
-    // Muse is on no computer that runs these tests.
     assert_eq!(check(Host::Muse, &home.paths).unwrap(), Wired::NoAgent);
 }
 

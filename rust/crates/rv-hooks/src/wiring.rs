@@ -271,7 +271,7 @@ mod tests {
         let said: serde_json::Value = serde_json::from_str(&said).unwrap();
         assert_eq!(said["decision"], "deny");
 
-        for (link, code, denies) in [("/bin/false", 2, true), ("/bin/true", 0, false)] {
+        for (link, code, denies) in [("/usr/bin/false", 2, true), ("/usr/bin/true", 0, false)] {
             std::os::unix::fs::symlink(link, paths.binary()).unwrap();
             assert_eq!(run(&line).0, Some(code), "{link}");
             assert_eq!(run(&says_no).1.contains("deny"), denies, "{link}");

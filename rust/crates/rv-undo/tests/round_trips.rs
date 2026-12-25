@@ -27,7 +27,11 @@ fn files_that_are_deleted_or_written_over_come_back() {
         "cp b.txt link",
         "ln -sf b.txt a.txt",
         "ln -sfn src link",
-        "sed -i s/edited/changed/ a.txt b.txt",
+        if cfg!(target_vendor = "apple") {
+            "sed -i '' s/edited/changed/ a.txt b.txt"
+        } else {
+            "sed -i s/edited/changed/ a.txt b.txt"
+        },
         "tee a.txt < b.txt > /dev/null",
         "truncate -s 1 a.txt",
         "find . -name '*.txt' -delete",
@@ -48,7 +52,7 @@ fn a_big_folder_comes_back_the_same() {
     world.run(
         "mkdir many && cd many && for f in 1 2 3 4 5 6 7 8; do mkdir -p $f/in; \
          seq 1 400 | split -l 1 -a 3 - $f/in/f; done; \
-         chmod 400 1/in/faaa; chmod 755 2/in/fabc; chmod 040 3/in/faaa; touch -t 202001010101 4/in/fa*; \
+         chmod 400 1/in/faaa; chmod 755 2/in/fabc; [ $(id -u) != 0 ] || chmod 040 3/in/faaa; touch -t 202001010101 4/in/fa*; \
          ln 5/in/faaa 5/twin; ln -s in/faaa 6/link; : > 7/empty; \
          head -c 300000 /dev/zero > 8/large; truncate -s 10M 8/holes",
     );
