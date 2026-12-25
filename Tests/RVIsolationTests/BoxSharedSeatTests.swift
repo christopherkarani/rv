@@ -274,6 +274,10 @@ struct BoxSharedSeatTests {
                      (scratch.layout.seatBundles as NSString).deletingLastPathComponent + "/"])
         let outcomes = BoxSeatHomecoming.bringHome(layout: scratch.layout, repository: scratch.real, git: Self.git)
         #expect(outcomes == [.brought(seat: "codex-1", branch: "rv/codex-1")])
+        // git refuses a `-c` name with "=" in it, and with it the whole fetch.
+        let odd = try #require(BoxSeatHomecoming.fetchArguments(
+            repository: "/r", bundle: "/a=b/codex-1.bundle", seat: "codex-1", branch: "rv/codex-1"))
+        #expect(odd.contains { $0.hasPrefix("url.") } == false)
     }
 
     /// Your own branch of that name, or one checked out, is never moved:

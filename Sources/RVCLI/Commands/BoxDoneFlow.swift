@@ -146,11 +146,11 @@ enum BoxDoneFlow {
                 machine.write(BoxDoneRender.replaced(names) + BoxEndRender.setAside(trash))
                 return .keptInBox
             case .failure:
-                machine.write(BoxDoneRender.unreadable(machine.source.savedRoot))
+                machine.write(BoxEndRender.unreadable(machine.source.savedRoot, trash: trash))
                 return .failed
             }
         }
-        guard let yoursNow = savedState(machine) else { return .failed }
+        guard let yoursNow = savedState(machine, trash: trash) else { return .failed }
         let edited = yoursNow.changed(since: yoursBefore)
         if edited.isEmpty == false {
             machine.write(BoxDoneRender.editedWhileApplying(edited, trash: trash))
@@ -183,15 +183,16 @@ enum BoxDoneFlow {
         }
     }
 
-    private static func savedState(_ machine: BoxDoneMachine) -> BoxTreeState? {
+    /// `trash` holds what was already set aside, when something was.
+    private static func savedState(_ machine: BoxDoneMachine, trash: BoxTrashEntry? = nil) -> BoxTreeState? {
         switch BoxHomecomingScan.state(machine.source.savedRoot) {
         case .success(let state):
             return state
         case .failure(.unreadable(let path)):
-            machine.write(BoxDoneRender.unreadable(path))
+            machine.write(BoxEndRender.unreadable(path, trash: trash))
             return nil
         case .failure(.tooLarge):
-            machine.write(BoxDoneRender.tooLarge)
+            machine.write(BoxDoneRender.tooLarge + BoxEndRender.setAside(trash))
             return nil
         }
     }

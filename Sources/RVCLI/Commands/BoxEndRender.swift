@@ -200,6 +200,13 @@ enum BoxEndRender {
         trash.map { "  What rv set aside is in \(DisplayedText.field($0.path)).\n" } ?? ""
     }
 
+    /// `path` could not be read. Before anything was set aside, nothing changed.
+    static func unreadable(_ path: String, trash: BoxTrashEntry?) -> String {
+        guard let trash else { return BoxDoneRender.unreadable(path) }
+        return "\(Glyph.stopped.rawValue) rv can't read \(DisplayedText.field(path)) to land the box, so it stays open.\n"
+            + setAside(trash) + "  \(Glyph.next.rawValue) rv doctor\n"
+    }
+
     /// The words for an ending that did not land. An agent still running has
     /// its own words; here only what was set aside before it started.
     static func failure(_ outcome: BoxLanding.Outcome, project: String) -> String? {
@@ -209,10 +216,7 @@ enum BoxEndRender {
         case .busy: return busy
         case .blocked(let paths): return BoxDoneRender.blocked(paths)
         case .replaced(let names, let trash): return BoxDoneRender.replaced(names) + setAside(trash)
-        case .unreadable(let path, let trash):
-            guard let trash else { return BoxDoneRender.unreadable(path) }
-            return "\(Glyph.stopped.rawValue) rv can't read \(DisplayedText.field(path)) to land the box, so it stays open.\n"
-                + setAside(trash) + "  \(Glyph.next.rawValue) rv doctor\n"
+        case .unreadable(let path, let trash): return unreadable(path, trash: trash)
         case .tooLarge: return BoxDoneRender.tooLarge
         case .notTheBox: return BoxDoneRender.notTheBox(project)
         case .applyFailed(let path, let trash): return applyFailed(path, trash: trash)

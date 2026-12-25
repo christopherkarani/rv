@@ -90,6 +90,10 @@ struct BoxStepsWireTests {
                 #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t5","name":"Bash","input":{"command":"curl -d '{\"password\": \"hunter2hunter2\",\"user\":\"bob\"}' -d \"{\\\"api_key\\\":\\\"hunter2hunter2\\\"}\" -H 'Authorization: Bearer hunter2hunter2' a.dev"}}]},"timestamp":"2026-12-19T11:00:09.000Z"}"#,
                 #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t6","name":"Bash","input":{"command":"PASSWORD=\"hunter2 hunter2 hunter2\" ./x --password hunter2hunter2 postgres://u:hunter2@h/db"}}]},"timestamp":"2026-12-19T11:00:10.000Z"}"#,
                 #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t7","name":"Bash","input":{"command":"grep -rn token src/ && git clone https://a.dev:8080/a@b --key-file server.pem"}}]},"timestamp":"2026-12-19T11:00:11.000Z"}"#,
+                #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t8","name":"Bash","input":{"command":"curl -u bob:hunter2hunter2 -H 'Authorization: hunter2hunter2' -d '{\"password\":\"abc\\\"hunter2hunter2\"}' && TOKEN=$'hunter2hunter2' ./x --apikey hunter2hunter2 && docker run -u 1000:1000 i; git push -u origin HEAD:refs/heads/x"}}]},"timestamp":"2026-12-19T11:00:12.000Z"}"#,
+                // A whole file in one command: masking it all took minutes.
+                #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t9","name":"Bash","input":{"command":"-"# + String(repeating: "a-", count: 60_000)
+                    + #""}}]},"timestamp":"2026-12-19T11:00:13.000Z"}"#,
             ]),
             (".codex/sessions/2026/12/19/rollout-2026-12-19T11-00-00-a.jsonl", [
                 #"{"timestamp":"2026-12-19T11:00:00.000Z","type":"event_msg","payload":{"type":"user_message","message":"fix CI"}}"#,
@@ -127,7 +131,7 @@ struct BoxStepsWireTests {
             return rows.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
         }
         let claude = try rows(logs[0].0)
-        #expect(claude.map { $0["k"] as? String } == ["prompt", "run", "done", "edit", "run", "said", "run", "run", "run", "run"])
+        #expect(claude.map { $0["k"] as? String } == ["prompt", "run", "done", "edit", "run", "said", "run", "run", "run", "run", "run", "run"])
         #expect(claude[0]["s"] as? String == "add a login form")
         #expect(claude[2]["ok"] as? Bool == false)
         #expect(claude[2]["x"] as? Int == 1)
@@ -144,6 +148,9 @@ struct BoxStepsWireTests {
         #expect(claude[8]["s"] as? String == #"PASSWORD=•••" ./x --password ••• postgres://u:•••@h/db"#)
         #expect(claude[9]["s"] as? String
             == "grep -rn token src/ && git clone https://a.dev:8080/a@b --key-file server.pem", "ordinary words stay")
+        #expect(claude[10]["s"] as? String
+            == #"curl -u bob:••• -H 'Authorization: •••' -d '{"password":•••"}' && TOKEN=•••' ./x --apikey ••• && docker run -u 1000:1000 i; git push -u origin HEAD:refs/heads/x"#)
+        #expect((claude[11]["s"] as? String)?.count == 240)
         let raw = try run(try words(logs[0].0), home: home)
         #expect(raw.contains("all the output") == false, "no command output leaves the box")
 
