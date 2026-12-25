@@ -483,8 +483,18 @@ private func limitsSpawn(_ argv: [String]) throws -> pid_t {
     var pid: pid_t = 0
     let pointers = argv.map { strdup($0) } + [nil]
     defer { pointers.forEach { free($0) } }
+    // The test process may ignore SIGINT (a runner started in the
+    // background does), and a child inherits that.
+    var attributes: posix_spawnattr_t?
+    try #require(posix_spawnattr_init(&attributes) == 0)
+    defer { posix_spawnattr_destroy(&attributes) }
+    var defaults = sigset_t()
+    sigemptyset(&defaults)
+    sigaddset(&defaults, SIGINT)
+    try #require(posix_spawnattr_setsigdefault(&attributes, &defaults) == 0)
+    try #require(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSIGDEF)) == 0)
     let spawned = pointers.withUnsafeBufferPointer { buffer in
-        posix_spawn(&pid, argv[0], nil, nil, UnsafeMutablePointer(mutating: buffer.baseAddress), environ)
+        posix_spawn(&pid, argv[0], nil, &attributes, UnsafeMutablePointer(mutating: buffer.baseAddress), environ)
     }
     try #require(spawned == 0 && pid > 1)
     return pid
