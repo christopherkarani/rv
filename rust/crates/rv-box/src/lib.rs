@@ -21,6 +21,7 @@ mod hide;
 pub mod home;
 mod letters;
 mod mask;
+pub mod ports;
 mod private_key;
 mod ready;
 pub mod run;

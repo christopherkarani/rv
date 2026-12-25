@@ -147,7 +147,9 @@ impl Browser {
         };
         format!(
             "This box has a browser of its own, on its own screen. Use it to look at and test web \
-             pages that you build, on localhost, and to read the web.{signed_in} Playwright and \
+             pages that you build, on localhost, and to read the web.{signed_in} A page that you \
+             serve on a port from 1024 to 32767 opens at the same http://localhost address in the \
+             person's own browser too, while your server runs. Playwright and \
              Puppeteer find a Chrome in this box too, as channel 'chrome', at {CHROME}; it has no \
              window and none of the sign-ins. If a site needs a login, ask the person to run \
              `{} browser share <site>` on their computer; never ask for a password.",

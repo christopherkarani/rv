@@ -105,7 +105,7 @@ servers() { mcp 'print(*names, call(3, "where__where")[0]["text"])'; }
 browser() {
   mcp '
 import base64
-call(3, "browser__open", url="localhost:3000")
+call(3, "browser__open", url="localhost:8917")
 text = " ".join(call(4, "browser__read")[0]["text"].split())
 shot = next(part for part in call(5, "browser__screenshot") if part["type"] == "image")
 print(len(base64.b64decode(shot["data"])), "bytes;", text)'
@@ -116,14 +116,14 @@ arrives() {
   mcp '
 import time
 for tries in range(1, 40):
-    text = " ".join(call(tries + 2, "browser__open", url="localhost:3000")[0]["text"].split())
+    text = " ".join(call(tries + 2, "browser__open", url="localhost:8917")[0]["text"].split())
     if "on its way" not in text: break
     time.sleep(5)
 print("after", tries, "calls:", text[:200])'
 }
 
 # What Playwright and other tools of a project start.
-chrome() { /opt/google/chrome/chrome --headless --dump-dom http://localhost:3000 2> /dev/null | tr -d '\n'; }
+chrome() { /opt/google/chrome/chrome --headless --dump-dom http://localhost:8917 2> /dev/null | tr -d '\n'; }
 
 # Who the browser belongs to. The agent must not be able to look into it.
 others() {
@@ -212,8 +212,8 @@ case "$1" in
     ;;
   page)
     echo '<title>Shop</title><h1>Pricing from the box</h1>' > index.html
-    python3 -m http.server 3000 --bind 127.0.0.1 > /dev/null 2>&1 &
-    until curl -sf -o /dev/null http://127.0.0.1:3000; do sleep 0.1; done
+    python3 -m http.server 8917 --bind 127.0.0.1 > /dev/null 2>&1 &
+    until curl -sf -o /dev/null http://127.0.0.1:8917; do sleep 0.1; done
     note before /opt/google/chrome/chrome --version
     note arrives arrives
     note browser browser
@@ -224,7 +224,7 @@ case "$1" in
     # watches this one.
     mcp '
 import pathlib, time
-call(3, "browser__open", url="localhost:3000")
+call(3, "browser__open", url="localhost:8917")
 print("AGENT-IS-UP", flush=True)
 while not pathlib.Path.home().joinpath("go").exists(): time.sleep(0.1)'
     kill %1

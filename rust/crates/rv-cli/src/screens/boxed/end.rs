@@ -42,6 +42,7 @@ struct Told<'a> {
 pub(super) fn end(started: Started, stage: &Stage, paths: &Paths) {
     let Started { run, record, engine, watcher, began, doors, calls, .. } = started;
     let took = began.elapsed();
+    drop(doors.ports);
     // What a website renewed last is written down by then.
     drop(doors.browser);
     drop(doors.gets);

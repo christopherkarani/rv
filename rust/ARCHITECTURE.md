@@ -95,7 +95,7 @@ that sit there. The Swift rv is 340,000 lines.
 | `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 7,970 |
 | `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 4,730 |
 | `rv-known` | Finds the keys of known services in a text | the rules of MongoDB's Kingfisher, regex, aho-corasick | 210, and a table of 515 rules |
-| `rv-box` | Project copy, box, bringing work home | rv-known, microsandbox (`msb`), your own `git` | 10,790 |
+| `rv-box` | Project copy, box, bringing work home | rv-known, microsandbox (`msb`), your own `git` | 11,350 |
 | `rv-browser` | The browser of a box: its tools, website sign-ins, the window to watch it | Chromium in the box, hyper, age | 2,120, and 1,540 of Python and page |
 | `rv-log` | One JSON line per decision | serde_json, jiff | 410 |
 | `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 5,800 |
@@ -424,7 +424,15 @@ a variable works in a box, where rv controls the certificates, and not under
    it says so. A project's own settings cannot leave rv out in a box: its hook
    also stands, read-only, in the settings that Claude, Codex and OpenCode put
    above those of a project.
-8. **The agent ends, the box ends, and then the work comes home**, all of it and
+8. **A page that the agent serves opens outside too**, at the same address. An
+   rv inside, as root, says on which ports the agent's programs listen
+   (`ports.rs`). The rv outside listens there too, for this computer alone, and
+   carries what a web browser says through a pipe of `msb exec`. It takes ports
+   from 1024 to 32767, not the higher ones that programs get by chance, and not
+   the agent's own. A port that something on this computer has stays with it. What
+   does not talk like a web browser gets no answer: a box that listens where a
+   database usually does must not hear its password.
+9. **The agent ends, the box ends, and then the work comes home**, all of it and
    without a question. Undo first keeps what will be replaced, and `rv undo`
    puts the whole landing back. Two kinds wait:
    - A file that both sides changed is not overwritten. The box's version comes
@@ -437,7 +445,7 @@ a variable works in a box, where rv controls the certificates, and not under
      push would go there.
    Commits come home as objects that your `git` fetches and checks. The box's
    `.git` folder never does, because its hooks and settings can start programs.
-9. **Nothing is lost when something dies.** A second rv waits beside each box,
+10. **Nothing is lost when something dies.** A second rv waits beside each box,
    in a session of its own. When the first one ends without finishing, because
    it was killed or its window closed, the second ends the box, brings the work
    home and leaves word for the next `rv`. When both are gone, the next start
@@ -592,7 +600,8 @@ is in the copy. So is one in any other file that Git tracks. rv knows a value in
 file by its name, its shape, or because chance made it. A password of plain words
 that nothing calls one goes in as it is, and so does a key in a file that is
 larger than 16 MB, or packed in another way than in a zip. And what comes home is
-code you will run.
+code you will run. A page of the box that you open is `http://localhost` to your
+browser, so it is sent the cookies that other pages there have set.
 
 **The log** can be edited by anyone who can write your files. It is a record,
 not evidence.

@@ -33,6 +33,7 @@ import tempfile
 import termios
 import threading
 import time
+import urllib.request
 from fcntl import ioctl
 
 import server as server_program
@@ -417,6 +418,15 @@ class Watcher:
         return self.hears(lambda said: said.get("state", {}).get("driver") == who)
 
 
+def opens(port):
+    """What this computer's own browser gets from there."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as page:
+            return page.read().decode()
+    except OSError:
+        return ""
+
+
 def a_browser(world):
     """Any project: its box has a browser, which comes when it is first used
     and which the person can watch."""
@@ -433,10 +443,12 @@ def a_browser(world):
         agent.end(30)
         print(agent.last_lines())
         return
+    shown = until(lambda: "Pricing from the box" in opens(8917), 10)
+    told(shown is not None, "  its page opens at the same address outside", shown)
     try:
         watcher = Watcher(world)
         state = watcher.hears(lambda said: "state" in said)
-        told(state is not None and "localhost:3000" in state["state"]["address"],
+        told(state is not None and "localhost:8917" in state["state"]["address"],
              "  a person sees which page the agent has open", None)
         told(watcher.hears(lambda said: "frame" in said) is not None, "  and its picture", None)
         watcher.says("take")
@@ -448,6 +460,7 @@ def a_browser(world):
     log = "".join(log.read_text() for log in world.box.glob("copies/*/browser.log"))
     (world.box / "home/claude/go").write_text("")
     told(agent.end(60) == 0, "  it ends with its box", agent.ended - up)
+    told(not opens(8917), "  and so does the page outside", None)
     lines = (site / "seen.tsv").read_text().splitlines() if (site / "seen.tsv").exists() else []
     notes = {row[0]: (int(row[1]) / 1000, row[2].strip()) for row in (line.split("\t") for line in lines) if len(row) == 3}
     for name, what, wanted in (

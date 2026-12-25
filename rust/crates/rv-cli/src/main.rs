@@ -15,6 +15,7 @@ mod typo;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
+use rv_box::ports;
 use rv_core::Paths;
 use screens::boxed;
 
@@ -23,6 +24,10 @@ fn main() -> ExitCode {
     match arguments.next() {
         Some(first) if first == "hook" => return hook::answer(arguments.next().as_deref()),
         Some(first) if first == boxed::INSIDE => return boxed::start_inside(arguments),
+        Some(first) if first == ports::WORD => {
+            ports::inside();
+            return ExitCode::SUCCESS;
+        }
         Some(first) if first == boxed::WATCH => return boxed::watch(arguments.next().as_deref()),
         _ => {}
     }

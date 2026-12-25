@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use rv_box::engine::{self, Boot, Engine, Size, Who};
+use rv_box::ports::{self, Ports};
 use rv_box::run::{self, Record, Run};
 use rv_box::talk::Note;
 use rv_box::terminal::Interrupt;
@@ -75,6 +76,8 @@ pub(super) struct Started {
 
 /// The ways out of the box, for as long as this lives.
 pub(super) struct Doors {
+    /// To the pages that its programs serve.
+    pub(super) ports: Option<Ports>,
     /// To its browser, which people may watch from here.
     pub(super) browser: Option<rv_browser::Running>,
     /// Gets the browser's files when they are first used.
@@ -83,6 +86,19 @@ pub(super) struct Doors {
     pub(super) servers: Option<ForBox>,
     /// To everything else.
     pub(super) proxy: Proxy,
+}
+
+impl Started {
+    /// What the agent's programs serve in the box opens at the same address
+    /// here. Without it only that is missing, and the log of the box says why.
+    fn open_ports(&mut self) {
+        let words = [engine::GUARD_INSIDE, ports::WORD];
+        let mut command = self.engine.beside_command(&self.run.name(), Who::Root, &words);
+        if let Ok(said) = File::create(self.run.folder().join("ports.log")) {
+            command.stderr(said);
+            self.doors.ports = Ports::start(command).ok();
+        }
+    }
 }
 
 /// Why no agent started. Nothing in the project has changed.
@@ -513,7 +529,7 @@ impl Start<'_> {
             why: format!("could not be started: {why}"),
         });
         drop(lock);
-        Ok((child?, watcher, Doors { browser: None, gets, servers, proxy }))
+        Ok((child?, watcher, Doors { ports: None, browser: None, gets, servers, proxy }))
     }
 
     /// Reads the box's notes until the agent can draw.
@@ -532,6 +548,7 @@ impl Start<'_> {
                 let (processors, memory) = (size.processors, size.memory / 1024);
                 step.done(&format!("micro-VM · {processors} CPUs · {memory} GB"));
                 started.start_browser(browser);
+                started.open_ports();
                 draws = Some(self.stage.step(name, &format!("Waiting for {name} to draw")));
             }
             match note {

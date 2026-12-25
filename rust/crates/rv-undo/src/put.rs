@@ -487,10 +487,14 @@ impl<'a> Putter<'a> {
         let now = self.look(&step.path).ok().flatten();
         let same = now.map(Stood::itself) == step.stood.map(Stood::itself);
         let removed = self.place(&step.path).and_then(|(folder, name)| {
-            if is_folder || same {
-                rustix::fs::unlinkat(folder, name, flags)
-            } else {
-                Err(Errno::AGAIN)
+            if !is_folder && !same {
+                return Err(Errno::AGAIN);
+            }
+            match rustix::fs::unlinkat(folder, name, flags) {
+                Err(Errno::ACCESS) => {
+                    writable(&step.path, |folder, name| rustix::fs::unlinkat(folder, name, flags))
+                }
+                done => done,
             }
         });
         match removed {
@@ -681,6 +685,22 @@ fn pour(from: Option<&File>, to: &File) -> std::result::Result<(), Errno> {
     from.metadata()
         .and_then(|meta| files::copy(from, &meta, to, deadline))
         .map_err(|e| Errno::from_io_error(&e).unwrap_or(Errno::IO))
+}
+
+/// Does something in the folder of a path, which its owner has made
+/// read-only, and leaves the folder as it was.
+fn writable(
+    path: &Path,
+    does: impl FnOnce(BorrowedFd<'_>, &OsStr) -> rustix::io::Result<()>,
+) -> rustix::io::Result<()> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(Errno::INVAL);
+    };
+    let folder = files::open(folder).map_err(|_| Errno::ACCESS)?;
+    let mode = Mode::from_raw_mode(rustix::fs::fstat(&folder)?.st_mode);
+    rustix::fs::fchmod(&folder, mode | Mode::WUSR | Mode::XUSR)?;
+    let done = does(folder.as_fd(), name);
+    rustix::fs::fchmod(&folder, mode).and(done)
 }
 
 #[allow(clippy::useless_conversion, reason = "the types differ between systems")]

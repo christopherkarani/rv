@@ -162,6 +162,7 @@ fn nothing_in_a_command_reaches_the_terminal_as_a_code() {
 fn rv_alone_says_what_matters() {
     let rv = Installed::with_project();
     let here = rv.project();
+    std::fs::create_dir(rv.home.path().join(".claude")).unwrap();
     assert_eq!(rv.screen(&here, "setup").1, 0);
     assert!(!rv.agent_runs("git reset --hard"));
     assert!(!rv.agent_runs("git push --force origin main"));

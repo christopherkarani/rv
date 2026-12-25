@@ -94,7 +94,7 @@ fn computer() -> Result<String, String> {
     if major < 14 {
         return Err(format!("Boxes need macOS 14 or later, and this is {version}."));
     }
-    if values.next().as_deref() != Some("1") {
+    if values.next().as_deref() != Some("1") && !fetch::is_test_engine() {
         return Err("macOS does not let this Mac run virtual machines, which a box is. That is \
                     so when this Mac is a virtual machine itself."
             .to_owned());
