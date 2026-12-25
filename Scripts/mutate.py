@@ -25,7 +25,8 @@ Selection options (list and run):
   --files GLOB       only source files matching GLOB (repeatable)
   --operators A,B    only these operators (default: all; see OPERATORS)
   --changed-since R  only mutants on lines changed since git ref R
-  --shard K/N        the K-th of N interleaved slices (1-based), for CI matrices
+  --shard K/N        the K-th of N slices (1-based), for CI matrices; a mutant
+                     keeps its slice as the code around it changes
   --max-mutants N    a deterministic sample of at most N (after sharding)
   --seed S           sample seed (default 0)
 
@@ -420,6 +421,12 @@ def by_text(net: Counter) -> Counter:
     return out
 
 
+def content_slice(m: Mutant, n: int) -> int:
+    # Without the file: `on_main` matches a moved guard by its text alone.
+    key = "\0".join((m.operator, m.original, m.mutated))
+    return int(hashlib.sha1(key.encode()).hexdigest(), 16) % n
+
+
 def select(args) -> tuple[dict, list[Mutant], list[Mutant]]:
     """(module, mutants to judge, mutants skipped with a reason)."""
     module = MODULES[args.module]
@@ -444,7 +451,12 @@ def select(args) -> tuple[dict, list[Mutant], list[Mutant]]:
         k, n = (int(x) for x in args.shard.split("/"))
         if not 1 <= k <= n:
             sys.exit("mutate: --shard K/N needs 1 <= K <= N")
-        mutants = [m for i, m in enumerate(mutants) if i % n == k - 1]
+        if args.changed_since:
+            mutants = [m for i, m in enumerate(mutants) if i % n == k - 1]
+        else:
+            # By content, so that a mutant keeps its slice when others are
+            # added above it, and equal mutants of a file are judged together.
+            mutants = [m for m in mutants if content_slice(m, n) == k - 1]
     if args.max_mutants is not None and len(mutants) > args.max_mutants:
         rng = random.Random(args.seed)
         keep = set(id(m) for m in rng.sample(mutants, args.max_mutants))

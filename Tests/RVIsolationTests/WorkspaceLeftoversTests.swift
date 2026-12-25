@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
 import Foundation
 import Testing
 @testable import RVIsolation
@@ -90,6 +90,7 @@ struct WorkspaceLeftoversTests {
         #expect(found.map(\.attachment) == [.orphaned(orphan), .starting(starting)])
     }
 
+    #if os(macOS)
     /// 19 Dec: stopHold never turns off the VM of a folder whose run never
     /// finished, nor of one whose folder is gone (rv can't look there).
     @Test func aVMsFolderWithAnUnfinishedRunIsNeverTurnedOff() throws {
@@ -113,6 +114,7 @@ struct WorkspaceLeftoversTests {
         #expect(unfinished("/p/absent") == false)
         #expect(unfinished("/p/never") == false)
     }
+    #endif
 
     @Test func newestUnclosedWorkspacePerProjectWinsAndBlockedIsReported() throws {
         let older = UUID(), newer = UUID()
@@ -370,9 +372,19 @@ struct WorkspaceLeftoversTests {
         )
     }
 
+    #if os(macOS)
     @Test func liveMountTableResolvesTheRootVolume() {
         #expect(WorkspaceHosts.mountTable().values.contains("/"))
     }
+    #else
+    @Test func aLinuxHostHasNoDiskImagesAndSaysSo() {
+        let disk = WorkspaceHosts.diskLeftovers()
+        #expect(disk.attachedKnown)
+        #expect(disk.attachedCount == 0)
+        #expect(disk.stranded.isEmpty && disk.retained.isEmpty && disk.detachedImageFiles.isEmpty)
+        #expect(WorkspaceHosts.attachedImageNames() == [])
+    }
+    #endif
 
     @Test func missingLogHasNoLeftovers() {
         let url = FileManager.default.temporaryDirectory

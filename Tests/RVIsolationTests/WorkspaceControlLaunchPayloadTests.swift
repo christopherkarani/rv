@@ -431,7 +431,7 @@ struct LaunchPayloadParseTests {
     }
 }
 
-#if os(macOS)
+#if os(macOS) || os(Linux)
 private func launchRequest(_ fields: LaunchFields) -> WorkspaceControlRequestFrame {
     WorkspaceControlRequestFrame(payload: .launchRuntime(fields))
 }
@@ -474,7 +474,7 @@ private struct LaunchParityHost {
     }
 }
 
-@Suite("Launch handler parity")
+@Suite("Launch handler parity", .opensAWorkspace)
 struct LaunchParityHandlerTests {
     @Test func launchRejectsRelativeExecutableWithoutSpawn() throws {
         let host = try LaunchParityHost()
