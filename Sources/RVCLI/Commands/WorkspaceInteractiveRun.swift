@@ -190,7 +190,7 @@ extension WorkspaceCommandRun {
                 interrupted: interrupted,
                 closesOnInterrupt: closesOnInterrupt,
                 onFirstOutput: onFirstOutput,
-                onStartNote: onStartNote,
+                onStartNote: onStartNote.flatMap { WorkspaceMicroVM.notes(of: microVM, to: $0) },
                 readyAtAgentStart: readyAtAgentStart,
                 onBoxPage: asksPorts ? { BoxPage.open(port: $0) } : nil
             )

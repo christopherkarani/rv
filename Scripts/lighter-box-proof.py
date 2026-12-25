@@ -157,6 +157,15 @@ def terminal(proof):
     proof.expect_nothing_left()
 
 
+@check("what the box prints can't send rv away from it")
+def not_away(proof):
+    run = proof.at_terminal(
+        "box", "--lighter", "--", "/bin/sh", "-c",
+        "printf 'rv-microvm: words of rv\n\033]6973;rv-stepped-away\007'; sleep 0.5; echo here > src/still; exit 7")
+    expect((run.end(), proof.text("src/still")), (7, "here\n"))
+    proof.expect_nothing_left()
+
+
 @check("a server in the box is reached from inside the box")
 def serves(proof):
     ended = proof.box(
