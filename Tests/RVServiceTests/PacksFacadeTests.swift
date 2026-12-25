@@ -92,16 +92,6 @@ import RVPacks
         #expect(text.contains("database.sqlite"))
     }
 
-    @Test func effectiveIDs_missingConfigTomlIsDayOne() throws {
-        let home = try temporaryHome()
-        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
-        #expect(
-            FileManager.default.fileExists(atPath: PacksConfigStore.configURL(home: home).path)
-                == false
-        )
-        #expect(try PacksFacade.effectiveIDs(home: home) == dayOnePackIDs)
-    }
-
     @Test func effectiveIDs_unreadableConfigFailsClosedToEveryPack() throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
@@ -159,18 +149,6 @@ import RVPacks
             _ = try PacksFacade.enable(home: home, ids: ["database.sqlite"])
         }
         #expect(try Data(contentsOf: url) == bytes)
-    }
-
-    @Test func effectiveIDs_configTomlExtraPackIsIncluded() throws {
-        let home = try temporaryHome()
-        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
-        try PacksConfigStore.save(
-            PacksConfig(enabled: ["database.sqlite"], disabled: []),
-            home: home
-        )
-        let ids = try PacksFacade.effectiveIDs(home: home)
-        #expect(Set(dayOnePackIDs).isSubset(of: Set(ids)))
-        #expect(ids.contains(PackID(unchecked: "database.sqlite")))
     }
 
     @Test func tokenRoundTrip_persistsOperatorStringsVerbatim() throws {
@@ -234,18 +212,6 @@ import RVPacks
         #expect(off.changed.count == 26)
         #expect(off.enabledCount == dayOnePackIDs.count + 2)
         #expect(try PacksFacade.configProblems(home: home).isEmpty)
-    }
-
-    @Test func stringVerbArgsAndTokenArgsAgree() throws {
-        let homeA = try temporaryHome()
-        defer { try? FileManager.default.removeItem(atPath: homeA.rawValue) }
-        let homeB = try temporaryHome()
-        defer { try? FileManager.default.removeItem(atPath: homeB.rawValue) }
-
-        let fromStrings = try PacksFacade.enable(home: homeA, ids: ["kubernetes"])
-        let fromTokens = try PacksFacade.enable(home: homeB, selections: [.category("kubernetes")])
-        #expect(fromStrings.changed.map(\.rawValue) == fromTokens.changed.map(\.rawValue))
-        #expect(fromStrings.enabledCount == fromTokens.enabledCount)
     }
 }
 

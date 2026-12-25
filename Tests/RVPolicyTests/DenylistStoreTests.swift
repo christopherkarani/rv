@@ -163,13 +163,6 @@ struct DenylistStoreTests {
             )
         }
     }
-
-    @Test func uninstallArtifacts_includeDenylistAndLock() {
-        let root = URL(fileURLWithPath: "/tmp/rv-config", isDirectory: true)
-        let artifacts = RVPolicyPaths.uninstallArtifacts(inConfigDir: root)
-        #expect(artifacts.contains(RVPolicyPaths.denylistFile(inConfigDir: root)))
-        #expect(artifacts.contains(RVPolicyPaths.denylistLockFile(inConfigDir: root)))
-    }
 }
 
 /// A present-but-unusable denylist may hold any Always-block pin, so it

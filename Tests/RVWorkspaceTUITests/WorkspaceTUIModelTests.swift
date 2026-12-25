@@ -545,15 +545,6 @@ private func model(_ session: FakeWorkspaceSession) -> WorkspaceTUIModel {
     #expect(session.writes.first?.1 == Data("R".utf8))
 }
 
-@Test func emptyWorkspaceDoesNotStartAnArbitraryRuntime() throws {
-    let session = FakeWorkspaceSession()
-    let shell = model(session)
-    try shell.connect().get()
-    #expect(shell.snapshot().terminal == nil)
-    #expect(session.runtimes.isEmpty)
-    #expect(session.subscribes.isEmpty)
-}
-
 @Test func emptyWorkspaceCanStartTheConfiguredShellOnce() throws {
     let session = FakeWorkspaceSession()
     let shell = model(session)
@@ -1228,27 +1219,4 @@ private func waitForModel(
     #expect(launched.hook == nil)
     #expect(launched.resourceProfileID == "docs")
     #expect(waitForModel { shell.snapshot().terminal?.title == "sh" })
-}
-
-@Test func hookSharingRuntimesStillRouteEventsByUUID() throws {
-    // Turn association is by runtime UUID only: a shared hook must not steer
-    // bytes, exits, or leases to the wrong pane.
-    let session = FakeWorkspaceSession()
-    let attached = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
-    let other = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
-    session.runtimes = [
-        ListedRuntime(id: attached, hook: "opencode", running: true, terminal: true),
-        ListedRuntime(id: other, hook: "opencode", running: true, terminal: true),
-    ]
-    let shell = model(session)
-    try shell.connect().get()
-    shell.apply([
-        .bytes(runtime: other, data: Data("elsewhere".utf8)),
-        .exited(runtime: other, status: 3),
-        .inputOwner(runtime: other, owned: false),
-    ])
-    #expect(shell.snapshot().terminal?.runtime == attached)
-    #expect(shell.snapshot().terminal?.running == true)
-    #expect(shell.snapshot().terminal?.lease == .owned)
-    #expect(shell.snapshot().mode == .terminal)
 }

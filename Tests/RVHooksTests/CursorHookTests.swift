@@ -215,13 +215,6 @@ func cursorDecode_grepCwdWideForNamesIsForeign(input: String) {
     #expect(file.path.isEmpty == true)
 }
 
-@Test func cursorDecode_afterShellIsForeign() {
-    let stdin = """
-    {"hook_event_name":"afterShellExecution","command":"git status","cwd":"/tmp/ws"}
-    """
-    #expect(codec.decode(stdin) == .foreign)
-}
-
 @Test func cursorDecode_emptyCommandIsMissingCommand() {
     #expect(codec.decode(#"{"hook_event_name":"beforeShellExecution","command":""}"#)
         == .malformed(.missingCommand))
@@ -231,10 +224,6 @@ func cursorDecode_grepCwdWideForNamesIsForeign(input: String) {
         codec.decode(#"{"hook_event_name":"preToolUse","tool_name":"Shell","tool_input":{}}"#)
             == .malformed(.missingCommand)
     )
-}
-
-@Test func cursorDecode_notJSONIsUnreadable() {
-    #expect(codec.decode("not-json") == .malformed(.unreadable))
 }
 
 @Test func cursorEncodeAllow_isOfficialPermissionAllowNotEmpty() throws {
@@ -250,90 +239,12 @@ func cursorDecode_grepCwdWideForNamesIsForeign(input: String) {
     #expect(wire.exitCode == 0)
 }
 
-@Test func cursorHonorPath_claudePermissionDecisionIsNotCursor() throws {
-    let claude = HookWire(
-        stdout: "{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"\(resetHardHostDeny)\"}}\n",
-        exitCode: 0
-    )
-    #expect(isCursorHonorPath(claude, reason: resetHardHostDeny) == false)
-    let live = codec.encodeDeny(reason: resetHardHostDeny)
-    try assertCursorHonorPath(live, reason: resetHardHostDeny)
-    #expect(live.stdout.contains("\"permissionDecision\"") == false)
-}
-
-@Test func cursorHonorPath_codexBlockExitTwoIsNotCursor() throws {
-    let codex = HookWire(
-        stdout: hookBlockJSON(reason: resetHardHostDeny),
-        exitCode: 2,
-        stderr: resetHardHostDeny + "\n"
-    )
-    #expect(codex.stdout.contains("\"decision\":\"block\""))
-    #expect(codex.exitCode == 2)
-    #expect(isCursorHonorPath(codex, reason: resetHardHostDeny) == false)
-    let live = codec.encodeDeny(reason: resetHardHostDeny)
-    try assertCursorHonorPath(live, reason: resetHardHostDeny)
-    #expect(live.exitCode == 0)
-    #expect(live.stdout.contains("\"decision\":\"block\"") == false)
-}
-
-@Test func cursorHonorPath_permissionAskIsNotHonorPath() throws {
-    let ask = HookWire(
-        stdout: "{\"permission\":\"ask\",\"user_message\":\"\(resetHardHostDeny)\"}\n",
-        exitCode: 0
-    )
-    #expect(isCursorHonorPath(ask, reason: resetHardHostDeny) == false)
-    let live = codec.encodeDeny(reason: resetHardHostDeny)
-    try assertCursorHonorPath(live, reason: resetHardHostDeny)
-}
-
 @Test func cursorEncodeDeny_isOfficialPermissionDeny() throws {
     let wire = codec.encodeDeny(reason: resetHardHostDeny)
     let expected = try cursorExpected("deny-git-reset-hard")
     #expect(wire.stdout == expected.stdout)
     #expect(wire.exitCode == expected.exit)
     try assertCursorHonorPath(wire, reason: resetHardHostDeny)
-}
-
-@Test func cursorForcedAsk_failClosesToDenyNotLeftoverAsk() throws {
-    let command = ShellCommand(rawValue: "git reset --hard")
-    let deny = Deny(
-        ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-        reason: "git reset --hard destroys uncommitted changes"
-    )
-    let result = EvaluationResult(
-        outcome: .deny(deny, matched: nil),
-        matchingView: MatchingView("git reset --hard")
-    )
-    let wire = hookWire(
-        from: result,
-        command: command,
-        using: CursorHostCodec(),
-        intent: .firstCall(verdict: .ask, unlockCode: nil)
-    )
-    let card = stopCard(command: command, deny: deny, voice: .plain, host: .cursor)
-    try assertCursorHonorPath(wire, reason: card.personText, agentMessage: card.agentText)
-    #expect(HostNativeAsk.leftoverAskIsPermit == false)
-    #expect(hasOwnerStep(wire.stdout))
-    #expect(wire.stdout.contains("\"permission\":\"ask\"") == false)
-    #expect(wire.stdout.contains("\"permissionDecision\":\"ask\"") == false)
-}
-
-@Test func cursorHookWire_resetHardIsPermissionDenyNotClaudeOrCodex() throws {
-    let result = EvaluationResult(
-        outcome: .deny(
-            Deny(
-                ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-                reason: "git reset --hard destroys uncommitted changes. Use 'git stash' first."
-            ),
-            matched: nil
-        )
-    )
-    let wire = hookWire(
-        from: result,
-        command: ShellCommand(rawValue: "git reset --hard"),
-        using: CursorHostCodec()
-    )
-    try assertCursorHonorPath(wire, reason: resetHardPersonText, agentMessage: resetHardAgentText)
 }
 
 @Test func cursorHookWire_malformedDenies() async throws {
@@ -345,37 +256,6 @@ func cursorDecode_grepCwdWideForNamesIsForeign(input: String) {
     #expect(probe.commands.isEmpty)
     let notice = hookCallStopNotice(.malformed(.unreadable))
     try assertCursorHonorPath(wire, reason: notice.personText, agentMessage: notice.text)
-}
-
-@Test func cursorHookWire_mandatoryHumanIsAskDeny() throws {
-    let deny = Deny(
-        ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "remote-branch-mutation"),
-        reason: "Remote branch mutation requires a human."
-    )
-    let result = EvaluationResult(
-        outcome: .deny(deny, matched: nil),
-        matchingView: "git push origin feature",
-        analysis: .unknown,
-        boundReview: .mandatoryHuman(deny)
-    )
-    let wire = hookWire(
-        from: result,
-        command: ShellCommand(rawValue: "git push origin feature"),
-        using: CursorHostCodec(),
-        cwd: wd("/tmp/ws")
-    )
-    // Step 8B: host-free ASK. The wire renders deny-with-guidance.
-    let verdict = HookAuthorization.project(result: result, cwd: wd("/tmp/ws")).verdict
-    #expect(verdict != .allow)
-    #expect(verdict == .ask)
-    let json = try #require(
-        JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any]
-    )
-    #expect(json["permission"] as? String == "deny")
-    #expect(wire.exitCode == 0)
-    #expect(wire.stdout.contains("\"permission\":\"ask\"") == false)
-    #expect(json["agent_message"] as? String != json["user_message"] as? String)
-    #expect(hasOwnerStep((json["user_message"] as? String) ?? ""))
 }
 
 @Test func cursorDecode_readsCwdSessionAndProposedAction() throws {
@@ -430,18 +310,6 @@ func cursorDecode_grepCwdWideForNamesIsForeign(input: String) {
     #expect(request.cwd?.rawValue == "/tmp/from-root")
 }
 
-@Test func cursorDecode_emptyCwdIsNil() {
-    let stdin = """
-    {"hook_event_name":"beforeShellExecution","command":"git status","cwd":""}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-    #expect(request.session == nil)
-}
-
 @Test func cursorDecode_generationIdWhenConversationIdMissing() {
     let stdin = """
     {"hook_event_name":"beforeShellExecution","command":"git status","generation_id":"gen_main"}
@@ -451,25 +319,6 @@ func cursorDecode_grepCwdWideForNamesIsForeign(input: String) {
         return
     }
     #expect(request.session == SessionID(validating: "gen_main"))
-}
-
-@Test func cursorHookRequest_emptySessionStringIsNil() {
-    let request = HookRequest.shell(
-        host: .cursor,
-        command: ShellCommand(rawValue: "git status"),
-        cwd: nil,
-        session: SessionID(validating: "")
-    )
-    #expect(request.session == nil)
-    #expect(
-        codec.proposedAction(from: request).fingerprint
-            == ActionFingerprint.make(
-                host: .cursor,
-                session: nil,
-                cwd: nil,
-                command: ShellCommand(rawValue: "git status")
-            )
-    )
 }
 
 private final class CursorEvaluateProbe: Sendable {

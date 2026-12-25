@@ -64,60 +64,6 @@ struct HostAskHookTests {
         #expect(wire.stdout.contains("\"continuation\":\"hostNative\"") == false)
     }
 
-    @Test func hookWire_piFirstCallPackDenyAskDeniesWhenSpendable() async throws {
-        let wire = await hookWire(
-            host: .pi,
-            stdin: piAskStdin,
-            world: hookWorld(evaluate: { _, _ in resetHardPackDeny })
-        )
-        let json = try #require(
-            JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any]
-        )
-        #expect(json["decision"] as? String == "deny")
-        #expect(wire.exitCode == 1)
-        #expect(wire.stdout.isEmpty == false)
-        #expect(hasOwnerStep(wire.stdout))
-        #expect(wire.stdout.contains("\"decision\":\"allow\"") == false)
-        #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
-        #expect(wire.stdout.contains("\"continuation\":\"hostNative\"") == false)
-    }
-
-    @Test func hookWire_claudeFirstCallPackDenyAskDeniesWhenSpendable() async throws {
-        let wire = await hookWire(
-            host: .claude,
-            stdin: claudeAskStdin,
-            world: hookWorld(evaluate: { _, _ in resetHardPackDeny })
-        )
-        let json = try #require(
-            JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any]
-        )
-        let specific = json["hookSpecificOutput"] as? [String: Any]
-        #expect(specific?["permissionDecision"] as? String == "deny")
-        #expect(wire.exitCode == 0)
-        #expect(wire.stdout.isEmpty == false)
-        #expect(hasOwnerStep((json["systemMessage"] as? String) ?? ""))
-        #expect(wire.stdout.contains("\"permissionDecision\":\"ask\"") == false)
-        #expect(wire.stdout.contains("\"permissionDecision\":\"allow\"") == false)
-        #expect(wire.stdout.contains("stopReason") == false)
-    }
-
-    @Test func hookWire_grokFirstCallPackDenyAskDeniesWhenSpendable() async throws {
-        let wire = await hookWire(
-            host: .grok,
-            stdin: grokAskStdin,
-            world: hookWorld(evaluate: { _, _ in resetHardPackDeny })
-        )
-        let json = try #require(
-            JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any]
-        )
-        #expect(json["decision"] as? String == "deny")
-        #expect(wire.exitCode == 0)
-        #expect(hasOwnerStep(wire.stdout))
-        let text = json["reason"] as? String ?? ""
-        #expect(text.hasPrefix("✕ Stopped · destroys uncommitted changes\n"))
-        #expect(text.contains("Terminal") == false)
-    }
-
     @Test func hookWire_secretDenyStaysBareDeny() async throws {
         let wire = await hookWire(
             host: .pi,

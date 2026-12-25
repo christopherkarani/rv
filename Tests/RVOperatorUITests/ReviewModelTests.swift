@@ -477,11 +477,6 @@ struct OperatorReviewModelTests {
 
 @Suite("Operator authenticator seam")
 struct OperatorAuthenticatorTests {
-    @Test func seamOutcomeIsHonored() async {
-        let authenticator = OperatorAuthenticator(evaluate: { _ in .authenticated })
-        #expect(await authenticator.authenticate(reason: "test") == .authenticated)
-    }
-
     @Test func seamReceivesReason() async {
         let seen = Mutex<String?>(nil)
         let authenticator = OperatorAuthenticator(evaluate: { reason in

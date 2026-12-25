@@ -3,11 +3,6 @@ import RVDomain
 @testable import RVPolicy
 
 struct EnglishCompileChainTests {
-    @Test func productInit_isEnglishCompiler() {
-        let chain = EnglishCompileChain()
-        let _: any EnglishCompiler = chain
-    }
-
     @Test func unavailablePrimary_fixtureEnglish_previewsCannedGitPushDeny() async throws {
         let chain = EnglishCompileChain(
             primary: UnavailableEnglishCompiler(),

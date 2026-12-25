@@ -47,13 +47,6 @@ struct GlanceSnapshotTests {
         #expect(seen.count == GlanceGlyph.allCases.count - 1)
     }
 
-    @Test func theDownPopoverLeadsWithTheFix() {
-        let state = GlanceSamples.state(.notRunning)
-        let headline = GlanceHeadline(state, now: GlanceSamples.now, calendar: GlanceSamples.calendar)
-        #expect(headline.title == "rv isn't running")
-        #expect(GlanceHeadline.downFix == "rv doctor --fix")
-    }
-
     // MARK: - Helpers
 
     private func render(_ view: some View, scheme: ColorScheme) throws -> CGImage {

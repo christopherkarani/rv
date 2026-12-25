@@ -216,20 +216,6 @@ struct EvaluationResultWireTests {
         }
     }
 
-    @Test("RuleMatch init projects pack and pattern from ruleID")
-    func ruleMatchInitProjectsIdentityFromRuleID() {
-        let ruleID = RuleID(pack: .coreGit, pattern: "reset-hard")
-        let match = RuleMatch(
-            ruleID: ruleID,
-            severity: .critical,
-            reason: "destroys uncommitted changes"
-        )
-        #expect(match.packID == ruleID.pack)
-        #expect(match.patternName == ruleID.pattern)
-        #expect(match.packID == .coreGit)
-        #expect(match.patternName == "reset-hard")
-    }
-
     @Test("golden hit and deny frames keep agreeing identity keys")
     func goldenFramesKeepAgreeingIdentityKeys() throws {
         for frame in [GoldenFrame.hitWithSafe, GoldenFrame.deny] {

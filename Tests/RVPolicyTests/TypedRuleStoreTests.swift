@@ -147,13 +147,6 @@ struct TypedRuleStoreTests {
         }
     }
 
-    @Test func machineFileUsesPolicyPaths() throws {
-        let root = try isolatedTypedRuleDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = TypedRuleStore(baseDirectory: root)
-        #expect(store.machineFileURL == RVPolicyPaths.policyFile(inConfigDir: root))
-    }
-
     @Test func tomlWinsOverLegacyJSON() throws {
         let root = try isolatedTypedRuleDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

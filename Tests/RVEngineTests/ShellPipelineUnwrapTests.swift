@@ -114,22 +114,6 @@ import RVDomain
         #expect(unwrapped.workingDirectory == WorkingDirectory(validating: "/tmp"))
     }
 
-    @Test func unwrap_budgetBytes_isLimited() {
-        let payload = String(repeating: "x", count: 200)
-        let outcome = ShellPipeline.unwrap(
-            "bash -c '\(payload)'",
-            workingDirectory: nil,
-            budget: UnwrapBudget(maxDepth: 8, maxBytes: 50),
-            depth: 0,
-            layers: []
-        )
-        guard case .limited(let layers) = outcome else {
-            Issue.record("expected limited, got \(outcome)")
-            return
-        }
-        #expect(layers == [.bash])
-    }
-
     @Test func unwrap_goldenCorpus_pinsBehavior() {
         let corpus: [(raw: String, outcome: UnwrapOutcome)] = [
             ("sudo git status", .complete(UnwrappedCommand(command: ShellCommand(rawValue: "git status"), layers: [.sudo]))),

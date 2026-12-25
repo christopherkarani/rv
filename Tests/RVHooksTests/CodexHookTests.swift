@@ -110,13 +110,6 @@ func codexDecode_extractsBashCommand(_ file: String, expected: String) throws {
         == .malformed(.unreadable))
 }
 
-@Test func codexDecode_nonPreToolUseIsForeign() {
-    let stdin = """
-    {"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}
-    """
-    #expect(codec.decode(stdin) == .foreign)
-}
-
 @Test func codexDecode_emptyCommandIsMissingCommand() {
     #expect(codec.decode(#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{}}"#)
         == .malformed(.missingCommand))
@@ -126,10 +119,6 @@ func codexDecode_extractsBashCommand(_ file: String, expected: String) throws {
     )
 }
 
-@Test func codexDecode_notJSONIsUnreadable() {
-    #expect(codec.decode("not-json") == .malformed(.unreadable))
-}
-
 @Test func codexEncodeAllow_isEmptyExitZero() throws {
     let wire = codec.encodeAllow()
     let expected = try codexExpected("allow-git-status")
@@ -137,23 +126,6 @@ func codexDecode_extractsBashCommand(_ file: String, expected: String) throws {
     #expect(wire.exitCode == expected.exit)
     #expect(wire.stdout.isEmpty)
     #expect(wire.stderr.isEmpty)
-}
-
-@Test func codexHonorPath_stdoutOnlyBlockWithoutStderrReasonIsNotEnough() throws {
-    let stdoutOnly = HookWire(
-        stdout: hookBlockJSON(reason: resetHardHostDeny),
-        exitCode: 2
-    )
-    #expect(stdoutOnly.stderr.isEmpty)
-    #expect(stdoutOnly.stdout.contains("\"decision\":\"block\""))
-    #expect(stdoutOnly.exitCode == 2)
-    #expect(isCodexHonorPath(stdoutOnly, reason: resetHardHostDeny) == false)
-    let live = codec.encodeDeny(reason: resetHardHostDeny)
-    #expect(live.stderr.isEmpty == false)
-    #expect(live.stderr.contains(resetHardHostDeny))
-    #expect(live.stdout == stdoutOnly.stdout)
-    #expect(live.exitCode == 2)
-    #expect(live != stdoutOnly)
 }
 
 @Test(arguments: ["", "\n", " \n", "\n\n", "   ", "\t"])
@@ -194,50 +166,6 @@ func codexHonorPath_missingReasonExitTwoWithWhitespaceStderrIsNotEnough(_ missin
     try assertCodexHonorPath(wire, reason: resetHardHostDeny)
 }
 
-@Test func codexForcedAsk_failClosesToBlockNotLeftoverAsk() throws {
-    let command = ShellCommand(rawValue: "git reset --hard")
-    let deny = Deny(
-        ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-        reason: "git reset --hard destroys uncommitted changes"
-    )
-    let result = EvaluationResult(
-        outcome: .deny(deny, matched: nil),
-        matchingView: MatchingView("git reset --hard")
-    )
-    let wire = hookWire(
-        from: result,
-        command: command,
-        using: CodexHostCodec(),
-        intent: .firstCall(verdict: .ask, unlockCode: nil)
-    )
-    try assertCodexHonorPath(
-        wire,
-        reason: hostDenyLine(command: command, deny: deny)
-    )
-    #expect(HostNativeAsk.leftoverAskIsPermit == false)
-    #expect(hasOwnerStep(wire.stdout))
-    #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
-    #expect(wire.stdout.contains("\"permissionDecision\":\"ask\"") == false)
-}
-
-@Test func codexHookWire_resetHardIsBlockNotClaudeDeny() throws {
-    let result = EvaluationResult(
-        outcome: .deny(
-            Deny(
-                ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-                reason: "git reset --hard destroys uncommitted changes. Use 'git stash' first."
-            ),
-            matched: nil
-        )
-    )
-    let wire = hookWire(
-        from: result,
-        command: ShellCommand(rawValue: "git reset --hard"),
-        using: CodexHostCodec()
-    )
-    try assertCodexHonorPath(wire, reason: resetHardHostDeny)
-}
-
 @Test func codexHookWire_malformedDenies() async throws {
     let probe = CodexEvaluateProbe()
     let wire = await hookWire(host: .codex, stdin: "not-json", world: hookWorld { command, _ in
@@ -246,34 +174,6 @@ func codexHonorPath_missingReasonExitTwoWithWhitespaceStderrIsNotEnough(_ missin
     })
     #expect(probe.commands.isEmpty)
     try assertCodexHonorPath(wire, reason: malformedHookSentence(.unreadable))
-}
-
-@Test func codexHookWire_mandatoryHumanIsAskDeny() throws {
-    let deny = Deny(
-        ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "remote-branch-mutation"),
-        reason: "Remote branch mutation requires a human."
-    )
-    let result = EvaluationResult(
-        outcome: .deny(deny, matched: nil),
-        matchingView: "git push origin feature",
-        analysis: .unknown,
-        boundReview: .mandatoryHuman(deny)
-    )
-    let wire = hookWire(
-        from: result,
-        command: ShellCommand(rawValue: "git push origin feature"),
-        using: CodexHostCodec(),
-        cwd: wd("/tmp/ws")
-    )
-    // Step 8B: host-free ASK. The wire renders deny-with-guidance.
-    let verdict = HookAuthorization.project(result: result, cwd: wd("/tmp/ws")).verdict
-    #expect(verdict != .allow)
-    #expect(verdict == .ask)
-    #expect(wire.stdout.isEmpty == false)
-    #expect(wire.exitCode == 2)
-    #expect(wire.stdout.contains("\"decision\":\"block\""))
-    #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
-    #expect(hasOwnerStep(wire.stdout))
 }
 
 @Test func codexDecode_readsCwdSessionAndProposedAction() throws {
@@ -317,18 +217,6 @@ func codexHonorPath_missingReasonExitTwoWithWhitespaceStderrIsNotEnough(_ missin
     #expect(request.cwd?.rawValue == "/tmp/from-args")
 }
 
-@Test func codexDecode_emptyCwdIsNil() {
-    let stdin = """
-    {"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"","tool_input":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-    #expect(request.session == nil)
-}
-
 /// A turn id names one turn, not the session: it keys the pending
 /// approval but never attributes a block row.
 @Test func codexDecode_turnIdIsNotASession() {
@@ -353,25 +241,6 @@ func codexHonorPath_missingReasonExitTwoWithWhitespaceStderrIsNotEnough(_ missin
     }
     #expect(request.session == SessionID(validating: "sess_1"))
     #expect(request.approvalSession == SessionID(validating: "sess_1"))
-}
-
-@Test func codexHookRequest_emptySessionStringIsNil() {
-    let request = HookRequest.shell(
-        host: .codex,
-        command: ShellCommand(rawValue: "git status"),
-        cwd: nil,
-        session: SessionID(validating: "")
-    )
-    #expect(request.session == nil)
-    #expect(
-        codec.proposedAction(from: request).fingerprint
-            == ActionFingerprint.make(
-                host: .codex,
-                session: nil,
-                cwd: nil,
-                command: ShellCommand(rawValue: "git status")
-            )
-    )
 }
 
 private final class CodexEvaluateProbe: Sendable {

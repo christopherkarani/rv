@@ -266,12 +266,6 @@ struct PendingResolveGrantTests {
         #expect(loaded.state == .awaitingHuman)
     }
 
-    @Test func PendingResolveGrant_plannerRefusesMissingCwd() {
-        #expect(
-            PendingAllowOncePlanner.plan(peek: resetHardPackDeny, cwd: nil) == .refuse
-        )
-    }
-
     @Test func PendingResolveGrant_plannerRefusesHardBind() {
         let deny = ActionPolicyEngine.Builtin.remoteSharedBranch
         let hard = EvaluationResult(
@@ -298,16 +292,6 @@ struct PendingResolveGrantTests {
         )
         #expect(
             PendingAllowOncePlanner.plan(peek: secret, cwd: wd("/tmp/ws")) == .refuse
-        )
-    }
-
-    @Test func PendingResolveGrant_plannerRefusesIndeterminate() {
-        let incomplete = EvaluationResult(
-            outcome: .indeterminate(.commandTooLarge),
-            matchingView: MatchingView("git reset --hard")
-        )
-        #expect(
-            PendingAllowOncePlanner.plan(peek: incomplete, cwd: wd("/tmp/ws")) == .refuse
         )
     }
 

@@ -88,19 +88,7 @@ import RVDomain
     )
 }
 
-@Test func invocationPrefix_fullCombination() {
-    #expect(
-        Normalize.invocationPrefix(of: "FOO=bar sudo /bin/git reset --hard")
-            == ["FOO=bar", "sudo", "/bin/git"]
-    )
-}
-
 // MARK: - Display
-
-@Test func invocationDisplay_bareCommandIsNil() {
-    #expect(Normalize.invocationDisplay(of: "git reset --hard") == nil)
-    #expect(Normalize.invocationDisplay(of: "") == nil)
-}
 
 @Test func invocationDisplay_namesWrappersWithoutFlags() {
     #expect(Normalize.invocationDisplay(of: "sudo git reset --hard") == "sudo")

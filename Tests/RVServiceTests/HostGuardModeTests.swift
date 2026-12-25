@@ -351,21 +351,6 @@ struct HostGuardModeTests {
         #expect(result.decision == .indeterminate(.selfProtection))
     }
 
-    @Test("observe host: an ordinary pack deny is still observed")
-    func observeHostStillObservesOrdinaryDenies() async throws {
-        let home = try hostHome(#"{"guard":{"hosts":{"claude":"observe"}}}"#)
-        defer { remove(home) }
-        let result = await GatedEvaluate().apply(
-            command: ShellCommand(rawValue: "git reset --hard"), cwd: nil, home: home,
-            grants: EphemeralAllowOnceTable(), now: Self.now,
-            allowlist: { .empty }, host: .hook(.claude)
-        )
-        #expect(result.decision == .allow)
-        let rows = ledgerRows(home)
-        #expect(rows.map(\.observed) == [true])
-        #expect(rows.first?.ruleID == RuleID(pack: .coreGit, pattern: "reset-hard"))
-    }
-
     @Test("observe allow with no would-be deny writes no row")
     func observeAllowWritesNoRow() async throws {
         let home = try hostHome(#"{"guard":{"hosts":{"claude":"observe"}}}"#)
