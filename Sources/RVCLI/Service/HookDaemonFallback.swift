@@ -56,8 +56,8 @@ enum HookDaemonFailure: Sendable, Equatable, CaseIterable {
 }
 
 /// Swift twin of `Sources/rv-c/hook_fallback.c` for daemon-unavailable
-/// hooks. Deny reuses each host codec's deny wire; only Claude and Cursor
-/// have a native ask, every other host falls back to its deny.
+/// hooks. Deny reuses each host codec's deny wire; a host whose codec has
+/// no native ask falls back to its deny.
 enum HookDaemonFallback {
     /// The stop's rule id (`rv.hook/<class>`); the C client prints the same.
     static func rule(for failure: HookDaemonFailure) -> String {
@@ -157,7 +157,7 @@ enum HookDaemonFallback {
     static func notesMiss(host: HookHost, failure: HookDaemonFailure, mode: HookWhenDown, ownerObserves: Bool) -> Bool {
         guard failure == .unreachable else { return true }
         if ownerObserves { return false }
-        return mode != .ask || (host != .claude && host != .cursor)
+        return mode != .ask || ask(host: host, message: "") == nil
     }
 
     /// The stop's rule id without its `rv.hook/` prefix is the note's reason

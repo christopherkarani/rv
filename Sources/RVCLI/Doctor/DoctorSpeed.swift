@@ -140,8 +140,10 @@ struct RvdInstanceProbe {
 
     /// Stops `pids` (SIGTERM, then SIGKILL after `grace`), each re-checked
     /// as an rvd of this user first, then removes `socket` if still stale.
-    /// Returns the pids still running.
-    func cleanup(stop pids: [Int32], socket: String?, grace: Duration = .seconds(1)) -> [Int32] {
+    /// Returns the pids still running, and whether this removed the socket.
+    func cleanup(
+        stop pids: [Int32], socket: String?, grace: Duration = .seconds(1)
+    ) -> (left: [Int32], removedSocket: Bool) {
         var left: [Int32] = []
         for pid in pids where isRvd(pid) {
             _ = signal(pid, SIGTERM)
@@ -153,8 +155,7 @@ struct RvdInstanceProbe {
             }
             if isRvd(pid) { left.append(pid) }
         }
-        if let socket { _ = removeStaleSocket(socket) }
-        return left
+        return (left, socket.map(removeStaleSocket) ?? false)
     }
 
     static func live(home: String) -> RvdInstanceProbe {

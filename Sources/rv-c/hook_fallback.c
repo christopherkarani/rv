@@ -347,6 +347,12 @@ int rv_hook_reply_stops(const char *stdout_bytes, size_t len, int exit_code) {
         || has_bytes(stdout_bytes, len, "\"continue\":false");
 }
 
+/* The hosts render_ask has a prompt for. */
+static int has_native_ask(const char *host) {
+    return strcmp(host, "claude") == 0 || strcmp(host, "cursor") == 0
+        || strcmp(host, "pi") == 0 || strcmp(host, "opencode") == 0;
+}
+
 int rv_hook_fallback_notes_miss(const char *host, enum RvHookFailure failure, enum RvWhenDown mode) {
     if (host == NULL || failure == RV_HOOK_FAIL_INPUT) {
         return 0;
@@ -354,7 +360,7 @@ int rv_hook_fallback_notes_miss(const char *host, enum RvHookFailure failure, en
     /* Same branches as rv_hook_fallback_render_for. */
     if (failure == RV_HOOK_FAIL_UNREACHABLE
         && (mode == RV_WHEN_DOWN_OBSERVE
-            || (mode == RV_WHEN_DOWN_ASK && (strcmp(host, "claude") == 0 || strcmp(host, "cursor") == 0)))) {
+            || (mode == RV_WHEN_DOWN_ASK && has_native_ask(host)))) {
         return 0;
     }
     return 1;
