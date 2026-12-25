@@ -118,14 +118,13 @@ def first_run(proof):
         "pwd; id -un; cat /proc/sys/kernel/random/boot_id; cat src/a src/b; ls -A; cat .env;"
         " echo six > src/a; rm src/b; mkdir new; echo n > new/n; echo err >&2; exit 7")
     lines = ended.out.splitlines()
-    expect((ended.code, lines[:2]), (7, [str(proof.project), "rv"]), ended.err)
+    # Only what the command said; a command has one terminal for both its outputs.
+    expect((ended.code, lines[:2], lines[-1]), (7, [str(proof.project), "rv"], "err"), ended.err)
     expect(lines[2] != Path("/proc/sys/kernel/random/boot_id").read_text().strip(), True, "the kernel is this host's")
     expect(lines[3:5], ["one", "two"])
     expect(("pipe" in lines, KEY in ended.out, "API_KEY=" in ended.out), (False, False, True), ended.out)
-    errors = ended.err.splitlines()
-    expect("err" in errors, True, ended.err)
-    notices = [line for line in errors if "masked 1 key" in line or '"pipe"' in line]
-    expect(len(notices), 2, ended.err)
+    said = [line for line in ended.err.splitlines() if "masked 1 key" in line or '"pipe"' in line or "first start" in line]
+    expect(len(said), 3, ended.err)
     # The project is as it was until the box closes.
     after = os.stat(proof.project / "src/a")
     expect((proof.text("src/a"), proof.text("src/b"), proof.text("new/n")), ("one\n", "two\n", None))

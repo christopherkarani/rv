@@ -44,13 +44,14 @@ extension WorkspaceCommandRun {
         resourceProfileID: String? = nil,
         microVM: MicroVMLaunchOptions? = nil,
         timeoutSeconds: UInt64? = nil,
+        onStartNote: ((String) -> Void)? = nil,
         onLaunched: () -> Void = {}
     ) throws {
         var unfiltered: ClaudeResumeHint?
         try runInteractive(
             project: project, executable: executable, arguments: arguments, hook: hook, rows: rows,
             columns: columns, resourceProfileID: resourceProfileID, microVM: microVM,
-            timeoutSeconds: timeoutSeconds, resumeHint: &unfiltered, onLaunched: onLaunched)
+            timeoutSeconds: timeoutSeconds, resumeHint: &unfiltered, onStartNote: onStartNote, onLaunched: onLaunched)
     }
 
     /// As above; a set `resumeHint` keeps Claude's own resume lines off the

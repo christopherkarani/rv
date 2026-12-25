@@ -19,6 +19,18 @@ enum WorkspaceMicroVM {
     private static let onLinux = true
     #endif
 
+    /// Says the box helper's own lines before the command starts. They are
+    /// no part of the command's output, which may go to a file or a program.
+    /// In a raw terminal a line has to say that it starts at the left.
+    static func notes(of options: MicroVMLaunchOptions?) -> ((String) -> Void)? {
+        options.map { _ in say }
+    }
+
+    private static func say(_ note: String) {
+        let end = isatty(STDERR_FILENO) == 1 ? "\r\n" : "\n"
+        FileHandle.standardError.write(Data(("rv-microvm: " + DisplayedText.field(note) + end).utf8))
+    }
+
     /// Nil on a Mac without either flag: the command runs in the cage. On
     /// Linux every command runs in the project's box, from rv's own image.
     static func options(

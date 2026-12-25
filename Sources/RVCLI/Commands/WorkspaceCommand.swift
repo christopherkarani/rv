@@ -658,7 +658,7 @@ enum WorkspaceCommandRun {
             columns: columns,
             resourceProfileID: resourceProfileID,
             microVM: microVM,
-            timeoutSeconds: timeoutSeconds
+            timeoutSeconds: timeoutSeconds, onStartNote: WorkspaceMicroVM.notes(of: microVM)
         )
     }
 
