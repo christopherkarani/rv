@@ -197,7 +197,9 @@ def stand_ins(proof):
         try:
             # The first start makes the project's profile.
             ended = proof.rv("codex", "--", "--version")
-            expect((ended.code, "OPENAI_API_KEY" in ended.err), (0, True), ended.out + ended.err)
+            # A quick start only counts the keys: this one, and the project's.
+            said = "OPENAI_API_KEY" in ended.err or re.search(r"✓ Ready .* · 2 keys", ended.err)
+            expect((ended.code, bool(said)), (0, True), ended.out + ended.err)
             [profile] = json.loads((proof.config / "runtime-resources.json").read_text())["profiles"]
             ended = proof.rv(
                 "box", "--profile", profile["id"], "--", "/bin/sh", "-c",
