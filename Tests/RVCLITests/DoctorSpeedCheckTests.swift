@@ -105,7 +105,7 @@ struct DoctorSpeedCheckTests {
             self.ignoresTerm = ignoresTerm
         }
 
-        func probe(socket: RvdInstanceProbe.Socket) -> RvdInstanceProbe {
+        func probe(socket: RvdInstanceProbe.Socket, removes: Bool = true) -> RvdInstanceProbe {
             RvdInstanceProbe(
                 pids: { self.running.withLock { Array($0).sorted() } },
                 socket: { socket },
@@ -119,7 +119,7 @@ struct DoctorSpeedCheckTests {
                 },
                 removeStaleSocket: { path in
                     self.removed.withLock { $0.append(path) }
-                    return true
+                    return removes
                 })
         }
     }
@@ -131,7 +131,8 @@ struct DoctorSpeedCheckTests {
         #expect(instances == DoctorRvdInstances(pids: [412, 977], servingPid: 412))
         #expect(instances?.toStop == [977])
         let left = probe.cleanup(stop: [977], socket: nil, grace: .milliseconds(50))
-        #expect(left.isEmpty)
+        #expect(left.left.isEmpty)
+        #expect(left.removedSocket == false)
         #expect(processes.signals.withLock { $0 } == ["TERM 977"])
         #expect(processes.running.withLock { $0 } == [412])
     }
@@ -260,6 +261,21 @@ struct DoctorSpeedCheckTests {
         #expect(processes.running.withLock { $0 } == [412])
     }
 
+    /// The tick is for a socket that went. One a new rvd took meanwhile
+    /// says nothing; one still stale says how to remove it.
+    @Test func aSocketThatStayedIsNeverATick() async {
+        let path = "/run/user/1/rv/evaluate.sock"
+        for (socket, says) in [(RvdInstanceProbe.Socket.stale(path: path), true), (.serving(pid: 412), false)] {
+            var fix = Self.fix(
+                timing: DoctorSpeedTiming(answeredMs: [9], sent: 1), sampled: Recorder(), processes: FakeProcesses([412]))
+            fix.instances = FakeProcesses([412]).probe(socket: socket, removes: false)
+            let lines = await fix.perform(.cleanup(stop: [], socket: path), ink: Ink(colorOffPalette))
+            #expect(lines.contains { $0.contains("Removed the stale socket") } == false)
+            #expect(lines.contains { $0.contains("The stale socket is still there") } == says)
+            #expect(lines.contains { $0.contains("rm ") && $0.contains(path) } == says)
+        }
+    }
+
     // MARK: Hook stops leave a note (Swift fallback)
 
     @Test func aStopTheDaemonCausedIsNotedWithoutTheCommand() async throws {
@@ -283,6 +299,14 @@ struct DoctorSpeedCheckTests {
             #expect(HookDaemonFallback.notesMiss(host: host, failure: .unreachable, mode: .ask, ownerObserves: false) == false)
         }
         #expect(HookDaemonFallback.notesMiss(host: .codex, failure: .unreachable, mode: .ask, ownerObserves: false))
+        // Every host that got its own prompt, not only Claude and Cursor.
+        for host in HookHost.allCases {
+            let asks = HookDaemonFallback.wire(host: host, failure: .unreachable, mode: .ask, owner: .unknown)
+                != HookDaemonFallback.wire(host: host, failure: .unreachable, mode: .stop, owner: .unknown)
+            #expect(HookDaemonFallback.notesMiss(host: host, failure: .unreachable, mode: .ask, ownerObserves: false) == !asks, "\(host)")
+        }
+        #expect(HookDaemonFallback.notesMiss(host: .pi, failure: .unreachable, mode: .ask, ownerObserves: false) == false)
+        #expect(HookDaemonFallback.notesMiss(host: .opencode, failure: .unreachable, mode: .ask, ownerObserves: false) == false)
         for failure in HookDaemonFailure.allCases where failure != .unreachable {
             #expect(HookDaemonFallback.notesMiss(host: .claude, failure: failure, mode: .ask, ownerObserves: true))
         }

@@ -1001,13 +1001,11 @@ public actor ServiceRuntime {
         // a door compiled before the request's packs were enabled.
         let request = ownerScoped(params.request)
         let world = readyWorld(wanted: WalkedPackIDs(ids: request.enabledPacks))
-        let result = await JudgeOffload.$judgeBudget.withValue(JudgeOffload.nonHookBudget) {
-            await world.peek(request, cwd: cwd)
+        let verdict = await JudgeOffload.$judgeBudget.withValue(JudgeOffload.nonHookBudget) {
+            await world.peekVerdict(request, cwd: cwd)
         }
-        let normalized = result.matchingView.rawValue
-        let stages = explainSteps(from: result).map {
-            ExplainStage(name: $0.id, elapsedMs: 0)
-        }
+        let result = verdict.result
+        let stages = explainSteps(from: result).map { ExplainStage(name: $0.id, elapsedMs: 0) }
         let suggestion: String?
         switch result.decision {
         case .deny:
@@ -1019,9 +1017,10 @@ public actor ServiceRuntime {
         }
         return ExplainReply(
             result: result,
-            normalized: normalized,
+            normalized: result.matchingView.rawValue,
             suggestion: suggestion,
-            stages: stages
+            stages: stages,
+            wouldBe: verdict.observeOverrode ? verdict.wouldBe?.result : nil
         )
     }
 

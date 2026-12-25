@@ -552,7 +552,8 @@ struct ResidualLinuxEdgesTests {
                 )
             }
             let outcome = SetupRun.uninstall(setupEnv)
-            #expect(outcome.stderr.contains("unable to write claude hook") || outcome.exitCode == 0)
+            // Root writes through the folder's mode.
+            #expect(geteuid() == 0 || (outcome.exitCode != 0 && outcome.stderr.contains("nable to remove claude hook")))
         }
     }
 

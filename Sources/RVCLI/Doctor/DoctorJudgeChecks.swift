@@ -56,27 +56,62 @@ enum DoctorJudgeChecks {
             (configDirectory + "/cache/laya", false),
             (configDirectory + "/cache/laya/models", false),
         ]
-        let exposed = levels.compactMap { path, follow in exposure(path, follow: follow).map { "\(path) (\($0))" } }
+        var exposed: [String] = []
+        var fixes: [String] = []
+        for (path, follow) in levels {
+            guard let why = exposure(path, follow: follow) else { continue }
+            exposed.append("\(path) (\(why.words))")
+            let quoted = "'\(path)'"
+            switch why {
+            case .link, .notADirectory:
+                // rvd makes the level again, owner-only.
+                fixes.append(follow ? "mv \(quoted) '\(path).bak'" : "rm \(quoted)")
+            case .foreignOwner, .unreadable:
+                fixes.append("sudo chown -R \(NSUserName()) \(quoted) && chmod go-w \(quoted)")
+            case .writable:
+                fixes.append("chmod go-w \(quoted)")
+            }
+            // What is below a link or a file is not rv's cache.
+            if why == .link || why == .notADirectory { break }
+        }
         guard !exposed.isEmpty else { return nil }
         return DoctorProblem(
             id: "judge-cache-exposed", severity: .warn,
             summary: "writable by another account: \(exposed.joined(separator: "; ")); "
                 + "it could replace the judge's compiled model or crash history",
-            fix: "chown -R \(NSUserName()) '\(configDirectory)' && chmod go-w '\(configDirectory)' "
-                + "'\(configDirectory)/cache' '\(configDirectory)/cache/laya' '\(configDirectory)/cache/laya/models'")
+            fix: fixes.joined(separator: " && "))
+    }
+
+    /// Why a level is exposed; each needs its own repair.
+    enum Exposure: Equatable {
+        case link
+        case notADirectory
+        case foreignOwner(uid_t)
+        case writable(mode: UInt32)
+        case unreadable
+
+        var words: String {
+            switch self {
+            case .link: "a symlink"
+            case .notADirectory: "not a directory"
+            case .foreignOwner(let uid): "owned by uid \(uid)"
+            case .writable(let mode): "mode \(String(mode, radix: 8))"
+            case .unreadable: "unreadable"
+            }
+        }
     }
 
     /// Why `path` is exposed, or nil when it is missing or a directory of
     /// this user that no one else can write.
-    static func exposure(_ path: String, follow: Bool) -> String? {
+    static func exposure(_ path: String, follow: Bool) -> Exposure? {
         var info = stat()
         let found = follow ? stat(path, &info) : lstat(path, &info)
-        guard found == 0 else { return errno == ENOENT ? nil : "unreadable" }
-        if info.st_mode & S_IFMT == S_IFLNK { return "a symlink" }
-        guard info.st_mode & S_IFMT == S_IFDIR else { return "not a directory" }
-        guard info.st_uid == geteuid() else { return "owned by uid \(info.st_uid)" }
+        guard found == 0 else { return errno == ENOENT ? nil : .unreadable }
+        if info.st_mode & S_IFMT == S_IFLNK { return .link }
+        guard info.st_mode & S_IFMT == S_IFDIR else { return .notADirectory }
+        guard info.st_uid == geteuid() else { return .foreignOwner(info.st_uid) }
         let mode = info.st_mode & 0o777
-        guard mode & 0o022 == 0 else { return "mode \(String(mode, radix: 8))" }
+        guard mode & 0o022 == 0 else { return .writable(mode: UInt32(mode)) }
         return nil
     }
 

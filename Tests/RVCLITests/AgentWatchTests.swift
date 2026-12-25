@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import RVDomain
+import RVPresentation
 @testable import RVCLI
 
 @Suite struct AgentWatchTests {
@@ -116,6 +117,25 @@ import RVDomain
             #expect(outcome.stdout.isEmpty && outcome.stderr.isEmpty)
             #expect(FileManager.default.fileExists(atPath: layout.piExtension) == false)
             #expect(AgentWatch.Note.read(layout: layout, files: files())?.problem != nil)
+            // Doctor shows it: nothing else does.
+            let shown = try #require(DoctorRun.agentWatchProblem(paths: layout, fileManager: .default))
+            #expect(shown.id == "agent-watch" && shown.severity == .warn && shown.fix == "rv setup")
+            #expect(shown.summary == "rvd wasn't answering, so a new agent waits for rv setup")
+        }
+    }
+
+    /// A problem that is over goes: nothing waits any more, or the person
+    /// ran setup.
+    @Test func aProblemThatIsOverIsForgotten() throws {
+        try withTempHome { home, layout, launchctl in
+            var environment = env(home: home, launchctl: launchctl)
+            environment.watchesAgents = true
+            for run in [{ _ = SetupRun.background($0) }, { _ = SetupRun.setup($0) }] as [(SetupEnvironment) -> Void] {
+                AgentWatch.Note.record(changes: ["Now guarding Pi"], problem: "it broke", layout: layout, files: files())
+                run(environment)
+                #expect(DoctorRun.agentWatchProblem(paths: layout, fileManager: .default) == nil)
+                #expect(AgentWatch.Note.take(layout: layout, files: files()).isEmpty == false, "what changed is still to be shown")
+            }
         }
     }
 
