@@ -21,18 +21,23 @@ struct EgressRelay: ~Copyable {
     let admitOutbound: (@Sendable (Int) -> Bool)?
     /// Read at least once a second; false ends both directions.
     let isServing: @Sendable () -> Bool
+    let startThread: EgressThread.Starter
 
-    /// Blocks until both directions have ended.
+    /// Blocks until both directions have ended. Carries nothing when the
+    /// second direction gets no thread: the caller closes both sockets.
     consuming func run() {
         let activity = EgressRelayActivity()
         let inbound = Direction(source: upstream, destination: client, admit: nil, activity: activity, isServing: isServing)
         let outbound = Direction(
             source: client, destination: upstream, admit: admitOutbound, activity: activity, isServing: isServing)
         let inboundEnded = DispatchSemaphore(value: 0)
-        Thread.startEgress {
+        // Darwin's `send` blocks despite MSG_DONTWAIT unless the socket itself does not.
+        for socket in [client, upstream] { _ = fcntl(socket, F_SETFL, fcntl(socket, F_GETFL) | O_NONBLOCK) }
+        let started = startThread {
             inbound.copy()
             inboundEnded.signal()
         }
+        guard started else { return }
         outbound.copy()
         inboundEnded.wait()
     }

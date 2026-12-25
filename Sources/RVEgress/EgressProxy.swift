@@ -496,12 +496,16 @@ public final class EgressProxy: @unchecked Sendable {
             close(fd)
             return .failure(.addressFailed(errno: savedErrno))
         }
+        starts += 1
+        let started = starts
+        // The loop's first `isRunning` waits for `lock`, so it sees what is set below.
+        guard connections.startThread({ [weak self] in self?.acceptLoop(listen: fd, started: started) }) else {
+            close(fd)
+            return .failure(.threadFailed)
+        }
         listenFD = fd
         boundPort = bound
         running = true
-        starts += 1
-        let started = starts
-        Thread.startEgress { [weak self] in self?.acceptLoop(listen: fd, started: started) }
         return .success(bound)
     }
 
@@ -568,17 +572,17 @@ public final class EgressProxy: @unchecked Sendable {
                 continue
             }
             let slot = connections.take()
-            guard slot != .none else {
-                // A flood. Answered from here, so nothing may block: the
-                // request is not read, and the refusal is not recorded.
+            let served = slot != .none && connections.startThread { [self] in
+                serve(client: fd, overLimit: slot == .refusal)
+                connections.give(slot)
+            }
+            if served == false {
+                // A flood, or no thread to serve it on. Answered from here, so nothing
+                // may block: the request is not read, and the refusal is not recorded.
+                connections.give(slot)
                 let response = EgressDenialResponse(reason: .tooManyConnections, host: "", port: 0)
                 EgressProxy.writeAll(fd, bytes: response.bytes)
                 EgressProxy.closeAfterRefusal(fd)
-                continue
-            }
-            Thread.startEgress { [self] in
-                serve(client: fd, overLimit: slot == .refusal)
-                connections.give(slot)
             }
         }
     }
@@ -918,10 +922,7 @@ public final class EgressProxy: @unchecked Sendable {
         var scratch = [UInt8](repeating: 0, count: 4096)
         var drained = 0
         while drained < 65_536 {
-            let count = scratch.withUnsafeMutableBytes { pointer -> Int in
-                guard let base = pointer.baseAddress else { return -1 }
-                return recv(fd, base, pointer.count, Int32(MSG_DONTWAIT))
-            }
+            let count = recv(fd, &scratch, scratch.count, Int32(MSG_DONTWAIT))
             if count <= 0 { break }
             drained += count
         }
@@ -1065,7 +1066,9 @@ public final class EgressProxy: @unchecked Sendable {
 
     /// `outbound` sees each chunk headed upstream before it is written; false closes the relay.
     private func relay(client: Int32, upstream: Int32, outbound: (@Sendable (Int) -> Bool)? = nil) {
-        EgressRelay(client: client, upstream: upstream, admitOutbound: outbound, isServing: isRunning).run()
+        EgressRelay(
+            client: client, upstream: upstream, admitOutbound: outbound, isServing: isRunning,
+            startThread: connections.startThread).run()
         shutdown(client, Int32(SHUT_RDWR))
         shutdown(upstream, Int32(SHUT_RDWR))
         close(client)
@@ -1089,15 +1092,9 @@ public final class EgressProxy: @unchecked Sendable {
         let deadline = Date().addingTimeInterval(headDeadline)
         while bytes.count < maximumBytes {
             guard Date() < deadline else { return .failure }
-            var readError: Int32 = 0
-            let count = buffer.withUnsafeMutableBytes { pointer -> Int in
-                guard let base = pointer.baseAddress else { return -1 }
-                let received = recv(fd, base, pointer.count, 0)
-                if received < 0 { readError = errno }
-                return received
-            }
+            let count = recv(fd, &buffer, buffer.count, 0)
             if count < 0 {
-                if readError == EINTR { continue }
+                if errno == EINTR { continue }
                 return .failure
             }
             if count == 0 { return .failure }
@@ -1175,54 +1172,6 @@ public final class EgressProxy: @unchecked Sendable {
 
     static func dial(host: String, port: Int, external: Bool) -> DialOutcome {
         dial(host: host, port: port, external: external, resolve: boundedResolver(budget: .processCeiling))
-    }
-
-    /// Longest the proxy waits for one name to resolve. `getaddrinfo` has no
-    /// timeout of its own; past this the request is denied `dns-failed`.
-    static let resolveTimeout: DispatchTimeInterval = .seconds(10)
-
-    /// Production resolver: `getaddrinfo` under `resolveTimeout` and
-    /// `budget` (a proxy's own budget, which also draws on the process
-    /// ceiling).
-    static func boundedResolver(
-        budget: EgressResolverBudget
-    ) -> @Sendable (String, Int) -> [EgressDialCandidate] {
-        { host, port in
-            resolveWithDeadline(
-                host: host, port: port, timeout: resolveTimeout, budget: budget, resolve: resolveDialCandidates
-            )
-        }
-    }
-
-    /// Runs `resolve` off the calling thread and waits at most `timeout`,
-    /// first for a budget slot and then for the answer.
-    /// Fails closed with an empty answer (which `dial` records as
-    /// `dns-failed`) when no slot frees in time or the lookup is late. A late
-    /// lookup keeps its budget slot until it returns, so a resolver that
-    /// hangs every query cannot pile up unbounded blocked threads; its
-    /// answer is dropped, never dialed. While the deadline runs a lookup
-    /// costs two threads (this caller waiting, a worker in `getaddrinfo`);
-    /// past it only the worker stays blocked, bounded by the budget.
-    static func resolveWithDeadline(
-        host: String,
-        port: Int,
-        timeout: DispatchTimeInterval,
-        budget: EgressResolverBudget,
-        resolve: @escaping @Sendable (String, Int) -> [EgressDialCandidate]
-    ) -> [EgressDialCandidate] {
-        let deadline = DispatchTime.now() + timeout
-        guard budget.acquire(until: deadline) else { return [] }
-        let answer = Mutex<[EgressDialCandidate]?>(nil)
-        let done = DispatchSemaphore(value: 0)
-        // Not on GCD's pool: a few slow lookups there would hold up every other one.
-        Thread.startEgress {
-            let candidates = resolve(host, port)
-            answer.withLock { $0 = candidates }
-            budget.release()
-            done.signal()
-        }
-        guard done.wait(timeout: deadline) == .success else { return [] }
-        return answer.withLock { $0 } ?? []
     }
 
     /// Dial one relay upstream. `external == false` replaces the
@@ -1483,12 +1432,13 @@ public final class EgressProxy: @unchecked Sendable {
 
     /// Reads exactly one TLS record (the ClientHello) from a just-established
     /// CONNECT client, starting from bytes already read past the headers.
-    /// The client's 10-second socket timeout bounds the wait. Nil on EOF,
-    /// error, a non-handshake first byte, or an oversized record.
+    /// `headDeadline` bounds the wait, as for the head. Nil on EOF, error, a
+    /// non-handshake first byte, or an oversized record.
     static func readClientHello(client: Int32, initial: [UInt8]) -> [UInt8]? {
         var bytes = initial
         var chunk = [UInt8](repeating: 0, count: 8192)
-        while true {
+        let deadline = Date().addingTimeInterval(headDeadline)
+        while Date() < deadline {
             if bytes.count >= 5 {
                 guard bytes[0] == 0x16 else { return nil }
                 let length = Int(bytes[3]) << 8 | Int(bytes[4])
@@ -1496,14 +1446,12 @@ public final class EgressProxy: @unchecked Sendable {
                 if bytes.count >= 5 + length { return bytes }
             }
             guard bytes.count <= 16_389 else { return nil }
-            let count = chunk.withUnsafeMutableBytes { pointer -> Int in
-                guard let base = pointer.baseAddress else { return -1 }
-                return recv(client, base, pointer.count, 0)
-            }
+            let count = recv(client, &chunk, chunk.count, 0)
             if count < 0, errno == EINTR { continue }
             guard count > 0 else { return nil }
             bytes += chunk[..<count]
         }
+        return nil
     }
 
     @discardableResult

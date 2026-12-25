@@ -196,6 +196,46 @@ import Testing
     // MARK: Lookups
 
     /// A burst past the lookup budget waits its turn instead of failing.
+    // MARK: No thread to be had
+
+    /// Threads run out one step later each time: accepting, serving, relaying.
+    /// The connection ends and its slot and sockets come back.
+    @Test(arguments: [1, 2]) func aConnectionThatGetsNoThreadIsClosedAndFreed(threads: Int) throws {
+        let upstream = try TestUpstream { $0.echo() }
+        let left = Mutex(threads)
+        let slots = EgressConnectionSlots(limit: 4) { work in
+            left.withLock { $0 -= 1; return $0 >= 0 } && EgressThread.start(work)
+        }
+        let proxy = Self.proxy(slots: slots)
+        let port = try proxy.start().get()
+        defer { proxy.stop() }
+        let client = try TestSocket.connect(port: port)
+        client.send("CONNECT 127.0.0.1:\(upstream.port) HTTP/1.1\r\n\r\n")
+        let answer = client.readToEnd()
+        #expect(answer.contains(threads == 1 ? "too-many-connections" : "HTTP/1.1 200"))
+        #expect(Self.settles(proxy))
+        left.withLock { $0 = 100 }
+        let next = try Self.tunnel(port: port, to: upstream)
+        next.send("ping")
+        #expect(next.read(4) == Array("ping".utf8))
+        next.end()
+    }
+
+    @Test func aProxyWithNoThreadToAcceptOnDoesNotStart() {
+        let proxy = Self.proxy(slots: EgressConnectionSlots(limit: 4) { _ in false })
+        #expect(proxy.start() == .failure(.threadFailed))
+        #expect(proxy.port == 0)
+    }
+
+    @Test func aLookupThatGetsNoThreadGivesItsSlotBack() {
+        let budget = EgressResolverBudget(limit: 1)
+        let answer = EgressProxy.resolveWithDeadline(
+            host: "a.example.com", port: 443, timeout: .seconds(5), budget: budget, startThread: { _ in false },
+            resolve: { _, _ in [] })
+        #expect(answer.isEmpty)
+        #expect(budget.acquire())
+    }
+
     @Test func aSpentLookupBudgetIsWaitedForInsideTheDeadline() {
         let budget = EgressResolverBudget(limit: 2, parent: EgressResolverBudget(limit: 1))
         let running = Mutex((now: 0, most: 0))

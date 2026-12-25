@@ -12,7 +12,7 @@ Sources/RVDomain/ShellSyntax/ShellSyntax+Parser.swift 837
 Sources/RVDomain/ShellSyntax/ShellSyntax+Words.swift 951
 Sources/RVEngine/NormalizeSegments.swift 866
 Sources/RVEngine/SecretPathGuard.swift 972
-Sources/RVEgress/EgressProxy.swift 1672
+Sources/RVEgress/EgressProxy.swift 1620
 Sources/RVIsolation/BoxVMBoot.swift 920
 Sources/RVIsolation/IsolationApply.swift 927
 Sources/RVIsolation/RuntimeAdmission.swift 1409

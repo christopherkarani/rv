@@ -7,29 +7,21 @@ import Dispatch
 import Foundation
 import Synchronization
 
-extension Thread {
-    /// Runs the proxy's blocking work on a thread of its own. GCD's pool adds
-    /// about one thread a second once its threads block, so work waiting on
-    /// sockets there stalls every other connection.
-    static func startEgress(_ work: @escaping @Sendable () -> Void) {
-        let thread = Thread(block: work)
-        thread.qualityOfService = .userInitiated
-        // macOS's own size for a second thread. Linux's 8 MB makes starting
-        // one several times dearer, as glibc can keep few of that size for reuse.
-        thread.stackSize = 512 * 1024
-        thread.start()
-    }
-}
-
 /// The hard cap on connections one proxy holds. Each costs up to two
 /// descriptors and two threads (three while a name resolves).
 final class EgressConnectionSlots: Sendable {
     static let maximumConnections = 256
     static let maximumRefusals = 16
 
+    /// Starts each connection's threads. Tests pass one that fails.
+    let startThread: EgressThread.Starter
     private let held: Mutex<EgressSlotCount>
 
-    init(limit: Int = EgressConnectionSlots.limit(openFiles: openFileLimit()), refusalLimit: Int = maximumRefusals) {
+    init(
+        limit: Int = EgressConnectionSlots.limit(openFiles: openFileLimit()), refusalLimit: Int = maximumRefusals,
+        startThread: @escaping EgressThread.Starter = EgressThread.start
+    ) {
+        self.startThread = startThread
         held = Mutex(EgressSlotCount(limit: limit, refusalLimit: refusalLimit))
     }
 
