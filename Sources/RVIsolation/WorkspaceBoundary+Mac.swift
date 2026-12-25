@@ -19,7 +19,7 @@ extension WorkspaceInodeBoundary {
         // Unmount directly first: arbitration-mediated unmounts wedge when
         // the daemon is unresponsive, and then every detach below fails
         // "Resource busy" while the mount leaks.
-        unmountDirect(workspacePath, onlySource: disk, clock: clock)
+        unmountDirect(workspacePath, onlySource: diskIdentifier, clock: clock)
         if clock.deadline != nil || blockingWorkIsCancelled() {
             return finishCancelledDetach(clock: clock)
         }
@@ -28,7 +28,7 @@ extension WorkspaceInodeBoundary {
                 return finishCancelledDetach(clock: clock)
             }
             let result = runTool(
-                ["/usr/bin/hdiutil", "detach", "-force", "-quiet", disk],
+                ["/usr/bin/hdiutil", "detach", "-force", "-quiet", diskIdentifier],
                 honorCancellation: false,
                 deadline: 8,
                 clock: clock
@@ -70,7 +70,7 @@ extension WorkspaceInodeBoundary {
         let plainCap = DiskImageCancelBudget.cancelledDetachHelpers().plainUnmount
         unmountDirect(
             workspacePath,
-            onlySource: disk,
+            onlySource: diskIdentifier,
             plainDeadline: min(plainCap, clock.remaining),
             forceDeadline: DiskImageCancelBudget.cancelledForceSlice(remaining: clock.remaining),
             clock: clock
@@ -85,7 +85,7 @@ extension WorkspaceInodeBoundary {
         let detachLeft = min(DiskImageCancelBudget.detachCap, clock.remaining)
         guard detachLeft > 0 else { return false }
         let result = runTool(
-            ["/usr/bin/hdiutil", "detach", "-force", "-quiet", disk],
+            ["/usr/bin/hdiutil", "detach", "-force", "-quiet", diskIdentifier],
             honorCancellation: false,
             deadline: detachLeft,
             clock: clock
