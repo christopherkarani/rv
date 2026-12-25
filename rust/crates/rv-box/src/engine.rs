@@ -70,8 +70,9 @@ pub struct Boot<'a> {
     /// Settings that the agent puts above those of a project: the file on this
     /// computer, and where the agent looks for it.
     pub above_projects: Option<(&'a Path, &'a str)>,
-    /// The browser's files, [`fetch::browser`], for a box that has one.
-    pub browser: Option<&'a Path>,
+    /// The browser's folder, [`fetch::browser`]. It may be empty until an
+    /// agent needs it.
+    pub browser: &'a Path,
     /// What the box may use.
     pub size: Size,
     /// The words for [`Boot::guard`] inside the box.
@@ -164,6 +165,8 @@ impl Engine {
             .arg(mount(boot.trusted_file, &format!("{TRUSTED_INSIDE}:ro")))
             .arg("--mount-file")
             .arg(mount(boot.guard, &format!("{GUARD_INSIDE}:ro")))
+            .arg("--mount-dir")
+            .arg(mount(boot.browser, &format!("{BROWSER_INSIDE}:ro")))
             .arg("--workdir")
             .arg(Path::new("/work").join(boot.start_in))
             .args(["--net-default", "deny"])
@@ -175,9 +178,6 @@ impl Engine {
             .env(PASSWORD_VARIABLE, proxy.password());
         if let Some((settings, inside)) = boot.above_projects {
             command.arg("--mount-file").arg(mount(settings, &format!("{inside}:ro")));
-        }
-        if let Some(browser) = boot.browser {
-            command.arg("--mount-dir").arg(mount(browser, &format!("{BROWSER_INSIDE}:ro")));
         }
         if !boot.on_terminal {
             command.arg("--stream");
@@ -355,7 +355,7 @@ mod tests {
             trusted_file: folder,
             guard: folder,
             above_projects: Some((folder, "/etc/agent/settings.json")),
-            browser: Some(folder),
+            browser: folder,
             size: Size { processors: 2, memory: 2048, disk: 8192 },
             words: words.iter().map(Into::into).collect(),
             on_terminal: true,

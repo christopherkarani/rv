@@ -40,18 +40,18 @@ impl World {
         Self { home, paths, project }
     }
 
-    fn work(&self, has_browser: bool) -> Work {
+    fn work(&self) -> Work {
         std::fs::create_dir_all(self.paths.root()).unwrap();
         let run = Run::begin(&self.paths).unwrap();
         let (copy, _) = ProjectCopy::make(&self.project, run.folder()).unwrap();
-        let record = Record { host: Host::Claude, started_at: Timestamp::now(), copy, has_browser };
+        let record = Record { host: Host::Claude, started_at: Timestamp::now(), copy };
         run.write(&record).unwrap();
         Work { run, browser: None }
     }
 
     /// The same with its browser.
     fn browses(&self) -> Work {
-        let mut work = self.work(true);
+        let mut work = self.work();
         let mut python = Command::new("python3");
         python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/browser.py"));
         let browser = rv_browser::Browser::signed_out(Logins::of(&self.project, &self.paths));
@@ -211,7 +211,7 @@ fn without_a_browser_it_says_what_to_do() {
     let look = || watch(None, &world.project, &world.paths, &|_| panic!("a window")).unwrap();
     std::fs::create_dir_all(world.paths.root()).unwrap();
     assert_eq!(look(), ExitCode::FAILURE);
-    let _work = world.work(false);
+    let _work = world.work();
     assert_eq!(look(), ExitCode::FAILURE);
     // Somebody else's box is not shown.
     let _browses = world.browses();

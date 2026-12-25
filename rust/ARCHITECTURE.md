@@ -90,19 +90,19 @@ that sit there. The Swift rv is 340,000 lines.
 | `rv-core` | The shared words: call, verdict, stop card, paths, config, errors, hiding credentials in text | serde, thiserror | 2,110 |
 | `rv-shell` | Shell text in, a list of commands out | brush-parser | 4,670 |
 | `rv-packs` | The commands to stop, one file per tool, from the tool's manual | rv-shell | 4,130 |
-| `rv-guard` | A call in, run or stop out | rv-packs | 5,660 |
-| `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 3,810 |
-| `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 7,310 |
+| `rv-guard` | A call in, run or stop out | rv-packs | 5,800 |
+| `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 3,970 |
+| `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 7,970 |
 | `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 4,730 |
 | `rv-known` | Finds the keys of known services in a text | the rules of MongoDB's Kingfisher, regex, aho-corasick | 210, and a table of 515 rules |
-| `rv-box` | Project copy, box, bringing work home | rv-known, microsandbox (`msb`), your own `git` | 10,730 |
-| `rv-browser` | The browser of a box: its tools, website sign-ins, the window to watch it | Chromium in the box, hyper, age | 2,110, and 1,540 of Python and page |
+| `rv-box` | Project copy, box, bringing work home | rv-known, microsandbox (`msb`), your own `git` | 10,790 |
+| `rv-browser` | The browser of a box: its tools, website sign-ins, the window to watch it | Chromium in the box, hyper, age | 2,120, and 1,540 of Python and page |
 | `rv-log` | One JSON line per decision | serde_json, jiff | 410 |
-| `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 5,770 |
-| `rv-cli` | The `rv` command and its screens | clap, anstream | 12,260 |
+| `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 5,800 |
+| `rv-cli` | The `rv` command and its screens | clap, anstream | 12,620 |
 | `rv-testkit` | Reads the Swift rv's corpora for the tests. Not shipped | serde_json | 270 |
 
-About 62,000 lines, and 14,000 more of tests.
+About 66,000 lines, and 14,000 more of tests.
 
 Who may use whom: `rv-core` uses nobody. `rv-shell` uses `rv-core`. `rv-packs`
 uses `rv-shell`. `rv-undo` uses `rv-core` and `rv-shell`, and `rv-guard` uses all
@@ -289,7 +289,9 @@ process end with the log written, took 1.7 ms.
      anew, and an edit that takes out much more than it adds.
 2. The keeper copies those things into `~/.rv2/undo/<id>/`. On APFS, Btrfs and
    XFS this is a clone, which takes no space and almost no time. Elsewhere it is
-   a real copy.
+   a real copy. On a Mac a folder is cloned whole, in one step (20,000 files in
+   0.6 s), and undo moves it back whole. One with something in it that stays out
+   of the copy, or that rv may not read, goes file by file.
 3. It may spend 10 seconds, 200,000 files or 512 MB on what a command names, and
    2 seconds on what a tool makes again and on a copy in case. After that it
    stops copying, records what is missing, and the command runs. So single files
@@ -412,7 +414,9 @@ a variable works in a box, where rv controls the certificates, and not under
    leaves, and only through rv. If rv is gone, connections fail.
 6. **The agent installs and signs in inside**, with its maker's installer and
    its own `/login`, once: one home per agent is kept for all boxes. rv never
-   reads the login, and the guard stops agents outside from reading it.
+   reads the login, and the guard stops agents outside from reading it. How
+   Claude looks (full screen, colours) is taken from this computer, until the
+   person chooses something else in a box.
 7. **The guard also runs inside**, as the static Linux build of rv, mounted
    read-only. A box protects your computer, but a lent GitHub key can still
    delete a repository, so the stop list still matters there. What it stopped is
@@ -827,8 +831,7 @@ against a server of our own, and not yet with a real one.
 
 An agent that builds a web page has to look at it. In a box it cannot use the
 browser of this computer, and should not: that one is signed in to everything.
-So a project with a `package.json` at its top gets a box with a browser of its
-own, and with 4 GB of memory instead of 2.
+So every box has a browser of its own, and its agent knows from the start.
 
 ```
  this computer                       │ the box
@@ -842,8 +845,10 @@ own, and with 4 GB of memory instead of 2.
 
 1. **Where it comes from.** Debian's Chromium with its libraries and fonts, 157
    MB, once for this computer. rv knows its hash. It is mounted read-only, so
-   the image stays that of Node.js. Without a connection the box starts without
-   it, and says so.
+   the image stays that of Node.js. rv gets it when an agent or a person first
+   uses it, so a box never waits for it: the folder is in the box from the
+   start, and gets filled. The agent's call waits up to 45 seconds and then
+   hears how much is here.
 2. **The service** is a Python program that rv starts in the box as `root`,
    with `msb exec`. It steers Chromium over a pipe. Only rv can talk to it, over
    its input and output: no program in the box finds a door to it. Chromium runs

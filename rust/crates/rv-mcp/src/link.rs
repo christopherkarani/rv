@@ -33,7 +33,7 @@ use crate::clean::clean;
 use crate::relay::Relay;
 use crate::trouble::{Trouble, tidy};
 use crate::vault::Lent;
-use crate::{How, Inside, Offer, Server, Vault, servers};
+use crate::{How, Inside, NotHere, Offer, Server, Vault, servers};
 
 /// `npx` may have to download the program first.
 const TO_START: Duration = Duration::from_secs(120);
@@ -53,7 +53,7 @@ pub struct Around {
     pub folder: PathBuf,
     /// Told when a program used one of rv's keys.
     pub on_use: OnUse,
-    /// For the apps in a box that has a browser.
+    /// For the apps in a box.
     pub inside: Option<Inside>,
 }
 
@@ -111,7 +111,8 @@ impl Link {
         no_greeting: bool,
     ) -> Result<Self, Trouble> {
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        let command = (inside(around)?.run)(&words);
+        let inside = browser_of(around).await?;
+        let command = (inside.run)(&words);
         let said = Said::default();
         let transport = said.start(command.into())?;
         let greeted = greet(relay, transport, no_greeting, TO_START).await;
@@ -124,7 +125,7 @@ impl Link {
         around: &Around,
         relay: Relay,
     ) -> Result<Self, Trouble> {
-        let browser = inside(around)?.browser.clone();
+        let browser = browser_of(around).await?.browser.clone();
         // It may still be starting.
         let stream = tokio::task::spawn_blocking(move || browser.connect(app.word())).await;
         let other = |why: &dyn std::fmt::Display| Trouble::Other(why.to_string());
@@ -321,9 +322,17 @@ impl Link {
     }
 }
 
-fn inside(around: &Around) -> Result<&Inside, Trouble> {
+/// What is in the box, once its browser is there.
+async fn browser_of(around: &Around) -> Result<&Inside, Trouble> {
     let none = || Trouble::Other("this box has no browser.".to_owned());
-    around.inside.as_ref().ok_or_else(none)
+    let inside = around.inside.as_ref().ok_or_else(none)?;
+    let waits = Arc::clone(&inside.waits);
+    let waited = tokio::task::spawn_blocking(move || waits()).await;
+    match waited.map_err(|why| Trouble::Other(why.to_string()))? {
+        Ok(()) => Ok(inside),
+        Err(NotHere::Yet(percent)) => Err(Trouble::Coming { percent }),
+        Err(NotHere::Failed(why)) => Err(Trouble::Other(format!("rv could not get it: {why}."))),
+    }
 }
 
 type Greeted = Result<RunningService<RoleClient, Relay>, ClientInitializeError>;

@@ -215,6 +215,12 @@ impl Browser {
         Ok(())
     }
 
+    /// Its files are on this computer now, and so in the box. The service
+    /// looks for them again.
+    pub fn has_come(&self) {
+        self.0.say(&json!({"do": "come"}));
+    }
+
     /// A connection for one agent, on which the browser is an MCP server.
     /// Waits until the service is there.
     ///

@@ -128,12 +128,11 @@ pub enum InBoxes {
     Not(Reach),
 }
 
-/// Where the boxes of `project` find a server. `has_browser` is whether they
-/// have one of their own.
+/// Where the boxes of `project` find a server.
 #[must_use]
-pub fn in_boxes(server: &Server, tools: &[Tool], project: &Path, has_browser: bool) -> InBoxes {
+pub fn in_boxes(server: &Server, tools: &[Tool], project: &Path) -> InBoxes {
     let is_kept_out = server.boxes.get(project) == Some(&false);
-    if has_browser && !is_kept_out && inside::words(server).is_some() {
+    if !is_kept_out && inside::words(server).is_some() {
         return InBoxes::Inside;
     }
     let reach = reach(server, tools);

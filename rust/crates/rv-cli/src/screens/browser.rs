@@ -16,7 +16,7 @@ use rv_box::terminal::{Interrupt, Terminal};
 use rv_browser::{Event, Logins, SOCKET, Said, Site, Watcher, Window};
 use rv_core::{Error, Paths, Result};
 
-use super::boxed::{INTERRUPTED, project};
+use super::boxed::{INTERRUPTED, get_for_a_person, project};
 use super::{keys::here, mcp::open_page};
 use crate::args::Browser;
 use crate::look::{self, Mark, Stage, Step, plain};
@@ -93,6 +93,8 @@ enum End {
     },
     Unshared,
     Refused(String),
+    /// Its files could not be had, and this is why.
+    NotHere(String),
     /// The box is gone, and its browser with it.
     Gone,
     Silent,
@@ -107,8 +109,8 @@ enum Happened {
 fn watch(site: Option<&Site>, project: &Path, paths: &Paths, opens: Opens<'_>) -> Result<ExitCode> {
     look::header("browser", &look::place(project, paths.home()));
     let boxes = boxes(project, paths)?;
-    let Some(one) = boxes.iter().find(|one| one.record.has_browser) else {
-        return Ok(no_browser(!boxes.is_empty(), site, paths));
+    let Some(one) = boxes.first() else {
+        return Ok(no_box(site, paths));
     };
     let agent = look::agent(one.record.host);
     let command = format!("rv {}", super::boxed::host_command(one.record.host));
@@ -118,7 +120,12 @@ fn watch(site: Option<&Site>, project: &Path, paths: &Paths, opens: Opens<'_>) -
     if let Some(terminal) = &terminal {
         terminal.hide_typing();
     }
-    let end = session(&one.folder, site, agent, &interrupt, opens);
+    let got = get_for_a_person(paths, &Stage::new(), &|| !interrupt.is_typed());
+    let end = match got {
+        None => Ok(End::Closed { is_typed: true }),
+        Some(Err(why)) => Ok(End::NotHere(why)),
+        Some(Ok(())) => session(&one.folder, site, agent, &interrupt, opens),
+    };
     if let Some(terminal) = &terminal {
         terminal.show_typing();
     }
@@ -152,6 +159,13 @@ fn watch(site: Option<&Site>, project: &Path, paths: &Paths, opens: Opens<'_>) -
             look::result(Mark::Stopped, &plain(&why), "");
             1
         }
+        (End::NotHere(why), site) => {
+            look::result(Mark::Stopped, "rv couldn't get the browser", &why);
+            let again =
+                site.map_or("rv browser".to_owned(), |site| format!("rv browser share {site}"));
+            look::next("Try again", &again);
+            1
+        }
         (End::Gone, _) => {
             look::result(Mark::Stopped, "The box stopped, and its browser with it", "");
             1
@@ -165,18 +179,10 @@ fn watch(site: Option<&Site>, project: &Path, paths: &Paths, opens: Opens<'_>) -
     Ok(ExitCode::from(code))
 }
 
-/// No box here has one. `has_box` is whether there is a box at all.
-fn no_browser(has_box: bool, site: Option<&Site>, paths: &Paths) -> ExitCode {
-    if has_box {
-        look::result(Mark::Stopped, "This box has no browser", "");
-        look::detail("A box gets one when its folder has a package.json at the top.");
-        look::next("Then start the agent again", "rv claude");
-        return ExitCode::FAILURE;
-    }
+fn no_box(site: Option<&Site>, paths: &Paths) -> ExitCode {
     look::result(Mark::Stopped, "No box is running for this folder", "");
     let elsewhere = Run::others(paths).map(|others| others.at_work).unwrap_or_default();
-    let elsewhere = elsewhere.iter().map(|one| &one.record).find(|one| one.has_browser);
-    if let Some(one) = elsewhere {
+    if let Some(one) = elsewhere.first().map(|one| &one.record) {
         let place = look::place(&one.copy.project, paths.home());
         look::detail(&format!("{} has one in {place}.", look::agent(one.host)));
     }
@@ -326,7 +332,7 @@ fn forget(site: &Site, project: &Path, paths: &Paths) -> Result<ExitCode> {
     {
         let stage = Stage::new();
         let step = stage.act("Browser", &format!("Signing out of {site}"));
-        for one in boxes(project, paths)?.iter().filter(|one| one.record.has_browser) {
+        for one in &boxes(project, paths)? {
             let place = one.folder.join(SOCKET);
             match forget_there(place, site, is_kept, &mut known) {
                 There::Forgot => was_there = true,

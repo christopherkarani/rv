@@ -1,8 +1,8 @@
 //! Servers in a box itself: its browser, and the servers that steer one.
 //!
 //! A server that steers a browser is not let near the browser of this
-//! computer. In a box that has a browser, its program runs in there instead,
-//! beside the agent, and finds a Chrome in the usual place.
+//! computer. Its program runs in the box instead, beside the agent, and finds
+//! a Chrome in the usual place.
 
 use std::fmt;
 use std::sync::Arc;
@@ -14,11 +14,26 @@ use crate::{How, Server};
 /// Makes the command that runs some words in a box, as its agent would.
 pub type Runs = Arc<dyn Fn(&[&str]) -> std::process::Command + Send + Sync>;
 
+/// Waits until the browser's files are on this computer, but not for long.
+/// Otherwise says how far they are, or why they do not come.
+pub type Waits = Arc<dyn Fn() -> Result<(), NotHere> + Send + Sync>;
+
+/// Why a box's browser is not there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotHere {
+    /// It comes. This much of it is here, in percent.
+    Yet(u64),
+    /// It could not be had, and this is why.
+    Failed(String),
+}
+
 /// What the agents of a box find in the box.
 #[derive(Clone)]
 pub struct Inside {
     /// Its browser.
     pub browser: Browser,
+    /// Called before anything uses it.
+    pub waits: Waits,
     /// Runs the servers that steer a browser.
     pub run: Runs,
 }

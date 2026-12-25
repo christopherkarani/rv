@@ -26,6 +26,8 @@ for line in sys.stdin:
     if does == "hello":
         state()
         tell(frame="AAAA", n=1, w=800, h=600)
+    elif does == "come":
+        print("the files have come", file=sys.stderr, flush=True)
     elif does == "share" and site == "down.example.com":
         tell(error="could not open https://down.example.com/")
     elif does == "share":

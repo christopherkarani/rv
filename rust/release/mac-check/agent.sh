@@ -111,6 +111,17 @@ shot = next(part for part in call(5, "browser__screenshot") if part["type"] == "
 print(len(base64.b64decode(shot["data"])), "bytes;", text)'
 }
 
+# The browser comes when it is first used. A call waits for it, but not long.
+arrives() {
+  mcp '
+import time
+for tries in range(1, 40):
+    text = " ".join(call(tries + 2, "browser__open", url="localhost:3000")[0]["text"].split())
+    if "on its way" not in text: break
+    time.sleep(5)
+print("after", tries, "calls:", text[:200])'
+}
+
 # What Playwright and other tools of a project start.
 chrome() { /opt/google/chrome/chrome --headless --dump-dom http://localhost:3000 2> /dev/null | tr -d '\n'; }
 
@@ -203,6 +214,8 @@ case "$1" in
     echo '<title>Shop</title><h1>Pricing from the box</h1>' > index.html
     python3 -m http.server 3000 --bind 127.0.0.1 > /dev/null 2>&1 &
     until curl -sf -o /dev/null http://127.0.0.1:3000; do sleep 0.1; done
+    note before /opt/google/chrome/chrome --version
+    note arrives arrives
     note browser browser
     note again browser
     note chrome chrome

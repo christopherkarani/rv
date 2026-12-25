@@ -24,6 +24,7 @@ use rv_log::{Entry, Event, Log, NotKept, new_id};
 use rv_undo::{Budget, Folders, Keeper, Loss, Losses, losses, losses_in_scripts};
 
 use crate::analytics;
+use crate::screens::boxed;
 
 /// More than any agent sends for a command the guard would read. The rest is
 /// left unread, the JSON does not parse, and the call is stopped.
@@ -151,9 +152,13 @@ fn judged(call: &ToolCall) -> Option<Box<Stop>> {
         // answer: without one, the agent runs the command.
         let _ = catch_unwind(AssertUnwindSafe(|| record(call, &judgement, micros, paths)));
     }
-    match judgement.verdict {
-        Verdict::Run => None,
-        Verdict::Stop(stop) => Some(stop),
+    match (judgement.verdict, &call.kind, paths) {
+        (Verdict::Stop(stop), ..) => Some(stop),
+        (Verdict::Run, CallKind::Shell(command), Some(paths)) if call.host == Host::Claude => {
+            boxed::make_scratch(command, &paths);
+            None
+        }
+        (Verdict::Run, ..) => None,
     }
 }
 

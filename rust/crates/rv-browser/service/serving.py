@@ -290,7 +290,9 @@ class Service(Tools, Logins):
             while True:
                 words = todo.get()
                 try:
-                    if words["do"] in ("hello", "bye"):
+                    if words["do"] == "come":
+                        for_downloaded_browsers()
+                    elif words["do"] in ("hello", "bye"):
                         self.watch(1 if words["do"] == "hello" else -1)
                     else:
                         self.person(words)
@@ -377,19 +379,31 @@ def for_other_programs(walled):
         return
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
-        f.write("#!/bin/sh\n# Set by rv: this box's Chromium, always without a window.\nexec %s/bin/chromium --headless%s "
-                "--disable-dev-shm-usage %s \"$@\"\n" % (MOUNT, "" if walled else " --no-sandbox", " ".join(TRUSTS)))
+        f.write("#!/bin/sh\n# Set by rv: this box's Chromium, always without a window.\n"
+                "[ -e %s/bin/chromium ] || { echo \"rv gets this box's browser when it is first used. "
+                "Open a page with rv's own browser tool once, then run this again.\" >&2; exit 127; }\n"
+                "exec %s/bin/chromium --headless%s --disable-dev-shm-usage %s \"$@\"\n"
+                % (MOUNT, MOUNT, "" if walled else " --no-sandbox", " ".join(TRUSTS)))
     os.chmod(path, 0o755)
 
 def for_downloaded_browsers():
-    "A Chromium the project's own Playwright or Puppeteer downloads finds its libraries and fonts here; no agent can install them."
+    """A Chromium the project's own Playwright or Puppeteer downloads finds its libraries and fonts here; no agent can install them.
+    The files may come long after the box started."""
+    if ROOT or os.path.exists("/etc/ld.so.conf.d/rv-browser.conf") or not os.path.exists(MOUNT + "/bin/chromium"):
+        return
+    try:
+        lend_libraries()
+    except (OSError, subprocess.SubprocessError):
+        pass  # rv's own browser has its own copy of all this.
+
+def lend_libraries():
     known = subprocess.run(["/sbin/ldconfig", "-p"], stdout=subprocess.PIPE, timeout=20, check=True).stdout.decode()
     known = {line.split()[0] for line in known.splitlines() if "=>" in line}
     folder = "/usr/local/lib/rv-browser"
     os.makedirs(folder, exist_ok=True)
     # Only what the box lacks: every program looks here.
     for name in set(os.listdir(MOUNT + "/lib")) - known:
-        os.symlink(MOUNT + "/lib/" + name, folder + "/" + name)
+        quietly(os.symlink, MOUNT + "/lib/" + name, folder + "/" + name)
     with open("/etc/ld.so.conf.d/rv-browser.conf", "w") as f:
         f.write(folder + "\n")
     subprocess.run(["/sbin/ldconfig"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, check=True)
@@ -401,11 +415,7 @@ os.makedirs(HOME, exist_ok=True)
 os.chmod(HOME, 0o755)
 service = Service()
 for_other_programs(service.walled)
-if not ROOT:
-    try:
-        for_downloaded_browsers()
-    except (OSError, subprocess.SubprocessError):
-        pass  # rv's own browser has its own copy of all this.
+for_downloaded_browsers()
 threading.Thread(target=service.look_after, daemon=True).start()
 tell({"ready": True, "walled": service.walled})
 service.listen()

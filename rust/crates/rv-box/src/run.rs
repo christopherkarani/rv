@@ -41,9 +41,6 @@ pub struct Record {
     pub started_at: Timestamp,
     /// The two copies.
     pub copy: ProjectCopy,
-    /// Whether it has a browser of its own.
-    #[serde(default)]
-    pub has_browser: bool,
 }
 
 /// A box that somebody else looks after now.
@@ -404,7 +401,7 @@ mod tests {
     fn record(run: &Run, project: &Path) -> Record {
         std::fs::create_dir_all(project).unwrap();
         let (copy, _) = ProjectCopy::make(project, run.folder()).unwrap();
-        Record { host: Host::Claude, started_at: Timestamp::now(), copy, has_browser: false }
+        Record { host: Host::Claude, started_at: Timestamp::now(), copy }
     }
 
     #[test]

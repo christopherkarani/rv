@@ -418,17 +418,17 @@ class Watcher:
 
 
 def a_browser(world):
-    """A web project: its box has a browser, which the person can watch."""
+    """Any project: its box has a browser, which comes when it is first used
+    and which the person can watch."""
     before = len(failed)
     site = world.home / "site"
     site.mkdir()
-    (site / "package.json").write_text("{}\n")
     world.git("init", "-q", "-b", "main", folder=site)
     world.agent()
     agent = Rv(world, "claude", "page", folder=site)
     up = agent.sees(UP, 15 * 60)
-    row, seconds = agent.row("Chromium")
-    told(up is not None and bool(agent.row("Browser")[0]), "a web project's box has a browser", seconds or up, row)
+    row = agent.row("Browser")[0]
+    told(up is not None and bool(row), "an empty project's box has a browser", None, row)
     if up is None:
         agent.end(30)
         print(agent.last_lines())
@@ -451,6 +451,8 @@ def a_browser(world):
     lines = (site / "seen.tsv").read_text().splitlines() if (site / "seen.tsv").exists() else []
     notes = {row[0]: (int(row[1]) / 1000, row[2].strip()) for row in (line.split("\t") for line in lines) if len(row) == 3}
     for name, what, wanted in (
+            ("before", "a tool that comes too early hears how to get it", "rv gets this box's browser when it is first used"),
+            ("arrives", "it comes when the agent first opens a page", r"after \d+ calls: .*Shop"),
             ("browser", "the agent opens its page, reads it and gets a picture", r"^[0-9]{4,} bytes;.*Pricing from the box"),
             ("again", "and again, now that Chromium runs", r"^[0-9]{4,} bytes;.*Pricing from the box"),
             ("chrome", "its own tools find a Chrome", "Pricing from the box"),

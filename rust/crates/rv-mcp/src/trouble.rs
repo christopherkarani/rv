@@ -31,6 +31,11 @@ pub enum Trouble {
     NoKey(String),
     /// Nothing answers at its address.
     Unreachable(String),
+    /// The browser of the box, which rv gets at this moment.
+    Coming {
+        /// How much of it is here.
+        percent: u64,
+    },
     /// Something else, in the words of whoever noticed.
     Other(String),
 }
@@ -48,6 +53,11 @@ impl fmt::Display for Trouble {
             Self::KeyRefused => f.write_str("does not take its key."),
             Self::NoKey(why) => write!(f, "has no key. {why}"),
             Self::Unreachable(host) => write!(f, "cannot be reached at {host}."),
+            Self::Coming { percent } => write!(
+                f,
+                "is on its way: rv gets it once for this computer, and {percent}% of it is here. \
+                 Go on with something else, and call this again in half a minute."
+            ),
             Self::Other(why) => write!(f, "does not work: {why}"),
         }
     }

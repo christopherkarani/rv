@@ -16,7 +16,7 @@ use rv_core::App;
 use rv_keys::Value;
 use rv_keys::proxy::{Outside, Proxy};
 use rv_log::Event;
-use rv_mcp::{Around, ForBox, How, Inside, ROOM, Sorted};
+use rv_mcp::{Around, ForBox, How, Inside, NotHere, ROOM, Sorted};
 use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpStream, UdpSocket};
@@ -136,9 +136,9 @@ async fn a_box_with_a_browser_keeps_ours_out_of_reach() {
     let playwright = world.program("playwright", &words);
     world.add(&playwright);
     let project = Path::new(PROJECT);
-    let sorted = |has| Sorted::read(App::Claude, project, has, &world.servers());
-    assert_eq!(sorted(false).outside, ["playwright"]);
-    assert_eq!(sorted(true).inside, ["acme", "playwright"]);
+    let sorted = Sorted::read(App::Claude, project, &world.servers());
+    assert_eq!(sorted.inside, ["acme", "playwright"]);
+    assert!(sorted.outside.is_empty());
 
     let browser = Browser::signed_out(Logins::of(project, &world.paths()));
     let ran = Arc::<Mutex<Vec<String>>>::default();
@@ -150,7 +150,11 @@ async fn a_box_with_a_browser_keeps_ours_out_of_reach() {
         command.envs(&variables);
         command
     };
-    let inside = Inside { browser: browser.clone(), run: Arc::new(run) };
+    // Its files come when somebody wants it.
+    let how = Arc::new(Mutex::new(Err(NotHere::Yet(43))));
+    let is_here = Arc::clone(&how);
+    let waits = Arc::new(move || is_here.lock().unwrap().clone());
+    let inside = Inside { browser: browser.clone(), waits, run: Arc::new(run) };
     let (servers, proxy) = boxed_with(&world, Some(inside));
     let app = Talk::over(way(&proxy).await, Asked::Cannot).await;
     let about = app.about();
@@ -160,6 +164,15 @@ async fn a_box_with_a_browser_keeps_ours_out_of_reach() {
     for tool in ["acme__echo", "playwright__echo", "browser__open", "browser__screenshot"] {
         assert!(tools.iter().any(|one| one == tool), "{tool}");
     }
+
+    for tool in ["browser__read", "playwright__echo"] {
+        let answer = app.call(tool, json!({"text": "hi"})).await.unwrap_err();
+        assert!(answer.starts_with("The browser is on its way") && answer.contains("43%"));
+    }
+    *how.lock().unwrap() = Err(NotHere::Failed("no connection".to_owned()));
+    let answer = app.call("browser__read", json!({})).await.unwrap_err();
+    assert!(answer.contains("could not get it: no connection."), "{answer}");
+    *how.lock().unwrap() = Ok(());
 
     // The agent asks before the service is there, and waits for it.
     let root = tempfile::tempdir().unwrap();

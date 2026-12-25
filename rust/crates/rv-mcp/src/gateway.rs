@@ -454,6 +454,9 @@ fn words(server: &str, why: &Trouble) -> String {
 
 /// The same about one that runs in the box, which rv has nothing to fix for.
 fn words_in_box(server: &str, why: &Trouble) -> String {
+    if let Trouble::Coming { .. } = why {
+        return format!("The browser {why}");
+    }
     format!(
         "{server} {why} It runs in this box. If it goes on, tell the person: a new box may help."
     )

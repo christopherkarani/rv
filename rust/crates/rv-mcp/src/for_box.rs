@@ -14,7 +14,7 @@ use rv_keys::proxy::{Room, Visitor};
 use tokio::runtime::Runtime;
 use tokio::sync::{Semaphore, watch};
 
-use crate::view::{At, Boxed, View};
+use crate::view::{Boxed, View};
 use crate::{Around, Servers, gateway};
 
 /// Where a box finds rv's servers. Nobody can have such a name on the
@@ -40,12 +40,10 @@ pub struct Sorted {
 impl Sorted {
     /// Reads it from the disk. The browser of the box is not among them.
     #[must_use]
-    pub fn read(app: App, project: &Path, has_browser: bool, servers: &Servers) -> Self {
-        let on = |boxed| {
-            let all = View::read(app, boxed, servers).servers.into_iter();
-            all.filter(|server| !matches!(server.at, At::Browser)).map(|server| server.name)
-        };
-        let boxed = Boxed { project, browser: has_browser.then_some("") };
+    pub fn read(app: App, project: &Path, servers: &Servers) -> Self {
+        let on =
+            |boxed| View::read(app, boxed, servers).servers.into_iter().map(|server| server.name);
+        let boxed = Boxed { project, browser: None };
         let inside: Vec<String> = on(Some(boxed)).collect();
         let outside = on(None).filter(|name| !inside.contains(name)).collect();
         Self { inside, outside }

@@ -206,13 +206,27 @@ pub fn browser(paths: &Paths) -> PathBuf {
     paths.helpers().join(BROWSER.file).join(version)
 }
 
-/// Whether [`fetch_browser`] got it. It is put in its place whole.
+/// Whether [`fetch_browser`] got it. This is the last of it to come.
 #[must_use]
 pub fn has_browser(paths: &Paths) -> bool {
     browser(paths).join("bin/chromium").exists()
 }
 
-/// Gets the browser. `tick` is as in [`fetch`].
+/// How much of the browser is here, whoever gets it.
+#[must_use]
+pub fn browser_arrived(paths: &Paths) -> u64 {
+    if has_browser(paths) {
+        return BROWSER_SIZE;
+    }
+    std::fs::metadata(packed_browser(paths)).map_or(0, |half| half.len().min(BROWSER_SIZE))
+}
+
+fn packed_browser(paths: &Paths) -> PathBuf {
+    browser(paths).with_file_name(format!("{}.part", BROWSER.name))
+}
+
+/// Gets the browser. `tick` is as in [`fetch`]. A box that runs already may
+/// have its folder, and finds it there from then on.
 ///
 /// # Errors
 ///
@@ -221,7 +235,7 @@ pub fn fetch_browser(paths: &Paths, tick: &mut dyn FnMut(u64, u64) -> bool) -> R
     let place = browser(paths);
     let all = place.parent().unwrap_or(&place).to_owned();
     std::fs::create_dir_all(&all).map_err(Error::file("Making", &all))?;
-    let half = all.join(format!("{}.part", BROWSER.name));
+    let half = packed_browser(paths);
     if !get(&BROWSER, &half, from_registry, &mut |bytes| tick(bytes, BROWSER.size))? {
         return Ok(false);
     }
@@ -237,8 +251,7 @@ pub fn fetch_browser(paths: &Paths, tick: &mut dyn FnMut(u64, u64) -> bool) -> R
         let said = String::from_utf8_lossy(&done.stderr).lines().next().unwrap_or("").to_owned();
         return Err(failed(format!("could not unpack the browser: {said}")));
     }
-    let _ = std::fs::remove_dir_all(&place);
-    std::fs::rename(&new, &place).map_err(Error::file("Making", &place))?;
+    move_in(&new, &place).map_err(Error::file("Making", &place))?;
     // What remains is what an earlier rv used, and the packed file.
     for entry in all.read_dir().into_iter().flatten().flatten().map(|entry| entry.path()) {
         if entry != place {
@@ -246,6 +259,26 @@ pub fn fetch_browser(paths: &Paths, tick: &mut dyn FnMut(u64, u64) -> bool) -> R
         }
     }
     Ok(true)
+}
+
+/// Moves what is in one folder into another, which stays the same folder.
+/// The programs come last: with them it is whole.
+fn move_in(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    std::fs::set_permissions(to, std::fs::metadata(from)?.permissions())?;
+    // What another rv left halfway.
+    for old in to.read_dir()? {
+        let old = old?.path();
+        if old.symlink_metadata()?.is_dir() {
+            std::fs::remove_dir_all(old)?;
+        } else {
+            std::fs::remove_file(old)?;
+        }
+    }
+    let mut names: Vec<_> =
+        from.read_dir()?.map(|one| one.map(|one| one.file_name())).collect::<io::Result<_>>()?;
+    names.sort_by_key(|name| name == "bin");
+    names.iter().try_for_each(|name| std::fs::rename(from.join(name), to.join(name)))
 }
 
 /// The words for `curl` to get the browser's file out of its image. The
@@ -396,12 +429,29 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_a_box_has_gets_filled() {
+        let (home, _) = paths();
+        let (from, to) = (home.path().join("new"), home.path().join("place"));
+        for file in ["new/bin/chromium", "new/lib/a", "new/fonts.conf", "place/lib/half"] {
+            let file = home.path().join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        let number = || std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&to).unwrap());
+        let before = number();
+        move_in(&from, &to).unwrap();
+        assert_eq!(number(), before, "the same folder");
+        assert!(to.join("bin/chromium").exists() && to.join("fonts.conf").exists());
+        assert!(to.join("lib/a").exists() && !to.join("lib/half").exists());
+    }
+
+    #[test]
     #[ignore = "gets 160 MB from the internet"]
     fn the_browser_is_the_pinned_one() {
         let (_home, paths) = paths();
         std::fs::create_dir_all(paths.helpers().join("browser/older/bin")).unwrap();
         assert!(!fetch_browser(&paths, &mut |done, all| done < all / 4).unwrap());
-        assert!(!has_browser(&paths));
+        assert!(!has_browser(&paths) && browser_arrived(&paths) >= BROWSER_SIZE / 4);
         assert!(fetch_browser(&paths, &mut |_, _| true).unwrap() && has_browser(&paths));
         let left: Vec<_> = paths.helpers().join("browser").read_dir().unwrap().collect();
         assert_eq!(left.len(), 1);

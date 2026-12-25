@@ -8,6 +8,8 @@ mod inside;
 mod start;
 mod watch;
 
+pub(super) use browser::get_for_a_person;
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -19,7 +21,7 @@ use rv_box::terminal::{Interrupt, Terminal};
 use rv_core::{Error, Host, Paths, Result};
 
 pub(super) use inside::servers as servers_outside;
-pub(crate) use inside::{is_inside, start as start_inside};
+pub(crate) use inside::{is_inside, make_scratch, start as start_inside};
 pub(crate) use watch::watch;
 
 use super::keys::here;
@@ -130,11 +132,6 @@ pub(super) fn project(here: &Path, paths: &Paths) -> Result<(PathBuf, PathBuf)> 
         .unwrap_or(here);
     let inside = here.strip_prefix(project).unwrap_or(Path::new(""));
     Ok((project.to_owned(), inside.to_owned()))
-}
-
-/// Whether the boxes of a project get a browser: it is a web project.
-pub(super) fn gets_browser(project: &Path) -> bool {
-    project.join("package.json").is_file()
 }
 
 fn project_name(project: &Path) -> String {

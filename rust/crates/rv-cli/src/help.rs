@@ -120,7 +120,7 @@ const LOOK_AND_SET_UP: [Page; 9] = [
             ("rv browser forget staging.shop.com", "sign out, and delete the sign-in"),
         ],
         notes: &[
-            "A box has a browser when its folder has a package.json at the top.",
+            "Every box has one. rv gets it when it is first used, once for this computer.",
             "Agents can use a site you signed in to. They can't read the sign-in.",
         ],
     },

@@ -226,7 +226,6 @@ fn some(apps: &[App]) -> String {
 struct Boxes {
     /// `None` in a folder that no box can start in.
     project: Option<PathBuf>,
-    has_browser: bool,
     folder: PathBuf,
 }
 
@@ -238,15 +237,14 @@ impl Boxes {
     }
 
     fn of(project: Option<PathBuf>, paths: &Paths) -> Self {
-        let has_browser = project.as_deref().is_some_and(super::boxed::gets_browser);
-        Self { project, has_browser, folder: paths.servers() }
+        Self { project, folder: paths.servers() }
     }
 
     fn have(&self, server: &Server) -> InBoxes {
         let known = offer::load(&self.folder, &server.name).ok().flatten();
         let tools = known.map(|known| known.tools()).unwrap_or_default();
         let project = self.project.as_deref().unwrap_or(Path::new(""));
-        in_boxes(server, &tools, project, self.has_browser)
+        in_boxes(server, &tools, project)
     }
 
     /// `the box in ~/shop`

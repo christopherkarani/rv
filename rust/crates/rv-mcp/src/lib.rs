@@ -34,7 +34,7 @@ pub use for_box::{ForBox, ROOM, Sorted};
 pub use gateway::serve;
 #[doc(hidden)]
 pub use gateway::serve_over;
-pub use inside::{Inside, Runs};
+pub use inside::{Inside, NotHere, Runs, Waits};
 pub use link::{Around, look};
 pub use offer::{Catalog, Offer};
 pub use reach::{InBoxes, Reach, in_boxes, reach};

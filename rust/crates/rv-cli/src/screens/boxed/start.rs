@@ -25,7 +25,7 @@ use rv_log::{Entry, Event, Log};
 use rv_mcp::{ForBox, Inside, Servers, Sorted};
 
 use super::super::run::{Calls, few};
-use super::browser::{self, Got, MEMORY, browser_line};
+use super::browser::{self, Gets, browser_line};
 use super::watch::Watcher;
 use super::{COMPUTER, THIS_COMPUTER, project_name};
 use crate::look::{self, Arrived, Mark, Stage, Step as Row, line, short};
@@ -77,6 +77,8 @@ pub(super) struct Started {
 pub(super) struct Doors {
     /// To its browser, which people may watch from here.
     pub(super) browser: Option<rv_browser::Running>,
+    /// Gets the browser's files when they are first used.
+    pub(super) gets: Gets,
     /// To the MCP servers of this computer.
     pub(super) servers: Option<ForBox>,
     /// To everything else.
@@ -116,7 +118,7 @@ struct Packed {
     kept: Vec<Loan>,
     /// Those of its `.env` files.
     in_files: Vec<Loan>,
-    browser: Option<Browser>,
+    browser: Browser,
     /// `2 keys`, `1 MCP server`
     says: Vec<String>,
     /// As [`Started::wrong`].
@@ -131,7 +133,7 @@ impl Start<'_> {
             Readiness::Ready { computer, has_engine } => (computer, has_engine),
             Readiness::No(why) => return Err(failed(COMPUTER, why)),
         };
-        let mut size = rv_box::size(self.paths, others).map_err(at(COMPUTER))?;
+        let size = rv_box::size(self.paths, others).map_err(at(COMPUTER))?;
         step.done(&format!("{computer} · ready for boxes"));
 
         let engine = Engine::installed(self.paths);
@@ -150,9 +152,6 @@ impl Start<'_> {
                 return Err(why);
             }
         };
-        if packed.browser.is_some() {
-            size.memory = size.memory.max(MEMORY);
-        }
         let says = packed.says.clone();
         let (started, signed_in) = self.boot(run, engine, packed, size)?;
         drop(whole);
@@ -183,7 +182,6 @@ impl Start<'_> {
         std::thread::scope(|scope| {
             let got = scope.spawn(|| {
                 let got = self.get(engine, has_engine, &is_over);
-                let got = got.and_then(|()| self.get_browser(&is_over));
                 is_over.fetch_or(got.is_err(), Ordering::Relaxed);
                 got
             });
@@ -191,17 +189,12 @@ impl Start<'_> {
             is_over.fetch_or(packed.is_err(), Ordering::Relaxed);
             let broke = |_| Err(failed("Image", "rv broke while it got the image.".to_owned()));
             let got = got.join().unwrap_or_else(broke);
-            let mut packed = packed?;
-            let got = got?;
+            let packed = packed?;
+            got?;
             if self.interrupt.is_typed() {
                 return Err(NotStarted::Stopped(None));
             }
-            let servers = self.servers(matches!(got, Got::Yes));
-            packed.says.extend(servers.map(|all| look::count(all, "MCP server", "MCP servers")));
-            let (browser, wrong) = self.browser(got);
-            packed.says.extend(browser.is_some().then(|| "browser".to_owned()));
-            packed.wrong.extend(wrong.map(|wrong| browser_line(&wrong)));
-            Ok(Packed { browser, ..packed })
+            Ok(packed)
         })
     }
 
@@ -285,7 +278,7 @@ impl Start<'_> {
         Err(NotStarted::Failed { label, why, then: Some((then, say)) })
     }
 
-    /// The copy of the project, and the keys it gets.
+    /// The copy of the project, and the keys, servers and browser it gets.
     fn pack(&self, run: &Run) -> Step<Packed> {
         let name = project_name(self.project);
         let step = self.stage.step("Folder", &format!("Copying {name}"));
@@ -319,15 +312,21 @@ impl Start<'_> {
             all => format!("{} · the box gets stand-ins", few(all)),
         });
         let keys = Some(names.len()).filter(|keys| *keys > 0);
-        let says = keys.map(|keys| look::count(keys, "key", "keys")).into_iter().collect();
-        Ok(Packed { copy, kept, in_files, browser: None, says, wrong: Vec::new() })
+        let mut says: Vec<_> =
+            keys.map(|keys| look::count(keys, "key", "keys")).into_iter().collect();
+        let servers = self.servers();
+        says.extend(servers.map(|all| look::count(all, "MCP server", "MCP servers")));
+        let (browser, wrong) = self.browser();
+        says.push("browser".to_owned());
+        let wrong = wrong.iter().map(|wrong| browser_line(wrong)).collect();
+        Ok(Packed { copy, kept, in_files, browser, says, wrong })
     }
 
     /// Says which MCP servers the box has. How many, when there are some.
-    fn servers(&self, has_browser: bool) -> Option<usize> {
+    fn servers(&self) -> Option<usize> {
         let servers = Servers::at(self.paths.servers());
         let app = App::of(self.host)?;
-        let Sorted { inside, outside } = Sorted::read(app, self.project, has_browser, &servers);
+        let Sorted { inside, outside } = Sorted::read(app, self.project, &servers);
         if inside.is_empty() && outside.is_empty() {
             return None;
         }
@@ -367,12 +366,8 @@ impl Start<'_> {
 
     /// Starts the box, and gives it back when the agent can draw.
     fn boot(&self, run: Run, engine: Engine, packed: Packed, size: Size) -> Step<(Started, bool)> {
-        let record = Record {
-            host: self.host,
-            started_at: Timestamp::now(),
-            copy: packed.copy.clone(),
-            has_browser: packed.browser.is_some(),
-        };
+        let record =
+            Record { host: self.host, started_at: Timestamp::now(), copy: packed.copy.clone() };
         let step = self.stage.step("Box", "Starting the micro-VM");
         let calls = Arc::default();
         let booted = self.spawn(&run, &engine, &packed, &record, size, &calls);
@@ -387,7 +382,7 @@ impl Start<'_> {
         let Packed { browser, wrong, .. } = packed;
         let mut started =
             Started { run, record, engine, child, watcher, began, doors, calls, wrong };
-        match self.wait(&mut started, step, size, browser.as_ref()) {
+        match self.wait(&mut started, step, size, &browser) {
             Ok(signed_in) => Ok((started, signed_in)),
             Err(why) => {
                 // No agent ran, so there is no work.
@@ -440,12 +435,15 @@ impl Start<'_> {
         let loans: Vec<Loan> = packed.kept.iter().chain(&packed.in_files).cloned().collect();
         let mut rooms = HashMap::new();
         let mut servers = None;
+        let gets = Gets::new(self.paths, packed.browser.clone());
         if let Some(app) = App::of(self.host) {
             let mut around = mcp::around(app, Some(self.project), self.paths);
-            around.inside = packed.browser.clone().map(|browser| {
-                let (engine, name) = (engine.clone(), run.name());
-                let run = move |words: &[&str]| engine.beside_command(&name, Who::Agent, words);
-                Inside { browser, run: Arc::new(run) }
+            let (engine, name) = (engine.clone(), run.name());
+            let runs = move |words: &[&str]| engine.beside_command(&name, Who::Agent, words);
+            around.inside = Some(Inside {
+                browser: packed.browser.clone(),
+                waits: gets.waits(),
+                run: Arc::new(runs),
             });
             let (answers, room) = ForBox::start(app, self.project, self.paths, around)?;
             rooms.insert(rv_mcp::ROOM.to_owned(), room);
@@ -467,9 +465,7 @@ impl Start<'_> {
         let mut environment = session_environment(&packed.kept, &proxy.url(), &trusted);
         environment = engine::trust_inside(environment, &trusted);
         environment.extend(self.environment());
-        if packed.browser.is_some() {
-            environment.extend(browser::environment());
-        }
+        environment.extend(browser::environment());
 
         // The project may tell the agent to leave rv out. Inside a box rv can
         // say that it stays.
@@ -484,7 +480,9 @@ impl Start<'_> {
             [super::INSIDE, self.host.word(), engine::TALK_INSIDE, "--"].map(Into::into).to_vec();
         words.extend(self.agent.words(self.typed));
         let on_terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-        let browser = packed.browser.is_some().then(|| fetch::browser(self.paths));
+        // The box has the folder from its start, also when it is empty.
+        let browser = fetch::browser(self.paths);
+        std::fs::create_dir_all(&browser).map_err(Error::file("Making", &browser))?;
         let boot = Boot {
             name: run.name(),
             work: &packed.copy.work,
@@ -495,7 +493,7 @@ impl Start<'_> {
             trusted_file: &trusted,
             guard: &self.paths.helpers().join("rv-linux"),
             above_projects: above.as_ref().map(|(at, _)| (&*settings, *at)),
-            browser: browser.as_deref(),
+            browser: &browser,
             size,
             words,
             on_terminal,
@@ -516,17 +514,11 @@ impl Start<'_> {
             why: format!("could not be started: {why}"),
         });
         drop(lock);
-        Ok((child?, watcher, Doors { browser: None, servers, proxy }))
+        Ok((child?, watcher, Doors { browser: None, gets, servers, proxy }))
     }
 
     /// Reads the box's notes until the agent can draw.
-    fn wait(
-        &self,
-        started: &mut Started,
-        step: Row,
-        size: Size,
-        browser: Option<&Browser>,
-    ) -> Step<bool> {
+    fn wait(&self, started: &mut Started, step: Row, size: Size, browser: &Browser) -> Step<bool> {
         let name = look::agent(self.host);
         let talk = started.run.talk();
         let mut boots = Some(step);
@@ -540,9 +532,7 @@ impl Start<'_> {
             {
                 let (processors, memory) = (size.processors, size.memory / 1024);
                 step.done(&format!("micro-VM · {processors} CPUs · {memory} GB"));
-                if let Some(browser) = browser {
-                    started.start_browser(browser);
-                }
+                started.start_browser(browser);
                 draws = Some(self.stage.step(name, &format!("Waiting for {name} to draw")));
             }
             match note {

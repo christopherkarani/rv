@@ -139,13 +139,15 @@ pub fn size(paths: &Paths, others: usize) -> Result<Size> {
 }
 
 /// Half of the memory for all boxes together, all processors but two, and
-/// half of what is free on the disk.
+/// half of what is free on the disk. A box takes memory only as it needs it,
+/// and an agent with a browser and a dev server beside it needs some.
 fn share(memory: u64, processors: usize, free: u64, others: usize) -> Size {
     const MB: u64 = 1024 * 1024;
+    let least = (memory / MB / 4).clamp(2048, 4096);
     let memory = memory / MB / 2 / (others as u64 + 1);
     Size {
         processors: u8::try_from(processors.saturating_sub(2).clamp(1, 8)).unwrap_or(1),
-        memory: u32::try_from(memory.clamp(2048, 8192) / 256 * 256).unwrap_or(2048),
+        memory: u32::try_from(memory.clamp(least, 8192) / 256 * 256).unwrap_or(2048),
         disk: (free / MB / 2).clamp(1024, 65_536),
     }
 }
@@ -190,7 +192,9 @@ mod tests {
         };
         assert_eq!(size(16, 10, 500, 0), (8192, 8, 65_536));
         assert_eq!(size(16, 10, 500, 1), (4096, 8, 65_536));
+        assert_eq!(size(16, 10, 500, 5), (4096, 8, 65_536));
         assert_eq!(size(8, 8, 20, 0), (4096, 6, 10_240));
+        assert_eq!(size(8, 8, 20, 2), (2048, 6, 10_240));
         assert_eq!(size(4, 2, 3, 5), (2048, 1, 1536));
         assert_eq!(size(128, 24, 900, 0), (8192, 8, 65_536));
     }

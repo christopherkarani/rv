@@ -13,9 +13,9 @@ use std::time::Duration;
 use common::world::{World, program, wait_for};
 use rv_browser::{Said, Site, Watcher};
 
-/// A web project with an agent at work in a box, until it is told to go.
+/// An agent at work in a box, until it is told to go.
 fn at_work() -> (World, Child) {
-    let world = World::new().with_web_pages();
+    let world = World::new().with_browser();
     let folder = world.home.path().canonicalize().unwrap();
     world.agent(&format!("while [ ! -e '{}/go' ]; do sleep 0.05; done", folder.display()));
     let rv = world.start();
@@ -41,7 +41,7 @@ fn wait_until(heard: &Receiver<Option<Vec<u8>>>, wanted: impl Fn(&Said) -> bool)
 /// On a Mac this would keep a sign-in with the real Keychain.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_web_project_has_a_browser_in_its_box() {
+fn every_box_has_a_browser() {
     let (world, rv) = at_work();
     let socket = world.runs()[0].join(rv_browser::SOCKET);
     let (hears, heard) = channel();
@@ -77,16 +77,13 @@ fn a_web_project_has_a_browser_in_its_box() {
     assert!(said.contains("✓ Ready     micro-VM · browser"), "{said}");
 }
 
-/// Without a connection the agent starts all the same.
+/// It comes when an agent first uses it, so no start waits for it or needs a
+/// connection.
 #[test]
-fn a_browser_that_cannot_be_had_stops_nothing() {
+fn a_box_starts_before_its_browser_is_here() {
     let world = World::new();
     let folder = world.home.path().canonicalize().unwrap();
-    std::fs::write(world.shop("package.json"), "{}").unwrap();
-    program(
-        &folder.join("bin/curl"),
-        "#!/bin/sh\necho 'curl: (6) Could not resolve host: ghcr.io' >&2\nexit 6\n",
-    );
+    program(&folder.join("bin/curl"), "#!/bin/sh\ntouch \"$0.ran\"\nexit 6\n");
     world.agent("echo ran > ran.txt");
     let mut rv = world.rv(&world.shop(""), "claude");
     let path = std::env::var("PATH").unwrap();
@@ -94,7 +91,9 @@ fn a_browser_that_cannot_be_had_stops_nothing() {
     let said = String::from_utf8(output.stderr).unwrap();
     println!("{said}");
     assert_eq!(world.read("ran.txt"), "ran\n");
-    let none = "◐ Browser   this box has none: no connection · the next start tries again";
-    assert!(said.contains(none), "{said}");
-    assert!(!said.contains("micro-VM · browser"), "{said}");
+    assert!(said.contains("✓ Ready     micro-VM · browser"), "{said}");
+    assert!(!folder.join("bin/curl.ran").exists());
+    // The box has the folder that it will be in.
+    let paths = rv_core::Paths::at(folder.join(".rv2"), &folder);
+    assert!(rv_box::fetch::browser(&paths).is_dir() && !rv_box::fetch::has_browser(&paths));
 }

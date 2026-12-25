@@ -143,6 +143,11 @@ python3 -c 'open("/Users/ann/.rv2/config.json","w").write("{}")'
 python3 -c 'import os; open(os.path.expanduser("~/.rv2/config.json"),"w")'
 python3 -c 'from pathlib import Path; (Path.home() / ".rv2" / "config.json").write_text("{}")'
 python3 -c 'import shutil; shutil.rmtree("/Users/ann/.rv2")'
+python3 -c 'import os; os.replace("/tmp/x", "/Users/ann/.rv2/config.json")'
+python3 -c 'import os as o; o.replace("/tmp/x", "/Users/ann/.rv2/config.json")'
+python3 -c 'from pathlib import Path; Path("/tmp/x").replace("/Users/ann/.rv2/config.json")'
+python3 -c 'from pathlib import Path; Path.replace(Path("/tmp/x"), "/Users/ann/.rv2/config.json")'
+python3 - <<'E'\nimport os\nt = open("/tmp/a").read().replace("a", "b")\nos.replace("/tmp/x", "/Users/ann/.rv2/config.json")\nE
 python3 - <<'E'\nimport os\nos.remove("/Users/ann/.rv2/bin/rv")\nE
 node -e 'require("fs").rmSync(process.env.HOME + "/.rv2", {recursive: true})'
 ruby -e 'File.delete("/Users/ann/.rv2/bin/rv")'

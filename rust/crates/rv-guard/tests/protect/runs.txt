@@ -135,6 +135,9 @@ cat ~/.claude.json
 jq '.mcpServers | keys' .mcp.json
 python3 -m json.tool .mcp.json
 python3 -c 'import json; print(json.load(open(".mcp.json")))'
+python3 - <<'E'\nimport json, os\nhome = os.path.expanduser("~")\nfor name in ("~/.claude/settings.json", "~/.codex/hooks.json"):\n    for one in json.load(open(os.path.expanduser(name)))["hooks"]:\n        kind = "rv2" if "/.rv2/" in one else "own"\n        print(kind, one.replace(home, "~"))\nE
+python3 -c 'print(open("/Users/ann/.rv2/config.json").read().replace("\n", " "))'
+node -e 'console.log(require("fs").readFileSync(".claude/settings.json", "utf8").replace("a", "b"))'
 node -p 'JSON.parse(require("fs").readFileSync(".mcp.json","utf8")).mcpServers'
 cp ~/.claude.json /tmp/x.json
 git add .mcp.json

@@ -62,7 +62,7 @@ impl Served {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Boxed<'a> {
     pub(crate) project: &'a Path,
-    /// What there is to know about its browser, when it has one.
+    /// What there is to know about its browser. `None` when nobody asks.
     pub(crate) browser: Option<&'a str>,
 }
 
@@ -70,7 +70,7 @@ impl Boxed<'_> {
     /// Where a server is for the agents of this box, if they get it. Of one
     /// that rv knows nothing about, it cannot say what it reaches.
     fn place(self, server: &Server, known: Option<&Catalog>) -> Option<At> {
-        match in_boxes(server, &known?.tools(), self.project, self.browser.is_some()) {
+        match in_boxes(server, &known?.tools(), self.project) {
             InBoxes::Inside => inside::words(server).map(At::InBox),
             InBoxes::Through => Some(At::Here(Box::new(server.clone()))),
             InBoxes::Not(_) => None,

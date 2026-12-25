@@ -1,9 +1,10 @@
 //! rv inside a box: gets the agent there, wires the guard, and starts it.
 
 use std::ffi::OsString;
-use std::fs::File;
+use std::fs::{DirBuilder, File};
 use std::io::{Read as _, Write as _};
 use std::net::{Shutdown, TcpStream};
+use std::os::unix::fs::DirBuilderExt as _;
 use std::path::Path;
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -89,6 +90,23 @@ pub(crate) fn servers(paths: &Paths) -> Option<Result<ExitCode>> {
         }
         Ok(ExitCode::SUCCESS)
     })
+}
+
+/// Claude is told of a folder for its passing files, and in a new box its
+/// first command may be there before the folder is. So rv makes the folder
+/// that a command names.
+pub(crate) fn make_scratch(command: &str, paths: &Paths) {
+    if let Some(folder) = scratch(command).filter(|_| is_inside(paths)) {
+        let _ = DirBuilder::new().recursive(true).mode(0o700).create(folder);
+    }
+}
+
+fn scratch(command: &str) -> Option<&str> {
+    const LAST: &str = "/scratchpad";
+    let text = command.get(command.find("/tmp/claude-")?..)?;
+    let folder = text.get(..text.find(LAST)? + LAST.len())?;
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "/-_.".contains(c);
+    (folder.chars().all(is_plain) && !folder.contains("..")).then_some(folder)
 }
 
 fn stops(paths: &Paths, since: Timestamp) -> Vec<Stopped> {
@@ -186,4 +204,46 @@ fn install(agent: &Agent, paths: &Paths) -> Result<()> {
     let is_reason = |line: &&str| !line.is_empty() && !line.contains("complete log of this run");
     let last = said.lines().map(str::trim).rfind(is_reason).unwrap_or("it did not say why");
     Err(Error::NotHere(format!("its installer stopped: {}", look::cut(last, 200))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_for_passing_files_is_known_by_its_name() {
+        let folder = "/tmp/claude-1000/-work-site/5c09-53d7/scratchpad";
+        for command in [
+            format!("cd {folder} && magick a.svg a.png"),
+            format!("magick a.svg \"{folder}/out/a.png\""),
+            format!("python3 - <<'E'\nopen('{folder}/a', 'w')\nE"),
+        ] {
+            assert_eq!(scratch(&command), Some(folder), "{command}");
+        }
+        for command in [
+            "ls /tmp/claude-1000",
+            "echo scratchpad",
+            "cat /tmp/claude-$UID/x/scratchpad/a",
+            "ls /tmp/claude-1000/../../etc/scratchpad",
+            "ls /tmp/claude-1000/a; cd b/scratchpad",
+        ] {
+            assert_eq!(scratch(command), None, "{command}");
+        }
+    }
+
+    #[test]
+    fn only_a_box_makes_it() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::at(home.path().join(".rv2"), home.path());
+        std::fs::create_dir_all(paths.root()).unwrap();
+        // A name of its own, because this is the real `/tmp`.
+        let folder = tempfile::Builder::new().prefix("claude-").tempdir_in("/tmp").unwrap();
+        let scratch = folder.path().join("s/scratchpad");
+        let command = format!("cp a {}/a", scratch.display());
+        make_scratch(&command, &paths);
+        assert!(!scratch.exists());
+        std::fs::write(paths.root().join(IN_A_BOX), "").unwrap();
+        make_scratch(&command, &paths);
+        assert!(scratch.is_dir());
+    }
 }

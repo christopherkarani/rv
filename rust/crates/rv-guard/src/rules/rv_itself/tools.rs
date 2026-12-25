@@ -1,7 +1,7 @@
 //! What is known about single programs.
 
 use super::touch::{How, Touches};
-use super::words;
+use super::{replaces, words};
 
 /// Programs that only use the name, or show the file to the person and not
 /// to the agent.
@@ -165,13 +165,15 @@ pub(super) fn called(program: &str, code: &str) -> Vec<String> {
 /// Whether a program in another language has a word in it with which such
 /// programs write, or starts another one.
 pub(super) fn may_write(program: &str, code: &str) -> bool {
-    const WRITES: [&str; 34] = [
+    const WRITES: [&str; 33] = [
         "write", "'w'", "\"w\"", "'a'", "\"a\"", "'wb'", "\"wb\"", "'w+", "\"w+", "'r+", "\"r+",
-        "'x'", "\"x\"", "unlink", "remove", "rename", "replace(", "rmtree", "rmSync", "rm(",
-        "delete", "copy", "move", "truncate", "chmod", "link", "dump(", "touch", "'>", "\">",
-        "> \"", ">\"", "> '", "inplace",
+        "'x'", "\"x\"", "unlink", "remove", "rename", "rmtree", "rmSync", "rm(", "delete", "copy",
+        "move", "truncate", "chmod", "link", "dump(", "touch", "'>", "\">", "> \"", ">\"", "> '",
+        "inplace",
     ];
-    WRITES.iter().any(|word| code.contains(word)) || !called(program, code).is_empty()
+    WRITES.iter().any(|word| code.contains(word))
+        || replaces::may_move(program, code)
+        || !called(program, code).is_empty()
 }
 
 /// What a program in another language does with the paths written in it.

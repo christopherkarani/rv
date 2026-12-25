@@ -65,9 +65,9 @@ impl World {
         self.home.path().join(".rv2/box").join(name)
     }
 
-    /// The project has web pages, and the browser is on this computer.
-    pub fn with_web_pages(self) -> Self {
-        std::fs::write(self.shop("package.json"), "{}").unwrap();
+    /// The box has the service that says what the real one says, and the
+    /// browser is on this computer.
+    pub fn with_browser(self) -> Self {
         let service = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/browser.py");
         std::fs::copy(service, self.boxes("browser.py")).unwrap();
         let paths = rv_core::Paths::at(self.home.path().join(".rv2"), self.home.path());
