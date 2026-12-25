@@ -343,7 +343,7 @@ enum BoxCopySecretMask {
         while let scheme = rest.range(of: "://") {
             out += rest[..<scheme.upperBound]
             rest = rest[scheme.upperBound...]
-            let end = rest.firstIndex(where: { "/?# \t\"'\n".contains($0) }) ?? rest.endIndex
+            let end = rest.firstIndex(where: { $0.isNewline || "/?# \t\"'".contains($0) }) ?? rest.endIndex
             let authority = rest[..<end]
             guard let at = authority.lastIndex(of: "@"), let colon = authority[..<at].firstIndex(of: ":") else { continue }
             let password = String(authority[authority.index(after: colon)..<at])
