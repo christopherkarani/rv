@@ -7,7 +7,7 @@ import Foundation
 /// erring wide only reads a body as commands. It runs when it heads a
 /// command (after any launcher such as `nohup`, `env`, `sudo`) or is an
 /// operand of a shell or interpreter.
-package func runsWrittenFile(header: String, after: String) -> Bool {
+func runsWrittenFile(header: String, after: String) -> Bool {
     let written = headerWriteTargets(header)
     guard written.isEmpty == false else { return false }
     func same(_ word: String) -> Bool {

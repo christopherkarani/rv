@@ -30,6 +30,8 @@ enum DiskRuleClass: Hashable, CaseIterable {
         return table[rule.pattern] ?? .catastrophe
     }
 
+    static let volumeLossRules = Set(table.filter { $0.value == .volumeLoss }.keys.map { RuleID(pack: .systemDisk, pattern: $0) })
+
     static let table: [String: DiskRuleClass] = [
         // Writes over, formats or erases a device, or its partition table.
         "dd-device": .catastrophe,

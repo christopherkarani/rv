@@ -18,15 +18,6 @@ extension ShellSyntax.Script {
 }
 
 extension ShellSyntax.Command {
-    /// The command's own redirects: a loop's or a group's stand after its closer.
-    public var redirects: [ShellSyntax.Redirect] {
-        switch self {
-        case .simple(let simple): simple.redirects
-        case .subshell(_, let bounds), .group(_, let bounds), .function(_, _, let bounds), .compound(_, _, _, let bounds):
-            bounds.redirects
-        }
-    }
-
     /// The scripts one level inside this command: a group's, a loop's, a
     /// function's, or those of a simple command's substitutions.
     public var innerScripts: [ShellSyntax.Script] {

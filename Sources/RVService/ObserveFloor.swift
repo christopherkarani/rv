@@ -61,6 +61,10 @@ enum ObserveFloor {
         /// catastrophe too. nil: segments are not read (the file door, and
         /// tests of the rule alone).
         var segmentVerdict: ((ShellCommand) -> EvaluationResult)?
+        /// The packs' verdict on a text when the given rules are all they hold,
+        /// so no other stop answers first (`ObserveVolumes`). nil: the verdict
+        /// the rule was given is the only one there is.
+        let rulesVerdict: ((Set<RuleID>, ShellCommand) -> EvaluationResult)?
         /// The owner's `rv pause` is the only reason this call is observed
         /// (`pauseOnly`). A pause never steps the daemon-down fallback
         /// aside, so the unanalyzable floor (which exists because observe
@@ -84,7 +88,8 @@ enum ObserveFloor {
             wallBackstop: ContinuousClock.Instant? = nil,
             cpuNow: @escaping () -> Duration = ThreadCPUClock.now,
             wallNow: @escaping () -> ContinuousClock.Instant = { .now },
-            segmentVerdict: ((ShellCommand) -> EvaluationResult)? = nil
+            segmentVerdict: ((ShellCommand) -> EvaluationResult)? = nil,
+            rulesVerdict: ((Set<RuleID>, ShellCommand) -> EvaluationResult)? = nil
         ) {
             self.home = home
             self.cwd = cwd
@@ -95,6 +100,7 @@ enum ObserveFloor {
             self.cpuNow = cpuNow
             self.wallNow = wallNow
             self.segmentVerdict = segmentVerdict
+            self.rulesVerdict = rulesVerdict
             pauseOnly = now.map { ObserveFloor.pauseOnly(home: home, now: $0) } ?? false
         }
     }
@@ -199,26 +205,27 @@ enum ObserveFloor {
         context.runsUnread ? ShellCommand(rawValue: LeanStops.segmentsView(command.rawValue)) : command
     }
 
-    /// What is observed and still stops: a lost volume
-    /// (`ObserveVolumes`), or a catastrophe behind another stop in the words of
-    /// one command (`shellWords`). Read on a budget of its own, so a long
-    /// command `shownRule` got through is not stopped for its length here.
-    /// `segments` are the ones it read.
+    /// What is observed and still stops: a lost volume (`ObserveVolumes`), or a
+    /// catastrophe behind another stop in the words of one command
+    /// (`shellWords`). Read on a budget of its own, so a long command
+    /// `shownRule` got through is not stopped for its length here. `segments`
+    /// are the ones it read.
     private static func hiddenStop(
         _ result: EvaluationResult, command: ShellCommand, context: Context, segments: [String]?
     ) -> Ruling? {
         let budget = checkBudget(context)
         let programs = commandText(of: command, context: context).rawValue
-        let line = withoutMessageText(programs)
         let allowed = result.decision == .allow
-        let volumes = ObserveVolumes(line: line, allowed: allowed, verdict: context.segmentVerdict ?? { _ in result }) { budget.inTime }
-        // What a line writes may only be text: `search` tells.
-        let writes = programs.contains { "<>".contains($0) }
-        if line == programs, writes == false || context.segmentVerdict == nil, volumes.isLost(result) { return .enforce(result) }
-        guard let verdict = context.segmentVerdict else { return nil }
-        let tooLong = Ruling.enforce(unanalyzable(result, .tooLong))
+        // Only what a shell reads from its input is new to an allowed line.
         if allowed, programs.contains("<<") == false { return nil }
-        var unread = allowed ? [] : [programs]
+        let tooLong = Ruling.enforce(unanalyzable(result, .tooLong))
+        switch ObserveVolumes(line: programs, verdict: context.rulesVerdict ?? { _, _ in result }, inTime: { budget.inTime }).search() {
+        case .none: break
+        case .found(let read): return .enforce(read)
+        case .tooLong: return tooLong
+        }
+        guard allowed == false, let verdict = context.segmentVerdict else { return nil }
+        var unread = [programs]
         var seen: Set<String> = []
         while let text = unread.popLast() {
             let bare = withoutComments(text)
@@ -240,11 +247,7 @@ enum ObserveFloor {
                 unread += shellWords(segment, read)
             }
         }
-        return switch volumes.search() {
-        case .none: nil
-        case .found(let read): .enforce(read)
-        case .tooLong: tooLong
-        }
+        return nil
     }
 
     private static func shownRule(

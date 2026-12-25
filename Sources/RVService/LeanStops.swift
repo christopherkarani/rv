@@ -416,7 +416,7 @@ enum LeanStops {
         "signed", "no-signed", "dry-run", "porcelain", "thin", "no-thin",
     ]
 
-    static func isWriteRule(_ ruleID: RuleID) -> Bool {
+    private static func isWriteRule(_ ruleID: RuleID) -> Bool {
         BuiltinRule(ruleID) == .outOfRepoWrite || BuiltinRule(ruleID) == .unresolvedPath
     }
 

@@ -235,7 +235,7 @@ struct ObserveWatchedClassesTests {
             "cd src && rg pvremove 2>/dev/null", "git push --force; rg 'zfs destroy|lvremove' src | head",
             "ssh nas 'git reset --hard; rg pool'", "git reset --hard; git commit -m 'a; zfs destroy pool/x'",
             "echo 'one; rm -rf ~' > /tmp/rv-watched-note",
-            "(git push --force; git commit -m 'a; zfs destroy pool/x') 2>&1 | tail -3", "command -v lvremove >/dev/null 2>&1",
+            "command -v lvremove >/dev/null 2>&1",
             "git reset --hard; cat > teardown.sh <<'EOF'\nzfs destroy -r pool/test\nEOF",
             "git reset --hard; cat > notes.md <<'EOF'\nlvremove -f vg0/data\nEOF",
             "git commit -m \"$(cat <<'EOF'\nfix: zfs destroy pool/x stops\nEOF\n)\"",
@@ -243,11 +243,10 @@ struct ObserveWatchedClassesTests {
             "git reset --hard; gh pr create --title x --body-file - <<'EOF'\nlvremove -f vg0/x stops\nEOF",
             "git reset --hard; cat > t.sh <<'EOF'\nzfs destroy pool/x\nEOF\nswift test",
             "git push --force; sudo tee notes.md <<'EOF'\ngit reset --hard\nlvremove -f vg0/x\nEOF",
-            "bash <<'EOF'\ngit reset --hard\ncat > notes.md <<'IN'\nlvremove -f vg0/x\nIN\nEOF",
             "git status && python3 - <<EOF\nT = \"\"\"run\nmdadm --create /dev/md0\n\"\"\"\nprint(T)\nEOF",
             "git reset --hard; git add -A && git commit -m \"$(cat <<'EOF'\nfix: lvremove -f vg0/x stops\nEOF\n)\" && git push",
-            // The packs read the second heredoc of a line as commands.
-            "cat > up.sh <<'EOF'\nzfs create pool/x\nEOF\ncat > down.sh <<'EOF'\nzfs destroy -r pool/x\nEOF\nchmod +x *.sh",
+            // The packs read a branch or a file with a program's name as the program.
+            "git reset --hard; rg 'zfs destroy' docs > hits.txt; git commit -m 'explain zfs destroy pool/x'",
             "echo zfs destroy pool/x > notes.txt", "man lvremove > ~/work/notes.txt", "rg pvremove src > ~/work/hits.txt 2>&1",
             "cat > /tmp/rv-watched-commit.txt <<'EOF'\nstop volumes\n\nsudo zfs destroy -r pool/x stops.\nEOF\ngit commit -F /tmp/rv-watched-commit.txt",
             "cat > ~/work/down.sh <<'EOF'\nsudo lvremove -f vg0/x\nEOF\nchmod +x ~/work/down.sh && shellcheck ~/work/down.sh",
@@ -268,6 +267,28 @@ struct ObserveWatchedClassesTests {
         let observed = await Self.verdict(command, home: place.observe, cwd: place.cwd)
         #expect(observed.result.decision == .allow, "\(command)")
         #expect(observed.stoppedInEveryMode == false, "\(command)")
+    }
+
+    /// Observe asks the packs, as guarding does, so it stops what they misread
+    /// too: the text is only written down in the first three, and nothing is lost
+    /// in the last two.
+    @Test(
+        "observe stops for a volume what guarding stops for it, false stops included",
+        arguments: [
+            "cat > up.sh <<'EOF'\nzfs create pool/x\nEOF\ncat > down.sh <<'EOF'\nzfs destroy -r pool/x\nEOF\nchmod +x *.sh",
+            "bash <<'EOF'\ncat > notes.md <<'IN'\nlvremove -f vg0/x\nIN\nEOF",
+            "(git status; git commit -m 'a; zfs destroy pool/x') 2>&1 | tail -3",
+            "zfs destroy -nv pool/x", "cat > x.sh <<'EOF'\nlvremove -f vg0/x\nEOF\nbash -n x.sh",
+        ]
+    )
+    func observeFollowsGuarding(command: String) async throws {
+        let place = try Self.place()
+        let guarding = try guardHome(mode: "enforce")
+        defer { remove(place.observe); remove(place.enforce); remove(guarding) }
+        for home in [place.observe, guarding] {
+            let verdict = await Self.verdict(command, home: home, cwd: place.cwd)
+            #expect(verdict.result.decision != .allow, "\(command)")
+        }
     }
 
     @Test(
@@ -310,6 +331,17 @@ struct ObserveWatchedClassesTests {
             "cat > x.sh <<'EOF'\nlvremove -f vg0/x\nEOF\necho `git reset --hard; sh x.sh; echo \\$y`",
             "cat > x.sh <<'EOF'\nlvremove -f vg0/x\nEOF\nsh x.sh $(git reset --hard)",
             "cat > x.sh <<'EOF'\nlvremove -f vg0/x\nEOF\ngit reset --hard \"$(sh x.sh)\"",
+            // ... wherever the other stop stands: in the text a shell gets, as a plain word, in a redirect, four deep.
+            "cat > x.sh <<'EOF'\nzfs destroy -r pool/x\nEOF\nbash -c 'git reset --hard; sh x.sh'",
+            "cat > x.sh <<'EOF'\nzfs destroy -r pool/x\nEOF\neval \"sh x.sh; git clean -fdx\"",
+            "cat > x.sh <<'EOF'\nzfs destroy -r pool/x\nEOF\nsh x.sh 'git reset --hard'",
+            "cat > x.sh <<'EOF'\nzfs destroy -r pool/x\nEOF\ngit reset --hard > \"$(sh x.sh)\"",
+            "cat > x.sh <<'EOF'\nzfs destroy -r pool/x\nEOF\necho $(echo $(echo $(echo $(git reset --hard; sh x.sh))))",
+            "zfs destroy pool/x $(git reset --hard)", "lvremove -f vg0/$(git checkout -- . >/dev/null; hostname)",
+            "bash -c 'zfs destroy pool/x $(git push --force)'",
+            // The rule reads the name without its folder, and only in a command of its own.
+            "git reset --hard; /sbin/zfs destroy pool/x", "cat > x.sh <<'EOF'\n/usr/sbin/zfs destroy pool/x\nEOF\ngit reset --hard; sh x.sh",
+            "umount -f /mnt; lvremove -f vg0/x", "env | grep TOKEN; dmsetup wipe_table a",
             // Dropping a comment leaves the commands beside it.
             "echo `lvremove -f vg0/data 2>&1; echo \\$x # done`", "echo `lvremove -f vg0/data; echo \\$x # done` > log",
             "cat <<E\n`lvremove -f vg0/data; echo \\$x # done`\nE",

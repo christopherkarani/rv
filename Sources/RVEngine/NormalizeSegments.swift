@@ -162,7 +162,7 @@ let maxHeredocSubstitutions = 32
 /// whose `)` may close it early) keeps the rest of the body visible from
 /// that point, and more than `maxHeredocSubstitutions` spans add
 /// `unscannableSegment`: both fail closed.
-package func heredocSubstitutionLines(_ body: String) -> String {
+func heredocSubstitutionLines(_ body: String) -> String {
     let chars = joiningLineContinuations(Array(body))
     var lines: [String] = []
     var index = 0
