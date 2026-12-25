@@ -218,6 +218,8 @@ public enum RVPolicyPaths: Sendable {
             policyRevisionLogKeyFile(inConfigDir: configDir),
             policyRevisionLogTipFile(inConfigDir: configDir),
             policyRevisionLogLockFile(inConfigDir: configDir),
+            policyCeilingFile(inConfigDir: configDir),
+            policyCeilingRevisionsFile(inConfigDir: configDir),
             runtimeResourcesFile(inConfigDir: configDir),
             agentDefinitionsFile(inConfigDir: configDir),
             machineConfigLockFile(inConfigDir: configDir),

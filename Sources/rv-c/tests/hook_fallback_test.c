@@ -497,7 +497,7 @@ static void test_bad_args(void) {
     if (rv_hook_fallback_render("claude", RV_HOOK_FAIL_TIMEOUT, RV_WHEN_DOWN_ASK, NULL) == 0) {
         fail("null_out", "accepted");
     }
-    /* Unknown mode value is treated like the default (ask), never allow. */
+    /* Unknown mode value is treated like the default (stop), never allow. */
     render("unknown_mode", "grok", RV_HOOK_FAIL_TIMEOUT, (enum RvWhenDown)42, &r);
     if (r.out[0] == '\0' || strstr(r.out, "\"deny\"") == NULL) {
         fail("unknown_mode", "must not allow");
@@ -510,7 +510,8 @@ static void test_notes_miss(void) {
     size_t h;
     for (h = 0; h < HOST_COUNT; h++) {
         const char *host = kHosts[h];
-        int ask_host = strcmp(host, "claude") == 0 || strcmp(host, "cursor") == 0;
+        int ask_host = strcmp(host, "claude") == 0 || strcmp(host, "cursor") == 0
+            || strcmp(host, "pi") == 0 || strcmp(host, "opencode") == 0;
         size_t m;
         if (rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_INPUT, RV_WHEN_DOWN_STOP)) {
             fail("notes_miss_input", host);

@@ -100,7 +100,7 @@ struct LiveEventsSocketTests {
                 throw SocketEventsError.unexpected("stuck subscribers never parked a full set of polls")
             }
             let (reply, took) = try timedHook(client, command)
-            hooks.append(TimedHook(command: command, took: took, timedOut: reply.stdout.contains("timed out")))
+            hooks.append(TimedHook(command: command, took: took, timedOut: reply.stdout.contains(HookDoor.timeoutReason)))
             _ = waitUntil { bus.head > published }
         }
         return StuckRun(baseline: baseline, hooks: hooks)

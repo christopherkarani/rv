@@ -57,8 +57,12 @@ public struct SpendTotal: Sendable, Equatable {
     public var tokens: Int64 = 0
     /// Calls with tokens but no price rv can back: counted, not in dollars.
     public var unpricedCalls: Int = 0
-    /// One row per agent and folder, most dollars first.
-    public var rows: [SpendRow] { Array(rowIndex.values).sorted { ($0.money, $1.agent) > ($1.money, $0.agent) } }
+    /// One row per agent and folder, most dollars first, then by name.
+    public var rows: [SpendRow] {
+        rowIndex.values.sorted {
+            ($0.money, $1.agent, $1.project ?? "") > ($1.money, $0.agent, $0.project ?? "")
+        }
+    }
     private var rowIndex: [String: SpendRow] = [:]
 
     public init() {}

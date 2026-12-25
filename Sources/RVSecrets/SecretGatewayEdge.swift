@@ -55,8 +55,13 @@ extension SecretGateway {
         let rawPath = SecretPlaceholder.redacted(basePath + remainder[..<queryStart])
         let query = String(remainder[queryStart...].dropFirst())
         let host = entry.upstream.host?.lowercased() ?? ""
-        let encoding = headers.first { $0.name.lowercased() == "content-encoding" }?.value.lowercased()
-        let encoded = encoding.map { $0 != "identity" && $0.isEmpty == false } ?? false
+        // Every header of that name: a second one must not hide behind the first.
+        func header(_ name: String) -> String? {
+            let values = headers.filter { $0.name.lowercased() == name }.map(\.value)
+            return values.isEmpty ? nil : values.joined(separator: ", ")
+        }
+        let encoding = header("content-encoding")?.lowercased()
+        let encoded = GatewayHeaders.isIdentityEncoded(headers) == false
         switch table {
         case .github(let scope):
             guard let path = GatewayAccess.normalizedPath(rawPath.isEmpty ? "/" : rawPath) else {
@@ -79,9 +84,8 @@ extension SecretGateway {
         case .aws(let service):
             let call = AWSEdgeCall(
                 service: service, method: method, path: rawPath, query: query,
-                target: headers.first { $0.name.lowercased() == "x-amz-target" }?.value,
-                contentType: headers.first { $0.name.lowercased() == "content-type" }?.value,
-                body: encoded ? [] : Array(body))
+                target: header("x-amz-target"), contentType: header("content-type"),
+                body: Array(body), isBodyEncoded: encoded)
             return (AWSEdgeRules.verdict(call), nil)
         }
     }
@@ -212,21 +216,7 @@ extension GitHubEdgeScope {
 
     /// Pure half of `read`.
     static func parse(config: String, originHead: String?) -> GitHubEdgeScope {
-        var inOrigin = false
-        var url: String?
-        for raw in config.split(separator: "\n") {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("[") {
-                inOrigin = line.replacingOccurrences(of: " ", with: "") == "[remote\"origin\"]"
-                continue
-            }
-            if inOrigin, line.hasPrefix("url") {
-                let parts = line.split(separator: "=", maxSplits: 1)
-                if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == "url" {
-                    url = parts[1].trimmingCharacters(in: .whitespaces)
-                }
-            }
-        }
+        let url = BoxGitConfigText.value(config, section: "remote \"origin\"", key: "url")
         let prefix = "ref: refs/remotes/origin/"
         let branch = originHead.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .flatMap { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : nil }

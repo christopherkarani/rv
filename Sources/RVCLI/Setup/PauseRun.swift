@@ -153,7 +153,9 @@ enum PauseRun {
 
     /// `rv pause --end`: back now. A tightening, so no owner check; any
     /// pause record, open or not, is removed.
-    static func end(_ env: SetupEnvironment, json: Bool = false, now: Date = Date()) -> SetupOutcome {
+    static func end(
+        _ env: SetupEnvironment, json: Bool = false, now: Date = Date(), timeZone: TimeZone = .current
+    ) -> SetupOutcome {
         let back = (try? RobotJSON.encode(StatusDocument(paused: false))).map { $0 + "\n" } ?? ""
         let store = HostModeStore(configDirectory: RVPolicyPaths.configDirectory(home: env.home))
         guard let config = store.readGuardConfig() else {
@@ -165,10 +167,25 @@ enum PauseRun {
         do {
             try store.clearPause()
         } catch {
-            return writeFailure(error)
+            return failure(
+                endFailure(error, open: config.activePause(at: now), timeZone: timeZone),
+                exitCode: (error as? ConfigChangeUnrecorded).map { ConfigChangeRefusal.exitCode($0.reason) } ?? EX_CANTCREAT)
         }
         if json { return SetupOutcome(stdout: back, exitCode: 0) }
         return SetupOutcome(stdout: "\(CommandVocabulary.Glyph.done.rawValue) \(rvGlyph) rv is back.\n", exitCode: 0)
+    }
+
+    /// `rv pause --end` could not write: whether rv is still paused, which
+    /// is what the person asked about. `open`: the pause still running.
+    static func endFailure(_ error: any Error, open: GuardWindow?, timeZone: TimeZone = .current) -> String {
+        let why = (error as? ConfigChangeUnrecorded).map { ConfigChangeRefusal.why($0.reason) }
+            ?? "rv could not write config.json"
+        guard let open else {
+            return CLIErrorLine.text("rv is guarding, the pause had already ended, but its record is still there: \(why)")
+        }
+        return CLIErrorLine.text(
+            "rv is still paused: \(why)",
+            detail: ["the pause ends on its own at \(ClockText.hourMinute(open.until, timeZone: timeZone))"])
     }
 
     private static func writeFailure(_ error: Error) -> SetupOutcome {

@@ -161,7 +161,7 @@ on every pull request.
   surface. Yes holds for the project; no refuses that host from then on.
 - **Keys in the project's files.** When the cage's box copy is made, rv
   masks the keys `ProjectSecretMask` reads (`.env*`, `.npmrc`, `.netrc`,
-  `.pypirc`, `.git/config` URL passwords) with placeholders
+  `.pypirc`, `.git/config` URL passwords and tokens) with placeholders
   (`BoxCopySecretMask.swift`, plan piece 5.3); the real values stay in the
   workspace host's memory. For names rv knows a provider for, the gateway
   swaps the placeholder back for one cage runtime at a time, and the

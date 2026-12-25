@@ -11,6 +11,7 @@ on:
       - "Sources/RVIsolationCore/ProcFS*.swift"
       - "Sources/RVEgress/EgressProxy.swift"
       - "Sources/RVEgress/EgressAdmission.swift"
+      - "Sources/RVEgress/EgressWire.swift"
       - "Sources/RVMCP/JSONValue*.swift"
       - "Sources/RVMCP/MCPGatewayRuntime.swift"
       - "Sources/RVPolicy/JSON*.swift"

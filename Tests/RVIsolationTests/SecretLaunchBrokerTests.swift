@@ -101,6 +101,26 @@ struct SecretLaunchBrokerTests {
         #expect(info.st_mode & 0o777 == 0o600)
     }
 
+    /// A full disk once left an empty key file that stayed for good.
+    @Test func anUnfinishedAuditKeyIsMadeAgain() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rv-audit-key-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent(SecretFingerprinter.keyFileName)
+        try Data().write(to: file)
+        chmod(file.path, 0o600)
+        let made = try #require(SecretFingerprinter.load(configDirectory: directory))
+        #expect(made.key.count == 32)
+        #expect(SecretFingerprinter.load(configDirectory: directory)?.key == made.key)
+        var info = stat()
+        #expect(stat(file.path, &info) == 0)
+        #expect(info.st_mode & 0o777 == 0o600)
+        // A whole key others can read is refused, and never replaced.
+        chmod(file.path, 0o644)
+        #expect(SecretFingerprinter.load(configDirectory: directory) == nil)
+        #expect(try Data(contentsOf: file) == Data(made.key))
+    }
+
     @Test func gatewayBindingSurfacesReachTheGatewayEntry() throws {
         let fixture = try SecretsFixture("""
             {"version":1,"secrets":[

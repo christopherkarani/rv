@@ -33,13 +33,19 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
+          LABELED_AT: ${{ github.event.pull_request.updated_at }}
         run: |
           set -euo pipefail
           gh api -X DELETE "repos/$REPO/issues/$PR/labels/ci:retry" >/dev/null || true
           # Newest run per workflow for this head commit; re-run it only if
           # it finished red (failure, timed out, or cancelled by a runner).
+          # A label starts macos-full too, with every job skipped. That run
+          # says nothing about the commit, so it must not hide a red one:
+          # skipped runs don't count, nor do unfinished ones that started
+          # with this label.
           runs="$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" --jq '
-            [.workflow_runs[] | select(.event == "pull_request")]
+            [.workflow_runs[] | select(.event == "pull_request" and .conclusion != "skipped"
+                and (.status == "completed" or .created_at < env.LABELED_AT))]
             | group_by(.workflow_id) | map(max_by(.run_number * 1000 + .run_attempt))
             | .[] | select(.status == "completed"
                 and (.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled"))

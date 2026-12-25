@@ -146,6 +146,13 @@ public enum MCPImport {
                     found, host: entry.host, referenced: Self.referencedCredential(args, templated: definition.args, found: found))))
                 continue
             }
+            // A value the templating above does not lift out: it starts with
+            // a dash (`--api-key -Ab3…`) or is glued to a short flag (`-a…`).
+            if definition.args.contains(where: Self.isDashedCredential) {
+                plan.secrets.removeSubrange(secretsBefore...)
+                plan.skipped.append((entry.name, Self.literalArgumentSkip(host: entry.host)))
+                continue
+            }
             plan.servers.append(definition)
             takenServers.insert(entry.name)
         }
@@ -373,6 +380,13 @@ public enum MCPImport {
         return output
     }
 
+    /// A token that reads like a flag: `-Ab3…` as a flag's value, or
+    /// `-a<token>`. `--flag=value` is not one; `templatedArgs` reads those.
+    static func isDashedCredential(_ arg: String) -> Bool {
+        guard arg.hasPrefix("-"), arg.contains("=") == false else { return false }
+        return MCPRedaction.looksLikeToken(flagWord(arg))
+    }
+
     static func flagWord(_ flag: String) -> String {
         String(flag.drop { $0 == "-" })
     }
@@ -520,10 +534,11 @@ public enum MCPHostSetup {
 
     /// The Codex command that points its `name` entry at rv's gateway: rv
     /// does not rewrite TOML, so the person runs this instead.
-    static func codexStep(name: String, rvPath: String) -> String {
+    /// `server` is the name mcp.json gives it, which a rename makes different.
+    static func codexStep(name: String, server: String, rvPath: String) -> String {
         let name = shellQuote(name)
         let rv = shellQuote(MCPDisplayedText.field(rvPath))
-        return "codex mcp remove \(name) && codex mcp add \(name) -- \(rv) mcp serve --server \(name)"
+        return "codex mcp remove \(name) && codex mcp add \(name) -- \(rv) mcp serve --server \(shellQuote(server))"
     }
 
     /// Single quotes, with an embedded `'` written as `'\''`.
@@ -546,6 +561,20 @@ public enum MCPHostSetup {
         guard var object = root.objectValue, let child = object[key] else { return nil }
         guard let replaced = replacing(Array(path.dropFirst()), in: child, with: value) else { return nil }
         object[key] = replaced
+        return .object(object)
+    }
+
+    /// `replacing`, making the objects on `path` that are missing (or null).
+    /// Nil when some other value is in the way: it is the person's, and stays.
+    static func setting(_ path: [String], in root: JSONValue?, to value: JSONValue) -> JSONValue? {
+        var object = JSONObject()
+        if let root, root != .null {
+            guard let existing = root.objectValue else { return nil }
+            object = existing
+        }
+        guard let key = path.first else { return value }
+        guard let child = setting(Array(path.dropFirst()), in: object[key], to: value) else { return nil }
+        object[key] = child
         return .object(object)
     }
 

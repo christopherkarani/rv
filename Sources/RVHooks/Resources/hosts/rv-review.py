@@ -276,8 +276,8 @@ CLAIMS = (
      r"make lint|biome (check|lint)"),
 )
 # A claim inside a sentence that hedges or reports not running is not a claim.
-HEDGE = re.compile(r"\b(not|never|n't|cannot|can't|couldn't|unable|should|would|once|if|until|unless|make sure|"
-                   r"verify|confirm|didn't|haven't|wasn't|todo|next step)\b|\?", re.I)
+HEDGE = re.compile(r"\b(not|never|\w+n['\u2019]t|cannot|unable|should|would|once|if|until|unless|make sure|"
+                   r"verify|confirm|todo|next step)\b|\?", re.I)
 # Each command in a shell line, past cd/env/sudo/time prefixes.
 SPLIT = re.compile(r"\s*(?:&&|\|\||;|\||\n)\s*")
 PREFIX = re.compile(r"^(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|sudo|time|env|nice|timeout \S+|npx|uv run|poetry run|"
@@ -540,11 +540,18 @@ class ReviewFailed(Exception):
     pass
 
 
+SIGNED_OUT = re.compile(
+    r"\b(login|logged out|not logged in|credentials?|(un)?authenticat\w*|unauthori[sz]ed)\b|"
+    r"api[ _-]key|\bo?auth(entication)?(?![a-z])", re.I)
+PLAN_LIMIT = re.compile(
+    r"\b(rate|usage|session|weekly|daily|hourly|hour|plan|spending|opus|sonnet)[ _-]limit|"
+    r"\b(hit|reached) your ([\w-]+ )?limit\b|\b(?<!disk )quota\b", re.I)
+
+
 def why_failed(text):
-    low = text.lower()
-    if "login" in low or "api key" in low or "auth" in low or "credential" in low:
+    if SIGNED_OUT.search(text):
         return "Claude isn't signed in on this Mac \u00b7 rv claude signs it in"
-    if "limit" in low or "quota" in low or "rate" in low:
+    if PLAN_LIMIT.search(text):
         return "paused until your Claude plan resets"
     return "the reviewer stopped early"
 
@@ -693,7 +700,12 @@ def stop(event, cwd, clock=time.time):
             raise ReviewFailed("the reviewer took too long")
         answer, tokens = run_reviewer(prompt, tree, min(REVIEW_TIMEOUT, left - 20))
     except (ReviewFailed, subprocess.TimeoutExpired, OSError) as error:
-        why = str(error) if isinstance(error, ReviewFailed) else "the reviewer took too long"
+        if isinstance(error, ReviewFailed):
+            why = str(error)
+        elif isinstance(error, subprocess.TimeoutExpired):
+            why = "the reviewer took too long"
+        else:
+            why = "Claude couldn't be started"
         run.update(outcome="didn't run", why=why)
         record(state_dir, run)
         if claims and not second:

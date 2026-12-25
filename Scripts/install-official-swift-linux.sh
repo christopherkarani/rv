@@ -215,7 +215,11 @@ else
   # curl stores 1f 8b … and gpg reports "no valid OpenPGP data found".
   curl -fsSL --compressed "https://www.swift.org/keys/all-keys.asc" \
     | gpg --batch --import
-  gpg --batch --verify "$SIG_PATH" "$TAR_PATH"
+  if ! gpg --batch --verify "$SIG_PATH" "$TAR_PATH"; then
+    log "signature check failed; removed $TAR_PATH, so the next run downloads it again"
+    rm -f "$TAR_PATH" "$SIG_PATH"
+    exit 1
+  fi
   trap - EXIT
   cleanup_gpg
 

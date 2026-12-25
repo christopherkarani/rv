@@ -110,6 +110,8 @@ public struct TermRewind: Equatable, Sendable {
     public var turns: [TermRewindTurn]?
     public var selected = 0
     public var preview: TermRewindPreview?
+    /// Why the box could not say what the picked turn takes back.
+    public var previewUnavailable: String?
     public var arrived: Date?
     public var unavailable: String?
 
@@ -146,7 +148,8 @@ extension TermState {
     /// Whether rows on the changes or rewind page are still popping in.
     var popping: Bool {
         if let changes, changes.files == nil || (changes.diff == nil && changes.files?.isEmpty == false) { return true }
-        if let rewind, rewind.turns == nil || (rewind.preview == nil && rewind.turns?.isEmpty == false) { return true }
+        if let rewind, rewind.turns == nil { return true }
+        if let rewind, rewind.preview == nil, rewind.previewUnavailable == nil, rewind.turns?.isEmpty == false { return true }
         let arrived = changes?.arrived ?? rewind?.arrived
         let count = changes?.files?.count ?? rewind?.turns?.count ?? 0
         guard let arrived else { return false }
@@ -247,9 +250,12 @@ extension TermState {
         if let first = page.turns?.first { boxCall = .preview(project: page.project, back: first.back) }
     }
 
-    public mutating func applyPreview(_ preview: TermRewindPreview?) {
-        guard var page = rewind, let preview, page.picked?.back == preview.back else { return }
-        page.preview = preview
+    /// What rewinding to the picked turn takes back (nil: the box did not answer).
+    public mutating func applyPreview(_ preview: TermRewindPreview?, unavailable: String? = nil) {
+        guard var page = rewind else { return }
+        // An answer about another turn is no answer for the picked one.
+        page.preview = preview?.back == page.picked?.back ? preview : nil
+        page.previewUnavailable = page.preview == nil ? (unavailable ?? "The box did not answer") : nil
         rewind = page
     }
 
@@ -321,10 +327,18 @@ extension TermState {
             guard next != page.selected else { break }
             page.selected = next
             page.preview = nil
+            page.previewUnavailable = nil
             rewind = page
             if let turn = page.picked { boxCall = .preview(project: page.project, back: turn.back) }
         case .enter, .yes:
-            guard let turn = page.picked, page.preview != nil else { break }
+            guard let turn = page.picked else { break }
+            if page.previewUnavailable != nil {
+                page.previewUnavailable = nil
+                rewind = page
+                boxCall = .preview(project: page.project, back: turn.back)
+                break
+            }
+            guard page.preview != nil else { break }
             if turn.back == 1, page.preview?.total == 0 {
                 message = TermMessage(text: "Nothing to take back: the box is at the end of its newest turn", at: now)
                 break

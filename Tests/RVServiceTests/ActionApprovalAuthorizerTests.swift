@@ -325,17 +325,25 @@ struct ActionApprovalAuthorizerTests {
     @Test func denyBindsChallengeAndConnection() async throws {
         let (authorizer, _) = authorizer()
         let setup = try await created(authorizer)
-        let (challenge, _) = try await challenged(authorizer, approvalID: setup.reference.approvalID)
+        let (challenge, ui) = try await challenged(authorizer, approvalID: setup.reference.approvalID)
         // Wrong UI connection cannot deny another connection's review.
         await #expect(throws: ActionApprovalError.bindingMismatch) {
             try await authorizer.deny(challenge, uiConnection: AuthenticatedOperatorUIConnectionID())
         }
-        // A substituted challenge cannot deny either.
+        // A substituted challenge cannot deny either, even over the UI
+        // connection that holds the review.
+        let swapped = ActionApprovalChallenge(
+            id: ActionApprovalChallengeID(), epoch: challenge.epoch, approvalID: challenge.approvalID,
+            principal: challenge.principal, actionDigestHex: challenge.actionDigestHex,
+            continuationID: challenge.continuationID, uiConnection: challenge.uiConnection,
+            issuedWall: challenge.issuedWall, deadlineMono: challenge.deadlineMono)
+        await #expect(throws: ActionApprovalError.stateMismatch) {
+            try await authorizer.deny(swapped, uiConnection: ui)
+        }
+        // Nor can another review's UI connection complete this one.
         let other = try await created(authorizer)
-        let (otherChallenge, otherUI) = try await challenged(
+        let (_, otherUI) = try await challenged(
             authorizer, approvalID: other.reference.approvalID)
-        _ = otherChallenge
-        _ = otherUI
         await #expect(throws: ActionApprovalError.bindingMismatch) {
             try await authorizer.completeChallenge(
                 challenge, uiConnection: otherUI, result: .authenticated)

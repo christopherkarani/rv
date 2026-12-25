@@ -100,6 +100,30 @@ struct SecretPathGuardTests {
         .init(command: "cat $HOME/.ssh/config", ruleID: "core.secrets:home-ssh"),
         .init(command: "cat ${HOME}/.aws/config", ruleID: "core.secrets:home-aws"),
         .init(command: "rg -e foo .env", ruleID: "core.secrets:env"),
+        // The pattern is glued to `-e`, so the first word is a file.
+        .init(command: "grep -eKEY .env", ruleID: "core.secrets:env"),
+        .init(command: "rg -eKEY .env", ruleID: "core.secrets:env"),
+        .init(command: "grep -rneKEY .env", ruleID: "core.secrets:env"),
+        .init(command: "grep -eBEGIN ~/.ssh/id_rsa", ruleID: "core.secrets:id-rsa"),
+        .init(command: "grep -e= .env", ruleID: "core.secrets:env"),
+        .init(command: "grep -ie=x .env", ruleID: "core.secrets:env"),
+        .init(command: "grep --reg=KEY .env", ruleID: "core.secrets:env"),
+        .init(command: "grep -A3 -nC1 KEY .env", ruleID: "core.secrets:env"),
+        .init(command: "grep - .env", ruleID: "core.secrets:env"),
+        .init(command: "find $HOME/.config/rv/$X -name x", ruleID: "core.secrets:home-rv-config"),
+        .init(command: "find $HOME/.config/rv -name x -exec cat {} +", ruleID: "core.secrets:home-rv-config"),
+        // A redirect glued to the word ends it.
+        .init(command: "cat .env>out.txt", ruleID: "core.secrets:env"),
+        .init(command: "cat .env&>out.txt", ruleID: "core.secrets:env"),
+        .init(command: "cat .env>&out.txt", ruleID: "core.secrets:env"),
+        .init(command: "cat .env&>>out.txt", ruleID: "core.secrets:env"),
+        .init(command: "cat \".env\">out.txt", ruleID: "core.secrets:env"),
+        .init(command: "cat id_ed25519>out.txt", ruleID: "core.secrets:id-ed25519"),
+        .init(command: "cat ${HOME}/.ssh/id_ed25519>$(date).txt", ruleID: "core.secrets:id-ed25519"),
+        .init(command: "git log -p --pretty \".env\"", ruleID: "core.secrets:env"),
+        .init(command: "git diff --format \".env\"", ruleID: "core.secrets:env"),
+        .init(command: "git log -m -p \".env\"", ruleID: "core.secrets:env"),
+        .init(command: "git grep -neKEY \".env\"", ruleID: "core.secrets:env"),
         .init(command: "rg -f .env", ruleID: "core.secrets:env"),
         .init(command: "grep -f .env pattern", ruleID: "core.secrets:env"),
         .init(command: "git grep password \".env\"", ruleID: "core.secrets:env"),
@@ -213,6 +237,20 @@ struct SecretPathGuardTests {
         .init(command: "cat .env.defaults"),
         .init(command: "find . -name .env"),
         .init(command: "rg .env"),
+        .init(command: "rg .env>out.txt"),
+        .init(command: "find $HOME/.config/rv -name x"),
+        .init(command: "find \"${HOME}\"/.config/rv -type f"),
+        .init(command: "grep -efoo notes"),
+        .init(command: "grep -C1 .env notes"),
+        .init(command: "rg -tpy .env src"),
+        .init(command: "rg foo -"),
+        .init(command: "jq -er .env package.json"),
+        .init(command: "grep \"a>.env\" notes"),
+        .init(command: "cat notes>out.txt"),
+        .init(command: "git commit -am \".env\""),
+        .init(command: "git for-each-ref --format \".env\""),
+        .init(command: "git log --grep \".env\""),
+        .init(command: "git grep -e \".env\" docs"),
         .init(command: "grep .env README.md"),
         .init(command: "git grep -n \"rm -rf\""),
         .init(command: "git status"),
@@ -586,7 +624,7 @@ struct SecretPathGuardTests {
         )
         #expect(hit?.ruleID.rawValue == "core.secrets:env")
         #expect(hit?.matchedText == ".env")
-        #expect(SecretPathGuard.firstHit(in: MatchingView("grep -e=x .env"), catalog: .dayOne) == nil)
+        #expect(SecretPathGuard.firstHit(in: MatchingView("grep -e=x .env"), catalog: .dayOne) != nil)
     }
 
     @Test func secretPathGuard_grepAttachedLongValues() {
@@ -604,8 +642,8 @@ struct SecretPathGuardTests {
         )
     }
 
-    @Test func secretPathGuard_grepLoneDashIsIgnored() {
-        #expect(SecretPathGuard.firstHit(in: MatchingView("grep - .env"), catalog: .dayOne) == nil)
+    @Test func secretPathGuard_grepLoneDashIsAWord() {
+        #expect(SecretPathGuard.firstHit(in: MatchingView("grep .env -"), catalog: .dayOne) == nil)
         let hit = SecretPathGuard.firstHit(
             in: MatchingView("grep - pat .env"),
             catalog: .dayOne

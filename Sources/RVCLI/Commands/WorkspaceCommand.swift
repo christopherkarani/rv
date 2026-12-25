@@ -430,25 +430,25 @@ enum WorkspaceCommandRun {
             return (staleEndpointText, statusUnreachableExitCode)
         case .live(let endpoint):
             switch describe(endpoint) {
-            case .connectFailed(.unauthorizedClient):
+            case .connectFailed(.unauthorizedClient), .described(.failure(.unauthorizedClient)):
                 if let pid = staleHostPID(endpoint) {
                     return (statusStaleHostText(pid: pid), statusUnreachableExitCode)
                 }
                 return (statusRefusedText, statusUnreachableExitCode)
-            case .connectFailed(.timedOut):
+            case .connectFailed(.timedOut), .described(.failure(.timedOut)):
                 return (statusNotAnsweringText, statusUnreachableExitCode)
-            case .connectFailed(.incompatibleProtocol):
+            case .connectFailed(.incompatibleProtocol), .described(.failure(.incompatibleProtocol)):
                 return (statusIncompatibleText, statusUnreachableExitCode)
-            case .connectFailed(.disconnected):
+            case .connectFailed(.disconnected), .described(.failure(.disconnected)):
                 return (statusDisconnectedText, statusUnreachableExitCode)
-            case .connectFailed(.queueOverloaded):
+            case .connectFailed(.queueOverloaded), .described(.failure(.queueOverloaded)):
                 return (statusBusyText, statusUnreachableExitCode)
             case .connectFailed:
                 return (staleEndpointText, statusUnreachableExitCode)
             case .described(.success(let description)):
                 return (lines(description), 0)
-            case .described(.failure):
-                return (text(attachment), 0)
+            case .described(.failure(let error)):
+                return (text(error), statusUnreachableExitCode)
             }
         default:
             return (text(attachment), 0)
@@ -851,26 +851,26 @@ enum WorkspaceCommandRun {
         )
     }
 
-    private static func lines(_ report: WorkspaceAbandonReport) -> String {
+    static func lines(_ report: WorkspaceAbandonReport) -> String {
         var emitted = [
             "abandoned \(report.workspace.uuidString)",
-            "restored \(report.originalPath)",
+            "restored \(DisplayedText.field(report.originalPath))",
         ]
         emitted.append(report.volumePresent ? "volume discarded" : "volume missing")
         emitted.append("discarded \(report.discardedCount)")
         for relative in report.discarded {
-            emitted.append("discarded-path \(relative)")
+            emitted.append("discarded-path \(DisplayedText.field(relative))")
         }
         emitted.append("retained \(report.retainedCount)")
         for relative in report.retained {
-            emitted.append("retained-path \(relative)")
+            emitted.append("retained-path \(DisplayedText.field(relative))")
         }
         if report.uncomparedCount > 0 {
             emitted.append("uncompared \(report.uncomparedCount)")
         }
         if report.buildOutput.isEmpty == false {  // build folders the box made: gone with the volume
             emitted.append("build-output \(report.buildOutput.count)")
-            emitted += report.buildOutput.map { "build-output-path \($0)" }
+            emitted += report.buildOutput.map { "build-output-path \(DisplayedText.field($0))" }
         }
         if report.truncated {
             emitted.append("truncated")
