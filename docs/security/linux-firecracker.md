@@ -219,6 +219,29 @@ is started by hand and never replaces a release. Until one is pinned, an image
 built here can be installed with `rv-microvm prepare --image <reference>
 --load <folder>`. Once it is pinned, `--load` takes only the same bytes.
 
+## `rv workspace` on Linux
+
+`rv workspace` works on Linux with [the switch](#the-switch) on, and it is
+what `rv box` and the agents are built on. What differs from the Mac:
+
+- **Every command runs in the project's box**, from rv's own image. There is
+  no cage, no image of your own and no macOS guest, so `--microvm` takes only
+  rv's image and `--macvm` is refused. A command that is no agent has the seat
+  `shell`: the same VM, without an agent's settings or login.
+- **The project stays in use.** Nothing is mounted over it. What a command
+  changed arrives when the workspace closes, deletions too.
+- **A close that can't land keeps the work.** When you and the box changed the
+  same file, nothing is written, the box's files stay in
+  `~/.config/rv/boxes/<id>/kept-<token>`, and rv prints that path. The host
+  ends either way, so the project can be opened again at once. `rv workspace
+  leftovers` lists every such folder with its project.
+- **What the host has to say reaches you.** A host has no terminal. While it
+  opens a project, the `rv` that started it reads its stderr through a pipe and
+  shows the lines that are meant for a person: a key rv masked, a file it left
+  out, work it kept from a box that died. Once the project is open the host
+  writes to nobody.
+- **`rv workspace run --timeout` is refused** until a box has a time limit.
+
 ## Installing, updating and removing
 
 `install.sh` takes the two files with the guard, checks both against the
@@ -300,10 +323,18 @@ the project, with a script in the place of `rv-microvm`. `ProjectCopyReviewTests
 checks that what the review shows is what lands, over random edits on both
 sides.
 
+`Scripts/firecracker-workspace-e2e.sh` is the two together (ledger row BOX-07,
+the same workflow): `rv`, its workspace host and `rv-microvm` from a
+debug build with the switch on, used as a person uses them. The checks are in
+`Scripts/firecracker-workspace-proof.py`: what a command prints and returns, a
+terminal, that the project is untouched until the close and has every change
+after it, a close while a command runs, a close that is refused, and a host
+that is killed.
+
 Not proved:
 
-- **A box that `rv` itself opens.** The host, the launch and the landing are
-  tested without a VM, and the VM without them.
+- **`rv box` and the agents on Linux.** Only `rv workspace` is tried with a
+  real VM.
 - **arm64.** The parts are pinned, and the kernel and init boot under QEMU,
   but hosted arm64 runners have no KVM. Nothing has run under Firecracker on
   arm64.

@@ -2,8 +2,10 @@ import ArgumentParser
 import Foundation
 import RVDomain
 import RVIsolation
-#if os(macOS)
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
 #endif
 
 /// The one interactive launch path, apart from the rest of `rv workspace`.
@@ -110,11 +112,9 @@ extension WorkspaceCommandRun {
         case .legacy:
             break
         }
-        #if !os(macOS)
-        throw ValidationError(ContainedRuntimeRefusal.message)
-        #else
+        try requireOpen(.workspaceRun)
         let endpoint = try requireEndpoint(
-            WorkspaceHosts.ensure(project: project, executable: try hostBinary())
+            WorkspaceHosts.ensure(project: project, executable: try hostBinary()), project: project
         )
         guard let client = connected(endpoint) else {
             throw ValidationError(hostNotReachableText)
@@ -197,6 +197,5 @@ extension WorkspaceCommandRun {
             }
             throw ExitCode(reported.code)
         }
-        #endif
     }
 }

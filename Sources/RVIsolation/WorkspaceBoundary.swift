@@ -2,6 +2,17 @@
 import Foundation
 import RVDomain
 
+/// What a close that did not land leaves its host to do. A host that stays
+/// holds the project: the next start waits for it, and gives up.
+enum WorkspaceUnlanded {
+    /// It has not come to that, or this is a Mac, where the host stays.
+    case hostStays
+    /// Nothing: the project is as it was, and the box's work is kept.
+    case over
+    /// Nothing, but the next start has to settle what is in the project.
+    case leftToRecovery
+}
+
 /// The private copy a workspace's agents work on, and the way back.
 ///
 /// On the Mac it is a disk image mounted over the project, which is out of
@@ -16,6 +27,8 @@ protocol WorkspaceBoundary: Sendable {
     var publishOutcome: WorkspacePublishOutcome { get }
     /// Where a refused publish left the box's work.
     var retainedRejectedImagePath: String? { get }
+    /// What a close that did not land leaves its host to do.
+    var unlanded: WorkspaceUnlanded { get }
     /// Whether there is nothing left to close.
     var isReleased: Bool { get }
 

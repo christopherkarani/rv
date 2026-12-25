@@ -179,6 +179,10 @@ enum WorkspaceHostSelfEnd {
             log.append(stuck(project, "rv could not copy \(path)"))
         case .closeRefused(let refusal, _):
             log.append(stuck(project, refusal.reason))
+            if supervisor.isOver {
+                server.retire(excluding: nil, notify: false)
+                return .closed
+            }
         }
         return .stuck
     }

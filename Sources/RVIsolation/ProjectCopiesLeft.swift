@@ -8,6 +8,10 @@ public struct ProjectCopyLeft: Equatable, Sendable {
     /// Nil when rv's records don't say whose it is.
     public var project: String?
 
+    /// rv closed the box and kept its copy. Otherwise the box may still be
+    /// open.
+    public var isKept: Bool { (path as NSString).lastPathComponent.hasPrefix("kept-") }
+
     public init(path: String, project: String?) {
         self.path = path
         self.project = project

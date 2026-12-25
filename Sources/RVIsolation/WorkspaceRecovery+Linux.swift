@@ -59,7 +59,7 @@ extension WorkspaceRecovery {
         let settled = settlement.settleCopy(unlanded: settlement.unlanded())
         guard settled != .failed else { return .failed }
         guard mark(.originalRestored, workspace, log: log, progress: &progress) else { return .failed }
-        if let notice = notice(landing, settled) { StderrWriter.write(Data((notice + "\n").utf8)) }
+        if let notice = notice(landing, settled) { HostNotice.tell(notice) }
         if fault == .afterOriginalRestoration { return .interrupted(.afterOriginalRestoration) }
         return nil
     }

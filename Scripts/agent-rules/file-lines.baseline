@@ -4,7 +4,7 @@ Sources/RVCLI/Commands/BoxCommand.swift 883
 Sources/RVCLI/Commands/BoxPlan.swift 837
 Sources/RVCLI/Commands/EgressCommand.swift 829
 Sources/RVCLI/Commands/SecretsCommand.swift 1359
-Sources/RVCLI/Commands/WorkspaceCommand.swift 1077
+Sources/RVCLI/Commands/WorkspaceCommand.swift 999
 Sources/RVCLI/Doctor/DoctorInstallProbes.swift 817
 Sources/RVCLI/Help/HelpCatalog.swift 1301
 Sources/RVCLI/Service/ServiceClient.swift 887

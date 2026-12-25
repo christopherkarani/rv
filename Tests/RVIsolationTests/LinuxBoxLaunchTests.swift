@@ -10,7 +10,7 @@ import Testing
 /// A box from the launch of its agent to its work in the project (Linux),
 /// with a script in place of `rv-microvm`. A real VM does the same in
 /// `Scripts/firecracker-box-e2e.sh`.
-@Suite("An agent in a Linux box")
+@Suite("An agent or a command in a Linux box")
 struct LinuxBoxLaunchTests {
     @Test func itsWorkComesHomeThroughTheCopy() throws {
         let box = try OpenLinuxBox { fixture in
@@ -73,7 +73,22 @@ struct LinuxBoxLaunchTests {
         #expect(box.text("a") == "three\n")
     }
 
-    /// Only the agents of rv's own image, and only in a VM.
+    /// A command that is no agent runs in the box as one does, without an
+    /// agent's home, and what it deletes is gone from the project too.
+    @Test func aCommandRunsThereToo() throws {
+        let box = try OpenLinuxBox { fixture in
+            try fixture.write("a", "one\n")
+            try fixture.write("gone", "one\n")
+        }
+        let helper = try StandInHelper(for: box, work: "echo two > a\nrm gone")
+        _ = try helper.launch(executable: "/bin/bash").get()
+        try box.waitForEnd()
+        #expect(helper.value("--box-id") == BoxProjectIdentity.id(forCanonicalProject: box.fixture.project)?.rawValue)
+        #expect(helper.value("--box-agent") == "shell" && helper.value("--box-home-stage") == nil)
+        #expect(box.text("a") == "two\n" && box.text("gone") == nil)
+    }
+
+    /// Only rv's own image, and only in a VM.
     @Test func nothingElseRunsThere() throws {
         let box = try OpenLinuxBox { try $0.write("a", "one\n") }
         let helper = try StandInHelper(for: box, work: "echo three > a")
@@ -82,11 +97,7 @@ struct LinuxBoxLaunchTests {
             Issue.record("another image ran: \(refused)")
             return
         }
-        #expect(why == "this command (on Linux a box runs only the agents in rv's image)")
-        guard case .failure(.apply(.resourceStagingFailed)) = helper.launch(executable: "/bin/bash") else {
-            Issue.record("a command that is no agent ran")
-            return
-        }
+        #expect(why == "this image (on Linux a box boots only rv's own)")
         let command = try #require(IsolatedCommand(executable: "/bin/true"))
         guard case .failure(.apply) = box.supervisor.launchLegacy(
             host: nil, command: command, plan: compileContainedPlan(workspace: box.supervisor.snapshot.policyWorkspace),
@@ -118,6 +129,23 @@ struct LinuxBoxLaunchTests {
         let record = try #require(BoxLandingLog(configDirectory: box.fixture.config).records().first)
         #expect(record.by == .rv && record.files == 1 && record.project == box.fixture.project && record.stuck == nil)
         #expect(box.records.last?.kind == .closed)
+    }
+
+    /// A refused close ends the host all the same: one that stayed would
+    /// keep the project from opening again.
+    @Test func aRefusedCloseEndsTheHost() throws {
+        let box = try OpenLinuxBox { try $0.write("a", "one\n") }
+        let server = try WorkspaceHostServer.start(
+            supervisor: box.supervisor, configurationDirectory: box.fixture.config, sessionStore: box.sessions,
+            admission: .failClosed
+        ).get()
+        defer { server.stop() }
+        try ProjectCopyFixture.write(box.root + "/a", "box\n")
+        try box.fixture.write("a", "mine\n")
+        let reply = server.close(WorkspaceControlRequestFrame(payload: .closeWorkspace))
+        #expect(reply.message.ok == false && reply.message.code == .publishRejected && reply.retire)
+        #expect(box.records.last?.kind == .closed && box.fixture.text("a") == "mine\n")
+        #expect(box.fixture.copies.count == 1 && box.fixture.copies.first?.hasPrefix("kept-") == true)
     }
 }
 

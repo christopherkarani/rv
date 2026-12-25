@@ -69,6 +69,34 @@ struct ProjectCopyWorkspaceTests {
         #expect(ProjectCopyFixture.text(kept + "/a") == "box" && fixture.text("a") == "yours")
         #expect(reason == "nothing was published and the project directory is unchanged: "
             + "a changed in the box and in the project while the box was open")
+        // The box is over, so its host goes, and the next one opens at once.
+        #expect(supervisor.isOver && WorkspaceLifecycleLog.records(at: log(fixture)).last?.kind == .closed)
+        guard case .failure(.publishRejected(let again, _)) = supervisor.close() else {
+            Issue.record("a second close said something else")
+            return
+        }
+        #expect(again == kept)
+        let next = try open(fixture, configuration: fixture.config).get()
+        #expect(ProjectCopyFixture.text(next.protectedPath + "/a") == "yours")
+        #expect((try? next.close().get()) != nil && ProjectCopyFixture.text(kept + "/a") == "box")
+    }
+
+    /// Someone moved the copy away: nothing lands, and the host does not
+    /// stay. The next start looks for what is left.
+    @Test func aBoxWhoseCopyIsGoneEndsItsHost() throws {
+        let fixture = try ProjectCopyFixture()
+        try fixture.write("a", "one")
+        let supervisor = try open(fixture, configuration: fixture.config).get()
+        #expect(supervisor.isOver == false)
+        let copy = supervisor.protectedPath
+        #expect(rename(copy, copy + ".mine") == 0)
+        guard case .failure(.cleanupFailed) = supervisor.close() else {
+            Issue.record("it closed without its copy")
+            return
+        }
+        #expect(supervisor.isOver && supervisor.snapshot.phase == .closing)
+        #expect(WorkspaceLifecycleLog.records(at: log(fixture)).last?.kind == .created)
+        #expect(fixture.text("a") == "one")
     }
 
     /// The next box is a new copy of the project as it is, and the work of

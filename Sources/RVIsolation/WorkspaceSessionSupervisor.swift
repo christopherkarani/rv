@@ -291,14 +291,14 @@ final class WorkspaceSessionSupervisor: Sendable {
             mint: BoxMaskMint.forProject(directory.rawValue, configDirectory: reviewConfigDirectory))
         {
         case .failure(let refusal):
-            StderrWriter.write(Data(("rv stopped the box from starting: " + refusal.message + "\n").utf8))
+            HostNotice.tell("rv stopped the box from starting: " + refusal.message)
             // The refusal is the answer, whatever closing the unused box says.
             _ = boundary.discardAndRestore()
             releaseAdmission(owner: nil)
             return .failure(.apply(.resourceStagingFailed(refusal.message)))
         case .success(let manifest):
             masked = manifest
-            if let line = masked.summary { StderrWriter.write(Data((line + "\n").utf8)) }
+            if let line = masked.summary { HostNotice.tell(line) }
         }
         let id = WorkspaceSessionID()
         guard WorkspaceOwnerRegistry.adopt(resolved, owner: id.rawValue) else {
@@ -357,7 +357,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             }
         }
         boundary.wasRecorded()
-        if let notice = boundary.openingNotice { StderrWriter.write(Data((notice + "\n").utf8)) }
+        if let notice = boundary.openingNotice { HostNotice.tell(notice) }
         let supervisor = WorkspaceSessionSupervisor(
             id: id,
             original: directory,
@@ -510,6 +510,9 @@ final class WorkspaceSessionSupervisor: Sendable {
         WorkspaceOwnerRegistry.remove(path: original.rawValue, owner: id.rawValue)
         ownerLock.release()
     }
+
+    /// Once `close` returned: whether its host has nothing more to do.
+    var isOver: Bool { snapshot.phase == .closed || boundary.unlanded != .hostStays }
 
     var snapshot: RVWorkspaceSession {
         state.withLock { state in
@@ -1971,6 +1974,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         switch restored {
         case .failure(let error):
             if let image = boundary.retainedRejectedImagePath {
+                if boundary.unlanded == .over { _ = recordClosed() }
                 return .failure(.publishRejected(
                     retainedImage: image,
                     reason: boundary.publishOutcome.operatorSummary
@@ -1978,8 +1982,13 @@ final class WorkspaceSessionSupervisor: Sendable {
             }
             return .failure(.cleanupFailed(error))
         case .success:
-            break
+            return recordClosed()
         }
+    }
+
+    /// Nothing of this workspace is left to do: says so in the log and lets
+    /// the project go.
+    private func recordClosed() -> Result<Void, WorkspaceSessionError> {
         state.withLock { $0.close.markClosed() }
         let logged = lifecycleLog.append(
             WorkspaceLifecycleRecord(

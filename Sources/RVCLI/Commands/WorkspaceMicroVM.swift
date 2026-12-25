@@ -13,7 +13,26 @@ import RVIsolation
 /// The workspace host launches the VM; this side only makes sure the image
 /// is cached first, so the launch itself never touches the network.
 enum WorkspaceMicroVM {
-    static func options(image: String?, macOSImage: String?, cpus: Int?, memoryMiB: Int?) throws -> MicroVMLaunchOptions? {
+    #if os(macOS)
+    private static let onLinux = false
+    #else
+    private static let onLinux = true
+    #endif
+
+    /// Nil on a Mac without either flag: the command runs in the cage. On
+    /// Linux every command runs in the project's box, from rv's own image.
+    static func options(
+        image: String?, macOSImage: String?, cpus: Int?, memoryMiB: Int?, onLinux: Bool = Self.onLinux
+    ) throws -> MicroVMLaunchOptions? {
+        var image = image
+        if onLinux {
+            let own = BoxAgentImage.current.reference
+            guard macOSImage == nil else { throw ValidationError("--macvm needs a Mac") }
+            guard image == nil || image == own else {
+                throw ValidationError("on Linux a box boots only rv's own image; leave --microvm out to use it")
+            }
+            image = own
+        }
         switch (image, macOSImage) {
         case (nil, nil):
             if cpus != nil || memoryMiB != nil {
@@ -41,6 +60,17 @@ enum WorkspaceMicroVM {
 
     static func statusArguments(image: String) -> [String] { ["status", "--image", image] }
     static func prepareArguments(image: String) -> [String] { ["prepare", "--image", image] }
+
+    /// Linux: the folder the project's host boots from, by name. A Mac's
+    /// helper finds the same one from HOME.
+    private static func rootArguments(_ options: MicroVMLaunchOptions) -> [String] {
+        #if os(macOS)
+        []
+        #else
+        guard options.guest == .linux else { return [] }
+        return MicroVMHelper.currentStateRoot().map { ["--root", $0] } ?? []
+        #endif
+    }
 
     /// A Linux image is pulled on first use. A macOS image is a ~26 GB
     /// download plus an install, so it is only ever built on request.
@@ -119,7 +149,7 @@ enum WorkspaceMicroVM {
         // helper each time rather than push the agent image's stamp out.
         let stamp = stamped ? readyStamp(options, helper: helper) : nil
         if let stamp, MicroVMReadyStamp.isFresh(stamp.key, stateRoot: stamp.stateRoot) { return }
-        if try run(helper, statusArguments(image: options.image), output: false, errors: warns) == 0 {
+        if try run(helper, statusArguments(image: options.image) + rootArguments(options), output: false, errors: warns) == 0 {
             if let stamp { MicroVMReadyStamp.record(stamp.key, stateRoot: stamp.stateRoot) }
             return
         }
@@ -128,13 +158,13 @@ enum WorkspaceMicroVM {
             throw .notPrepared(options)
         }
         if let observe {
-            let outcome = try runObserved(helper, prepareArguments(image: options.image), observe: observe)
+            let outcome = try runObserved(helper, prepareArguments(image: options.image) + rootArguments(options), observe: observe)
             guard outcome.status == 0 else {
                 guard let why = outcome.failure else { throw .prepareFailed(options, status: outcome.status) }
                 throw .downloadStopped(options, why, detail: outcome.detail)
             }
         } else {
-            let status = try run(helper, prepareArguments(image: options.image), output: true, errors: true)
+            let status = try run(helper, prepareArguments(image: options.image) + rootArguments(options), output: true, errors: true)
             guard status == 0 else {
                 throw .prepareFailed(options, status: status)
             }
@@ -222,7 +252,7 @@ enum WorkspaceMicroVM {
            MicroVMReadyStamp.isFresh(stamp.key, stateRoot: stamp.stateRoot) { return true }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: helper)
-        process.arguments = statusArguments(image: options.image)
+        process.arguments = statusArguments(image: options.image) + rootArguments(options)
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -241,7 +271,11 @@ enum WorkspaceMicroVM {
         guard options.guest == .linux, let home = ProcessInfo.processInfo.environment["HOME"], home.hasPrefix("/"),
             let key = MicroVMReadyStamp.key(image: options.image, helper: helper)
         else { return nil }
+        #if os(macOS)
         return (key, MicroVMHelper.stateRoot(home: home, guest: .linux))
+        #else
+        return MicroVMHelper.currentStateRoot().map { (key, $0) }
+        #endif
     }
 
     /// What `prepare` found or did.
@@ -272,11 +306,11 @@ enum WorkspaceMicroVM {
         runHelper: (String, [String], Bool, Bool) throws(Unready) -> Int32
     ) throws(Unready) -> Prepared {
         guard let helper else { throw .helperMissing(options.guest) }
-        if try runHelper(helper, statusArguments(image: options.image), false, options.guest == .macOS) == 0 {
+        if try runHelper(helper, statusArguments(image: options.image) + rootArguments(options), false, options.guest == .macOS) == 0 {
             return .alreadyReady
         }
         willBuild()
-        let status = try runHelper(helper, prepareArguments(image: options.image), true, true)
+        let status = try runHelper(helper, prepareArguments(image: options.image) + rootArguments(options), true, true)
         guard status == 0 else {
             throw .prepareFailed(options, status: status)
         }

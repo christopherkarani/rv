@@ -12,17 +12,32 @@ import Testing
     #expect(parsed.cpus == 2)
     #expect(parsed.memoryMib == 1024)
     #expect(parsed.command.drop(while: { $0 == "--" }) == ["/bin/sh", "-c", "uname -a"])
-    let options = try WorkspaceMicroVM.options(image: parsed.microvm, macOSImage: parsed.macvm, cpus: parsed.cpus, memoryMiB: parsed.memoryMib)
+    let options = try WorkspaceMicroVM.options(image: parsed.microvm, macOSImage: parsed.macvm, cpus: parsed.cpus, memoryMiB: parsed.memoryMib, onLinux: false)
     #expect(options == MicroVMLaunchOptions(image: "alpine:3.20", cpus: 2, memoryMiB: 1024))
 }
 
 @Test func microVMOptionsAreOptionalAndValidated() throws {
-    #expect(try WorkspaceMicroVM.options(image: nil, macOSImage: nil, cpus: nil, memoryMiB: nil) == nil)
-    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: nil, macOSImage: nil, cpus: 2, memoryMiB: nil) }
-    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: nil, macOSImage: nil, cpus: nil, memoryMiB: 512) }
-    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: "alpine", macOSImage: nil, cpus: 0, memoryMiB: nil) }
-    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: "alpine", macOSImage: nil, cpus: nil, memoryMiB: 64) }
-    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: "--root=/x", macOSImage: nil, cpus: nil, memoryMiB: nil) }
+    #expect(try WorkspaceMicroVM.options(image: nil, macOSImage: nil, cpus: nil, memoryMiB: nil, onLinux: false) == nil)
+    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: nil, macOSImage: nil, cpus: 2, memoryMiB: nil, onLinux: false) }
+    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: nil, macOSImage: nil, cpus: nil, memoryMiB: 512, onLinux: false) }
+    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: "alpine", macOSImage: nil, cpus: 0, memoryMiB: nil, onLinux: false) }
+    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: "alpine", macOSImage: nil, cpus: nil, memoryMiB: 64, onLinux: false) }
+    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: "--root=/x", macOSImage: nil, cpus: nil, memoryMiB: nil, onLinux: false) }
+}
+
+/// On Linux every command runs in the project's box, from rv's own image:
+/// no flag means that image, and no other image or Mac is accepted.
+@Test func onLinuxEveryCommandHasRvsOwnImage() throws {
+    let own = BoxAgentImage.current.reference
+    func options(_ image: String? = nil, mac: String? = nil, cpus: Int? = nil) throws -> MicroVMLaunchOptions? {
+        try WorkspaceMicroVM.options(image: image, macOSImage: mac, cpus: cpus, memoryMiB: nil, onLinux: true)
+    }
+    #expect(try options() == MicroVMLaunchOptions(image: own))
+    #expect(try options(own) == MicroVMLaunchOptions(image: own))
+    #expect(try options(cpus: 2) == MicroVMLaunchOptions(image: own, cpus: 2))
+    #expect(throws: ValidationError.self) { try options("alpine:3.20") }
+    #expect(throws: ValidationError.self) { try options(mac: "dev") }
+    #expect(throws: ValidationError.self) { try options(cpus: 0) }
 }
 
 @Test func microVMHelperInvocationsNameTheImage() {
@@ -33,14 +48,14 @@ import Testing
 @Test func workspaceRunParsesMacOSGuestOptions() throws {
     let parsed = try WorkspaceRun.parse(["--macvm", "dev", "--memory-mib", "8192", "--", "/usr/bin/swift", "build"])
     #expect(parsed.macvm == "dev")
-    let options = try WorkspaceMicroVM.options(image: parsed.microvm, macOSImage: parsed.macvm, cpus: parsed.cpus, memoryMiB: parsed.memoryMib)
+    let options = try WorkspaceMicroVM.options(image: parsed.microvm, macOSImage: parsed.macvm, cpus: parsed.cpus, memoryMiB: parsed.memoryMib, onLinux: false)
     #expect(options == MicroVMLaunchOptions(image: "dev", guest: .macOS, memoryMiB: 8192))
 }
 
 @Test func macOSGuestOptionsAreValidatedAndExclusive() {
-    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: "alpine", macOSImage: "dev", cpus: nil, memoryMiB: nil) }
-    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: nil, macOSImage: "Dev", cpus: nil, memoryMiB: nil) }
-    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: nil, macOSImage: "dev", cpus: nil, memoryMiB: 2048) }
+    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: "alpine", macOSImage: "dev", cpus: nil, memoryMiB: nil, onLinux: false) }
+    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: nil, macOSImage: "Dev", cpus: nil, memoryMiB: nil, onLinux: false) }
+    #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: nil, macOSImage: "dev", cpus: nil, memoryMiB: 2048, onLinux: false) }
 }
 
 @Test func macOSGuestsAreNeverPreparedImplicitly() {
