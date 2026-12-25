@@ -341,14 +341,15 @@ enum BoxAgentFrontDoor {
             stepLines.done(
                 "Keys", BoxStartLine.keysDetail(keyFacts, keys: keyCount), seconds: keysSeconds,
                 short: BoxStartLine.keysDetail(keyFacts, keys: keyCount, short: true))
-            // The pickup only asks in a window of its own: its spinner stays,
-            // and a line it says lands above the rows.
+            // On a Mac the pickup asks in a window of its own: its spinner
+            // stays. A line it says lands above the rows.
             let mcpBegan = ContinuousClock.now
             var off: [String] = []
             if choice.wall == .linux, let agent {
                 stepLines.begin("MCP", InkLiveRow("picking up your MCP servers"))
                 off = await BoxMCPPickup.run(
                     environment: MCPEnvironment.live(home: home), agent: agent, palette: palette,
+                    asking: { if host.asksInTerminal { live.pause() } },
                     say: { text in
                         live.say(text.replacingOccurrences(of: "\n", with: "\r\n"))
                         live.resume()

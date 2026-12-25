@@ -201,6 +201,7 @@ actor BoxHolder {
                 }
                 let directory = await seat(id, ordinal: ordinal, agent: request.agent, machine: booted, connection: connection)
                 let home = seats[id]?.home
+                seats[id, default: Seat()].homeStage = request.homeStage
                 if let token = request.homeStage, await booted.stageHome(token: token, home: home) == false {
                     connection.note("rv's box home files (settings, login stand-in, git) did not reach the box; the agent starts without them")
                 }
@@ -580,6 +581,10 @@ actor BoxHolder {
     /// Closes the session's lane, if it had one, and forgets its seat.
     private func releaseSeat(_ id: Int) async {
         guard let seat = seats.removeValue(forKey: id) else { return }
+        // With nobody else in the box they go with the VM.
+        if let token = seat.homeStage, sessions.isEmpty == false, let machine {
+            Task { await machine.dropHome(token: token) }
+        }
         if let lane = seat.lane { await machine?.closeLane(lane) }
     }
 

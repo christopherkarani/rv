@@ -45,8 +45,13 @@ on:
       - Sources/RVIsolation/LinuxBoxBlock.swift
       - Sources/RVIsolation/LinuxWallChoice.swift
       - Sources/RVIsolation/GitIndex.swift
+      - Sources/RVIsolation/BoxHomeStag*.swift
+      - Sources/RVIsolation/BoxMCP*.swift
+      - Sources/RVIsolation/HostOnlyPlaces.swift
       - Sources/RVCLI/Commands/Box*.swift
       - Sources/RVCLI/Commands/Workspace*.swift
+      - Sources/RVCLI/Commands/Agent*.swift
+      - Sources/RVCLI/Commands/OpenCodeCommand.swift
       - Sources/rv-workspace-host/**
       - Sources/RVSecrets/BoxGitHubRelay.swift
       - Sources/rv-isolation-exec/**
@@ -69,6 +74,7 @@ on:
       - Scripts/firecracker-commands-e2e.sh
       - Scripts/firecracker-commands-proof.py
       - Scripts/firecracker-start-proof.py
+      - Scripts/firecracker-agents-proof.py
       - .github/workflows/firecracker-e2e.yml
   push:
     branches: [main]
@@ -172,7 +178,8 @@ jobs:
           Scripts/ci-apt.sh \
             autoconf automake libtool pkg-config make gcc liblz4-dev uuid-dev musl-tools cpio e2fsprogs zstd \
             binutils git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev \
-            libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev tzdata unzip zlib1g-dev
+            libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev tzdata unzip zlib1g-dev \
+            dbus gnome-keyring libsecret-tools
 
       - name: Install official Swift 6.4 Linux tarball
         run: |

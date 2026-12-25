@@ -81,6 +81,10 @@ package protocol BoxGuestMachine: AnyObject, Sendable {
     /// Puts launch `token`'s staged files in the guest home. False when
     /// that did not finish.
     func stageHome(token: String, home: String?) async -> Bool
+    /// The agent of launch `token` ended: its staged files go too. Until then
+    /// they stay where it may read them and not change them, under
+    /// `BoxHomeStage.guestDirectory`.
+    func dropHome(token: String) async
     /// Nil when the guest did not answer.
     func usage() async -> BoxGuestUsage?
     func rest() async throws
