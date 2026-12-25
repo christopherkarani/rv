@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::fs::Permissions;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -16,6 +17,10 @@ use std::process::{Command, Output};
 use jiff::Timestamp;
 use rv_core::{Host, new_id};
 use rv_undo::{Budget, Copy, Folders, Keeper, Loss, PutBack, losses};
+
+/// A name that is hard to handle. A Mac's disk takes only text.
+pub const ODD: &[u8] =
+    if cfg!(target_vendor = "apple") { b"\x01\x1b[31m\x7f" } else { b"\xff\xfe not text" };
 
 pub struct World {
     folder: tempfile::TempDir,
@@ -243,7 +248,7 @@ pub fn tree(top: &Path, wanted: &dyn Fn(&Path) -> bool) -> Tree {
                 waiting.push(path.clone());
                 Seen::Folder { mode }
             } else if meta.is_file() {
-                Seen::File { mode, bytes: std::fs::read(&path).unwrap() }
+                Seen::File { mode, bytes: read_locked(&path, mode) }
             } else {
                 continue;
             };
@@ -251,6 +256,17 @@ pub fn tree(top: &Path, wanted: &dyn Fn(&Path) -> bool) -> Tree {
         }
     }
     found
+}
+
+/// Reads a file that even its owner may not.
+fn read_locked(path: &Path, mode: u32) -> Vec<u8> {
+    std::fs::read(path).unwrap_or_else(|_| {
+        let set = |mode| std::fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+        set(0o400);
+        let bytes = std::fs::read(path).unwrap();
+        set(mode);
+        bytes
+    })
 }
 
 pub fn inode(path: &Path) -> u64 {

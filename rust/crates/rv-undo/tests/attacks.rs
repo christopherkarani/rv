@@ -21,7 +21,7 @@ fn any_name_comes_back() {
         b"with space",
         b"line\nbreak",
         b"tab\t\"quote\" 'x'",
-        b"\xff\xfe not text",
+        common::ODD,
         b"-rf",
         b"*",
         b"[id].tsx",
@@ -47,7 +47,7 @@ fn any_name_comes_back() {
 fn any_name_comes_back_in_git() {
     let world = World::empty();
     let names: [&[u8]; 6] =
-        [b"with space", b"line\nbreak", b"\xff\xfe not text", b"-x", b":(glob)y", "ä".as_bytes()];
+        [b"with space", b"line\nbreak", common::ODD, b"-x", b":(glob)y", "ä".as_bytes()];
     for name in names {
         world.write(OsStr::from_bytes(name), "first\n");
     }
@@ -132,12 +132,13 @@ fn modes_hard_links_and_labels_come_back() {
     let (file_time, folder_time) = (time("d/one"), time("d"));
     // `d/none` cannot be read, except by root.
     let copy = world.does("rm -rf d").unwrap();
+    assert!(world.undo(&copy).left.is_empty());
+    let mut want = before;
     if !copy.missing.is_empty() {
         assert_eq!(copy.missing, ["d/none was not kept: rv may not read it."]);
-        return;
+        want.remove(Path::new("d/none"));
     }
-    assert!(world.undo(&copy).left.is_empty());
-    common::same(&world.tree(), &before, "modes");
+    common::same(&world.tree(), &want, "modes");
     assert_eq!(
         common::inode(&one),
         common::inode(&world.project.join("d/two")),
@@ -283,7 +284,9 @@ fn an_undo_that_was_killed_is_finished_by_the_next() {
         world.write(format!("many/{}/{number}", number % 30), vec![b'x'; 100]);
     }
     let before = world.tree();
-    let copy = world.does("rm -r many").unwrap();
+    let copy = world.keep_in(&world.project, "rm -r many", Budget::unlimited()).unwrap();
+    assert_eq!(copy.missing, Vec::<String>::new());
+    world.run("rm -r many");
     let me = std::env::current_exe().unwrap();
     for wait in [1, 10, 20, 30] {
         let mut child = Command::new(&me)
