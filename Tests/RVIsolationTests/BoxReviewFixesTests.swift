@@ -284,6 +284,43 @@ extension BoxReviewFixesTests {
         #expect(FileManager.default.fileExists(atPath: box.appendingPathComponent("a.txt").path) == false)
     }
 
+    /// GNU tar writes a time before 1970 as a negative base-256 number.
+    @Test func aFileDatedBefore1970ComesHome() throws {
+        let base = try Self.tree()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let box = base.appendingPathComponent("box")
+        try FileManager.default.createDirectory(at: box, withIntermediateDirectories: true)
+        let archive = try Self.archive(base, [.file("old.txt", "x"), .file("new.txt", "y")]) { block in
+            block.replaceSubrange(136..<148, with: [UInt8](repeating: 0xff, count: 11) + [0xfe])
+        }
+        let fd = open(archive.path, O_RDONLY)
+        defer { close(fd) }
+        #expect(try BoxVMHomecoming.members(descriptor: fd).get().first?.stamp.mtime == -2)
+        #expect(Self.apply(archive, box) == nil)
+        #expect(try Self.text(box, "new.txt") == "y")
+        let field: [UInt8] = [0xff] + [UInt8](repeating: 0, count: 11)
+        #expect(BoxVMHomecoming.time(field[...]) == nil, "past what a time holds")
+    }
+
+    @Test func aMemberSizePastTheArchiveIsRefused() throws {
+        let base = try Self.tree()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let archive = try Self.archive(base, [.file("a.txt", "x")]) { block in
+            block.replaceSubrange(124..<136, with: [0x80, 0, 0, 0] + [UInt8](repeating: 0xff, count: 8))
+        }
+        #expect(Self.apply(archive, base.appendingPathComponent("box")) == .malformed("a member ends early"))
+    }
+
+    /// A Mac records a link as 0755, the guest's tar as 0777.
+    @Test func aLinkIsItsTarget() {
+        func link(_ mode: UInt16, _ target: String) -> BoxVMHomecoming.Stamp {
+            BoxVMHomecoming.Stamp(kind: .symlink, mode: mode, size: 0, mtime: Int64(mode), target: target)
+        }
+        let member = BoxVMHomecoming.Member(path: "lnk", stamp: link(0o777, "a"), offset: 0)
+        #expect(BoxVMHomecoming.plan([member], baseline: ["lnk": link(0o755, "a")]).writes.isEmpty)
+        #expect(BoxVMHomecoming.plan([member], baseline: ["lnk": link(0o777, "b")]).writes == [member])
+    }
+
     @Test func bringHomeClaimsTheArchiveAndKeepsTheBaseline() throws {
         let base = try Self.tree()
         defer { try? FileManager.default.removeItem(at: base) }
@@ -374,7 +411,8 @@ extension BoxReviewFixesTests {
     }
 
     /// A hand-built GNU tar, for archives a real tree can't produce.
-    static func archive(_ base: URL, _ members: [Member]) throws -> URL {
+    /// `edit` changes the first header before its checksum.
+    static func archive(_ base: URL, _ members: [Member], edit: (inout [UInt8]) -> Void = { _ in }) throws -> URL {
         var bytes: [UInt8] = []
         func header(_ name: String, type: UInt8, size: Int, link: String) -> [UInt8] {
             var block = [UInt8](repeating: 0, count: 512)
@@ -390,6 +428,7 @@ extension BoxReviewFixesTests {
             block[156] = type
             put(link, at: 157, width: 100)
             put("ustar  ", at: 257, width: 8)
+            if bytes.isEmpty { edit(&block) }
             for index in 148..<156 { block[index] = 32 }
             let sum = block.reduce(0) { $0 + Int($1) }
             put(String(format: "%06o", sum), at: 148, width: 6)

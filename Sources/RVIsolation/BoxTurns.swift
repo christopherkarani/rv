@@ -285,8 +285,9 @@ package enum BoxTurns {
         default: return nil
         }
         var text = String(stdout[stdout.index(after: newline)...])
-        if cut, text.hasSuffix("\n") == false {
-            text = text.lastIndex(of: "\n").map { String(text[...$0]) } ?? ""
+        // Bytes, not Characters: "\r\n" is one Character and not a "\n".
+        if cut, text.utf8.last != 0x0A {
+            text = text.utf8.lastIndex(of: 0x0A).map { String(decoding: text.utf8[...$0], as: UTF8.self) } ?? ""
         }
         return BoxTurnDiff(text: text, cut: cut)
     }

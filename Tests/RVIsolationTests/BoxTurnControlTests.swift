@@ -123,6 +123,9 @@ struct BoxTurnControlTests {
         #expect(BoxTurns.diff(status: 0, stdout: "diff\tcomplete\n") == BoxTurnDiff(text: "", cut: false))
         #expect(BoxTurns.diff(status: 0, stdout: "diff\tcomplete\n+a\n-b\n") == BoxTurnDiff(text: "+a\n-b\n", cut: false))
         #expect(BoxTurns.diff(status: 0, stdout: "diff\tcut\n+a\n-b") == BoxTurnDiff(text: "+a\n", cut: true))
+        #expect(BoxTurns.diff(status: 0, stdout: "diff\tcut\n@@ -1 +1 @@\n-a\r\n+b\r\n+par")
+            == BoxTurnDiff(text: "@@ -1 +1 @@\n-a\r\n+b\r\n", cut: true))
+        #expect(BoxTurns.diff(status: 0, stdout: "diff\tcut\n+b\r\n") == BoxTurnDiff(text: "+b\r\n", cut: true))
         #expect(BoxTurns.diff(status: 0, stdout: "diff\tcut\n+abc") == BoxTurnDiff(text: "", cut: true))
         #expect(BoxTurns.diff(status: 3, stdout: "nothing\n") == BoxTurnDiff(text: "", cut: false))
         for (status, out) in [

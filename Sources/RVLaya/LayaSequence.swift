@@ -51,6 +51,28 @@ public struct LayaSequence: Sendable, Equatable {
     /// fell outside it): the model is answering about a partial input.
     public var truncated: Bool = false
 
+    /// `text` with every mask token in it a space. Bytes, as
+    /// `LayaTokenizer.splitAddedTokens` matches them: a combining mark after
+    /// `<mask>` hides it from a String search, not from the tokenizer.
+    static func unmasked(_ text: String, token: String) -> String {
+        let token = Array(token.utf8)
+        let bytes = Array(text.utf8)
+        guard token.isEmpty == false else { return text }
+        var kept: [UInt8] = []
+        kept.reserveCapacity(bytes.count)
+        var index = 0
+        while index < bytes.count {
+            if bytes[index...].starts(with: token) {
+                kept.append(UInt8(ascii: " "))
+                index += token.count
+            } else {
+                kept.append(bytes[index])
+                index += 1
+            }
+        }
+        return String(decoding: kept, as: UTF8.self)
+    }
+
     public static func build(
         tokenizer: LayaTokenizer,
         state: String,
@@ -58,13 +80,10 @@ public struct LayaSequence: Sendable, Equatable {
         maxLen: Int = 1024,
         headMaxLen: Int = 256
     ) -> LayaSequence {
-        func unmasked(_ s: String) -> String {
-            s.replacingOccurrences(of: tokenizer.maskToken, with: " ")
-        }
-        let headText = "\(question.kind.rawValue) question: \(unmasked(question.instructions))"
+        let headText = "\(question.kind.rawValue) question: \(unmasked(question.instructions, token: tokenizer.maskToken))"
         var headIDs = tokenizer.encode(headText)
         var optIDs: [[Int32]] = question.renderedOptions.map { opt in
-            [tokenizer.maskID] + Array(tokenizer.encode(" " + unmasked(opt)).prefix(48))
+            [tokenizer.maskID] + Array(tokenizer.encode(" " + unmasked(opt, token: tokenizer.maskToken)).prefix(48))
         }
         var optBudget = headMaxLen - optIDs.reduce(0) { $0 + $1.count }
         if optBudget < 16 {
@@ -83,7 +102,7 @@ public struct LayaSequence: Sendable, Equatable {
         let room = max(0, maxLen - ids.count - 1)
         // Bounded encode: truncation (token or symbol-cap) is reported
         // without encoding the whole untrusted state first.
-        let state = tokenizer.encodeBounded(unmasked(state), maxTokens: room)
+        let state = tokenizer.encodeBounded(unmasked(state, token: tokenizer.maskToken), maxTokens: room)
         var truncated = state.truncated
         ids.append(contentsOf: state.ids)
         ids.append(tokenizer.sepID)

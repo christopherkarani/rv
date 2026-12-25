@@ -46,6 +46,7 @@ struct SpendMirrorTests {
             #"{"t":1797760802.0,"k":"use","id":"msg_2","m":"claude-haiku-5-5","i":5,"o":20}"#,
         ])
         #expect(try uses(logs[1].0) == [
+            #"{"t":1797760800.0,"k":"use","m":"gpt-5.2-codex"}"#,
             #"{"t":1797760805.0,"k":"use","id":"tt1050","m":"gpt-5.2-codex","i":200,"o":50,"cr":800}"#,
         ])
         #expect(try uses(logs[2].0) == [

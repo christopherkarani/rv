@@ -44,9 +44,13 @@ def poll_batches(
         if batch.generation != cursor:
             cursor = batch.generation
             yield batch
-        if deadline is not None and time.monotonic() >= deadline:
-            raise Timeout(f"approval watch exceeded {timeout}s", timeout=timeout)
-        time.sleep(poll_interval)
+        pause = poll_interval
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise Timeout(f"approval watch exceeded {timeout}s", timeout=timeout)
+            pause = min(pause, remaining)
+        time.sleep(pause)
 
 
 def resolve(

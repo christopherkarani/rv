@@ -378,7 +378,8 @@ package enum BoxTerminalEnvironment {
 
 /// Detach keys for a terminal session: Ctrl-] then `d` leaves the agent
 /// running in the warm VM; Ctrl-] Ctrl-] types one Ctrl-]; Ctrl-] then
-/// anything else passes both bytes through. Feed it every stdin chunk.
+/// anything else, Esc too, passes both bytes through. Feed it every stdin
+/// chunk.
 package struct BoxDetachKeys: Equatable, Sendable {
     package static let prefix: UInt8 = 0x1d
     package static let detach: UInt8 = 0x64  // "d"
@@ -431,6 +432,13 @@ package struct BoxDetachKeys: Equatable, Sendable {
             } else {
                 out.append(byte)
             }
+        }
+        // A terminal writes a report whole, so an ESC with nothing after it
+        // is the Esc key: it does not wait for the next key.
+        if report == [0x1b] {
+            pendingPrefix = false
+            report = []
+            out += [Self.prefix, 0x1b]
         }
         return (out, false)
     }

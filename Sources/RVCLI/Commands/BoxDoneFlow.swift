@@ -36,6 +36,11 @@ struct BoxDoneMachine {
     var write: (String) -> Void
     /// Closes the box: publish, then detach. Nil when it closed.
     var close: () -> BoxCloseRefusal?
+    /// Records, before anything is asked, that this box waits for the owner
+    /// (`BoxLandingHold`). False when it could not.
+    var hold: () -> Bool = { true }
+    /// Drops that record once the box closed.
+    var release: () -> Void = {}
     /// rv ink for what `write` and `ask` show; colour off by default.
     var ink: Ink = Ink(colorOffPalette)
 }
@@ -59,6 +64,17 @@ enum BoxDoneFlow {
     static let rounds = 3
 
     static func run(_ machine: BoxDoneMachine) -> Outcome {
+        let held = machine.hold()
+        let outcome = review(machine)
+        if case .home = outcome {
+            machine.release()
+        } else if held == false {
+            machine.write(BoxDoneRender.notHeld(machine.ink))
+        }
+        return outcome
+    }
+
+    private static func review(_ machine: BoxDoneMachine) -> Outcome {
         if stopsForRunning(machine) { return .keptInBox }
         guard var review = scan(machine) else { return .failed }
         machine.write(BoxDoneRender.review(review, agent: machine.agent, now: machine.now(), home: machine.home, ink: machine.ink))
@@ -125,15 +141,15 @@ enum BoxDoneFlow {
         if let snapshot = machine.source.snapshot {
             guard let names = try? BoxHomecomingScan.replaced(savedRoot: machine.source.savedRoot, snapshot: snapshot)
             else {
-                machine.write(BoxDoneRender.unreadable(machine.source.savedRoot))
+                machine.write(BoxEndRender.unreadable(machine.source.savedRoot, trash: trash))
                 return .failed
             }
             if names.isEmpty == false {
-                machine.write(BoxDoneRender.replaced(names))
+                machine.write(BoxDoneRender.replaced(names) + BoxEndRender.setAside(trash))
                 return .keptInBox
             }
         }
-        guard let yoursNow = savedState(machine) else { return .failed }
+        guard let yoursNow = savedState(machine, trash: trash) else { return .failed }
         let edited = yoursNow.changed(since: yoursBefore)
         if edited.isEmpty == false {
             machine.write(BoxDoneRender.editedWhileApplying(edited, trash: trash))
@@ -160,19 +176,25 @@ enum BoxDoneFlow {
         }
     }
 
-    private static func savedState(_ machine: BoxDoneMachine) -> BoxTreeState? {
+    /// `trash` holds what was already set aside, when something was.
+    private static func savedState(_ machine: BoxDoneMachine, trash: BoxTrashEntry? = nil) -> BoxTreeState? {
         do {
             return try BoxHomecomingScan.state(machine.source.savedRoot)
         } catch {
-            return say(error, machine)
+            return say(error, machine, trash: trash)
         }
     }
 
-    /// Says why a tree could not be read; there is nothing to go on with.
-    private static func say<Value>(_ failure: BoxHomecomingScan.Failure, _ machine: BoxDoneMachine) -> Value? {
+    /// Says why a tree could not be read, and where what was set aside is;
+    /// there is nothing to go on with.
+    private static func say<Value>(
+        _ failure: BoxHomecomingScan.Failure, _ machine: BoxDoneMachine, trash: BoxTrashEntry? = nil
+    ) -> Value? {
         switch failure {
-        case .unreadable(let path): machine.write(BoxDoneRender.unreadable(path))
-        case .tooLarge: machine.write(BoxDoneRender.tooLarge)
+        case .unreadable(let path):
+            machine.write(BoxEndRender.unreadable(path, trash: trash))
+        case .tooLarge:
+            machine.write(BoxDoneRender.tooLarge + BoxEndRender.setAside(trash))
         }
         return nil
     }

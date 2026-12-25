@@ -166,7 +166,7 @@ enum WorkspaceHostRedeemHandler {
         admission: RuntimeAdmissionConfiguration,
         host: WorkspaceHostID,
         generation: WorkspaceHostGeneration,
-        audit: (@Sendable (WorkspaceHostRedemptionAuditEvent) -> Void)? = nil
+        audit: @Sendable (WorkspaceHostRedemptionAuditEvent) -> Void
     ) -> HostRedeemResponseDTO {
         func record(
             _ kind: WorkspaceHostRedemptionAuditEvent.Kind, _ outcome: String,
@@ -176,7 +176,7 @@ enum WorkspaceHostRedeemHandler {
             // (up to the 1MB transport cap) would otherwise plant unbounded
             // text in the log. Validated commits carry bounded values only
             // (64-hex digest, closed kind vocabulary).
-            audit?(WorkspaceHostRedemptionAuditEvent(
+            audit(WorkspaceHostRedemptionAuditEvent(
                 kind: kind,
                 authorizationID: request.authorizationID,
                 preparedID: request.preparedID,
@@ -229,30 +229,5 @@ enum WorkspaceHostRedeemHandler {
             return refuse(.unknown, commit: commit, outcome: "refused pre-accept")
         }
     }
-}
-
-/// Host-side redemption audit event. Carries identities, digests and
-/// outcomes only — never argv, secret environment, capabilities, or paths
-/// beyond the already-reviewed working directory.
-struct WorkspaceHostRedemptionAuditEvent: Sendable, Equatable {
-    enum Kind: String, Sendable, Equatable {
-        case commitRefused
-        case duplicateCommit
-        case redemptionLaunched
-        case redemptionFailed
-    }
-
-    let kind: Kind
-    let authorizationID: UUID
-    let preparedID: UUID
-    let workspace: UUID
-    let host: UUID
-    let generation: UUID
-    let intentDigestHex: String
-    let operationKind: String
-    let runtime: UUID?
-    let instance: UUID?
-    let wall: Date
-    let outcome: String
 }
 #endif

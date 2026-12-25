@@ -274,4 +274,19 @@ extension BudgetCommandTests {
                                verdict: .noBudget, budgetProblem: nil)
         #expect(BudgetRun.statusSpent(spend) == nil)
     }
+
+    /// With no line there is nothing to raise: the owner is not asked for a
+    /// change that would do nothing.
+    @Test func aRaiseWithNoLineIsRefusedBeforeTheOwner() async throws {
+        let scratch = try Scratch()
+        let world = Self.world(scratch)
+        let probe = OwnerProbe(allow: true)
+        let out = await BudgetRun.change(.raise(.dollars(10)), world: world, requester: Self.owner, ink: Self.ink,
+                                         json: false, authenticate: probe.check)
+        #expect(out.exitCode == EX_USAGE)
+        #expect(out.stderr.contains("There is no daily budget to raise"))
+        #expect(out.stderr.contains("rv usage 20 a day"))
+        #expect(probe.summaries.isEmpty)
+        #expect(world.budgetFile.load().budget.raise == nil)
+    }
 }

@@ -166,22 +166,30 @@ struct LocalControlBoundaryTests {
         let home = try isolatedHome()
         let layout = OwnedPaths(home: home)
         let environment = ["HOME": home.rawValue, "PATH": "/usr/bin:/bin"]
+        try FileManager.default.createDirectory(
+            atPath: layout.museDirectory, withIntermediateDirectories: true)
+        try Data(#"{"schema_version":1}"#.utf8).write(to: URL(fileURLWithPath: layout.museSettings))
         try await withCLIProcess(environment: environment) {
             await #expect(throws: ExitCode(0)) {
                 try await Setup.parse(["--robot"]).run()
             }
             #expect(FileManager.default.fileExists(atPath: layout.configDirectory))
+            #expect(FileManager.default.fileExists(atPath: layout.museHooks))
         }
         try await withCLIProcess(environment: environment) {
             await #expect(throws: ExitCode(EX_NOPERM)) {
                 try await Uninstall.parse(["--robot"]).run()
             }
             #expect(FileManager.default.fileExists(atPath: layout.configDirectory))
+            #expect(FileManager.default.fileExists(atPath: layout.museHooks))
         }
         try await withCLIProcess(environment: environment, ownerAuthOutcome: .authenticated) {
-            await #expect(throws: ExitCode.self) {
+            await #expect(throws: ExitCode(0)) {
                 try await Uninstall.parse(["--robot"]).run()
             }
+            #expect(FileManager.default.fileExists(atPath: layout.museHooks) == false)
+            let settings = try String(contentsOfFile: layout.museSettings, encoding: .utf8)
+            #expect(settings.contains("managed_hooks_path") == false)
         }
         try withTempHome { root, tempLayout, launchctl in
             let setupEnvironment = env(home: root, launchctl: launchctl)

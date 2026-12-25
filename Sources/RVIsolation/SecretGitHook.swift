@@ -123,10 +123,31 @@ public enum SecretGitHook {
         return text
     }
 
+    /// The `pre-commit` file git runs in `workTree`, nil outside a repository.
+    public static func hookFile(workTree: URL) -> URL? {
+        hooksDirectory(workTree)?.appendingPathComponent("pre-commit")
+    }
+
+    /// `hook` is a `pre-commit` file, no link, that rv's block or rv's own
+    /// older hook is in.
+    public static func hasBlock(hookFile hook: URL) -> Bool {
+        guard hook.lastPathComponent == "pre-commit", isSymlink(hook) == false,
+            let text = try? String(contentsOf: hook, encoding: .utf8)
+        else { return false }
+        return isLegacy(text) || removingBlock(from: text) != nil
+    }
+
     public static func uninstall(workTree: URL) throws(SecretGitHookError) -> String {
-        guard let hooks = hooksDirectory(workTree) else { throw SecretGitHookError("\(workTree.path) is not a git repository") }
-        let hook = hooks.appendingPathComponent("pre-commit")
-        let saved = hooks.appendingPathComponent(legacySavedName)
+        guard let hook = hookFile(workTree: workTree) else {
+            throw SecretGitHookError("\(workTree.path) is not a git repository")
+        }
+        return try uninstall(hookFile: hook)
+    }
+
+    /// Takes rv's block out of `hook` (`rv uninstall` knows the file, and
+    /// the repository's git settings may have changed since).
+    public static func uninstall(hookFile hook: URL) throws(SecretGitHookError) -> String {
+        let saved = hook.deletingLastPathComponent().appendingPathComponent(legacySavedName)
         let existing = (try? String(contentsOf: hook, encoding: .utf8)) ?? ""
         if isLegacy(existing) {
             guard unlink(hook.path) == 0 else { throw SecretGitHookError("could not remove \(hook.path)") }
@@ -353,15 +374,18 @@ public enum SecretGitHook {
     }
 
     /// The hooks directory git will actually run from: core.hooksPath when
-    /// configured (relative resolves against the work tree), else the
-    /// common git dir's hooks — which is also where linked worktrees look.
+    /// configured (`~` expanded by git; relative resolves against the top of
+    /// the work tree, where git runs hooks), else the common git dir's hooks
+    /// — which is also where linked worktrees look.
     static func hooksDirectory(_ workTree: URL) -> URL? {
-        if let configured = gitOutput(workTree, ["config", "--get", "core.hooksPath"]),
+        // `--path` rather than `--type=path`, which git before 2.18 lacks.
+        if let configured = gitOutput(workTree, ["config", "--path", "--get", "core.hooksPath"]),
             configured.isEmpty == false
         {
+            let top = gitOutput(workTree, ["rev-parse", "--show-toplevel"]).map { URL(fileURLWithPath: $0, isDirectory: true) }
             let url = configured.hasPrefix("/")
                 ? URL(fileURLWithPath: configured, isDirectory: true)
-                : workTree.appendingPathComponent(configured, isDirectory: true)
+                : (top ?? workTree).appendingPathComponent(configured, isDirectory: true)
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
             return url
         }

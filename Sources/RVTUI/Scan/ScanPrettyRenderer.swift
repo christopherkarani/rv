@@ -12,6 +12,7 @@ public struct ScanPrettyRenderer: FrameRenderer {
         } else {
             for row in model.rows {
                 lines.append(findingLine(row, palette: palette))
+                lines.append(whereLine(row, palette: palette))
             }
         }
         for warning in model.warnings {
@@ -35,10 +36,22 @@ public struct ScanPrettyRenderer: FrameRenderer {
         return "\(rule)  \(command)\(countSuffix)"
     }
 
-    private func summaryLine(_ model: ScanViewModel, palette: Palette) -> String {
-        let findingWord = model.rows.count == 1 ? "finding" : "findings"
-        let text =
-            "\(model.filesScanned) files scanned, \(model.eventsExtracted) events, \(model.rows.count) \(findingWord)"
-        return Ink(palette).detail(text)
+    /// The agent, the file the command was found in, and its session.
+    private func whereLine(_ row: ScanFindingRow, palette: Palette) -> String {
+        let parts = [row.host.rawValue, DisplayedText.field(row.sourcePath)]
+            + (row.sessionID.map { ["session \(DisplayedText.field($0))"] } ?? [])
+        return "  " + Ink(palette).detail(parts.joined(separator: " · "))
+    }
+
+    /// "1 file scanned, 1 event, 2 findings".
+    func summaryLine(_ model: ScanViewModel, palette: Palette) -> String {
+        let files = Self.counted(model.filesScanned, "file")
+        let events = Self.counted(model.eventsExtracted, "event")
+        let findings = Self.counted(model.rows.count, "finding")
+        return Ink(palette).detail("\(files) scanned, \(events), \(findings)")
+    }
+
+    private static func counted(_ count: Int, _ noun: String) -> String {
+        "\(count) \(noun)\(count == 1 ? "" : "s")"
     }
 }

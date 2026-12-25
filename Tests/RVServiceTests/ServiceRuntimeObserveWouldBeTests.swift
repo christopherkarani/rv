@@ -142,4 +142,32 @@ struct ServiceRuntimeObserveWouldBeTests {
         #expect(reply.wouldBe == nil)
         #expect(ledgerRows(home).isEmpty)
     }
+
+    // `explain` carries it too, and any caller may ask `explain`.
+
+    @Test("observe: explain is the observed allow and wouldBe is enforce's deny, for any caller")
+    func explainCarriesWouldBeDeny() async throws {
+        let request = EvaluationRequest(command: ShellCommand(rawValue: "git reset --hard"), enabledPacks: dayOnePackIDs)
+        for mode in ["observe", nil] {
+            let home = try guardHome(mode: mode)
+            defer { remove(home) }
+            let runtime = try Self.runtime(home: home)
+            let response = await runtime.dispatch(IPCRequest(method: .explain(ExplainParams(request: request))))
+            guard case .explain(let reply) = response.result else {
+                Issue.record("expected an explain reply, got \(response.result)")
+                continue
+            }
+            if mode == nil {
+                #expect(reply.wouldBe == nil)
+                continue
+            }
+            #expect(reply.result.decision == .allow)
+            guard case .deny(let deny)? = reply.wouldBe?.decision else {
+                Issue.record("expected a would-be deny, got \(String(describing: reply.wouldBe))")
+                continue
+            }
+            #expect(deny.ruleID.rawValue == "core.git:reset-hard")
+            #expect(ledgerRows(home).isEmpty, "a peek writes no row")
+        }
+    }
 }

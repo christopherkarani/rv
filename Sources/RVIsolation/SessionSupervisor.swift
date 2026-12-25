@@ -1416,10 +1416,10 @@ private func waitForSeatbeltSession(
         var status: Int32 = 0
         let waited = reapedAtDeadline ? -1 : waitpid(root, &status, WNOHANG)
         if waited == root {
-            outcome.status = exitStatus(status)
+            outcome.status = SecretRunExit.code(waitStatus: status)
         }
         let rootGone = waited == root || reapedAtDeadline
-            || (waited < 0 && errno == ECHILD && outcome.status != nil)
+            || (waited < 0 && errno == ECHILD)
         if outcome.cancelled || rootGone {
             admission.finish()
             // Definitive leader death is session death: this branch kills
@@ -1473,7 +1473,7 @@ enum SeatbeltDeadlineCheck: Equatable {
 func seatbeltDeadlineCheck(root: pid_t) -> SeatbeltDeadlineCheck {
     var status: Int32 = 0
     guard waitpid(root, &status, WNOHANG) == root else { return .running }
-    return .exited(exitStatus(status))
+    return .exited(SecretRunExit.code(waitStatus: status))
 }
 
 /// Grants stdio and the handshake write end. Admission fds are added by the
@@ -1632,7 +1632,7 @@ private func reapLeaderStatus(
         var status: Int32 = 0
         let waited = waitpid(pid, &status, WNOHANG)
         if waited == pid {
-            return exitStatus(status)
+            return SecretRunExit.code(waitStatus: status)
         }
         if waited < 0, errno == ECHILD {
             return nil
@@ -1915,17 +1915,6 @@ func usableHelperPath(_ path: String, named name: String, workspacePath: String)
         return nil
     }
     return resolved
-}
-
-private func exitStatus(_ status: Int32) -> Int32 {
-    let waited = status & 0o177
-    if waited == 0 {
-        return (status >> 8) & 0xff
-    }
-    if waited != 0o177 {
-        return waited
-    }
-    return status
 }
 
 #endif

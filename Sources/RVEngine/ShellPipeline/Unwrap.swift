@@ -168,7 +168,7 @@ extension ShellPipeline {
         let tokens = ShellPipeline.tokenize(trimmed)
         let argv = Argv(tokens: tokens)
         return applyPeel(
-            peelAfterSink(tokens: tokens, argv: argv, workingDirectory: workingDirectory),
+            peelAfterSink(text: trimmed, tokens: tokens, argv: argv, workingDirectory: workingDirectory),
             fallback: trimmed,
             workingDirectory: workingDirectory,
             budget: budget,
@@ -198,7 +198,8 @@ extension ShellPipeline {
         case .limited(let kind):
             return .limited(layers: layers + [kind])
         case .next(let inner, let kind, let nextCwd):
-            if inner.utf8.count > budget.maxBytes {
+            // A launcher's command is part of a text already read this far.
+            if inner.utf8.count > budget.maxBytes, kind != .launcher, kind != .rvRun {
                 return .limited(layers: layers + [kind])
             }
             if depth + 1 > budget.maxDepth {
@@ -228,7 +229,7 @@ extension ShellPipeline {
         if let sink = peelExecutingSink(text, workingDirectory: workingDirectory) {
             return sink
         }
-        return peelAfterSink(tokens: tokens, argv: argv, workingDirectory: workingDirectory)
+        return peelAfterSink(text: text, tokens: tokens, argv: argv, workingDirectory: workingDirectory)
     }
 
     /// Wrapper dispatch keyed on `argv.program`, after the sink check.
@@ -237,12 +238,21 @@ extension ShellPipeline {
     /// only no-dispatch case; `unwrap` trims before tokenizing, so a leading
     /// newline never reaches dispatch through the recursion.
     static func peelAfterSink(
+        text: String,
         tokens: [ShellPipeline.Token],
         argv: Argv?,
         workingDirectory: WorkingDirectory?
     ) -> Peel {
         guard let argv else {
             return .notWrapper
+        }
+        // `CI=1 uv run CMD` is a wrapper as much as `uv run CMD`.
+        let assignments = tokens.prefix { $0.isNewline == false && isAssignmentWord($0.lexeme) }.count
+        if assignments > 0 {
+            let rest = Array(tokens[assignments...])
+            return peelAfterSink(
+                text: writtenTail(of: text, tokens, from: assignments), tokens: rest, argv: Argv(tokens: rest),
+                workingDirectory: workingDirectory)
         }
         let head = unescapeBackslashPairs(basename(argv.program)).lowercased()
         if head == "timeout" {
@@ -273,7 +283,7 @@ extension ShellPipeline {
             return peelInterpreter(
                 tokens,
                 kind: .python,
-                flags: pythonEvalFlags,
+                reader: .python,
                 extract: extractPython,
                 workingDirectory: workingDirectory
             )
@@ -282,7 +292,7 @@ extension ShellPipeline {
             return peelInterpreter(
                 tokens,
                 kind: .node,
-                flags: nodeEvalFlags,
+                reader: .node,
                 extract: extractNode,
                 workingDirectory: workingDirectory
             )
@@ -291,12 +301,12 @@ extension ShellPipeline {
             return peelInterpreter(
                 tokens,
                 kind: .ruby,
-                flags: rubyEvalFlags,
+                reader: .ruby,
                 extract: extractRuby,
                 workingDirectory: workingDirectory
             )
         }
-        if let peel = peelUtility(head, tokens: tokens, workingDirectory: workingDirectory) {
+        if let peel = peelUtility(head, text: text, tokens: tokens, workingDirectory: workingDirectory) {
             return peel
         }
         return .notWrapper
@@ -310,10 +320,6 @@ enum Peel: Sendable, Equatable {
     case limited(WrapperKind)
     case next(String, WrapperKind, WorkingDirectory?)
 }
-
-private let pythonEvalFlags: Set<String> = ["-c"]
-private let nodeEvalFlags: Set<String> = ["-e", "--eval", "-p", "--print"]
-private let rubyEvalFlags: Set<String> = ["-e"]
 
 func attachedOptionValue(_ token: String, long: String) -> String? {
     let prefix = long + "="

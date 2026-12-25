@@ -200,7 +200,7 @@ struct Uninstall: AsyncParsableCommand {
         CommandContext.writeStdout(UninstallScreen.reasonQuestion(ink: ink))
         let key = Self.readOneKey()
         // The question's two lines give way to the answer's.
-        CommandContext.writeStdout("\r\u{1B}[2K\u{1B}[1A\r\u{1B}[2K\(ink.command("?")) What made you leave?\n")
+        CommandContext.writeStdout("\(InkLiveLine.erase(2))\(ink.command("?")) What made you leave?\n")
         guard let key, let digit = Int(String(key)), (1...4).contains(digit) else { return nil }
         return digit
     }

@@ -804,7 +804,20 @@ def check_one_json_type(rebaseline: bool) -> list[str]:
 
 SWIFT_GUIDE = "docs/swift.md"
 DECISION_CORE = ["RVDomain", "RVEngine", "RVHooks", "RVPolicy", "RVPacks"]
-_STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+
+# What opens a comment or a string, whichever comes first on the line.
+_OPENER = re.compile(r'//|/\*|(#*)("""|")')
+_BLOCK_MARK = re.compile(r"/\*|\*/")
+_STRING_BODIES: dict[str, re.Pattern[str]] = {}
+
+
+def _string_body(quote: str, hashes: str) -> re.Pattern[str]:
+    """A string's text up to and including its closing `quote` + `hashes`."""
+    close = quote + hashes
+    if close not in _STRING_BODIES:
+        # In a raw string an escape is `\#`, and a bare backslash is itself.
+        _STRING_BODIES[close] = re.compile(rf'(?:[^"\\]|\\{hashes}.|(?!{close}|\\{hashes}).)*{close}')
+    return _STRING_BODIES[close]
 
 
 def code_lines(path: Path) -> list[str]:
@@ -812,30 +825,50 @@ def code_lines(path: Path) -> list[str]:
     including multi-line \"\"\" strings and /* */ comments. Line numbers are
     kept: line i of the result is line i + 1 of the file."""
     out: list[str] = []
-    in_triple = in_block = False
+    multi: re.Pattern[str] | None = None  # what ends the open multi-line string
+    depth = 0  # of /* */ comments, which nest
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if in_triple:
-            if '"""' in line:
-                in_triple = False
-            out.append("")
-            continue
-        if in_block:
-            end = line.find("*/")
-            if end < 0:
-                out.append("")
+        code, i = "", 0
+        while i < len(line):
+            if depth:
+                mark = _BLOCK_MARK.search(line, i)
+                i = mark.end() if mark else len(line)
+                if mark:
+                    depth += 1 if mark[0] == "/*" else -1
                 continue
-            in_block = False
-            line = " " * (end + 2) + line[end + 2:]
-        if line.count('"""') % 2 == 1:
-            line = line[: line.index('"""')]
-            in_triple = True
-        line = _STRING.sub('""', _RAW_STRING.sub('""', line))
-        line = re.sub(r"/\*.*?\*/", " ", code_part(line))
-        start = line.find("/*")
-        if start >= 0:
-            line = line[:start]
-            in_block = True
-        out.append(line)
+            if multi:
+                end = multi.match(line, i) if '"""' in line else None
+                i = end.end() if end else len(line)
+                if end:
+                    multi = None
+                continue
+            opener = _OPENER.search(line, i)
+            if not opener:
+                code += line[i:]
+                break
+            code += line[i:opener.start()]
+            i = opener.end()
+            if opener[0] == "//":
+                break
+            if opener[0] == "/*":
+                code, depth = code + " ", 1
+                continue
+            # Three quotes open a multi-line string only at the end of a line;
+            # `#"""` before other text is a raw one-line string that starts with quotes.
+            hashes, quote = opener[1], opener[2]
+            if quote == '"""' and line[i:].strip():
+                quote, i = '"', opener.start(2) + 1
+            body = _string_body(quote, hashes)
+            closed = body.match(line, i)
+            if quote == '"""':
+                multi, i = body, len(line)
+                code += '""'
+            elif closed:
+                i = closed.end()
+                code += '""'
+            else:  # a quote inside a regex literal, or the tail of a string with a string in its `\(…)`
+                code += '"'
+        out.append(code)
     return out
 
 
@@ -864,8 +897,9 @@ def changed_files() -> set[str]:
 
 
 def _module_ratchet(name: str, header: str, sites: dict[str, list[str]], rebaseline: bool,
-                    advice: str) -> list[str]:
-    """sites: module -> ["path:line", …]. Each module's total only goes down."""
+                    advice: str, check: str = "") -> list[str]:
+    """sites: module -> ["path:line", …]. Each module's total only goes down.
+    check: what to run to lower a cap, when it is not `name`."""
     counts = {m: len(s) for m, s in sites.items()}
     base = read_baseline(name)
     if rebaseline:
@@ -885,7 +919,7 @@ def _module_ratchet(name: str, header: str, sites: dict[str, list[str]], rebasel
                 errors.append(f"  … {len(mine) - 20} more")
         elif n < cap:
             errors.append(f"{module}: {n}, cap {cap} — good: lower the cap with "
-                          f"python3 Scripts/agent-rules.py {name} --rebaseline")
+                          f"python3 Scripts/agent-rules.py {check or name} --rebaseline")
     return errors
 
 
@@ -1126,7 +1160,10 @@ def check_modern_idioms(rebaseline: bool) -> list[str]:
         for m in base:  # a module that reached zero still reports its stale cap
             sites.setdefault(m, [])
         errors += _module_ratchet(name, f"`{kind}` sites per module (only goes down)", sites, rebaseline,
-                                  f"{advice}; {SWIFT_GUIDE}#idioms")
+                                  f"{advice}; {SWIFT_GUIDE}#idioms", check="modern-idioms")
+    return errors
+
+
 # ─── memory-safety: strict memory safety only spreads (SE-0458) ──────────────
 #
 # Modules built with `memorySafe` in Package.swift (strictMemorySafety, its
@@ -1938,6 +1975,82 @@ def check_cli_style(rebaseline: bool) -> list[str]:
     return [e + " — see docs/cli-style.md#" + e.split(" ", 1)[0] for e in errs]
 
 
+# ─── test-target-modules: a test target tests one module ────────────────────
+#
+# Only RVCorpusTests may depend on three or more targets. The ones that already
+# did are in test-target-modules.txt with the exact names, so they cannot gain
+# one. Reads every `let xs: [Target.Dependency] = …` in Package.swift, all
+# platforms together. RVTestLaws, the dependency-free test kit, is not counted.
+
+TEST_TARGET_MODULES = BASELINES / "test-target-modules.txt"
+DEPENDENCY_LIST = re.compile(r"\blet\s+(\w+)\s*:\s*\[Target\.Dependency\]\s*=")
+DEPENDENCY_NAME = re.compile(r"\.product\([^)]*\)|\"([^\"]+)\"")
+
+
+def _dependency_names(code: str, at: int, lists: dict[str, set[str]]) -> set[str] | None:
+    """The names in a dependency expression at `at`: `[…]` literals and list
+    variables joined by `+`. None when it is written another way."""
+    names: set[str] = set()
+    while True:
+        at = re.compile(r"\s*").match(code, at).end()
+        if code.startswith("[", at):
+            end = _closing(code, at, "[]")
+            names |= {m[1] for m in DEPENDENCY_NAME.finditer(code, at, end) if m[1]}
+            at = end + 1
+        elif (word := re.compile(r"\w+").match(code, at)) and word[0] in lists:
+            names |= lists[word[0]]
+            at = word.end()
+        else:
+            return None
+        plus = re.compile(r"\s*\+").match(code, at)
+        if not plus:
+            return names
+        at = plus.end()
+
+
+def check_test_target_modules(_: bool) -> list[str]:
+    where = rel(TEST_TARGET_MODULES)
+    code = "\n".join(c for c, _ in _swift_code_lines((ROOT / "Package.swift").read_text(encoding="utf-8"), blank_strings=False))
+    lists: dict[str, set[str]] = {}
+    for m in DEPENDENCY_LIST.finditer(code):
+        # A `#if` gives one name two lists, and one it cannot read is an error below.
+        names = _dependency_names(code, m.end(), lists)
+        if names is not None:
+            lists[m[1]] = lists.get(m[1], set()) | names
+    known: dict[str, set[str]] = {}
+    for line in TEST_TARGET_MODULES.read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            target, *names = line.split()
+            known[target] = set(names)
+    errors = []
+    for m in re.finditer(r"\.testTarget\(\s*name:\s*\"([^\"]+)\"\s*,\s*dependencies:", code):
+        target, names = m[1], _dependency_names(code, m.end(), lists)
+        if names is None:
+            errors.append(f"{target}: cannot read its dependencies; use [\"…\"] or a `let xs: [Target.Dependency]` list")
+            continue
+        names -= {"RVTestLaws"}
+        listed = known.pop(target, set())
+        if stale := listed - names:
+            errors.append(f"{target}: no longer depends on {sorted(stale)} — drop them from {where}")
+        elif target != "RVCorpusTests" and len(names) >= 3 and (extra := names - listed):
+            errors.append(f"{target}: {len(names)} dependencies, {sorted(extra)} not in {where} — "
+                          "test through the module under test, or in its own test target")
+    return errors + [f"{where} lists {target}, which Package.swift does not declare" for target in known]
+
+
+# ─── rules-wired: a check nobody runs checks nothing ─────────────────────────
+
+def check_rules_wired(_: bool) -> list[str]:
+    preflight = (ROOT / "Scripts" / "preflight.sh").read_text(encoding="utf-8")
+    listed = set(re.findall(r"^  ([\w-]+)$", preflight.partition("ALL_CHECKS=(")[2].partition("\n)")[0], re.M))
+    # `name) check_agent_rule rule ;;` runs when ALL_CHECKS has the name; a
+    # call inside another check's function always does.
+    run = {rule for arm, rule in re.findall(r"^ *(?:([\w-]+)\) *)?check_agent_rule ([\w-]+)", preflight, re.M)
+           if not arm or arm in listed}
+    return [f"{name}: not run by Scripts/preflight.sh — add it to ALL_CHECKS, run_check and print_list"
+            for name in CHECKS if name not in run]
+
+
 # ─── no-rank-int: verdict and mode order lives in one Comparable ─────────────
 #
 # allow < ask < deny was once written as five Int rank tables. A new table can
@@ -2236,6 +2349,8 @@ CHECKS = {
     "bool-params": check_bool_params,
     "result-returns": check_result_returns,
     "cli-style": check_cli_style,
+    "test-target-modules": check_test_target_modules,
+    "rules-wired": check_rules_wired,
     "no-rank-int": check_no_rank_int,
     "error-description": check_error_description,
     "owner-check-spi": check_owner_check_spi,
@@ -2257,6 +2372,8 @@ def main(argv: list[str]) -> int:
         errors = CHECKS[name](rebaseline)
         if rebaseline:
             errors = CHECKS[name](False)  # what the new baseline still does not admit
+        if errors is None:  # a check that forgot its `return` must not read as a pass
+            errors = ["the check returned nothing; it must return a list of violations"]
         if errors:
             failed = 1
             print(f"✗ {name} ({len(errors)})")

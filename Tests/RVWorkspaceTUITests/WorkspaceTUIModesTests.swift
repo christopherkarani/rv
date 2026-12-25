@@ -311,6 +311,19 @@ private func modesSplit() -> WorkspaceTUIState {
         #expect(end == transition.state.navigatorItems.count - 1)
         transition = modesPress(transition.state, .escape)
         #expect(transition.state.mode == .terminal)
+
+        let one = modesState()
+        let first = one.view.activeTabID
+        let two = modesPress(one, .control("b"), .character("c")).state
+        #expect(two.view.activeTabID != first)
+        let opened = modesPress(two, .control("b"), .character("w")).state
+        guard case .tab(let firstRow, _, _)? = opened.navigatorItems.first, firstRow == first else {
+            Issue.record("the first tab is not the first row: \(opened.navigatorItems)")
+            return
+        }
+        let switched = modesPress(opened, .enter).state
+        #expect(switched.view.activeTabID == first)
+        #expect(switched.mode == .terminal)
     }
 
     @Test func navigatorActivateAttachesUnplacedRuntime() {

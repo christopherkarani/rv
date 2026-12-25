@@ -128,6 +128,29 @@ import Testing
         #expect(try String(contentsOf: hook, encoding: .utf8).contains(personal) == false)
     }
 
+    /// Git runs hooks from the top of the work tree and expands `~`, so the
+    /// block goes where the next commit looks, wherever install ran from.
+    @Test(arguments: [".husky", "~/rv-hook-test-hooks", "../shared-hooks"])
+    func blockLandsWhereGitRunsHooks(_ configured: String) throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        try fixture.git(["config", "core.hooksPath", configured])
+        let sub = fixture.work.appendingPathComponent("sub/deeper", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        let home = ProcessInfo.processInfo.environment["HOME"] ?? "/tmp"
+        let expected = configured.hasPrefix("~/")
+            ? URL(fileURLWithPath: home).appendingPathComponent(String(configured.dropFirst(2)))
+            : fixture.work.appendingPathComponent(configured).standardizedFileURL
+        defer { try? FileManager.default.removeItem(at: expected) }
+        _ = try SecretGitHook.install(workTree: sub, rvPath: "/new/rv")
+        let hook = expected.appendingPathComponent("pre-commit")
+        let text = (try? String(contentsOf: hook, encoding: .utf8)) ?? ""
+        #expect(text.contains(SecretGitHook.beginMarker))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: sub.path).isEmpty)
+        _ = try SecretGitHook.uninstall(workTree: sub)
+        #expect(FileManager.default.fileExists(atPath: hook.path) == false)
+    }
+
     @Test func installUpgradesAnOldBlockInPlaceAndUninstallRemovesIt() throws {
         let fixture = try Fixture()
         defer { fixture.tearDown() }

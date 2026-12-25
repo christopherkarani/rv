@@ -149,21 +149,21 @@ func readFilesystemSegments(
     // Straight-line `cd`/`pushd`/`popd` tracking: each segment parses
     // against the pre-segment cwd, then updates the tracker for later
     // segments, so `cd /tmp && touch evil` resolves `evil` outside.
-    var tracker = DirectoryTracker(
+    var folders = FolderReadings(DirectoryTracker(
         working: context.workingDirectory?.rawValue,
         home: context.homeDirectory?.rawValue
-    )
+    ))
     var read: [FilesystemSegment] = []
-    let segments = splitSegments(view).flatMap { piece -> [String] in
+    let steps = segmentSteps(view).expandingCommands { piece in
         // Inner/grouping prefixes never passed through matching, so their
         // provenance is intact: a substitution-carrying VALUE is not a
         // command and only its inners evaluate (M-24).
         let (values, tail) = ShellPipeline.splitAssignmentPrefixValues(piece)
-        var out: [String] = []
+        var out: [SegmentStep] = []
         for value in values {
-            out.append(contentsOf: splitSegments(value).dropFirst())
+            out.append(contentsOf: segmentSteps(value).droppingFirstCommand(), in: .ownShell)
         }
-        out.append(contentsOf: splitSegments(tail))
+        out.append(contentsOf: segmentSteps(tail))
         return out
     }
     // Top-level values were already rewritten to `VALUE ; TAIL` by matching,
@@ -172,30 +172,43 @@ func readFilesystemSegments(
     // C-F7). The threaded budget tells them apart: each collected value
     // excuses at most one bare segment, inners already being siblings.
     var budget = assignmentValues
-    let claimed = segments.flatMap { whole -> [(String, String, String?)] in
-        let peeled = peeledSegmentsAndFolder(whole)
-        return peeled.segments.map { (whole, $0, peeled.folder) }
-    }.filter { _, segment, _ in
+    func excused(_ segment: String) -> Bool {
         guard isBareSubstitution(segment),
             let match = budget.firstIndex(where: { assignmentValueMatches($0, segment) })
         else {
-            return true
+            return false
         }
         budget.remove(at: match)
-        return false
+        return true
     }
-    for (whole, segment, folder) in claimed {
-        let tokens = tokenizeFilesystemWords(segment)
-        var segmentContext = context
-        segmentContext.workingDirectory = tracker.working.flatMap(WorkingDirectory.init(validating:))
-        if let folder {
-            segmentContext.workingDirectory = WorkingDirectory(
-                validating: classifyFilesystemTarget(folder, context: segmentContext).canonical)
+    func take(_ steps: [SegmentStep], whole: String?, folder: String?) {
+        for step in steps {
+            guard case .command(let segment) = step else {
+                folders.apply(step)
+                continue
+            }
+            guard let whole else {
+                let peeled = peeledStepsAndFolder(segment)
+                take(peeled.steps, whole: segment, folder: peeled.folder)
+                continue
+            }
+            if excused(segment) { continue }
+            let tokens = tokenizeFilesystemWords(segment)
+            for working in folders.working {
+                var segmentContext = context
+                segmentContext.workingDirectory = working.flatMap(WorkingDirectory.init(validating:))
+                if let folder {
+                    segmentContext.workingDirectory = WorkingDirectory(
+                        validating: classifyFilesystemTarget(folder, context: segmentContext).canonical)
+                }
+                read.append(filesystemSegment(
+                    tokens, whole: whole, context: segmentContext, commandWords: commandWords))
+            }
+            // A wrapper's own folder (`env -C`) is that command's only.
+            if folder == nil { folders.apply(tokens: tokens) }
         }
-        read.append(filesystemSegment(tokens, whole: whole, context: segmentContext, commandWords: commandWords))
-        // A wrapper's own folder (`env -C`) is that command's only.
-        if folder == nil { tracker.apply(tokens: tokens) }
     }
+    take(steps, whole: nil, folder: nil)
     return read
 }
 
@@ -243,17 +256,40 @@ func segmentsRun(by command: ShellCommand, in context: FilesystemAnalysisContext
     return segments
 }
 
+private func segmentsRun(by text: String, in context: FilesystemAnalysisContext) -> [FilesystemSegment] {
+    var read: [ReadEval] = []
+    return segmentsRun(by: text, in: context, nested: 0, read: &read)
+}
+
+/// The words of an `eval` already read, where, and how deep inside others.
+private struct ReadEval {
+    var text: String
+    var folder: WorkingDirectory?
+    var nested: Int
+}
+
 private func segmentsRun(
-    by text: String, in context: FilesystemAnalysisContext, nested: Int = 0
+    by text: String, in context: FilesystemAnalysisContext, nested: Int, read: inout [ReadEval]
 ) -> [FilesystemSegment] {
     // The text as written, not the view the packs match: there a quoted
     // name with a space is two words. The lines a heredoc feeds as data
     // are no commands.
-    readFilesystemSegments(maskNonExecutingHeredocBodies(text), context: context).flatMap { segment in
-        guard segment.words.first == "eval", nested < maxNestedEvals else { return [segment] }
-        return segmentsRun(
-            by: segment.words.dropFirst().joined(separator: " "), in: segment.context, nested: nested + 1)
+    var segments: [FilesystemSegment] = []
+    for segment in readFilesystemSegments(maskNonExecutingHeredocBodies(text), context: context) {
+        guard segment.words.first == "eval", nested < maxNestedEvals else {
+            segments.append(segment)
+            continue
+        }
+        let inner = segment.words.dropFirst().joined(separator: " ")
+        // `eval $(eval $(…))` meets each inner eval twice, in the words and
+        // in the substitution: read again, the work would double per level.
+        let folder = segment.context.workingDirectory
+        guard read.contains(where: { $0.nested <= nested && $0.folder == folder && $0.text == inner }) == false
+        else { continue }
+        read.append(ReadEval(text: inner, folder: folder, nested: nested))
+        segments += segmentsRun(by: inner, in: segment.context, nested: nested + 1, read: &read)
     }
+    return segments
 }
 
 private let maxNestedEvals = 4

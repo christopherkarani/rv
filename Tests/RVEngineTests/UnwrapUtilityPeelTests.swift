@@ -65,6 +65,82 @@ struct UnwrapUtilityPeelTests {
         }
     }
 
+    @Test(
+        arguments: [
+            ("setsid -f CMD", "CMD"), ("stdbuf -oL --error=0 CMD", "CMD"), ("flock -n /tmp/l CMD", "CMD"),
+            ("chrt 5 CMD", "CMD"), ("busybox CMD", "CMD"), ("arch -arch x86_64 CMD", "CMD"),
+            ("xcrun --sdk macosx CMD", "CMD"), ("strace -fo /tmp/t CMD", "CMD"), ("valgrind --a=b CMD", "CMD"),
+            ("faketime '1 day ago' CMD", "CMD"), ("unshare -rn --kill-child=KILL CMD", "CMD"),
+            ("uv --quiet run --with a -- CMD", "CMD"), ("poetry run CMD", "CMD"), ("bundle exec CMD", "CMD"),
+            ("direnv exec . CMD", "CMD"), ("dotenv -e a run", "run"), ("dotenv run -- CMD", "CMD"),
+            ("op run --env-file=a -- CMD", "CMD"), ("doppler run --command='CMD'", "CMD"),
+            ("nix develop .#x -c CMD", "CMD"), ("nix-shell -p git --run 'CMD'", "CMD"),
+            ("hyperfine -w 3 --prepare='CMD' 'ls -l'", "CMD ; ls -l"),
+            ("hyperfine -L n 1,2 -P t 1 8 -N 'CMD' -n 'a b'", "CMD"), ("hyperfine -ip'CMD' -- '-x'", "git push origin main ; -x"),
+            ("script -q /dev/null -c 'CMD'", "CMD"), ("script -c ls --comm 'CMD'", "CMD"), ("script -t 0 f CMD", "CMD"),
+            ("CI=1 A='b c' uv run CMD", "CMD"), ("setsid 2>/dev/null CMD", "CMD 2>/dev/null"),
+            ("uv run --with 'a b' CMD \"$X\"", "CMD \"$X\""), ("uv run bash <<'EOF'\nCMD\nEOF", "CMD"),
+            ("watch -n 5 'ls; CMD'", "ls; CMD"), ("watch -x sh -c 'CMD'", "CMD"),
+            ("watch --exec sh -c 'CMD'", "CMD"), ("entr -rs 'ls; CMD'", "ls; CMD"),
+            ("script -q /dev/null CMD", "CMD"), ("script -qc 'CMD' /dev/null", "CMD"), ("script -c'CMD' f", "CMD"),
+        ])
+    func aLauncherPeelsToTheCommandItStarts(line: String, inner: String) {
+        func git(_ text: String) -> String { text.replacing("CMD", with: "git push origin main") }
+        guard case .complete(let unwrapped) = unwrapCommand(ShellCommand(rawValue: git(line))) else {
+            Issue.record("\(line) is not read")
+            return
+        }
+        #expect(unwrapped.command.rawValue == git(inner), "\(line)")
+    }
+
+    @Test(arguments: ["setsid --other CMD", "uv run --other A CMD", "timeout $T CMD", "firejail CMD", "stdbuf -o $A CMD",
+                      "hyperfine \"it's\" 'CMD'", "hyperfine --other 'CMD'", "unshare --wd=/ CMD", "nsenter -t 1 -r CMD"])
+    func anOptionNoGrammarHasIsNotGuessed(line: String) {
+        guard case .limited = unwrapCommand(ShellCommand(rawValue: line)) else {
+            Issue.record("\(line) is read")
+            return
+        }
+    }
+
+    @Test(
+        arguments: [
+            "setsid --help", "flock 9", "uv sync", "uv pip install x", "uv run", "bundle install",
+            "arch", "script", "watch --version", "nix build", "conda install numpy", "doppler setup",
+        ])
+    func aLauncherThatStartsNothingIsItself(line: String) { expectNotWrapper(line) }
+
+    /// Its redirect cannot be moved behind a heredoc's last line.
+    @Test func aRedirectBeforeALaunchedHeredocIsNotGuessed() {
+        expectLimited("ls; setsid >f cat <<'EOF'\nx\nEOF", .launcher)
+        expectComplete("setsid >f git commit -m 'a\nb'", inner: "git commit -m 'a\nb' >f", layers: [.launcher])
+    }
+
+    @Test func aFolderNamedFromHomeStaysAsWritten() {
+        guard case .complete(let unwrapped) = unwrapCommand(
+            ShellCommand(rawValue: "uv run --directory ~/api ls"), workingDirectory: WorkingDirectory(validating: "/w"))
+        else {
+            Issue.record("not read")
+            return
+        }
+        #expect(unwrapped.workingDirectory?.rawValue == "~/api")
+    }
+
+    @Test func noWordsAreNoLauncher() {
+        #expect(verbLauncherCommand([]) == nil)
+        #expect(verbLauncherCommand(["uv"], head: 1) == nil)
+    }
+
+    /// Only a folder named from home is placed; any other stays as written,
+    /// because a link in it may lead elsewhere (`/a/link/..`).
+    @Test func onlyAFolderNamedFromHomeIsPlacedOnIt() throws {
+        let home = HomePath(validating: "/Users/me")
+        func placed(_ folder: String) throws -> String {
+            placingHome(try #require(WorkingDirectory(validating: folder)), home: home).rawValue
+        }
+        #expect(try placed("~/api") == "/Users/me/api")
+        #expect(try placed("/a/link/../b") == "/a/link/../b")
+    }
+
     @Test func laterChainSegmentsPeel() {
         expectComplete("ls && sudo rm -r ~", inner: "ls ; rm -r ~", layers: [.sudo])
         expectLimited("echo x | xargs rm", .xargs)
@@ -89,6 +165,34 @@ struct UnwrapUtilityPeelTests {
         expectNotWrapper(#"perl -ne 'print if /x/' f"#)
         expectNotWrapper(#"php -r 'echo 1;'"#)
         expectNotWrapper(#"lua -e 'print(1)'"#)
+    }
+
+    /// The program may share its word with the flag, or the flag's cluster.
+    @Test func attachedProgramsLimitLikeSpacedOnes() {
+        expectLimited(#"perl -e'system("rm -r /w")'"#, .perl)
+        expectLimited(#"perl -e'system "rm","-rf","/w"'"#, .perl)
+        expectLimited(#"perl -0777ne'unlink "/w/a"'"#, .perl)
+        expectLimited(#"perl -we 'unlink "/w/a"'"#, .perl)
+        expectLimited(#"perl -Mstrict -I lib -E'unlink "/w/a"'"#, .perl)
+        expectLimited(#"php -r'shell_exec("rm -r /w");'"#, .php)
+        expectLimited(#"php -nr 'shell_exec("id");'"#, .php)
+        expectLimited(#"php --run='shell_exec("id");'"#, .php)
+        expectLimited(#"php -d a=b -R 'shell_exec("id");'"#, .php)
+        expectLimited(#"lua -e'io.popen("id")'"#, .lua)
+        expectLimited(#"gawk -be 'BEGIN{system("id")}'"#, .awk)
+        expectLimited(#"gawk -e'BEGIN{system("id")}'"#, .awk)
+        expectLimited(#"gawk --sou='BEGIN{system("id")}'"#, .awk)
+        expectLimited(#"perl 2>/dev/null -e 'system("id")'"#, .perl)
+        expectLimited("doas -a x -z rm -r /w", .doas)
+        expectComplete("doas -a x rm -r /w", inner: "rm -r /w", layers: [.doas])
+        expectLimited(#"perl -z 1 -e 'print 1'"#, .perl)
+        expectNotWrapper(#"perl -ne'print if /x/' f"#)
+        expectNotWrapper(#"perl -lane 'print $F[0]' f"#)
+        expectNotWrapper(#"perl run.pl -e 'system'"#)
+        expectNotWrapper(#"php -r'echo 1;'"#)
+        expectNotWrapper(#"php -d memory_limit=1G artisan migrate"#)
+        expectNotWrapper(#"gawk -v x=1 -F'|' '{print $2}' f"#)
+        expectNotWrapper(#"mawk -W version"#)
     }
 
     @Test func pythonNodeRubyGenericSpawnReferencesLimit() {

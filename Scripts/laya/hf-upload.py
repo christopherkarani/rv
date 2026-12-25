@@ -31,8 +31,11 @@ HERE = Path(__file__).resolve().parent
 MANIFEST_PATH = HERE / "distribution-manifest.json"
 DEFAULT_SOURCE = Path("/tmp/laya-train/ft")
 
-BASE_MODEL = "convaiinnovations/laya-multilingual"
-BASE_REVISION = "1720e3e3357cfe1e281542e223f8273b0890ca34"
+# What training starts from (training/train_head.py: HF_CACHE_CKPT,
+# EXPECTED_BASE_REVISION and find_ckpt_dir's subfolder).
+BASE_MODEL = "convaiinnovations/laya"
+BASE_REVISION = "7b928d828b7b0e022f929d9bd2e44165aa270148"
+BASE_SUBFOLDER = "multilingual"
 
 
 def sha256(path: Path) -> str:
@@ -100,7 +103,8 @@ def model_card(engine: str, repo: str, staged: list) -> str:
         "",
         "## Provenance",
         "",
-        f"- Base checkpoint: `{BASE_MODEL}` at `{BASE_REVISION}`.",
+        f"- Base checkpoint: `{BASE_MODEL}` at `{BASE_REVISION}`,",
+        f"  folder `{BASE_SUBFOLDER}`.",
         "- Fine-tune data: shell-safety v1.1 (MIT) + v2 context serialization",
         "  (train hash d8e153ea, validation hash 5cd0c2b0).",
         "- Exam scores (torch fp32): shell held 36/36 kept 33/35,",

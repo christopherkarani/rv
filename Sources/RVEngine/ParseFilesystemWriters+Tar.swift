@@ -6,14 +6,17 @@ import RVDomain
 // MARK: - tar
 
 /// `tar` destination by mode. Create/append/update/delete write the `-f`
-/// archive; extract writes the `-C` directory, `--one-top-level`, or the
+/// archive; extract writes every `-C` directory, `--one-top-level`, or the
 /// working directory; `--recursive-unlink` extract parses as a recursive
 /// `.delete` (it empties the tree first); list/compare parse to nil. Old-style
-/// bundles (`tar xvf f.tar`) parse only as the FIRST word, matching tar.
+/// bundles (`tar xvf f.tar`) parse only as the FIRST word, matching tar, and
+/// their values are the words after it, in order (`tar xfC f.tar dir`).
+/// `--remove-files` deletes what it packs, so those members lead a recursive
+/// `.delete`, each in the `-C` folder before it, with the archive after them.
 /// `-P` extract, exec-flags (`-I`, `--to-command`, `--info-script`,
 /// `--new-volume-script`, `--rsh-command`, `exec=...` checkpoint actions),
-/// and the `-g`/`-G` snapshot file fail closed or collect as documented below.
-/// `--volno-file`/`--index-file` sidecars collect; bare `--incremental`
+/// and the `-g` snapshot file fail closed or collect as documented below.
+/// `--volno-file`/`--index-file` sidecars collect; `-G`/`--incremental`
 /// reads the working directory. Longs resolve unique prefixes (both tars
 /// abbreviate). Unknown shorts are SKIPPED (not failed) while every
 /// value-taking short consumes: member operands never feed a destination,
@@ -28,12 +31,27 @@ func parseTar(_ argv: Argv) -> ParsedFilesystemCommand? {
     return tarDecide(scan)
 }
 
+/// What `tar --remove-files` packs and then deletes, as `parseTar` names it;
+/// empty for any other tar command.
+func tarRemovedMembers(_ argv: Argv) -> [String] {
+    guard let scan = tarScan(argv.args), scan.removesMembers else { return [] }
+    return scan.members
+}
+
+/// Whether tar unpacks, or deletes what it packs: it changes files its words
+/// name. A command it would refuse counts.
+func tarChangesNamedFiles(_ args: [String]) -> Bool {
+    guard let scan = tarScan(args) else { return true }
+    return scan.mode == "x" || scan.removesMembers
+}
+
 private func tarScan(_ args: [String]) -> TarScan? {
     var scan = TarScan()
     var index = args.startIndex
     while index < args.endIndex {
         let word = args[index]
         if word == "--" {
+            for member in args[(index + 1)...] { scan.addMember(member) }
             break
         }
         if word.hasPrefix("--"), word.count > 2 {
@@ -54,11 +72,14 @@ private func tarScan(_ args: [String]) -> TarScan? {
             continue
         }
         if index == args.startIndex, tarLooksLikeBundle(word) {
-            if tarCluster(Array(word), args: args, index: &index, scan: &scan) == false {
+            if word.allSatisfy(\.isLetter) {
+                guard tarBundle(word, args: args, index: &index, scan: &scan) else { return nil }
+            } else if tarCluster(Array(word), args: args, index: &index, scan: &scan) == false {
                 return nil
             }
             continue
         }
+        scan.addMember(word)
         args.formIndex(after: &index)
     }
     return scan
@@ -71,12 +92,37 @@ func parseTar(_ args: [String]) -> ParsedFilesystemCommand? {
 private struct TarScan {
     var mode: Character?
     var archive: String?
-    var changeDir: String?
+    /// Every `-C` folder, in order: tar goes to each from the one before, so
+    /// `-C /etc -C .` stays in `/etc`.
+    var changeDirs: [String] = []
     var oneTopLevel: String?
     var snapshotFiles: [String] = []
     var absoluteNames = false
     var unboundedExec = false
     var recursiveUnlink = false
+    var removeFiles = false
+    /// The words that name what it packs or unpacks, each in the folder the
+    /// `-C`s before it leave.
+    var members: [String] = []
+    private var memberFolder: String? { changeDirs.last }
+
+    /// `--remove-files` while it packs: the members are deleted.
+    var removesMembers: Bool {
+        removeFiles && members.isEmpty == false && mode.map { "cru".contains($0) } == true
+    }
+
+    mutating func addMember(_ word: String) {
+        guard let memberFolder, word.hasPrefix("/") == false, word.hasPrefix("~") == false else {
+            members.append(word)
+            return
+        }
+        members.append(memberFolder + "/" + word)
+    }
+
+    mutating func changeDirectory(to dir: String) {
+        let isAbsolute = dir.hasPrefix("/") || dir.hasPrefix("~")
+        changeDirs.append(isAbsolute ? dir : [memberFolder, dir].compactMap(\.self).joined(separator: "/"))
+    }
 }
 
 private func tarLooksLikeBundle(_ word: String) -> Bool {
@@ -85,13 +131,37 @@ private func tarLooksLikeBundle(_ word: String) -> Bool {
     // bytes (`cf=/tmp/x.tar` reads archive `=/tmp/x.tar`), so only the
     // mode-letter trigger gates the bundle read. Non-bundle words are
     // members, which never feed a destination.
-    guard word.isEmpty == false,
-        word.contains(where: { "cxrutdAD".contains($0) })
-    else {
-        return false
+    // All letters is one even when a later word gives the mode
+    // (`tar fC a.tar dir -x`).
+    word.isEmpty == false
+        && (word.allSatisfy(\.isLetter) || word.contains(where: { "cxrutdAD".contains($0) }))
+}
+
+/// An old-style first word (`xfC`): one option per letter, and those that
+/// take a value take the words after it in turn. False when one is missing.
+private func tarBundle(
+    _ word: String, args: [String], index: inout Array<String>.Index, scan: inout TarScan
+) -> Bool {
+    for letter in word {
+        if tarValueLetters.contains(letter) || letter == "I" || letter == "F" {
+            guard index + 1 < args.endIndex else { return false }
+            args.formIndex(after: &index)
+            tarRecordValue(letter, value: args[index], scan: &scan)
+            continue
+        }
+        if letter == "G" {
+            scan.snapshotFiles.append(".")
+            continue
+        }
+        // One letter read as a cluster of its own takes no further word.
+        var stays = index
+        guard tarCluster([letter], args: args, index: &stays, scan: &scan) else { return false }
     }
+    args.formIndex(after: &index)
     return true
 }
+
+private let tarValueLetters: Set<Character> = ["f", "C", "b", "g", "H", "L", "V", "K", "N", "T", "X"]
 
 /// One dashed cluster or old-style bundle. False only when the tool errors.
 /// Unknown shorts skip (member operands never feed a destination), but every
@@ -112,7 +182,7 @@ private func tarCluster(
                 return false
             }
             scan.mode = letter
-        case "f", "C", "g", "G", "H", "L", "V", "K", "N", "T", "X":
+        case _ where tarValueLetters.contains(letter):
             let rest = String(letters[letters.index(after: letterIndex)...])
             if rest.isEmpty == false {
                 tarRecordValue(letter, value: rest, scan: &scan)
@@ -129,6 +199,16 @@ private func tarCluster(
             continue
         case "P":
             scan.absoluteNames = true
+        case "G":
+            // `--incremental`, which takes no value. A plain word right after
+            // it counts as written too, but stays a word of its own.
+            let next = args.index(after: index)
+            let isLast = letters.index(after: letterIndex) == letters.endIndex
+            if isLast, next < args.endIndex, args[next].hasPrefix("-") == false {
+                scan.snapshotFiles.append(args[next])
+            } else {
+                scan.snapshotFiles.append(".")
+            }
         case "I", "F":
             scan.unboundedExec = true
             // The program/script value is an ignored member-word; only the
@@ -149,11 +229,16 @@ private func tarRecordValue(_ letter: Character, value: String, scan: inout TarS
     case "f":
         scan.archive = value
     case "C":
-        scan.changeDir = value
-    case "g", "G":
+        scan.changeDirectory(to: value)
+    case "g":
         scan.snapshotFiles.append(value)
+    case "I", "F":
+        scan.unboundedExec = true
+    case "T":
+        // The members a list file names are nowhere on the line.
+        scan.members.append(unboundedWriteSentinel)
     default:
-        // Non-location values (`-H` format, `-V` label, `-T` file list,
+        // Non-location values (`-H` format, `-V` label,
         // `-X` excludes, `-K`/`-N` selectors, `-L` tape length): consumed
         // so attached mode letters cannot re-read, never collected.
         break
@@ -188,7 +273,7 @@ private func tarLong(
         scan.archive = value
     case "directory":
         guard let value = attached ?? nextWord() else { return false }
-        scan.changeDir = value
+        scan.changeDirectory(to: value)
     case "volno-file", "index-file":
         // Written sidecars (multi-volume number, file index): collected
         // like snapshot files.
@@ -200,9 +285,9 @@ private func tarLong(
         // the working directory evaluates silently inside the repository.
         scan.snapshotFiles.append(".")
     case "checkpoint":
-        // Print-every-N: consumed (a number) so the value never re-reads
-        // as flags, never collected.
-        guard attached ?? nextWord() != nil else { return false }
+        // Print-every-N, and N only as `--checkpoint=N`: the word after a
+        // bare one is tar's own (`--checkpoint -C dir`, or nothing at all).
+        break
     case "one-top-level":
         // Optional-`=` only: a bare `--one-top-level` extracts under the
         // working directory, so only the attached form names a directory.
@@ -232,6 +317,14 @@ private func tarLong(
         if tarSetMode("t", scan: &scan) == false { return false }
     case "absolute-names":
         scan.absoluteNames = true
+    case "remove-files":
+        scan.removeFiles = true
+    case "add-file":
+        guard let value = attached ?? nextWord() else { return false }
+        scan.addMember(value)
+    case "files-from":
+        guard attached ?? nextWord() != nil else { return false }
+        scan.members.append(unboundedWriteSentinel)
     case "recursive-unlink":
         scan.recursiveUnlink = true
     case "use-compress-program", "info-script", "new-volume-script",
@@ -244,12 +337,23 @@ private func tarLong(
         }
     case "help", "version":
         return nil
+    case _ where tarPlainValueLongs.contains(name):
+        // A value that is no place: left as a word it would read as a member.
+        if attached == nil { _ = nextWord() }
     default:
         break
     }
     args.formIndex(after: &index)
     return true
 }
+
+/// Longs that need a value in GNU tar, attached or as the next word, and
+/// whose value names nothing tar writes or deletes. Spelled out in full only:
+/// a shortened one is left unread, so its value counts as a member.
+private let tarPlainValueLongs: Set<String> = [
+    "exclude", "exclude-from", "exclude-tag", "format", "group", "label", "mode", "mtime", "owner",
+    "strip-components", "transform", "xform",
+]
 
 /// Resolves a tar long against the handled universe (exact first, then the
 /// unique prefix), matching getopt_long abbreviation on both GNU and BSD
@@ -276,7 +380,8 @@ private let tarLongUniverse: Set<String> = [
     "test-label", "absolute-names", "recursive-unlink",
     "use-compress-program", "info-script", "new-volume-script",
     "rsh-command", "to-command", "checkpoint-action", "volno-file",
-    "index-file", "incremental", "checkpoint",
+    "index-file", "incremental", "checkpoint", "remove-files", "files-from",
+    "add-file",
 ]
 
 private func tarSetMode(_ mode: Character, scan: inout TarScan) -> Bool {
@@ -288,12 +393,18 @@ private func tarSetMode(_ mode: Character, scan: inout TarScan) -> Bool {
 }
 
 private func tarDecide(_ scan: TarScan) -> ParsedFilesystemCommand? {
-    if scan.unboundedExec {
-        return writerParsed(
-            operation: .overwrite,
-            paths: [unboundedWriteSentinel]
-        )
+    let named = tarNamedPlaces(scan)
+    guard scan.unboundedExec else { return named }
+    // The program tar runs may write anywhere, and tar still writes where
+    // its own words say.
+    guard var both = named else {
+        return writerParsed(operation: .overwrite, paths: [unboundedWriteSentinel])
     }
+    both.paths.append(unboundedWriteSentinel)
+    return both
+}
+
+private func tarNamedPlaces(_ scan: TarScan) -> ParsedFilesystemCommand? {
     guard let mode = scan.mode else {
         return nil
     }
@@ -306,6 +417,10 @@ private func tarDecide(_ scan: TarScan) -> ParsedFilesystemCommand? {
         if let archive = scan.archive {
             dests.append(archive)
         }
+        if scan.removesMembers {
+            return ParsedFilesystemCommand(
+                operation: .delete, paths: scan.members + dests, recursive: true, force: true, mode: nil)
+        }
         return writerParsed(operation: .overwrite, paths: dests)
     case "x":
         if scan.absoluteNames {
@@ -314,14 +429,11 @@ private func tarDecide(_ scan: TarScan) -> ParsedFilesystemCommand? {
                 paths: [unboundedWriteSentinel]
             )
         }
-        var dirs = scan.snapshotFiles
-        if let dir = scan.changeDir {
-            dirs.append(dir)
-        }
+        var dirs = scan.snapshotFiles + scan.changeDirs
         if let top = scan.oneTopLevel {
             dirs.append(top)
         }
-        if scan.changeDir == nil, scan.oneTopLevel == nil {
+        if scan.changeDirs.isEmpty, scan.oneTopLevel == nil {
             dirs.append(".")
         }
         if scan.recursiveUnlink {

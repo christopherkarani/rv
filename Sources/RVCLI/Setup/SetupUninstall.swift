@@ -46,27 +46,13 @@ struct UninstallPerformed {
     var pathLinesRemoved: [String] = []
     /// Shell files that still hold it (a link, or unwritable).
     var pathLinesKept: [String] = []
+    /// Git hooks that still hold rv's block.
+    var gitHooksKept: [String] = []
+    /// What the robot line is made from.
+    var report: UninstallReport?
 }
 
 extension SetupRun {
-    static func uninstallPerform(
-        _ env: SetupEnvironment,
-        removeModels: Bool = false,
-        purge: Bool = false,
-        appearance: CLIAppearance,
-        clock: any SetupCeremonyClock,
-        animate: Bool,
-        write: ((String) -> Void)?
-    ) throws(SetupError) -> (
-        text: String, emitted: Bool, leftovers: UninstallLeftovers, ownedPathStillExists: Bool
-    ) {
-        var quiet = QuietUninstallPhases()
-        let done = try uninstallPerform(
-            env, removeModels: removeModels, purge: purge, appearance: appearance, clock: clock, animate: animate,
-            write: write, phases: &quiet)
-        return (done.text, done.emitted, done.leftovers, done.ownedPathStillExists)
-    }
-
     /// `servicesStopped`: an earlier pass in this run stopped them (the
     /// purge that follows a plain uninstall), so they are not booted out
     /// again.
@@ -129,6 +115,9 @@ extension SetupRun {
             phases.serviceEnded(judge: judgeAgentExisted)
         }
         phases.removingStarting()
+
+        // Before the record that names them can go with the config dir.
+        let gitHooksKept = takeBackGitHooks(configDirectory: layout.configDirectory)
 
         // --purge decides on every directory it would enter before touching
         // anything (`purgeRefusal`). A config dir it refuses is not entered,
@@ -269,7 +258,8 @@ extension SetupRun {
         )
         // The failure still carries the note: it names values not deleted.
         if removedPaths.contains(where: { files.fileExists($0) }) {
-            return UninstallPerformed(text: "", emitted: false, leftovers: leftovers, ownedPathStillExists: true)
+            return UninstallPerformed(text: "", emitted: false, leftovers: leftovers, ownedPathStillExists: true,
+                gitHooksKept: gitHooksKept)
         }
 
         let report = UninstallReport(
@@ -289,7 +279,25 @@ extension SetupRun {
         )
         return UninstallPerformed(
             text: formatted.text, emitted: formatted.emitted, leftovers: leftovers, ownedPathStillExists: false,
-            removedHosts: removedHosts, pathLinesRemoved: pathLines.removed, pathLinesKept: pathLines.kept)
+            removedHosts: removedHosts, pathLinesRemoved: pathLines.removed, pathLinesKept: pathLines.kept,
+            gitHooksKept: gitHooksKept, report: report)
+    }
+
+    /// Takes rv's block out of every pre-commit hook `rv secrets hook
+    /// install` recorded. A hook that is gone, or no longer has the block,
+    /// is done. Returns the hooks still holding it; their entries stay.
+    static func takeBackGitHooks(configDirectory: String) -> [String] {
+        var kept: [String] = []
+        for entry in InstallRecord.read(configDirectory: configDirectory).entries
+        where entry.kind == InstallRecord.gitHookKind {
+            let hook = URL(fileURLWithPath: entry.target, isDirectory: false)
+            if SecretGitHook.hasBlock(hookFile: hook), (try? SecretGitHook.uninstall(hookFile: hook)) == nil {
+                kept.append(entry.target)
+            } else {
+                InstallRecord.remove(target: entry.target, configDirectory: configDirectory)
+            }
+        }
+        return kept
     }
 
     /// Boots out every rv job this HOME's real supervisor runs. Only the
@@ -348,6 +356,14 @@ extension SetupRun {
             + "> Delete them: rv uninstall --remove-models\n"
     }
 
+    /// Removes a file that is rv's hook or calls it, and proves it went: one
+    /// left behind calls an rv that is about to be deleted, and every tool
+    /// call of that agent then fails.
+    static func removeHookFile(_ path: String, of host: HookHost, files: FileOps) throws(SetupError) {
+        files.removeFile(atPath: path)
+        if files.fileExists(path) { throw SetupError.hostHookRemoveFailed(host, path: path) }
+    }
+
     /// Removes rv-fingerprinted Cursor handlers only. Returns whether anything changed.
     static func removeCursorRVHooks(at path: String, files: FileOps) throws(SetupError) -> Bool {
         if files.isSymbolicLink(path) {
@@ -361,7 +377,7 @@ extension SetupRun {
             throw SetupError.hostHookWriteFailed(.cursor)
         }
         guard let next else {
-            files.removeFile(atPath: path)
+            try removeHookFile(path, of: .cursor, files: files)
             return true
         }
         if next == data {
@@ -388,7 +404,7 @@ extension SetupRun {
             throw SetupError.hostHookWriteFailed(.codex)
         }
         guard let next else {
-            files.removeFile(atPath: path)
+            try removeHookFile(path, of: .codex, files: files)
             return true
         }
         if next == data {
@@ -454,7 +470,7 @@ extension SetupRun {
             return false
         }
         guard let data = files.readData(path) else {
-            return removeClaudeAdapterIfCurrent(settingsPath: path, files: files)
+            return try removeClaudeAdapterIfCurrent(settingsPath: path, files: files)
         }
         let next: Data?
         do {
@@ -478,10 +494,10 @@ extension SetupRun {
                 wroteSettings = true
             }
         } else {
-            files.removeFile(atPath: path)
+            try removeHookFile(path, of: .claude, files: files)
             wroteSettings = true
         }
-        let removedAdapter = removeClaudeAdapterIfCurrent(settingsPath: path, files: files)
+        let removedAdapter = try removeClaudeAdapterIfCurrent(settingsPath: path, files: files)
         return wroteSettings || removedAdapter
     }
 
@@ -512,7 +528,7 @@ extension SetupRun {
             return false
         }
         guard let data = files.readData(path) else {
-            return removeAntigravityAdapterIfCurrent(hooksPath: path, files: files)
+            return try removeAntigravityAdapterIfCurrent(hooksPath: path, files: files)
         }
         let next: Data?
         do {
@@ -536,15 +552,15 @@ extension SetupRun {
                 wroteHooks = true
             }
         } else {
-            files.removeFile(atPath: path)
+            try removeHookFile(path, of: .antigravity, files: files)
             wroteHooks = true
         }
-        let removedAdapter = removeAntigravityAdapterIfCurrent(hooksPath: path, files: files)
+        let removedAdapter = try removeAntigravityAdapterIfCurrent(hooksPath: path, files: files)
         return wroteHooks || removedAdapter
     }
 
     /// Removes `~/.gemini/config/hooks/rv-guard.py` when it is the current rv adapter.
-    private static func removeAntigravityAdapterIfCurrent(hooksPath: String, files: FileOps) -> Bool {
+    private static func removeAntigravityAdapterIfCurrent(hooksPath: String, files: FileOps) throws(SetupError) -> Bool {
         let adapterPath = AntigravityHooksMerge.adapterPath(hooksPath: hooksPath)
         if files.isSymbolicLink(adapterPath) {
             return false
@@ -556,12 +572,12 @@ extension SetupRun {
         else {
             return false
         }
-        files.removeFile(atPath: adapterPath)
+        try removeHookFile(adapterPath, of: .antigravity, files: files)
         return true
     }
 
     /// Removes `~/.claude/hooks/rv-guard.py` when it is the current rv adapter.
-    private static func removeClaudeAdapterIfCurrent(settingsPath: String, files: FileOps) -> Bool {
+    private static func removeClaudeAdapterIfCurrent(settingsPath: String, files: FileOps) throws(SetupError) -> Bool {
         let adapterPath = ClaudeSettingsMerge.adapterPath(settingsPath: settingsPath)
         if files.isSymbolicLink(adapterPath) {
             return false
@@ -573,7 +589,7 @@ extension SetupRun {
         else {
             return false
         }
-        files.removeFile(atPath: adapterPath)
+        try removeHookFile(adapterPath, of: .claude, files: files)
         return true
     }
 }

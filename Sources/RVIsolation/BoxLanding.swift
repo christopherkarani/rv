@@ -82,17 +82,19 @@ public enum BoxLanding {
     public enum Outcome: Equatable, Sendable {
         /// The box closed; `record` says what landed.
         case landed(BoxLandingRecord, review: BoxReview)
-        /// `count` agents still work in the box; nothing changed.
-        case stillRunning(Int)
+        /// `count` agents still work in the box. Nothing changed, unless one
+        /// started late: then `trash` holds what the landing set aside.
+        case stillRunning(Int, trash: BoxTrashEntry?)
         /// A path turned from a file into a folder (or back): nothing lands
         /// until it turns back.
         case blocked([String])
         /// Names replaced outside the box since it started (an app that
-        /// saves by renaming): publish would refuse them.
-        case replaced([String])
+        /// saves by renaming): publish would refuse them. `trash` holds what
+        /// was set aside when it was found after the copy.
+        case replaced([String], trash: BoxTrashEntry?)
         /// Another landing is running on this Mac.
         case busy
-        case unreadable(String)
+        case unreadable(String, trash: BoxTrashEntry?)
         case tooLarge
         /// The box is not the recorded volume, or the saved tree moved.
         case notTheBox
@@ -110,7 +112,7 @@ public enum BoxLanding {
         guard let lock = BoxLandingLock.acquire(in: machine.log.directory, waiting: lockWait) else { return .busy }
         defer { lock.release() }
         let running = machine.stillRunning()
-        if running > 0 { return .stillRunning(running) }
+        if running > 0 { return .stillRunning(running, trash: nil) }
         guard machine.source.rootsMatch(boxRoot: machine.boxRoot) else { return .notTheBox }
         // An agent counts as gone before the host has its work in the box
         // volume: the scan waits for that, and takes an archive nobody came
@@ -126,7 +128,7 @@ public enum BoxLanding {
         case .review(let value): review = value
         }
         if review.blocked.isEmpty == false { return .blocked(review.blocked) }
-        if review.replaced.isEmpty == false { return .replaced(review.replaced) }
+        if review.replaced.isEmpty == false { return .replaced(review.replaced, trash: nil) }
         let split = BoxRunOnMac.separate(review, savedRoot: machine.source.savedRoot, boxRoot: machine.boxRoot)
         let letIn = split.holds.isEmpty ? [] : machine.letIn(split.holds)
         let held = split.holds.map(\.relative).filter { letIn.contains($0) == false }
@@ -135,7 +137,7 @@ public enum BoxLanding {
         let landing = BoxLandingManifest.of(split.review, choice: choice)
         machine.step(.bringingHome(files: landing.files, added: landing.lines.added, removed: landing.lines.removed))
         guard let yoursBefore = try? BoxHomecomingScan.state(machine.source.savedRoot) else {
-            return .unreadable(machine.source.savedRoot)
+            return .unreadable(machine.source.savedRoot, trash: nil)
         }
         let now = machine.now()
         let undo = landing.isEmpty ? nil : keepBefore(landing, machine: machine, now: now)
@@ -156,15 +158,15 @@ public enum BoxLanding {
         // The last look before publish: an agent started since, or a name
         // replaced or edited outside the box, keeps it open.
         let late = machine.stillRunning()
-        if late > 0 { return .stillRunning(late) }
+        if late > 0 { return .stillRunning(late, trash: trash) }
         if let snapshot = machine.source.snapshot,
             let names = try? BoxHomecomingScan.replaced(savedRoot: machine.source.savedRoot, snapshot: snapshot),
             names.isEmpty == false
         {
-            return .replaced(names)
+            return .replaced(names, trash: trash)
         }
         guard let yoursNow = try? BoxHomecomingScan.state(machine.source.savedRoot) else {
-            return .unreadable(machine.source.savedRoot)
+            return .unreadable(machine.source.savedRoot, trash: trash)
         }
         let edited = yoursNow.changed(since: yoursBefore)
         if edited.isEmpty == false { return .editedWhileLanding(edited, trash: trash) }
@@ -201,7 +203,7 @@ public enum BoxLanding {
                 startedAt: machine.source.startedAt, snapshot: machine.source.snapshot))
         } catch {
             switch error {
-            case .unreadable(let path): return .stop(.unreadable(path))
+            case .unreadable(let path): return .stop(.unreadable(path, trash: nil))
             case .tooLarge: return .stop(.tooLarge)
             }
         }

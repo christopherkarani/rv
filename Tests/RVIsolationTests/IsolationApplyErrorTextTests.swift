@@ -27,6 +27,8 @@ import Testing
             #expect(text.isEmpty == false)
             if let caseName {
                 #expect(text.contains(caseName) == false, "\(caseName)")
+                // What a failed launch test prints names this error, no other.
+                #expect(isolationApplyErrorName(error).hasPrefix(caseName))
             }
             #expect(text.contains("IsolationApplyError") == false)
         }

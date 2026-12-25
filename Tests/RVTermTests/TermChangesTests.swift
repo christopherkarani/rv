@@ -175,4 +175,30 @@ struct TermChangesTests {
         #expect(state.takeBoxCall() == nil)
         #expect(state.changes != nil, "the page stays")
     }
+
+    @Test func aBoxThatDoesNotAnswerThePreviewSaysSoAndEnterAsksAgain() {
+        var state = Self.onRun()
+        _ = state.press(.rewind, width: 80)
+        _ = state.takeBoxCall()
+        state.applyTurns([TermRewindTurn(back: 1, ended: Self.now.addingTimeInterval(-60), files: 3, names: ["a"])])
+        _ = state.takeBoxCall()
+        state.applyPreview(nil)
+        state.tick(Self.now.addingTimeInterval(600))
+        #expect(!state.popping, "nothing spins for an answer that will not come")
+        for width in [80, 132] {
+            let lines = TermRunTests.text(state, width: width)
+            #expect(lines.contains { $0.contains("The box did not answer") })
+            #expect(!lines.contains { $0.contains("asking what goes back") })
+        }
+        _ = state.press(.enter, width: 80)
+        #expect(state.takeBoxCall() == .preview(project: Self.project, back: 1), "asks again, never rewinds blind")
+        #expect(state.popping)
+    }
+
+    @Test func theDiffKeepsEditedLinesThatLookLikeHeaders() {
+        let hunk = ["@@ -1,2 +1,2 @@", "--- keep: audit", "-drop me", "+select 2;", "+++ more"]
+        #expect(TermChangesScreen.shown(["diff --git a/q.sql b/q.sql", "index 1..2 100644", "--- a/q.sql", "+++ b/q.sql"] + hunk) == hunk)
+        #expect(TermChangesScreen.shown(hunk + ["diff --git a/b b/b", "--- a/b", "+++ b/b", "@@ -1 +1 @@", "+x"])
+            == hunk + ["@@ -1 +1 @@", "+x"])
+    }
 }
