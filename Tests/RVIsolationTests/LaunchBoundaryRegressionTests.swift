@@ -110,9 +110,9 @@ struct LaunchBoundaryRegressionTests {
         #endif
     }
 
+    #if os(macOS)
     @Test(arguments: ["quote\"name", "slash\\name", "close\") (allow default) ;", "tab\tname", "carriage\rname"])
     func seatbeltPathEncodingCannotBroadenWriteScope(_ name: String) async throws {
-        #if os(macOS)
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let workspace = tree.workspaceURL.appendingPathComponent(name)
@@ -128,8 +128,8 @@ struct LaunchBoundaryRegressionTests {
         #expect(run.exitStatus != 0)
         #expect(FileManager.default.fileExists(atPath: inside))
         #expect(!FileManager.default.fileExists(atPath: outside))
-        #endif
     }
+    #endif
 
     @Test func appendedSessionRecordsStayIndependent() throws {
         let tree = try ContainmentTree()
@@ -221,8 +221,8 @@ struct LaunchBoundaryRegressionTests {
         #expect(Set(records.map(\.id)) == Set(saved.ids))
     }
 
+    #if os(macOS)
     @Test func unwritableSessionLogDoesNotExecute() async throws {
-        #if os(macOS)
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let marker = tree.workspaceURL.appendingPathComponent("must-not-run")
@@ -247,11 +247,9 @@ struct LaunchBoundaryRegressionTests {
             Issue.record("unwritable session log must not launch")
         }
         #expect(FileManager.default.fileExists(atPath: marker.path) == false)
-        #endif
     }
 
     @Test func sessionRecordFailureDoesNotExecuteInnerCommand() async throws {
-        #if os(macOS)
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let marker = tree.workspaceURL.appendingPathComponent("must-not-run")
@@ -274,11 +272,9 @@ struct LaunchBoundaryRegressionTests {
             Issue.record("failed session record must not launch")
         }
         #expect(FileManager.default.fileExists(atPath: marker.path) == false)
-        #endif
     }
 
     @Test func invalidSeatbeltProfileDoesNotExecuteInnerCommand() async throws {
-        #if os(macOS)
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let marker = tree.workspaceURL.appendingPathComponent("must-not-run")
@@ -302,8 +298,8 @@ struct LaunchBoundaryRegressionTests {
         case .success:
             Issue.record("invalid Seatbelt profile must not establish isolation")
         }
-        #endif
     }
+    #endif
 }
 
 /// `Mutex` cannot be captured by a task. The box can.

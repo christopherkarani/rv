@@ -141,6 +141,8 @@ enum AgentWatch {
     /// the note.
     static func install(env: SetupEnvironment, layout: OwnedPaths, files: FileOps) {
         guard env.watchesAgents else { return }
+        // A setup got this far: what an earlier background run hit is over.
+        Note.clearProblem(layout: layout, files: files)
         do {
             switch env.supervisor {
             case .launchd:
@@ -209,6 +211,13 @@ enum AgentWatch {
             write(note, layout: layout, files: files)
         }
 
+        /// Why the last run could not act no longer holds.
+        static func clearProblem(layout: OwnedPaths, files: FileOps) {
+            guard var note = read(layout: layout, files: files), note.problem != nil else { return }
+            note.problem = nil
+            write(note, layout: layout, files: files)
+        }
+
         /// The changes, once: they are cleared as they are read.
         static func take(layout: OwnedPaths, files: FileOps) -> [String] {
             guard var note = read(layout: layout, files: files), note.changes.isEmpty == false else { return [] }
@@ -247,7 +256,10 @@ extension SetupRun {
         // for an agent rv has not guarded yet.
         let keeperOwnsLostHooks = AgentWatch.keeperInstalled(layout: layout, files: files)
         let mine = keeperOwnsLostHooks ? waiting.filter { recorded?.contains($0) != true } : waiting
-        guard mine.isEmpty == false else { return SetupOutcome(stdout: "", exitCode: 0) }
+        guard mine.isEmpty == false else {
+            AgentWatch.Note.clearProblem(layout: layout, files: files)
+            return SetupOutcome(stdout: "", exitCode: 0)
+        }
         guard env.serviceAnswersNow() else {
             AgentWatch.Note.record(problem: "rvd wasn't answering, so a new agent waits for rv setup", layout: layout, files: files)
             return SetupOutcome(stdout: "", exitCode: 1)

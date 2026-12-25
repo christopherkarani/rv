@@ -157,13 +157,20 @@ enum MCPTerminalPicker {
     static func withRawInput<T>(_ body: () -> T) -> T? {
         var original = termios()
         guard isatty(STDIN_FILENO) == 1, tcgetattr(STDIN_FILENO, &original) == 0 else { return nil }
-        var raw = original
-        raw.c_lflag &= ~tcflag_t(ICANON | ECHO)
-        setControl(&raw, VMIN, 1)
-        setControl(&raw, VTIME, 0)
+        var raw = rawMode(original)
         guard tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0 else { return nil }
         defer { _ = tcsetattr(STDIN_FILENO, TCSANOW, &original) }
         return body()
+    }
+
+    static func rawMode(_ original: termios) -> termios {
+        var raw = original
+        // ISIG too: Ctrl-C arrives as a key and cancels, so the terminal is
+        // always put back.
+        raw.c_lflag &= ~tcflag_t(ICANON | ECHO | ISIG)
+        setControl(&raw, VMIN, 1)
+        setControl(&raw, VTIME, 0)
+        return raw
     }
 
     static func setControl(_ term: inout termios, _ index: Int32, _ value: cc_t) {

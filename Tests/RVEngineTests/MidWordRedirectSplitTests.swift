@@ -6,18 +6,18 @@ import RVDomain
 struct MidWordRedirectSplitTests {
     @Test func split_wordOpTargetPieces() {
         #expect(words("b>/tmp/x") == ["b", ">", "/tmp/x"])
-        #expect(words("a2>>b") == ["a", "2>>", "b"])
+        #expect(words("a2>>b") == ["a2", ">>", "b"])
         #expect(words("a>/tmp/x>/tmp/y") == ["a", ">", "/tmp/x", ">", "/tmp/y"])
         #expect(words("a>&/tmp/f") == ["a", ">&", "/tmp/f"])
         #expect(words("a<>b") == ["a", "<>", "b"])
         #expect(words("a<<<b") == ["a", "<<<", "b"])
         #expect(words("a<<-EOF") == ["a", "<<-", "EOF"])
-        #expect(words("a10>b") == ["a", "10>", "b"])
+        #expect(words("a10>b") == ["a10", ">", "b"])
     }
 
     @Test func split_dupCloseTargetsStayGlued() {
         #expect(words("2>&1") == ["2>&1"])
-        #expect(words("a2>&1") == ["a", "2>&1"])
+        #expect(words("a2>&1") == ["a2", ">&1"])
         #expect(words(">&-") == [">&-"])
         #expect(words("a<&-") == ["a", "<&-"])
         // `>&1b` duplicates to the FILE `1b`, not fd 1.
@@ -40,7 +40,7 @@ struct MidWordRedirectSplitTests {
         // variable name can never contain the operator.
         #expect(tokenizeFilesystemWords("a$X>b") == ["a$X", ">", "b"])
         #expect(tokenizeFilesystemWords("echo hi>$F") == ["echo", "hi", ">", "$F"])
-        #expect(tokenizeFilesystemWords("a2>$F") == ["a", "2>", "$F"])
+        #expect(tokenizeFilesystemWords("a2>$F") == ["a2", ">", "$F"])
         expectSplitParsed(
             parseFilesystemCommand(tokenizeFilesystemWords("echo hi>$F")),
             "overwrite",

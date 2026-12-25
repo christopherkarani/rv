@@ -21,7 +21,7 @@ struct BoxDoneFlowTests {
         let start: Date
         private let state = Mutex<(output: String, closed: Int)>(("", 0))
         /// `flush` (typed-ahead keys dropped) and `ask`, in order.
-        private let steps = Mutex<[String]>([])
+        let steps = Mutex<[String]>([])
         var order: [String] { steps.withLock { $0 } }
 
         var saved: String { root.appendingPathComponent("code/.rv-saved-0123456789ab").path }
@@ -241,6 +241,24 @@ struct BoxDoneFlowTests {
         #expect(run.output.hasSuffix("◐ Kept in the box.\n> Bring it home later: rv box done\n"))
         #expect(run.closed == 0)
         #expect(run.text("README.md") == nil)
+    }
+
+    /// The box host lands a box nobody is at, so the hold is saved before the
+    /// question (a Ctrl-C there is no yes) and dropped only when it came home.
+    @Test func theBoxIsHeldBeforeTheQuestion_untilItComesHome() throws {
+        for (answer, order) in [("n", ["hold", "flush", "ask"]), ("y", ["hold", "flush", "ask", "release"])] {
+            let run = try Self.agentWork()
+            var machine = run.machine(answers: [answer])
+            machine.hold = { run.steps.withLock { $0.append("hold") }; return true }
+            machine.release = { run.steps.withLock { $0.append("release") } }
+            _ = BoxDoneFlow.run(machine)
+            #expect(run.order == order)
+        }
+        let run = try Self.agentWork()
+        var machine = run.machine(answers: ["n"])
+        machine.hold = { false }
+        #expect(BoxDoneFlow.run(machine) == .keptInBox)
+        #expect(run.output.hasSuffix("it may still land on its own in a few seconds.\n> Take it back if it does: rv undo\n"))
     }
 
     @Test func withoutATerminalItOnlyShows() throws {

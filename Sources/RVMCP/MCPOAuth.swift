@@ -43,12 +43,16 @@ public struct MCPOAuthTokens: Sendable, Equatable {
         expiresAt.map { $0.timeIntervalSince(now) < 60 } ?? false
     }
 
+    /// The end of the year 9999. The token endpoint names the lifetime, and a
+    /// Double past Int's range traps when it is converted.
+    static let latestExpiry: TimeInterval = 253_402_300_799
+
     public func encoded() -> Data {
         var object = JSONObject()
         object["version"] = .int(1)
         object["accessToken"] = .string(accessToken)
         if let refreshToken { object["refreshToken"] = .string(refreshToken) }
-        if let expiresAt { object["expiresAt"] = .int(Int(expiresAt.timeIntervalSince1970)) }
+        if let expiresAt { object["expiresAt"] = .int(Int(min(max(expiresAt.timeIntervalSince1970, 0), Self.latestExpiry))) }
         object["tokenEndpoint"] = .string(tokenEndpoint.absoluteString)
         object["clientID"] = .string(clientID)
         if let clientSecret { object["clientSecret"] = .string(clientSecret) }

@@ -15,19 +15,7 @@ enum SeatbeltDeadlineCheck: Equatable {
 func seatbeltDeadlineCheck(root: pid_t) -> SeatbeltDeadlineCheck {
     var status: Int32 = 0
     guard waitpid(root, &status, WNOHANG) == root else { return .running }
-    return .exited(exitStatus(status))
-}
-
-/// The exit code a `waitpid` status carries, or the signal that ended it.
-func exitStatus(_ status: Int32) -> Int32 {
-    let waited = status & 0o177
-    if waited == 0 {
-        return (status >> 8) & 0xff
-    }
-    if waited != 0o177 {
-        return waited
-    }
-    return status
+    return .exited(SecretRunExit.code(waitStatus: status))
 }
 
 #endif

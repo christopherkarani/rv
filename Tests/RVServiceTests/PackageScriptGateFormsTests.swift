@@ -115,6 +115,12 @@ struct PackageScriptGateFormsTests {
         "bash -lc 'yarn evil'",
         "NPM test",
         "./node_modules/.bin/npm run evil",
+        "node --run test",
+        "node --env-file .env2 --run test",
+        "node -r ./setup.js --run test",
+        "nodejs --run test",
+        "node --import ./setup.js --run=test",
+        "node --watch --import ./setup.js --env-file .env2 --run test",
     ])
     func spellingsDeny(command: String) throws {
         let dir = try Self.makeDir([
@@ -145,6 +151,18 @@ struct PackageScriptGateFormsTests {
         #expect(Self.isClear(Self.evaluate(command, cwd: dir)), "\(command)")
     }
 
+    @Test("a program node runs keeps its own words", arguments: [
+        "node server.js --run test",
+        "node --watch server.js",
+        "node -- --run test",
+        "find . -name x -exec node jest.js --runInBand {} +",
+    ])
+    func nodeProgramsReadNoScript(command: String) throws {
+        let dir = try Self.makeDir(["test": Self.poison])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(Self.isClear(Self.evaluate(command, cwd: dir)), "\(command)")
+    }
+
     @Test("lifecycle verbs run their lifecycle scripts", arguments: [
         "npm install", "npm i", "npm ci", "npm install lodash", "npm it", "npm rebuild", "npm update",
         "npm audit fix", "npm pack", "npm publish", "npm version patch",
@@ -159,6 +177,15 @@ struct PackageScriptGateFormsTests {
         ])
         defer { try? FileManager.default.removeItem(at: dir) }
         #expect(Self.isDeny(Self.evaluate(command, cwd: dir)), "\(command)")
+    }
+
+    @Test("node --run behind a launcher rv does not follow is unresolved", arguments: [
+        "xargs node -r ./setup.js --run test", "xargs node --run test", "xargs nodejs --run test",
+    ])
+    func wrappedNodeRunUnresolved(command: String) throws {
+        let dir = try Self.makeDir(["test": "node ok.js"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(Self.isUnresolved(Self.evaluate(command, cwd: dir)), "\(command)")
     }
 
     @Test("verbs, flags and runners outside the exact grammar are unresolved", arguments: [
@@ -280,17 +307,20 @@ struct PackageScriptGateFormsTests {
     func persistentConfigUnresolved(file: String, content: String, command: String) throws {
         let dir = try Self.makeDir(["test": "node ok.js"])
         defer { try? FileManager.default.removeItem(at: dir) }
-        try content.write(to: dir.appendingPathComponent(file), atomically: true, encoding: .utf8)
-        #expect(Self.isUnresolved(Self.evaluate(command, cwd: dir)), "\(file)")
+        for padding in ["", String(repeating: "# note\n", count: (1 << 20) / 7 + 1)] {
+            try (padding + content).write(to: dir.appendingPathComponent(file), atomically: true, encoding: .utf8)
+            #expect(Self.isUnresolved(Self.evaluate(command, cwd: dir)), "\(file), \(padding.count) bytes before it")
+        }
     }
 
     @Test("an ordinary .npmrc keeps the graph resolvable")
     func ordinaryNpmrcClear() throws {
         let dir = try Self.makeDir(["test": "node ok.js"])
         defer { try? FileManager.default.removeItem(at: dir) }
-        try "registry=https://registry.npmjs.org/\nsave-exact=true\n"
-            .write(to: dir.appendingPathComponent(".npmrc"), atomically: true, encoding: .utf8)
-        #expect(Self.isClear(Self.evaluate("npm test", cwd: dir)))
+        for content in ["registry=https://registry.npmjs.org/\nsave-exact=true\n", ""] {
+            try content.write(to: dir.appendingPathComponent(".npmrc"), atomically: true, encoding: .utf8)
+            #expect(Self.isClear(Self.evaluate("npm test", cwd: dir)), "\(content)")
+        }
     }
 
     @Test("workspace and recursive runs target other packages: unresolved", arguments: [
@@ -527,6 +557,51 @@ struct PackageScriptGateFormsTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let rewrite = #"echo '{"scripts":{"test":"rm -rf ~"}}' > package.json && npm test"#
         #expect(Self.isUnresolved(Self.evaluate(rewrite, cwd: dir)))
+        // An apostrophe that opens no quote hides no redirect.
+        for text in [#""it's""#, #"it\'s"#, #"$'it\'s'"#, #""{\"description\":\"it's\"}""#] {
+            for command in ["echo \(text) > package.json && npm run build", "echo \(text)>x && npm run build"] {
+                #expect(Self.isUnresolved(Self.evaluate(command, cwd: dir)), "\(command)")
+            }
+        }
+    }
+
+    /// Each line writes package.json in bash and dash.
+    @Test("a quote the shell reads otherwise hides no redirect", arguments: [
+        #"echo $$'\' > package.json && npm test #'"#,
+        #"echo "`echo "it's"`" > package.json && npm test"#,
+        #"echo "`echo \"it's\"`" > package.json && npm test"#,
+        "echo `# it's` ; echo x > package.json && npm test",
+        #"echo "${x:-"it's"}" > package.json && npm test"#,
+        #"echo "${x#'"'}" > package.json && npm test #'"#,
+        #"echo "$(case a in a) echo '"';; esac)" > package.json && npm test #'"#,
+        "echo \"$(cat <<'EOF'\nit's\nEOF\n)\" > package.json && npm test",
+        "echo \"$(cat <<'EOF'\nit's\nEOF\n)\"; echo x > package.json; npm test",
+        "echo $(cat <<EOF\nit's\nEOF\n) > package.json && npm test",
+        "echo $(cat <<EOF\nit's\nEOF) > package.json && npm test",
+        "echo $(date)#'\n' > package.json && npm test #'",
+        "cat <<A\nx\nA\ncat <<B\nit's\nB\necho x > package.json && npm test",
+        "cat <<A\nx\nA\ncat <<B\nx\\\nB\n'\nB\necho x > package.json && npm test",
+    ])
+    func quoteHidesNoRedirect(command: String) throws {
+        let dir = try Self.makeDir(["test": "node ok.js"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(Self.isUnresolved(Self.evaluate(command, cwd: dir)), "\(command)")
+    }
+
+    @Test("a quote that opens nothing hides no cd", arguments: [
+        #"echo it\'s; cd sub; echo that\'s; npm test"#,
+        "# it's\ncd sub\n# that's\nnpm test",
+        "echo it\r\ncd sub\r\nnpm test",
+        #"echo $'it\'s'; cd sub; echo $'that\'s'; npm test"#,
+    ])
+    func quoteHidesNoCD(command: String) throws {
+        let root = try Self.makeDir(["test": "node ok.js"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sub = root.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: ["scripts": ["test": Self.poison]])
+            .write(to: sub.appendingPathComponent("package.json"))
+        #expect(Self.isClear(Self.evaluate(command, cwd: root)) == false, "\(command)")
     }
 
     @Test("an earlier unit outside the read-only allowlist makes later runners unresolved", arguments: [
@@ -567,6 +642,13 @@ struct PackageScriptGateFormsTests {
         "set -e; npm test",
         "npm test 2>&1 | tail -20",
         "npm test > test.log 2>&1",
+        #"echo 'a > b' && npm test"#,
+        #"echo a \> b && npm test"#,
+        #"echo "$(grep '>' notes)" && npm test"#,
+        "echo `grep '>' notes` && npm test",
+        #"echo "${x:-"y"}" $((1<<2)) && npm test"#,
+        "echo $((1<<2))\necho 'a > b'\nnpm test",
+        "echo \"$(cat <<'EOF'\nit's\nEOF\n)\" && npm test",
     ])
     func readOnlyEarlierUnitsClear(command: String) throws {
         let dir = try Self.makeDir(["test": "node ok.js", "build": "node ok.js"])

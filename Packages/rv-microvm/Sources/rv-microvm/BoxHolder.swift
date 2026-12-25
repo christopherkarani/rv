@@ -197,10 +197,16 @@ actor BoxHolder {
                 }
                 // A run with other rv services: its own ports on a spare lane.
                 if let lane {
-                    guard let relay = await booted.openLane(lane, ports: lanePorts) else {
+                    guard let opened = await booted.openLane(lane, ports: lanePorts) else {
                         throw SetupError("this box could not relay this agent's rv services; finish the other agents and run it again")
                     }
-                    seats[id, default: Seat()].lane = (number: lane, relay: relay)
+                    // The run left while its lane opened, and the lane's
+                    // number may be another run's by now: only this one closes.
+                    guard sessions[id] != nil else {
+                        if sessions.isEmpty { await stopIdleMachine() } else { await booted.closeLane(opened) }
+                        return
+                    }
+                    seats[id, default: Seat()].lane = opened
                 }
                 let directory = await seat(id, ordinal: ordinal, agent: request.agent, machine: booted, connection: connection)
                 steps.mark("seat")
@@ -263,6 +269,8 @@ actor BoxHolder {
                     let ports = booted.busyPublishPorts.map(String.init).joined(separator: ", ")
                     connection.note("Mac ports already in use, not published: \(ports)")
                 }
+                // The detach keys came before the command was up.
+                if session.detachAsked { detach(connection) }
             } catch {
                 connection.refuse("\(error)")
                 sessions[id] = nil
@@ -340,11 +348,15 @@ actor BoxHolder {
     }
 
     /// The owner pressed the detach keys: the guest command keeps running,
-    /// its output is kept for the reattach.
+    /// its output is kept for the reattach. Pressed while the command still
+    /// starts, it counts once that is up (``admit(_:from:)``): the run reads
+    /// no more keys after sending it.
     func detach(_ connection: BoxConnection) {
-        guard let id = owners[ObjectIdentifier(connection)], let session = sessions[id], session.terminal,
-            session.process != nil
-        else { return }
+        guard let id = owners[ObjectIdentifier(connection)], let session = sessions[id], session.terminal else { return }
+        guard session.process != nil else {
+            session.askDetach()
+            return
+        }
         owners[ObjectIdentifier(connection)] = nil
         session.detach()
         connection.unbind()
@@ -594,7 +606,7 @@ actor BoxHolder {
     /// Closes the session's lane, if it had one, and forgets its seat.
     private func releaseSeat(_ id: Int) async {
         guard let seat = seats.removeValue(forKey: id) else { return }
-        if let lane = seat.lane { await machine?.closeLane(lane.number, relay: lane.relay) }
+        if let lane = seat.lane { await machine?.closeLane(lane) }
     }
 
     /// The seats as `rv box list` reads them (``BoxSeatRoster``). An
@@ -884,8 +896,13 @@ struct Seat {
     /// Its worktree, seat name and branch; nil in the shared tree.
     var worktree: (directory: String, name: String, branch: String)?
     var home: String?
-    /// Its relay lane and the guest relay listening for it.
-    var lane: (number: Int, relay: LinuxProcess)?
+    var lane: BoxOpenLane?
+}
+
+/// A relay lane a session took, and the guest relay listening for it.
+struct BoxOpenLane: Sendable {
+    let lease: BoxLaneTargets.Lease
+    let relay: LinuxProcess
 }
 
 /// One agent's guest command and where its output goes.
@@ -916,6 +933,8 @@ final class BoxSession: Sendable {
         var tail: [UInt8] = []
         var signIn: (@Sendable (Int) -> Void)?
         var signInPorts: Set<Int> = []
+        /// The detach keys came before the guest command was up.
+        var detachAsked = false
     }
 
     private let state = Mutex(State())
@@ -931,6 +950,9 @@ final class BoxSession: Sendable {
     }
 
     var process: LinuxProcess? { state.withLock { $0.process } }
+
+    var detachAsked: Bool { state.withLock { $0.detachAsked } }
+    func askDetach() { state.withLock { $0.detachAsked = true } }
 
     /// Quiet, it waits on the person at its terminal (``BoxRest``).
     var waitsForPerson: Bool {

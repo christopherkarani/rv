@@ -259,9 +259,10 @@ enum RvdLogTail {
         defer { try? handle.close() }
         guard let end = try? handle.seekToEnd() else { return nil }
         let start = end > 4096 ? end - 4096 : 0
-        guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd(),
-              let text = String(data: data, encoding: .utf8)
+        guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd()
         else { return nil }
+        // The window can start inside a character; the last line is whole.
+        let text = String(decoding: data, as: UTF8.self)
         guard let line = text.split(separator: "\n").last.map(String.init) else { return nil }
         return clean(line)
     }

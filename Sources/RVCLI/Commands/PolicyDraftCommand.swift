@@ -68,8 +68,17 @@ struct PolicyDraftCommand: AsyncParsableCommand, CommandUsage {
                 compiler: compiler,
                 palette: ctx.appearance.palette
             )
+        } catch let exit as ExitCode {
+            // The owner check said why.
+            throw exit
+        } catch let unrecorded as ConfigChangeUnrecorded {
+            try ConfigChangeRefusal.fail(command: "policy draft", unrecorded)
         } catch let error as PolicyCeilingError {
             try ctx.failError("refused: \(error.refusal)")
+        } catch TypedRuleStoreError.documentTooLarge {
+            try ctx.failError("refused: \(PolicySaveRefusal.tooLarge)")
+        } catch TypedRuleStoreError.invalidFile {
+            try ctx.fail(PolicyFileErrorText.layers(PolicyWorkspace(home: home, workspace: workspace).documentFailures()))
         } catch {
             try PolicyLogRefusal.stop(on: error)
             try ctx.failError("failed")

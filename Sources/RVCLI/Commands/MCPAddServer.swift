@@ -487,7 +487,7 @@ enum MCPAddServerText {
             let name = MCPDisplayedText.field(server.name)
             // What the person was asked to copy is named as copied.
             let copied = ask.typed.map { _ in MCPAddServerRun.title(server, ask) }
-            let keys = imports.secrets.filter { server.secrets.values.contains($0.definition.name) || header(server, $0.definition.name) }.count
+            let keys = imports.secrets.count { server.secrets.values.contains($0.definition.name) || header(server, $0.definition.name) }
             let inside = keys == 0 ? "" : "  " + ink.detail(keys == 1 ? "and the key inside it" : "and the \(keys) keys inside it")
             if let host = server.remote?.url.host {
                 let words = copied.map { "You copied \(possessive($0)) server" } ?? ink.name(name)

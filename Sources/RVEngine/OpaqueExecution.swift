@@ -85,7 +85,7 @@ enum OpaqueExecution {
             return sourcesOpaque(arguments, context, state: &state)
         }
         if shells.contains(head) {
-            return shellRunsOpaque(arguments, context, state: &state)
+            return shellRunsOpaque(head, arguments, context, state: &state)
         }
         if isInterpreter(head) {
             return interpreterRunsOpaque(head, arguments, context, state: &state)
@@ -150,7 +150,7 @@ enum OpaqueExecution {
                 if notCommands.contains(word) { return .none }
             }
             let name = commandName(word)
-            guard let options = wrapperValueOptions[name] else { return .at(index) }
+            guard wrappers.contains(name) else { return .at(index) }
             if name == "command",
                tokens.dropFirst(index + 1).first.map({ $0.lexeme == "-v" || $0.lexeme == "-V" }) == true
             {
@@ -163,16 +163,16 @@ enum OpaqueExecution {
                 let option = tokens[index]
                 if isDynamic(option) { return .opaque }
                 let text = option.lexeme
-                if name == "env", text == "-S" || text.hasPrefix("-S") || text.hasPrefix("--split-string") {
-                    return .opaque
-                }
+                if name == "env", case .splitString = envOptionShape(text) { return .opaque }
                 if text == "--" { index += 1; break }
                 guard text.hasPrefix("-"), text.count > 1 else { break }
-                index += options.contains(text) ? 2 : 1
+                let hasTable = launcherOptions(name) != nil
+                guard let values = hasTable ? launcherOptionValues(name, text) : 0 else { return .opaque }
+                index += 1 + values
             }
             if name == "timeout" || name == "repeat", index < tokens.count { index += 1 }
             if name == "env" {
-                while index < tokens.count, tokens[index].wasQuoted == false, isAssignment(tokens[index].lexeme) {
+                while index < tokens.count, isEnvironmentWord(tokens[index].lexeme) {
                     index += 1
                 }
             }
@@ -185,19 +185,11 @@ enum OpaqueExecution {
         word.hasSuffix(")") && (word.contains("(") == false || word.hasPrefix("("))
     }
 
-    /// Wrappers that run their operand, and the options that take a value.
-    static let wrapperValueOptions: [String: Set<String>] = [
-        "sudo": ["-u", "-g", "-h", "-p", "-C", "-U", "-D", "-r", "-t", "-T"],
-        "doas": ["-u", "-C"],
-        "env": ["-u", "-C", "-P", "--unset", "--chdir"],
-        "command": [], "builtin": [], "exec": ["-a"], "nohup": [], "time": [],
-        "nice": ["-n", "--adjustment"],
-        "timeout": ["-s", "-k", "--signal", "--kill-after"],
-        "stdbuf": ["-i", "-o", "-e"],
-        "setsid": [], "caffeinate": ["-t", "-w"],
-        "arch": ["-arch", "-d", "-e"],
-        "xcrun": ["--sdk", "-sdk", "--toolchain", "-toolchain"],
-        "noglob": [], "nocorrect": [], "repeat": [],
+    /// Wrappers that run their operand; `launcherOptions` has their options,
+    /// if they take any.
+    static let wrappers: Set<String> = [
+        "sudo", "doas", "env", "command", "builtin", "exec", "nohup", "time", "nice", "timeout", "stdbuf", "setsid",
+        "caffeinate", "arch", "xcrun", "noglob", "nocorrect", "repeat",
     ]
 
     private static let skippedWords: Set<String> = [
@@ -227,10 +219,12 @@ enum OpaqueExecution {
         }
     }
 
-    private static func shellRunsOpaque(_ rawArguments: [ShellPipeline.Token], _ context: Context, state: inout ScanState) -> Bool {
+    private static func shellRunsOpaque(
+        _ head: String, _ rawArguments: [ShellPipeline.Token], _ context: Context, state: inout ScanState
+    ) -> Bool {
         // A startup file the line may name (`BASH_ENV`, `ENV`) runs first.
         if state.setsShellStartup || feedsOpaqueInput(rawArguments) { return true }
-        switch shellProgram(droppingRedirects(rawArguments)) {
+        switch shellProgram(droppingRedirects(rawArguments), shell: head) {
         case .text(let payload):
             return payload.map { payloadRunsOpaque($0, context, state: &state) } ?? false
         case .file(let operand):
@@ -258,16 +252,13 @@ enum OpaqueExecution {
     }
 
     /// Read from a shell's words, its redirects left out.
-    static func shellProgram(_ arguments: [ShellPipeline.Token]) -> ShellProgram {
+    static func shellProgram(_ arguments: [ShellPipeline.Token], shell: String) -> ShellProgram {
         var index = 0
         var (hasText, readsStdin) = (false, false)
         while index < arguments.count {
             let text = arguments[index].lexeme
             if text == "--" { index += 1; break }
-            guard text.hasPrefix("-") || text.hasPrefix("+"), text.count > 1, arguments[index].wasQuoted == false else {
-                break
-            }
-            if text == "-o" || text == "+o" || text == "-O" || text == "+O" { index += 2; continue }
+            guard let option = ShellOptionWord(text, zsh: shell == "zsh") else { break }
             // fish: `--command`/`-C`/`--init-command` take the script.
             if text == "--command" || text == "--init-command" || text == "-C" {
                 hasText = true
@@ -279,10 +270,10 @@ enum OpaqueExecution {
                     lexeme: String(text.drop(while: { $0 != "=" }).dropFirst()), wasQuoted: true))
             }
             if text.hasPrefix("--") == false {
-                if text.contains("c") { hasText = true }
+                if option.takesCommands { hasText = true }
                 if text.contains("s") { readsStdin = true }
             }
-            index += 1
+            index += 1 + option.values
         }
         let operand = arguments.dropFirst(index).first
         if hasText { return .text(operand) }
@@ -342,6 +333,20 @@ enum OpaqueExecution {
             payloads = Array(arguments.dropFirst().prefix(1))
             index = arguments.count
         }
+        if let reader = InlineProgramReader(head) {
+            let found = reader.programs(in: arguments.map(\.lexeme))
+            if found.isUnreadable { return true }
+            payloads = found.programs.map { program in
+                let token = arguments[program.word]
+                guard program.isAttached else { return token }
+                return ShellPipeline.Token(lexeme: program.text, wasQuoted: token.wasQuoted, wasAnsiC: token.wasAnsiC)
+            }
+            operand = found.operand.map { arguments[$0] }
+            // `-n`/`-p` run the code once per input line.
+            loopsOverInput = (head.hasPrefix("perl") || head.hasPrefix("ruby")) && arguments[..<(found.operand ?? arguments.count)]
+                .contains { $0.lexeme.hasPrefix("-") && $0.lexeme.hasPrefix("--") == false && $0.lexeme.contains(where: "np".contains) }
+            index = arguments.count
+        }
         while index < arguments.count {
             let token = arguments[index]
             let text = head == "pwsh" ? token.lexeme.lowercased() : token.lexeme
@@ -349,13 +354,7 @@ enum OpaqueExecution {
                 operand = arguments.dropFirst(index + 1).first
                 break
             }
-            if (head == "perl" || head == "ruby"), text.hasPrefix("-"), text.hasPrefix("--") == false,
-               text.contains("n") || text.contains("p")
-            {
-                // `-n`/`-p` run the code once per input line.
-                loopsOverInput = true
-            }
-            if inline.contains(text) || isClusteredInline(head, text) {
+            if inline.contains(text) {
                 if index + 1 < arguments.count { payloads.append(arguments[index + 1]) }
                 index += 2
                 continue
@@ -483,32 +482,53 @@ enum OpaqueExecution {
         _ rawArguments: [ShellPipeline.Token], valueOptions: Set<String>, flags: Set<String>, separators: Set<String>
     ) -> [[ShellPipeline.Token]] {
         let arguments = droppingRedirects(rawArguments)
-        var index = 0
-        var sawUnknown = false
-        while index < arguments.count {
-            let text = arguments[index].lexeme
-            if separators.contains(text) { break }
-            if text == "--" { index += 1; break }
-            guard text.hasPrefix("-"), text.count > 1 else { break }
-            let takesValue = valueOptions.contains(text)
-            let glued = text.contains("=") || (text.hasPrefix("--") == false && text.count > 2)
-            if takesValue == false, glued == false, flags.contains(text) == false { sawUnknown = true }
-            index += takesValue ? 2 : 1
+        var starts: [Int] = []
+        var seen: Set<Int> = []
+        var pending = [0]
+        while let index = pending.popLast() {
+            guard seen.insert(index).inserted else { continue }
+            guard index < arguments.count, case let text = arguments[index].lexeme, separators.contains(text) == false,
+                  text != "--", text.hasPrefix("-"), text.count > 1
+            else {
+                let ended = index < arguments.count && arguments[index].lexeme == "--"
+                starts.append(ended ? index + 1 : index)
+                continue
+            }
+            if takesNextWord(text, valueOptions: valueOptions, flags: flags) {
+                pending.append(index + 2)
+            } else {
+                pending.append(index + 1)
+                let glued = text.contains("=") || (text.hasPrefix("--") == false && text.count > 2)
+                if glued == false, flags.contains(text) == false { pending.append(index + 2) }
+            }
         }
-        let starts = sawUnknown ? [index, index + 1] : [index]
         return starts.compactMap { start in
             let verb = arguments.dropFirst(start).prefix { separators.contains($0.lexeme) == false }
             return verb.isEmpty ? nil : Array(verb)
         }
     }
 
+    /// `-n`, `--max-args`, or a cluster that ends in such a letter (`-0n`):
+    /// the first letter that is no flag takes the rest of the word, or the
+    /// next one.
+    private static func takesNextWord(_ text: String, valueOptions: Set<String>, flags: Set<String>) -> Bool {
+        if valueOptions.contains(text) { return true }
+        guard text.hasPrefix("--") == false, text.contains("=") == false else { return false }
+        let letters = text.dropFirst()
+        // The value of xargs's `-i`, `-l` and `-e` is only ever the rest.
+        guard let first = letters.firstIndex(where: { "ile".contains($0) || flags.contains("-\($0)") == false })
+        else { return false }
+        return letters.index(after: first) == letters.endIndex && valueOptions.contains("-\(letters[first])")
+    }
+
     private static let xargsValueOptions: Set<String> = [
-        "-I", "-i", "-L", "-l", "-n", "-P", "-s", "-d", "-E", "-e", "-a", "-J", "-R", "-S",
-        "--delimiter", "--arg-file", "--max-args", "--max-procs", "--max-lines", "--replace", "--eof",
-        "--max-chars", "--process-slot-var",
+        "-I", "-L", "-n", "-P", "-s", "-d", "-E", "-a", "-J", "-R", "-S",
+        "--delimiter", "--arg-file", "--max-args", "--max-procs", "--max-chars", "--process-slot-var",
     ]
 
+    /// With those whose value, if any, is in the same word (`-l5`, `-i{}`).
     private static let xargsFlags: Set<String> = [
+        "-i", "-l", "-e", "--replace", "--max-lines", "--eof",
         "-0", "-r", "-t", "-p", "-x", "-o", "--null", "--no-run-if-empty", "--verbose", "--interactive",
         "--exit", "--open-tty", "--show-limits",
     ]
@@ -662,24 +682,10 @@ enum OpaqueExecution {
     }
 
     private static func inlineFlags(_ head: String) -> Set<String> {
-        if head.hasPrefix("python") || head.hasPrefix("pypy") { return ["-c"] }
         switch head {
-        case "node", "nodejs", "bun": return ["-e", "-p", "--eval", "--print"]
-        case "php": return ["-r"]
-        case "perl": return ["-e", "-E"]
-        case "rscript": return ["-e"]
         case "pwsh": return ["-c", "-command", "-encodedcommand", "-e", "-ec"]
         default: return ["-e"]
         }
-    }
-
-    /// `perl -lne 'code'`, `ruby -ne 'code'`: a short cluster ending in the
-    /// inline flag.
-    private static func isClusteredInline(_ head: String, _ text: String) -> Bool {
-        guard head == "perl" || head == "ruby", text.hasPrefix("-"), text.hasPrefix("--") == false else {
-            return false
-        }
-        return text.count > 2 && (text.hasSuffix("e") || text.hasSuffix("E"))
     }
 
     /// Text rv cannot read: an expansion, a substitution, or a process

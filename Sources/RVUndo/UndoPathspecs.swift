@@ -77,7 +77,8 @@ enum UndoPathspecs {
     /// An untracked file the command would overwrite: the path itself, or
     /// any folder on its way that is a file or a link in the working tree
     /// (an untracked file `d` where the source holds `d/f`: git replaces
-    /// it). A tracked one is in the copy.
+    /// it), or a folder where a tracked file was. A tracked one is in the
+    /// copy.
     private static func untrackedInTheWay(
         _ written: [String], tracked: Set<String>, root: String, deadline: ContinuousClock.Instant
     ) -> UndoSkip? {
@@ -95,7 +96,7 @@ enum UndoPathspecs {
                 }
                 let isFolder = (info.st_mode & S_IFMT) == S_IFDIR
                 if count < parts.count, isFolder { continue }
-                if tracked.contains(path) == false { return .untrackedOverwrite(path) }
+                if isFolder || tracked.contains(path) == false { return .untrackedOverwrite(path) }
             }
         }
         return nil

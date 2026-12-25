@@ -442,17 +442,15 @@ public struct DoctorGlanceRenderer: Sendable {
                                    body: Self.agentList(hosts, lead: nil)))
             }
         }
-        switch model.packs.registry {
-        case .broken:
+        if model.rulesDidNotLoad {
             out.append(Finding(fail: true, what: "rv's rules didn't load", detail: nil, fix: "reinstall rv"))
-        case .ready where model.packs.missingDayOne.isEmpty == false:
+        } else if model.packs.missingDayOne.isEmpty == false {
             let ids = model.packs.missingDayOne.map(\.rawValue).sorted()
             out.append(Finding(fail: true, what: "\(ids.map(packWord).joined(separator: ", ")) rules are off", detail: nil,
                                fix: "\(program) packs enable \(ids.joined(separator: " "))"))
-        case .ready: break
         }
         if model.config == .unreadable {
-            out.append(Finding(fail: true, what: "rv can't read its settings", detail: "~/.config/rv", fix: "chmod u+rwx ~/.config/rv"))
+            out.append(Finding(fail: true, what: "rv can't read its settings", detail: "~/.config/rv", fix: "chmod u+rwx ~/.config/rv", fixIsCommand: true))
         }
         for problem in model.problems {
             out.append(Finding(fail: problem.severity == .fail, what: problem.summary, detail: nil, fix: problem.fix))

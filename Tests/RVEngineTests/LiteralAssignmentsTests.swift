@@ -20,6 +20,11 @@ struct LiteralAssignmentsTests {
             ("C=~/.local/x/cli; $C mcp --help 2>&1 | head -40",
              "C=~/.local/x/cli; /home/u/.local/x/cli mcp --help 2>&1 | head -40"),
             ("R=~/proj/Sources; cd $R; grep -rn x .", "R=~/proj/Sources; cd /home/u/proj/Sources; grep -rn x ."),
+            ("D=$HOME/.claude; cp -r e/. $D", "D=$HOME/.claude; cp -r e/. /home/u/.claude"),
+            ("D=\"${HOME}/.claude\" && cp e \"$D/\"", "D=\"${HOME}/.claude\" && cp e \"/home/u/.claude/\""),
+            ("D=$HOME; ls $D/x", "D=$HOME; ls /home/u/x"),
+            // The command's own HOME, never the real one.
+            ("HOME=/tmp/h; X=$HOME/a; rm -rf $X", "HOME=/tmp/h; X=/tmp/h/a; rm -rf /tmp/h/a"),
             ("D=.build/x; cp a ${D}/rv", "D=.build/x; cp a .build/x/rv"),
             ("export L=/tmp/l\nswift build > \"$L/b.log\" 2>&1", "export L=/tmp/l\nswift build > \"/tmp/l/b.log\" 2>&1"),
             ("cd /x && P=/tmp/p && git show H:a.py > $P/a.py", "cd /x && P=/tmp/p && git show H:a.py > /tmp/p/a.py"),
@@ -71,6 +76,10 @@ struct LiteralAssignmentsTests {
             "X=/tmp/a # note; rm -rf $X",
             "PWD=/tmp/a; cd ..; rm -rf $PWD",
             "HOME=/tmp/h; X=~/a; rm -rf $X",
+            "X='$HOME/a'; rm -rf $X",
+            "X=\\$HOME/a; rm -rf $X",
+            "X=\"~/a\"; rm -rf $X",
+            "X=$HOMER/a; rm -rf $X",
             "X=$'/tmp/a'; rm -rf $X",
             "f() { X=/; }; X=/tmp/a; f; rm -rf $X",
             "cd /x && X=/tmp/a; rm -rf $X",
@@ -167,6 +176,7 @@ struct LiteralAssignmentsTests {
     @Test("a tilde value needs a home")
     func tildeNeedsHome() {
         #expect(resolved("X=~/a; cat $X", home: nil) == "X=~/a; cat $X")
+        #expect(resolved("X=$HOME/a; cat $X", home: nil) == "X=$HOME/a; cat $X")
     }
 
     /// Review of build 29: `H=$HOME; echo x >> $H/.zshrc` read `$H` as a

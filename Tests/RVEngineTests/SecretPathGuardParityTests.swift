@@ -124,7 +124,11 @@ struct SecretPathGuardParityTests {
     // Verified identical on the base-branch implementation over the full corpus,
     // except the 148 `find -f PATH` / `find -H PATH` cases whose path operand
     // (after a global option) now scans: each moved from allow to deny.
-    static let expectedDigest = "a9799351e80ed52a"
+    // Then `grep`/`rg` short clusters were read as getopt reads them. 81
+    // commands moved to deny (`-e=x .env`, `- .env`: the pattern is given, so
+    // `.env` is a file). 64 with `-name`/`-iname` moved to allow: both tools
+    // read `-n -a -m e` there and stop at the bad count without reading a file.
+    static let expectedDigest = "13646f2491f0b066"
     static let expectedCount = 10407
 
     /// Every 647th command's exact outcome (includeMetadata: false), generated

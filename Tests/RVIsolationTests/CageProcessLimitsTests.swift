@@ -358,6 +358,10 @@ struct CageProcessLimitsSeatbeltTests {
         var info = siginfo_t()
         #expect(waitid(P_PID, id_t(exited), &info, WEXITED | WNOWAIT) == 0)
         #expect(seatbeltDeadlineCheck(root: exited) == .exited(3))
+        // Ctrl-C's signal reads as 130, not as an ordinary exit 2.
+        let interrupted = try limitsSpawn(["/bin/sh", "-c", "kill -INT $$"])
+        #expect(waitid(P_PID, id_t(interrupted), &info, WEXITED | WNOWAIT) == 0)
+        #expect(seatbeltDeadlineCheck(root: interrupted) == .exited(130))
         let running = try limitsSpawn(["/bin/sleep", "300"])
         #expect(seatbeltDeadlineCheck(root: running) == .running)
         kill(running, SIGKILL)
@@ -389,7 +393,7 @@ struct CageProcessLimitsSeatbeltTests {
         defer { opened.close() }
         let notices = try opened.terminalNotices("kill -9 $$", timeoutSeconds: 60)
         let exit = try #require(limitsExit(notices, seconds: 60))
-        #expect(exit.status == SIGKILL)
+        #expect(exit.status == 128 + SIGKILL)
         #expect(exit.timedOutAfter == nil)
     }
 
@@ -479,8 +483,18 @@ private func limitsSpawn(_ argv: [String]) throws -> pid_t {
     var pid: pid_t = 0
     let pointers = argv.map { strdup($0) } + [nil]
     defer { pointers.forEach { free($0) } }
+    // A test run started in the background ignores Ctrl-C, and its children
+    // would inherit that.
+    var attributes: posix_spawnattr_t?
+    try #require(posix_spawnattr_init(&attributes) == 0)
+    defer { posix_spawnattr_destroy(&attributes) }
+    var signals = sigset_t()
+    sigemptyset(&signals)
+    sigaddset(&signals, SIGINT)
+    posix_spawnattr_setsigdefault(&attributes, &signals)
+    posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSIGDEF))
     let spawned = pointers.withUnsafeBufferPointer { buffer in
-        posix_spawn(&pid, argv[0], nil, nil, UnsafeMutablePointer(mutating: buffer.baseAddress), environ)
+        posix_spawn(&pid, argv[0], nil, &attributes, UnsafeMutablePointer(mutating: buffer.baseAddress), environ)
     }
     try #require(spawned == 0 && pid > 1)
     return pid

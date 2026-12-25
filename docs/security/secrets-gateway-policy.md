@@ -1272,7 +1272,9 @@ section; the pack is not read) and the operations of a GraphQL call
 - Publish (npm, PyPI, crates.io, RubyGems, container registries): publish,
   yank, unpublish, dist-tag and owner calls ask; token-minting calls stop.
 - AWS (signing bindings): reads pass; every other call asks; calls that
-  mint credentials stop. The action comes from `X-Amz-Target` or `Action=`.
+  mint credentials stop. The action comes from `X-Amz-Target` or `Action=`
+  (its name percent-decoded, as AWS does); a REST service such as S3 has
+  none, so there the method and path decide.
 
 A git push ask binds the ref tuples (repo, ref, old and new commit), not
 the pack bytes, so the push git rebuilds on retry matches the yes once.

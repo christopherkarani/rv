@@ -36,8 +36,8 @@ enum OpenCodeRun {
     }
 
     /// `rv opencode` is a front door like `rv claude`: it starts in a box
-    /// whatever `rv box default` says (that setting only decides the review
-    /// on the way out). Only an explicit `--executable` or `--workspace`
+    /// whatever `rv box default` says (that setting only decides whether
+    /// the launches below ask before their changes land). Only an explicit `--executable` or `--workspace`
     /// keeps the old workspace launch as typed (B11-B13).
     static func startsBoxed(executable: String?, workspace: String?, home: HomePath?) -> Bool {
         executable == nil && workspace == nil
@@ -128,7 +128,8 @@ struct OpenCode: AsyncParsableCommand {
             )
         } catch let exit as ExitCode {
             // Boxed by default with flags typed: the walls are the same,
-            // and the review still comes on the way home.
+            // and rv asks before anything comes home. Without a yes it
+            // stays in the box (`BoxLandingHold`).
             if BoxDefaultSetting.isOn(home: CLIProcess.home()), CLIProcess.stdinIsTTY(), CLIProcess.stdoutIsTTY() {
                 do { try BoxDoneRun.run(agent: "opencode", project: root) } catch {}
             }

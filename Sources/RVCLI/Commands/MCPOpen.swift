@@ -207,7 +207,7 @@ enum MCPOpen {
                 let field = InkField(ink: ink, question: "Which one?", hint: "a name like linear, or ⏎ if you copied its setup", column: 12)
                 guard let name = field.ask() else {
                     // The header, the blank line and the question go again.
-                    CommandContext.writeStdout("\u{1B}[3A\r\u{1B}[J")
+                    CommandContext.writeStdout(InkCursor.erase(rows: 3))
                     continue
                 }
                 code = await go(["mcp", "add"] + (name.isEmpty ? [] : [name]))
@@ -253,6 +253,6 @@ enum MCPOpen {
         InkRaw.hold(.untilAKey) {
             while [.enter, .back, .quit].contains(InkScreen.key(InkRaw.read())) == false {}
         }
-        CommandContext.writeStdout("\r\u{1B}[2K")
+        CommandContext.writeStdout(InkCursor.clearLine)
     }
 }

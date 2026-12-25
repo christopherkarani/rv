@@ -436,23 +436,20 @@ package enum SecretPathGuard {
         // return before the args array is materialized.
         let tokens = ShellPipeline.tokenize(haystack)
         guard tokens.isEmpty == false else { return .empty }
-        return argvCandidates(tokens.flatMap(splitGluedInputRedirect), includeMetadata: includeMetadata)
+        return argvCandidates(tokens.flatMap(splitGluedRedirects), includeMetadata: includeMetadata)
     }
 
-    /// `cat<.env`, `base64 -w0<~/.ssh/id_rsa`: an unquoted input redirect
-    /// glued to the word before it still opens its file. Split it off as a
-    /// `<file` word so it reads exactly like the spaced `cat <.env`. Heredoc
-    /// and process-substitution spellings (`<<`, `<(`) stay glued; splitting
-    /// a literal `\<` over-claims a read, which only fails closed.
-    private static func splitGluedInputRedirect(_ token: ShellPipeline.Token) -> [String] {
-        let word = token.lexeme
-        guard token.wasQuoted == false,
-            let index = word.firstIndex(of: "<"),
-            word[..<index].contains(where: { $0.isNumber == false })
+    /// `cat<.env`, `cat .env>out`: an unquoted redirect glued to the word
+    /// before it ends that word, and an input one still opens its file. Split
+    /// off, it reads like the spaced `cat <.env`; splitting a literal `\<`
+    /// over-claims a read, which only fails closed.
+    private static func splitGluedRedirects(_ token: ShellPipeline.Token) -> [String] {
+        guard token.wasQuoted == false || token.isRedirectStructural,
+            token.lexeme.contains(where: { $0 == "<" || $0 == ">" })
         else {
-            return [word]
+            return [token.lexeme]
         }
-        return [String(word[..<index]), String(word[index...])]
+        return RedirectOperatorLexer.splitWords(token.lexeme)
     }
 
     /// Candidates of one argv, routed on its head word. `find -exec` routes
@@ -558,7 +555,10 @@ enum OperandFlag {
     /// names files the search reads, and the pattern is still positional.
     case glob(attached: String?, fold: Bool = false)
     case files
-    case equalsValue(String)
+    /// `-m=1`; the first letter of `-e=x` or `-f=x` still gives the pattern.
+    case equalsValue(String, givesPattern: Bool = false)
+    /// An option whose value is the next word or words.
+    case takes(OptionArity)
     case ignore
 }
 
@@ -570,16 +570,13 @@ enum OperandFlag {
 /// first, exactly as the legacy loop tested `decoded == "--"` before calling
 /// `parseFlag`. `classify` never emits `.dangling`, so that arm only exists
 /// for totality.
-func operandFlag(for token: FlagToken) -> OperandFlag? {
+func operandFlag(for token: FlagToken, spec: GrepArgvSpec) -> OperandFlag? {
     switch token {
-    case .positional, .terminator, .dangling:
+    case .positional, .terminator, .dangling, .loneDash:
         return nil
-    case .loneDash:
-        // Legacy `parseFlag("-")` fell through to `.ignore`: the empty letter
-        // run vacuously satisfies the all-letters test and contains no e/f.
-        return .ignore
     case .long(let name, let attached):
-        switch name {
+        // GNU getopt also takes a long name cut short: `--reg=KEY`.
+        switch ["regexp", "include"].first(where: { name.count > 2 && $0.hasPrefix(name) }) ?? name {
         case "regexp":
             return .regexp(attached: attached)
         case "file":
@@ -600,41 +597,34 @@ func operandFlag(for token: FlagToken) -> OperandFlag? {
             return .ignore
         }
     case .shorts(let letters, _):
-        // Single pass: legacy required all-ASCII-letters, with `f` winning
-        // over `e` when both cluster together.
-        var sawFile = false
-        var sawRegexp = false
-        var sawGlob = false
-        // getopt reads the rest of a cluster after a value-taking letter as
-        // its value: `-g.env`, `-f.env`. A run of plain letters keeps the
-        // per-letter reading below.
-        if letters.count > 1, let first = letters.first, first == "g" || first == "f",
-            letters.dropFirst().contains(where: { $0.isASCII == false || $0.isLetter == false })
-        {
-            let attached = String(letters.dropFirst())
-            return first == "g" ? .glob(attached: attached) : .file(attached: attached)
+        return shortFlag(letters, spec: spec)
+    case .shortEquals(let name, let value):
+        switch shortFlag(Array(name + "=" + value), spec: spec) {
+        case .regexp, .file: return .equalsValue(value, givesPattern: true)
+        default: return .equalsValue(value)
         }
-        for letter in letters {
-            guard letter.isASCII, letter.isLetter else {
-                return .ignore
-            }
-            if letter == "f" { sawFile = true }
-            if letter == "e" { sawRegexp = true }
-            if letter == "g" { sawGlob = true }
-        }
-        if sawFile {
-            return .file(attached: nil)
-        }
-        if sawRegexp {
-            return .regexp(attached: nil)
-        }
-        if sawGlob {
-            return .glob(attached: nil)
-        }
-        return .ignore
-    case .shortEquals(_, let value):
-        return .equalsValue(value)
     }
+}
+
+/// Reads a cluster as getopt does: the first letter that takes a value takes
+/// the rest of the word (`-eKEY`, `-rf.env`, `-C1`), or else the next word.
+private func shortFlag(_ letters: [Character], spec: GrepArgvSpec) -> OperandFlag {
+    for (index, letter) in letters.enumerated() {
+        let rest = String(letters[(index + 1)...])
+        let attached = rest.isEmpty ? nil : rest
+        if let arity = spec.options["-" + String(letter)] {
+            return attached == nil ? .takes(arity) : .ignore
+        }
+        switch letter {
+        // jq's own `-e` takes nothing: the next word stays the filter.
+        case "e" where spec.bareE == false: return .regexp(attached: attached)
+        case "e" where letters.contains("f") == false: return .regexp(attached: nil)
+        case "f": return .file(attached: attached)
+        case "g": return .glob(attached: attached)
+        default: continue
+        }
+    }
+    return .ignore
 }
 
 private func operandCandidate(_ decoded: String) -> String? {

@@ -1273,7 +1273,7 @@ struct SecretsHookInstall: AsyncParsableCommand {
     func run() throws {
         let ctx = CommandContext.current(command: "secrets hook install", json: false, robot: false, plain: true, noColor: true)
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        switch SecretGitHook.install(workTree: workTree, rvPath: SecretsRun.rvPath()) {
+        switch Self.install(workTree: workTree, rvPath: SecretsRun.rvPath(), configDirectory: InstallRecord.home) {
         case .failure(let error): try ctx.failError(error.message)
         case .success(let text): ctx.writeStdout(text)
         }
@@ -1287,7 +1287,7 @@ struct SecretsHookUninstall: AsyncParsableCommand {
     func run() throws {
         let ctx = CommandContext.current(command: "secrets hook uninstall", json: false, robot: false, plain: true, noColor: true)
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        switch SecretGitHook.uninstall(workTree: workTree) {
+        switch Self.uninstall(workTree: workTree, configDirectory: InstallRecord.home) {
         case .failure(let error): try ctx.failError(error.message)
         case .success(let text): ctx.writeStdout(text)
         }

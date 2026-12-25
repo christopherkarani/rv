@@ -104,41 +104,6 @@ public enum WorkspaceTerminalRead: Sendable, Equatable {
     case waiting
 }
 
-public enum WorkspaceHostFailure: Error, Sendable, Equatable {
-    case unsupported
-    case projectUnusable
-    case homeDirectory
-    case hostBinaryMissing
-    case spawnFailed
-    case recoveryBlocked(WorkspaceRecoveryBlock)
-    case endpointUnavailable
-    /// The startup bound passed; this call launched no host that still runs.
-    case timedOut
-    /// The startup bound passed and the host this call launched was stopped.
-    case timedOutAndStopped
-    /// The host published a live endpoint but did not answer on it within
-    /// `WorkspaceHosts.readinessTimeout`.
-    case notAnswering
-    /// The overall timeout came while the host this call spawned was still
-    /// mounting or recovering. It keeps running in the background.
-    case stillStarting
-    /// The host quit before it was ready: its exit code, and the last
-    /// lines it wrote, when rv could read them (``WorkspaceHostSaid``).
-    case hostExited(Int32, said: String? = nil)
-    case control(WorkspaceClientFailure)
-    /// A stranded rv image with no host or record is mounted over the project.
-    case strandedMount(AttachedWorkspaceImage)
-}
-
-public enum WorkspaceHostExit {
-    public static let closed: Int32 = 0
-    public static let failed: Int32 = 1
-    public static let unsupported: Int32 = 2
-    public static let liveOwner: Int32 = 75
-    public static let recoveryBlocked: Int32 = 76
-    public static let diskTimedOut: Int32 = 77  // making the folder's disk ran out of time: the start tries once more
-}
-
 /// Authenticated control client. It never receives workspace or runtime capabilities.
 public final class WorkspaceClient: Sendable {
     private let endpoint: WorkspaceEndpoint
@@ -715,10 +680,15 @@ public final class WorkspaceClient: Sendable {
                 case .failure(let error):
                     return .failure(error)
                 case .success(let message):
-                    guard message.operation == .workspaceClosed else {
+                    switch message.closeNotice {
+                    case .none, .closing:
                         continue
+                    case .closed:
+                        return description(message)
+                    case .failed:
+                        closeLocked(&state)
+                        return .failure(.disconnected)
                     }
-                    return description(message)
                 }
             }
         }
@@ -847,11 +817,10 @@ public final class WorkspaceClient: Sendable {
                 case .failure(let error):
                     return .failure(error)
                 case .success(let reply):
-                    if reply.operation == .workspaceClosed,
-                        reply.id != requestID
-                    {
+                    if reply.id != requestID, let notice = reply.closeNotice {
+                        if notice == .closing { continue }
                         closeLocked(&state)
-                        return .failure(.workspaceClosed)
+                        return .failure(Self.streamEnd(notice))
                     }
                     guard reply.id == requestID else {
                         closeLocked(&state)
@@ -883,15 +852,14 @@ public final class WorkspaceClient: Sendable {
         if events.register(requestID, waiter: waiter) == false {
             return .failure(events.failure ?? .disconnected)
         }
-        let fd = io.withLock { $0.open ? $0.fd : -1 }
-        guard fd >= 0 else {
-            events.fail(requestID, .disconnected)
-            return .failure(.disconnected)
-        }
-        let wrote = writeLock.withLock { _ in
-            WorkspaceControlSocket.writeFrame(fd: fd, body: body)
+        // Read under `writeLock`, which every close takes: a descriptor read
+        // before it could be closed, and its number reused, by the write.
+        let wrote = writeLock.withLock { _ -> Bool in
+            let fd = io.withLock { $0.open ? $0.fd : -1 }
+            return fd >= 0 && WorkspaceControlSocket.writeFrame(fd: fd, body: body)
         }
         guard wrote else {
+            events.fail(requestID, .disconnected)
             failStream(.disconnected)
             return .failure(.disconnected)
         }
@@ -901,6 +869,13 @@ public final class WorkspaceClient: Sendable {
             failStream(.timedOut)
         }
         return result
+    }
+
+    /// How a connection ends once a close has. A failed close leaves the
+    /// workspace unclosed with its runtimes stopped, so this client is only
+    /// disconnected; the one that asked gets the reason.
+    static func streamEnd(_ notice: WorkspaceControlResponseFrame.CloseNotice) -> WorkspaceClientFailure {
+        notice == .closed ? .workspaceClosed : .disconnected
     }
 
     private func startEventReader() {
@@ -913,15 +888,19 @@ public final class WorkspaceClient: Sendable {
     }
 
     private func readEvents() {
+        // The reader blocks outside every lock, so it reads its own copy: a
+        // close elsewhere cannot leave it on a number another open reused.
+        // `closeLocked` shuts the socket down, which wakes it.
+        let copy = io.withLock { state -> OwnedDescriptor? in
+            guard state.open else { return nil }
+            return OwnedDescriptor(duplicating: state.fd)
+        }
+        guard let copy else {
+            failStream(.disconnected)
+            return
+        }
         while true {
-            let fd = io.withLock { state -> Int32 in
-                state.open ? state.fd : -1
-            }
-            if fd < 0 {
-                failStream(.disconnected)
-                return
-            }
-            switch WorkspaceControlSocket.readFrame(fd: fd, timeout: nil) {
+            switch WorkspaceControlSocket.readFrame(fd: copy.raw, timeout: nil) {
             case .failure:
                 failStream(.disconnected)
                 return
@@ -938,8 +917,8 @@ public final class WorkspaceClient: Sendable {
                         failStream(.malformed)
                         return
                     }
-                    if message.operation == .workspaceClosed {
-                        failStream(.workspaceClosed)
+                    if let notice = message.closeNotice, notice != .closing {
+                        failStream(Self.streamEnd(notice))
                         return
                     }
                 }
@@ -1025,7 +1004,9 @@ public final class WorkspaceClient: Sendable {
     }
 
     private func finish() {
-        io.withLock { closeLocked(&$0) }
+        writeLock.withLock { _ in
+            io.withLock { closeLocked(&$0) }
+        }
     }
 
     /// Caller holds `io`.
@@ -1033,7 +1014,10 @@ public final class WorkspaceClient: Sendable {
         let fd = state.fd
         state.open = false
         state.fd = -1
-        if fd >= 0 { close(fd) }
+        if fd >= 0 {
+            _ = shutdown(fd, SHUT_RDWR)
+            close(fd)
+        }
     }
 }
 
@@ -1101,6 +1085,8 @@ final class EventBoard: @unchecked Sendable {
     private var streaming = false
     private var readerClaimed = false
     private var failed: WorkspaceClientFailure?
+    /// The host has started to close the workspace.
+    private var closing = false
     private var waiters: [UUID: ReplyWaiter] = [:]
     private var messages: [WorkspaceControlResponseFrame] = []
     private var queuedBytes = 0
@@ -1235,7 +1221,8 @@ final class EventBoard: @unchecked Sendable {
             waiter.succeed(message)
             return true
         }
-        if message.operation == .workspaceClosed {
+        if let notice = message.closeNotice {
+            if notice == .closing { closing = true }
             condition.unlock()
             return true
         }
@@ -1319,7 +1306,10 @@ final class EventBoard: @unchecked Sendable {
             accepted = messages.count < EventBoard.frameLimit
             if accepted { messages.append(message) }
         case .runtimeExited:
-            if messages.contains(where: {
+            if closing {
+                // The close stopped it; its outcome is on the way.
+                accepted = true
+            } else if messages.contains(where: {
                 $0.payload.runtime == runtime && $0.operation == .runtimeExited
             }) == false {
                 accepted = messages.count < EventBoard.frameLimit

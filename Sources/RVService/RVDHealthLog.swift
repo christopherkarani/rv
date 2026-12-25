@@ -212,6 +212,10 @@ public struct RVDHealthEvent: Codable, Equatable, Sendable {
 
     /// Whether this event ends a run on purpose.
     var endsRunCleanly: Bool { event == .stop || event == .hangExit }
+
+    /// Whether the stall guard's tick wrote it, which says nothing about how
+    /// the run went on.
+    var isWatchLine: Bool { event == .calls || event == .stall }
 }
 
 /// Stop reasons rvd writes (fixed vocabulary).

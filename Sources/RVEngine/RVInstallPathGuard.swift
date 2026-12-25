@@ -44,7 +44,8 @@ public enum RVInstallPathGuard {
             let bases = trackedBases(launched, raw: raw, cwd: cwd, model: model)
             let readSources = readOnlyLinkSources(raw)
             for command in destructive {
-                let operands = command.guardArgv.dropFirst().filter { isAssignmentWord($0) == false }
+                var operands = command.guardArgv.dropFirst().filter { isAssignmentWord($0) == false }
+                if unpacksIntoWorkingFolder(command.guardArgv) { operands.append(".") }
                 if copiesNamedFilesInto(command.guardArgv, raw: raw, model: model, bases: bases) { continue }
                 if let link = linkDestination(command.guardArgv) {
                     // DEST may be a folder: the link then lands as DEST/<source name>.
@@ -213,7 +214,7 @@ private func isDestructive(_ command: LaunchedCommand) -> Bool {
         // `-exec ls -l {} +` only lists what it found (`findOnlyLists`).
         let acts = args.contains { findActions.contains(foldedWord($0)) }
         return (acts && SecretPathGuard.findOnlyLists(Array(args)) == false) || hasDynamic()
-    case "tar":
+    case _ where tarPrograms.contains(program):
         // Extraction overwrites, with or without a dash (`tar xf`), and
         // `--remove-files` deletes; create/list do not.
         return tarChangesNamedFiles(Array(args)) || args.contains { arg in
@@ -232,6 +233,14 @@ private func isDestructive(_ command: LaunchedCommand) -> Bool {
         return destructivePrograms.contains(program)
     }
 }
+
+/// `tar xf a.tar` with no `-C`: the folder it writes is no word of its own.
+private func unpacksIntoWorkingFolder(_ argv: [String]) -> Bool {
+    guard let program = argv.first, tarPrograms.contains(program) else { return false }
+    return parseTar(Array(argv.dropFirst()))?.paths.contains(".") == true
+}
+
+private let tarPrograms: Set<String> = ["tar", "gtar", "bsdtar"]
 
 /// `2>&1` → `1`, `>file` → `file`, a bare operator → "".
 private func redirectTarget(_ word: String) -> String {

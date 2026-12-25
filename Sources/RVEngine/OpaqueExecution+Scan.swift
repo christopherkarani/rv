@@ -435,7 +435,7 @@ extension OpaqueExecution {
 
     /// A name whose meaning the floor relies on.
     private static func redefinitionHides(_ name: String) -> Bool {
-        wrapperValueOptions[name] != nil || shells.contains(name) || isInterpreter(name)
+        wrappers.contains(name) || shells.contains(name) || isInterpreter(name)
             || lifecycleVerbs.contains(name) || readerNames.contains(name)
     }
 

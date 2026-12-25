@@ -11,7 +11,7 @@ struct WiringWritesTests {
 
     private func mayWrite(_ command: String, from folder: String = "/home/me/app", root: String? = "/home/me/app") -> Bool {
         WiringWrites.mayHappen(
-            by: ShellCommand(rawValue: command),
+            by: resolvingLiteralAssignments(ShellCommand(rawValue: command), home: "/home/me"),
             in: FilesystemAnalysisContext(
                 workingDirectory: WorkingDirectory(validating: folder), repositoryRoot: root.flatMap(RepositoryRoot.init(validating:)),
                 homeDirectory: Self.home))
@@ -25,7 +25,7 @@ struct WiringWritesTests {
             "/home/me/app/set": "/home/me/.claude/settings.json", "/home/me/app/node_modules/x": "/home/me/app/packages/x",
             "/home/me/app/latest": "/var/log/app",
         ].merging(extra) { $1 }
-        let command = ShellCommand(rawValue: command)
+        let command = resolvingLiteralAssignments(ShellCommand(rawValue: command), home: "/home/me")
         let search = WiringLinkSearch(
             home: "/home/me",
             look: { disk[$0].map { .link(to: $0) } ?? .other },
@@ -44,7 +44,7 @@ struct WiringWritesTests {
         "cd cl && tar xf ~/app/claude.tar", "cp evil/settings.json c?/", "cp evil/settings.json {cl,x}/", "cp evil/settings.json */",
         "cp evil/settings.json hm/.claude/", "rm -rf hm/.claude", "rm cl/settings.json", "cp evil/config.toml sub/cx/",
         "cd sub && cp ../evil/config.toml cx/", "echo '{}' > set", "yq -i . set", "yq -i . cl/settings.json",
-        "chmod 000 cl", "ls cl/*.json | xargs rm", "D=cl; cp evil/settings.json cl/", "git -C cl checkout -- .",
+        "chmod 000 cl", "ls cl/*.json | xargs rm", "D=cl; cp evil/settings.json $D/", "git -C cl checkout -- .",
         "bash -c 'cp evil/settings.json cl/'", "mv evil/settings.json cl/", "ln -sf /tmp/settings.json cl/",
     ])
     func throughLinks(command: String) { #expect(mayWriteThroughLinks(command)) }
@@ -95,7 +95,7 @@ struct WiringWritesTests {
     // MARK: Stopped
 
     @Test("what is unpacked around rv's hook may be it", arguments: [
-        "tar -xf x.tar -C ~/.claude", "bsdtar -xf x.tar -C ~/.codex", "tar -xzf x.tgz -C ~", "tar -xzf x.tgz -C ..",
+        "tar -xf x.tar -C ~/.claude", "bsdtar -xf x.tar -C ~/.codex", "tar -xzf x.tgz -C ~", "tar -xzf x.tgz -C ..", "D=$HOME/.claude; tar xf x.tar -C $D",
         "cd ~/.claude && tar xf ~/x.tar", "cd && tar xf x.tar", "pushd ~/.claude && unzip ~/x.zip && popd",
         "cd ~/.claude || exit 1; tar xf /tmp/x.tar", "(cd ~/.claude && unzip -o ~/x.zip)",
         "env -C ~/.claude tar xf /tmp/x.tar", "sudo -D ~/.claude tar xf /tmp/x.tar",
@@ -113,7 +113,8 @@ struct WiringWritesTests {
         "cd ~/.claude && cp /tmp/x/settings.json .", "cd ~/.claude/commands && cp x/settings.json ..",
         "cp x/* ~/.claude", "cp x/*.json ~/.claude/", "cp \"$X\" ~/.claude/", "cp x ~/.claude/$F",
         "cp -r hooks ~/.claude/", "cp -r x/.claude ~/", "cp -r x/. ~/.claude/", "cp -r dot/. ~/", "cp -rT dot ~/.claude",
-        "cp --parents .claude/settings.json ~/", "D=~/.claude; cp -r x/. $HOME/.claude",
+        "cp --parents .claude/settings.json ~/", "D=~/.claude; cp -r x/. $D", "D=$HOME/.claude; cp -r x/. $D",
+        "D=\"${HOME}/.claude\"; cp x/settings.json \"$D/\"",
         "cp x/config.toml ~/.codex/", "cp x.conf ~/.config/environment.d/", "cp x/dev.rv.evaluate.plist ~/Library/LaunchAgents/",
         "cp x/rvd ~/.local/bin/", "gcp x/settings.json ~/.claude/", "install -m644 x/settings.json ~/.claude",
         "mv x/settings.json ~/.claude/", "mv x/hooks ~/.claude/", "ditto x ~/.claude", "scp host:settings.json ~/.claude/",

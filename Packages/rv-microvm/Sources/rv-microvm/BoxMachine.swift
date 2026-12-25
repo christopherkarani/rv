@@ -618,12 +618,12 @@ final class BoxMachine: Sendable {
     /// listens on guest loopback on the same ports, which the port
     /// forwarder then never offers. Nil, with the lane closed, when the
     /// guest relay did not come up.
-    func openLane(_ lane: Int, ports: [Int]) async -> LinuxProcess? {
+    func openLane(_ lane: Int, ports: [Int]) async -> BoxOpenLane? {
         guard let arguments = BoxSeatLanes.relayArguments(
             relayPath: MicroVMGuest.relayPath, socketDirectory: MicroVMGuest.socketDirectory, lane: lane, ports: ports)
         else { return nil }
         self.ports.reserveLane(ports)
-        lanes.open(lane: lane, ports: ports)
+        let lease = lanes.open(lane: lane, ports: ports)
         var process = LinuxProcessConfiguration()
         process.arguments = arguments
         process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)"]
@@ -636,33 +636,26 @@ final class BoxMachine: Sendable {
         guard let relay = try? await container.exec(
             "rv-lane-\(lane)-\(UInt32.random(in: 0...UInt32.max))", configuration: process)
         else {
-            shutLane(lane)
+            self.ports.releaseLane(lanes.close(lease))
             return nil
         }
         guard (try? await relay.start()) != nil, await Self.waitReady(ready) else {
             try? await relay.kill(Signal(rawValue: SIGKILL))
             try? await relay.delete()
-            shutLane(lane)
+            self.ports.releaseLane(lanes.close(lease))
             return nil
         }
-        return relay
+        return BoxOpenLane(lease: lease, relay: relay)
     }
 
-    /// Closes lane `lane` and ends its guest relay. Its ports may be
-    /// offered again only once that relay stopped listening on them.
-    func closeLane(_ lane: Int, relay: LinuxProcess?) async {
-        let freed = lanes.close(lane: lane)
-        if let relay {
-            try? await relay.kill(Signal(rawValue: SIGKILL))
-            _ = try? await relay.wait()
-            try? await relay.delete()
-        }
+    /// Closes a lane and ends its guest relay. Its ports may be offered
+    /// again only once that relay stopped listening on them.
+    func closeLane(_ lane: BoxOpenLane) async {
+        let freed = lanes.close(lane.lease)
+        try? await lane.relay.kill(Signal(rawValue: SIGKILL))
+        _ = try? await lane.relay.wait()
+        try? await lane.relay.delete()
         ports.releaseLane(freed)
-    }
-
-    /// The lane's host side leads nowhere; its ports may be offered again.
-    private func shutLane(_ lane: Int) {
-        ports.releaseLane(lanes.close(lane: lane))
     }
 
     func pause() async throws {

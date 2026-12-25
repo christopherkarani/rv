@@ -86,7 +86,8 @@ struct HostSpendRemovedTests {
             let wire = await hookWire(host: host, stdin: stdin, world: hookWorld { _, _ in
                 EvaluationResult(outcome: .plain)
             })
-            #expect(wire.exitCode == 0, "\(host)")
+            // A deny can exit 0 too: these hosts read silence as allow.
+            #expect(wire == HookWire(stdout: "", exitCode: 0), "\(host)")
         }
     }
 
@@ -104,9 +105,9 @@ struct HostSpendRemovedTests {
             )
             #expect(wire.stdout.isEmpty == false)
         }
-        // No grant was planted: the store is untouched.
-        let rows = await AllowOnceStore(baseDirectory: directory)
-            .list(now: Date(timeIntervalSince1970: 1_800_000_000))
+        // No grant was planted: the store is untouched. Read at the client's
+        // own clock; a later date would hide a planted grant as expired.
+        let rows = await AllowOnceStore(baseDirectory: directory).list(now: Date())
         #expect(rows.isEmpty)
     }
 

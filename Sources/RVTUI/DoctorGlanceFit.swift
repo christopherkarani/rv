@@ -63,9 +63,9 @@ enum DoctorGlanceFit {
         if current.isEmpty == false { lines.append(current) }
         // No one-word last line (`box`, `over 1 s`): one more word goes
         // down with it when the line above can spare it.
-        if lines.count > 1, let last = lines.last, last.filter({ Ink.visibleWidth($0) > 0 }).count == 1 {
+        if lines.count > 1, let last = lines.last, last.count(where: { Ink.visibleWidth($0) > 0 }) == 1 {
             var above = lines[lines.count - 2]
-            let spare = above.filter { Ink.visibleWidth($0) > 0 }.count
+            let spare = above.count { Ink.visibleWidth($0) > 0 }
             if spare >= 3, let word = above.last, word != "·" {
                 above.removeLast()
                 if above.last == "·" { above.removeLast() }
@@ -89,7 +89,7 @@ enum DoctorGlanceFit {
         return out
     }
 
-    static let reset = "\u{1B}[0m"
+    static let reset = Palette(for: ColorCapability(colorsEnabled: true)).reset
 
     /// The SGR style still on at the end of `text` (its last `ESC[…m`
     /// that isn't a reset), or "" when none is.

@@ -383,7 +383,7 @@ import RVIsolation
     @Test func pathOrderNamesTheFileAndTheLine() throws {
         let installed = "/Users/c/.local/bin/rv"
         let executables: Set = [installed, "/opt/homebrew/bin/rv"]
-        let rc = "export X=1\n# PATH=/opt/homebrew/bin:$PATH\neval \"$(/opt/homebrew/bin/brew shellenv)\" # PATH\n"
+        let rc = "export X=1\n# PATH=/opt/homebrew/bin:$PATH\neval \"$(/opt/homebrew/bin/brew shellenv)\"\n"
         let facts = try #require(DoctorMoreProbes.pathOrder(
             pathEntries: ["/opt/homebrew/bin", "/Users/c/.local/bin"], installed: installed, home: "/Users/c",
             isExecutable: executables.contains, resolve: { $0 }, read: { $0 == "/Users/c/.zprofile" ? rc : nil }))

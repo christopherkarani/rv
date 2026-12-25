@@ -254,6 +254,6 @@ struct MCPAddServerTests {
     @Test func aCopiedBlockUnderATypedNameTakesThatName() throws {
         let block = #"{"mcpServers": {"server": {"command": "npx", "args": ["-y", "acme-mcp"]}}}"#
         #expect(try MCPAddServerRun.ask(copied: block, as: "acme").get().entries.map(\.name) == ["acme"])
-        #expect(throws: (any Error).self) { try MCPAddServerRun.ask(copied: "just some words", as: "acme").get() }
+        #expect(throws: MCPCopied.Refusal.noServer) { try MCPAddServerRun.ask(copied: "just some words", as: "acme").get() }
     }
 }

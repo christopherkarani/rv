@@ -96,6 +96,10 @@ struct Undo: AsyncParsableCommand {
             return
         }
         let picked = id.map { wanted in moments.first { $0.copies.contains { $0.id == wanted } } } ?? moments.first
+        if let id, picked == nil {
+            screen.unknown(id).forEach { print($0) }
+            throw ExitCode(1)
+        }
         guard let moment = picked else {
             // Nothing to do is not a failure (ExitStatus.ok).
             screen.none(repository: project).forEach { print($0) }
@@ -298,6 +302,12 @@ struct UndoScreen {
     func none(repository: String?) -> [String] {
         let place = repository.map { "for \(shown($0))" } ?? "here"
         return [ink.rv("undo") + ink.detail(" nothing kept \(place) in the last 7 days")]
+    }
+
+    /// `rv undo <id>` with an id no copy kept here has.
+    func unknown(_ id: String) -> [String] {
+        ["\(ink.stopped) No copy kept here has the id \(plain(id)). Nothing changed.",
+         ink.hint("Every copy, with its id:", command: "\(CommandVocabulary.Command.undo.invocation) --list")]
     }
 
     /// Off a terminal: never a question. With `others` (several moments

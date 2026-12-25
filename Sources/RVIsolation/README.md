@@ -163,7 +163,7 @@ These pairs have no shared code. Change both sides in one PR.
 | `MicroVMLaunchOptions` bounds, `MicroVMHelper.guestProfileVariable`, the forwarded-environment prefix (`MicroVMLaunch`) | `RunOptions`, `MacVMRunner.profileVariable`, `GuestEnvironment.forwardedPrefix` in `Packages/rv-microvm` | The helper is a separate binary; argv and environment are the only contract. |
 | `LandlockAccessFS` bits (`LandlockRuleset`) | `landlock_apply.c` | Swift compiles the ruleset; C applies it. |
 | `BoxAgentImage.current` | `Packages/rv-microvm/image/agent-image.json` (read by `build.sh`) | The host binds what the build installs. `BoxAgentImageTests` compares them. |
-| `BoxGuestStep.line` (`BoxProjectVM`) | `Packages/rv-microvm/image/guest-init/rv-box-init` | The host writes the plan; the guest init runs it. `guest-init/test.sh` pins the verbs. |
+| `BoxGuestStep.line` (`BoxProjectVM`) | `Packages/rv-microvm/image/guest-init/rv-box-init` | The host writes the plan; the guest init runs it. `guest-init/test.sh` pins the verbs (run by the `preflight` job in `pr.yml`). |
 
 ## Testing
 

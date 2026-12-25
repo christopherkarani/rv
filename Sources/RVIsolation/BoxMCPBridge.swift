@@ -288,16 +288,11 @@ package enum BoxMCPBridge {
                 bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
             }
         }
-        guard bound == 0, startListening(fd) == 0 else {
-            close(fd)
-            return nil
-        }
         var actual = sockaddr_in()
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let named = withUnsafeMutablePointer(to: &actual) {
+        guard bound == 0, startListening(fd) == 0, withUnsafeMutablePointer(to: &actual, {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
-        }
-        guard named == 0 else {
+        }) == 0 else {
             close(fd)
             return nil
         }
@@ -305,7 +300,14 @@ package enum BoxMCPBridge {
             while true {
                 let client = accept(fd, nil, nil)
                 if client < 0 {
-                    if errno == EINTR { continue }
+                    let code = errno
+                    if let pause = acceptPause(after: code) {
+                        if pause > 0 { usleep(pause) }
+                        continue
+                    }
+                    // This listener is over: the next `ensure` starts another.
+                    if code != EBADF { close(fd) }
+                    listeners.withLock { if $0[project]?.token == token { $0[project] = nil } }
                     return
                 }
                 _ = fcntl(client, F_SETFD, FD_CLOEXEC)
@@ -314,6 +316,17 @@ package enum BoxMCPBridge {
         }
         thread.start()
         return Int(UInt16(bigEndian: actual.sin_port))
+    }
+
+    /// How long to wait before the next `accept` after one failed with
+    /// `code`, or nil when the listening socket itself is no good. A Mac
+    /// short of file handles for a moment is not the end of the bridge.
+    static func acceptPause(after code: Int32) -> useconds_t? {
+        switch code {
+        case EINTR, ECONNABORTED: 0
+        case EBADF, ENOTSOCK, EINVAL, EOPNOTSUPP, EFAULT: nil
+        default: 100_000
+        }
     }
 
     /// One connection: the opening line, then `rv mcp serve` on the socket.

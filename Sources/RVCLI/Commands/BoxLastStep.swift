@@ -33,7 +33,7 @@ struct BoxLastStep: Sendable {
     /// the box and the step came after it started.
     static func named(_ running: [BoxEndRender.Other], steps: [TermStep], now: Date) -> [BoxEndRender.Other] {
         running.map { other in
-            guard running.filter({ $0.agent == other.agent }).count == 1,
+            guard running.count(where: { $0.agent == other.agent }) == 1,
                 let step = steps.filter({ $0.agent == other.agent }).max(by: { $0.time < $1.time }),
                 // A few seconds' grace: the VM's clock and the Mac's differ.
                 other.seconds.map({ step.time.timeIntervalSince(now) > -$0 - 5 }) ?? true

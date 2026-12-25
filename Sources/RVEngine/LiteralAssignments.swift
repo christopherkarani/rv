@@ -129,7 +129,7 @@ private func compoundDepthChange(_ piece: String) -> Int {
 }
 
 /// `NAME=value` words (after an optional `export`) making up the whole
-/// piece, each with its literal value. `~` and `~/...` take `home`.
+/// piece, each with its literal value. A leading `~` or `$HOME` takes `home`.
 private func literalAssignments(
     _ piece: String, home: String?, homeReassigned: Bool, tmpdirSet: Bool, asWords: Bool
 ) -> [(String, String)] {
@@ -153,19 +153,14 @@ private func literalAssignments(
             found.append((name, temporary))
             continue
         }
-        if value.hasPrefix("~") {
-            guard word.wasQuoted == false, homeReassigned == false, value == "~" || value.hasPrefix("~/"),
+        if let spelling = ["~", "$HOME", "${HOME}"].first(where: { value == $0 || value.hasPrefix($0 + "/") }) {
+            // Double quotes keep `~` as it is and expand `$HOME`; single
+            // quotes and a backslash keep both.
+            let expands = spelling == "~" ? word.wasQuoted == false : piece.contains(where: { "'\\".contains($0) }) == false
+            guard expands, homeReassigned == false,
                   let home, home.hasPrefix("/"), home.allSatisfy(isLiteralValueCharacter)
             else { continue }
-            value = home + value.dropFirst()
-        } else if let rest = homeReference(value) {
-            // `H=$HOME`, `H="${HOME}/x"`: home, as `H=~` reads, when the
-            // shell expands it (unquoted or in double quotes; a piece with a
-            // single quote may hold it as text) and nothing reassigns HOME.
-            guard word.wasQuoted == false || piece.contains("'") == false, homeReassigned == false,
-                  let home, home.hasPrefix("/"), home.allSatisfy(isLiteralValueCharacter)
-            else { continue }
-            value = home + rest
+            value = home + value.dropFirst(spelling.count)
         }
         guard value.isEmpty == false, value.allSatisfy(isLiteralValueCharacter),
               shellManagedNames.contains(name) == false
@@ -173,16 +168,6 @@ private func literalAssignments(
         found.append((name, value))
     }
     return found
-}
-
-/// What follows `$HOME` or `${HOME}` at the start of `value` (empty, or
-/// `/…`), or nil when `value` does not start with home.
-private func homeReference(_ value: String) -> Substring? {
-    for spelling in ["${HOME}", "$HOME"] where value.hasPrefix(spelling) {
-        let rest = value.dropFirst(spelling.count)
-        if rest.isEmpty || rest.hasPrefix("/") { return rest }
-    }
-    return nil
 }
 
 /// `S=$(mktemp -d)` (or `$(mktemp)`): a name for a fresh file or folder

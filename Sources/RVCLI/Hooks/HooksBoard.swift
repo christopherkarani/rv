@@ -123,7 +123,7 @@ enum HooksBoard {
             ])
         }
         let states = here.map { facts.state($0) }
-        let stopping = states.filter { $0 == .on }.count
+        let stopping = states.count { $0 == .on }
         let pill: Verdict? = if facts.observesAll || facts.pause != nil, facts.teamPin == false { .watching }
             else if stopping > 0 { .on }
             else if states.contains(.watching) { .watching }

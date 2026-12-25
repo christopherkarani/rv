@@ -44,7 +44,7 @@ func isGitGlobalAttachedFlag(_ flag: String) -> Bool {
 
 private func isGitSearchSubcommand(_ subcommand: String?) -> Bool {
     switch subcommand {
-    case "log", "show", "diff", "whatchanged", "rev-list":
+    case "log", "show", "diff", "whatchanged", "rev-list", "reflog", "diff-tree", "diff-index", "diff-files":
         return true
     default:
         return false
@@ -54,18 +54,14 @@ private func isGitSearchSubcommand(_ subcommand: String?) -> Bool {
 func isDataConsumingFlag(command: String?, gitSubcommand: String?, flag: String) -> Bool {
     switch command {
     case "git":
-        if flag == "--message" || flag.hasPrefix("--message=") { return true }
-        if flag == "-m" { return true }
-        if flag == "--grep" || flag.hasPrefix("--grep=") { return true }
-        if flag == "--grep-reflog" || flag.hasPrefix("--grep-reflog=") { return true }
-        if gitSubcommand == "grep" {
-            return flag == "-e" || flag == "--regexp" || flag.hasPrefix("--regexp=")
-        }
-        if isGitSearchSubcommand(gitSubcommand) {
-            if flag == "-S" || flag == "-G" { return true }
-        }
-        if isGitPrettyFormatFlag(flag) { return true }
-        if flag == "--trailer" || flag.hasPrefix("--trailer=") { return true }
+        // `--x=value` holds its value: the next word is a file or a revision.
+        if ["--message", "--grep", "--grep-reflog", "--trailer"].contains(flag) { return true }
+        if gitSubcommand == "grep" { return flag == "-m" || flag == "-e" || flag == "--regexp" }
+        // `--pretty` takes its value only behind `=`, and so does `--format`
+        // outside the ref and listing commands. `-m` is a message only where
+        // one is written.
+        if isGitSearchSubcommand(gitSubcommand) { return flag == "-S" || flag == "-G" }
+        if flag == "--format" { return gitSubcommand.map(gitFormatValueSubcommands.contains) ?? false }
         return flag.hasPrefix("-") && !flag.hasPrefix("--") && flag.contains("m") && flag != "--"
     case "rg", "grep", "fgrep", "egrep", "ag", "ack", "ripgrep":
         return flag == "-e" || flag == "--regexp" || flag.hasPrefix("--regexp=")
@@ -151,8 +147,13 @@ func maskAttachedDataValue(
     return nil
 }
 
-func isGitGrepPatternFileFlag(_ flag: String) -> Bool {
-    flag == "-f" || flag == "--file" || flag.hasPrefix("--file=")
+/// Whether a `git grep` flag gives the pattern itself, or names the file that
+/// does: `-f x`, `--regexp=KEY`, `-neKEY`. Every operand is then a file.
+func givesGitGrepPattern(_ flag: String) -> Bool {
+    if flag == "--file" || flag.hasPrefix("--file=") || flag.hasPrefix("--regexp=") { return true }
+    guard flag.hasPrefix("--") == false, let taker = flag.dropFirst().firstIndex(where: { "efABCmO".contains($0) })
+    else { return false }
+    return flag[taker] == "f" || (flag[taker] == "e" && flag.index(after: taker) < flag.endIndex)
 }
 
 func shouldMaskQuotedData(
@@ -169,10 +170,10 @@ func shouldMaskQuotedData(
         || (command == "sed" && sedScriptPending)
 }
 
-private func isGitPrettyFormatFlag(_ flag: String) -> Bool {
-    flag == "--pretty" || flag.hasPrefix("--pretty=")
-        || flag == "--format" || flag.hasPrefix("--format=")
-}
+/// The subcommands whose `--format` takes the next word.
+private let gitFormatValueSubcommands: Set<String> = [
+    "for-each-ref", "branch", "tag", "verify-tag", "archive", "ls-tree", "ls-files", "replace",
+]
 
 func isGitConfigValueFlag(_ flag: String) -> Bool {
     flag == "--file" || flag.hasPrefix("--file=")

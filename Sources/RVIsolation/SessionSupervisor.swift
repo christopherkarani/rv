@@ -1428,10 +1428,10 @@ private func waitForSeatbeltSession(
         var status: Int32 = 0
         let waited = reapedAtDeadline ? -1 : waitpid(root, &status, WNOHANG)
         if waited == root {
-            outcome.status = exitStatus(status)
+            outcome.status = SecretRunExit.code(waitStatus: status)
         }
         let rootGone = waited == root || reapedAtDeadline
-            || (waited < 0 && errno == ECHILD && outcome.status != nil)
+            || (waited < 0 && errno == ECHILD)
         if outcome.cancelled || rootGone {
             admission.finish()
             // Definitive leader death is session death: this branch kills
@@ -1627,7 +1627,7 @@ private func reapLeaderStatus(
         var status: Int32 = 0
         let waited = waitpid(pid, &status, WNOHANG)
         if waited == pid {
-            return exitStatus(status)
+            return SecretRunExit.code(waitStatus: status)
         }
         if waited < 0, errno == ECHILD {
             return nil

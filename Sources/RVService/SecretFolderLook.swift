@@ -163,7 +163,7 @@ struct SecretFolderLook {
                 var kind = entry.kind
                 if kind == .link {
                     guard files.links != .leftOut, let real = realPath(path) else { continue }
-                    (target, kind) = (real.path, real.isFolder ? .folder : .file)
+                    (target, kind) = (real.path, real.kind)
                     if kind == .folder, files.links != .followed || entered.insert(target).inserted == false { continue }
                 }
                 let isNamed = lastNames.contains(entry.name.lowercased()) || entry.name.lowercased().hasPrefix(".env.")
@@ -224,12 +224,14 @@ struct SecretFolderLook {
         }
     }
 
-    private func realPath(_ path: String) -> (path: String, isFolder: Bool)? {
+    /// Where a link leads and what is there: a pipe behind a link hangs a
+    /// reader like any other.
+    private func realPath(_ path: String) -> (path: String, kind: FolderEntry.Kind)? {
         let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
-        var isFolder: ObjCBool = false
-        // unsafe: `&` passes a pointer to a local (`isFolder`) that outlives the call.
-        guard unsafe FileManager.default.fileExists(atPath: real, isDirectory: &isFolder) else { return nil }
-        return (real, isFolder.boolValue)
+        var info = stat()
+        // unsafe: stat gets a String argument as a C string and a pointer to a local (`info`), both alive for the call.
+        guard unsafe stat(real, &info) == 0 else { return nil }
+        return (real, FolderEntry.Kind(info))
     }
 }
 
@@ -286,6 +288,10 @@ extension FolderEntry.Kind {
         var info = stat()
         // unsafe: lstat gets a String argument as a C string and a pointer to a local (`info`), both alive for the call.
         guard unsafe lstat(path, &info) == 0 else { return nil }
+        self.init(info)
+    }
+
+    fileprivate init(_ info: stat) {
         switch info.st_mode & S_IFMT {
         case S_IFDIR: self = .folder
         case S_IFREG: self = .file

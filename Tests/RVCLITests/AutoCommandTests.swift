@@ -11,6 +11,7 @@ import RVTheme
 import RVTUI
 @testable import RVCLI
 import RVHistory
+import RVIPC
 
 /// `rv auto on|off` (18 Dec 2026, mockup
 /// https://claude.ai/artifact/AS6FMaqvkJC2gZtxqsKrGE): the judge's switch
@@ -183,7 +184,8 @@ struct AutoCommandTests {
                 #expect(AutoRun.state(config) == before)
                 #expect(config.judgeSince == nil)
                 #expect(sink.value.contains("✕ Judge didn't answer"))
-                #expect(sink.value.contains("Auto stays off. rv's rules still guard."))
+                #expect(sink.value.contains(before == .watching
+                    ? "Auto is still watching only. rv's rules still guard." : "Auto stays off. rv's rules still guard."))
                 #expect(sink.value.contains("> Find and fix it: rv doctor"))
             }
         }
@@ -342,6 +344,76 @@ struct AutoCommandTests {
         #expect(AutoRun.isJudgeStop(DecisionRecord(
             time: Self.t0, verdict: .allowed, host: .hook(.claude), tool: .bash,
             wouldBe: DecisionWouldBe(verdict: .denied, rule: JudgeRule.notReadRuleID.rawValue, lean: true))) == false)
+        // A model that can't load starts like a score and has none.
+        let broken = "Laya judge: compiled model not verified (weights changed); run rv doctor."
+        #expect(AutoProbe.read(deny(.review, broken)) == .judgeNotAnswering(broken))
+        let rule = EvaluationResult(
+            outcome: .deny(Deny(ruleID: RuleID(rawValue: "core.git:reset-hard")!, reason: "no"), matched: nil), matchingView: view)
+        #expect(AutoProbe.read(rule) == .judgeNotAsked(AutoProbe.stoppedByRule))
+        let undecided = EvaluationResult(outcome: .indeterminate(.budgetExhausted), matchingView: view)
+        #expect(AutoProbe.read(undecided) == .judgeNotAsked(AutoProbe.undecided))
+    }
+
+    /// A rule that decides first is not the judge being slow: one ask.
+    @Test func aRuleThatStopsTheCheckIsAskedOnce() async {
+        let asked = Mutex(0)
+        let reading = await AutoProbe.run(ask: {
+            asked.withLock { $0 += 1 }
+            return EvaluationResult(outcome: .indeterminate(.budgetExhausted), matchingView: MatchingView(AutoProbe.command))
+        })
+        #expect(reading == .judgeNotAsked(AutoProbe.undecided))
+        #expect(asked.withLock { $0 } == 1)
+    }
+
+    /// rvd answers the caller it can't identify, as it does over XPC on a Mac:
+    /// the ask must be one such a caller may make.
+    private final class RuntimeTransport: ServiceTransport {
+        let runtime: ServiceRuntime
+        let consults = Mutex(0)
+        init(_ runtime: ServiceRuntime) { self.runtime = runtime }
+        func hello(clientSemver: String) async throws -> HelloAckView { throw ServiceTransportError.timeout }
+        func send(_ body: Data) async throws -> Data {
+            try IPCJSON.encode(await runtime.dispatch(IPCJSON.decode(IPCRequest.self, from: body)))
+        }
+        func sendHookConsult(_ body: Data, timeoutMs: Int) async throws -> Data {
+            consults.withLock { $0 += 1 }
+            return try await send(body)
+        }
+        func invalidate() {}
+    }
+
+    @Test func theProbeIsAnsweredByAnRvdThatCannotIdentifyTheCaller() async throws {
+        let home = try isolatedHome()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        let runtime = ServiceRuntime(home: home, allowOnceDirectory: try isolatedAllowOnceDirectory())
+        let transport = RuntimeTransport(runtime)
+        let client = try isolatedClient(transport: transport)
+        let answer = await client.peekThroughRvd(
+            command: ShellCommand(rawValue: AutoProbe.command), home: home, timeoutMs: 8_000)
+        #expect(answer?.decision == .allow)
+        #expect(transport.consults.withLock { $0 } == 1, "the rvd hooks use, identified as hooks do")
+        // `evaluate` stays closed to that caller.
+        let refused = await runtime.dispatch(IPCRequest(method: .evaluate(EvaluateParams(
+            request: GatedEvaluate.makeRequest(command: ShellCommand(rawValue: AutoProbe.command), home: home)))))
+        if case .evaluate = refused.result { Issue.record("evaluate must stay refused") }
+    }
+
+    /// Under observe rvd lets the check run; the probe reads what guarding
+    /// would do, so a judge that isn't answering can't pass for one that is.
+    @Test func theProbeReadsTheWouldBeVerdict() async throws {
+        let home = try isolatedHome()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        let config = RVPolicyPaths.configDirectory(home: home)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        try Data(#"{"guard": {"mode": "observe"}}"#.utf8).write(to: config.appendingPathComponent("config.json"))
+        let runtime = ServiceRuntime(home: home, allowOnceDirectory: try isolatedAllowOnceDirectory())
+        let client = try isolatedClient(transport: RuntimeTransport(runtime))
+        let answer = await client.peekThroughRvd(
+            command: ShellCommand(rawValue: "git reset --hard"), home: home, timeoutMs: 8_000)
+        guard case .deny? = answer?.decision else {
+            Issue.record("expected the would-be deny, got \(String(describing: answer))")
+            return
+        }
     }
 
     // MARK: Bare rv

@@ -534,7 +534,7 @@ private func parseTail(_ tail: String) throws -> (String, String?) {
 
 private func normalizePath(_ text: String) throws -> String {
     let decoded = try decodePercent(text, reject: [UInt8(ascii: "/"), UInt8(ascii: "\\"), UInt8(ascii: "?"), UInt8(ascii: "#")])
-    guard let scalar = String(bytes: decoded, encoding: .utf8) else { throw HostParseError() }
+    guard let scalar = String(bytes: decoded.map(\.byte), encoding: .utf8) else { throw HostParseError() }
     let removed = removeDotSegments(scalar)
     return encodePath(Array(removed.utf8))
 }
@@ -544,8 +544,14 @@ private func normalizeQuery(_ text: String) throws -> String {
     return encodeQuery(decoded)
 }
 
-private func decodePercent(_ text: String, reject: Set<UInt8>) throws -> [UInt8] {
-    var output: [UInt8] = []
+/// One byte of a URL part, and whether it was written `%XX`.
+private struct URLByte {
+    var byte: UInt8
+    var wasEscaped: Bool
+}
+
+private func decodePercent(_ text: String, reject: Set<UInt8>) throws -> [URLByte] {
+    var output: [URLByte] = []
     var index = text.startIndex
     while index < text.endIndex {
         let character = text[index]
@@ -560,13 +566,13 @@ private func decodePercent(_ text: String, reject: Set<UInt8>) throws -> [UInt8]
             if byte < 0x20 || byte == 0x7f || reject.contains(byte) {
                 throw HostParseError()
             }
-            output.append(byte)
+            output.append(URLByte(byte: byte, wasEscaped: true))
             index = text.index(after: second)
         } else {
             guard let ascii = character.asciiValue, ascii >= 0x21, ascii != UInt8(ascii: "\\") else {
                 throw HostParseError()
             }
-            output.append(ascii)
+            output.append(URLByte(byte: ascii, wasEscaped: false))
             index = text.index(after: index)
         }
     }
@@ -585,10 +591,13 @@ private func encodePath(_ bytes: [UInt8]) -> String {
     return text.isEmpty ? "/" : text
 }
 
-private func encodeQuery(_ bytes: [UInt8]) -> String {
+/// A reserved character keeps the spelling it came with: `q=a%26b` is one
+/// parameter and `q=a&b` is two.
+private func encodeQuery(_ bytes: [URLByte]) -> String {
     var text = ""
-    for byte in bytes {
-        if isUnreserved(byte) || isQuerySafe(byte) {
+    for part in bytes {
+        let byte = part.byte
+        if isUnreserved(byte) || (part.wasEscaped == false && isQuerySafe(byte)) {
             text.append(Character(UnicodeScalar(byte)))
         } else {
             text += "%" + byte.paddedDigits(width: 2, radix: 16, uppercase: true)
@@ -713,7 +722,7 @@ private func ipv6Groups(_ text: String) -> [UInt16]? {
             values.append((UInt16(bytes[2]) << 8) | UInt16(bytes[3]))
             continue
         }
-        guard (1...4).contains(piece.count), let value = UInt16(piece, radix: 16) else { return nil }
+        guard (1...4).contains(piece.count), piece.allSatisfy({ hexValue($0) != nil }), let value = UInt16(piece, radix: 16) else { return nil }
         values.append(value)
     }
     return values

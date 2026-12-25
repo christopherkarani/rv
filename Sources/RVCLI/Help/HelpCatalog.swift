@@ -1167,7 +1167,7 @@ enum HelpCatalog {
                 ),
                 HelpRow(
                     name: "mutations",
-                    description: "approve and deny refuse until authenticated service routes land"
+                    description: "You run approve and deny, in your own terminal, with Touch ID or your password; an agent can't"
                 ),
             ]),
         ],

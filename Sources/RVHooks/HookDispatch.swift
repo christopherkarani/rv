@@ -102,8 +102,11 @@ private func hookFilesBody(
     world: HookEvaluateWorld
 ) async -> HookWire {
     for request in requests {
-        guard case .file(_, let file, let cwd, _) = request, file.path.isEmpty == false else {
+        guard case .file(_, let file, let cwd, _) = request else {
             return codec.encodeDeny(hookCallStopPresentation(.malformed(.missingCommand), voice: world.voice))
+        }
+        guard file.path.isEmpty == false else {
+            return codec.encodeDeny(hookCallStopPresentation(.malformed(.missingFile), voice: world.voice))
         }
         let result = await world.evaluateFile(file, cwd)
         if case .allow = result.decision { continue }

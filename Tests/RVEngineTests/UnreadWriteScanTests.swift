@@ -135,6 +135,9 @@ struct UnreadWriteScanTests {
         python("import os\nos.system('cp a /data/x')"),
         python("import os\nos.system('echo a > /data/x')"),
         "node -e \"const fs=require('fs');fs.renameSync('a','/data/x')\"",
+        "node -e \"require('fs').renameSync('a','/data/x')\"",
+        "node -e \"const {renameSync}=require('fs');renameSync('a','/data/x')\"",
+        "node -e \"require('fs/promises').rename('a','/data/x')\"",
         "node -e \"const fs=require('fs');fs.copyFileSync(a,'/data/x')\"",
         "node -e \"const fs=require('fs');fs.writeFileSync(`/data/${n}`,'x')\"",
         "f(){ cp \"$1\" /data/x; }; f a",
@@ -166,6 +169,8 @@ struct UnreadWriteScanTests {
         "PATH=/tools/bin:$PATH python3 -c 'import sys; open(sys.argv[1],\"w\").write(\"x\")' a",
         "OUT=/data/x python3 -c 'import os; print(open(os.environ[\"OUT\"]).read())'",
         "python3 - a <<'E'\nimport sys\nroute='/api/users'\nopen(sys.argv[1],'w').write(route)\nE",
+        "node -e 'require(\"fs\").renameSync(\"a\",\"b\")'",
+        "node -e 'console.log(require(\"fs\").readFileSync(\"/data/x\",\"utf8\"))'",
         "node -e 'const re=/data/g; require(\"fs\").writeFileSync(process.argv[1],\"x\".replace(re,\"\"))' a",
     ])
     func aNamedPathThatIsNoOutsideWriteRuns(_ text: String) {

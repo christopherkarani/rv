@@ -64,7 +64,7 @@ struct PacksBrowserTests {
         let browser = try Self.browser()
         var state = PacksBrowser.State()
         for _ in 0..<71 {
-            #expect(browser.render(state, columns: 80, rows: 24).filter { $0.hasPrefix("❯") }.count == 1)
+            #expect(browser.render(state, columns: 80, rows: 24).count { $0.hasPrefix("❯") } == 1)
             _ = browser.apply(.down, to: &state)
         }
         #expect(state.selected == 70)

@@ -541,7 +541,7 @@ private func builtCLIProduct(_ name: String) throws -> URL {
         if parent.path == directory.path { break }
         directory = parent
     }
-    if let found = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) {
+    if let found = candidates.first(where: isExecutableProgram) {
         return found
     }
     Issue.record("missing built product \(name)")

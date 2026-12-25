@@ -51,10 +51,17 @@ struct ObserveAllTests {
         #expect(guarding.decision != .allow, "\(command): guarding must stop it")
         let observing = await place.apply(command, config: Self.observeAll)
         #expect(observing.decision == .allow, "\(command): \(observing.decision)")
-        let rows = DenialLedger(configDirectory: RVPolicyPaths.configDirectory(home: place.home))
-            .records(asOf: Self.now)
+        let config = RVPolicyPaths.configDirectory(home: place.home)
         if case .deny(let deny, _) = guarding.outcome {
+            let rows = DenialLedger(configDirectory: config).records(asOf: Self.now)
             #expect(rows.contains { $0.observed && $0.ruleID == deny.ruleID }, "\(command): \(rows)")
+        } else if case .indeterminate(let reason) = guarding.decision {
+            // An indeterminate stop goes to audit.jsonl only.
+            let events = AuditLedger(configDirectory: config).events().filter { $0.kind == .commandObserved }
+            #expect(events.contains { $0.reason == reason.rawValue && $0.detail["verdict"] == "indeterminate" },
+                    "\(command): \(events)")
+        } else {
+            Issue.record("\(command): no logged stop to look for in \(guarding.outcome)")
         }
     }
 

@@ -12,9 +12,6 @@ import RVXPC
 #endif
 @testable import RVService
 
-private let canonicalResetHardDeny =
-    "RV · Blocked. Destroys uncommitted changes. Use 'git stash' first."
-
 struct HookEvaluateTests {
     @Test func implicitHello_grokResetHardReturnsCanonicalDenyWire() async throws {
         let runtime = try isolatedRuntime()
@@ -210,7 +207,7 @@ struct HookEvaluateTests {
         }
         let json = try grokDenyJSON(reply.stdout)
         #expect(json["decision"] as? String == "deny")
-        #expect(json["reason"] as? String != canonicalResetHardDeny)
+        #expect(json["reason"] as? String == malformedHookSentence(.unreadable, voice: .live))
     }
 
     @Test func stdinOverlay_winsOverJSONAllowStdin() async throws {

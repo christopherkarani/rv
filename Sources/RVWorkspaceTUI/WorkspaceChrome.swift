@@ -109,7 +109,6 @@ enum WorkspaceStatusLabel {
                      recentOutputOnly: Bool) -> WorkspaceToned {
         let text = WorkspacePaneChrome.status(pane, terminal: terminal, recentOutputOnly: recentOutputOnly)
         if text == "running" { return WorkspaceToned(text: "", tone: .quiet) }
-        if terminal?.overflowed == true || recentOutputOnly { return WorkspaceToned(text: text, tone: .wants) }
         switch pane.lifecycle {
         case .empty, .launching, .attaching:
             return WorkspaceToned(text: text, tone: .quiet)
@@ -178,6 +177,8 @@ enum WorkspaceCells {
     static func width(of character: Character) -> Int {
         guard let scalar = character.unicodeScalars.first else { return 0 }
         if character.unicodeScalars.contains(where: { $0.value == 0xFE0F }) { return 2 }
+        // ✅ and ⌚ draw as emoji without a selector.
+        if scalar.properties.isEmojiPresentation { return 2 }
         switch scalar.value {
         case 0x1100...0x115F, 0x2E80...0x303E, 0x3041...0x33FF, 0x3400...0x4DBF, 0x4E00...0x9FFF,
              0xA000...0xA4CF, 0xAC00...0xD7A3, 0xF900...0xFAFF, 0xFE30...0xFE4F, 0xFF00...0xFF60,

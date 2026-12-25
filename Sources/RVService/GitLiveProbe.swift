@@ -35,6 +35,16 @@ enum GitLiveProbe {
         }
         return parseGitDirFile(at: git, repoRoot: repoRoot)
     }
+
+    /// The folder `info/exclude` is in: the git dir, or for a linked
+    /// worktree the main one its `commondir` file names.
+    static func commonGitDir(repoRoot: String) -> String? {
+        guard let gitDir = resolvedGitDir(repoRoot: repoRoot) else { return nil }
+        guard let data = FileManager.default.contents(atPath: gitDir + "/commondir") else { return gitDir }
+        let common = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard common.isEmpty == false else { return gitDir }
+        return common.hasPrefix("/") ? common : gitDir + "/" + common
+    }
 }
 
 private func context(cwd: WorkingDirectory?) -> GitAnalysisContext {

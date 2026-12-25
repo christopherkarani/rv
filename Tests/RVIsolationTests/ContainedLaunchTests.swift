@@ -25,7 +25,7 @@ struct ContainedLaunchTests {
             command: command,
             io: .discard,
             host: .opencode,
-            sessionStore: .production
+            sessionStore: .file(tree.rootURL.appendingPathComponent("sessions.jsonl"))
         ) {
         case .success(let run):
             #if os(Linux)
@@ -55,7 +55,7 @@ struct ContainedLaunchTests {
             command: command,
             io: .discard,
             host: .opencode,
-            sessionStore: .production
+            sessionStore: .file(tree.rootURL.appendingPathComponent("sessions.jsonl"))
         ) {
         case .success(let run):
             #if os(Linux)
@@ -88,7 +88,7 @@ struct ContainedLaunchTests {
             command: command,
             io: .discard,
             host: .opencode,
-            sessionStore: .production
+            sessionStore: .file(tree.rootURL.appendingPathComponent("sessions.jsonl"))
         ) {
         case .success(let run):
             #if os(Linux)
@@ -112,8 +112,8 @@ struct ContainedLaunchTests {
         }
     }
 
+    #if os(macOS)
     @Test func launch_containedSessionsAreDistinctFromHookSessionID() async throws {
-        #if os(macOS)
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let command = try requireTrueCommand()
@@ -124,14 +124,14 @@ struct ContainedLaunchTests {
             command: command,
             io: .discard,
             host: .opencode,
-            sessionStore: .production
+            sessionStore: .file(tree.rootURL.appendingPathComponent("sessions.jsonl"))
         ).get().session
         let secondSession = try await IsolationBackends.applyLaunchOffPool(
             plan.isolationPlan(),
             command: command,
             io: .discard,
             host: .opencode,
-            sessionStore: .production
+            sessionStore: .file(tree.rootURL.appendingPathComponent("sessions.jsonl"))
         ).get().session
         let first = try #require(firstSession)
         let second = try #require(secondSession)
@@ -142,11 +142,9 @@ struct ContainedLaunchTests {
         #expect(second.host == .opencode)
         #expect(first.backend == .seatbelt)
         #expect((first.child?.pid ?? 0) > 1)
-        #endif
     }
 
     @Test func launch_persistsSessionBeforeExecution() async throws {
-        #if os(macOS)
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let log = tree.rootURL.appendingPathComponent("sessions.jsonl")
@@ -167,8 +165,8 @@ struct ContainedLaunchTests {
         #expect(match.workspace == canonical)
         #expect(match.workspace == session.workspace.rawValue)
         #expect(abs(match.startedAt.timeIntervalSince(session.startedAt)) < 0.001)
-        #endif
     }
+    #endif
 }
 
 private enum ContainedLaunchFixtureError: Error {
@@ -241,50 +239,4 @@ private func expectContainedPlatform(
         break
     }
     #endif
-}
-
-private func recordUnexpectedApplyError(
-    _ error: IsolationApplyError,
-    expected: String,
-    sourceLocation: SourceLocation = #_sourceLocation
-) {
-    switch error {
-    case .backendUnavailable:
-        Issue.record("expected \(expected), got backendUnavailable", sourceLocation: sourceLocation)
-    case .backendMismatch:
-        Issue.record("expected \(expected), got backendMismatch", sourceLocation: sourceLocation)
-    case .workspaceMustBeAbsolute:
-        Issue.record("expected \(expected), got workspaceMustBeAbsolute", sourceLocation: sourceLocation)
-    case .workspaceDoesNotExist:
-        Issue.record("expected \(expected), got workspaceDoesNotExist", sourceLocation: sourceLocation)
-    case .workspacePathUnresolvable:
-        Issue.record(
-            "expected \(expected), got workspacePathUnresolvable",
-            sourceLocation: sourceLocation
-        )
-    case .workspacePathUnsafe:
-        Issue.record("expected \(expected), got workspacePathUnsafe", sourceLocation: sourceLocation)
-    case .workspaceContainsInodeAlias:
-        Issue.record("expected \(expected), got workspaceContainsInodeAlias", sourceLocation: sourceLocation)
-    case .workspaceInodeBoundaryFailed:
-        Issue.record("expected \(expected), got workspaceInodeBoundaryFailed", sourceLocation: sourceLocation)
-    case .containedGuaranteesUnsupported:
-        Issue.record(
-            "expected \(expected), got containedGuaranteesUnsupported",
-            sourceLocation: sourceLocation
-        )
-    case .profileNotApplicable:
-        Issue.record("expected \(expected), got profileNotApplicable", sourceLocation: sourceLocation)
-    case .resourceStagingFailed(let detail):
-        Issue.record("expected \(expected), got resourceStagingFailed(\(detail))", sourceLocation: sourceLocation)
-    case .processSpawnFailed:
-        Issue.record("expected \(expected), got processSpawnFailed", sourceLocation: sourceLocation)
-    case .commandContainsNUL:
-        Issue.record("unexpected NUL command rejection", sourceLocation: sourceLocation)
-    case .commandExecutableMustBeAbsolute, .sessionRecordFailed, .seatbeltNotEstablished, .lifetimeBoundaryFailed, .cancelled, .workspaceUnresolved:
-        Issue.record(
-            "expected \(expected), got commandExecutableMustBeAbsolute",
-            sourceLocation: sourceLocation
-        )
-    }
 }

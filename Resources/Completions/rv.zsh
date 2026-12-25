@@ -11,6 +11,7 @@ _rv() {
     'pi:Run Pi in a box on the model keys rv holds'
     'box:Run an agent in a box for this repo'
     'workspace:Attach to the persistent workspace host'
+    'status:Who rv covers and what it stopped today'
     'test:Evaluate a command'
     'try:Watch rv stop a fake agent in a throwaway repo'
     'term:Watch what rv is doing, full screen'
@@ -26,6 +27,7 @@ _rv() {
     'check:Check a plan before an agent runs it'
     'prompt:One glyph for your shell prompt'
     'news:What is new in this rv, measured on your week'
+    'week:Your week with rv'
     'tune:Teach the judge, was rv right to worry'
     'packs:List and enable packs'
     'protect:Protect a tool'
@@ -133,4 +135,9 @@ _rv() {
   esac
 }
 
-compdef _rv rv
+# Autoloaded from fpath, this file is _rv's first call, so it completes too.
+if [ "${funcstack[1]}" = _rv ]; then
+  _rv "$@"
+else
+  compdef _rv rv
+fi

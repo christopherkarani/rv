@@ -286,6 +286,14 @@ enum KeysRemoveRun {
 
     // MARK: No name
 
+    /// What there is to pick from. A secrets.json rv can't read is said,
+    /// never taken for "rv keeps no keys".
+    static func kept(_ secrets: SecretsEnvironment) -> Result<[SecretDefinition], CommandFailure> {
+        SecretsRun.configuration(secrets).map(\.secrets).mapError {
+            CommandFailure("\(command): \($0.message)\n", exitCode: $0.exitCode)
+        }
+    }
+
     /// `rv keys remove` with no name off a terminal (a pipe, an agent):
     /// never a question, the exact commands instead.
     static func nameMissing(_ secrets: [SecretDefinition]) -> CLIUsageError {
@@ -339,7 +347,13 @@ struct KeysRemove: AsyncParsableCommand {
         if let name {
             chosen = name
         } else {
-            let kept = (try? SecretsRun.configuration(secrets).get())?.secrets ?? []
+            let kept: [SecretDefinition]
+            switch KeysRemoveRun.kept(secrets) {
+            case .success(let found): kept = found
+            case .failure(let failure):
+                CommandContext.writeStderr(failure.message)
+                throw ExitCode(failure.exitCode)
+            }
             guard kept.isEmpty == false, CLIProcess.context == nil, InkPicker.available(environment: environment) else {
                 throw KeysRemoveRun.nameMissing(kept)
             }

@@ -5,7 +5,6 @@ errors Sources/RVCLI/Commands/MCPAdd.swift 1
 errors Sources/RVCLI/Commands/MCPCustodianCommand.swift 1
 errors Sources/RVCLI/Commands/MCPRun+Approve.swift 1
 errors Sources/RVCLI/Commands/MCPRun+Trust.swift 2
-errors Sources/RVCLI/Commands/NewsCommand.swift 1
 errors Sources/RVCLI/Commands/UserPresence.swift 3
 errors Sources/RVCLI/Doctor/AdminScript.swift 1
 errors Sources/RVCLI/ExitStatus.swift 2
@@ -30,6 +29,9 @@ escapes Sources/RVIsolation/LocalTerminalMode.swift 12
 next-mark Sources/RVCLI/Commands/BoxDoneRender.swift 1
 next-mark Sources/RVCLI/Commands/MCPRun+Import.swift 1
 next-mark Sources/RVCLI/Keys/SecretsEdit.swift 1
+next-mark Sources/RVCLI/Setup/SetupScreenRun.swift 1
+next-mark Sources/RVCLI/Upgrade/UpgradeSwitch.swift 1
 next-mark Sources/RVMCP/MCPReview+Trust.swift 6
+next-mark Sources/RVPresentation/LogBoard.swift 2
 next-mark Sources/RVSecrets/SecretStore.swift 2
 next-mark Sources/RVTUI/ExplainRenderer.swift 1
