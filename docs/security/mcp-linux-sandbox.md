@@ -342,8 +342,10 @@ Limits of the mechanism rather than of what it blocks:
   refused if that write fails, or past 60 audit passes a minute per
   server); IP literals, loopback names, SNI binding and the
   public-address dial filter still hold.
-- **arm64 has not been run.** The filter is written for x86-64 and
-  arm64; every test and every kernel lane ran on x86-64.
+- **arm64 is tested less.** The unit tests and every kernel lane run on
+  x86-64. On arm64 CI runs the helper's own checks and one end-to-end
+  trial: caged servers behind the real `rv mcp serve`, one of them with
+  a placeholder (`.github/workflows/lighter-box-e2e.yml`).
 
 ## Evidence
 

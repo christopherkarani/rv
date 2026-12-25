@@ -884,7 +884,8 @@ cage, a server with placeholders is refused.
   the helper's environments, the session bus and the API's own port are
   refused to it; another program of the same user is refused the
   placeholder; and the server, its helper and a child that ignores
-  `SIGTERM` end with serve. All of it on x86-64; arm64 has not been run.
+  `SIGTERM` end with serve. The live tests run on x86-64, the script on
+  x86-64 and arm64.
 
 ## Binary binding
 

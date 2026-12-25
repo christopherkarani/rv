@@ -475,8 +475,8 @@
     {
       "id": "MCP-03",
       "tier": "T2",
-      "promise": "On Linux a caged local MCP server that lists a secret under placeholders holds only a stand-in: its requests reach the key's own API with the real key, while the server's variables, arguments and answers never have it, it cannot read serve's or the helper's environment, ask the desktop keyring or reach the API without rv, another program of the same account is refused the stand-in, and the server and what it leaves behind end with serve. Proved on x86-64",
-      "artifact": "rv Linux port, step G1; docs/security/secrets-gateway-policy.md (Placeholders on Linux)",
+      "promise": "On Linux a caged local MCP server that lists a secret under placeholders holds only a stand-in: its requests reach the key's own API with the real key, while the server's variables, arguments and answers never have it, it cannot read serve's or the helper's environment, ask the desktop keyring or reach the API without rv, another program of the same account is refused the stand-in, and the server and what it leaves behind end with serve",
+      "artifact": "rv Linux port, step G1; docs/security/secrets-gateway-policy.md (Placeholders on Linux). On arm64 the same script runs in lighter-box-e2e",
       "paths": [
         "Sources/RVMCP/MCPPlaceholder*.swift",
         "Sources/RVMCP/MCPLinuxCage.swift",
