@@ -225,7 +225,9 @@ pub(super) fn only_word(text: &str) -> Option<Range<usize>> {
     let word = text.trim();
     let is_key = (8..=512).contains(&word.len())
         && !word.contains(char::is_whitespace)
-        && (word.contains(|c: char| c.is_ascii_digit()) || passwords::has_shuffled(word))
+        && (word.contains(|c: char| c.is_ascii_digit())
+            || passwords::has_shuffled(word)
+            || passwords::is_loosely_shuffled(word))
         && !word.contains("://")
         && !is_example(word);
     let start = text.len() - text.trim_start().len();

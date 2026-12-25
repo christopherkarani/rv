@@ -25,8 +25,15 @@ pub(super) fn passwords(text: &str, is_private: bool) -> Vec<(&str, Range<usize>
             is_one.then_some((label.trim(), value))
         })?;
         let name = label.rsplit(char::is_whitespace).next()?;
+        // `WLAN key: …`, on the back of a router
+        let is_network = ["wlan", "wifi", "wi-fi", "wpa", "wpa2", "network"]
+            .iter()
+            .any(|word| label.to_lowercase().split(char::is_whitespace).any(|own| own == *word))
+            && name.eq_ignore_ascii_case("key");
         let is_one = if is_password_name(name) {
             is_password(value) || is_a_word(value)
+        } else if is_network {
+            (8..=63).contains(&value.len())
         } else {
             is_private && label.len() <= 60 && is_password(value) && is_mixed(value)
         };
@@ -130,8 +137,8 @@ mod tests {
         let text = "hetzner root xC5v%v9zii\nmysql on db1: root / KtZwRqoPmXbVLs\nwifi office  Lantern-19PvMOCZ\n\
                     root cause in the parser\nssh to 10.0.0.2\nadmin since 2026-12-25\n\
                     github 2fa  UHTJR2QHBAXLDUKCCBQPBS67VFMLWFXJ\ndb root eztDZTaqgQwolbjB\n\
-                    a user calls getUserByIdAndName\n";
-        let expected = "xC5v%v9zii KtZwRqoPmXbVLs Lantern-19PvMOCZ UHTJR2QHBAXLDUKCCBQPBS67VFMLWFXJ \
+                    a user calls getUserByIdAndName\nWLAN key: 9165865549501346\nSort key: 12345678\n";
+        let expected = "9165865549501346 xC5v%v9zii KtZwRqoPmXbVLs Lantern-19PvMOCZ UHTJR2QHBAXLDUKCCBQPBS67VFMLWFXJ \
                         eztDZTaqgQwolbjB";
         assert_eq!(found(text, false), expected);
         for line in ["password: required", "password: see below", "password: <yours>", "pw: test"] {

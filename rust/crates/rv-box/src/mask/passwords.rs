@@ -48,6 +48,17 @@ pub(super) fn passwords(text: &str, for_show: bool) -> Vec<(&str, Range<usize>)>
                 && let Some(value) = after_a_user(text, &place).filter(is_one)
             {
                 found.push((word, value));
+            } else if takes_a_sign_in(word)
+                && let Some(value) = last_in_a_call(text, &place)
+                && text.get(value.clone()).is_some_and(|value| is_one_in_a_call(value, for_show))
+            {
+                found.push(("password", value));
+            } else if !for_show
+                && has(word, "pin")
+                && let Some(value) = after_a_name(text, &place)
+                && text.get(value.clone()).is_some_and(|value| is_a_pin(word, value))
+            {
+                found.push((word, value));
             } else if is_name_of_a_salt(word)
                 && let Some(value) = after_a_name(text, &place)
                 && text.get(value.clone()).is_some_and(is_a_salt)
@@ -115,6 +126,11 @@ fn after_a_name(text: &str, name: &Range<usize>) -> Option<Range<usize>> {
     let value = after.get(mark.len()..)?;
     let is_close = !value.starts_with([' ', '\t']) && !line.starts_with([' ', '\t']);
     let value = value.trim_start_matches([' ', '\t']);
+    // `helm … --set auth.password=…,auth.user=app`
+    let is_set = is_close && mark == "=" && {
+        let before = text.get(..name.start).unwrap_or("");
+        before.rsplit('\n').next().is_some_and(|line| line.contains("--set"))
+    };
     // `password: String = "…"`
     let value = match value.split_once('=') {
         Some((kind, value)) if mark == ":" && is_a_type(kind) => value.trim_start(),
@@ -143,6 +159,7 @@ fn after_a_name(text: &str, name: &Range<usize>) -> Option<Range<usize>> {
     let ends = |c: char| c.is_whitespace() || ";,\"'&<".contains(c);
     let (value, after) = value.split_at(value.find(ends).unwrap_or(value.len()));
     let is_close = is_close && mark == "=";
+    let after = if is_set { "" } else { after };
     place(value).filter(|_| is_flag || is_a_plain_value(value, after, is_close, mark == ":"))
 }
 
@@ -178,6 +195,60 @@ fn after_a_user(text: &str, name: &Range<usize>) -> Option<Range<usize>> {
     Some(start..start + value.len())
 }
 
+/// `c.SetBasicAuth("app", "…")`, `DriverManager.getConnection(…)`
+fn takes_a_sign_in(word: &str) -> bool {
+    const ENDS: [&str; 8] = [
+        "basicauth",
+        "basic_auth",
+        "getconnection",
+        "login",
+        "signin",
+        "sign_in",
+        "authenticate",
+        "mysqli_connect",
+    ];
+    let ends = |end: &&str| {
+        let at = word.len().checked_sub(end.len());
+        at.and_then(|at| word.get(at..)).is_some_and(|last| last.eq_ignore_ascii_case(end))
+    };
+    // Every word of a text is asked about.
+    matches!(word.as_bytes().last(), Some(b'h' | b'n' | b'e' | b't' | b'H' | b'N' | b'E' | b'T'))
+        && ENDS.iter().any(ends)
+}
+
+/// The last text in quotes that a call gets, after another one.
+fn last_in_a_call(text: &str, name: &Range<usize>) -> Option<Range<usize>> {
+    let inside = on_line(text.get(name.end..)?).strip_prefix('(')?;
+    let inside = inside.get(..closing(inside, ')')?)?;
+    let value = inside.rsplit_once(',')?.1.trim();
+    let quote = value.chars().next().filter(|c| "\"'".contains(*c))?;
+    let value = value.strip_prefix(quote)?.strip_suffix(quote)?;
+    let start = value.as_ptr() as usize - text.as_ptr() as usize;
+    Some(start..start + value.len())
+}
+
+/// No name says that this is one, so it has large and small letters and digits.
+fn is_one_in_a_call(value: &str, for_show: bool) -> bool {
+    let has = |is: fn(&u8) -> bool| value.bytes().any(|b| is(&b));
+    let is_mixed =
+        has(u8::is_ascii_digit) && has(u8::is_ascii_uppercase) && has(u8::is_ascii_lowercase);
+    if for_show {
+        return is_by_the_rules(value);
+    }
+    value.len() >= 8 && ((is_password(value) && is_mixed) || is_loosely_shuffled(value))
+}
+
+/// `ADMIN_PIN=…`: digits, and more of them than a chip has pins.
+pub(super) fn is_a_pin(name: &str, value: &str) -> bool {
+    let is_one = words(&in_words(name))
+        .last()
+        .is_some_and(|word| ["PIN", "PINCODE", "PASSCODE"].contains(word));
+    is_one
+        && (6..=12).contains(&value.len())
+        && value.bytes().all(|b| b.is_ascii_digit())
+        && !["123456", "654321", "000000", "111111"].iter().any(|part| value.contains(part))
+}
+
 /// Whether what stands after a name without quotes is a value, as in a shell
 /// or a list of settings, and not another name, as in code. `after` is the rest
 /// of its line.
@@ -193,7 +264,7 @@ fn is_a_plain_value(value: &str, after: &str, is_close: bool, is_listed: bool) -
         .strip_prefix(';')
         .is_some_and(|next| !next.trim_end().is_empty() && !next.starts_with(' '));
     let is_at_the_end = if is_close {
-        is_last || goes_on || after.starts_with([' ', '\t', '"', '\''])
+        is_last || goes_on || after.starts_with([' ', '\t', '"', '\'']) || after.starts_with("</")
     } else {
         is_last && is_listed
     };
@@ -311,25 +382,49 @@ pub(super) fn is_password(value: &str) -> bool {
     let is_constant = value.contains('_')
         && value.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
     let is_place = ["/", "./", "../", "~/"].iter().any(|start| value.starts_with(start));
-    let is_pattern = ["\\", "^", ".*", "[0-9", "[a-z", "[A-Z", "(?", "%s", "%d", "://", "::", "->"]
-        .iter()
-        .any(|part| value.contains(part));
+    let is_pattern =
+        ["\\", "[^", ".*", "[0-9", "[a-z", "[A-Z", "(?", "%s", "%d", "://", "::", "->"]
+            .iter()
+            .any(|part| value.contains(part));
+    let is_pattern = is_pattern || value.starts_with('^');
     if is_an_app_password(value) {
         return true;
     }
     (6..=128).contains(&value.len())
-        && (value.contains(|c: char| c.is_ascii_digit()) || is_shuffled(value))
+        && (value.contains(|c: char| c.is_ascii_digit()) || is_shuffled(value) || is_no_word(value))
         && value.contains(char::is_alphabetic)
         && !value.contains(|c: char| c.is_whitespace() || c.is_control())
-        && !(is_variable || is_constant || is_place || is_pattern)
+        && !(is_variable || is_constant || is_place || is_pattern || is_a_number(value))
         && !has_a_slot(value)
         && !is_example(value)
         && !is_made_of_examples(value)
 }
 
+/// `-2147212282i32`
+fn is_a_number(value: &str) -> bool {
+    let end = value.trim_start_matches('-').trim_start_matches(|c: char| c.is_ascii_digit());
+    end.len() + 1 < value.len()
+        && ["i32", "u32", "i64", "u64", "L", "UL", "ULL", "ms", "px"].contains(&end)
+}
+
 /// Large and small letters as chance puts them, for a password that has no digit.
 pub(super) fn is_shuffled(value: &str) -> bool {
     value.len() >= 10 && changes(value) * 100 / value.len() >= 38 && has_no_word(value, 5)
+}
+
+/// Small letters by chance, as in an app password that Google shows without
+/// its spaces. In a word of most languages, every second pair of letters is one
+/// of the usual pairs.
+fn is_no_word(value: &str) -> bool {
+    const USUAL: &str = " th he in er an re nd at on nt ha es st en ed to it ou ea hi is or ti as \
+        te et ng of al de se le sa si ar ve ra ld ur ro ri io li la el me ne ta co di ic ma om \
+        us na ch ll be ce ec ca lo il ho ns pe tr em ni ac no ot ss rs ct ge un wa ck ey ";
+    let is_usual = |pair: &[u8]| {
+        USUAL.as_bytes().windows(4).any(|it| it.starts_with(b" ") && it.get(1..3) == Some(pair))
+    };
+    value.len() >= 14
+        && value.bytes().all(|b| b.is_ascii_lowercase())
+        && value.as_bytes().windows(2).filter(|pair| is_usual(pair)).count() * 3 < value.len()
 }
 
 /// The same in a line about a sign-in, where chance may have changed less.
@@ -609,6 +704,14 @@ mod tests {
             ("spring.mail.password=%\nx=1", "wjtk vqrk wvlj dxle"),
             ("the app password for mail is %, for now", "wjtk vqrk wvlj dxle"),
             ("db_password: '%'", "KtZwRqoPmXbVLs"),
+            ("EMAIL_HOST_PASSWORD = '%'", "wjtkvqrkwvljdxle"),
+            ("c.SetBasicAuth(\"app\", \"%\")", "River77Lamp"),
+            ("c.SetBasicAuth(\"app\", \"%\")", "mzLcPiObVqSUEI"),
+            ("SMTP_PASSWORD = \"%\"", "a+aZ0zD^bTCNczB"),
+            ("c = DriverManager.getConnection(\"jdbc:x\", \"root\", \"%\");", "River77Lamp"),
+            ("helm upgrade x . --set auth.password=%,auth.user=app", "river77lamp"),
+            ("<jdbc-url>jdbc:x://db/shop?user=a&amp;password=%</jdbc-url>", "river77lamp"),
+            ("#define ADMIN_PIN \"1\"\nADMIN_PIN=%", "57489068"),
             ("mysqldump -uroot -p% shop", "ifNvyauDrwetvvbg"),
             ("sshpass -p '%' ssh ann@host", "hwS2^*hT?0-z-2"),
             ("sshpass -p '%' ssh ann@host", "PB=_LtadLnZ&BA"),
@@ -621,6 +724,15 @@ mod tests {
             "password: 'this-word is not one'",
             "the password must have four more letters than that",
             "password: 'DisplayString'",
+            "password: 'regenbogenfarben'",
+            "password: 'correcthorsebattery'",
+            "password: 'contrasenasegura'",
+            "login(\"Ann\", \"start-page-2\")",
+            "f(password=pw1,user=ann)",
+            "LED_PIN = 13",
+            "pub const E_NO_PASSWORD: i32 = -2147212282i32;",
+            "pin: 123456",
+            "opening = 57489068",
             "sshpass -p \"${PW_One-x}\" ssh ann@host",
             "mysql -uroot -p\"$(cat ~/.Pw-1)\" shop",
             "curl -u ann:$Api_Key1 https://a.test",

@@ -10,6 +10,7 @@ use std::ops::Range;
 
 use super::looks::{is_example, is_mixed};
 use super::names::is_password_name;
+use super::passwords::is_a_pin;
 use super::{
     ends_word, in_addresses, is_key_name, is_like_a_key, is_random, key_in_address, password_in,
     starts_like_a_key,
@@ -147,6 +148,12 @@ fn below(text: &str, end: usize, own: usize, is_block: bool) -> Option<Range<usi
     let mut length = 0;
     for line in lines.split_inclusive('\n') {
         let words = line.trim();
+        // `X-Api-Key:` and `- …` below it, as recorded requests have it.
+        if let Some(item) = words.strip_prefix("- ").filter(|_| length == 0 && !is_block) {
+            let is_in = indent(line) >= own && (is_random(item) || starts_like_a_key(item));
+            let start = end + 1 + line.find(item)?;
+            return is_in.then_some(start..start + item.len());
+        }
         // Without a mark, other settings may be there.
         let is_text = is_block || !words.contains(['=', ':']) && !words.starts_with(['-', '#']);
         if !words.is_empty() && (indent(line) <= own || !is_text) {
@@ -175,6 +182,7 @@ fn key_in(name: &str, value: &str) -> Option<Range<usize>> {
     let key = words.map_or(value, |(_, key)| key.trim());
     let is_key = starts_like_a_key(key)
         || (is_key_name(name) && !stands_for_another(name, key))
+        || is_a_pin(name, key)
         // Google's name for one of its keys, beside the key.
         || (name == "private_key_id" && is_random(key));
     is_key.then(|| part(key))
@@ -296,6 +304,16 @@ mod tests {
                 "\"args\": [\"-y\", \"x\", \"--api-key\", \"abc\", \"--key\", \"a.pem\"]",
                 "\"args\": [\"-y\", \"x\", \"--api-key\", \"X\", \"--key\", \"a.pem\"]",
             ),
+            // A recorded request.
+            (
+                "X-Api-Key:\n- k99jhCLHiBi2vMYUSRuMibwX\nAccept:\n- '*/*'\n",
+                "X-Api-Key:\n- X\nAccept:\n- '*/*'\n",
+            ),
+            (
+                "secrets:\n  - db_password\n  - api_key\n",
+                "secrets:\n  - db_password\n  - api_key\n",
+            ),
+            ("pin: 13\nadmin_pin: 57489068\n", "pin: 13\nadmin_pin: X\n"),
             // By its beginning, wherever it stands.
             ("env:\n  - ghp_0123456789012345678901\n", "env:\n  - X\n"),
             ("url: https://ann:pw@db.test/x\n", "url: https://ann:X@db.test/x\n"),

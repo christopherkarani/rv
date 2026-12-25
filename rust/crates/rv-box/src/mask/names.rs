@@ -2,7 +2,7 @@
 
 /// Words in a name that say its value is a key.
 pub(super) fn is_key_name(name: &str) -> bool {
-    const SECRET: [&str; 26] = [
+    const SECRET: [&str; 27] = [
         "KEY",
         "TOKEN",
         "SECRET",
@@ -24,6 +24,7 @@ pub(super) fn is_key_name(name: &str) -> bool {
         "PAT",
         "JWT",
         "PW",
+        "PSK",
         "SK",
         "PASSPHRASE",
         "PASSCODE",

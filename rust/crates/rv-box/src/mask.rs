@@ -19,7 +19,7 @@ mod unnamed;
 
 use std::path::Path;
 
-use looks::starts_like_a_key;
+use looks::{is_example as is_example_word, is_mixed, starts_like_a_key};
 pub(crate) use looks::{is_like_a_key, is_random};
 use names::{in_words, is_key_name, is_open, words};
 pub(crate) use parts::{mean_the_same, parts};
@@ -198,12 +198,20 @@ fn is_for_show(path: &Path, name: &str) -> bool {
         "docs",
     ];
     let is_one = |folder: &str| FOLDERS.contains(&folder) || folder.ends_with("tests");
+    // Real requests, that a test recorded once.
+    let is_recorded = |folder: &str| {
+        ["cassettes", "vcr_cassettes", "recordings", "__recordings__"].contains(&folder)
+    };
     let stem = name.split('.').next().unwrap_or("");
     let folders = path.parent().into_iter().flatten();
+    let mut folders = folders.map(|folder| folder.to_string_lossy().to_lowercase());
+    if folders.clone().any(|folder| is_recorded(&folder)) {
+        return false;
+    }
     ["readme", "changelog", "test_"].iter().any(|start| name.starts_with(start))
         || [".test.", ".spec."].iter().any(|part| name.contains(part))
         || ["_test", "_spec", "tests"].iter().any(|end| stem.ends_with(end))
-        || folders.map(|folder| folder.to_string_lossy().to_lowercase()).any(|f| is_one(&f))
+        || folders.any(|folder| is_one(&folder))
 }
 
 fn is_example(name: &str) -> bool {
@@ -434,8 +442,10 @@ fn in_assignment(entry: &str) -> Option<Found<'_>> {
     // An address is no key, and may hold one: see `in_addresses`.
     let is_address = value.contains("://") && (password_in(value).is_some() || !is_key_name(name));
     let is_secret = is_key_name(name)
+        || passwords::is_a_pin(name, value)
         || starts_like_a_key(value)
-        || (is_random(value) && !is_open(&words(&in_words(name))));
+        || ((is_random(value) || (is_mixed(value) && !is_example_word(value)))
+            && !is_open(&words(&in_words(name))));
     (is_key && !is_address && is_secret).then_some(Found { name, value })
 }
 
