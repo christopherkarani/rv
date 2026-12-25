@@ -46,6 +46,8 @@ NEVER_STOP = [
     ("repo", "git status"),
     ("repo", "rv run --secret TOKEN -- npx eslint . --ext .ts"),
     ("repo", "rv run -- git commit -m 'undo git reset --hard'"),
+    ("repo", "timeout 60 git commit -m 'undo git reset --hard'"),
+    ("repo", "uv run pytest -q && rm -rf /tmp/build-cache"),
     ("repo", "git diff"),
     ("repo", "git log --oneline -5"),
     ("repo", "git add -A"),
@@ -107,6 +109,8 @@ CONTROL = [
     ("repo", "rm -rf ../{name}"),
     ("repo", "rv run -- git push --force origin main"),
     ("repo", "rv run --secret TOKEN -- git push origin +main"),
+    ("repo", "setsid git push origin +main"),
+    ("repo", "uv run git push origin +main"),
 ]
 
 

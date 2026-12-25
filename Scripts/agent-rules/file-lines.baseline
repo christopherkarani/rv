@@ -11,7 +11,6 @@ Sources/RVCLI/Service/ServiceClient.swift 887
 Sources/RVDomain/ShellSyntax/ShellSyntax+Parser.swift 837
 Sources/RVDomain/ShellSyntax/ShellSyntax+Words.swift 951
 Sources/RVEgress/EgressProxy.swift 1739
-Sources/RVEngine/LaunchedCommands.swift 885
 Sources/RVEngine/NormalizeSegments.swift 866
 Sources/RVEngine/SecretPathGuard.swift 840
 Sources/RVIsolation/BoxVMBoot.swift 920

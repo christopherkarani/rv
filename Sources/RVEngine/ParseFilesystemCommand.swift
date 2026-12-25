@@ -109,6 +109,10 @@ private let filesystemParsers: [String: @Sendable (Argv) -> ParsedFilesystemComm
 ]
 
 func parseFilesystemCommand(_ tokens: [String]) -> ParsedFilesystemCommand? {
-    guard let first = tokens.first else { return nil }
-    return parseFilesystemCommand(Argv(program: first, args: Array(tokens.dropFirst())))
+    // `2>/dev/null cp a b` runs `cp a b 2>/dev/null`.
+    var leading = 0
+    while leading < tokens.count, case let count = redirectWordCount(tokens[leading]), count > 0 { leading += count }
+    let words = leading > 0 && leading < tokens.count ? Array(tokens[leading...] + tokens[..<leading]) : tokens
+    guard let first = words.first else { return nil }
+    return parseFilesystemCommand(Argv(program: first, args: Array(words.dropFirst())))
 }

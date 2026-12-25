@@ -137,7 +137,9 @@ package func shellPartsView(_ raw: String) -> String {
           let operatorAt = line.range(of: "<<")
     else { return masked }
     let before = line[..<operatorAt.lowerBound]
-    let command = before.split(whereSeparator: { ";&|({".contains($0) }).last ?? before[...]
+    let written = before.split(whereSeparator: { ";&|({".contains($0) }).last ?? before[...]
+    // `uv run python3 - <<'EOF'` runs its body in python too.
+    let command = withoutLaunchers(String(written), workingDirectory: nil).text
     let words = command.split(whereSeparator: { $0 == " " || $0 == "\t" })
         .drop(while: { $0.contains("=") && $0.first != "-" })
     guard let head = words.first,

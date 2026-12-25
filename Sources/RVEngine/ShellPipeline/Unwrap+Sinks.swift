@@ -16,7 +16,8 @@ func peelExecutingSink(_ text: String, workingDirectory: WorkingDirectory?) -> P
     guard let sinkIndex = lastExecutingSinkIndex(pipes) else {
         return nil
     }
-    let consumer = pipes[sinkIndex]
+    // `bash` in `uv run bash`.
+    let (consumer, workingDirectory) = withoutLaunchers(pipes[sinkIndex], workingDirectory: workingDirectory)
     let hasPipe = sinkIndex >= 1
     let producer: String? = hasPipe ? pipes[..<sinkIndex].joined(separator: " | ") : nil
     // A heredoc fed to a producer other than `cat` (`python3 - <<EOF | sh`)
