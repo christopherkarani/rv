@@ -101,8 +101,10 @@ struct State {
     /// The day of the last daily event.
     #[serde(default)]
     day: String,
-    /// The log is counted up to here.
+    /// The log is counted up to here, and up to the line with this id.
     counted: Timestamp,
+    #[serde(default)]
+    last: Option<String>,
 }
 
 impl State {
@@ -142,6 +144,7 @@ pub(crate) fn begin(is_new: bool, paths: &Paths) -> Result<()> {
         has_sent_first_stop: false,
         day: String::new(),
         counted: now,
+        last: None,
     };
     state.write(paths)?;
     let _ = fs::write(looked(paths), "\n");
@@ -431,11 +434,18 @@ fn due(state: &mut State, now: Timestamp, is_last: bool, paths: &Paths) -> Vec<W
         return Vec::new();
     }
     let mut day = Day::default();
-    let mut first_stop = None;
+    let (mut first_stop, mut newest) = (None, None);
     for entry in Log::at(paths.log()).entries().into_iter().flatten().flatten() {
-        if entry.at <= state.counted {
+        // By line, not by time: what a box stopped is written down when the
+        // box ends, with the time when it happened.
+        let is_counted = match &state.last {
+            Some(last) => *last == entry.id,
+            None => entry.at <= state.counted,
+        };
+        if is_counted {
             break;
         }
+        newest.get_or_insert(entry.id);
         let Event::Judged { stopped, stop, .. } = entry.event else { continue };
         let rule = stop.and_then(|stop| stop.rule).map(|rule| rule.to_string());
         match (stopped, &rule) {
@@ -460,6 +470,7 @@ fn due(state: &mut State, now: Timestamp, is_last: bool, paths: &Paths) -> Vec<W
         news.push(What::Day(day));
         state.day = today;
         state.counted = now;
+        state.last = newest.or(state.last.take());
     }
     news
 }

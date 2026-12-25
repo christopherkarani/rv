@@ -111,10 +111,16 @@ impl Computer {
     /// Two hours go by.
     fn later(&self) {
         let _ = std::fs::remove_file(self.at("analytics/.looked"));
+        self.edit_state(|state| {
+            let installed: Timestamp = state["installed"].as_str().unwrap().parse().unwrap();
+            state["installed"] = json!(installed - SignedDuration::from_hours(2));
+        });
+    }
+
+    fn edit_state(&self, edit: impl FnOnce(&mut Value)) {
         let file = self.at("analytics/state.json");
-        let mut state: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-        let installed: Timestamp = state["installed"].as_str().unwrap().parse().unwrap();
-        state["installed"] = json!(installed - SignedDuration::from_hours(2));
+        let mut state = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        edit(&mut state);
         std::fs::write(file, state.to_string()).unwrap();
     }
 }
@@ -181,6 +187,24 @@ fn what_is_sent_is_counts() {
     computer.later();
     computer.agent_runs("ls");
     assert!(posthog.hears_nothing());
+
+    // The next day. A box ended meanwhile, and wrote down what it stopped
+    // before the last count.
+    let folder = computer.at("log");
+    let log = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap().path();
+    let mut lines = std::fs::read_to_string(&log).unwrap();
+    let is_stop = |line: &&str| line.contains(r#""stopped":true"#);
+    let mut late: Value = serde_json::from_str(lines.lines().find(is_stop).unwrap()).unwrap();
+    late["id"] = json!("fromabox");
+    lines.push_str(&format!("{late}\n"));
+    std::fs::write(&log, lines).unwrap();
+    computer.edit_state(|state| state["day"] = json!("2026-01-01"));
+    computer.later();
+    computer.agent_runs("ls");
+    let events = posthog.hears();
+    let day = &events[0]["properties"];
+    assert_eq!((events.len(), &events[0]["event"]), (1, &"daily_active".into()));
+    assert_eq!((&day["allow_count"], &day["deny_count"]), (&json!(2), &json!(2)));
 }
 
 #[test]
