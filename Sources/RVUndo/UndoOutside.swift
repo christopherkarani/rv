@@ -194,10 +194,10 @@ enum UndoOutside {
         return found
     }
 
-    /// Why `lstat` cannot read `path`; nil when it can, or nothing is there.
+    /// Why `stat` cannot read `path`; nil when it can, or nothing is there.
     private static func problem(readingInfoOf path: String) -> Int32? {
         var info = stat()
-        guard lstat(path, &info) != 0 else { return nil }
+        guard stat(path, &info) != 0 else { return nil }
         let code = errno
         return isGone(code) ? nil : code
     }

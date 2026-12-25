@@ -214,7 +214,7 @@ struct UndoLossFinder {
                 } else if part == "**", index < parts.count - 1 {
                     try addFolders(below: place, to: &next)
                 } else {
-                    next += try names(in: place.isEmpty ? "/" : place)
+                    next += try names(in: place.isEmpty ? "/" : UndoKeeper.realPath(place) ?? place)
                         .filter { fnmatch(part, $0, flags) == 0 }.map { place + "/" + $0 }
                 }
             }
