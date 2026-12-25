@@ -47,6 +47,8 @@ on:
       - Sources/RVIsolation/LinuxWallChoice.swift
       - Sources/RVIsolation/GitIndex.swift
       - Sources/RVIsolation/BoxHomeStag*.swift
+      - Sources/RVIsolation/BoxCodeReview.swift
+      - Sources/RVHooks/Resources/hosts/rv-review.py
       - Sources/RVIsolation/BoxMCP*.swift
       - Sources/RVIsolation/HostOnlyPlaces.swift
       - Sources/RVIsolation/BoxTurn*.swift
