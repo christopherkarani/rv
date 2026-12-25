@@ -54,9 +54,9 @@ class Proof(workspace_proof.Proof):
         """For `Terminal`: any command of rv's."""
         return [str(self.bin / "rv"), *command]
 
-    def at_terminal(self, *arguments):
+    def at_terminal(self, *arguments, folder=None):
         here = os.getcwd()
-        os.chdir(self.project)
+        os.chdir(folder or self.project)
         try:
             return box_proof.Terminal(self, arguments)
         finally:
@@ -181,8 +181,8 @@ def close_all(proof):
     expect("no boxes" in proof.rv("box", "list").out, True)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def main(description=__doc__, make=Proof, checks=CHECKS):
+    parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--bin", required=True)
     parser.add_argument("--built", required=True)
     parser.add_argument("--only", help="run the checks whose name has these words, and the first")
@@ -194,8 +194,8 @@ def main():
         return 2
     folder = Path(tempfile.mkdtemp(prefix="rv-commands-proof.", dir="/tmp"))
     try:
-        proof = Proof(options.bin, options.built, folder, home)
-        return 1 if box_proof.prove(proof, CHECKS, (nothing_open,), options.only) else 0
+        proof = make(options.bin, options.built, folder, home)
+        return 1 if box_proof.prove(proof, checks, (nothing_open,), options.only) else 0
     finally:
         for word in (str(folder), str(config)):
             for line in box_proof.processes(word):

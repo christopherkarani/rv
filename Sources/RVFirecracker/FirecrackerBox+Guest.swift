@@ -87,9 +87,12 @@ extension FirecrackerBox {
             report("the box home files did not reach the box: \(error)")
             return false
         }
-        let copied = await copyStagedHome(token: token, home: home)
-        _ = try? await asRoot("rv-clear", ["/bin/rm", "-rf", staged])
-        return copied
+        return await copyStagedHome(token: token, home: home)
+    }
+
+    package func dropHome(token: String) async {
+        guard BoxHomeStage.isToken(token) else { return }
+        _ = try? await asRoot("rv-clear", ["/bin/rm", "-rf", "\(Self.homeStage)/\(token)"])
     }
 
     /// The guest's clock can fall behind while the VM rests or the host

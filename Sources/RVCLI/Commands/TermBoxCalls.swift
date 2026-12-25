@@ -5,8 +5,8 @@ import RVTerm
 /// Runs what rv term's changes and rewind pages ask a box (`TermBoxCall`)
 /// and hands the answer back. Reads (stat, diff, turns, preview) change
 /// nothing; restore, rewind and redo run only after the person at the
-/// owner's terminal pressed for them. Off a Mac, or with no box running,
-/// every call answers "unavailable", never a guess.
+/// owner's terminal pressed for them. With no box running, every call
+/// answers "unavailable", never a guess.
 enum TermBoxCalls {
     static func perform(_ call: TermBoxCall, on state: inout TermState) {
         switch call {

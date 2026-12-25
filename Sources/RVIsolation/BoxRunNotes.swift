@@ -27,6 +27,15 @@ public struct BoxRunNote: Codable, Equatable, Sendable {
         self.tty = tty
         self.startedAt = startedAt
     }
+
+    /// The terminal at `descriptor`: `ttys004` on a Mac, `pts/4` on Linux.
+    public static func terminal(_ descriptor: Int32) -> String? {
+        ttyname(descriptor).map { name(ofTerminal: String(cString: $0)) }
+    }
+
+    static func name(ofTerminal path: String) -> String {
+        path.hasPrefix("/dev/") ? String(path.dropFirst("/dev/".count)) : path
+    }
 }
 
 public struct BoxRunNotes: Sendable {

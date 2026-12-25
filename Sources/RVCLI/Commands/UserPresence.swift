@@ -26,6 +26,17 @@ enum PresenceChallenge: Sendable {
 enum PresenceOutcome: Sendable, Equatable {
     case confirmed(method: String)
     case refused(String)
+    /// Nobody said no: the owner could not be asked, or the answer could not
+    /// be checked. As much a refusal, but not one to remember.
+    case unanswered(String)
+
+    /// Why it was not confirmed. Nil when it was.
+    var refusal: String? {
+        switch self {
+        case .confirmed: nil
+        case .refused(let why), .unanswered(let why): why
+        }
+    }
 }
 
 /// Proof that a person, not an agent, is approving. macOS asks for Touch ID
@@ -87,7 +98,7 @@ struct UserPresence: Sendable {
             #if os(Linux)
             if let owner = custodianOwner(reason) { return owner }
             #endif
-            return await ownerPassword(reason) { summary in try await OwnerConfirmation.require(summary) }
+            return await ownerPassword(reason) { summary in try await OwnerConfirmation.check(summary) }
             #endif
         }
     }
@@ -122,6 +133,10 @@ struct UserPresence: Sendable {
         do {
             try await require(ownerSummary(reason))
             return .confirmed(method: "login password (checked by rvd)")
+        } catch let refused as OwnerConfirmation.Refused {
+            if refused.nothingTyped { return .refused("it needs your login password, typed in your own terminal") }
+            let next = refused.commands.isEmpty ? "" : " (\(refused.commands.joined(separator: ", ")))"
+            return .unanswered(refused.message + next)
         } catch {
             var why = "\(error)"
             if why.hasPrefix("rv: ") { why.removeFirst(4) }

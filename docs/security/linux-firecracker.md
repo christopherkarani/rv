@@ -215,9 +215,13 @@ right processor, that the startup programs need no libraries, and that
 The `agent-image` workflow makes the kernel and image files with
 `Packages/rv-microvm/image/build-linux.sh`, from the image digest already
 pinned, and publishes them as the GitHub release `agent-image-<version>`. It
-is started by hand and never replaces a release. Until one is pinned, an image
-built here can be installed with `rv-microvm prepare --image <reference>
---load <folder>`. Once it is pinned, `--load` takes only the same bytes.
+is started by hand and never replaces a release. The agent image is pinned
+since `2026.12.2`; the Swift add-on is not published for Linux yet. Until one
+is pinned, an image built here can be installed with `rv-microvm prepare
+--image <reference> --load <folder>`. Once it is pinned, `--load` takes only
+the same bytes, and `build-linux.sh --published` fetches those. CI starts its
+boxes from them. A new image version starts without a pin: take the old
+`linux` files out of `agent-image.json` with it.
 
 ## `rv workspace` on Linux
 
@@ -256,6 +260,67 @@ what `rv box` and the agents are built on. What differs from the Mac:
 
 `rv workspace upload`, `download` and the `rv workspace` screen are still
 refused on Linux. `rv box` needs none of them.
+
+## Opening a box with `rv box`
+
+With [the switch](#the-switch) on, `rv box` opens a box in the project's
+nearest folder with a `.git`, as on the Mac. It differs in these points:
+
+- **There is one wall, the VM.** `rv box`, `rv box -- <command>` and
+  `rv box --linux` are the same box. `--mac` and `rv box setup mac` are
+  refused, because a Mac box needs a Mac.
+- **`rv box` alone is `bash` in the VM.** The Mac opens the `rv workspace`
+  screen there, which Linux does not have.
+- **Without the VM no box starts.** `BoxHost.linux` never falls back to a
+  weaker wall, whatever the reason. Before rv downloads or copies anything it
+  asks `LinuxWallChoice` whether this machine can run the VM, and looks at the
+  memory and the disk. If not, it says why and the one step that would change
+  it (`LinuxBoxBlock`): turn on virtualization, join the `kvm` group, reinstall
+  rv, use a machine with more memory, free some space.
+- **What runs in the VM comes from rv's image.** A bare name is looked up
+  there, never on your own `PATH`.
+- **Keys come from a profile that holds only secrets.** One that also shares
+  files of this machine is refused when you name it and passed over when you
+  don't, as for every VM box.
+
+The work comes home when the last command in the box ends. Ctrl-C while a box
+starts stops the start, closes the box if this start opened it, and leaves the
+project as it was. rv notices that only once the VM is up.
+
+## Opening an agent
+
+`rv claude`, `rv codex`, `rv agy`, `rv opencode` and `rv pi` open the agent
+that rv's image holds, in the same box and by the same rules. They differ
+from a Mac in these points:
+
+- **`rv opencode` is a box command here.** On a Mac it starts your own OpenCode
+  in the cage unless you ask for a box. Linux has no cage, so `--executable`
+  and `--workspace` are refused.
+- **The files rv lays out for an agent stay for as long as it runs.** Most are
+  copied into the box's home at the start. Claude Code reads its list of MCP
+  servers where rv put it, in `/run/rv/home-stage/<run>`, which is mounted
+  read-only. A Mac serves the folder from its own disk. Here it is copied into
+  the VM, and goes when the agent ends.
+- **MCP servers of this computer.** One that only this computer can run, from
+  your home or a package folder such as `/home/linuxbrew`, never runs in the
+  box (`HostOnlyPlaces`). rv can run it here and hand the box a stand-in, once
+  the approvals custodian is installed. Without it rv says once that the server
+  is off in boxes and that `sudo rv mcp custodian install` lets boxes reach it.
+- **rv asks in the terminal.** Where a Mac shows a sheet, rv asks for your
+  login password, which `rvd` checks. A wrong one is no answer: rv asks again
+  at the next start.
+- **Keys come from the Secret Service**, through `secret-tool`. The box gets
+  stand-ins, and rv's gateway puts the key in on its way out.
+
+## Rewinding a running box
+
+`rv undo` in the project of an open box takes back the agent's last turn, in
+the box, and `rv term` shows the box's turns and changes and rewinds to any of
+them. Both ask the box through `rv-microvm turn`, as on a Mac, and only for a
+person at a terminal. The project does not change. `rv term` also starts an
+agent again (`e`) and lands a run's files (`h`): it hands the terminal to
+another `rv`, which stays in its process group. A program outside the group
+would be stopped at its first question.
 
 ## Ending a box on Linux
 
@@ -383,10 +448,34 @@ commits made in the box, on your side and on both, taking a landing back, and a
 box whose host died. These commands work in the home of the account, so it
 refuses to run from an account that has an rv.
 
+It then goes on to `Scripts/firecracker-start-proof.py` (ledger row BOX-09),
+which opens boxes with `rv box`: a command and a shell, a second terminal in
+the same box, HTTPS through rv, Ctrl-C during a start, a file hard-linked to a
+store outside the project, and what must be refused before anything starts.
+
+`Scripts/firecracker-agents-proof.py` comes next (ledger row BOX-10). It
+starts all five agents by rv's names and compares their versions with the
+image's, opens Claude Code at a terminal and ends it with Ctrl-C, looks for a
+stored key in the box and finds only its stand-in, and starts Claude with an
+MCP server that only this computer can run. No agent is signed in, and none is
+asked for work.
+
+`Scripts/firecracker-turns-proof.py` (ledger row BOX-12) rewinds a running box
+with `rv undo` and with `rv term`'s keys, reads its changes there, and reopens
+a finished run's agent from it. A shell stands in for the agent and marks its
+turns with the command an agent's hooks run.
+
 Not proved:
 
-- **Opening a box with `rv box`, and the agents.** A plain command in a box,
-  and the ways to end one, are tried with a real VM.
+- **An agent at work.** All five start and end in a real VM, but nobody has
+  signed one in there or given it a task (ledger row BOX-11 for Claude).
+- **An MCP server through rv's gateway.** That needs the approvals custodian.
+  With a real VM, only what rv says and does without one is tried.
+- **An agent's first start setting rv up.** The proof turns that off
+  (`CI=1`), to leave the account it runs in alone.
+- **The refusals of a machine that can't run the VM.** GitHub's runners can, so
+  there only `LinuxBoxBlockTests` and `BoxHostTests` check them. The one for a
+  machine without KVM was also seen from the real program.
 - **arm64.** The parts are pinned, and the kernel and init boot under QEMU,
   but hosted arm64 runners have no KVM. Nothing has run under Firecracker on
   arm64.

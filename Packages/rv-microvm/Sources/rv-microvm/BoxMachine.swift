@@ -356,6 +356,9 @@ final class BoxMachine: BoxGuestMachine {
         await copyStagedHome(token: token, home: home)
     }
 
+    /// The guest reads the Mac's own folder, which the run removes.
+    func dropHome(token _: String) async {}
+
     func setRelays(openPorts ports: Set<Int>, lanesOpen: Bool) { relays.set(openPorts: ports, lanesOpen: lanesOpen) }
 
     func openLane(_ lane: Int, ports: [Int]) async -> BoxOpenLane? {

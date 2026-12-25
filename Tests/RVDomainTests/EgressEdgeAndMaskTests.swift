@@ -214,6 +214,12 @@ struct EgressEdgeAndMaskTests {
         #expect(ProjectSecretMask.summary(count: 1, files: [".env"], urlPasswords: true)?.contains("non-HTTPS") == true)
     }
 
+    @Test func aSummaryIsKnownFromOtherLines() throws {
+        let summary = try #require(ProjectSecretMask.summary(count: 1, files: [".env"], urlPasswords: true))
+        #expect(ProjectSecretMask.isSummary(summary))
+        #expect(ProjectSecretMask.isSummary("rv left \"pipe\" out of the box: it is a pipe. The project keeps it.") == false)
+    }
+
     @Test func mintCanDecline() {
         let masked = ProjectSecretMask.mask("API_KEY=abc123abc123", kind: .dotenv) { _, _, _ in nil }
         #expect(masked.text == "API_KEY=abc123abc123")

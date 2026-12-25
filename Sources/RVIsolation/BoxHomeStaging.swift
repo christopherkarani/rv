@@ -524,19 +524,12 @@ private func posixWrite(_ fd: Int32, _ buffer: UnsafeRawPointer, _ count: Int) -
     write(fd, buffer, count)
 }
 
-/// A command line that can only run on the Mac: it names a path in the Mac
-/// home or a macOS-only location, or starts a macOS-only program.
+/// A command line that only this computer can run, not the box
+/// (``HostOnlyPlaces``): it names a path in the home or another place of its
+/// own, or starts a program of its system.
 package enum MacOnlyCommand {
-    static let macPaths = ["/Users/", "/opt/homebrew", "/Applications/", "/Library/", "/System/", "/private/var/",
-                           "~/", "$HOME", "${HOME}"]
-    static let macPrograms: Set<String> = ["osascript", "afplay", "say", "open", "terminal-notifier", "pbcopy",
-                                           "pbpaste", "launchctl", "defaults"]
-
-    package static func matches(_ command: String) -> Bool {
-        let text = command.trimmingCharacters(in: .whitespaces)
-        if macPaths.contains(where: { text.contains($0) }) || text == "~" { return true }
-        let first = text.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init) ?? ""
-        return macPrograms.contains((first as NSString).lastPathComponent)
+    package static func matches(_ command: String, places: HostOnlyPlaces = .here) -> Bool {
+        places.matches(command)
     }
 
     /// A URL server on the Mac's own loopback (`http://127.0.0.1:3000/mcp`).
