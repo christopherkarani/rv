@@ -4,8 +4,10 @@ import RVDomain
 import RVIsolation
 import RVPresentation
 import RVTheme
-#if os(macOS)
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
 #endif
 
 struct Workspace: AsyncParsableCommand {
@@ -148,13 +150,10 @@ struct WorkspaceRun: AsyncParsableCommand, CommandUsage {
     var command: [String] = []
 
     func run() throws {
+        try WorkspaceCommandRun.requireOpen(.workspaceRun)
         let argv = command.first == "--" ? Array(command.dropFirst()) : command
         let microVM = try WorkspaceMicroVM.options(image: microvm, macOSImage: macvm, cpus: cpus, memoryMiB: memoryMib)
-        #if os(macOS)
         let policyLimits = microVM == nil ? WorkspaceRunTimeout.ownerPolicyLimits() : nil
-        #else
-        let policyLimits: RuntimeProcessLimits? = nil
-        #endif
         let timeoutSeconds = try WorkspaceRunTimeout.resolve(
             timeout, microVM: microVM != nil,
             policy: { policyLimits }
@@ -285,7 +284,7 @@ enum WorkspaceCommandRun {
     /// endpoint inspect already reported as live and do not call ensure, so
     /// a failed connect leaves the volume and saved tree as they were.
     static let hostNotReachablePreservedText =
-        "workspace host is not reachable: the workspace was left untouched (volume and saved changes are preserved); run 'rv workspace status' to check its state, or 'rv doctor' if it stays unreachable"
+        "workspace host is not reachable: the workspace was left untouched (\(WorkspaceKeeping.here.untouched)); run 'rv workspace status' to check its state, or 'rv doctor' if it stays unreachable"
 
     /// Inventory or shell connect failed after the TUI session was already
     /// connected. The host was reached; this is not a host-unreachable error.
@@ -297,7 +296,7 @@ enum WorkspaceCommandRun {
     /// `.staleEndpoint`. The check itself does not change the volume or
     /// saved tree. A connect failure here is not always "no answer".
     static let staleEndpointText =
-        "stale endpoint: the saved endpoint could not be used; this check did not change the volume or saved tree — run 'rv workspace status' to re-check, or 'rv doctor' if it persists"
+        "stale endpoint: the saved endpoint could not be used; this check \(WorkspaceKeeping.here.unchanged) — run 'rv workspace status' to re-check, or 'rv doctor' if it persists"
 
     /// `rv workspace status`, `close`, and `attach` all print this block.
     /// The project path is a field: ESC and line separators stay inside it.
@@ -328,13 +327,20 @@ enum WorkspaceCommandRun {
         "  \(DisplayedText.field(mountPoint))  \(device)"
     }
 
-    static func start(_ raw: String?) throws {
+    /// Linux gets `rv workspace` and `rv box` one part at a time
+    /// (`LinuxBoxSupport`). A Mac has all of it.
+    static func requireOpen(_ feature: LinuxBoxFeature) throws {
         #if !os(macOS)
-        throw ValidationError(ContainedRuntimeRefusal.message)
-        #else
+        guard LinuxBoxSupport.isOpen(feature) else { throw ValidationError(ContainedRuntimeRefusal.message) }
+        #endif
+    }
+
+    static func start(_ raw: String?) throws {
+        try requireOpen(.workspaceRun)
         let project = try requireProject(raw)
         let before = WorkspaceHosts.inspect(project: project)
-        let endpoint = try requireEndpoint(WorkspaceHosts.ensure(project: project, executable: try hostBinary()))
+        let endpoint = try requireEndpoint(
+            WorkspaceHosts.ensure(project: project, executable: try hostBinary()), project: project)
         guard let client = connected(endpoint) else {
             throw ValidationError(hostNotReachableText)
         }
@@ -353,13 +359,10 @@ enum WorkspaceCommandRun {
             emit("workspace \(endpoint.workspace.uuidString)")
             emit("host \(endpoint.host.rawValue.uuidString)")
         }
-        #endif
     }
 
     static func attach(_ raw: String?) throws {
-        #if !os(macOS)
-        throw ValidationError(ContainedRuntimeRefusal.message)
-        #else
+        try requireOpen(.workspaceRun)
         let project = try requireProject(raw)
         guard case .live(let endpoint) = WorkspaceHosts.inspect(project: project) else {
             throw ValidationError(text(WorkspaceHosts.inspect(project: project)))
@@ -379,7 +382,6 @@ enum WorkspaceCommandRun {
         waitForStandardInput()
         _ = client.detach()
         emit("detached")
-        #endif
     }
 
     /// `rv workspace status` exit code when the saved endpoint is stale or
@@ -387,7 +389,6 @@ enum WorkspaceCommandRun {
     /// problem exits 1; every state that needs no host answer exits 0.
     static let statusUnreachableExitCode: Int32 = 1
 
-    #if os(macOS)
     /// What status learned from a live endpoint.
     enum StatusProbe {
         /// The connect itself failed.
@@ -397,8 +398,7 @@ enum WorkspaceCommandRun {
     }
 
     /// Status for a host that refuses this rv (or is refused by it).
-    static let statusRefusedText =
-        "refused (peer trust): the workspace host and this rv do not hold the peer-trust roles each other requires; run 'rv doctor' to see which role the manifest does not grant"
+    static let statusRefusedText = WorkspaceKeeping.here.statusRefused
 
     /// Status for a host that accepted the socket but did not answer.
     static let statusNotAnsweringText =
@@ -432,7 +432,7 @@ enum WorkspaceCommandRun {
             switch describe(endpoint) {
             case .connectFailed(.unauthorizedClient), .described(.failure(.unauthorizedClient)):
                 if let pid = staleHostPID(endpoint) {
-                    return (statusStaleHostText(pid: pid), statusUnreachableExitCode)
+                    return (statusStaleHostText(pid: pid, .here), statusUnreachableExitCode)
                 }
                 return (statusRefusedText, statusUnreachableExitCode)
             case .connectFailed(.timedOut), .described(.failure(.timedOut)):
@@ -454,27 +454,27 @@ enum WorkspaceCommandRun {
             return (text(attachment), 0)
         }
     }
-    #endif
 
     static func leftovers() throws {
-        #if !os(macOS)
-        throw ValidationError("contained workspace host is unavailable")
+        try requireOpen(.workspaceRun)
+        #if os(macOS)
+        emit(leftoverReport(sessions: WorkspaceHosts.leftovers(), disk: WorkspaceHosts.diskLeftovers()))
         #else
-        let found = WorkspaceHosts.leftovers()
-        emit(leftoverReport(sessions: found, disk: WorkspaceHosts.diskLeftovers()))
+        emit(leftoverReport(sessions: WorkspaceHosts.leftovers(), copies: unlandedCopies()))
         #endif
+    }
+
+    static func sessionLines(_ sessions: [WorkspaceLeftover], next: String) -> [String] {
+        guard sessions.isEmpty == false else { return ["no unfinished workspace sessions"] }
+        return ["unfinished workspace sessions: \(sessions.count)"]
+            + sessions.map { "  " + leftoverLine($0) } + ["  " + next]
     }
 
     #if os(macOS)
     static func leftoverReport(sessions: [WorkspaceLeftover], disk: WorkspaceDiskLeftovers) -> String {
-        var lines: [String] = []
-        if sessions.isEmpty {
-            lines.append("no unfinished workspace sessions")
-        } else {
-            lines.append("unfinished workspace sessions: \(sessions.count)")
-            lines += sessions.map { "  " + leftoverLine($0) }
-            lines.append("  start the project to recover it, or `rv workspace abandon --workspace <path>` when blocked")
-        }
+        var lines = sessionLines(
+            sessions,
+            next: "start the project to recover it, or `rv workspace abandon --workspace <path>` when blocked")
         if disk.attachedKnown == false {
             lines.append("attached workspace images: unknown (hdiutil info failed)")
         } else {
@@ -526,7 +526,6 @@ enum WorkspaceCommandRun {
     }
     #endif
 
-    #if os(macOS)
     static func leftoverLine(_ leftover: WorkspaceLeftover) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
@@ -536,12 +535,9 @@ enum WorkspaceCommandRun {
             detail: "last \(leftover.lastEvent) at \(formatter.string(from: leftover.recordedAt))"
         )
     }
-    #endif
 
     static func close(_ raw: String?) throws {
-        #if !os(macOS)
-        throw ValidationError(ContainedRuntimeRefusal.message)
-        #else
+        try requireOpen(.workspaceRun)
         let project = try requireProject(raw)
         guard case .live(let endpoint) = WorkspaceHosts.inspect(project: project) else {
             throw ValidationError(text(WorkspaceHosts.inspect(project: project)))
@@ -557,7 +553,7 @@ enum WorkspaceCommandRun {
             let stop = WorkspaceHostLaunchRecord.stopUnanswered(
                 canonicalPath: endpoint.canonicalPath, endpointPID: endpoint.hostPID, installedHost: host
             )
-            throw ValidationError(closeUnreachableText(stop))
+            throw ValidationError(closeUnreachableText(stop, .here))
         }
         let began = ContinuousClock.now
         switch client.closeWorkspace() {
@@ -566,10 +562,10 @@ enum WorkspaceCommandRun {
             emit(closedLine(
                 project: project, home: BoxRun.passwdHome().flatMap { BoxRun.canonical($0.rawValue) },
                 seconds: BoxRun.seconds(since: began), ink: Ink(palette)))
+            WorkspaceMicroVM.bringSeatsHome(project: project)
         case .failure(let error):
             throw ValidationError(text(error))
         }
-        #endif
     }
 
     /// `✓ Closed ~/app's box [0.3s]`: one line, never the host's ids.
@@ -577,7 +573,6 @@ enum WorkspaceCommandRun {
         ink.doneLine("Closed \(DisplayedText.field(BoxPlan.displayPath(project, home: home)))'s box", seconds: seconds)
     }
 
-    #if os(macOS)
     /// Connect failures that prove nobody can use the host, so close may
     /// stop it: refused by peer trust, or a stale endpoint. Everything else
     /// (busy, disconnected, an older protocol) may be a host with live
@@ -592,9 +587,8 @@ enum WorkspaceCommandRun {
     }
 
     /// Close could not reach the host; what it did about the process.
-    static func closeUnreachableText(_ stop: WorkspaceHostStop) -> String {
-        let next = "run 'rv workspace leftovers' to see what it left, 'rv workspace start' to recover the workspace, "
-            + "or 'rv doctor' if the host keeps failing"
+    static func closeUnreachableText(_ stop: WorkspaceHostStop, _ keeping: WorkspaceKeeping = .volume) -> String {
+        let next = keeping.afterStop
         switch stop {
         case .noRecord:
             return hostNotReachablePreservedText
@@ -602,40 +596,35 @@ enum WorkspaceCommandRun {
             return hostNotReachablePreservedText + " (nothing was stopped: \(why))"
         case .stopped(let pid):
             return "workspace host is not reachable, so close stopped the workspace host rv launched for this project "
-                + "(pid \(pid)): the volume and saved changes are preserved; " + next
+                + "(pid \(pid)): " + next
         case .notRunning:
             return "workspace host is not reachable and the host rv launched for this project has already exited: "
-                + "the volume and saved changes are preserved; " + next
+                + next
         case .stillRunning(let pid):
             return "workspace host is not reachable; rv signalled the host it launched for this project (pid \(pid)) "
-                + "but it is still running: the volume and saved changes are preserved; run 'rv doctor'"
+                + "but it is still running: \(keeping.untouched); run 'rv doctor'"
         }
     }
-    #endif
 
     static func abandon(_ raw: String?) async throws {
         let folder = raw ?? CLIProcess.workspacePath()
-        try await OwnerConfirmation.require(
-            "abandon the blocked workspace for \(folder), restoring the saved tree; its unpublished changes leave the project and are kept only in a detached disk image",
-            sheet: "restore \(DisplayedText.field(URL(fileURLWithPath: folder).lastPathComponent)) from its saved copy")
+        let ask = WorkspaceKeeping.here.abandonQuestion(folder: folder)
+        try await OwnerConfirmation.require(ask.reason, sheet: ask.sheet)
         try abandonBlockedWorkspace(raw)
     }
 
     /// Abandon, run after the owner gate approved it.
     static func abandonBlockedWorkspace(_ raw: String?) throws {
-        #if !os(macOS)
-        throw ValidationError(ContainedRuntimeRefusal.message)
-        #else
+        try requireOpen(.workspaceRun)
         let project = try requireProject(raw)
         switch WorkspaceHosts.abandon(project: project) {
         case .abandoned(let report):
-            emit(lines(report))
+            emit(lines(report, .here))
         case .refused(let refusal):
             throw ValidationError(text(refusal))
         case .failed(let reason):
-            throw ValidationError(abandonFailedText(reason))
+            throw ValidationError(abandonFailedText(reason, .here))
         }
-        #endif
     }
 
     static func run(
@@ -643,16 +632,11 @@ enum WorkspaceCommandRun {
         resourceProfileID: String? = nil, hook: String? = nil,
         microVM: MicroVMLaunchOptions? = nil, timeoutSeconds: UInt64? = nil
     ) throws {
-        #if !os(macOS)
-        throw ValidationError(ContainedRuntimeRefusal.message)
-        #else
-        guard let executable = command.first, executable.hasPrefix("/"), executable.contains("\0") == false else {
-            throw ValidationError("executable must be an absolute path")
-        }
+        try requireOpen(.workspaceRun)
+        guard let executable = command.first, executable.hasPrefix("/"),
+            command.contains(where: { $0.contains("\0") }) == false
+        else { throw ValidationError("executable must be an absolute path") }
         let arguments = Array(command.dropFirst())
-        guard arguments.contains(where: { $0.contains("\0") }) == false else {
-            throw ValidationError("executable must be an absolute path")
-        }
         if let hook, AgentTagValidator.isValid(hook) == false {
             throw ValidationError("hook must be an agent tag of 1-32 letters, digits, '-', '.', or '_'")
         }
@@ -672,17 +656,14 @@ enum WorkspaceCommandRun {
             columns: columns,
             resourceProfileID: resourceProfileID,
             microVM: microVM,
-            timeoutSeconds: timeoutSeconds
+            timeoutSeconds: timeoutSeconds, onStartNote: WorkspaceMicroVM.notes(of: microVM)
         )
-        #endif
     }
 
     static func runAgent(
         _ raw: String?, definitionID: String, arguments: [String], rows: Int?, columns: Int?
     ) throws {
-        #if !os(macOS)
-        throw ValidationError(ContainedRuntimeRefusal.message)
-        #else
+        try requireOpen(.workspaceRun)
         guard AgentDefinitionID(validating: definitionID) != nil else {
             throw ValidationError("invalid Agent Definition ID")
         }
@@ -694,16 +675,13 @@ enum WorkspaceCommandRun {
             project: requireProject(raw), selection: .named(definitionID: definitionID),
             arguments: arguments, rows: rows, columns: columns, resumeHint: &unfiltered
         )
-        #endif
     }
 
     static func runCustom(
         _ raw: String?, command: [String], expectedContentDigestSHA256: String,
         rows: Int?, columns: Int?
     ) throws {
-        #if !os(macOS)
-        throw ValidationError(ContainedRuntimeRefusal.message)
-        #else
+        try requireOpen(.workspaceRun)
         guard let executable = command.first, executable.hasPrefix("/"),
             executable.contains("\0") == false,
             expectedContentDigestSHA256.utf8.count == 64,
@@ -722,10 +700,8 @@ enum WorkspaceCommandRun {
             selection: .custom(executable: executable, digest: expectedContentDigestSHA256),
             arguments: Array(command.dropFirst()), rows: rows, columns: columns, resumeHint: &unfiltered
         )
-        #endif
     }
 
-    #if os(macOS)
     static func requireProject(
         _ raw: String?,
         currentDirectory: String = FileManager.default.currentDirectoryPath,
@@ -758,12 +734,15 @@ enum WorkspaceCommandRun {
     }
 
     static func requireEndpoint(
-        _ result: Result<WorkspaceEndpoint, WorkspaceHostFailure>
+        _ result: Result<WorkspaceEndpoint, WorkspaceHostFailure>, project: String
     ) throws -> WorkspaceEndpoint {
         switch result {
         case .success(let endpoint):
             return endpoint
         case .failure(let error):
+            if WorkspaceKeeping.here == .copy, error == .control(.unauthorizedClient), let pid = staleHostPID(project: project) {
+                throw ValidationError(statusStaleHostText(pid: pid, .copy))
+            }
             throw ValidationError(ensureFailureText(error))
         }
     }
@@ -778,9 +757,14 @@ enum WorkspaceCommandRun {
     /// Why the installed workspace host beside this rv fails its
     /// peer-trust check; nil when it passes or there is none.
     static func currentHostTrustReason() -> String? {
+        #if os(macOS)
         WorkspaceHostExecutable.currentSibling().flatMap { host in
             hostTrustReason(source: ProtectedPeerTrustConfiguration.hookTrustSource(), hostPath: host.path)
         }
+        #else
+        // No manifest: rv compares the files themselves (`LinuxPeerIdentity`).
+        WorkspaceKeeping.copyHostRefused
+        #endif
     }
 
     /// `ensure` stops the host it spawned on a refusal, silence after
@@ -811,6 +795,7 @@ enum WorkspaceCommandRun {
         }
     }
 
+    #if os(macOS)
     /// Why a workspace host would be refused, judged statically on the
     /// installed host binary. Nil when it holds the role (then the host
     /// refused this rv instead).
@@ -831,6 +816,7 @@ enum WorkspaceCommandRun {
             return verdict.satisfied ? nil : verdict.reason
         }
     }
+    #endif
 
     static func connected(_ endpoint: WorkspaceEndpoint) -> WorkspaceClient? {
         switch WorkspaceClient.connect(endpoint) {
@@ -851,75 +837,6 @@ enum WorkspaceCommandRun {
         )
     }
 
-    static func lines(_ report: WorkspaceAbandonReport) -> String {
-        var emitted = [
-            "abandoned \(report.workspace.uuidString)",
-            "restored \(DisplayedText.field(report.originalPath))",
-        ]
-        emitted.append(report.volumePresent ? "volume discarded" : "volume missing")
-        emitted.append("discarded \(report.discardedCount)")
-        for relative in report.discarded {
-            emitted.append("discarded-path \(DisplayedText.field(relative))")
-        }
-        emitted.append("retained \(report.retainedCount)")
-        for relative in report.retained {
-            emitted.append("retained-path \(DisplayedText.field(relative))")
-        }
-        if report.uncomparedCount > 0 {
-            emitted.append("uncompared \(report.uncomparedCount)")
-        }
-        if report.buildOutput.isEmpty == false {  // build folders the box made: gone with the volume
-            emitted.append("build-output \(report.buildOutput.count)")
-            emitted += report.buildOutput.map { "build-output-path \(DisplayedText.field($0))" }
-        }
-        if report.truncated {
-            emitted.append("truncated")
-        }
-        if let image = report.retainedImage { emitted += retainedImageLines(image) }
-        let earlier = report.earlierVersions.map(DisplayedText.field)
-        emitted += [earlier].compactMap(\.self).map { "earlier versions of files you changed since: \($0)" }
-        return emitted.joined(separator: "\n")
-    }
-
-    /// Where the unpublished volume's image was kept and how to get files
-    /// out of it. Shared by close and abandon.
-    static func retainedImageLines(_ retainedImage: String) -> [String] {
-        let image = DisplayedText.field(retainedImage)
-        return [
-            "the agent's work is kept in a disk image that is not mounted: \(image)",
-            "recover: hdiutil attach -readonly -nobrowse \(image), copy out what you need, then hdiutil detach the device it prints",
-            "remove: rm \(image)",
-        ]
-    }
-
-    /// `.failed` from `abandonLocked` can land after `recoveryBegan`, child
-    /// teardown, unmount, restore, or owned-file cleanup. Those steps are
-    /// idempotent, so the next action is status, then retry. "Nothing was
-    /// changed" is reserved for `.refused`.
-    static func abandonFailedText(_ reason: WorkspaceRecoveryBlock.Reason?) -> String {
-        let head = reason.map { "abandon stopped: \($0.rawValue)" } ?? "abandon failed"
-        return head + ": abandon stopped before it finished; the workspace may already be mid-abandon"
-            + " (journal recoveryBegan, child teardown, unmount, restore, or owned-file cleanup);"
-            + " run 'rv workspace status', then retry 'rv workspace abandon' (steps are idempotent)"
-    }
-
-    /// Abandon is legal only for `publicationConflict` and `missingVolume`
-    /// (`WorkspaceRecovery.abandonPhaseRefusal`). Every other block refuses.
-    static func blockedRecoveryText(_ reason: WorkspaceRecoveryBlock.Reason) -> String {
-        switch reason {
-        case .publicationConflict:
-            return "recovery blocked: publicationConflict: run 'rv workspace status' for state,"
-                + " or 'rv workspace abandon' to restore the saved tree and keep the volume as a detached disk image"
-        case .missingVolume:
-            return "recovery blocked: missingVolume: the volume is already absent (for example after a logout or reboot) and the saved tree is untouched;"
-                + " its disk image can still hold unpublished work: run 'rv workspace abandon' to restore the saved tree and keep that image"
-                + " (it prints the image path and the hdiutil command to copy files out), or 'rv workspace status' for state"
-        case .tornLog, .corrupt, .ambiguousOwnership, .ambiguousSavedTree, .unprovenProcess, .unrelatedMount:
-            return "recovery blocked: \(reason.rawValue): abandon will refuse;"
-                + " run 'rv workspace status' and 'rv doctor' for state"
-        }
-    }
-
     static func text(_ attachment: WorkspaceAttachment) -> String {
         switch attachment {
         case .absent:
@@ -929,11 +846,11 @@ enum WorkspaceCommandRun {
         case .starting:
             "workspace host is starting: the host is not ready yet; wait, then run 'rv workspace status'"
         case .orphaned(let id):
-            "orphaned \(id.uuidString): the workspace host exited without closing; run 'rv workspace status', then 'rv workspace start' to reclaim it"
+            "orphaned \(id.uuidString): the workspace host exited without closing; \(WorkspaceKeeping.here.afterDeath)"
         case .recovering(let id):
             "recovering \(id.uuidString): workspace recovery is in progress; wait, then run 'rv workspace status'"
         case .blocked(let block):
-            blockedRecoveryText(block.reason)
+            blockedRecoveryText(block.reason, .here)
         case .staleEndpoint:
             staleEndpointText
         case .unsupported:
@@ -969,7 +886,7 @@ enum WorkspaceCommandRun {
         case .spawnFailed:
             "workspace host failed to start"
         case .recoveryBlocked(let block):
-            blockedRecoveryText(block.reason)
+            blockedRecoveryText(block.reason, .here)
         case .endpointUnavailable:
             "workspace host endpoint is unavailable"
         case .timedOut:
@@ -985,7 +902,11 @@ enum WorkspaceCommandRun {
         case .control(let failure):
             text(failure)
         case .strandedMount(let image):
+            #if os(macOS)
             strandedMountText(StrandedProjectMount(image: image, restoresOnStart: false))
+            #else
+            "an rv image is mounted over this project: \(DisplayedText.field(image.imagePath))"
+            #endif
         }
     }
 
@@ -1055,7 +976,7 @@ enum WorkspaceCommandRun {
         guard retainedImage.isEmpty == false else {
             return "workspace close refused: \(why)"
         }
-        return (["workspace close refused: \(why)"] + retainedImageLines(retainedImage)).joined(separator: "\n")
+        return (["workspace close refused: \(why)"] + retainedImageLines(retainedImage, .here)).joined(separator: "\n")
     }
 
     static func emit(_ text: String) {
@@ -1073,5 +994,4 @@ enum WorkspaceCommandRun {
             }
         }
     }
-    #endif
 }

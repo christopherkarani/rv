@@ -242,12 +242,24 @@ final class OpenLinuxBox {
     init(_ fill: (ProjectCopyFixture) throws -> Void) throws {
         fixture = try ProjectCopyFixture()
         try fill(fixture)
+        supervisor = try Self.open(fixture)
+    }
+
+    private static func open(_ fixture: ProjectCopyFixture) throws -> WorkspaceSessionSupervisor {
         let directory = try #require(WorkingDirectory(validating: fixture.project))
-        supervisor = try WorkspaceSessionSupervisor.open(
+        return try WorkspaceSessionSupervisor.open(
             directory, lifecycleLog: .file(WorkspaceHostLocation.lifecycleLog(in: fixture.config)),
             runtimeLog: WorkspaceHostLocation.runtimeLog(in: fixture.config),
             instanceJournal: .file(fixture.config.appendingPathComponent("instances.jsonl"))
         ).get()
+    }
+
+    /// The project's next box.
+    func reopen() throws -> WorkspaceSessionSupervisor { try Self.open(fixture) }
+
+    /// Where its VM's holder keeps things.
+    func layout() throws -> BoxProjectVMLayout {
+        try #require(BoxVMHomecoming.layout(configDirectory: fixture.config, workspace: fixture.project))
     }
 
     private var log: URL { WorkspaceHostLocation.lifecycleLog(in: fixture.config) }

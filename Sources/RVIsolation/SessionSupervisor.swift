@@ -532,18 +532,19 @@ func spawnSeatbeltProcessBody(
             }
             placeholdersHeld = true
         }
-        // Claude, Codex or Antigravity in the box VM: the same box home the
-        // cage stages (settings, the login's stand-in, git), staged for the
-        // guest home, which takes it when the agent starts.
-        var homeStage: String?
-        var mcpBridge: BoxMCPBridge.Endpoint?
-        if seat != nil { boxHolderHelper = helper }
-        if let seat, let agent = BoxAgentLaunchStaging.agent(
-            executable: request.command.executable, arguments: request.command.arguments) {
+        // An agent in the box VM: the box home the cage stages (settings, the
+        // login's stand-in, git), for the guest home to take at its start.
+        var homeStage: String?, mcpBridge: BoxMCPBridge.Endpoint?
+        if let seat {
+            boxHolderHelper = helper
             let layout = BoxProjectVMLayout(stateRoot: stateRoot, project: seat.id)
-            (homeStage, mcpBridge) = BoxAgentLaunchStaging.stageBoxSeat(
-                agent: agent, lease: bindings.keychain, layout: layout, workspace: workspace,
-                boxRoot: boundary.boxRoot, hostHome: home, egressPort: bindings.egressPort, gatewayPort: bindings.gatewayPort)
+            BoxVMHomecoming.recordCopy(layout: layout, boxRoot: boundary.boxRoot)
+            if seat.agent != boxCommandSeat, let agent = BoxAgentLaunchStaging.agent(
+                executable: request.command.executable, arguments: request.command.arguments) {
+                (homeStage, mcpBridge) = BoxAgentLaunchStaging.stageBoxSeat(
+                    agent: agent, lease: bindings.keychain, layout: layout, workspace: workspace, hostHome: home,
+                    egressPort: bindings.egressPort, gatewayPort: bindings.gatewayPort)
+            }
         }
         let relayPorts = [bindings.egressPort, bindings.gatewayPort, mcpBridge?.port].compactMap { $0 }
         let command = microVMSpawnCommand(
@@ -1190,7 +1191,7 @@ func watchSeatbeltProcess(
         onDeathObserved: onDeathObserved,
         spared: { recorded in
             guard let helper = live.boxHolderHelper else { return [] }
-            return BoxHolderSpare.holders(
+            return BoxHolderSpare.holdersAndTheirs(
                 among: recorded, root: live.pid, helper: helper, in: HostProcessTable.make())
         }
     )
@@ -1368,7 +1369,7 @@ private func waitForSeatbeltSession(
             }
             recorded.formUnion(visibleSessionPIDs(root: root))
             // A box holder this run started keeps the VM the box's other
-            // agents run in; it stops the VM itself after the last one.
+            // agents run in, and stops it itself after the last one.
             recorded.subtract(spared(recorded))
             terminateSession(pgid: root, also: recorded)
             if outcome.established == false {

@@ -126,16 +126,32 @@ enum RangeTransfer {
         configuration.timeoutIntervalForRequest = 60
         configuration.timeoutIntervalForResource = 6 * 60 * 60
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
+        defer { finish(session) }
+        let task = session.dataTask(with: request)
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
                 delegate.start(continuation)
-                session.dataTask(with: request).resume()
+                task.resume()
             }
         } onCancel: {
-            session.invalidateAndCancel()
+            task.cancel()
         }
     }
+
+    #if canImport(FoundationNetworking)
+    private static let finished = Mutex<[URLSession]>([])
+
+    /// Keeps the session. When the last hold on one goes, this Foundation can
+    /// free the part of it that watches the connections while a callback on
+    /// another thread still uses it, and the whole process aborts
+    /// ("_MultiHandle deallocated with non-zero retain count", about one
+    /// download in ten). There is one for each request, so a few.
+    private static func finish(_ session: URLSession) {
+        finished.withLock { $0.append(session) }
+    }
+    #else
+    private static func finish(_ session: URLSession) { session.finishTasksAndInvalidate() }
+    #endif
 
     /// The partial file while one request adds to it.
     ///
@@ -180,6 +196,8 @@ enum RangeTransfer {
             var body: Body
             var continuation: CheckedContinuation<Void, any Error>?
             var failure: (any Error)?
+            /// How it ended before anyone waited for it: cancelled at once.
+            var ended: Result<Void, any Error>?
         }
 
         private let state: Mutex<State>
@@ -197,7 +215,11 @@ enum RangeTransfer {
         }
 
         func start(_ continuation: CheckedContinuation<Void, any Error>) {
-            state.withLock { $0.continuation = continuation }
+            let ended = state.withLock { state in
+                if state.ended == nil { state.continuation = continuation }
+                return state.ended
+            }
+            if let ended { continuation.resume(with: ended) }
         }
 
         func urlSession(
@@ -246,13 +268,15 @@ enum RangeTransfer {
         }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-            let (continuation, result): (CheckedContinuation<Void, any Error>?, (any Error)?) = state.withLock { state in
+            let (continuation, result) = state.withLock { state in
                 state.body.close()
                 let continuation = state.continuation
                 state.continuation = nil
-                return (continuation, state.failure ?? error)
+                let result: Result<Void, any Error> = (state.failure ?? error).map { .failure($0) } ?? .success(())
+                if continuation == nil { state.ended = result }
+                return (continuation, result)
             }
-            if let result { continuation?.resume(throwing: result) } else { continuation?.resume() }
+            continuation?.resume(with: result)
         }
     }
 }

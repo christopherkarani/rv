@@ -122,6 +122,50 @@ struct BoxHomeProofTests {
         box.landsWithWorkLeft("claimed, never applied")
     }
 
+    /// rv's host died at any point of a homecoming: the next one does it
+    /// again, whole.
+    @Test(arguments: 0...3) func aHomecomingCutShortIsDoneAgain(step: Int) throws {
+        let box = try Box()
+        try box.export()
+        BoxHomeProof.exported(layout: box.layout, session: box.session)
+        #expect(BoxHomeProof.claimExported(layout: box.layout) == box.session)
+        if step > 0 { #expect(rename(box.layout.homecomingArchive, box.layout.homecomingClaimed) == 0) }
+        // Some of it was in, or all but its token.
+        if step > 1 { try Trees.put(URL(fileURLWithPath: box.world.box), "new.txt", "new\n") }
+        if step > 2 {
+            try Trees.put(URL(fileURLWithPath: box.world.box), "a.txt", "from the VM\n")
+            BoxVMHomecoming.recordFirstCopy(layout: box.layout, boxRoot: box.world.box)
+        }
+        #expect(BoxHomeProof.isOutstanding(layout: box.layout))
+        guard case .landed(let record, _) = BoxLanding.run(box.world.machine()) else {
+            Issue.record("expected a landing")
+            return
+        }
+        #expect(record.files == 2 && record.leftInBox == nil)
+        #expect(BoxLandedSettle.claim(layout: box.layout))
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: box.layout.homecoming)
+                .contains { $0.hasPrefix("tree.") } == false)
+    }
+
+    /// A newer archive holds what the one cut short did.
+    @Test func aNewerArchiveComesBeforeOneCutShort() throws {
+        let box = try Box()
+        try box.export()
+        BoxHomeProof.exported(layout: box.layout, session: box.session)
+        #expect(BoxHomeProof.claimExported(layout: box.layout) == box.session)
+        #expect(rename(box.layout.homecomingArchive, box.layout.homecomingClaimed) == 0)
+        try Trees.put(box.guest, "newer.txt", "newer\n")
+        #expect(BoxHomeProof.agentStarts(layout: box.layout))
+        let newer = try #require(BoxHomeProof.session(layout: box.layout))
+        try box.export()
+        BoxHomeProof.exported(layout: box.layout, session: newer)
+        #expect(box.bringHome()?.contains("rv review") == true)
+        #expect(FileManager.default.fileExists(atPath: box.world.box + "/newer.txt"))
+        #expect(BoxHomeProof.home(layout: box.layout) == newer)
+        #expect(box.bringHome() == nil)
+    }
+
     /// Another agent was still in the box: its later edits are not in this
     /// archive, so the holder says nothing about what it covers.
     @Test func anExportWithAnotherAgentInTheBoxIsNotHome() throws {

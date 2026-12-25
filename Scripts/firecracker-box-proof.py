@@ -768,6 +768,29 @@ def changed_kernel(proof):
         kernel.chmod(0o400)
 
 
+def prove(proof, checks, needed, only=None):
+    """Runs `checks` in order, a JSON line for each; how many failed. With
+    `only`, those whose name has these words, and the `needed` ones."""
+    failed = 0
+    for name, body in checks:
+        if only and body not in needed and only not in name:
+            continue
+        started = time.monotonic()
+        line = {"check": name, "result": "PASS"}
+        try:
+            body(proof)
+        except (AssertionError, OSError, subprocess.SubprocessError, StopIteration, KeyError) as error:
+            line.update(result="FAIL", detail=str(error)[-1200:])
+            failed += 1
+        line["seconds"] = round(time.monotonic() - started, 1)
+        print(json.dumps(line), flush=True)
+    if failed:
+        for log in (proof.root / "projects").glob("*/holder.log"):
+            sys.stderr.write("--- %s\n%s" % (log, log.read_text()[-3000:]))
+    print(json.dumps({"checks": len(checks), "failed": failed}))
+    return failed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--bin", required=True)
@@ -776,29 +799,12 @@ def main():
     options = parser.parse_args()
     folder = Path(tempfile.mkdtemp(prefix="rv-box-proof.", dir="/tmp"))
     proof = Proof(options.bin, options.built, folder)
-    failed = 0
     try:
-        for name, body in CHECKS:
-            if options.only and body not in (prepared, first_start) and options.only not in name:
-                continue
-            started = time.monotonic()
-            line = {"check": name, "result": "PASS"}
-            try:
-                body(proof)
-            except (AssertionError, OSError, subprocess.SubprocessError, StopIteration, KeyError) as error:
-                line.update(result="FAIL", detail=str(error)[-1200:])
-                failed += 1
-            line["seconds"] = round(time.monotonic() - started, 1)
-            print(json.dumps(line), flush=True)
-        if failed:
-            for log in (proof.root / "projects").glob("*/holder.log"):
-                sys.stderr.write("--- %s\n%s" % (log, log.read_text()[-3000:]))
+        return 1 if prove(proof, CHECKS, (prepared, first_start), options.only) else 0
     finally:
         for line in processes(str(proof.root)):
             os.kill(int(line.split()[0]), signal.SIGKILL)
         shutil.rmtree(folder, ignore_errors=True)
-    print(json.dumps({"checks": len(CHECKS), "failed": failed}))
-    return 1 if failed else 0
 
 
 if __name__ == "__main__":

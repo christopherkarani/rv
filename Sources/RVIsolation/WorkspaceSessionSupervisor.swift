@@ -291,14 +291,14 @@ final class WorkspaceSessionSupervisor: Sendable {
             mint: BoxMaskMint.forProject(directory.rawValue, configDirectory: reviewConfigDirectory))
         {
         case .failure(let refusal):
-            StderrWriter.write(Data(("rv stopped the box from starting: " + refusal.message + "\n").utf8))
+            HostNotice.tell("rv stopped the box from starting: " + refusal.message)
             // The refusal is the answer, whatever closing the unused box says.
             _ = boundary.discardAndRestore()
             releaseAdmission(owner: nil)
             return .failure(.apply(.resourceStagingFailed(refusal.message)))
         case .success(let manifest):
             masked = manifest
-            if let line = masked.summary { StderrWriter.write(Data((line + "\n").utf8)) }
+            if let line = masked.summary { HostNotice.tell(line) }
         }
         let id = WorkspaceSessionID()
         guard WorkspaceOwnerRegistry.adopt(resolved, owner: id.rawValue) else {
@@ -357,7 +357,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             }
         }
         boundary.wasRecorded()
-        if let notice = boundary.openingNotice { StderrWriter.write(Data((notice + "\n").utf8)) }
+        if let notice = boundary.openingNotice { HostNotice.tell(notice) }
         let supervisor = WorkspaceSessionSupervisor(
             id: id,
             original: directory,
@@ -510,6 +510,9 @@ final class WorkspaceSessionSupervisor: Sendable {
         WorkspaceOwnerRegistry.remove(path: original.rawValue, owner: id.rawValue)
         ownerLock.release()
     }
+
+    /// Once `close` returned: whether its host has nothing more to do.
+    var isOver: Bool { snapshot.phase == .closed || boundary.unlanded != .hostStays }
 
     var snapshot: RVWorkspaceSession {
         state.withLock { state in
@@ -1956,12 +1959,18 @@ final class WorkspaceSessionSupervisor: Sendable {
             _ = agentInstances.finishRuntime(child.live.session.id, reason: .cancelled)
             // Each runtime's own proxy stops with the claim (CON-2-4).
             child.egressProxy.stop()
+        }
+        // The commands in a box's VM end there first, and leave their work.
+        BoxVMEnding.end(configDirectory: boxConfigDirectory, project: original.rawValue)
+        for child in children where child.watchFinished == false {
             child.stop.request()
             _ = stopOwnedSession(leader: child.live.pid, reap: false)
         }
         guard waitForChildren(children, seconds: 45) else {
             return .failure(.childTeardownFailed)
         }
+        // A command its owner stepped away from had no run to bring its work.
+        BoxVMEnding.bringHome(configDirectory: boxConfigDirectory, project: original.rawValue, to: boundary)
         cancelLiveReview()
         secretBroker?.stop()
         if publish {
@@ -1971,6 +1980,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         switch restored {
         case .failure(let error):
             if let image = boundary.retainedRejectedImagePath {
+                if boundary.unlanded == .over { _ = recordClosed() }
                 return .failure(.publishRejected(
                     retainedImage: image,
                     reason: boundary.publishOutcome.operatorSummary
@@ -1978,9 +1988,15 @@ final class WorkspaceSessionSupervisor: Sendable {
             }
             return .failure(.cleanupFailed(error))
         case .success:
-            break
+            return recordClosed()
         }
+    }
+
+    /// Nothing of this workspace is left to do: says so in the log and lets
+    /// the project go.
+    private func recordClosed() -> Result<Void, WorkspaceSessionError> {
         state.withLock { $0.close.markClosed() }
+        BoxVMEnding.isOver(configDirectory: boxConfigDirectory, project: original.rawValue)
         let logged = lifecycleLog.append(
             WorkspaceLifecycleRecord(
                 kind: .closed,
@@ -2063,12 +2079,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         // A box VM session left its tree beside the VM's disks: it comes
         // into this workspace's box copy (never the real folder, so only
         // while that copy is still the one rv made).
-        if let boxConfigDirectory, boundary.remainsEstablished(),
-            let layout = BoxVMHomecoming.layout(configDirectory: boxConfigDirectory, workspace: original.rawValue),
-            let line = BoxVMHomecoming.bringHome(layout: layout, boxRoot: boundary.boxRoot)
-        {
-            StderrWriter.write(Data((line + "\n").utf8))
-        }
+        BoxVMEnding.bringHome(configDirectory: boxConfigDirectory, project: original.rawValue, to: boundary)
         let recorded = lifecycleLog.append(
             WorkspaceLifecycleRecord(
                 kind: .runtimeEnded,

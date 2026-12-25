@@ -28,7 +28,6 @@ enum BoxSeatText {
     }
 }
 
-#if os(macOS)
 enum BoxSeatFlow {
     /// Before a VM launch. A second agent in a project without git shares
     /// the first one's files, with no question (19 Dec 2026, box ending
@@ -63,12 +62,16 @@ enum BoxSeatFlow {
     /// Where your own repository is now: the saved tree while a box is
     /// mounted over the project (on the Mac), else the project itself.
     static func realRepository(project: String, home: HomeDirectory) -> String? {
+        #if os(Linux)
+        return project
+        #else
         let boxes = BoxRun.listings(home: home).filter { $0.project == project }
         guard let box = boxes.first else { return project }
         guard boxes.count == 1, box.state == .open,
             let source = BoxHomecomingSource.live(workspace: box.workspace), source.rootsMatch(boxRoot: source.boxRoot)
         else { return nil }
         return source.savedRoot
+        #endif
     }
 
     private static func gitExecutable() -> String? {
@@ -77,4 +80,3 @@ enum BoxSeatFlow {
         }
     }
 }
-#endif

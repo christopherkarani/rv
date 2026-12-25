@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVEgress
+import RVPolicy
 
 /// The guest operating system of a VM launch.
 public enum MicroVMGuest: String, Sendable, Equatable, Codable {
@@ -145,13 +146,17 @@ public enum MicroVMHelper {
         return stateRoot(home: home, guest: guest)
     }
 
-    /// Why this command can't have a VM here. On Linux only the agents of
-    /// rv's own image do.
+    /// Where rv keeps the box VM's kernel, images and disks: the folder a
+    /// host started from here uses. Nil when HOME can't be used.
+    package static func currentStateRoot() -> String? {
+        HomeDirectory.processConfigDirectory().map { stateRoot(configuration: $0.path, guest: .linux) }
+    }
+
+    /// Why this command can't have a VM here. On Linux a VM is always the
+    /// project's box, and that boots only rv's own image.
     static func refusal(isBoxSeat: Bool) -> IsolationApplyError? {
         #if os(Linux)
-        guard isBoxSeat else {
-            return .resourceStagingFailed("this command (on Linux a box runs only the agents in rv's image)")
-        }
+        guard isBoxSeat else { return .resourceStagingFailed("this image (on Linux a box boots only rv's own)") }
         #endif
         return nil
     }
@@ -333,15 +338,26 @@ func microVMSpawnCommand(
 /// project on a persistent disk, a persistent home and build disk, and the
 /// agent a seat in it. Any other image keeps the one-shot VM that shares
 /// the workspace. Nil unless the command is the image's own agent binary.
+/// Linux has no one-shot VM: there every command from the image has a seat,
+/// one that is no agent's as `boxCommandSeat`.
 func microVMBoxSeat(
     profile: MicroVMProfile, command: IsolatedCommand, image: BoxAgentImage = .current
 ) -> (id: BoxProjectID, agent: String)? {
     guard profile.options.guest == .linux, profile.options.image == image.reference,
-        let agent = image.agent(forHostExecutable: command.executable), agent.guestPath == command.executable,
         let id = BoxProjectIdentity.id(forCanonicalProject: profile.workspacePath)
     else { return nil }
-    return (id, agent.command)
+    if let agent = image.agent(forHostExecutable: command.executable), agent.guestPath == command.executable {
+        return (id, agent.command)
+    }
+    #if os(Linux)
+    return (id, boxCommandSeat)
+    #else
+    return nil
+    #endif
 }
+
+/// The seat of a command that is no agent.
+let boxCommandSeat = "shell"
 
 /// Must match `GuestEnvironment.forwardedPrefix` in `Packages/rv-microvm`.
 let microVMForwardedPrefix = "RV_GUEST_"

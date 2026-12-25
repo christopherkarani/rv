@@ -22,6 +22,16 @@ final class ProjectCopyBoundary: WorkspaceBoundary {
         var baseline: [String: ProjectBaseline]
         var outcome = WorkspacePublishOutcome.notRun
         var keptAt: String?
+
+        var unlanded: WorkspaceUnlanded {
+            guard copy == nil else { return .hostStays }
+            guard keptAt != nil else { return .leftToRecovery }
+            return switch outcome {
+            case .notRun, .rejected, .rolledBack: .over
+            // Some of it is in the project: a recovery has to look.
+            case .committed, .residual, .interrupted: .leftToRecovery
+            }
+        }
     }
 
     private struct Folder {
@@ -148,6 +158,8 @@ final class ProjectCopyBoundary: WorkspaceBoundary {
     var isReleased: Bool { held.withLock { $0.copy == nil } }
     var publishOutcome: WorkspacePublishOutcome { held.withLock { $0.outcome } }
     var retainedRejectedImagePath: String? { held.withLock { $0.keptAt } }
+
+    var unlanded: WorkspaceUnlanded { held.withLock { $0.unlanded } }
 
     /// What the project and the copy held when the box opened.
     var baseline: [String: ProjectBaseline] { held.withLock { $0.baseline } }

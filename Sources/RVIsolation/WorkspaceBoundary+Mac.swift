@@ -17,6 +17,7 @@ extension WorkspaceInodeBoundary: WorkspaceBoundary {
     /// The volume is where the project was.
     var boxRoot: String { workspacePath }
     var openingNotice: String? { nil }
+    var unlanded: WorkspaceUnlanded { .hostStays }
 
     func isWorkspaceFolder(device: UInt64, inode _: UInt64) -> Bool { device == volumeDeviceIdentifier }
 
