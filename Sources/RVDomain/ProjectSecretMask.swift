@@ -173,17 +173,27 @@ public enum ProjectSecretMask {
                 if let close = closingQuote(current, quote: quote) {
                     value += current[..<close]
                     let tail = String(current[current.index(after: close)...])
+                    let after = tail.first(where: { $0 != " " && $0 != "\t" })
+                    guard after == nil || after == "#" else { break }
                     guard isSecretName(name) || looksLikeKey(value), value.isEmpty == false,
                         let placeholder = mint(name, value, issuerPrefix(of: value))
                     else { return (line, 1) }
                     names.append(name)
                     return (head + String(quote) + placeholder + String(quote) + tail, consumed)
                 }
-                guard index + consumed < lines.count, consumed < 200 else { return (line, 1) }
+                guard index + consumed < lines.count, consumed < 200 else { break }
                 value += current + lines[index + consumed - 1].end
                 current = Substring(lines[index + consumed].text)
                 consumed += 1
             }
+            // The quote never closes, or closes in the middle of something
+            // (`"C:\dir\"`, `"a"b"`): the rest of this line is the value.
+            let open = String(rest.reversed().drop(while: { $0 == " " || $0 == "\t" }).reversed())
+            guard open.isEmpty == false, isSecretName(name) || looksLikeKey(open),
+                let placeholder = mint(name, open, issuerPrefix(of: open))
+            else { return (line, 1) }
+            names.append(name)
+            return (head + String(quote) + placeholder + String(rest.dropFirst(open.count)), 1)
         }
         // Unquoted: the value ends at ` #` (an inline comment) or the line end.
         var value = rest
@@ -250,7 +260,8 @@ public enum ProjectSecretMask {
 
     /// `machine host login me password secret`, the words apart by any
     /// whitespace: one line, tabs, or a line each. The word after `password`
-    /// is masked (a `"quoted one"` whole), whatever it is.
+    /// is masked (a `"quoted one"` whole), whatever it is, and so is a login
+    /// name that is itself a key (`login ghp_… password x-oauth-basic`).
     static func netrcPasswords(_ text: String, mint: Mint, names: inout [String]) -> String {
         var out = ""
         var rest = Substring(text)
@@ -265,7 +276,14 @@ public enum ProjectSecretMask {
             guard word.isEmpty == false else { break }
             let isUserName = ["machine", "login", "account"].contains(beforePrevious) && word.lowercased() == "password"
             guard previous == "password", isUserName == false else {
-                out += word
+                if previous == "login", looksLikeKey(String(word)),
+                    let placeholder = mint("login", String(word), issuerPrefix(of: String(word)))
+                {
+                    names.append("netrc login")
+                    out += placeholder
+                } else {
+                    out += word
+                }
                 rest = rest[word.endIndex...]
                 (beforePrevious, previous) = (previous, word.lowercased())
                 continue

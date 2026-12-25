@@ -152,7 +152,7 @@ enum BoxCopySecretMask {
         var files: [(path: String, text: String)] = []
         for path in candidates(listed) {
             guard let data = read(path, in: root.path, limit: maximumBytes),
-                let text = String(data: data, encoding: .utf8)
+                let text = text(of: data)
             else { return .failure(.unreadable(path)) }
             files.append((path, text))
         }
@@ -182,9 +182,9 @@ enum BoxCopySecretMask {
             guard let kind = ProjectSecretMask.kind(ofPath: path),
                 let boxData = read(path, in: boxRoot, limit: maximumBytes),
                 SecretPlaceholder.occurrences(in: Array(boxData)).isEmpty == false,
-                let boxText = String(data: boxData, encoding: .utf8),
+                let boxText = text(of: boxData),
                 let savedData = read(path, in: savedRoot, limit: maximumBytes),
-                let savedText = String(data: savedData, encoding: .utf8)
+                let savedText = text(of: savedData)
             else { continue }
             let restored = restore(boxText: boxText, savedText: savedText, kind: kind)
             if restored != boxText, rewrite(path, in: boxRoot, text: restored) == false { return false }
@@ -198,12 +198,16 @@ enum BoxCopySecretMask {
         guard let kind = ProjectSecretMask.kind(ofPath: relative),
             let boxData = BoxFileRead.contents(boxPath, limit: maximumFileBytes),
             SecretPlaceholder.occurrences(in: Array(boxData)).isEmpty == false,
-            let boxText = String(data: boxData, encoding: .utf8),
+            let boxText = text(of: boxData),
             let savedData = BoxFileRead.contents(savedPath, limit: maximumFileBytes),
-            let savedText = String(data: savedData, encoding: .utf8)
+            let savedText = text(of: savedData)
         else { return false }
-        return restore(boxText: boxText, savedText: savedText, kind: kind) == savedText
+        return restore(boxText: boxText, savedText: savedText, kind: kind).utf8.elementsEqual(savedText.utf8)
     }
+
+    /// `data` as UTF-8 text, byte for byte. `String(data:encoding:)` would
+    /// drop a leading byte-order mark, and the file would come home without it.
+    static func text(of data: Data) -> String? { String(validating: data, as: UTF8.self) }
 
     /// Regular files under `root`, as relative paths: never through a
     /// link, every folder but `.git` ones (a `.env` is read wherever it
@@ -299,12 +303,16 @@ enum BoxCopySecretMask {
     /// agent changed (no placeholder left) is kept as the agent wrote it.
     static func restore(boxText: String, savedText: String, kind: ProjectSecretMask.FileKind) -> String {
         var saved: [String: [String]] = [:]
+        var tokens: Set<String> = []
         _ = ProjectSecretMask.mask(savedText, kind: kind) { name, value, _ in
             saved[name, default: []].append(value)
+            if name == "url token" { tokens.insert(value) }
             return nil
         }
         var used: [String: Int] = [:]
         let keyed = ProjectSecretMask.mask(boxText, kind: kind) { name, value, _ in
+            // By order alone, a line the agent removed would send one site's token to another.
+            if name == "url token" { return nil }
             let index = used[name, default: 0]
             used[name] = index + 1
             guard SecretPlaceholder.occurrences(in: Array(value.utf8)).isEmpty == false,
@@ -312,7 +320,56 @@ enum BoxCopySecretMask {
             else { return nil }
             return values[index]
         }.text
-        return restoreURLPasswords(keyed, savedText: savedText)
+        return restoreURLPasswords(restoreURLTokens(keyed, savedText: savedText, tokens: tokens), savedText: savedText)
+    }
+
+    /// Tokens in a URL's user part (`https://TOKEN@host/path`), matched by
+    /// what follows the `@`, else (the agent changed the path) by the host.
+    static func restoreURLTokens(_ boxText: String, savedText: String, tokens: Set<String>) -> String {
+        guard tokens.isEmpty == false else { return boxText }
+        var byTarget: [String: [String]] = [:]
+        var byHost: [String: [String]] = [:]
+        _ = rewriteURLUsers(savedText) { host, target, user in
+            guard tokens.contains(user) else { return nil }
+            byTarget[target, default: []].append(user)
+            byHost[host, default: []].append(user)
+            return nil
+        }
+        var used: [String: Int] = [:]
+        return rewriteURLUsers(boxText) { host, target, user in
+            guard SecretPlaceholder.occurrences(in: Array(user.utf8)).isEmpty == false,
+                let values = byTarget[target] ?? byHost[host]
+            else { return nil }
+            let index = used[target, default: 0]
+            used[target] = index + 1
+            return values[min(index, values.count - 1)]
+        }
+    }
+
+    /// `text` with each URL's user part replaced by what `replace` returns
+    /// for its host, everything after the `@`, and the user (nil keeps it).
+    private static func rewriteURLUsers(_ text: String, _ replace: (String, String, String) -> String?) -> String {
+        var out = ""
+        var rest = Substring(text)
+        while let scheme = rest.range(of: "://") {
+            out += rest[..<scheme.upperBound]
+            rest = rest[scheme.upperBound...]
+            let authority = rest[..<authorityEnd(rest)]
+            guard let at = authority.lastIndex(of: "@") else { continue }
+            let user = authority[..<(authority[..<at].firstIndex(of: ":") ?? at)]
+            let after = rest[rest.index(after: at)...]
+            let target = after.prefix(while: { $0.isWhitespace == false && $0 != "\"" && $0 != "'" })
+            let host = authority[authority.index(after: at)...].lowercased()
+            guard let replacement = replace(host, String(target), String(user)) else { continue }
+            out += replacement
+            rest = rest[user.endIndex...]
+        }
+        return out + rest
+    }
+
+    /// Where a URL's authority ends, as `ProjectSecretMask` ends it.
+    private static func authorityEnd(_ rest: Substring) -> Substring.Index {
+        rest.firstIndex(where: { $0.isNewline || "/?# \t\"'".contains($0) }) ?? rest.endIndex
     }
 
     /// URL passwords (`scheme://user:PASSWORD@host`) the mask replaced: the
@@ -344,8 +401,7 @@ enum BoxCopySecretMask {
         while let scheme = rest.range(of: "://") {
             out += rest[..<scheme.upperBound]
             rest = rest[scheme.upperBound...]
-            let end = rest.firstIndex(where: { $0.isNewline || "/?# \t\"'".contains($0) }) ?? rest.endIndex
-            let authority = rest[..<end]
+            let authority = rest[..<authorityEnd(rest)]
             guard let at = authority.lastIndex(of: "@"), let colon = authority[..<at].firstIndex(of: ":") else { continue }
             let password = String(authority[authority.index(after: colon)..<at])
             let key = String(authority[..<colon]) + String(authority[at...])

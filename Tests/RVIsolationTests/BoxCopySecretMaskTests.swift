@@ -120,6 +120,8 @@ struct BoxCopySecretMaskTests {
             + "url = https://0123456789abcdef0123456789abcdef01234567:x-oauth-basic@github.com/o/r\n"
             + "url = https://ghp_zyxwvutsrqponmlkjihg0123456789:pw3@github.com/o/r\n", .urlsOnly),
         ("machine h\n\tlogin me\n\tpassword \"hunter 2\"\nmachine i password\nhunter3\n", .netrc),
+        ("machine h login ghp_abcdefghijklmnopqrst0123456789 password x-oauth-basic\r\n", .netrc),
+        ("A_KEY=\"hunter1 \r\nB_KEY=\"C:\\hunter2\\\"\nC_KEY='a\r\nb'\nD_KEY='it's'\n", .dotenv),
     ])
     func homecomingRestoresEveryLayout(text: String, kind: ProjectSecretMask.FileKind) {
         let path = [.dotenv: ".env", .urlsOnly: ".git/config", .netrc: ".netrc"][kind] ?? ""
@@ -127,6 +129,33 @@ struct BoxCopySecretMaskTests {
         #expect(manifest.swaps.isEmpty == false)
         for swap in manifest.swaps { #expect(files[0].text.contains(swap.value) == false || swap.value == "x-oauth-basic") }
         #expect(BoxCopySecretMask.restore(boxText: files[0].text, savedText: text, kind: kind) == text)
+    }
+
+    /// The tree comes back byte for byte, a byte-order mark included, and a
+    /// line the agent removed never sends one site's token to another.
+    @Test func homecomingKeepsBytesAndMatchesTokensToTheirSite() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("rv-bytes-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let saved = base.appendingPathComponent("saved"), box = base.appendingPathComponent("box")
+        let bytes = Data([0xEF, 0xBB, 0xBF]) + Data("A_KEY=hunter1\r\nB=2\n\rC_KEY='x\ny'".utf8)
+        for root in [saved, box] {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try bytes.write(to: root.appendingPathComponent(".env"))
+        }
+        _ = try BoxCopySecretMask.maskTree(root: box, mint: BoxMaskMint.standard).get()
+        let boxed = try Data(contentsOf: box.appendingPathComponent(".env"))
+        #expect(boxed != bytes && boxed.starts(with: [0xEF, 0xBB, 0xBF]))
+        #expect(BoxCopySecretMask.unmaskTree(boxRoot: box.path, savedRoot: saved.path))
+        #expect(try Data(contentsOf: box.appendingPathComponent(".env")) == bytes)
+
+        let hub = "https://ghp_abcdefghijklmnopqrst0123456789@github.com\n"
+        let lab = "https://glpat-abcdefghijklmnopqrst0123456789@gitlab.com\n"
+        let masked = BoxCopySecretMask.mask(files: [(".git-credentials", hub + lab)], mint: BoxMaskMint.standard).files[0].text
+        let kept = String(masked.split(separator: "\n")[1]) + "\n"
+        #expect(BoxCopySecretMask.restore(boxText: kept, savedText: hub + lab, kind: .urlsOnly) == lab)
+        let moved = kept.replacingOccurrences(of: "gitlab.com", with: "gitlab.com/o/r")
+        #expect(BoxCopySecretMask.restore(boxText: moved, savedText: hub + lab, kind: .urlsOnly)
+            == lab.replacingOccurrences(of: "gitlab.com", with: "gitlab.com/o/r"))
     }
 
     /// The real value is with the gateway: a request carrying the placeholder

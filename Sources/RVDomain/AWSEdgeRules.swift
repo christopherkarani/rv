@@ -10,13 +10,16 @@ public struct AWSEdgeCall: Hashable, Sendable {
     /// Raw query string, without `?`.
     public var query: String
     /// `X-Amz-Target`, for JSON-protocol services: `DynamoDB_20120810.DeleteTable`.
+    /// A header sent twice is joined by a comma, here and in `contentType`.
     public var target: String?
     public var contentType: String?
     public var body: [UInt8]
+    /// The body is compressed, so rv can't read an `Action` in it.
+    public var isBodyEncoded: Bool
 
     public init(
         service: String, method: String, path: String, query: String = "", target: String? = nil,
-        contentType: String? = nil, body: [UInt8] = []
+        contentType: String? = nil, body: [UInt8] = [], isBodyEncoded: Bool = false
     ) {
         self.service = service.lowercased()
         self.method = method.uppercased()
@@ -25,6 +28,7 @@ public struct AWSEdgeCall: Hashable, Sendable {
         self.target = target
         self.contentType = contentType
         self.body = body
+        self.isBodyEncoded = isBodyEncoded
     }
 
     /// What the call says its operation is.
@@ -35,12 +39,12 @@ public struct AWSEdgeCall: Hashable, Sendable {
         case named(String)
         /// More than one name (the header, the query and the body
         /// disagree, or one of them repeats `Action`), a parameter name
-        /// rv can't decode, or a form body too large to read: rv can't tell
-        /// which one the service runs.
+        /// rv can't decode, or a form body too large or compressed: rv can't
+        /// tell which one the service runs.
         case ambiguous([String])
     }
 
-    /// Query-protocol services read only `Action=` and ignore `X-Amz-Target`.
+    /// Query-protocol services read `Action=`.
     static let queryProtocolServices: Set<String> = [
         "ec2", "iam", "sts", "sns", "rds", "neptune", "docdb", "autoscaling", "elasticloadbalancing",
         "cloudformation", "elasticache", "redshift", "ses", "email", "monitoring", "elasticbeanstalk", "sdb",
@@ -55,29 +59,38 @@ public struct AWSEdgeCall: Hashable, Sendable {
     /// A REST service ignores a stray `Action=` or `X-Amz-Target`, so there
     /// a read's name must not cover for the method and path.
     var isOperationNamed: Bool {
-        if Self.queryProtocolServices.contains(service) || service == "sqs" { return true }
-        return method == "POST" && (path.isEmpty || path == "/") && service.hasPrefix("s3") == false
-            && Self.namelessServices.contains(service) == false
+        // SQS takes `Action=` at a queue's own path.
+        if service == "sqs" { return true }
+        guard path.isEmpty || path == "/" else { return false }
+        if Self.queryProtocolServices.contains(service) { return true }
+        return method == "POST" && service.hasPrefix("s3") == false && Self.namelessServices.contains(service) == false
     }
 
     static let maximumFormBytes = 1024 * 1024
     static let unreadableName = "(unreadable parameter name)"
 
     /// Every place the call names an operation: `X-Amz-Target` (JSON
-    /// protocols; ignored for query-protocol services, as they do), and
-    /// each `Action=` in the query or a form body. One distinct name is
-    /// the operation; more than one is ambiguous, so the rules ask.
+    /// protocols), and each `Action=` in the query or a form body. One
+    /// distinct name is the operation; more than one is ambiguous, so the
+    /// rules ask. For a query-protocol service the header names nothing by
+    /// itself, but it may still disagree: some (CloudWatch) also speak JSON.
     public var actionReading: ActionReading {
-        var names: [String] = []
-        if let target, Self.queryProtocolServices.contains(service) == false, let dot = target.lastIndex(of: ".") {
-            let name = target[target.index(after: dot)...]
-            if name.isEmpty == false { names.append(String(name)) }
+        let targets = (target ?? "").split(separator: ",").compactMap { target in
+            target.contains(".") ? target.split(separator: ".").last.map { $0.trimmingCharacters(in: .whitespaces) } : nil
         }
+        let isQueryProtocol = Self.queryProtocolServices.contains(service)
+        var names = isQueryProtocol ? [] : targets
         names += Self.formValues("Action", in: query)
-        if contentType?.lowercased().hasPrefix("application/x-www-form-urlencoded") == true {
-            guard body.count <= Self.maximumFormBytes else { return .ambiguous(names + ["(unread form body)"]) }
+        // A query-protocol service reads a form whatever its type says.
+        if body.isEmpty == false,
+            isQueryProtocol || contentType?.lowercased().contains("application/x-www-form-urlencoded") == true
+        {
+            guard isBodyEncoded == false, body.count <= Self.maximumFormBytes else {
+                return .ambiguous(names + ["(unread form body)"])
+            }
             names += Self.formValues("Action", in: String(decoding: body, as: UTF8.self))
         }
+        if isQueryProtocol, names.isEmpty == false { names += targets }
         var distinct: [String] = []
         for name in names where distinct.contains(name) == false { distinct.append(name) }
         switch distinct.count {
@@ -189,8 +202,12 @@ public enum AWSEdgeRules {
             return isUnnamed && (call.path.isEmpty || call.path == "/") && call.query.isEmpty == false ? .write : .read
         }
         if call.method == "POST", readPostServices.contains(call.service) { return .read }
-        // S3 SELECT is a read sent as POST `?select&select-type=2`.
-        if call.service == "s3", call.method == "POST", call.query.split(separator: "&").contains("select") {
+        // S3 SELECT is a read sent as POST `?select&select-type=2`. Any other
+        // parameter (`delete`) may make it another call.
+        let parameters = call.query.split(separator: "&")
+        if call.service == "s3", call.method == "POST", parameters.contains(where: { $0 == "select" || $0 == "select=" }),
+            parameters.allSatisfy({ ["select", "select=", "select-type=2", "x-id=SelectObjectContent"].contains($0) })
+        {
             return .read
         }
         return .write
