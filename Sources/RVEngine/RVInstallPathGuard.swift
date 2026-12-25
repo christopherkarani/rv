@@ -214,8 +214,9 @@ private func isDestructive(_ command: LaunchedCommand) -> Bool {
         let acts = args.contains { findActions.contains(foldedWord($0)) }
         return (acts && SecretPathGuard.findOnlyLists(Array(args)) == false) || hasDynamic()
     case "tar":
-        // Extraction (`-x`) overwrites; create/list do not.
-        return args.contains { arg in
+        // Extraction overwrites, with or without a dash (`tar xf`), and
+        // `--remove-files` deletes; create/list do not.
+        return tarChangesNamedFiles(Array(args)) || args.contains { arg in
             let f = foldedWord(arg)
             return f == "--extract" || (f.hasPrefix("-") && f.hasPrefix("--") == false && f.contains("x"))
         } || hasDynamic()

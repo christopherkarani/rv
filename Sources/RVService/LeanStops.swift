@@ -135,6 +135,8 @@ enum LeanStops {
         case .outOfRepoWrite?, .unresolvedPath?:
             if let action = result.analysis.filesystemAction,
                takesFromHome(action, command: command, cwd: cwd, home: home) { return false }
+            if let action = result.analysis.filesystemAction, case .delete = action,
+               packsAndDeletes(command), cleansTemporary(action, cwd: cwd) == false { return false }
             // Outside the repository a write or delete stops only on a
             // kept place (`HostStopList.isKeptPlace`): `/`, home or above,
             // home's dotfiles, system folders. A compound segment carries
@@ -144,6 +146,15 @@ enum LeanStops {
         default:
             return false
         }
+    }
+
+    /// `tar … --remove-f`: tar takes any clear start of `--remove-files`,
+    /// and the pack's rule reads only the whole word. Out of the repository
+    /// and the temp folders it stops as the whole word does.
+    private static func packsAndDeletes(_ command: String) -> Bool {
+        let words = ShellPipeline.tokenize(command).map(\.lexeme)
+        return words.contains { ["tar", "gtar", "bsdtar"].contains(PathText.lastComponent($0)) }
+            && words.contains { $0.hasPrefix("--rem") && "--remove-files".hasPrefix($0) }
     }
 
     /// A move that takes a file or folder of home's somewhere else than
