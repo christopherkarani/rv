@@ -582,7 +582,7 @@ public struct GatedEvaluate: Sendable {
         }
         // Doctor's proof call stays guarding under `rv observe on` (bound here).
         let proofCall = HookProofGate.quiet
-        let (screened, safety, guardMode, offloaded, observesAll, copies) = await JudgeOffload.run { [self] in
+        let (screened, safety, guardMode, offloaded, observesAll, copies) = await JudgeOffload.runEvaluation { [self] in
             let gathered = HookTiming.measure(.inputs) { inputs() }
             var written = request.literalsResolved(home)
             if case .hook(let agent) = host {

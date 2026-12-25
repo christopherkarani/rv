@@ -240,7 +240,9 @@ private func readsExactly(_ inner: String) -> Bool {
 /// are emitted as extra segments (they execute). Step 8B §24: a benign
 /// prefix must not hide a risky later segment.
 func splitSegments(_ text: String) -> [String] {
-    expandSegment(text, depth: 0, numbers: numericShellNames(text))
+    DerivationMemo.remember(\.segments, ExactText(text)) {
+        expandSegment(text, depth: 0, numbers: numericShellNames(text))
+    }
 }
 
 /// Tokenizes for the filesystem parsers, splitting mid-word redirect

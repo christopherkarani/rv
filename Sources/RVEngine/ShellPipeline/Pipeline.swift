@@ -544,6 +544,13 @@ extension ShellPipeline {
 
     /// Derives the matching bundle for raw input in one pass.
     static func deriveMatching(_ input: String, revealSearchOperands: Bool = false) -> MatchingDerivation {
+        let question = ViewQuestion(input: ExactText(input), revealSearchOperands: revealSearchOperands)
+        return DerivationMemo.remember(\.views, question) {
+            derivingMatching(input, revealSearchOperands: revealSearchOperands)
+        }
+    }
+
+    private static func derivingMatching(_ input: String, revealSearchOperands: Bool) -> MatchingDerivation {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.isEmpty == false else {
             return MatchingDerivation(view: MatchingView(""), masked: [], prefix: [], assignmentValues: [])

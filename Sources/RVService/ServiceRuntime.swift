@@ -846,7 +846,7 @@ public actor ServiceRuntime {
         let home = configHome
         // Off the actor: the judge path blocks (load wait, inference).
         let reply = EvaluateReply(result: await JudgeOffload.$judgeBudget.withValue(JudgeOffload.nonHookBudget) {
-            await JudgeOffload.run {
+            await JudgeOffload.runEvaluation {
                 gated.evaluateAgent(request, cwd: params.cwd, home: home)
             }
         })

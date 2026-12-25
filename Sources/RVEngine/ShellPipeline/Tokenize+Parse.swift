@@ -20,6 +20,10 @@ import RVDomain
 /// Heredoc bodies and comments are not words; their text splits at blanks.
 extension ShellPipeline {
     public static func tokenize(_ input: String) -> [Token] {
+        DerivationMemo.remember(\.tokens, ExactText(input)) { tokenizing(input) }
+    }
+
+    private static func tokenizing(_ input: String) -> [Token] {
         let bytes = Array(input.utf8)
         guard bytes.isEmpty == false else { return [] }
         var inWord = [Bool](repeating: false, count: bytes.count)
