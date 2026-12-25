@@ -40,6 +40,10 @@ enum BoxVMHomecoming {
         /// Whole seconds (what a GNU tar header keeps).
         var mtime: Int64
         var target: String?
+        /// The file's SHA-256, kept where size and mtime can't tell an edit:
+        /// one of the same length within the same second
+        /// (``BoxVMHomecoming/recentSeconds``).
+        var digest: String?
 
         /// Folders change mtime whenever a name inside them does: only
         /// their kind and mode count.
@@ -112,13 +116,17 @@ enum BoxVMHomecoming {
     static let maximumPackedRefsBytes: UInt64 = 64 << 20
 
     /// `members` against `baseline`: names that differ from it are written,
-    /// names it has that the archive lacks are removed.
-    static func plan(_ members: [Member], baseline: [String: Stamp]?) -> Plan {
+    /// names it has that the archive lacks are removed. `sameContent` says
+    /// whether a file's bytes in the archive have the digest its record has.
+    static func plan(
+        _ members: [Member], baseline: [String: Stamp]?, sameContent: (Member, String) -> Bool = { _, _ in true }
+    ) -> Plan {
         var plan = Plan()
         var present = Set<String>()
         for member in members where isExcluded(member.path) == false {
             present.insert(member.path)
-            if let before = baseline?[member.path], before.matches(member.stamp) { continue }
+            if let before = baseline?[member.path], before.matches(member.stamp),
+                before.digest.map({ sameContent(member, $0) }) ?? true { continue }
             plan.writes.append(member)
         }
         if let baseline {
@@ -216,7 +224,7 @@ enum BoxVMHomecoming {
         }
     }
 
-    private static func readBlock(_ descriptor: Int32, at offset: UInt64, count: Int) -> [UInt8]? {
+    static func readBlock(_ descriptor: Int32, at offset: UInt64, count: Int) -> [UInt8]? {
         var buffer = [UInt8](repeating: 0, count: count)
         var done = 0
         while done < count {
@@ -291,6 +299,7 @@ enum BoxVMHomecoming {
     /// holds (the guest copies with mode and mtime kept). Never through a
     /// link; nil when a folder can't be listed or the tree is too large.
     static func stamps(of root: String) -> [String: Stamp]? {
+        let recent = Int64(Date().timeIntervalSince1970) - recentSeconds
         var found: [String: Stamp] = [:]
         var pending = [""]
         while let relative = pending.popLast() {
@@ -298,7 +307,8 @@ enum BoxVMHomecoming {
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { return nil }
             for name in names {
                 let child = relative.isEmpty ? name : relative + "/" + name
-                guard isExcluded(child) == false, let stamp = stamp(at: root + "/" + child) else { continue }
+                guard isExcluded(child) == false, var stamp = stamp(at: root + "/" + child) else { continue }
+                if stamp.kind == .file, stamp.mtime >= recent { stamp.digest = digest(ofFile: root + "/" + child) }
                 found[child] = stamp
                 guard found.count <= BoxHomecomingScan.maxEntries else { return nil }
                 if stamp.kind == .directory { pending.append(child) }
@@ -434,7 +444,7 @@ enum BoxVMHomecoming {
         case .failure(let failure): return .failure(failure)
         case .success(let read): members = read
         }
-        let plan = plan(members, baseline: baseline)
+        let plan = plan(members, baseline: baseline) { digest(of: $0, archive: fd) == $1 }
         for member in plan.writes {
             guard place(member, archive: fd, boxRoot: boxRoot) else { return .failure(.notWritten(member.path)) }
         }
@@ -442,7 +452,15 @@ enum BoxVMHomecoming {
             guard removeTree(path, boxRoot: boxRoot) else { return .failure(.notWritten(path)) }
         }
         var next: [String: Stamp] = [:]
-        for member in members where isExcluded(member.path) == false { next[member.path] = member.stamp }
+        for member in members where isExcluded(member.path) == false {
+            next[member.path] = member.stamp
+            if member.stamp.kind == .file { next[member.path]?.digest = baseline?[member.path]?.digest }
+        }
+        // The agent wrote these since the last record and may be at them
+        // still: the next edit can fall in the same second.
+        for member in plan.writes where member.stamp.kind == .file {
+            next[member.path]?.digest = digest(of: member, archive: fd)
+        }
         return .success((plan, next))
     }
 
