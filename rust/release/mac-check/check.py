@@ -95,13 +95,15 @@ class Rv:
 
     def read(self, seconds):
         ready, _, _ = select.select([self.top], [], [], seconds)
+        new = b""
         if ready:
             new = os.read(self.top, 65536)
             # Agents ask what the terminal is, and wait for the answer.
             if b"\x1b[c" in new or b"\x1b[>0q" in new:
                 self.type(b"\x1b[?62;c")
             self.raw += new
-        return bool(ready)
+        # On a Mac it stays ready, with nothing to read, once its program ended.
+        return bool(new)
 
     def sees(self, pattern, seconds):
         """When the terminal first showed this, or None."""
@@ -473,7 +475,7 @@ def the_terminal(world):
     modes = {mode: way for mode, way in re.findall(rb"\x1b\[\?(\d+)([hl])", agent.raw)}
     # 1047 leaves the other screen as 1049 does, and lets the cursor stay.
     is_reset = all(modes.get(mode) == b"l" for mode in (b"1047", b"1000", b"1006", b"2004"))
-    told(is_reset and modes.get(b"25") == b"h" and termios.tcgetattr(agent.bottom) == agent.before,
+    told(is_reset and modes.get(b"25") == b"h" and termios.tcgetattr(agent.top) == agent.before,
          "the terminal is as it was", None)
 
 
