@@ -197,7 +197,10 @@ fn what_is_wrong_is_said_plainly() {
     let mut broken = world.program("broken", &["broken", "${ACME_KEY}"]);
     broken.own = vec!["ACME_KEY".into()];
     world.vault().keep_own("broken", &broken.how, "ACME_KEY", &Value::new(VALUE.into())).unwrap();
-    let Trouble::Stopped(Some(said)) = look(&broken) else { panic!() };
+    let said = match look(&broken) {
+        Trouble::Stopped(Some(said)) => said,
+        other => panic!("{other:?}"),
+    };
     assert!(said.starts_with("Error: ACME_KEY acme_live_") && !said.contains(VALUE), "{said}");
 
     let mut no_key = world.program("acme", &[]);
@@ -207,6 +210,20 @@ fn what_is_wrong_is_said_plainly() {
     assert_eq!(look(&closed), Trouble::Unreachable("127.0.0.1:9".into()));
     let open = world.address("open", "http://acme.test/mcp");
     assert!(look(&open).to_string().contains("everybody on the way"));
+}
+
+/// Some programs run on when nobody talks to them any more, and `npx` starts
+/// another program that does the work.
+#[test]
+fn no_program_is_left_behind() {
+    let world = World::new();
+    let mut server = world.program("stays", &[]);
+    if let rv_mcp::How::Program { program, arguments, .. } = &mut server.how {
+        *arguments = vec!["-c".into(), format!("'{program}' stays; true")];
+        *program = "/bin/sh".into();
+    }
+    rv_mcp::look(&server, &world.around()).unwrap();
+    assert_eq!(world.running(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

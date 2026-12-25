@@ -41,12 +41,13 @@ const MARKS: [(&str, &str); 9] = [
     ("HERMES_SESSION_ID", "hermes"),
 ];
 
-/// Asks a yes or no question. Anything but `y` or `yes` is no.
+/// Makes sure of it without a question, for a command that a person's own
+/// words say all about.
 ///
 /// # Errors
 ///
 /// When no person can be asked: no terminal, or an agent started this.
-pub(crate) fn agrees(question: &str) -> Result<bool> {
+pub(crate) fn is_here() -> Result<()> {
     let refuse = |why: &str| Err(Error::NotHere(why.to_owned()));
     if let Some(agent) = agent_above() {
         return refuse(&format!(
@@ -54,10 +55,20 @@ pub(crate) fn agrees(question: &str) -> Result<bool> {
              Run it yourself, in another terminal."
         ));
     }
-    let mut output = std::io::stdout();
-    if !std::io::stdin().is_terminal() || !output.is_terminal() {
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return refuse("Only a person can do this. Run it yourself, in a terminal.");
     }
+    Ok(())
+}
+
+/// Asks a yes or no question. Anything but `y` or `yes` is no.
+///
+/// # Errors
+///
+/// As [`is_here`].
+pub(crate) fn agrees(question: &str) -> Result<bool> {
+    is_here()?;
+    let mut output = std::io::stdout();
     let asked = write!(output, "{question} (y/N) ").and_then(|()| output.flush());
     let mut answer = String::new();
     let read = asked.and_then(|()| std::io::stdin().lock().read_line(&mut answer));

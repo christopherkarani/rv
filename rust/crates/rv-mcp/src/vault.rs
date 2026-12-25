@@ -17,8 +17,9 @@ use rmcp::transport::auth::{
 };
 use rv_core::{Error, Paths, Result};
 use rv_keys::store::{self, Store};
-use rv_keys::{KeyKind, Loan, Value};
+use rv_keys::{Key, KeyKind, Loan, Site, Value, known};
 
+use crate::servers::Before;
 use crate::{How, Server, files};
 
 /// Opens the store when something is needed from it, and not before: many
@@ -75,6 +76,108 @@ impl Vault {
         let store: Arc<dyn Store> = opens(&self.keys)?.into();
         *open = Some(Arc::clone(&store));
         Ok(store)
+    }
+
+    /// Keeps the values a server came with or was given, and writes down in
+    /// `server` what it uses. A program gets a key of a service that rv knows
+    /// as a stand-in, so that one goes to `rv keys`, and is among those that
+    /// come back. Everything else is for this server alone.
+    ///
+    /// # Errors
+    ///
+    /// When the store refuses.
+    pub fn keep(&self, server: &mut Server, values: &[(String, Value)]) -> Result<Vec<Key>> {
+        let mut new = Vec::new();
+        if values.is_empty() {
+            return Ok(new);
+        }
+        rv_keys::keep_memory_private();
+        let store = self.store()?;
+        let known = store::known(&self.keys)?;
+        let is_program = server.how.url().is_none();
+        for (variable, value) in values {
+            let service = known::service(variable).filter(|_| {
+                is_program
+                    && known::check_name(variable).is_ok()
+                    && known::kind(variable) == KeyKind::Sent
+            });
+            let there = known.iter().chain(&new).find(|key| key.name == *variable);
+            let is_kept = match (service, there) {
+                // One by that name with another value is not this one.
+                (Some(_), Some(key)) => store::lend(&*store, key)
+                    .is_ok_and(|loan| loan.value.expose() == value.expose()),
+                (Some(service), None) => {
+                    let sites = service.hosts.iter().map(|host| Site::new(host)).collect();
+                    let key = Key { name: variable.clone(), sites, kind: KeyKind::Sent };
+                    // One that has no stand-in is given as it is.
+                    let is_kept = store::add(&self.keys, &*store, &key, value).is_ok();
+                    if is_kept {
+                        new.push(key);
+                    }
+                    is_kept
+                }
+                (None, _) => false,
+            };
+            let names = if is_kept { &mut server.keys } else { &mut server.own };
+            if !names.contains(variable) {
+                names.push(variable.clone());
+            }
+            if !is_kept {
+                self.keep_own(&server.name, &server.how, variable, value)?;
+            }
+        }
+        Ok(new)
+    }
+
+    /// Takes keys out of `rv keys` again that a server brought and that
+    /// nothing uses, because it was not added after all.
+    ///
+    /// # Errors
+    ///
+    /// When the store refuses.
+    pub fn take_back(&self, keys: &[Key]) -> Result<()> {
+        for key in keys {
+            store::forget(&self.keys, &*self.store()?, &key.name)?;
+        }
+        Ok(())
+    }
+
+    /// The key by this name, if rv has it.
+    ///
+    /// # Errors
+    ///
+    /// When the list of keys cannot be read.
+    pub fn key(&self, name: &str) -> Result<Option<Key>> {
+        Ok(store::known(&self.keys)?.into_iter().find(|key| key.name == name))
+    }
+
+    /// Its value, for a server that the person gives it to.
+    ///
+    /// # Errors
+    ///
+    /// When the store refuses.
+    pub fn value(&self, key: &Key) -> Result<Value> {
+        Ok(store::lend(&*self.store()?, key)?.value)
+    }
+
+    /// What apps had in their own lists before rv had this server, as it was.
+    ///
+    /// # Errors
+    ///
+    /// When a value that belongs into it cannot be read.
+    pub fn before(&self, server: &Server) -> Result<Vec<Before>> {
+        if server.before.is_empty() {
+            return Ok(Vec::new());
+        }
+        let lent = self.lend(server)?;
+        let own = lent.own.into_iter();
+        let keys = lent.keys.into_iter().map(|loan| (loan.key.name, loan.value));
+        let values: Vec<_> = own.chain(keys).collect();
+        let fill = |before: &Before| Before {
+            entry: crate::copied::fill(&before.entry, &values),
+            ..before.clone()
+        };
+        Ok(server.before.iter().map(fill).collect())
     }
 
     /// Keeps a value for one server alone.
@@ -182,7 +285,7 @@ impl Lent {
     /// The values as loans, to find them in what a server sends back.
     pub(crate) fn hidden(&self) -> Vec<Loan> {
         let own = self.own.iter().filter_map(|(name, value)| {
-            let key = rv_keys::Key { name: name.clone(), sites: Vec::new(), kind: KeyKind::Sent };
+            let key = Key { name: name.clone(), sites: Vec::new(), kind: KeyKind::Sent };
             // One too short for a stand-in is too short to look for.
             Loan::new(key, value.clone()).ok()
         });
@@ -274,7 +377,8 @@ fn lock_file(folder: &Path, server: &str) -> PathBuf {
 pub(crate) mod tests {
     use std::collections::HashMap;
 
-    use rv_keys::{Key, Site};
+    use rv_core::App;
+    use serde_json::json;
 
     use super::*;
 
@@ -358,6 +462,60 @@ pub(crate) mod tests {
         store::add(&vault.keys, &*store, &key("mcp.acme.test"), &Value::new(VALUE.into())).unwrap();
         let lent = vault.lend(&server).unwrap();
         assert_eq!(lent.for_site(&server).unwrap()["ACME_KEY"].expose(), VALUE);
+    }
+
+    #[test]
+    fn a_known_services_key_becomes_a_stand_in_and_the_rest_stays_its_own() {
+        let home = tempfile::tempdir().unwrap();
+        let (vault, store) = vault(home.path());
+        let stripe = "sk_live_51H8abcdefGHIJKLmnop";
+        let program = How::Program {
+            program: "npx".into(),
+            arguments: vec!["-y".into(), "@stripe/mcp".into()],
+            variables: BTreeMap::new(),
+            folder: None,
+        };
+        let entry = json!({"command": "npx", "args": ["-y", "@stripe/mcp"], "env": {
+            "STRIPE_SECRET_KEY": stripe, "ACME_KEY": VALUE
+        }});
+        let draft = crate::copied::entry(Some("stripe"), &entry).unwrap();
+        let mut server = Server::new("stripe", program.clone());
+        let new = vault.keep(&mut server, &draft.secrets).unwrap();
+        assert_eq!((new.len(), new[0].name.as_str()), (1, "STRIPE_SECRET_KEY"));
+        assert_eq!(server.keys, ["STRIPE_SECRET_KEY"]);
+        assert_eq!(server.own, ["ACME_KEY"]);
+        let lent = vault.lend(&server).unwrap();
+        assert_ne!(lent.keys[0].stand_in, stripe);
+        assert_eq!(lent.own["ACME_KEY"].expose(), VALUE);
+
+        // Back to the app, as it was there.
+        server.before.push(Before {
+            app: App::Cursor,
+            file: "/x".into(),
+            name: "stripe".into(),
+            entry: crate::copied::hide(&entry, &draft.secrets),
+        });
+        assert!(!serde_json::to_string(&server).unwrap().contains(stripe));
+        assert_eq!(vault.before(&server).unwrap()[0].entry, entry);
+
+        // The same key again is that key, and another one is not.
+        let mut second = Server::new("second", program.clone());
+        assert!(vault.keep(&mut second, &draft.secrets).unwrap().is_empty());
+        assert_eq!(second.keys, ["STRIPE_SECRET_KEY"]);
+        let other = [("STRIPE_SECRET_KEY".to_owned(), Value::new(stripe.replace("51H8", "77Zx")))];
+        let mut third = Server::new("third", program);
+        assert!(vault.keep(&mut third, &other).unwrap().is_empty());
+        assert!(third.keys.is_empty() && third.own == ["STRIPE_SECRET_KEY"]);
+        // An address says where a value goes, so it goes only there.
+        let mut site = Server::new("site", address("https://mcp.stripe.test"));
+        assert!(vault.keep(&mut site, &other).unwrap().is_empty() && site.own.len() == 1);
+
+        vault.take_back(&new).unwrap();
+        assert!(vault.key("STRIPE_SECRET_KEY").unwrap().is_none());
+        for server in [&server, &second, &third, &site] {
+            vault.forget(server).unwrap();
+        }
+        assert!(store.0.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

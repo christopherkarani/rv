@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, Once, PoisonError};
+use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError};
 use std::time::Duration;
 
 use reqwest::header::{HeaderName, HeaderValue};
@@ -19,6 +19,7 @@ use rmcp::transport::auth::{AuthClient, AuthError, AuthorizationManager};
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::transport::{IntoTransport, StreamableHttpClientTransport, TokioChildProcess};
 use rmcp::{RoleClient, ServiceError};
+use rustix::process::Pid;
 use rv_core::Paths;
 use rv_keys::proxy::OnUse;
 use rv_keys::scrub::Scrubber;
@@ -36,6 +37,10 @@ use crate::{How, Offer, Server, Vault, servers};
 const TO_START: Duration = Duration::from_secs(120);
 /// An address is there or it is not.
 const TO_ANSWER: Duration = Duration::from_secs(30);
+/// The library waits 3 seconds, asks the program to end, waits 3 more and
+/// kills it.
+const TO_END: Duration = Duration::from_secs(8);
+const A_MOMENT: Duration = Duration::from_millis(10);
 
 /// What every connection needs from rv.
 #[derive(Clone)]
@@ -141,10 +146,14 @@ impl Link {
         };
         let service = match greeted {
             Some(Ok(service)) => service,
-            None => return Err((said.with(Trouble::Slow, &scrubber).await, false)),
+            None => {
+                said.ended().await;
+                return Err((Trouble::Slow, false));
+            }
             Some(Err(why)) => {
                 let trouble = Trouble::at_start(&why, has_key, &host);
                 let trouble = said.with(trouble, &scrubber).await;
+                said.ended().await;
                 return Err((trouble, is_about_the_greeting(&why)));
             }
         };
@@ -247,12 +256,13 @@ impl Link {
     /// hears that the server is gone.
     pub(crate) async fn stop(&self) {
         self.service.cancellation_token().cancel();
-        let ended = async {
+        let closed = async {
             while !self.service.peer().is_transport_closed() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
+                tokio::time::sleep(A_MOMENT).await;
             }
         };
-        let _ = tokio::time::timeout(Duration::from_secs(8), ended).await;
+        let _ = tokio::time::timeout(TO_END, closed).await;
+        self.said.ended().await;
     }
 }
 
@@ -457,12 +467,14 @@ async fn signed_in(
     }
 }
 
-/// The last lines that a server's program wrote for people. They usually say
-/// why it ended.
+/// The program of a server, and the last lines that it wrote for people. They
+/// usually say why it ended.
 #[derive(Default)]
 struct Said {
     lines: Arc<Mutex<VecDeque<String>>>,
     reader: Mutex<Option<JoinHandle<()>>>,
+    /// The program and all that it started.
+    group: OnceLock<Pid>,
 }
 
 impl Said {
@@ -475,11 +487,27 @@ impl Said {
             std::io::ErrorKind::NotFound => Trouble::NotInstalled(name),
             _ => Trouble::Other(format!("{name} cannot be started: {why}.")),
         })?;
+        if let Some(id) = transport.id().and_then(|id| Pid::from_raw(id.cast_signed())) {
+            let _ = self.group.set(id);
+        }
         if let Some(errors) = errors {
             let reader = tokio::spawn(listen(errors, Arc::clone(&self.lines)));
             *self.reader.lock().unwrap_or_else(PoisonError::into_inner) = Some(reader);
         }
         Ok(transport)
+    }
+
+    /// Waits until nothing of the program is left. The library ends it in a
+    /// task of its own, and a rv that leaves before that leaves a program
+    /// behind that nobody would ever end.
+    async fn ended(&self) {
+        let Some(group) = self.group.get() else { return };
+        let gone = async {
+            while rustix::process::test_kill_process_group(*group).is_ok() {
+                tokio::time::sleep(A_MOMENT).await;
+            }
+        };
+        let _ = tokio::time::timeout(TO_END, gone).await;
     }
 
     /// The trouble, with the program's own words when it has ended.

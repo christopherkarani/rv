@@ -102,8 +102,13 @@ pub fn is_here(url: &str) -> bool {
 pub struct Before {
     /// Whose list.
     pub app: App,
+    /// The file it was in.
+    pub file: PathBuf,
     /// Under which name.
     pub name: String,
+    /// The app's own words for it, with a mark in the place of each secret.
+    /// See [`copied::hide`](crate::copied::hide).
+    pub entry: serde_json::Value,
 }
 
 /// One server.
@@ -245,6 +250,36 @@ impl Servers {
         })
     }
 
+    /// Remembers how a server was reached that is not here any more, or never
+    /// came to be, so that its name alone brings it back.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be read or written.
+    pub fn remember(&self, server: &Server) -> Result<()> {
+        const MOST: usize = 50;
+        let _turn = files::lock(&self.folder.join("servers.lock"))?;
+        let mut all = self.remembered()?;
+        all.retain(|old| old.name != server.name);
+        all.push(Server { on: true, not_in: Vec::new(), before: Vec::new(), ..server.clone() });
+        let more = all.len().saturating_sub(MOST);
+        all.drain(..more);
+        files::write(&self.folder.join("remembered.json"), &all)
+    }
+
+    /// A server that was here once, or was nearly added.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be read or understood.
+    pub fn recall(&self, name: &str) -> Result<Option<Server>> {
+        Ok(self.remembered()?.into_iter().find(|server| server.name == name))
+    }
+
+    fn remembered(&self) -> Result<Vec<Server>> {
+        Ok(files::read(&self.folder.join("remembered.json"))?.unwrap_or_default())
+    }
+
     /// Takes a server out, and what rv knows about its tools. Its sign-in is
     /// the [`Vault`](crate::Vault)'s to forget.
     ///
@@ -332,7 +367,11 @@ mod tests {
         let changed = servers.edit("wax", |wax| wax.not_in.push(App::Codex)).unwrap();
         assert!(changed.is_on_for(App::Claude) && !changed.is_on_for(App::Codex));
         assert_eq!(servers.get("wax").unwrap(), changed);
-        servers.remove("wax").unwrap();
+        let gone = servers.remove("wax").unwrap();
+        assert_eq!(servers.recall("wax").unwrap(), None);
+        servers.remember(&gone).unwrap();
+        let back = servers.recall("wax").unwrap().unwrap();
+        assert!(back.how == gone.how && back.is_on_for(App::Codex));
         assert_eq!(servers.get("wax").unwrap_err().exit_code(), 2);
         assert!(servers.remove("wax").is_err() && servers.edit("wax", |_| ()).is_err());
         use std::os::unix::fs::PermissionsExt as _;

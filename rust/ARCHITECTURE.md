@@ -28,8 +28,9 @@ Correct this list if it is wrong. Everything else follows from it.
    `rv why` and `rv test` read it and explain it.
 
 Not in the core: rv term, the menu bar, the AI judges, analytics, the
-enterprise console, MCP servers behind rv, Touch ID, policy documents and
-approvals. Section 11 says what that loses.
+enterprise console, Touch ID, policy documents and approvals. Section 11 says
+what that loses. MCP servers behind rv came later, and are in
+[section 18](#18-one-set-of-mcp-servers).
 
 ## 2. The shape
 
@@ -81,28 +82,30 @@ Three rules hold it together.
 
 ## 3. The crates
 
-Eleven small crates. The lines are those in `src`, with comments and with the tests
+Twelve small crates. The lines are those in `src`, with comments and with the tests
 that sit there. The Swift rv is 340,000 lines.
 
 | Crate | Its one job | Stands on | Lines |
 |---|---|---|---|
-| `rv-core` | The shared words: call, verdict, stop card, paths, config, errors, hiding credentials in text | serde, thiserror | 1,880 |
+| `rv-core` | The shared words: call, verdict, stop card, paths, config, errors, hiding credentials in text | serde, thiserror | 2,010 |
 | `rv-shell` | Shell text in, a list of commands out | brush-parser | 4,560 |
-| `rv-packs` | The commands to stop, one file per tool, from the tool's manual | rv-shell | 4,270 |
+| `rv-packs` | The commands to stop, one file per tool, from the tool's manual | rv-shell | 4,130 |
 | `rv-guard` | A call in, run or stop out | rv-packs | 5,250 |
-| `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 2,700 |
-| `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 5,700 |
-| `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 4,430 |
-| `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`), your own `git` | 5,760 |
-| `rv-log` | One JSON line per decision | serde_json, jiff | 380 |
-| `rv-cli` | The `rv` command and its screens | clap, anstream | 4,730 |
+| `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 3,120 |
+| `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 5,730 |
+| `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 4,500 |
+| `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`), your own `git` | 6,980 |
+| `rv-log` | One JSON line per decision | serde_json, jiff | 400 |
+| `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 4,970 |
+| `rv-cli` | The `rv` command and its screens | clap, anstream | 6,830 |
 | `rv-testkit` | Reads the Swift rv's corpora for the tests. Not shipped | serde_json | 270 |
 
-About 40,000 lines.
+About 49,000 lines, and 11,000 more of tests.
 
 Who may use whom: `rv-core` uses nobody. `rv-shell` uses `rv-core`. `rv-packs`
 uses `rv-shell`. `rv-undo` uses `rv-core` and `rv-shell`, and `rv-guard` uses all
-three. `rv-box` uses `rv-keys` and `rv-undo`. `rv-cli` uses everything. No crate reaches upward, and the guard cannot see keys or boxes.
+three. `rv-box` uses `rv-keys` and `rv-undo`. `rv-mcp` uses `rv-keys` and
+`rv-log`. `rv-cli` uses everything. No crate reaches upward, and the guard cannot see keys or boxes.
 
 The calls that matter:
 
@@ -426,6 +429,7 @@ One folder, readable only by you.
 | `~/.rv2/undo/<id>/` | one kept copy | every hook |
 | `~/.rv2/keys/index.json` | key names and sites, never values | `rv keys` |
 | `~/.rv2/keys/values.age` | only on Linux without a keyring: values sealed with your password | `rv keys` |
+| `~/.rv2/mcp/` | the MCP servers, what each one offers and what a person said yes to. No values | `rv mcp` |
 | `~/.rv2/box/` | the image, one home per agent, the copies of running boxes | `rv claude` |
 | `~/.rv2/held/<id>/` | files from a box that would run by themselves here | `rv claude` |
 
@@ -467,7 +471,6 @@ Going back is the same in reverse, because nothing of the old one was changed.
 | AI judges (Laya, Jev) | A second opinion on commands rv cannot read. Those run and are logged |
 | Touch ID and the key-holding daemons | Proof that a person is there. Weakening rv now needs a terminal with no agent above it, which is weaker |
 | The commit check | A secret in a commit is no longer caught. It is a separate product; a small Rust hook could bring it back |
-| MCP servers behind rv | An agent's MCP servers run as the agent set them up. It would slot in beside `rv run`: rv holds the server's key and speaks MCP on both sides, on `rmcp` 3.17.0, the official Rust library |
 | Policy documents, organisations, audit export | The enterprise story. It needs its own design later |
 | rv term, menu bar, dashboard | Screens. The log format is open, so they can read it |
 | Following links and scripts deeply | The Swift rv opens some scripts and package manifests. This one does not. A script the agent wrote and then runs is not looked into |
@@ -512,8 +515,8 @@ not evidence.
 
 ## 13. The open source we stand on
 
-Everything linked into rv has a permissive licence. I checked all 281 crates
-behind the Mac program and all 302 behind the Linux one.
+Everything linked into rv has a permissive licence. I checked all 328 crates
+behind the Mac program and all 346 behind the Linux one.
 
 | For | Pick | Version, last release | Licence | Why | Runner-up | We switch when |
 |---|---|---|---|---|---|---|
@@ -532,6 +535,8 @@ behind the Mac program and all 302 behind the Linux one.
 | Colour | anstream | 1.0.1 | MIT/Apache | Respects pipes and NO_COLOR | | |
 | Pickers | cliclack | 0.5.8 | MIT | The look of the Vercel CLI, can be themed | inquire 0.9.5 | |
 | AWS signing | aws-sigv4 | 1.7.2, Dec 2026 | Apache-2.0 | Amazon's own, and right on all 36 of Amazon's examples that are valid HTTP | reqsign-aws-v4 4.0.0 | |
+| MCP | rmcp | 3.17.0, Dec 2026 | Apache-2.0 | The official Rust library, both sides of the protocol, sign-in included | writing it ourselves | |
+| Codex's settings | toml_edit | 0.25 | MIT/Apache | Changes one entry and leaves a person's comments and order alone | | |
 | Release | this repo's scripts, with cargo-zigbuild 0.25.1 | Linux builds from any machine | MIT | Signing and notarising already work here | cargo-dist 0.34.0 | The scripts get in the way |
 
 **Looked at and turned down.** hudsucker, a ready-made proxy library: it makes
@@ -661,3 +666,51 @@ None of this has been tried:
 - **Recorded requests** for all ten agents check each codec, and one recorded
   stop card per agent checks the wording.
 - **On a Mac,** the list in LANES.md. No lane is done before its Mac list is.
+
+## 18. One set of MCP servers
+
+A person adds a server once, with `rv mcp add linear`. Every agent on the
+computer has it, and no agent sees its key.
+
+```
+ Claude ─┐                         ┌─ npx some-server   (KEY=<stand-in>)
+ Codex  ─┼─▶ rv mcp serve <app> ───┼─ https://mcp.linear.app   (signed in by rv)
+ Cursor ─┘   one for each app,     └─ …
+             started by the app
+```
+
+1. **One entry.** Each app gets a single server in its settings, `rv2`, which
+   starts `~/.rv2/bin/rv mcp serve <app>`. There is no daemon: the app starts
+   it and ends it. A server that is added later needs no change in any app and
+   no restart, because a running one looks at `~/.rv2/mcp` every second and tells
+   its app that the list changed.
+2. **What the agent sees** comes from the copy that rv kept when the server was
+   added, so an app starts without waiting. The server itself starts when an
+   agent first calls one of its tools.
+3. **Changed words wait.** The text of a tool is an instruction to the agent. When
+   a server changes it, agents keep the text that the person accepted, until
+   the person accepts the new one. A new tool waits as well.
+4. **Many tools.** Above 40, apps that cannot search tools themselves get two
+   instead, `find_tool` and `use_tool`. Claude and Codex always get them all.
+5. **Keys.** A key with a known place gets a stand-in, as in section 7. A server
+   on a website gets its key from rv, on the way out. The person signs in to a
+   server in the browser, and rv keeps that sign-in in the key store. A value
+   whose place nobody can know is given to its own server as it is, and to nothing else.
+   Values are taken out of every answer.
+6. **What was there before.** An app's own servers move over when rv has the very
+   same one, and rv remembers them. `rv uninstall` puts them back as they were.
+7. **Only a person** adds, removes, repairs or switches servers. The guard
+   stops an agent that tries, and rv itself asks for a terminal with no agent
+   above it.
+8. **When a server fails**, the agent gets one sentence with the reason and the
+   command that helps, and `rv mcp` and `rv doctor` show the same one. When rv
+   ends, nothing that a server started is left running.
+
+**What it does not do.** A server that runs on this computer runs as the person,
+with no walls around it, as it did before. Its tools are not judged by the
+guard. A website that speaks only the oldest form of the protocol (`/sse`) is
+tried at `/mcp` and otherwise refused.
+
+It was tried with three public servers from npm. Claude Code, Codex, Gemini and
+OpenCode read the entry, and OpenCode connected through it. Signing in was tested
+against a server of our own, and not yet with a real one.

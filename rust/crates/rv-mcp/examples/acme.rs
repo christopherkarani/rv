@@ -125,5 +125,8 @@ async fn main() {
     if let Ok(service) = service {
         let _ = service.waiting().await;
     }
+    if word == "stays" {
+        std::future::pending::<()>().await;
+    }
     let _ = std::fs::remove_file(mine);
 }

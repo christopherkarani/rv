@@ -2,16 +2,19 @@
 
 use std::error::Error as StdError;
 use std::fmt;
+use std::io::ErrorKind;
 
 use rmcp::ServiceError;
 use rmcp::service::ClientInitializeError;
 use rmcp::transport::streamable_http_client::{
     AuthRequiredError, HttpStatusError, InsufficientScopeError, StreamableHttpError,
 };
+use serde::{Deserialize, Serialize};
 
 /// What went wrong. It reads as a sentence after the server's name:
 /// "playwright needs npx, which is not on this computer."
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 #[non_exhaustive]
 pub enum Trouble {
     /// Its program is not on this computer.
@@ -53,6 +56,11 @@ impl fmt::Display for Trouble {
 impl StdError for Trouble {}
 
 impl Trouble {
+    /// Whether it stays until somebody does something about it.
+    pub(crate) const fn stays(&self) -> bool {
+        !matches!(self, Self::Slow | Self::Other(_))
+    }
+
     /// What the library says about a server that did not start.
     pub(crate) fn at_start(why: &ClientInitializeError, has_key: bool, host: &str) -> Self {
         match why {
@@ -100,6 +108,12 @@ impl Trouble {
                 if error.is_connect() {
                     return Self::Unreachable(host.to_owned());
                 }
+            }
+            // A program that ended before it read what rv wrote to it. One on
+            // a website has a host.
+            let broken = |error: &std::io::Error| error.kind() == ErrorKind::BrokenPipe;
+            if host.is_empty() && error.downcast_ref().is_some_and(broken) {
+                return Self::Stopped(None);
             }
             deepest = error.to_string();
             next = error.source();

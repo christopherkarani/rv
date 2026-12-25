@@ -263,16 +263,24 @@ impl Gateway {
         let Some(server) = view.server(name) else {
             return Err(No::Trouble(Trouble::Other("it is off.".to_owned())));
         };
+        let folder = self.0.servers.folder();
+        let trouble = |why: Trouble| {
+            activity::failed(folder, name, &why);
+            No::Trouble(why)
+        };
         let link = tokio::select! {
-            link = self.link(server, app) => link.map_err(No::Trouble)?,
+            link = self.link(server, app) => link.map_err(trouble)?,
             () = app.ct.cancelled() => return Err(No::GivenUp),
         };
         let answer = link.send(request, app.meta.get_progress_token(), app.ct.cancelled()).await;
+        if answer.is_ok() {
+            activity::works(folder, name);
+        }
         match answer {
             Ok(answer) => Ok((answer, link)),
             Err(ServiceError::McpError(said)) => Err(No::Said(link.scrub(said))),
             Err(ServiceError::Cancelled { .. }) => Err(No::GivenUp),
-            Err(why) => Err(No::Trouble(link.trouble(&why).await)),
+            Err(why) => Err(trouble(link.trouble(&why).await)),
         }
     }
 

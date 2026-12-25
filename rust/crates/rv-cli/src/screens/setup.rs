@@ -90,6 +90,10 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
         look::next("Install one, such as Claude Code, then run", &format!("{COMMAND_NAME} setup"));
         return Ok(ExitCode::SUCCESS);
     }
+    if let Some((is_well, text)) = super::mcp::put_back(paths) {
+        failed |= !is_well;
+        row(if is_well { Mark::Done } else { Mark::Failed }, "Servers", &text);
+    }
     if failed {
         look::next("See what is wrong:", &format!("{COMMAND_NAME} doctor"));
         return Ok(ExitCode::FAILURE);
@@ -146,13 +150,23 @@ pub(super) fn uninstall(paths: &Paths) -> Result<ExitCode> {
             many(copies, "kept copy")
         ))?;
     println!();
-    take_off(paths, keep_copies)
+    take_off(paths, keep_copies, &rv_mcp::Vault::new(paths))
 }
 
 /// What `rv uninstall` does once the person has answered.
-fn take_off(paths: &Paths, keep_copies: bool) -> Result<ExitCode> {
+fn take_off(paths: &Paths, keep_copies: bool, vault: &rv_mcp::Vault) -> Result<ExitCode> {
     look::header("uninstall");
     let mut failed = false;
+    // An app that starts an rv that is gone only misses its servers, but they
+    // are in rv's folder, and so is what it takes to give them back.
+    let gave_back = super::mcp::give_back(paths, vault)?;
+    for app in gave_back.already {
+        row(Mark::Done, app.name(), "starts its servers itself again");
+    }
+    for (app, why) in gave_back.failed {
+        failed = true;
+        row(Mark::Failed, app.name(), &why);
+    }
     for host in Host::ALL {
         let was = wiring::check(host, paths);
         let result = wiring::remove(host, paths);
@@ -267,7 +281,7 @@ mod tests {
     #[test]
     fn rv_goes_and_the_agents_stay() {
         let (home, paths) = wired();
-        take_off(&paths, false).unwrap();
+        take_off(&paths, false, &rv_mcp::Vault::quiet(&paths)).unwrap();
         assert!(!paths.root().exists());
         assert!(!home.path().join(".local/bin/rv2").is_symlink());
         assert!(!home.path().join(".pi/agent").exists());
@@ -278,7 +292,7 @@ mod tests {
     #[test]
     fn kept_copies_stay_when_asked() {
         let (_home, paths) = wired();
-        take_off(&paths, true).unwrap();
+        take_off(&paths, true, &rv_mcp::Vault::quiet(&paths)).unwrap();
         assert!(paths.undo().join("one").exists());
         assert!(!paths.binary().exists());
     }
@@ -290,7 +304,7 @@ mod tests {
         let settings = home.path().join(".claude/settings.json");
         let broken = fs::read_to_string(&settings).unwrap() + "}";
         fs::write(&settings, &broken).unwrap();
-        take_off(&paths, false).unwrap();
+        take_off(&paths, false, &rv_mcp::Vault::quiet(&paths)).unwrap();
         assert!(paths.binary().exists());
         assert_eq!(fs::read_to_string(&settings).unwrap(), broken);
     }

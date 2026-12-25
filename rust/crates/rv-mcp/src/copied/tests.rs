@@ -215,3 +215,53 @@ fn a_name_from_what_it_runs() {
         assert_eq!(one(text).called().as_deref(), Some(name), "{text}");
     }
 }
+
+#[test]
+fn secrets_leave_an_apps_words_and_come_back() {
+    let entry = serde_json::json!({
+        "url": "https://mcp.acme.test/mcp?apiKey=acme_7Hq2LmXz9TnRk4Ws8Yb",
+        "headers": {"Authorization": "Bearer acme_Zp5VxCw3JdNf6Gh1Mt0Q", "X-Team": "${TEAM}"},
+        "timeout": 30, "alwaysAllow": ["read"],
+    });
+    let draft = super::entry(Some("acme"), &entry).unwrap();
+    assert_eq!(draft.secrets.len(), 2);
+    let hidden = hide(&entry, &draft.secrets);
+    let text = hidden.to_string();
+    assert!(!text.contains("acme_7H") && !text.contains("acme_Zp"), "{text}");
+    assert!(text.contains("${TEAM}") && text.contains("alwaysAllow"));
+    assert_eq!(fill(&hidden, &draft.secrets), entry);
+}
+
+#[test]
+fn a_key_is_a_key_whatever_it_is_for() {
+    let env = serde_json::json!({
+        "ACME_KEY": "acme_7Hq2LmXz9TnRk4Ws8Yb", "GH_PAT": "0123456789abcdef",
+        "KEY": "YOUR_KEY", "SSH_KEY": "~/.ssh/id_ed25519", "MONKEY": "banana", "MODE": "fast",
+        "REQUIRE_KEY": "1", "NO_TOKEN": "true",
+    });
+    let entry = serde_json::json!({"command": "acme", "env": env});
+    let draft = super::entry(Some("acme"), &entry).unwrap();
+    let names: Vec<_> = draft.secrets.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["ACME_KEY", "GH_PAT"]);
+    assert_eq!(draft.missing, ["KEY"]);
+    let How::Program { variables, .. } = draft.how else { panic!() };
+    assert_eq!(
+        variables.into_keys().collect::<Vec<_>>(),
+        ["MODE", "MONKEY", "NO_TOKEN", "REQUIRE_KEY", "SSH_KEY"]
+    );
+}
+
+#[test]
+fn what_a_person_types_is_meant() {
+    let typed =
+        |line: &str| super::typed(&line.split(' ').map(str::to_owned).collect::<Vec<_>>()).unwrap();
+    let draft = typed("https://mcp.acme.test/mcp --header Authorization:abcdefgh12345678");
+    assert_eq!((draft.called().unwrap().as_str(), draft.secrets.len()), ("acme", 1));
+    let How::Program { program, arguments, .. } = typed("./bin/acme-server --fast").how else {
+        panic!()
+    };
+    assert_eq!((program.as_str(), arguments.len()), ("./bin/acme-server", 1));
+    let draft = typed("API_KEY=acme_7Hq2LmXz9TnRk4Ws8Yb npx -y acme-mcp");
+    assert_eq!((draft.called().unwrap().as_str(), draft.secrets.len()), ("acme", 1));
+    assert_eq!(typed("https://mcp.acme.test/mcp?a=1&b=2").how.url().unwrap().len(), 33);
+}

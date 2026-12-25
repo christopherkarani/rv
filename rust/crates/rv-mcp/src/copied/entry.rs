@@ -139,7 +139,7 @@ impl Keys {
             self.miss(&other);
             return (other != name).then(|| format!("${{{other}}}"));
         }
-        if !redact::is_secret(name, if value.is_empty() { "x" } else { value }) {
+        if !is_secret(name, if value.is_empty() { "x" } else { value }) {
             return Some(value.to_owned());
         }
         if is_example(value) {
@@ -164,7 +164,7 @@ impl Keys {
             self.miss(&variable);
             return format!("{before}${{{variable}}}");
         }
-        if before.is_empty() && !redact::is_secret(name, value) {
+        if before.is_empty() && !is_secret(name, value) {
             return value.to_owned();
         }
         let variable = format!("{}_KEY", self.server);
@@ -187,7 +187,7 @@ impl Keys {
     fn assigned(&mut self, part: &str) -> String {
         let Some((name, value)) = part.split_once('=') else { return part.to_owned() };
         let plain = name.trim_start_matches('-');
-        if value.is_empty() || (!redact::is_secret(plain, value) && reference(value).is_none()) {
+        if value.is_empty() || (!is_secret(plain, value) && reference(value).is_none()) {
             return part.to_owned();
         }
         format!("{name}={}", self.named(plain, value))
@@ -238,11 +238,11 @@ impl Keys {
             let flag =
                 arguments.last().filter(|flag| flag.starts_with("--") && !flag.contains('='));
             let kept = match flag.cloned() {
-                Some(flag) if !word.starts_with('-') && redact::is_secret(&flag, &word) => {
+                Some(flag) if !word.starts_with('-') && is_secret(&flag, &word) => {
                     self.named(flag.trim_start_matches('-'), &word)
                 }
                 _ if word.contains('=') => self.assigned(&word),
-                _ if redact::is_secret("", &word) => self.named("url", &word),
+                _ if is_secret("", &word) => self.named("url", &word),
                 _ => word,
             };
             arguments.push(kept);
@@ -266,6 +266,25 @@ impl Keys {
         }
         Some(How::Address { url: self.address(url), headers })
     }
+}
+
+/// Whether a value in a setup is a secret. A `…_KEY` that some server wants is
+/// one, also where the same name in a command may be a key of a table.
+fn is_secret(name: &str, value: &str) -> bool {
+    // `REQUIRE_API_KEY=true` holds none.
+    let is_switch = ["true", "false", "yes", "no", "on", "off"].contains(&value)
+        || value.len() < 6 && !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
+    if is_switch {
+        return false;
+    }
+    let ends = name.to_lowercase();
+    let ends = ["key", "pat", "dsn"].iter().any(|end| {
+        ends.strip_suffix(end)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with(['_', '-', '.']))
+            || name.ends_with("Key")
+    });
+    let is_path = value.starts_with(['/', '~', '.']);
+    redact::is_secret(name, value) || ends && !is_path && !value.contains(char::is_whitespace)
 }
 
 /// The variable in `$KEY`, `${KEY}`, `${env:KEY}`, `{env:KEY}` and

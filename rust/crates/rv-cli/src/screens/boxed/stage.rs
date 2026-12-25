@@ -28,7 +28,7 @@ const BETWEEN_TIPS: Duration = Duration::from_millis(2200);
 /// No tips for a wait that is over at once.
 const BEFORE_TIPS: Duration = Duration::from_millis(1500);
 
-pub(super) struct Stage {
+pub(in crate::screens) struct Stage {
     state: Arc<Mutex<State>>,
     painter: Option<std::thread::JoinHandle<()>>,
 }
@@ -63,7 +63,7 @@ struct Row {
 }
 
 /// One running step. Dropped without a word, its row goes away.
-pub(super) struct Step {
+pub(in crate::screens) struct Step {
     state: Arc<Mutex<State>>,
     id: Option<usize>,
     label: &'static str,
@@ -71,7 +71,7 @@ pub(super) struct Step {
 }
 
 impl Stage {
-    pub(super) fn new() -> Self {
+    pub(in crate::screens) fn new() -> Self {
         let stderr = std::io::stderr();
         let has_colour = anstream::AutoStream::choice(&stderr) != anstream::ColorChoice::Never;
         let is_live =
@@ -117,7 +117,7 @@ impl Stage {
 
     /// Starts a step of an end: `⠋ Stopping the box      0.4s`, and then
     /// `✓ Stopped   …`.
-    pub(super) fn act(&self, label: &'static str, doing: &str) -> Step {
+    pub(in crate::screens) fn act(&self, label: &'static str, doing: &str) -> Step {
         let mut step = self.start("", doing, true);
         step.label = label;
         step
@@ -192,7 +192,7 @@ impl Stage {
 
     /// Runs something that asks on the terminal by itself. No row moves
     /// meanwhile.
-    pub(super) fn hold<T>(&self, ask: impl FnOnce() -> T) -> T {
+    pub(in crate::screens) fn hold<T>(&self, ask: impl FnOnce() -> T) -> T {
         let mut state = lock(&self.state);
         let rows = std::mem::take(&mut state.rows);
         state.paint(&[]);
@@ -229,12 +229,12 @@ impl Step {
         }
     }
 
-    pub(super) fn doing(&self, text: &str) {
+    pub(in crate::screens) fn doing(&self, text: &str) {
         self.change(|row| text.clone_into(&mut row.doing));
     }
 
     /// A second line for when the step waits on something outside rv.
-    pub(super) fn when_slow(&self, text: &'static str) {
+    pub(in crate::screens) fn when_slow(&self, text: &'static str) {
         self.change(|row| row.slow = text);
     }
 
@@ -249,7 +249,7 @@ impl Step {
     }
 
     /// The step is done: `✓ Folder    shop · 412 files                1.2s`
-    pub(super) fn done(self, found: &str) {
+    pub(in crate::screens) fn done(self, found: &str) {
         let Some(id) = self.id else { return };
         let took = self.since.elapsed();
         if let Some(rest) = LEAST.checked_sub(took).filter(|_| lock(&self.state).is_live) {

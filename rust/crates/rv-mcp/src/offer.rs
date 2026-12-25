@@ -8,7 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
-use rmcp::model::{Prompt, Resource, ResourceTemplate, Tool};
+pub use rmcp::model::Tool;
+use rmcp::model::{Prompt, Resource, ResourceTemplate};
 use rv_core::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

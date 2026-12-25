@@ -56,6 +56,48 @@ impl Draft {
     }
 }
 
+/// What stands for a secret in an app's words, unlike anything a person or an
+/// app writes there.
+fn mark(name: &str) -> String {
+    format!("${{rv keeps {name}}}")
+}
+
+/// An app's own words for a server, without the secrets that were found in
+/// them.
+#[must_use]
+pub fn hide(entry: &Value, secrets: &[(String, rv_keys::Value)]) -> Value {
+    each_text(entry, &|text| {
+        let mut text = text.to_owned();
+        for (name, value) in secrets.iter().filter(|(_, value)| !value.expose().is_empty()) {
+            text = text.replace(value.expose(), &mark(name));
+        }
+        text
+    })
+}
+
+/// The same words with the secrets in them again.
+#[must_use]
+pub fn fill(entry: &Value, secrets: &[(String, rv_keys::Value)]) -> Value {
+    each_text(entry, &|text| {
+        let mut text = text.to_owned();
+        for (name, value) in secrets {
+            text = text.replace(&mark(name), value.expose());
+        }
+        text
+    })
+}
+
+fn each_text(value: &Value, with: &impl Fn(&str) -> String) -> Value {
+    match value {
+        Value::String(text) => with(text).into(),
+        Value::Array(all) => all.iter().map(|value| each_text(value, with)).collect(),
+        Value::Object(all) => {
+            all.iter().map(|(name, value)| (name.clone(), each_text(value, with))).collect()
+        }
+        other => other.clone(),
+    }
+}
+
 /// The servers in a text that a person copied, or none.
 #[must_use]
 pub fn read(text: &str) -> Vec<Draft> {
@@ -73,6 +115,15 @@ pub fn read(text: &str) -> Vec<Draft> {
         }
     }
     line::read(text).into_iter().collect()
+}
+
+/// The server in some words that a person typed to rv.
+#[must_use]
+pub fn typed(words: &[String]) -> Option<Draft> {
+    match words {
+        [one] => line::read(one).or_else(|| line::typed(vec![one.clone()], true)),
+        words => line::typed(words.to_vec(), true),
+    }
 }
 
 /// JSON as people copy it: whole, or only the lines in the middle, with a

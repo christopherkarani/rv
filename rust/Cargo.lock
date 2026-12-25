@@ -1835,6 +1835,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2927,10 +2928,12 @@ dependencies = [
  "rv-hooks",
  "rv-keys",
  "rv-log",
+ "rv-mcp",
  "rv-packs",
  "rv-shell",
  "rv-undo",
  "serde_json",
+ "strsim",
  "tempfile",
 ]
 
@@ -2965,6 +2968,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
+ "toml_edit",
 ]
 
 [[package]]
@@ -3715,6 +3721,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "toml_edit"
+version = "0.25.22+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79"
+dependencies = [
+ "indexmap",
+ "toml_datetime",
+ "toml_parser",
+ "toml_writer",
+ "winnow",
 ]
 
 [[package]]

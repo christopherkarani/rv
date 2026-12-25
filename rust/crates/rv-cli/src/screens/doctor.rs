@@ -45,6 +45,9 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     packs(paths, &mut found);
     log(paths, &mut found);
     keys(paths, &mut found);
+    if let Some((is_well, text)) = super::mcp::check(paths) {
+        found.say(if is_well { Mark::Done } else { Mark::Look }, "Servers", &text);
+    }
     match rv_box::readiness(paths) {
         Readiness::Ready { computer, .. } => {
             found.say(Mark::Done, "Boxes", &format!("{computer} · ready"));

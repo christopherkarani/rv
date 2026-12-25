@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use rv_core::{App, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::files;
+use crate::{Trouble, files};
 
 /// One call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,7 +85,30 @@ fn is_running(pid: u32) -> bool {
     pid.is_some_and(|pid| rustix::process::test_kill_process(pid) != Err(rustix::io::Errno::SRCH))
 }
 
+fn trouble_file(folder: &Path, server: &str) -> PathBuf {
+    folder.join("trouble").join(format!("{server}.json"))
+}
+
+/// An agent could not use a server, and that will not change by itself.
+pub(crate) fn failed(folder: &Path, server: &str, why: &Trouble) {
+    if why.stays() {
+        let _ = files::write(&trouble_file(folder, server), why);
+    }
+}
+
+/// A server works, or works again.
+pub fn works(folder: &Path, server: &str) {
+    let _ = files::delete(&trouble_file(folder, server));
+}
+
+/// Why agents could not use a server when they last tried.
+#[must_use]
+pub fn trouble(folder: &Path, server: &str) -> Option<Trouble> {
+    files::read(&trouble_file(folder, server)).ok().flatten()
+}
+
 pub(crate) fn forget(folder: &Path, server: &str) -> Result<()> {
+    works(folder, server);
     files::delete(&last_file(folder, server))
 }
 
@@ -107,6 +130,20 @@ mod tests {
         assert_eq!((call.app, call.tool.as_str()), (App::Cursor, "remember"));
         forget(home.path(), "wax").unwrap();
         assert!(last(home.path(), "wax").is_none());
+    }
+
+    #[test]
+    fn trouble_is_known_until_it_is_over() {
+        let home = tempfile::tempdir().unwrap();
+        failed(home.path(), "linear", &Trouble::Slow);
+        assert_eq!(trouble(home.path(), "linear"), None);
+        for why in [Trouble::SignIn, Trouble::NotInstalled("npx".into()), Trouble::Stopped(None)] {
+            failed(home.path(), "linear", &why);
+            assert_eq!(trouble(home.path(), "linear"), Some(why));
+        }
+        works(home.path(), "linear");
+        works(home.path(), "linear");
+        assert_eq!(trouble(home.path(), "linear"), None);
     }
 
     #[test]

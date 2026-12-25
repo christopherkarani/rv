@@ -27,11 +27,13 @@ rv-guard.workspace = true
 rv-hooks.workspace = true
 rv-keys.workspace = true
 rv-log.workspace = true
+rv-mcp.workspace = true
 rv-packs.workspace = true
 rv-shell.workspace = true
 rv-undo.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
+strsim.workspace = true
 
 [dev-dependencies]
 rustix = { workspace = true, features = ["pty", "termios"] }

@@ -4,7 +4,7 @@
 
 mod end;
 mod inside;
-mod stage;
+pub(super) mod stage;
 mod start;
 mod watch;
 

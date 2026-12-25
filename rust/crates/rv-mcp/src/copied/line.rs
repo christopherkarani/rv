@@ -23,6 +23,12 @@ pub(super) fn read(text: &str) -> Option<Draft> {
     if words.first().is_some_and(|word| word == "$") {
         words.remove(0);
     }
+    typed(words, false)
+}
+
+/// The server that some words would add or start. A person who types a
+/// program's name to rv means that program, whatever it is.
+pub(super) fn typed(mut words: Vec<String>, any_program: bool) -> Option<Draft> {
     // `KEY=… npx …`
     let mut set = Vec::new();
     while let Some((name, value)) = words.first().and_then(|word| assignment(word)) {
@@ -41,7 +47,13 @@ pub(super) fn read(text: &str) -> Option<Draft> {
         let value = json(words.get(2)?)?;
         return entry(value.get("name").and_then(serde_json::Value::as_str), &value);
     }
-    STARTERS.contains(&first).then(|| program(None, words, set))?
+    if first.starts_with("https://") || first.starts_with("http://") {
+        // An address and its `--header`s, as after `claude mcp add x`.
+        let how = How::Address { url: first.to_owned(), headers: BTreeMap::new() };
+        words.insert(0, Draft::new(None, how).called()?);
+        return added(words, set).map(|draft| Draft { name: None, ..draft });
+    }
+    (any_program || STARTERS.contains(&first)).then(|| program(None, words, set))?
 }
 
 fn assignment(word: &str) -> Option<(&str, &str)> {

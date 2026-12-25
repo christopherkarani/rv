@@ -73,13 +73,7 @@ impl Kept {
         if let Some(folder) = file.parent() {
             self.folders.extend(make_folder(folder)?);
         }
-        // The agent may have written it since rv read it.
-        if read(file)?.as_deref() != now {
-            return Err(Error::NotHere(format!(
-                "{} changed while rv was at work. Run it again.",
-                file.display()
-            )));
-        }
+        is_still(file, now)?;
         let change = Change { before: without.map(str::to_owned), after: after.to_owned() };
         self.files.insert(file.to_owned(), change);
         put(file, after, 0o644)
@@ -131,6 +125,31 @@ pub(super) fn write(file: &Path, text: &str) -> Result<()> {
         make_folder(folder)?;
     }
     put(file, text, 0o600)
+}
+
+/// Writes a file in which rv takes back only its own piece, or takes the file
+/// away.
+pub(super) fn change(file: &Path, now: Option<&str>, text: Option<&str>) -> Result<()> {
+    is_still(file, now)?;
+    match (text, file.parent()) {
+        (Some(text), folder) => {
+            folder.map(make_folder).transpose()?;
+            put(file, text, 0o600)
+        }
+        (None, _) => match fs::remove_file(file) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(Error::file("Deleting", file)(e)),
+            _ => Ok(()),
+        },
+    }
+}
+
+/// The app may have written a file since rv read it.
+fn is_still(file: &Path, now: Option<&str>) -> Result<()> {
+    if read(file)?.as_deref() == now {
+        return Ok(());
+    }
+    let file = file.display();
+    Err(Error::NotHere(format!("{file} changed while rv was at work. Run it again.")))
 }
 
 /// Makes a folder and says which ones were missing.

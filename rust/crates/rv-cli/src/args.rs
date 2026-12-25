@@ -43,6 +43,12 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: Option<Keys>,
     },
+    /// Servers every agent can use, such as Linear or Playwright
+    #[command(override_usage = "rv mcp [NAME | add | remove | fix]")]
+    Mcp {
+        #[command(subcommand)]
+        action: Option<Mcp>,
+    },
     /// Set rv up, or repair it
     Setup,
     /// Check that everything works
@@ -107,6 +113,38 @@ pub(crate) enum Keys {
         /// Its name
         name: String,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Mcp {
+    /// Add a server: its name, its address, or the command that starts it
+    Add {
+        /// What to call it
+        #[arg(long)]
+        name: Option<String>,
+        /// linear, https://mcp.acme.com/mcp, or npx -y acme-mcp. Copy it from
+        /// the server's site when left out
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        what: Vec<String>,
+    },
+    /// Take a server away from every agent
+    #[command(aliases = ["rm", "delete", "forget"])]
+    Remove {
+        /// Its name
+        name: Option<String>,
+    },
+    /// Sign in again, or repair what does not work
+    #[command(aliases = ["connect", "login"])]
+    Fix {
+        /// Its name. Every server when left out
+        name: Option<String>,
+    },
+    /// What an app starts to reach every server
+    #[command(hide = true)]
+    Serve { app: String },
+    /// `linear`, `linear off`, `linear off codex`, `linear changes`
+    #[command(external_subcommand)]
+    One(Vec<String>),
 }
 
 #[cfg(test)]
