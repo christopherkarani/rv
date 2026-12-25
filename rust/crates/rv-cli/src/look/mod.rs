@@ -209,6 +209,11 @@ pub(crate) fn bar(tone: Tone, what: &str, right: &str, why: &str) {
     }
 }
 
+/// The one thing that matters, in a line of its own.
+pub(crate) fn bar_line(tone: Tone, text: &str) -> String {
+    format!("  {} {text}", paint(tone, "▌"))
+}
+
 /// A command as it was written, line by line, without the end of a long one.
 pub(crate) fn command(text: &str) -> Vec<String> {
     const MOST: usize = 12;

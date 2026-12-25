@@ -67,10 +67,15 @@ fn setup_wires_what_is_there_and_doctor_proves_it() {
     let (code, text) = rv.rv(&["setup"]);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(text.matches("asks rv first").count(), 9, "{text}");
-    assert!(text.contains("◐ Codex         open Codex and say yes to rv's hook"), "{text}");
+    assert!(text.contains("◐ Codex     open Codex, type /hooks and say yes to rv"), "{text}");
+    assert!(text.contains("\n✓ rv is guarding Claude, Cursor, "), "{text}");
     let (code, text) = rv.rv(&["doctor"]);
     assert_eq!(code, Some(0), "{text}");
-    assert_eq!(text.matches("asks rv, which answers in").count(), 9, "{text}");
+    assert!(
+        text.contains("    Codex waits for your yes\n    Open Codex, type /hooks and"),
+        "{text}"
+    );
+    assert_eq!(text.matches("(answers in ").count(), 9, "{text}");
     // The doctor's own questions are not in the log.
     let log = rv.at(".rv2/log");
     assert_eq!(fs::read_dir(log).unwrap().count(), 0);
@@ -81,7 +86,10 @@ fn a_computer_without_agents() {
     let rv = Installed::with(&[]);
     let (code, text) = rv.rv(&["setup"]);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("○ No agents") && text.ends_with("rv2 setup\n"), "{text}");
+    assert!(
+        text.contains("○ There is no agent on this computer") && text.ends_with("rv2 setup\n"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -108,16 +116,17 @@ fn doctor_finds_what_is_wrong() {
     let (code, text) = said(&doctor.output().unwrap());
     assert_eq!(code, Some(1), "{text}");
     for line in [
-        "✕ Claude        its settings turn all hooks off (disableAllHooks)",
-        "✕ Cursor        does not ask rv",
-        "✓ Grok          asks rv",
-        "✕ Pi            its hook is not the one this rv writes",
-        "✕ Hermes        ~/.hermes/config.yaml",
-        "✕ This project  ~/app/.claude/settings.json keeps Claude from asking rv here",
-        "◐ Codex         CODEX_HOME is set",
-        "✕ Rule packs    ~/.rv2/config.json is damaged",
-        "✕ Log           ~/.rv2/log can't be written",
-        "→ Repair the agents: rv2 setup",
+        "✕ Seven things don't work",
+        "Claude is not guarded\n    Its settings turn all hooks off (disableAllHooks).",
+        "Cursor is not guarded\n    Its settings do not name rv.",
+        "Pi is not guarded\n    Its hook is not the one this rv writes.",
+        "Hermes is not guarded\n    ~/.hermes/config.yaml",
+        "This project keeps Claude from asking rv\n    Take disableAllHooks out of ~/app/",
+        "The tools you turned on are off\n    ~/.rv2/config.json is damaged.",
+        "rv can't write its log\n    ~/.rv2/log can't be written",
+        "Codex reads its settings from elsewhere\n    CODEX_HOME is set",
+        "Working: Grok (answers in ",
+        "> Repair the agents: rv2 setup",
     ] {
         assert!(text.contains(line), "{line} is not in\n{text}");
     }
@@ -135,24 +144,27 @@ fn protect_turns_packs_on_and_only_a_person_turns_them_off() {
     assert!(!stops(&rv));
     let (code, text) = rv.rv(&["protect", "tofu", "Amazon"]);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("● Terraform and OpenTofu is on"), "{text}");
-    assert!(text.contains("● Amazon Web Services is on"), "{text}");
+    assert!(text.contains("✓ Terraform and OpenTofu is on"), "{text}");
+    assert!(text.contains("✓ Amazon Web Services is on"), "{text}");
     assert!(stops(&rv));
     let (code, text) = rv.rv(&["protect"]);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("● always on") && text.contains("● terraform"), "{text}");
-    assert!(text.contains("○ google        Google Cloud"), "{text}");
+    assert!(
+        text.contains("Always on   folders, Git work") && text.contains("● terraform"),
+        "{text}"
+    );
+    assert!(text.contains("○ google       Google Cloud"), "{text}");
     let (_, text) = rv.rv(&["doctor"]);
-    assert!(text.contains("● Also stops    terraform, aws\n"), "{text}");
+    assert!(text.contains("Terraform and OpenTofu · Amazon Web Services"), "{text}");
 
     let (code, text) = rv.rv(&["protect", "--off", "terraform"]);
     assert_eq!(code, Some(1), "{text}");
-    assert!(text.contains("Only a person can do this"), "{text}");
+    assert!(text.contains("Only a person can turn protection off."), "{text}");
     assert!(stops(&rv));
     let (code, text) = rv.rv(&["protect", "--off", "git"]);
     assert_eq!((code, text.contains("Git is always on")), (Some(1), true), "{text}");
     let (code, text) = rv.rv(&["protect", "teraform"]);
-    assert_eq!((code, text.contains("No rule pack called teraform.")), (Some(2), true), "{text}");
+    assert_eq!((code, text.contains("rv has no rules for teraform.")), (Some(2), true), "{text}");
     assert_eq!(rv.rv(&["protect", "--off"]).0, Some(64));
 }
 
@@ -174,7 +186,7 @@ fn an_agents_script_cannot_take_rv_off() {
             fs::set_permissions(rv.at(file), PermissionsExt::from_mode(0o755)).unwrap();
         }
         let (_, text) = said(&rv.command(&rv.at(agent)).output().unwrap());
-        assert!(text.contains(&format!("and {agent} started this command")), "{text}");
+        assert!(text.contains(&format!("\"started_by\": \"{agent}\"")), "{text}");
         assert!(text.contains("ended with 1"), "{text}");
         assert!(rv.at(".rv2/bin/rv").exists());
         assert_eq!(fs::read(rv.at(".claude/settings.json")).unwrap(), settings);
@@ -189,6 +201,6 @@ fn nobody_there_to_ask() {
     let mut command = rv.command(&rv.at(".rv2/bin/rv"));
     let (code, text) = said(&command.arg("uninstall").env("CODEX_CI", "1").output().unwrap());
     assert_eq!(code, Some(1), "{text}");
-    assert!(text.contains("and codex started this command"), "{text}");
+    assert!(text.contains("\"started_by\": \"codex\""), "{text}");
     assert!(rv.at(".rv2/bin/rv").exists());
 }

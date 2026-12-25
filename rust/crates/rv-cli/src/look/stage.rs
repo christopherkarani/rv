@@ -2,10 +2,10 @@
 //! it runs and what it found when it is done. When all is well they fold into
 //! one line.
 //!
-//! Everything goes to standard error, so that an agent's output can be
-//! piped. Without a terminal there is nothing live, only the lines.
+//! Beside an agent everything goes to standard error, so that its output can
+//! be piped. Without a terminal there is nothing live, only the lines.
 
-use std::io::{IsTerminal as _, Write as _};
+use std::io::IsTerminal as _;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,8 @@ pub(crate) struct Stage {
 
 #[derive(Default)]
 struct State {
+    /// On standard error.
+    is_beside: bool,
     is_live: bool,
     surface: Option<Surface>,
     /// Running steps, the oldest first.
@@ -75,12 +77,23 @@ pub(crate) struct Step {
 }
 
 impl Stage {
+    /// The steps of a screen.
     pub(crate) fn new() -> Self {
-        let stderr = std::io::stderr();
-        let surface = Some(surface(&stderr));
-        let is_live =
-            stderr.is_terminal() && std::env::var_os("TERM").is_none_or(|term| term != "dumb");
-        let state = Arc::new(Mutex::new(State { is_live, surface, ..Default::default() }));
+        let out = std::io::stdout();
+        Self::with(false, out.is_terminal(), surface(&out))
+    }
+
+    /// The steps around an agent, which has the output.
+    pub(crate) fn beside() -> Self {
+        let out = std::io::stderr();
+        Self::with(true, out.is_terminal(), surface(&out))
+    }
+
+    fn with(is_beside: bool, is_terminal: bool, surface: Surface) -> Self {
+        let is_live = is_terminal && std::env::var_os("TERM").is_none_or(|term| term != "dumb");
+        let surface = Some(surface);
+        let state = State { is_beside, is_live, surface, ..Default::default() };
+        let state = Arc::new(Mutex::new(state));
         let painter = is_live.then(|| {
             let state = Arc::clone(&state);
             std::thread::spawn(move || {
@@ -102,8 +115,7 @@ impl Stage {
         let state = lock(&self.state);
         if state.is_live {
             let text = super::plain(text);
-            let mut stderr = std::io::stderr().lock();
-            let _ = write!(stderr, "\x1b]0;{text}\x07").and_then(|()| stderr.flush());
+            state.write(&format!("\x1b]0;{text}\x07"));
         }
     }
 
@@ -176,7 +188,7 @@ impl Stage {
             std::thread::sleep(BEFORE_FOLD);
         }
         let mut state = lock(&self.state);
-        let height = Term::stderr().size_checked().map_or(0, |(height, _)| usize::from(height));
+        let height = state.term().size_checked().map_or(0, |(height, _)| usize::from(height));
         if can_fold && state.foldable + state.painted < height {
             state.painted += state.foldable;
         }
@@ -240,7 +252,7 @@ impl Step {
 
     /// `━━━━━━━━──── 412 of 1,013 MB          1.2 MB/s`
     pub(crate) fn bar(&self, arrived: &Arrived) {
-        let width = if columns(&Term::stderr()) < WIDE { 12 } else { 24 };
+        let width = if columns(&lock(&self.state).term()) < WIDE { 12 } else { 24 };
         self.change(|row| {
             row.bar = format!("{}  {}", bar(arrived.share(), width), grey(&arrived.of()));
             row.beside = arrived.speed();
@@ -295,13 +307,28 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 }
 
 impl State {
+    fn term(&self) -> Term {
+        if self.is_beside { Term::stderr() } else { Term::stdout() }
+    }
+
+    fn write(&self, text: &str) {
+        let write = |mut out: Box<dyn std::io::Write>| {
+            let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+        };
+        if self.is_beside {
+            write(Box::new(std::io::stderr().lock()));
+        } else {
+            write(Box::new(std::io::stdout().lock()));
+        }
+    }
+
     fn print(&mut self, lines: &[String]) {
         self.paint(lines);
     }
 
     /// Writes the lines in the place of the live rows, and those below again.
     fn paint(&mut self, lines: &[String]) {
-        let columns = columns(&Term::stderr());
+        let columns = columns(&self.term());
         let on = self.surface.unwrap_or(Surface::Pipe);
         let mut text = String::new();
         if self.painted > 0 {
@@ -322,8 +349,7 @@ impl State {
         }
         self.painted = live.len();
         if !text.is_empty() {
-            let mut stderr = std::io::stderr().lock();
-            let _ = stderr.write_all(text.as_bytes()).and_then(|()| stderr.flush());
+            self.write(&text);
         }
     }
 
@@ -341,7 +367,7 @@ impl State {
                 let time = if since < WAITS { String::new() } else { short(since) };
                 beside(&format!("{turn} {}", grey(&row.doing)), &grey(&time))
             } else {
-                let left = format!("{turn} {}{}", bold(&pad(row.label, LABEL)), row.bar);
+                let left = format!("{turn} {}{}", bold(&labelled(row.label)), row.bar);
                 beside(&left, &grey(&row.beside))
             });
             let is_slow = !row.slow.is_empty() && row.since.elapsed() > SLOW;
@@ -354,7 +380,7 @@ impl State {
         if let Some(since) = waited.checked_sub(BEFORE_TIPS).filter(|_| !self.tips.is_empty()) {
             let at = since.as_millis() / BETWEEN_TIPS.as_millis();
             let at = usize::try_from(at).unwrap_or(0) % self.tips.len();
-            let ahead = if columns(&Term::stderr()) < WIDE { "" } else { "while you wait · " };
+            let ahead = if columns(&self.term()) < WIDE { "" } else { "while you wait · " };
             let tip = self.tips.get(at).map_or("", String::as_str);
             lines.extend([String::new(), format!("  {}", grey(&format!("{ahead}{tip}")))]);
         }
@@ -362,9 +388,15 @@ impl State {
     }
 }
 
+/// A label up to where the text starts. A longer one pushes the text away.
+fn labelled(label: &str) -> String {
+    let width = console::measure_text_width(label);
+    if width < LABEL { pad(label, LABEL) } else { format!("{label} ") }
+}
+
 /// `✓ Folder    shop · 412 files                                   1.2s`
 pub(crate) fn line(mark: Mark, label: &str, text: &str, right: &str) -> String {
-    beside(&format!("{mark} {}{}", bold(&pad(label, LABEL)), grey(text)), &grey(right))
+    beside(&format!("{mark} {}{}", bold(&labelled(label)), grey(text)), &grey(right))
 }
 
 /// The spinner after so much time.

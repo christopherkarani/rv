@@ -7,7 +7,7 @@ mod common;
 
 use common::Installed;
 
-/// The id that a screen ends with: `→ Undo this undo: rv2 undo x7k2p9`.
+/// The id that a screen ends with: `> Undo this undo: rv2 undo x7k2p9`.
 fn last_word(screen: &str) -> String {
     screen.split_whitespace().last().unwrap().to_owned()
 }
@@ -15,9 +15,15 @@ fn last_word(screen: &str) -> String {
 /// The screen without ids and times, which are new each time.
 fn steady(rv: &Installed, screen: &str) -> String {
     let ids = rv.entries().into_iter().map(|e| e["id"].as_str().unwrap().to_owned());
-    ids.fold(screen.replace("1m ago", "just now"), |text, id| {
+    let screen = ids.fold(screen.replace("1m ago", "just now"), |text, id| {
         text.replace(&id[id.len() - 6..], "ID0000")
-    })
+    });
+    // `14:32`
+    let words = screen.split(' ').map(|word| {
+        let is_time = word.len() == 5 && word.is_char_boundary(2) && word.get(2..3) == Some(":");
+        if is_time { "HH:MM" } else { word }
+    });
+    words.collect::<Vec<_>>().join(" ")
 }
 
 #[test]
@@ -25,7 +31,7 @@ fn before_anything_happened() {
     let rv = Installed::with_project();
     let here = rv.project();
     for (line, says) in [
-        ("", "○ Stopped  Nothing in the last day"),
+        ("", "Today     nothing yet"),
         ("log", "○ Nothing yet"),
         ("log --stopped", "○ Nothing was stopped"),
         ("why", "○ Nothing was stopped"),
@@ -34,16 +40,22 @@ fn before_anything_happened() {
     ] {
         let (screen, code) = rv.screen(&here, line);
         assert_eq!(code, 0, "{line}: {screen}");
-        assert!(screen.starts_with("◆ rv") && screen.contains(says), "{line}: {screen}");
-        assert!(screen.trim_end().lines().last().unwrap().starts_with("→ "), "{line}: {screen}");
+        assert!(
+            screen.starts_with(if line == "undo" { "○" } else { "rv" }) && screen.contains(says),
+            "{line}: {screen}"
+        );
+        assert!(screen.trim_end().lines().last().unwrap().starts_with("> "), "{line}: {screen}");
         assert!(!screen.contains('\u{1b}'), "{line}: {screen:?}");
     }
     assert_eq!(rv.screen(&here, "log --json"), (String::new(), 0));
     // What is named and not there: exit 2, and the way to find it.
-    for (line, way) in [("why nope", "→ rv2 log"), ("undo nope", "→ rv2 undo --list")] {
+    for (line, way) in [("why nope", "rv2 log"), ("undo nope", "rv2 undo --list")] {
         let (screen, code) = rv.screen(&here, line);
         assert_eq!(code, 2, "{line}");
-        assert!(screen.contains("✕ No") && screen.contains(way), "{line}: {screen}");
+        assert!(
+            screen.contains("\"reason\": \"not_found\"") && screen.contains(way),
+            "{line}: {screen}"
+        );
     }
 }
 
@@ -58,14 +70,14 @@ fn the_log_shows_what_stands_out() {
     assert_eq!(code, 0);
     assert_eq!(
         steady(&rv, &screen),
-        "◆ rv log\n\
+        "rv log  2 ran · 1 stopped · 1 can come back\n\
          \n\
-         ✕ ID0000  just now  Claude  git push --force origin main\n\
-         \u{20}                           Overwrites commits on the remote that others may have built on\n\
-         ↶ ID0000  just now  Claude  rm a.txt\n\
-         \u{20} ID0000  just now  Claude  git status\n\
+         \u{20} Today\n\
+         \u{20} ID0000  HH:MM  Claude  ✕ git push --force origin main\n\
+         \u{20} ID0000  HH:MM  Claude  ↶ rm a.txt  1 file kept\n\
+         \u{20} ID0000  HH:MM  Claude    git status\n\
          \n\
-         → Why it was stopped: rv2 why ID0000\n"
+         > Why it was stopped: rv2 why ID0000\n"
     );
     let (screen, _) = rv.screen(&here, "log --stopped");
     assert!(screen.contains("git push") && !screen.contains("rm a.txt"), "{screen}");
@@ -89,19 +101,18 @@ fn why_explains_a_stop_and_a_run() {
     assert_eq!(code, 0);
     assert_eq!(
         steady(&rv, &screen),
-        "◆ rv why\n\
+        "rv why  STOPPED  Claude · just now · ~/shop\n\
          \n\
-         ✕ Stopped · throws away changes you haven't committed\n\
+         \u{20}   echo hi && git reset --hard\n\
+         \u{20}   Throws away changes you haven't committed.\n\
          \n\
-         \u{20} echo hi && git reset --hard\n\
+         \u{20} Part      git reset --hard\n\
+         \u{20} Safer     git stash\n\
+         \u{20}           sets them aside; git stash pop brings them back\n\
+         \u{20} Meant it? Run it yourself, in your terminal.\n\
+         \u{20} Rule      git/discard-changes\n\
          \n\
-         \u{20} Part    git reset --hard\n\
-         \u{20} Rule    git/discard-changes\n\
-         \u{20} You     Meant it? Run it yourself, in your terminal\n\
-         \u{20} Agent   Claude, just now\n\
-         \u{20} Folder  ~/shop\n\
-         \n\
-         → Safer: git stash  (sets them aside; git stash pop brings them back)\n"
+         > Every stop: rv2 log --stopped\n"
     );
     let id = rv.entries()[0]["id"].as_str().unwrap().to_owned();
     // The end of the id is enough, as `rv log` shows it.
@@ -109,26 +120,22 @@ fn why_explains_a_stop_and_a_run() {
         let (screen, _) = rv.screen(&here, &format!("why {id}"));
         assert_eq!(
             steady(&rv, &screen),
-            "◆ rv why\n\
-             \n\
-             ✓ Ran\n\
+            "rv why  RAN  Claude · just now · ~/shop\n\
              \n\
              \u{20} rm -r dist\n\
              \n\
-             \u{20} Why     Nothing in it is on the list of what rv stops\n\
-             \u{20} Copy    dist (2 files)\n\
-             \u{20} Agent   Claude, just now\n\
-             \u{20} Folder  ~/shop\n\
+             \u{20} Why       Nothing in it is on the list of what rv stops.\n\
+             \u{20} Kept      dist (2 files)\n\
              \n\
-             → Put it back: rv2 undo ID0000\n"
+             > Put it back: rv2 undo ID0000\n"
         );
     }
     rv.screen(&here, "undo");
     let (screen, _) = rv.screen(&here, &format!("why {id}"));
-    assert!(screen.contains("Put back just now"), "{screen}");
+    assert!(screen.contains("Put back  just now"), "{screen}");
     std::fs::remove_dir_all(rv.home.path().join(".rv2/undo").join(&id)).unwrap();
     let (screen, _) = rv.screen(&here, &format!("why {id}"));
-    assert!(screen.contains("Copy    Gone. Copies stay for 14 days"), "{screen}");
+    assert!(screen.contains("Kept      Gone. Copies stay for 14 days"), "{screen}");
 }
 
 #[test]
@@ -155,20 +162,23 @@ fn nothing_in_a_command_reaches_the_terminal_as_a_code() {
 fn rv_alone_says_what_matters() {
     let rv = Installed::with_project();
     let here = rv.project();
+    assert_eq!(rv.screen(&here, "setup").1, 0);
     assert!(!rv.agent_runs("git reset --hard"));
     assert!(!rv.agent_runs("git push --force origin main"));
-    let (screen, _) = rv.screen(&here, "");
-    let stopped = "✕ Stopped  git push --force origin main, just now, and 1 more in the last day";
-    assert!(screen.contains(stopped), "{screen}");
-    assert!(screen.lines().count() <= 7, "{screen}");
     assert!(rv.agent_runs("rm -r dist"));
     let (screen, _) = rv.screen(&here, "");
-    assert!(screen.contains("↶ Undo     dist (2 files), just now"), "{screen}");
-    assert!(screen.lines().count() <= 8, "{screen}");
-    // Another project has nothing to do with it.
-    let other = rv.home.path().join("blog");
-    std::fs::create_dir(&other).unwrap();
-    assert!(!rv.screen(&other, "").0.contains("↶"));
+    assert_eq!(
+        steady(&rv, &screen),
+        "rv  ~/shop\n\
+         \n\
+         \u{20} Guarding  Claude\n\
+         \u{20} Today     1 command ran · 2 stopped · 1 can come back\n\
+         \n\
+         \u{20}   git push --force origin main  Claude · just now\n\
+         \u{20}   Overwrites commits on the remote that others may have built on.\n\
+         \n\
+         > See why: rv2 why\n"
+    );
 }
 
 #[test]
@@ -182,14 +192,10 @@ fn undo_brings_back_and_can_be_undone() {
     let id = last_word(&screen);
     assert_eq!(
         screen.replace(&id, "ID0000"),
-        "◆ rv undo\n\
+        "✓ a.txt is back  just now\n\
+         \u{20} Undid: echo gone > a.txt · Claude ran it, in ~/shop\n\
          \n\
-         \u{20} echo gone > a.txt\n\
-         \u{20} Claude, just now, in ~/shop\n\
-         \n\
-         ✓ a.txt is back\n\
-         \n\
-         → Undo this undo: rv2 undo ID0000\n"
+         > Undo this undo: rv2 undo ID0000\n"
     );
     // Again, and what the first one replaced is back.
     let (screen, code) = rv.screen(&here, "undo");
@@ -239,7 +245,7 @@ fn undo_says_what_is_not_back() {
     rv.sh("mkfifo pipe");
     assert!(rv.agent_runs("rm -r pipe dist"));
     let (log, _) = rv.screen(&here, "log");
-    assert!(log.contains("◐ ") && log.contains("Not everything was kept for undo"), "{log}");
+    assert!(log.contains("◐ rm -r pipe dist  not all of it kept"), "{log}");
     let (list, _) = rv.screen(&here, "undo --list");
     assert!(list.contains("◐ ") && list.contains(" · not everything"), "{list}");
     let (screen, code) = rv.screen(&here, "undo");
@@ -295,14 +301,66 @@ fn the_list_shows_every_copy() {
     let (screen, code) = rv.screen(&here, "undo --list");
     assert_eq!(code, 0);
     let steady = steady(&rv, &screen);
-    let rows = "✓ ID0000  just now  Claude  rm a.txt\n\
-                \u{20}                           a.txt · put back just now\n\
-                ↶ ID0000  just now  Claude  rm -r dist\n\
-                \u{20}                           dist (2 files)\n\
+    let rows = "\u{20} ✓ ID0000  just now   Claude   rm a.txt  1 file\n\
+                \u{20}                                 a.txt · put back just now\n\
+                \u{20} ↶ ID0000  just now   Claude   rm -r dist  2 files\n\
+                \u{20}                                 dist (2 files)\n\
                 \n\
-                → Put one back: rv2 undo ID0000\n";
+                > Put one back: rv2 undo ID0000\n";
     assert!(steady.ends_with(rows), "{screen}");
     rv.screen(&here, "undo");
     let (screen, _) = rv.screen(&here, "undo --list");
-    assert!(screen.ends_with("→ What agents did: rv2 log\n"), "{screen}");
+    assert!(screen.ends_with("> See what agents did: rv2 log\n"), "{screen}");
+}
+
+/// A typo ends with what was probably meant, for a program to read.
+#[test]
+fn a_typo_says_what_was_meant() {
+    let rv = Installed::with_project();
+    let here = rv.project();
+    let (screen, code) = rv.screen(&here, "protcet terraform");
+    assert_eq!(code, 64, "{screen}");
+    let said: serde_json::Value = serde_json::from_str(&screen).unwrap();
+    assert_eq!(
+        said,
+        serde_json::json!({
+            "status": "error",
+            "reason": "unknown_command",
+            "message": "There is no command called protcet.",
+            "next": [{
+                "say": "Did you mean protect?",
+                "command": "rv2 protect terraform",
+                "needs_you": false,
+            }],
+        })
+    );
+    // Nothing was turned on.
+    assert!(!rv.home.path().join(".rv2/config.json").exists());
+    for (line, message) in [
+        ("frobnicate", "There is no command called frobnicate."),
+        ("keys ad X", "rv2 keys has no ad."),
+        ("undo --lsit", "rv2 undo has no option --lsit."),
+        ("help frobnicate", "There is no command called frobnicate."),
+    ] {
+        let (screen, code) = rv.screen(&here, line);
+        let said: serde_json::Value = serde_json::from_str(&screen).unwrap();
+        assert_eq!((code, &said["message"]), (64, &message.into()), "{line}");
+    }
+}
+
+#[test]
+fn every_word_explains_itself() {
+    let rv = Installed::with_project();
+    let here = rv.project();
+    let (front, code) = rv.screen(&here, "--help");
+    assert_eq!(code, 0);
+    assert!(front.starts_with("rv  ") && !front.contains("Usage"), "{front}");
+    assert_eq!(rv.screen(&here, "help").0, front);
+    for word in ["claude", "undo", "why", "keys", "mcp", "log", "test", "run", "uninstall"] {
+        let (page, code) = rv.screen(&here, &format!("{word} --help"));
+        assert_eq!(code, 0, "{word}: {page}");
+        assert!(page.starts_with(&format!("rv {word}  ")), "{word}: {page}");
+        assert!(page.contains(&format!("  rv2 {word}")), "{word}: {page}");
+        assert!(page.lines().all(|line| line.chars().count() <= 80), "{word}: {page}");
+    }
 }

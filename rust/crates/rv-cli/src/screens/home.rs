@@ -69,7 +69,10 @@ fn counts(today: &Today) -> String {
         return grey("nothing yet");
     }
     let what = if today.ran == 1 { "command ran" } else { "commands ran" };
-    let mut parts = vec![format!("{} {what}", bold(&look::count(today.ran, "", "")))];
+    let mut parts = Vec::new();
+    if today.ran > 0 {
+        parts.push(format!("{} {what}", bold(&look::count(today.ran, "", ""))));
+    }
     if today.stopped > 0 {
         parts.push(red(&format!("{} stopped", look::count(today.stopped, "", ""))));
     }

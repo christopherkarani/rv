@@ -19,7 +19,7 @@ use super::inside::MOST_STOPS;
 use super::start::Started;
 use super::{THIS_COMPUTER, command, host_command};
 use crate::look::{
-    self, Mark, Question, Stage, Tone, beside, bold, green, grey, line, long, paint, plain, red,
+    self, Mark, Question, Stage, Tone, beside, bold, green, grey, line, long, plain, red,
 };
 use crate::person;
 
@@ -141,8 +141,8 @@ fn waiting_lines(waiting: &[(PathBuf, &str)]) -> Vec<String> {
     }
     let show = |path: &Path| plain(&path.display().to_string());
     let line = |what: String, when: &str| {
-        let bar = paint(Tone::Amber, "▌");
-        format!("  {bar} {} would run on {THIS_COMPUTER} {when}.", bold(&what))
+        let text = format!("{} would run on {THIS_COMPUTER} {when}.", bold(&what));
+        look::bar_line(Tone::Amber, &text)
     };
     let mut lines = Vec::new();
     for (folder, when, paths) in groups {
@@ -290,7 +290,8 @@ impl Told<'_> {
             parts.push(look::count(landed.commits, "commit", "commits"));
         }
         if parts.is_empty() {
-            return "nothing".to_owned();
+            let yours = if landed.beside.is_empty() { "nothing" } else { "nothing of yours" };
+            return yours.to_owned();
         }
         let mut names = self.names.join(" · ");
         if landed.files > self.names.len() && !names.is_empty() {

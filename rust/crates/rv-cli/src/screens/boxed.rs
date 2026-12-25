@@ -40,7 +40,7 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
     let (project, start_in) = project(&here()?, paths)?;
     let interrupt = Interrupt::listen();
     let terminal = Terminal::now();
-    let mut stage = Stage::new();
+    let mut stage = Stage::beside();
     let others = Run::others(paths)?;
     run::clear_gone(paths);
 
@@ -96,7 +96,7 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
     if let Some(terminal) = &terminal {
         terminal.restore();
     }
-    let stage = Stage::new();
+    let stage = Stage::beside();
     stage.title(&place);
     end::end(started, &stage, paths);
     Ok(ExitCode::from(status.map_or(1, super::run::code)))
