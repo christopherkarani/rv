@@ -1,6 +1,6 @@
 /*
  * What the cage of a box (`--box`, a lighter box) closes beyond the agent
- * cage. Compiled only into rv-isolation-exec, which includes this file
+ * cage, and how the agent cage opens terminals. Compiled only into rv-isolation-exec, which includes this file
  * after proxy_connector.c.
  *
  * A lighter box shares this machine's kernel, and Landlock leaves parts
@@ -30,14 +30,25 @@
  * program's folder and descriptors, holds it open, and acts on the file it
  * holds: only one in a folder the box may write (or, to watch, read). What
  * the program does to the name or the path in the meantime changes nothing.
+ *
+ * Terminals (`rv_cage_terminal`), in every agent cage: /dev/pts has the
+ * user's own terminals, and who opens one reads what is typed in it. So no
+ * rule names that folder. A program that makes a terminal (/dev/ptmx) and
+ * opens its other end by name gets it from the connector, which asks the
+ * kernel for the other end of that very terminal, through the cage's own
+ * descriptor of it: a name decides nothing.
  */
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 
 #include <sched.h>
+#include <termios.h>
 #include <sys/inotify.h>
 
 #ifndef CLONE_NEWTIME
 #define CLONE_NEWTIME 0x00000080
+#endif
+#ifndef TIOCGPTPEER
+#define TIOCGPTPEER 0x5441
 #endif
 #ifndef SYS_openat2
 #define SYS_openat2 437
@@ -345,6 +356,96 @@ static int rv_box_open(int listener, const struct seccomp_notif *request, pid_t 
         return -ENOENT;
     }
     return file;
+}
+
+/* The other end of terminal `wanted`, through the descriptor that `process`
+ * has of the end that made it: a descriptor of this process's, or -1. */
+static int rv_cage_terminal_of(pid_t process, unsigned int wanted, int flags) {
+    char folder[64];
+    char link[320];
+    char target[32];
+    struct dirent *entry;
+    int other = -1;
+    DIR *numbers;
+
+    snprintf(folder, sizeof(folder), "/proc/%d/fd", (int)process);
+    numbers = opendir(folder);
+    if (numbers == NULL) {
+        return -1;
+    }
+    while (other < 0 && (entry = readdir(numbers)) != NULL) {
+        unsigned int made;
+        ssize_t length;
+        int copy;
+        snprintf(link, sizeof(link), "%s/%s", folder, entry->d_name);
+        length = readlink(link, target, sizeof(target) - 1);
+        target[length > 0 ? length : 0] = '\0';
+        if (strcmp(target, "/dev/ptmx") != 0 && strcmp(target, "/dev/pts/ptmx") != 0) {
+            continue;
+        }
+        copy = rv_connector_take(process, (int)strtol(entry->d_name, NULL, 10), -1, NULL);
+        if (copy >= 0 && ioctl(copy, TIOCGPTN, &made) == 0 && made == wanted) {
+            other = ioctl(copy, TIOCGPTPEER, flags);
+        }
+        if (copy >= 0) {
+            close(copy);
+        }
+    }
+    closedir(numbers);
+    return other;
+}
+
+/* The cage's `open` of a terminal by name: 0, with the caller's new
+ * descriptor in `value`, when the cage made that terminal; 1 when this is
+ * for the kernel to decide; or a negative errno. */
+static int rv_cage_terminal(int listener, const struct seccomp_notif *request, pid_t process, __s64 *value) {
+    static const char pts[] = "/dev/pts/";
+    const int at = request->data.nr == SYS_openat ? 1 : 0;
+    const int asked = (int)request->data.args[at + 1];
+    const int flags = O_RDWR | O_NOCTTY | (asked & (O_NONBLOCK | O_CLOEXEC));
+    struct seccomp_notif_addfd install;
+    struct dirent *entry;
+    char path[PATH_MAX];
+    char *end;
+    long wanted;
+    DIR *processes;
+    int other;
+    int number;
+
+    if (rv_box_read_path(process, request->data.args[at], path, sizeof(path)) != 0
+        || strncmp(path, pts, sizeof(pts) - 1) != 0 || path[sizeof(pts) - 1] < '0' || path[sizeof(pts) - 1] > '9') {
+        return 1;
+    }
+    wanted = strtol(path + sizeof(pts) - 1, &end, 10);
+    if (*end != '\0' || wanted > INT_MAX) {
+        return 1;
+    }
+    other = rv_cage_terminal_of(process, (unsigned int)wanted, flags);
+    processes = other < 0 ? opendir("/proc") : NULL;
+    while (processes != NULL && other < 0 && (entry = readdir(processes)) != NULL) {
+        const pid_t next = (pid_t)strtol(entry->d_name, &end, 10);
+        if (*end == '\0' && next != process && rv_connector_in_cage(next)) {
+            other = rv_cage_terminal_of(next, (unsigned int)wanted, flags);
+        }
+    }
+    if (processes != NULL) {
+        closedir(processes);
+    }
+    if (other < 0) {
+        return 1;
+    }
+    memset(&install, 0, sizeof(install));
+    install.id = request->id;
+    install.srcfd = (__u32)other;
+    install.newfd_flags = (__u32)(asked & O_CLOEXEC);
+    number = ioctl(listener, SECCOMP_IOCTL_NOTIF_ADDFD, &install);
+    number = number >= 0 ? number : -errno;
+    close(other);
+    if (number < 0) {
+        return number;
+    }
+    *value = number;
+    return 0;
 }
 
 /* A box's `chmod`, `utimensat` or `inotify_add_watch`, carried out here:

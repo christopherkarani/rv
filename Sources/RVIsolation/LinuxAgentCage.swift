@@ -9,9 +9,11 @@
 ///             (`/tmp`, `/dev/shm`) is opt-in: what other programs keep
 ///             there (a Kerberos ticket cache in `/tmp`) would be the
 ///             agent's to read
-///   devices   `/dev/null` and friends; with terminals, `/dev/ptmx`,
-///             `/dev/pts` and `/dev/tty` carry `ioctl` (`--device`), so
-///             a build or a test can open a terminal on Linux 6.10+
+///   devices   `/dev/null` and friends; with terminals, `/dev/ptmx` and
+///             `/dev/tty` carry `ioctl` (`--device`), so a build or a test
+///             can open a terminal on Linux 6.10+. Of the terminals in
+///             `/dev/pts` only the agent's own and the ones it makes are
+///             its to open: who opens another reads what is typed in it
 ///   network   rv's own ports on loopback (its proxy, and a box's
 ///             gateway), connected by the connector outside the cage;
 ///             with `loopbackListen` the cage may also listen on
@@ -33,8 +35,10 @@ public struct LinuxAgentCage: Equatable, Sendable {
     ]
     /// Device files any program writes to. No `ioctl` on them.
     public static let plainDevices = ["/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"]
-    /// What a new terminal needs. These alone carry `ioctl`.
-    public static let terminalDevices = ["/dev/ptmx", "/dev/pts", "/dev/tty"]
+    /// What a new terminal needs. These alone carry `ioctl`. Where the
+    /// first is a link, it is one to the second. Never `/dev/pts` itself:
+    /// the owner's other terminals are in it.
+    public static let terminalDevices = ["/dev/ptmx", "/dev/pts/ptmx", "/dev/tty"]
     /// Scratch shared with other programs, for a caller that opts in: a
     /// socket another program made there is not the agent's to reach
     /// (`--temp`), but its files are. None by default.
@@ -154,6 +158,7 @@ public struct LinuxAgentCage: Equatable, Sendable {
         arguments += sharedScratch.flatMap { ["--temp", $0] }
         if terminals {
             arguments += Self.terminalDevices.flatMap { ["--device", $0] }
+            arguments += ["--terminal", "own"]
         }
         arguments += ports.flatMap { ["--tcp", String($0)] }
         if loopbackListen {

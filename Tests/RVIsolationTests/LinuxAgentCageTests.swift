@@ -25,7 +25,8 @@ struct LinuxAgentCageTests {
         shared.sharedScratch = LinuxAgentCage.sharedScratchRoots
         let opted = shared.arguments(executable: "/bin/true", argv: ["true"])
         #expect(zip(opted, opted.dropFirst()).filter { $0.0 == "--temp" }.map(\.1) == ["/tmp", "/dev/shm"])
-        #expect(values("--device") == ["/dev/ptmx", "/dev/pts", "/dev/tty"])
+        #expect(values("--device") == ["/dev/ptmx", "/dev/pts/ptmx", "/dev/tty"])
+        #expect(values("--terminal") == ["own"])
         #expect(values("--tcp") == ["41000"])
         #expect(values("--listen") == ["loopback"])
         // The user's home is never a read root.

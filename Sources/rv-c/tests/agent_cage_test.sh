@@ -50,7 +50,7 @@ HOST_PORT="$(cat "$WORK/host.port")"
 READS=()
 for path in /usr /bin /sbin /lib /lib64 /etc /proc "$OUT"; do READS+=(--read "$path"); done
 BASE=(--confine 4 "${READS[@]}" --write "$WORK/project" --write "$WORK/agent-home" --write /dev/null)
-AGENT=("${BASE[@]}" --device /dev/ptmx --device /dev/pts --tcp "$PROXY_PORT" --listen loopback)
+AGENT=("${BASE[@]}" --device /dev/ptmx --device /dev/pts/ptmx --device /dev/tty --terminal own --tcp "$PROXY_PORT" --listen loopback)
 
 failures=0
 passes=0
@@ -307,6 +307,19 @@ expect mcp-connect-proxy 0 mcp connect "$PROXY_PORT"
 # Terminals: from ABI 5 Landlock handles device ioctl, and only --device
 # paths carry it.
 expect pty-with-device 0 agent pty
+expect pty-child 0 agent pty-child
+expect pty-library 0 agent pty-library
+# The user's other terminals: who opens one reads what is typed in it.
+"$PROBE" terminal "$WORK/terminal" </dev/null >/dev/null 2>&1 &
+OUTSIDE_PIDS+=("$!")
+for _ in $(seq 1 100); do [[ -s "$WORK/terminal" ]] && break; sleep 0.05; done
+OTHER_TERMINAL="$(cat "$WORK/terminal")"
+expect terminal-uncaged 0 "$PROBE" terminal-open "$OTHER_TERMINAL"
+expect terminal-outside-refused "$EACCES" agent terminal-open "$OTHER_TERMINAL"
+expect box-terminal-outside-refused "$EACCES" box wait terminal-open "$OTHER_TERMINAL"
+expect box-pty-child 0 box wait pty-child
+expect own-terminal 0 "$PROBE" terminal-run "$HELPER" "${AGENT[@]}" -- "$PROBE" agent_cage_probe own-terminal
+expect terminal-own-only 125 "$HELPER" "${BASE[@]}" --terminal other -- "$PROBE" agent_cage_probe write "$WORK/project/no"
 if [[ "$ABI" -ge 5 ]]; then
   pty_status=0
   mcp pty 2>/dev/null </dev/null || pty_status=$?

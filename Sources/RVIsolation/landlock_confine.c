@@ -4,21 +4,24 @@
  * landlock_apply.c and shares its syscall wrappers.
  *
  *   rv-isolation-exec --confine FLOOR [--read PATH]... [--write PATH]...
- *                     [--temp PATH]... [--device PATH]... [--tcp PORT]...
- *                     [--listen loopback] [--signals connector]
+ *                     [--temp PATH]... [--device PATH]... [--terminal own]
+ *                     [--tcp PORT]... [--listen loopback] [--signals connector]
  *                     [--box NONCE] [--vsock SOCKET --parent PID]
  *                     -- EXECUTABLE ARGV0 [ARG...]
  *
- * --device, --listen, --signals and --box are the agent cage's (Sources/
+ * --device, --terminal, --listen, --signals and --box are the agent cage's (Sources/
  * RVIsolation/LinuxAgentCage.swift); an MCP server never gets them:
  *
  *   --device PATH     read, write and `ioctl` on the devices beneath PATH
  *                     (ABI 5 handles ioctl). The agent cage names
- *                     /dev/ptmx and /dev/pts, so a build or test can open
- *                     a new terminal. A PATH that is gone or is a link is
- *                     skipped. TIOCSTI still needs the terminal to
- *                     be the caller's controlling one (or CAP_SYS_ADMIN),
- *                     so another terminal of the user's takes no input.
+ *                     /dev/ptmx, so a build or test can make a new
+ *                     terminal, and /dev/tty. A PATH that is gone or is a
+ *                     link is skipped. Never /dev/pts: the user's other
+ *                     terminals are there, and who opens one reads what is
+ *                     typed in it. The connector opens the cage's own
+ *                     (box_cage.c).
+ *   --terminal own    the same for the terminal this was started on, by
+ *                     its name in /dev/pts, when it is the controlling one.
  *   --listen loopback the cage may listen on loopback and connect to
  *                     what it listens on itself. Still no Landlock rule:
  *                     the connector binds, listens and connects for it
@@ -88,9 +91,11 @@
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <termios.h>
 
 #ifndef LANDLOCK_ACCESS_FS_IOCTL_DEV
 #define LANDLOCK_ACCESS_FS_IOCTL_DEV (1ULL << 15)
@@ -246,6 +251,25 @@ static int rv_confine_allow_path(int ruleset_fd, const char *path, uint64_t acce
     return 0;
 }
 
+/* A rule for the controlling terminal, when this was started on it: the
+ * terminal itself, not whatever has its name later. A terminal the kernel
+ * takes no rule for has none, and programs use it as they were given it. */
+static void rv_confine_allow_terminal(int ruleset_fd, uint64_t access) {
+    struct landlock_path_beneath_attr beneath;
+    pid_t session;
+    int number;
+
+    for (number = 0; number <= 2; number++) {
+        if (ioctl(number, TIOCGSID, &session) == 0 && session == getsid(0)) {
+            memset(&beneath, 0, sizeof(beneath));
+            beneath.allowed_access = access & RV_FS_FILE_RIGHTS;
+            beneath.parent_fd = number;
+            (void)rv_sys_landlock_add_rule(ruleset_fd, LANDLOCK_RULE_PATH_BENEATH, &beneath, 0);
+            return;
+        }
+    }
+}
+
 /* Returns the index of EXECUTABLE in argv, or -1 after printing why not.
  * argv[1] is "--confine". On success `*kernel_abi` is the Landlock ABI
  * applied and `*tcp_ports` how many --tcp ports there are. */
@@ -323,11 +347,18 @@ int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_ports) 
             }
         } else if (strcmp(argv[index], "--device") == 0) {
             /* Skipped when gone or a link, as a --read path is: where
-             * /dev/ptmx is a link to pts/ptmx, /dev/pts covers it. */
+             * /dev/ptmx is a link to pts/ptmx, that is named too. */
             if (rv_confine_allow_path(ruleset_fd, argv[index + 1], RV_FS_DEVICE_RIGHTS & handled_fs, 1) < 0) {
                 close(ruleset_fd);
                 return -1;
             }
+        } else if (strcmp(argv[index], "--terminal") == 0) {
+            if (strcmp(argv[index + 1], "own") != 0) {
+                close(ruleset_fd);
+                rv_confine_fail("the confined terminal is not the caller's own", argv[index + 1]);
+                return -1;
+            }
+            rv_confine_allow_terminal(ruleset_fd, RV_FS_DEVICE_RIGHTS & handled_fs);
         } else if (strcmp(argv[index], "--signals") == 0) {
             /* Read by rv_landlock_confine_signals. */
             if (strcmp(argv[index + 1], "connector") != 0) {

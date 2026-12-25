@@ -37,6 +37,10 @@
  *             names the process a descriptor's signals (F_SETSIG: any)
  *             go to; F_SETOWN_EX and the `ioctl`s that do the same name
  *             it in memory, and are refused
+ *   terminals  in the agent cage, `open` and `openat` with O_RDWR and
+ *             O_NOCTTY, as a program opens the other end of a terminal it
+ *             made: the connector opens it when it is one of the cage's
+ *             (box_cage.c), and hands every other path to the kernel
  *   files     in a box (--box), the calls that change a file's mode or
  *             times, or watch a folder, are handed to the connector:
  *             Landlock covers none of them (box_cage.c)
@@ -128,6 +132,10 @@
 #define RV_SECCOMP_ARG(n) (offsetof(struct seccomp_data, args) + 8 * (n))
 
 #define RV_LOAD(offset) BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (offset))
+/* How a program opens a terminal that is not to become its own. The first
+ * part is O_ACCMODE, which has a further bit in some libraries. */
+#define RV_OPEN_TERMINAL_BITS (3 | O_NOCTTY)
+#define RV_OPEN_TERMINAL (O_RDWR | O_NOCTTY)
 #define RV_IF_EQUAL(value, then, otherwise) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (value), (then), (otherwise))
 #define RV_RETURN(verdict) BPF_STMT(BPF_RET | BPF_K, (verdict))
 
@@ -150,6 +158,7 @@ static int rv_socket_filter_install(int inet_allowed, int unix_allowed, int loop
     const unsigned int signalling =
         (serves || vsock) && mediate_signals ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
     const unsigned int naming = signalling == SECCOMP_RET_USER_NOTIF ? RV_SECCOMP_NOT_PERMITTED : RV_SECCOMP_ALLOW;
+    const unsigned int opening = serves ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
     const unsigned int filing = serves && files ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
     const unsigned int inet = inet_allowed ? RV_SECCOMP_ALLOW : RV_SECCOMP_DENY;
     const unsigned int local = unix_allowed ? RV_SECCOMP_ALLOW : RV_SECCOMP_DENY;
@@ -198,6 +207,19 @@ static int rv_socket_filter_install(int inet_allowed, int unix_allowed, int loop
         RV_IF_EQUAL(FIOSETOWN, 1, 0),
         RV_IF_EQUAL(SIOCSPGRP, 0, 1),
         RV_RETURN(naming),
+        RV_RETURN(RV_SECCOMP_ALLOW),
+
+        /* open(path, flags, ...), openat(folder, path, flags, ...) */
+#if defined(__x86_64__)
+        RV_IF_EQUAL(SYS_open, 0, 2),
+        RV_LOAD(RV_SECCOMP_ARG(1)),
+        BPF_STMT(BPF_JMP | BPF_JA, 2),
+#endif
+        RV_IF_EQUAL(SYS_openat, 0, 5),
+        RV_LOAD(RV_SECCOMP_ARG(2)),
+        BPF_STMT(BPF_ALU | BPF_AND | BPF_K, RV_OPEN_TERMINAL_BITS),
+        RV_IF_EQUAL(RV_OPEN_TERMINAL, 0, 1),
+        RV_RETURN(opening),
         RV_RETURN(RV_SECCOMP_ALLOW),
 
 #if defined(__x86_64__)

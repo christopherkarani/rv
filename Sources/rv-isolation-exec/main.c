@@ -32,8 +32,8 @@
  *
  * Third form, for an MCP server (Sources/RVIsolation/landlock_confine.c):
  *   rv-isolation-exec --confine FLOOR [--read PATH]... [--write PATH]...
- *                     [--temp PATH]... [--device PATH]... [--tcp PORT]...
- *                     [--listen loopback] [--box NONCE]
+ *                     [--temp PATH]... [--device PATH]... [--terminal own]
+ *                     [--tcp PORT]... [--listen loopback] [--box NONCE]
  *                     [--vsock SOCKET --parent PID]
  *                     -- EXECUTABLE ARGV0 [ARG...]
  * closes inherited descriptors, sets NO_NEW_PRIVS, applies the Landlock

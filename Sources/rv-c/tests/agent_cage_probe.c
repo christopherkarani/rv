@@ -17,6 +17,19 @@
  *   reuseport           set SO_REUSEPORT
  *   udp                 make a UDP socket
  *   pty                 open a new terminal pair and read its settings
+ *   pty-child           open a new terminal pair, and its other end in a
+ *                       child that has closed the first; what one end is
+ *                       told comes out at the other
+ *   pty-library         the same by openpty(), and by /dev/pts's name
+ *                       without close-on-exec, which must stay off
+ *   terminal FILE       (not caged) make a terminal, write its name to
+ *                       FILE, and type into it for ever
+ *   terminal-open PATH  open the terminal PATH for reading and writing, for
+ *                       each alone, and by openat2
+ *   terminal-run WORDS...  (not caged) run WORDS on a terminal of its own,
+ *                       and exit as it did
+ *   own-terminal        open the terminal of standard input by its name,
+ *                       and by /dev/tty
  *   unix-serve PATH     listen on a Unix socket at PATH, connect to it,
  *                       accept, pass one byte
  *   unix-connect PATH   connect to the Unix socket at PATH
@@ -104,6 +117,7 @@
 #include <termios.h>
 #include <signal.h>
 #include <poll.h>
+#include <pty.h>
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -622,6 +636,86 @@ int main(int argc, char **argv) {
         slave = open(ptsname(master), O_RDWR | O_NOCTTY);
         if (slave < 0) return fail();
         return tcgetattr(slave, &settings) == 0 ? 0 : fail();
+    }
+    if (strcmp(op, "pty-child") == 0) {
+        char name[64];
+        char text[8] = "";
+        int status = 0;
+        int back[2];
+        int master = posix_openpt(O_RDWR | O_NOCTTY);
+        pid_t child;
+        if (master < 0 || unlockpt(master) != 0 || ptsname_r(master, name, sizeof(name)) != 0) return fail();
+        if (pipe(back) != 0) return 206;
+        child = fork();
+        if (child == 0) {
+            int slave;
+            close(master);
+            slave = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
+            if (slave < 0) _exit(fail());
+            if ((fcntl(slave, F_GETFD) & FD_CLOEXEC) == 0 || !isatty(slave)) _exit(212);
+            if (write(back[1], "r", 1) != 1 || read(slave, text, 3) != 3) _exit(213);
+            _exit(memcmp(text, "ok\n", 3) == 0 ? 0 : 214);
+        }
+        close(back[1]);
+        if (read(back[0], text, 1) == 1 && write(master, "ok\n", 3) != 3) return 215;
+        return waitpid(child, &status, 0) == child && WIFEXITED(status) ? WEXITSTATUS(status) : 216;
+    }
+    if (strcmp(op, "pty-library") == 0) {
+        char name[64];
+        int master;
+        int slave;
+        int again;
+        if (openpty(&master, &slave, name, NULL, NULL) != 0) return fail();
+        again = open(name, O_RDWR | O_NOCTTY);
+        if (again < 0) return fail();
+        return isatty(slave) && isatty(again) && (fcntl(again, F_GETFD) & FD_CLOEXEC) == 0 ? 0 : 212;
+    }
+    if (strcmp(op, "terminal") == 0) {
+        char name[64];
+        int out;
+        int master;
+        int slave;
+        if (openpty(&master, &slave, name, NULL, NULL) != 0) return fail();
+        out = open(arg, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (out < 0 || write(out, name, strlen(name)) < 0) return fail();
+        close(out);
+        for (;;) {
+            if (write(master, "secret\n", 7) < 0) return fail();
+            tcflush(slave, TCIFLUSH);
+            usleep(100000);
+        }
+    }
+    if (strcmp(op, "terminal-open") == 0) {
+        struct { unsigned long long flags, mode, resolve; } how = { O_RDWR | O_NOCTTY, 0, 0 };
+        int results[6];
+        results[0] = got(open(arg, O_RDWR | O_NOCTTY) < 0 ? -1 : 0);
+        results[1] = got(open(arg, O_RDWR) < 0 ? -1 : 0);
+        results[2] = got(open(arg, O_RDONLY | O_NOCTTY) < 0 ? -1 : 0);
+        results[3] = got(open(arg, O_WRONLY | O_NOCTTY) < 0 ? -1 : 0);
+        results[4] = got(syscall(437 /* openat2 */, AT_FDCWD, arg, &how, sizeof(how)) < 0 ? -1 : 0);
+        results[5] = got(openat(open("/dev", O_PATH), arg + 5, O_RDWR | O_NOCTTY) < 0 ? -1 : 0);
+        return agree(results, 6);
+    }
+    if (strcmp(op, "terminal-run") == 0) {
+        char text[256];
+        int master;
+        int status;
+        pid_t child = forkpty(&master, NULL, NULL, NULL);
+        if (child < 0) return fail();
+        if (child == 0) {
+            execv(argv[2], &argv[2]);
+            _exit(126);
+        }
+        while (read(master, text, sizeof(text)) > 0) {}
+        return waitpid(child, &status, 0) == child && WIFEXITED(status) ? WEXITSTATUS(status) : 216;
+    }
+    if (strcmp(op, "own-terminal") == 0) {
+        struct termios settings;
+        const char *name = ttyname(STDIN_FILENO);
+        int own = name == NULL ? -1 : open(name, O_RDWR);
+        int tty = open("/dev/tty", O_RDWR);
+        if (own < 0 || tty < 0) return fail();
+        return tcgetattr(own, &settings) == 0 && tcgetattr(tty, &settings) == 0 ? 0 : fail();
     }
     if (strcmp(op, "unix-serve") == 0 || strcmp(op, "unix-outside") == 0) {
         struct sockaddr_un address = unix_address(arg);

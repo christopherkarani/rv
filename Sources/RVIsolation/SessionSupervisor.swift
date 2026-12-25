@@ -485,10 +485,15 @@ func spawnSeatbeltProcessBody(
     case .discard, .inherit:
         terminal = nil
     case .pseudoTerminal(let rows, let columns):
+        // A VM's guest has a terminal of its own behind this one. In the
+        // lighter box this is the one the agent and its shell are on.
+        var ordinary = false
+        if case .agentCage = spec.wall { ordinary = true }
         guard
             let opened = RuntimeTerminal.open(
                 rows: rows,
                 columns: columns,
+                ordinary: ordinary,
                 openFault: terminalOpenFault(for: request.spawnFault)
             )
         else {

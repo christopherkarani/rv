@@ -76,8 +76,9 @@
  * after which the kernel signals the process it names whenever there is
  * something to read, is judged as `kill` is.
  *
- * A box's calls that change modes and times and watch folders come here
- * too, on every kernel (box_cage.c).
+ * The agent cage opens the terminals it made through this process, and a
+ * box's calls that change modes and times and watch folders come here too,
+ * on every kernel (box_cage.c).
  *
  * A `bind` on a socket that is not an internet socket is handed back to
  * the kernel unread (Landlock decides where a socket file may be made;
@@ -325,6 +326,8 @@ struct rv_connector_job {
     const struct rv_box_folders *folders;
 };
 
+static int rv_cage_terminal(int listener, const struct seccomp_notif *request, pid_t process, __s64 *value);
+static int rv_connector_in_cage(pid_t pid);
 static int rv_box_file(int listener, const struct seccomp_notif *request, pid_t process,
     const struct rv_box_folders *folders, __s64 *value);
 
@@ -1149,7 +1152,16 @@ static int rv_connector_signal(int listener, const struct seccomp_notif *request
     return group == 1 ? 1 : (group < 0 ? group : -EPERM);
 }
 
-/* The answer to one `connect`, `bind` or `listen` the cage made. */
+/* Whether the call is an `open` the filter sends here (socket_filter.c). */
+static int rv_opens_terminal(const struct seccomp_data *call) {
+#if defined(__x86_64__)
+    return call->nr == SYS_openat || call->nr == SYS_open;
+#else
+    return call->nr == SYS_openat;
+#endif
+}
+
+/* The answer to one call the cage made. */
 static void rv_connector_answer(int listener, const struct seccomp_notif *request,
     struct seccomp_notif_resp *answer, struct rv_connector_state *state) {
     struct sockaddr_storage asked;
@@ -1182,6 +1194,15 @@ static void rv_connector_answer(int listener, const struct seccomp_notif *reques
         } else {
             answer->error = result;
         }
+        return;
+    }
+    if (state->job.loopback_listen && rv_opens_terminal(&request->data)) {
+        process = rv_connector_process((pid_t)request->pid);
+        result = process > 0 ? rv_cage_terminal(listener, request, process, &answer->val) : -EACCES;
+        /* 1: no terminal of the cage's. The kernel reads the path again, and
+         * Landlock decides on what it finds there, as for any other file. */
+        answer->error = result == 1 ? 0 : result;
+        answer->flags = result == 1 ? SECCOMP_USER_NOTIF_FLAG_CONTINUE : 0;
         return;
     }
     if (state->job.folders != NULL && nr != SYS_connect && nr != SYS_bind && nr != SYS_listen) {
