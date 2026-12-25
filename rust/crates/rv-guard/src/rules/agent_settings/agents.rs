@@ -374,7 +374,7 @@ impl Started {
 }
 
 /// Variables that send an agent to other settings than the ones rv is in.
-const MOVERS: [(Tool, &str); 18] = [
+const MOVERS: [(Tool, &str); 20] = [
     (Tool::Claude, "CLAUDE_CONFIG_DIR"),
     (Tool::Claude, "CLAUDE_CODE_SIMPLE"),
     (Tool::Claude, "CLAUDE_CODE_SAFE_MODE"),
@@ -385,6 +385,8 @@ const MOVERS: [(Tool, &str); 18] = [
     (Tool::Pi, "PI_CODING_AGENT_DIR"),
     (Tool::Opencode, "XDG_CONFIG_HOME"),
     (Tool::Opencode, "OPENCODE_PURE"),
+    (Tool::Opencode, "OPENCODE_CONFIG"),
+    (Tool::Opencode, "OPENCODE_CONFIG_CONTENT"),
     (Tool::Hermes, "HERMES_HOME"),
     (Tool::Hermes, "HERMES_PROFILE"),
     (Tool::Hermes, "HERMES_SAFE_MODE"),

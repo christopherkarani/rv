@@ -397,3 +397,55 @@ fn an_agent_starts_where_rv_is_asked() {
     world.file("work/large/.claude/settings.json", &" ".repeat(1024 * 1024 + 1));
     stops("cd ../large; claude");
 }
+
+/// One command, many starts: a folder that rv can look up is no reason to stop.
+#[test]
+fn an_agent_starts_in_folders_that_rv_finds() {
+    let world = World::new("starts");
+    let runs = |command: &str| assert_eq!(world.shell(command), [""; 0], "{command}");
+    let stops = |command: &str| assert_eq!(world.shell(command), ["rv/without-rv"], "{command}");
+    let ways = [
+        "for d in ../*/; do (cd \"$d\" && claude -p x); done",
+        "for d in ../s*; do cd $d; claude -p x; cd -; done",
+        "ls -d ../*/ | while read d; do (cd $d; claude -p x); done",
+        "ls -d ../*/ | sort | head -3 | while read -r d; do (cd \"$d\" && claude -p x); done",
+        "find .. -maxdepth 2 -type d | while read -r d; do (cd \"$d\" && claude -p x); done",
+    ];
+    world.file("work/shop/a", "");
+    world.file("work/fine/.claude/settings.json", "{}");
+    ways.iter().for_each(|way| runs(way));
+    world.file("work/seen/.claude/settings.json", "{\"disableAllHooks\": true}");
+    ways.iter().for_each(|way| stops(way));
+    runs("for d in ../f*/; do (cd \"$d\" && claude -p x); done");
+    runs("cd ${REPO:-.} && claude -p x");
+    stops("cd ${REPO:-../seen} && claude -p x");
+    stops("cd ${REPO:-$X} && claude -p x");
+    stops("cat names | while read d; do (cd $d; claude -p x); done");
+    stops("ls | sed 's|^|/tmp/|' | while read d; do (cd $d; claude -p x); done");
+    stops("ls | while read d; do (cd $e; claude -p x); done");
+    // A new folder with what this project holds.
+    for add in [
+        "git worktree add ../wt",
+        "git worktree add -b x ../wt",
+        "git worktree add ../wt -b x main",
+    ] {
+        runs(&format!("{add} && cd ../wt && claude -p x"));
+        runs(&format!("{add}; cd ../wt/src; codex exec x"));
+    }
+    stops("git worktree add ../wt pr-5 && cd ../wt && claude -p x");
+    stops("git worktree add ../wt && cd ../wx && claude -p x");
+    // The command says all that it writes.
+    runs("echo '{}' > .claude/settings.local.json && claude -p x");
+    runs("cat > .claude/settings.json <<'E'\n{\"model\": \"opus\"}\nE\nclaude -p x");
+    stops("echo '{\"disableAll' >> .claude/settings.json; claude -p x");
+    stops("printf '{\"disable%s\": true}' AllHooks > .claude/settings.json; claude -p x");
+    stops("echo -e '{\"disableAllHook\\x73\": true}' > .claude/settings.json; claude -p x");
+    let own =
+        world.shell("echo '{\"disableAllHooks\": true}' > .claude/settings.json; claude -p x");
+    assert!(!own.is_empty());
+    world.file("work/.claude/settings.json", "{\"disableAllHooks\": true}");
+    stops("git worktree add ../wt && cd ../wt && claude -p x");
+    for variable in ["OPENCODE_CONFIG=x.json", "OPENCODE_CONFIG_CONTENT='{}'"] {
+        stops(&format!("{variable} opencode run x"));
+    }
+}

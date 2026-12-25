@@ -12,6 +12,7 @@
 
 mod agents;
 mod files;
+mod folders;
 mod start;
 
 use std::io::Read as _;
