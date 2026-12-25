@@ -221,6 +221,21 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Agent box: an agent that quits while its connection is opening no longer cuts off the next agent's rv services.
 - `rv-microvm prepare` stopped right after the kernel download no longer downloads its 700 MB again.
 - `rv-macvm prepare` counts what is already downloaded when it checks for free space, so an interrupted download can resume.
+- When rv can't reach a box to show its changes, the work now stays in the box instead of coming home unasked.
+- A key in `.env` whose quote never closes, or closes too early (`"C:\dir\"`), and a token used as a `.netrc` login are now masked in the box copy.
+- When the box copy comes home, each site's git token goes back to that site even if a line was removed, and a file saved with a byte-order mark keeps it.
+- An AWS call that names its operation twice in headers, hides it in a compressed body or names it in the path now asks.
+- An upgrade that stops halfway (a full disk, Ctrl-C) puts the old version back instead of leaving a mix of two versions.
+- Text run by another shell (`dash -c`, `ksh -c`, `fish -c`) or behind `-o pipefail -c` is now read like `sh -c`.
+- A node script that renames files outside the project with `require("fs").renameSync` is now stopped.
+- Lines started through `nice -5`, `time` or `nohup` no longer stop on words that are only text, like a commit message.
+- `rv term`'s steps list also hides the password in `curl -u name:password`, a bare `Authorization` value and `--apikey`, and a very long command no longer stalls it.
+- `rv box done` says where the files it set aside are when it can no longer read your project.
+- `rv mcp add` no longer imports a server with a password in a URL after `=` (`--db=postgres://user:pass@host`). It skips it and says how to pass the password.
+- `rv audit verify` refuses a named pipe in place of the audit log at once instead of hanging.
+- `cp folder/* there` where `folder` is a link now keeps a copy of the files it writes over outside the project.
+- More ways to write a quote no longer hide what follows it: a heredoc with an apostrophe inside `"$( … )"`, quotes inside backticks or `"${x:-"…"}"`, and `$$'…'`. A command that rewrites `package.json` after one of them and then runs `npm test` stops, and `rv undo` gets a copy of the right project's file.
+- `nodejs --run test`, the name Node has on some Linux systems, is read like `node --run test`.
 
 ### Security
 
