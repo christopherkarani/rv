@@ -118,11 +118,9 @@ struct SecretScrubber {
         /// The last two bytes are always such positions: too little follows
         /// them to tell.
         func next(in buffer: [UInt8], from start: Int) -> Int {
-            let bytes = buffer.span
-            let slots = slots.span
             var index = start
-            while index + 2 < bytes.count {
-                let opening = UInt32(bytes[index]) | UInt32(bytes[index + 1]) << 8 | UInt32(bytes[index + 2]) << 16
+            while index + 2 < buffer.count {
+                let opening = UInt32(buffer[index]) | UInt32(buffer[index + 1]) << 8 | UInt32(buffer[index + 2]) << 16
                 if slots[Self.slot(opening)] { break }
                 index += 1
             }
