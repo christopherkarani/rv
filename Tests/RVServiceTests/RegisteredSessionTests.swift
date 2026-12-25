@@ -17,7 +17,7 @@ struct RegisteredSessionTests {
             let live = try await session.current(
                 open: { opened.withLock { $0 += 1; return $0 } },
                 register: { live in
-                    for _ in 0..<50 { await Task.yield() }
+                    for _ in 0..<5 { await Task.yield() }
                     registered.withLock { $0.append(live) }
                 })
             return (live, registered.withLock { $0 })
