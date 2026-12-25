@@ -1,7 +1,12 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import RVDomain
+import RVIsolationCore
 import Synchronization
 
 enum ObservedDevice {
@@ -61,6 +66,9 @@ func workspaceMountFacts(_ path: String) -> WorkspaceMountFacts? {
     let target = path
     let facts = diskImageValue(perform: { diskImageWaitForStat(allowance: limit, stat: $0) }) {
         () -> WorkspaceMountFacts? in
+        #if os(Linux)
+        return PlatformPath.mount(target).map { WorkspaceMountFacts(source: $0.source, point: $0.point) }
+        #else
         var info = statfs()
         guard target.withCString({ statfs($0, &info) }) == 0 else { return nil }
         let source = withUnsafePointer(to: info.f_mntfromname) {
@@ -74,6 +82,7 @@ func workspaceMountFacts(_ path: String) -> WorkspaceMountFacts? {
             }
         }
         return WorkspaceMountFacts(source: source, point: point)
+        #endif
     }
     return facts ?? nil
 }

@@ -1,6 +1,11 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
+import RVIsolationCore
 import Synchronization
 
 /// Saved attributes for the caller's terminal.
@@ -118,8 +123,7 @@ public struct LocalTerminalWindow: Sendable, Equatable {
 
     public static func current(fd: Int32) -> LocalTerminalWindow? {
         guard isatty(fd) == 1 else { return nil }
-        var size = winsize()
-        guard ioctl(fd, TIOCGWINSZ, &size) == 0 else { return nil }
+        guard let size = PlatformCalls.windowSize(fd) else { return nil }
         let rows = Int(size.ws_row)
         let columns = Int(size.ws_col)
         guard TerminalStreamLimits.accepts(rows: rows, columns: columns) else { return nil }
@@ -189,11 +193,8 @@ private enum LocalTerminalSignal {
     }
 
     private static func install(_ number: Int32) -> sigaction {
-        var action = sigaction()
+        var action = PlatformCalls.signalAction(handle)
         var previous = sigaction()
-        action.__sigaction_u.__sa_handler = handle
-        sigemptyset(&action.sa_mask)
-        action.sa_flags = 0
         sigaction(number, &action, &previous)
         return previous
     }
@@ -289,7 +290,7 @@ public final class TerminalStdinBridge: Sendable {
         var buffer = [UInt8](repeating: 0, count: 4096)
         var drained = 0
         while drained < limit {
-            let count = Darwin.read(input, &buffer, buffer.count)
+            let count = Foundation.read(input, &buffer, buffer.count)
             if count <= 0 { break }
             drained += count
         }
@@ -312,7 +313,7 @@ public final class TerminalStdinBridge: Sendable {
                 finish()
                 return
             }
-            let count = Darwin.read(input, &buffer, buffer.count)
+            let count = Foundation.read(input, &buffer, buffer.count)
             if count == 0 {
                 finish()
                 return

@@ -1,11 +1,16 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import RVDomain
 import RVEgress
 import Synchronization
 import RVIsolationCore
 
+#if os(macOS)
 /// Seatbelt launch: persist the session, spawn into an RV process group,
 /// read a handshake byte string that only the in-sandbox wrapper can write,
 /// then signal the group and wait until it is empty.
@@ -86,6 +91,7 @@ func superviseSeatbelt(
     let teardown = supervisor.finishSingleRuntime(publish: mounted.publish)
     return containedLaunchResult(child: mounted.result, teardown: teardown)
 }
+#endif
 
 struct MountedSeatbeltOutcome {
     var result: Result<IsolatedRunResult, IsolationApplyError>
@@ -432,29 +438,24 @@ func spawnSeatbeltProcessBody(
     }
     var readEnd = pipeFDs[0]
     var writeEnd = pipeFDs[1]
-    var nullFD: Int32 = -1
     defer {
         if readEnd >= 0 { close(readEnd) }
         if writeEnd >= 0 { close(writeEnd) }
-        if nullFD >= 0 { close(nullFD) }
     }
     guard fcntl(readEnd, F_SETFD, FD_CLOEXEC) >= 0,
         fcntl(writeEnd, F_SETFD, FD_CLOEXEC) >= 0
     else {
         return .failure(.processSpawnFailed)
     }
-    guard relocateDescriptor(&readEnd, above: 16) else {
+    // Clear of the numbers the child gets, so none is overwritten before it is given.
+    guard relocateDescriptor(&readEnd, above: 16), relocateDescriptor(&writeEnd, above: 16) else {
         return .failure(.processSpawnFailed)
     }
 
     let terminal: RuntimeTerminal?
-    let spawnFlags: Int16
-    let suspended = Int16(POSIX_SPAWN_START_SUSPENDED)
-    let signals = Int16(POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF)
     switch request.io {
     case .discard, .inherit:
         terminal = nil
-        spawnFlags = Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT) | suspended | signals
     case .pseudoTerminal(let rows, let columns):
         guard
             let opened = RuntimeTerminal.open(
@@ -466,71 +467,12 @@ func spawnSeatbeltProcessBody(
             return .failure(.processSpawnFailed)
         }
         terminal = opened
-        // SETSID is not combined with SETPGROUP. The recorded process group
-        // is the session leader's pid. START_SUSPENDED holds the image until
-        // that group is durable.
-        spawnFlags = Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT) | suspended | signals
     }
     var handedOff = false
     defer {
         if handedOff == false {
             terminal?.shutdownMaster()
         }
-    }
-
-    var attributes: posix_spawnattr_t?
-    guard posix_spawnattr_init(&attributes) == 0 else {
-        return .failure(.lifetimeBoundaryFailed)
-    }
-    defer { posix_spawnattr_destroy(&attributes) }
-    // Every parent descriptor is close-on-exec unless a file action grants it.
-    guard posix_spawnattr_setflags(&attributes, spawnFlags) == 0 else {
-        return .failure(.lifetimeBoundaryFailed)
-    }
-    // The host thread often has SIGINT blocked or ignored. A terminal child
-    // must receive VINTR with the default action, or Ctrl-C never lands.
-    var emptyMask = sigset_t()
-    sigemptyset(&emptyMask)
-    var defaulted = sigset_t()
-    sigemptyset(&defaulted)
-    for number in [SIGINT, SIGQUIT, SIGHUP, SIGTERM, SIGTSTP, SIGTTIN, SIGTTOU, SIGWINCH, SIGINFO] {
-        sigaddset(&defaulted, number)
-    }
-    guard posix_spawnattr_setsigmask(&attributes, &emptyMask) == 0,
-        posix_spawnattr_setsigdefault(&attributes, &defaulted) == 0
-    else {
-        return .failure(.lifetimeBoundaryFailed)
-    }
-    if terminal == nil {
-        guard posix_spawnattr_setpgroup(&attributes, 0) == 0 else {
-            return .failure(.lifetimeBoundaryFailed)
-        }
-    }
-
-    var actions: posix_spawn_file_actions_t?
-    guard posix_spawn_file_actions_init(&actions) == 0 else {
-        return .failure(.processSpawnFailed)
-    }
-    defer { posix_spawn_file_actions_destroy(&actions) }
-    let chdirResult = workspace.withCString { path in
-        if #available(macOS 26, *) {
-            posix_spawn_file_actions_addchdir(&actions, path)
-        } else {
-            posix_spawn_file_actions_addchdir_np(&actions, path)
-        }
-    }
-    guard chdirResult == 0 else {
-        return .failure(.processSpawnFailed)
-    }
-    guard installGrantedDescriptorActions(
-        &actions,
-        io: request.io,
-        readEnd: readEnd,
-        writeEnd: writeEnd,
-        nullFD: &nullFD,
-        slavePath: terminal?.slavePath
-    ), installAdmissionDescriptors(&actions, pipes: admissionPipes) else {
-        return .failure(.processSpawnFailed)
     }
     guard boundary.remainsEstablished() else {
         return .failure(.workspaceInodeBoundaryFailed)
@@ -555,6 +497,7 @@ func spawnSeatbeltProcessBody(
             return .failure(.lifetimeBoundaryFailed)
         }
         let claim: (path: String, slave: String)?
+        #if os(macOS)
         if let terminal {
             guard let path = resolvedPtyClaimPath(workspace: workspace) else {
                 return .failure(.lifetimeBoundaryFailed)
@@ -563,6 +506,10 @@ func spawnSeatbeltProcessBody(
         } else {
             claim = nil
         }
+        #else
+        // The terminal is the helper's own before it runs (`SupervisedStart`).
+        claim = nil
+        #endif
         let hostEnvironment = ProcessInfo.processInfo.environment
         guard let home = hostEnvironment["HOME"], home.hasPrefix("/") else {
             return .failure(.lifetimeBoundaryFailed)
@@ -618,6 +565,7 @@ func spawnSeatbeltProcessBody(
         arguments = command.arguments
         environment = microVMHelperEnvironment(guest.environment, profile: microVM)
         productive = nil
+    #if os(macOS)
     case .seatbelt(let profile, let limits):
         let seatbelt = seatbeltSpawnSetup(
             spec, profile: profile, limits: limits, bindings: bindings, terminal: terminal, nonce: nonce
@@ -631,71 +579,47 @@ func spawnSeatbeltProcessBody(
             environment = setup.environment
             productive = setup.productive
         }
+    #else
+    case .seatbelt:
+        return .failure(.backendUnavailable)
+    #endif
     }
     var resourceStageHandedOff = false
     defer { if !resourceStageHandedOff { request.resources?.removeReportingFailure() } }
-    let argv = SpawnPointers(arguments)
-    let envp = SpawnPointers(environment)
-    defer {
-        argv.release()
-        envp.release()
-    }
-
     // Request-scoped: a global flag here would fail parallel sibling
     // launches that share this process.
     if request.spawnFault == .spawn {
         return .failure(.processSpawnFailed)
     }
 
-    // Redemption cwd verification, immediately before `posix_spawn`: the
+    let start = SupervisedStart(
+        path: spawnPath, arguments: arguments, environment: environment, directory: workspace,
+        io: request.io, terminalPath: terminal?.slavePath,
+        handshake: (read: readEnd, write: writeEnd), admission: admissionPipes)
+    // Redemption cwd verification, immediately before the start: the
     // live workspace must still be the retained identity. No observable
     // side effect sits between this check and the spawn, so a swap here
     // must win blind at microsecond precision — and must also win the
     // post-spawn check below to survive.
-    if let cwdVerification = spec.cwdVerification,
-        verifyLiveCwdIdentity(
+    let pid: pid_t
+    switch start.run(ifStill: {
+        guard let cwdVerification = spec.cwdVerification else { return true }
+        return verifyLiveCwdIdentity(
             policyWorkspacePath: cwdVerification.policyWorkspacePath,
-            expected: cwdVerification.expected
-        ) == false {
-        return .failure(.workspaceInodeBoundaryFailed)
+            expected: cwdVerification.expected)
+    }) {
+    case .failure(let error):
+        return .failure(error)
+    case .success(let started):
+        pid = started
     }
-
-    var pid: pid_t = 0
-    let spawnResult = argv.withPointers { argvPointer in
-        envp.withPointers { envPointer in
-            posix_spawn(
-                &pid,
-                spawnPath,
-                &actions,
-                &attributes,
-                argvPointer,
-                envPointer
-            )
-        }
-    }
-    if nullFD >= 0 {
-        close(nullFD)
-        nullFD = -1
-    }
-    if writeEnd >= 0 {
-        close(writeEnd)
-        writeEnd = -1
-    }
-    if admissionPipes.requestWrite >= 0 {
-        close(admissionPipes.requestWrite)
-        admissionPipes.requestWrite = -1
-    }
-    if admissionPipes.responseRead >= 0 {
-        close(admissionPipes.responseRead)
-        admissionPipes.responseRead = -1
-    }
-    // Doubly nested withPointers yields Int??; unwrap both levels
-    // explicitly so inner nil fails closed without relying on
-    // Optional-promoted ==.
-    guard let spawnResult, let spawnStatus = spawnResult, spawnStatus == 0, pid > 1 else {
-        return .failure(.processSpawnFailed)
-    }
-    // The child is START_SUSPENDED: it has chdir'd but never run. Re-verify
+    close(writeEnd)
+    writeEnd = -1
+    close(admissionPipes.requestWrite)
+    admissionPipes.requestWrite = -1
+    close(admissionPipes.responseRead)
+    admissionPipes.responseRead = -1
+    // The child is stopped: it has chdir'd but its image never ran. Re-verify
     // the cwd before it resumes: a swap that landed between the pre-spawn
     // check and the chdir and is still in place fails here, and the
     // never-started child is reaped without effects. Only a swap-in and
@@ -786,6 +710,7 @@ func spawnSeatbeltProcessBody(
     return .success(child)
 }
 
+#if os(macOS)
 private struct SeatbeltSpawnSetup {
     let path: String
     let arguments: [String]
@@ -911,6 +836,7 @@ private func seatbeltSpawnSetup(
         productive: productive
     ))
 }
+#endif
 
 /// Workspace-local fallback for a PTY launch with no resource profile.
 /// Staged launches use the manifest's private tmp; one-shot launches keep
@@ -1486,75 +1412,6 @@ func seatbeltDeadlineCheck(root: pid_t) -> SeatbeltDeadlineCheck {
     return .exited(exitStatus(status))
 }
 
-/// Grants stdio and the handshake write end. Admission fds are added by the
-/// caller after this returns, so a `/dev/null` close cannot drop them.
-/// The handshake is installed first so a later `/dev/null` dup cannot overwrite
-/// a pipe end on 0, 1, or 2 before it is copied to fd 3.
-/// `/dev/null` itself is moved to fd 16 or above. If that open stayed on fd 3,
-/// the close of the extra `/dev/null` descriptor would drop the handshake
-/// write end just installed there.
-/// `POSIX_SPAWN_CLOEXEC_DEFAULT` closes every descriptor these file actions
-/// do not grant, including the log and any socket the parent still holds.
-private func installGrantedDescriptorActions(
-    _ actions: inout posix_spawn_file_actions_t?,
-    io: IsolatedIO,
-    readEnd: Int32,
-    writeEnd: Int32,
-    nullFD: inout Int32,
-    slavePath: String?
-) -> Bool {
-    if writeEnd == 3 {
-        guard posix_spawn_file_actions_addinherit_np(&actions, writeEnd) == 0 else {
-            return false
-        }
-    } else {
-        guard posix_spawn_file_actions_adddup2(&actions, writeEnd, 3) == 0 else {
-            return false
-        }
-    }
-    if readEnd != 3 {
-        guard posix_spawn_file_actions_addclose(&actions, readEnd) == 0 else {
-            return false
-        }
-    }
-    if writeEnd != 3 {
-        guard posix_spawn_file_actions_addclose(&actions, writeEnd) == 0 else {
-            return false
-        }
-    }
-    switch io {
-    case .inherit:
-        return posix_spawn_file_actions_addinherit_np(&actions, STDIN_FILENO) == 0
-            && posix_spawn_file_actions_addinherit_np(&actions, STDOUT_FILENO) == 0
-            && posix_spawn_file_actions_addinherit_np(&actions, STDERR_FILENO) == 0
-    case .discard:
-        let opened = open("/dev/null", O_RDWR | O_CLOEXEC)
-        guard opened >= 0 else { return false }
-        nullFD = opened
-        guard relocateDescriptor(&nullFD, above: 16) else { return false }
-        guard posix_spawn_file_actions_adddup2(&actions, nullFD, STDIN_FILENO) == 0,
-            posix_spawn_file_actions_adddup2(&actions, nullFD, STDOUT_FILENO) == 0,
-            posix_spawn_file_actions_adddup2(&actions, nullFD, STDERR_FILENO) == 0,
-            posix_spawn_file_actions_addclose(&actions, nullFD) == 0
-        else {
-            return false
-        }
-        return true
-    case .pseudoTerminal:
-        guard let slavePath else { return false }
-        let opened = slavePath.withCString { path in
-            posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, path, O_RDWR, 0)
-        }
-        guard opened == 0,
-            posix_spawn_file_actions_adddup2(&actions, STDIN_FILENO, STDOUT_FILENO) == 0,
-            posix_spawn_file_actions_adddup2(&actions, STDIN_FILENO, STDERR_FILENO) == 0
-        else {
-            return false
-        }
-        return true
-    }
-}
-
 private func readAvailable(_ fd: Int32, limit: Int) -> Data {
     var bytes: [UInt8] = []
     var buffer = [UInt8](repeating: 0, count: 256)
@@ -1741,131 +1598,6 @@ private func proveForegroundGroup(
     }
 }
 
-private let ptyClaimExecutableName = "rv-pty-claim"
-
-/// Layouts where `release.sh` and `swift build` publish a helper.
-/// The test runner's argv0 is the xctest inside `debug/`, not the host
-/// binary. The host publishes helpers beside itself in `release-stage`
-/// and in the release products directory.
-private func helperPublishSuffixes(_ name: String) -> [String] {
-    [
-        name,
-        "release/\(name)",
-        "debug/\(name)",
-        "release-stage/\(name)",
-        ".build/release-stage/\(name)",
-        ".build/debug/\(name)",
-        ".build/release/\(name)",
-    ]
-}
-
-/// Locate `rv-pty-claim`. Never an env override, never a relative argv0,
-/// never a helper at or under the workspace. A missing helper fails the
-/// PTY launch. There is no direct `sandbox-exec` fallback.
-func resolvedPtyClaimPath(workspace: String) -> String? {
-    resolvedHelperPath(named: ptyClaimExecutableName, workspace: workspace)
-}
-
-/// Locate an rv helper executable by the `rv-pty-claim` rules above.
-func resolvedHelperPath(named name: String, workspace: String) -> String? {
-    var seen = Set<String>()
-    func consider(_ path: String) -> String? {
-        guard seen.insert(path).inserted else { return nil }
-        return usableHelperPath(path, named: name, workspacePath: workspace)
-    }
-    func considerDirectory(_ directory: URL) -> String? {
-        for suffix in helperPublishSuffixes(name) {
-            if let found = consider(directory.appendingPathComponent(suffix).path) {
-                return found
-            }
-        }
-        return nil
-    }
-    func walk(_ start: URL) -> String? {
-        var directory = start
-        for _ in 0..<8 {
-            if let found = considerDirectory(directory) {
-                return found
-            }
-            if let found = considerBuildTriples(directory, named: name, consider: consider) {
-                return found
-            }
-            let parent = directory.deletingLastPathComponent()
-            if parent.path == directory.path { break }
-            directory = parent
-        }
-        return nil
-    }
-    if let argv0 = CommandLine.arguments.first, IsolatedCommand.isAbsoluteExecutable(argv0) {
-        if let found = walk(URL(fileURLWithPath: argv0).deletingLastPathComponent()) {
-            return found
-        }
-    }
-    for bundle in Bundle.allBundles {
-        if let found = walk(bundle.bundleURL) {
-            return found
-        }
-        if let executable = bundle.executableURL, let found = walk(executable.deletingLastPathComponent()) {
-            return found
-        }
-    }
-    // Checkout that compiled this file. An installed host finds the sibling
-    // of argv0 first; this path is absent on a machine that does not have
-    // the source tree.
-    let compiled = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-    return walk(compiled)
-}
-
-/// `<.build>/<triple>/{debug,release}/rv-pty-claim` and the swiftbuild
-/// layout `<.build>/out/Products/Debug/rv-pty-claim`. The triple is not a
-/// fixed name, so it is not in the suffix list.
-private func considerBuildTriples(
-    _ directory: URL,
-    named name: String,
-    consider: (String) -> String?
-) -> String? {
-    let build: URL
-    if directory.lastPathComponent == ".build" {
-        build = directory
-    } else {
-        build = directory.appendingPathComponent(".build", isDirectory: true)
-    }
-    var isDirectory: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: build.path, isDirectory: &isDirectory),
-        isDirectory.boolValue
-    else {
-        return nil
-    }
-    guard let children = try? FileManager.default.contentsOfDirectory(
-        at: build,
-        includingPropertiesForKeys: [.isDirectoryKey],
-        options: [.skipsHiddenFiles]
-    ) else {
-        return nil
-    }
-    for child in children {
-        for config in ["debug", "release", "Debug", "Release"] {
-            if let found = consider(
-                child.appendingPathComponent(config, isDirectory: true)
-                    .appendingPathComponent(name).path
-            ) {
-                return found
-            }
-            if let found = consider(
-                child.appendingPathComponent("Products", isDirectory: true)
-                    .appendingPathComponent(config, isDirectory: true)
-                    .appendingPathComponent(name).path
-            ) {
-                return found
-            }
-        }
-    }
-    return nil
-}
-
 /// True when `pid` is the foreground group of `slavePath`.
 ///
 /// `TIOCGPGRP` on the master is the first read. The parent is not in the
@@ -1876,9 +1608,14 @@ private func foregroundGroupIsLeader(_ terminal: RuntimeTerminal, pid: pid_t) ->
     if let group = terminal.foregroundProcessGroup() {
         return group == pid
     }
+    #if os(macOS)
     return sessionLeaderIsForeground(pid, slavePath: terminal.slavePath)
+    #else
+    return false
+    #endif
 }
 
+#if os(macOS)
 private func sessionLeaderIsForeground(_ pid: pid_t, slavePath: String) -> Bool {
     guard pid > 1 else { return false }
     var info = proc_bsdinfo()
@@ -1892,40 +1629,7 @@ private func sessionLeaderIsForeground(_ pid: pid_t, slavePath: String) -> Bool 
     guard slavePath.withCString({ stat($0, &status) == 0 }) else { return false }
     return info.e_tdev == UInt32(truncatingIfNeeded: status.st_rdev)
 }
-
-func usableHelperPath(_ path: String, named name: String, workspacePath: String) -> String? {
-    guard IsolatedCommand.isAbsoluteExecutable(path) else { return nil }
-    guard URL(fileURLWithPath: path).lastPathComponent == name else { return nil }
-    guard FileManager.default.isExecutableFile(atPath: path) else { return nil }
-    guard let resolved = posixRealpath(path) else { return nil }
-    guard IsolatedCommand.isAbsoluteExecutable(resolved),
-        isFilesystemRoot(resolved) == false,
-        URL(fileURLWithPath: resolved).lastPathComponent == name
-    else {
-        return nil
-    }
-    var isDirectory: ObjCBool = false
-    let exists = FileManager.default.fileExists(atPath: resolved, isDirectory: &isDirectory)
-    guard exists, isDirectory.boolValue == false else { return nil }
-    // Same fail-closed rule as the Landlock exec check: a stopped
-    // realpath leaves the workspace spelling's target unknown.
-    let canonicalWorkspace: String
-    switch posixRealpathRead(workspacePath) {
-    case .path(let resolvedWorkspace):
-        canonicalWorkspace = resolvedWorkspace
-    case .stopped:
-        return nil
-    case .unresolved:
-        canonicalWorkspace = workspacePath
-    }
-    if isFilesystemRoot(canonicalWorkspace)
-        || isLookupInsideWorkspace(path, workspace: canonicalWorkspace)
-        || isResolvedPath(resolved, atOrBeneath: canonicalWorkspace)
-    {
-        return nil
-    }
-    return resolved
-}
+#endif
 
 private func exitStatus(_ status: Int32) -> Int32 {
     let waited = status & 0o177

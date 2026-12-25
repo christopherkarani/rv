@@ -1,5 +1,10 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import CRVLinux
+import Glibc
+#endif
 import Foundation
 import RVDomain
 import RVIPC
@@ -131,7 +136,13 @@ public enum WorkspaceHostLauncher {
         else {
             return .failure(.hostBinaryMissing)
         }
+        #if canImport(Darwin)
         var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        #else
+        var actions = posix_spawn_file_actions_t()
+        var attributes = posix_spawnattr_t()
+        #endif
         guard posix_spawn_file_actions_init(&actions) == 0 else { return .failure(.spawnFailed) }
         defer { posix_spawn_file_actions_destroy(&actions) }
         let null = open("/dev/null", O_RDWR | O_CLOEXEC)
@@ -144,19 +155,25 @@ public enum WorkspaceHostLauncher {
         else {
             return .failure(.spawnFailed)
         }
-        var attributes: posix_spawnattr_t?
         guard posix_spawnattr_init(&attributes) == 0 else { return .failure(.spawnFailed) }
         defer { posix_spawnattr_destroy(&attributes) }
+        #if canImport(Darwin)
         let flags = Int16(POSIX_SPAWN_SETSID)
+        #else
+        let flags = rv_linux_spawn_new_session()
+        // Whatever else is open here is not the host's to hold.
+        guard rv_linux_spawn_close_from(&actions, STDERR_FILENO + 1) == 0 else { return .failure(.spawnFailed) }
+        #endif
         guard posix_spawnattr_setflags(&attributes, flags) == 0 else { return .failure(.spawnFailed) }
         let arguments = [executable.path, "--workspace", workspace]
         var copied: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) }
         copied.append(nil)
         defer { copied.forEach { free($0) } }
         var pid: pid_t = 0
-        let spawned = copied.withUnsafeMutableBufferPointer { buffer in
-            executable.path.withCString { path in
-                posix_spawn(&pid, path, &actions, &attributes, buffer.baseAddress, environ)
+        let spawned = copied.withUnsafeMutableBufferPointer { buffer -> Int32 in
+            guard let start = buffer.baseAddress else { return EINVAL }
+            return executable.path.withCString { path in
+                posix_spawn(&pid, path, &actions, &attributes, start, environ)
             }
         }
         guard spawned == 0, pid > 0 else { return .failure(.spawnFailed) }

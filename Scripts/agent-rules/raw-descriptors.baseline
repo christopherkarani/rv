@@ -19,7 +19,7 @@ Sources/RVIsolation/SecretRunProcess.swift 1
 Sources/RVIsolation/SecretRunSignalRelay.swift 2
 Sources/RVIsolation/SecretRunTerminal.swift 1
 Sources/RVIsolation/SessionProcessWalk.swift 1
-Sources/RVIsolation/SessionSupervisor.swift 9
+Sources/RVIsolation/SessionSupervisor.swift 7
 Sources/RVIsolation/SpendNotice.swift 1
 Sources/RVIsolation/WorkspaceDiskTeardown.swift 1
 Sources/RVIsolation/WorkspaceHostClient.swift 1

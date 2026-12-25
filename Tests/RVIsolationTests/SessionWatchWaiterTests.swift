@@ -1,5 +1,9 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Testing
 @testable import RVIsolation
@@ -11,7 +15,7 @@ struct SessionWatchWaiterTests {
     func pipe() {
         let waiter = SessionWatchWaiter()
         var ends: [Int32] = [-1, -1]
-        #expect(Darwin.pipe(&ends) == 0)
+        #expect(Foundation.pipe(&ends) == 0)
         defer { ends.forEach { close($0) } }
         waiter.watchRead(ends[0])
         let start = ContinuousClock.now

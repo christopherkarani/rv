@@ -250,8 +250,10 @@ struct UndoScreen {
                 isBack ? "Back, \(files). Nothing was overwritten." : "Every file is as it was. Nothing to put back.",
                 seconds: seconds)]
             let theirs = swapped.compactMap { put in
-                put.beside.map { (put.path as NSString).deletingLastPathComponent.isEmpty
-                    ? $0 : (put.path as NSString).deletingLastPathComponent + "/" + $0 }
+                put.beside.map { name in
+                    let folder = put.path.folderOfRelativePath
+                    return folder.isEmpty ? name : folder + "/" + name
+                }
             }
             if theirs.isEmpty == false {
                 let versions = theirs.count == 1 ? "The agent's version is" : "The agent's versions are"

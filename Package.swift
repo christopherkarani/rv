@@ -57,6 +57,7 @@ let isolationExecTargets: [Target] = [
     ),
 ]
 let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "RVIsolationCore", "RVSecrets", "RVEgress", "rv-isolation-exec", "RVTestLaws"]
+    + linuxSystem
 // The products these suites run: the cage's helper, the custodian binary.
 let mcpTestHelperDependencies: [Target.Dependency] = ["rv-isolation-exec"]
 let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVIsolationCore", "RVSecrets", "RVEgress", "rv-mcp-custodian", "RVTestLaws"]
@@ -95,9 +96,15 @@ let mcpTestDependencies: [Target.Dependency] =
     ["RVMCP", "RVIsolation", "RVSecrets", "RVEgress", "rv-mcp-probe", "rv-mcp-signal-probe", "RVTestLaws"] + mcpTestHelperDependencies
 #else
 let terminalProbeProducts: [Product] = [
+    .executable(name: "rv-terminal-probe", targets: ["RVTerminalProbe"]),
     .executable(name: "rv-mcp-signal-probe", targets: ["rv-mcp-signal-probe"]),
 ]
 let terminalProbeTargets: [Target] = [
+    .executableTarget(
+        name: "RVTerminalProbe",
+        dependencies: ["RVIsolation"],
+        path: "Sources/rv-terminal-probe"
+    ),
     // RVMCPTests' child for serve's real signals, on macOS and Linux.
     .executableTarget(name: "rv-mcp-signal-probe", dependencies: ["RVMCP"]),
 ]
