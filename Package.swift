@@ -307,7 +307,7 @@ let coreTestTargets: [Target] = [
 let macOSOperatorUITargets: [Target] = [
     .target(
         name: "RVOperatorUI",
-        dependencies: ["RVIPC", "RVXPC"]
+        dependencies: ["RVDomain", "RVIPC", "RVXPC"]
     ),
     .executableTarget(
         name: "rv-operator-ui",
