@@ -460,9 +460,16 @@ func judgingDynamicHeads(
     }
     // The git stand-in on a line that is not git's (`git notes.md`) reads
     // as an unknown git alias, which says nothing about the line: only
-    // git's rules count. Every other reading is judged in full.
+    // git's rules count. An option rm does not have (`$SHELL -lc x`) says
+    // the program is not rm: the `rm --` reading judges the same words as
+    // files. Every other reading is judged in full.
     func guessed(_ program: String, _ text: String) -> EvaluationResult {
         let result = judged(text)
+        if program == "rm", case .deny(let deny) = result.decision, BuiltinRule(deny.ruleID) == .outOfRepoWrite,
+           carriesUnreadableOption(text)
+        {
+            return EvaluationResult(outcome: .plain, matchingView: written.matchingView)
+        }
         guard program == "git", result.decision == .indeterminate(.unresolvedInvocation) else { return result }
         return EvaluationResult(outcome: .plain, matchingView: written.matchingView)
     }
