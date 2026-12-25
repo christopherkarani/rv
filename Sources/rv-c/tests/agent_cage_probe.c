@@ -37,6 +37,11 @@
  *                       child's pidfd, then at PID's; exit 0
  *   catcher FILE        (not caged) create FILE.ready, then FILE on SIGUSR1
  *   signal PID          kill(PID, 0)
+ *   owner-signal PID    make PID the one a socket's signals go to, by
+ *                       F_SETOWN: exit 0 or the errno
+ *   owner-signal-own    the same with itself, with its group and with
+ *                       nobody, then the ways that name the process in
+ *                       memory: exit 0 when only those were refused
  *   signal-group        kill(0, 0): this process's group
  *   signal-everyone     kill(-1, 0)
  *   signal-child        start a child, SIGKILL it, reap it
@@ -56,6 +61,30 @@
  *                       is there, `term=FILE` or `hup=FILE` to send it
  *                       that signal, and `gone=FILE` to stop reading, as
  *                       when rv dies
+ *   kernel WHAT         use a part of the kernel a box does without, as
+ *                       WHAT names it: unshare-user (and -net, -time),
+ *                       clone-user, clone3, setns, bpf, perf, userfaultfd,
+ *                       add-key, request-key, keyctl, log, fanotify, shm,
+ *                       sem, msg, mq, limits (of its parent) or old-times
+ *   own-limits          read its own limits by the call `kernel limits` uses
+ *   mode PATH           make PATH's mode 0640 by every route: chmod, chmod
+ *                       relative to a folder and to the current one, chmod
+ *                       of a descriptor's name in /proc. Exit 0 when each
+ *                       worked, the errno all of them had, or 208
+ *   mode-one PATH       chmod it to 0640, once
+ *   mode-open PATH      open PATH for reading, then fchmod it to 0640
+ *   mode-missing PATH   chmod of PATH, which is not there, and of no path
+ *                       at all: exit 0 when the kernel's errors came back
+ *   mode-flip PATH IN   chmod again and again of a path another thread
+ *                       flips between PATH and IN (the same length); exit 0
+ *   times PATH          set PATH's times by every route, as `mode` does
+ *   times-open PATH     open PATH for reading, then set its times to now
+ *   watch PATH          watch the folder PATH: exit 0 when a file made in
+ *                       it was heard of, or the errno
+ *   watch-only PATH     watch PATH, and make nothing
+ *   owner PATH ID       chown PATH to group ID, by every route
+ *   attribute PATH      write an extended attribute on PATH
+ *   threads             start a thread and a child, and wait for both
  *   outside PORTFILE    (not caged) listen on 127.0.0.1:0, write the port
  *                       to PORTFILE, accept forever
  */
@@ -74,6 +103,12 @@
 #include <sys/un.h>
 #include <termios.h>
 #include <signal.h>
+#include <poll.h>
+#include <sys/inotify.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/xattr.h>
+#include <time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -289,6 +324,159 @@ static int no_descriptors(void) {
     return 0;
 }
 
+/* One errno for several routes to the same end: 0 when every one worked,
+ * the errno when every one failed alike, 208 otherwise. */
+static int agree(const int *results, int count) {
+    int index;
+    for (index = 1; index < count; index++) {
+        if (results[index] != results[0]) {
+            fprintf(stderr, "route %d: %d, route 0: %d\n", index, results[index], results[0]);
+            return 208;
+        }
+    }
+    return results[0];
+}
+
+static int got(long result) {
+    return result == 0 ? 0 : errno;
+}
+
+/* The folder of `path`, held open, and the name in it. */
+static int parent_of(const char *path, char *folder, size_t size, const char **name) {
+    const char *slash = strrchr(path, '/');
+    snprintf(folder, size, "%.*s", (int)(slash - path), path);
+    *name = slash + 1;
+    return open(folder, O_PATH | O_DIRECTORY | O_CLOEXEC);
+}
+
+static int change_mode(const char *path) {
+    char folder[4096];
+    char own[64];
+    const char *name;
+    int results[7];
+    int file = open(path, O_PATH | O_CLOEXEC);
+    int base = parent_of(path, folder, sizeof(folder), &name);
+    if (file < 0 || base < 0) return 206;
+    snprintf(own, sizeof(own), "/proc/self/fd/%d", file);
+    results[0] = got(chmod(path, 0640));
+    results[1] = got(syscall(SYS_fchmodat, AT_FDCWD, path, 0640));
+    results[2] = got(syscall(SYS_fchmodat, base, name, 0640));
+    results[3] = got(syscall(452 /* fchmodat2 */, base, name, 0640, AT_SYMLINK_NOFOLLOW));
+    results[4] = got(syscall(452, file, "", 0640, AT_EMPTY_PATH));
+    results[5] = got(chmod(own, 0640));
+    if (chdir(folder) != 0) return 206;
+    results[6] = got(chmod(name, 0640));
+    return agree(results, 7);
+}
+
+static int change_times(const char *path) {
+    const struct timespec times[2] = { { 86400, 0 }, { 86400, 5 } };
+    struct stat info;
+    char folder[4096];
+    char own[64];
+    const char *name;
+    int results[5];
+    int file = open(path, O_PATH | O_CLOEXEC);
+    int base = parent_of(path, folder, sizeof(folder), &name);
+    int result;
+    if (file < 0 || base < 0) return 206;
+    snprintf(own, sizeof(own), "/proc/self/fd/%d", file);
+    results[0] = got(utimensat(AT_FDCWD, path, NULL, 0));
+    results[1] = got(utimensat(base, name, NULL, AT_SYMLINK_NOFOLLOW));
+    results[2] = got(syscall(SYS_utimensat, file, "", NULL, AT_EMPTY_PATH));
+    results[3] = got(utimensat(AT_FDCWD, own, NULL, 0));
+    results[4] = got(utimensat(AT_FDCWD, path, times, 0));
+    result = agree(results, 5);
+    if (result != 0) return result;
+    return stat(path, &info) == 0 && info.st_mtim.tv_sec == 86400 && info.st_mtim.tv_nsec == 5 ? 0 : 209;
+}
+
+static int watch(const char *path, int only) {
+    char text[4096];
+    char event[4096];
+    struct pollfd ready;
+    int watches = inotify_init1(IN_CLOEXEC);
+    int number = watches < 0 ? -1 : inotify_add_watch(watches, path, IN_CREATE);
+    if (number < 0) return fail();
+    if (only) return 0;
+    snprintf(text, sizeof(text), "%s/heard", path);
+    unlink(text);
+    if (open(text, O_WRONLY | O_CREAT, 0600) < 0) return fail();
+    ready.fd = watches;
+    ready.events = POLLIN;
+    if (poll(&ready, 1, 2000) != 1 || read(watches, event, sizeof(event)) <= 0) return 210;
+    return ((struct inotify_event *)event)->wd == number ? 0 : 211;
+}
+
+static char flipped_path[4096];
+static const char *flip_to[2];
+static void *flip_path(void *unused) {
+    size_t length = strlen(flip_to[0]) + 1;
+    for (;;) {
+        memcpy(flipped_path, flip_to[0], length);
+        memcpy(flipped_path, flip_to[1], length);
+    }
+    return unused;
+}
+
+static void *answer(void *unused) {
+    return unused;
+}
+
+/* One use of a part of the kernel that `--box` keeps out of reach. The
+ * calls that would work are given what they need, so 0 means it is open. */
+static int kernel_part(const char *what) {
+    long made = -1;
+    errno = 0;
+    if (strcmp(what, "unshare-user") == 0) made = syscall(SYS_unshare, CLONE_NEWUSER);
+    else if (strcmp(what, "unshare-net") == 0) made = syscall(SYS_unshare, CLONE_NEWUSER | CLONE_NEWNET);
+    else if (strcmp(what, "unshare-time") == 0) made = syscall(SYS_unshare, 0x80);
+    else if (strcmp(what, "clone-user") == 0) {
+        made = syscall(SYS_clone, (unsigned long)(CLONE_NEWUSER | SIGCHLD), 0UL, 0UL, 0UL, 0UL);
+        if (made == 0) _exit(0);
+    } else if (strcmp(what, "clone3") == 0) {
+        made = syscall(435, NULL, 0UL);
+    } else if (strcmp(what, "setns") == 0) {
+        int own = open("/proc/self/ns/user", O_RDONLY | O_CLOEXEC);
+        if (own < 0) return 206;
+        made = syscall(SYS_setns, own, 0);
+    } else if (strcmp(what, "bpf") == 0) {
+        made = syscall(SYS_bpf, 0, NULL, 0U);
+    } else if (strcmp(what, "perf") == 0) {
+        made = syscall(SYS_perf_event_open, NULL, 0, -1, -1, 0UL);
+    } else if (strcmp(what, "userfaultfd") == 0) {
+        made = syscall(SYS_userfaultfd, O_CLOEXEC);
+    } else if (strcmp(what, "add-key") == 0) {
+        made = syscall(SYS_add_key, "user", "rv-probe", "x", 1UL, -2);
+    } else if (strcmp(what, "request-key") == 0) {
+        made = syscall(SYS_request_key, "user", "rv-probe-missing", NULL, 0);
+    } else if (strcmp(what, "keyctl") == 0) {
+        made = syscall(SYS_keyctl, 0, -2, 0, 0, 0);
+    } else if (strcmp(what, "log") == 0) {
+        made = syscall(SYS_syslog, 10 /* the size of the buffer */, NULL, 0);
+    } else if (strcmp(what, "fanotify") == 0) {
+        made = syscall(SYS_fanotify_init, 0x200 /* names */, 0);
+    } else if (strcmp(what, "shm") == 0) {
+        made = syscall(SYS_shmget, 0, 4096UL, 0600);
+    } else if (strcmp(what, "sem") == 0) {
+        made = syscall(SYS_semget, 0, 1, 0600);
+    } else if (strcmp(what, "msg") == 0) {
+        made = syscall(SYS_msgget, 0, 0600);
+    } else if (strcmp(what, "mq") == 0) {
+        made = syscall(SYS_mq_open, "rv-probe", O_RDWR | O_CREAT, 0600, NULL);
+    } else if (strcmp(what, "limits") == 0) {
+        char limit[16];
+        made = syscall(SYS_prlimit64, getppid(), 7 /* open files */, NULL, limit);
+#ifdef SYS_utimes
+    } else if (strcmp(what, "old-times") == 0) {
+        made = syscall(SYS_utimes, "/", NULL);
+#endif
+    } else {
+        return 207;
+    }
+    return made < 0 ? fail() : 0;
+}
+
 int main(int argc, char **argv) {
     const char *op = argc > 1 ? argv[1] : "";
     const char *arg = argc > 2 ? argv[2] : "";
@@ -334,6 +522,94 @@ int main(int argc, char **argv) {
         left = leave_behind(arg, 3, 0);
         while (left == 7) pause();
         return left;
+    }
+    if (strcmp(op, "kernel") == 0) {
+        return kernel_part(arg);
+    }
+    if (strcmp(op, "owner-signal") == 0 || strcmp(op, "owner-signal-own") == 0) {
+        int pair[2];
+        struct { int type; pid_t pid; } owner = { 1 /* a process */, getpid() };
+        int own = getpid();
+        if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) return 206;
+        if (strcmp(op, "owner-signal") == 0) return got(fcntl(pair[0], F_SETOWN, atoi(arg)));
+        if (setpgid(0, 0) != 0) return 206;
+        if (fcntl(pair[0], F_SETOWN, own) != 0 || fcntl(pair[0], F_GETOWN) != own) return fail();
+        if (fcntl(pair[0], F_SETOWN, -own) != 0 || fcntl(pair[0], F_SETOWN, 0) != 0) return fail();
+        if (fcntl(pair[0], F_SETOWN, -1) == 0 || errno != EPERM) return 212;
+        if (fcntl(pair[0], F_SETOWN_EX, &owner) == 0 || errno != EPERM) return 213;
+        if (ioctl(pair[0], 0x8901 /* FIOSETOWN */, &own) == 0 || errno != EPERM) return 214;
+        if (ioctl(pair[0], 0x8902 /* SIOCSPGRP */, &own) == 0 || errno != EPERM) return 215;
+        return 0;
+    }
+    if (strcmp(op, "own-limits") == 0) {
+        char limit[16];
+        return syscall(SYS_prlimit64, 0, 7, NULL, limit) == 0 ? 0 : fail();
+    }
+    if (strcmp(op, "mode") == 0) {
+        return change_mode(arg);
+    }
+    if (strcmp(op, "times") == 0) {
+        return change_times(arg);
+    }
+    if (strcmp(op, "mode-one") == 0) {
+        return got(chmod(arg, 0640));
+    }
+    if (strcmp(op, "mode-open") == 0 || strcmp(op, "times-open") == 0) {
+        int file = open(arg, O_RDONLY | O_CLOEXEC);
+        if (file < 0) return 206;
+        return got(strcmp(op, "mode-open") == 0 ? fchmod(file, 0640) : futimens(file, NULL));
+    }
+    if (strcmp(op, "mode-missing") == 0) {
+        static char longest[8192];
+        memset(longest, 'x', sizeof(longest) - 1);
+        if (chmod(arg, 0640) == 0 || errno != ENOENT) return 212;
+        if (chmod("", 0640) == 0 || errno != ENOENT) return 213;
+        if (chmod(longest, 0640) == 0 || errno != ENAMETOOLONG) return 214;
+        if (syscall(SYS_fchmodat, AT_FDCWD, NULL, 0640) == 0 || errno != EFAULT) return 215;
+        if (syscall(SYS_fchmodat, 777, "x", 0640) == 0 || errno != EBADF) return 216;
+        if (fchmod(777, 0640) == 0 || errno != EBADF) return 217;
+        if (syscall(452, AT_FDCWD, arg, 0640, 0x4000) == 0 || errno != EINVAL) return 218;
+        return 0;
+    }
+    if (strcmp(op, "mode-flip") == 0) {
+        pthread_t flipper;
+        int attempt;
+        if (argc < 4 || strlen(arg) != strlen(argv[3])) return 207;
+        flip_to[0] = arg;
+        flip_to[1] = argv[3];
+        strcpy(flipped_path, arg);
+        if (pthread_create(&flipper, NULL, flip_path, NULL) != 0) return fail();
+        for (attempt = 0; attempt < 4000; attempt++) chmod(flipped_path, 0640);
+        return 0;
+    }
+    if (strcmp(op, "watch") == 0 || strcmp(op, "watch-only") == 0) {
+        return watch(arg, strcmp(op, "watch-only") == 0);
+    }
+    if (strcmp(op, "owner") == 0) {
+        int results[4];
+        int file = open(arg, O_PATH | O_CLOEXEC);
+        gid_t group = argc < 4 ? (gid_t)-1 : (gid_t)atoi(argv[3]);
+        if (file < 0) return 206;
+        results[0] = got(chown(arg, (uid_t)-1, group));
+        results[1] = got(lchown(arg, geteuid(), group));
+        results[2] = got(fchownat(file, "", (uid_t)-1, group, AT_EMPTY_PATH));
+        file = open(arg, O_RDONLY | O_CLOEXEC);
+        results[3] = file < 0 ? results[0] : got(fchown(file, (uid_t)-1, group));
+        return agree(results, 4);
+    }
+    if (strcmp(op, "attribute") == 0) {
+        return got(setxattr(arg, "user.rv-probe", "x", 1, 0));
+    }
+    if (strcmp(op, "threads") == 0) {
+        pthread_t thread;
+        int status = 0;
+        pid_t child;
+        if (pthread_create(&thread, NULL, answer, NULL) != 0) return fail();
+        if (pthread_join(thread, NULL) != 0) return fail();
+        child = fork();
+        if (child < 0) return fail();
+        if (child == 0) _exit(0);
+        return waitpid(child, &status, 0) == child && status == 0 ? 0 : 205;
     }
     if (strcmp(op, "udp") == 0) {
         return socket(AF_INET, SOCK_DGRAM, 0) < 0 ? fail() : 0;

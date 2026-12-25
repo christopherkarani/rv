@@ -72,7 +72,12 @@
  * short of the target exiting and its pid being reused in between. A
  * pidfd is not a number: the cage could point the descriptor at another
  * process after it was judged, so this process sends that signal itself,
- * through its own copy of the descriptor it judged.
+ * through its own copy of the descriptor it judged. `fcntl` with F_SETOWN,
+ * after which the kernel signals the process it names whenever there is
+ * something to read, is judged as `kill` is.
+ *
+ * A box's calls that change modes and times and watch folders come here
+ * too, on every kernel (box_cage.c).
  *
  * A `bind` on a socket that is not an internet socket is handed back to
  * the kernel unread (Landlock decides where a socket file may be made;
@@ -304,6 +309,7 @@ static int rv_connector_can_serve(pid_t server) {
 #define RV_CONNECTOR_BOUND_LIMIT 1024
 
 /* What a request asks of the connector. */
+struct rv_box_folders;
 struct rv_connector_job {
     /* rv's own ports on 127.0.0.1: its proxy, a box's secrets gateway. */
     unsigned short ports[RV_CONFINE_PORTS];
@@ -313,9 +319,14 @@ struct rv_connector_job {
      * listens on SOCKET_<port>. NULL in the other cages. */
     const char *vsock;
     pid_t parent;
-    /* The nonce of the box, or NULL. */
+    /* The nonce of the box, or NULL, and the folders its programs may
+     * change and watch (box_cage.c). */
     const char *box;
+    const struct rv_box_folders *folders;
 };
+
+static int rv_box_file(int listener, const struct seccomp_notif *request, pid_t process,
+    const struct rv_box_folders *folders, __s64 *value);
 
 struct rv_connector_state {
     struct rv_connector_job job;
@@ -1049,7 +1060,7 @@ static int rv_connector_group_in_cage(pid_t group) {
  * when this process sent it, or a negative errno. */
 static int rv_connector_signal(int listener, const struct seccomp_notif *request, pid_t caller) {
     const int nr = request->data.nr;
-    const pid_t first = (pid_t)(int)request->data.args[0];
+    const pid_t first = (pid_t)(int)request->data.args[nr == SYS_fcntl ? 2 : 0];
     pid_t target;
     int group;
 
@@ -1123,6 +1134,10 @@ static int rv_connector_signal(int listener, const struct seccomp_notif *request
     if (nr == SYS_tgkill || nr == SYS_rt_tgsigqueueinfo) {
         return first == caller || rv_connector_in_cage(first) ? 1 : -EPERM;
     }
+    /* fcntl(fd, F_SETOWN, 0): nobody. -1 is group 1, and refused below. */
+    if (nr == SYS_fcntl && first == 0) {
+        return 1;
+    }
     /* kill and rt_sigqueueinfo: a process, a group, or everyone. */
     if (first > 0) {
         return first == caller || rv_connector_in_cage(first) ? 1 : -EPERM;
@@ -1157,7 +1172,7 @@ static void rv_connector_answer(int listener, const struct seccomp_notif *reques
     answer->error = -EACCES;
     if ((state->job.loopback_listen || state->job.vsock != NULL)
         && (nr == SYS_kill || nr == SYS_tkill || nr == SYS_tgkill || nr == SYS_rt_sigqueueinfo
-            || nr == SYS_rt_tgsigqueueinfo || nr == SYS_pidfd_send_signal)) {
+            || nr == SYS_rt_tgsigqueueinfo || nr == SYS_pidfd_send_signal || nr == SYS_fcntl)) {
         process = rv_connector_process((pid_t)request->pid);
         result = process > 0 ? rv_connector_signal(listener, request, process) : -EPERM;
         if (result == 1) {
@@ -1166,6 +1181,13 @@ static void rv_connector_answer(int listener, const struct seccomp_notif *reques
             answer->flags = SECCOMP_USER_NOTIF_FLAG_CONTINUE;
         } else {
             answer->error = result;
+        }
+        return;
+    }
+    if (state->job.folders != NULL && nr != SYS_connect && nr != SYS_bind && nr != SYS_listen) {
+        process = rv_connector_process((pid_t)request->pid);
+        if (process > 0) {
+            answer->error = rv_box_file(listener, request, process, state->job.folders, &answer->val);
         }
         return;
     }

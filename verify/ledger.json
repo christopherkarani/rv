@@ -538,6 +538,7 @@
         "Sources/RVIsolation/landlock_confine.c",
         "Sources/RVIsolation/socket_filter.c",
         "Sources/RVIsolation/proxy_connector.c",
+        "Sources/RVIsolation/box_cage.c",
         "Sources/rv-c/tests/vmm_cage_probe.c",
         "Packages/rv-microvm/image/agent-image.json",
         "Packages/rv-microvm/image/build-linux.sh",

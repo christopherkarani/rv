@@ -143,6 +143,8 @@ expect signal-outside-refused-by-connector "$EPERM" judged signal "$OUTSIDE_PID"
 expect signal-everyone-refused-by-connector "$EPERM" judged signal-everyone
 expect signal-shared-group-refused-by-connector "$EPERM" judged signal-group
 expect signal-own-group-by-connector 0 judged setpgid-group
+expect owner-signal-outside-refused-by-connector "$EPERM" judged owner-signal "$OUTSIDE_PID"
+expect owner-signal-own-by-connector 0 judged owner-signal-own
 expect signal-child-by-connector 0 judged signal-child
 expect signal-orphan-by-connector 0 judged signal-orphan
 expect pidfd-signal-outside-refused-by-connector "$EPERM" judged pidfd-signal "$OUTSIDE_PID"
@@ -225,6 +227,74 @@ for exe in /proc/[0-9]*/exe; do
   tr '\0' '\n' <"${exe%/exe}/cmdline" 2>/dev/null | grep -qxE 'leave|hop|stay' && left=$((left + 1))
 done
 expect box-leaves-nothing 0 test "$left" == 0
+# Parts of the kernel a box does without: EPERM whatever the kernel itself
+# would say, and ENOSYS for clone3, after which libraries use clone.
+EPERM=1
+ENOSYS=38
+for part in unshare-user unshare-net unshare-time clone-user setns bpf perf userfaultfd add-key request-key keyctl \
+  log fanotify limits; do
+  expect "box-kernel-$part" "$EPERM" box wait kernel "$part"
+done
+for part in clone3 shm sem msg mq; do
+  expect "box-kernel-$part" "$ENOSYS" box wait kernel "$part"
+done
+if [[ "$(uname -m)" == x86_64 ]]; then
+  expect box-kernel-old-times "$ENOSYS" box wait kernel old-times
+fi
+expect box-own-limits 0 box wait own-limits x
+expect box-threads-and-children 0 box wait threads x
+
+# What Landlock covers on no kernel: the modes, times, owners and
+# attributes of files, and watching a folder. The connector carries the
+# calls out in the box's own folders, and nowhere else.
+is_mode() { # NAME PATH MODE
+  expect "$1" 0 test "$(stat -c %a "$2")" == "$3"
+}
+EOPNOTSUPP=95
+SECRET="$WORK/outside/secret"
+OWN="$WORK/project/own"
+TOOL="$OUT/agent-cage-tool"
+touch "$OWN" "$TOOL"
+chmod 600 "$SECRET" "$OWN" "$TOOL"
+chmod 700 "$WORK/outside"
+touch -d @1000 "$SECRET" "$TOOL"
+ln -s "$SECRET" "$WORK/project/way-out"
+ln -s own "$WORK/project/way-in"
+ln -s "$WORK/outside" "$WORK/project/folder-out"
+expect box-mode-inside 0 box wait mode "$OWN"
+is_mode box-mode-inside-set "$OWN" 640
+chmod 600 "$OWN"
+expect box-mode-through-link 0 box wait mode-one "$WORK/project/way-in"
+is_mode box-mode-through-link-set "$OWN" 640
+expect box-mode-open 0 box wait mode-open "$OWN"
+expect box-mode-errors 0 box wait mode-missing "$WORK/project/missing"
+expect box-mode-outside "$EACCES" box wait mode "$SECRET"
+expect box-mode-link-out "$EACCES" box wait mode-one "$WORK/project/way-out"
+expect box-mode-folder-link-out "$EACCES" box wait mode-one "$WORK/project/folder-out/secret"
+expect box-mode-dots-out "$EACCES" box wait mode-one "$WORK/project/../outside/secret"
+expect box-mode-folder-outside "$EACCES" box wait mode-one "$WORK/outside"
+expect box-mode-neighbour-outside "$EACCES" box wait mode-one "$WORK"
+expect box-mode-of-a-tool "$EACCES" box wait mode-open "$TOOL"
+printf -v FLIP "%s/%0$((${#SECRET} - ${#WORK} - 9))d" "$WORK/project" 0
+touch "$FLIP"
+chmod 600 "$FLIP"
+expect box-mode-flip 0 box wait mode-flip "$SECRET" "$FLIP"
+is_mode box-mode-flip-reached-inside "$FLIP" 640
+expect box-times-inside 0 box wait times "$OWN"
+expect box-times-open 0 box wait times-open "$OWN"
+expect box-times-outside "$EACCES" box wait times "$SECRET"
+expect box-times-of-a-tool "$EACCES" box wait times-open "$TOOL"
+expect box-watch-inside 0 box wait watch "$WORK/project"
+expect box-watch-system 0 box wait watch-only /etc
+expect box-watch-outside "$EACCES" box wait watch-only "$WORK/outside"
+expect box-owner-as-it-is 0 box wait owner "$OWN" "$(id -g)"
+expect box-owner-other "$EPERM" box wait owner "$OWN" 12345
+expect box-attribute "$EOPNOTSUPP" box wait attribute "$OWN"
+is_mode box-outside-as-it-was "$SECRET" 600
+is_mode box-outside-folder-as-it-was "$WORK/outside" 700
+is_mode box-tool-as-it-was "$TOOL" 600
+expect box-outside-times 0 test "$(stat -c %Y "$SECRET") $(stat -c %Y "$TOOL")" == "1000 1000"
+rm -f "$TOOL"
 expect box-needs-listen 125 "$PROBE" box wait "$WORK/told" "$HELPER" "${BASE[@]}" --tcp "$PROXY_PORT" --box "$NONCE" -- "$PROBE" agent_cage_probe write "$WORK/project/no"
 expect box-nonce-is-plain 125 "$PROBE" box wait "$WORK/told" "$HELPER" "${AGENT[@]}" --box "a b" -- "$PROBE" agent_cage_probe write "$WORK/project/no"
 expect box-needs-its-watcher 125 "$HELPER" "${AGENT[@]}" --box "$NONCE" -- "$PROBE" agent_cage_probe write "$WORK/project/no"

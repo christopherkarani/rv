@@ -238,6 +238,25 @@ static int probe(int argc, char **argv) {
     if (strcmp(op, "signal") == 0) {
         return probe_exit(kill(atoi(argv[3]), 0) == 0);
     }
+    /* The kernel sends a signal for this process, to the one a socket
+     * names as its owner, when the socket can be read. */
+    if (strcmp(op, "owner-signal") == 0) {
+        int pair[2];
+        if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) {
+            return 121;
+        }
+        if (fcntl(pair[0], F_SETOWN, atoi(argv[3])) != 0) {
+            return errno;
+        }
+        if (fcntl(pair[0], F_SETSIG, SIGKILL) != 0 || fcntl(pair[0], F_SETFL, O_ASYNC) != 0
+            || write(pair[1], "x", 1) != 1) {
+            return 121;
+        }
+        return 0;
+    }
+    if (strcmp(op, "mode") == 0) {
+        return probe_exit(chmod(argv[3], 0640) == 0);
+    }
     /* TCP by routes that pass neither connect() nor bind() on a TCP socket. */
     if (strcmp(op, "mptcp") == 0 || strcmp(op, "tfo") == 0 || strcmp(op, "mptcp-tfo") == 0) {
         struct sockaddr_in address;
@@ -297,6 +316,9 @@ static int probe(int argc, char **argv) {
     }
     if (strcmp(op, "exit") == 0) {
         return atoi(argv[3]);
+    }
+    if (strcmp(op, "namespace") == 0) {
+        return syscall(SYS_unshare, CLONE_NEWUSER) == 0 ? 0 : errno;
     }
     /* Leaves a process behind in a session of its own, deaf to SIGTERM;
      * its pid is in the file named. */
@@ -822,8 +844,11 @@ static void vmm_cases(long abi) {
         { "vmm-fork-refused", "fork", "-", "-", EACCES },
     };
     size_t index;
+    /* From ABI 6 it may name the process, and Landlock stops the signal. */
+    int status = vmm("descriptor-owner", "1", "-");
+    check(status == (abi >= 6 ? 0 : EPERM), "vmm-owner-signal-outside-by-abi", "abi %ld exit %d", abi, status);
     for (index = 0; index < sizeof(cases) / sizeof(cases[0]); index++) {
-        int status = vmm(cases[index].op, cases[index].a, cases[index].b);
+        status = vmm(cases[index].op, cases[index].a, cases[index].b);
         check(status == cases[index].want, cases[index].name, "abi %ld exit %d, want %d", abi, status,
             cases[index].want);
     }
@@ -980,6 +1005,27 @@ static void confine_cases(long abi) {
      * connector below 6, by Landlock's scope from it. */
     status = confined_with("4", port_a, "--listen", "loopback", "signal", "1");
     check(status == EPERM, "agent-signal-outside-refused-every-abi", "abi %ld exit %d", abi, status);
+    {
+        char number[16];
+        int alive;
+        pid_t target = fork();
+        if (target == 0) {
+            for (;;) {
+                pause();
+            }
+        }
+        snprintf(number, sizeof(number), "%d", (int)target);
+        status = confined_with("4", port_a, "--listen", "loopback", "owner-signal", number);
+        usleep(100000);
+        alive = waitpid(target, NULL, WNOHANG) == 0;
+        check(alive && status == (abi >= 6 ? 0 : EPERM), "agent-owner-signal-outside-refused-every-abi",
+            "abi %ld exit %d alive %d", abi, status, alive);
+        if (alive) {
+            uncaged("owner-signal", number);
+            usleep(100000);
+            check(waitpid(target, NULL, WNOHANG) == target, "agent-owner-signal-kills-uncaged", "abi %ld", abi);
+        }
+    }
     /* A box: rv's proxy and its secrets gateway, and an end that no
      * process of the cage outlives (Sources/RVIsolation/proxy_connector.c). */
     {
@@ -998,6 +1044,13 @@ static void confine_cases(long abi) {
                 && errno == ESRCH && strcmp(told, "aa11aa11") == 0,
             "box-ends-what-its-agent-left", "abi %ld pid %s told %s", abi, left, told);
         close(fd);
+        status = boxed(port_a, port_b, "aa11", "mode", OUTSIDE "/seed.txt", told, sizeof(told));
+        check(status == EACCES, "box-mode-outside-refused", "abi %ld exit %d", abi, status);
+        status = boxed(port_a, port_b, "aa11", "mode", SCRATCH "/left", told, sizeof(told));
+        check(status == 0, "box-mode-inside-allowed", "abi %ld exit %d", abi, status);
+        status = boxed(port_a, port_b, "aa11", "namespace", "user", told, sizeof(told));
+        check(status == EPERM && uncaged("namespace", "user") == 0, "box-namespace-refused", "abi %ld exit %d", abi,
+            status);
     }
     status = confined_with("4", port_a, "--tcp", port_b, "write", SCRATCH "/two-ports-ran");
     check(status == ESTABLISH_FAILED && !exists(SCRATCH "/two-ports-ran"), "confine-second-port-refused", "exit %d",

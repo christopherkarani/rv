@@ -43,6 +43,8 @@
  * port (--tcp) or a VM's socket (--vsock) does that in a child and stays as the child's connector
  * (Sources/RVIsolation/proxy_connector.c). A box's (--box) keeps
  * descriptors 3 to 5, which are rv's ends of its watch; the agent gets none.
+ * It has a second filter, and its connector carries out more calls
+ * (Sources/RVIsolation/box_cage.c).
  *
  *   rv-isolation-exec --landlock-abi
  * prints the kernel's Landlock ABI (0 when it has none), followed by
@@ -57,6 +59,7 @@
 #include "../RVIsolation/landlock_confine.c"
 #include "../RVIsolation/socket_filter.c"
 #include "../RVIsolation/proxy_connector.c"
+#include "../RVIsolation/box_cage.c"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -219,13 +222,19 @@ static int rv_start_confined(int argc, char **argv, int channel) {
     if (executable < 0 || vsock < 0 || box < 0 || (ports > 0 || vsock > 0) != (channel >= 0) || listens < 0) {
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
     }
+    if (box == 1 && rv_box_filter_install() != 0) {
+        dprintf(STDERR_FILENO, "%s: the box's filter could not be installed: %s\n", rv_confine_subject,
+            strerror(errno));
+        return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
+    }
     /* Plain TCP sockets only where a connector will connect them; Unix
      * sockets only where Landlock confines them (ABI 9); bind and listen
      * through the connector only in the agent cage (--listen loopback). */
     /* Signals through the connector where Landlock does not scope them
      * (ABI 6), or where the request asks for it (--signals connector). */
     if (rv_socket_filter_install(ports > 0, vsock == 0 && abi >= 9, listens,
-            (listens || vsock) && (abi < 6 || rv_landlock_confine_signals(argc, argv) == 1), vsock, &listener) != 0) {
+            (listens || vsock) && (abi < 6 || rv_landlock_confine_signals(argc, argv) == 1), vsock, box == 1, &listener)
+        != 0) {
         dprintf(STDERR_FILENO, "%s: the socket filter could not be installed: %s\n", rv_confine_subject,
             strerror(errno));
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
@@ -353,6 +362,7 @@ static int rv_run_connected(int argc, char **argv, const struct rv_connector_job
 
 static int rv_run_confined(int argc, char **argv) {
     struct rv_connector_job job;
+    struct rv_box_folders folders;
     int number;
     int box;
 
@@ -370,6 +380,12 @@ static int rv_run_confined(int argc, char **argv) {
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
     }
     job.port_count = rv_landlock_confine_ports(argc, argv, job.ports);
+    if (box == 1) {
+        if (rv_box_read_folders(argc, argv, &folders) != 0) {
+            return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
+        }
+        job.folders = &folders;
+    }
     if (job.port_count > 0 && box >= 0) {
         /* -1 (malformed): the cage refuses it before anything runs. */
         job.loopback_listen = rv_landlock_confine_listens(argc, argv) == 1;
