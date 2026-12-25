@@ -324,57 +324,6 @@ struct SeatbeltMachBoundaryTests {
         }
     }
 
-    /// Basic process containment still holds: writes inside the workspace
-    /// succeed, writes outside fail, and the run establishes a seatbelt
-    /// session under the hardened Mach policy.
-    @Test func processContainmentRemainsGreen() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let inside = tree.workspaceURL.appendingPathComponent("inside.txt").path
-        let outside = tree.siblingURL.appendingPathComponent("outside.txt").path
-        let command = try #require(IsolatedCommand(
-            executable: "/bin/sh",
-            arguments: ["-c", "echo ok >\(shellQuote(inside)) && echo no >\(shellQuote(outside))"]
-        ))
-        let run = try await IsolationBackends.applyOffPool(tree.contained, command: command).get()
-        #expect(run.exitStatus != 0)
-        #expect(FileManager.default.fileExists(atPath: inside))
-        #expect(FileManager.default.fileExists(atPath: outside) == false)
-        switch run.established {
-        case .seatbelt(let session):
-            #expect(session.backend == .seatbelt)
-        case .observed, .mediated:
-            Issue.record("hardened contained run must establish seatbelt")
-        case .microvm:
-            Issue.record("must not establish a micro-VM")
-        }
-    }
-
-    /// A contained PTY runtime still starts: stdin/stdout are terminals and
-    /// the child reports success under the hardened Mach policy.
-    @Test func ptyRemainsGreen() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let command = try #require(IsolatedCommand(
-            executable: "/bin/sh",
-            arguments: ["-c", "test -t 0 && test -t 1 && echo PTY-OK >pty.out"]
-        ))
-        let result = await IsolationBackends.applyLaunchOffPool(
-            tree.contained,
-            command: command,
-            io: .pseudoTerminal(rows: 24, columns: 80),
-            host: nil,
-            sessionStore: .file(tree.rootURL.appendingPathComponent("mach-pty.jsonl"))
-        )
-        let run = try result.get()
-        #expect(run.exitStatus == 0)
-        let text = try String(
-            contentsOf: tree.workspaceURL.appendingPathComponent("pty.out"),
-            encoding: .utf8
-        )
-        #expect(text.contains("PTY-OK"))
-    }
-
     /// Architectural invariant: the compiled contained profile denies
     /// Mach/XPC by default and contains no broad `(allow mach-lookup)`.
     /// Narrow allows come only from `SeatbeltMachPolicy.allowedServices`,

@@ -46,11 +46,6 @@ struct RuntimeAdmissionEventWireTests {
     }
 
     @Test(arguments: wires)
-    func encodesByteIdentically(wire: String) throws {
-        #expect(try Self.encode(Self.event(wire)) == Self.golden(wire))
-    }
-
-    @Test(arguments: wires)
     func existingRowsDecodeAndReencodeUnchanged(wire: String) throws {
         let row = Self.golden(wire)
         let decoded = try JSONDecoder().decode(RuntimeAdmissionEvent.self, from: Data(row.utf8))

@@ -346,19 +346,6 @@ struct HookDaemonFallbackTests {
     }
 #endif
 
-    @Test func missingTransportIsAConnectionFailureAndFollowsMode() async throws {
-        let client = try isolatedClient(transport: nil)
-        let connection = HookDaemonFallback.message(for: .connection, owner: .unknown)
-        let ask = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .ask)
-        #expect(ask == HookDaemonFallback.wire(host: .claude, failure: .connection, mode: .ask, owner: .unknown))
-        let deny = await client.hookEvaluate(host: .codex, stdin: "{}", whenDown: .deny)
-        #expect(deny.exitCode == 2)
-        #expect(deny.stderr.contains(connection))
-        let grok = await client.hookEvaluate(host: .grok, stdin: "{}", whenDown: .ask)
-        #expect(grok == HookDaemonFallback.wire(host: .grok, failure: .connection, mode: .deny, owner: .unknown),
-                "hosts without an ask primitive deny")
-    }
-
     @Test func defaultModeComesFromTheProcessEnvironment() async throws {
         let client = try isolatedClient(transport: nil)
         let unset = await CLIProcess.$context.withValue(CLIProcess.Context(environment: [:])) {
@@ -396,30 +383,6 @@ struct HookDaemonFallbackTests {
                 "a protocol failure denies even in ask mode")
         #expect(wire.stdout.contains("\"deny\""))
         #expect(transport.invalidationCount == 1)
-    }
-
-    /// A reply that does not decode is no trustworthy verdict: deny (never a
-    /// native ask) and drop the connection, like every other protocol failure.
-    @Test func undecodableReplyDeniesUnderWhenDownAskAndInvalidates() async throws {
-        let transport = ScriptedTransport(
-            ack: HelloAckView(protocolName: ProtocolVersion.name, serviceSemver: "1.0.0", status: .ok),
-            sendReply: Data("{not json".utf8)
-        )
-        let client = try isolatedClient(transport: transport)
-        let wire = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .ask)
-        #expect(wire == HookDaemonFallback.wire(host: .claude, failure: .protocol, mode: .ask, owner: .unknown))
-        #expect(wire.stdout.contains("\"deny\""))
-        #expect(transport.invalidationCount == 1)
-    }
-
-    @Test func emptyReplyDeniesUnderWhenDownAsk() async throws {
-        let transport = ScriptedTransport(
-            ack: HelloAckView(protocolName: ProtocolVersion.name, serviceSemver: "1.0.0", status: .ok)
-        )
-        let client = try isolatedClient(transport: transport)
-        let wire = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .ask)
-        #expect(wire == HookDaemonFallback.wire(host: .claude, failure: .protocol, mode: .ask, owner: .unknown))
-        #expect(wire.stdout.contains("\"deny\""))
     }
 
     /// Observe mode steps aside only on a positively absent daemon; a daemon

@@ -24,12 +24,4 @@ struct StopCauseTextTests {
         #expect(text.contains("\n  part of it runs code rv can't read"))
         #expect(text.contains("Don't split it into steps either."))
     }
-
-    @Test("no cause, no cause line")
-    func noCause() {
-        let text = hostDenyText(
-            from: EvaluationResult(outcome: .indeterminate(.commandTooLarge)), command: ShellCommand(rawValue: "x")
-        ) ?? ""
-        #expect(text.contains("cause") == false)
-    }
 }

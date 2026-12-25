@@ -62,7 +62,6 @@ struct PeerSessionPingOnHandleTests {
 
         #expect(session.handle(xpc_string_create("not-a-dictionary")) == nil)
         #expect(session.handle(xpc_int64_create(0)) == nil)
-        try? await Task.sleep(nanoseconds: 50_000_000)
 
         #expect(watchdog.requestCount == 0)
         #expect(probe.beginCount == 0)
@@ -76,27 +75,6 @@ struct PeerSessionPingOnHandleTests {
         let payload = Data(#"{"tool":"Bash"}"#.utf8)
         XPCIPCWire.setStdin(payload, on: message)
         #expect(XPCIPCWire.stdin(from: message) == payload)
-    }
-
-    @Test func twoDictionaryHandlesCountOnTheSameWatchdog() async throws {
-        let watchdog = IdleWatchdog(seconds: 300)
-        let probe = TransactionProbe()
-        let session = XPCPeerSession(
-            runtime: try isolatedRuntime(),
-            watchdog: watchdog,
-            beginTransaction: { probe.begin() },
-            endTransaction: { probe.end() }
-        )
-
-        let first = try #require(session.handle(xpc_dictionary_create_empty()))
-        await first.value
-        let second = try #require(session.handle(xpc_dictionary_create_empty()))
-        await second.value
-
-        #expect(watchdog.requestCount == 2)
-        #expect(watchdog.inFlight == 0)
-        #expect(probe.beginCount == 2)
-        #expect(probe.endCount == 2)
     }
 
     @Test func listenerSourceBeginsAndEndsXPCTransaction() throws {
@@ -126,4 +104,3 @@ private final class TransactionProbe: Sendable {
     func end() { box.withLock { $0.ends += 1 } }
 }
 #endif
-

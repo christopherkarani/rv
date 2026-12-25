@@ -43,11 +43,6 @@ struct ThemeBackgroundWiringTests {
             .background == .light)
     }
 
-    @Test func rvThemeOverridesDetection() {
-        #expect(Self.probe(tty: false, environment: ["RV_THEME": "light"]).background == .light)
-        #expect(Self.probe(tty: true, environment: ["RV_THEME": "dark"], channel: Self.whiteBackground).background == .dark)
-    }
-
     @Test func installedProcessContextNeverQueriesTheTerminal() throws {
         let probe = try withCLIProcess(environment: [:], stdinIsTTY: true, stdoutIsTTY: true) {
             ThemeProbeFactory.live(jsonFlag: false, robotFlag: false, plainFlag: false, noColorFlag: false)

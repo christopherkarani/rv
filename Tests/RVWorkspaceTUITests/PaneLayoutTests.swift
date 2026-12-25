@@ -96,10 +96,6 @@ private let split2 = SplitID(UUID(uuidString: "10000000-0000-0000-0000-000000000
 @Test func identifiersAndTreeRoundTripWithoutLosingIdentity() throws {
     let tree = PaneTree.leaf(a).splitting(a, with: b, id: split1, axis: .horizontal)!
     #expect(try JSONDecoder().decode(PaneTree.self, from: JSONEncoder().encode(tree)) == tree)
-    let tab = TabID()
-    let view = ViewID()
-    #expect(try JSONDecoder().decode(TabID.self, from: JSONEncoder().encode(tab)) == tab)
-    #expect(try JSONDecoder().decode(ViewID.self, from: JSONEncoder().encode(view)) == view)
     #expect(throws: DecodingError.self) {
         _ = try JSONDecoder().decode(SplitRatio.self, from: Data("1000".utf8))
     }

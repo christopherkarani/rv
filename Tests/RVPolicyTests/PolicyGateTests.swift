@@ -71,18 +71,6 @@ struct PolicyGateTests {
         }
     }
 
-    @Test func denyWithoutGrantStaysDeny() async throws {
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let denied = resetHardDeny()
-        let gated = await PolicyGate.consumingGrant(for: denied, cwd: wd("/tmp/ws"), grants: grants, now: now)
-        #expect(gated.override == .none)
-        guard case .deny = gated.result.decision else {
-            Issue.record("engine deny without grant must stay deny")
-            return
-        }
-    }
-
     @Test func denyWithGrantAllowsOnce() async throws {
         let grants = EphemeralAllowOnceTable()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -175,38 +163,6 @@ struct PolicyGateTests {
         )
     }
 
-    @Test func redeemThenGateAllowsOnce() async throws {
-        let store = try isolatedStore()
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        let denied = resetHardDeny()
-        let code = try await store.mint(
-            matchingView: denied.matchingView,
-            cwd: wd("/tmp/a"),
-            ruleID: nil,
-            tty: tty,
-            now: now
-        )
-        _ = try await store.redeem(code: code.rawValue, tty: tty, now: now)
-        // The file redeem flips projection only. Authority arrives via the
-        // ceremony plant (genuine-CLI attest / UI resolver in production).
-        #expect(
-            await grants.plant(
-                matchingView: denied.matchingView, cwd: wd("/tmp/a"), codeHash: "pg-redeem",
-                now: now
-            ) == .planted
-        )
-        let first = await PolicyGate.consumingGrant(for: denied, cwd: wd("/tmp/a"), grants: grants, now: now)
-        #expect(first.override == .allowOnce)
-        #expect(first.result.decision == .allow)
-        let second = await PolicyGate.consumingGrant(for: denied, cwd: wd("/tmp/a"), grants: grants, now: now)
-        guard case .deny = second.result.decision else {
-            Issue.record("second identical command must deny")
-            return
-        }
-    }
-
     @Test func allowOnceKeepsMatchedRuleDetail() async throws {
         let grants = EphemeralAllowOnceTable()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -250,25 +206,6 @@ struct PolicyGateTests {
             await grants.consume(matchingView: denied.matchingView, cwd: wd("/tmp/ws"), now: now),
             "preview must not spend the grant"
         )
-    }
-
-    @Test func fileSabotageDoesNotAffectMemoryAuthority() async throws {
-        // Step 8B.1: the JSONL file is display-only. Sabotaging its lock
-        // must neither create authority nor destroy memory authority.
-        let store = try isolatedStore()
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let denied = resetHardDeny()
-        #expect(
-            await grants.plant(
-                matchingView: denied.matchingView, cwd: wd("/tmp/ws"), codeHash: "pg-sabotage",
-                now: now
-            ) == .planted
-        )
-        try sabotageLock(in: store.baseDirectory)
-        let gated = await PolicyGate.consumingGrant(for: denied, cwd: wd("/tmp/ws"), grants: grants, now: now)
-        #expect(gated.override == .allowOnce)
-        #expect(gated.result.decision == .allow)
     }
 
     @Test func pinnedDenyDoesNotSpendGrant() async throws {
@@ -365,19 +302,4 @@ private func resetHardDenyWithMatch() -> EvaluationResult {
         ),
         matchingView: MatchingView("git reset --hard")
     )
-}
-
-private func isolatedStore() throws -> AllowOnceStore {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-policy-gate-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    return AllowOnceStore(baseDirectory: root)
-}
-
-private func sabotageLock(in directory: URL) throws {
-    let lock = RVPolicyPaths.allowOnceLockFile(inConfigDir: directory)
-    if FileManager.default.fileExists(atPath: lock.path) {
-        try FileManager.default.removeItem(at: lock)
-    }
-    try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
 }

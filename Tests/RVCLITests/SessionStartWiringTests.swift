@@ -35,19 +35,6 @@ struct SessionStartWiringTests {
         return try #require(hooks["SessionStart"] as? [[String: Any]])
     }
 
-    @Test(arguments: Host.allCases)
-    func merge_addsOneMatcherlessSessionStartGroupWithTheAdapter(_ host: Host) throws {
-        let merged = try merge(host, nil)
-        let groups = try sessionStart(merged)
-        #expect(groups.count == 1)
-        #expect(groups[0]["matcher"] == nil)
-        let inner = try #require(groups[0]["hooks"] as? [[String: Any]])
-        #expect(inner.count == 1)
-        let command = try #require(inner[0]["command"] as? String)
-        #expect(command.contains("rv-guard.py"))
-        #expect(inner[0]["type"] as? String == "command")
-    }
-
     /// Re-running setup replaces rv's group; it never piles up.
     @Test(arguments: Host.allCases)
     func merge_isIdempotent(_ host: Host) throws {
@@ -69,11 +56,6 @@ struct SessionStartWiringTests {
         #expect(left.count == 1)
         let inner = try #require(left[0]["hooks"] as? [[String: Any]])
         #expect(inner[0]["command"] as? String == "echo hi")
-    }
-
-    @Test(arguments: Host.allCases)
-    func uninstall_removesEverythingSetupWrote(_ host: Host) throws {
-        #expect(try uninstall(host, try merge(host, nil)) == nil)
     }
 
     /// A SessionStart value that is not a list is someone else's: setup

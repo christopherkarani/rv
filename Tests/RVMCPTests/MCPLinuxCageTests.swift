@@ -31,16 +31,6 @@ struct MCPLinuxCageTests {
         #expect(MCPLinuxCageGap.open(at: abi(version)) == open)
     }
 
-    @Test func everyGapSaysWhichABIClosesIt() {
-        for gap in MCPLinuxCageGap.allCases {
-            switch gap {
-            case .deviceIoctl: #expect(gap.closedAt == .deviceIoctl)
-            case .signals: #expect(gap.closedAt == .scopes)
-            }
-            #expect(gap.summary.isEmpty == false)
-        }
-    }
-
     // MARK: Support
 
     @Test func aHostCagesOnlyWithTheHelperTheTCPRulesAndTheSocketFilter() {

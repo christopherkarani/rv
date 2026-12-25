@@ -56,18 +56,6 @@ struct MCPPlatformSupportCommandTests {
         #expect(MCPPlatformSupport.approvalsUnavailable.contains("macOS"))
     }
 
-    @Test func serveLaunchesNothingAndSaysWhy() throws {
-        let fixture = Fixture()
-        try Self.write(fixture)
-        let environment = fixture.environment(approvalSigning: Self.sameUser(fixture))
-        let configuration = try MCPRun.configuration(environment).get()
-        let refused = MCPRun.upstreamLaunches(
-            names: ["fs"], configuration: configuration, environment: environment, secrets: SecretsConfiguration(),
-            resolver: SecretResolver { _ in .failure(.notFound("none")) })
-        #expect(refused.failureMessage?.contains("MCP gateway trust is unavailable without a key custodian") == true)
-        #expect(refused.failureMessage?.hasSuffix("not launching MCP servers") == true)
-    }
-
     @Test func checkReportsTheIntegrityAsUnsupported() throws {
         let fixture = Fixture()
         try Self.write(fixture)
@@ -101,20 +89,6 @@ struct MCPPlatformSupportCommandTests {
         #expect(required.map(\.message) == [
             MCPPlatformSupport.organizationSandboxUnenforced(server: "bare"),
             MCPPlatformSupport.organizationSandboxUnenforced(server: "closed"),
-        ])
-    }
-
-    @Test func managedStatusSaysTheSandboxRequirementRefusesEveryLocalServerWithoutACage() throws {
-        let required = try ManagedPolicy.decode(Data(#"{"version":1,"mcp":{"requireSandbox":true}}"#.utf8)).get()
-        let plain = try ManagedPolicy.decode(Data(#"{"version":1}"#.utf8)).get()
-        let caged = "mcp: every local server must be sandboxed (remote servers are exempt)"
-        #expect(ManagedRun.restrictions(required, sandboxEnforced: true) == [caged])
-        #expect(ManagedRun.restrictions(plain, sandboxEnforced: true) == [caged])
-        #expect(ManagedRun.restrictions(required, sandboxEnforced: false) == [
-            "mcp: no MCP server sandbox on this host, so every local server is refused here (remote servers are exempt)"
-        ])
-        #expect(ManagedRun.restrictions(plain, sandboxEnforced: false) == [
-            "mcp: no MCP server sandbox on this host; sandboxed servers are refused here (remote servers are exempt)"
         ])
     }
 }

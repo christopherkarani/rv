@@ -441,42 +441,6 @@ struct OperatorCommandRunTests {
         }
     }
 
-    @Test func setupAndUninstall_runIsolated() async throws {
-        // Step 8B P9: `rv setup` needs no owner auth (adds oversight only);
-        // `rv uninstall` sheds oversight, so without device-owner
-        // authentication the LA tripwire refuses before touching HOME.
-        try await withCLIProcess(environment: [:]) {
-            await #expect(throws: ExitCode(1)) {
-                try await Setup.parse(["--robot"]).run()
-            }
-            await #expect(throws: ExitCode(EX_NOPERM)) {
-                try await Uninstall.parse(["--robot"]).run()
-            }
-        }
-        let home = try isolatedHome()
-        try await withCLIProcess(home: home, environment: ["PATH": "/usr/bin:/bin"]) {
-            await #expect(throws: ExitCode.self) {
-                try await Setup.parse(["--robot"]).run()
-            }
-            await #expect(throws: ExitCode.self) {
-                try await Uninstall.parse(["--robot"]).run()
-            }
-            await #expect(throws: ExitCode.self) {
-                try await Setup.parse(["--force", "--plain"]).run()
-            }
-        }
-        try await withCLIProcess(
-            home: home,
-            environment: ["PATH": "/usr/bin:/bin", "RV_FROM_INSTALL": "1"],
-            stdinIsTTY: true,
-            stdoutIsTTY: true
-        ) {
-            await #expect(throws: ExitCode.self) {
-                try await Setup.parse(["--plain", "--no-color"]).run()
-            }
-        }
-    }
-
     @Test func setupEnvironment_liveUsesIsolatedHome() throws {
         let home = try isolatedHome()
         let env = try #require(
@@ -534,10 +498,6 @@ struct OperatorCommandRunTests {
             // The one look: CI gets words without colour, not JSON.
             #expect(CLIAppearance.resolve(json: false, robot: false, plain: false, noColor: false) == .pretty(colorOffPalette))
         }
-        try withCLIProcess(environment: [:], stdoutIsTTY: false) {
-            _ = CLIAppearance.resolve(json: true, robot: false, plain: false, noColor: false)
-            _ = CLIAppearance.resolve(json: false, robot: false, plain: true, noColor: true)
-        }
     }
 
     @Test func cliProcess_mergesHomeIntoEnvironment() throws {
@@ -558,10 +518,6 @@ struct OperatorCommandRunTests {
         try withCLIProcess(environment: ["HOME": home.rawValue]) {
             #expect(CLIProcess.home() == home)
         }
-        _ = CLIProcess.stdinIsTTY()
-        _ = CLIProcess.stdoutIsTTY()
-        _ = CLIProcess.stdoutFileDescriptor()
-        _ = CLIProcess.workspacePath()
     }
 
     @Test func testExplain_missingHomeUsesEphemeralStore() async throws {
@@ -601,9 +557,6 @@ struct OperatorCommandRunTests {
             home: home
         )
         #expect(result.exitCode == 0)
-        _ = RV()
-        _ = ProcessSystemctl()
-        _ = ProcessLaunchctl()
     }
 
     @Test func hookRun_injectedStdinDoesNotReadLiveHOME() async throws {

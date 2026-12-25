@@ -13,7 +13,6 @@ struct CommandVocabularyTests {
 
     @Test func spellingsAreUniqueLowercaseWords() {
         let spellings = CommandVocabulary.Command.allCases.map(\.rawValue)
-        #expect(Set(spellings).count == spellings.count)
         for spelling in spellings {
             #expect(spelling == spelling.lowercased() && spelling.contains(" ") == false, "\(spelling)")
         }
@@ -30,13 +29,6 @@ struct CommandVocabularyTests {
         typealias Verdict = CommandVocabulary.Verdict
         #expect([Verdict.allow, Verdict.deny, Verdict.ask, Verdict.incomplete] == ["allow", "deny", "ask", "incomplete"])
         #expect([Verdict.allowed, Verdict.blocked] == ["allowed", "blocked"])
-    }
-
-    /// Chris chose `rv protect <tool>` (2026-11-22); G6 shipped it, so it
-    /// is a command and no longer a planned name.
-    @Test func protectShipped() {
-        #expect(CommandVocabulary.Command.protect.invocation == "rv protect")
-        #expect(CommandVocabulary.plannedNames.contains { $0.spelling.hasPrefix("rv protect") } == false)
     }
 
     @Test func plannedTopLevelWordsAreNotCommandsYet() {

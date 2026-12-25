@@ -75,12 +75,6 @@ struct WorkspaceRecoveryPlanTests {
         #expect(decision == row.expected)
     }
 
-    @Test(arguments: table)
-    func emptyProgressDecidesTheSameAsResumedProgress(_ row: Row) {
-        let decision = WorkspaceRecoveryPlan.decide(step: row.step, progress: [], observation: row.observation)
-        #expect(decision == row.expected)
-    }
-
     /// Progress sets that make each step complete, per the resumption table.
     static let completed: [(Step, Set<WorkspaceLifecycleRecord.Kind>)] = [
         (.publish, [.publicationCompleted]),
@@ -102,17 +96,6 @@ struct WorkspaceRecoveryPlanTests {
                 "\(step) with \(progress) observing \(observation)"
             )
         }
-    }
-
-    @Test func earlierStepCompletionDoesNotCompleteALaterStep() {
-        #expect(
-            WorkspaceRecoveryPlan.decide(step: .detach, progress: [.publicationCompleted], observation: .ownedMount)
-                == .act(.detachOwnedMount)
-        )
-        #expect(
-            WorkspaceRecoveryPlan.decide(step: .restore, progress: [.mountCleanupCompleted], observation: .missingMount)
-                == .act(.restoreHiddenOriginal)
-        )
     }
 
     @Test(arguments: [

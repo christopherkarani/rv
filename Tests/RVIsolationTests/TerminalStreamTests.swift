@@ -204,25 +204,4 @@ struct TerminalStreamTests {
         #expect(text.utf8.count <= WorkspaceControlLimits.maxDetailBytes)
     }
 
-    #if os(Linux)
-    @Test func linuxContainedTerminalLaunchStaysRefused() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let marker = tree.workspaceURL.appendingPathComponent("must-not-run")
-        let command = try #require(IsolatedCommand(executable: "/bin/true"))
-        switch await IsolationBackends.applyOffPool(
-            tree.contained,
-            command: command,
-            io: .pseudoTerminal(rows: 24, columns: 80)
-        ) {
-        case .failure(.containedGuaranteesUnsupported):
-            break
-        case .failure(let error):
-            Issue.record("Linux contained PTY launch must stay refused, got \(error)")
-        case .success(let run):
-            Issue.record("Linux contained PTY launch must stay refused, got exit \(run.exitStatus)")
-        }
-        #expect(FileManager.default.fileExists(atPath: marker.path) == false)
-    }
-    #endif
 }

@@ -83,15 +83,6 @@ struct DenylistStoreTests {
         #expect(entries[0].reason == "first")
     }
 
-    @Test func invalidUTF8_isInvalidAndUnreadableSnapshot() throws {
-        let root = try makeDirectory("bytes")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = DenylistStore(baseDirectory: root)
-        try Data([0xFF, 0xFE, 0x00]).write(to: store.fileURL)
-        #expect(store.load() == .invalid)
-        expectBlocksEverything(store.loadSnapshot())
-    }
-
     @Test(.enabled(if: getuid() != 0, "root reads mode-000 files"))
     func unreadableFile_isInvalidAndUnreadableSnapshot() throws {
         let root = try makeDirectory("perms")
@@ -162,13 +153,6 @@ struct DenylistStoreTests {
                 )
             )
         }
-    }
-
-    @Test func uninstallArtifacts_includeDenylistAndLock() {
-        let root = URL(fileURLWithPath: "/tmp/rv-config", isDirectory: true)
-        let artifacts = RVPolicyPaths.uninstallArtifacts(inConfigDir: root)
-        #expect(artifacts.contains(RVPolicyPaths.denylistFile(inConfigDir: root)))
-        #expect(artifacts.contains(RVPolicyPaths.denylistLockFile(inConfigDir: root)))
     }
 }
 

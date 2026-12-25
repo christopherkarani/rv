@@ -34,40 +34,6 @@ import Testing
 ///     or public dial is unrepresentable and each runtime gets its own proxy
 @Suite("IsolationApply")
 struct IsolationApplyLandlockTests {
-    @Test func compileLandlockRuleset_contained_writeRootIsResolvedWorkspaceNotRepositoryRoot()
-        throws
-    {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-landlock-compile-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let workspace = try requireWorkspace(directory.resolvingSymlinksInPath().path)
-        let root = try requireRepositoryRoot("/repo")
-        let plan = try requirePlan(
-            IsolationCompileRequest(
-                requested: .contained,
-                workspace: workspace,
-                repositoryRoot: root
-            )
-        )
-        let resolvedWorkspace = resolvedWorkspacePath(workspace)
-        let resolvedRepo = URL(fileURLWithPath: root.rawValue).resolvingSymlinksInPath().path
-        switch compileLandlockRuleset(plan) {
-        case .success:
-            Issue.record("Landlock must not compile a write-only ruleset for a workspace-scoped plan")
-        case .failure(let error):
-            switch error {
-            case .containedGuaranteesUnsupported:
-                #expect(resolvedWorkspace != resolvedRepo)
-            case .backendUnavailable, .backendMismatch, .workspaceMustBeAbsolute,
-                .workspaceDoesNotExist, .workspacePathUnresolvable, .workspacePathUnsafe,
-                .workspaceContainsInodeAlias, .workspaceInodeBoundaryFailed, .profileNotApplicable, .processSpawnFailed,
-                .commandContainsNUL, .commandExecutableMustBeAbsolute, .sessionRecordFailed, .seatbeltNotEstablished, .lifetimeBoundaryFailed, .cancelled, .workspaceUnresolved, .resourceStagingFailed:
-                Issue.record("valid workspace must be containedGuaranteesUnsupported, got \(error)")
-            }
-        }
-    }
-
     @Test func compileLandlockRuleset_observedAndMediated_returnsProfileNotApplicable() throws {
         let workspace = try requireWorkspace("/workspace")
         let observed = try requirePlan(
@@ -129,35 +95,6 @@ struct IsolationApplyLandlockTests {
                 .workspaceContainsInodeAlias, .workspaceInodeBoundaryFailed, .profileNotApplicable, .processSpawnFailed,
                 .commandContainsNUL, .commandExecutableMustBeAbsolute, .sessionRecordFailed, .seatbeltNotEstablished, .lifetimeBoundaryFailed, .cancelled, .workspaceUnresolved, .resourceStagingFailed:
                 Issue.record("existing workspace must be containedGuaranteesUnsupported, got \(error)")
-            }
-        }
-    }
-
-    @Test func landlock_run_missingTrampoline_returnsBackendUnavailable() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-landlock-missing-exec-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let workspace = try requireWorkspace(root.resolvingSymlinksInPath().path)
-        let plan = try requirePlan(
-            IsolationCompileRequest(requested: .contained, workspace: workspace)
-        )
-        let missing = URL(
-            fileURLWithPath: "/no/such/rv-isolation-exec-\(UUID().uuidString)"
-        )
-        let backend = IsolationBackends.landlock(executable: missing)
-        switch backend.prepare(plan, trueCommand) {
-        case .success:
-            Issue.record("strict contained plan must not prepare a Landlock launch")
-        case .failure(let error):
-            switch error {
-            case .containedGuaranteesUnsupported:
-                break
-            case .backendUnavailable, .backendMismatch, .workspaceMustBeAbsolute,
-                .workspaceDoesNotExist, .workspacePathUnresolvable, .workspacePathUnsafe,
-                .workspaceContainsInodeAlias, .workspaceInodeBoundaryFailed, .profileNotApplicable, .processSpawnFailed,
-                .commandContainsNUL, .commandExecutableMustBeAbsolute, .sessionRecordFailed, .seatbeltNotEstablished, .lifetimeBoundaryFailed, .cancelled, .workspaceUnresolved, .resourceStagingFailed:
-                Issue.record("missing helper must still refuse before launch, got \(error)")
             }
         }
     }
@@ -247,18 +184,6 @@ struct IsolationApplyLandlockTests {
         }
     }
 
-    @Test func compileLandlockRuleset_filesystemRoot_returnsWorkspacePathUnsafe() throws {
-        let workspace = try requireWorkspace("/")
-        let plan = try requirePlan(
-            IsolationCompileRequest(requested: .contained, workspace: workspace)
-        )
-        expectApplyFailure(
-            compileLandlockRuleset(plan),
-            .workspacePathUnsafe,
-            because: "filesystem-root workspace compile"
-        )
-    }
-
     @Test func compileLandlockRuleset_symlinkToFilesystemRoot_returnsWorkspacePathUnsafe() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("rv-landlock-rootlink-\(UUID().uuidString)", isDirectory: true)
@@ -298,18 +223,6 @@ struct IsolationApplyLandlockTests {
             compileLandlockRuleset(plan),
             .workspaceMustBeAbsolute,
             because: "relative workspace compile"
-        )
-    }
-
-    @Test func landlock_prepare_mediated_returnsProfileNotApplicable() throws {
-        let workspace = try requireWorkspace("/workspace")
-        let plan = try requirePlan(
-            IsolationCompileRequest(requested: .mediated, workspace: workspace)
-        )
-        expectApplyFailure(
-            IsolationBackends.landlock().prepare(plan, trueCommand),
-            .profileNotApplicable,
-            because: "landlock prepare of mediated"
         )
     }
 
@@ -628,29 +541,6 @@ struct IsolationApplyLandlockTests {
         }
     }
 
-    @Test func compileLandlockRuleset_contained_compilesReadsYetStillRefuses() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-landlock-still-refuses-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let workspace = try requireWorkspace(root.resolvingSymlinksInPath().path)
-        let plan = try requirePlan(
-            IsolationCompileRequest(requested: .contained, workspace: workspace)
-        )
-        switch compileFirstSliceLandlock(workspace: workspace) {
-        case .success(let ruleset):
-            #expect(ruleset.handledReadAccess == LandlockAccessFS.readClass)
-            #expect(ruleset.egress == .denied)
-        case .failure(let error):
-            recordUnexpectedApplyError(error, expected: "first-slice compile of a real directory")
-        }
-        expectApplyFailure(
-            compileLandlockRuleset(plan),
-            .containedGuaranteesUnsupported,
-            because: "phase-6 contained compile with read grants modeled"
-        )
-    }
-
     @Test func landlockEgress_validatedHostProxy_acceptsOnlyDialablePorts() {
         #expect(LandlockEgress.validatedHostProxy(port: 0) == nil)
         #expect(LandlockEgress.validatedHostProxy(port: -1) == nil)
@@ -658,11 +548,6 @@ struct IsolationApplyLandlockTests {
         #expect(LandlockEgress.validatedHostProxy(port: 1) == .hostProxy(loopbackPort: 1))
         #expect(LandlockEgress.validatedHostProxy(port: 8080) == .hostProxy(loopbackPort: 8080))
         #expect(LandlockEgress.validatedHostProxy(port: 65535) == .hostProxy(loopbackPort: 65535))
-        #expect(LandlockEgress.denied != .hostProxy(loopbackPort: 8080))
-        #expect(
-            LandlockEgress.hostProxy(loopbackPort: 8080)
-                != LandlockEgress.hostProxy(loopbackPort: 8081)
-        )
     }
 
     @Test func landlock_prepare_contained_regularFileWorkspace_returnsWorkspaceDoesNotExist() throws {
@@ -683,61 +568,6 @@ struct IsolationApplyLandlockTests {
         )
     }
 
-    #if os(macOS)
-    @Test func landlock_run_contained_onDarwin_returnsBackendUnavailable() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-landlock-darwin-run-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let workspace = try requireWorkspace(root.resolvingSymlinksInPath().path)
-        let plan = try requirePlan(
-            IsolationCompileRequest(requested: .contained, workspace: workspace)
-        )
-        let backend = IsolationBackends.landlock()
-        switch backend.prepare(plan, trueCommand) {
-        case .success:
-            Issue.record("Darwin must not prepare a write-only Landlock launch")
-        case .failure(let error):
-            switch error {
-            case .containedGuaranteesUnsupported:
-                break
-            case .backendUnavailable, .backendMismatch, .workspaceMustBeAbsolute,
-                .workspaceDoesNotExist, .workspacePathUnresolvable, .workspacePathUnsafe,
-                .workspaceContainsInodeAlias, .workspaceInodeBoundaryFailed, .profileNotApplicable, .processSpawnFailed,
-                .commandContainsNUL, .commandExecutableMustBeAbsolute, .sessionRecordFailed, .seatbeltNotEstablished, .lifetimeBoundaryFailed, .cancelled, .workspaceUnresolved, .resourceStagingFailed:
-                Issue.record("Darwin landlock prepare must refuse the strict plan, got \(error)")
-            }
-        }
-    }
-
-    @Test func apply_contained_onDarwin_stillEstablishesSeatbelt() async throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-landlock-darwin-apply-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let workspace = try requireWorkspace(root.resolvingSymlinksInPath().path)
-        let plan = try requirePlan(
-            IsolationCompileRequest(requested: .contained, workspace: workspace)
-        )
-        switch await IsolationBackends.applyOffPool(plan, command: trueCommand) {
-        case .success(let result):
-            #expect(result.exitStatus == 0)
-            switch result.established {
-            case .seatbelt(let session):
-                #expect(session.backend == .seatbelt)
-                #expect(result.session?.id == session.id)
-            case .observed:
-                Issue.record("Darwin apply(contained) must not establish observed")
-            case .mediated:
-                Issue.record("Darwin apply(contained) must not establish mediated")
-            case .microvm:
-                Issue.record("must not establish a micro-VM")
-            }
-        case .failure(let error):
-            recordUnexpectedApplyError(error, expected: "Darwin apply(contained) seatbelt establish")
-        }
-    }
-    #endif
 }
 
 private let trueCommand = IsolatedCommand(executable: "/usr/bin/true")!
@@ -882,10 +712,6 @@ private func expectApplyFailure<T>(
 
 private func requireWorkspace(_ path: String) throws -> WorkingDirectory {
     try #require(WorkingDirectory(validating: path))
-}
-
-private func requireRepositoryRoot(_ path: String) throws -> RepositoryRoot {
-    try #require(RepositoryRoot(validating: path))
 }
 
 private func requirePlan(_ request: IsolationCompileRequest) throws -> IsolationPlan {

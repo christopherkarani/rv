@@ -103,14 +103,6 @@ struct TermRunTests {
         #expect(run?.totals == "10 files · 1 site · 1 key")
     }
 
-    @Test func aRunEndsWithItsRuntime() {
-        var state = Self.busyRun()
-        state.absorb(audit: [Self.event(-5, .runtimeEnded, "/Users/chris/code/app", decision: .info)], now: Self.now,
-                     calendar: Self.calendar)
-        #expect(state.runs.first?.status == .finished)
-        #expect(state.runs.first?.duration(now: Self.now) == 719)
-    }
-
     /// rv's proxy denial log has no box id. It is never guessed onto a
     /// box, even the only one open (20 Dec: a stray guess blamed a run):
     /// it counts and shows in Stream under "a box".

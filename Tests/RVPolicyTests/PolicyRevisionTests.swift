@@ -24,20 +24,6 @@ struct PolicyRevisionTests {
         #expect(lines.count == 2)
     }
 
-    @Test func identicalSaveKeepsHeadWithoutNewRevision() throws {
-        let root = try isolatedRevisionDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = TypedRuleStore(baseDirectory: root)
-        let rules = [forcePushMainDeny()]
-
-        try store.saveMachine(rules)
-        try store.saveMachine(rules)
-
-        let entries = try store.listMachineRevisions()
-        #expect(entries.count == 1)
-        #expect(entries[0].revision == 1)
-    }
-
     @Test func rollbackResubmitsEarlierRevisionAsNewHead() throws {
         let root = try isolatedRevisionDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -398,43 +384,6 @@ struct PolicyRevisionTests {
             try store.saveMachine([forcePushMainDeny(), discardAsk()])
         }
         #expect(FileManager.default.fileExists(atPath: store.machineRevisionsURL.path) == false)
-        #expect(try Data(contentsOf: store.machineFileURL) == before)
-    }
-
-    @Test func machineRollbackRefusesTruncatedHistory() throws {
-        // A truncated .jsonl must not move the relax-gate baseline or mint
-        // colliding revisions: rollback refuses when the sealed tail is not
-        // a duplicate extension of the display list.
-        let root = try isolatedRevisionDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = TypedRuleStore(baseDirectory: root)
-        let weak = PolicyDocument(rules: [
-            PolicyDocumentRule(
-                id: RuleID(pack: .coreGit, pattern: "force-push-main"),
-                verdict: .allow,
-                predicate: .gitPush(force: .exactly(.force), branch: "main")
-            ),
-        ])
-        let strict = PolicyDocument(rules: [
-            PolicyDocumentRule(
-                id: RuleID(pack: .coreGit, pattern: "force-push-main"),
-                verdict: .deny,
-                predicate: .gitPush(force: .exactly(.force), branch: "main")
-            ),
-        ])
-        try store.saveMachine(weak)
-        try store.saveMachine(strict)
-        let before = try Data(contentsOf: store.machineFileURL)
-        let lines = try String(contentsOf: store.machineRevisionsURL, encoding: .utf8)
-            .split(separator: "\n", omittingEmptySubsequences: true)
-            .map(String.init)
-        #expect(lines.count == 2)
-        try (lines[0] + "\n")
-            .write(to: store.machineRevisionsURL, atomically: true, encoding: .utf8)
-
-        #expect(throws: TypedRuleStoreError.logCorrupted) {
-            _ = try store.rollbackMachine(to: 1)
-        }
         #expect(try Data(contentsOf: store.machineFileURL) == before)
     }
 

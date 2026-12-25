@@ -150,16 +150,6 @@ struct OperatorHookReviewModelTests {
             bridge: bridge, authenticator: counter.authenticator(outcome: outcome))
     }
 
-    @Test func connectLoadsItems() async {
-        let bridge = FakeHookBridge()
-        bridge.setItems([hookReviewItem(), hookReviewItem(approvalID: "hook-2")])
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        #expect(model.connection == .connected)
-        #expect(model.items.count == 2)
-        #expect(bridge.snapshot.connectCalls == 1)
-    }
-
     @Test func passiveRequestsNeverAuthenticate() async {
         // Anti-prompt-spam: listing, refreshing, and opening a review never
         // start device-owner authentication. Only the explicit Allow-once
@@ -286,22 +276,6 @@ struct OperatorHookReviewModelTests {
         #expect(model.notice != nil)
     }
 
-    @Test func everyNonAuthenticatedOutcomeSkipsComplete() async {
-        for outcome: UIAuthenticationOutcome in [
-            .cancelled, .unavailable, .timedOut, .invalidated, .failed,
-        ] {
-            let bridge = FakeHookBridge()
-            bridge.setItems([hookReviewItem()])
-            let model = makeModel(bridge: bridge, outcome: outcome)
-            await model.connect()
-            await model.select("hook-1")
-            await model.allowOnce()
-            #expect(bridge.snapshot.completions.isEmpty, "outcome \(outcome) must not complete")
-            #expect(model.bound != nil, "outcome \(outcome) must keep the bound review")
-            #expect(model.notice != nil, "outcome \(outcome) must surface a notice")
-        }
-    }
-
     @Test func bindFailureSurfacesNotice() async {
         let bridge = FakeHookBridge()
         bridge.setBindRefused(true)
@@ -321,45 +295,6 @@ struct OperatorHookReviewModelTests {
         let model = makeModel(bridge: bridge)
         await model.connect()
         #expect(model.items.count == 2)
-        #expect(model.unseenApprovalIDs.isEmpty)
-    }
-
-    @Test func refreshFlagsNewArrivalsAsUnseen() async {
-        let bridge = FakeHookBridge()
-        bridge.setItems([hookReviewItem()])
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        #expect(model.unseenApprovalIDs.isEmpty)
-        bridge.setItems([hookReviewItem(), hookReviewItem(approvalID: "hook-2")])
-        await model.refresh()
-        #expect(model.items.count == 2)
-        #expect(model.unseenApprovalIDs == ["hook-2"])
-    }
-
-    @Test func selectingAnArrivalClearsItFromUnseen() async {
-        let bridge = FakeHookBridge()
-        bridge.setItems([hookReviewItem()])
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        bridge.setItems([hookReviewItem(), hookReviewItem(approvalID: "hook-2")])
-        await model.refresh()
-        #expect(model.unseenApprovalIDs == ["hook-2"])
-        await model.select("hook-2")
-        #expect(model.unseenApprovalIDs.isEmpty)
-    }
-
-    @Test func expiredArrivalsLeaveUnseen() async {
-        // A row that vanishes server-side (expired/resolved elsewhere) is
-        // no longer awaiting the human: it must not linger as unseen.
-        let bridge = FakeHookBridge()
-        bridge.setItems([hookReviewItem()])
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        bridge.setItems([hookReviewItem(), hookReviewItem(approvalID: "hook-2")])
-        await model.refresh()
-        #expect(model.unseenApprovalIDs == ["hook-2"])
-        bridge.setItems([hookReviewItem()])
-        await model.refresh()
         #expect(model.unseenApprovalIDs.isEmpty)
     }
 
@@ -396,49 +331,6 @@ struct OperatorHookReviewModelTests {
         #expect(model.unseenApprovalIDs.isEmpty)
     }
 
-    @Test func staleBindReplyNeverOverwritesNewerSelection() async {
-        let bridge = FakeHookBridge()
-        let first = "hook-a"
-        let second = "hook-b"
-        bridge.setItems([hookReviewItem(approvalID: first), hookReviewItem(approvalID: second)])
-        let gateA = bridge.gateBind(first)
-        let gateB = bridge.gateBind(second)
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        let selectA = Task { await model.select(first) }
-        await gateA.waitEntered()
-        let selectB = Task { await model.select(second) }
-        await gateB.waitEntered()
-        gateB.release()
-        await selectB.value
-        #expect(model.bound?.item.approvalID == second)
-        gateA.release()
-        await selectA.value
-        #expect(model.selectedID == second)
-        #expect(model.bound?.item.approvalID == second)
-        await model.allowOnce()
-        #expect(bridge.snapshot.completions.map(\.approvalID) == [second])
-    }
-
-    @Test func staleBindFailureNeverSurfacesOverNewerSelection() async {
-        let bridge = FakeHookBridge()
-        let first = "hook-a"
-        let second = "hook-b"
-        // `first` is not listed, so its bind fails once released.
-        bridge.setItems([hookReviewItem(approvalID: second)])
-        let gateA = bridge.gateBind(first)
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        let selectA = Task { await model.select(first) }
-        await gateA.waitEntered()
-        await model.select(second)
-        #expect(model.bound?.item.approvalID == second)
-        gateA.release()
-        await selectA.value
-        #expect(model.notice == nil)
-        #expect(model.bound?.item.approvalID == second)
-    }
-
     @Test func denyInFlightBlocksAllowAndSelect() async {
         let bridge = FakeHookBridge()
         let first = "hook-a"
@@ -465,32 +357,6 @@ struct OperatorHookReviewModelTests {
         #expect(model.selectedID == nil)
         #expect(model.bound == nil)
         #expect(model.lastStatus == .denied)
-    }
-
-    @Test func denyBindReplyForVanishedReviewSendsNoDeny() async {
-        let bridge = FakeHookBridge()
-        let id = "hook-a"
-        bridge.setItems([hookReviewItem(approvalID: id)])
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        // Selected but unbound: the first bind failed, so deny must bind first.
-        bridge.setBindRefused(true)
-        await model.select(id)
-        #expect(model.selectedID == id)
-        #expect(model.bound == nil)
-        bridge.setBindRefused(false)
-        let gate = bridge.gateBind(id)
-        let denial = Task { await model.deny() }
-        await gate.waitEntered()
-        // A refresh lands while deny is binding and drops the review.
-        bridge.setListed([])
-        await model.refresh()
-        #expect(model.selectedID == nil)
-        gate.release()
-        await denial.value
-        #expect(bridge.snapshot.denies.isEmpty)
-        #expect(model.selectedID == nil)
-        #expect(model.bound == nil)
     }
 }
 

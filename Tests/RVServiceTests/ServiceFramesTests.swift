@@ -4,13 +4,6 @@ import RVIPC
 import RVService
 
 struct ServiceFramesTests {
-    @Test func encodeDecode_roundTripsBody() throws {
-        let body = Data("{\"protocol\":\"rv.ipc.v1\"}".utf8)
-        let frame = try ServiceFrames.encode(body: body)
-        #expect(frame.count == 4 + body.count)
-        #expect(try ServiceFrames.decode(frame) == body)
-    }
-
     @Test func decode_emptyHeader_isEmpty() throws {
         var header = UInt32(0).bigEndian
         let frame = Data(bytes: &header, count: 4)

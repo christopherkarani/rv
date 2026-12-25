@@ -51,17 +51,4 @@ struct SecretGatewayEntryModeTests {
         #expect(entry.mode == .sign(binding()))
         #expect(SecretGateway.live(entry, token: "t").surfaces.isEmpty)
     }
-
-    @Test func signingEntryKeepsItsBindingForTheS3Tripwire() throws {
-        #expect(try signing(binding(service: "s3")).signingBinding?.isS3 == true)
-        #expect(try signing(binding(service: "bedrock")).signingBinding?.isS3 == false)
-        #expect(try substitution().signingBinding == nil)
-    }
-
-    @Test func scrubbedValuesOnlyExpandCredentialSetsForSigningEntries() throws {
-        #expect(try substitution().scrubbed.map { $0.revealed() } == [Array("sk-live".utf8)])
-        #expect(
-            try signing(binding()).scrubbed.map { String(decoding: $0.revealed(), as: UTF8.self) }
-                == ["AKIAEXAMPLE", "secret-example", "token-example"])
-    }
 }

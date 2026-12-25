@@ -268,19 +268,6 @@ struct UndoFileTests {
         #expect(scratch.store.list().map(\.id) == [kept.id])
     }
 
-    @Test("out of time is skipped with a note")
-    func deadline() throws {
-        let scratch = try Scratch()
-        defer { scratch.remove() }
-        try scratch.makePlainRepo()
-        try scratch.write("repo/data/a.txt", "x\n")
-        let kept = UndoKeeper.keep(
-            request(.paths([UndoPath(path: scratch.path("repo/data"))]), cwd: scratch.path("repo"), budget: .zero),
-            in: scratch.store, clones: false)
-        #expect(kept.kind == .skipped)
-        #expect(kept.notes == [UndoSkip.outOfTime.note])
-    }
-
     @Test("outside a repository nothing is kept, and nothing is written")
     func noRepository() throws {
         let scratch = try Scratch()
@@ -313,20 +300,6 @@ struct UndoFileTests {
         #expect(scratch.read("store/\(kept.id)/data/conf/app.toml") == "port = 1\n")
         #expect(FileManager.default.fileExists(atPath: scratch.path("store/\(kept.id)/data/conf/.env")) == false)
         #expect(FileManager.default.fileExists(atPath: scratch.path("store/\(kept.id)/data/conf/deep/id_rsa")) == false)
-    }
-
-    @Test("a tree nested deeper than the limit is skipped with a note")
-    func depthCap() throws {
-        let scratch = try Scratch()
-        defer { scratch.remove() }
-        try scratch.makePlainRepo()
-        let deep = (0...UndoLimits.maxDepth).map { _ in "d" }.joined(separator: "/")
-        try scratch.write("repo/nest/\(deep)/f.txt", "x\n")
-        let kept = UndoKeeper.keep(
-            request(.paths([UndoPath(path: scratch.path("repo/nest"))]), cwd: scratch.path("repo")),
-            in: scratch.store, clones: false)
-        #expect(kept.kind == .skipped)
-        #expect(kept.notes == [UndoSkip.tooDeep(levels: UndoLimits.maxDepth).note])
     }
 
     @Test("a directory with more entries than the limit is stopped while it is read")

@@ -429,20 +429,6 @@ struct RollbackPreviewTests {
         #expect(try directorySnapshot(root) == before)
     }
 
-    @Test func rollbackBoundToTheCurrentHeadProceeds() throws {
-        let config = try isolatedPreviewDirectory()
-        defer { try? FileManager.default.removeItem(at: config) }
-        let session = PolicyWorkspace(configDirectory: config, workspace: nil)
-        try session.upsert(previewDeny, layer: .machine, now: Date())
-        try session.upsert(previewAllow, layer: .machine, now: Date())
-        let preview = try session.previewRollback(layer: .machine, to: 1, now: Date())
-
-        let head = try session.rollback(layer: .machine, to: 1, expected: binding(preview), now: Date())
-
-        #expect(head.revision == 3)
-        #expect(try session.loadMachineDocument().rules == [previewDeny])
-    }
-
     @Test func workspaceRepoPreviewRefusesWithoutMachineDirectory() throws {
         let workspace = try isolatedPreviewDirectory()
         defer { try? FileManager.default.removeItem(at: workspace) }

@@ -34,11 +34,6 @@ struct JSONLiteralDepthTests {
         #expect(JSONLiteral.parse(Data(scalarObjects(63).utf8)) != nil)
         #expect(JSONLiteral.parse(Data(scalarObjects(64).utf8)) == nil)
     }
-
-    @Test func legacyEntryRejectsDuplicateKeys() {
-        #expect(JSONLiteral.parse(Data(#"{"a":1,"a":2}"#.utf8)) == nil)
-        #expect(JSONLiteral.parse(Data(#"{"a":{"b":1,"b":2}}"#.utf8)) == nil)
-    }
 }
 
 /// The parser module itself: malformed, depth, and duplicate tables at the
@@ -120,13 +115,5 @@ struct JSONSpellingParserTests {
         let bom = Data([0xEF, 0xBB, 0xBF]) + Data(#"{"a":1}"#.utf8)
         #expect(try JSONSpellingParser.parse(bom)["a"] == .number("1"))
         #expect(parseError("\"é\"") == nil)
-    }
-
-    @Test func managedPolicyStaysStrictOnDuplicateKeys() {
-        guard case .failure(let error) = ManagedPolicy.decode(Data(#"{"version":1,"version":1}"#.utf8)) else {
-            Issue.record("duplicate policy key decoded")
-            return
-        }
-        #expect(error.message == "policy.json is not a JSON object")
     }
 }

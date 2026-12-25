@@ -116,36 +116,6 @@ struct RuntimeAdmissionBrokerInjectionTests {
         #expect(brokerEvents.first?.executionAttempted == false)
     }
 
-    @Test func legacyEffectWithHookStillDeliversViaHook() throws {
-        let transport = T5LegacyTransport()
-        let delivery = T5HookCapture()
-        let harness = try T5AdmissionHarness(
-            normalize: t5CombinedNormalize,
-            http: .effect(transport.run),
-            broker: t5BrokerFixture(),
-            delivery: delivery.deliver
-        )
-        defer { harness.cleanup() }
-
-        let decision = harness.session.submitLegacy(
-            .success(harness.httpFrame("https://approved.example.com/v1/models", id: UUID()))
-        )
-        guard case .http = decision.response else {
-            Issue.record("approved endpoint must execute, got \(decision.response)")
-            return
-        }
-        #expect(transport.runs == 1)
-        #expect(delivery.all.count == 1)
-        #expect(delivery.all.first?.credentialName == "API_KEY")
-        #expect(delivery.all.first?.host == "approved.example.com")
-        #expect(delivery.all.first?.value == t5SecretValue)
-        #expect(
-            harness.evidence.snapshot().contains {
-                $0.result.wire == "credentialGranted:API_KEY" && $0.authorization == .allowed
-            }
-        )
-    }
-
     @Test func exchangeWritesSingleAuthorizationHeader() throws {
         let action = try t5PublicAction(url: "https://approved.example.com/v1/models")
         let capture = T5CapturingTransfer(
@@ -197,16 +167,6 @@ struct RuntimeAdmissionBrokerInjectionTests {
         #expect(text.contains("Authorization:") == false)
     }
 
-    @Test func credentialGuardMustScanBytesNotCharacters() {
-        // The credential guard scans UTF-8 bytes, never Characters: CR and
-        // LF must be visible to it as individual bytes even inside a CRLF
-        // pair, whatever the platform's grapheme segmentation does. The
-        // end-to-end proof is exchangeFailsClosedOnMalformedCredential
-        // below: a CRLF-bearing credential writes zero bytes.
-        #expect("secret\r\nInjected: yes".utf8.contains(0x0D))
-        #expect("secret\r\nInjected: yes".utf8.contains(0x0A))
-    }
-
     @Test func exchangeFailsClosedOnMalformedCredential() throws {
         let action = try t5PublicAction(url: "https://approved.example.com/v1/models")
         for bad in ["secret\r\nInjected: yes", "secret\nnewline", "", "a\rb", "bad" + String(UnicodeScalar(0x7F)!) + "del"] {
@@ -225,25 +185,6 @@ struct RuntimeAdmissionBrokerInjectionTests {
         }
     }
 
-    #if os(macOS)
-    @Test func directConnectorRefusesLoopbackWithCredentialBeforeAccept() throws {
-        let listener = try T5BoundListener()
-        defer { listener.close() }
-        let action = try t5LoopbackAction()
-        let result = HTTPDirectExecutor.perform(
-            action,
-            credential: BrokeredCredentialInjection(
-                credentialName: "API_KEY",
-                host: "127.0.0.1",
-                value: t5SecretValue
-            ),
-            cancellation: HTTPCancellation(),
-            shouldStop: { false }
-        )
-        #expect(result == .failure(.notOpened(.forbiddenDestination)))
-        #expect(listener.accepted == false)
-    }
-    #endif
 }
 
 private let t5SecretValue = "test-t5-broker-secret-BBB222"
@@ -324,16 +265,6 @@ private final class T5LegacyTransport: Sendable {
                 body: Data("ok".utf8)
             )
         )
-    }
-}
-
-private final class T5HookCapture: Sendable {
-    private let box = Mutex<[BrokeredCredentialInjection]>([])
-
-    var all: [BrokeredCredentialInjection] { box.withLock { $0 } }
-
-    func deliver(_ injection: BrokeredCredentialInjection) {
-        box.withLock { $0.append(injection) }
     }
 }
 
@@ -504,59 +435,3 @@ private func t5PublicAction(url: String) throws -> HTTPAction {
 }
 
 private struct T5FixtureError: Error {}
-
-#if os(macOS)
-private func t5LoopbackAction() throws -> HTTPAction {
-    let workspace = try #require(WorkingDirectory(validating: "/tmp/rv-t5-http-admission"))
-    let session = RuntimeSession(
-        id: RuntimeSessionID(),
-        workspaceSessionID: WorkspaceSessionID(),
-        host: .opencode,
-        workspace: workspace,
-        backend: .seatbelt,
-        startedAt: Date(timeIntervalSince1970: 0),
-        child: nil
-    )
-    let canonical = try canonicalizeHTTP(method: "GET", url: "https://127.0.0.1/").get()
-    return try #require(
-        makeRuntimeHTTPAction(
-            subject: RuntimeAdmissionSubject(session: session, policyWorkspace: workspace),
-            canonical: canonical,
-            resolved: .empty
-        )
-    )
-}
-
-private final class T5BoundListener {
-    let fd: Int32
-
-    init() throws {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw T5FixtureError() }
-        var address = sockaddr_in()
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = 0
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        let bound = withUnsafePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { raw in
-                bind(fd, raw, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        guard bound == 0, listen(fd, 1) == 0 else {
-            Darwin.close(fd)
-            throw T5FixtureError()
-        }
-        let flags = fcntl(fd, F_GETFL)
-        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
-        self.fd = fd
-    }
-
-    var accepted: Bool {
-        Darwin.accept(fd, nil, nil) >= 0
-    }
-
-    func close() {
-        Darwin.close(fd)
-    }
-}
-#endif

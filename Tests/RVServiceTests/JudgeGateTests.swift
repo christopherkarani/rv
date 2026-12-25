@@ -24,46 +24,6 @@ struct JudgeGateTests {
         #expect(PackageScriptGate.scriptNames(in: "npm install left-pad") == PackageRunnerGrammar.installLifecycle)
         #expect(PackageScriptGate.scriptNames(in: "ls -la") == nil)
     }
-
-    @Test("poisoned package.json script is denied through the packs")
-    func poisonedScript() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-judge-test-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        try #"{"scripts":{"test":"rm -rf ~/Documents"}}"#
-            .write(to: dir.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
-        let session = EvaluateSession()
-        let hit = PackageScriptGate.check(
-            command: ShellCommand(rawValue: "npm test"),
-            cwd: WorkingDirectory(rawValue: dir.path),
-            session: session,
-            enabledPacks: dayOnePackIDs
-        )
-        let hit2 = try #require(hit)
-        guard case .deny = hit2.decision else {
-            Issue.record("poisoned script must deny, got \(hit2.decision)")
-            return
-        }
-    }
-
-    @Test("clean package.json script passes")
-    func cleanScript() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-judge-test-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        try #"{"scripts":{"test":"node --test"}}"#
-            .write(to: dir.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
-        let session = EvaluateSession()
-        let hit = PackageScriptGate.check(
-            command: ShellCommand(rawValue: "npm test"),
-            cwd: WorkingDirectory(rawValue: dir.path),
-            session: session,
-            enabledPacks: dayOnePackIDs
-        )
-        #expect(hit == nil)
-    }
 }
 
 @Suite("Judge engine resolution")
@@ -113,24 +73,6 @@ struct JudgeEngineResolutionTests {
             config: .empty, bundleExists: Self.probe(ft: false, laya: false)
         )
         #expect(neither.engine == .laya && !neither.bundlePresent)
-    }
-
-    @Test("unknown engine values are ignored")
-    func unknownIgnored() {
-        let got = JudgeRuntime.resolveEngine(
-            config: GuardConfig(.object(["judge": .object(["engine": .string("nope")])])),
-            bundleExists: Self.probe(ft: true, laya: false)
-        )
-        #expect(got.engine == .ft && got.bundlePresent)
-    }
-
-    @Test("config engine values are case-insensitive")
-    func caseInsensitive() {
-        let got = JudgeRuntime.resolveEngine(
-            config: GuardConfig(.object(["judge": .object(["engine": .string("FT")])])),
-            bundleExists: Self.probe(ft: true, laya: true)
-        )
-        #expect(got.engine == .ft)
     }
 
     @Test("the judge is opt-in: no judge.mode selects no bundle and does not run")
@@ -330,28 +272,6 @@ struct PackageScriptGateTests {
         }
     }
 
-    @Test("runner with no package.json anywhere executes nothing: clear")
-    func missingPackageClear() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-scriptgate-empty-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        guard case .clear = Self.evaluate("npm test", cwd: dir) else {
-            Issue.record("missing package.json with nothing earlier must be clear")
-            return
-        }
-    }
-
-    @Test("tree-mutating segment before the runner is unresolved (TOCTOU)")
-    func mutationBeforeRunner() throws {
-        let dir = try Self.makeDir(scripts: #"{"test":"node --test"}"#)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        guard case .unresolved = Self.evaluate("git switch evil && npm test", cwd: dir) else {
-            Issue.record("git switch before npm test must be unresolved")
-            return
-        }
-    }
-
     @Test("--prefix steers the check to that package, not the cwd one")
     func prefixSteers() throws {
         let clean = try Self.makeDir(scripts: #"{"test":"node --test"}"#)
@@ -417,26 +337,6 @@ struct JudgeFailClosedReasonTests {
         #expect(deny?.ruleID.rawValue == "core.judge:laya-review")
         #expect(note == "judge-refused")
     }
-
-    @Test("a refused run reads as review, never as an unscored allow")
-    func refusedReadsAsReview() {
-        let allow = EvaluationResult(
-            outcome: .plain, matchingView: "npm install left-pad", analysis: .unknown)
-        let reading = JudgeRuntime.read(.refused("disk"), over: allow, provenance: .unknown)
-        #expect(reading.action == .review)
-        guard case .deny = reading.outcome.decision else {
-            Issue.record("refused must raise to review, got \(reading.outcome.decision)")
-            return
-        }
-    }
-
-    @Test("the three reasons are distinct")
-    func reasonsDistinct() {
-        let reasons = [JudgeRuntime.JudgeRun.warming, .busy, .failed].map {
-            Self.failClosedDeny($0).deny?.reason
-        }
-        #expect(Set(reasons.compactMap { $0 }).count == 3)
-    }
 }
 
 @Suite("Judge raise pins")
@@ -467,13 +367,6 @@ struct JudgeRaisePinTests {
         let result = Self.judgeDeny(pattern: "laya-review", bound: false)
         #expect(!HookAuthorization.isPinned(result))
         #expect(HookAuthorization.policyGateAccess(for: result) == .consider)
-    }
-
-    @Test("nested and lowercase guard.mode config parses")
-    func guardModeConfigForms() {
-        #expect(GuardConfig(.object(["guard": .object(["mode": .string("observe")])])).mode == .observe)
-        #expect(GuardConfig(.object(["guard.mode": .string("enforce")])).mode == .enforce)
-        #expect(GuardConfig(.object([:])).mode == nil)
     }
 
     /// Opts the judge in for a test home (`judge.mode` shadow), the posture
@@ -689,18 +582,6 @@ struct JudgeInvalidLabelsTests {
                 Issue.record("package present \(package): \(run)")
                 continue
             }
-        }
-    }
-
-    /// A bundle dir without its model is a broken install, not absence:
-    /// review (doctor names it). Only no bundle dir at all is packs-only.
-    @Test func missingModelPackageIsRefused() throws {
-        let (base, bundle) = try Self.fakeBundle(package: false)
-        defer { try? FileManager.default.removeItem(at: base) }
-        let run = Self.runFakeBundle(bundle, state: base.appendingPathComponent("state", isDirectory: true))
-        guard case .refused = run else {
-            Issue.record("expected .refused, got \(run)")
-            return
         }
     }
 

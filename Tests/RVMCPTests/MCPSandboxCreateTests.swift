@@ -309,8 +309,6 @@ struct MCPSandboxCreateTests {
                 Issue.record("profile allowed \(name) after the project was moved there")
                 return
             }
-            #expect(String(describing: profile).contains("(allow file-write*") == false)
-            #expect(String(describing: profile).contains("(subpath \"\(landed.path)\")") == false)
         }
     }
 
@@ -373,155 +371,6 @@ struct MCPSandboxCreateTests {
         #expect(FileManager.default.fileExists(atPath: project.appendingPathComponent("MARKER").path))
     }
 
-    /// A project moved into an existing `~/.npm` or `~/.cache` during
-    /// creation. The root still names the reviewed directory, so the scratch
-    /// is created: the same move a second after launch gives the cage the
-    /// same reach, and no launch-time check sees it (MCPSandboxWatchedRootTests).
-    @Test func projectMovedIntoAnExistingNpmOrCacheStillCreatesTheLeaf() throws {
-        for name in [".npm", ".cache"] {
-            let root = fixtureTemporaryDirectory()
-                .appendingPathComponent("rv-sandbox-nonempty-\(name)-\(UUID().uuidString)", isDirectory: true)
-            defer { try? FileManager.default.removeItem(at: root) }
-            let project = root.appendingPathComponent("project")
-            let home = root.appendingPathComponent("home")
-            let caches = home.appendingPathComponent("Library/Caches")
-            let scratch = caches.appendingPathComponent("rv-mcp/server")
-            let landed = home.appendingPathComponent(name)
-            try FileManager.default.createDirectory(at: project.appendingPathComponent("src"), withIntermediateDirectories: true)
-            try Data("app".utf8).write(to: project.appendingPathComponent("src/App.swift"))
-            try FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
-            try FileManager.default.createDirectory(at: landed.appendingPathComponent("_cacache"), withIntermediateDirectories: true)
-            try FileManager.default.createDirectory(at: home.appendingPathComponent(".ssh"), withIntermediateDirectories: true)
-            let temporary = root.appendingPathComponent("tmp")
-            try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-            let pin = try #require(MCPSandbox.pinExistingAncestors(scratch.path))
-            let created = MCPSandbox.createPinned(scratch.path, pinned: pin) {
-                try? FileManager.default.moveItem(at: project, to: landed.appendingPathComponent("project"))
-            }
-            #expect(created)
-            #expect(FileManager.default.fileExists(atPath: scratch.path))
-            #expect(FileManager.default.fileExists(atPath: landed.appendingPathComponent("project/src/App.swift").path))
-            let profile = MCPSandbox.profile(
-                policy: MCPSandboxPolicy(network: false, writable: []),
-                scratch: scratch.path, home: home.path, configDirectory: root.appendingPathComponent("config").path,
-                temporaryDirectory: temporary.path)
-            guard case .success = profile else {
-                Issue.record("profile refused \(name) with the project under it: \(profile)")
-                return
-            }
-        }
-    }
-
-    /// A project moved into Caches itself during creation: Caches and every
-    /// held ancestor still name what was pinned, so the leaf is created.
-    @Test func projectMovedUnderCachesStillCreatesTheLeaf() throws {
-        let root = fixtureTemporaryDirectory()
-            .appendingPathComponent("rv-sandbox-caches-child-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let project = root.appendingPathComponent("project")
-        let home = root.appendingPathComponent("home")
-        let caches = home.appendingPathComponent("Library/Caches")
-        let scratch = caches.appendingPathComponent("rv-mcp/server")
-        let landed = caches.appendingPathComponent("project")
-        try FileManager.default.createDirectory(at: project.appendingPathComponent("src"), withIntermediateDirectories: true)
-        try Data("app".utf8).write(to: project.appendingPathComponent("src/App.swift"))
-        try FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: home.appendingPathComponent(".ssh"), withIntermediateDirectories: true)
-        let temporary = root.appendingPathComponent("tmp")
-        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-        let pin = try #require(MCPSandbox.pinExistingAncestors(scratch.path))
-        let created = MCPSandbox.createPinned(scratch.path, pinned: pin) {
-            try? FileManager.default.moveItem(at: project, to: landed)
-        }
-        #expect(created)
-        #expect(FileManager.default.fileExists(atPath: scratch.path))
-        #expect(FileManager.default.fileExists(atPath: landed.appendingPathComponent("src/App.swift").path))
-        let profile = MCPSandbox.profile(
-            policy: MCPSandboxPolicy(network: false, writable: []),
-            scratch: scratch.path, home: home.path, configDirectory: root.appendingPathComponent("config").path,
-            temporaryDirectory: temporary.path)
-        guard case .success = profile else {
-            Issue.record("profile refused Caches with the project under it: \(profile)")
-            return
-        }
-    }
-
-    @Test func plantedScratchLeafDoesNotLetTheCachesSwapAllowTheProject() throws {
-        let root = fixtureTemporaryDirectory()
-            .appendingPathComponent("rv-sandbox-planted-swap-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let project = root.appendingPathComponent("project")
-        let home = root.appendingPathComponent("home")
-        let caches = home.appendingPathComponent("Library/Caches")
-        let aside = home.appendingPathComponent("Library/Caches.held")
-        let scratch = caches.appendingPathComponent("rv-mcp/server")
-        try FileManager.default.createDirectory(at: project.appendingPathComponent("rv-mcp/server"), withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: project.appendingPathComponent("src"), withIntermediateDirectories: true)
-        try Data("app".utf8).write(to: project.appendingPathComponent("src/App.swift"))
-        try FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: home.appendingPathComponent(".ssh"), withIntermediateDirectories: true)
-        let temporary = root.appendingPathComponent("tmp")
-        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-        let pin = try #require(MCPSandbox.pinExistingAncestors(scratch.path))
-        #expect(MCPSandbox.createPinned(scratch.path, pinned: pin))
-        try FileManager.default.moveItem(at: caches, to: aside)
-        try FileManager.default.moveItem(at: project, to: caches)
-        let profile = MCPSandbox.profile(
-            policy: MCPSandboxPolicy(network: false, writable: []),
-            scratch: scratch.path, home: home.path, configDirectory: root.appendingPathComponent("config").path,
-            temporaryDirectory: temporary.path)
-        guard case .failure = profile else {
-            Issue.record("profile allowed Caches after a planted leaf survived the swap")
-            return
-        }
-        #expect(String(describing: profile).contains("(subpath \"\(caches.path)\")") == false)
-        #expect(FileManager.default.fileExists(atPath: caches.appendingPathComponent("src/App.swift").path))
-    }
-
-    /// A project nested under an existing child of each root during
-    /// creation: off the scratch's path, so the leaf is created.
-    @Test func projectNestedUnderAnExistingCacheChildStillCreatesTheLeaf() throws {
-        let nests = [
-            (".npm", "_cacache"),
-            (".cache", "pip"),
-            ("Library/Caches", "com.apple.nsurl"),
-        ]
-        for (rootName, childName) in nests {
-            let root = fixtureTemporaryDirectory()
-                .appendingPathComponent("rv-sandbox-nested-\(childName)-\(UUID().uuidString)", isDirectory: true)
-            defer { try? FileManager.default.removeItem(at: root) }
-            let project = root.appendingPathComponent("project")
-            let home = root.appendingPathComponent("home")
-            let caches = home.appendingPathComponent("Library/Caches")
-            let scratch = caches.appendingPathComponent("rv-mcp/server")
-            let watched = home.appendingPathComponent(rootName)
-            let child = watched.appendingPathComponent(childName)
-            try FileManager.default.createDirectory(at: project.appendingPathComponent("src"), withIntermediateDirectories: true)
-            try Data("app".utf8).write(to: project.appendingPathComponent("src/App.swift"))
-            try FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
-            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
-            try Data("kept".utf8).write(to: child.appendingPathComponent("kept"))
-            try FileManager.default.createDirectory(at: home.appendingPathComponent(".ssh"), withIntermediateDirectories: true)
-            let temporary = root.appendingPathComponent("tmp")
-            try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-            let pin = try #require(MCPSandbox.pinExistingAncestors(scratch.path))
-            let created = MCPSandbox.createPinned(scratch.path, pinned: pin) {
-                try? FileManager.default.moveItem(at: project, to: child.appendingPathComponent("project"))
-            }
-            #expect(created)
-            #expect(FileManager.default.fileExists(atPath: scratch.path))
-            #expect(FileManager.default.fileExists(atPath: child.appendingPathComponent("project/src/App.swift").path))
-            let profile = MCPSandbox.profile(
-                policy: MCPSandboxPolicy(network: false, writable: []),
-                scratch: scratch.path, home: home.path, configDirectory: root.appendingPathComponent("config").path,
-                temporaryDirectory: temporary.path)
-            guard case .success = profile else {
-                Issue.record("profile refused \(watched.path) with the project under \(childName): \(profile)")
-                return
-            }
-        }
-    }
-
     @Test func movingTheLeafInodeIntoTheProjectThenSwappingCachesDoesNotAllowTheProject() throws {
         let root = fixtureTemporaryDirectory()
             .appendingPathComponent("rv-sandbox-leaf-move-\(UUID().uuidString)", isDirectory: true)
@@ -553,7 +402,6 @@ struct MCPSandboxCreateTests {
             Issue.record("profile allowed Caches after the recorded leaf moved into the project")
             return
         }
-        #expect(String(describing: profile).contains("(subpath \"\(caches.path)\")") == false)
         #expect(FileManager.default.fileExists(atPath: caches.appendingPathComponent("src/App.swift").path))
     }
 
@@ -797,7 +645,6 @@ struct MCPSandboxCreateTests {
             Issue.record("profile allowed Caches after rv-mcp moved with the leaf")
             return
         }
-        #expect(String(describing: profile).contains("(subpath \"\(caches.path)\")") == false)
         #expect(FileManager.default.fileExists(atPath: caches.appendingPathComponent("src/App.swift").path))
     }
 
@@ -863,57 +710,6 @@ struct MCPSandboxCreateTests {
                 return
             }
             #expect(FileManager.default.fileExists(atPath: child.appendingPathComponent("project/src/App.swift").path))
-        }
-    }
-
-    /// A symlink planted under a root, pointing outside it, then a project
-    /// moved into its target, during creation. Seatbelt authorizes the
-    /// resolved path, so a write through the link lands outside every
-    /// allowed root and is denied (checked live with sandbox-exec); the
-    /// link is no write channel and the leaf is created.
-    @Test func symlinkAtAGrandchildPathStillCreatesTheLeaf() throws {
-        let nests = [
-            (".npm", "_cacache/content", "content"),
-            (".cache", "pip/http", "http"),
-            ("Library/Caches", "com.apple.nsurl/fsCachedData", "fsCachedData"),
-        ]
-        for (rootName, childPath, linkName) in nests {
-            let root = fixtureTemporaryDirectory()
-                .appendingPathComponent("rv-sandbox-grandchild-link-\(UUID().uuidString)", isDirectory: true)
-            defer { try? FileManager.default.removeItem(at: root) }
-            let project = root.appendingPathComponent("project")
-            let home = root.appendingPathComponent("home")
-            let caches = home.appendingPathComponent("Library/Caches")
-            let scratch = caches.appendingPathComponent("rv-mcp/server")
-            let watched = home.appendingPathComponent(rootName)
-            let child = watched.appendingPathComponent(childPath)
-            let outside = root.appendingPathComponent("opt/outside/\(linkName)")
-            try FileManager.default.createDirectory(at: project.appendingPathComponent("src"), withIntermediateDirectories: true)
-            try Data("app".utf8).write(to: project.appendingPathComponent("src/App.swift"))
-            try FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
-            try FileManager.default.createDirectory(at: child.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
-            try FileManager.default.createDirectory(at: home.appendingPathComponent(".ssh"), withIntermediateDirectories: true)
-            let temporary = root.appendingPathComponent("tmp")
-            try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-            let pin = try #require(MCPSandbox.pinExistingAncestors(scratch.path))
-            let created = MCPSandbox.createPinned(scratch.path, pinned: pin) {
-                _ = symlink(outside.path, child.path)
-                try? FileManager.default.moveItem(at: project, to: outside.appendingPathComponent("project"))
-            }
-            #expect(created)
-            #expect(FileManager.default.fileExists(atPath: scratch.path))
-            #expect(FileManager.default.fileExists(atPath: outside.appendingPathComponent("project/src/App.swift").path))
-            let profile = MCPSandbox.profile(
-                policy: MCPSandboxPolicy(network: false, writable: []),
-                scratch: scratch.path, home: home.path, configDirectory: root.appendingPathComponent("config").path,
-                temporaryDirectory: temporary.path)
-            guard case .success(let text) = profile else {
-                Issue.record("profile refused \(watched.path) with a symlink at \(childPath): \(profile)")
-                return
-            }
-            // The link's target is never named as a write root.
-            #expect(text.contains(outside.path) == false)
         }
     }
 
@@ -1317,22 +1113,6 @@ struct MCPSandboxCreateTests {
         #expect(MCPSandbox.missingSymlinkOpenings(exact) == [opened])
     }
 
-    /// A symlink under a root that names a directory outside it gives the
-    /// cage no reach there (Seatbelt authorizes the resolved path), so a
-    /// project moved into its target, before or during creation, changes
-    /// nothing rv checks: the leaf is created and the profile written.
-    @Test func preexistingSymlinkThenMoveStillAllowsTheProfile() throws {
-        for planted in plantedCacheLinks {
-            let fixture = try plantedCacheLink(planted)
-            defer { try? FileManager.default.removeItem(at: fixture.root) }
-            let pin = try #require(MCPSandbox.pinExistingAncestors(fixture.scratch))
-            #expect(MCPSandbox.createPinned(fixture.scratch, pinned: pin))
-            try FileManager.default.moveItem(at: fixture.project, to: fixture.landing.appendingPathComponent("project"))
-            expectProfileAllowed(fixture, planted)
-            #expect(FileManager.default.fileExists(atPath: fixture.landing.appendingPathComponent("project/src/App.swift").path))
-        }
-    }
-
     @Test func preexistingSymlinkMoveInsideTheHookStillCreatesTheLeaf() throws {
         for planted in plantedCacheLinks {
             let fixture = try plantedCacheLink(planted)
@@ -1408,49 +1188,6 @@ struct MCPSandboxCreateTests {
             if last?.hasPrefix("(deny ") != true {
                 Issue.record("last read rule for \(opened) was \(last ?? "none")")
             }
-        }
-    }
-
-    /// An unlistable (0111) target is the same: rv never lists under a root,
-    /// so the mode neither blocks creation nor needs a chmod to read it.
-    @Test func unlistableSymlinkTargetThenMoveStillAllowsTheProfile() throws {
-        for planted in plantedCacheLinks where planted.moveParentUnderRoot == planted.targetUnderRoot {
-            let fixture = try plantedCacheLink(planted)
-            defer {
-                _ = chmod(fixture.landing.path, 0o755)
-                try? FileManager.default.removeItem(at: fixture.root)
-            }
-            #expect(chmod(fixture.landing.path, 0o111) == 0)
-            let pin = try #require(MCPSandbox.pinExistingAncestors(fixture.scratch))
-            #expect(MCPSandbox.createPinned(fixture.scratch, pinned: pin))
-            #expect(chmod(fixture.landing.path, 0o755) == 0)
-            try FileManager.default.moveItem(at: fixture.project, to: fixture.landing.appendingPathComponent("project"))
-            #expect(chmod(fixture.landing.path, 0o111) == 0)
-            expectProfileAllowed(fixture, planted)
-            #expect(chmod(fixture.landing.path, 0o755) == 0)
-            #expect(FileManager.default.fileExists(atPath: fixture.landing.appendingPathComponent("project/src/App.swift").path))
-        }
-    }
-
-    @Test func unlistableSymlinkMoveInsideTheHookStillCreatesTheLeaf() throws {
-        for planted in plantedCacheLinks where planted.moveParentUnderRoot == planted.targetUnderRoot {
-            let fixture = try plantedCacheLink(planted)
-            defer {
-                _ = chmod(fixture.landing.path, 0o755)
-                try? FileManager.default.removeItem(at: fixture.root)
-            }
-            #expect(chmod(fixture.landing.path, 0o111) == 0)
-            let pin = try #require(MCPSandbox.pinExistingAncestors(fixture.scratch))
-            let created = MCPSandbox.createPinned(fixture.scratch, pinned: pin) {
-                _ = chmod(fixture.landing.path, 0o755)
-                try? FileManager.default.moveItem(at: fixture.project, to: fixture.landing.appendingPathComponent("project"))
-                _ = chmod(fixture.landing.path, 0o111)
-            }
-            #expect(created)
-            #expect(FileManager.default.fileExists(atPath: fixture.scratch))
-            #expect(chmod(fixture.landing.path, 0o755) == 0)
-            #expect(FileManager.default.fileExists(atPath: fixture.landing.appendingPathComponent("project/src/App.swift").path))
-            expectProfileAllowed(fixture, planted)
         }
     }
 

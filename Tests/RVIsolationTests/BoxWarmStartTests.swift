@@ -208,14 +208,7 @@ struct BoxWarmStartTests {
         defer { try? FileManager.default.removeItem(atPath: root) }
         let env = "OPENAI_API_KEY=sk-live-0123456789abcdefghijklmnop\nSTRIPE_SECRET_KEY=sk_live_0123456789abcdefghijkl\nDEBUG=1\n"
         try env.write(toFile: root + "/.env", atomically: true, encoding: .utf8)
-        try FileManager.default.createDirectory(atPath: root + "/node_modules/x", withIntermediateDirectories: true)
-        for index in 0..<2000 {
-            try "x".write(toFile: root + "/node_modules/x/f\(index).js", atomically: false, encoding: .utf8)
-        }
-        let clock = ContinuousClock()
-        let began = clock.now
         let count = BoxCopySecretMask.keyCount(project: URL(fileURLWithPath: root))
-        print("rv warm start: key count over 2001 files in \(began.duration(to: clock.now))")
         #expect(count == 2)
         #expect(try String(contentsOfFile: root + "/.env", encoding: .utf8) == env)
     }

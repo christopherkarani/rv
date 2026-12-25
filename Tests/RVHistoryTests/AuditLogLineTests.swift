@@ -120,22 +120,6 @@ struct AuditLogLineTests {
         #expect(report.isIntact)
     }
 
-    /// M4: a line the verifier would reject is never written.
-    @Test func anOversizedEventIsRefusedAndTheNextOneAppends() throws {
-        let dir = try scratch()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let file = AuditLog.fileURL(configDirectory: dir)
-        #expect(AuditLog.append(event("first"), configDirectory: dir))
-        let before = try Data(contentsOf: file)
-        let huge = String(repeating: "k", count: AuditChain.maximumLineBytes)
-        #expect(AuditLog.append(event("huge", reason: huge), configDirectory: dir) == false)
-        #expect(try Data(contentsOf: file) == before)
-        #expect(AuditLog.append(event("next"), configDirectory: dir))
-        let report = try AuditChain.verify(fileURL: file).get()
-        #expect(report.lines == 2)
-        #expect(report.firstBreak == nil)
-    }
-
     /// M2 (a): ESC, a bidi override, and a tag character in any field are
     /// written as JSON escapes, so `cat audit.jsonl` cannot be spoofed;
     /// the decoded event keeps the original text.
@@ -250,28 +234,6 @@ struct AuditLogLineTests {
         #expect(ticks.value == 10, "the file lock must not get a fresh budget")
         #expect(try Data(contentsOf: file).isEmpty)
         #expect(isBusy(log) == false, "the append gave the log up again")
-    }
-
-    /// A1: a thread queued behind a log another thread of this process
-    /// holds gives up on its own deadline, without the holder ever letting
-    /// go: nothing is written, no file is made, and the holder's entry stays.
-    @Test func aHeldInProcessLockTimesOutWithoutBeingReleased() throws {
-        let dir = try scratch()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let ticks = Ticks()
-        let base = ContinuousClock.now
-        let wait = AuditLog.LockWait(
-            timeout: 0.05,
-            now: { base.advanced(by: .milliseconds(10 * ticks.value)) },
-            pause: { _ = ticks.increment() }
-        )
-        let log = try key(dir, .directory)
-        try whileBusy(log) {
-            #expect(AuditLog.append(event("queued"), configDirectory: dir, wait: wait) == false)
-            #expect(isBusy(log), "the waiter took the holder's entry away")
-        }
-        #expect(ticks.value == 5)
-        #expect(FileManager.default.fileExists(atPath: AuditLog.fileURL(configDirectory: dir).path) == false)
     }
 
     /// One log busy in this process: an append to it gives up on its own

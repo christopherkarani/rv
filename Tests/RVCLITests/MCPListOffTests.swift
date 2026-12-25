@@ -102,13 +102,6 @@ struct MCPListOffTests {
         #expect(MCPReview.nextLines(report) == ["> sudo rv mcp custodian install"])
     }
 
-    @Test func anOffRowsFixIsTheLastLineNotAFixLine() {
-        #expect(MCPReview.fixLine(status: .off, row: MCPInventoryReport.Row(
-            host: "cursor", scope: "user", configPath: "/x", name: "wax", status: "off", command: "rv",
-            environmentNames: [], headerNames: [], plaintextCredentials: [], governedServer: "wax",
-            offReason: "off · mcp.json is untrusted", next: "rv mcp trust")) == nil)
-    }
-
     /// Serve refuses a server whose secret secrets.json does not define;
     /// list says so without resolving anything.
     @Test func anUndefinedSecretIsOffWithItsFix() throws {

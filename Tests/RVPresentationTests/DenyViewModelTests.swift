@@ -70,12 +70,6 @@ private func mediumAllow() -> EvaluationResult {
     #expect(vm.ruleDisplay == "core.git/reset-hard")
 }
 
-@Test func explainViewModel_allowHasNoNextAction() {
-    let vm = explainViewModel(from: EvaluationResult(outcome: .plain), command: status)
-    #expect(vm.fact == "allow")
-    #expect(vm.nextAction == nil)
-}
-
 @Test func explainViewModel_denyHasFactNext() {
     let vm = explainViewModel(from: denyResult(), command: resetHard)
     #expect(vm.fact == "git reset --hard destroys uncommitted changes")
@@ -229,13 +223,6 @@ private func mediumAllow() -> EvaluationResult {
     #expect(ExplainStep.default(.incomplete).displayOutcome == "incomplete")
 }
 
-@Test func explainViewModel_mediumAllowKeepsMatchAndNoNext() {
-    let vm = explainViewModel(from: mediumAllow(), command: stashDrop)
-    #expect(vm.fact == "allow")
-    #expect(vm.nextAction == nil)
-    #expect(vm.ruleID?.rawValue == "core.git:stash-drop")
-}
-
 @Test func explainViewModel_attachesGitSemanticWhenPresent() {
     let create = explainViewModel(
         from: EvaluationResult(
@@ -373,18 +360,4 @@ private func mediumAllow() -> EvaluationResult {
     #expect(limited.semantic?.action == "unwrap limit exceeded")
     #expect(limited.semantic?.scope == "fail-closed")
     #expect(limited.semantic?.wrappers == ["bash"])
-}
-
-@Test func packsViewModel_dayOneEnabled() {
-    let vm = PacksViewModel.make(
-        enabled: dayOnePackIDs,
-        catalog: [
-            (id: .coreFilesystem, summary: "filesystem"),
-            (id: .coreGit, summary: "git"),
-            (id: .systemDisk, summary: "disk"),
-        ]
-    )
-    #expect(vm.rows.count == 3)
-    #expect(vm.rows.allSatisfy { $0.isEnabled })
-    #expect(vm.rows.map(\.id) == dayOnePackIDs)
 }

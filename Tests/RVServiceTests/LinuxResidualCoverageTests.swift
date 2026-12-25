@@ -71,29 +71,6 @@ struct LinuxResidualCoverageTests {
         #expect(GitRebaseProbe.rebaseInProgress(cwd: nil) == false)
     }
 
-    @Test func serviceIdentityAndIncomingReply() {
-        #expect(RVService.machServiceName == "dev.rv.evaluate")
-        let reply = IncomingReply(frame: Data([1, 2]), handshakeAccepted: true)
-        #expect(reply.handshakeAccepted)
-        #expect(reply.frame == Data([1, 2]))
-    }
-
-    @Test func evaluationWorld_matchingViewNormalizes() {
-        let view = EvaluationWorld.matchingView(of: ShellCommand(rawValue: "  git   status  "))
-        #expect(view.rawValue.contains("git"))
-    }
-
-    @Test func coreWarmup_brokenSnapshotsAreNotReady() {
-        let snapshots = BrokenCoreSnapshots.uncompilableResetHard()
-        let warmed = CoreWarmup.prepare(
-            snapshots: snapshots,
-            enabledPacks: [.coreFilesystem, .coreGit],
-            engine: ICUPatternEngine()
-        )
-        #expect(warmed.ready == false)
-        #expect(warmed.compiled.packs.isEmpty)
-    }
-
 #if os(Linux)
     @Test func unixFrameIO_sockaddrRejectsPathTooLong() {
         let long = "/" + String(repeating: "x", count: 200)
@@ -366,28 +343,6 @@ struct LinuxResidualCoverageTests {
         )
         #expect(emptyHello.handshakeAccepted == false)
         #expect(log.snapshot.isEmpty == false)
-    }
-
-    @Test func serviceRuntime_missingHomeCannotEnablePack() async throws {
-        let previous = getenv("HOME").map { String(cString: $0) }
-        unsetenv("HOME")
-        defer {
-            if let previous {
-                setenv("HOME", previous, 1)
-            } else {
-                unsetenv("HOME")
-            }
-        }
-        let runtime = ServiceRuntime(allowOnceDirectory: try isolatedAllowOnceDirectory())
-        let reply = await runtime.dispatch(
-            IPCRequest(method: .setPackEnabled(SetPackEnabledParams(id: .coreGit, enabled: false)))
-        )
-        // The gate denies before HOME is consulted: enabling without
-        // owner authorization fails regardless of HOME.
-        guard case .error(.authorizationDenied) = reply.result else {
-            Issue.record("nil HOME must fail pack enable, got \(reply.result)")
-            return
-        }
     }
 }
 

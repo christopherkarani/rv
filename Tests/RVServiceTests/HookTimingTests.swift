@@ -18,12 +18,6 @@ import Synchronization
         func log() -> SlowHookLog { SlowHookLog(write: { line in self.written.withLock { $0.append(line) } }) }
     }
 
-    @Test func inTimeRequestsLogNothing() {
-        let timing = HookTiming()
-        timing.add(.policy, .milliseconds(3))
-        #expect(timing.slowMessage(host: "claude", total: .milliseconds(40), budget: .seconds(7), tripped: false) == nil)
-    }
-
     @Test func lateRequestLineCarriesPhasesAndRuleOnly() throws {
         let timing = HookTiming()
         timing.add(.queue, .milliseconds(2))

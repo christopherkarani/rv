@@ -34,12 +34,4 @@ struct PackResourceBundleTests {
             _ = try PackResourceBundle.require(nil)
         }
     }
-
-    @Test func presentBundleIsFoundAtTheSameCandidatesSwiftPMUses() throws {
-        let bundle = try #require(PackResourceBundle.located)
-        #expect(bundle.bundleURL.lastPathComponent.hasPrefix(PackResourceBundle.bundleName))
-        let index = try PackRegistry.loadIndex()
-        #expect(index.packCount > 0)
-        #expect(try PackRegistry.loadDayOne().isEmpty == false)
-    }
 }

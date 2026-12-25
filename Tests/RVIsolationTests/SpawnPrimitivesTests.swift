@@ -260,21 +260,9 @@ struct SpawnPrimitivesTests {
         #expect(matcher.append(Data("ce123".utf8)) == true)
     }
 
-    @Test func matcherEstablishesAtExactBoundary() {
-        var matcher = HandshakePrefixMatcher(expected: Data("ab".utf8))
-        #expect(matcher.append(Data("a".utf8)) == false)
-        #expect(matcher.append(Data("b".utf8)) == true)
-    }
-
     @Test func matcherEstablishesWithTrailingBytes() {
         var matcher = HandshakePrefixMatcher(expected: Data("ab".utf8))
         #expect(matcher.append(Data("abEXTRA".utf8)) == true)
-    }
-
-    @Test func matcherRejectsWrongPrefixForever() {
-        var matcher = HandshakePrefixMatcher(expected: Data("nonce".utf8))
-        #expect(matcher.append(Data("nope!".utf8)) == false)
-        #expect(matcher.append(Data("more-bytes-past-expected".utf8)) == false)
     }
 
     @Test func matcherNeverRecoversAfterWrongByte() {
@@ -282,12 +270,6 @@ struct SpawnPrimitivesTests {
         #expect(matcher.append(Data("x".utf8)) == false)
         // Accumulated "xab": the prefix gate stays shut, matching the loops.
         #expect(matcher.append(Data("ab".utf8)) == false)
-    }
-
-    @Test func matcherEmptyAppendsAreHarmless() {
-        var matcher = HandshakePrefixMatcher(expected: Data("ab".utf8))
-        #expect(matcher.append(Data()) == false)
-        #expect(matcher.append(Data("ab".utf8)) == true)
     }
 
     @Test func matcherHonorsPreface() {

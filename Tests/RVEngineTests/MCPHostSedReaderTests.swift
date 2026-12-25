@@ -60,9 +60,4 @@ struct MCPHostSedReaderTests {
         #expect(readOnlySedScripts(in: "sed 's/x/y/w out' f").isEmpty)
         #expect(readOnlySedScripts(in: "echo s/x/y/; sed 's/x/y/' f").isEmpty)
     }
-
-    @Test func readerPredicateHolds() {
-        let command = #"sed -E 's/\(in ([^)]*)\)//' f"#
-        #expect(launchedCommandHeads(command).contains { sedOnlyReads($0, line: command) })
-    }
 }

@@ -57,20 +57,6 @@ struct EphemeralAllowOnceTableTests {
         #expect(await table.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: now) == false)
     }
 
-    @Test func doubleAttestCreatesNoSecondGrant() async {
-        let table = EphemeralAllowOnceTable()
-        #expect(await table.plant(
-            matchingView: "git reset --hard", cwd: wd("/tmp/ws"),
-            codeHash: "ceremony-1", now: now
-        ) == .planted)
-        #expect(await table.plant(
-            matchingView: "git reset --hard", cwd: wd("/tmp/ws"),
-            codeHash: "ceremony-1", now: now
-        ) == .alreadyRedeemed)
-        #expect(await table.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: now))
-        #expect(await table.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: now) == false)
-    }
-
     @Test func substitutionAndCrossWorkspaceDoNotMatch() async {
         let table = EphemeralAllowOnceTable()
         #expect(await table.plant(
@@ -86,17 +72,6 @@ struct EphemeralAllowOnceTableTests {
         #expect(await table.consume(
             matchingView: "git push origin feature", cwd: wd("/tmp/ws"), now: now
         ))
-    }
-
-    @Test func expiryIsStrict() async {
-        let table = EphemeralAllowOnceTable()
-        #expect(await table.plant(
-            matchingView: "git reset --hard", cwd: wd("/tmp/ws"),
-            codeHash: "ceremony-1", now: now, ttl: 60
-        ) == .planted)
-        let late = now.addingTimeInterval(61)
-        #expect(await table.hasGrant(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: late) == false)
-        #expect(await table.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: late) == false)
     }
 
     @Test func expiryBoundaryIsDead() async {

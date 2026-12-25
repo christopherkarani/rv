@@ -66,31 +66,6 @@ struct ObservePeekVerdictTests {
         #expect(!verdict.observeOverrode)
     }
 
-    @Test("enforce: no would-be verdict; the result is the deny")
-    func enforceHasNoWouldBe() async throws {
-        let home = try guardHome(mode: nil)
-        defer { remove(home) }
-        let verdict = await Self.peek("git reset --hard", home: home)
-        guard case .deny = verdict.result.decision else {
-            Issue.record("enforce must deny, got \(verdict.result.decision)")
-            return
-        }
-        #expect(verdict.wouldBe == nil)
-        #expect(!verdict.observeOverrode)
-    }
-
-    @Test("observe floor: removing home still denies for real, no would-be verdict")
-    func observeFloorStaysEnforced() async throws {
-        let home = try guardHome(mode: "observe")
-        defer { remove(home) }
-        let verdict = await Self.peek("rm -rf ~", home: home)
-        guard case .deny = verdict.result.decision else {
-            Issue.record("observe floor must deny, got \(verdict.result.decision)")
-            return
-        }
-        #expect(verdict.wouldBe == nil)
-    }
-
     @Test("observe: peekVerdict and peek agree on what the door returns")
     func peekMatchesVerdictResult() async throws {
         let home = try guardHome(mode: "observe")

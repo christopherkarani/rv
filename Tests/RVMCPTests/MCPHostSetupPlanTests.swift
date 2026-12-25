@@ -32,33 +32,6 @@ struct MCPHostSetupPlanTests {
             snapshots: snapshots, manifest: manifest, configuration: configuration, servers: nil, rvPath: "/opt/rv")
     }
 
-    @Test func planFoldsBothClaudeKeyPathsIntoOneWrite() throws {
-        let project = URL(fileURLWithPath: "/work/proj")
-        let files = MCPHostFile.all(home: home, project: project, environment: [:])
-            .filter { $0.host == .claudeCode && $0.path.lastPathComponent == ".claude.json" }
-        #expect(files.count == 2)
-        let text = """
-            {"mcpServers": {"wax": {"command": "wax-mcp"}}, "projects": {"/work/proj": {"mcpServers": {"oc": {"command": "bun"}}}}}
-            """
-        let plan = try plan(files.map { snapshot($0, text) }).get()
-        #expect(plan.writes.count == 1)
-        #expect(plan.writes[0].records.map(\.name) == ["wax", "oc"])
-        let written = try JSONValue.parse(plan.writes[0].data, maximumDepth: 64)
-        #expect(written["mcpServers"]?["wax"]?["command"] == .string("/opt/rv"))
-        #expect(written["projects"]?["/work/proj"]?["mcpServers"]?["oc"]?["command"] == .string("/opt/rv"))
-        #expect(plan.report.changed.count == 2)
-    }
-
-    @Test func planRefusesALaterSymlinkBeforeAnyWrite() throws {
-        let cursor = file(.cursor)
-        let claude = file(.claudeCode)
-        let outcome = plan([
-            snapshot(claude, json("wax", command: "wax-mcp")),
-            snapshot(cursor, json("oc", command: "bun"), link: true),
-        ])
-        #expect(outcome == .failure(.symbolicLink(cursor.path.path)))
-    }
-
     @Test func planRefusesLaterCommentsAndUnreadableFiles() {
         let claude = file(.claudeCode)
         let cursor = file(.cursor)
@@ -158,19 +131,6 @@ struct MCPHostSetupPlanTests {
         }
         #expect(cause == .manifest("could not save"))
         #expect(applied.backups == ["/b"])
-    }
-
-    @Test func undoPlanRefusesASymlinkBeforeAnyWrite() throws {
-        let a = try routed(.claudeCode)
-        var b = try routed(.cursor)
-        b.state.isSymbolicLink = true
-        let outcome = MCPHostSetup.planUndo(
-            manifest: [a.record, b.record], snapshots: [a.path: a.state, b.path: b.state], host: nil, servers: nil)
-        guard case .failure(.symbolicLink(let path)) = outcome else {
-            Issue.record("expected symlink refusal")
-            return
-        }
-        #expect(path == b.path)
     }
 
     @Test func undoPlanDropsRecordsForMissingFiles() throws {

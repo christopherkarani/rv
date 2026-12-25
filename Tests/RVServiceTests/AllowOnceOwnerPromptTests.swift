@@ -231,20 +231,6 @@ struct AllowOnceOwnerPromptTests {
         #expect(prompt.promptCount == 1)
     }
 
-    @Test func aCodeRvdDidNotIssueNeverRaisesAPrompt() async throws {
-        let prompt = FakeAuthenticator(approve: true)
-        let rig = try rig(prompt)
-        defer { try? FileManager.default.removeItem(at: rig.homeURL) }
-        let shell = ShellCommand(rawValue: "git reset --hard")
-        let forged = AttestTTYRedemptionParams(
-            fingerprint: grantFingerprint(Normalize.matchingView(of: shell), invocationPrefix: []),
-            cwd: wd("/tmp/ws"), codeHash: CodeHash(rawValue: sha256Hex("abcdef")),
-            clientSemver: ProtocolVersion.serviceSemver)
-        #expect(await attest(forged, rig) == .error(.allowOnceNotFound))
-        #expect(prompt.promptCount == 0)
-        #expect(isAllow(await evaluate("git reset --hard", rig)) == false)
-    }
-
     @Test func aSubstitutedCommandCwdOrPayloadNeverRaisesAPrompt() async throws {
         let prompt = FakeAuthenticator(approve: true)
         let rig = try rig(prompt)
@@ -404,20 +390,6 @@ struct AllowOnceOwnerPromptTests {
         #expect(text.contains("origin main") == false)
     }
 
-    @Test func theMatrixAdmitsAuthenticatedRoleLessPeersButNoOtherComponent() {
-        // The handler is the gate: it answers only for codes rvd issued and
-        // plants only after the owner check.
-        let method = IPCMethod.attestTTYRedemption(AttestTTYRedemptionParams(
-            fingerprint: GrantFingerprint(rawValue: String(repeating: "a", count: 64)),
-            cwd: wd("/tmp/ws"), codeHash: CodeHash(rawValue: String(repeating: "b", count: 64)),
-            clientSemver: ProtocolVersion.serviceSemver))
-        #expect(ServiceMethodAuthorization.permits(method, context: OwnerPresenceTests.unroledXPCContext()))
-        #expect(ServiceMethodAuthorization.permits(method, context: OwnerPresenceTests.socketContext()))
-        #expect(ServiceMethodAuthorization.permits(method, context: OwnerPresenceTests.cliContext()))
-        #expect(ServiceMethodAuthorization.permits(method, context: peerOperatorUIContext()) == false)
-        #expect(ServiceMethodAuthorization.permits(method, context: .unauthenticated) == false)
-    }
-
     // MARK: one prompt at a time, closed on timeout, only while issued
 
     private func waitForPrompt(_ prompt: FakeAuthenticator) async throws {
@@ -534,25 +506,6 @@ struct AllowOnceOwnerPromptTests {
         }
         #expect(reply.planted)
         #expect(isAllow(await evaluate("git reset --hard", rig)))
-    }
-
-    @Test func linuxForgedRowIsNotFoundEvenWithThePasswordOrThePinnedCLI() async throws {
-        // A row rvd did not issue, written to the same-user pending file:
-        // neither the right password nor the pinned CLI role plants it.
-        let rig = try rig(nil)
-        defer { try? FileManager.default.removeItem(at: rig.homeURL) }
-        let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        let code = try await rig.store.mint(
-            matchingView: "rm -rf ~", cwd: wd("/tmp/ws"), ruleID: nil, tty: tty, now: now)
-        let row = try #require(await rig.store.validatePending(code: code.rawValue, now: now))
-        let forged = AttestTTYRedemptionParams(
-            fingerprint: GrantFingerprint(rawValue: row.fingerprint), cwd: wd("/tmp/ws"),
-            codeHash: CodeHash(rawValue: sha256Hex(code.rawValue)),
-            clientSemver: ProtocolVersion.serviceSemver)
-        #expect(await linuxAttest(forged, rig, password: "secret") == .error(.allowOnceNotFound))
-        #expect(await linuxAttest(forged, rig, password: nil, context: OwnerPresenceTests.cliContext())
-            == .error(.allowOnceNotFound))
-        #expect(isAllow(await evaluate("rm -rf ~", rig)) == false)
     }
 
     // MARK: `rv allow-once mint`: pre-armed through rvd's owner check

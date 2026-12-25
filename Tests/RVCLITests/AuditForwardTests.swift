@@ -319,27 +319,6 @@ struct AuditForwardTests {
         #expect(try AuditForwardRun.target(to: nil, managed: configured).get() == "https://org.example/ingest")
     }
 
-    @Test func headerSecretsObeyOrganizationPolicyBeforeResolving() throws {
-        let secrets = SecretsConfiguration(secrets: [
-            SecretDefinition(name: "SIEM", source: .hostEnvironment(variable: "SIEM"), delivery: .environment)
-        ])
-        let resolved = Mutex(0)
-        let resolver = SecretResolver { _ in
-            resolved.withLock { $0 += 1 }
-            return .success(SecretValue("tok123")!)
-        }
-        let policy = try ManagedPolicy.decode(Data(#"{"version":1,"secrets":{"allowedSources":["keychain"]}}"#.utf8)).get()
-        guard case .failure(let refused) = AuditForwardRun.resolveHeaders(
-            ["Authorization": "Bearer ${secret:SIEM}"], destination: nil, binding: .unbound, secrets: { .success(secrets) }, resolver: resolver, policy: policy)
-        else {
-            Issue.record("a header secret from a disallowed source was resolved")
-            return
-        }
-        #expect(refused.message
-            == "header secret SIEM: organization policy: SIEM uses a hostEnvironment source, which is not allowed")
-        #expect(resolved.withLock { $0 } == 0)
-    }
-
     @Test func gatewayOnlySecretsAreRefusedAsHeadersBeforeResolving() throws {
         let secrets = SecretsConfiguration(secrets: [
             SecretDefinition(

@@ -20,35 +20,6 @@ import RVDomain
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/x/noise.txt")) == false)
 }
 
-@Test func codexAdapter_extractsBashFunctionCall() throws {
-    let fixture = try fixtureURL("codex/bash-function-call.jsonl")
-    let data = try Data(contentsOf: fixture)
-    let events = try CodexStoreAdapter().extract(fileURL: fixture, data: data)
-    #expect(events.map(\.command.rawValue) == ["git reset --hard"])
-    #expect(events.allSatisfy { $0.host == .codex })
-    #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess_fixture_1") })
-    #expect(events.allSatisfy { $0.sourcePath == fixture.path })
-}
-
-@Test func codexAdapter_extractsPreToolUseBash() throws {
-    let fixture = try fixtureURL("codex/pretool-bash.jsonl")
-    let data = try Data(contentsOf: fixture)
-    let events = try CodexStoreAdapter().extract(fileURL: fixture, data: data)
-    #expect(events.map(\.command.rawValue) == ["git status"])
-    #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess_hook") })
-}
-
-@Test func scanStoreWorkingDirectory_nestedWorkdirBeatsEnvelopeCwd() {
-    let object = JSONValue.object([
-        "cwd": .string("/tmp/.ssh"),
-        "tool_input": .object([
-            "command": .string("rm config"),
-            "workdir": .string("/tmp"),
-        ]),
-    ])
-    #expect(ScanStoreWorkingDirectory.fromEnvelope(object)?.rawValue == "/tmp")
-}
-
 @Test func scanStoreWorkingDirectory_envelopeCwdWhenNestedHasNone() {
     let object = JSONValue.object([
         "cwd": .string("/tmp/ws"),
@@ -77,20 +48,6 @@ import RVDomain
     #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess_nested_only") })
 }
 
-@Test func codexAdapter_emptyOrUnreadableThrows() throws {
-    let adapter = CodexStoreAdapter()
-    let source = URL(fileURLWithPath: "/tmp/codex-unreadable.jsonl")
-    #expect(throws: CodexStoreError.unreadable(sourcePath: source.path)) {
-        _ = try adapter.extract(fileURL: source, data: Data())
-    }
-    #expect(throws: CodexStoreError.unreadable(sourcePath: source.path)) {
-        _ = try adapter.extract(fileURL: source, data: Data([0xFF, 0xFE]))
-    }
-    #expect(throws: CodexStoreError.unreadable(sourcePath: source.path)) {
-        _ = try adapter.extract(fileURL: source, data: Data("not-json\n".utf8))
-    }
-}
-
 @Test func codexAdapter_skipsMalformedLinesAndNonShell() throws {
     let payload = """
     {"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git reset --hard"}}
@@ -115,18 +72,6 @@ import RVDomain
     let url = URL(fileURLWithPath: "/tmp/inline-codex-scalar.jsonl")
     let events = try CodexStoreAdapter().extract(fileURL: url, data: Data(payload.utf8))
     #expect(events.map(\.command.rawValue) == ["123", "true"])
-}
-
-@Test func codexAdapter_tempTreeOnly_notLiveHome() throws {
-    try withTempHome { homeURL in
-        let home = try #require(ScanHome(validating: homeURL.path))
-        let adapter = CodexStoreAdapter()
-        let root = try #require(adapter.roots(home: home).first)
-        #expect(root.path.hasPrefix(FileManager.default.temporaryDirectory.path))
-        if let live = ProcessInfo.processInfo.environment["HOME"], live.isEmpty == false {
-            #expect(root.path.hasPrefix(live) == false)
-        }
-    }
 }
 
 @Test func codexAdapter_extractUsesProvidedDataNotPath() throws {

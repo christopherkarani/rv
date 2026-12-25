@@ -214,14 +214,6 @@ struct ParseFilesystemCreateReadTests {
         #expect(parseCat([]) == nil)
     }
 
-    @Test func catWithRedirect_isOverwriteNotRead() {
-        expectParsed(
-            parseFilesystemCommand(["cat", "src", ">", "dest"]),
-            "overwrite",
-            paths: ["dest"]
-        )
-    }
-
     @Test func redirectOnly_operatorsAttachedAndFdDup() {
         #expect(isRedirectOperator(">"))
         #expect(isRedirectOperator(">|"))

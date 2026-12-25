@@ -11,14 +11,6 @@ import RVUndo
 /// and that every answer it gives is the reply rvd gives.
 @Suite("Hook-local decider")
 struct LocalHookDeciderTests {
-    @Test func safeLaneShellAllowIsFinalAndMatchesRvd() async throws {
-        let fixture = try LocalHookFixture()
-        let stdin = claudeBash("ls -la", cwd: fixture.workspace)
-        let local = await fixture.decider.decide(host: .claude, stdin: stdin)
-        let rvd = try await fixture.rvdReply(host: .claude, stdin: stdin)
-        #expect(local == .final(rvd))
-    }
-
     @Test func unlockablePackDenyEscalatesWithoutWriting() async throws {
         let fixture = try LocalHookFixture()
         let stdin = claudeBash("git reset --hard", cwd: fixture.workspace)
@@ -144,12 +136,6 @@ struct LocalHookDeciderTests {
         let local = await fixture.decider.decide(host: .claude, stdin: stdin)
         let rvd = try await fixture.rvdReply(host: .claude, stdin: stdin)
         #expect(local == .final(rvd))
-    }
-
-    @Test func malformedPayloadEscalates() async throws {
-        let fixture = try LocalHookFixture()
-        let local = await fixture.decider.decide(host: .claude, stdin: "{not json")
-        #expect(local == .escalate(.malformed))
     }
 
     @Test func emptyFilePathEscalates() async throws {

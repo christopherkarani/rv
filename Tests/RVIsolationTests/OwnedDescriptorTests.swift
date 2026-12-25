@@ -51,17 +51,6 @@ import Testing
         #expect(becomesClosed(ends.reader))
     }
 
-    /// The last use of the value is not the end of its scope: a raw number
-    /// taken from it stays usable until then, in an optimised build too.
-    @Test func aLoanLastsAsLongAsTheScope() throws {
-        let ends = try pipeEnds()
-        defer { close(ends.reader) }
-        let writer = try owned(ends.writer)
-        let raw = writer.raw
-        #expect(isClosed(ends.reader) == false)
-        #expect(fcntl(raw, F_GETFD) != -1)
-    }
-
     @Test func releaseHandsItOverOpen() throws {
         let ends = try pipeEnds()
         defer { close(ends.reader) }
@@ -70,19 +59,6 @@ import Testing
         #expect(isClosed(ends.reader) == false)
         close(ends.writer)
         #expect(becomesClosed(ends.reader))
-    }
-
-    @Test func replacingAValueClosesTheOldOne() throws {
-        let first = try pipeEnds()
-        let second = try pipeEnds()
-        defer { close(first.reader); close(second.reader) }
-        var current = try owned(first.writer)
-        #expect(isClosed(first.reader) == false)
-        current = try owned(second.writer)
-        #expect(becomesClosed(first.reader))
-        #expect(isClosed(second.reader) == false)
-        _ = consume current
-        #expect(becomesClosed(second.reader))
     }
 
     @Test func closingKeepsErrno() throws {

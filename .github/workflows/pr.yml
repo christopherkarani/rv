@@ -28,6 +28,10 @@ jobs:
       # Every name on the non-blocking timing list must still exist, or a
       # renamed test would silently drop back into the blocking run.
       - run: Scripts/ci-timing-tests.sh check
+      # Nor may a test that once caught a real mistake disappear unnoticed.
+      - run: Scripts/ci-timing-tests.sh check
+        env:
+          RV_TEST_LIST: Scripts/good-tests.txt
       # The Linux test shards below must be the ones Package.swift defines.
       - run: Scripts/ci-test-shards.py --self-test && Scripts/ci-test-shards.py check
       # The feature ledger must parse, every proof script must exist, and
@@ -603,6 +607,39 @@ jobs:
           key: ${{ steps.swiftpm-build.outputs.cache-primary-key }}
 
 
+  # Whether a pull request needs the Mac job below. There is one Mac for all
+  # of them, about six jobs an hour. The files listed here are not built into
+  # anything that job tests, and every test that reads one runs on Linux too.
+  # Anything else, or an answer this cannot get, runs the job.
+  mac-scope:
+    name: needs a Mac
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      skip: ${{ steps.changed.outputs.skip }}
+    steps:
+      - id: changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          CHANGED: ${{ github.event.pull_request.changed_files }}
+        run: |
+          set -euo pipefail
+          # Both names of a renamed file. GitHub lists at most 3,000 files.
+          names="$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)')"
+          needs="$(grep -Ev '^(\.github/|docs/|sdk/|Fuzz/|[^/]+\.md$)' <<<"$names"
+            grep -Fx .github/workflows/pr.yml <<<"$names" || true)"
+          skip=false
+          if [[ -n "$names" && -z "$needs" && "$CHANGED" -lt 3000 ]]; then skip=true; fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          echo "skip=$skip, because of: $(head -3 <<<"${needs:-only docs, SDK, fuzz harness or other workflow files}" | tr '\n' ' ')"
+
   # The one macOS job on PRs: Darwin XPC / LaunchAgent / CLI paths that
   # Linux `swift test` cannot reach. Debug build only, no release staging.
   # Isolation, MCP, the release-staged hook grade, the macOS 15 smoke and
@@ -623,11 +660,22 @@ jobs:
   # steps that need sudo. Set RV_MAC_RUNNER to 0 to go back to GitHub.
   macos-essentials:
     name: macos essentials
-    if: github.event_name == 'pull_request'
+    needs: mac-scope
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.mac-scope.outputs.skip != 'true' }}
     runs-on: ${{ (vars.RV_MAC_RUNNER == '1' && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","rv-mac"]') || 'macos-26' }}
     timeout-minutes: 45
+    env:
+      # The suites this job runs, and so the only test targets it compiles
+      # (Package.swift). Compiling all of them took longer than running these.
+      RV_TEST_SHARD: RVServiceTests,RVCLITests,RVUndoTests
     steps:
       - uses: actions/checkout@v4
+
+      # If that Mac falls asleep, GitHub loses the job ("lost communication",
+      # 21 of its 53 failures from 21 to 25 December). Ends with the job.
+      - name: Keep the Mac awake (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: nohup caffeinate -i -s -t 2700 > /dev/null 2>&1 &
 
       # Self-hosted: an incremental build in a directory that outlives the
       # checkout's clean (one runner, one job at a time).
@@ -694,7 +742,7 @@ jobs:
           skip="injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof|$(Scripts/ci-timing-tests.sh pattern)"
           failed=''
           mkdir -p "$RUNNER_TEMP/attachments"
-          for product in RVServiceTests RVCLITests RVUndoTests; do
+          for product in ${RV_TEST_SHARD//,/ }; do
             printf '== %s\n' "$product"
             if ! Scripts/ci-retry-failed.py "$product" "$RUNNER_TEMP/xunit-$product" -- \
               Scripts/ci-watchdog.sh 600 Scripts/swift-6.4 test --skip-build \

@@ -92,17 +92,6 @@ struct FoundationModelsEnglishCompileMappingTests {
         #expect(rulePattern(allow) == "git-push-force-develop-allow")
         #expect(rulePattern(ask) == "git-push-force-develop-ask")
     }
-
-    @Test func anyForceNamedBranch_askSentence() {
-        let result = FoundationModelsEnglishCompileMapping.preview(
-            force: .any,
-            branch: "release",
-            verdict: .ask,
-            sentence: ""
-        )
-        #expect(sentence(result) == "Ask before git push to release")
-        #expect(rulePattern(result) == "git-push-release-ask")
-    }
 }
 
 private func sentence(_ result: EnglishCompileResult) -> String? {

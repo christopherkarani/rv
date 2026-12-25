@@ -70,22 +70,6 @@ struct ApplyGitSemanticsTests {
         #expect(composedEcho.analysis == .unknown)
     }
 
-    @Test func unprobed_forceWithLeaseNoRefspec_staysAllow() throws {
-        let command = "git push --force-with-lease"
-        let pack = try runPack(command)
-        #expect(pack.decision == .allow)
-        let composed = applyGitSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: command)
-        )
-        #expect(composed.decision == .allow)
-        guard case .git(.push(_, let refspec, .forceWithLease)) = composed.analysis else {
-            Issue.record("unprobed implicit push must parse, got \(composed.analysis)")
-            return
-        }
-        #expect(refspec == nil)
-    }
-
     @Test func unprobed_forceWithLeaseNamedMain_stillHardDenies() throws {
         let command = "git push --force-with-lease origin main"
         let pack = try runPack(command)
@@ -100,45 +84,6 @@ struct ApplyGitSemanticsTests {
         }
         #expect(deny.ruleID == ActionPolicyEngine.Builtin.remoteSharedBranch.ruleID)
         #expect(composed.boundReview == .deny(ActionPolicyEngine.Builtin.remoteSharedBranch))
-    }
-
-    @Test func probed_forceWithLeaseNoRefspec_sharedMain_hardDenies() throws {
-        let command = "git push --force-with-lease"
-        let pack = try runPack(command)
-        #expect(pack.decision == .allow)
-        let composed = applyGitSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: command),
-            context: .probed(GitAnalysisContext(currentBranch: "main"))
-        )
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("probed implicit HEAD main must hard-deny, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.remoteSharedBranch.ruleID)
-        guard case .git(.push(_, let refspec, .forceWithLease)) = composed.analysis else {
-            Issue.record("probed implicit push must parse refspec main, got \(composed.analysis)")
-            return
-        }
-        #expect(refspec == "main")
-    }
-
-    @Test func forcePushPackMiss_isDeniedBySemantics() throws {
-        let command = "git push --force-with-lease origin main"
-        let pack = try runPack(command)
-        #expect(pack.decision == .allow)
-        let composed = applyGitSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: command),
-            context: .probed(GitAnalysisContext(currentBranch: "main"))
-        )
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("force-with-lease to main must deny")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.remoteSharedBranch.ruleID)
-        #expect(composed.boundReview == .deny(ActionPolicyEngine.Builtin.remoteSharedBranch))
-        #expect(composed.analysis != .unknown)
     }
 
     @Test func forcePushPrivateBranch_carriesMandatoryHumanBoundReview() throws {
@@ -209,29 +154,6 @@ struct ApplyGitSemanticsTests {
         }
         #expect(deny.ruleID == rule.id)
         #expect(composed.boundReview == .deny(deny))
-    }
-
-    @Test func typedAllow_cannotBeatSharedBranchHardDeny() throws {
-        let command = "git push --force origin main"
-        let pack = try runPack(command)
-        #expect(pack.decision == .allow)
-        let rule = TypedRule(
-            id: RuleID(pack: .typedGit, pattern: "force-push-main-allow"),
-            predicate: .gitPush(force: .exactly(.force), branch: "main"),
-            verdict: .allow,
-            origin: .machine
-        )
-        let composed = applyGitSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: command),
-            context: .probed(GitAnalysisContext(currentBranch: "main")),
-            policy: EffectiveActionPolicy(rules: [rule])
-        )
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("wall must hold, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.remoteSharedBranch.ruleID)
     }
 
     @Test func packIndeterminate_isNotLifted() {

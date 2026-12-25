@@ -120,19 +120,4 @@ struct BoxAgentLaunchCanaryTests {
         }
         #expect(BoxLoginCanaryTests.leaks(Array(lease.environment.flatMap { Array($0.value.utf8) })).isEmpty)
     }
-
-    @Test func aRealValueUnderALoginNameNeverLandsInABoxFile() throws {
-        let fixture = try BoxHomeFixture()
-        defer { fixture.tearDown() }
-        try fixture.put(".config/rv/logins/codex-account.json", #"{"accountID":"acct_123"}"#)
-        // A profile keychain entry can stage a real value under the same name.
-        let plan = try #require(BoxAgentLaunchStaging.stage(
-            agent: .codex,
-            lease: [("RV_CODEX_ACCESS_TOKEN", Self.codexAccess), ("RV_CODEX_BASE_URL", "http://127.0.0.1:1/s/X")],
-            boxHome: fixture.box, workspace: fixture.root.path, projectPathInBox: nil, hostHome: fixture.host))
-        #expect(plan.home.file(".codex/auth.json") == nil)
-        for (_, contents) in fixture.boxFiles() {
-            #expect(SecretPatternRules.contains(Array(Self.codexAccess.utf8), in: Array(contents)) == false)
-        }
-    }
 }

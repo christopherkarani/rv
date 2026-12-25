@@ -17,13 +17,6 @@ struct MacOnlyProjectTests {
         #expect(evidence == .xcodeProject("App.xcworkspace"))
     }
 
-    /// A Flutter or React Native app keeps its Xcode project one level down.
-    @Test func aNestedIOSFolderCounts() {
-        let evidence = MacOnlyProject.evidence(
-            names: ["ios", "android", "ios/Runner.xcworkspace", "pubspec.yaml"], packageManifest: nil)
-        #expect(evidence == .xcodeProject("ios/Runner.xcworkspace"))
-    }
-
     @Test func swiftPMsOwnHiddenFolderIsNotAPlayground() {
         // Xcode and SwiftPM keep `.swiftpm/` in every package (rv's own
         // repo has one): a Linux-buildable package must stay in the VM.

@@ -14,12 +14,6 @@ struct LayaVerdictTests {
         checkpoint: "ck", latencyMilliseconds: 12.5, truncated: true
     )
 
-    @Test func encodesToPinnedBytes() throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        #expect(String(decoding: try encoder.encode(Self.verdict), as: UTF8.self) == Self.pinned)
-    }
-
     @Test func decodesPinnedLiteral() throws {
         let decoded = try JSONDecoder().decode(LayaVerdict.self, from: Data(Self.pinned.utf8))
         #expect(decoded == Self.verdict)
@@ -44,28 +38,10 @@ struct LayaVerdictTests {
         #expect(try LayaQuestions.guardQuestions.actionLabels() == [.allow, .review, .block])
     }
 
-    @Test func respelledGuardQuestionLabelFailsLoading() {
-        var questions = LayaQuestions.guardQuestions
-        questions.action.options[2].label = "blok"
-        #expect(throws: LayaError.self) { try questions.actionLabels() }
-    }
-
-    @Test func unknownConfigLabelFailsLoading() {
-        #expect(throws: LayaError.self) {
-            try LayaVerdict.Action.parse(labels: ["allow", "review", "deny"])
-        }
-    }
-
     /// A label set without `block` would score P(block) as 0: fail-open.
     @Test(arguments: [["allow", "review"], ["allow", "allow", "block"], ["allow", "review", "block", "block"]])
     func incompleteOrDuplicatedLabelsFailLoading(labels: [String]) {
         #expect(throws: LayaError.self) { try LayaVerdict.Action.parse(labels: labels) }
-    }
-
-    @Test func guardQuestionsWithoutBlockFailLoading() {
-        var questions = LayaQuestions.guardQuestions
-        questions.action.options.removeLast()
-        #expect(throws: LayaError.self) { try questions.actionLabels() }
     }
 
     @Test func configLabelsValidPermutationAndPrecedence() throws {

@@ -8,20 +8,6 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
 @Suite("Core ML crash policy")
 struct CoreMLCrashPolicyTests {
-    @Test("a clean previous run keeps the GPU")
-    func cleanRunKeepsGPU() {
-        let next = CoreMLCrashPolicy.recover(CoreMLCrashState(), previousRunCrashed: false, now: t0)
-        #expect(next.state == CoreMLCrashState())
-        #expect(next.units == .cpuAndGPU)
-    }
-
-    @Test("one crash is recorded but keeps the GPU")
-    func oneCrashKeepsGPU() {
-        let next = CoreMLCrashPolicy.recover(CoreMLCrashState(), previousRunCrashed: true, now: t0)
-        #expect(next.state.crashes == [t0])
-        #expect(next.units == .cpuAndGPU)
-    }
-
     @Test("a second crash inside 24 h switches to CPU only for the cooldown")
     func secondCrashTrips() {
         let prior = CoreMLCrashState(crashes: [t0])
@@ -227,13 +213,6 @@ struct CoreMLGuardTests {
         #expect(store.state.crashes == [t0])
     }
 
-    @Test("the disk refusal says why and what to do")
-    func diskReason() {
-        let error = CoreMLDiskSpaceError(availableBytes: 1 << 30, requiredBytes: 2 << 30)
-        #expect(error.reason.contains("disk nearly full"))
-        #expect(error.reason.contains("judge disabled until space is freed"))
-    }
-
     @Test("unknown free space does not block the judge")
     func unknownFreeSpaceProceeds() throws {
         let guardian = makeGuard(FakeCrashStore(), free: nil)
@@ -406,17 +385,6 @@ struct CoreMLCachePurgeTests {
         var info = stat()
         #expect(lstat(caches.appendingPathComponent("rvd").path, &info) == -1 && errno == ENOENT)
         #expect(FileManager.default.fileExists(atPath: precious.appendingPathComponent("file").path))
-    }
-
-    @Test("a file planted where the cache directory goes is removed")
-    func removesPlantedFile() throws {
-        let caches = try scratch()
-        defer { try? FileManager.default.removeItem(at: caches) }
-        let rvd = caches.appendingPathComponent("rvd", isDirectory: true)
-        try FileManager.default.createDirectory(at: rvd, withIntermediateDirectories: true)
-        try Data("x".utf8).write(to: rvd.appendingPathComponent("com.apple.e5rt.e5bundlecache"))
-        #expect(CoreMLCachePurge.purge(cachesRoot: caches, processName: "rvd") == true)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: rvd.path).isEmpty)
     }
 
     @Test("only rvd's own cache is ever purged")

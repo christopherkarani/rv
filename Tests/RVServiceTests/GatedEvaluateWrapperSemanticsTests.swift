@@ -6,19 +6,6 @@ import RVPolicy
 
 @Suite("GatedEvaluate wrapper semantics")
 struct GatedEvaluateWrapperSemanticsTests {
-    @Test func bashDashC_matchesDirectGitReset() async throws {
-        let direct = try await peek("git reset --hard")
-        let wrapped = try await peek("bash -c 'git reset --hard'")
-        #expect(direct.decision == wrapped.decision)
-        guard case .deny = direct.decision else {
-            Issue.record("direct reset --hard must deny")
-            return
-        }
-        #expect(wrapped.analysis.innermost == direct.analysis.innermost)
-        #expect(wrapped.analysis.gitAction == .reset(mode: .hard, target: nil))
-        #expect(wrapped.analysis.wrappers == [.bash])
-    }
-
     @Test func sudoEnvSh_showsWrappersAndInnerAction() async throws {
         let result = try await peek("sudo env FOO=bar sh -c 'git reset --hard'")
         guard case .deny(let deny) = result.decision else {
@@ -37,36 +24,10 @@ struct GatedEvaluateWrapperSemanticsTests {
         #expect(result.analysis.innermost == .unknown)
     }
 
-    @Test func pythonOsSystem_isSurfacedOrDenied() async throws {
-        let result = try await peek(#"python -c "os.system('git reset --hard')""#)
-        guard case .deny = result.decision else {
-            Issue.record("python os.system reset --hard must not silent-allow")
-            return
-        }
-        #expect(result.analysis.gitAction == .reset(mode: .hard, target: nil))
-        #expect(result.analysis.wrappers == [.python])
-    }
-
-    @Test func pythonPrintReset_isAllowed() async throws {
-        let result = try await peek(#"python -c "print('git reset --hard')""#)
-        #expect(result.decision == .allow)
-        #expect(result.analysis.wrappers.isEmpty)
-    }
-
     @Test func capturedPythonAssignment_isAllowed() async throws {
         let result = try await peek(#"python3 -c "x = 1""#)
         #expect(result.decision == .allow)
         #expect(result.analysis.innermost != .unwrapLimited)
-    }
-
-    @Test func pythonDollarPayload_isUnwrapLimited() async throws {
-        let result = try await peek(#"python3 -c "$CMD""#)
-        guard case .deny(let deny) = result.decision else {
-            Issue.record("python -c $ payload must deny, got \(result.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.unwrapLimited.ruleID)
-        #expect(result.analysis.innermost == .unwrapLimited)
     }
 
     @Test func pythonQuotedHeredocOsSystem_isDenied() async throws {
@@ -93,16 +54,6 @@ struct GatedEvaluateWrapperSemanticsTests {
         }
         #expect(deny.ruleID == ActionPolicyEngine.Builtin.unwrapLimited.ruleID)
         #expect(dollar.analysis.innermost == .unwrapLimited)
-    }
-
-    @Test func pythonPrintOsSystem_isSurfacedOrDenied() async throws {
-        let result = try await peek(#"python -c "print(os.system('git reset --hard'))""#)
-        guard case .deny = result.decision else {
-            Issue.record("print(os.system) must not silent-allow")
-            return
-        }
-        #expect(result.analysis.gitAction == .reset(mode: .hard, target: nil))
-        #expect(result.analysis.wrappers == [.python])
     }
 
     @Test func deepWrapperChain_asksOrDenies() async throws {

@@ -99,13 +99,6 @@ struct GitHubEdgeRulesTests {
         #expect(Self.isPass(Self.rest("DELETE", "/repos/chris/rv/git/refs/tags/nightly")))
     }
 
-    /// Settled decision: a force-push to main can't be seen in the push body,
-    /// so without an ancestry answer it stays an ask that says so.
-    @Test func aForcePushToMainThatTheBodyCannotShowStillAsks() throws {
-        let ask = try #require(Self.push(["\(Self.a) \(Self.b) refs/heads/main"]).ask)
-        #expect(ask.summary.contains("can't tell from the push whether it rewrites history"))
-    }
-
     @Test func pushToAnotherRepoAsks() {
         #expect(Self.push(["\(Self.a) \(Self.b) refs/heads/feature"], repo: "someone/else").ask != nil)
     }

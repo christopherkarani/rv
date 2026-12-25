@@ -210,12 +210,4 @@ struct AskRoutingTests {
         #expect(codex.stdout.contains("ask") == false || codex.stdout.contains("block"))
         #expect(codex.exitCode == 2)
     }
-
-    @Test("a stop-tier deny never becomes a prompt")
-    func stopTierStaysStop() async {
-        let deny = Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: "r")
-        let reset = EvaluationResult(outcome: .deny(deny, matched: nil), matchingView: "git reset --hard")
-        let wire = await hookWire(host: .claude, stdin: Self.claudeStdin(mode: "default"), world: Self.world(reset))
-        #expect(wire.stdout.contains(#""permissionDecision":"deny""#))
-    }
 }

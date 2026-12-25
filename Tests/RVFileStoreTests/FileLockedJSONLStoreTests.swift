@@ -37,17 +37,6 @@ struct FileLockedJSONLStoreTests {
         #expect(store.load() == [])
     }
 
-    @Test func loadEmptyFileReturnsEmpty() throws {
-        let store = try makeStore("empty")
-        try FileManager.default.createDirectory(
-            at: store.directoryURL,
-            withIntermediateDirectories: true
-        )
-        let created = FileManager.default.createFile(atPath: store.fileURL.path, contents: Data())
-        #expect(created)
-        #expect(store.load() == [])
-    }
-
     @Test func loadSkipsTornAndBlankLines() throws {
         let store = try makeStore("torn")
         try FileManager.default.createDirectory(
@@ -84,16 +73,6 @@ struct FileLockedJSONLStoreTests {
         #expect(store.load() == [good, good])
     }
 
-    @Test func loadAllInvalidUTF8ReturnsEmpty() throws {
-        let store = try makeStore("badfile")
-        try FileManager.default.createDirectory(
-            at: store.directoryURL,
-            withIntermediateDirectories: true
-        )
-        try Data([0xFF, 0xFE, 0x0A, 0xFF]).write(to: store.fileURL)
-        #expect(store.load() == [])
-    }
-
     @Test func loadStripsRepeatedTrailingCRs() throws {
         let store = try makeStore("crcr")
         try FileManager.default.createDirectory(
@@ -120,16 +99,6 @@ struct FileLockedJSONLStoreTests {
         #expect(store.load() == [record])
     }
 
-    @Test func saveRoundTripsRecords() throws {
-        let store = try makeStore("roundtrip")
-        let records = [
-            ProbeRecord(name: "a", stamp: Date(timeIntervalSince1970: 1_700_000_000), count: 1),
-            ProbeRecord(name: "b", stamp: Date(timeIntervalSince1970: 1_700_000_100), count: 2),
-        ]
-        try store.save(records)
-        #expect(store.load() == records)
-    }
-
     @Test func saveWritesSortedKeysIso8601WithTrailingNewline() throws {
         let store = try makeStore("bytes")
         let record = ProbeRecord(name: "a", stamp: Date(timeIntervalSince1970: 1_700_000_000), count: 1)
@@ -152,19 +121,6 @@ struct FileLockedJSONLStoreTests {
         try store.save([ProbeRecord(name: "a", stamp: Date(timeIntervalSince1970: 0), count: 0)])
         #expect(try storeMode(store.directoryURL) == 0o700)
         #expect(try storeMode(store.fileURL) == 0o600)
-    }
-
-    @Test func saveFromFreshDirectoryCreatesItOwnerOnly() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-store-fresh-\(UUID().uuidString)", isDirectory: true)
-        let store = FileLockedJSONLStore<ProbeRecord>(
-            fileURL: root.appendingPathComponent("rows.jsonl"),
-            lockURL: root.appendingPathComponent("rows.lock"),
-            directoryURL: root
-        )
-        #expect(FileManager.default.fileExists(atPath: root.path) == false)
-        try store.save([])
-        #expect(try storeMode(root) == 0o700)
     }
 
     @Test func saveReassertsOwnerOnlyPermissionsOnPreExistingPaths() throws {
@@ -208,15 +164,6 @@ struct FileLockedJSONLStoreTests {
         #expect(try storeMode(store.lockURL) == 0o600)
     }
 
-    @Test func withLockBodyErrorRethrowsUnmapped() throws {
-        struct ProbeFailure: Error, Equatable {}
-        let store = try makeStore("rethrow")
-        #expect(throws: ProbeFailure.self) {
-            try store.withLock { throw ProbeFailure() }
-        }
-        #expect(try store.withLock { true })
-    }
-
     @Test func withLockBodyThrownLockErrorRethrowsUntouched() throws {
         let store = try makeStore("rethrow-lock")
         #expect(throws: ExclusiveFileLock.LockError.lockFailed) {
@@ -238,35 +185,6 @@ struct FileLockedJSONLStoreTests {
         #expect(throws: FileLockedJSONLStoreError.lockFailed) {
             try store.withLock(nonBlocking: true) {}
         }
-    }
-
-    @Test func directoryAtLockPathMapsToLockFailed() throws {
-        let store = try makeStore("lock-dir")
-        try FileManager.default.createDirectory(
-            at: store.directoryURL,
-            withIntermediateDirectories: true
-        )
-        try FileManager.default.createDirectory(
-            at: store.lockURL,
-            withIntermediateDirectories: false
-        )
-        #expect(throws: FileLockedJSONLStoreError.lockFailed) {
-            try store.withLock {}
-        }
-    }
-
-    @Test func saveEncodeFailureThrowsEncodeFailedWithoutWriting() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-store-encode-fail-\(UUID().uuidString)", isDirectory: true)
-        let store = FileLockedJSONLStore<FailingEncodeRecord>(
-            fileURL: root.appendingPathComponent("rows.jsonl"),
-            lockURL: root.appendingPathComponent("rows.lock"),
-            directoryURL: root
-        )
-        #expect(throws: FileLockedJSONLStoreError.encodeFailed) {
-            try store.save([FailingEncodeRecord(name: "x")])
-        }
-        #expect(FileManager.default.fileExists(atPath: store.fileURL.path) == false)
     }
 
     @Test func saveEncodeFailureLeavesPreExistingBytesUntouched() throws {

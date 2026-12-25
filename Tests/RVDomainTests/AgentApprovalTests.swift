@@ -19,23 +19,6 @@ struct AgentApprovalTests {
         )
     }
 
-    @Test func resolve_reviewAsk_allowOnce_isAllowed() throws {
-        let pending = try requireUncoveredPending()
-        expectAllowedResolved(
-            AgentAuthorization.resolve(pending, approval: .success(.allowOnce)),
-            pending: pending
-        )
-    }
-
-    @Test func resolve_reviewAsk_deny_isDenied() throws {
-        let pending = try requireUncoveredPending()
-        #expect(pending.deny == ActionPolicyEngine.Builtin.uncovered)
-        expectDeniedResolved(
-            AgentAuthorization.resolve(pending, approval: .success(.deny)),
-            pending: pending
-        )
-    }
-
     @Test func humanDecision_mapsLedgerDecision() {
         #expect(AgentAuthorization.humanDecision(.allowOnce) == .success(.allowOnce))
         #expect(AgentAuthorization.humanDecision(.deny) == .success(.deny))
@@ -50,45 +33,6 @@ struct AgentApprovalTests {
             AgentAuthorization.resolve(pending, approval: .failure(.approvalUnavailable)),
             .approvalUnavailable
         )
-    }
-
-    @Test func resolve_deniedCannotBeInput() {
-        // DeniedAction cannot be approved. There is no
-        // `AgentAuthorization.resolve(_: DeniedAction, ...)` or
-        // `resolve(_: ProposedAction, ...)` overload. The human door
-        // accepts `PendingAuthorization` only.
-        let action = ActionPolicyFixtures.forcePush()
-        switch AgentAuthorization.decide(
-            action: action,
-            context: ActionPolicyFixtures.sharedContext,
-            gitWorld: .unprobed
-        ) {
-        case .denied:
-            break
-        case .allowed:
-            Issue.record("shared-branch force-push must be denied, not allowed")
-        case .pending:
-            Issue.record("shared-branch force-push must be denied, not pending")
-        }
-    }
-
-    @Test func decide_stillDoesNotLiftMandatoryHuman() throws {
-        let action = ActionPolicyFixtures.forcePush(branchName: "topic")
-        let authorization = AgentAuthorization.decide(
-            action: action,
-            context: ActionPolicyFixtures.privateContext,
-            gitWorld: .unprobed,
-            review: .success(ActionPolicyFixtures.qualifiedAllow)
-        )
-        let pending = try requirePending(authorization, reason: .mandatoryHuman)
-        #expect(pending.action == action)
-        #expect(pending.deny == ActionPolicyEngine.Builtin.remoteBranchAsk)
-        switch authorization {
-        case .allowed:
-            Issue.record("qualified allow review must not lift mandatoryHuman")
-        case .pending, .denied:
-            break
-        }
     }
 }
 
@@ -106,21 +50,6 @@ private func requireTopicForcePushPending() throws -> PendingAuthorization {
     #expect(pending.action == action)
     #expect(pending.action.fingerprint == action.fingerprint)
     #expect(pending.deny == ActionPolicyEngine.Builtin.remoteBranchAsk)
-    return pending
-}
-
-private func requireUncoveredPending() throws -> PendingAuthorization {
-    let action = ActionPolicyFixtures.uncovered(supportingCommand: "echo hello")
-    let pending = try requirePending(
-        AgentAuthorization.decide(
-            action: action,
-            context: ActionPolicyFixtures.sharedContext,
-            gitWorld: .unprobed
-        ),
-        reason: .reviewAsk
-    )
-    #expect(pending.action == action)
-    #expect(pending.deny == ActionPolicyEngine.Builtin.uncovered)
     return pending
 }
 

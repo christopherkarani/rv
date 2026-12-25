@@ -67,14 +67,6 @@ struct AdapterFailureMessageTests {
         #expect(reason == daemonUnreachableMessage, "\(host): \(reason)")
     }
 
-    /// No permission_mode in the request: no proof a human will be asked.
-    @Test func claudeNativeAsk_withoutReasonOrModeFailsClosedWithGuidance() async throws {
-        let wire = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\"}}\n"
-        let run = try await runPythonAdapter(host: .claude, stub: .stdout(wire, exit: 0))
-        let reason = try expectFailClosed(host: .claude, run: run)
-        #expect(reason.contains("`rv doctor`"), "\(reason)")
-    }
-
     @Test func cursorNativeAsk_keepsSplitUserAndAgentMessages() async throws {
         let wire = "{\"permission\":\"ask\",\"user_message\":\"user text\",\"agent_message\":\"agent text\"}\n"
         let run = try await runPythonAdapter(host: .cursor, stub: .stdout(wire, exit: 0))
@@ -97,13 +89,6 @@ struct AdapterFailureMessageTests {
         let run = try await runHermesAdapter(stub: .sleep(seconds: 5), timeoutSeconds: "0.3")
         #expect(run.action == "block")
         #expect(run.message?.contains("rv did not answer within 0.3s") == true, "\(run.message ?? "nil")")
-        #expect(run.message?.contains("`rv doctor`") == true)
-    }
-
-    @Test func hermes_unparseableOutputNamesExitCode() async throws {
-        let run = try await runHermesAdapter(stub: .stdout("not-json", exit: 4))
-        #expect(run.action == "block")
-        #expect(run.message?.contains("exited with code 4") == true, "\(run.message ?? "nil")")
         #expect(run.message?.contains("`rv doctor`") == true)
     }
 

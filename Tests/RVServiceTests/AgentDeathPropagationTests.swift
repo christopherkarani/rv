@@ -281,56 +281,6 @@ struct AgentDeathPropagationTests {
         #expect(retry.mayExecute == false)
     }
 
-    @Test func deathAtCompleteTrailingCheckKillsGrant() async throws {
-        // Deterministic complete × death race: a REAL registry revocation
-        // commits exactly at the post-grant trailing check (call 4: create,
-        // bind, complete-pre, complete-trailing). No grant survives.
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-death-complete-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let registry = AgentInstanceRegistry(
-            journal: .file(root.appendingPathComponent("instances.jsonl")))
-        let workspace = WorkspaceSessionID()
-        let runtime = RuntimeSessionID()
-        let agent = definition()
-        let instance = makeInstance(definition: agent, workspace: workspace, runtime: runtime)
-        #expect(registry.announce(instance))
-        try activate(registry, instance: instance, session: makeSession(runtime: runtime, workspace: workspace))
-        let authority = WorkspacePrincipalAuthority(
-            registry: registry, workspace: workspace, host: WorkspaceHostID())
-        let reference = try #require(authority.reference(forRuntime: runtime))
-        let hosts = LiveWorkspaceHostRegistry()
-        let host = peer()
-        let calls = Mutex(0)
-        try await hosts.register(
-            peer: host, workspace: workspace,
-            host: reference.workspaceHostID, generation: reference.workspaceHostGeneration,
-            validate: { ref in
-                let n = calls.withLock { $0 += 1; return $0 }
-                if n == 4 {
-                    _ = registry.finishRuntime(runtime, reason: .runtimeEnded)
-                }
-                return authority.resolve(ref)
-            })
-        let ceremonies = ActionApprovalCeremonyService(hosts: hosts)
-        let act = action()
-        let created = try await ceremonies.requestApproval(
-            createDTO(reference: reference, action: act), hostPeer: host)
-        let ui = AuthenticatedOperatorUIConnectionID()
-        let (challenge, _) = try await ceremonies.bindActionReview(
-            approvalID: created.approvalID, uiConnection: ui)
-        await #expect(throws: ActionApprovalCeremonyError.unknownPrincipal) {
-            try await ceremonies.completeActionCeremony(
-                UIActionCompletion(
-                    challengeID: challenge.challengeID, approvalID: created.approvalID,
-                    outcome: .authenticated),
-                uiConnection: ui)
-        }
-        #expect(calls.withLock { $0 } == 4)
-        #expect(await ceremonies.actionStatus(approvalID: created.approvalID) == .invalidated)
-    }
-
     @Test func replacementInstanceCannotUseOldApproval() async throws {
         let world = try await world()
         defer { cleanup(world) }
@@ -520,32 +470,6 @@ extension AgentDeathPropagationTests {
             hostPeer: world.host)
         // The resolve fails (dead principal) so the reply is unknown — but
         // the failed resolve invalidated the record as its side effect.
-        #expect(status.status == .unknown)
-        #expect(await world.ceremonies.actionStatus(approvalID: created.approvalID) == .invalidated)
-        #expect(await world.ceremonies.listActionReviews().items.isEmpty)
-    }
-
-    /// Close-then-cancel composes the same way: close() invalidation is
-    /// enforced at resolve time, the descriptive reference still names the
-    /// record, and the service proves death via its own pull.
-    @Test func cancelAfterCloseInvalidatesEagerly() async throws {
-        let world = try await world()
-        defer { cleanup(world) }
-        let created = try await world.ceremonies.requestApproval(
-            createDTO(reference: world.reference), hostPeer: world.host)
-        world.authority.close()
-        let subject = RuntimeAdmissionSubject(
-            session: world.session,
-            policyWorkspace: WorkingDirectory(
-                validating: FileManager.default.temporaryDirectory.path)!,
-            agent: AuthenticatedAgentContext(
-                instance: world.instance, validity: .active))
-        let reference = try WorkspaceHostBridgeClient.descriptiveReference(
-            authority: world.authority, subject: subject)
-        let status = await world.ceremonies.cancelApproval(
-            HostActionApprovalCancelDTO(
-                approvalID: created.approvalID, reference: reference),
-            hostPeer: world.host)
         #expect(status.status == .unknown)
         #expect(await world.ceremonies.actionStatus(approvalID: created.approvalID) == .invalidated)
         #expect(await world.ceremonies.listActionReviews().items.isEmpty)

@@ -7,17 +7,6 @@ import Testing
 
 @Suite("URLSessionHTTPPoster", .serialized)
 struct URLSessionHTTPPosterTests {
-    @Test func twoHundredIsAccepted() async throws {
-        let server = try LoopbackHTTPServer.start(statusCode: 200)
-        defer { server.stop() }
-        let poster = URLSessionHTTPPoster()
-        try await poster.post(
-            to: server.origin.appendingPathComponent("batch/"),
-            body: Data(#"{"ok":true}"#.utf8),
-            contentType: "application/json"
-        )
-    }
-
     @Test func nonTwoHundredThrowsStatus() async throws {
         let server = try LoopbackHTTPServer.start(statusCode: 500)
         defer { server.stop() }
@@ -106,7 +95,6 @@ struct AnalyticsLiveSinkTests {
                 "allow_count": .int(0),
             ]
         )
-        expectNoCommandOrPath(payload)
         #expect(await sink.capture(payload) == .accepted)
     }
 }

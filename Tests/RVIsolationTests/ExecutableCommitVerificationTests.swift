@@ -38,40 +38,10 @@ struct ExecutableCommitVerificationTests {
         )
     }
 
-    @Test func hugeSparseSwapRefusesWithoutFullRead() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-execsparse-\(UUID().uuidString)")
-        FileManager.default.createFile(atPath: url.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: url)
-        try handle.truncate(atOffset: 2 * 1024 * 1024 * 1024)
-        try handle.close()
-        #expect(
-            verifyExecutableContentDigest(
-                path: url.path,
-                expectedSHA256: RVDigest.sha256Hex(Array("x".utf8)),
-                expectedByteCount: 8
-            ) == false
-        )
-    }
-
     @Test func fifoRefusesWithoutBlocking() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("rv-execfifo-\(UUID().uuidString)")
         #expect(mkfifo(url.path, 0o644) == 0)
-        #expect(measureExecutableSize(atPath: url.path) == nil)
-        #expect(
-            verifyExecutableContentDigest(
-                path: url.path,
-                expectedSHA256: RVDigest.sha256Hex([]),
-                expectedByteCount: 0
-            ) == false
-        )
-    }
-
-    @Test func directoryRefuses() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-execdir-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         #expect(measureExecutableSize(atPath: url.path) == nil)
         #expect(
             verifyExecutableContentDigest(

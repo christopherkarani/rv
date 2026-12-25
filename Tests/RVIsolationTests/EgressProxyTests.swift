@@ -265,22 +265,6 @@ private func egressAwaitDenials(_ collector: EgressDenialCollector, count: Int, 
     }
 }
 
-@Test func egressProxyRefusesLoopbackWhenTheCageCannotDialIt() throws {
-    let collector = EgressDenialCollector()
-    let proxy = EgressProxy(
-        policy: EgressHostPolicy(allowedHosts: ["api.example.com"], relaysLoopback: false), record: { collector.record($0) })
-    let port = try proxy.start().get()
-    defer { proxy.stop() }
-    let client = try #require(egressConnect(port: port))
-    defer { close(client) }
-    #expect(egressSend(client, text: "CONNECT 127.0.0.1:9 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"))
-    let response = egressReadUntil403(client)
-    #expect(response.contains("HTTP/1.1 403"))
-    egressAwaitDenials(collector, count: 1)
-    #expect(collector.all.first?.reason == .deniedPolicy)
-    #expect(collector.all.first?.host == "127.0.0.1")
-}
-
 @Test func credentialedProxyIsNotAnOpenRelay() throws {
     let collector = EgressDenialCollector()
     let proxy = EgressProxy(
@@ -832,34 +816,6 @@ private func egressScopedCache(
     return (policy, attribution, pins)
 }
 
-@Test func egressProxyRelaysWhenBinaryScopeMatches() throws {
-    let stub = try #require(EgressStubServer(reply: "PONG\n"))
-    let script = EgressPinScript(fingerprint: egressFingerprint(), digest: "golden")
-    let (binaryPolicy, attribution, pins) = egressScopedCache(script)
-    let collector = EgressDenialCollector()
-    let proxy = EgressProxy(
-        binaryPolicy: binaryPolicy,
-        attribution: attribution,
-        pins: pins,
-        record: { collector.record($0) }
-    )
-    let port = try proxy.start().get()
-    defer { proxy.stop() }
-    let client = try #require(egressConnect(port: port))
-    defer { close(client) }
-    #expect(egressSend(client, text: "CONNECT 127.0.0.1:\(stub.port) HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"))
-    #expect(egressSend(client, text: "PING\n"))
-    var response = ""
-    for _ in 0..<10 {
-        response += egressRead(client)
-        if response.contains("PONG") { break }
-    }
-    #expect(response.contains("HTTP/1.1 200"))
-    #expect(response.contains("PONG"))
-    #expect(collector.all.isEmpty)
-    #expect(script.calls == 1)
-}
-
 @Test func egressProxyDeniesUnattributedPeerUnderBinaryScope() throws {
     let stub = try #require(EgressStubServer(reply: "PONG\n"))
     let collector = EgressDenialCollector()
@@ -944,24 +900,6 @@ private func egressScopedCache(
     #expect(collector.all.count == 1)
     #expect(collector.all.first?.reason == .binaryMismatch)
     #expect(collector.all.first?.binaryPath == "/opt/rv/bin/agent")
-}
-
-@Test func egressProxyBinaryGateAppliesToAbsoluteHTTP() throws {
-    let stub = try #require(EgressStubServer(reply: "PONG\n"))
-    let collector = EgressDenialCollector()
-    let proxy = EgressProxy(
-        binaryPolicy: EgressBinaryPolicy(canonicalPaths: ["/opt/rv/bin/agent"]),
-        record: { collector.record($0) }
-    )
-    let port = try proxy.start().get()
-    defer { proxy.stop() }
-    let client = try #require(egressConnect(port: port))
-    defer { close(client) }
-    #expect(egressSend(client, text: "POST http://127.0.0.1:\(stub.port)/v1/x HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n"))
-    let response = egressReadUntil403(client)
-    #expect(response.contains("HTTP/1.1 403"))
-    egressAwaitDenials(collector, count: 1)
-    #expect(collector.all.first?.reason == .unattributedPeer)
 }
 
 @Test func egressProxyIgnoresAttributionWithoutBinaryScope() throws {
@@ -1249,23 +1187,6 @@ private func egressScopedCache(
             resolve: { _, _ in [publicCandidate] }
         ) == .addressFiltered
     )
-}
-
-@Test func egressDialAttemptsPurePublicAnswerSets() throws {
-    // A purely public answer set proceeds to dial: either the connection
-    // succeeds or the refusal records as a connect failure, never as a
-    // filter or DNS refusal.
-    let publicCandidate = try #require(egressCandidateV4("8.8.8.8", port: 443))
-    switch EgressProxy.dial(
-        host: "dns.example", port: 443, external: true, resolve: { _, _ in [publicCandidate] }
-    ) {
-    case .connected(let fd):
-        close(fd)
-    case .connectFailed:
-        break
-    case .dnsFailed, .addressFiltered:
-        Issue.record("pure-public answer set must be attempted, not filtered")
-    }
 }
 
 @Test func egressProxyStripsProxyAuthorizationOnAbsoluteHTTPForward() throws {

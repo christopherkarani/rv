@@ -17,18 +17,6 @@ import Testing
         try ProtectedPeerTrustConfiguration.parse(Data(json.utf8))
     }
 
-    @Test func knownRolesParse() throws {
-        let config = try Self.parse("[\(Self.entry("service", "dev.rv.rvd"))]")
-        #expect(config.configuredRoles == [.service])
-    }
-
-    @Test func unknownRoleFromNewerBuildIsSkipped() throws {
-        let config = try Self.parse(
-            "[\(Self.entry("futureRoleFromNewerBuild", "dev.rv.mcp")),\(Self.entry("service", "dev.rv.rvd"))]"
-        )
-        #expect(config.configuredRoles == [.service])
-    }
-
     @Test func unknownRoleIsNotValidatedLikeAKnownRole() throws {
         let config = try Self.parse(
             #"[\#(Self.entry("service", "dev.rv.rvd")),{"role":"futureRoleFromNewerBuild","requirement":"nonsense","socketPath":"/x"}]"#

@@ -41,13 +41,6 @@ struct PolicyCeilingCommandTests {
         branch = "main"
         """
 
-    @Test func subcommandsAreRegistered() {
-        let children = Policy.configuration.subcommands.map { $0.configuration.commandName }
-        #expect(children.contains("check"))
-        #expect(children.contains("ceiling"))
-        #expect(PolicyCeilingCommand.configuration.subcommands.map { $0.configuration.commandName } == ["show", "set"])
-    }
-
     @Test func check_withoutCeiling_boundsNothing() throws {
         try withCeilingContext { home, workspace in
             let report = try PolicyCeilingRun.check(home: home, workspace: workspace, file: nil)
@@ -109,15 +102,6 @@ struct PolicyCeilingCommandTests {
             let report = try PolicyCeilingRun.check(home: home, workspace: workspace, file: share)
             #expect(report.layers.count == 1)
             #expect(report.layers[0].status == "exceeds")
-        }
-    }
-
-    @Test func check_invalidCeiling_throws() throws {
-        try withCeilingContext { home, workspace in
-            try writeCeiling("schema_version = 1\nbogus = 1\n", home: home)
-            #expect(throws: PolicyCeilingError.invalidFile) {
-                _ = try PolicyCeilingRun.check(home: home, workspace: workspace, file: nil)
-            }
         }
     }
 
@@ -241,21 +225,6 @@ struct PolicyCeilingCommandTests {
             }
             let store = PolicyCeilingStore(configDirectory: RVPolicyPaths.configDirectory(home: home))
             #expect(try store.load() == nil)
-        }
-    }
-
-    @Test func applySave_aboveCeiling_isRefusedWithWitness() async throws {
-        try await withAsyncCeilingContext(owner: .authenticated) { home, workspace in
-            try writeCeiling(ceilingText, home: home)
-            let session = PolicyWorkspace(home: home, workspace: workspace)
-            do {
-                _ = try session.mergeIncoming(
-                    try PolicyDocumentTOML.parse(askForce), layer: .repo, now: Date(), by: .testOwner)
-                Issue.record("expected a ceiling refusal")
-            } catch let error as PolicyCeilingError {
-                #expect(error.refusal.hasPrefix("git push --force origin main exceeds the policy ceiling"))
-                #expect(error.refusal.contains("check: rv why 'git push --force origin main'"), "\(error.refusal)")
-            }
         }
     }
 

@@ -87,14 +87,6 @@ struct JudgePoolPortTests {
         #expect(JudgeRuntime.circuitOutcome(.circuitOpen(retryIn: .seconds(1))) == .neutral)
     }
 
-    @Test("the fail-closed notes name the pool outcome")
-    func notes() {
-        let allow = EvaluationResult(outcome: .plain, matchingView: "x", analysis: .unknown)
-        #expect(JudgeRuntime.failClosed(.late, over: allow).note == "judge-late")
-        #expect(JudgeRuntime.failClosed(.unreachable, over: allow).note == "judge-unreachable")
-        #expect(JudgeRuntime.failClosed(.busy, over: allow).note == "judge-busy")
-    }
-
     @Test("a worker load failure fails closed to review, never the packs-only floor", arguments: [
         LoadFailure(kind: .badBundle, message: "tokenizer missing"),
         LoadFailure(kind: .modelUnavailable, message: "No space left on device"),

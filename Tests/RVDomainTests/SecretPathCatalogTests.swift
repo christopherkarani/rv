@@ -8,15 +8,6 @@ import Testing
     #expect(dayOnePackIDs.map(\.rawValue) == ["core.filesystem", "core.git", "system.disk"])
 }
 
-@Test func ruleID_coreSecrets_usesColonPattern() {
-    let rule = RuleID(pack: .coreSecrets, pattern: "env")
-    #expect(rule.rawValue == "core.secrets:env")
-}
-
-@Test func secretPathCatalog_empty_hasNoRules() {
-    #expect(SecretPathCatalog.empty.rules.isEmpty)
-}
-
 @Test func secretPathCatalog_dayOne_isClosedTableInSpecOrder() {
     let patterns = SecretPathCatalog.dayOne.rules.map(\.pattern)
     #expect(
@@ -115,17 +106,4 @@ import Testing
     #expect(byPattern["env"] == .environment)
     #expect(byPattern["host-pi-auth"] == .host)
     #expect(Set(SecretPathCatalog.dayOne.rules.map(\.category)).count == 8)
-}
-
-@Test func secretPathDeny_projectsAsExistingDestructive() {
-    let rule = RuleID(pack: .coreSecrets, pattern: "env")
-    let steps = explainSteps(
-        from: EvaluationResult(
-            outcome: .deny(
-                Deny(ruleID: rule, reason: "Access to a sensitive path is not allowed."),
-                matched: nil
-            )
-        )
-    )
-    #expect(steps.last == .destructive(.rule(rule)))
 }

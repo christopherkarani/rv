@@ -130,26 +130,6 @@ struct HookAdmissionLawTests {
         #expect(violations == [])
     }
 
-    @Test func aHungLease_isReclaimedAtItsGrace_andCounted() {
-        var ledger = Ledger(maxRunning: 1, maxWaiting: 1)
-        let start = ContinuousClock.now
-        let (first, _) = ledger.arrive(at: start, abandonAt: start.advanced(by: .seconds(5)))
-        #expect(first == .admitted(1))
-        let (second, _) = ledger.arrive(at: start, abandonAt: start.advanced(by: .seconds(30)))
-        #expect(second == .queue(2))
-        let (admitted, _) = ledger.park(Ledger.Waiter(id: 2, abandonAt: start.advanced(by: .seconds(30)), parked: 2),
-                                        at: start)
-        #expect(admitted == nil)
-        let early = ledger.reclaim(at: start.advanced(by: .seconds(4))).map(\.id)
-        let atGrace = ledger.reclaim(at: start.advanced(by: .seconds(5))).map(\.id)
-        #expect(early == [] && atGrace == [2])
-        #expect(ledger.abandoned == 1)
-        // The hung check's late release frees nothing more.
-        let late = ledger.release(1, at: start.advanced(by: .seconds(6))).map(\.id)
-        #expect(late == [])
-        #expect(ledger.running == 1)
-    }
-
     @Test func anArrivalThatExpiresBeforeParking_isTurnedAway() {
         var ledger = Ledger(maxRunning: 1, maxWaiting: 2)
         let start = ContinuousClock.now

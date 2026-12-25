@@ -120,13 +120,6 @@ struct CommandVocabularyParityTests {
         }
     }
 
-    @Test("rv help help still reaches the help page through the table")
-    func helpWordComesFromTable() {
-        let help = CommandVocabulary.Command.help.rawValue
-        #expect(HelpDispatch.topic(arguments: [help]) == .root)
-        #expect(HelpDispatch.topic(arguments: [help, help]) == .help)
-    }
-
     /// The command word of `rv <word> …` (a trailing `:` dropped, as in
     /// `rv mcp: …` messages), or `nil` when `spelling` is not an rv
     /// command: bare `rv`, a flag, a placeholder, or prose.

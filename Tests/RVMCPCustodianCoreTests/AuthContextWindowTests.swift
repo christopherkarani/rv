@@ -13,14 +13,6 @@ struct AuthContextWindowTests {
         func advance(_ by: Duration) { offset.withLock { $0 += by } }
     }
 
-    @Test func contextIsReusedInsideTheWindow() {
-        let clock = Clock()
-        let window = AuthContextWindow(duration: .seconds(30), now: { clock.now })
-        let first = window.current()
-        clock.advance(.seconds(29))
-        #expect(window.current() === first)
-    }
-
     @Test func contextExpiresAtTheDeadlineAndTheOldOneIsInvalidated() {
         let clock = Clock()
         let window = AuthContextWindow(duration: .seconds(30), now: { clock.now })

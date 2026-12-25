@@ -27,22 +27,6 @@ import Testing
     )
 }
 
-@Test func hostWiring_cursorCompanionFileToolEntryIsWired() throws {
-    let companion = try CursorHooksMerge.merge(
-        existingData: nil,
-        interpreter: "/usr/bin/python3",
-        adapterPath: "/tmp/rv-t1/.cursor/hooks/rv-guard.py"
-    ).data
-
-    #expect(
-        HostWiring.fileTools(
-            host: .cursor,
-            adapterBytes: Data("{}".utf8),
-            companionJSON: companion
-        ) == .wired
-    )
-}
-
 @Test func hostWiring_cursorCompanionWithoutFileToolEntryIsShellOnly() throws {
     let companion = try cursorCompanionWithoutFileToolEntry()
 

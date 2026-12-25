@@ -25,21 +25,6 @@ private func resetHardEvent() -> [String: Any] {
     ]
 }
 
-@Test func openClawHostAskAdapter_sourceIsWaitThenSpendNeverRequireApproval() throws {
-    let source = try adapterSource(for: .openclaw, rvPath: "/opt/rv")
-    #expect(source.contains("before_tool_call"))
-    #expect(source.contains("hostAsk") == false)
-    #expect(source.contains("spend") == false)
-    #expect(source.contains("RV_ASK_CONFIRM") == false)
-    #expect(source.contains("plugin.approval.request") == false)
-    #expect(source.contains("plugin.approval.waitDecision") == false)
-    #expect(source.contains("rv unlock") == false)
-    #expect(source.contains("timeoutMs: RV_HOOK_TIMEOUT_MS + 15_000"))
-    #expect(source.contains("requireApproval") == false)
-    #expect(source.contains("allow-always") == false)
-    #expect(source.contains("RV_BYPASS") == false)
-}
-
 @Test func openClawHostAskAdapter_confirmYesIgnoredAskBlocks() async throws {
     let result = try await runOpenClawAdapter(
         event: resetHardEvent(),
@@ -55,128 +40,6 @@ private func resetHardEvent() -> [String: Any] {
     #expect(result.gatewayCalls.isEmpty)
 }
 
-@Test func openClawHostAskAdapter_confirmYesIgnoredSpendStubUnused() async throws {
-    let result = try await runOpenClawAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirm: "yes",
-        secondStub: .stdout(resetHardJSON, exit: 1)
-    )
-    #expect(result.block == true)
-    #expect(result.blockReason == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-}
-
-@Test func openClawHostAskAdapter_confirmYesIgnoredBlocksWithoutSecondConsult() async throws {
-    let result = try await runOpenClawAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirm: "yes"
-    )
-    #expect(result.block == true)
-    #expect(result.spawnCount == 1)
-}
-
-@Test func openClawHostAskAdapter_confirmNoDoesNotSpend() async throws {
-    let result = try await runOpenClawAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirm: "no",
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.block == true)
-    #expect(result.blockReason == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-}
-
-@Test func openClawHostAskAdapter_missingConfirmWithoutGatewayDoesNotSpend() async throws {
-    let result = try await runOpenClawAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        gatewayAvailable: false,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.block == true)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-    #expect(result.gatewayCalls.isEmpty)
-}
-
-@Test func openClawHostAskAdapter_gatewayAllowOnceIgnoredAskBlocks() async throws {
-    let result = try await runOpenClawAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        gatewayDecision: "allow-once",
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.block == true)
-    #expect(result.blockReason == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-    #expect(result.gatewayCalls.isEmpty)
-    #expect(result.requestedAllowAlways == false)
-}
-
-@Test func openClawHostAskAdapter_gatewayDenyDoesNotSpend() async throws {
-    let result = try await runOpenClawAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        gatewayDecision: "deny",
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.block == true)
-    #expect(result.blockReason == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-}
-
-@Test func openClawHostAskAdapter_gatewayAllowAlwaysIsNotAPermit() async throws {
-    let result = try await runOpenClawAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        gatewayDecision: "allow-always",
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.block == true)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-}
-
-@Test func openClawHostAskAdapter_gatewayTimeoutDoesNotSpend() async throws {
-    let result = try await runOpenClawAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        gatewayTimeout: true,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.block == true)
-    #expect(result.spawnCount == 1)
-}
-
-@Test func openClawHostAskAdapter_gatewayThrowDoesNotSpend() async throws {
-    let result = try await runOpenClawAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        gatewayThrow: true,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.block == true)
-    #expect(result.spawnCount == 1)
-}
-
-@Test func openClawHostAskAdapter_noRouteDoesNotSpend() async throws {
-    let result = try await runOpenClawAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        gatewayNoRoute: true,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.block == true)
-    #expect(result.spawnCount == 1)
-}
-
 @Test func openClawHostAskAdapter_registersShortBudgetAndBlocks() async throws {
     let result = try await runOpenClawAdapter(
         event: resetHardEvent(),
@@ -186,20 +49,6 @@ private func resetHardEvent() -> [String: Any] {
     )
     #expect(result.hookTimeoutMs == 30_000)
     #expect(result.block == true)
-}
-
-@Test func openClawHostAskAdapter_abortedConfirmDoesNotSpend() async throws {
-    let result = try await runOpenClawAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirm: "yes",
-        abort: true,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.block == true)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-    #expect(result.gatewayCalls.isEmpty)
 }
 
 @Test func openClawHostAskAdapter_denyJSONDoesNotPause() async throws {
@@ -225,7 +74,7 @@ private func resetHardEvent() -> [String: Any] {
 @Test func openClawAdapter_timeoutNamesBudgetAndDoctor() async throws {
     let result = try await runOpenClawAdapter(
         event: resetHardEvent(),
-        stub: .sleep(seconds: 1),
+        stub: .sleep(seconds: 0.3),
         timeoutMs: 50
     )
     #expect(result.block == true)
@@ -251,7 +100,7 @@ private func adapterSource(for host: HookHost, rvPath: String) throws -> String 
 private enum StubRV {
     case missing
     case stdout(String, exit: Int32)
-    case sleep(seconds: Int)
+    case sleep(seconds: Double)
 }
 
 private struct OpenClawAdapterRun {

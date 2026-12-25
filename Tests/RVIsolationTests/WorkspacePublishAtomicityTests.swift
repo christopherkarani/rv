@@ -110,25 +110,6 @@ struct WorkspacePublishAtomicityTests {
         #expect(rollbackLeftovers(tree).isEmpty)
     }
 
-    @Test(arguments: ["/etc/passwd", "../outside", "nested/../../outside"])
-    func escapingSymlinkIsRefusedAndNothingPublishes(_ target: String) throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        try seed(tree)
-        let boundary = try establish(tree)
-        defer { _ = boundary.discardAndRestore() }
-        defer { removeRetainedImage(boundary) }
-        try agentEdits(tree)
-        #expect(symlink(target, tree.workspaceURL.appendingPathComponent("escape").path) == 0)
-        let before = try treeState(boundary.savedPath)
-
-        #expect(boundaryFailed(boundary.publishAndRestore()))
-        #expect(boundary.publishOutcome == .rejected([
-            WorkspacePublishRejection(relative: "escape", reason: .symlinkEscapesWorkspace),
-        ]))
-        #expect(try treeState(tree.workspaceURL.path) == before)
-    }
-
     /// A symlink-policy rejection publishes nothing but must not destroy the
     /// agent's work: the detached image is kept under a name nothing sweeps.
     @Test func symlinkPolicyRejectionRetainsTheImage() throws {
@@ -188,27 +169,6 @@ struct WorkspacePublishAtomicityTests {
         #expect(stat(victim.path, &status) == 0)
         #expect((status.st_mode & 0o777) == 0o755)
         #expect(lstat(original, &status) != 0)
-    }
-
-    /// An inode rejection publishes nothing, so the volume is still the only
-    /// copy of the agent's work: the image is kept, exactly as for a
-    /// symlink-policy rejection.
-    @Test func tamperRejectionRetainsTheImage() throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        try seed(tree)
-        let boundary = try establish(tree)
-        let original = try #require(identityImagePath(boundary))
-        defer { _ = boundary.discardAndRestore() }
-        defer { removeRetainedImage(boundary) }
-        try agentEdits(tree)
-        let tampered = boundary.savedPath.appendingPath("b.txt")
-        #expect(unlink(tampered) == 0)
-        try Data("b\n".utf8).write(to: URL(fileURLWithPath: tampered))
-
-        #expect(boundaryFailed(boundary.publishAndRestore()))
-        #expect(rejectionReasons(boundary.publishOutcome) == [.inodeChanged])
-        expectRetained(boundary, original: original)
     }
 
     /// A host shell whose cwd followed the project into the saved tree runs

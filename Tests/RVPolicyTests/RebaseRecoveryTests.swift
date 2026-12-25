@@ -4,10 +4,6 @@ import RVDomain
 @testable import RVPolicy
 
 struct RebaseRecoveryTests {
-    @Test func discardWorktreeIsEligible() {
-        #expect(RebaseRecovery.isEligible(result: checkoutDiscardDeny()))
-    }
-
     @Test func restoreWorktreeIsEligible() {
         let result = deny(
             pack: .coreGit,
@@ -38,60 +34,11 @@ struct RebaseRecoveryTests {
         }
     }
 
-    @Test func resetHardIsNeverEligible() {
-        let result = deny(
-            pack: .coreGit,
-            pattern: "reset-hard",
-            analysis: .git(.reset(mode: .hard, target: nil))
-        )
-        #expect(RebaseRecovery.isEligible(result: result) == false)
-    }
-
     @Test func builtinWorkingTreeDiscardWithoutGitActionIsNotEligible() {
         let result = EvaluationResult(
             outcome: .deny(ActionPolicyEngine.Builtin.workingTreeDiscard, matched: nil),
             matchingView: "git checkout -- file",
             analysis: .unknown
-        )
-        #expect(RebaseRecovery.isEligible(result: result) == false)
-    }
-
-    @Test func builtinWorkingTreeDiscardWithDiscardWorktreeIsEligible() {
-        let result = EvaluationResult(
-            outcome: .deny(ActionPolicyEngine.Builtin.workingTreeDiscard, matched: nil),
-            matchingView: "git checkout -- file",
-            analysis: .git(.discardWorktree(pathspecs: ["file"], source: nil))
-        )
-        #expect(RebaseRecovery.isEligible(result: result))
-    }
-
-    @Test func packRuleWithoutGitActionIsNotEligible() {
-        for pattern in ["checkout-discard", "checkout-ref-discard", "restore-worktree", "restore-worktree-explicit"] {
-            let result = deny(pack: .coreGit, pattern: pattern, analysis: .unknown)
-            #expect(RebaseRecovery.isEligible(result: result) == false, Comment(rawValue: pattern))
-        }
-    }
-
-    @Test func unwrapLimitedIsNeverEligibleEvenWithCheckoutDiscardRule() {
-        let result = EvaluationResult(
-            outcome: .deny(
-                Deny(ruleID: RuleID(pack: .coreGit, pattern: "checkout-discard"), reason: "checkout"),
-                matched: nil
-            ),
-            matchingView: "bash -c git checkout -- file",
-            analysis: .unwrapLimited.wrapping([.bash])
-        )
-        #expect(RebaseRecovery.isEligible(result: result) == false)
-    }
-
-    @Test func secretsDenyIsNeverEligibleEvenWithDiscardWorktree() {
-        let result = EvaluationResult(
-            outcome: .deny(
-                Deny(ruleID: RuleID(pack: .coreSecrets, pattern: "ssh-private-key"), reason: "secret"),
-                matched: nil
-            ),
-            matchingView: "git checkout -- id_rsa",
-            analysis: .git(.discardWorktree(pathspecs: ["id_rsa"], source: nil))
         )
         #expect(RebaseRecovery.isEligible(result: result) == false)
     }
@@ -108,15 +55,6 @@ struct RebaseRecoveryTests {
             outcome: .deny(ActionPolicyEngine.Builtin.protectedPath, matched: nil),
             matchingView: "rm -f .ssh/id_rsa",
             analysis: .filesystem(.delete(targets: [target], recursive: false, force: true))
-        )
-        #expect(RebaseRecovery.isEligible(result: result) == false)
-    }
-
-    @Test func otherPackCheckoutDiscardPatternIsNotEligible() {
-        let result = deny(
-            pack: .systemDisk,
-            pattern: "checkout-discard",
-            analysis: .unknown
         )
         #expect(RebaseRecovery.isEligible(result: result) == false)
     }

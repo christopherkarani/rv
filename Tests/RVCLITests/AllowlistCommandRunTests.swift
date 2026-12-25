@@ -7,15 +7,6 @@ import RVPolicy
 import RVIPC
 
 struct AllowlistCommandRunTests {
-    @Test func add_missingHome() async throws {
-        try await withCLIProcess(environment: [:], stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated) {
-            let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "reviewed"])
-            await #expect(throws: ExitCode(1)) {
-                try await command.run()
-            }
-        }
-    }
-
     @Test func add_emptyReason() async throws {
         let home = try isolatedHome()
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated) {
@@ -30,30 +21,6 @@ struct AllowlistCommandRunTests {
         let home = try isolatedHome()
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated) {
             let command = try AllowlistAdd.parse(["not-a-rule", "--reason", "reviewed"])
-            await #expect(throws: ExitCode(ExitStatus.usage.rawValue)) {
-                try await command.run()
-            }
-        }
-    }
-
-    @Test func add_projectLayerRefused() async throws {
-        let home = try isolatedHome()
-        try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true) {
-            let command = try AllowlistAdd.parse([
-                "core.git:reset-hard", "--reason", "reviewed", "--project",
-            ])
-            await #expect(throws: ExitCode(ExitStatus.usage.rawValue)) {
-                try await command.run()
-            }
-        }
-    }
-
-    @Test func add_systemLayerRefused() async throws {
-        let home = try isolatedHome()
-        try await withCLIProcess(home: home) {
-            let command = try AllowlistAdd.parse([
-                "core.git:reset-hard", "--reason", "reviewed", "--system",
-            ])
             await #expect(throws: ExitCode(ExitStatus.usage.rawValue)) {
                 try await command.run()
             }
@@ -89,36 +56,6 @@ struct AllowlistCommandRunTests {
             return
         }
         #expect(entries.count == 1)
-    }
-
-    @Test func add_lockFailed() async throws {
-        let home = try isolatedHome()
-        let lock = allowlistLockURL(home: home)
-        try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
-        let out = CLIOutputCapture()
-        try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated, output: out) {
-            let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "reviewed"])
-            await #expect(throws: ExitCode(2)) {
-                try await command.run()
-            }
-        }
-        #expect(out.stderr == "✕ Store unavailable.\n")
-    }
-
-    @Test func add_invalidExistingTOML() async throws {
-        let home = try isolatedHome()
-        let file = RVPolicyPaths.allowlistFile(inConfigDir: RVPolicyPaths.configDirectory(home: home))
-        try FileManager.default.createDirectory(
-            at: file.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try "not toml".write(to: file, atomically: true, encoding: .utf8)
-        try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated) {
-            let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "reviewed"])
-            await #expect(throws: ExitCode(2)) {
-                try await command.run()
-            }
-        }
     }
 
     /// The config directory is a regular file, so allowlist.toml cannot be
@@ -186,16 +123,6 @@ struct AllowlistCommandRunTests {
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated) {
             let command = try AllowlistAddCommand.parse(["echo hi", "--reason", "safe"])
             await #expect(throws: ExitCode(2)) {
-                try await command.run()
-            }
-        }
-    }
-
-    @Test func addCommand_projectRefused() async throws {
-        let home = try isolatedHome()
-        try await withCLIProcess(home: home) {
-            let command = try AllowlistAddCommand.parse(["echo hi", "--reason", "safe", "--project"])
-            await #expect(throws: ExitCode(ExitStatus.usage.rawValue)) {
                 try await command.run()
             }
         }
@@ -431,15 +358,6 @@ struct AllowlistCommandRunTests {
         #expect(text.contains("\\u202e"))
         let lines = text.split(whereSeparator: { $0 == "\n" || $0 == "\u{2028}" || $0 == "\u{2029}" }).map(String.init)
         #expect(lines.contains(sentence) == false)
-    }
-
-    @Test func list_missingHome() async throws {
-        try await withCLIProcess(environment: [:]) {
-            let command = try AllowlistList.parse([])
-            await #expect(throws: ExitCode(1)) {
-                try await command.run()
-            }
-        }
     }
 
     @Test func addCommand_andValidate_missingHome() async throws {

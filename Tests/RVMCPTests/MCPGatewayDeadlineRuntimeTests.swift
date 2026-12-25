@@ -96,6 +96,10 @@ final class GatewayRun: Sendable {
         let box = endingBox
         Thread.detachNewThread {
             let how = runtime.run()
+            // The writer is still blocked in a write to the client's pipe.
+            // Never closed: the rest of the answer would go to whichever
+            // test's descriptor had that number next.
+            if how == .clientNotReading { _ = Unmanaged.passRetained(client) }
             box.value.withLock { $0 = how }
             done.signal()
         }

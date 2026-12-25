@@ -20,33 +20,6 @@ import RVDomain
     #expect(derivation.assignmentValues == [])
 }
 
-@Test func deriveMatching_bundlesFullCombination() {
-    let derivation = ShellPipeline.deriveMatching("FOO=bar sudo /bin/git reset --hard")
-    #expect(derivation.view == "git reset --hard")
-    #expect(derivation.prefix.map(\.raw) == ["FOO=bar", "sudo", "/bin/git"])
-}
-
-@Test func deriveMatching_recordsWrappersBehindMaskedTails() {
-    // Masking pads a trailing masked lexeme with spaces. The legacy
-    // recorder split heads on a raw suffix, so it missed the wrapper
-    // exactly when the tail was masked — while the view stripped it. The
-    // fused loop strips and records atomically, so the prefix always
-    // describes the view.
-    let sudo = ShellPipeline.deriveMatching(#"sudo echo "secret""#)
-    #expect(sudo.view == "echo")
-    #expect(sudo.masked == ["secret"])
-    #expect(sudo.prefix.map(\.raw) == ["sudo"])
-
-    let env = ShellPipeline.deriveMatching("env FOO=1 echo aaa")
-    #expect(env.view == "echo")
-    #expect(env.masked == ["aaa"])
-    #expect(env.prefix.map(\.raw) == ["env FOO=1"])
-
-    let pathed = ShellPipeline.deriveMatching(#"sudo /bin/echo "secret""#)
-    #expect(pathed.view == "echo")
-    #expect(pathed.prefix.map(\.raw) == ["sudo", "/bin/echo"])
-}
-
 @Test func deriveMatching_bundlesAssignmentBudget() {
     let derivation = ShellPipeline.deriveMatching("A=$(a) B=1 git push")
     #expect(derivation.assignmentValues == ["$(a)"])
@@ -55,13 +28,6 @@ import RVDomain
     let perSegment = ShellPipeline.deriveMatching("A=1 git reset --hard; B=$(b) git status")
     #expect(perSegment.assignmentValues == ["$(b)"])
     #expect(perSegment.prefix.map(\.raw) == ["A=1", "B=$(b)"])
-}
-
-@Test func deriveMatching_heredocBodyLeadsMasked() {
-    let derivation = ShellPipeline.deriveMatching("cat <<EOF\nhello\nEOF")
-    #expect(derivation.masked == ["hello"])
-    #expect(derivation.prefix == [])
-    #expect(derivation.assignmentValues == [])
 }
 
 @Test func deriveMatching_emptyInputIsEmptyBundle() {

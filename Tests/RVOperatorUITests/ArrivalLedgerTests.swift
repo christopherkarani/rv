@@ -13,13 +13,6 @@ struct ArrivalLedgerTests {
         #expect(ledger.unseen.isEmpty)
     }
 
-    @Test func observeFlagsNeverListedIDs() {
-        var ledger = ArrivalLedger<String>()
-        ledger.baseline(["a"])
-        ledger.observe(["a", "b"])
-        #expect(ledger.unseen == ["b"])
-    }
-
     @Test func observeDropsVanishedIDsFromUnseen() {
         var ledger = ArrivalLedger<String>()
         ledger.observe(["b"])

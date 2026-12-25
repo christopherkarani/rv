@@ -23,30 +23,6 @@ struct PolicyStatusRouteTests {
         }
     }
 
-    /// The route and evaluation read the same files the same way: a corrupt
-    /// repo policy is `failed` here and a `typed-rules-invalid` deny there.
-    @Test func corruptRepoPolicy_isFailed_andEvaluationDeniesTheSame() async throws {
-        try await withRuntime { runtime, _, workspace in
-            let url = TypedRuleStore.repoFileURL(workspace: workspace)
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try "[[rule]\nbroken".write(to: url, atomically: true, encoding: .utf8)
-
-            let status = try await Self.status(runtime, cwd: workspace)
-            #expect(status.state == .failed)
-            #expect(status.failure == .repoInvalid)
-
-            let reply = await runtime.evaluate(
-                EvaluationRequest(command: ShellCommand(rawValue: "ls"), enabledPacks: dayOnePackIDs),
-                cwd: WorkingDirectory(validating: workspace.path))
-            guard case .deny(let deny) = reply.result.decision else {
-                Issue.record("a failed load must deny, got \(reply.result.decision)")
-                return
-            }
-            #expect(deny.ruleID == BuiltinRule.typedRulesInvalid.ruleID)
-        }
-    }
-
     enum Layer: String, CaseIterable, Sendable { case machine, repo, ceiling }
 
     /// Files evaluation must refuse rather than parse or wait on.

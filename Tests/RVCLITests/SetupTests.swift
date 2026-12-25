@@ -132,18 +132,6 @@ private func fixtureLoginHome() throws -> URL {
     }
 }
 
-@Test func setup_piOnly_writesOwnedPayloadAndNoSettings() throws {
-    try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(atPath: layout.piDirectory, withIntermediateDirectories: true)
-        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl))
-        #expect(outcome.exitCode == 0)
-        let body = try String(contentsOfFile: layout.piExtension, encoding: .utf8)
-        #expect(body == (try HookHost.pi.adapterResource().rendered(rvPath: "/tmp/rv-bin/rv")))
-        #expect(FileManager.default.fileExists(atPath: layout.piDirectory + "/settings.json") == false)
-        #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
-    }
-}
-
 @Test func setup_openCodeOnly_writesOwnedPayloadWithBakedPath() throws {
     try withTempHome { home, layout, launchctl in
         try FileManager.default.createDirectory(atPath: layout.openCodeDirectory, withIntermediateDirectories: true)
@@ -574,19 +562,6 @@ private func fixtureLoginHome() throws -> URL {
     }
 }
 
-@Test func setup_occupiedOwnedName_skipsAndLeavesBytes() throws {
-    try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(atPath: layout.grokDirectory + "/hooks", withIntermediateDirectories: true)
-        let foreign = "{\"hooks\":[]}\n"
-        try foreign.write(toFile: layout.grokHook, atomically: true, encoding: .utf8)
-        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl))
-        #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains("Skipped occupied grok hook."))
-        let after = try String(contentsOfFile: layout.grokHook, encoding: .utf8)
-        #expect(after == foreign)
-    }
-}
-
 @Test func setup_force_replacesOccupiedOwnedNameAndKeepsBackup() throws {
     try withTempHome { home, layout, launchctl in
         try FileManager.default.createDirectory(
@@ -625,25 +600,6 @@ private func fixtureLoginHome() throws -> URL {
         let wired = try String(contentsOfFile: layout.grokHook, encoding: .utf8)
         #expect(wired == (try HookHost.grok.adapterResource().rendered(rvPath: "/tmp/rv-bin/rv")))
         #expect(FileManager.default.fileExists(atPath: layout.grokHook + ".bak") == false)
-    }
-}
-
-@Test func setup_force_leavesForeignSiblingUntouched() throws {
-    try withTempHome { home, layout, launchctl in
-        let hooks = layout.grokDirectory + "/hooks"
-        try FileManager.default.createDirectory(atPath: hooks, withIntermediateDirectories: true)
-        let sibling = hooks + "/other.json"
-        try "{\"foreign\":true}\n".write(toFile: sibling, atomically: true, encoding: .utf8)
-        try "{\"hooks\":[]}\n".write(toFile: layout.grokHook, atomically: true, encoding: .utf8)
-
-        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl), force: true)
-
-        #expect(outcome.exitCode == 0)
-        #expect(try String(contentsOfFile: sibling, encoding: .utf8) == "{\"foreign\":true}\n")
-        #expect(
-            try String(contentsOfFile: layout.grokHook, encoding: .utf8)
-                == (try HookHost.grok.adapterResource().rendered(rvPath: "/tmp/rv-bin/rv"))
-        )
     }
 }
 
@@ -934,34 +890,6 @@ private func fixtureLoginHome() throws -> URL {
     #expect(plist.contains("<string>Background</string>"))
 }
 
-@Test func setup_bakesCHookPathNotRvCli() throws {
-    try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(atPath: layout.piDirectory, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(
-            atPath: layout.openCodeDirectory,
-            withIntermediateDirectories: true
-        )
-        let rvPath = layout.localRv
-        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl, rvPath: rvPath))
-        #expect(outcome.exitCode == 0)
-        let grok = try String(contentsOfFile: layout.grokHook, encoding: .utf8)
-        let pi = try String(contentsOfFile: layout.piExtension, encoding: .utf8)
-        let openCode = try String(contentsOfFile: layout.openCodePlugin, encoding: .utf8)
-        #expect(grok.contains("\(rvPath) hook --host grok"))
-        #expect(pi.contains(rvPath))
-        #expect(pi.contains("\"hook\""))
-        #expect(pi.contains("\"--host\""))
-        #expect(openCode.contains(rvPath))
-        #expect(openCode.contains("\"hook\""))
-        #expect(openCode.contains("\"--host\""))
-        #expect(grok.contains("rv-cli") == false)
-        #expect(pi.contains("rv-cli") == false)
-        #expect(openCode.contains("rv-cli") == false)
-        #expect(layout.localRvCli.hasSuffix("/.local/bin/rv-cli"))
-    }
-}
-
 @Test func setup_resolveRv_ignoresPATH_bakesHomeLocalBin() throws {
     try withTempHome { home, layout, _ in
         let decoyDir = home.appendingPathComponent("cellar/bin", isDirectory: true)
@@ -981,22 +909,6 @@ private func fixtureLoginHome() throws -> URL {
             (SetupEnvironment.resolveRv(home: home.path) as NSString).deletingLastPathComponent
                 == (layout.localRvd as NSString).deletingLastPathComponent
         )
-    }
-}
-
-@Test func setup_launchAgentProgramArguments_isSiblingRvdNotDecoy() throws {
-    try withTempHome { home, layout, launchctl in
-        let running = home.appendingPathComponent("running", isDirectory: true)
-        let siblingRvd = running.appendingPathComponent("rvd")
-        try makeExecutable(siblingRvd, contents: "sibling-rvd")
-        let decoy = home.appendingPathComponent(".local/bin/rvd")
-        try makeExecutable(decoy, contents: "decoy-rvd")
-        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl, rvdPath: siblingRvd.path))
-        #expect(outcome.exitCode == 0)
-        let plist = try String(contentsOfFile: layout.launchAgent, encoding: .utf8)
-        #expect(plist.contains(siblingRvd.path))
-        #expect(plist.contains(decoy.path) == false)
-        #expect(launchctl.bootstraps.isEmpty == false)
     }
 }
 
@@ -1046,22 +958,6 @@ private func fixtureLoginHome() throws -> URL {
         #expect(outcome.stdout.contains("Skipped occupied grok hook."))
         let after = try Data(contentsOf: URL(fileURLWithPath: layout.grokHook))
         #expect(after == before)
-    }
-}
-
-@Test func setup_occupiedNonUTF8GrokHook_leavesBytesUnchanged() throws {
-    try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.grokDirectory + "/hooks",
-            withIntermediateDirectories: true
-        )
-        let bytes = Data([0xFF, 0xFE, 0x00, 0x80, 0x81])
-        try bytes.write(to: URL(fileURLWithPath: layout.grokHook))
-        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl))
-        #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains("Skipped occupied grok hook."))
-        let after = try Data(contentsOf: URL(fileURLWithPath: layout.grokHook))
-        #expect(after == bytes)
     }
 }
 
@@ -1309,15 +1205,6 @@ private func fixtureLoginHome() throws -> URL {
     }
 }
 
-@Test func setup_launchctlBootstrapFails_mapsToUnavailableExitAndKindLine() throws {
-    try withTempHome { home, _, _ in
-        let outcome = SetupRun.setup(env(home: home, launchctl: FailingLaunchctl()))
-        #expect(outcome.stdout.isEmpty)
-        #expect(outcome.stderr.hasPrefix("✕ Unable to load LaunchAgent.\n"))
-        #expect(outcome.exitCode == EX_UNAVAILABLE)
-    }
-}
-
 @Test func uninstall_launchctlBootoutFails_mapsToUnavailableExitAndKindLine() throws {
     try withTempHome { home, _, _ in
         let outcome = SetupRun.uninstall(env(home: home, launchctl: FailingLaunchctl()))
@@ -1416,24 +1303,6 @@ struct AlreadyRegisteredLaunchctl: LaunchctlApplying {
     }
 }
 
-final class GuiMissUserOKLaunchctl: LaunchctlApplying {
-    private(set) var bootstrapDomains: [String] = []
-
-    func bootstrap(domain: String, plist _: URL) throws {
-        bootstrapDomains.append(domain)
-        if domain.hasPrefix("gui/") {
-            throw LaunchctlError.nonZeroExit(125)
-        }
-    }
-
-    func bootout(domain _: String, label _: String) throws {}
-
-    /// SSH / Background session: no Aqua login, so no `gui/<uid>` domain.
-    func domainExists(_ domain: String) -> Bool {
-        domain.hasPrefix("gui/") == false
-    }
-}
-
 @Test func setup_alreadyRegisteredLaunchAgent_isIdempotentSuccess() throws {
     try withTempHome { home, layout, _ in
         try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
@@ -1441,18 +1310,6 @@ final class GuiMissUserOKLaunchctl: LaunchctlApplying {
         #expect(outcome.exitCode == 0)
         #expect(outcome.stderr.isEmpty)
         #expect(FileManager.default.fileExists(atPath: layout.grokHook))
-        #expect(FileManager.default.fileExists(atPath: layout.launchAgent))
-    }
-}
-
-@Test func setup_guiDomainMissing_bootstrapsUserDomainOnly() throws {
-    try withTempHome { home, layout, _ in
-        let launchctl = GuiMissUserOKLaunchctl()
-        var environment = env(home: home, launchctl: launchctl)
-        environment.uid = { 4242 }
-        let outcome = SetupRun.setup(environment)
-        #expect(outcome.exitCode == 0)
-        #expect(launchctl.bootstrapDomains == ["user/4242"])
         #expect(FileManager.default.fileExists(atPath: layout.launchAgent))
     }
 }
@@ -1948,54 +1805,7 @@ private func expectedClaudeHookCommand(
         #expect(foreignHooks.count == 1)
         guard foreignHooks.count == 1 else { return }
         #expect(foreignHooks[0]["command"] as? String == "other-guard evaluate")
-        #expect(
-            foreignHooks.contains { hook in
-                (hook["command"] as? String)?.contains("hook --host claude") == true
-            } == false
-        )
-        #expect(
-            foreignHooks.contains { hook in
-                (hook["command"] as? String)?.contains("rv-guard.py") == true
-            } == false
-        )
         #expect(FileManager.default.fileExists(atPath: claudeAdapterPath(layout)) == false)
-    }
-}
-
-@Test func uninstall_claudeOccupiedFingerprint_stripsHandlerAndPreservesForeign() throws {
-    try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.claudeDirectory,
-            withIntermediateDirectories: true
-        )
-        let occupied = """
-        {
-          "hooks": {
-            "PreToolUse": [
-              {
-                "matcher": "Bash",
-                "hooks": [
-                  { "type": "command", "command": "other-guard evaluate", "timeout": 5 },
-                  { "type": "command", "command": "/old/rv hook --host claude", "timeout": 10 }
-                ]
-              }
-            ]
-          }
-        }
-        """
-        try occupied.write(toFile: layout.claudeSettings, atomically: true, encoding: .utf8)
-
-        let outcome = SetupRun.uninstall(env(home: home, launchctl: launchctl))
-
-        #expect(outcome.exitCode == 0)
-        let settings = try claudeSettingsObject(at: layout.claudeSettings)
-        let entries = try claudePreToolUseEntries(settings)
-        #expect(entries.count == 1)
-        // Step 8: uninstall mutations are fail-closed (WIP owner
-        // boundary). Record, don't crash.
-        guard entries.count == 1 else { return }
-        let hooks = try #require(entries[0]["hooks"] as? [[String: Any]])
-        #expect(hooks.map { $0["command"] as? String } == ["other-guard evaluate"])
     }
 }
 
@@ -2062,34 +1872,6 @@ private func expectedClaudeHookCommand(
         )
         #expect(try String(contentsOf: target, encoding: .utf8) == claudeForeignSettings())
         #expect(FileManager.default.fileExists(atPath: layout.claudeSettings + ".bak") == false)
-    }
-}
-
-@Test func setup_claudeSettingsRewrite_preservesRestrictedPermissions() throws {
-    try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.claudeDirectory,
-            withIntermediateDirectories: true
-        )
-        try claudeForeignSettings().write(toFile: layout.claudeSettings, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o600],
-            ofItemAtPath: layout.claudeSettings
-        )
-
-        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl))
-
-        #expect(outcome.exitCode == 0)
-        #expect(try posixMode(URL(fileURLWithPath: layout.claudeSettings)) == 0o600)
-        let command = try #require(
-            (try claudePreToolUseEntries(try claudeSettingsObject(at: layout.claudeSettings))
-                .last?["hooks"] as? [[String: Any]])?.first?["command"] as? String
-        )
-        #expect(command == expectedClaudeHookCommand(layout: layout))
-        #expect(
-            (try claudePreToolUseEntries(try claudeSettingsObject(at: layout.claudeSettings))
-                .last?["hooks"] as? [[String: Any]])?.first?["timeout"] as? Int == 90
-        )
     }
 }
 

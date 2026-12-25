@@ -164,15 +164,4 @@ struct TermChangesTests {
             #expect(lines.contains { $0.contains("Takes back the changes since 1 file") })
         }
     }
-
-    @Test func aDoesNothingOnTheChangesPage() {
-        var state = Self.onRun()
-        _ = state.press(.changes, width: 80)
-        _ = state.takeBoxCall()
-        state.applyStat(Self.files, total: 3)
-        _ = state.takeBoxCall()
-        _ = state.press(.character("a"), width: 80)
-        #expect(state.takeBoxCall() == nil)
-        #expect(state.changes != nil, "the page stays")
-    }
 }

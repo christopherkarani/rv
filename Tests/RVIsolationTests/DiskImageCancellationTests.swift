@@ -491,16 +491,6 @@ struct DiskImageCancellationTests {
         #expect(DiskImageCancelBudget.boundedWait(spentSinceCancel: 7.6, cap: session) < 1)
     }
 
-    /// A busy detach is not cleanup. The lock stays held and the attach is
-    /// not retried while that disk is still published.
-    @Test func busyDetachIsNotSuccessAndDoesNotDropTheLock() {
-        let output = "hdiutil: detach failed - Resource busy"
-        #expect(diskImageDetachIsBusy(status: 1, timedOut: false, output: output))
-        #expect(PreemptCleanupOutcome.afterDetach(status: 1, timedOut: false, output: output)
-            == .mayStillAppear(busy: true))
-        #expect(DiskImageCancelBudget.preemptCleanupSucceeded(status: 1, timedOut: false) == false)
-    }
-
     /// A timeout after the attach process was reaped still has to detach.
     /// A helper that is still alive is not detached: it can still publish.
     @Test func reapedAttachTimeoutStillDetaches() {

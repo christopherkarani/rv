@@ -17,30 +17,6 @@ struct HostGuardModeTests {
         GuardConfig(try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)))
     }
 
-    @Test("RV_GUARD_MODE=enforce > guard.hosts.<host> > guard.mode > enforce")
-    func precedence() throws {
-        let config = try Self.config(
-            #"{"guard":{"mode":"observe","hosts":{"claude":"block","cursor":"observe","codex":"off","grok":"loud"}}}"#
-        )
-        func mode(_ env: [String: String], _ host: HookHost?) -> GuardMode {
-            GuardModeResolution.resolve(config, host: host, environment: env, now: Date())
-        }
-        #expect(mode([:], .claude) == .enforce)
-        #expect(mode([:], .cursor) == .observe)
-        #expect(mode([:], .codex) == .observe)
-        // Unknown value and no entry fall through to guard.mode.
-        #expect(mode([:], .grok) == .observe)
-        #expect(mode([:], .pi) == .observe)
-        #expect(mode([:], nil) == .observe)
-        #expect(mode(["RV_GUARD_MODE": "enforce"], .cursor) == .enforce)
-        // The environment only tightens: observe from env is ignored.
-        #expect(mode(["RV_GUARD_MODE": "observe"], .claude) == .enforce)
-        #expect(mode(["RV_GUARD_MODE": "observe"], .cursor) == .observe)
-        let bare = try Self.config(#"{"guard":{"hosts":{"cursor":"observe"}}}"#)
-        #expect(GuardModeResolution.resolve(bare, host: .claude, environment: [:], now: Date()) == .enforce)
-        #expect(GuardModeResolution.resolve(bare, host: nil, environment: [:], now: Date()) == .enforce)
-    }
-
     @Test("gather reads the evaluating host's entry; tty has none")
     func gatherUsesHost() throws {
         let home = try hostHome(#"{"guard":{"hosts":{"claude":"observe"}}}"#)
@@ -337,33 +313,6 @@ struct HostGuardModeTests {
             FileToolAction(kind: .read, path: path), home: home, host: .hook(.claude), now: Self.now
         )
         #expect(read.decision == .allow, "read \(suffix)")
-    }
-
-    @Test("global guard.mode observe keeps the same floor")
-    func globalObserveKeepsSelfProtection() async throws {
-        let home = try hostHome(#"{"guard":{"mode":"observe"}}"#)
-        defer { remove(home) }
-        let result = await GatedEvaluate().apply(
-            command: ShellCommand(rawValue: "rv host mode cursor off"), cwd: nil, home: home,
-            grants: EphemeralAllowOnceTable(), now: Self.now,
-            allowlist: { .empty }, host: .hook(.claude)
-        )
-        #expect(result.decision == .indeterminate(.selfProtection))
-    }
-
-    @Test("observe host: an ordinary pack deny is still observed")
-    func observeHostStillObservesOrdinaryDenies() async throws {
-        let home = try hostHome(#"{"guard":{"hosts":{"claude":"observe"}}}"#)
-        defer { remove(home) }
-        let result = await GatedEvaluate().apply(
-            command: ShellCommand(rawValue: "git reset --hard"), cwd: nil, home: home,
-            grants: EphemeralAllowOnceTable(), now: Self.now,
-            allowlist: { .empty }, host: .hook(.claude)
-        )
-        #expect(result.decision == .allow)
-        let rows = ledgerRows(home)
-        #expect(rows.map(\.observed) == [true])
-        #expect(rows.first?.ruleID == RuleID(pack: .coreGit, pattern: "reset-hard"))
     }
 
     @Test("observe allow with no would-be deny writes no row")

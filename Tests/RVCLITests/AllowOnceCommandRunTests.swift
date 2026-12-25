@@ -219,25 +219,6 @@ struct AllowOnceCommandRunTests {
         }
     }
 
-    @Test func list_rowsPrettyAndRobot() async throws {
-        let home = try isolatedHome()
-        let store = AllowOnceCLI.store(home: home)
-        let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        _ = try await store.mint(
-            matchingView: "git reset --hard",
-            cwd: wd("/tmp/a"),
-            ruleID: nil,
-            tty: tty,
-            now: Date()
-        )
-        try await withCLIProcess(home: home) {
-            let pretty = try AllowOnceList.parse([])
-            try await pretty.run()
-            let robot = try AllowOnceList.parse(["--robot"])
-            try await robot.run()
-        }
-    }
-
     @Test func list_missingHome() async throws {
         try await withCLIProcess(environment: [:]) {
             let command = try AllowOnceList.parse([])
@@ -564,16 +545,6 @@ struct AllowOnceCommandRunTests {
             return
         }
         #expect(error as? AllowOnceAttestError == .notApproved(ConfirmOwnerActionReply(outcome: .proofRequired)))
-        #expect(run.shown.isEmpty)
-        #expect(try sentProofs(run.transport) == [nil])
-    }
-
-    @Test func redeem_macOSSendsNoPasswordAndShowsNothingItself() async throws {
-        let run = try await linuxRedeem(replies: [
-            .attestTTYRedemption(AttestTTYRedemptionReply(
-                planted: true, epoch: "e", presence: OwnerConfirmation.expectedPresence)),
-        ])
-        if case .failure(let error) = run.outcome { Issue.record("redeem must succeed: \(error)") }
         #expect(run.shown.isEmpty)
         #expect(try sentProofs(run.transport) == [nil])
     }

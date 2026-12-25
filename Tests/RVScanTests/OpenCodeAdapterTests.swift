@@ -15,49 +15,11 @@ import RVDomain
     #expect(roots[0].path.hasSuffix("/.local/share/opencode"))
 }
 
-@Test func openCodeAdapter_extractsBashPartCommand() throws {
-    try withTempHome { homeURL in
-        let store = homeURL.appendingPathComponent(".local/share/opencode", isDirectory: true)
-        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
-        let dbURL = store.appendingPathComponent("opencode.db")
-        let partJSON = try String(contentsOf: fixtureURL("opencode/bash-part.json"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        try writeOpenCodeFixtureDatabase(at: dbURL, sessionID: "ses_fixture_1", partJSON: partJSON)
-
-        let adapter = OpenCodeStoreAdapter()
-        #expect(adapter.recognizes(fileURL: dbURL))
-        let data = try Data(contentsOf: dbURL)
-        let events = try adapter.extract(fileURL: dbURL, data: data)
-        #expect(events.map(\.command.rawValue) == ["git reset --hard"])
-        #expect(events.allSatisfy { $0.host == .opencode })
-        #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "ses_fixture_1") })
-        #expect(events.allSatisfy { $0.sourcePath == dbURL.path })
-    }
-}
-
 @Test func openCodeAdapter_recognizesOnlyDatabase() throws {
     let adapter = OpenCodeStoreAdapter()
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/x/opencode.db")))
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/x/chat_history.jsonl")) == false)
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/x/session.jsonl")) == false)
-}
-
-@Test func openCodeAdapter_hostFilterIgnoresPiFixture() throws {
-    let adapter = OpenCodeStoreAdapter()
-    let pi = try fixtureURL("pi/session.jsonl")
-    #expect(adapter.recognizes(fileURL: pi) == false)
-}
-
-@Test func openCodeAdapter_tempTreeOnly_notLiveHome() throws {
-    try withTempHome { homeURL in
-        let home = try #require(ScanHome(validating: homeURL.path))
-        let adapter = OpenCodeStoreAdapter()
-        let root = try #require(adapter.roots(home: home).first)
-        #expect(root.path.hasPrefix(FileManager.default.temporaryDirectory.path))
-        if let live = ProcessInfo.processInfo.environment["HOME"], live.isEmpty == false {
-            #expect(root.path.hasPrefix(live) == false)
-        }
-    }
 }
 
 @Test func openCodeAdapter_openOrPrepareFailureIsNotEmptySuccess() throws {
@@ -145,20 +107,6 @@ import RVDomain
         #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "ses_disk") })
         #expect(events.allSatisfy { $0.sourcePath == dbURL.path })
     }
-}
-
-@Test func dayOneAdapters_hostIDsAreDistinct() {
-    let hosts = [
-        PiStoreAdapter().host,
-        GrokStoreAdapter().host,
-        OpenCodeStoreAdapter().host,
-        OpenClawStoreAdapter().host,
-        HermesStoreAdapter().host,
-        CodexStoreAdapter().host,
-        CursorStoreAdapter().host,
-    ]
-    #expect(Set(hosts) == [.pi, .grok, .opencode, .openclaw, .hermes, .codex, .cursor])
-    #expect(hosts.contains(.claude) == false)
 }
 
 private enum OpenCodeFixtureError: Error {

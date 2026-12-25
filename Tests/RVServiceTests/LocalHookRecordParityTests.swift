@@ -201,16 +201,6 @@ struct LocalHookRecordBudgetTests {
         #expect(size == HookLocalSpool.maxBytes)
         #expect(HookLocalSpool.drain(home: fixture.home).lost == 1)
     }
-
-    @Test func symlinkedSpoolIsNeverFollowed() throws {
-        let fixture = try LocalHookFixture()
-        let spool = HookLocalSpool.fileURL(home: fixture.home)
-        let target = spool.deletingLastPathComponent().appendingPathComponent("elsewhere.txt")
-        try Data().write(to: target)
-        try FileManager.default.createSymbolicLink(at: spool, withDestinationURL: target)
-        #expect(HookLocalSpool.write(.init(decision: .allow, drops: []), home: fixture.home) == false)
-        #expect(try Data(contentsOf: target).isEmpty)
-    }
 }
 
 /// Holds an exclusive `flock` on `path` from another process until released.

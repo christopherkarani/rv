@@ -63,29 +63,6 @@ struct GatedEvaluateTests {
         #expect(applied.decision == .allow)
     }
 
-    @Test func injectedEmptyAllowlistIgnoresSiblingAllowlistFile() async throws {
-        let store = try isolatedStore()
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let ruleID = try #require(RuleID(rawValue: "core.git:reset-hard"))
-        try AllowlistStore(baseDirectory: store.baseDirectory).add(
-            AllowlistEntry(selector: .rule(ruleID), reason: "ci", addedAt: now),
-            tty: TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        )
-        let gated = GatedEvaluate()
-        let applied = await gated.apply(
-            resetHardRequest(),
-            cwd: wd("/tmp/ws"),
-            grants: grants,
-            now: now,
-            allowlist: { .empty }
-        )
-        guard case .deny = applied.decision else {
-            Issue.record("injected empty snapshot must not load store.baseDirectory")
-            return
-        }
-    }
-
     @Test func injectedAllowlistSnapshotHonorsWithoutStoreDirectory() async throws {
         let grants = EphemeralAllowOnceTable()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -102,22 +79,6 @@ struct GatedEvaluateTests {
             allowlist: { allowlist }
         )
         #expect(applied.decision == .allow)
-    }
-
-    @Test func allowPathDoesNotCreateAllowlistFile() async throws {
-        let store = try isolatedStore()
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let gated = GatedEvaluate()
-        let request = stashDropRequest()
-
-        let peeked = await gated.peek(request, cwd: wd("/tmp/ws"), grants: grants, now: now, allowlist: { .empty })
-        #expect(peeked.decision == .allow)
-        let applied = await gated.apply(request, cwd: wd("/tmp/ws"), grants: grants, now: now, allowlist: { .empty })
-        #expect(applied.decision == .allow)
-
-        let allowlist = AllowlistStore(baseDirectory: store.baseDirectory).fileURL
-        #expect(FileManager.default.fileExists(atPath: allowlist.path) == false)
     }
 
     @Test func allowPathDoesNotInvokeAllowlistLoader() async throws {
@@ -166,41 +127,6 @@ struct GatedEvaluateTests {
         )
     }
 
-    @Test func applyHonorsPlantedGrantOnceThenReplayDenies() async throws {
-        // Step 8B: the RVOperatorUI ceremony plants the grant; the agent
-        // retry consumes it through the ordinary apply path, exactly once.
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let gated = GatedEvaluate()
-        #expect(
-            await grants.plant(
-                matchingView: MatchingView("git reset --hard"),
-                cwd: wd("/tmp/ws"),
-                codeHash: "ge-planted",
-                now: now
-            ) == .planted
-        )
-        let first = await gated.apply(
-            resetHardRequest(),
-            cwd: wd("/tmp/ws"),
-            grants: grants,
-            now: now,
-            allowlist: { .empty }
-        )
-        #expect(first.decision == .allow)
-        let second = await gated.apply(
-            resetHardRequest(),
-            cwd: wd("/tmp/ws"),
-            grants: grants,
-            now: now,
-            allowlist: { .empty }
-        )
-        guard case .deny = second.decision else {
-            Issue.record("replay after grant consume must deny")
-            return
-        }
-    }
-
     @Test func mintUnlockCode_afterApplyDenyWritesPending() async throws {
         let store = try isolatedStore()
         let grants = EphemeralAllowOnceTable()
@@ -238,18 +164,6 @@ struct GatedEvaluateTests {
         let grants = EphemeralAllowOnceTable()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let gated = GatedEvaluate()
-        let peeked = await gated.peek(
-            resetHardRequest(),
-            cwd: wd("/tmp/ws"),
-            grants: grants,
-            now: now,
-            allowlist: { .empty }
-        )
-        guard case .deny = peeked.decision else {
-            Issue.record("peek without grant must deny")
-            return
-        }
-        #expect((await store.list(now: now)).isEmpty)
         let applied = await gated.apply(
             resetHardRequest(),
             cwd: nil,

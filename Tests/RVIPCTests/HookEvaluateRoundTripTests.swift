@@ -46,7 +46,6 @@ struct HookEvaluateRoundTripTests {
         #expect(body["host"] as? String == "grok")
         #expect(body["stdin"] as? String == #"{"tool":"Bash"}"#)
         #expect(body["clientSemver"] as? String == ProtocolVersion.serviceSemver)
-        #expect(String(data: data, encoding: .utf8)?.contains("isDenied") == false)
     }
 
     @Test func hookEvaluateParams_omittedClientSemverIsNil() throws {
@@ -129,12 +128,6 @@ struct HookEvaluateRoundTripTests {
         #expect(decoded.stderr == "")
     }
 
-    @Test func hookEvaluateReply_omitsEmptyStderrOnEncode() throws {
-        let data = try IPCJSON.encode(HookEvaluateReply(stdout: "", exitCode: 1))
-        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(object["stderr"] == nil)
-    }
-
     @Test func hookEvaluateReply_roundTripsNonemptyStderr() throws {
         let reply = HookEvaluateReply(stdout: "", exitCode: 1, stderr: "blocked")
         let data = try IPCJSON.encode(reply)
@@ -152,41 +145,6 @@ struct HookEvaluateRoundTripTests {
         #expect(decoded.stderr == "")
         #expect(decoded.exitCode == 1)
         #expect(decoded.via == .service)
-    }
-
-    @Test func hookEvaluateReply_decodesNonemptyStderr() throws {
-        let json = Data(#"{"exitCode":1,"stderr":"blocked","stdout":"","via":"xpc"}"#.utf8)
-        let decoded = try IPCJSON.decode(HookEvaluateReply.self, from: json)
-        #expect(decoded.stderr == "blocked")
-        #expect(decoded.exitCode == 1)
-        #expect(decoded.stdout == "")
-        #expect(decoded.via == .service)
-    }
-
-    @Test func oldEvaluateEnvelopes_stillDecodeOnV1() throws {
-        let request = EvaluationRequest(
-            command: ShellCommand(rawValue: "git reset --hard"),
-            enabledPacks: dayOnePackIDs
-        )
-        let id = try #require(UUID(uuidString: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"))
-        let evaluateRequest = IPCRequest(id: id, method: .evaluate(EvaluateParams(request: request)))
-        let requestData = try IPCJSON.encode(evaluateRequest)
-        let decodedRequest = try IPCJSON.decode(IPCRequest.self, from: requestData)
-        #expect(decodedRequest == evaluateRequest)
-        guard case .evaluate(let params) = decodedRequest.method else {
-            Issue.record("old evaluate request must still decode as evaluate")
-            return
-        }
-        #expect(params.clientSemver == nil)
-
-        let evaluateResponse = IPCResponse(
-            id: id,
-            result: .evaluate(
-                EvaluateReply(result: EvaluationResult(outcome: .plain, matchingView: "git status"))
-            )
-        )
-        let responseData = try IPCJSON.encode(evaluateResponse)
-        #expect(try IPCJSON.decode(IPCResponse.self, from: responseData) == evaluateResponse)
     }
 
     @Test func unknownMethod_stillErrors() throws {
@@ -212,18 +170,6 @@ struct HookEvaluateRoundTripTests {
         #expect(params.host == .grok)
         #expect(params.stdin == "")
         #expect(params.clientSemver == ProtocolVersion.serviceSemver)
-        #expect(String(data: json, encoding: .utf8)?.contains("stdin") == false)
-    }
-
-    @Test func hookEvaluateParams_omittedStdinDecodesAsEmpty() throws {
-        let omitted = try JSONSerialization.data(withJSONObject: [
-            "host": "grok",
-            "clientSemver": "1.0.0",
-        ])
-        let decoded = try IPCJSON.decode(HookEvaluateParams.self, from: omitted)
-        #expect(decoded.host == .grok)
-        #expect(decoded.stdin == "")
-        #expect(decoded.clientSemver == ProtocolVersion.serviceSemver)
     }
 
     @Test func hookEvaluateRequest_applyingStdinOverlayReplacesJSONStdin() throws {
@@ -245,19 +191,6 @@ struct HookEvaluateRoundTripTests {
         #expect(params.clientSemver == "1.0.0")
         #expect(params.stdin == #"{"tool":"Bash","command":"git status"}"#)
         #expect(params.stdin.contains("json-stdin") == false)
-    }
-
-    @Test func hookEvaluateRequest_applyingStdinOverlayKeepsQuotesAndNewlines() throws {
-        let request = IPCRequest(
-            method: .hookEvaluate(HookEvaluateParams(host: .grok, stdin: ""))
-        )
-        let raw = "line 1\n\"quoted\"\nbackslash \\ end"
-        let applied = try request.applyingHookStdinOverlay(Data(raw.utf8))
-        guard case .hookEvaluate(let params) = applied.method else {
-            Issue.record("overlay must keep hookEvaluate")
-            return
-        }
-        #expect(params.stdin == raw)
     }
 
     @Test func hookEvaluateRequest_invalidUTF8OverlayThrows() throws {

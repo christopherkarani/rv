@@ -9,13 +9,6 @@ import RVEngine
 /// Run: `tools/gate.sh --quiet RVCorpusTests --filter PinOverblockStress`
 @Suite("Pin over-block stress")
 struct PinOverblockStressTests {
-    static let residualRVRR02: [String] = [
-        "# git reset --hard",
-        "echo git reset --hard",
-        ": git reset --hard",
-        "true git reset --hard",
-    ]
-
     @Test func pinEvaluate_overblockCorpus_doesNotDeny() throws {
         let harness = try StressHarness.dayOne()
         for row in try loadStressCorpus("pin-overblock-stress.json") {
@@ -107,14 +100,5 @@ struct PinOverblockStressTests {
             return
         }
         #expect(deny.ruleID.rawValue == "core.git:reset-hard")
-    }
-
-    @Test func residualRVRR02_isDocumentedNotThisNet() throws {
-        let ids = Set(try loadStressCorpus("pin-overblock-stress.json").map(\.id))
-        for command in Self.residualRVRR02 {
-            #expect(ids.contains(where: { $0.contains("rr-02") }) == false)
-            _ = command
-        }
-        #expect(Self.residualRVRR02.contains("# git reset --hard"))
     }
 }

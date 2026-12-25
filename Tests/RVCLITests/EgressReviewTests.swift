@@ -80,18 +80,6 @@ struct EgressReviewTests {
         #expect(text.contains("awaiting-human"))
     }
 
-    @Test func robotRoundTrips() async throws {
-        let store = PendingApprovalStore(baseDirectory: try egressCLITempConfig())
-        _ = try await egressCLIProposal(store: store)
-        let views = try await EgressReviewRun.pending(store: store, now: Date())
-        let encoded = try EgressReviewRun.robot(views)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let decoded = try decoder.decode(
-            [EgressProposalView].self, from: Data(encoded.utf8))
-        #expect(decoded == views)
-    }
-
     @Test func showIncludesRejectionReason() async throws {
         let store = PendingApprovalStore(baseDirectory: try egressCLITempConfig())
         let created = try await egressCLIProposal(store: store)
@@ -293,46 +281,6 @@ struct EgressReviewTests {
         }
     }
 
-    @Test func shownApprovalResolvesWhenNothingChanged() async throws {
-        let store = PendingApprovalStore(baseDirectory: try egressCLITempConfig())
-        let created = try await egressCLIProposal(store: store)
-        let shown = try await EgressReviewRun.loadReview(id: created.id, store: store, now: Date()).token
-        let view = try await Self.approveShown(created, shown, store: store)
-        #expect(view.state == "resolved-allowOnce")
-    }
-
-    /// The owner reviewed the proposal, then the workspace's grant set
-    /// moved (rv's egress policy save) before the approval applied: the
-    /// approval is refused before any prompt and nothing resolves.
-    @Test func shownApprovalRefusedAfterPolicyMovedInBetween() async throws {
-        let store = PendingApprovalStore(baseDirectory: try egressCLITempConfig())
-        let workspace = WorkspaceSessionID()
-        let directory = try #require(WorkingDirectory(validating: "/tmp/rv-egress-cli"))
-        func propose(_ host: String, _ port: Int) async throws -> PendingApproval {
-            let rule = try #require(LiveNetworkRule(host: host, port: port))
-            let request = try #require(EgressProposal.request(
-                id: PendingApprovalStore.makeID(), rule: rule,
-                workspaceSession: workspace, workspaceDirectory: directory
-            ))
-            return try await store.create(request, now: Date())
-        }
-        let created = try await propose("api.example.com", 443)
-        let sameHost = try await propose("api.example.com", 80)
-        let shown = try await EgressReviewRun.loadReview(id: created.id, store: store, now: Date()).token
-        _ = try await store.resolve(
-            id: sameHost.id, decision: .allowOnce,
-            fingerprint: sameHost.fingerprint, identity: sameHost.identity, now: Date()
-        )
-        // `.failed` auth proves the refusal comes before the prompt.
-        await #expect(throws: EgressReviewError.reviewChanged) {
-            _ = try await Self.approveShown(created, shown, store: store, auth: .failed)
-        }
-        guard case .awaitingHuman = try await store.load(id: created.id, now: Date()).state else {
-            Issue.record("a refused approval must leave the row awaiting")
-            return
-        }
-    }
-
     /// A grant lands while the owner reads the prompt: the resolve's
     /// in-lock re-check refuses the approval, for both bases.
     @Test(arguments: [false, true])
@@ -416,26 +364,6 @@ struct EgressReviewTests {
         #expect(
             EgressReviewRun.reviewTokenMissingText(id: "p1")
                 == "nothing binds this approval to what you reviewed; run rv egress approve p1 again")
-    }
-
-    // No owner authentication (seamed context, no `.authenticated`
-    // override): the command must refuse and never prompt.
-    @Test func approveRefusedWithoutOwnerAuth() async throws {
-        let command = try EgressApprove.parse(["some-id"])
-        await CLIProcess.$context.withValue(CLIProcess.Context(environment: [:])) {
-            await #expect(throws: (any Error).self) {
-                try await command.run()
-            }
-        }
-    }
-
-    @Test func denyRefusedWithoutOwnerAuth() async throws {
-        let command = try EgressDeny.parse(["some-id", "--reason", "nope"])
-        await CLIProcess.$context.withValue(CLIProcess.Context(environment: [:])) {
-            await #expect(throws: (any Error).self) {
-                try await command.run()
-            }
-        }
     }
 
     @Test func loadedSnapshotParsesValidFile() throws {

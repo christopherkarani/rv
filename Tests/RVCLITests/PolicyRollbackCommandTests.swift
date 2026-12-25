@@ -491,12 +491,6 @@ struct PolicyRollbackCommandTests {
         }
     }
 
-    @Test func showRevisionFailuresDoNotClaimAWrite() {
-        let line = PolicyRollbackRun.failure(
-            TypedRuleStoreError.logMissing, revision: 1, repo: false, command: "policy show")
-        #expect(line.hasPrefix("✕ The policy revision log is missing.\n"))
-    }
-
     @Test func showRevisionPrintsThatRevisionsTOML() async throws {
         try await withRollbackFixture { fixture in
             try fixture.saveMachine([denyPush])
@@ -544,8 +538,6 @@ private let askReset = PolicyDocumentRule(
     verdict: .ask,
     predicate: .gitReset(mode: nil)
 )
-
-
 
 /// Owner-check summaries the injected confirm step saw.
 private final class SummaryRecorder {

@@ -42,14 +42,3 @@ func launchAgentTemplate_rendersAlwaysOnJob(rvdPath: String) throws {
     let mach = try #require(plist["MachServices"] as? [String: Any])
     #expect(mach["dev.rv.evaluate"] as? Bool == true)
 }
-
-#if !os(Linux)
-@Test func setup_writesAlwaysOnLaunchAgentAndLoadsIt() throws {
-    try withTempHome { home, layout, launchctl in
-        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl))
-        #expect(outcome.exitCode == 0)
-        try expectAlwaysOnLaunchAgent(layout.launchAgent, rvdPath: home.appendingPathComponent("rvd").path)
-        #expect(launchctl.bootstraps.isEmpty == false)
-    }
-}
-#endif

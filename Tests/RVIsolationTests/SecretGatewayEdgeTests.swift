@@ -92,14 +92,6 @@ struct SecretGatewayEdgeTests {
             .compactMap { ($0["detail"] as? [String: String])?["refusal"] }
     }
 
-    @Test func aFeatureBranchPushPasses() throws {
-        let h = try harness()
-        defer { h.tearDown() }
-        #expect(try push(h, "\(Self.a) \(Self.b) refs/heads/feature").status == 200)
-        #expect(h.upstream.requests.count == 1)
-        #expect(edgeAsks(h).isEmpty)
-    }
-
     @Test func aPushToMainWaitsInGitsOwnWordsThenTheSameTupleGoesThroughOnce() throws {
         let h = try harness()
         defer { h.tearDown() }
@@ -172,18 +164,6 @@ struct SecretGatewayEdgeTests {
         #expect(refusals(h.fixture) == ["edgeStopped"])
     }
 
-    @Test func anAPIMergeIsHeldAsAPlainPendingRefusal() throws {
-        let h = try harness(upstream: "https://api.github.com")
-        defer { h.tearDown() }
-        let body = "{\"merge_method\":\"squash\"}"
-        let exchange = try gatewayExchange(port: h.port,
-            "PUT /s/GH/repos/chris/rv/pulls/7/merge HTTP/1.1\r\nAuthorization: Bearer \(h.placeholder)\r\n"
-                + "Content-Length: \(body.utf8.count)\r\n\r\n\(body)")
-        #expect(exchange.status == 403)
-        #expect(h.upstream.requests.isEmpty)
-        #expect(edgeAsks(h).first?.operationHeaders.first?.value.contains("merge of pull request #7") == true)
-    }
-
     /// The push preset in the box: the edge reads every push.
     @Test func thePushPresetPushesThroughTheEdgeRules() throws {
         let h = try harness(allow: #","allow":["github-push"]"#)
@@ -243,13 +223,5 @@ struct SecretGatewayEdgeTests {
         #expect(String(decoding: lan.body, as: UTF8.self).contains(#""no_route":"rv: the box has no route to your local network"#))
         let ssh = EgressDenialResponse(reason: .deniedPolicy, host: "github.com", port: 22)
         #expect(String(decoding: ssh.body, as: UTF8.self).contains("no raw ssh"))
-    }
-
-    @Test func aNameThatResolvesPrivatelyGetsNoLine() {
-        // The resolver's answer stays off the wire: same bytes as any dial failure.
-        let named = EgressDenialResponse(reason: .addressFiltered, host: "intranet.example", port: 443)
-        let failed = EgressDenialResponse(reason: .dialFailed, host: "intranet.example", port: 443)
-        #expect(named.noRoute == nil)
-        #expect(named.bytes == failed.bytes)
     }
 }

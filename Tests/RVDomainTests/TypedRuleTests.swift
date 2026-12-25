@@ -4,21 +4,6 @@ import RVDomain
 
 @Suite("TypedRule")
 struct TypedRuleTests {
-    @Test(arguments: [
-        TypedRuleVerdict.allow,
-        .ask,
-        .deny,
-    ], [
-        TypedRuleOrigin.builtin,
-        .machine,
-        .repo,
-    ])
-    func codableRoundTrip(verdict: TypedRuleVerdict, origin: TypedRuleOrigin) throws {
-        let rule = sampleRule(verdict: verdict, origin: origin)
-        let data = try JSONEncoder().encode(rule)
-        #expect(try JSONDecoder().decode(TypedRule.self, from: data) == rule)
-    }
-
     @Test func decodesFromClosedFormLiteral() throws {
         let json = Data(
             #"{"id":"core.git:force-push-main","origin":"machine","predicate":{"gitPush":{"branch":"main","force":"force"}},"verdict":"deny"}"#
@@ -49,13 +34,6 @@ struct TypedRuleTests {
         #expect(throws: DecodingError.self) {
             _ = try JSONDecoder().decode(TypedRule.self, from: Data(json.utf8))
         }
-    }
-
-    @Test func encodedForm_omitsEnglish() throws {
-        let data = try JSONEncoder().encode(sampleRule())
-        let json = try #require(String(data: data, encoding: .utf8))
-        #expect(json.contains("english") == false)
-        #expect(json.contains("supportingCommand") == false)
     }
 
     @Test func englishKey_isNotPartOfTheForm() throws {

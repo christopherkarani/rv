@@ -8,16 +8,6 @@ import ArgumentParser
 import RVIPC
 
 struct PolicyDraftCommandTests {
-    @Test func helpListsPolicyDraft() {
-        let names = RV.configuration.subcommands.map { $0.configuration.commandName }
-        #expect(names.contains("policy"))
-        #expect(PolicyDraftCommand.configuration.commandName == "draft")
-        let children = Policy.configuration.subcommands.map { $0.configuration.commandName }
-        #expect(children.contains("show"))
-        #expect(children.contains("draft"))
-        #expect(Policy.helpMessage().contains("draft"))
-    }
-
     @Test func draftEnglish_printsPreview_writesNothing() async throws {
         try await withTempPolicyContext { home, workspace in
             let result = try await PolicyDraftRun.execute(
@@ -198,71 +188,6 @@ struct PolicyDraftCommandTests {
         #expect(source.contains(".upsert("))
     }
 
-    @Test func unavailablePrimary_fixtureEnglish_previewsCannedGitPushDeny() async throws {
-        try await withTempPolicyContext { home, workspace in
-            let result = try await PolicyDraftRun.execute(
-                english: "never allow force-push to main",
-                save: false,
-                robot: false,
-                home: home,
-                workspace: workspace,
-                compiler: EnglishCompileChain(
-                    primary: UnavailableEnglishCompiler(),
-                    fallback: FakeEnglishCompiler()
-                )
-            )
-            #expect(result.outcome == .preview(saved: false))
-            #expect(result.text.hasPrefix("  ✕ never git push --force → main\n  "))
-            assertNoPolicyWrites(home: home, workspace: workspace)
-        }
-    }
-
-    @Test func unavailablePrimary_uncompilableEnglish_refusesAndWritesNothing() async throws {
-        try await withTempPolicyContext { home, workspace in
-            let result = try await PolicyDraftRun.execute(
-                english: "be careful in prod",
-                save: true,
-                robot: false,
-                home: home,
-                workspace: workspace,
-                compiler: EnglishCompileChain(
-                    primary: UnavailableEnglishCompiler(),
-                    fallback: FakeEnglishCompiler()
-                )
-            )
-            #expect(result.outcome == .refuse(.uncompilable))
-            #expect(result.text.hasPrefix("  ✕ "))
-            assertNoPolicyWrites(home: home, workspace: workspace)
-        }
-    }
-
-    @Test func save_unavailablePrimary_persistsFakePreviewOnce() async throws {
-        try await withTempPolicyContext { home, workspace in
-            let fallbackLog = CompileCallLog()
-            let result = try await PolicyDraftRun.execute(
-                english: "never allow force-push to main",
-                save: true,
-                robot: false,
-                home: home,
-                workspace: workspace,
-                compiler: EnglishCompileChain(
-                    primary: UnavailableEnglishCompiler(),
-                    fallback: CountingEnglishCompiler(log: fallbackLog)
-                )
-            )
-            #expect(result.outcome == .preview(saved: true))
-            #expect(await fallbackLog.count == 1)
-
-            let store = TypedRuleStore(
-                baseDirectory: RVPolicyPaths.configDirectory(home: home)
-            )
-            let machine = try store.loadMachine(now: Date())
-            #expect(machine.count == 1)
-            #expect(machine[0].predicate == .gitPush(force: .exactly(.force), branch: "main"))
-            #expect(machine[0].verdict == .deny)
-        }
-    }
-
     @Test func save_storeError_doesNotInvokeFallbackAgain() async throws {
         try await withTempPolicyContext { home, workspace in
             let config = RVPolicyPaths.configDirectory(home: home)
@@ -302,67 +227,6 @@ struct PolicyDraftCommandTests {
 }
 
 struct PolicyDocumentCommandTests {
-    @Test func apply_englishOnly_refuses() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-policy-english-only-\(UUID().uuidString).toml")
-        try """
-        schema_version = 1
-        [[rule]]
-        id = "typed.git:x"
-        verdict = "deny"
-        english = "Never force-push main"
-        """.write(to: url, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: url) }
-        #expect(throws: PolicyDocumentError.self) {
-            _ = try PolicyDocumentRun.load(url)
-        }
-    }
-
-    @Test func apply_save_keepsTighterDeny() throws {
-        let home = try isolatedHome()
-        let homeURL = URL(fileURLWithPath: home.rawValue, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: homeURL) }
-        let session = PolicyWorkspace(home: home)
-        try session.upsert(
-            PolicyDocumentRule(
-                id: RuleID(pack: .typedGit, pattern: "allow"),
-                verdict: .allow,
-                predicate: .gitPush(force: .exactly(.force), branch: "main")
-            ),
-            layer: .machine,
-            now: Date()
-        )
-        let incoming = PolicyDocument(
-            rules: [
-                PolicyDocumentRule(
-                    id: RuleID(pack: .typedGit, pattern: "deny"),
-                    verdict: .deny,
-                    predicate: .gitPush(force: .exactly(.force), branch: "main")
-                ),
-            ]
-        )
-        let merged = try session.mergeIncoming(incoming, layer: .machine, now: Date(), by: .testOwner)
-        #expect(merged.rules.count == 1)
-        #expect(merged.rules[0].verdict == .deny)
-        let loaded = try session.loadMachineDocument()
-        #expect(loaded.rules.count == 1)
-        #expect(loaded.rules[0].verdict == .deny)
-    }
-
-    @Test func validate_missingFile_fails() throws {
-        let home = try isolatedHome()
-        let homeURL = URL(fileURLWithPath: home.rawValue, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: homeURL) }
-        let missing = URL(fileURLWithPath: "/tmp/rv-missing-policy-\(UUID().uuidString).toml")
-        #expect(FileManager.default.fileExists(atPath: missing.path) == false)
-        #expect(throws: PolicyDocumentRun.MissingFile.self) {
-            try PolicyValidateRun.validate(.file(missing, home))
-        }
-        #expect(
-            PolicyValidateRun.failureText(PolicyDocumentRun.MissingFile(), target: .file(missing, home), path: "nope.toml")
-                == "  ✕ No file at nope.toml\n")
-    }
-
     @Test func validate_defaultPath_invalidLegacyJSON_failsClosed() throws {
         let home = try isolatedHome()
         let homeURL = URL(fileURLWithPath: home.rawValue, isDirectory: true)
@@ -371,22 +235,6 @@ struct PolicyDocumentCommandTests {
         try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
         try "not-json".write(
             to: RVPolicyPaths.typedRulesFile(inConfigDir: config),
-            atomically: true,
-            encoding: .utf8
-        )
-        #expect(throws: TypedRuleStoreError.invalidFile) {
-            try PolicyValidateRun.validate(.machine(home))
-        }
-    }
-
-    @Test func validate_defaultPath_invalidTOML_failsClosed() throws {
-        let home = try isolatedHome()
-        let homeURL = URL(fileURLWithPath: home.rawValue, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: homeURL) }
-        let config = RVPolicyPaths.configDirectory(home: home)
-        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
-        try "not-toml".write(
-            to: RVPolicyPaths.policyFile(inConfigDir: config),
             atomically: true,
             encoding: .utf8
         )

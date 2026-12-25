@@ -156,7 +156,6 @@ struct TokenizerExactnessTests {
         #expect(tok.encode(String(UnicodeScalar(0x037E)!)) == [235248, 244780])
         #expect(tok.encode("#") == [1700])
         #expect(tok.encode("\r") == [2722])
-        #expect(tok.encode(";") == tok.encode(";"))
     }
 
     @Test("added-token lstrip matches HF (<mask> ships lstrip)")

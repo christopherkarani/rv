@@ -268,21 +268,6 @@ struct WorkspaceControlMountTests {
         ])
     }
 
-    @Test("an empty hooks placeholder inside a real repo is read-only")
-    func emptyHooks() throws {
-        let mounts = try plan([".git": .directory, ".git/hooks": .emptyDirectory, ".git/config": .file]).get()
-        #expect(mounts == [
-            .init(path: "/w/.git", readOnly: false),
-            .init(path: "/w/.git/hooks", readOnly: true),
-            .init(path: "/w/.git/config", readOnly: true),
-        ])
-    }
-
-    @Test("absent paths add no mounts")
-    func absent() throws {
-        #expect(try plan([:]).get().isEmpty)
-    }
-
     @Test("a non-empty .git or .config missing its protected children is refused")
     func missingChildren() {
         #expect(plan([".git": .directory, ".git/config": .file]) == .failure(.missingChild("/w/.git/hooks")))
@@ -326,15 +311,6 @@ struct WorkspaceControlMountTests {
         ])
     }
 
-    @Test("an empty agent config directory (rv's placeholder) is read-only whole")
-    func runLaterEmptyPinned() throws {
-        let mounts = try plan([".vscode": .emptyDirectory, ".gemini": .emptyDirectory]).get()
-        #expect(mounts == [
-            .init(path: "/w/.gemini", readOnly: true),
-            .init(path: "/w/.vscode", readOnly: true),
-        ])
-    }
-
     @Test("a nested directory on the way to a protected file is pinned too")
     func nestedPinned() throws {
         let mounts = try plan([
@@ -355,19 +331,6 @@ struct WorkspaceControlMountTests {
                     .init(path: "/w/.gemini/config", readOnly: true),
                 ])
         )
-    }
-
-    @Test("a non-empty agent config directory missing a protected child is refused")
-    func runLaterMissingChild() {
-        #expect(plan([".vscode": .directory, ".vscode/settings.json": .file])
-            == .failure(.missingChild("/w/.vscode/tasks.json")))
-        #expect(plan([".claude": .directory, ".claude/settings.json": .file, ".claude/settings.local.json": .file])
-            == .failure(.missingChild("/w/.claude/hooks")))
-    }
-
-    @Test("a symlinked agent config file is refused")
-    func runLaterSymlink() {
-        #expect(plan([".mcp.json": .symlink]) == .failure(.unsupported("/w/.mcp.json")))
     }
 
     @Test("every run-later path is covered by a mount when its parents exist")

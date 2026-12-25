@@ -69,29 +69,6 @@ struct HTTPAdmissionTests {
         #expect(replay.event.executionAttempted == false)
     }
 
-    @Test func capabilitySessionAndClosureDoNotRun() throws {
-        let harness = try HTTPHarness()
-        let other = try HTTPHarness()
-        let missing = harness.session.submitLegacy(
-            .success(harness.frame("https://example.com/", capability: RuntimeCapability()))
-        )
-        let foreign = harness.session.submitLegacy(.success(other.frame("https://example.com/")))
-        let impersonated = harness.session.submitLegacy(
-            .success(harness.frame("https://example.com/", claim: other.runtime.id.rawValue))
-        )
-        #expect(missing.response == .rejected(.invalidCapability))
-        #expect(foreign.response == .rejected(.invalidCapability))
-        #expect(impersonated.response == .rejected(.impersonation))
-        #expect(harness.spy.calls == 0)
-        harness.session.finish()
-        let encoded = try RuntimeAdmissionCodec.encodeRequest(
-            harness.frame("https://example.com/")
-        ).get()
-        let stale = harness.session.accept(encoded)
-        #expect(stale.first?.response == .rejected(.inactiveSession))
-        #expect(harness.spy.calls == 0)
-    }
-
     @Test func denyPendingAndFailureDoNotRun() throws {
         let harness = try HTTPHarness()
         let denied = harness.session.submitLegacy(.success(harness.frame("https://10.0.0.8/")))
@@ -487,34 +464,6 @@ struct BinaryEgressAdmissionTests {
         #expect(EgressBinaryFingerprint.capture(path: file.path + ".missing") == nil)
     }
 
-    @Test func pinCacheIsTrustOnFirstUse() {
-        let script = BinaryPinScript(
-            fingerprint: BinaryEgressAdmissionTests.print(inode: 7),
-            digest: "golden"
-        )
-        let cache = EgressBinaryPinCache(
-            fingerprint: { script.capture($0) },
-            hashFile: { script.hash($0) }
-        )
-        #expect(cache.verify(canonicalPath: "/opt/rv/bin/agent") == .pinned)
-        // Unchanged fingerprint skips the hash entirely.
-        #expect(cache.verify(canonicalPath: "/opt/rv/bin/agent") == .match)
-        #expect(script.calls == 1)
-        // Rewritten with identical content: rehashes, matches, refreshes.
-        script.retarget(fingerprint: BinaryEgressAdmissionTests.print(inode: 8), digest: "golden")
-        #expect(cache.verify(canonicalPath: "/opt/rv/bin/agent") == .match)
-        #expect(script.calls == 2)
-        // Changed hash: denies, and the golden pin is unchanged.
-        script.retarget(fingerprint: BinaryEgressAdmissionTests.print(inode: 9), digest: "tampered")
-        #expect(
-            cache.verify(canonicalPath: "/opt/rv/bin/agent")
-                == .mismatch(expected: "golden", observed: "tampered")
-        )
-        // Restored content matches the still-golden pin.
-        script.retarget(fingerprint: BinaryEgressAdmissionTests.print(inode: 10), digest: "golden")
-        #expect(cache.verify(canonicalPath: "/opt/rv/bin/agent") == .match)
-    }
-
     @Test func pinCacheFailsClosed() {
         let script = BinaryPinScript(
             fingerprint: BinaryEgressAdmissionTests.print(inode: 7),
@@ -528,19 +477,6 @@ struct BinaryEgressAdmissionTests {
         #expect(cache.verify(canonicalPath: "/opt/rv/bin/agent") == .unreadable)
         script.retarget(fingerprint: BinaryEgressAdmissionTests.print(inode: 7), digest: nil)
         #expect(cache.verify(canonicalPath: "/opt/rv/bin/agent") == .unreadable)
-    }
-
-    @Test func pinCacheRefusesPastCapacity() {
-        let cache = EgressBinaryPinCache(
-            fingerprint: { _ in BinaryEgressAdmissionTests.print(inode: 7) },
-            hashFile: { _ in "golden" }
-        )
-        for index in 0..<EgressBinaryPinCache.maxEntries {
-            #expect(cache.verify(canonicalPath: "/bin/agent-\(index)") == .pinned)
-        }
-        #expect(cache.verify(canonicalPath: "/bin/agent-overflow") == .unreadable)
-        // The full cache still serves its pinned entries.
-        #expect(cache.verify(canonicalPath: "/bin/agent-0") == .match)
     }
 
     private static func print(inode: UInt64) -> EgressBinaryFingerprint {

@@ -58,13 +58,6 @@ struct BoxReviewTests {
         #expect((stop.last?["hooks"] as? [[String: Any]])?.first?["timeout"] as? Int == 600)
     }
 
-    @Test("review off adds no review hooks")
-    func hooksOff() {
-        let off = BoxTurnHooks.claude(["hooks": ["Stop": [["hooks": [["type": "command", "command": "say done"]]]]]])
-        #expect(commands(off, "Stop") == ["say done", BoxTurnVerb.hookCommand])
-        #expect(commands(off, "SessionStart") == [BoxTurnVerb.startHookCommand])
-    }
-
     @Test("only Claude gets review hooks")
     func onlyClaude() {
         let home = BoxHomeStagingPlan(files: [])

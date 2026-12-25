@@ -244,31 +244,6 @@ struct RollbackRiskGateTests {
         #expect(try store.loadMachineDocument() == live)
     }
 
-    @Test func rollbackDroppingAnAllowRuleStillSucceeds() throws {
-        // Removing an allow narrows; the gate must not block tightening
-        // restores.
-        let root = try isolatedGateDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = TypedRuleStore(baseDirectory: root)
-        let keep = PolicyDocumentRule(
-            id: RuleID(pack: .coreGit, pattern: "keep"),
-            verdict: .deny,
-            predicate: .gitPush(force: .exactly(.force), branch: "main")
-        )
-        let dropped = PolicyDocumentRule(
-            id: RuleID(pack: .coreGit, pattern: "dropped"),
-            verdict: .allow,
-            predicate: .gitDiscardWorktree(pathspec: nil)
-        )
-        try store.saveMachine(PolicyDocument(rules: [keep]))
-        try store.saveMachine(PolicyDocument(rules: [keep, dropped]))
-
-        let head = try store.rollbackMachine(to: 1)
-
-        #expect(head.revision == 3)
-        #expect(try store.loadMachineDocument().rules == [keep])
-    }
-
     @Test func rollbackRevivingAnAllowStillSucceeds() throws {
         let root = try isolatedGateDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

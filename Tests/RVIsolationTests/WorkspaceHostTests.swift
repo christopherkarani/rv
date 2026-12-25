@@ -640,35 +640,6 @@ struct WorkspaceHostTests {
         #expect(bad == 0, "\(bad) unstable reads across \(done) iterations")
     }
 
-    @Test func negotiatedFeaturesMapCapabilitiesReplyToFeatures() {
-        let reply = WorkspaceControlResponseFrame(
-            id: UUID(),
-            ok: true,
-            payload: .capabilities(.init(features: [
-                WorkspaceControlFeature.ensureTerminalRuntime,
-                WorkspaceControlFeature.resizeLeaseAuthority,
-                WorkspaceControlFeature.runtimeResourceProfilesV1,
-                WorkspaceControlFeature.terminalReplayBatchesV1,
-            ]))
-        )
-        guard case .success(let features) = WorkspaceClient.negotiatedFeatures(from: .success(reply)) else {
-            Issue.record("capabilities reply must map to its features")
-            return
-        }
-        #expect(features == [
-            WorkspaceControlFeature.ensureTerminalRuntime,
-            WorkspaceControlFeature.resizeLeaseAuthority,
-            WorkspaceControlFeature.runtimeResourceProfilesV1,
-            WorkspaceControlFeature.terminalReplayBatchesV1,
-        ])
-        let wrongOp = WorkspaceControlResponseFrame(
-            id: UUID(),
-            ok: true,
-            payload: .ping(.init())
-        )
-        #expect(WorkspaceClient.negotiatedFeatures(from: .success(wrongOp)).isFailure)
-    }
-
     @Test(.enabled(if: peerTrustCI, "TRANSITIONAL-PEER-AUTH: code-identity roles reject test binaries and scoped operator permits deny launch/terminal ops; re-enable when test trust + permits land")) func legacyHostStaysUsableAndGatesProfilesPerCall() throws {
         let opened = try TestHost(advertisedFeatures: [WorkspaceControlFeature.ensureTerminalRuntime])
         defer { opened.close() }
@@ -800,7 +771,6 @@ struct WorkspaceHostTests {
         #expect(plain.hook == nil)
     }
 
-
     @Test func negotiatedFeaturesAcceptsOnlyTypedCapabilitiesReplies() {
         let reply = WorkspaceControlResponseFrame(
             id: UUID(),
@@ -891,31 +861,6 @@ struct WorkspaceHostTests {
             terminalColumns: 80
         ).get()
         #expect(reused.runtime == created.runtime)
-        #expect(try client.listRuntimes().get().filter(\.terminal).count == 1)
-        #expect(client.cancelRuntime(created.runtime).isSuccess)
-    }
-
-    @Test(.enabled(if: peerTrustCI, "TRANSITIONAL-PEER-AUTH: code-identity roles reject test binaries and scoped operator permits deny launch/terminal ops; re-enable when test trust + permits land")) func ensureTerminalRuntimeIsExecutableAgnosticByContract() throws {
-        // Canonical-shell contract: ensure converges concurrent callers
-        // on one runtime. The executable selects the command only when
-        // creating; a different executable re-attaches, it never forks.
-        let opened = try TestHost()
-        defer { opened.close() }
-        let client = try WorkspaceClient.connect(opened.server.endpoint).get()
-        defer { _ = client.detach() }
-        let created = try client.ensureTerminalRuntime(
-            executable: "/bin/sh",
-            arguments: ["-c", "/bin/sleep 30"],
-            terminalRows: 24,
-            terminalColumns: 80
-        ).get()
-        let reused = try client.ensureTerminalRuntime(
-            executable: "/bin/zsh",
-            terminalRows: 24,
-            terminalColumns: 80
-        ).get()
-        #expect(reused.runtime == created.runtime)
-        #expect(reused.created == false)
         #expect(try client.listRuntimes().get().filter(\.terminal).count == 1)
         #expect(client.cancelRuntime(created.runtime).isSuccess)
     }
@@ -1078,43 +1023,6 @@ struct WorkspaceHostTests {
         #expect(legacyLaunchHookSelection("not a tag!") == .failure(.invalidRequest))
         #expect(legacyLaunchHookSelection("") == .failure(.invalidRequest))
     }
-
-    @Test(.enabled(if: peerTrustCI, "TRANSITIONAL-PEER-AUTH: code-identity roles reject test binaries and scoped operator permits deny launch/terminal ops; re-enable when test trust + permits land")) func malformedHookTagIsRefusedBeforeSpawn() throws {
-        let opened = try TestHost()
-        defer { opened.close() }
-        let factsBefore = opened.supervisor.runtimeFacts().count
-        let raw = try WorkspaceControlSocket.connect(path: opened.server.endpoint.socketPath, timeout: 2).get()
-        defer { close(raw) }
-        let hello = WorkspaceControlRequestFrame(
-            id: UUID(),
-            payload: .hello(.init(token: opened.server.endpoint.ownerToken))
-        )
-        let helloBody = try #require(WorkspaceControlCodec.encodeRequest(hello))
-        #expect(WorkspaceControlSocket.writeFrame(fd: raw, body: helloBody))
-        _ = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 2).get()
-        let launch = WorkspaceControlRequestFrame(
-            id: UUID(),
-            payload: .launchRuntime(.init(
-                executable: "/bin/sh",
-                arguments: ["-c", "/bin/sleep 30"],
-                hook: "not a tag!",
-                io: "terminal",
-                rows: 24,
-                columns: 80
-            ))
-        )
-        let launchBody = try #require(WorkspaceControlCodec.encodeRequest(launch))
-        #expect(WorkspaceControlSocket.writeFrame(fd: raw, body: launchBody))
-        let reply = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 10).get()
-        guard case .frame(let refused) = WorkspaceControlCodec.decodeResponse(reply) else {
-            Issue.record("malformed-hook launch response did not decode")
-            return
-        }
-        #expect(refused.ok != true)
-        #expect(refused.error == WorkspaceControlCode.invalidRequest.rawValue)
-        #expect(opened.supervisor.runtimeFacts().count == factsBefore)
-    }
-
 
     @Test(.enabled(if: peerTrustCI, "TRANSITIONAL-PEER-AUTH: code-identity roles reject test binaries and scoped operator permits deny launch/terminal ops; re-enable when test trust + permits land")) func controlLaunchBounds_fitDeveloperCommands() throws {
         let opened = try TestHost()

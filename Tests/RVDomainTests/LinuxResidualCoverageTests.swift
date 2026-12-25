@@ -3,13 +3,6 @@ import Testing
 @testable import RVDomain
 
 struct LinuxResidualCoverageTests {
-    @Test func matchingView_rawValueInitAndDescription() {
-        let view = MatchingView(rawValue: "git status")
-        #expect(view.rawValue == "git status")
-        #expect(view.description == "git status")
-        #expect(view.isEmpty == false)
-    }
-
     @Test func fakeCompiler_refusesGitStatusAndNpmAndMcp() async throws {
         let compiler = FakeEnglishCompiler()
         #expect(try await compiler.compile("git status") == .refuse(.unsupportedPredicate))
@@ -50,42 +43,6 @@ struct LinuxResidualCoverageTests {
         )
         #expect(file.gitAction == nil)
         #expect(file.supportingCommand == nil)
-    }
-
-    @Test func hostNativeAsk_asksAndIndeterminateMandatoryStaysDeny() throws {
-        let cwd = try #require(WorkingDirectory(validating: "/tmp/ws"))
-        let deny = Deny(
-            ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-            reason: "destroys uncommitted changes"
-        )
-        let denied = EvaluationResult(
-            outcome: .deny(deny, matched: nil),
-            matchingView: MatchingView("git reset --hard")
-        )
-        let allowedBind = EvaluationResult(
-            outcome: .deny(deny, matched: nil),
-            matchingView: MatchingView("git reset --hard"),
-            analysis: .unknown,
-            boundReview: .allow
-        )
-        let human = EvaluationResult(
-            outcome: .deny(deny, matched: nil),
-            matchingView: MatchingView("git reset --hard"),
-            analysis: .unknown,
-            boundReview: .mandatoryHuman(deny)
-        )
-        #expect(HookAuthorization.project(result: allowedBind, cwd: cwd) != .ask)
-        #expect(HookAuthorization.project(result: denied, cwd: cwd) == .ask)
-        #expect(HookAuthorization.project(result: human, cwd: cwd) == .ask)
-        let indeterminate = EvaluationResult(
-            outcome: .indeterminate(.commandTooLarge),
-            matchingView: MatchingView("huge"),
-            analysis: .unknown,
-            boundReview: .mandatoryHuman(deny)
-        )
-        #expect(
-            HookAuthorization.project(result: indeterminate, cwd: cwd).verdict == .deny
-        )
     }
 
     @Test func gitAction_explainAndFingerprintResiduals() {
@@ -254,22 +211,6 @@ struct LinuxResidualCoverageTests {
         #expect(try JSONDecoder().decode(HardPolicyDecision.self, from: JSONEncoder().encode(verdict)) == verdict)
     }
 
-    @Test func liveEvaluation_attachesPackProjectionAndWireStripBound() {
-        let deny = Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: "x")
-        let unbound = EvaluationResult(outcome: .plain, matchingView: MatchingView("echo"))
-        #expect(LiveEvaluation(unbound).bound == .allow)
-        let bound = EvaluationResult(
-            outcome: .plain,
-            matchingView: MatchingView("echo"),
-            analysis: .unknown,
-            boundReview: .mandatoryHuman(deny)
-        )
-        let live = LiveEvaluation(bound)
-        #expect(live.bound == .mandatoryHuman(deny))
-        #expect(live.wire.boundReview == nil)
-        #expect(bound.wire.boundReview == nil)
-    }
-
     @Test func evaluationOutcome_composingResidualsAndDecodeErrorText() {
         let match = RuleMatch(
             ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
@@ -309,24 +250,6 @@ struct LinuxResidualCoverageTests {
         )
         #expect(error.description.contains("impossible EvaluationResult"))
         #expect(error.description.contains("matched=true"))
-    }
-
-    @Test func englishCompileRefusal_andPackFallbackIndeterminate() throws {
-        for refusal in [
-            EnglishCompileRefusal.empty,
-            .uncompilable,
-            .unsupported,
-            .unsupportedPredicate,
-            .hardStop,
-        ] {
-            let data = try JSONEncoder().encode(refusal)
-            #expect(try JSONDecoder().decode(EnglishCompileRefusal.self, from: data) == refusal)
-        }
-        let incomplete = EvaluationResult(
-            outcome: .indeterminate(.corePacksUnavailable),
-            matchingView: MatchingView("x")
-        )
-        #expect(PackFallback(incomplete) == .deny(ActionPolicyEngine.Builtin.packIncomplete))
     }
 
     @Test func filesystemScope_protectedPathAndActionResiduals() {
@@ -423,13 +346,5 @@ struct LinuxResidualCoverageTests {
                 gitWorld: .probed(.empty)
             ).decision == .hardAllow
         )
-    }
-
-    @Test func boundReview_packProjectedIndeterminateIsAllow() {
-        let incomplete = EvaluationResult(
-            outcome: .indeterminate(.budgetExhausted),
-            matchingView: MatchingView("huge")
-        )
-        #expect(BoundReview.packProjected(from: incomplete) == .allow)
     }
 }

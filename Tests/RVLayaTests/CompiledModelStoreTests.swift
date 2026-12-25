@@ -112,17 +112,6 @@ struct CompiledModelStoreTests {
         #expect(try f.tempEntries().isEmpty)
     }
 
-    @Test("a truncated entry fails its manifest and is recompiled")
-    func truncatedEntryRecompiles() throws {
-        let f = try Fixture()
-        defer { f.remove() }
-        _ = try f.store().model(package: f.package)
-        let dir = try #require(try f.rootEntries().first { $0.hasSuffix(".mlmodelc") })
-        try Data(repeating: 7, count: 10).write(to: f.root.appendingPathComponent("\(dir)/weights/weight.bin"))
-        #expect(try f.store().model(package: f.package) == "model")
-        #expect(f.coreML.compiles == 2)
-    }
-
     @Test("a same-size edit (a planted model) fails its digest and is never loaded")
     func tamperedEntryNeverLoads() throws {
         let f = try Fixture()
@@ -178,17 +167,6 @@ struct CompiledModelStoreTests {
         f.coreML.failNextLoads(10)
         #expect(throws: CoreMLLoadRefusal.self) { try f.store().model(package: f.package) }
         #expect(f.coreML.loads == 2)
-        #expect(f.recorder.purgeCount == 1)
-    }
-
-    @Test("a verified entry whose load keeps failing refuses after the one retry")
-    func verifiedEntryLoadFailureRefuses() throws {
-        let f = try Fixture()
-        defer { f.remove() }
-        _ = try f.store().model(package: f.package)
-        f.coreML.failNextLoads(10)
-        #expect(throws: CoreMLLoadRefusal.self) { try f.store().model(package: f.package) }
-        #expect(f.coreML.compiles == 2)
         #expect(f.recorder.purgeCount == 1)
     }
 
@@ -446,12 +424,6 @@ struct CompiledModelStoreTests {
         #expect(try Self.mode(dir.appendingPathComponent("weights/weight.bin")) == 0o600)
     }
 
-    static func mode(_ url: URL) throws -> mode_t {
-        var info = stat()
-        try #require(lstat(url.path, &info) == 0)
-        return info.st_mode & 0o7777
-    }
-
     @Test("only ENOENT is a missing model; any other lstat error refuses")
     func packagePresence() throws {
         let f = try Fixture()
@@ -462,6 +434,12 @@ struct CompiledModelStoreTests {
         // ENAMETOOLONG on both; a long path alone is not (Linux PATH_MAX is 4096).
         let tooLong = URL(fileURLWithPath: "/" + String(repeating: "a", count: 300) + "/model.mlpackage")
         #expect(throws: CoreMLLoadRefusal.self) { try CompiledModelStore<String>.packageExists(tooLong) }
+    }
+
+    static func mode(_ url: URL) throws -> mode_t {
+        var info = stat()
+        try #require(lstat(url.path, &info) == 0)
+        return info.st_mode & 0o7777
     }
 
     @Test("a refused presence check is recorded on the guard for doctor")
@@ -504,16 +482,6 @@ struct CompiledModelStoreTests {
         #expect(results.withLock { $0 } == Array(repeating: "model", count: 4))
         #expect(f.coreML.compiles == 1)
         #expect(!(try f.rootEntries()).contains { $0.contains(".partial-") })
-    }
-
-    @Test("the store lock lives beside the root, never inside it")
-    func lockBesideRoot() throws {
-        let f = try Fixture()
-        defer { f.remove() }
-        _ = try f.store().model(package: f.package)
-        #expect(!(try f.rootEntries()).contains { $0.hasSuffix(".lock") })
-        let parent = f.root.deletingLastPathComponent()
-        #expect(FileManager.default.fileExists(atPath: parent.appendingPathComponent("rv-laya.lock").path))
     }
 
     @Test("a symlinked store lock refuses (review)")

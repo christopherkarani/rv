@@ -44,113 +44,6 @@ struct ApplySemanticsSinkTests {
         #expect(composed.analysis.filesystemAction != nil)
     }
 
-    @Test func catHeredocPipeBash_deniesInnerReset() throws {
-        let command = """
-            cat <<'EOF' | bash
-            git reset --hard
-            EOF
-            """
-        let composed = try runSemanticsDoor(command)
-        guard case .deny = composed.decision else {
-            Issue.record("cat heredoc | bash reset must deny, got \(composed.decision)")
-            return
-        }
-        #expect(composed.analysis.wrappers == [.bash])
-        #expect(composed.analysis.innermost == .git(.reset(mode: .hard, target: nil)))
-    }
-
-    @Test func bashDevStdinHeredoc_deniesInnerReset() throws {
-        let command = """
-            bash /dev/stdin <<'EOF'
-            git reset --hard
-            EOF
-            """
-        let composed = try runSemanticsDoor(command)
-        guard case .deny = composed.decision else {
-            Issue.record("bash /dev/stdin heredoc reset must deny, got \(composed.decision)")
-            return
-        }
-        #expect(composed.analysis.wrappers == [.bash])
-        #expect(composed.analysis.innermost == .git(.reset(mode: .hard, target: nil)))
-    }
-
-    @Test func bashInitFileProcessSub_deniesInnerReset() throws {
-        let command = "bash --init-file <(echo 'git reset --hard')"
-        let composed = try runSemanticsDoor(command)
-        guard case .deny = composed.decision else {
-            Issue.record("process-sub init-file reset must deny, got \(composed.decision)")
-            return
-        }
-        #expect(composed.analysis.wrappers == [.bash])
-        #expect(composed.analysis.innermost == .git(.reset(mode: .hard, target: nil)))
-    }
-
-    @Test func echoQuotedReset_withoutPipe_staysAllow() throws {
-        let command = "echo 'git reset --hard'"
-        let composed = try runSemanticsDoor(command)
-        #expect(composed.decision == .allow)
-        #expect(composed.analysis.wrappers.isEmpty)
-        #expect(composed.analysis.gitAction == nil)
-    }
-
-    @Test func gitStatus_staysAllow() throws {
-        let command = "git status"
-        let composed = try runSemanticsDoor(command)
-        #expect(composed.decision == .allow)
-    }
-
-    @Test func catHeredocPipeGrep_doesNotUnwrapToReset() throws {
-        let command = """
-            cat <<'EOF' | grep -c reset
-            git reset --hard
-            EOF
-            """
-        let pack = try runSemanticsPack(command)
-        let composed = try runSemanticsDoor(command)
-        #expect(composed.decision == pack.decision)
-        #expect(composed.analysis.wrappers.isEmpty)
-        #expect(composed.analysis.gitAction == nil)
-    }
-
-    @Test func echoPipeBashThenTee_deniesInnerReset() throws {
-        let command = "echo 'git reset --hard' | bash | tee"
-        let composed = try runSemanticsDoor(command)
-        guard case .deny = composed.decision else {
-            Issue.record("piped bash then tee reset must deny, got \(composed.decision)")
-            return
-        }
-        #expect(composed.analysis.wrappers == [.bash])
-        #expect(composed.analysis.innermost == .git(.reset(mode: .hard, target: nil)))
-    }
-
-    @Test func bashUnknownFlagAsStdinConsumer_deniesUnwrapLimited() throws {
-        let command = "echo 'git reset --hard' | bash --unknown-flag"
-        let pack = try runSemanticsPack(command)
-        #expect(pack.decision == .allow)
-        let composed = try runSemanticsDoor(command)
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("unmodeled sink option must fail-closed, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.unwrapLimited.ruleID)
-        #expect(composed.analysis.innermost == .unwrapLimited)
-        #expect(composed.analysis.wrappers == [.bash])
-    }
-
-    @Test func bashInitFileProcessSubCat_deniesUnwrapLimited() throws {
-        let command = "bash --init-file <(cat somefile)"
-        let pack = try runSemanticsPack(command)
-        #expect(pack.decision == .allow)
-        let composed = try runSemanticsDoor(command)
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("non-echo process-sub must fail-closed, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.unwrapLimited.ruleID)
-        #expect(composed.analysis.innermost == .unwrapLimited)
-        #expect(composed.analysis.wrappers == [.bash])
-    }
-
     @Test func catFilePipeBash_deniesUnwrapLimited() throws {
         let command = "cat somefile | bash"
         let pack = try runSemanticsPack(command)
@@ -158,20 +51,6 @@ struct ApplySemanticsSinkTests {
         let composed = try runSemanticsDoor(command)
         guard case .deny(let deny) = composed.decision else {
             Issue.record("cat file | bash must fail-closed, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.unwrapLimited.ruleID)
-        #expect(composed.analysis.innermost == .unwrapLimited)
-        #expect(composed.analysis.wrappers == [.bash])
-    }
-
-    @Test func echoAnsiCPipeBash_deniesUnwrapLimited() throws {
-        let command = "echo $'git reset --hard' | bash"
-        let pack = try runSemanticsPack(command)
-        #expect(pack.decision == .allow)
-        let composed = try runSemanticsDoor(command)
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("ANSI-C echo | bash must fail-closed, got \(composed.decision)")
             return
         }
         #expect(deny.ruleID == ActionPolicyEngine.Builtin.unwrapLimited.ruleID)

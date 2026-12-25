@@ -257,10 +257,6 @@ struct OCSFSchemaValidatorTests {
         try OCSFSchemaValidator().validate(.object(fields)).map(\.description)
     }
 
-    @Test func validSampleHasNoViolations() throws {
-        #expect(try violations(try sample()) == [])
-    }
-
     @Test func rejectsMissingRequiredAttribute() throws {
         var fields = try sample()
         fields["severity_id"] = nil

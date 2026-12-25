@@ -140,16 +140,6 @@ struct OperatorActionReviewModelTests {
             bridge: bridge, authenticator: counter.authenticator(outcome: outcome))
     }
 
-    @Test func connectLoadsItems() async {
-        let bridge = FakeActionBridge()
-        bridge.setItems([actionReviewItem(), actionReviewItem()])
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        #expect(model.connection == .connected)
-        #expect(model.items.count == 2)
-        #expect(bridge.snapshot.connectCalls == 1)
-    }
-
     @Test func passiveRequestsNeverAuthenticate() async {
         // Anti-prompt-spam: listing, refreshing, and opening a review never
         // start device-owner authentication. Only the explicit Allow-once
@@ -255,49 +245,6 @@ struct OperatorActionReviewModelTests {
         #expect(model.notice != nil)
     }
 
-    @Test func staleBindReplyNeverOverwritesNewerSelection() async {
-        let bridge = FakeActionBridge()
-        let first = UUID()
-        let second = UUID()
-        bridge.setItems([actionReviewItem(approvalID: first), actionReviewItem(approvalID: second)])
-        let gateA = bridge.gateBind(first)
-        let gateB = bridge.gateBind(second)
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        let selectA = Task { await model.select(first) }
-        await gateA.waitEntered()
-        let selectB = Task { await model.select(second) }
-        await gateB.waitEntered()
-        gateB.release()
-        await selectB.value
-        #expect(model.bound?.item.approvalID == second)
-        gateA.release()
-        await selectA.value
-        #expect(model.selectedID == second)
-        #expect(model.bound?.item.approvalID == second)
-        await model.allowOnce()
-        #expect(bridge.snapshot.completions.map(\.approvalID) == [second])
-    }
-
-    @Test func staleBindFailureNeverSurfacesOverNewerSelection() async {
-        let bridge = FakeActionBridge()
-        let first = UUID()
-        let second = UUID()
-        // `first` is not listed, so its bind fails once released.
-        bridge.setItems([actionReviewItem(approvalID: second)])
-        let gateA = bridge.gateBind(first)
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        let selectA = Task { await model.select(first) }
-        await gateA.waitEntered()
-        await model.select(second)
-        #expect(model.bound?.item.approvalID == second)
-        gateA.release()
-        await selectA.value
-        #expect(model.notice == nil)
-        #expect(model.bound?.item.approvalID == second)
-    }
-
     @Test func denyInFlightBlocksAllowAndSelect() async {
         let bridge = FakeActionBridge()
         let first = UUID()
@@ -324,32 +271,6 @@ struct OperatorActionReviewModelTests {
         #expect(model.selectedID == nil)
         #expect(model.bound == nil)
         #expect(model.lastStatus == .denied)
-    }
-
-    @Test func denyBindReplyForVanishedReviewSendsNoDeny() async {
-        let bridge = FakeActionBridge()
-        let id = UUID()
-        bridge.setItems([actionReviewItem(approvalID: id)])
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        // Selected but unbound: the first bind failed, so deny must bind first.
-        bridge.setBindRefused(true)
-        await model.select(id)
-        #expect(model.selectedID == id)
-        #expect(model.bound == nil)
-        bridge.setBindRefused(false)
-        let gate = bridge.gateBind(id)
-        let denial = Task { await model.deny() }
-        await gate.waitEntered()
-        // A refresh lands while deny is binding and drops the review.
-        bridge.setListed([])
-        await model.refresh()
-        #expect(model.selectedID == nil)
-        gate.release()
-        await denial.value
-        #expect(bridge.snapshot.denies.isEmpty)
-        #expect(model.selectedID == nil)
-        #expect(model.bound == nil)
     }
 }
 

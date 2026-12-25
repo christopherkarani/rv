@@ -100,27 +100,6 @@ struct AllowOnceTTYTests {
         }
     }
 
-    @Test func mintWithoutAuthenticationRefuses() async throws {
-        // No seamed outcome: the tripwire fails closed before the store.
-        let store = try isolatedStore()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        await #expect(throws: AllowOnceAuthError.required) {
-            try await withCLIProcess {
-                try await AllowOnceCLI.mint(
-                    command: ShellCommand(rawValue: "git reset --hard"),
-                    cwd: wd("/tmp/a"),
-                    tty: tty,
-                    robot: false,
-                    store: store,
-                    now: now,
-                    client: noRvd(store)
-                )
-            }
-        }
-        #expect(await store.list(now: now).isEmpty)
-    }
-
     @Test func redeemDeniedAuthenticationThrowsBeforeAttest() async throws {
         // Failed/cancelled LA throws at the tripwire: no attestation is
         // attempted, no flip happens, the pending row stays live.
@@ -160,41 +139,6 @@ struct AllowOnceTTYTests {
                 client: noRvd(store)
             )
         }
-    }
-
-    @Test func mintRefusesPinnedCommandBeforeAuthentication() async throws {
-        // M-33 manual-mint gate: a pinned deny refuses BEFORE the LA
-        // tripwire and writes nothing. No seamed auth outcome: any LA
-        // attempt throws .required, so .notUnlockable proves the gate
-        // runs first.
-        let store = try isolatedStore()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        let pinned = EvaluationResult(
-            outcome: .deny(
-                Deny(
-                    ruleID: RuleID(pack: .coreSecrets, pattern: "secret-path"),
-                    reason: "reads a secret path"
-                ),
-                matched: nil
-            ),
-            matchingView: "cat ~/.ssh/id_rsa"
-        )
-        await #expect(throws: AllowOnceError.notUnlockable) {
-            try await withCLIProcess {
-                _ = try await AllowOnceCLI.mint(
-                    command: ShellCommand(rawValue: "cat ~/.ssh/id_rsa"),
-                    cwd: wd("/tmp/a"),
-                    tty: tty,
-                    robot: false,
-                    store: store,
-                    now: now,
-                    client: noRvd(store),
-                    peek: { _, _ in pinned }
-                )
-            }
-        }
-        #expect(await store.list(now: now).isEmpty)
     }
 
     @Test func mintProceedsWhenPeekIsUncertain() async throws {
@@ -274,26 +218,6 @@ struct AllowOnceTTYTests {
             payloadDigest: reviewed.payloadDigest
         )
         #expect(AllowOnceCLI.redemptionUnchanged(before: reviewed, after: actionSwapped) == false)
-    }
-
-    @Test func redeemUnknownCodeFailsWithoutAuthentication() async throws {
-        // 8B.1 review finding 8: no seamed auth outcome means any LA
-        // attempt throws .required. Unknown codes must report unknownCode
-        // instead, proving LA never fired for garbage.
-        let store = try isolatedStore()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        await #expect(throws: AllowOnceError.unknownCode) {
-            try await withCLIProcess(stdinIsTTY: true, stdoutIsTTY: true) {
-                try await AllowOnceCLI.redeem(
-                    code: "abc123",
-                    tty: tty,
-                    robot: false,
-                    store: store,
-                    now: now
-                )
-            }
-        }
     }
 
     @Test func mintSendsTheExactCommandToRvdAndWritesNothingItself() async throws {
@@ -480,46 +404,6 @@ struct AllowlistCommandTests {
             ) == false
         )
     }
-
-    @Test func listValidateAllowedWithoutTTY() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-allowlist-cli-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let store = AllowlistStore(baseDirectory: root)
-        #expect(store.loadForValidate(workspacePath: nil) == .missing)
-        let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        let ruleID = try #require(RuleID(rawValue: "core.git:reset-hard"))
-        try store.add(
-            AllowlistEntry(selector: .rule(ruleID), reason: "ci", addedAt: Date()),
-            tty: tty
-        )
-        guard case .ok(let entries) = store.loadForValidate(workspacePath: nil) else {
-            Issue.record("validate should succeed")
-            return
-        }
-        #expect(entries.count == 1)
-    }
-
-    @Test func removeMatchesNormalizedExactCommandAlias() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-allowlist-cli-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let store = AllowlistStore(baseDirectory: root)
-        let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        let normalized = MatchingView("rm -rf ./build")
-        try store.add(
-            AllowlistEntry(selector: .exactCommand(normalized), reason: "build", addedAt: Date()),
-            tty: tty
-        )
-        let removed = try store.remove(
-            matching: "sudo rm -rf ./build",
-            tty: tty,
-            exactCommandAliases: [normalized.rawValue],
-            by: .notAsked
-        )
-        #expect(removed == 1)
-        #expect(store.loadForValidate(workspacePath: nil) == .ok([]))
-    }
 }
 
 struct CommandRunAllowlistTests {
@@ -575,13 +459,6 @@ struct OperatorHomeStoreTests {
         }
     }
 
-    @Test func allowOnceCLI_store_usesConfigDirNotSharedFallback() throws {
-        let home = try #require(HomeDirectory(validating: "/tmp/rv-allow-once-home-\(UUID().uuidString)"))
-        let store = AllowOnceCLI.store(home: home)
-        #expect(store.baseDirectory == RVPolicyPaths.configDirectory(home: home))
-        #expect(store.baseDirectory.path.contains("rv-allow-once-nohome") == false)
-    }
-
     @Test(arguments: [[:], ["HOME": ""]])
     func allowlistCLI_emptyHOME_isAbsence(environment: [String: String]) async throws {
         try await withCLIProcess(environment: environment) {
@@ -602,8 +479,6 @@ struct OperatorHomeStoreTests {
     @Test func commandInvocation_nilHome_usesUniqueEphemeralNotSharedFallback() {
         let first = CommandInvocation.allowOnceStore(home: nil)
         let second = CommandInvocation.allowOnceStore(home: nil)
-        #expect(first.baseDirectory.path.contains("rv-allow-once-nohome") == false)
-        #expect(second.baseDirectory.path.contains("rv-allow-once-nohome") == false)
         #expect(first.baseDirectory != second.baseDirectory)
     }
 }

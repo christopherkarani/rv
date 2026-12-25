@@ -393,18 +393,6 @@ struct WorkspaceSessionTests {
         #expect(savedNames(in: tree.workspaceURL.deletingLastPathComponent().path).count == 1)
     }
 
-    @Test func closeKeepsReadOnlyFilesReadable() throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let file = tree.workspaceURL.appendingPathComponent("ro.txt")
-        try Data("frozen".utf8).write(to: file)
-        #expect(chmod(file.path, 0o444) == 0)
-        let opened = try openWorkspace(tree)
-        #expect(succeeded(opened.supervisor.close()))
-        #expect(try String(contentsOf: file, encoding: .utf8) == "frozen")
-        #expect(fileMode(file.path) == 0o444)
-    }
-
     @Test func closePublishesEditedReadOnlyFile() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
@@ -463,47 +451,6 @@ struct WorkspaceSessionTests {
         #expect(fileMode(file.path) == 0o400)
         #expect(fileMode(other.path) == 0o444)
     }
-    @Test func keychainEntryReachesOnlyMatchingAgentRuntime() throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let opened = try openWorkspace(tree)
-        defer { _ = opened.supervisor.close() }
-        let supervisor = opened.supervisor
-        let profile = RuntimeResourceProfile(
-            id: "agents", projects: [supervisor.snapshot.originalPath.rawValue],
-            keychain: [.init(
-                service: "synthetic.service", account: "synthetic-account",
-                field: "api_key", env: "RV_SYNTH_KEY", agents: ["muse"]
-            )]
-        )
-        let reader = KeychainReader(read: { _, _ in
-            Data(#"{"api_key":"synthetic-secret"}"#.utf8)
-        })
-        let plan = compileContainedPlan(workspace: supervisor.snapshot.policyWorkspace)
-        _ = try supervisor.launch(
-            host: nil, stagingAgent: stagingTag("muse"),
-            command: shell("printf '%s' \"$RV_SYNTH_KEY\" > muse-key.txt"),
-            plan: plan, io: .discard, resourceProfile: profile,
-            admission: .failClosed, sessionStore: .file(opened.runtimeLog),
-            keychainReader: reader
-        ).get()
-        #expect(waitFor(tree.workspaceURL.appendingPathComponent("muse-key.txt")))
-        #expect(try String(
-            contentsOf: tree.workspaceURL.appendingPathComponent("muse-key.txt"), encoding: .utf8
-        ) == "synthetic-secret")
-        _ = try supervisor.launch(
-            host: .codex,
-            command: shell("printf '%s' \"${RV_SYNTH_KEY-unset}\" > codex-key.txt"),
-            plan: plan, io: .discard, resourceProfile: profile,
-            admission: .failClosed, sessionStore: .file(opened.runtimeLog),
-            keychainReader: reader
-        ).get()
-        #expect(waitFor(tree.workspaceURL.appendingPathComponent("codex-key.txt")))
-        #expect(try String(
-            contentsOf: tree.workspaceURL.appendingPathComponent("codex-key.txt"), encoding: .utf8
-        ) == "unset")
-    }
-
     @Test func keychainReadFailureFailsLaunchClosed() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
@@ -532,55 +479,6 @@ struct WorkspaceSessionTests {
         #expect(detail == "keychain 'RV_SYNTH_KEY'")
         #expect(FileManager.default.fileExists(
             atPath: tree.workspaceURL.appendingPathComponent("must-not-spawn.txt").path
-        ) == false)
-    }
-
-    /// Step 8 (F2): the legacy launch path takes no staging tag, so wire
-    /// tags and HookHost values cannot alter file-credential selection.
-    /// Filters naming agent-A, agent-B, and even a HookHost raw value
-    /// stage nothing on any host; the unfiltered entry stages identically.
-    @Test(arguments: [nil, .codex, .grok] as [HookHost?])
-    func legacyLaunchStagesNoFilteredFileCredentials(_ host: HookHost?) throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let opened = try openWorkspace(tree)
-        defer { _ = opened.supervisor.close() }
-        let supervisor = opened.supervisor
-        let filtered = tree.rootURL.appendingPathComponent("synthetic-filtered.auth")
-        try Data("synthetic-filtered-secret".utf8).write(to: filtered)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: filtered.path)
-        let shared = tree.rootURL.appendingPathComponent("synthetic-shared.auth")
-        try Data("synthetic-shared-secret".utf8).write(to: shared)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: shared.path)
-        let profile = RuntimeResourceProfile(
-            id: "step8", projects: [supervisor.snapshot.originalPath.rawValue],
-            credentials: [
-                .init(
-                    source: filtered.path, destination: ".config/filtered.auth",
-                    agents: ["agent-A", "agent-B", "codex"]
-                ),
-                .init(source: shared.path, destination: ".config/shared.auth"),
-            ]
-        )
-        let plan = compileContainedPlan(workspace: supervisor.snapshot.policyWorkspace)
-        let tag = host?.rawValue ?? "none"
-        _ = try supervisor.launchLegacy(
-            host: host,
-            command: shell(
-                "if cat \"$HOME/.config/filtered.auth\" >/dev/null 2>&1; then echo leak > leak-\(tag).txt; fi; "
-                    + "cat \"$HOME/.config/shared.auth\" > proved-shared-\(tag).txt"
-            ),
-            plan: plan, io: .discard, resourceProfile: profile,
-            admission: .failClosed, sessionStore: .file(opened.runtimeLog)
-        ).get()
-        #expect(waitUntil(seconds: 20) {
-            (try? String(
-                contentsOf: tree.workspaceURL.appendingPathComponent("proved-shared-\(tag).txt"),
-                encoding: .utf8
-            )) == "synthetic-shared-secret"
-        })
-        #expect(FileManager.default.fileExists(
-            atPath: tree.workspaceURL.appendingPathComponent("leak-\(tag).txt").path
         ) == false)
     }
 

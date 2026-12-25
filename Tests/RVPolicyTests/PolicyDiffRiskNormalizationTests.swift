@@ -18,30 +18,9 @@ struct PolicyDiffRiskNormalizationTests {
         #expect(PolicyDiffRisk.normalize("::")?.canonical == "::")
     }
 
-    @Test func v6UnspecifiedExpandedIsSensitive() {
-        let normalized = PolicyDiffRisk.normalize("0:0:0:0:0:0:0:0")
-        #expect(normalized?.canonical == "::")
-        #expect(PolicyDiffRisk.isSensitive("0:0:0:0:0:0:0:0"))
-    }
-
-    @Test func v6UnspecifiedLeadingZerosIsSensitive() {
-        #expect(PolicyDiffRisk.isSensitive("0000:0000:0000:0000:0000:0000:0000:0000"))
-        #expect(
-            PolicyDiffRisk.normalize("0000:0000:0000:0000:0000:0000:0000:0000")?.canonical == "::"
-        )
-    }
-
-    @Test func mappedLoopbackIsSensitive() {
-        #expect(PolicyDiffRisk.isSensitive("::ffff:127.0.0.1"))
-        #expect(PolicyDiffRisk.normalize("::ffff:127.0.0.1")?.canonical == "::ffff:127.0.0.1")
-    }
-
     @Test func mappedUnspecifiedIsSensitive() {
         #expect(PolicyDiffRisk.isSensitive("::ffff:0.0.0.0"))
         #expect(PolicyDiffRisk.isSensitive("::ffff:0.1.2.3"))
-    }
-
-    @Test func mappedPrivateIsSensitive() {
         #expect(PolicyDiffRisk.isSensitive("::ffff:10.0.0.1"))
         #expect(PolicyDiffRisk.isSensitive("::ffff:192.168.1.1"))
         #expect(PolicyDiffRisk.isSensitive("::ffff:172.16.0.1"))
@@ -49,17 +28,11 @@ struct PolicyDiffRiskNormalizationTests {
 
     @Test func compatibleLoopbackIsSensitive() {
         #expect(PolicyDiffRisk.isSensitive("::127.0.0.1"))
-    }
-
-    @Test func compatiblePrivateIsSensitive() {
         #expect(PolicyDiffRisk.isSensitive("::10.0.0.1"))
     }
 
     @Test func sixToFourLoopbackIsSensitive() {
         #expect(PolicyDiffRisk.isSensitive("2002:7f00:1::"))
-    }
-
-    @Test func sixToFourPrivateIsSensitive() {
         #expect(PolicyDiffRisk.isSensitive("2002:0a00:0001::"))
     }
 
@@ -78,6 +51,7 @@ struct PolicyDiffRiskNormalizationTests {
         let short = PolicyDiffRisk.normalize("::")
         let expanded = PolicyDiffRisk.normalize("0:0:0:0:0:0:0:0")
         #expect(short == expanded)
+        #expect(PolicyDiffRisk.normalize("0000:0000:0000:0000:0000:0000:0000:0000") == short)
         let mapped = PolicyDiffRisk.normalize("::FFFF:127.0.0.1")
         #expect(mapped?.canonical == "::ffff:127.0.0.1")
         #expect(mapped.map { PolicyDiffRisk.isSensitive(normalized: $0) } == true)

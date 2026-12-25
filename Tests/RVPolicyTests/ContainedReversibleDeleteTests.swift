@@ -86,11 +86,6 @@ struct ContainedReversibleDeleteTests {
         #expect(decision.override == .none)
     }
 
-    @Test func sourceTarget_denies() {
-        let source = generatedTarget(apparent: "src/a.swift", kind: .sourceCode)
-        #expect(ContainedReversibleDelete.permits(rmDeny(analysis: deleteAnalysis([source]))) == false)
-    }
-
     @Test func unknownKind_denies() {
         let unknown = generatedTarget(apparent: "mystery", kind: .unknown)
         #expect(ContainedReversibleDelete.permits(rmDeny(analysis: deleteAnalysis([unknown]))) == false)

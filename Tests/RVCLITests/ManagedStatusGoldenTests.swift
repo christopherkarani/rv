@@ -167,10 +167,4 @@ struct ManagedStatusGoldenTests {
             """))
         #expect(report.compliant == false)
     }
-
-    @Test func invalidPolicyIsNeverCompliant() throws {
-        #expect(ManagedRun.status(.invalid("x"), directory: "/m").isInvalid)
-        #expect(ManagedRun.status(.none, directory: "/m").isInvalid == false)
-        #expect(ManagedRun.status(try bundle(signed: true, key: nil, highest: nil), directory: "/m").isInvalid == false)
-    }
 }

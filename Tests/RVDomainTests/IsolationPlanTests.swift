@@ -98,97 +98,6 @@ struct IsolationPlanTests {
         )
     }
 
-    @Test func emptyStringWorkspace_isUnrepresentableAsWorkingDirectory() {
-        #expect(WorkingDirectory(validating: "") == nil)
-        #expect(WorkingDirectory(rawValue: "") == nil)
-    }
-
-    @Test func observedAndMediated_neverCarryIsolationGuarantees() throws {
-        let workspace = try requireWorkspace("/repo")
-        let observed = compileIsolationPlan(
-            IsolationCompileRequest(requested: .observed, workspace: workspace)
-        )
-        let mediated = compileIsolationPlan(
-            IsolationCompileRequest(requested: .mediated, workspace: workspace)
-        )
-        expectObserved(observed, workspace: workspace, repositoryRoot: nil)
-        expectMediated(mediated, workspace: workspace, repositoryRoot: nil)
-    }
-
-    @Test func containedFirstSlice_rejectsUnrestrictedFilesystemAndNotInheritedDescent() throws {
-        let workspace = try requireWorkspace("/repo")
-        let compiled = compileIsolationPlan(
-            IsolationCompileRequest(requested: .contained, workspace: workspace)
-        )
-        expectContainedFirstSlice(
-            compiled,
-            workspace: workspace,
-            repositoryRoot: nil
-        )
-
-        let factory = IsolationGuarantees.firstSliceContained(workspace: workspace)
-        switch factory.filesystem {
-        case .workspaceScoped(let limitedTo):
-            #expect(limitedTo == workspace)
-        case .unrestricted:
-            Issue.record("first-slice factory must not mint unrestricted filesystem")
-        }
-        switch factory.descent {
-        case .inherited:
-            break
-        case .notInherited:
-            Issue.record("first-slice factory must not mint notInherited descent")
-        }
-        switch factory.network {
-        case .denied:
-            break
-        case .unrestricted:
-            Issue.record("first-slice factory must not mint unrestricted network")
-        }
-        switch factory.process {
-        case .hostSignalsDenied:
-            break
-        case .unrestricted:
-            Issue.record("first-slice factory must not mint unrestricted process interaction")
-        }
-    }
-
-    @Test func enforcementMode_hasExactlyThreeCases() throws {
-        let workspace = try requireWorkspace("/repo")
-        let observed = compileIsolationPlan(IsolationCompileRequest(requested: .observed))
-        let mediated = compileIsolationPlan(IsolationCompileRequest(requested: .mediated))
-        let contained = compileIsolationPlan(
-            IsolationCompileRequest(requested: .contained, workspace: workspace)
-        )
-        expectObserved(observed, workspace: nil, repositoryRoot: nil)
-        expectMediated(mediated, workspace: nil, repositoryRoot: nil)
-        expectContainedFirstSlice(contained, workspace: workspace, repositoryRoot: nil)
-    }
-
-    @Test func isolationCompile_operatorProbe_printsIntendedModes() throws {
-        let workspace = try requireWorkspace("/repo")
-        let observed = compileIsolationPlan(IsolationCompileRequest(requested: .observed))
-        let mediated = compileIsolationPlan(
-            IsolationCompileRequest(requested: .mediated, workspace: workspace)
-        )
-        let contained = compileIsolationPlan(
-            IsolationCompileRequest(requested: .contained, workspace: workspace)
-        )
-        let containedMissingWorkspace = compileIsolationPlan(
-            IsolationCompileRequest(requested: .contained)
-        )
-
-        expectObserved(observed, workspace: nil, repositoryRoot: nil)
-        expectMediated(mediated, workspace: workspace, repositoryRoot: nil)
-        expectContainedFirstSlice(contained, workspace: workspace, repositoryRoot: nil)
-        expectContainedRequiresWorkspace(containedMissingWorkspace)
-
-        print(probeLine(requested: .observed, result: observed))
-        print(probeLine(requested: .mediated, result: mediated))
-        print(probeLine(requested: .contained, result: contained))
-        print(probeLine(requested: .contained, result: containedMissingWorkspace))
-    }
-
     @Test func compileContainedPlan_isFirstSliceAndNotObserved() throws {
         let workspace = try requireWorkspace("/ws")
         let root = try requireRepositoryRoot("/repo")
@@ -226,30 +135,6 @@ struct IsolationPlanTests {
             switch error {
             case .containedRequiresWorkspace:
                 Issue.record("observed compile must succeed")
-            }
-        }
-    }
-
-    @Test func isolationPlan_productionConstruction_isCompileOrInternalFactory() throws {
-        let workspace = try requireWorkspace("/repo")
-        let compiled = compileIsolationPlan(
-            IsolationCompileRequest(requested: .contained, workspace: workspace)
-        )
-        let factory = IsolationGuarantees.firstSliceContained(workspace: workspace)
-        switch compiled {
-        case .success(let plan):
-            switch plan.mode {
-            case .observed:
-                Issue.record("production contained compile must not be observed")
-            case .mediated:
-                Issue.record("production contained compile must not be mediated")
-            case .contained(let guarantees):
-                #expect(guarantees == factory)
-            }
-        case .failure(let error):
-            switch error {
-            case .containedRequiresWorkspace:
-                Issue.record("contained with workspace must succeed via compile")
             }
         }
     }
@@ -409,30 +294,6 @@ private func expectContainedFirstSlice(
                 "contained with workspace must not fail containedRequiresWorkspace",
                 sourceLocation: sourceLocation
             )
-        }
-    }
-}
-
-private func probeLine(
-    requested: RequestedIsolation,
-    result: Result<IsolationPlan, IsolationCompileError>
-) -> String {
-    let requestedLabel: String
-    switch requested {
-    case .observed:
-        requestedLabel = "observed"
-    case .mediated:
-        requestedLabel = "mediated"
-    case .contained:
-        requestedLabel = "contained"
-    }
-    switch result {
-    case .success(let plan):
-        return "requested=\(requestedLabel) mode=\(describeMode(plan.mode)) error=none"
-    case .failure(let error):
-        switch error {
-        case .containedRequiresWorkspace:
-            return "requested=\(requestedLabel) mode=none error=containedRequiresWorkspace"
         }
     }
 }

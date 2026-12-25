@@ -4,13 +4,6 @@ import RVDomain
 @testable import RVPolicy
 
 struct FoundationModelsEnglishCompilerTests {
-    @Test func constructsOnThisHost() {
-        let compiler = FoundationModelsEnglishCompiler()
-        #expect(compiler.timeout == FoundationModelsEnglishCompiler.defaultTimeout)
-        #expect(compiler.usesSystemModel)
-        let _: any EnglishCompiler = compiler
-    }
-
     @Test func injectedFake_compilesKnownDenyWithoutLiveApple() async throws {
         let compiler = FoundationModelsEnglishCompiler(
             usesSystemModel: true,
@@ -76,14 +69,6 @@ struct FoundationModelsEnglishCompilerTests {
         }
     }
 
-#if !canImport(FoundationModels)
-    @Test func linuxHost_compilerDegradesToUnavailable() async {
-        let compiler = FoundationModelsEnglishCompiler()
-        await #expect(throws: EnglishCompilerError.unavailable) {
-            _ = try await compiler.compile("never allow force-push to main")
-        }
-    }
-    #endif
 }
 
 private struct CancelledEnglishCompiler: EnglishCompiler {

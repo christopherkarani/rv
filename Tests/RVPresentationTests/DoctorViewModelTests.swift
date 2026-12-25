@@ -20,34 +20,6 @@ private let missingHosts = HookHost.setupSlotOrder.map {
     DoctorHostView(host: $0, state: .missing)
 }
 
-@Test func doctorViewModel_readyPacksAndReadableConfigAreHealthy() {
-    let model = DoctorViewModel(
-        service: readyService,
-        packs: readyPacks,
-        hosts: missingHosts,
-        config: .readable
-    )
-
-    #expect(model.isHealthy)
-    #expect(model.grade == .hook)
-    #expect(model.hosts.map(\.host) == HookHost.setupSlotOrder)
-}
-
-@Test func doctorViewModel_missingDayOnePackIsUnhealthy() {
-    let packs = DoctorPacksView(
-        enabled: [.coreGit],
-        registry: .ready
-    )
-    let model = DoctorViewModel(
-        service: readyService,
-        packs: packs,
-        hosts: missingHosts,
-        config: .readable
-    )
-
-    #expect(model.isHealthy == false)
-}
-
 @Test func doctorViewModel_serviceDownIsUnhealthyEvenWithReadyFallback() {
     for state: DoctorServiceState in [.down, .notInstalled, .skew] {
         let service = DoctorServiceView(

@@ -85,11 +85,6 @@ struct GraphQLOperationReaderTests {
         #expect(summary.mutationFields == ["createRef"])
     }
 
-    @Test func batchedRequestsAreRead() throws {
-        let body = Array(#"[{"query":"{ viewer { login } }"},{"query":"mutation { mergeBranch(input: {}) { clientMutationId } }"}]"#.utf8)
-        #expect(try GraphQLRequestSummary.parse(body: body).get().mutationFields == ["mergeBranch"])
-    }
-
     @Test func duplicateQueryKeysAreRefused() {
         let body = Array(#"{"query":"{ viewer { login } }","query":"mutation { mergeBranch(input: {}) { x } }"}"#.utf8)
         #expect(GraphQLRequestSummary.parse(body: body) == .failure(.notGraphQLJSON))

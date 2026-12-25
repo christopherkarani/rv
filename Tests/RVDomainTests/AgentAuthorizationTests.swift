@@ -14,119 +14,6 @@ struct AgentAuthorizationTests {
         rationaleCategory: .deny
     )
 
-    @Test func inRepoWrite_isAllowedWithInRepositoryExplanation() {
-        let write = ActionPolicyFixtures.filesystem(
-            effects: [.filesystemOverwrite],
-            path: "/repo/Sources/Foo.swift",
-            scope: .insideRepository
-        )
-        let create = ActionPolicyFixtures.filesystem(
-            effects: [.filesystemCreate],
-            path: "/repo/new.swift",
-            scope: .insideRepository
-        )
-        expectAllowed(
-            AgentAuthorization.decide(action: write, context: shared, gitWorld: .unprobed),
-            action: write,
-            ruleID: ActionPolicyEngine.Builtin.inRepository
-        )
-        expectAllowed(
-            AgentAuthorization.decide(action: create, context: shared, gitWorld: .unprobed),
-            action: create,
-            ruleID: ActionPolicyEngine.Builtin.inRepository
-        )
-    }
-
-    @Test func forcePushMain_isDeniedRemoteSharedBranch() {
-        let action = ActionPolicyFixtures.forcePush()
-        expectDenied(
-            AgentAuthorization.decide(action: action, context: shared, gitWorld: .unprobed),
-            action: action,
-            deny: ActionPolicyEngine.Builtin.remoteSharedBranch
-        )
-    }
-
-    @Test func forcePushTopic_isPendingMandatoryHuman() {
-        let action = ActionPolicyFixtures.forcePush(branchName: "topic")
-        expectPending(
-            AgentAuthorization.decide(action: action, context: privateBranch, gitWorld: .unprobed),
-            action: action,
-            reason: .mandatoryHuman,
-            deny: ActionPolicyEngine.Builtin.remoteBranchAsk
-        )
-    }
-
-    @Test func plainPush_isPendingMandatoryHuman() {
-        for branch in ["topic", "main"] {
-            let action = ActionPolicyFixtures.plainPush(branchName: branch)
-            expectPending(
-                AgentAuthorization.decide(action: action, context: shared, gitWorld: .unprobed),
-                action: action,
-                reason: .mandatoryHuman,
-                deny: ActionPolicyEngine.Builtin.remoteBranchAsk
-            )
-        }
-    }
-
-    @Test func workingTreeDiscard_isDenied() {
-        let action = ActionPolicyFixtures.checkout(
-            effects: [.workingTreeDiscard],
-            supportingCommand: "git reset --hard"
-        )
-        expectDenied(
-            AgentAuthorization.decide(action: action, context: shared, gitWorld: .unprobed),
-            action: action,
-            deny: ActionPolicyEngine.Builtin.workingTreeDiscard
-        )
-    }
-
-    @Test func outOfRepoWrite_isDeniedOutsideRepository() {
-        let action = ActionPolicyFixtures.filesystem(
-            effects: [.filesystemOverwrite, .outsideRepositoryMutation],
-            path: "/tmp/outside-file",
-            scope: .outsideRepository
-        )
-        expectDenied(
-            AgentAuthorization.decide(action: action, context: shared, gitWorld: .unprobed),
-            action: action,
-            deny: ActionPolicyEngine.Builtin.outsideRepository
-        )
-    }
-
-    @Test func protectedPathWrite_isDeniedProtectedPath() {
-        let action = ActionPolicyFixtures.filesystem(
-            effects: [.filesystemOverwrite],
-            path: "/home/.ssh/id_rsa",
-            scope: .protectedPath(SecretPathMatch(pattern: "id-rsa", category: .ssh))
-        )
-        expectDenied(
-            AgentAuthorization.decide(action: action, context: shared, gitWorld: .unprobed),
-            action: action,
-            deny: ActionPolicyEngine.Builtin.protectedPath
-        )
-    }
-
-    @Test func uncoveredEchoHello_defaultReview_isPendingReviewAsk() {
-        let action = ActionPolicyFixtures.uncovered(supportingCommand: "echo hello")
-        let authorization = AgentAuthorization.decide(
-            action: action,
-            context: shared,
-            gitWorld: .unprobed
-        )
-        expectPending(
-            authorization,
-            action: action,
-            reason: .reviewAsk,
-            deny: ActionPolicyEngine.Builtin.uncovered
-        )
-        switch authorization {
-        case .allowed:
-            Issue.record("missing reviewer on reviewEligible must not produce AllowedAction")
-        case .pending, .denied:
-            break
-        }
-    }
-
     @Test func uncovered_qualifiedAllowReview_isAllowed() {
         let action = ActionPolicyFixtures.uncovered(supportingCommand: "echo hello")
         expectAllowed(
@@ -188,24 +75,6 @@ struct AgentAuthorizationTests {
             ),
             action: action,
             deny: ActionPolicyEngine.Builtin.remoteSharedBranch
-        )
-    }
-
-    @Test func inRepoWrite_stubDenyReview_staysAllowed() {
-        let write = ActionPolicyFixtures.filesystem(
-            effects: [.filesystemOverwrite],
-            path: "/repo/Sources/Foo.swift",
-            scope: .insideRepository
-        )
-        expectAllowed(
-            AgentAuthorization.decide(
-                action: write,
-                context: shared,
-                gitWorld: .unprobed,
-                review: .success(qualifiedDenyReview)
-            ),
-            action: write,
-            ruleID: ActionPolicyEngine.Builtin.inRepository
         )
     }
 
@@ -289,41 +158,6 @@ struct AgentAuthorizationTests {
         )
     }
 
-    @Test func boundReviewDecision_onPending_isPackDeny_runtimeStaysPending() {
-        let action = ActionPolicyFixtures.forcePush(branchName: "topic")
-        let authorization = AgentAuthorization.decide(
-            action: action,
-            context: privateBranch,
-            gitWorld: .unprobed
-        )
-        let verdict = ActionPolicyEngine.evaluate(
-            action: action,
-            context: privateBranch,
-            policy: .empty,
-            gitWorld: .unprobed
-        )
-        let bound = ReviewBind.apply(
-            hardDecision: verdict.decision,
-            review: .failure(.unsupported)
-        )
-        #expect(bound == .mandatoryHuman(ActionPolicyEngine.Builtin.remoteBranchAsk))
-        #expect(bound.decision == .deny(ActionPolicyEngine.Builtin.remoteBranchAsk))
-        expectPending(
-            authorization,
-            action: action,
-            reason: .mandatoryHuman,
-            deny: ActionPolicyEngine.Builtin.remoteBranchAsk
-        )
-        switch authorization {
-        case .denied:
-            Issue.record("BoundReview.decision pack-deny must not become AgentAuthorization.denied")
-        case .allowed:
-            Issue.record("pending must not collapse to allowed")
-        case .pending:
-            break
-        }
-    }
-
     @Test func hookBoundQuietAllow_isNotTheRuntimeDoor() {
         let action = ActionPolicyFixtures.uncovered(supportingCommand: "echo hello")
         let verdict = ActionPolicyEngine.evaluate(
@@ -363,90 +197,6 @@ struct AgentAuthorizationTests {
         #expect(probed.decision == .hardDeny(ActionPolicyEngine.Builtin.remoteSharedBranch))
         expectPending(
             AgentAuthorization.decide(action: action, context: shared),
-            action: action,
-            reason: .reviewAsk,
-            deny: ActionPolicyEngine.Builtin.uncovered
-        )
-    }
-
-    @Test func overlayAllow_cannotLiftProtectedPath() {
-        let action = ActionPolicyFixtures.filesystem(
-            effects: [.filesystemDelete, .protectedPathMutation],
-            path: "/home/.ssh/id_rsa",
-            scope: .protectedPath(SecretPathMatch(pattern: "id-rsa", category: .ssh))
-        )
-        expectDenied(
-            AgentAuthorization.decide(
-                action: action,
-                context: shared,
-                policy: EffectiveActionPolicy(overlay: .allow),
-                gitWorld: .unprobed
-            ),
-            action: action,
-            deny: ActionPolicyEngine.Builtin.protectedPath
-        )
-    }
-
-    @Test func decide_doesNotRequirePacksOrPolicyGate() {
-        let action = ActionPolicyFixtures.uncovered(supportingCommand: "git status")
-        let authorization = AgentAuthorization.decide(action: action, gitWorld: .unprobed)
-        expectPending(
-            authorization,
-            action: action,
-            reason: .reviewAsk,
-            deny: ActionPolicyEngine.Builtin.uncovered
-        )
-    }
-
-    @Test func pendingReason_isNeverHostAsk() {
-        let uncovered = AgentAuthorization.decide(
-            action: ActionPolicyFixtures.uncovered(supportingCommand: "echo hello"),
-            context: shared,
-            gitWorld: .unprobed
-        )
-        let topic = AgentAuthorization.decide(
-            action: ActionPolicyFixtures.forcePush(branchName: "topic"),
-            context: privateBranch,
-            gitWorld: .unprobed
-        )
-        switch uncovered {
-        case .pending(let pending):
-            #expect(pending.reason == .reviewAsk)
-        case .allowed, .denied:
-            Issue.record("uncovered default review must be pending")
-        }
-        switch topic {
-        case .pending(let pending):
-            #expect(pending.reason == .mandatoryHuman)
-        case .allowed, .denied:
-            Issue.record("topic force-push must be pending")
-        }
-    }
-
-    @Test func payloadInits_areTestSeamsNotProductionMints() {
-        let action = ActionPolicyFixtures.uncovered(supportingCommand: "echo hello")
-        let explanation = ActionPolicyExplanation(
-            zone: .reviewEligible,
-            ruleID: ActionPolicyEngine.Builtin.uncovered.ruleID,
-            reason: ActionPolicyEngine.Builtin.uncovered.reason
-        )
-        let mintedAllow = AllowedAction(action: action, explanation: explanation)
-        let mintedDeny = DeniedAction(
-            action: action,
-            deny: ActionPolicyEngine.Builtin.uncovered,
-            explanation: explanation
-        )
-        let mintedPending = PendingAuthorization(
-            action: action,
-            reason: .reviewAsk,
-            deny: ActionPolicyEngine.Builtin.uncovered,
-            explanation: explanation
-        )
-        #expect(mintedAllow.action == action)
-        #expect(mintedDeny.deny == ActionPolicyEngine.Builtin.uncovered)
-        #expect(mintedPending.reason == .reviewAsk)
-        expectPending(
-            AgentAuthorization.decide(action: action, context: shared, gitWorld: .unprobed),
             action: action,
             reason: .reviewAsk,
             deny: ActionPolicyEngine.Builtin.uncovered

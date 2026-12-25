@@ -218,19 +218,6 @@ struct PolicyF1CommandTests {
         }
     }
 
-    @Test func draft_allowRule_saysItIsRestrictOnly() async throws {
-        let (home, workspace) = try scratch()
-        defer { cleanup(home, workspace) }
-        let result = try await PolicyDraftRun.execute(
-            english: "allow force push to main", save: false, robot: false, home: home, workspace: workspace,
-            compiler: PlainEnglishRuleCompiler())
-        #expect(result.text == """
-              ✓ allow git push --force → main
-              typed.git:git-push-force-main-allow
-              allow only narrows: it never lets through what rv or a pack stops
-            """)
-    }
-
     // MARK: validate / apply errors
 
     @Test func validate_badVerdict_printsLineAndFix_exit2() async throws {

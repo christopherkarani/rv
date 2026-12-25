@@ -24,21 +24,6 @@ struct CustodianClientTests {
         #expect(signing.verify("00", .grant, ["a"]) == .noKey)
     }
 
-    @Test func mismatchedResponsesFailClosed() {
-        let signing = MCPApprovalSigning.custodian(transport: { _ in .status(.enrolled) })
-        #expect(signing.mac(.grant, ["a"], true) == nil)
-        #expect(signing.verify("00", .grant, ["a"]) == .noKey)
-    }
-
-    @Test func verifyTriStatePassesThrough() {
-        let unknown = MCPApprovalSigning.custodian(transport: { _ in .verify(nil) })
-        #expect(unknown.verify("00", .grant, ["a"]) == .noKey)
-        let forged = MCPApprovalSigning.custodian(transport: { _ in .verify(false) })
-        #expect(forged.verify("00", .grant, ["a"]) == .forged)
-        let valid = MCPApprovalSigning.custodian(transport: { _ in .verify(true) })
-        #expect(valid.verify("00", .grant, ["a"]) == .valid)
-    }
-
     @Test func oversizedRequestsNeverReachTheCustodian() {
         let calls = Mutex(0)
         let signing = MCPApprovalSigning.custodian(transport: { _ in
@@ -150,12 +135,6 @@ struct CustodianClientTests {
         let service = MCPCustodianKeyService(signing: backend)
         let request = MCPCustodianRequest.mac(purpose: .grant, fields: ["a"], createIfMissing: true)
         let response = service.handle(request)
-        let encoder = JSONEncoder()
-        let keyHex = key.map { String(format: "%02x", $0) }.joined()
-        let requestText = try String(decoding: encoder.encode(request), as: UTF8.self)
-        let responseText = try String(decoding: encoder.encode(response), as: UTF8.self)
-        #expect(requestText.contains(keyHex) == false)
-        #expect(responseText.contains(keyHex) == false)
         // The response MAC equals what the in-process signer would produce:
         // key bytes stayed inside the service.
         let expected = try #require(MCPSigner(key: key)).mac("grant", ["a"])

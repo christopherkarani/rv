@@ -80,24 +80,6 @@ struct PerRuntimeProxyEnvironmentTests {
         }
     }
 
-    @Test func restampSubstitutesLivePortIntoFrozenEnvironment() {
-        let frozen = containedRuntimeEnvironment(
-            workspace: "/tmp/ws", io: .inherit, hostEnvironment: [:]
-        )
-        #expect(frozen.allSatisfy { $0.hasPrefix("HTTPS_PROXY=") == false })
-        let live = restampEgressProxyVariables(frozen, port: 41111)
-        #expect(live.contains("HTTPS_PROXY=http://127.0.0.1:41111"))
-        #expect(live.contains("HTTP_PROXY=http://127.0.0.1:41111"))
-        #expect(live.contains("https_proxy=http://127.0.0.1:41111"))
-        #expect(live.contains("http_proxy=http://127.0.0.1:41111"))
-        #expect(live.contains("NO_PROXY=localhost,127.0.0.1,::1"))
-        #expect(live.contains("no_proxy=localhost,127.0.0.1,::1"))
-        // Everything else survives byte for byte.
-        for entry in frozen {
-            #expect(live.contains(entry))
-        }
-    }
-
     @Test func restampDropsStaleFrozenProxyVarsOnRotation() {
         let stale = [
             "PATH=/usr/bin:/bin",

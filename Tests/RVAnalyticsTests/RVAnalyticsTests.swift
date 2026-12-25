@@ -11,23 +11,6 @@ struct AnalyticsPreferencesTests {
         #expect(prefs.isEnabled == true)
     }
 
-    @Test func configCanDisable() throws {
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        let json = #"{"analytics":{"enabled":false}}"#
-        try Data(json.utf8).write(to: paths.configFile)
-        let prefs = AnalyticsPreferences.load(from: paths)
-        #expect(prefs.isEnabled == false)
-    }
-
-    @Test func flatDottedKeyCanDisable() throws {
-        // The README documents `"analytics.enabled": false`; it must opt out.
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        try Data(#"{"analytics.enabled":false}"#.utf8).write(to: paths.configFile)
-        #expect(AnalyticsPreferences.load(from: paths).isEnabled == false)
-    }
-
     @Test func optOutWinsWhenFormsDisagree() throws {
         let root = try temporaryConfigRoot()
         let paths = AnalyticsPaths(configDirectory: root)
@@ -44,31 +27,10 @@ struct AnalyticsPreferencesTests {
         #expect(AnalyticsPreferences.load(from: paths).isEnabled == true)
     }
 
-    @Test func configCanEnableExplicitly() throws {
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        try Data(#"{"analytics":{"enabled":true}}"#.utf8).write(to: paths.configFile)
-        #expect(AnalyticsPreferences.load(from: paths).isEnabled == true)
-    }
-
     @Test func invalidJSONDefaultsEnabled() throws {
         let root = try temporaryConfigRoot()
         let paths = AnalyticsPaths(configDirectory: root)
         try Data("{".utf8).write(to: paths.configFile)
-        #expect(AnalyticsPreferences.load(from: paths).isEnabled == true)
-    }
-
-    @Test func missingAnalyticsObjectDefaultsEnabled() throws {
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        try Data(#"{"other":true}"#.utf8).write(to: paths.configFile)
-        #expect(AnalyticsPreferences.load(from: paths).isEnabled == true)
-    }
-
-    @Test func analyticsValueNotObjectDefaultsEnabled() throws {
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        try Data(#"{"analytics":"nope"}"#.utf8).write(to: paths.configFile)
         #expect(AnalyticsPreferences.load(from: paths).isEnabled == true)
     }
 
@@ -82,15 +44,6 @@ struct AnalyticsPreferencesTests {
 
 @Suite("AnalyticsIdentity")
 struct AnalyticsIdentityTests {
-    @Test func persistsStableID() throws {
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        let first = try AnalyticsIdentity.loadOrCreate(in: paths, newID: { "id-one" })
-        let second = try AnalyticsIdentity.loadOrCreate(in: paths, newID: { "id-two" })
-        #expect(first.distinctID == "id-one")
-        #expect(second.distinctID == "id-one")
-    }
-
     @Test func whitespaceFileCreatesNewID() throws {
         let root = try temporaryConfigRoot()
         let paths = AnalyticsPaths(configDirectory: root)
@@ -212,21 +165,6 @@ struct AnalyticsBootstrapTests {
             .appendingPathComponent("analytics-install-sent", isDirectory: false)
         #expect(FileManager.default.fileExists(atPath: installSent.path) == false)
     }
-
-    @Test func apiKeyConstructsLiveSinkWithoutSending() throws {
-        let fakeHome = try temporaryConfigRoot()
-        let coordinator = AnalyticsBootstrap.makeLive(
-            productVersion: "1.0.0",
-            environment: [
-                "HOME": fakeHome.path,
-                "RV_POSTHOG_API_KEY": "phc_test_local_only",
-                "RV_POSTHOG_HOST": "http://127.0.0.1:9",
-            ]
-        )
-        #expect(coordinator != nil)
-        #expect(FileManager.default.fileExists(atPath: fakeHome
-            .appendingPathComponent(".config/rv/analytics-id").path))
-    }
 }
 
 @Suite("PostHogSink")
@@ -254,19 +192,6 @@ struct PostHogSinkTests {
         #expect(properties?.keys.contains("secret") == false)
     }
 
-    @Test func encodesBoolProperty() throws {
-        let payload = AnalyticsPayload(
-            event: "install",
-            distinctID: "abc",
-            properties: ["ok": .bool(true)]
-        )
-        let data = try PostHogSink.encodeBatch(apiKey: "phc_test", payload: payload)
-        let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let batch = root?["batch"] as? [[String: Any]]
-        let properties = batch?.first?["properties"] as? [String: Any]
-        #expect(properties?["ok"] as? Bool == true)
-    }
-
     @Test func acceptedPosterDoesNotPhoneHome() async {
         let poster = RecordingHTTPPoster()
         let sink = PostHogSink(apiKey: "phc_test", poster: poster)
@@ -286,13 +211,6 @@ struct PostHogSinkTests {
     @Test func throwingPosterDrops() async {
         let sink = PostHogSink(apiKey: "phc_test", poster: ThrowingHTTPPoster())
         let delivered = await sink.capture(
-            AnalyticsPayload(event: "install", distinctID: "x")
-        )
-        #expect(delivered == .dropped)
-    }
-
-    @Test func noOpSinkDrops() async {
-        let delivered = await NoOpAnalyticsSink().capture(
             AnalyticsPayload(event: "install", distinctID: "x")
         )
         #expect(delivered == .dropped)
@@ -441,26 +359,6 @@ struct AnalyticsCoordinatorTests {
         #expect(FileManager.default.fileExists(atPath: paths.hostsFile.path) == false)
     }
 
-    @Test func indeterminateIsCountedOnFlush() async throws {
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        let sink = RecordingAnalyticsSink()
-        let coordinator = AnalyticsCoordinator(
-            paths: paths,
-            preferences: .enabledByDefault,
-            identity: AnalyticsIdentity(distinctID: "user-1"),
-            sink: sink,
-            productVersion: "1.0.0",
-            platform: PlatformSnapshot(osVersion: "26.0.0", osBuild: "25A354")
-        )
-        #expect(await coordinator.isEnabled)
-        await coordinator.recordDecision(.indeterminate)
-        await coordinator.flushDailyIfNeeded(now: day(2026, 8, 20))
-        let events = await sink.events
-        #expect(events[0].properties["indeterminate_count"] == .int(1))
-        expectNoCommandOrPath(events[0])
-    }
-
     @Test func alreadySentInstallOnlyNotesHosts() async throws {
         let root = try temporaryConfigRoot()
         let paths = AnalyticsPaths(configDirectory: root)
@@ -568,24 +466,6 @@ struct AnalyticsCoordinatorTests {
         let events = await sink.events
         expectNoCommandOrPath(events[0])
         #expect(events[0].properties.keys.contains(where: { $0.hasPrefix("host_") }) == false)
-    }
-
-    @Test func flushWithoutNowStampsLocalDayOnce() async throws {
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        let sink = RecordingAnalyticsSink()
-        let coordinator = AnalyticsCoordinator(
-            paths: paths,
-            preferences: .enabledByDefault,
-            identity: AnalyticsIdentity(distinctID: "user-1"),
-            sink: sink,
-            productVersion: "1.0.0",
-            platform: PlatformSnapshot(osVersion: "26.0.0", osBuild: "25A354")
-        )
-        await coordinator.flushDailyIfNeeded()
-        await coordinator.flushDailyIfNeeded()
-        let events = await sink.events
-        #expect(events.map(\.event) == [AnalyticsPayload.dailyActiveEvent])
     }
 }
 

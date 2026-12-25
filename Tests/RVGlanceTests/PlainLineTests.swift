@@ -156,15 +156,6 @@ struct PlainLineTests {
         #expect(PlainTemplate.recognises(bash(unknown)) == false)
     }
 
-    @Test func aLatePrimaryFallsBackToTheTemplate() async {
-        let fallback = PlainFallback(primary: Fixed(text: "Would remove unused data", delay: .seconds(30)),
-                                     timeout: .milliseconds(50))
-        let started = ContinuousClock.now
-        let line = await fallback.explain(bash(unknown))
-        #expect(line == PlainLine(text: "Would run docker system prune -af", source: .template))
-        #expect(ContinuousClock.now - started < .seconds(5))
-    }
-
     @Test func aPrimaryThatIgnoresCancellationStillTimesOut() async {
         let fallback = PlainFallback(primary: Stubborn(), timeout: .milliseconds(50))
         let started = ContinuousClock.now

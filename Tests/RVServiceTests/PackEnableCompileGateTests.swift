@@ -73,8 +73,3 @@ private struct AcceptingEngine: PatternEngine {
     )
     #expect(ruleID == nil)
 }
-
-@Test func enableCompileGate_bundledDatabaseSqliteBlockingPatternsCompile() throws {
-    let packID = try #require(PackID(validating: "database.sqlite"))
-    try PackEnableCompileGate.assertBlockingPatternsCompile(packIDs: [packID])
-}

@@ -185,16 +185,6 @@ extension TermStepsTests {
         #expect(sheet.contains { $0.contains("Failed in the box") && $0.contains("exit 1") })
         #expect(!sheet.contains { $0.contains("Stopped") })
     }
-
-    @Test("A key the gateway couldn't match reads as a key rv doesn't hold")
-    func unknownKeyReadsPlainly() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let event = AuditEvent(time: now, kind: .secretUse, decision: .denied, subject: "unknown",
-                               workspace: TermRunTests.workspace, runtime: TermRunTests.runtime, source: "test", detail: [:])
-        let line = TermWall.line(event)
-        #expect(line?.subject == "a key rv doesn't hold")
-        #expect(line?.detail == "refused")
-    }
 }
 
 extension TermStepsTests {

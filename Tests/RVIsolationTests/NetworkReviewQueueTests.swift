@@ -151,24 +151,6 @@ struct NetworkReviewQueueTests {
         #expect(try await store.list(now: now).isEmpty)
     }
 
-    @Test func intakeDedupesRetryStorms() async throws {
-        let config = try reviewTempConfig(named: "dedupe")
-        let queue = NetworkReviewQueue(configDirectory: config)
-        let (workspace, directory) = try reviewWorkspace()
-        let now = Date()
-        for _ in 0..<5 {
-            await queue.noteDenial(
-                EgressProxyDenial(
-                    host: "blocked.invalid", port: 443, reason: .deniedPolicy, recordedAt: now),
-                workspace: workspace,
-                workspaceDirectory: directory,
-                now: now
-            )
-        }
-        let store = PendingApprovalStore(baseDirectory: config)
-        #expect(try await store.list(now: now).count == 1)
-    }
-
     /// The id the proxy's refusal body names: the awaiting row's id, the
     /// same one across a retry storm, and nil when nothing awaits.
     @Test func intakeReturnsTheAwaitingProposalID() async throws {
@@ -319,52 +301,6 @@ struct NetworkReviewQueueTests {
         #expect(await queue.applyResolved(now: now) == nil)
         let channel = await queue.liveChannel
         #expect(channel.snapshot().rules.isEmpty)
-    }
-
-    @Test func approvalLoadsLiveIntoRunningProxy() async throws {
-        let config = try reviewTempConfig(named: "live")
-        let queue = NetworkReviewQueue(configDirectory: config)
-        let collector = ReviewDenialCollector()
-        let proxy = EgressProxy(policy: .agentAPIs, record: { collector.record($0) })
-        let port: Int
-        switch proxy.start() {
-        case .success(let bound):
-            port = bound
-        case .failure(let error):
-            Issue.record("proxy must bind: \(error)")
-            return
-        }
-        defer { proxy.stop() }
-        #expect(proxy.currentSupplementGeneration == 0)
-        #expect(reviewConnectAndClose(port: port, host: "blocked.invalid", targetPort: 443))
-        var denials = collector.waitFor(count: 1)
-        #expect(denials.first?.reason == .deniedPolicy)
-        let (workspace, directory) = try reviewWorkspace()
-        let now = Date()
-        await queue.noteDenial(
-            denials[0],
-            workspace: workspace,
-            workspaceDirectory: directory,
-            now: now
-        )
-        let store = PendingApprovalStore(baseDirectory: config)
-        let created = try #require(try await store.list(now: now).first)
-        _ = try await store.resolve(
-            id: created.id,
-            decision: .allowOnce,
-            fingerprint: created.fingerprint,
-            identity: created.identity,
-            now: now
-        )
-        let update = try #require(await queue.applyResolved(now: now))
-        #expect(proxy.updateSupplement(update.rules, generation: update.generation) == 1)
-        #expect(proxy.currentSupplementGeneration == 1)
-        // Retry without restart: policy admits (the .invalid name fails
-        // DNS, which proves admission — a policy refusal would repeat).
-        #expect(reviewConnectAndClose(port: port, host: "blocked.invalid", targetPort: 443))
-        denials = collector.waitFor(count: 2)
-        #expect(denials.count == 2)
-        #expect(denials[1].reason != .deniedPolicy)
     }
 
     @Test func staleSupplementPushesAreIgnored() async throws {

@@ -8,18 +8,6 @@ import Testing
 
 @Suite(.serialized, .timeLimit(.minutes(3)))
 struct IdleExitTests {
-    @Test func injectedOneSecondIdleFiresWithoutKeepAlive() async throws {
-        let clock = ManualIdleScheduler()
-        let watchdog = IdleWatchdog(interval: .seconds(1), scheduler: clock.scheduler)
-        watchdog.start()
-        clock.advance(by: .milliseconds(999))
-        await clock.runDetached()
-        #expect(watchdog.hasFired == false)
-        clock.advance(by: .milliseconds(1))
-        await clock.runDetached()
-        #expect(watchdog.hasFired)
-    }
-
     /// The one wall-clock test: the production scheduler really fires.
     @Test func dispatchSchedulerSmoke() async {
         let watchdog = IdleWatchdog(interval: .milliseconds(100))
@@ -209,17 +197,6 @@ struct IdleExitTests {
         #expect(probed.withLock { $0 } == true)
     }
 
-    @Test func onceExitIsDecidedNewRequestsAreRefused() async {
-        let clock = ManualIdleScheduler()
-        let watchdog = IdleWatchdog(interval: .milliseconds(100), scheduler: clock.scheduler)
-        watchdog.start()
-        clock.advance(by: .milliseconds(100))
-        await clock.runDetached()
-        #expect(watchdog.hasFired)
-        #expect(watchdog.beginRequest() == false)
-        #expect(watchdog.inFlight == 0)
-    }
-
     @Test func replacedExecutableExitsAfterTheRequestCompletes() {
         let changed = Mutex(false)
         let fired = FireCounter()
@@ -339,10 +316,6 @@ struct IdleExitTests {
         // An unchanged binary would rearm forever if the check held the watchdog.
         clock.advance(by: .seconds(1))
         #expect(clock.pendingTimers == 0)
-    }
-
-    @Test func defaultStaleCheckIsShort() {
-        #expect(IdleWatchdog.defaultStaleCheckInterval <= .seconds(5))
     }
 
     @Test func executableProbeSeesReplacementAndRewrite() throws {
@@ -493,4 +466,3 @@ final class ManualIdleScheduler: Sendable {
         }
     }
 }
-

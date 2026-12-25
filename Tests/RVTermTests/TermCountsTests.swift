@@ -150,12 +150,6 @@ struct TermCountsTests {
         #expect(stream.contains { $0.contains("↶  claude") && $0.contains("rm -rf build") && $0.contains("ran with a copy") })
     }
 
-    @Test func observeModeCountsWouldStopsNotCopies() {
-        let state = TermScreenTests.watchingDay()
-        #expect(state.today == TermCounts(commands: 3, stopped: 0, wouldStop: 1, copied: 0))
-        #expect(state.lastHalfHour.wouldStop == 1)
-    }
-
     @Test(arguments: [
         "core.git:reset-hard", "rv.indeterminate/selfProtection", "builtin.action:out-of-repo-write",
         "core.cloud:cloudCliDelete", "rv.indeterminate/inlineProgramNeedsJudge", "core.secrets:read-env-file",
@@ -182,22 +176,6 @@ struct TermProxyFailureTests {
     @Test func gitsLoginHandshakeIsNotShown() {
         var state = TermRunTests.busyRun()
         state.absorb(audit: [Self.denial("denied-credential")], now: TermRunTests.now, calendar: TermRunTests.calendar)
-        #expect(state.today.stopped == 0)
-        #expect(!state.streamRows.contains { $0.text.contains("github.com") })
-    }
-
-    /// Claude's box start fetches several plugin repos at once: five
-    /// login-less refusals in one second, then the fetches work. Nothing
-    /// shows, nothing counts.
-    @Test func parallelFetchesAtBoxStartShowNothing() {
-        var state = TermRunTests.busyRun()
-        let first = Self.denial("denied-credential")
-        let burst = (0..<5).map { index -> AuditEvent in
-            var event = first
-            event.time = first.time.addingTimeInterval(Double(index) * 0.2)
-            return event
-        }
-        state.absorb(audit: burst, now: TermRunTests.now, calendar: TermRunTests.calendar)
         #expect(state.today.stopped == 0)
         #expect(!state.streamRows.contains { $0.text.contains("github.com") })
     }

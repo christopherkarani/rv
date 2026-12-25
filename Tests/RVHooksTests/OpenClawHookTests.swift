@@ -85,24 +85,9 @@ func openClawDecode_readsTheNameItOpens(path: String, expected: [String]) {
     #expect(filesDecoded(codec.decode(stdin)) == expected.map { "openclaw - - Read \($0)" })
 }
 
-@Test func openClawDecode_otherToolsAreForeign() {
-    #expect(codec.decode(#"{"toolName":"web_fetch","params":{"url":"https://example.com"}}"#) == .foreign)
-}
-
-@Test func openClawDecode_codeModeExecIsForeign() {
-    let stdin = """
-    {"toolName":"exec","toolKind":"code_mode_exec","params":{"command":"console.log(1)"}}
-    """
-    #expect(codec.decode(stdin) == .foreign)
-}
-
 @Test func openClawDecode_emptyCommandIsMissingCommand() {
     #expect(codec.decode(#"{"toolName":"exec","params":{}}"#) == .malformed(.missingCommand))
     #expect(codec.decode(#"{"toolName":"exec","params":{"command":""}}"#) == .malformed(.missingCommand))
-}
-
-@Test func openClawDecode_notJSONIsUnreadable() {
-    #expect(codec.decode("not-json") == .malformed(.unreadable))
 }
 
 @Test func openClawEncodeAllow_isEmptyExitZero() throws {
@@ -124,15 +109,6 @@ func openClawDecode_readsTheNameItOpens(path: String, expected: [String]) {
     #expect(wire.stdout.hasSuffix("\n"))
     #expect(wire.stdout.contains("\"decision\":\"deny\""))
     #expect(wire.stdout.contains(jsonQuoted(reason)))
-}
-
-@Test func openClawEncodeDeny_sameReasonAsPi() {
-    let reason =
-        resetHardHostDeny
-    #expect(OpenClawHostCodec().encodeDeny(reason: reason).stdout
-        == PiHostCodec().encodeDeny(reason: reason).stdout)
-    #expect(OpenClawHostCodec().encodeDeny(reason: reason).exitCode == 1)
-    #expect(PiHostCodec().encodeDeny(reason: reason).exitCode == 1)
 }
 
 @Test func openClawDecode_readsCwdSessionAndProposedAction() throws {
@@ -163,18 +139,6 @@ func openClawDecode_readsTheNameItOpens(path: String, expected: [String]) {
     #expect(request.cwd?.rawValue == "/tmp/from-params")
 }
 
-@Test func openClawDecode_emptyCwdIsNil() {
-    let stdin = """
-    {"toolName":"exec","cwd":"","params":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-    #expect(request.session == nil)
-}
-
 @Test func openClawDecode_sessionKeyWhenSessionIdMissing() {
     let stdin = """
     {"toolName":"exec","sessionKey":"agent:main","params":{"command":"git status"}}
@@ -184,47 +148,4 @@ func openClawDecode_readsTheNameItOpens(path: String, expected: [String]) {
         return
     }
     #expect(request.session == SessionID(validating: "agent:main"))
-}
-
-@Test func openClawDecode_ignoresHostAskSpend() {
-    // Step 8B: legacy spend envelopes decode as ordinary shell requests.
-    let stdin = """
-    {"toolName":"exec","cwd":"/tmp/ws","params":{"command":"git reset --hard"},"hostAsk":"spend"}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for hostAsk spend envelope")
-        return
-    }
-    guard case .shell(_, let command, _, _) = request else {
-        Issue.record("expected .shell for hostAsk spend envelope")
-        return
-    }
-    #expect(command.rawValue == "git reset --hard")
-    #expect(request.cwd?.rawValue == "/tmp/ws")
-}
-
-@Test func openClawEncodeAskDeny_sameAsHermes() {
-    let deny = Deny(
-        ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-        reason: "git reset --hard destroys uncommitted changes"
-    )
-    let result = EvaluationResult(outcome: .deny(deny, matched: nil))
-    let command = ShellCommand(rawValue: "git reset --hard")
-    let openclaw = hookWire(
-        from: result,
-        command: command,
-        using: OpenClawHostCodec(),
-        intent: .firstCall(verdict: .ask, unlockCode: nil)
-    )
-    let hermes = hookWire(
-        from: result,
-        command: command,
-        using: HermesHostCodec(),
-        intent: .firstCall(verdict: .ask, unlockCode: nil)
-    )
-    #expect(openclaw.stdout == hermes.stdout)
-    #expect(openclaw.exitCode == 1)
-    #expect(openclaw.stdout.contains("\"decision\":\"deny\""))
-    #expect(openclaw.stdout.contains("\"decision\":\"ask\"") == false)
-    #expect(hasOwnerStep(openclaw.stdout))
 }

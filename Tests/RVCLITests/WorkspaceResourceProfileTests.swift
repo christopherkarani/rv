@@ -5,16 +5,6 @@ import ArgumentParser
 import RVIsolation
 #endif
 
-@Test func workspaceRunParsesExplicitResourceProfileSeparatelyFromCommand() throws {
-    let parsed = try WorkspaceRun.parse([
-        "--workspace", "/private/tmp/project",
-        "--resource-profile", "synthetic-a",
-        "--", "/bin/echo", "hello",
-    ])
-    #expect(parsed.resourceProfile == "synthetic-a")
-    #expect(parsed.command == ["--", "/bin/echo", "hello"] || parsed.command == ["/bin/echo", "hello"])
-}
-
 @Test func workspaceRunParsesHookTagSeparatelyFromCommand() throws {
     let parsed = try WorkspaceRun.parse([
         "--workspace", "/private/tmp/project",
@@ -39,42 +29,6 @@ import RVIsolation
     } catch {
         #expect("\(error)".contains("hook must be an agent tag"))
     }
-}
-
-@Test func workspaceRunDenialEchoesRequestedProfile() {
-    #expect(
-        WorkspaceCommandRun.text(.resourceProfileUnavailable, resourceProfileID: "docs")
-            == "runtime resource profile 'docs' is unavailable for this project"
-    )
-}
-
-@Test func workspaceRunDenialWithoutIDStaysGeneric() {
-    #expect(
-        WorkspaceCommandRun.text(.resourceProfileUnavailable, resourceProfileID: nil)
-            == "runtime resource profile is unavailable"
-    )
-}
-
-@Test func workspaceRunOtherFailuresIgnoreProfileID() {
-    #expect(
-        WorkspaceCommandRun.text(.runtimeNotFound, resourceProfileID: "docs")
-            == "runtime not found"
-    )
-}
-
-@Test func workspaceRunStagingDenialNamesTheGrant() {
-    #expect(
-        WorkspaceCommandRun.text(
-            .resourceStagingFailed("executable link 'grok'"), resourceProfileID: "agents"
-        )
-            == "runtime resource profile 'agents' staging failed: executable link 'grok' is unusable"
-    )
-    #expect(
-        WorkspaceCommandRun.text(
-            .resourceStagingFailed("executable link 'grok'"), resourceProfileID: nil
-        )
-            == "runtime resource staging failed: executable link 'grok' is unusable"
-    )
 }
 
 @Test func workspaceAgentRejectsNulArgumentsBeforeTouchingTheHost() {

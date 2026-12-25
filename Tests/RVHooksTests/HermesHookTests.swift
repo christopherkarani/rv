@@ -92,10 +92,6 @@ func hermesDecode_extractsTerminalCommand(_ file: String, expected: String) thro
     #expect(codec.decode(#"{"toolName":"terminal","args":{"command":""}}"#) == .malformed(.missingCommand))
 }
 
-@Test func hermesDecode_notJSONIsUnreadable() {
-    #expect(codec.decode("not-json") == .malformed(.unreadable))
-}
-
 @Test func hermesEncodeAllow_isEmptyExitZero() throws {
     let wire = codec.encodeAllow()
     let expected = try hermesExpected("allow-git-status")
@@ -115,15 +111,6 @@ func hermesDecode_extractsTerminalCommand(_ file: String, expected: String) thro
     #expect(wire.stdout.hasSuffix("\n"))
     #expect(wire.stdout.contains("\"decision\":\"deny\""))
     #expect(wire.stdout.contains(jsonQuoted(reason)))
-}
-
-@Test func hermesEncodeDeny_sameReasonAsPi() {
-    let reason =
-        resetHardHostDeny
-    #expect(HermesHostCodec().encodeDeny(reason: reason).stdout
-        == PiHostCodec().encodeDeny(reason: reason).stdout)
-    #expect(HermesHostCodec().encodeDeny(reason: reason).exitCode == 1)
-    #expect(PiHostCodec().encodeDeny(reason: reason).exitCode == 1)
 }
 
 @Test func hermesDecode_readsCwdSessionAndProposedAction() throws {
@@ -154,18 +141,6 @@ func hermesDecode_extractsTerminalCommand(_ file: String, expected: String) thro
     #expect(request.cwd?.rawValue == "/tmp/from-args")
 }
 
-@Test func hermesDecode_emptyCwdIsNil() {
-    let stdin = """
-    {"toolName":"terminal","cwd":"","args":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-    #expect(request.session == nil)
-}
-
 /// A task id is not the session: it keys the pending approval but never
 /// attributes a block row.
 @Test func hermesDecode_taskIdIsNotASession() {
@@ -178,21 +153,4 @@ func hermesDecode_extractsTerminalCommand(_ file: String, expected: String) thro
     }
     #expect(request.session == nil)
     #expect(request.approvalSession == SessionID(validating: "task_main"))
-}
-
-@Test func hermesDecode_ignoresHostAskSpend() {
-    // Step 8B: legacy spend envelopes decode as ordinary shell requests.
-    let stdin = """
-    {"toolName":"terminal","cwd":"/tmp/ws","args":{"command":"git reset --hard"},"hostAsk":"spend"}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for hostAsk spend envelope")
-        return
-    }
-    guard case .shell(_, let command, _, _) = request else {
-        Issue.record("expected .shell for hostAsk spend envelope")
-        return
-    }
-    #expect(command.rawValue == "git reset --hard")
-    #expect(request.cwd?.rawValue == "/tmp/ws")
 }

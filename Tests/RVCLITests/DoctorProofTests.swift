@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVHooks
 import RVPresentation
+import RVTestLaws
 import RVService
 import RVTheme
 import Testing
@@ -100,9 +101,13 @@ struct DoctorProofTests {
         #expect(command.contains(rv))
         #expect(command.hasSuffix(" hook --host grok"))
 
-        let results = await DoctorHookEntrypoints.prove(
-            snapshot, paths: layout, fileManager: .default,
-            prover: HookProver(timeout: .seconds(60), runner: HookProver.spawn(environment: ["PATH": "/usr/bin:/bin"])))
+        // Off the pool: the prover's budget starts before its hook does, and
+        // a full run can keep a new task off the pool longer than that.
+        let executor = DedicatedTaskExecutor(label: "rv.test.doctor-proof")
+        let prover = HookProver(timeout: .seconds(60), runner: HookProver.spawn(environment: ["PATH": "/usr/bin:/bin"]))
+        let results = await withTaskExecutorPreference(executor) {
+            await DoctorHookEntrypoints.prove(snapshot, paths: layout, fileManager: .default, prover: prover)
+        }
         #expect(results.map(\.outcome) == [.proved])
         // The nonce is gone once the run is over.
         #expect(FileManager.default.fileExists(
@@ -110,9 +115,9 @@ struct DoctorProofTests {
 
         // An rv that lets it through is not a proof.
         _ = try Self.installRv(home: home, answer: "")
-        let allowed = await DoctorHookEntrypoints.prove(
-            snapshot, paths: layout, fileManager: .default,
-            prover: HookProver(timeout: .seconds(60), runner: HookProver.spawn(environment: ["PATH": "/usr/bin:/bin"])))
+        let allowed = await withTaskExecutorPreference(executor) {
+            await DoctorHookEntrypoints.prove(snapshot, paths: layout, fileManager: .default, prover: prover)
+        }
         #expect(allowed.map(\.outcome) == [.answeredAllow])
     }
 

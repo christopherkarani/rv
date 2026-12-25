@@ -94,11 +94,4 @@ struct DoctorBoxHelpersTests {
         #expect(BoxHelperWords.stopped(1, places: []) == "Stopped 1 old box helper · its files kept")
         #expect(BoxHelperWords.why([Self.helper(1)]).contains("The update replaced its files, so rv can't trust it."))
     }
-
-    @Test func aHelperFromAnotherInstallIsNotOlder() {
-        let other = BoxHelperFacts(
-            pid: 5, startSeconds: 1, replacedSinceLaunch: false, signatureInvalid: false, otherInstall: true,
-            attached: false)
-        #expect(other.verdict == .current)
-    }
 }

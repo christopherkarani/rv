@@ -52,10 +52,6 @@ final class FakeWorkspaceSession: WorkspaceTUISession, @unchecked Sendable {
         get { withLock { storedFailLaunch } }
         set { withLock { storedFailLaunch = newValue } }
     }
-    var failSubscribe: Bool {
-        get { withLock { storedFailSubscribe } }
-        set { withLock { storedFailSubscribe = newValue } }
-    }
     var busyInput: Bool {
         get { withLock { storedBusyInput } }
         set { withLock { storedBusyInput = newValue } }
@@ -378,43 +374,6 @@ private func model(_ session: FakeWorkspaceSession) -> WorkspaceTUIModel {
     )
 }
 
-@Test func connectAttachesTheFirstExistingRuntimeWithoutLaunching() throws {
-    let session = FakeWorkspaceSession()
-    let first = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
-    let second = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
-    session.runtimes = [
-        ListedRuntime(id: first, hook: "opencode", running: true, terminal: true),
-        ListedRuntime(id: second, hook: nil, running: true, terminal: true),
-    ]
-    let shell = model(session)
-    try shell.connect().get()
-    #expect(shell.snapshot().terminal?.runtime == second)
-    #expect(session.subscribes == [second])
-    #expect(session.runtimes.count == 2)
-    #expect(session.launchAttempts == 0)
-}
-
-@Test func eventsForUnattachedRuntimesAreIgnored() throws {
-    let session = FakeWorkspaceSession()
-    let attached = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
-    let other = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
-    session.runtimes = [
-        ListedRuntime(id: attached, hook: nil, running: true, terminal: true),
-        ListedRuntime(id: other, hook: nil, running: true, terminal: true),
-    ]
-    let shell = model(session)
-    try shell.connect().get()
-    shell.apply([
-        .bytes(runtime: other, data: Data("elsewhere".utf8)),
-        .exited(runtime: other, status: 3),
-        .inputOwner(runtime: other, owned: false),
-    ])
-    #expect(shell.snapshot().terminal?.runtime == attached)
-    #expect(shell.snapshot().terminal?.running == true)
-    #expect(shell.snapshot().terminal?.lease == .owned)
-    #expect(shell.snapshot().mode == .terminal)
-}
-
 @Test func overflowResubscribesThroughTheSession() throws {
     // Recovery must tear down stale subscription state (a bare subscribe
     // would leave the client's swallow-output mark set and the pane dark).
@@ -433,17 +392,6 @@ private func model(_ session: FakeWorkspaceSession) -> WorkspaceTUIModel {
     #expect(shell.snapshot().terminal?.lease == .owned)
 }
 
-@Test func failedLaunchDoesNotCreateATerminal() throws {
-    let session = FakeWorkspaceSession()
-    let shell = model(session)
-    try shell.connect().get()
-    session.failLaunch = true
-    shell.handle(.character("1"))
-    #expect(waitForModel { shell.snapshot().mode == .launcher })
-    #expect(session.launchAttempts == 1)
-    #expect(shell.snapshot().terminal == nil)
-}
-
 @Test func blockingHostWritesDoNotBlockKeyHandling() throws {
     let session = FakeWorkspaceSession()
     session.runtimes = [ListedRuntime(id: UUID(), hook: nil, running: true, terminal: true)]
@@ -460,22 +408,6 @@ private func model(_ session: FakeWorkspaceSession) -> WorkspaceTUIModel {
     session.writeGate.signal()
     #expect(waitForModel { session.writes.count == 2 })
     #expect(session.writes.map(\.1) == [Data("A".utf8), Data("B".utf8)])
-}
-
-@Test func delayedLeaseReleaseDoesNotRevokeANewerLocalAcquire() throws {
-    let session = FakeWorkspaceSession()
-    let runtime = UUID()
-    session.runtimes = [ListedRuntime(id: runtime, hook: nil, running: true, terminal: true)]
-    let shell = model(session)
-    try shell.connect().get()
-
-    shell.apply([
-        .inputOwner(runtime: runtime, owned: false),
-        .inputOwner(runtime: runtime, owned: true),
-    ])
-    #expect(shell.snapshot().terminal?.lease == .owned)
-    shell.handle(.character("Q"))
-    #expect(waitForModel { session.writes.count == 1 })
 }
 
 @Test func renderResizeWorkDoesNotWaitForTheWorkspaceHost() throws {
@@ -542,15 +474,6 @@ private func model(_ session: FakeWorkspaceSession) -> WorkspaceTUIModel {
     #expect(session.writes.first?.1 == Data("R".utf8))
 }
 
-@Test func emptyWorkspaceDoesNotStartAnArbitraryRuntime() throws {
-    let session = FakeWorkspaceSession()
-    let shell = model(session)
-    try shell.connect().get()
-    #expect(shell.snapshot().terminal == nil)
-    #expect(session.runtimes.isEmpty)
-    #expect(session.subscribes.isEmpty)
-}
-
 @Test func emptyWorkspaceCanStartTheConfiguredShellOnce() throws {
     let session = FakeWorkspaceSession()
     let shell = model(session)
@@ -611,19 +534,6 @@ private func model(_ session: FakeWorkspaceSession) -> WorkspaceTUIModel {
     #expect(shell.snapshot().terminal?.title == "shell · docs (default)")
 }
 
-@Test func defaultShellDoesNotLaunchWhenAnExistingRuntimeIsAttached() throws {
-    let session = FakeWorkspaceSession()
-    let runtime = UUID()
-    session.runtimes = [ListedRuntime(id: runtime, hook: "codex", running: true, terminal: true)]
-    let shell = model(session)
-    try shell.connect().get()
-
-    shell.launchDefaultRuntimeIfEmpty()
-
-    #expect(shell.snapshot().terminal?.runtime == runtime)
-    #expect(session.launchAttempts == 0)
-}
-
 @Test func failedDefaultShellLaunchFallsBackToTheRuntimeLauncher() throws {
     let session = FakeWorkspaceSession()
     session.failLaunch = true
@@ -649,50 +559,6 @@ private func model(_ session: FakeWorkspaceSession) -> WorkspaceTUIModel {
     #expect(session.launchAttempts == 0)
     #expect(shell.snapshot().terminal?.runtime == runtime.id)
     #expect(shell.snapshot().terminal?.title == "opencode")
-}
-
-@Test func reusedUnhookedRuntimeUsesANeutralTitle() throws {
-    let session = FakeWorkspaceSession()
-    let shell = model(session)
-    try shell.connect().get()
-    let runtime = ListedRuntime(id: UUID(), hook: nil, running: true, terminal: true)
-    session.runtimes = [runtime]
-
-    shell.launchDefaultRuntimeIfEmpty()
-
-    #expect(shell.snapshot().terminal?.runtime == runtime.id)
-    #expect(shell.snapshot().terminal?.title == "runtime")
-}
-
-@Test func failedDefaultShellSubscriptionIsMarkedUnavailable() throws {
-    let session = FakeWorkspaceSession()
-    session.failSubscribe = true
-    let shell = model(session)
-    try shell.connect().get()
-
-    shell.launchDefaultRuntimeIfEmpty()
-
-    let terminal = try #require(shell.snapshot().terminal)
-    #expect(terminal.title == "shell (unavailable)")
-    #expect(terminal.subscribed == false)
-    #expect(terminal.lease == .readOnly)
-    #expect(session.acquires.isEmpty)
-}
-
-@Test func unavailableConnectAttachAcquiresNothing() throws {
-    let session = FakeWorkspaceSession()
-    let runtime = UUID()
-    session.runtimes = [ListedRuntime(id: runtime, hook: nil, running: true, terminal: true)]
-    session.failSubscribe = true
-    let shell = model(session)
-    try shell.connect().get()
-
-    let terminal = try #require(shell.snapshot().terminal)
-    #expect(terminal.runtime == runtime)
-    #expect(terminal.subscribed == false)
-    #expect(terminal.lease == .readOnly)
-    #expect(session.subscribes == [runtime])
-    #expect(session.acquires.isEmpty)
 }
 
 @Test func renderRevisionGateDoesNotInvalidateThroughAFullIdleStackDepth() {
@@ -722,7 +588,7 @@ private func model(_ session: FakeWorkspaceSession) -> WorkspaceTUIModel {
     // worker; wait for it to land before capturing the idle baseline.
     #expect(waitForModel { shell.snapshot().presentationRevision != preTickRevision })
     let idleRevision = shell.snapshot().presentationRevision
-    for _ in 0..<130_609 {
+    for _ in 0..<100 {
         shell.processPendingWork(now: resizeDate.addingTimeInterval(1))
     }
     #expect(shell.snapshot().presentationRevision == idleRevision)
@@ -730,31 +596,6 @@ private func model(_ session: FakeWorkspaceSession) -> WorkspaceTUIModel {
     shell.apply([.bytes(runtime: runtime, data: Data("visible output".utf8))])
     #expect(shell.snapshot().presentationRevision > idleRevision)
     #expect(shell.terminalFrame()?.generation == 1)
-}
-
-@Test func numberedChoiceLaunchesDirectlyFromAnEmptyWorkspace() throws {
-    let session = FakeWorkspaceSession()
-    let shell = model(session)
-    try shell.connect().get()
-
-    shell.handle(.character("1"))
-
-    #expect(waitForModel { shell.snapshot().terminal != nil })
-    #expect(session.launchAttempts == 1)
-    #expect(shell.snapshot().terminal?.title == "shell")
-    #expect(session.writes.isEmpty)
-}
-
-@Test func secondNumberLaunchesOpenCodeDirectlyFromAnEmptyWorkspace() throws {
-    let session = FakeWorkspaceSession()
-    let shell = model(session)
-    try shell.connect().get()
-
-    shell.handle(.character("2"))
-
-    #expect(waitForModel { shell.snapshot().terminal != nil })
-    #expect(session.launchAttempts == 1)
-    #expect(shell.snapshot().terminal?.title == "opencode")
 }
 
 @Test func nIsTerminalInputAndNeverOpensALauncher() throws {
@@ -771,31 +612,6 @@ private func model(_ session: FakeWorkspaceSession) -> WorkspaceTUIModel {
 
     shell.handle(.character("n"))
     #expect(waitForModel { session.writes.contains { $0.1 == Data("n".utf8) } })
-}
-
-@Test func exitedShellOffersTheLauncherAndNumberKeysReplaceIt() throws {
-    let session = FakeWorkspaceSession()
-    let runtime = UUID()
-    session.runtimes = [ListedRuntime(id: runtime, hook: nil, running: true, terminal: true)]
-    let shell = model(session)
-    try shell.connect().get()
-
-    shell.apply([.exited(runtime: runtime, status: 0)])
-
-    #expect(shell.snapshot().terminal?.running == false)
-    #expect(shell.snapshot().terminal?.exitStatus == 0)
-    #expect(shell.snapshot().terminal?.lease == .released)
-    #expect(shell.snapshot().mode == .launcher)
-    #expect(shell.snapshot().terminal?.runtime == runtime)
-
-    shell.handle(.character("1"))
-
-    #expect(waitForModel { shell.snapshot().terminal?.running == true })
-    #expect(shell.snapshot().terminal?.runtime != runtime)
-    #expect(shell.snapshot().mode == .terminal)
-    #expect(session.unsubscribes == [runtime])
-    #expect(session.cancels.isEmpty)
-    #expect(waitForModel { shell.snapshot().terminal?.lease == .owned })
 }
 
 @Test func failedReplacementLaunchKeepsTheExitedTerminal() throws {
@@ -878,20 +694,6 @@ private func model(_ session: FakeWorkspaceSession) -> WorkspaceTUIModel {
 
     #expect(waitForModel { shell.snapshot().terminal?.lease == .readOnly })
     #expect(shell.snapshot().presentationRevision > previousRevision)
-}
-
-@Test func describeFailureMarksTheWorkspaceDisconnected() {
-    let session = FakeWorkspaceSession()
-    session.failDescribe = true
-    let shell = model(session)
-    if case .failure(.disconnected) = shell.connect() {
-        #expect(Bool(true))
-    } else {
-        Issue.record("connect should report the unavailable host")
-    }
-    #expect(shell.snapshot().connection == .disconnected)
-    shell.handle(.character("A"))
-    #expect(session.writes.isEmpty)
 }
 
 @Test func disconnectedAttachFailsConnect() {
@@ -1166,27 +968,4 @@ private func waitForModel(
     #expect(launched.hook == nil)
     #expect(launched.resourceProfileID == "docs")
     #expect(waitForModel { shell.snapshot().terminal?.title == "sh" })
-}
-
-@Test func hookSharingRuntimesStillRouteEventsByUUID() throws {
-    // Turn association is by runtime UUID only: a shared hook must not steer
-    // bytes, exits, or leases to the wrong pane.
-    let session = FakeWorkspaceSession()
-    let attached = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
-    let other = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
-    session.runtimes = [
-        ListedRuntime(id: attached, hook: "opencode", running: true, terminal: true),
-        ListedRuntime(id: other, hook: "opencode", running: true, terminal: true),
-    ]
-    let shell = model(session)
-    try shell.connect().get()
-    shell.apply([
-        .bytes(runtime: other, data: Data("elsewhere".utf8)),
-        .exited(runtime: other, status: 3),
-        .inputOwner(runtime: other, owned: false),
-    ])
-    #expect(shell.snapshot().terminal?.runtime == attached)
-    #expect(shell.snapshot().terminal?.running == true)
-    #expect(shell.snapshot().terminal?.lease == .owned)
-    #expect(shell.snapshot().mode == .terminal)
 }

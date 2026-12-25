@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVTestLaws
 import Synchronization
 import Testing
 @testable import RVIsolation
@@ -23,10 +24,6 @@ struct ExecutorLifecycleRegressionTests {
         let result = try await cancelled.value
         #expect(result == .failure(.cancelled))
         #expect(FileManager.default.fileExists(atPath: marker.path) == false)
-        guard case .failure = result else {
-            Issue.record("a cancelled task must not dispatch an execution")
-            return
-        }
 
         #if os(Linux)
         do {
@@ -247,27 +244,6 @@ private final class HelperCancelBox: Sendable {
 private struct HelperCancelState: Sendable {
     var flag: CooperativeLaunchStop.Flag?
     var status: Int32?
-}
-
-/// Runs a task's jobs, and the default actors it calls, on one serial
-/// Dispatch queue instead of the cooperative pool. Swift Testing runs
-/// synchronous `@Test` bodies on that pool, so blocking tests elsewhere in
-/// the run can hold every pool thread for seconds. A clock stopped only
-/// after the awaiting task gets a pool thread back would include that wait.
-private final class DedicatedTaskExecutor: TaskExecutor {
-    private let queue: DispatchQueue
-
-    init(label: String) {
-        queue = DispatchQueue(label: label)
-    }
-
-    func enqueue(_ job: consuming ExecutorJob) {
-        let job = UnownedJob(job)
-        let executor = asUnownedTaskExecutor()
-        queue.async {
-            job.runSynchronously(on: executor)
-        }
-    }
 }
 
 private enum ExecutorLifecycleFixtureError: Error {

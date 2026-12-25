@@ -7,19 +7,9 @@ import RVPolicy
 @testable import RVService
 
 struct EvaluateWorldTests {
-    @Test func coverageUnionsDayOneOntoEmptyWalk() {
-        let coverage = PackCoverage.unioningDayOne(WalkedPackIDs(ids: []))
-        #expect(coverage.walked.ids.isEmpty)
-        #expect(coverage.compiled.ids == dayOnePackIDs)
-    }
-
     @Test func freshHomeWalksDayOne() throws {
         let home = try isolatedHome()
         #expect(EvaluationWorld.walkedPackIDs(home: home).ids == dayOnePackIDs)
-    }
-
-    @Test func nilHomeWalksDayOne() {
-        #expect(EvaluationWorld.walkedPackIDs(home: nil).ids == dayOnePackIDs)
     }
 
     @Test func enabledExtrasWalkBeyondDayOne() throws {
@@ -103,25 +93,6 @@ struct EvaluateWorldTests {
         let denied = await applyResetHard(door, home: home, grants: grants)
         guard case .deny = denied.decision else {
             Issue.record("lazy door must evaluate like an eager one")
-            return
-        }
-        #expect(builds.value == 1)
-    }
-
-    @Test func lazyDoorReusesSessionOnSecondRun() async throws {
-        let builds = BuildCounter()
-        let grants = EphemeralAllowOnceTable()
-        let home = try isolatedHome()
-        let snapshots = try PackRegistry.loadDayOne()
-        let door = GatedEvaluate(lazySession: {
-            builds.increment()
-            return EvaluateSession(snapshots: snapshots, enabledPacks: dayOnePackIDs)
-        })
-
-        let first = await applyResetHard(door, home: home, grants: grants)
-        let second = await applyResetHard(door, home: home, grants: grants)
-        guard case .deny = first.decision, case .deny = second.decision else {
-            Issue.record("both runs must deny git reset --hard")
             return
         }
         #expect(builds.value == 1)

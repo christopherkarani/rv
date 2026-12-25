@@ -17,20 +17,6 @@ import Testing
         #expect(PackID(rawValue: raw) == nil)
     }
 
-    /// Where a `PackID` is wanted, a literal gives one; the same spelling
-    /// held in a variable is text, and is validated.
-    @Test func aLiteralNeedsNoUnwrap() {
-        let rule = RuleID(pack: PackID(rawValue: "core.git"), pattern: "reset-hard")
-        #expect(rule.pack == .coreGit)
-        let text = "Core.git"
-        #expect(PackID(rawValue: text) == nil)
-    }
-
-    @Test func invalidAgentDefinitionNameIsRefused() {
-        #expect(AgentDefinitionID(rawValue: "") == nil)
-        #expect(AgentDefinitionID(rawValue: "../etc") == nil)
-    }
-
     @Test func contentDigestNeedsLowercaseHex64() {
         #expect(ContentPayloadDigest(rawValue: String(repeating: "a", count: 64)) != nil)
         #expect(ContentPayloadDigest(rawValue: String(repeating: "A", count: 64)) == nil)

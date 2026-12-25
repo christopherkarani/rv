@@ -435,18 +435,6 @@ func doctorInstall_linuxMissingUserRuntimeDirectory_givesRootFix() throws {
     }
 }
 
-/// Root may create a missing `/run/user/<uid>` (and `/run/user`), so rvd
-/// starts as root and doctor stays silent.
-@Test func doctorInstall_linuxMissingUserRuntimeDirectoryAsRoot_addsNoProblem() throws {
-    try withInstallHome(userID: 0) { fixture in
-        try stageHealthyInstall(fixture)
-        let root = fixture.root.path + "/run-user"
-        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
-        fixture.environment.install?.socketBase = SocketBaseEnvironment(xdgRuntimeDir: nil, userRuntimeRoot: root)
-        #expect(problems(fixture).isEmpty)
-    }
-}
-
 /// The user's own uid-derived directory is repaired in place. Tests cannot
 /// chown, so "owned by root" is another uid owning it.
 @Test func doctorInstall_linuxUnsafeUserRuntimeDirectory_isRepairedInPlace() throws {

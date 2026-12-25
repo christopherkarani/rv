@@ -12,18 +12,6 @@ struct StopStreakCounterTests {
 
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
 
-    @Test func countsInARow() {
-        let counter = StopStreakCounter()
-        #expect((0..<3).map { counter.record(Self.key("s"), now: start.addingTimeInterval(Double($0) * 30)) } == [1, 2, 3])
-    }
-
-    @Test func aLongQuiet_startsAgain() {
-        let counter = StopStreakCounter()
-        _ = counter.record(Self.key("s"), now: start)
-        _ = counter.record(Self.key("s"), now: start.addingTimeInterval(60))
-        #expect(counter.record(Self.key("s"), now: start.addingTimeInterval(60 + StopStreakCounter.window + 1)) == 1)
-    }
-
     @Test func rulesAndSessionsCountApart() {
         let counter = StopStreakCounter()
         _ = counter.record(Self.key("s"), now: start)

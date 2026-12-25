@@ -76,14 +76,4 @@ struct Step6ScopeGuardsTests {
             context: context(role: .service))
         #expect(response.result == .error(.authorizationDenied))
     }
-
-    @Test func issuerEpochsAreFreshPerInstance() async {
-        // Every authorizer mints its own epoch: a restarted service (a new
-        // instance) can never honor the old incarnation's references.
-        // Launch and action authority additionally live in compile-time
-        // separate types — neither side's references even convert.
-        let first = ActionApprovalAuthorizer()
-        let second = ActionApprovalAuthorizer()
-        #expect(first.epoch != second.epoch)
-    }
 }

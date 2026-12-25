@@ -17,13 +17,6 @@ import Testing
     #expect(PackID(validating: ".git") == nil)
 }
 
-@Test func packID_rawValueInit_isNonFailable() {
-    let pack = PackID(unchecked: "core.git")
-    #expect(pack.rawValue == "core.git")
-    let invalid = PackID(unchecked: "Core.Git")
-    #expect(invalid.rawValue == "Core.Git")
-}
-
 @Test func packID_decodeRejectsInvalidGrammar() {
     #expect(throws: DecodingError.self) {
         _ = try JSONDecoder().decode(PackID.self, from: Data(#""Core.Git""#.utf8))
@@ -44,34 +37,11 @@ import Testing
     #expect(RuleID(rawValue: "core.git:reset-hard")?.pattern == "reset-hard")
 }
 
-@Test func ruleID_rejectsInvalidPackGrammar() {
-    #expect(RuleID(rawValue: "Core.Git:reset-hard") == nil)
-}
-
-@Test func deny_alwaysCarriesRuleAndReason() {
-    let deny = Deny(
-        ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-        reason: "git reset --hard destroys uncommitted changes. Use 'git stash' first."
-    )
-    let decision = Decision.deny(deny)
-    guard case .deny(let payload) = decision else {
-        Issue.record("expected deny")
-        return
-    }
-    #expect(payload.ruleID.rawValue == "core.git:reset-hard")
-    #expect(payload.reason.contains("destroys uncommitted changes"))
-}
-
 @Test func severity_blocksByDefault() {
     #expect(Severity.critical.blocksByDefault)
     #expect(Severity.high.blocksByDefault)
     #expect(!Severity.medium.blocksByDefault)
     #expect(!Severity.low.blocksByDefault)
-}
-
-@Test func dayOnePackIDs_areNonFailableConstants() {
-    #expect(dayOnePackIDs.map(\.rawValue) == ["core.filesystem", "core.git", "system.disk"])
-    #expect(dayOnePackIDs.contains(.systemDisk))
 }
 
 @Test func evaluationRequest_makeDayOne_usesDayOnePacksAndNoBudget() {
@@ -91,14 +61,6 @@ func evaluationRequest_saysWhatTheAgentsShellIs(_ field: any WritableKeyPath<Eva
     #expect(try JSONDecoder().decode(EvaluationRequest.self, from: plain) == request)
     request[keyPath: field] = true
     #expect(try JSONDecoder().decode(EvaluationRequest.self, from: JSONEncoder().encode(request)) == request)
-}
-
-@Test func executingCommand_isDistinctFromShellAndMatchingView() {
-    let executing = ExecutingCommand(rawValue: "git reset --hard")
-    let shell = ShellCommand(rawValue: "sudo git reset --hard")
-    let matching = MatchingView("git reset --hard")
-    #expect(executing.rawValue == matching.rawValue)
-    #expect(executing.rawValue != shell.rawValue)
 }
 
 @Test func matchingView_encodesAsJSONStringNotObject() throws {
@@ -125,15 +87,6 @@ func evaluationRequest_saysWhatTheAgentsShellIs(_ field: any WritableKeyPath<Eva
     #expect(HomePath(rawValue: "/tmp/h") != nil)
 }
 
-@Test func homePath_isDistinctFromWorkingDirectory() throws {
-    let home = try #require(HomePath(validating: "/tmp/h"))
-    let cwd = try #require(WorkingDirectory(validating: "/tmp/h"))
-    #expect(home.rawValue == cwd.rawValue)
-    // `evaluate(..., home: "")` and `home: cwd` do not compile.
-    let _: HomePath? = home
-    let _: WorkingDirectory? = cwd
-}
-
 @Test func allowOnceUnlockCode_isSixLowercaseHex() {
     #expect(AllowOnceUnlockCode(validating: "abc") == nil)
     #expect(AllowOnceUnlockCode(validating: "abcde") == nil)
@@ -142,20 +95,6 @@ func evaluationRequest_saysWhatTheAgentsShellIs(_ field: any WritableKeyPath<Eva
     #expect(AllowOnceUnlockCode(validating: "000000")?.rawValue == "000000")
     #expect(AllowOnceUnlockCode.isValid("a1b2c3"))
     #expect(AllowOnceUnlockCode.isValid("abcde") == false)
-}
-
-@Test func homePath_codableIsJSONString() throws {
-    let home = try #require(HomePath(validating: "/tmp/h"))
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .withoutEscapingSlashes
-    let data = try encoder.encode(home)
-    #expect(String(data: data, encoding: .utf8) == "\"/tmp/h\"")
-    #expect(try JSONDecoder().decode(HomePath.self, from: data) == home)
-
-    let empty = try JSONEncoder().encode("")
-    #expect(throws: DecodingError.self) {
-        _ = try JSONDecoder().decode(HomePath.self, from: empty)
-    }
 }
 
 @Test func repositoryRoot_rejectsEmptyAndAcceptsNonempty() throws {

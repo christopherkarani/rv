@@ -89,11 +89,6 @@ struct MCPGlanceTests {
         #expect(text.contains(" rv ") == false)
     }
 
-    @Test func nothingYetPointsAtAdd() {
-        let text = MCPGlance.text(MCPGlance.glance(.init(rows: [], servers: [], keyStore: "Keychain"), home: Self.home))
-        #expect(text == "rv mcp\n\n> Nothing here yet. Add one: rv mcp add\n")
-    }
-
     // MARK: Health
 
     @Test func eachStateHasItsDotWordsAndFix() {

@@ -71,34 +71,6 @@ struct HookAuthorizationTests {
         #expect(HookAuthorization.shouldMintUnlock(result: pinned, cwd: workspace) == false)
     }
 
-    @Test(arguments: HookHost.allCases)
-    func project_unlockableAndMandatoryHumanAskEveryHost(_ host: HookHost) throws {
-        // Step 8B: host-free ASK on both transports (pending row + TTY code).
-        let workspace = try #require(cwd)
-        let unlocked = HookAuthorization.project(
-            result: EvaluationResult(
-                outcome: .deny(packDeny, matched: nil),
-                matchingView: MatchingView("git reset --hard")
-            ),
-            cwd: workspace
-        )
-        let gray = HookAuthorization.project(
-            result: EvaluationResult(
-                outcome: .plain,
-                matchingView: MatchingView("git push --force origin topic"),
-                analysis: .unknown,
-                boundReview: .mandatoryHuman(ActionPolicyEngine.Builtin.remoteBranchAsk)
-            ),
-            cwd: workspace
-        )
-        #expect(unlocked == .ask, "\(host)")
-        #expect(unlocked.shouldMintUnlock)
-        #expect(unlocked.verdict == .ask)
-        #expect(gray == .ask, "\(host)")
-        #expect(gray.shouldMintUnlock)
-        #expect(gray != .allow)
-    }
-
     @Test func project_unlockableAsksAndMints() throws {
         let workspace = try #require(cwd)
         let result = EvaluationResult(

@@ -182,17 +182,6 @@ struct JudgeAdmissionTests {
         #expect(admission.admitted == 0)
     }
 
-    @Test func aSpentDeadlineNeverRunsTheModel() {
-        let admission = JudgeAdmission(limit: 4)
-        let ran = Flag()
-        let late = admission.run(until: ContinuousClock.now.advanced(by: .milliseconds(-1))) {
-            ran.set(); return true
-        }
-        #expect(late.turnedAway == false)
-        #expect(ran.isSet == false)
-        #expect(admission.admitted == 0)
-    }
-
     @Test func withoutADeadlineARequestWaitsItsTurn() {
         let admission = JudgeAdmission(limit: 4)
         let release = DispatchSemaphore(value: 0)
@@ -202,15 +191,6 @@ struct JudgeAdmissionTests {
             release.signal()
         }
         #expect(admission.run(until: nil) { 42 }.answer == 42)
-    }
-
-    @Test func aPredictionThatAnswersInTimeIsAnswered() {
-        let admission = JudgeAdmission(limit: 4)
-        // A minute, not a hook's budget: a starved CI pool can take longer
-        // than that to bring the answer back.
-        let answered = admission.run(until: ContinuousClock.now.advanced(by: .seconds(60))) { 7 }
-        #expect(answered.answer == 7)
-        #expect(admission.admitted == 0)
     }
 
     /// A prediction cannot be cancelled: its caller stops waiting before its

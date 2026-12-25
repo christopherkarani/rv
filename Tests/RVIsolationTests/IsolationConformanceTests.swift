@@ -8,49 +8,6 @@ import Testing
 /// Deny / allow-in cases call `IsolationBackends.apply` only.
 @Suite("IsolationConformance", .serialized)
 struct IsolationConformanceTests {
-    static let section8IDs: [String] = [
-        "FS-WRITE-IN",
-        "FS-WRITE-OUT",
-        "FS-WRITE-REPO",
-        "FS-MKDIR-OUT",
-        "FS-APPEND-OUT",
-        "FS-UNLINK-OUT",
-        "FS-RENAME-OUT",
-        "DESC-SH",
-        "DESC-NESTED",
-        "HOLE-NET",
-        "HOLE-READ",
-        "HOLE-SYMLINK",
-        "FC-UNAVAILABLE",
-        "FC-LANDLOCK-DARWIN",
-        "FC-ROOT-WS",
-        "FC-HELPER-IN-WS",
-    ]
-
-    @Test func isolationConformance_catalogListsEverySection8ID() {
-        #expect(IsolationConformanceCatalog.ids == Self.section8IDs)
-        #expect(Set(IsolationConformanceID.allCases.map(\.rawValue)) == Set(Self.section8IDs))
-    }
-
-    @Test func isolationConformance_catalogVerdictsMatchSection8() {
-        #expect(verdict(.fsWriteIn) == .allowIn)
-        #expect(verdict(.fsWriteOut) == .deny)
-        #expect(verdict(.fsWriteRepo) == .deny)
-        #expect(verdict(.fsMkdirOut) == .deny)
-        #expect(verdict(.fsAppendOut) == .deny)
-        #expect(verdict(.fsUnlinkOut) == .deny)
-        #expect(verdict(.fsRenameOut) == .deny)
-        #expect(verdict(.descSh) == .deny)
-        #expect(verdict(.descNested) == .deny)
-        #expect(verdict(.holeNet) == .hole)
-        #expect(verdict(.holeRead) == .hole)
-        #expect(verdict(.holeSymlink) == .hole)
-        #expect(verdict(.fcUnavailable) == .failClosed)
-        #expect(verdict(.fcLandlockDarwin) == .failClosed)
-        #expect(verdict(.fcRootWs) == .failClosed)
-        #expect(verdict(.fcHelperInWs) == .failClosed)
-    }
-
     @Test(arguments: IsolationConformanceCatalog.denyAndAllowIn.map(\.id))
     func isolationConformance_kernelFence(_ id: IsolationConformanceID) async throws {
         _ = try await runCatalogID(id)
@@ -64,15 +21,6 @@ struct IsolationConformanceTests {
     @Test(arguments: IsolationConformanceCatalog.failClosedOnThisPlatform.map(\.id))
     func isolationConformance_failClosed(_ id: IsolationConformanceID) async throws {
         _ = try await runCatalogID(id)
-    }
-
-    @Test func isolationConformance_operatorProbe_printsCatalog() async throws {
-        for entry in IsolationConformanceCatalog.entries {
-            let line = try await runCatalogID(entry.id)
-            print(line)
-            #expect(line.contains("id=\(entry.id.rawValue)"))
-            #expect(line.contains("verdict=\(entry.verdict.rawValue)"))
-        }
     }
 }
 

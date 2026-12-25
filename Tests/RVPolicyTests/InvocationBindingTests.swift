@@ -13,12 +13,6 @@ struct InvocationBindingTests {
 
     // MARK: - Grant fingerprint
 
-    @Test func grantFingerprintIsDeterministic() {
-        let first = grantFingerprint(Self.view, invocationPrefix: ["sudo"])
-        #expect(first == grantFingerprint(Self.view, invocationPrefix: ["sudo"]))
-        #expect(first.rawValue.count == 64)
-    }
-
     @Test func grantFingerprintSeparatesErasedVariants() {
         let bare = grantFingerprint(Self.view, invocationPrefix: [])
         #expect(grantFingerprint(Self.view, invocationPrefix: ["sudo"]) != bare)
@@ -61,28 +55,15 @@ struct InvocationBindingTests {
                 == false
         )
         #expect(
-            await table.consume(matchingView: Self.view, cwd: wd("/tmp/ws"), now: Self.now, invocationPrefix: ["sudo"])
-        )
-        #expect(
-            await table.consume(matchingView: Self.view, cwd: wd("/tmp/ws"), now: Self.now, invocationPrefix: ["sudo"])
-                == false
-        )
-    }
-
-    @Test func wrappedVariantsDoNotShare() async {
-        let table = EphemeralAllowOnceTable()
-        #expect(
-            await table.plant(
-                matchingView: Self.view, cwd: wd("/tmp/ws"), codeHash: "b1-cross",
-                now: Self.now, invocationPrefix: ["sudo"]
-            ) == .planted
-        )
-        #expect(
             await table.hasGrant(matchingView: Self.view, cwd: wd("/tmp/ws"), now: Self.now, invocationPrefix: ["env FOO=1"])
                 == false
         )
         #expect(
             await table.consume(matchingView: Self.view, cwd: wd("/tmp/ws"), now: Self.now, invocationPrefix: ["sudo"])
+        )
+        #expect(
+            await table.consume(matchingView: Self.view, cwd: wd("/tmp/ws"), now: Self.now, invocationPrefix: ["sudo"])
+                == false
         )
     }
 

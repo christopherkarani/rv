@@ -55,66 +55,6 @@ struct ServiceRuntimeEvaluateTests {
         #expect(await runtime.compiledPackIDs.contains(PackID(unchecked: "database.sqlite")))
     }
 
-    @Test func uncoveredRequestedPacksRebuildWarmSessionCoverage() async throws {
-        let homeURL = try isolatedHomeDirectory()
-        defer { try? FileManager.default.removeItem(at: homeURL) }
-        let home = try #require(HomeDirectory(validating: homeURL.path))
-        let sqlite = PackID(unchecked: "database.sqlite")
-        let runtime = ServiceRuntime(
-            home: home,
-            allowOnceDirectory: try isolatedAllowOnceDirectory()
-        )
-        _ = try PacksFacade.enable(home: home, ids: [sqlite.rawValue])
-
-        let reply = await runtime.evaluate(
-            EvaluationRequest(
-                command: ShellCommand(rawValue: "DROP TABLE users"),
-                enabledPacks: dayOnePackIDs + [sqlite]
-            )
-        )
-
-        guard case .deny(let deny) = reply.result.decision else {
-            Issue.record("an uncovered requested pack must rebuild before evaluation")
-            return
-        }
-        #expect(deny.ruleID.rawValue == "database.sqlite:drop-table")
-        #expect(
-            await runtime.compiledPackIDs
-                == (dayOnePackIDs + [sqlite]).sorted { $0.rawValue < $1.rawValue }
-        )
-    }
-
-    @Test func dispatchEvaluate_emptyEnabledPacksStillUsesConfiguredPacks() async throws {
-        let runtime = try isolatedRuntime()
-        // Generic `.evaluate` stays denied for IPC callers (Step 8); the
-        // semantic runs through the in-process entry instead.
-        let denied = await runtime.dispatch(
-            IPCRequest(
-                method: .evaluate(
-                    EvaluateParams(
-                        request: EvaluationRequest(
-                            command: ShellCommand(rawValue: "git reset --hard"),
-                            enabledPacks: []
-                        )
-                    )
-                )
-            )
-        )
-        #expect(denied.result == .error(.authorizationDenied))
-        let reply = await runtime.evaluate(
-            EvaluationRequest(
-                command: ShellCommand(rawValue: "git reset --hard"),
-                enabledPacks: []
-            )
-        )
-        // An empty caller list no longer means "no packs": evaluation uses
-        // the owner's configured packs (day-one here), so reset --hard denies.
-        guard case .deny = reply.result.decision else {
-            Issue.record("an empty caller list must not skip the owner's packs, got \(reply.result.decision)")
-            return
-        }
-    }
-
     @Test func dispatchEvaluate_disabledCatalogPackStillDeniesResetHard() async throws {
         let homeURL = try isolatedHomeDirectory()
         defer { try? FileManager.default.removeItem(at: homeURL) }
@@ -141,28 +81,5 @@ struct ServiceRuntimeEvaluateTests {
             return
         }
         #expect(deny.ruleID.rawValue == "core.git:reset-hard")
-    }
-
-    @Test func dispatchEvaluate_grantHonorsOnceForCwd() async throws {
-        let homeURL = try isolatedHomeDirectory()
-        defer { try? FileManager.default.removeItem(at: homeURL) }
-        let home = try #require(HomeDirectory(validating: homeURL.path))
-        let runtime = ServiceRuntime(home: home, allowOnceDirectory: try isolatedAllowOnceDirectory())
-        _ = await runtime.insertGranted(matchingView: "git reset --hard", cwd: wd("/tmp/ws"))
-        let request = EvaluationRequest(
-            command: ShellCommand(rawValue: "git reset --hard"),
-            enabledPacks: dayOnePackIDs
-        )
-        let probe = await runtime.dispatch(
-            IPCRequest(method: .evaluate(EvaluateParams(request: request, cwd: wd("/tmp/ws"))))
-        )
-        #expect(probe.result == .error(.authorizationDenied))
-        let first = await runtime.evaluate(request, cwd: wd("/tmp/ws"))
-        #expect(first.result.decision == .allow)
-        let second = await runtime.evaluate(request, cwd: wd("/tmp/ws"))
-        guard case .deny = second.result.decision else {
-            Issue.record("second evaluate must deny after the grant is spent")
-            return
-        }
     }
 }

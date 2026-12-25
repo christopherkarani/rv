@@ -104,23 +104,6 @@ private func runPiScan(home: ScanHome) throws -> SessionScanResult {
     )
 }
 
-@Test func scanFailOnFindings_withoutFlag_exitsZeroWithFindings() throws {
-    try withTempScanHome { home, homeURL in
-        try installPiFixture(into: homeURL)
-        let result = try runPiScan(home: home)
-        #expect(result.report.findings.isEmpty == false)
-
-        let outcome = try ScanRun.render(
-            report: result.report,
-            showCommand: false,
-            failOnFindings: false,
-            appearance: .pretty(colorOffPalette),
-            probe: prettyProbe()
-        )
-        #expect(outcome.exitCode == 0)
-    }
-}
-
 @Test func scanFailOnFindings_withFlag_exitsTwoWhenFindingsExist() throws {
     try withTempScanHome { home, homeURL in
         try installPiFixture(into: homeURL)
@@ -267,13 +250,6 @@ private func runPiScan(home: ScanHome) throws -> SessionScanResult {
         )
         #expect(nudge)
     }
-}
-
-@Test func scanSessionsFlags_exposesFailOnFindings() throws {
-    let flags = try ScanSessionsFlags.parse([])
-    #expect(flags.failOnFindings == false)
-    let gated = try ScanSessionsFlags.parse(["--fail-on-findings"])
-    #expect(gated.failOnFindings)
 }
 
 @Test func scanRobot_setupNudgeFieldFollowsCLI() throws {

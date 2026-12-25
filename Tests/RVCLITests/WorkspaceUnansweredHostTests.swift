@@ -26,14 +26,6 @@ private let pinned = "manifest pins rv-workspace-host cdhash a5331737d2161ce1dc7
 
 // MARK: - start
 
-@Test func startRefusalNamesTheTrustReasonAndTheStoppedHost() {
-    let text = WorkspaceCommandRun.ensureFailureText(.control(.unauthorizedClient), hostTrustReason: pinned)
-    #expect(text.hasPrefix("the workspace host was refused: \(pinned)"))
-    #expect(text.contains("any host this start launched was stopped"))
-    #expect(text.contains("rv doctor"))
-    #expect(text.contains("rv workspace leftovers"))
-}
-
 @Test func startRefusalWithoutAKnownReasonStillSaysWhy() {
     let text = WorkspaceCommandRun.ensureFailureText(.control(.unauthorizedClient), hostTrustReason: nil)
     #expect(text.hasPrefix("the workspace host was refused: "))
@@ -56,22 +48,6 @@ private let pinned = "manifest pins rv-workspace-host cdhash a5331737d2161ce1dc7
     #expect(text.hasPrefix("workspace host did not become ready"))
     #expect(text.contains("the host this start launched was stopped"))
     #expect(text.contains("rv workspace leftovers"))
-}
-
-/// A start that launched nothing must not claim it stopped a host.
-@Test func startTimeoutWithoutALaunchClaimsNoStop() {
-    let text = WorkspaceCommandRun.ensureFailureText(.timedOut, hostTrustReason: nil)
-    #expect(text.hasPrefix("workspace host did not become ready"))
-    #expect(text.contains("stopped") == false)
-    #expect(text.contains("rv workspace status"))
-}
-
-@Test func startStillStartingSaysTheHostKeepsRunning() {
-    let text = WorkspaceCommandRun.ensureFailureText(.stillStarting, hostTrustReason: nil)
-    #expect(text.hasPrefix("the workspace host this start launched is still mounting or recovering"))
-    #expect(text.contains("keeps running in the background"))
-    #expect(text.contains("was stopped") == false)
-    #expect(text.contains("rv workspace status"))
 }
 
 @Test func startOtherFailuresKeepTheirText() {

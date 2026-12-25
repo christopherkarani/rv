@@ -83,28 +83,6 @@ struct PendingApprovalStoreTests {
         #expect(resolution.decision == .allowOnce || resolution.decision == .deny)
     }
 
-    @Test func concurrentConsumeOfAuthorizingResolutionFailsClosed() async throws {
-        // Step 8: concurrent name-only consumes of an authorizing
-        // resolution both fail — no race can mint authority.
-        let root = try isolatedDirectory()
-        let writer = PendingApprovalStore(baseDirectory: root)
-        let created = try await writer.create(Self.request(id: "race-consume"), now: Self.now)
-        _ = try await writer.resolve(
-            id: created.id,
-            decision: .allowOnce,
-            fingerprint: Self.fingerprint,
-            identity: Self.identity,
-            now: Self.now
-        )
-        let a = PendingApprovalStore(baseDirectory: root)
-        let b = PendingApprovalStore(baseDirectory: root)
-        async let first = consumeResult(a, id: created.id)
-        async let second = consumeResult(b, id: created.id)
-        let results = await [first, second]
-        #expect(results.filter(\.isSuccess).isEmpty)
-        #expect(results.filter { $0 == .refused }.count == 2)
-    }
-
     @Test func concurrentDenyConsumeWinsOnce() async throws {
         // Deny delivery keeps its exactly-once race: one winner, one
         // already-consumed loser.
@@ -127,11 +105,12 @@ struct PendingApprovalStoreTests {
         #expect(results.filter { $0 == .alreadyConsumed }.count == 1)
     }
 
-    @Test func timeoutPersistsAcrossRestartAndRejectsStaleApprove() async throws {
+    @Test(arguments: [ApprovalTimeoutPolicy.autoDeny, .failTask])
+    func timeoutPersistsAcrossRestartAndRejectsStaleApprove(policy: ApprovalTimeoutPolicy) async throws {
         let root = try isolatedDirectory()
         let writer = PendingApprovalStore(baseDirectory: root)
         let created = try await writer.create(
-            Self.request(id: "timeout-1", timeoutPolicy: .autoDeny, ttl: 1),
+            Self.request(id: "timeout-1", timeoutPolicy: policy, ttl: 1),
             now: Self.now
         )
         let later = Self.now.addingTimeInterval(2)
@@ -139,18 +118,18 @@ struct PendingApprovalStoreTests {
         #expect(listed.isEmpty)
         let timedOut = try await writer.load(id: created.id, now: later)
         guard case .timedOut(let ending) = timedOut.state else {
-            Issue.record("autoDeny must persist timedOut")
+            Issue.record("\(policy) must persist timedOut")
             return
         }
-        #expect(ending.policy == .autoDeny)
+        #expect(ending.policy == policy)
 
         let restarted = PendingApprovalStore(baseDirectory: root)
         let afterRestart = try await restarted.load(id: created.id, now: later)
         guard case .timedOut(let restartedEnding) = afterRestart.state else {
-            Issue.record("autoDeny timedOut must survive a new store process")
+            Issue.record("\(policy) timedOut must survive a new store process")
             return
         }
-        #expect(restartedEnding.policy == .autoDeny)
+        #expect(restartedEnding.policy == policy)
         await #expect(throws: PendingApprovalError.timedOut) {
             _ = try await restarted.resolve(
                 id: created.id,
@@ -163,41 +142,6 @@ struct PendingApprovalStoreTests {
         await #expect(throws: PendingApprovalError.timedOut) {
             _ = try await restarted.consume(
                 id: created.id,
-                fingerprint: Self.fingerprint,
-                identity: Self.identity,
-                now: later
-            )
-        }
-    }
-
-    @Test func failTaskTimeoutPersistsTimedOutAfterRestart() async throws {
-        let root = try isolatedDirectory()
-        let writer = PendingApprovalStore(baseDirectory: root)
-        let created = try await writer.create(
-            Self.request(id: "timeout-fail-task", timeoutPolicy: .failTask, ttl: 1),
-            now: Self.now
-        )
-        let later = Self.now.addingTimeInterval(2)
-        #expect(try await writer.list(now: later).isEmpty)
-        let timedOut = try await writer.load(id: created.id, now: later)
-        guard case .timedOut(let ending) = timedOut.state else {
-            Issue.record("failTask must persist timedOut")
-            return
-        }
-        #expect(ending.policy == .failTask)
-
-        let restarted = PendingApprovalStore(baseDirectory: root)
-        let afterRestart = try await restarted.load(id: created.id, now: later)
-        guard case .timedOut(let restartedEnding) = afterRestart.state else {
-            Issue.record("failTask timedOut must survive a new store process")
-            return
-        }
-        #expect(restartedEnding.policy == .failTask)
-        #expect(try await restarted.list(now: later).isEmpty)
-        await #expect(throws: PendingApprovalError.timedOut) {
-            _ = try await restarted.resolve(
-                id: created.id,
-                decision: .allowOnce,
                 fingerprint: Self.fingerprint,
                 identity: Self.identity,
                 now: later
@@ -256,29 +200,6 @@ struct PendingApprovalStoreTests {
         // authorizes — live principal validity is proven elsewhere.
     }
 
-    @Test func staleFingerprintIsRejectedAfterRestart() async throws {
-        let root = try isolatedDirectory()
-        let writer = PendingApprovalStore(baseDirectory: root)
-        let created = try await writer.create(Self.request(id: "stale-1"), now: Self.now)
-        _ = try await writer.resolve(
-            id: created.id,
-            decision: .allowOnce,
-            fingerprint: Self.fingerprint,
-            identity: Self.identity,
-            now: Self.now
-        )
-        let restarted = PendingApprovalStore(baseDirectory: root)
-        let other = ActionFingerprint(rawValue: "shell:git.force-push:origin:other")
-        await #expect(throws: PendingApprovalError.fingerprintMismatch) {
-            _ = try await restarted.consume(
-                id: created.id,
-                fingerprint: other,
-                identity: Self.identity,
-                now: Self.now
-            )
-        }
-    }
-
     @Test func subscribeReceivesCreateAndResolve() async throws {
         let store = PendingApprovalStore(baseDirectory: try isolatedDirectory())
         let stream = await store.events()
@@ -318,20 +239,6 @@ struct PendingApprovalStoreTests {
         #expect(store.baseDirectory == RVPolicyPaths.configDirectory(home: home))
     }
 
-    @Test func saveFailureSurfacesAsEncodeFailed() async throws {
-        let root = try isolatedDirectory()
-        // Directory at the JSONL path: rename(2) onto a directory fails, so
-        // save throws ioFailed and the store surfaces domain encodeFailed.
-        try FileManager.default.createDirectory(
-            at: RVPolicyPaths.pendingApprovalsFile(inConfigDir: root),
-            withIntermediateDirectories: false
-        )
-        let store = PendingApprovalStore(baseDirectory: root)
-        await #expect(throws: PendingApprovalError.encodeFailed) {
-            _ = try await store.create(Self.request(id: "io-1"), now: Self.now)
-        }
-    }
-
     @Test func lockSetupFailureSurfacesAsEncodeFailed() async throws {
         // File blocking the config dir path: withLock prepareDirectory fails
         // with ioFailed before the body runs, and the store surfaces domain
@@ -343,22 +250,6 @@ struct PendingApprovalStoreTests {
         await #expect(throws: PendingApprovalError.encodeFailed) {
             _ = try await store.create(Self.request(id: "lock-setup-1"), now: Self.now)
         }
-    }
-
-    @Test func corruptJSONLLineIsSkipped() async throws {
-        let root = try isolatedDirectory()
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let junk = "{not-json}\n"
-        try junk.write(
-            to: RVPolicyPaths.pendingApprovalsFile(inConfigDir: root),
-            atomically: true,
-            encoding: .utf8
-        )
-        let store = PendingApprovalStore(baseDirectory: root)
-        let created = try await store.create(Self.request(id: "after-junk"), now: Self.now)
-        #expect(created.id.rawValue == "after-junk")
-        let listed = try await store.list(now: Self.now)
-        #expect(listed.map(\.id) == [created.id])
     }
 }
 

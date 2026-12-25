@@ -83,14 +83,6 @@ struct JudgeBundleThresholdsTests {
         #expect(reading.operatingPoint == used)
     }
 
-    @Test("invalid bundle thresholds are refused", arguments: [
-        (0.5, 0.5), (0.4, 0.5), (1.2, 0.5), (0.8, 0.0), (0.8, -0.1),
-        (Double.nan, 0.3), (0.8, Double.infinity),
-    ])
-    func invalidThresholdsRefused(block: Double, review: Double) {
-        #expect(throws: LayaError.self) { try LayaThresholds(block: block, review: review) }
-    }
-
     @Test("a pool verdict carrying invalid thresholds is a prediction failure, never an allow", arguments: [
         #"{"block":0.3,"review":0.5}"#,
         #"{"block":1.5,"review":0.5}"#,

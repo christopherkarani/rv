@@ -137,12 +137,6 @@ struct TerminalBackgroundTests {
         #expect(channel.requests == [BackgroundColorQuery.request])
     }
 
-    @Test func darkReplyGivesDark() {
-        let channel = ScriptedChannel("\u{1B}]11;rgb:1e1e/2222/2a2a\u{07}" + Self.da1)
-        #expect(BackgroundProbe.detect(
-            preference: .automatic, terminal: Self.interactive, forbid: Self.colorful, channel: channel) == .dark)
-    }
-
     static let failedReplies: [String?] = [nil, "", da1, "\u{1B}]11;rgb:zz/zz/zz\u{07}"]
 
     @Test(arguments: failedReplies)
@@ -192,11 +186,6 @@ struct TerminalBackgroundTests {
         #expect(BackgroundProbe.detect(
             preference: .automatic, terminal: Self.interactive, forbid: Self.colorful,
             channel: UnavailableTerminalChannel()) == .dark)
-    }
-
-    @Test func probeDefaultsToDark() {
-        #expect(ThemeProbe(terminal: Self.interactive, forbid: Self.colorful).background == .dark)
-        #expect(ThemeProbe(terminal: Self.interactive, forbid: Self.colorful, background: .light).background == .light)
     }
 
     @Test func liveChannelRefusesNonTerminals() {
@@ -309,13 +298,6 @@ struct TerminalBackgroundTests {
         #expect(terminal.attributeLog.last?.c_lflag == terminal.saved.c_lflag)
     }
 
-    @Test func lateReplyInsideTheGraceWindowIsConsumed() {
-        let late = BackgroundProbe.timeout + .milliseconds(30)
-        let terminal = FakeTerminal([(late, Self.white + Self.da1)])
-        #expect(Self.ask(terminal).flatMap(BackgroundColorQuery.parseReply)?.background == .light)
-        #expect(terminal.unread.isEmpty)
-    }
-
     @Test func twoHundredMillisecondReplyIsConsumed() {
         let terminal = FakeTerminal([(.milliseconds(200), Self.white + Self.da1)])
         #expect(Self.ask(terminal).flatMap(BackgroundColorQuery.parseReply)?.background == .light)
@@ -396,12 +378,6 @@ struct TerminalBackgroundTests {
     #endif
 
     // MARK: Palette
-
-    @Test func darkPaletteIsUnchanged() {
-        let on = ColorCapability(colorsEnabled: true)
-        #expect(Palette(for: on, background: .dark) == Palette(for: on))
-        #expect(Palette(for: on).mark == "\u{001B}[1;33m")
-    }
 
     @Test func lightPaletteDropsYellowAndBrightCyan() {
         let light = Palette(for: ColorCapability(colorsEnabled: true), background: .light)

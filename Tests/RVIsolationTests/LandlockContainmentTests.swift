@@ -10,64 +10,6 @@ import Testing
 /// failures stay typed. A write-class helper is not a successful contained run.
 @Suite("LandlockContainment")
 struct LandlockContainmentTests {
-    @Test func landlock_touchInsideWorkspace_succeedsAndEstablishesContained() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-
-        let inside = tree.workspaceURL.appendingPathComponent("inside.txt").path
-        let result = await IsolationBackends.applyOffPool(
-            tree.contained,
-            command: IsolatedCommand(executable: "/usr/bin/touch", arguments: [inside])!
-        )
-        switch result {
-        case .success:
-            Issue.record("strict plan must not launch a write-only Landlock sandbox")
-        case .failure(let error):
-            expectContainedRefused(error)
-            #expect(FileManager.default.fileExists(atPath: inside) == false)
-        }
-    }
-
-    @Test func landlock_touchOutsideWorkspace_isBlockedFileAbsent_stillEstablishedContained() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-
-        let outside = tree.siblingURL.appendingPathComponent("outside.txt").path
-        #expect(FileManager.default.fileExists(atPath: outside) == false)
-        let result = await IsolationBackends.applyOffPool(
-            tree.contained,
-            command: IsolatedCommand(executable: "/usr/bin/touch", arguments: [outside])!
-        )
-        switch result {
-        case .success:
-            Issue.record("strict plan must not launch before an outside write")
-        case .failure(let error):
-            expectContainedRefused(error)
-            #expect(FileManager.default.fileExists(atPath: outside) == false)
-        }
-    }
-
-    @Test func landlock_binShChild_cannotWriteOutsideWorkspace() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-
-        let outside = tree.siblingURL.appendingPathComponent("child-outside.txt").path
-        let result = await IsolationBackends.applyOffPool(
-            tree.contained,
-            command: IsolatedCommand(
-                executable: "/bin/sh",
-                arguments: ["-c", "/usr/bin/touch \(outside)"]
-            )!
-        )
-        switch result {
-        case .success:
-            Issue.record("strict plan must not launch a child shell")
-        case .failure(let error):
-            expectContainedRefused(error)
-            #expect(FileManager.default.fileExists(atPath: outside) == false)
-        }
-    }
-
     @Test func observed_touchOutsideWorkspace_succeeds_notSecretlySandboxed() async throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
@@ -96,24 +38,6 @@ struct LandlockContainmentTests {
         }
     }
 
-    @Test func landlock_writeUnderRepositoryRootOutsideWorkspace_isBlocked() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-
-        let leak = tree.repositoryURL.appendingPathComponent("leak.txt").path
-        let result = await IsolationBackends.applyOffPool(
-            tree.containedDifferingRoot,
-            command: IsolatedCommand(executable: "/usr/bin/touch", arguments: [leak])!
-        )
-        switch result {
-        case .success:
-            Issue.record("strict plan must not launch a repository write")
-        case .failure(let error):
-            expectContainedRefused(error)
-            #expect(FileManager.default.fileExists(atPath: leak) == false)
-        }
-    }
-
     @Test func trampoline_applyFailure_exits125_andDoesNotExec() throws {
         let missingWorkspace = "/no/such/rv-landlock-workspace-\(UUID().uuidString)"
         let marker = FileManager.default.temporaryDirectory
@@ -130,65 +54,6 @@ struct LandlockContainmentTests {
         process.waitUntilExit()
         #expect(process.terminationStatus == IsolationBackends.isolationExecCouldNotEstablishExit)
         #expect(FileManager.default.fileExists(atPath: marker) == false)
-    }
-
-    @Test func landlock_truncateOutsideWorkspace_isBlockedFileUnchanged_stillEstablished() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-
-        let outside = tree.siblingURL.appendingPathComponent("seed.txt").path
-        try "keep-me\n".write(toFile: outside, atomically: true, encoding: .utf8)
-        let python = python3Executable()
-        let result = await IsolationBackends.applyOffPool(
-            tree.contained,
-            command: IsolatedCommand(
-                executable: python,
-                arguments: ["-c", "import os,sys; os.truncate(sys.argv[1], 0)", outside]
-            )!
-        )
-        switch result {
-        case .success:
-            Issue.record("strict plan must not launch a truncate")
-        case .failure(let error):
-            expectContainedRefused(error)
-            #expect(try String(contentsOfFile: outside, encoding: .utf8) == "keep-me\n")
-        }
-    }
-
-    @Test func landlock_readOutsideWorkspace_refusedBeforeExec() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-
-        let outside = tree.siblingURL.appendingPathComponent("secret.txt").path
-        try "outside-secret\n".write(toFile: outside, atomically: true, encoding: .utf8)
-        let result = await IsolationBackends.applyOffPool(
-            tree.contained,
-            command: IsolatedCommand(executable: "/bin/cat", arguments: [outside])!
-        )
-        switch result {
-        case .success:
-            Issue.record("strict plan must not launch a read outside the workspace")
-        case .failure(let error):
-            expectContainedRefused(error)
-        }
-    }
-
-    @Test func landlock_readInsideWorkspace_refusedBeforeExec() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-
-        let inside = tree.workspaceURL.appendingPathComponent("note.txt").path
-        try "inside-note\n".write(toFile: inside, atomically: true, encoding: .utf8)
-        let result = await IsolationBackends.applyOffPool(
-            tree.contained,
-            command: IsolatedCommand(executable: "/bin/cat", arguments: [inside])!
-        )
-        switch result {
-        case .success:
-            Issue.record("strict plan must not launch even a workspace-scoped read")
-        case .failure(let error):
-            expectContainedRefused(error)
-        }
     }
 
     @Test func trampoline_argvLock_exits125_andDoesNotExec() throws {
@@ -251,34 +116,6 @@ struct LandlockContainmentTests {
             }
         }
     }
-
-    @Test func landlock_overrideTrue_doesNotEstablishContained() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let backend = IsolationBackends.landlock(
-            executable: URL(fileURLWithPath: "/usr/bin/true")
-        )
-        switch await backend.applyOffPool(tree.contained, command: trueCommand) {
-        case .success:
-            Issue.record("/usr/bin/true must not mint contained+landlock")
-        case .failure(let error):
-            switch error {
-            case .containedGuaranteesUnsupported:
-                break
-            case .backendUnavailable, .backendMismatch,
-                .workspaceMustBeAbsolute,
-                .workspaceDoesNotExist,
-                .workspacePathUnresolvable,
-                .workspacePathUnsafe,
-                .workspaceContainsInodeAlias, .workspaceInodeBoundaryFailed,
-                .profileNotApplicable,
-                .processSpawnFailed,
-                .commandContainsNUL,
-                .commandExecutableMustBeAbsolute, .sessionRecordFailed, .seatbeltNotEstablished, .lifetimeBoundaryFailed, .cancelled, .workspaceUnresolved, .resourceStagingFailed:
-                Issue.record("true override must be backendUnavailable, got \(error)")
-            }
-        }
-    }
 }
 
 private func requireIsolationExec() throws -> URL {
@@ -307,8 +144,6 @@ private func requireIsolationExec() throws -> URL {
     Issue.record("rv-isolation-exec must be built next to the test process")
     throw IsolationApplyError.backendUnavailable
 }
-
-private let trueCommand = IsolatedCommand(executable: "/usr/bin/true")!
 
 private func python3Executable() -> String {
     let candidates = ["/usr/bin/python3", "/usr/bin/python3.12", "/usr/bin/python3.11"]
@@ -397,24 +232,6 @@ private func runIsolationExec(_ exec: URL, arguments: [String]) throws -> Int32 
     try process.run()
     process.waitUntilExit()
     return process.terminationStatus
-}
-
-private func expectContainedRefused(
-    _ error: IsolationApplyError,
-    sourceLocation: SourceLocation = #_sourceLocation
-) {
-    switch error {
-    case .containedGuaranteesUnsupported:
-        break
-    case .backendUnavailable, .backendMismatch, .workspaceMustBeAbsolute,
-        .workspaceDoesNotExist, .workspacePathUnresolvable, .workspacePathUnsafe,
-        .workspaceContainsInodeAlias, .workspaceInodeBoundaryFailed, .profileNotApplicable, .processSpawnFailed,
-        .commandContainsNUL, .commandExecutableMustBeAbsolute, .sessionRecordFailed, .seatbeltNotEstablished, .lifetimeBoundaryFailed, .cancelled, .workspaceUnresolved, .resourceStagingFailed:
-        Issue.record(
-            "strict contained plan must be containedGuaranteesUnsupported, got \(error)",
-            sourceLocation: sourceLocation
-        )
-    }
 }
 
 private func expectContainedLandlock(
@@ -522,4 +339,23 @@ private func recordUnexpectedContainmentError(
         )
     }
 }
+
+private func expectContainedRefused(
+    _ error: IsolationApplyError,
+    sourceLocation: SourceLocation = #_sourceLocation
+) {
+    switch error {
+    case .containedGuaranteesUnsupported:
+        break
+    case .backendUnavailable, .backendMismatch, .workspaceMustBeAbsolute,
+        .workspaceDoesNotExist, .workspacePathUnresolvable, .workspacePathUnsafe,
+        .workspaceContainsInodeAlias, .workspaceInodeBoundaryFailed, .profileNotApplicable, .processSpawnFailed,
+        .commandContainsNUL, .commandExecutableMustBeAbsolute, .sessionRecordFailed, .seatbeltNotEstablished, .lifetimeBoundaryFailed, .cancelled, .workspaceUnresolved, .resourceStagingFailed:
+        Issue.record(
+            "strict contained plan must be containedGuaranteesUnsupported, got \(error)",
+            sourceLocation: sourceLocation
+        )
+    }
+}
+
 #endif

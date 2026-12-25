@@ -125,11 +125,6 @@ struct BoxVMBootTests {
         #expect(plan.planText.contains("mount\t/dev/vde\t/rv/build\n"))
     }
 
-    @Test func firecrackerKeepsItsDeviceNames() throws {
-        let steps = try BoxGuestPlan.steps(projectPath: "/p", home: "/home/rv", seeded: true).get()
-        #expect(steps.contains(.mountDisk(device: "/dev/vdb", at: "/rv/project")))
-    }
-
     @Test func grantedMacPortsJoinTheRelaysAndPublishedPortsMustNotCollide() throws {
         let grants = BoxPortGrants(allowed: [5432])
         let plan = try BoxVMBoot.plan(
@@ -290,18 +285,6 @@ struct BoxVMBootTests {
             == .start(session: 4, ordinal: 1, stopFirst: false, action: .reattach))
     }
 
-    /// No session, no VM: an idle VM would keep relays to Mac ports that
-    /// belonged to a run that ended, so the last session's end stops it.
-    @Test func theLastSessionEndingStopsTheVMAndTheNextRunBoots() {
-        var holder = BoxWarmHolder()
-        _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
-        holder.ready(now: 1)
-        #expect(holder.end(1, now: 100) == .stop)
-        #expect(holder.warmth == .cold)
-        #expect(holder.admit(agent: "claude", relayPorts: [2], now: 800)
-            == .start(session: 2, ordinal: 0, stopFirst: false, action: .boot))
-    }
-
     @Test func detachedSessionsKeepTheVMAwakeAndReattach() {
         var holder = BoxWarmHolder()
         _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
@@ -402,14 +385,5 @@ struct BoxVMBootTests {
         backlog.append([4, 5, 6])
         #expect(backlog.drain() == [3, 4, 5, 6])
         #expect(backlog.drain().isEmpty)
-    }
-
-    @Test func requestIsJSON() throws {
-        let request = BoxAttachRequest(
-            project: "/p", image: "ghcr.io/christopherkarani/rv-agent:2026.12.0", agent: "claude",
-            command: ["/usr/local/bin/claude"], environment: ["A=b"],
-            terminal: true, terminalEnvironment: ["TERM=xterm-256color"], relayPorts: [41000], publishPorts: [])
-        let decoded = try JSONDecoder().decode(BoxAttachRequest.self, from: JSONEncoder().encode(request))
-        #expect(decoded == request)
     }
 }

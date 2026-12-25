@@ -6,38 +6,6 @@ import Testing
 @testable import RVScan
 import RVDomain
 
-@Test func ownedSQLiteDatabase_readsDeserializedImageInsideConnectionBorrow() throws {
-    try withTempHome { homeURL in
-        let databaseURL = homeURL.appendingPathComponent("numbers.db")
-        try writeSQLiteDatabase(
-            at: databaseURL,
-            sql: "CREATE TABLE numbers (value INTEGER); INSERT INTO numbers VALUES (42);"
-        )
-        let image = try Data(contentsOf: databaseURL)
-        let opened = try makeOwnedSQLiteDatabase(from: image)
-
-        let value = try opened.withConnection { db in
-            var statement: OpaquePointer?
-            guard sqlite3_prepare_v2(db, "SELECT value FROM numbers;", -1, &statement, nil) == SQLITE_OK,
-                  let statement
-            else {
-                throw OwnedSQLiteDatabaseTestError.prepareFailed
-            }
-            defer { _ = sqlite3_finalize(statement) }
-            guard sqlite3_step(statement) == SQLITE_ROW else {
-                throw OwnedSQLiteDatabaseTestError.stepFailed
-            }
-            let value = sqlite3_column_int64(statement, 0)
-            guard sqlite3_step(statement) == SQLITE_DONE else {
-                throw OwnedSQLiteDatabaseTestError.stepFailed
-            }
-            return value
-        }
-
-        #expect(value == 42)
-    }
-}
-
 @Test func ownedSQLiteDatabase_drainsAbandonedStatementBeforeNextExtraction() throws {
     try withTempHome { homeURL in
         let databaseURL = homeURL.appendingPathComponent("numbers.db")

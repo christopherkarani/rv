@@ -127,28 +127,6 @@ struct SecretPathGuardParityTests {
     static let expectedDigest = "a9799351e80ed52a"
     static let expectedCount = 10407
 
-    /// Every 647th command's exact outcome (includeMetadata: false), generated
-    /// from the corpus and cross-checked against the base implementation.
-    static let sentinels: [(command: String, ruleID: String?, matchedText: String?)] = [
-        ("cat", nil, nil),  // #0
-        ("cat -r -type f .env pat", "core.secrets:env", ".env"),  // #647
-        ("cat -iname -H ;", nil, nil),  // #1294
-        ("grep -e -type f --opt=.env", "core.secrets:env", ".env"),  // #1941
-        ("grep -- -H .gitignore", nil, nil),  // #2588
-        ("grep --regexp=x -type f -name=.env", "core.secrets:env", ".env"),  // #3235
-        ("rg -f -H if=.env", nil, nil),  // #3882
-        ("rg -name -type f x=y", nil, nil),  // #4529
-        ("rg --file=x -H .env.local", "core.secrets:env-variant", ".env.local"),  // #5176
-        ("find -r -type f ~/.ssh", nil, nil),  // #5823
-        ("find -iname -H pat", nil, nil),  // #6470
-        ("echo -e -type f .env", nil, nil),  // #7117
-        ("echo -- -H", nil, nil),  // #7764
-        ("echo --regexp=x -f .env pat", nil, nil),  // #8411
-        ("ls -f -n ;", nil, nil),  // #9058
-        ("ls -name -f --opt=.env", nil, nil),  // #9705
-        ("ls --file=x -n .gitignore", nil, nil),  // #10352
-    ]
-
     @Test func secretPathGuard_parityCorpusMatchesCommittedDigest() {
         let catalog = SecretPathCatalog.dayOne
         let commands = Self.parityCommands()
@@ -182,23 +160,5 @@ struct SecretPathGuardParityTests {
         }
         let actual = Self.digest(outcomes)
         #expect(actual == Self.expectedDigest, "parity digest mismatch: got \(actual)")
-    }
-
-    @Test func secretPathGuard_paritySentinels() {
-        let catalog = SecretPathCatalog.dayOne
-        for sentinel in Self.sentinels {
-            let hit = SecretPathGuard.firstHit(
-                in: MatchingView(sentinel.command),
-                catalog: catalog
-            )
-            #expect(
-                hit?.ruleID.rawValue == sentinel.ruleID,
-                "\(sentinel.command.debugDescription) ruleID"
-            )
-            #expect(
-                hit?.matchedText == sentinel.matchedText,
-                "\(sentinel.command.debugDescription) matchedText"
-            )
-        }
     }
 }

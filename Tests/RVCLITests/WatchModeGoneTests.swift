@@ -34,13 +34,6 @@ struct WatchModeGoneTests {
         }
     }
 
-    /// The alias table is unchanged, so rv's self-protection still reads
-    /// an agent's `rv watch claude` as the loosening it always was.
-    @Test("self-protection still sees the old spelling")
-    func aliasTableUnchanged() {
-        #expect(CommandVocabulary.expand(["watch", "claude"]) == .expanded(["host", "mode", "claude", "observe"]))
-    }
-
     @Test("no help page lists rv watch, rv guard or rv setup --observe")
     func helpHidesThem() {
         for topic in HelpTopic.allCases {

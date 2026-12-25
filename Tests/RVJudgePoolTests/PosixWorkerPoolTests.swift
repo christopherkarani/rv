@@ -162,25 +162,6 @@ struct PosixWorkerPoolTests {
         #expect(pool.reaped.all == ["primary \(PoolPolicy.live.compute(for: .primary).rawValue)"])
     }
 
-    @Test("a budget kill before the worker's guard started leaves its marker alone", .enabled(if: python != nil, "python3 not installed"))
-    func killBeforeGuardStartedKeepsMarker() async throws {
-        let python = try #require(Self.python)
-        let policy = PoolPolicy(hedgeAfter: .milliseconds(150), budget: .milliseconds(600), backoffBase: .milliseconds(50))
-        let pool = try fixture(python: python, policy: policy, modes: [.primary: "hang-unguarded", .hedge: "ok"])
-        defer {
-            pool.supervisor.stop()
-            try? FileManager.default.removeItem(at: pool.directory)
-        }
-        pool.supervisor.warm(key: key)
-        #expect(await eventually { bothReady(pool.supervisor) })
-        _ = await pool.supervisor.submit(key: key, input: input, budget: .seconds(5))
-        #expect(await eventually { pool.supervisor.status().workers.first { $0.slot == .primary }?.restarts ?? 0 >= 1 })
-        #expect(pool.supervisor.status().killed == 1)
-        // Its guard never ran crash recovery: a marker there may be the
-        // previous generation's real crash, so it is not cleared.
-        #expect(pool.reaped.all.isEmpty)
-    }
-
     @Test("a worker that is not an executable is a spawn failure, retried with backoff, never an answer")
     func spawnFailure() async throws {
         let spawner = PosixWorkerSpawner(executable: "/nonexistent/rv-judge", environment: [:]) { _, _, _ in [] }

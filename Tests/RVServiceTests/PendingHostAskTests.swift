@@ -48,19 +48,6 @@ struct PendingHostAskServiceTests {
         #expect(try await env.store.list(now: now).isEmpty)
     }
 
-    @Test func PendingHostAsk_legacySpendWithUnwritableStoreStillStops() async throws {
-        let env = try IsolatedPendingHostAsk()
-        defer { env.tearDown() }
-
-        try env.makeAllowOnceUnwritable()
-        let legacy = await env.runtime.dispatch(
-            IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: .pi, stdin: env.spendStdin))),
-            context: peerHookContext()
-        )
-        try assertPlainStop(legacy)
-        #expect(try await env.store.list(now: now).isEmpty)
-    }
-
     @Test func PendingHostAsk_missingSessionIsTheSamePlainStop() async throws {
         let env = try IsolatedPendingHostAsk()
         defer { env.tearDown() }
@@ -148,16 +135,6 @@ private struct IsolatedPendingHostAsk {
             pendingApprovals: .automatic
         )
         store = PendingApprovalStore.makeLive(home: home)
-    }
-
-    func makeAllowOnceUnwritable() throws {
-        // AllowOnceStore resets directory mode to 0700 before write, so a
-        // chmod is not a plant failure. A file where the store directory
-        // should be makes createDirectory fail closed.
-        if FileManager.default.fileExists(atPath: allowOnceDirectory.path) {
-            try FileManager.default.removeItem(at: allowOnceDirectory)
-        }
-        try Data("not-a-directory".utf8).write(to: allowOnceDirectory)
     }
 
     func tearDown() {

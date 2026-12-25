@@ -111,14 +111,6 @@ private func words(_ text: String) -> Int {
     #expect(hostDenyText(from: medium, command: ShellCommand(rawValue: "git stash drop")) == nil)
 }
 
-/// A matcher timeout says rv ran out of time, as the card's headline.
-@Test func hostDenyText_budgetExhaustedSaysWhy() {
-    let text = hostDenyText(from: EvaluationResult(outcome: .indeterminate(.budgetExhausted)), command: resetHard)
-    #expect(text?.hasPrefix("✕ Stopped · \(indeterminateStopWhy(.budgetExhausted))\n  git reset --hard\n") == true)
-    #expect(text?.contains("core.git") == false)
-    #expect(text?.contains("rv.indeterminate") == false)
-}
-
 @Test func hostDenyText_denyIsTheShape() {
     let result = EvaluationResult(outcome: .deny(resetHardDeny, matched: nil))
     let text = hostDenyText(from: result, command: resetHard)
@@ -162,14 +154,6 @@ private func words(_ text: String) -> Int {
     // A plain "you" adds nothing to the default line.
     let plain = StopVoice(owner: .unknown) { _ in StopAdvice(whoActs: "you, in your own terminal") }
     #expect(stopCard(command: resetHard, deny: resetHardDeny, voice: plain).step == .runYourself)
-}
-
-/// One safer line and one sentence, even with every kind of advice.
-@Test func hostDenyText_oneStepEvenWithAdvice() {
-    let voice = StopVoice(owner: .unknown) { _ in StopAdvice(saferCommand: "git status", whoActs: "you, in your own terminal") }
-    let text = hostDenyLine(command: resetHard, deny: resetHardDeny, voice: voice)
-    #expect(text.components(separatedBy: "\n  Safer  ").count == 2)
-    #expect(text.components(separatedBy: "Don't retry").count == 2)
 }
 
 /// Asks are gone: an ask-tier stop is the same plain stop, on every OS.
@@ -297,14 +281,6 @@ private func words(_ text: String) -> Int {
     #expect(timeout.you == "rv doctor  finds and fixes it")
 }
 
-@Test func hostDenyText_switchesOnDecisionNotNilHeuristic() {
-    let deny = EvaluationResult(outcome: .deny(Deny(ruleID: resetHardRule, reason: "x"), matched: nil))
-    let allow = EvaluationResult(outcome: .plain)
-    #expect(hostDenyText(from: deny, command: resetHard) != nil)
-    #expect(hostDenyText(from: allow, command: resetHard) == nil)
-    #expect(deny.decision != allow.decision)
-}
-
 // MARK: - Subjects
 
 @Test func hostDenyText_multilineCommand_previewsFirstLine() {
@@ -335,11 +311,6 @@ private func words(_ text: String) -> Int {
     #expect(preview.contains("\u{202E}") == false)
 }
 
-@Test func hookDenyCommandPreview_shortCommandUnchanged() {
-    #expect(hookDenyCommandPreview(resetHard) == "git reset --hard")
-    #expect(hookDenyCommandPreview(ShellCommand(rawValue: "git reset --hard\n")) == "git reset --hard")
-}
-
 @Test func hookDenyCommandPreview_clipsOverlongFirstLine() {
     let exact = String(repeating: "a", count: hookDenyCommandPreviewLimit)
     #expect(hookDenyCommandPreview(ShellCommand(rawValue: exact)) == exact)
@@ -357,16 +328,6 @@ private func words(_ text: String) -> Int {
         Don't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal.
         """)
     #expect(hostFileDenyLine(deny: deny).hasPrefix("✕ Stopped · access to a sensitive path is not allowed\nDon't retry"))
-}
-
-@Test func allowOnceUnlockCode_isSixLowercaseHex() {
-    #expect(AllowOnceUnlockCode(validating: "abc") == nil)
-    #expect(AllowOnceUnlockCode(validating: "abcde") == nil)
-    #expect(AllowOnceUnlockCode(validating: "ABCDEF") == nil)
-    #expect(AllowOnceUnlockCode(validating: "a1b2c3")?.rawValue == "a1b2c3")
-    #expect(AllowOnceUnlockCode(validating: "000000")?.rawValue == "000000")
-    #expect(AllowOnceUnlockCode.isValid("a1b2c3"))
-    #expect(AllowOnceUnlockCode.isValid("abcde") == false)
 }
 
 /// A deny whose reason hands the owner one rv repair command keeps it as

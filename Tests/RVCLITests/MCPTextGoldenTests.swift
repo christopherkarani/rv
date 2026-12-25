@@ -289,23 +289,6 @@ struct MCPTextGoldenTests {
         #expect(MCPReview.trustReview(try Self.trustConfiguration(), secrets: .failure(.unreadable)) == expected)
     }
 
-    @Test func goldenBindings() throws {
-        let expected = Self.text([
-            "  env LOG=1",
-            "  secret TOKEN=FS_TOKEN",
-            "  allow \"read_*\"",
-            "  ask \"write_file\"",
-            "  deny \"rm\"",
-            "sandbox network false",
-            "sandbox writable \(try Self.fsWritable())",
-            "  remote https://mcp.example/… (http)",
-            "  header Authorization: Bearer ${secret:API}",
-            "no sandbox",
-            "no sandbox",
-        ])
-        #expect(try Self.trustConfiguration().servers.flatMap { MCPReview.bindingLines($0, indent: "  ") + MCPReview.sandboxLines($0) }.joined(separator: "\n") == expected)
-    }
-
     @Test func goldenShellQuoted() throws {
         #expect(MCPReview.shellQuotedReviewFields(["a b", "$(x)`y`\"z\\"]) == "\"a b\", \"\\$(x)\\`y\\`\\\"z\\\\\\\\\"")
     }

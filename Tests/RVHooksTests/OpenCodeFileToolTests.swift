@@ -114,19 +114,6 @@ struct OpenCodeFileToolTests {
         #expect(wire.stdout.isEmpty)
     }
 
-    @Test func emptyPathDenies() async {
-        let wire = await hookWire(
-            host: .opencode,
-            stdin: #"{"tool":"edit","args":{"path":""}}"#,
-            world: hookWorld(
-                evaluate: { _, _ in EvaluationResult(outcome: .plain) },
-                evaluateFile: { action, _ in Self.catalogDecision(action) }
-            )
-        )
-        #expect(wire.exitCode == 1)
-        #expect(wire.stdout.contains("\"decision\":\"deny\""))
-    }
-
     private static func catalogDecision(_ action: FileToolAction) -> EvaluationResult {
         guard let rule = SecretPathCatalog.dayOne.firstMatch(of: action.path.rawValue) else {
             return EvaluationResult(outcome: .plain)

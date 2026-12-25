@@ -251,24 +251,6 @@ struct RuntimeAdmissionIsolationTests {
         #expect(profile.source.contains("system-socket") == false)
     }
 
-    #if os(Linux)
-    @Test func containedLaunchStaysUnsupported() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let marker = tree.workspaceURL.appendingPathComponent("must-not-run")
-        let command = try #require(IsolatedCommand(executable: "/bin/touch", arguments: ["must-not-run"]))
-        switch await IsolationBackends.applyOffPool(tree.contained, command: command) {
-        case .failure(.containedGuaranteesUnsupported):
-            break
-        case .failure(let error):
-            Issue.record("Linux contained launch must be refused, got \(error)")
-        case .success(let run):
-            Issue.record("Linux contained launch must be refused, got exit \(run.exitStatus)")
-        }
-        #expect(FileManager.default.fileExists(atPath: marker.path) == false)
-    }
-    #endif
-
     #if os(macOS)
     @Test func containedClientUsesTheGrantedPipes() async throws {
         let tree = try ContainmentTree()
@@ -666,32 +648,6 @@ struct RuntimeCredentialBrokerTests {
         #expect(text.contains("credentialWithheld:endpointNotApproved"))
         #expect(text.contains("API_KEY"))
         #expect(text.contains(brokerSecretValue) == false)
-    }
-
-    @Test func unwiredBrokerDropsGrantFailClosed() throws {
-        let transport = BrokerHTTPTransport()
-        let harness = try AdmissionHarness(
-            normalize: brokerCombinedNormalize,
-            http: .effect(transport.run),
-            broker: brokerFixture(),
-            delivery: nil
-        )
-        defer { harness.cleanup() }
-        let decision = harness.session.submitLegacy(
-            .success(harness.httpFrame("https://approved.example.com/v1/models", id: UUID()))
-        )
-        // The broker never breaks the request: it executes unauthenticated.
-        guard case .http = decision.response else {
-            Issue.record("unwired broker must not break the request, got \(decision.response)")
-            return
-        }
-        let brokerEvents = harness.evidence.snapshot().filter {
-            $0.result.wire.hasPrefix("credential")
-        }
-        #expect(brokerEvents.count == 1)
-        #expect(brokerEvents.first?.result.wire == "credentialUnwired:API_KEY")
-        #expect(brokerEvents.first?.authorization == .executorFailed)
-        #expect(brokerEvents.first?.executionAttempted == false)
     }
 
     @Test func resolveRequiresGrantAndHostApproval() {

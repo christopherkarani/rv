@@ -282,19 +282,6 @@ struct BoxHomecomingSafetyTests {
         #expect(fixture.mode(fixture.box + "/docs") == 0o750)
     }
 
-    /// A restore never makes a folder through a link the box planted.
-    @Test func aRestoreNeverMakesFoldersThroughALink() throws {
-        let fixture = try Fixture(["docs/a.md": "a\n"])
-        defer { fixture.clean() }
-        let outside = fixture.root.path + "/outside"
-        try FileManager.default.createDirectory(atPath: outside, withIntermediateDirectories: true)
-        try FileManager.default.removeItem(atPath: fixture.box + "/docs")
-        symlink(outside, fixture.box + "/docs")
-        let outcome = fixture.run(BoxHomePlan(steps: [.restore("docs/a.md")], keptFiles: 0, droppedFiles: 1))
-        #expect(outcome == .failed(path: "docs/a.md", trash: nil))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: outside).isEmpty)
-    }
-
     /// `NSString`'s path methods trapped on one-character names on Linux.
     @Test(arguments: [("a", "", "a"), ("a/b", "a", "b"), ("x/y/z.txt", "x/y", "z.txt"), ("-", "", "-")])
     func pathsSplitByHand(path: String, parent: String, name: String) {

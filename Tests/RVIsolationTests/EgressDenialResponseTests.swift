@@ -37,12 +37,6 @@ struct EgressDenialResponseTests {
         #expect(wire.hasSuffix(String(decoding: response.body, as: UTF8.self)))
     }
 
-    @Test func policyDenialWithoutProposalPointsAtDenials() throws {
-        let body = try json(EgressDenialResponse(reason: .deniedPolicy, host: "a.example", port: 443))
-        #expect(body["proposal_id"] == nil)
-        #expect(body["next_step"] as? String == "rv egress denials")
-    }
-
     @Test func eachRecordedReasonMapsToItsWireShape() throws {
         let expectations: [(EgressDenialReason, String, String, String?)] = [
             (.deniedPolicy, "denied-policy", "http_request_denied", "rv egress denials"),

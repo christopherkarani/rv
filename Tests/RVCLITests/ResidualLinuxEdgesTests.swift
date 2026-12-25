@@ -156,20 +156,6 @@ struct ResidualLinuxEdgesTests {
         #expect(ServiceStatusCommand.plainText(report).contains("lastError"))
     }
 
-    @Test func hookRun_writesNonemptyStderr() async throws {
-        let fixture = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("RVHooksTests/Fixtures/codex/deny-git-reset-hard.json")
-        let stdin = try String(contentsOf: fixture, encoding: .utf8)
-        let home = try isolatedHome()
-        try await withCLIProcess(home: home, stdinText: stdin) {
-            await #expect(throws: ExitCode.self) {
-                try await Hook.parse(["--host", "codex"]).run()
-            }
-        }
-    }
-
     @Test func helpDispatch_rejectsHelpExtraAndShowsHookPageForHookGarbage() {
         #expect(HelpDispatch.topic(arguments: ["help", "help", "extra"]) == .root)
         // `hook` takes no positional, so ArgumentParser would print help here
@@ -921,28 +907,6 @@ struct ResidualLinuxEdgesTests {
             let outcome = SetupRun.uninstall(setupEnv)
             #expect(outcome.exitCode == 0)
         }
-    }
-
-    @Test func doctorRun_prettyAndRobotOnIsolatedHome() throws {
-        let home = try isolatedHome()
-        let environment = DoctorEnvironment(
-            home: home,
-            pathEntries: [],
-            fileManager: .default,
-            launchAgentLoaded: false
-        )
-        let pretty = DoctorRun.run(
-            environment: environment,
-            diagnostics: .local(.init(cause: .down, corePacksReady: true)),
-            appearance: .pretty(colorOffPalette)
-        )
-        #expect(pretty.stderr.isEmpty)
-        let robot = DoctorRun.run(
-            environment: environment,
-            diagnostics: .local(.init(cause: .down, corePacksReady: true)),
-            appearance: .robot
-        )
-        #expect(robot.stdout.isEmpty == false)
     }
 }
 

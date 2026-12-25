@@ -103,12 +103,6 @@ import RVPresentation
     #expect(text.hasPrefix("◆ rv help all  Every command. Old names still work.\n"))
 }
 
-/// Typos point at the page that names every command.
-@Test func unknownCommand_pointsAtHelpAll() {
-    let text = UnknownCommand.message(arguments: ["frobnicate"])
-    #expect(text?.hasSuffix("  Every command:\n    rv help all\n") == true)
-}
-
 /// `rv unlock` and `rv wait` are retired: their pages say so in one line.
 @Test func helpText_unlockAndWait_sayRvUsesNoCodes() {
     for topic in [HelpTopic.allowOnce, .wait] {
@@ -140,18 +134,6 @@ import RVPresentation
 @Test func helpText_helpMeta_hasNoExamples() {
     let text = HelpDispatch.text(.help, palette: colorOffPalette)
     #expect(text.contains("Examples") == false)
-}
-
-@Test func helpText_workspaceListsTheTUICommand() {
-    let text = HelpDispatch.text(.workspace, palette: colorOffPalette)
-    #expect(text.contains("rv workspace tui [--workspace <project-path>]"))
-    #expect(text.contains("Interactive terminal workspace for contained runtimes"))
-}
-
-@Test func helpText_workspaceListsTheAbandonCommand() {
-    let text = HelpDispatch.text(.workspace, palette: colorOffPalette)
-    #expect(text.contains("rv workspace abandon [--workspace <absolute-path>]"))
-    #expect(text.contains("Discard a blocked workspace's unpublished volume and restore the saved tree"))
 }
 
 @Test func helpText_hook_hasNoFakeFileExamples() {

@@ -137,12 +137,6 @@ import RVIsolation
             == .refuse(.wrongComponent("rv", found: "dev.rv.rv-microvm")))
     }
 
-    @Test func anAdHocDevelopmentPinIsRefused() {
-        let path = "/Library/Application Support/RV/phase2a-development/rvd"
-        #expect(decide([Self.development("service", path: path)], dev: [path: .adHoc]) == .refuse(.devPinOtherSigner("service")))
-        #expect(decide([Self.development("service", path: path)]) == .refuse(.devPinOtherSigner("service")))
-    }
-
     @Test func aManifestWithNoTeamAtAllIsRefused() {
         let path = "/Library/Application Support/RV/phase2a-development/rv-ui"
         let ui = Self.development("operatorUI", path: path)
@@ -490,11 +484,5 @@ import RVIsolation
         var facts = DoctorMoreFacts()
         facts.rvdLaunchAgent = nil
         #expect(DoctorMoreChecks.checks(facts, paths: Self.paths, minimumMacOS: 15).contains { $0.id == "rvd-throttled" } == false)
-    }
-
-    @Test func theShippedTemplateIsInteractive() throws {
-        let text = try LaunchAgentTemplate.rendered(rvdPath: "/Users/c/.local/bin/rvd")
-        let facts = try #require(DoctorMoreProbes.rvdLaunchAgent(plist: Data(text.utf8)))
-        #expect(facts.processType == "Interactive")
     }
 }

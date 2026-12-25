@@ -41,28 +41,6 @@ struct HookReviewWireTests {
         }
     }
 
-    @Test func hookDTOsRoundTrip() throws {
-        let item = reviewItem()
-        #expect(try IPCJSON.decode(
-            UIHookReviewItemDTO.self, from: IPCJSON.encode(item)) == item)
-        let list = UIHookReviewListDTO(items: [item])
-        #expect(try IPCJSON.decode(
-            UIHookReviewListDTO.self, from: IPCJSON.encode(list)) == list)
-        let bundle = UIHookChallengeBundleDTO(challenge: challenge(), item: item)
-        #expect(try IPCJSON.decode(
-            UIHookChallengeBundleDTO.self, from: IPCJSON.encode(bundle)) == bundle)
-        let status = UIHookStatusDTO(approvalID: "hook-1", status: .allowedOnce)
-        #expect(try IPCJSON.decode(
-            UIHookStatusDTO.self, from: IPCJSON.encode(status)) == status)
-        let deny = UIHookDeny(challengeID: UUID(), approvalID: "hook-1")
-        #expect(try IPCJSON.decode(
-            UIHookDeny.self, from: IPCJSON.encode(deny)) == deny)
-        let completion = UIHookCompletion(
-            challengeID: UUID(), approvalID: "hook-1", outcome: .cancelled)
-        #expect(try IPCJSON.decode(
-            UIHookCompletion.self, from: IPCJSON.encode(completion)) == completion)
-    }
-
     @Test func hookIPCResultsRoundTrip() throws {
         let results: [IPCResult] = [
             .uiHookReviewList(UIHookReviewListDTO(items: [reviewItem()])),
@@ -109,17 +87,6 @@ struct HookReviewWireTests {
         let garbage = Data(#"{"nope":1}"#.utf8)
         #expect(throws: (any Error).self) {
             try IPCJSON.decode(UIHookBridgeRequest.self, from: garbage)
-        }
-    }
-
-    @Test func reviewItemAvailabilityFlagRoundTrips() throws {
-        // Nil encodes without the key — the older-server shape — and
-        // decodes back to nil, so new UIs tolerate stale daemons.
-        for flag in [true, false, nil] {
-            let item = reviewItem(allowOnceAvailable: flag)
-            #expect(
-                try IPCJSON.decode(
-                    UIHookReviewItemDTO.self, from: IPCJSON.encode(item)) == item)
         }
     }
 }

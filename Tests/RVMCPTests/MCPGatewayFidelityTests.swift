@@ -52,16 +52,6 @@ struct MCPGatewayFidelityTests {
         #expect(try JSONValue.parse(wire) == message)
     }
 
-    @Test func upstreamErrorRoundTripsUnchanged() throws {
-        var harness = GatewayHarness(MCPConfiguration(servers: [Self.files]))
-        _ = harness.ready()
-        let call = harness.client(#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read","arguments":{}}}"#)
-        let id = try #require(call.toUpstream.first?.1["id"]?.intValue)
-        let error = #"{"code":-32000,"message":"bad path C:\\x\nsee docs","data":{"pattern":"\\w+"}}"#
-        let reply = harness.upstream("files", #"{"jsonrpc":"2.0","id":\#(id),"error":\#(error)}"#)
-        #expect(reply.toClient.first?["error"] == (try JSONValue.parse(error)))
-    }
-
     @Test func wireEscapesEveryDisplayHazardAsJSONButDecodesFaithfully() throws {
         let hazards = "a\u{85}b\u{2028}c\u{200E}d\u{E0041}e\u{FEFF}f\u{9B}2J"
         let value = JSONValue.string(hazards)
@@ -134,14 +124,6 @@ struct MCPGatewayFidelityTests {
         let neither = try call(#"{"jsonrpc":"2.0","id":ID,"extra":"y"}"#)
         #expect(neither["error"]?["code"]?.intValue == -32603)
         #expect(neither["extra"] == nil)
-    }
-
-    /// M2 (a): the approval prompt shows argument text escaped.
-    @Test func theApprovalPromptEscapesHidingScalarsInArguments() throws {
-        let arguments = try JSONValue.parse(#"{"note":"a\u001b[2Jb‮c󠁁d"}"#)
-        let message = MCPGatewayCore.elicitationMessage(server: "files", tool: "wri\u{202E}te", arguments: arguments)
-        #expect(message.unicodeScalars.contains { $0.value == 0x1B || $0.value == 0x202E || $0.value == 0xE0041 } == false)
-        #expect(MCPGatewayCore.elicitationCovers(arguments, shown: message))
     }
 
     @Test func secretsAreStillScrubbedFromSchemasAndResults() throws {

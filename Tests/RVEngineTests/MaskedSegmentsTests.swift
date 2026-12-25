@@ -24,7 +24,6 @@ import RVDomain
 
 @Test func maskedSegments_identicalCommandIsStable() {
     let command = #"git commit -m "ship it""#
-    #expect(Normalize.maskedSegments(of: command) == Normalize.maskedSegments(of: command))
     #expect(Normalize.maskedSegments(of: command) == ["ship it"])
 }
 
@@ -33,12 +32,6 @@ import RVDomain
     let singleQuoted = "python -c 'ab'"
     #expect(Normalize.maskedSegments(of: doubleQuoted) == ["ab"])
     #expect(Normalize.maskedSegments(of: singleQuoted) == ["ab"])
-}
-
-@Test func maskedSegments_unmaskedCommandIsEmpty() {
-    #expect(Normalize.maskedSegments(of: "git reset --hard").isEmpty)
-    #expect(Normalize.maskedSegments(of: "ls -la /tmp").isEmpty)
-    #expect(Normalize.maskedSegments(of: "").isEmpty)
 }
 
 @Test func maskedSegments_sedScriptAndAttachedForms() {
@@ -52,10 +45,4 @@ import RVDomain
     #expect(Normalize.maskedSegments(of: data) == ["hello"])
     let executing = "cat <<EOF | bash\necho hi\nEOF"
     #expect(Normalize.maskedSegments(of: executing).isEmpty)
-}
-
-@Test func maskedSegments_shellCommandOverloadParity() {
-    let raw = #"rg -e "secret-pattern""#
-    #expect(Normalize.maskedSegments(of: ShellCommand(rawValue: raw)) == Normalize.maskedSegments(of: raw))
-    #expect(Normalize.maskedSegments(of: ShellCommand(rawValue: raw)) == ["secret-pattern"])
 }

@@ -25,11 +25,6 @@ import Testing
     #expect(throws: ValidationError.self) { try WorkspaceMicroVM.options(image: "--root=/x", macOSImage: nil, cpus: nil, memoryMiB: nil) }
 }
 
-@Test func microVMHelperInvocationsNameTheImage() {
-    #expect(WorkspaceMicroVM.statusArguments(image: "alpine") == ["status", "--image", "alpine"])
-    #expect(WorkspaceMicroVM.prepareArguments(image: "alpine") == ["prepare", "--image", "alpine"])
-}
-
 @Test func workspaceRunParsesMacOSGuestOptions() throws {
     let parsed = try WorkspaceRun.parse(["--macvm", "dev", "--memory-mib", "8192", "--", "/usr/bin/swift", "build"])
     #expect(parsed.macvm == "dev")

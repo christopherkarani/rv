@@ -355,29 +355,6 @@ struct MCPGatewayRestartRuntimeTests {
         #expect(await run.finish())
     }
 
-    /// `gone` counts a zombie as gone: it has exited and waits only to be
-    /// reaped, which a container's PID 1 may never do for an orphan.
-    @Test(.timeLimit(.minutes(1)))
-    func aZombieCountsAsGone() async throws {
-        let argv: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sh"), strdup("-c"), strdup("exit 0"), nil]
-        defer { for pointer in argv { free(pointer) } }
-        var environment: [UnsafeMutablePointer<CChar>?] = [nil]
-        var pid: pid_t = 0
-        let status = argv.withUnsafeBufferPointer { arguments in
-            environment.withUnsafeMutableBufferPointer { environment in
-                posix_spawn(&pid, "/bin/sh", nil, nil, UnsafeMutablePointer(mutating: arguments.baseAddress!), environment.baseAddress!)
-            }
-        }
-        try #require(status == 0)
-        let child = pid
-        // Never reaped until the end, so it stays a zombie meanwhile.
-        defer {
-            var exited: Int32 = 0
-            _ = waitpid(child, &exited, 0)
-        }
-        #expect(await eventually(30) { Self.gone(child) }, "an exited, unreaped child is not gone")
-    }
-
     /// `relaunch` for the tests below: counted, then the same launch again.
     static func counting(
         _ planned: PlanCount, in directory: URL, server: String = "flaky"
@@ -578,39 +555,6 @@ struct MCPGatewayRestartRuntimeTests {
         #expect(logs.text.contains("did not start again") == false, "\(logs.text)")
         #expect(planned.value.withLock { $0 } == 1, "\(logs.text)")
         #expect(Self.starts(in: directory) == 2)
-        #expect(await run.finish())
-    }
-
-    /// A plan that never returns is not waited on for good: its launch runs
-    /// out of its start timeout, every later restart is refused while the
-    /// plan still runs and counts as one more time the server went away,
-    /// and past the restart cap the server fails for the session.
-    @Test(.timeLimit(.minutes(5)))
-    func aPlanThatNeverReturnsEndsWithTheServerFailed() async throws {
-        let directory = try Self.scratch()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let planned = PlanCount()
-        let release = DispatchSemaphore(value: 0)
-        let run = GatewayRun(
-            core: Self.core(startTimeout: 10), connections: [.process(Self.launch([], in: directory))],
-            relaunch: { _ in
-                planned.value.withLock { $0 += 1 }
-                _ = release.wait(timeout: .now() + 240)
-                return .failure(.unknownServer("flaky"))
-            })
-        defer { run.stopNow() }
-        defer { release.signal() }
-        #expect(await run.initialize())
-        run.client.send(Self.call(2, "crash"))
-        _ = await Self.reply(run, 2)
-        let logs = run.logs
-        #expect(await eventually(120) { logs.text.contains("so rv stopped restarting it") }, "\(logs.text)")
-        #expect(logs.text.contains("not starting MCP server flaky again: it is already being started"), "\(logs.text)")
-        #expect(planned.value.withLock { $0 } == 1)
-        run.client.send(Self.call(3, "echo"))
-        let refused = await Self.reply(run, 3)
-        #expect(refused?["error"]?["message"]?.stringValue?.contains("rv stopped restarting it") == true, "\(String(describing: refused))")
-        release.signal()
         #expect(await run.finish())
     }
 

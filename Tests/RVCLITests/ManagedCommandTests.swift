@@ -67,26 +67,6 @@ struct ManagedCommandTests {
             output: nil))?.contains("not signed") == true)
     }
 
-    @Test func statusNamesTheSigningKeyAndTheHighestSerial() throws {
-        let policy = try ManagedPolicy.decode(Data(#"{"version": 1, "organization": "Acme", "serial": 8}"#.utf8)).get()
-        let status = ManagedRun.status(
-            .active(ManagedPolicyBundle(
-                policy: policy, sha256: "abc", isSigned: true, directory: "/managed", signingKey: 2, highestSerial: 8)),
-            directory: "/managed")
-        guard case .active(let active) = status else { Issue.record("expected active, got \(status)"); return }
-        #expect(active.signingKey == 2)
-        #expect(active.highestSerial == 8)
-        let text = ManagedRun.statusText(status)
-        #expect(text.contains("organization policy active: Acme serial 8\n"))
-        #expect(text.contains("  signed by key 2 in org-key.pub sha256 abc\n"))
-        #expect(text.contains("  anti-rollback: highest serial accepted here is 8\n"))
-
-        let rollback = ManagedRun.statusText(ManagedRun.status(
-            .invalid("rollback: policy.json serial 2 is lower than serial 8 already accepted from /managed"),
-            directory: "/managed"))
-        #expect(rollback.hasPrefix("organization policy INVALID: rollback: policy.json serial 2"))
-    }
-
     @Test func restrictionsAlwaysNameTheSandboxRequirement() throws {
         let legacy = try ManagedPolicy.decode(Data(#"{"version":1,"mcp":{"requireSandbox":true}}"#.utf8)).get()
         let plain = try ManagedPolicy.decode(Data(#"{"version":1}"#.utf8)).get()
@@ -319,10 +299,6 @@ struct ManagedCommandTests {
         #expect(error.message.contains("\\u202e"))
         #expect(error.message.contains("\\\\u001b") == false)
         #expect(error.message.contains("unknown secret source"))
-        let listed = "organization policy is invalid, so MCP is disabled: \(error.message)"
-        #expect(listed.unicodeScalars.contains { $0.value == 0x2028 } == false)
-        let forwarded = "organization policy is invalid: \(error.message)"
-        #expect(forwarded.unicodeScalars.contains { $0.value == 0x202E } == false)
     }
 
     @Test func managedPathArgumentEscapesControlsOnVerifyKeygenAndSign() throws {

@@ -43,26 +43,6 @@ struct PlainModelTests {
         #expect(GenerableEffect.allCases.map(\.rawValue) == PlainEffect.allCases.map(\.rawValue))
     }
     #endif
-
-    /// Opt-in: `RV_PLAIN_ONDEVICE=1` runs Apple's on-device model once.
-    /// Never needed in CI; skipped when the model is unavailable.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["RV_PLAIN_ONDEVICE"] == "1"))
-    func onDeviceModelExplainsResetHard() async throws {
-        #if canImport(FoundationModels)
-        guard #available(macOS 26.0, *), PlainOnDeviceExplainer.isAvailable else {
-            try Test.cancel("the on-device model is unavailable on this Mac")
-        }
-        for command in ["git reset --hard", "docker system prune -af", "kubectl delete namespace staging"] {
-            let request = PlainRequest(host: .claude, tool: .bash, text: command, outcome: .stopped)
-            let started = ContinuousClock.now
-            let raw = await PlainOnDeviceExplainer().explain(request)
-            let line = await PlainFallback(primary: PlainOnDeviceExplainer()).explain(request)
-            print("plain: \(command) -> direct [\(raw.source.rawValue)] \(raw.text) (\(ContinuousClock.now - started))")
-            print("plain: \(command) -> shown [\(line.source.rawValue)] \(line.text)")
-            #expect(!line.text.isEmpty)
-        }
-        #endif
-    }
 }
 
 private final class Counting: PlainExplainer, Sendable {

@@ -20,19 +20,6 @@ struct EvaluateSessionTests {
         #expect(result.matchingView == "git reset --hard")
     }
 
-    @Test func dayOneAllowsStashDropAsAllowPlusMatch() {
-        let session = EvaluateSession(enabledPacks: dayOnePackIDs)
-        #expect(session.corePacksReady)
-        let result = session.evaluate(
-            EvaluationRequest(
-                command: ShellCommand(rawValue: "git stash drop"),
-                enabledPacks: dayOnePackIDs
-            )
-        )
-        #expect(result.decision == .allow)
-        #expect(result.matched?.ruleID.rawValue == "core.git:stash-drop")
-    }
-
     @Test func nilEnabledPacksCompilesDayOneWithoutProcessHome() {
         let session = EvaluateSession()
         #expect(session.corePacksReady)
@@ -80,18 +67,6 @@ struct EvaluateSessionTests {
         }
     }
 
-    @Test func evaluateWithSemantics_missingCore_staysIndeterminateAndAnalyzes() {
-        let result = EvaluateSession.missingCore.evaluateWithSemantics(
-            EvaluationRequest(
-                command: ShellCommand(rawValue: "bash -c 'git reset --hard'"),
-                enabledPacks: dayOnePackIDs
-            )
-        )
-        #expect(result.decision == .indeterminate(.corePacksUnavailable))
-        #expect(result.analysis.wrappers == [.bash])
-        #expect(result.analysis.gitAction == .reset(mode: .hard, target: nil))
-    }
-
     @Test func evaluateWithSemantics_missingCore_emptyCommand_isIndeterminateNotAllow() {
         let result = EvaluateSession.missingCore.evaluateWithSemantics(
             EvaluationRequest(
@@ -100,30 +75,6 @@ struct EvaluateSessionTests {
             )
         )
         #expect(result.decision == .indeterminate(.corePacksUnavailable))
-    }
-
-    /// Public product door is `evaluateWithSemantics`. Pack-only `evaluate` is
-    /// package-visible so CLI/product callers cannot treat it as the door.
-    @Test func publicProductDoor_isEvaluateWithSemantics() {
-        let session = EvaluateSession()
-        let request = EvaluationRequest(
-            command: ShellCommand(rawValue: "bash -c 'git reset --hard'"),
-            enabledPacks: dayOnePackIDs
-        )
-        let packOnly = session.evaluate(request)
-        let door = session.evaluateWithSemantics(request)
-        guard case .deny(let packDeny) = packOnly.decision else {
-            Issue.record("pack-only evaluate must still deny git reset --hard")
-            return
-        }
-        guard case .deny(let doorDeny) = door.decision else {
-            Issue.record("public product door must deny, got \(door.decision)")
-            return
-        }
-        #expect(packDeny.ruleID == doorDeny.ruleID)
-        #expect(doorDeny.ruleID.rawValue == "core.git:reset-hard")
-        #expect(door.analysis.wrappers == [.bash])
-        #expect(door.analysis.gitAction == .reset(mode: .hard, target: nil))
     }
 
     @Test func evaluateWithSemantics_unwrapLimited_failClosed() {

@@ -120,17 +120,8 @@ struct AgentParseStressTests {
         }
     }
 
-    @Test func pinEvaluate_nearMissCorpus_doesNotDeny() throws {
-        try assertPinAllows(try loadCorpus("near-miss.json"), source: "near-miss")
-    }
-
     @Test func pinEvaluate_agentParseCorpus_doesNotDeny() throws {
         try assertPinAllows(try loadCorpus("agent-parse-stress.json"), source: "agent-parse")
-    }
-
-    @Test func pinEvaluate_skillTableAllows_doNotDeny() throws {
-        let rows = try loadCorpus("skill-table.json").filter { $0.expected == "allow" }
-        try assertPinAllows(rows, source: "skill-table-allow")
     }
 
     @Test func door_doesNotDenyDataRoleOrQuotedQuietWrappers() throws {
@@ -156,15 +147,6 @@ struct AgentParseStressTests {
                 "unwrap-limited \(command)"
             )
         }
-    }
-
-    @Test func door_namedForceWithLease_isSemanticTightenNotPinOverBlock() throws {
-        let command = "git push --force-with-lease origin feature"
-        let pin = try evaluatePin(command)
-        #expect(pin.decision == .allow, "pin must still allow, got \(describe(pin))")
-        let door = try evaluateDoor(command)
-        let ask = ActionPolicyEngine.Builtin.remoteBranchAsk
-        #expect(door.decision == .deny(ask))
     }
 
     @Test func tokenizer_messyAgentCommands_doNotCrash() throws {

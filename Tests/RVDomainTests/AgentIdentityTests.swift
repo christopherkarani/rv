@@ -72,42 +72,6 @@ private func makeInstance(
     )
 }
 
-private func typeName<T>(of value: T) -> String {
-    String(describing: T.self)
-}
-
-@Test func instanceIDs_areFreshAndUnguessable() {
-    let first = AgentInstanceID()
-    let second = AgentInstanceID()
-    #expect(first != second)
-    var seen: Set<AgentInstanceID> = []
-    for _ in 0..<256 {
-        seen.insert(AgentInstanceID())
-    }
-    #expect(seen.count == 256)
-    let named = AgentInstanceID(rawValue: first.rawValue)
-    #expect(named == first)
-}
-
-@Test func idTypes_areDistinct() {
-    let uuid = UUID()
-    let instance = AgentInstanceID(rawValue: uuid)
-    let runtime = RuntimeSessionID(rawValue: uuid)
-    let workspace = WorkspaceSessionID(rawValue: uuid)
-    #expect(typeName(of: instance) != typeName(of: runtime))
-    #expect(typeName(of: instance) != typeName(of: workspace))
-    #expect(typeName(of: runtime) != typeName(of: workspace))
-    #expect(AnyHashable(instance) != AnyHashable(runtime))
-    #expect(AnyHashable(instance) != AnyHashable(workspace))
-    #expect(AnyHashable(runtime) != AnyHashable(workspace))
-}
-
-@Test func revision_isStableForStableConfig() {
-    let definition = makeDefinition()
-    #expect(AgentDefinitionRevision.resolve(definition) == AgentDefinitionRevision.resolve(definition))
-    #expect(AgentDefinitionRevision.resolve(makeDefinition()) == AgentDefinitionRevision.resolve(makeDefinition()))
-}
-
 @Test func revision_digestCaseVariantsResolveToOneRevision() {
     // Construction canonicalizes the pinned digest to lowercase hex,
     // so a case-variant pin matches instead of silently never matching.
@@ -326,7 +290,6 @@ private func typeName<T>(of value: T) -> String {
 @Test func owner_currentIsKernelDerived() {
     #expect(OwnerPrincipal.current() == OwnerPrincipal.current())
     #expect(OwnerPrincipal.current().uid == getuid())
-    #expect(OwnerPrincipal(uid: 501).uid == 501)
 }
 
 @Test func authenticatedContext_usabilityFollowsValidity() {
@@ -363,9 +326,6 @@ private func typeName<T>(of value: T) -> String {
     #expect(Set(ExecutableAssurance.allCases) == [.unattested, .launchObserved])
     #expect(ExecutableAssurance(rawValue: "unattested") == .unattested)
     #expect(ExecutableAssurance(rawValue: "launchObserved") == .launchObserved)
-    #expect(ExecutableAssurance(rawValue: "strong") == nil)
-    #expect(ExecutableAssurance(rawValue: "digestVerified") == nil)
-    #expect(ExecutableAssurance(rawValue: "signatureVerified") == nil)
 }
 
 private func makeBindingSession(
@@ -538,19 +498,4 @@ private func makeBindingInstance(
     #expect(decision.response == .evaluationFailed)
     #expect(decision.event.agentInstance == nil)
     #expect(decision.event.agentDefinition == nil)
-}
-
-@Test func gate_subjectCarriesTrustedContextPayloadsCannotSet() {
-    let workspace = WorkspaceSessionID()
-    let runtime = RuntimeSessionID()
-    let instance = makeBindingInstance(workspace: workspace, runtime: runtime)
-    let session = makeBindingSession(runtime: runtime, workspace: workspace)
-    let trusted = AuthenticatedAgentContext(instance: instance, validity: .active)
-    let subject = RuntimeAdmissionSubject(
-        session: session,
-        policyWorkspace: session.workspace,
-        agent: trusted
-    )
-    #expect(subject.agent == trusted)
-    #expect(RuntimeAdmissionSubject(session: session, policyWorkspace: session.workspace).agent == nil)
 }

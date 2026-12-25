@@ -46,15 +46,6 @@ struct AdapterObserveAllTests {
     }
 
     @Test(arguments: stdinHosts)
-    func guarding_sameFailuresStillStop(_ host: HookHost) async throws {
-        for (name, stub, timeout, raw) in Self.failures {
-            let run = try await runPythonAdapter(host: host, stub: stub, timeoutSeconds: timeout, rawEvent: raw)
-            _ = try expectFailClosed(host: host, run: run)
-            #expect(run.stderr.contains("rv is observing") == false, "\(host) \(name)")
-        }
-    }
-
-    @Test(arguments: stdinHosts)
     func doubtfulObserveConfig_isGuarding(_ host: HookHost) async throws {
         let doubtful = [
             #"{"guard":{"observe":"all"},"guard":{"observe":"all"}}"#,

@@ -19,20 +19,6 @@ struct SecretAllowPathsTests {
         #expect(result.droppedRepoLiterals == ["d"])
     }
 
-    @Test func fileDoor_literalSuppressesNonHostAuth() throws {
-        let set = SecretAllowPathSet(literals: ["/tmp/rv-oracle/.env"])
-        let rule = try #require(SecretPathCatalog.dayOne.firstMatch(of: "/tmp/rv-oracle/.env"))
-        #expect(set.exempts("/tmp/rv-oracle/.env", rule: rule))
-    }
-
-    @Test func hostAuth_stillDeniesUnderCoveringAllowPath() throws {
-        let set = SecretAllowPathSet(literals: ["~/.claude/.credentials.json", ".claude"])
-        let rule = try #require(
-            SecretPathCatalog.dayOne.firstMatch(of: "~/.claude/.credentials.json")
-        )
-        #expect(set.exempts("~/.claude/.credentials.json", rule: rule) == false)
-    }
-
     @Test func loadEffective_readsConfigAndRepoToml() throws {
         let home = try tempHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }

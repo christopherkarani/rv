@@ -14,6 +14,19 @@ struct LiveEventBusTests {
         .decision(LiveDecision(verdict: .allowed, host: .claude, tool: .bash, command: "echo \(n)"))
     }
 
+    /// Waits until the parked wire polls fill the cap.
+    private func waitForFullWireCap(_ bus: LiveEventBus) async {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(10)
+        while bus.wireWaiters != LiveEventBus.maxWireWaiters {
+            guard clock.now < deadline else {
+                Issue.record("only \(bus.wireWaiters) wire polls parked before the deadline")
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
     @Test func readsFromZeroInOrderAndCursorAdvances() {
         let bus = LiveEventBus(capacity: 8)
         for n in 1...3 { bus.publish(decision(n), at: t0) }
@@ -75,18 +88,6 @@ struct LiveEventBusTests {
         #expect(reply.events.map(\.sequence) == [1])
     }
 
-    @Test func longPollWakesOnPublish() async {
-        let bus = LiveEventBus(capacity: 8)
-        let start = bus.read(after: nil, stream: nil)
-        let poll = Task {
-            await bus.next(after: start.cursor, stream: start.stream, wait: .seconds(30), wire: true)
-        }
-        try? await Task.sleep(for: .milliseconds(50))
-        bus.publish(decision(1), at: t0)
-        let reply = await poll.value
-        #expect(reply.events.map(\.sequence) == [1])
-    }
-
     @Test func longPollAnswersEmptyWhenTheWaitPasses() async {
         let bus = LiveEventBus(capacity: 8)
         let clock = ContinuousClock()
@@ -111,7 +112,7 @@ struct LiveEventBusTests {
         let parked = (0..<LiveEventBus.maxWireWaiters).map { _ in
             Task { await bus.next(after: 0, stream: bus.stream, wait: .seconds(30), wire: true) }
         }
-        try? await Task.sleep(for: .milliseconds(100))
+        await waitForFullWireCap(bus)
         let clock = ContinuousClock()
         let started = clock.now
         let extra = await bus.next(after: 0, stream: bus.stream, wait: .seconds(30), wire: true)
@@ -133,7 +134,7 @@ struct LiveEventBusTests {
         let parked = (0..<LiveEventBus.maxWireWaiters).map { _ in
             Task { await bus.next(after: bus.head, stream: bus.stream, wait: .seconds(5), wire: true) }
         }
-        try? await Task.sleep(for: .milliseconds(50))
+        await waitForFullWireCap(bus)
         let clock = ContinuousClock()
         let started = clock.now
         for n in 0..<20_000 { bus.publish(decision(n), at: t0) }

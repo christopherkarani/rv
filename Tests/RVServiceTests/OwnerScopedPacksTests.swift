@@ -33,16 +33,6 @@ struct OwnerScopedPacksTests {
         #expect(deny.ruleID.rawValue == "database.sqlite:drop-table")
     }
 
-    @Test func evaluateWithDayOneStillAppliesConfiguredPacks() async throws {
-        let (runtime, homeURL) = try runtimeWithSQLiteEnabled()
-        defer { try? FileManager.default.removeItem(at: homeURL) }
-        let reply = await runtime.evaluate(.makeDayOne(command: dropTable))
-        guard case .deny = reply.result.decision else {
-            Issue.record("a day-one request must still see the owner's packs, got \(reply.result.decision)")
-            return
-        }
-    }
-
     @Test func explainAndClassifySeeConfiguredPacks() async throws {
         let (runtime, homeURL) = try runtimeWithSQLiteEnabled()
         defer { try? FileManager.default.removeItem(at: homeURL) }

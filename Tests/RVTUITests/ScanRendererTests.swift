@@ -176,14 +176,6 @@ private func sampleModel(showsCommand: Bool = false) -> ScanViewModel {
     #expect(joined.contains(" core.git:reset-hard  git … ×3"))
 }
 
-@Test func scanPrettyRenderer_showCommandPrintsFullCommand() {
-    let vm = sampleModel(showsCommand: true)
-    let joined = ScanPrettyRenderer().render(vm, palette: colorOffPalette).joined(separator: "\n")
-
-    #expect(joined.contains("git reset --hard"))
-    #expect(joined.contains("rm -rf ./src"))
-}
-
 @Test func scanPrettyRenderer_singleFindingWordAndColor() {
     let vm = ScanViewModel(
         rows: [

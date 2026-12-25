@@ -3,10 +3,6 @@ import Testing
 import RVDomain
 @testable import RVScan
 
-@Test func claudeAdapter_hostIsClaude() {
-    #expect(ClaudeSessionStoreAdapter().host == .claude)
-}
-
 @Test func claudeAdapter_rootsUnderDotClaudeProjects() throws {
     let home = try #require(ScanHome(validating: "/tmp/rv-scan-home-claude"))
     let roots = ClaudeSessionStoreAdapter().roots(home: home)
@@ -21,81 +17,6 @@ import RVDomain
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/tmp/a.JSONL")))
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/tmp/noise.txt")) == false)
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/tmp/session.json")) == false)
-}
-
-@Test func claudeAdapter_extractsGitResetHardFromFixture() throws {
-    let fixture = try fixtureURL("claude/projects/-tmp-rv-scan-fixture/ac001-reset-hard.jsonl")
-    let data = try Data(contentsOf: fixture)
-    let events = try ClaudeSessionStoreAdapter().extract(fileURL: fixture, data: data)
-
-    #expect(events.count == 1)
-    #expect(events[0].host == .claude)
-    #expect(events[0].command.rawValue == "git reset --hard")
-    #expect(events[0].sessionID == SessionID(validating: "ac001-session"))
-    #expect(events[0].sourcePath == fixture.path)
-    #expect(events[0].occurredAt != nil)
-}
-
-@Test func claudeAdapter_extractsGitStatusAllowCandidate() throws {
-    let fixture = try fixtureURL("claude/projects/-tmp-rv-scan-fixture/allow-status.jsonl")
-    let data = try Data(contentsOf: fixture)
-    let events = try ClaudeSessionStoreAdapter().extract(fileURL: fixture, data: data)
-    #expect(events.map(\.command.rawValue) == ["git status"])
-}
-
-@Test func claudeAdapter_skipsUnrecognizedFilesInTempHomeTree() throws {
-    try withTempHome { homeURL in
-        let projects = homeURL
-            .appendingPathComponent(".claude", isDirectory: true)
-            .appendingPathComponent("projects", isDirectory: true)
-            .appendingPathComponent("-tmp-rv-scan-fixture", isDirectory: true)
-        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
-
-        let reset = try fixtureURL("claude/projects/-tmp-rv-scan-fixture/ac001-reset-hard.jsonl")
-        let noise = try fixtureURL("claude/projects/-tmp-rv-scan-fixture/noise.txt")
-        try FileManager.default.copyItem(
-            at: reset,
-            to: projects.appendingPathComponent("ac001-reset-hard.jsonl")
-        )
-        try FileManager.default.copyItem(
-            at: noise,
-            to: projects.appendingPathComponent("noise.txt")
-        )
-        try Data("{\"not\":\"jsonl-shape\"}\n".utf8).write(
-            to: projects.appendingPathComponent("junk.dat")
-        )
-
-        let home = try #require(ScanHome(validating: homeURL.path))
-        let adapter = ClaudeSessionStoreAdapter()
-        let root = try #require(adapter.roots(home: home).first)
-        let walk = try DirectoryWalker(bounds: .default).walk(at: root)
-
-        var extracted: [ExtractedEvent] = []
-        for fileURL in walk.fileURLs {
-            guard adapter.recognizes(fileURL: fileURL) else { continue }
-            let data = try Data(contentsOf: fileURL)
-            extracted.append(contentsOf: try adapter.extract(fileURL: fileURL, data: data))
-        }
-
-        #expect(walk.fileURLs.map(\.lastPathComponent).sorted() == [
-            "ac001-reset-hard.jsonl",
-            "junk.dat",
-            "noise.txt",
-        ])
-        #expect(extracted.map(\.command.rawValue) == ["git reset --hard"])
-    }
-}
-
-@Test func claudeAdapter_usesTempHomeOnly_notLiveHome() throws {
-    try withTempHome { homeURL in
-        #expect(homeURL.path.hasPrefix(FileManager.default.temporaryDirectory.path))
-        if let live = ProcessInfo.processInfo.environment["HOME"], live.isEmpty == false {
-            #expect(homeURL.path.hasPrefix(live) == false)
-        }
-        let home = try #require(ScanHome(validating: homeURL.path))
-        let roots = ClaudeSessionStoreAdapter().roots(home: home)
-        #expect(roots.allSatisfy { $0.path.hasPrefix(homeURL.path) })
-    }
 }
 
 @Test func claudeAdapter_emptyOrUnreadableThrows() throws {

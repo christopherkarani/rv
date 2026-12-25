@@ -135,11 +135,13 @@ struct HookDeadlineTests {
     @Test func expiryMidEvaluationSkipsLaterSideEffects() async throws {
         let env = try DeadlineEnv()
         defer { env.tearDown() }
-        let deadline = HookDeadline(receivedAt: .now, budget: .milliseconds(200))
+        let clock = Mutex(ContinuousClock.now)
+        let expiresAt = clock.withLock { $0 }.advanced(by: .milliseconds(200))
+        let deadline = HookDeadline(expiresAt: expiresAt, now: { clock.withLock { $0 } })
         var world = hookWorld(
             evaluate: { command, _ in
                 // The evaluation itself outlives the budget.
-                try? await Task.sleep(for: .milliseconds(400))
+                clock.withLock { $0 = expiresAt.advanced(by: .milliseconds(200)) }
                 return EvaluationResult(
                     outcome: .deny(
                         Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: "x"),
@@ -293,16 +295,5 @@ private struct DeadlineEnv {
     func tearDown() {
         try? FileManager.default.removeItem(at: homeURL)
         try? FileManager.default.removeItem(at: allowOnceDirectory)
-    }
-}
-
-@Suite("Runtime live-grant query for idle exit", .timeLimit(.minutes(2)))
-struct RuntimeLiveGrantTests {
-    @Test func runtimeReportsLiveAllowOnceGrants() async throws {
-        let env = try DeadlineEnv()
-        defer { env.tearDown() }
-        #expect(await env.runtime.hasLiveAllowOnceGrants() == false)
-        #expect(await env.plantResetHardGrant() == .planted)
-        #expect(await env.runtime.hasLiveAllowOnceGrants())
     }
 }

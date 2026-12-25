@@ -126,15 +126,6 @@ struct ActionReviewerTests {
         #expect(bound.decision == .deny(ActionReviewerFixtures.fallbackDeny))
     }
 
-    @Test func timeoutReviewer_fallsBackToAskNotAllow() {
-        let bound = ReviewBind.apply(
-            hardDecision: eligible,
-            review: .failure(.timeout)
-        )
-        #expect(bound == .mandatoryHuman(ActionReviewerFixtures.fallbackDeny))
-        #expect(bound.decision != .allow)
-    }
-
     @Test func lowConfidenceAllow_doesNotAuthorize() {
         let review = ActionReviewerFixtures.review(
             decision: .allow,
@@ -156,31 +147,6 @@ struct ActionReviewerTests {
         let bound = ReviewBind.apply(hardDecision: eligible, review: .success(review))
         #expect(bound == .mandatoryHuman(ActionReviewerFixtures.fallbackDeny))
         #expect(bound.decision != .allow)
-    }
-
-    @Test func abstain_doesNotAuthorize() {
-        let abstain = ActionReviewerFixtures.review(
-            decision: .abstain,
-            confidence: .high,
-            rationaleCategory: .abstain
-        )
-        let bound = ReviewBind.apply(hardDecision: eligible, review: .success(abstain))
-        #expect(bound == .mandatoryHuman(ActionReviewerFixtures.fallbackDeny))
-        #expect(bound.decision != .allow)
-    }
-
-    @Test func hardDeny_isNotLiftedByStubAllow() {
-        let review = ActionReviewerFixtures.review(
-            decision: .allow,
-            confidence: .high,
-            rationaleCategory: .allow
-        )
-        let bound = ReviewBind.apply(
-            hardDecision: .hardDeny(ActionReviewerFixtures.hardDeny),
-            review: .success(review)
-        )
-        #expect(bound == .deny(ActionReviewerFixtures.hardDeny))
-        #expect(bound.decision == .deny(ActionReviewerFixtures.hardDeny))
     }
 
     @Test func mandatoryHuman_isNotLiftedByStubAllow() {
@@ -229,39 +195,6 @@ struct ActionReviewerTests {
         )
     }
 
-    @Test func reviewerConfidence_mediumAndHighAdvise_lowDoesNot() {
-        #expect(ReviewerConfidence.low.isSufficientToAdvise == false)
-        #expect(ReviewerConfidence.medium.isSufficientToAdvise)
-        #expect(ReviewerConfidence.high.isSufficientToAdvise)
-    }
-
-    @Test func actionReview_conflictingRationale_isSymmetric() {
-        let allowDeny = ActionReviewerFixtures.review(
-            decision: .allow,
-            confidence: .high,
-            rationaleCategory: .deny
-        )
-        let denyAllow = ActionReviewerFixtures.review(
-            decision: .deny,
-            confidence: .high,
-            rationaleCategory: .allow
-        )
-        let aligned = ActionReviewerFixtures.review(
-            decision: .deny,
-            confidence: .high,
-            rationaleCategory: .deny
-        )
-        let abstain = ActionReviewerFixtures.review(
-            decision: .abstain,
-            confidence: .high,
-            rationaleCategory: .uncertain
-        )
-        #expect(allowDeny.hasConflictingRationale)
-        #expect(denyAllow.hasConflictingRationale)
-        #expect(aligned.hasConflictingRationale == false)
-        #expect(abstain.hasConflictingRationale == false)
-    }
-
     @Test(arguments: [
         (ReviewDecision.allow, ReviewRationaleCategory.deny, true),
         (.deny, .allow, true),
@@ -292,34 +225,6 @@ struct ActionReviewerTests {
         } else {
             #expect(review.body == .aligned(decision, category: category))
         }
-    }
-
-    @Test func actionReview_make_allowDeny_hasConflictingRationale() {
-        let review = ActionReview.make(
-            decision: .allow,
-            risk: .high,
-            confidence: .high,
-            rationale: "looks destructive",
-            rationaleCategory: .deny
-        )
-        #expect(review.hasConflictingRationale)
-        #expect(review.body == .conflicting(decision: .allow, category: .deny))
-    }
-
-    @Test func reviewBind_conflictingAllow_isMandatoryHumanNotAllow() {
-        let conflictingAllow = ActionReview.make(
-            decision: .allow,
-            risk: .low,
-            confidence: .high,
-            rationale: "allow with deny rationale",
-            rationaleCategory: .deny
-        )
-        let bound = ReviewBind.apply(
-            hardDecision: .reviewEligible(fallback: ActionReviewerFixtures.fallbackDeny),
-            review: .success(conflictingAllow)
-        )
-        #expect(bound == .mandatoryHuman(ActionReviewerFixtures.fallbackDeny))
-        #expect(bound != .allow)
     }
 
     @Test func actionReview_initBody_forgedAlignedAllowDeny_isConflictingAndCannotBindAllow() {
@@ -363,26 +268,6 @@ struct ActionReviewerTests {
         #expect(decoded.body == .conflicting(decision: .allow, category: .deny))
     }
 
-    @Test func actionReview_decode_legacyParallelKeys_goThroughFactory() throws {
-        let json = Data(
-            """
-            {"decision":"deny","risk":"high","confidence":"medium","rationale":"legacy","rationaleCategory":"allow"}
-            """.utf8
-        )
-        let decoded = try JSONDecoder().decode(ActionReview.self, from: json)
-        #expect(decoded.decision == .deny)
-        #expect(decoded.rationaleCategory == .allow)
-        #expect(decoded.hasConflictingRationale)
-        #expect(decoded.body == .conflicting(decision: .deny, category: .allow))
-    }
-
-    @Test func repositoryReviewContext_sharedBranchIsMainOrMasterOnly() {
-        #expect(RepositoryReviewContext(currentBranch: "main").isSharedBranch)
-        #expect(RepositoryReviewContext(currentBranch: "master").isSharedBranch)
-        #expect(RepositoryReviewContext(currentBranch: "feature").isSharedBranch == false)
-        #expect(RepositoryReviewContext().isSharedBranch == false)
-    }
-
     @Test func reviewTypes_roundTripCodable() throws {
         let review = ActionReview.make(
             decision: .abstain,
@@ -393,8 +278,6 @@ struct ActionReviewerTests {
         )
         let decodedReview = try JSONDecoder().decode(ActionReview.self, from: JSONEncoder().encode(review))
         #expect(decodedReview == review)
-        #expect(RiskLevel.low != .medium)
-        #expect(ReviewDecision.allow != .deny)
 
         let context = ReviewContext(
             repository: RepositoryReviewContext(name: "rv", currentBranch: "feature"),

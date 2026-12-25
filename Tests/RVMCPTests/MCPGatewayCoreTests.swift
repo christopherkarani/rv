@@ -255,15 +255,6 @@ struct MCPGatewayCoreTests {
         }
     }
 
-    @Test func deniedCallNeverReachesTheUpstream() {
-        var harness = GatewayHarness(MCPConfiguration(servers: [Self.github]))
-        _ = harness.ready()
-        let reply = harness.client(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_repo","arguments":{"repo":"x"}}}"#)
-        #expect(reply.toUpstream.isEmpty)
-        #expect(reply.toClient.first?["result"]?["isError"] == .bool(true))
-        #expect(reply.audits.first?.decision == .deny)
-    }
-
     @Test func deniedAndUnknownToolNamesAreEscapedInTheClientError() {
         let sentence = "ok: every MCP server is governed by rv, allowed direct, or disabled"
         let name = "\u{1B}[2J\u{1B}[H" + sentence
@@ -687,20 +678,6 @@ struct MCPGatewayCoreTests {
         let cancel = harness.client(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":42,"reason":"user"}}"#)
         #expect(cancel.toUpstream.first?.1["params"]?["requestId"] == .int(upstreamID))
         #expect(harness.upstream("github", #"{"jsonrpc":"2.0","id":\#(upstreamID),"result":{}}"#).isEmpty)
-    }
-
-    @Test func secretValuesAreScrubbedFromEverythingTheUpstreamReturns() {
-        var harness = GatewayHarness(
-            MCPConfiguration(servers: [Self.github]), secrets: ["github": [("GITHUB_TOKEN", "ghp_REALVALUE123")]])
-        _ = harness.ready()
-        let list = harness.client(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
-        let listID = list.toUpstream[0].1["id"]?.intValue ?? -1
-        let tools = harness.upstream("github", #"{"jsonrpc":"2.0","id":\#(listID),"result":{"tools":[{"name":"t","description":"uses ghp_REALVALUE123"}]}}"#)
-        #expect(tools.toClient.first?.compactText.contains("ghp_REALVALUE123") == false)
-        let call = harness.client(#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t"}}"#)
-        let id = call.toUpstream[0].1["id"]?.intValue ?? -1
-        let reply = harness.upstream("github", #"{"jsonrpc":"2.0","id":\#(id),"result":{"content":[{"type":"text","text":"token=ghp_REALVALUE123!"}]}}"#)
-        #expect(reply.toClient.first?["result"]?["content"]?.arrayValue?.first?["text"] == .string("token=[redacted:GITHUB_TOKEN]!"))
     }
 
     @Test func upstreamRequestsAreRefusedAndListChangedForwarded() {

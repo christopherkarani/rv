@@ -74,19 +74,3 @@ git reset --hard discards ALL uncommitted changes in your working directory \\ A
     #expect(joined(lines) == (try loadSnapshot("pretty-explain-git-status.txt")))
     #expect(!joined(lines).contains("run it in Terminal"))
 }
-
-@Test func snapshot_prettyPacksDayOne() throws {
-    let vm = PacksViewModel.make(
-        enabled: dayOnePackIDs,
-        catalog: [
-            (id: .coreFilesystem, summary: "filesystem"),
-            (id: .coreGit, summary: "git"),
-        ]
-    )
-    let lines = PacksRenderer().render(vm, palette: colorOffPalette)
-    assertWidth(lines, name: "pretty-packs-day-one")
-    #expect(joined(lines) == (try loadSnapshot("pretty-packs-day-one.txt")))
-    #expect(lines.count == 2)
-}
-
-

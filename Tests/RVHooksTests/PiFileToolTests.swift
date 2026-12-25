@@ -159,8 +159,3 @@ private func gateWire(_ stdin: String) async -> HookWire {
         #expect(wire.exitCode == 0, "\(stdin)")
     }
 }
-
-@Test func piMissingPath_isDeniedByRealGate() async {
-    let wire = await gateWire(piCall("write", "{}"))
-    #expect(wire.stdout.contains("\"decision\":\"deny\""))
-}

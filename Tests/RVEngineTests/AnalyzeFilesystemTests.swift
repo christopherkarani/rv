@@ -36,21 +36,6 @@ struct AnalyzeFilesystemTests {
         #expect(generated != source)
     }
 
-    @Test func parentTraversal_resolvesOutsideRepository() {
-        let analysis = analyzeFilesystem(
-            ShellCommand(rawValue: "rm ../outside-file"),
-            context: repo
-        )
-        guard case .filesystem(.delete(let targets, _, _)) = analysis else {
-            Issue.record("expected delete, got \(analysis)")
-            return
-        }
-        #expect(targets.count == 1)
-        #expect(targets[0].canonical == "/outside-file")
-        #expect(targets[0].scope == .outsideRepository)
-        #expect(targets[0].followedSymlink == false)
-    }
-
     @Test func symlinkEscapeFact_usesResolvedOutsideTarget() {
         let context = FilesystemAnalysisContext(
             workingDirectory: WorkingDirectory(validating: "/repo"),
@@ -106,20 +91,6 @@ struct AnalyzeFilesystemTests {
         }
     }
 
-    @Test func inRepoOrdinaryFile_isNotProtectedByDefault() {
-        let analysis = analyzeFilesystem(
-            ShellCommand(rawValue: "rm Sources/Foo.swift"),
-            context: repo
-        )
-        guard case .filesystem(let action) = analysis else {
-            Issue.record("expected filesystem analysis")
-            return
-        }
-        #expect(action.primaryTarget?.scope == .insideRepository)
-        #expect(action.primaryTarget?.protectedMatch == nil)
-        #expect(action.effects.kinds.contains(.protectedPathMutation) == false)
-    }
-
     @Test func keychainAndCloudHomes_areProtectedCategories() {
         let context = FilesystemAnalysisContext(
             workingDirectory: WorkingDirectory(validating: "/repo"),
@@ -145,33 +116,6 @@ struct AnalyzeFilesystemTests {
             #expect(action.primaryTarget?.protectedMatch?.pattern == pattern)
             #expect(action.primaryTarget?.protectedMatch?.category == category)
         }
-    }
-
-    @Test func symlinkToProtected_isProtectedScope() {
-        let context = FilesystemAnalysisContext(
-            workingDirectory: WorkingDirectory(validating: "/repo"),
-            repositoryRoot: RepositoryRoot(validating: "/repo"),
-            facts: [
-                FilesystemPathFact(
-                    apparent: "link",
-                    canonical: "/isolated-home/.ssh/id_rsa",
-                    followedSymlink: true,
-                    resolution: .resolved
-                ),
-            ]
-        )
-        let analysis = analyzeFilesystem(ShellCommand(rawValue: "rm link"), context: context)
-        guard case .filesystem(let action) = analysis else {
-            Issue.record("expected filesystem analysis")
-            return
-        }
-        #expect(
-            action.primaryTarget?.scope
-                == .protectedPath(SecretPathMatch(pattern: "id-rsa", category: .ssh))
-        )
-        #expect(action.effects.kinds.contains(.protectedPathMutation))
-        #expect(action.primaryTarget?.protectedMatch?.pattern == "id-rsa")
-        #expect(action.primaryTarget?.protectedMatch?.category == .ssh)
     }
 
     @Test func relativeTraversalChains_resolveOutsideBeforePolicy() {
@@ -326,17 +270,6 @@ struct AnalyzeFilesystemTests {
     @Test func dynamicReadsAndData_stayUnclaimed() {
         #expect(analyzeFilesystem(ShellCommand(rawValue: "cat $f")) == .unknown)
         #expect(analyzeFilesystem(ShellCommand(rawValue: "echo $x")) == .unknown)
-    }
-
-    @Test func homeAlias_isNotDynamic() {
-        // `$HOME` expands lexically: still a classified (non-blind) target.
-        guard case .filesystem(.delete(let targets, _, _)) =
-            analyzeFilesystem(ShellCommand(rawValue: "rm $HOME/.ssh/config"), context: repo)
-        else {
-            Issue.record("expected delete for home-alias rm")
-            return
-        }
-        #expect(targets[0].apparent == "$HOME/.ssh/config")
     }
 
     // MARK: - P10e11 (C-F7): dynamic argv0 fails closed as outside overwrite

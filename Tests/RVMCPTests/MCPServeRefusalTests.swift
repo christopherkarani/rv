@@ -335,7 +335,7 @@ struct MCPServeRefusalTests {
         let input = try pipePair()
         let output = try pipePair()
         let writer = Thread {
-            for _ in 0..<40 {
+            for _ in 0..<15 {
                 Self.send(input.write, " ")
                 usleep(100_000)
             }

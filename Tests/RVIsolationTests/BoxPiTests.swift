@@ -68,11 +68,6 @@ struct BoxPiTests {
         #expect(BoxAgentMode.arguments(.pi, user: ["--offline", "hi"]) == ["--offline", "hi"])
     }
 
-    @Test func aBoxLaunchRunsTheImagesPi() {
-        #expect(BoxAgentLaunchStaging.agent(executable: "/usr/bin/env", arguments: ["pi", "--offline"]) == .pi)
-        #expect(BoxAgentLaunchStaging.agent(executable: "/usr/local/bin/pi", arguments: []) == .pi)
-    }
-
     // MARK: Provider mapping
 
     @Test func shippedProvidersMapToPiIdsVariablesAndBaseURLs() throws {

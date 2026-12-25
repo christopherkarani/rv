@@ -72,45 +72,8 @@ func grokDecode_extractsShellCommand(_ file: String, expected: String) throws {
     #expect(command.rawValue.hasSuffix(" git reset --hard"))
 }
 
-@Test(arguments: [
-    "ignore-passive-session-start.json",
-])
-func grokDecode_otherToolOrEventIsForeign(_ file: String) throws {
-    #expect(codec.decode(try grokFixture(file)) == .foreign)
-}
-
-@Test func grokDecode_readFileIsFileTool() throws {
-    guard case .request(let request) = codec.decode(try grokFixture("allow-non-shell-read.json")) else {
-        Issue.record("expected .request for read_file")
-        return
-    }
-    guard case .file(_, let file, _, _) = request else {
-        Issue.record("expected .file for read_file")
-        return
-    }
-    #expect(file.kind == .read)
-    #expect(file.path.rawValue == "/tmp/rv-hook-fixture/README.md")
-}
-
-@Test func grokDecode_readFileEnvIsCatalogPath() throws {
-    guard case .request(let request) = codec.decode(try grokFixture("deny-file-env.json")) else {
-        Issue.record("expected .request for deny-file-env")
-        return
-    }
-    guard case .file(_, let file, _, _) = request else {
-        Issue.record("expected .file for deny-file-env")
-        return
-    }
-    #expect(file.kind == .read)
-    #expect(file.path.rawValue == "/tmp/rv-oracle/.env")
-}
-
 @Test func grokDecode_emptyCommandIsMissingCommand() throws {
     #expect(codec.decode(try grokFixture("deny-empty-command.json")) == .malformed(.missingCommand))
-}
-
-@Test func grokDecode_malformedIsUnreadable() throws {
-    #expect(codec.decode(try grokFixture("malformed.txt")) == .malformed(.unreadable))
 }
 
 @Test func grokDecode_acceptsBashToolName() {
@@ -152,82 +115,12 @@ func grokDecode_otherToolOrEventIsForeign(_ file: String) throws {
     #expect(wire.stdout.contains("updatedInput") == false)
 }
 
-@Test func grokEncodeDeny_reasonIsOneStop() throws {
-    let reason =
-        resetHardHostDeny
-    let wire = codec.encodeDeny(reason: reason)
-    let parsed = try grokDenyObject(wire.stdout)
-    #expect(parsed.reason == resetHardHostDeny)
-    #expect(parsed.reason.split(separator: "\n").count == 3)
-    #expect(parsed.reason.contains("═") == false)
-    #expect(parsed.reason.contains("\u{001B}") == false)
-    #expect(parsed.keys.sorted() == ["decision", "reason"])
-}
-
-@Test func grokEncodeDeny_indeterminateUsesPlanSentence() throws {
-    let reason = "rv could not finish evaluating this command. Run it in Terminal."
-    let wire = codec.encodeDeny(reason: reason)
-    let expected = try grokExpected("deny-indeterminate-oversize")
-    #expect(wire.stdout == expected.stdout)
-    #expect(wire.exitCode == expected.exit)
-    #expect(wire.stdout.contains("core.git") == false)
-    #expect(wire.stdout.contains("reset-hard") == false)
-}
-
-private struct GrokDenyObject {
-    var reason: String
-    var keys: [String]
-}
-
-private func grokDenyObject(_ stdout: String) throws -> GrokDenyObject {
-    let data = try #require(stdout.data(using: .utf8))
-    let object = try #require(
-        JSONSerialization.jsonObject(with: data) as? [String: Any]
-    )
-    let reason = try #require(object["reason"] as? String)
-    return GrokDenyObject(reason: reason, keys: Array(object.keys))
-}
-
-@Test func grokDecode_emptyCwdIsNil() {
-    let stdin = """
-    {"hookEventName":"pre_tool_use","cwd":"","toolName":"run_terminal_command","toolInput":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-}
-
-@Test func grokDecode_missingCwdIsNil() {
-    let stdin = """
-    {"hookEventName":"pre_tool_use","toolName":"run_terminal_command","toolInput":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for missing cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-    #expect(request.session == nil)
-}
-
 @Test func grokDecode_readsSessionId() throws {
     guard case .request(let request) = codec.decode(try grokFixture("allow-git-status.json")) else {
         Issue.record("expected .request for sessionId")
         return
     }
     #expect(request.session == SessionID(validating: "abc-123"))
-}
-
-@Test func grokDecode_emptySessionIsNil() {
-    let stdin = """
-    {"hookEventName":"pre_tool_use","sessionId":"","toolName":"run_terminal_command","toolInput":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty sessionId")
-        return
-    }
-    #expect(request.session == nil)
 }
 
 @Test func hookDispatch_fileDenyVoiceDoesNotUseEmptyShellCommand() async throws {

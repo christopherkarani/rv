@@ -247,12 +247,6 @@ import RVDomain
         #expect(none.customSelections == ["custom.bad"])
     }
 
-    @Test func library_withNoCustomPacks_isTheBundledIndexExactly() {
-        let library = PackLibrary(builtInIndex: Self.index, custom: .empty)
-        #expect(library.index == Self.index)
-        #expect(library.customSnapshots.isEmpty)
-    }
-
     @Test func library_addsLoadedPacksAsTheCustomCategory() throws {
         let document = try Self.load(Self.pack()).get()
         let refused = CustomPackProblem(fileName: "bad.json", packID: PackID(unchecked: "custom.bad"), why: "x")

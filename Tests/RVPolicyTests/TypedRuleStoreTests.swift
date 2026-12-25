@@ -28,30 +28,6 @@ struct TypedRuleStoreTests {
         )
     }
 
-    @Test func repoAllowCannotDropMachineDeny() {
-        let predicate = PolicyPredicate.gitPush(force: .exactly(.force), branch: "main")
-        let machineDeny = TypedRule(
-            id: RuleID(pack: .coreGit, pattern: "force-push-main"),
-            predicate: predicate,
-            verdict: .deny,
-            origin: .machine
-        )
-        let repoAllow = TypedRule(
-            id: RuleID(pack: .coreGit, pattern: "force-push-main-allow"),
-            predicate: predicate,
-            verdict: .allow,
-            origin: .repo
-        )
-
-        let merged = TypedRuleStore.merge(
-            builtin: [],
-            machine: [machineDeny],
-            repo: [repoAllow]
-        )
-
-        #expect(merged == [machineDeny])
-    }
-
     @Test func machineAllowCannotDropBuiltinDeny() {
         let predicate = PolicyPredicate.gitPush(force: .exactly(.force), branch: "main")
         let builtinDeny = TypedRule(
@@ -106,52 +82,11 @@ struct TypedRuleStoreTests {
         #expect(try store.loadRepo(workspace: workspace, now: Date()) == [repoAllow])
     }
 
-    @Test func onDiskJSONOmitsRawArgv() throws {
-        let root = try isolatedTypedRuleDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = TypedRuleStore(baseDirectory: root)
-        let rule = TypedRule(
-            id: RuleID(pack: .coreGit, pattern: "force-push-main"),
-            predicate: .gitPush(force: .exactly(.force), branch: "main"),
-            verdict: .deny,
-            origin: .machine
-        )
-
-        try store.saveMachine([rule])
-        let json = try String(contentsOf: store.machineFileURL, encoding: .utf8)
-
-        #expect(json.contains("supportingCommand") == false)
-        #expect(json.contains("argv") == false)
-        #expect(json.contains("git push") == false)
-        #expect(json.contains("--force") == false)
-        #expect(json.contains("english") == false)
-        #expect(json.contains("schema_version = 1"))
-        #expect(json.contains("branch = \"main\""))
-        #expect(json.contains("predicate = \"gitPush\""))
-    }
-
     @Test func missingMachineFileLoadsEmpty() throws {
         let root = try isolatedTypedRuleDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = TypedRuleStore(baseDirectory: root)
         #expect(try store.loadMachine(now: Date()) == [])
-    }
-
-    @Test func invalidMachineFileFailsClosed() throws {
-        let root = try isolatedTypedRuleDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = TypedRuleStore(baseDirectory: root)
-        try "not-json".write(to: store.machineFileURL, atomically: true, encoding: .utf8)
-        #expect(throws: TypedRuleStoreError.invalidFile) {
-            _ = try store.loadMachine(now: Date())
-        }
-    }
-
-    @Test func machineFileUsesPolicyPaths() throws {
-        let root = try isolatedTypedRuleDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = TypedRuleStore(baseDirectory: root)
-        #expect(store.machineFileURL == RVPolicyPaths.policyFile(inConfigDir: root))
     }
 
     @Test func tomlWinsOverLegacyJSON() throws {

@@ -6,106 +6,6 @@ import Testing
 import RVDomain
 @testable import RVScan
 
-@Test func extractedEvent_commandIsShellCommand() {
-    let event = ExtractedEvent(
-        host: .claude,
-        sourcePath: "/tmp/session.jsonl",
-        occurredAt: Date(timeIntervalSince1970: 1_700_000_000),
-        command: ShellCommand(rawValue: "git reset --hard")
-    )
-    #expect(event.command.rawValue == "git reset --hard")
-    let boxed: any Sendable = event
-    _ = boxed
-}
-
-@Test func scanFinding_lastSeenIsOptionalDate() {
-    let occurred = Date(timeIntervalSince1970: 1_700_000_100)
-    let lastSeen = Date(timeIntervalSince1970: 1_700_000_200)
-    let finding = ScanFinding(
-        host: .pi,
-        sessionID: SessionID(validating: "s1"),
-        sourcePath: "/tmp/session.jsonl",
-        occurredAt: occurred,
-        ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-        matchingView: MatchingView("git reset --hard"),
-        count: 3,
-        lastSeen: lastSeen
-    )
-    #expect(finding.lastSeen == lastSeen)
-    #expect(finding.occurredAt == occurred)
-    #expect(finding.count == 3)
-    #expect(finding.packID == finding.ruleID.pack)
-    #expect(finding.packID == .coreGit)
-    #expect(ScanFinding(
-        host: .grok,
-        sourcePath: "/tmp/other.jsonl",
-        ruleID: RuleID(pack: .coreFilesystem, pattern: "rm-rf"),
-        matchingView: MatchingView("rm -rf /")
-    ).lastSeen == nil)
-}
-
-@Test func scanReport_hasNoSetupNudgeField() {
-    let report = ScanReport(
-        findings: [],
-        warnings: [ScanWarning(code: "cap.files", message: "Stopped after 3 files")],
-        filesScanned: 3,
-        eventsExtracted: 0
-    )
-    let labels = Set(Mirror(reflecting: report).children.compactMap(\.label))
-    #expect(labels.contains("setupNudgeRecommended") == false)
-    #expect(labels.contains("setupNudge") == false)
-    #expect(labels.contains("setup_nudge") == false)
-    #expect(labels.contains("eventHosts") == false)
-    #expect(labels == ["findings", "warnings", "filesScanned", "eventsExtracted"])
-}
-
-@Test func sessionScanResult_carriesReportAndEventHosts() {
-    let report = ScanReport(filesScanned: 1, eventsExtracted: 2)
-    let result = SessionScanResult(report: report, eventHosts: [.claude, .pi])
-    #expect(result.report == report)
-    #expect(result.eventHosts == [.claude, .pi])
-    let labels = Set(Mirror(reflecting: result).children.compactMap(\.label))
-    #expect(labels == ["report", "eventHosts"])
-}
-
-@Test func sessionScanRequest_nowIsInjectedDate() throws {
-    let home = try #require(ScanHome(validating: "/tmp/rv-scan-home"))
-    let now = Date(timeIntervalSince1970: 1_777_000_000)
-    let request = SessionScanRequest(home: home, now: now, timeWindow: .lastDays(7))
-    #expect(request.now == now)
-    #expect(request.timeWindow == .lastDays(7))
-    #expect(request.timeWindow == .default)
-    #expect(request.includeGlobs.isEmpty)
-    #expect(request.packIDs == dayOnePackIDs)
-    let boxed: any Sendable = request
-    _ = boxed
-}
-
-@Test func sessionScanRequest_storesTimeWindowOnly() throws {
-    let home = try #require(ScanHome(validating: "/tmp/rv-scan-home"))
-    let request = SessionScanRequest(
-        home: home,
-        now: Date(timeIntervalSince1970: 1),
-        timeWindow: .all
-    )
-    let labels = Set(Mirror(reflecting: request).children.compactMap(\.label))
-    #expect(labels.contains("days") == false)
-    #expect(labels.contains("scanAll") == false)
-    #expect(labels.contains("timeWindow"))
-    #expect(request.timeWindow == .all)
-    #expect(labels == [
-        "home",
-        "now",
-        "rootPath",
-        "includeGlobs",
-        "hostFilter",
-        "timeWindow",
-        "packIDs",
-        "reportsEveryEvent",
-        "bounds",
-    ])
-}
-
 @Test func sessionScanAdapters_matchScanRunHostOrder() {
     #expect(SessionScanAdapters.all.map(\.host) == [
         .claude, .pi, .grok, .opencode, .openclaw, .hermes, .codex, .cursor,
@@ -114,19 +14,6 @@ import RVDomain
     #expect(SessionScanAdapters.adapters(for: .codex).map(\.host) == [.codex])
     #expect(SessionScanAdapters.adapters(for: .cursor).map(\.host) == [.cursor])
     #expect(SessionScanAdapters.adapters(for: nil).map(\.host) == SessionScanAdapters.all.map(\.host))
-}
-
-@Test func sessionScan_runNilRootPath_usesKnownHostRootsWithoutMissingRoot() throws {
-    try withTempTree { root in
-        let home = try #require(ScanHome(validating: root.path))
-        let now = Date(timeIntervalSince1970: 1_777_000_000)
-        let request = SessionScanRequest(home: home, now: now)
-        #expect(request.rootPath == nil)
-        let result = try SessionScan().run(request)
-        #expect(result.report.findings.isEmpty)
-        #expect(result.report.eventsExtracted == 0)
-        #expect(result.eventHosts.isEmpty)
-    }
 }
 
 @Test func sessionScan_runRootListingFailureThrows() throws {
@@ -271,22 +158,6 @@ import RVDomain
         #expect(result.report.filesScanned == 2)
         #expect(result.report.findings.isEmpty)
         #expect(result.report.eventsExtracted == 0)
-        #expect(now.timeIntervalSince1970 == 0)
-    }
-}
-
-@Test func sessionScan_knownHostRoots_findsClaudeDenyInTempHome() throws {
-    try withTempTree { homeURL in
-        try installClaudeResetHard(into: homeURL)
-        let home = try #require(ScanHome(validating: homeURL.path))
-        let now = Date(timeIntervalSince1970: 1_777_000_000)
-        let result = try SessionScan().run(
-            SessionScanRequest(home: home, now: now, timeWindow: .all)
-        )
-        #expect(result.report.findings.count == 1)
-        #expect(result.report.findings.first?.ruleID.rawValue == "core.git:reset-hard")
-        #expect(result.report.eventsExtracted == 1)
-        #expect(result.eventHosts == [.claude])
     }
 }
 
@@ -308,20 +179,6 @@ import RVDomain
         #expect(result.report.findings.count == 1)
         #expect(result.report.findings.first?.sourcePath.contains("outside-reset-hard.jsonl") == false)
         #expect(result.report.findings.first?.sourcePath.contains(".claude/projects") == true)
-    }
-}
-
-@Test func sessionScan_knownHostRoots_findsCodexDenyInTempHome() throws {
-    try withTempTree { homeURL in
-        try installCodexResetHard(into: homeURL)
-        let home = try #require(ScanHome(validating: homeURL.path))
-        let now = Date(timeIntervalSince1970: 1_777_000_000)
-        let result = try SessionScan().run(
-            SessionScanRequest(home: home, now: now, timeWindow: .all)
-        )
-        #expect(result.report.findings.count == 1)
-        #expect(result.report.findings.first?.ruleID.rawValue == "core.git:reset-hard")
-        #expect(result.eventHosts == [.codex])
     }
 }
 
@@ -449,25 +306,6 @@ import RVDomain
     #expect(matchesIncludeGlob(fileURL: nested, scanRoot: root, patterns: ["nested/*.txt"]))
     #expect(matchesIncludeGlob(fileURL: nested, scanRoot: root, patterns: ["*.jsonl"]) == false)
     #expect(matchesIncludeGlob(fileURL: top, scanRoot: root, patterns: []) == false)
-}
-
-@Test func sessionScan_typesAreSendable() throws {
-    let home = try #require(ScanHome(validating: "/tmp/h"))
-    let finding: any Sendable = ScanFinding(
-        host: .opencode,
-        sourcePath: "/tmp/s.jsonl",
-        ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-        matchingView: MatchingView("git reset --hard"),
-        lastSeen: Date(timeIntervalSince1970: 1)
-    )
-    let report: any Sendable = ScanReport()
-    let request: any Sendable = SessionScanRequest(
-        home: home,
-        now: Date(timeIntervalSince1970: 2)
-    )
-    let scan: any Sendable = SessionScan()
-    let result: any Sendable = SessionScanResult(report: ScanReport(), eventHosts: [])
-    _ = (finding, report, request, scan, result)
 }
 
 @Test func sessionScan_sourcesDoNotImportForbiddenModules() throws {

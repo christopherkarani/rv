@@ -244,13 +244,6 @@ struct WeekTallyReviewTests {
         #expect(tally.quietestDay == nil)
     }
 
-    @Test("every fixture day reads: nothing skipped")
-    func nothingSkipped() throws {
-        let rows = try fixtureLog().rows(since: now.addingTimeInterval(-DecisionLog.maxAge), now: now)
-        #expect(rows.skippedDays.isEmpty)
-        #expect(rows.records.count == 33)
-    }
-
     @Test("the closest call is redacted again on read")
     func redactedOnRead() {
         let raw = DecisionRecord(

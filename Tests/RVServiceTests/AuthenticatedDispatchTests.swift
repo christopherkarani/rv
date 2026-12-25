@@ -16,26 +16,9 @@ struct AuthenticatedDispatchTests {
         #expect(decoded.result == .error(.authorizationDenied))
     }
 
-    @Test func payloadAndAsyncBoundaryCannotUpgradeCaller() async {
-        let runtime = ServiceRuntime(home: nil)
-        let context = AuthenticatedRequestContext.unauthenticated
-        let connection = context.connectionID
-        let result = await Task {
-            #expect(context.connectionID == connection)
-            return await runtime.dispatch(IPCRequest(method: .pendingList), context: context)
-        }.value
-        #expect(result.result == .error(.authorizationDenied))
-    }
-
     @Test func diagnosticsRemainUnprivileged() {
         #expect(ServiceMethodAuthorization.permits(.listPacks, context: .unauthenticated))
         #expect(ServiceMethodAuthorization.permits(.doctorSnapshot, context: .unauthenticated))
         #expect(ServiceMethodAuthorization.permits(.pendingList, context: .unauthenticated) == false)
-    }
-
-    @Test func authorizationFailureRoundTrips() throws {
-        let encoded = try IPCJSON.encode(IPCResponse(id: UUID(), result: .error(.authorizationDenied)))
-        let decoded = try IPCJSON.decode(IPCResponse.self, from: encoded)
-        #expect(decoded.result == .error(.authorizationDenied))
     }
 }

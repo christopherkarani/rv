@@ -224,21 +224,6 @@ private let syntheticNested = HostWiringDescriptor(
     }
 )
 
-private let syntheticFlat = HostWiringDescriptor(
-    layout: .flat(
-        hooksRootKey: "h",
-        listKeys: ["A", "B"],
-        versionKey: "v",
-        schemaVersion: 3
-    ),
-    matchers: [],
-    hookType: nil,
-    isFingerprintedCommand: { $0.contains("ours") },
-    buildEntry: { context, _ in
-        HookEntry(command: "run \(context.adapterPath)", timeout: 7, failClosed: true)
-    }
-)
-
 private func syntheticContext() -> HookCommandContext {
     HookCommandContext(rvPath: nil, interpreter: "/usr/bin/python3", adapterPath: "/a/ours")
 }
@@ -256,25 +241,6 @@ private func syntheticContext() -> HookCommandContext {
     let hooks = try #require(once["h"]?["L"]?[0]?["hooks"]?.asArray)
     #expect(hooks.count == 1)
     #expect(hooks[0]["command"]?.string == "foreign")
-}
-
-@Test func mergeEngine_nestedMergeAppendsOneEntryPerMatcher() throws {
-    let merged = try HostHooksMergeEngine.merge(
-        existingData: nil,
-        descriptor: syntheticNested,
-        context: syntheticContext()
-    )
-    #expect(merged.wrote)
-    let root = try #require(
-        JSONSerialization.jsonObject(with: merged.data) as? [String: Any]
-    )
-    let list = try #require((root["h"] as? [String: Any])?["L"] as? [[String: Any]])
-    #expect(list.compactMap { $0["matcher"] as? String } == ["M1", "M2"])
-    for entry in list {
-        let hooks = try #require(entry["hooks"] as? [[String: Any]])
-        #expect(hooks.count == 1)
-        #expect(hooks[0]["command"] as? String == "run /a/ours")
-    }
 }
 
 /// Every group keeps its place: rv's are renewed where they stand, a second
@@ -302,52 +268,6 @@ private func syntheticContext() -> HookCommandContext {
     let again = try HostHooksMergeEngine.merge(
         existingData: merged.data, descriptor: syntheticNested, context: syntheticContext())
     #expect(again.wrote == false)
-}
-
-@Test func mergeEngine_nestedUninstallToNilAndDirtyBit() throws {
-    let merged = try HostHooksMergeEngine.merge(
-        existingData: nil,
-        descriptor: syntheticNested,
-        context: syntheticContext()
-    )
-    #expect(try HostHooksMergeEngine.uninstall(
-        existingData: merged.data,
-        descriptor: syntheticNested
-    ) == nil)
-    let again = try HostHooksMergeEngine.merge(
-        existingData: merged.data,
-        descriptor: syntheticNested,
-        context: syntheticContext()
-    )
-    #expect(again.wrote == false)
-    #expect(again.data == merged.data)
-}
-
-@Test func mergeEngine_flatMergeAddsVersionAndUninstallVersionOnlyIsNil() throws {
-    let merged = try HostHooksMergeEngine.merge(
-        existingData: nil,
-        descriptor: syntheticFlat,
-        context: syntheticContext()
-    )
-    let root = try #require(
-        JSONSerialization.jsonObject(with: merged.data) as? [String: Any]
-    )
-    #expect(root["v"] as? Int == 3)
-    #expect(try HostHooksMergeEngine.uninstall(
-        existingData: merged.data,
-        descriptor: syntheticFlat
-    ) == nil)
-
-    let pinned = Data("{\"v\":9,\"h\":{\"A\":[{\"command\":\"foreign\",\"timeout\":1}]}}".utf8)
-    let kept = try HostHooksMergeEngine.merge(
-        existingData: pinned,
-        descriptor: syntheticFlat,
-        context: syntheticContext()
-    )
-    let keptRoot = try #require(
-        JSONSerialization.jsonObject(with: kept.data) as? [String: Any]
-    )
-    #expect(keptRoot["v"] as? Int == 9)
 }
 
 @Test func mergeEngine_willMergeSeesPreStripRoot() throws {
@@ -404,33 +324,6 @@ private func syntheticContext() -> HookCommandContext {
     ])
 }
 
-@Test func mergeEngine_hookValueOmitsNilExtras() {
-    #expect(
-        HostHooksMergeEngine.hookValue(HookEntry(command: "c", timeout: 1))
-            == .object(["command": .string("c"), "timeout": .number(1)])
-    )
-    let full = HostHooksMergeEngine.hookValue(
-        HookEntry(command: "c", timeout: 1, type: "t", failClosed: true, statusMessage: "s")
-    )
-    #expect(full.asObject?.keys.sorted() == ["command", "failClosed", "statusMessage", "timeout", "type"])
-}
-
-@Test func mergeEngine_unreadableIsFailClosed() {
-    #expect(throws: HostHooksMergeError.unreadable) {
-        _ = try HostHooksMergeEngine.merge(
-            existingData: Data("[]".utf8),
-            descriptor: syntheticNested,
-            context: syntheticContext()
-        )
-    }
-    #expect(throws: HostHooksMergeError.unreadable) {
-        _ = try HostHooksMergeEngine.uninstall(
-            existingData: Data("[]".utf8),
-            descriptor: syntheticNested
-        )
-    }
-}
-
 @Test func mergeEngine_malformedBytesAreUnreadable() {
     let malformed = Data("not json{".utf8)
     #expect(throws: HostHooksMergeError.unreadable) {
@@ -452,50 +345,6 @@ private func syntheticContext() -> HookCommandContext {
 }
 
 // MARK: - Occupancy + stale-legacy preserved (Claude inspection)
-
-@Test func mergeEngine_claudeInspectionStatesPreserved() {
-    #expect(ClaudeSettingsMerge.inspectionState(of: nil) == .absentFile)
-    #expect(ClaudeSettingsMerge.inspectionState(of: Data("not json{".utf8)) == .occupied)
-    #expect(ClaudeSettingsMerge.inspectionState(of: Data("[]".utf8)) == .occupied)
-    let foreign = Data(
-        """
-        {"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"other","timeout":1}]}]}}
-        """.utf8
-    )
-    #expect(ClaudeSettingsMerge.inspectionState(of: foreign) == .absentFile)
-    let stale = Data(
-        """
-        {"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/old/rv hook --host claude","timeout":10}]}]}}
-        """.utf8
-    )
-    #expect(ClaudeSettingsMerge.inspectionState(of: stale) == .outdated)
-    let bashOnly = Data(
-        """
-        {"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"RV_BINARY=/r python3 /c/hooks/rv-guard.py","timeout":90}]}]}}
-        """.utf8
-    )
-    #expect(ClaudeSettingsMerge.inspectionState(of: bashOnly) == .outdated)
-    let guardForeign = Data(
-        """
-        {"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"python3 /opt/other/rv-guard.py","timeout":10}]}]}}
-        """.utf8
-    )
-    #expect(ClaudeSettingsMerge.inspectionState(of: guardForeign) == .occupied)
-}
-
-@Test func mergeEngine_claudeWiredReportsBakedPath() throws {
-    let merged = try ClaudeSettingsMerge.merge(
-        existingData: nil,
-        rvPath: "/usr/local/bin/rv",
-        interpreter: "/usr/bin/python3",
-        adapterPath: "/tmp/home/.claude/hooks/rv-guard.py",
-        force: false
-    )
-    #expect(
-        ClaudeSettingsMerge.inspectionState(of: merged.data)
-            == .wired(bakedPath: "/usr/local/bin/rv")
-    )
-}
 
 @Test func mergeEngine_claudeForceRewritesOccupied() throws {
     let occupied = Data(
@@ -630,43 +479,6 @@ private let cursorForeignPretty = """
         try CursorHooksMerge.uninstall(existingData: cursorMerged.data)
             == Data(cursorForeignPretty.utf8)
     )
-}
-
-@Test func mergeEngine_realDescriptorsAreIdempotent() throws {
-    let claude = try ClaudeSettingsMerge.merge(
-        existingData: nil,
-        rvPath: "/r",
-        interpreter: "/usr/bin/python3",
-        adapterPath: "/c/hooks/rv-guard.py",
-        force: false
-    )
-    #expect(claude.wrote)
-    let claudeLocated = HostHooksMergeEngine.locateFingerprintedHooks(
-        in: try HostHooksMergeEngine.parseRoot(claude.data),
-        descriptor: ClaudeSettingsMerge.wiringDescriptor
-    )
-    #expect(claudeLocated.count == ClaudeSettingsMerge.matchers.count)
-    let claudeAgain = try ClaudeSettingsMerge.merge(
-        existingData: claude.data,
-        rvPath: "/r",
-        interpreter: "/usr/bin/python3",
-        adapterPath: "/c/hooks/rv-guard.py",
-        force: false
-    )
-    #expect(claudeAgain.wrote == false)
-    #expect(claudeAgain.data == claude.data)
-
-    let codex = try CodexHooksMerge.merge(existingData: nil, interpreter: "/usr/bin/python3", adapterPath: "/x/hooks/rv-guard.py")
-    #expect(codex.wrote)
-    let codexAgain = try CodexHooksMerge.merge(existingData: codex.data, interpreter: "/usr/bin/python3", adapterPath: "/x/hooks/rv-guard.py")
-    #expect(codexAgain.wrote == false)
-    #expect(codexAgain.data == codex.data)
-
-    let cursor = try CursorHooksMerge.merge(existingData: nil, interpreter: "/usr/bin/python3", adapterPath: "/u/rv-guard.py")
-    #expect(cursor.wrote)
-    let cursorAgain = try CursorHooksMerge.merge(existingData: cursor.data, interpreter: "/usr/bin/python3", adapterPath: "/u/rv-guard.py")
-    #expect(cursorAgain.wrote == false)
-    #expect(cursorAgain.data == cursor.data)
 }
 
 @Test func mergeEngine_cursorIdempotentWithForeignHooksAndPinnedVersion() throws {

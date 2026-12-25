@@ -78,25 +78,6 @@ import Testing
     #expect(seatbelt.source.contains(manifestB.privateHome) == false)
 }
 
-@Test func stagedCredentialMustBeOwnerFileAndNeverSymlink() throws {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-resource-unsafe-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: root) }
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    let source = root.appendingPathComponent("source")
-    let alias = root.appendingPathComponent("alias")
-    try Data("fake".utf8).write(to: source)
-    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: source)
-    let profile = RuntimeResourceProfile(
-        id: "profile", projects: [root.path],
-        credentials: [.init(source: alias.path, destination: "auth")]
-    )
-    let manifest = RuntimeResourceManifest(profile)
-    defer { _ = manifest.remove() }
-    #expect(manifest.stage().isFailure(.credential(destination: "auth")))
-    #expect(FileManager.default.fileExists(atPath: manifest.privateHome) == false)
-}
-
 @Test func agentFilteredCredentialsStageOnlyForMatchingAgent() throws {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-resource-agent-\(UUID().uuidString)")

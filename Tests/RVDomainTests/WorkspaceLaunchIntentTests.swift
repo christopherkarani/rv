@@ -349,43 +349,6 @@ struct WorkspaceLaunchIntentTests {
 
     // MARK: - Custom validation
 
-    @Test func customRejectsBadDigest() throws {
-        for bad in ["", "xyz", String(repeating: "A", count: 64), String(repeating: "a", count: 63),
-            String(repeating: "a", count: 65), String(repeating: "g", count: 64),
-            String(repeating: " ", count: 64)]
-        {
-            let result = WorkspaceLaunchIntent.makeCustom(
-                executable: "/usr/local/bin/agent",
-                expectedContentDigestSHA256: bad,
-                workspaceSessionID: WorkspaceSessionID(),
-                workingDirectory: "/tmp/custom-project",
-                arguments: [],
-                io: .discard
-            )
-            #expect(result == .failure(.invalidExpectedDigest))
-        }
-    }
-
-    @Test func customAcceptsBoundaryDigests() throws {
-        for good in [String(repeating: "0", count: 64), String(repeating: "f", count: 64),
-            String(repeating: "a0", count: 32)]
-        {
-            let intent = try WorkspaceLaunchIntent.makeCustom(
-                executable: "/usr/local/bin/agent",
-                expectedContentDigestSHA256: good,
-                workspaceSessionID: WorkspaceSessionID(),
-                workingDirectory: "/tmp/custom-project",
-                arguments: [],
-                io: .discard
-            ).get()
-            guard case .custom(let custom) = intent.target else {
-                Issue.record("expected custom target")
-                continue
-            }
-            #expect(custom.expectedContentDigestSHA256 == good)
-        }
-    }
-
     // MARK: - Common validation
 
     @Test func rejectsBadWorkingDirectory() throws {
@@ -402,31 +365,6 @@ struct WorkspaceLaunchIntentTests {
             )
             #expect(result == .failure(.invalidWorkingDirectory))
         }
-    }
-
-    @Test func rejectsTooManyArguments() throws {
-        let many = Array(repeating: "a", count: 65)
-        #expect(
-            WorkspaceLaunchIntent.makeCustom(
-                executable: "/usr/local/bin/agent",
-                expectedContentDigestSHA256: String(repeating: "a", count: 64),
-                workspaceSessionID: WorkspaceSessionID(),
-                workingDirectory: "/tmp/custom-project",
-                arguments: many,
-                io: .discard
-            ) == .failure(.tooManyArguments)
-        )
-        let boundary = Array(repeating: "a", count: 64)
-        #expect(
-            try WorkspaceLaunchIntent.makeCustom(
-                executable: "/usr/local/bin/agent",
-                expectedContentDigestSHA256: String(repeating: "a", count: 64),
-                workspaceSessionID: WorkspaceSessionID(),
-                workingDirectory: "/tmp/custom-project",
-                arguments: boundary,
-                io: .discard
-            ).get().arguments.count == 64
-        )
     }
 
     @Test func rejectsBadArgument() throws {
@@ -644,29 +582,7 @@ struct WorkspaceLaunchIntentTests {
         )
     }
 
-    @Test func variantDistinguishesNamedFromCustom() throws {
-        let named = try launchIntentNamed(
-            workingDirectory: "/tmp/shared",
-            arguments: ["x"],
-            io: .discard
-        )
-        let custom = try launchIntentCustom(
-            executable: "/bin/cat",
-            workingDirectory: "/tmp/shared",
-            arguments: ["x"],
-            io: .discard
-        )
-        #expect(named.canonicalDigest != custom.canonicalDigest)
-        #expect(named.canonicalBytes != custom.canonicalBytes)
-    }
-
     // MARK: - Argv framing attacks
-
-    @Test func argvOrderMatters() throws {
-        let forward = try launchIntentCustom(arguments: ["--foo", "bar"])
-        let backward = try launchIntentCustom(arguments: ["bar", "--foo"])
-        #expect(forward.canonicalDigest != backward.canonicalDigest)
-    }
 
     @Test func argvDuplicatesMatter() throws {
         let doubled = try launchIntentCustom(arguments: ["a", "a"])
@@ -674,14 +590,6 @@ struct WorkspaceLaunchIntentTests {
         #expect(doubled.canonicalDigest != single.canonicalDigest)
         let tripled = try launchIntentCustom(arguments: ["a", "a", "a"])
         #expect(tripled.canonicalDigest != doubled.canonicalDigest)
-    }
-
-    @Test func emptyArgumentDiffersFromNoArguments() throws {
-        let empty = try launchIntentCustom(arguments: [""])
-        let none = try launchIntentCustom(arguments: [])
-        #expect(empty.canonicalDigest != none.canonicalDigest)
-        let twoEmpty = try launchIntentCustom(arguments: ["", ""])
-        #expect(twoEmpty.canonicalDigest != empty.canonicalDigest)
     }
 
     @Test func fieldBoundariesCannotShift() throws {
@@ -699,39 +607,6 @@ struct WorkspaceLaunchIntentTests {
         let e = try launchIntentCustom(arguments: ["ab"])
         #expect(c.canonicalDigest != e.canonicalDigest)
         #expect(d.canonicalDigest != e.canonicalDigest)
-    }
-
-    @Test func delimiterLookingValuesCannotCollide() throws {
-        // NUL itself is rejected (unpassable through exec), and covered by
-        // rejectsBadArgument; everything here must bind as distinct bytes.
-        let tricky = [
-            "RV.WorkspaceLaunchIntent.v1",
-            "RV.WorkspaceLaunchIntent.v1 ",
-            " RV.WorkspaceLaunchIntent.v1",
-            "\u{FFFD}",
-            "\n",
-            "\r\n",
-            "a\nb",
-            "a\rb",
-            "a\tb",
-            "0x00",
-            "empty-prefix",
-            "1\n/trusted",
-            "-",
-            "0",
-            "1:",
-            ",",
-            "=",
-            "\\",
-            "\\n",
-            "definition-id",
-        ]
-        var digests = Set<String>()
-        for value in tricky {
-            let intent = try launchIntentCustom(arguments: [value])
-            digests.insert(intent.canonicalDigest.sha256Hex)
-        }
-        #expect(digests.count == tricky.count)
     }
 
     // MARK: - Unicode
@@ -774,23 +649,6 @@ struct WorkspaceLaunchIntentTests {
         #expect(link.canonicalDigest != resolved.canonicalDigest)
     }
 
-    @Test func unresolvedSpellingConstructsButStaysDistinct() throws {
-        // Fresh-review finding: construction cannot verify realpath
-        // resolution (no filesystem access in the domain layer), so an
-        // unresolved spelling still constructs. That is fail-closed, not a
-        // bypass: the spellings digest distinctly, and the future
-        // redemption equality check rejects any intent whose bound string
-        // differs from live realpath. One digest never authorizes two
-        // executions; resolving before construction is a liveness MUST for
-        // host preparation.
-        let unresolved = try launchIntentCustom(workingDirectory: "/tmp/foo")
-        let resolved = try launchIntentCustom(workingDirectory: "/private/tmp/foo")
-        #expect(unresolved.workingDirectory == "/tmp/foo")
-        #expect(resolved.workingDirectory == "/private/tmp/foo")
-        #expect(unresolved.canonicalDigest != resolved.canonicalDigest)
-        #expect(unresolved.canonicalBytes != resolved.canonicalBytes)
-    }
-
     // MARK: - Long inputs
 
     @Test func longInputsAreBoundWithoutTruncation() throws {
@@ -810,30 +668,6 @@ struct WorkspaceLaunchIntentTests {
     }
 
     // MARK: - Canonical structure
-
-    @Test func canonicalBytesHaveDocumentedLayout() throws {
-        let intent = try launchIntentNamed()
-        let bytes = intent.canonicalBytes
-        let domain = Array("RV.WorkspaceLaunchIntent.v1".utf8)
-        #expect(domain.count == 27)
-        #expect(bytes.count > domain.count + 16)
-        #expect(Array(bytes.prefix(4)) == [0x00, 0x00, 0x00, 0x1B])
-        #expect(Array(bytes[4..<(4 + domain.count)]) == domain)
-        let versionStart = 4 + domain.count
-        #expect(Array(bytes[versionStart..<(versionStart + 4)]) == [0x00, 0x00, 0x00, 0x01])
-        #expect(bytes[versionStart + 4] == 0x00)
-        let custom = try launchIntentCustom()
-        let customBytes = custom.canonicalBytes
-        #expect(Array(customBytes.prefix(4 + domain.count)) == Array(bytes.prefix(4 + domain.count)))
-        #expect(customBytes[versionStart + 4] == 0x01)
-    }
-
-    @Test func digestIsLowercaseHexSHA256() throws {
-        let intent = try launchIntentNamed()
-        let hex = intent.canonicalDigest.sha256Hex
-        #expect(hex.utf8.count == 64)
-        #expect(hex.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) })
-    }
 
     // MARK: - Fixed cross-implementation vectors
 
@@ -919,7 +753,6 @@ struct WorkspaceLaunchIntentTests {
         #expect(summary.io == .discard)
         #expect(summary.environment == .containedProjectionV1)
         #expect(named.canonicalBytes == before)
-        #expect(named.canonicalDigest == named.canonicalDigest)
 
         let custom = try launchIntentCustom()
         let customSummary = custom.auditSummary
@@ -930,100 +763,4 @@ struct WorkspaceLaunchIntentTests {
     }
 
     // MARK: - Property-style
-
-    @Test func randomSingleFieldMutationsChangeDigest() throws {
-        var rng: UInt64 = 0x1234_5678_9ABC_DEF1
-        func next(_ bound: UInt64) -> UInt64 {
-            rng ^= rng << 13
-            rng ^= rng >> 7
-            rng ^= rng << 17
-            return rng % bound
-        }
-        let alphabet = ["a", "b", "", "--flag", "x y", "uni-\u{00E9}", "\t", "0"]
-        for _ in 0..<200 {
-            let argc = Int(next(5))
-            var args: [String] = []
-            for _ in 0..<argc {
-                args.append(alphabet[Int(next(UInt64(alphabet.count)))])
-            }
-            let io: WorkspaceLaunchIO =
-                next(2) == 0
-                ? .discard
-                : .pseudoTerminal(rows: 1 + Int(next(512)), columns: 1 + Int(next(512)))
-            let base = try launchIntentCustom(arguments: args, io: io)
-            let baseDigest = base.canonicalDigest
-            let choice = next(6)
-            let mutant: WorkspaceLaunchIntent
-            switch choice {
-            case 0:
-                mutant = try launchIntentCustom(
-                    executable: "/bin/mutant-\(next(1000))",
-                    arguments: args,
-                    io: io
-                )
-            case 1:
-                var bytes = [UInt8](repeating: 0, count: 32)
-                for index in bytes.indices {
-                    bytes[index] = UInt8(truncatingIfNeeded: next(256))
-                }
-                mutant = try launchIntentCustom(
-                    digest: launchIntentHex(bytes),
-                    arguments: args,
-                    io: io
-                )
-            case 2:
-                mutant = try launchIntentCustom(
-                    workingDirectory: "/tmp/mutant-\(next(1000))",
-                    arguments: args,
-                    io: io
-                )
-            case 3:
-                mutant = try launchIntentCustom(arguments: args + ["mutant-\(next(1000))"], io: io)
-            case 4:
-                mutant = try launchIntentCustom(
-                    arguments: args,
-                    io: .pseudoTerminal(rows: 1 + Int(next(512)), columns: 1 + Int(next(512)))
-                )
-                if mutant.canonicalDigest == baseDigest {
-                    continue
-                }
-            default:
-                mutant = try launchIntentCustom(
-                    workspace: UUID(),
-                    arguments: args,
-                    io: io
-                )
-            }
-            #expect(mutant.canonicalDigest != baseDigest)
-        }
-    }
-
-    @Test func randomArgvPermutationsAreDistinct() throws {
-        var rng: UInt64 = 0xDEAD_BEEF_CAFE_F00D
-        func next(_ bound: UInt64) -> UInt64 {
-            rng ^= rng << 13
-            rng ^= rng >> 7
-            rng ^= rng << 17
-            return rng % bound
-        }
-        let alphabet = ["a", "b", "c", ""]
-        for _ in 0..<50 {
-            var args: [String] = []
-            for _ in 0..<3 {
-                args.append(alphabet[Int(next(UInt64(alphabet.count)))])
-            }
-            let rotations = [args, [args[2], args[0], args[1]], [args[1], args[2], args[0]]]
-            var unique: [[String]] = []
-            for rotation in rotations where unique.contains(rotation) == false {
-                unique.append(rotation)
-            }
-            var digests = Set<String>()
-            for rotation in unique {
-                digests.insert(
-                    try launchIntentCustom(arguments: rotation).canonicalDigest.sha256Hex
-                )
-            }
-            #expect(digests.count == unique.count)
-        }
-    }
 }

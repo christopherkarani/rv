@@ -39,8 +39,4 @@ struct SystemdUserManagerProblemTests {
         #expect(DoctorInstallChecks.systemdUserManager(nil, health: .down(.local(local)), paths: paths) == nil)
         #expect(DoctorInstallChecks.systemdUserManager(false, health: .notInstalled(local), paths: paths) == nil)
     }
-
-    @Test func restartCommandIsRvServiceRestartEverywhere() {
-        #expect(DoctorRun.restartCommand == "rv service restart")
-    }
 }

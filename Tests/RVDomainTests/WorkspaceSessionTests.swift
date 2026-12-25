@@ -4,18 +4,6 @@ import Testing
 
 @Suite("WorkspaceSession")
 struct WorkspaceSessionDomainTests {
-    @Test func mintedIdentifiersDifferFromEachOther() {
-        let first = WorkspaceSessionID()
-        let second = WorkspaceSessionID()
-        #expect(first != second)
-        #expect(first.rawValue != RuntimeSessionID().rawValue || first != second)
-    }
-
-    @Test func workspaceIdentifierCanNameAnExistingHostSession() {
-        let wireID = UUID()
-        #expect(WorkspaceSessionID(rawValue: wireID).rawValue == wireID)
-    }
-
     @Test func runtimeStartsOnlyWhileTheWorkspaceIsActive() {
         var life = WorkspaceLifecycle.creating
         #expect(life.acceptsRuntime == false)

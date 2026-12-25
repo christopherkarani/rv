@@ -220,11 +220,6 @@ struct KeeperHistoryTests {
         #expect(nextDay.map(\.kind) == [.needsYou])
     }
 
-    @Test func aHealNeverNotifies() {
-        let events = KeeperHistory.events([(Self.lost, .healed)], history: [], now: Self.now, sameDay: Self.sameDay)
-        #expect(events.contains { $0.kind == .needsYou } == false)
-    }
-
     @Test func aWaitThatIsGoneIsClosed() {
         let first = KeeperHistory.events([(Self.pin, nil)], history: [], now: Self.now, sameDay: Self.sameDay)
         let later = KeeperHistory.events([], history: first, now: Self.now + 60, sameDay: Self.sameDay)

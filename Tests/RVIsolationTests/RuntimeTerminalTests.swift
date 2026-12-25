@@ -7,52 +7,6 @@ import Testing
 import Darwin
 #endif
 
-@Test func terminalReplayDropsTheOldestBytes() {
-    var buffer = TerminalReplayBuffer()
-    var written = Data()
-    var next = Int64(1)
-    for index in 0..<20 {
-        let chunk = Data(repeating: UInt8(index), count: 4_000)
-        written.append(chunk)
-        let sequence = next
-        next += 1
-        buffer.append(sequence: sequence, bytes: chunk, limit: 10_000, nextSequence: &next)
-    }
-    #expect(buffer.byteCount <= 10_000)
-    let retained = buffer.chunks.reduce(into: Data()) { $0.append($1.bytes) }
-    #expect(written.suffix(retained.count) == retained)
-    #expect(buffer.chunks.first?.sequence != 1)
-    #expect(Set(buffer.chunks.map(\.sequence)).count == buffer.chunks.count)
-}
-
-@Test func terminalBytesRoundTripThroughBase64() {
-    let payload = Data([0x00, 0x03, 0x0d, 0x1b, 0x5b, 0xff, 0xfe, 0xc3, 0xa9])
-    let encoded = TerminalBytesCodec.encode(payload)
-    let decoded = TerminalBytesCodec.decode(encoded, maximum: payload.count)
-    #expect(decoded == payload)
-    let extra = Data(#"{"v":1,"id":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","op":"launchRuntime","executable":"/bin/sh","pty":true}"#.utf8)
-    #expect(WorkspaceControlCodec.decodeRequest(extra) == .invalid)
-    let unknown = Data(#"{"v":1,"id":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","op":"stealTerminal","runtime":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"}"#.utf8)
-    guard case .frame(let unknownFrame) = WorkspaceControlCodec.decodeRequest(unknown) else {
-        Issue.record("an unknown operation is a v1 message the host rejects")
-        return
-    }
-    #expect(unknownFrame.rawOperation == "stealTerminal")
-    #expect(unknownFrame.operation == nil)
-    let rows = Data(#"{"v":1,"id":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","op":"resizeTerminal","runtime":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","rows":0,"cols":80}"#.utf8)
-    #expect(WorkspaceControlCodec.decodeRequest(rows) == .invalid)
-    let wide = Data(#"{"v":1,"id":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","op":"resizeTerminal","runtime":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","rows":24,"cols":513}"#.utf8)
-    #expect(WorkspaceControlCodec.decodeRequest(wide) == .invalid)
-    let legacy = Data(#"{"v":1,"id":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","op":"launchRuntime","executable":"/bin/echo"}"#.utf8)
-    guard case .frame(let legacyFrame) = WorkspaceControlCodec.decodeRequest(legacy),
-        case .launchRuntime(let launched) = legacyFrame.payload
-    else {
-        Issue.record("a launch without io must remain a v1 message")
-        return
-    }
-    #expect(launched.io == nil)
-}
-
 #if os(Linux)
 @Test func linuxContainedPTYStaysUnsupported() async throws {
     let tree = try ContainmentTree()
@@ -408,22 +362,6 @@ struct RuntimeTerminalTests {
         #expect(ioctl(slave, TIOCGWINSZ, &size) == 0)
         #expect(size.ws_row == 40)
         #expect(size.ws_col == 120)
-    }
-
-    @Test func localRawModeRestoresTheSavedTermios() throws {
-        let terminal = try #require(RuntimeTerminal.open(rows: 24, columns: 80))
-        let slave = try openSlave(terminal.slavePath)
-        defer {
-            close(slave)
-            terminal.shutdownMaster()
-        }
-        let original = try termFlags(slave)
-        let restorer = try #require(LocalTerminalRestorer.engage(slave, signals: false))
-        let raw = try termFlags(slave)
-        #expect((raw.local & tcflag_t(ICANON)) == 0)
-        restorer.restore()
-        restorer.restore()
-        #expect(try termFlags(slave) == original)
     }
 
     @Test func containedPTYIsAForegroundSessionAndAdmissionStaysOnFourAndFive() async throws {

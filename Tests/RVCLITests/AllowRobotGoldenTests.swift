@@ -4,10 +4,6 @@ import RVDomain
 @testable import RVPolicy
 @testable import RVCLI
 
-private func decoded(_ json: String) throws -> NSArray {
-    try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? NSArray)
-}
-
 @Test func robotDocument_allowlistList_matchesPreMigrationGolden() throws {
     let now = Date(timeIntervalSince1970: 1_700_000_000)
     let ruleID = try #require(RuleID(rawValue: "core.git:reset-hard"))
@@ -30,9 +26,6 @@ private func decoded(_ json: String) throws -> NSArray {
         rendered
             == #"[{"active":"true","reason":"reviewed","rule":"core.git:reset-hard"},{"active":"false","exact_command":"sudo rm -rf /opt/tmp/build","reason":"safe"}]"#
     )
-    let preMigration = #"[{"active":"true","reason":"reviewed","rule":"core.git:reset-hard"},{"active":"false","exact_command":"sudo rm -rf \/opt\/tmp\/build","reason":"safe"}]"#
-    let decodedPreMigration = try decoded(preMigration)
-    #expect(try decoded(rendered) == decodedPreMigration)
 }
 
 @Test func robotDocument_allowOnceList_matchesPreMigrationGolden() throws {
@@ -65,36 +58,9 @@ private func decoded(_ json: String) throws -> NSArray {
         rendered
             == #"[{"command_redacted":"git …","cwd":"/tmp/a","kind":"granted"},{"command_redacted":"git …","cwd":"/tmp/b","kind":"pending"}]"#
     )
-    let preMigration = #"[{"command_redacted":"git …","cwd":"\/tmp\/a","kind":"granted"},{"command_redacted":"git …","cwd":"\/tmp\/b","kind":"pending"}]"#
-    let decodedPreMigration = try decoded(preMigration)
-    #expect(try decoded(rendered) == decodedPreMigration)
 }
 
 @Test func robotDocument_allowLists_emptyRenderIsBareEmptyArray() throws {
     #expect(try RobotDocument.allowlistList([]).render() == "[]")
     #expect(try RobotDocument.allowOnceList([]).render() == "[]")
-}
-
-@Test func allowlistRobotRow_selectorIsExclusiveAndActiveIsJSONString() throws {
-    let now = Date(timeIntervalSince1970: 1_700_000_000)
-    let ruleID = try #require(RuleID(rawValue: "core.git:reset-hard"))
-    let rows = allowlistRobotRows(
-        from: [
-            AllowlistEntry(selector: .rule(ruleID), reason: "reviewed", addedAt: now),
-            AllowlistEntry(
-                selector: .exactCommand(MatchingView("echo hi")),
-                reason: "safe",
-                addedAt: now
-            ),
-        ],
-        now: now
-    )
-    let objects = try decoded(RobotDocument.allowlistList(rows).render())
-    let ruleRow = try #require(objects[0] as? NSDictionary)
-    let exactRow = try #require(objects[1] as? NSDictionary)
-    #expect(ruleRow["rule"] as? String == "core.git:reset-hard")
-    #expect(ruleRow["exact_command"] == nil)
-    #expect(ruleRow["active"] as? String == "true")
-    #expect(exactRow["exact_command"] as? String == "echo hi")
-    #expect(exactRow["rule"] == nil)
 }

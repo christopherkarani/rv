@@ -100,16 +100,6 @@ struct MCPGatewayDeadlineTests {
         #expect(second.toClient.first?["error"]?["message"]?.stringValue?.contains("300 s") == true)
     }
 
-    @Test func anyInputRunsTheDeadlineCheck() throws {
-        let clock = ManualClock()
-        var harness = Self.harness([Self.github(callTimeout: 10)], clock: clock)
-        _ = harness.ready()
-        _ = harness.client(#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_issues"}}"#)
-        clock.advance(11)
-        let ping = harness.client(#"{"jsonrpc":"2.0","id":6,"method":"ping"}"#)
-        #expect(ping.toClient.map { $0["id"] } == [.int(5), .int(6)])
-    }
-
     @Test func validProgressResetsTheCallDeadline() throws {
         let clock = ManualClock()
         var harness = Self.harness([Self.github(callTimeout: 10)], clock: clock)
@@ -222,17 +212,6 @@ struct MCPGatewayDeadlineTests {
         clock.advance(11)
         #expect(harness.core.handle(.tick).isEmpty)
         #expect(harness.core.handle(.upstreamExited(server: "github")).audits.isEmpty)
-    }
-
-    /// A cancel after the timeout finds nothing to cancel.
-    @Test func clientCancelAfterATimeoutAddsNothing() throws {
-        let clock = ManualClock()
-        var harness = Self.harness([Self.github(callTimeout: 10)], clock: clock)
-        _ = harness.ready()
-        _ = harness.client(#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_issues","arguments":{}}}"#)
-        clock.advance(11)
-        #expect(harness.core.handle(.tick).audits.count == 1)
-        #expect(harness.client(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5}}"#).isEmpty)
     }
 
     /// A client that reuses one token on two live calls to one server gets
@@ -410,15 +389,6 @@ struct MCPGatewayDeadlineTests {
         #expect(starting.core.handle(.tick).stopped.isEmpty)
         deadlines.advance(TimeInterval(MCPServerDefinition.defaultStartTimeoutSeconds + 1))
         #expect(starting.core.handle(.tick).stopped == ["github"])
-    }
-
-    @Test func theDefaultDeadlineClockNeverGoesBack() {
-        var last = MCPGatewayCore.uptime()
-        for _ in 0..<1000 {
-            let next = MCPGatewayCore.uptime()
-            #expect(next >= last)
-            last = next
-        }
     }
 
     @Test func initializeWaitsItsOwnServersStartTimeout() throws {

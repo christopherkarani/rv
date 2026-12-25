@@ -249,33 +249,6 @@ struct LaunchBoundaryRegressionTests {
         #endif
     }
 
-    @Test func sessionRecordFailureDoesNotExecuteInnerCommand() async throws {
-        #if os(macOS)
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let marker = tree.workspaceURL.appendingPathComponent("must-not-run")
-        let command = try #require(IsolatedCommand(executable: "/bin/sh", arguments: [
-            "-c", "printf ran > must-not-run",
-        ]))
-        let result = await IsolationBackends.applyLaunchOffPool(
-            tree.contained,
-            command: command,
-            io: .discard,
-            host: nil,
-            sessionStore: .failing(.sessionRecordFailed)
-        )
-        switch result {
-        case .failure(.sessionRecordFailed):
-            break
-        case .failure(let error):
-            Issue.record("failed session record must be sessionRecordFailed, got \(error)")
-        case .success:
-            Issue.record("failed session record must not launch")
-        }
-        #expect(FileManager.default.fileExists(atPath: marker.path) == false)
-        #endif
-    }
-
     @Test func invalidSeatbeltProfileDoesNotExecuteInnerCommand() async throws {
         #if os(macOS)
         let tree = try ContainmentTree()

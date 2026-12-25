@@ -16,14 +16,6 @@ struct GitLiveProbeTests {
         #expect(context.workingDirectory == wd(repo.path))
     }
 
-    @Test func attachedFeature_isProbedNotShared() throws {
-        let repo = try makeGitRepo(head: .attached("feature"))
-        defer { try? FileManager.default.removeItem(at: repo) }
-        let context = try requireProbed(fallback: wd(repo.path))
-        #expect(context.currentBranch == "feature")
-        #expect(context.isSharedBranch == false)
-    }
-
     @Test func detachedHEAD_isProbedUnknown() throws {
         let repo = try makeGitRepo(head: .detached)
         defer { try? FileManager.default.removeItem(at: repo) }
@@ -41,20 +33,6 @@ struct GitLiveProbeTests {
         #expect(context.isSharedBranch == false)
     }
 
-    @Test func missingRepo_isProbedUnknownNotUnprobed() throws {
-        let root = try makeEmptyWorkspace()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let world = GitLiveProbe.world(
-            unwrapped: complete(cwd: wd(root.path)),
-            fallbackCwd: wd(root.path)
-        )
-        #expect(world != .unprobed)
-        let context = try #require(probedContext(world))
-        #expect(context.currentBranch == nil)
-        #expect(context.isSharedBranch == false)
-        #expect(context.workingDirectory == wd(root.path))
-    }
-
     @Test func missingCwd_isProbedUnknown() throws {
         let world = GitLiveProbe.world(
             unwrapped: complete(cwd: nil),
@@ -65,22 +43,6 @@ struct GitLiveProbeTests {
         #expect(context.currentBranch == nil)
         #expect(context.isSharedBranch == false)
         #expect(context.workingDirectory == nil)
-    }
-
-    @Test func unwrappedCwd_beatsFallback() throws {
-        let main = try makeGitRepo(head: .attached("main"))
-        let feature = try makeGitRepo(head: .attached("feature"))
-        defer {
-            try? FileManager.default.removeItem(at: main)
-            try? FileManager.default.removeItem(at: feature)
-        }
-        let context = try requireProbed(
-            unwrapped: complete(cwd: wd(main.path)),
-            fallback: wd(feature.path)
-        )
-        #expect(context.currentBranch == "main")
-        #expect(context.isSharedBranch == true)
-        #expect(context.workingDirectory == wd(main.path))
     }
 
     @Test func limitedUnwrap_usesFallbackCwd() throws {

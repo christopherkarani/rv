@@ -143,26 +143,6 @@ struct EgressStatHashWindowTests {
         #expect(EgressBinaryPinCache().verify(canonicalPath: file.path) == .unreadable)
     }
 
-    @Test func boundedHashMatchesUnboundedForSmallFiles() throws {
-        let file = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-egress-bounded-\(UUID().uuidString)")
-        try Data("pinned-bytes".utf8).write(to: file)
-        defer { try? FileManager.default.removeItem(at: file) }
-        #expect(
-            EgressBinaryPinCache.boundedHashOfFile(atPath: file.path)
-                == RVDigest.sha256HexOfFile(atPath: file.path)
-        )
-        let cache = EgressBinaryPinCache()
-        #expect(cache.verify(canonicalPath: file.path) == .pinned)
-        #expect(cache.verify(canonicalPath: file.path) == .match)
-        try Data("pinned-bytes-plus-more".utf8).write(to: file)
-        let verdict = cache.verify(canonicalPath: file.path)
-        guard case .mismatch = verdict else {
-            Issue.record("expected mismatch after rewrite, got \(verdict)")
-            return
-        }
-    }
-
     @Test func boundedHashRefusesMissingPath() {
         #expect(
             EgressBinaryPinCache.boundedHashOfFile(

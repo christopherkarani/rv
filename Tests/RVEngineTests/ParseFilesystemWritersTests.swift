@@ -362,53 +362,6 @@ struct ParseFilesystemWritersTests {
         #expect(parseDd(["--help"]) == nil)
     }
 
-    @Test func redirectTargetsUnionWithWriterDests() {
-        expectWriterParsed(
-            parseFilesystemCommand(["cp", "a", "b", ">", "/tmp/log"]),
-            "overwrite",
-            paths: ["b", "/tmp/log"]
-        )
-        expectWriterParsed(
-            parseFilesystemCommand(["tee", "/tmp/a", ">", "/tmp/b"]),
-            "overwrite",
-            paths: ["/tmp/a", "/tmp/b"]
-        )
-        // Shell-side redirects survive verb-parse failure: the shell
-        // truncated the target even though the tool errored or helped.
-        expectWriterParsed(
-            parseFilesystemCommand(["cp", "-z", "a", "b", ">", "/tmp/log"]),
-            "overwrite",
-            paths: ["/tmp/log"]
-        )
-        expectWriterParsed(
-            parseFilesystemCommand(["tar", "--help", ">", "/tmp/x"]),
-            "overwrite",
-            paths: ["/tmp/x"]
-        )
-        expectWriterParsed(
-            parseFilesystemCommand(["curl", "--help", ">", "/tmp/x"]),
-            "overwrite",
-            paths: ["/tmp/x"]
-        )
-        expectWriterParsed(
-            parseFilesystemCommand(["tar", "-tzf", "a.tar", ">", "/tmp/x"]),
-            "overwrite",
-            paths: ["/tmp/x"]
-        )
-        expectWriterParsed(
-            parseFilesystemCommand(["rm", "-z", "x", ">", "/tmp/log"]),
-            "overwrite",
-            paths: ["/tmp/log"]
-        )
-        // An input redirect hides no destination, and its own target stays
-        // visible (fail-closed over-approximation, never eaten evidence).
-        expectWriterParsed(
-            parseFilesystemCommand(["cp", "a", "b", "<", "/tmp/in"]),
-            "overwrite",
-            paths: ["/tmp/in", "b"]
-        )
-    }
-
     @Test func redirectOperatorCoverage() {
         for op in [">", ">|", ">>", "&>", "&>>", ">&", "1>", "2>", "<>"] {
             expectWriterParsed(

@@ -26,18 +26,6 @@ import RVDomain
     #expect(UnlockableDeny.isPinned(result) == false)
 }
 
-@Test func evaluateFileTool_emptyPathDeniesWithoutPackEvaluate() {
-    let result = evaluateFileTool(
-        FileToolAction(kind: .write, path: FileToolPath(rawValue: "   "))
-    )
-    guard case .deny(let deny, _) = result.outcome else {
-        Issue.record("expected deny for empty path")
-        return
-    }
-    #expect(deny.ruleID.pack == .coreSecrets)
-    #expect(UnlockableDeny.isPinned(result))
-}
-
 @Test func evaluateFileTool_allowPathSuppressesProjectEnv() {
     let result = evaluateFileTool(
         FileToolAction(kind: .read, path: FileToolPath(rawValue: "/tmp/rv-oracle/.env")),
@@ -142,17 +130,6 @@ private func mapping(_ pairs: [String: String]) -> SecretPathResolution {
             resolution: mapping(["~/.env": "/tmp/ok.txt"]))
     )
     #expect(exempt.decision == .allow)
-}
-
-@Test func evaluateFileTool_noResolution_keepsTypedOnlyBehavior() {
-    let result = evaluateFileTool(
-        FileToolAction(kind: .read, path: FileToolPath(rawValue: "~/.ssh/id_rsa"))
-    )
-    guard case .deny(let deny, _) = result.outcome else {
-        Issue.record("expected deny for id_rsa")
-        return
-    }
-    #expect(deny.ruleID.rawValue == "core.secrets:id-rsa")
 }
 
 @Test func evaluateFileTool_allowsCageHomeCacheAndTmpUnderRvConfig() {

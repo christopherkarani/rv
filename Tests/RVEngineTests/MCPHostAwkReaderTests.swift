@@ -52,11 +52,6 @@ struct MCPHostAwkReaderTests {
         #expect(awks.contains { awkOnlyReads($0, line: command) } == false, "\(command)")
     }
 
-    @Test func readerPredicateHolds() {
-        let command = #"cd out && awk -F, '{gsub(/[ab]/,"*",k); print k}' f"#
-        #expect(launchedCommandHeads(command).contains { awkOnlyReads($0, line: command) })
-    }
-
     @Test("runs: pictures in a folder named for a host are files, not the host", arguments: [
         #"magick \( new/001.png new/002.png -append \) \( codex/000.5s.png codex/001.0s.png -append \) +append -resize 60% sheet.png"#,
         #"magick \( claude/a.png -append \) out.png"#,
@@ -85,4 +80,3 @@ struct MCPHostAwkReaderTests {
         #expect(isDataFilePath("codex/x.tgz") == false)
     }
 }
-

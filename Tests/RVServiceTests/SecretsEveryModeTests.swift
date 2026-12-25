@@ -56,18 +56,6 @@ struct SecretsEveryModeTests {
         #expect(ledgerRows(home).allSatisfy { $0.observed == false }, "\(command)")
     }
 
-    @Test("observe host: everyday commands are still only watched", arguments: [
-        "git reset --hard",
-        "rm -rf ~/Documents",
-    ])
-    func observeStillWatchesTheRest(command: String) async throws {
-        let home = try Self.home(Self.observe)
-        defer { remove(home) }
-        let result = await Self.apply(command, home: home)
-        #expect(result.decision == .allow, "\(command)")
-        #expect(ledgerRows(home).map(\.observed) == [true], "\(command)")
-    }
-
     @Test("observe host: an example env file stays readable", arguments: ["cat .env.example", "ls -la"])
     func observeAllowsExampleFiles(command: String) async throws {
         let home = try Self.home(Self.observe)

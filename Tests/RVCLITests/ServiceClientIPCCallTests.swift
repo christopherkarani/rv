@@ -9,18 +9,6 @@ import RVHooks
 struct ServiceClientIPCCallTests {
     private let resetHard = ShellCommand(rawValue: "git reset --hard")
 
-    @Test func evaluateCall_extractsEvaluateAndRejectsDoctorSnapshot() {
-        let allowed = EvaluationResult(outcome: .plain, matchingView: MatchingView(resetHard.rawValue))
-        let evaluate = IPCResult.evaluate(EvaluateReply(result: allowed))
-        let doctor = IPCResult.doctorSnapshot(distinctiveDoctorSnapshot())
-
-        let extracted = EvaluateCall.extract(evaluate)
-        #expect(extracted?.result.matchingView == MatchingView(resetHard.rawValue))
-        #expect(EvaluateCall.extract(doctor) == nil)
-        #expect(EvaluateCall.extract(.error(.unknownMethod)) == nil)
-        #expect(EvaluateCall(params: evaluateParams()).method == .evaluate(evaluateParams()))
-    }
-
     @Test func hookEvaluateCall_extractsHookAndRejectsEvaluate() {
         let hook = IPCResult.hookEvaluate(HookEvaluateReply(stdout: "hook-ok", exitCode: 0))
         let evaluate = IPCResult.evaluate(
@@ -30,17 +18,6 @@ struct ServiceClientIPCCallTests {
         #expect(HookEvaluateCall.extract(hook)?.stdout == "hook-ok")
         #expect(HookEvaluateCall.extract(evaluate) == nil)
         #expect(HookEvaluateCall.extract(.error(.hookEvaluateFailed)) == nil)
-    }
-
-    @Test func doctorSnapshotCall_extractsSnapshotAndRejectsEvaluate() {
-        let snapshot = distinctiveDoctorSnapshot()
-        #expect(DoctorSnapshotCall.extract(.doctorSnapshot(snapshot)) == snapshot)
-        #expect(
-            DoctorSnapshotCall.extract(
-                .evaluate(EvaluateReply(result: EvaluationResult(outcome: .plain)))
-            ) == nil
-        )
-        #expect(DoctorSnapshotCall().method == .doctorSnapshot)
     }
 
     @Test func evaluate_doctorSnapshotReply_isNotServiceEvaluateSuccess() async throws {
@@ -91,25 +68,6 @@ struct ServiceClientIPCCallTests {
         #expect(routed.path == .service)
         #expect(routed.result == denied)
         #expect(transport.invalidationCount == 0)
-    }
-
-    @Test func hookEvaluate_matchingReply_isForwarded() async throws {
-        let transport = ScriptedTransport(
-            ack: HelloAckView(protocolName: ProtocolVersion.name, serviceSemver: "1.0.0", status: .ok),
-            responseResult: .hookEvaluate(HookEvaluateReply(stdout: "{\"decision\":\"ask\"}\n", exitCode: 1))
-        )
-        let client = try isolatedClient(transport: transport)
-
-        let wire = await client.hookEvaluate(host: .grok, stdin: #"{"toolName":"bash"}"#)
-
-        #expect(wire.stdout.contains("\"decision\":\"ask\""))
-        #expect(wire.exitCode == 1)
-        let sent = try #require(transport.sends.first)
-        let request = try IPCJSON.decode(IPCRequest.self, from: sent)
-        guard case .hookEvaluate = request.method else {
-            Issue.record("hookEvaluate must send a hookEvaluate request")
-            return
-        }
     }
 
     @Test func diagnostics_matchingDoctorSnapshot_staysOnXPC() async throws {

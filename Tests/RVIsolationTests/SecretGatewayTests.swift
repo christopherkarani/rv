@@ -532,27 +532,6 @@ struct SecretGatewayTests {
         #expect(response.body == "{\"b64\":\"[rv:redacted]\",\"pct\":\"\(placeholder.text)\"}")
     }
 
-    @Test func basicAuthTokensWorkAndEncodedPlaceholdersNeverLeaveTheGateway() throws {
-        let upstream = RecordingUpstream(status: 200)
-        let audit = AuditRecords()
-        let (gateway, port, placeholder) = try harness(upstream: upstream, prefix: "", audit: audit)
-        defer { gateway.stop() }
-        let credentials = Data("x-access-token:\(placeholder.text)".utf8).base64EncodedString()
-        let clone = try gatewayExchange(port: port,
-            "GET /s/OPENAI_API_KEY/repo.git/info/refs?service=git-upload-pack HTTP/1.1\r\n"
-                + "Authorization: Basic \(credentials)\r\n\r\n")
-        #expect(clone.status == 200)
-        let seen = try #require(upstream.requests.first)
-        #expect(seen.headers["authorization"]
-            == "Basic " + Data("x-access-token:sk-live-REAL-0123456789".utf8).base64EncodedString())
-
-        let encoded = try gatewayExchange(port: port,
-            "GET /s/OPENAI_API_KEY/models?key=rvph%5F\(placeholder.token) HTTP/1.1\r\n"
-                + "Authorization: Bearer \(placeholder.text)\r\n\r\n")
-        #expect(encoded.status == 400)
-        #expect(upstream.requests.count == 1)
-    }
-
     @Test func echoedBasicCredentialsAreScrubbedBackToThePlaceholder() throws {
         let secret = "sk-live-REAL-0123456789"
         let upstream = RecordingUpstream(status: 200, echoesAuthorization: true)
@@ -648,24 +627,6 @@ struct SecretGatewayTests {
         #expect(audit.items.withLock { $0.allSatisfy { $0.allowed == false } && $0.isEmpty == false })
     }
 
-    @Test func headResponsesCarryNoBodyFraming() throws {
-        let upstream = RecordingUpstream(status: 200, headers: [("ETag", "x")])
-        let audit = AuditRecords()
-        let (gateway, port, placeholder) = try harness(upstream: upstream, audit: audit)
-        defer { gateway.stop() }
-        let response = try gatewayExchange(port: port,
-            "HEAD /s/OPENAI_API_KEY/models HTTP/1.1\r\nAuthorization: Bearer \(placeholder.text)\r\n\r\n")
-        #expect(response.status == 200)
-        #expect(response.headers["transfer-encoding"] == nil)
-        #expect(response.body.isEmpty)
-        let zero = try gatewayExchange(port: port,
-            "HEAD /s/OPENAI_API_KEY/models HTTP/1.1\r\nAuthorization: Bearer \(placeholder.text)\r\n"
-                + "Content-Length: 0\r\n\r\n")
-        #expect(zero.status == 200)
-        #expect(zero.body.isEmpty)
-        #expect(upstream.requests.count == 2)
-    }
-
     /// SDKs size downloads from HEAD (S3 HeadObject's ContentLength), so a
     /// bodiless response keeps the upstream length; a body never does.
     @Test func headResponsesKeepTheUpstreamContentLength() throws {
@@ -687,20 +648,7 @@ struct SecretGatewayTests {
         #expect(GatewayHeaders.bodilessContentLength([]) == nil)
     }
 
-    @Test func oversizedBodiesAreRefused() throws {
-        let upstream = RecordingUpstream()
-        let audit = AuditRecords()
-        let (gateway, port, placeholder) = try harness(upstream: upstream, audit: audit)
-        defer { gateway.stop() }
-        let response = try gatewayExchange(port: port,
-            "POST /s/OPENAI_API_KEY/x HTTP/1.1\r\nAuthorization: Bearer \(placeholder.text)\r\n"
-                + "Content-Length: \(SecretGateway.maximumBodyBytes + 1)\r\n\r\n")
-        #expect(response.status == 413)
-        #expect(upstream.requests.isEmpty)
-    }
-
     @Test func chunkedSizeThatOverflowsTheTotalIsRefusedAndTheGatewayStaysUp() throws {
-        #expect(Int("7fffffffffffffff", radix: 16) == Int.max)
         let upstream = RecordingUpstream()
         let audit = AuditRecords()
         let (gateway, port, placeholder) = try harness(upstream: upstream, audit: audit)

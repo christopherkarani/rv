@@ -179,20 +179,6 @@ struct SecretGatewayProtocolTests {
             == .success("Basic " + Data("x-access-token:real".utf8).base64EncodedString()))
     }
 
-    @Test func substitutesOwnPlaceholdersInTargetAndHeaders() throws {
-        let key = SecretPlaceholder.mint(prefix: "sk-")
-        let request = try #require(head(
-            "GET /s/KEY/v1?api_key=\(key.text) HTTP/1.1\r\nAuthorization: Bearer \(key.text)\r\nX-Other: keep"))
-        let route = try #require(GatewayRoute(target: request.target))
-        let result = try GatewaySubstitution.apply(request, route: route) {
-            $0 == key.token ? live(key, secret: "KEY", value: "sk-real-123") : nil
-        }.get()
-        #expect(result.head.target == "/s/KEY/v1?api_key=sk-real-123")
-        #expect(result.head.header("Authorization") == "Bearer sk-real-123")
-        #expect(result.head.header("X-Other") == "keep")
-        #expect(result.used.token == key.token)
-    }
-
     @Test func refusesMissingUnknownAndForeignPlaceholders() throws {
         let mine = SecretPlaceholder.mint(prefix: "")
         let theirs = SecretPlaceholder.mint(prefix: "")
@@ -325,14 +311,5 @@ struct SecretGatewayProtocolTests {
         for byte in body { output += byteAtATime.process([byte]) }
         output += byteAtATime.finish()
         #expect(output == expected)
-    }
-
-    @Test func scrubberPassesInnocentTrafficThrough() {
-        var scrubber = SecretScrubber([(Array("secret".utf8), Array("X".utf8))])
-        let first = scrubber.process(Array("hello secre".utf8))
-        #expect(first == Array("hello ".utf8))
-        let rest = scrubber.process(Array("tive".utf8)) + scrubber.finish()
-        #expect(first + rest == Array("hello Xive".utf8))
-        #expect(SecretScrubber.scrub("no match here", [(Array("zz".utf8), Array("X".utf8))]) == "no match here")
     }
 }

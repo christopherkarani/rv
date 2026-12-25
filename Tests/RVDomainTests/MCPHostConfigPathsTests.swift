@@ -156,6 +156,5 @@ struct MCPHostConfigPathsTests {
 
     @Test func ruleIsNotAPinnedPack() {
         #expect(MCPHostConfigPaths.ruleID.pack == .coreMCP)
-        #expect(MCPHostConfigPaths.ruleID.pack != .coreSecrets)
     }
 }

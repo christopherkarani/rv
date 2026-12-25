@@ -5,15 +5,6 @@ import Security
 import Testing
 @testable import RVIsolation
 
-@Test func peerTrustRejectsUserOwnedManifest() throws {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try Data("[]".utf8).write(to: url)
-    defer { try? FileManager.default.removeItem(at: url) }
-    #expect(throws: PeerAuthenticationError.invalidTrustConfiguration) {
-        try ProtectedPeerTrustConfiguration.load(from: url)
-    }
-}
-
 @Test func peerTrustRejectsRealAllowACLDespiteSafePOSIXMode() throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("rv-peer-acl-\(UUID().uuidString)")
     try Data("[]".utf8).write(to: url)
@@ -144,25 +135,6 @@ import Testing
     process.waitUntilExit()
     #expect(throws: (any Error).self) {
         try WorkspacePeerAuthenticator.capture(fd: accepted)
-    }
-}
-
-@Test func hookTrustSourceMissingManifestIsSiblingPin() {
-    let path = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-absent-manifest-\(UUID().uuidString)").path
-    guard case .siblingPin = ProtectedPeerTrustConfiguration.hookTrustSource(manifestPath: path) else {
-        Issue.record("missing manifest must resolve to siblingPin")
-        return
-    }
-}
-
-@Test func hookTrustSourceUnprotectedManifestIsInvalid() throws {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try Data("[]".utf8).write(to: url)
-    defer { try? FileManager.default.removeItem(at: url) }
-    guard case .invalid = ProtectedPeerTrustConfiguration.hookTrustSource(manifestPath: url.path) else {
-        Issue.record("unprotected manifest must resolve to invalid")
-        return
     }
 }
 

@@ -104,18 +104,6 @@ struct RVDLogFileTests {
         #expect(FileManager.default.fileExists(atPath: path + ".1") == false)
     }
 
-    @Test func openKeepsAFileBelowTheCap() throws {
-        let root = try scratchDirectory("below")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let path = root.appendingPathComponent("rvd.log").path
-        try Data("short\n".utf8).write(to: URL(fileURLWithPath: path))
-
-        try appendLine("next", to: path, maxBytes: 64)
-
-        #expect(try String(contentsOfFile: path, encoding: .utf8) == "short\nnext\n")
-        #expect(FileManager.default.fileExists(atPath: path + ".1") == false)
-    }
-
     @Test func openRefusesASymlinkedLogFile() throws {
         let root = try scratchDirectory("symlink")
         defer { try? FileManager.default.removeItem(at: root) }

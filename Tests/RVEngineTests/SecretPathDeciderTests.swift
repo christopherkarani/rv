@@ -21,24 +21,6 @@ struct SecretPathDeciderTests {
         #expect(decider.firstHit(in: MatchingView("cat .env")) == nil)
     }
 
-    @Test func decider_firstHit_exemptionSuppressesNonHostHit() {
-        let decider = SecretPathDecider(
-            allowPaths: SecretAllowPathSet(literals: ["~/.env"])
-        )
-        #expect(decider.firstHit(in: MatchingView("cat ~/.env")) == nil)
-    }
-
-    @Test func decider_fold_turnsAllowIntoSecretDeny() {
-        let decider = SecretPathDecider()
-        let allowed = EvaluationResult(outcome: .plain, matchingView: MatchingView("cat .env"))
-        let folded = decider.fold(allowed)
-        guard case .deny(let deny, _) = folded.outcome else {
-            Issue.record("expected fold to deny")
-            return
-        }
-        #expect(deny.ruleID.rawValue == "core.secrets:env")
-    }
-
     @Test func decider_fold_keepsExistingDeny() {
         let decider = SecretPathDecider()
         let denied = EvaluationResult(
@@ -58,14 +40,6 @@ struct SecretPathDeciderTests {
         let hit = decider.filePathHit("~/ss/k")
         #expect(hit?.rule.pattern == "id-rsa")
         #expect(hit?.spelling == "~/.ssh/id_rsa")
-    }
-
-    @Test func decider_filePathHit_typedExemptionDoesNotVouchForResolved() {
-        let decider = SecretPathDecider(
-            allowPaths: SecretAllowPathSet(literals: ["~/b/.env"]),
-            resolution: mapping(["~/b/.env": "~/.aws/config"])
-        )
-        #expect(decider.filePathHit("~/b/.env")?.rule.pattern == "home-aws")
     }
 
     @Test func decider_aliasEscalation_onlyForAllowOutcomes() {

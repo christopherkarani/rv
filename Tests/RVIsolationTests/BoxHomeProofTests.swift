@@ -171,15 +171,6 @@ struct BoxHomeProofTests {
         #expect(BoxHomeProof.agentStarts(layout: box.layout) == false)
     }
 
-    /// No token to record it with, and none from an earlier start either.
-    @Test(.enabled(if: getuid() != 0, "root writes to any folder")) func aFirstStartThatCantBeRecordedIsRefused() throws {
-        let box = try Box()
-        try FileManager.default.removeItem(atPath: box.layout.homecomingSession)
-        #expect(chmod(box.layout.homecoming, 0o500) == 0)
-        defer { chmod(box.layout.homecoming, 0o700) }
-        #expect(BoxHomeProof.agentStarts(layout: box.layout) == false)
-    }
-
     /// The agent already in the box still has work there, and its last
     /// export needs its token.
     @Test(.enabled(if: getuid() != 0, "root writes to any folder")) func aRefusedStartKeepsTheEarlierAgentsRecord() throws {

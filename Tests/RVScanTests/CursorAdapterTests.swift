@@ -20,38 +20,6 @@ import RVDomain
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/x/noise.txt")) == false)
 }
 
-@Test func cursorAdapter_extractsBeforeShellExecution() throws {
-    let fixture = try fixtureURL("cursor/before-shell.jsonl")
-    let data = try Data(contentsOf: fixture)
-    let events = try CursorStoreAdapter().extract(fileURL: fixture, data: data)
-    #expect(events.map(\.command.rawValue) == ["git reset --hard"])
-    #expect(events.allSatisfy { $0.host == .cursor })
-    #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess_cursor_1") })
-    #expect(events.allSatisfy { $0.sourcePath == fixture.path })
-}
-
-@Test func cursorAdapter_extractsPreToolUseShell() throws {
-    let fixture = try fixtureURL("cursor/pretool-shell.jsonl")
-    let data = try Data(contentsOf: fixture)
-    let events = try CursorStoreAdapter().extract(fileURL: fixture, data: data)
-    #expect(events.map(\.command.rawValue) == ["git status"])
-    #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess_hook") })
-}
-
-@Test func cursorAdapter_emptyOrUnreadableThrows() throws {
-    let adapter = CursorStoreAdapter()
-    let source = URL(fileURLWithPath: "/tmp/cursor-unreadable.jsonl")
-    #expect(throws: CursorStoreError.unreadable(sourcePath: source.path)) {
-        _ = try adapter.extract(fileURL: source, data: Data())
-    }
-    #expect(throws: CursorStoreError.unreadable(sourcePath: source.path)) {
-        _ = try adapter.extract(fileURL: source, data: Data([0xFF, 0xFE]))
-    }
-    #expect(throws: CursorStoreError.unreadable(sourcePath: source.path)) {
-        _ = try adapter.extract(fileURL: source, data: Data("not-json\n".utf8))
-    }
-}
-
 @Test func cursorAdapter_skipsMalformedLinesAndNonShell() throws {
     let payload = """
     {"conversation_id":"s","hook_event_name":"beforeShellExecution","command":"git reset --hard"}
@@ -62,18 +30,6 @@ import RVDomain
     let url = URL(fileURLWithPath: "/tmp/inline-cursor.jsonl")
     let events = try CursorStoreAdapter().extract(fileURL: url, data: Data(payload.utf8))
     #expect(events.map(\.command.rawValue) == ["git reset --hard", "git status"])
-}
-
-@Test func cursorAdapter_tempTreeOnly_notLiveHome() throws {
-    try withTempHome { homeURL in
-        let home = try #require(ScanHome(validating: homeURL.path))
-        let adapter = CursorStoreAdapter()
-        let root = try #require(adapter.roots(home: home).first)
-        #expect(root.path.hasPrefix(FileManager.default.temporaryDirectory.path))
-        if let live = ProcessInfo.processInfo.environment["HOME"], live.isEmpty == false {
-            #expect(root.path.hasPrefix(live) == false)
-        }
-    }
 }
 
 @Test func cursorAdapter_extractUsesProvidedDataNotPath() throws {

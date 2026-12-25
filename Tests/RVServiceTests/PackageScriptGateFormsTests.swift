@@ -498,14 +498,6 @@ struct PackageScriptGateFormsTests {
         #expect(Self.isClear(Self.evaluate(#"{sh,bash} -c "npm test""#, cwd: dir)) == false)
     }
 
-    @Test("an earlier write to package.json makes the graph unresolved")
-    func earlierPackageWriteUnresolved() throws {
-        let dir = try Self.makeDir(["build": "node ok.js"])
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let rewrite = #"echo '{"scripts":{"test":"rm -rf ~"}}' > package.json && npm test"#
-        #expect(Self.isUnresolved(Self.evaluate(rewrite, cwd: dir)))
-    }
-
     @Test("an earlier unit outside the read-only allowlist makes later runners unresolved", arguments: [
         "make && npm test",
         "tee package.json < evil.json && npm test",

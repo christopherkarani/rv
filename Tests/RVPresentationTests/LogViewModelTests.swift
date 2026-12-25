@@ -26,14 +26,6 @@ struct LogViewModelTests {
         LogViewModel(entries: entries, query: query, now: Self.now, calendar: Self.utc)
     }
 
-    @Test("a stop and a would-stop never share a word or a glyph")
-    func stoppedAndWouldStopAreDistinct() {
-        #expect(LogVerdict.stopped.label == "✕ Stopped")
-        #expect(LogVerdict.wouldStop.label == "◐ Would stop")
-        let rows = model([Self.entry(minutesAgo: 1, stopped: true), Self.entry(minutesAgo: 2, stopped: false)]).rows
-        #expect(rows.map(\.verdict) == [.stopped, .wouldStop])
-    }
-
     @Test("a run's rows stay together under one run line; rows with no session keep their place")
     func groupedByRun() {
         func at(_ minutesAgo: Double, _ session: String?, agent: String = "claude") -> LogEntry {

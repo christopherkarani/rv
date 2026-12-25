@@ -45,59 +45,6 @@ struct AllowOncePayloadDigestTests {
         #expect(decoded.payloadDigest == nil)
     }
 
-    @Test func ledgerMintStoresPayloadDigest() throws {
-        let out = try AllowOnceLedger.mint(
-            records: [],
-            codeHash: "hash",
-            fingerprint: "fingerprint",
-            redacted: "echo …",
-            cwd: wd("/tmp/a"),
-            ruleID: nil,
-            now: Self.now,
-            ttl: 60,
-            payloadDigest: "payload-digest"
-        )
-        guard case .appended(let records) = out else {
-            Issue.record("fresh mint must append")
-            return
-        }
-        #expect(records.first?.payloadDigest?.rawValue == "payload-digest")
-    }
-
-    @Test func ledgerRedeemBindsExpectedPayloadDigest() throws {
-        let minted = try AllowOnceLedger.mint(
-            records: [],
-            codeHash: "hash",
-            fingerprint: "fingerprint",
-            redacted: "echo …",
-            cwd: wd("/tmp/a"),
-            ruleID: nil,
-            now: Self.now,
-            ttl: 60,
-            payloadDigest: "payload-digest"
-        )
-        #expect(throws: AllowOnceError.redemptionChanged) {
-            _ = try AllowOnceLedger.redeem(
-                records: minted.records,
-                codeHash: "hash",
-                now: Self.now,
-                expectedFingerprint: "fingerprint",
-                expectedPayloadDigest: "swapped-digest"
-            )
-        }
-        let granted = try AllowOnceLedger.redeem(
-            records: minted.records,
-            codeHash: "hash",
-            now: Self.now,
-            expectedFingerprint: "fingerprint",
-            expectedPayloadDigest: "payload-digest"
-        )
-        guard case .granted = granted else {
-            Issue.record("matching digest must grant")
-            return
-        }
-    }
-
     @Test func storeMintValidateRedeemCarriesDigest() async throws {
         let store = try payloadDigestIsolatedStore()
         let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)

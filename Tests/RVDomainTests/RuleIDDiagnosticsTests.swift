@@ -23,12 +23,6 @@ import Testing
         }
     }
 
-    @Test func descriptionIsRawValue() {
-        let id = RuleID(pack: .coreGit, pattern: "reset-hard")
-        #expect(id.description == "core.git:reset-hard")
-        #expect(PackID.coreGit.description == "core.git")
-    }
-
     /// Valid pack, nonempty pattern: the text parses back to the same id.
     @Test func textRoundTrip() {
         let ids = Self.ruleIDs(count: 500, seed: 0x5EED)

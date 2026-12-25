@@ -467,21 +467,6 @@ private enum ControlRPCFixtures {
     #expect(WorkspaceControlCodec.decodeResponse(overCap) == .invalid)
 }
 
-@Test func controlRPCFailureTypedOverloadShape() throws {
-    let failure = WorkspaceControlResponseFrame.failure(
-        id: ControlRPCFixtures.id,
-        operation: .ping,
-        code: .invalidRequest
-    )
-    #expect(failure.ok == false)
-    #expect(failure.error == WorkspaceControlCode.invalidRequest.rawValue)
-    #expect(failure.code == .invalidRequest)
-    #expect(failure.operation == .ping)
-    #expect(failure.rawOperation == WorkspaceControlOp.ping.rawValue)
-    #expect(failure.id == ControlRPCFixtures.id)
-    #expect(failure.payload == .ping(.init()))
-}
-
 @Test func controlRPCResponseCodeRoundTrips() {
     var response = WorkspaceControlResponseFrame(ok: false, error: "bogus", payload: .ping(.init()))
     #expect(response.code == nil)

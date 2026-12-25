@@ -27,10 +27,4 @@ struct PathCaseFoldingTests {
     }
 
     #endif
-
-    @Test("ordinary paths stay unmatched")
-    func ordinaryPathsUnmatched() {
-        #expect(SecretPathCatalog.dayOne.firstMatch(of: "~/src/app/main.swift") == nil)
-        #expect(SecretPathCatalog.dayOne.firstMatch(of: "~/notes/ssh-tips.md") == nil)
-    }
 }

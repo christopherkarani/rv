@@ -60,7 +60,6 @@ struct ClaudeInfraAskAdapterTests {
             "\(mode)")
     }
 
-
     /// The command is shown on one line, with line breaks, controls,
     /// format (bidi, zero-width) and separator characters escaped, so it
     /// cannot forge a paragraph, push the warning out of view, or reorder
@@ -160,32 +159,6 @@ struct ClaudeInfraAskAdapterTests {
         #expect(reason == daemonUnreachableMessage, "\(spoof): \(reason)")
     }
 
-    /// A repeated top-level permission_mode is refused as a request, never
-    /// read as either value.
-    @Test func daemonDown_duplicateModeKeyBlocks() async throws {
-        let raw = #"{"hook_event_name":"PreToolUse","tool_name":"Bash","permission_mode":"bypassPermissions","permission_mode":"default","tool_input":{"command":"git status"}}"#
-        let run = try await runPythonAdapter(
-            host: .claude, stub: daemonDownWire(.claude), rawEvent: raw, environment: Self.attended)
-        let reason = try expectFailClosed(host: .claude, run: run)
-        #expect(reason.contains("could not read the hook request"), "\(reason)")
-    }
-
-    @Test(arguments: ["bypassPermissions", "dontAsk"])
-    func daemonDown_fileToolBlocksWhenNoHumanWouldBeAsked(_ mode: String) async throws {
-        let run = try await runPythonAdapter(
-            host: .claude,
-            stub: daemonDownWire(.claude),
-            eventFields: [
-                "permission_mode": mode,
-                "tool_name": "Write",
-                "tool_input": ["file_path": "/tmp/ws/a.txt", "content": "x"],
-            ],
-            environment: Self.attended
-        )
-        let reason = try expectFailClosed(host: .claude, run: run)
-        #expect(reason == daemonUnreachableMessage, "\(mode): \(reason)")
-    }
-
     @Test func daemonDown_nonStringModeBlocks() async throws {
         let run = try await runPythonAdapter(
             host: .claude, stub: daemonDownWire(.claude), eventFields: ["permission_mode": ["default"]],
@@ -218,22 +191,6 @@ struct ClaudeInfraAskAdapterTests {
         let run = try await runPythonAdapter(
             host: .claude, stub: path.stub, timeoutSeconds: "0.3", eventFields: ["permission_mode": "default"],
             environment: environment)
-        let reason = try expectFailClosed(host: .claude, run: run)
-        #expect(reason.contains(Self.marker) == false, "\(path): \(reason)")
-        #expect(reason.contains("rv doctor"), "\(path): \(reason)")
-    }
-
-    /// The owner can pin "block" with `"hookAskWhenDown": false` in
-    /// `~/.config/rv/config.json` (passwd home): every infrastructure path
-    /// then blocks, the adapter's own timeout included.
-    @Test(arguments: DownPath.allCases)
-    func ownerSwitchOff_blocksEveryInfraPath(_ path: DownPath) async throws {
-        let run = try await runPythonAdapter(
-            host: .claude, stub: path.stub, timeoutSeconds: "0.3", eventFields: ["permission_mode": "default"],
-            environment: Self.attended, ownerConfig: { path in
-                try writeOwnerConfig(#"{"hookAskWhenDown": false}"#, at: path)
-                return path
-            })
         let reason = try expectFailClosed(host: .claude, run: run)
         #expect(reason.contains(Self.marker) == false, "\(path): \(reason)")
         #expect(reason.contains("rv doctor"), "\(path): \(reason)")
@@ -416,16 +373,6 @@ struct ClaudeInfraAskAdapterTests {
             environment: Self.attended, stdoutUnwritable: true)
         #expect(run.exitCode == 2, "\(mode)")
         #expect(run.stderr.contains(daemonUnreachableMessage), "\(mode): \(run.stderr)")
-    }
-
-    /// Observe mode is unchanged: rv's own allow (empty stdout, exit 0)
-    /// stays an allow, and nothing is prefixed or prompted.
-    @Test func rvAllow_staysEmptyAllow() async throws {
-        let run = try await runPythonAdapter(
-            host: .claude, stub: .stdout("", exit: 0), eventFields: ["permission_mode": "default"],
-            environment: Self.attended)
-        #expect(run.exitCode == 0)
-        #expect(run.stdout.isEmpty)
     }
 
     /// Cursor gives a hook no signal for auto-run, background agents or

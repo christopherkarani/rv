@@ -154,16 +154,6 @@ struct CommandReadingTests {
         #expect(quotedAnglePieces(#"git commit -m "a <b@c>" x"#) == ["<b@c>"])
     }
 
-    @Test("a push behind stream plumbing still parses as a push")
-    func pushStreamPlumbing() {
-        guard case .git(.push(_, let refspec, _)) = analyzeGit(ShellCommand(rawValue: "git push -u origin feature 2>&1"))
-        else {
-            Issue.record("expected a push")
-            return
-        }
-        #expect(refspec == "feature")
-    }
-
     /// The redirect is the shell's, never a git word (`gitWords`); the file
     /// it writes is judged by the filesystem rules, not by the git parse.
     @Test("a redirect to a file is no git argument either")

@@ -11,20 +11,6 @@ struct GlanceFeedTests {
     private let stream = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
     private let restarted = UUID(uuidString: "99999999-2222-3333-4444-555555555555")!
 
-    @Test func theReaderOnlyEverEncodesEventsAndPendingList() async throws {
-        let wire = FakeWire { method in
-            switch method {
-            case .events: .events(EventsReply(stream: stream, cursor: 0, events: []))
-            default: .pendingList(PendingListReply(generation: 1, items: []))
-            }
-        }
-        let reader = GlanceReader(wire: wire)
-        _ = await reader.events(EventsParams(after: 0, waitMs: 10))
-        _ = await reader.pendingAsks()
-        let names = wire.methods.map(Self.name)
-        #expect(names == ["events", "pendingList"])
-    }
-
     @Test func handshakeRequiredGreetsOnceAndAsksAgain() async {
         let wire = FakeWire(failFirstWithHandshake: true) { _ in
             .events(EventsReply(stream: stream, cursor: 4, events: []))

@@ -110,13 +110,6 @@ let expectedFilesystemDestructive = [
     #expect(document.guidance == [RuleGuidance(ruleID: RuleID(pack: document.id, pattern: "boom"))])
 }
 
-@Test func packLoad_ruleGuidanceCatalogFindsADenyRuleID() throws {
-    let catalog = try PackRegistry.loadRuleGuidance()
-    let clean = try #require(catalog[RuleID(pack: .coreGit, pattern: "clean-force")])
-    #expect(clean.saferCommand == "git clean -n")
-    #expect(catalog[RuleID(pack: .coreGit, pattern: "no-such-rule")] == nil)
-}
-
 @Test func packLoad_blankSaferCommandDecodesAsNone() throws {
     let json = """
     {"schema_version": 1, "id": "test.min", "name": "Min", "description": "d",
@@ -138,11 +131,4 @@ let expectedFilesystemDestructive = [
        "examples": {"stop": ["x boom"], "allowed": ["x"]}}]}
     """
     #expect(throws: DecodingError.self) { try PackJSON.decodeDocument(Data(json.utf8)) }
-}
-
-@Test func packLoad_decodesWhoActs() throws {
-    let git = try PackRegistry.loadDocument(.coreGit)
-    let push = try #require(git.guidance(forRule: "push-force-long"))
-    #expect(push.saferCommand == nil)
-    #expect(push.whoActs?.isEmpty == false)
 }

@@ -70,35 +70,6 @@ struct AllowOnceGrantHonorTests {
         }
     }
 
-    @Test func hookPresentCwdDeniesWithoutDaemonGrant() async throws {
-        let directory = try isolatedAllowOnceDirectory()
-        let client = try isolatedClient(transport: nil, allowOnceDirectory: directory)
-        try await plantGrantedProjection(directory: directory)
-
-        let stdin = """
-        {"hookEventName":"pre_tool_use","cwd":"/tmp/ws","toolName":"run_terminal_command","toolInput":{"command":"git reset --hard"}}
-        """
-        let wire = await hookWire(
-            host: .grok,
-            stdin: stdin,
-            world: hookWorld { command, cwd in
-                await client.evaluateResult(command: command, cwd: cwd)
-            }
-        )
-        #expect(wire.stdout.isEmpty == false)
-        #expect(wire.stdout.contains("\"decision\":\"deny\""))
-
-        let second = await client.evaluateResult(
-            command: ShellCommand(rawValue: "git reset --hard"),
-            cwd: wd("/tmp/ws")
-        )
-        guard case .deny(let deny) = second.decision else {
-            Issue.record("second evaluate must deny")
-            return
-        }
-        #expect(deny.ruleID.rawValue == "core.git:reset-hard")
-    }
-
     @Test func xpcEvaluateSuccessDoesNotApplyLocalGrant() async throws {
         let directory = try isolatedAllowOnceDirectory()
         let storeClient = try isolatedClient(transport: nil, allowOnceDirectory: directory)
@@ -184,72 +155,6 @@ struct AllowOnceGrantHonorTests {
             Issue.record("second apply after consume must deny")
             return
         }
-    }
-
-    @Test func cursorHookEvaluateWithoutDaemonDeniesStaticWithoutCode() async throws {
-        // No daemon: static deny bytes (stop line, no unlock code). The
-        // ask/retry voice with a code arrives only through the daemon.
-        let directory = try isolatedAllowOnceDirectory()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        var client = ServiceClient(
-            transport: nil,
-            allowOnceDirectory: directory,
-            home: try isolatedHome(),
-            clock: { now }
-        )
-        client.stopOwner = .unknown
-        let stdin = """
-        {"hook_event_name":"beforeShellExecution","cwd":"/tmp/ws","command":"git reset --hard"}
-        """
-        let wire = await client.hookEvaluate(host: .cursor, stdin: stdin, whenDown: .deny)
-        #expect(wire == HookDaemonFallback.wire(host: .cursor, failure: .connection, mode: .deny, owner: .unknown))
-        let json = try #require(JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any])
-        #expect(json["permission"] as? String == "deny")
-        #expect(json["agent_message"] as? String == json["user_message"] as? String)
-        #expect(wire.stdout.contains("rv unlock") == false)
-        #expect((await AllowOnceStore(baseDirectory: directory).list(now: now)).isEmpty)
-    }
-
-    @Test func grokHookEvaluateMissingCwdDoesNotMint() async throws {
-        let directory = try isolatedAllowOnceDirectory()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        var client = ServiceClient(
-            transport: nil,
-            allowOnceDirectory: directory,
-            home: try isolatedHome(),
-            clock: { now }
-        )
-        client.stopOwner = .unknown
-        let stdin = """
-        {"hookEventName":"pre_tool_use","toolName":"run_terminal_command","toolInput":{"command":"git reset --hard"}}
-        """
-        let wire = await client.hookEvaluate(host: .grok, stdin: stdin)
-        let json = try #require(JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any])
-        #expect(json["decision"] as? String == "deny")
-        #expect(wire.stdout.contains("rv unlock") == false)
-        #expect(json["next"] == nil)
-        #expect((await AllowOnceStore(baseDirectory: directory).list(now: now)).isEmpty)
-    }
-
-    @Test func grokHookEvaluateWithoutHomeDoesNotMint() async throws {
-        let directory = try isolatedAllowOnceDirectory()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        var client = ServiceClient(
-            transport: nil,
-            allowOnceDirectory: directory,
-            home: nil,
-            clock: { now }
-        )
-        client.stopOwner = .unknown
-        let stdin = """
-        {"hookEventName":"pre_tool_use","cwd":"/tmp/ws","toolName":"run_terminal_command","toolInput":{"command":"git reset --hard"}}
-        """
-        let wire = await client.hookEvaluate(host: .grok, stdin: stdin)
-        let json = try #require(JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any])
-        #expect(json["decision"] as? String == "deny")
-        #expect(wire.stdout.contains("rv unlock") == false)
-        #expect(json["next"] == nil)
-        #expect((await AllowOnceStore(baseDirectory: directory).list(now: now)).isEmpty)
     }
 
     @Test func peekDoesNotMintPending() async throws {

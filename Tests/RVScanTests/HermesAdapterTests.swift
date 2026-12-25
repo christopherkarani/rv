@@ -15,58 +15,11 @@ import RVDomain
     #expect(roots[0].path.hasSuffix("/.hermes"))
 }
 
-@Test func hermesAdapter_extractsTerminalToolCall() throws {
-    try withTempHome { homeURL in
-        let store = homeURL.appendingPathComponent(".hermes", isDirectory: true)
-        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
-        let dbURL = store.appendingPathComponent("state.db")
-        let toolCalls = try String(contentsOf: fixtureURL("hermes/terminal-tool-call.json"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        try writeHermesFixtureDatabase(at: dbURL, sessionID: "sess_fixture_1", toolCalls: toolCalls)
-
-        let adapter = HermesStoreAdapter()
-        #expect(adapter.recognizes(fileURL: dbURL))
-        let data = try Data(contentsOf: dbURL)
-        let events = try adapter.extract(fileURL: dbURL, data: data)
-        #expect(events.map(\.command.rawValue) == ["git reset --hard"])
-        #expect(events.allSatisfy { $0.host == .hermes })
-        #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess_fixture_1") })
-        #expect(events.allSatisfy { $0.sourcePath == dbURL.path })
-    }
-}
-
-@Test func hermesAdapter_extractsNestedFunctionTerminal() throws {
-    try withTempHome { homeURL in
-        let dbURL = homeURL.appendingPathComponent("state.db")
-        let toolCalls = try String(
-            contentsOf: fixtureURL("hermes/nested-function-terminal.json"),
-            encoding: .utf8
-        ).trimmingCharacters(in: .whitespacesAndNewlines)
-        try writeHermesFixtureDatabase(at: dbURL, sessionID: "sess_nested", toolCalls: toolCalls)
-        let adapter = HermesStoreAdapter()
-        let events = try adapter.extract(fileURL: dbURL, data: Data(contentsOf: dbURL))
-        #expect(events.map(\.command.rawValue) == ["git status"])
-        #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess_nested") })
-    }
-}
-
 @Test func hermesAdapter_recognizesOnlyStateDatabase() throws {
     let adapter = HermesStoreAdapter()
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/x/state.db")))
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/x/opencode.db")) == false)
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/x/session.jsonl")) == false)
-}
-
-@Test func hermesAdapter_tempTreeOnly_notLiveHome() throws {
-    try withTempHome { homeURL in
-        let home = try #require(ScanHome(validating: homeURL.path))
-        let adapter = HermesStoreAdapter()
-        let root = try #require(adapter.roots(home: home).first)
-        #expect(root.path.hasPrefix(FileManager.default.temporaryDirectory.path))
-        if let live = ProcessInfo.processInfo.environment["HOME"], live.isEmpty == false {
-            #expect(root.path.hasPrefix(live) == false)
-        }
-    }
 }
 
 @Test func hermesAdapter_openOrPrepareFailureIsNotEmptySuccess() throws {

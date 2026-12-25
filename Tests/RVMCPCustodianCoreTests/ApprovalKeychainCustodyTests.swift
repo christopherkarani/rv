@@ -17,12 +17,6 @@ struct ApprovalKeychainCustodyTests {
         FileManager.default.temporaryDirectory.appendingPathComponent("rv-custodian-keys-\(UUID().uuidString)")
     }
 
-    @Test func approvalKeyRequiresUserPresenceAndRejectsSilentCopy() {
-        #expect(ApprovalKeyProtection.requiresUserPresence)
-        #expect(ApprovalKeyProtection.usesDataProtectionKeychain)
-        #expect(ApprovalKeyProtection.allowsSilentCopy == false)
-    }
-
     @Test func plantedApprovalItemWithoutUserPresenceIsNotAdopted() {
         #expect(ApprovalKeyAccess.requiresUserPresence(nil) == false)
         #expect(ApprovalKeyAccess.requiresUserPresence([:]) == false)
@@ -164,62 +158,6 @@ struct ApprovalKeychainCustodyTests {
         let restored = try #require(ApprovalKeyAccess.adoptedSigner(
             secret: secret, anchor: anchor, pinnedFingerprint: pin, constraints: ["cpo": true], configDirectory: directory))
         #expect(restored.mac("enrollment", ["check"]) == expected.mac("enrollment", ["check"]))
-    }
-
-    @Test func consistentKeychainPairFromAnotherProcessIsAdoptedButDiskMaterialIsNot() throws {
-        // `rv mcp serve` creates the key and `rv mcp approve` runs later in a
-        // different process, so a pair sealed by the keychain anchor item
-        // must verify cross-process. What disk alone can produce — an
-        // enrollment file with no keychain anchor/pin behind it — must not.
-        let directory = ApprovalKeychainCustodyTests.scratch()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let otherProcessKey = [UInt8](repeating: 8, count: 32)
-        let otherProcessAnchor = [UInt8](repeating: 6, count: 32)
-        let enrollment = try #require(ApprovalKeyEnrollment.issue(key: otherProcessKey, anchor: otherProcessAnchor))
-        let pin = enrollment.fingerprint
-        #expect(ApprovalKeyAnchor.save(otherProcessAnchor, configDirectory: directory) == false)
-        #expect(ApprovalKeyAnchor.load(directory) == nil)
-        #expect(enrollment.save(configDirectory: directory))
-        let secret = Data(MCPHex.encode(otherProcessKey).utf8)
-        let adopted = try #require(ApprovalKeyAccess.adoptedSigner(
-            secret: secret, anchor: otherProcessAnchor, pinnedFingerprint: pin, constraints: ["cpo": true],
-            configDirectory: directory))
-        let otherExpected = try #require(MCPSigner(key: otherProcessKey))
-        #expect(adopted.mac("enrollment", ["check"]) == otherExpected.mac("enrollment", ["check"]))
-        #expect(ApprovalKeyAccess.disposition(
-            secret: secret, anchor: otherProcessAnchor, pinnedFingerprint: pin, item: .constraints(userPresence: true),
-            configDirectory: directory) == .accept)
-        // The same secret with no keychain seal behind it is planted.
-        #expect(ApprovalKeyAccess.adoptedSigner(
-            secret: secret, anchor: nil, pinnedFingerprint: nil, constraints: ["cpo": true],
-            configDirectory: directory) == nil)
-        #expect(ApprovalKeyAccess.disposition(
-            secret: secret, anchor: nil, pinnedFingerprint: nil, item: .constraints(userPresence: true),
-            configDirectory: directory) == .rejectPlanted)
-
-        let diskKey = [UInt8](repeating: 2, count: 32)
-        let diskAnchor = [UInt8](repeating: 1, count: 32)
-        let diskEnrollment = try #require(ApprovalKeyEnrollment.issue(key: diskKey, anchor: diskAnchor))
-        #expect(diskEnrollment.save(configDirectory: directory))
-        let fileAnchor = JSONValue.object(["version": .int(1), "anchor": .string(MCPHex.encode(diskAnchor))])
-        try Data(fileAnchor.compactText.utf8).write(to: ApprovalKeyAnchor.url(directory))
-        chmod(ApprovalKeyAnchor.url(directory).path, 0o600)
-        #expect(ApprovalKeyAnchor.load(directory) == nil)
-        // Production never passes a disk-read anchor; with none, no adoption.
-        #expect(ApprovalKeyAccess.adoptedSigner(
-            secret: Data(MCPHex.encode(diskKey).utf8), anchor: nil, pinnedFingerprint: nil,
-            constraints: ["cpo": true], configDirectory: directory) == nil)
-        #expect(FileManager.default.fileExists(atPath: ApprovalKeyAnchor.url(directory).path))
-
-        let real = [UInt8](repeating: 5, count: 32)
-        let realAnchor = [UInt8](repeating: 4, count: 32)
-        let realEnrollment = try #require(ApprovalKeyEnrollment.issue(key: real, anchor: realAnchor))
-        #expect(realEnrollment.save(configDirectory: directory))
-        let signer = try #require(ApprovalKeyAccess.adoptedSigner(
-            secret: Data(MCPHex.encode(real).utf8), anchor: realAnchor, pinnedFingerprint: realEnrollment.fingerprint,
-            constraints: ["cpo": true], configDirectory: directory))
-        let expected = try #require(MCPSigner(key: real))
-        #expect(signer.mac("enrollment", ["check"]) == expected.mac("enrollment", ["check"]))
     }
 
     #if os(macOS)

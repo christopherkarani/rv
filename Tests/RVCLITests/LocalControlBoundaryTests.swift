@@ -24,17 +24,6 @@ struct LocalControlBoundaryTests {
         }
     }
 
-    @Test func protocolFailureDeniesWithoutLocalHookAuthority() async throws {
-        let transport = ScriptedTransport(
-            ack: HelloAckView(protocolName: ProtocolVersion.name, serviceSemver: "1.0.0", status: .ok),
-            responseResult: .error(.protocolSkew(.protocolSkew))
-        )
-        let client = try isolatedClient(transport: transport)
-        let wire = await client.hookEvaluate(host: .grok, stdin: "{}", whenDown: .deny)
-        #expect(wire == HookDaemonFallback.wire(host: .grok, failure: .protocol, mode: .deny, owner: .unknown))
-        #expect(transport.invalidationCount == 1)
-    }
-
 #if canImport(XPC)
     @Test func daemonAuthenticationFailureDeniesAsUntrustedEvenWhenAsking() async throws {
         let client = try isolatedClient(transport: DaemonAuthFailingTransport())

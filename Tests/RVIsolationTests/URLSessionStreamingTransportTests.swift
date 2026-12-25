@@ -35,6 +35,8 @@ private final class LoopbackUpstream: @unchecked Sendable {
     private let lock = NSLock()
     private var hits: [String: Int] = [:]
     private var accepted = 0
+    /// False once the accepting thread has closed `listenFD`.
+    private var accepting = true
 
     init() throws {
         #if canImport(Darwin)
@@ -64,9 +66,13 @@ private final class LoopbackUpstream: @unchecked Sendable {
         Thread.detachNewThread { [self] in acceptLoop() }
     }
 
+    /// Shut down, not closed: the accepting thread closes the descriptor.
+    /// Closed here, the number could be another test's listener by the time
+    /// that thread accepts again.
     func stop() {
-        shutdown(listenFD, Int32(SHUT_RDWR))
-        close(listenFD)
+        lock.lock()
+        defer { lock.unlock() }
+        if accepting { shutdown(listenFD, Int32(SHUT_RDWR)) }
     }
 
     /// How many requests arrived with this method and path.
@@ -81,6 +87,10 @@ private final class LoopbackUpstream: @unchecked Sendable {
             let client = accept(listenFD, nil, nil)
             if client < 0 {
                 if errno == EINTR { continue }
+                lock.lock()
+                accepting = false
+                close(listenFD)
+                lock.unlock()
                 return
             }
             #if canImport(Darwin)
@@ -1113,7 +1123,9 @@ struct URLSessionStreamingTransportTests {
         }
         #if canImport(Darwin)
         #expect(transport.sessionCounts.made == 1)
-        #expect(upstream.connections == 1)
+        // How long an idle connection lives is URLSession's choice: on a
+        // stalled Mac it may open one more. Sharing none would make `count`.
+        #expect(upstream.connections < count, "\(upstream.connections)")
         #else
         #expect(transport.sessionCounts.made == count)
         #expect(upstream.connections == count)

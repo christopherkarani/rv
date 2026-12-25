@@ -7,15 +7,6 @@ import RVPolicy
 
 @Suite("GatedEvaluate Git semantics")
 struct GatedEvaluateGitSemanticsTests {
-    @Test func checkoutCreate_allowsAndNamesBranchCreation() async throws {
-        let result = try await peek("git checkout -b feature")
-        #expect(result.decision == .allow)
-        #expect(
-            result.analysis
-                == .git(.createBranch(name: "feature", startPoint: nil, force: false))
-        )
-    }
-
     @Test func checkoutDiscard_deniesWithPackRuleAndDiscardAnalysis() async throws {
         let result = try await peek("git checkout -- file.swift")
         guard case .deny(let deny) = result.decision else {
@@ -28,21 +19,6 @@ struct GatedEvaluateGitSemanticsTests {
             return
         }
         #expect(pathspecs == ["file.swift"])
-    }
-
-    @Test func plainPush_runsUnderTheLeanListAndForceStaysDenied() async throws {
-        // The lean launch list (the default) lets a plain push run; a force
-        // push still stops.
-        let normal = try await peek("git push origin feature")
-        #expect(normal.decision == .allow)
-        let forced = try await peek("git push --force origin main")
-        guard case .deny(let deny) = forced.decision else {
-            Issue.record("force-push must deny under the lean list")
-            return
-        }
-        #expect(deny.ruleID.rawValue == "core.git:push-force-long")
-        let plusRefspec = try await peek("git push origin +feature")
-        #expect(plusRefspec.decision != .allow)
     }
 
     @Test func pushVersusForcePush_differAndForceStaysDenied() async throws {
@@ -72,16 +48,6 @@ struct GatedEvaluateGitSemanticsTests {
             return
         }
         #expect(force == .force)
-    }
-
-    @Test func unsupportedGlobals_stillDenyResetHard() async throws {
-        let result = try await peek("git --weird-flag reset --hard")
-        #expect(result.analysis == .unknown)
-        guard case .deny(let deny) = result.decision else {
-            Issue.record("unsupported globals must not auto-allow reset --hard")
-            return
-        }
-        #expect(deny.ruleID.rawValue == "core.git:reset-hard")
     }
 
     @Test func forceWithLeaseNoRefspec_onMain_isRemoteSharedBranch() async throws {

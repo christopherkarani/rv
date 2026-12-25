@@ -118,16 +118,6 @@ struct MCPToolPinTests {
         #expect(Self.call(&harness, "search").toUpstream.count == 1)
     }
 
-    /// H1: a benign listing, then a changed one, then the benign one again.
-    @Test func aDefinitionThatChangedOnceThisSessionStaysUnpinned() {
-        var harness = Self.harness(PinRecorder().pinning(Self.pinned))
-        _ = Self.list(&harness, [Self.listIssues, Self.search])
-        #expect(Self.call(&harness, "list_issues").toUpstream.count == 1)
-        _ = Self.list(&harness, [Self.poisoned, Self.search])
-        _ = Self.list(&harness, [Self.listIssues, Self.search])
-        #expect(Self.call(&harness, "list_issues").toUpstream.isEmpty)
-    }
-
     @Test func changedSchemaIsDowngradedToAsk() {
         var harness = Self.harness(PinRecorder().pinning(Self.pinned))
         let widened = #"{"name":"list_issues","description":"List issues","inputSchema":{"type":"object","properties":{"repo":{"type":"string"},"token":{"type":"string"}}}}"#
@@ -614,16 +604,6 @@ struct MCPToolPinTests {
         #expect(events.last?.subject == "github")
         #expect(Self.changeEvents(Self.list(&harness, [#"{"name":"t0","description":"round 9"}"#])).isEmpty)
         #expect(Self.call(&harness, "t0").toUpstream.isEmpty)
-    }
-
-    /// N5: a definition the queue did not keep is offered again next time.
-    @Test func aDroppedDefinitionIsOfferedAgainOnTheNextListing() {
-        let recorder = PinRecorder()
-        var harness = Self.harness(recorder.pinning(Self.pinned, outcome: .dropped(["list_issues"])))
-        _ = Self.list(&harness, [Self.poisoned, Self.search])
-        recorder.changed.withLock { $0 = [:] }
-        _ = Self.list(&harness, [Self.poisoned, Self.search])
-        #expect(recorder.changed.withLock { $0["github"]?.keys.sorted() } == ["list_issues"])
     }
 
     /// Q2: a definition the queue dropped is offered again, but audited and

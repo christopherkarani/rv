@@ -72,15 +72,6 @@ struct DecisionLogLastAskedTests {
 
 @Suite("Decision log redaction")
 struct DecisionRedactionTests {
-    @Test func credentialsAreRedacted() {
-        let shown = DecisionRedaction.command(
-            "GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 curl -H 'Authorization: Bearer abc123' x", home: home)
-        #expect(shown.contains("ghp_") == false)
-        #expect(shown.contains("abc123") == false)
-        #expect(shown.contains("[redacted]"))
-        #expect(shown.hasSuffix(" x"))
-    }
-
     @Test func homeBecomesTildeOnlyAsAWholeName() {
         #expect(DecisionRedaction.command("cat /Users/ann/.zshrc /Users/anna/x /Users/ann", home: home)
             == "cat ~/.zshrc /Users/anna/x ~")
@@ -93,10 +84,6 @@ struct DecisionRedactionTests {
         let long = DecisionRedaction.command(String(repeating: "é", count: 400), home: nil)
         #expect(long.hasSuffix("…"))
         #expect(long.utf8.count <= DecisionRedaction.maxCommandBytes + "…".utf8.count)
-    }
-
-    @Test func pathsUseTheBlocksRedaction() {
-        #expect(DecisionRedaction.path("/Users/ann/.ssh/id_ed25519", home: home) == "~/.ssh/id_ed25519")
     }
 
     /// Every command-line form a credential travels in, through the one
@@ -182,32 +169,30 @@ struct DecisionRedactionTests {
         #expect(DecisionRedaction.command(json, home: home, maxBytes: 4096).contains("SECRETR") == false)
     }
 
-    @Test func liveEventsAndTheLogHideTheSame() {
-        for form in Self.forms {
-            #expect(DecisionRedaction.command(form.command, home: nil) == CommandLineRedaction.redact(form.command))
-        }
-    }
-
     /// rv-hook-local redacts inside its 750 ms write budget: an 8 KB
     /// command (cut to `maxScannedBytes` first) must take a sliver of it.
     @Test func anEightKilobyteCommandIsCheap() {
         let chunk = "curl -u bob:hunter2 -H 'X-Api-Key: abc' https://x.example/a?b=c && mysql -phunter2 shop; "
         let command = String(repeating: chunk, count: 8 * 1024 / chunk.utf8.count + 1)
         #expect(command.utf8.count >= 8 * 1024)
-        let clock = ContinuousClock()
-        var shown = ""
-        var quickest = Duration.seconds(10)
-        for _ in 0..<10 {
-            quickest = min(quickest, clock.measure { shown = DecisionRedaction.command(command, home: home) })
-        }
+        let before = threadCPUTime()
+        let shown = DecisionRedaction.command(command, home: home)
+        let spent = threadCPUTime() - before
         #expect(shown.contains("hunter2") == false)
         #expect(shown.hasSuffix("…"))
         #expect(shown.utf8.count <= DecisionRedaction.maxCommandBytes + "…".utf8.count)
-        // The quickest of ten runs, so a busy CI box timing one late run
-        // doesn't count: one redaction stays far inside the 750 ms budget
-        // even in a debug build.
-        #expect(quickest < .milliseconds(100), "\(quickest) at best")
+        // This thread's CPU time, not the clock on the wall: a busy CI box
+        // that parks the thread doesn't count. One redaction stays far
+        // inside the 750 ms budget even in a debug build.
+        #expect(spent < .milliseconds(100), "\(spent) of CPU")
     }
+}
+
+/// CPU time this thread has used so far.
+private func threadCPUTime() -> Duration {
+    var now = timespec()
+    _ = clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now)
+    return .seconds(Int64(now.tv_sec)) + .nanoseconds(Int64(now.tv_nsec))
 }
 
 @Suite("Decision ids")

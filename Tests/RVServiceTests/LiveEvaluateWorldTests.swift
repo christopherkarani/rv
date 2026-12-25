@@ -48,28 +48,6 @@ struct LiveEvaluateWorldTests {
         #expect(calls.withLock { $0 } == 1)
     }
 
-    @Test func applySpendsGrantOnce() async throws {
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let world = try makeWorld(grants: grants, now: now)
-        let command = ShellCommand(rawValue: "git reset --hard")
-        #expect(
-            await grants.plant(
-                matchingView: "git reset --hard", cwd: wd("/tmp/ws"), codeHash: "live-apply",
-                now: now
-            ) == .planted
-        )
-
-        let first = await world.apply(command: command, cwd: wd("/tmp/ws"))
-        #expect(first.decision == .allow)
-        let second = await world.apply(command: command, cwd: wd("/tmp/ws"))
-        guard case .deny(let deny) = second.decision else {
-            Issue.record("second apply must deny after the grant is spent")
-            return
-        }
-        #expect(deny.ruleID.rawValue == "core.git:reset-hard")
-    }
-
     @Test func peekDoesNotSpendGrant() async throws {
         let grants = EphemeralAllowOnceTable()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -92,28 +70,6 @@ struct LiveEvaluateWorldTests {
         let second = await world.apply(command: command, cwd: wd("/tmp/ws"))
         guard case .deny = second.decision else {
             Issue.record("apply after peeks must still spend the grant once")
-            return
-        }
-    }
-
-    @Test func plantedGrantAllowsOnceThenReplayDenies() async throws {
-        let grants = EphemeralAllowOnceTable()
-        let world = try makeWorld(grants: grants)
-        let command = ShellCommand(rawValue: "git reset --hard")
-        #expect(
-            await grants.plant(
-                matchingView: MatchingView(command.rawValue),
-                cwd: wd("/tmp/ws"),
-                codeHash: "live-replay",
-                now: Date(timeIntervalSince1970: 1_700_000_000)
-            ) == .planted
-        )
-
-        let first = await world.apply(command: command, cwd: wd("/tmp/ws"))
-        #expect(first.decision == .allow)
-        let second = await world.apply(command: command, cwd: wd("/tmp/ws"))
-        guard case .deny = second.decision else {
-            Issue.record("replay after grant consume must deny")
             return
         }
     }

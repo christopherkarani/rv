@@ -115,30 +115,4 @@ struct ExplainPipelineTests {
             ]
         )
     }
-
-    @Test func denyWithMatchedStillShowsNoSafeStage() {
-        let rule = RuleID(pack: .coreGit, pattern: "reset-hard")
-        let safeRule = RuleID(pack: .coreFilesystem, pattern: "tmp-scratch")
-        let steps = explainSteps(
-            from: EvaluationResult(
-                outcome: .deny(
-                    Deny(ruleID: rule, reason: "blocked"),
-                    matched: RuleMatch(
-                        ruleID: rule,
-                        severity: .critical,
-                        reason: "blocked"
-                    )
-                )
-            )
-        )
-        #expect(
-            steps == [
-                .normalize,
-                .quickReject(.scanned),
-                .safe(.none),
-                .destructive(.rule(rule)),
-            ]
-        )
-        #expect(steps.contains { $0 == .safe(.rule(safeRule)) } == false)
-    }
 }

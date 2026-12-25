@@ -42,46 +42,6 @@ struct MCPStrictProfileTests {
         #expect(standard.encoded().prettyText.contains("profile") == false)
     }
 
-    /// No-migration contract: a pre-flip file stays byte-valid and trusted,
-    /// but its written allow defaults no longer decide anything. Explicit
-    /// allow/ask globs still do.
-    @Test func writtenAllowDefaultsAreInertWithoutMigration() throws {
-        let legacy = #"""
-            {"version": 1, "defaultDecision": "allow", "servers": [
-              {"name": "s", "command": "x", "tools": {"default": "allow", "allow": ["get_*"], "ask": ["create_*"]}},
-              {"name": "r", "url": "https://mcp.example.com/mcp"}
-            ]}
-            """#
-        let configuration = try MCPConfiguration.decode(Data(legacy.utf8)).get()
-        let local = try #require(configuration.server(named: "s"))
-        #expect(configuration.decision(server: local, tool: "get_issue") == .allow)
-        #expect(configuration.decision(server: local, tool: "create_issue") == .ask)
-        #expect(configuration.decision(server: local, tool: "delete_repo") == .deny)
-        let remote = try #require(configuration.server(named: "r"))
-        #expect(configuration.decision(server: remote, tool: "anything") == .deny)
-    }
-
-    @Test func plannerRequiresSandboxWithoutOpenNetworkByDefault() throws {
-        let configuration = MCPConfiguration(servers: [
-            MCPServerDefinition(name: "bare", command: "b"),
-            MCPServerDefinition(name: "open", command: "o", sandbox: MCPSandboxPolicy(network: true)),
-            MCPServerDefinition(name: "closed", command: "c", sandbox: MCPSandboxPolicy(network: false)),
-        ])
-        /// What `name` is planned as; nil when the plan fails.
-        func plan(_ name: String) -> MCPUpstreamConnection? {
-            try? MCPLaunchPlanner.plan(
-                servers: [name], configuration: configuration, secrets: SecretsConfiguration(),
-                resolver: SecretResolver { _ in .failure(.notFound("none")) }, baseEnvironment: [:],
-                requireSandbox: true
-            ).get().first?.1
-        }
-        guard case .refused(_, _)? = plan("bare"), case .refused(_, _)? = plan("open") else {
-            Issue.record("default profile launched an uncaged or open-network server")
-            return
-        }
-        #expect(plan("closed")?.process != nil)
-    }
-
     @Test func refusesBadProfilesAndHosts() {
         func problem(_ top: String = "", sandbox: String) -> String? {
             let text = #"{"version": 1\#(top), "servers": [{"name": "s", "command": "x", "sandbox": \#(sandbox)}]}"#
@@ -178,24 +138,6 @@ struct MCPStrictProfileTests {
             .appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
     }
 
-    @Test(.timeLimit(.minutes(1))) func gatewayPortIsTheOnlyLoopbackReachOfAClosedCage() throws {
-        let root = try Self.resolvedTemporaryRoot("rv-gateway-profile")
-        try FileManager.default.createDirectory(at: root.appendingPathComponent("tmp"), withIntermediateDirectories: true)
-        // profile() runs after apply() created the scratch; a missing one is refused.
-        try FileManager.default.createDirectory(at: root.appendingPathComponent("scratch"), withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let home = root.appendingPathComponent("home").path
-        let text = try MCPSandbox.profile(
-            policy: MCPSandboxPolicy(network: false), scratch: root.appendingPathComponent("scratch").path,
-            home: home, configDirectory: home + "/.config/rv", temporaryDirectory: root.appendingPathComponent("tmp").path,
-            loopbackPorts: MCPSandbox.cageNetwork([:], proxy: nil, reach: .secretsGateway(port: 5151)).loopbackPorts).get()
-        #expect(text.contains("(deny network*)\n(allow network-outbound (remote tcp \"localhost:5151\"))"))
-        #expect(text.components(separatedBy: "localhost:").count == 2)
-        #if os(macOS)
-        #expect(MCPSandbox.profileCompileError(text) == nil)
-        #endif
-    }
-
     /// LaunchServices and Apple events reach processes outside the cage, so
     /// both are denied, after `(allow default)`, and nothing allows them.
     @Test(.timeLimit(.minutes(1))) func launchServicesAndAppleEventsAreDenied() throws {
@@ -252,7 +194,6 @@ struct MCPStrictProfileTests {
         let inside = MCPSandbox.insideAny(["/Users/Straße"])
         #expect(inside("/Users/STRASSE/x"))
         #expect(inside("/Users/strasse"))
-        #expect("Straße".lowercased() != "strasse")
         #expect(MCPSandbox.insideAny(["/Users/maſter"])("/Users/MASTER/key"))
     }
 

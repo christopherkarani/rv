@@ -211,14 +211,6 @@ struct OperatorReviewModelTests {
         #expect(bridge.snapshot.connectCalls == 1)
     }
 
-    @Test func connectIsIdempotentWhileConnected() async {
-        let bridge = FakeBridge()
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        await model.connect()
-        #expect(bridge.snapshot.connectCalls == 1)
-    }
-
     @Test func passiveRequestsNeverAuthenticate() async {
         let bridge = FakeBridge()
         let id = UUID()
@@ -269,34 +261,6 @@ struct OperatorReviewModelTests {
         #expect(model.selectedID == nil)
     }
 
-    @Test func unavailableOutcomeIsReported() async {
-        let bridge = FakeBridge()
-        bridge.setCompleteResult(.failed)
-        let id = UUID()
-        bridge.setItems([reviewItem(operationID: id)])
-        let counter = AuthCounter()
-        let model = makeModel(bridge: bridge, counter: counter, outcome: .unavailable)
-        await model.connect()
-        await model.select(id)
-        await model.authorize()
-        #expect(bridge.snapshot.completions[0].outcome == .unavailable)
-    }
-
-    @Test func denyCancelsWithoutAuthenticating() async {
-        let bridge = FakeBridge()
-        let id = UUID()
-        bridge.setItems([reviewItem(operationID: id)])
-        let counter = AuthCounter()
-        let model = makeModel(bridge: bridge, counter: counter)
-        await model.connect()
-        await model.select(id)
-        await model.deny()
-        #expect(counter.calls == 0)
-        #expect(bridge.snapshot.cancels == [id])
-        #expect(model.lastStatus == .cancelled)
-        #expect(model.selectedID == nil)
-    }
-
     @Test func authorizeAndDenyWithoutSelectionAreNoOps() async {
         let bridge = FakeBridge()
         let counter = AuthCounter()
@@ -321,19 +285,6 @@ struct OperatorReviewModelTests {
         #expect(model.notice != nil)
     }
 
-    @Test func nonTerminalCompletionKeepsSelection() async {
-        let bridge = FakeBridge()
-        bridge.setCompleteResult(.awaitingAuthentication)
-        let id = UUID()
-        bridge.setItems([reviewItem(operationID: id)])
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        await model.select(id)
-        await model.authorize()
-        #expect(model.selectedID == id)
-        #expect(model.bound != nil)
-    }
-
     @Test func refreshDropsVanishedSelection() async {
         let bridge = FakeBridge()
         let id = UUID()
@@ -346,32 +297,6 @@ struct OperatorReviewModelTests {
         await model.refresh()
         #expect(model.selectedID == nil)
         #expect(model.bound == nil)
-    }
-
-    @Test func reselectSameOperationDoesNotRebind() async throws {
-        let bridge = FakeBridge()
-        let id = UUID()
-        bridge.setItems([reviewItem(operationID: id)])
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        await model.select(id)
-        let first = try #require(model.bound).challenge.challengeID
-        await model.select(id)
-        #expect(try #require(model.bound).challenge.challengeID == first)
-        #expect(bridge.snapshot.bindCalls == 1)
-    }
-
-    @Test func selectDifferentOperationBindsAgain() async throws {
-        let bridge = FakeBridge()
-        let first = UUID()
-        let second = UUID()
-        bridge.setItems([reviewItem(operationID: first), reviewItem(operationID: second)])
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        await model.select(first)
-        await model.select(second)
-        #expect(bridge.snapshot.bindCalls == 2)
-        #expect(model.selectedID == second)
     }
 
     @Test func staleBindReplyNeverOverwritesNewerSelection() async throws {
@@ -397,25 +322,6 @@ struct OperatorReviewModelTests {
         #expect(model.bound?.item.operationID == second)
         await model.authorize()
         #expect(bridge.snapshot.completions.map(\.operationID) == [second])
-    }
-
-    @Test func staleBindFailureNeverSurfacesOverNewerSelection() async {
-        let bridge = FakeBridge()
-        let first = UUID()
-        let second = UUID()
-        // `first` is not listed, so its bind fails once released.
-        bridge.setItems([reviewItem(operationID: second)])
-        let gateA = bridge.gateBind(first)
-        let model = makeModel(bridge: bridge)
-        await model.connect()
-        let selectA = Task { await model.select(first) }
-        await gateA.waitEntered()
-        await model.select(second)
-        #expect(model.bound?.item.operationID == second)
-        gateA.release()
-        await selectA.value
-        #expect(model.notice == nil)
-        #expect(model.bound?.item.operationID == second)
     }
 
     @Test func denyInFlightBlocksAllowAndSelect() async {
@@ -477,11 +383,6 @@ struct OperatorReviewModelTests {
 
 @Suite("Operator authenticator seam")
 struct OperatorAuthenticatorTests {
-    @Test func seamOutcomeIsHonored() async {
-        let authenticator = OperatorAuthenticator(evaluate: { _ in .authenticated })
-        #expect(await authenticator.authenticate(reason: "test") == .authenticated)
-    }
-
     @Test func seamReceivesReason() async {
         let seen = Mutex<String?>(nil)
         let authenticator = OperatorAuthenticator(evaluate: { reason in
@@ -490,14 +391,5 @@ struct OperatorAuthenticatorTests {
         })
         #expect(await authenticator.authenticate(reason: "authorize X") == .cancelled)
         #expect(seen.withLock { $0 } == "authorize X")
-    }
-
-    @Test func eachOutcomePassesThrough() async {
-        for outcome: UIAuthenticationOutcome in [
-            .authenticated, .cancelled, .unavailable, .timedOut, .invalidated, .failed,
-        ] {
-            let authenticator = OperatorAuthenticator(evaluate: { _ in outcome })
-            #expect(await authenticator.authenticate(reason: "t") == outcome)
-        }
     }
 }

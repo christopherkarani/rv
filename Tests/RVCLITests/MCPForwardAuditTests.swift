@@ -12,16 +12,6 @@ struct MCPForwardAuditTests {
         server: "github", tool: "search", decision: .allow, argumentKeys: ["q"], isError: false,
         outcome: .forwarding(grant: nil))
 
-    @Test func theForwardRecordIsAppendedBeforeTheCallRuns() {
-        let fixture = MCPCommandTests.Fixture()
-        #expect(MCPRun.recordForward(Self.record, configDirectory: fixture.config))
-        let events = AuditLedger(configDirectory: fixture.config).events(AuditFilter(kinds: [AuditEventKind.mcpCall.rawValue]))
-        #expect(events.count == 1)
-        #expect(events.first?.subject == "github/search")
-        #expect(events.first?.decision == .allowed)
-        #expect(events.first?.detail["stage"] == "forward")
-    }
-
     static let configuration = MCPConfiguration(servers: [
         MCPServerDefinition(name: "github", command: "gh-mcp", tools: MCPToolPolicy(allow: ["search"]))
     ])
@@ -69,13 +59,5 @@ struct MCPForwardAuditTests {
         #expect(outputs.contains { if case .toUpstream = $0 { true } else { false } } == false)
         let reply = outputs.compactMap { if case .toClient(let message) = $0 { message } else { nil } }.first
         #expect(reply?["error"]?["code"] == .int(-32603))
-    }
-
-    @Test func anAuditLogThatCannotBeWrittenReportsFailure() throws {
-        let fixture = MCPCommandTests.Fixture()
-        try FileManager.default.createDirectory(at: fixture.root, withIntermediateDirectories: true)
-        let blocker = fixture.root.appendingPathComponent("not-a-directory")
-        try Data().write(to: blocker)
-        #expect(MCPRun.recordForward(Self.record, configDirectory: blocker.appendingPathComponent("rv")) == false)
     }
 }

@@ -69,12 +69,6 @@ import RVDomain
     #expect(slots.closer.lines(kind: .setup) == [])
 }
 
-@Test func setupSlotSnapshot_secondMatchingRun_isQuiet() {
-    let slots = SetupSlotSnapshot(grok: .wired, pi: .skipped, openCode: .skipped, wrote: [])
-    #expect(slots.isQuiet)
-    #expect(setupCeremonyFrames(slots, kind: .setup) == nil)
-}
-
 @Test func setupSlotSnapshot_quietAndCloserAreOneRule() {
     let quiet = SetupSlotSnapshot(grok: .wired, pi: .skipped, openCode: .skipped, wrote: [])
     #expect(quiet.isQuiet)

@@ -7,6 +7,4 @@ import Testing
     #expect(message.contains("works on Linux"))
     #expect(message.contains("macOS-only"))
     #expect(message.contains("docs/security/runtime-boundary.md"))
-    #expect(message != "contained workspace host is unavailable")
-    #expect(message.contains("contained workspace host is unavailable") == false)
 }

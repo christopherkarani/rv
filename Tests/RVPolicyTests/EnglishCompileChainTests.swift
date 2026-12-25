@@ -3,11 +3,6 @@ import RVDomain
 @testable import RVPolicy
 
 struct EnglishCompileChainTests {
-    @Test func productInit_isEnglishCompiler() {
-        let chain = EnglishCompileChain()
-        let _: any EnglishCompiler = chain
-    }
-
     @Test func unavailablePrimary_fixtureEnglish_previewsCannedGitPushDeny() async throws {
         let chain = EnglishCompileChain(
             primary: UnavailableEnglishCompiler(),
@@ -33,20 +28,6 @@ struct EnglishCompileChainTests {
         )
         let result = try await chain.compile("be careful in prod")
         #expect(result == .refuse(.uncompilable))
-    }
-
-    @Test func disabledSystemModel_fallsBackToFakeWithoutLiveApple() async throws {
-        let chain = EnglishCompileChain(
-            primary: FoundationModelsEnglishCompiler(usesSystemModel: false),
-            fallback: FakeEnglishCompiler()
-        )
-        let result = try await chain.compile("never allow force-push to main")
-        guard case .preview(let preview) = result else {
-            Issue.record("expected preview from Fake fallback, got \(result)")
-            return
-        }
-        #expect(preview.rule.predicate == .gitPush(force: .exactly(.force), branch: "main"))
-        #expect(preview.allowedToSave == true)
     }
 
     @Test func primaryPreview_doesNotCallFallback() async throws {

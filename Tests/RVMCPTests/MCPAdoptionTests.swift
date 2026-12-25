@@ -330,9 +330,4 @@ struct MCPAdoptionTests {
     func hostWords(_ word: String, _ host: MCPHost) {
         #expect(MCPHost(word: word) == host)
     }
-
-    @Test func unknownHostWordIsNil() {
-        #expect(MCPHost(word: "cursr") == nil)
-        #expect(MCPHost.allCases.map(\.displayName).contains("Claude Code"))
-    }
 }

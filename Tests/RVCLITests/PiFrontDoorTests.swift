@@ -30,12 +30,6 @@ struct PiFrontDoorTests {
         #expect(CommandVocabulary.Command(rawValue: "pi") == .pi)
     }
 
-    @Test func aPiBoxInTheVMRunsTheImagesPi() {
-        let launch = BoxAgentFrontDoor.vmLaunch(wall: .linux, executable: "/usr/bin/env", arguments: ["pi", "--offline"])
-        #expect(launch.executable == "/usr/local/bin/pi")
-        #expect(launch.arguments == ["--offline"])
-    }
-
     // MARK: Keys
 
     static let routes = LoginPiSignIn.routes()

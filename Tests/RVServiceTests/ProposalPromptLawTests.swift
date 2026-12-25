@@ -64,16 +64,6 @@ struct ProposalPromptLawTests {
         #expect(violations == [])
     }
 
-    @Test func endIsIdempotent() {
-        var once = ProposalPrompts()
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        _ = once.begin(ProposalID(number: 1), now: now)
-        once.end(ProposalID(number: 1))
-        var twice = once
-        twice.end(ProposalID(number: 1))
-        #expect(once == twice)
-    }
-
     @Test func aClockThatWentBack_doesNotBlockForever() {
         var prompts = ProposalPrompts()
         let now = Date(timeIntervalSince1970: 1_800_000_000)

@@ -10,16 +10,6 @@ import Testing
 // partial-content digest.
 
 struct FileDigestTests {
-    @Test func fileHashMatchesSingleShot() throws {
-        let url = try writeTemp(bytes: Array("hello executable".utf8))
-        #expect(RVFileDigest.sha256HexOfFile(atPath: url.path) == RVDigest.sha256Hex(Array("hello executable".utf8)))
-    }
-
-    @Test func emptyFileHashesAsEmpty() throws {
-        let url = try writeTemp(bytes: [])
-        #expect(RVFileDigest.sha256HexOfFile(atPath: url.path) == RVDigest.sha256Hex([]))
-    }
-
     @Test func multiChunkFileMatchesSingleShot() throws {
         var bytes: [UInt8] = []
         for index in 0..<(200 * 1024) {

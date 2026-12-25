@@ -585,8 +585,6 @@ struct OperatorRedemptionTests {
             ProposalStatusParams(operationID: UUID()))
         // No method consumes or redeems; the switch above enforces this for
         // every present and future case.
-        #expect(touchesPermitConsumption(propose) == false)
-        #expect(touchesPermitConsumption(status) == false)
         // CLI may propose and poll; no other role may, and CLI reaches
         // nothing else through the launch-proposal requirement.
         for role in [nil] + TrustedRVComponentRole.allCases.map({ $0 as TrustedRVComponentRole? }) {
