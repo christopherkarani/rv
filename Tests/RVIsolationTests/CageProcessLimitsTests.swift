@@ -478,13 +478,22 @@ private struct LimitsWorkspace {
 }
 
 /// Spawns `argv` as this process's own child, so the test (not Foundation)
-/// decides when it is reaped.
+/// decides when it is reaped. SIGINT starts at its default: another test's
+/// `rv run` ignores it for this whole process, and a child inherits that.
 private func limitsSpawn(_ argv: [String]) throws -> pid_t {
     var pid: pid_t = 0
+    var attributes: posix_spawnattr_t?
+    try #require(posix_spawnattr_init(&attributes) == 0)
+    defer { posix_spawnattr_destroy(&attributes) }
+    var defaulted = sigset_t()
+    sigemptyset(&defaulted)
+    sigaddset(&defaulted, SIGINT)
+    try #require(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSIGDEF)) == 0)
+    try #require(posix_spawnattr_setsigdefault(&attributes, &defaulted) == 0)
     let pointers = argv.map { strdup($0) } + [nil]
     defer { pointers.forEach { free($0) } }
     let spawned = pointers.withUnsafeBufferPointer { buffer in
-        posix_spawn(&pid, argv[0], nil, nil, UnsafeMutablePointer(mutating: buffer.baseAddress), environ)
+        posix_spawn(&pid, argv[0], nil, &attributes, UnsafeMutablePointer(mutating: buffer.baseAddress), environ)
     }
     try #require(spawned == 0 && pid > 1)
     return pid
