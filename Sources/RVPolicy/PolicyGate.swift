@@ -48,7 +48,9 @@ public enum PolicyGate {
             // Miss policy: never allow because evaluation did not finish.
             return PolicyDecision(result: result, override: .none)
         case .deny(let deny):
-            if rebaseInProgress, RebaseRecovery.isEligible(result: result) {
+            if rebaseInProgress,
+                RebaseRecovery.isEligible(
+                    result: result, maskedSegments: maskedSegments, invocationPrefix: invocationPrefix) {
                 return allowDecision(result, override: .rebaseRecovery)
             }
             if RulePinning.blocksAllowOverride(result) {
