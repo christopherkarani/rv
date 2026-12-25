@@ -19,7 +19,7 @@ use rv_core::{Host, Paths, Result};
 
 pub use boxed::install_in_box;
 use keep::Kept;
-pub use off::{leaves_out_opencode_plugin, turns_codex_hooks_off};
+pub use off::{commands_in_settings, leaves_out_opencode_plugin, turns_codex_hooks_off};
 use parts::{Part, State};
 pub use prove::{is_proof, prove};
 

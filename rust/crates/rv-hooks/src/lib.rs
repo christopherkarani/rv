@@ -10,6 +10,8 @@ pub mod card;
 mod hosts;
 pub mod wiring;
 
+use std::path::Path;
+
 use rv_core::{Host, Stop, ToolCall};
 
 /// What the hook process prints and how it ends.
@@ -31,6 +33,10 @@ pub struct Reply {
 pub enum Request {
     /// A call to judge.
     Call(ToolCall),
+    /// Something changed the agent's settings for a project, and it asks
+    /// whether it may take them up while it runs. The call names the file as
+    /// one that is written; the caller reads it.
+    Settings(ToolCall),
     /// An event rv has nothing to say about, such as a session starting.
     NotForUs,
     /// Bytes this codec does not understand. The call is stopped with a card
@@ -53,6 +59,9 @@ pub trait Codec: Sync {
     /// The answer that stops a call. `person` is the first name on this
     /// computer's account, or `None`.
     fn stop(&self, stop: &Stop, person: Option<&str>) -> Reply;
+
+    /// The answer that keeps changed settings out of a running session.
+    fn keep_out(&self, stop: &Stop, file: &Path) -> Reply;
 }
 
 /// The codec for an agent.

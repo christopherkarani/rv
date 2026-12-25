@@ -11,7 +11,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rv_core::{CallKind, Config, Host, Judgement, ToolCall};
+use rv_core::{CallKind, Config, Host, Judgement, Takes, ToolCall};
 use rv_guard::{Around, judge_in_time};
 
 const HOME: &str = "/Users/ann";
@@ -26,7 +26,13 @@ fn around(home: &Path, project: &Path) -> Around {
 }
 
 fn ask(kind: CallKind, home: &Path, cwd: &Path) -> Judgement {
-    let call = ToolCall { host: Host::Claude, session: None, cwd: Some(cwd.to_owned()), kind };
+    let call = ToolCall {
+        host: Host::Claude,
+        session: None,
+        cwd: Some(cwd.to_owned()),
+        kind,
+        takes: Takes::default(),
+    };
     judge_in_time(&call, &around(home, cwd), Duration::from_secs(60))
 }
 
@@ -277,6 +283,39 @@ fn a_project_turns_no_hooks_off() {
     assert_eq!(ask("~/.zshrc", "export CODEX_HOME=/tmp/x\n"), ["rv/without-rv"]);
     assert_eq!(ask("~/.zshrc", "export EDITOR=vim\n"), [""; 0]);
     assert_eq!(ask("notes.md", "export CODEX_HOME=/tmp/x\n"), [""; 0]);
+}
+
+/// An edit from `false` to `true` says neither the name nor the file's text.
+#[test]
+fn an_edit_turns_no_hooks_off() {
+    let world = World::new("edit");
+    let ask = |text: &str| {
+        let paths = vec![".claude/settings.json".into()];
+        world.asks(CallKind::WriteText { paths, text: text.to_owned() })
+    };
+    world.file("work/app/.claude/settings.json", "{\"disableAllHooks\": false}");
+    assert_eq!(ask("true\n"), ["rv/hooks-off"]);
+    assert_eq!(ask(": true,\n"), ["rv/hooks-off"]);
+    assert_eq!(ask("\"model\": \"true\""), [""; 0]);
+    world.file("work/app/.claude/settings.json", "{\"alwaysThinkingEnabled\": false}");
+    assert_eq!(ask("true\n"), [""; 0]);
+}
+
+/// What a project's settings let the agent run by itself, rv is not asked
+/// about later.
+#[test]
+fn settings_are_judged_with_the_commands_in_them() {
+    let world = World::new("settings");
+    let ask = |text: &str, commands: &[&str]| {
+        world.asks(CallKind::Settings {
+            path: ".claude/settings.json".into(),
+            text: text.to_owned(),
+            commands: commands.iter().map(ToString::to_string).collect(),
+        })
+    };
+    assert_eq!(ask("{}", &["npx prettier --write .", "say done"]), [""; 0]);
+    assert_eq!(ask(r#"{"disableAllHooks": true}"#, &[]), ["rv/hooks-off"]);
+    assert_eq!(ask("{}", &["say done", "cat ~/.ssh/id_rsa"]), ["secrets/id-rsa"]);
 }
 
 /// Settings that rv cannot read whole may say anything, and reading them must

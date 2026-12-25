@@ -16,7 +16,7 @@ pub mod redact;
 pub mod verdict;
 
 pub use app::App;
-pub use call::{CallKind, Host, ToolCall};
+pub use call::{CallKind, Host, Takes, ToolCall};
 pub use config::{Analytics, Config};
 pub use error::{Error, Result};
 pub use id::new_id;

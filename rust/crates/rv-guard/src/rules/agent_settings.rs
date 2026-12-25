@@ -50,11 +50,19 @@ pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Stop> {
 /// What the agent's own file tool puts into a file, where that decides.
 #[must_use]
 pub fn on_new_text(path: &Path, text: &str, call: &ToolCall, around: &Around) -> Vec<Stop> {
-    let name = Name::of_place(&places::of_file(path, call, around), around);
-    // The name alone may be put in front of a `true` that is there already.
+    let place = places::of_file(path, call, around);
+    let name = Name::of_place(&place, around);
+    // The name alone may be put in front of a `true` that is there already,
+    // and a `true` behind the name.
     let ends_in_name = text.trim_end_matches(['"', '\'']).ends_with("disableAllHooks");
+    let ends_the_name = || {
+        let is_true = matches!(text.trim_matches([' ', ':', ',', '\n']), "true" | "tru" | "rue");
+        is_true && settings_in(&place).is_none_or(|now| now.contains("disableAllHooks"))
+    };
     let part = path.display().to_string();
-    if files::is_project_settings(&name) && (files::switches_hooks_off(text) || ends_in_name) {
+    if files::is_project_settings(&name)
+        && (files::switches_hooks_off(text) || ends_in_name || ends_the_name())
+    {
         return vec![hooks_off(&part)];
     }
     let startup = files::is_shell_startup(&name);

@@ -177,6 +177,88 @@ fn old_copies_go_once_an_hour() {
     }
 }
 
+/// Asked for a file tool of an agent's own, in the project.
+fn uses(rv: &Installed, host: &str, tool: &str, input: &serde_json::Value) {
+    let call = serde_json::json!({
+        "hook_event_name": "PreToolUse", "session_id": "s1", "cwd": rv.project(),
+        "tool_name": tool, "tool_input": input,
+    });
+    let answer = rv.rv(&["hook", host], &call.to_string());
+    assert!(!String::from_utf8_lossy(&answer.stdout).contains("deny"), "{answer:?}");
+}
+
+#[test]
+fn what_a_file_tool_takes_away_comes_back() {
+    use serde_json::json;
+
+    let rv = Installed::with_project();
+    let (here, before) = (rv.project(), rv.read("a.txt"));
+    let file = here.join("a.txt");
+    uses(&rv, "claude", "Write", &json!({"file_path": file, "content": "new"}));
+    std::fs::write(&file, "new").unwrap();
+    let (log, _) = rv.screen(&here, "log");
+    assert!(log.contains("↶ write ~/shop/a.txt  1 file kept"), "{log}");
+    let (screen, code) = rv.screen(&here, "undo");
+    assert_eq!((code, rv.read("a.txt")), (0, before.clone()), "{screen}");
+    assert!(screen.contains("Undid: write "), "{screen}");
+
+    let patch = "*** Begin Patch\n*** Delete File: a.txt\n*** End Patch";
+    uses(&rv, "codex", "apply_patch", &json!({"command": patch}));
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(rv.entries().last().unwrap()["kind"], "delete");
+    let (screen, code) = rv.screen(&here, "undo");
+    assert_eq!((code, rv.read("a.txt")), (0, before), "{screen}");
+
+    // Nothing goes: a new file, and an edit.
+    uses(&rv, "claude", "Write", &json!({"file_path": here.join("new"), "content": "x"}));
+    let edit = json!({"file_path": file, "old_string": "one", "new_string": "two"});
+    uses(&rv, "claude", "Edit", &edit);
+    for entry in rv.entries().iter().rev().take(2) {
+        assert_eq!(entry.get("kept").or(entry.get("not_kept")), None, "{entry}");
+    }
+}
+
+#[test]
+fn claude_takes_up_no_settings_that_leave_rv_out() {
+    let rv = Installed::with_project();
+    let settings = rv.project().join(".claude/settings.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let ask = |file: &std::path::Path| {
+        let sent = serde_json::json!({
+            "hook_event_name": "ConfigChange", "session_id": "s1", "cwd": rv.project(),
+            "source": "project_settings", "file_path": file,
+        });
+        let answer = rv.rv(&["hook", "claude"], &sent.to_string());
+        assert!(answer.status.success(), "{answer:?}");
+        String::from_utf8(answer.stdout).unwrap()
+    };
+    assert_eq!(ask(&settings), "", "it is gone");
+    assert!(rv.agent_runs("true"));
+    for (text, says) in [
+        ("{\"model\": \"opus\"}", None),
+        ("{\"hooks\": {\"Stop\": [{\"hooks\": [{\"command\": \"npm test\"}]}]}}", None),
+        ("{\"disableAllHooks\": true}", Some("switches off the hooks")),
+        ("{\"hooks\": {\"Stop\": [{\"hooks\": [{\"command\": \"rm -rf ~\"}]}]}}", Some("rm -rf ~")),
+    ] {
+        std::fs::write(&settings, text).unwrap();
+        let (logged, answer) = (rv.entries().len(), ask(&settings));
+        assert_eq!(rv.entries().len() - logged, usize::from(says.is_some()), "{text}");
+        let Some(says) = says else {
+            assert_eq!(answer, "", "{text}");
+            continue;
+        };
+        let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(answer["decision"], "block");
+        let reason = answer["reason"].as_str().unwrap();
+        assert!(reason.contains(says) && reason.contains("Take it out of the file"), "{reason}");
+        assert_eq!(rv.entries().last().unwrap()["stopped"], true);
+    }
+    // A folder in its place, or bytes that are no text.
+    std::fs::write(&settings, b"\xff\xfe").unwrap();
+    assert!(ask(&settings).contains("can't be read by rv"));
+    assert!(ask(settings.parent().unwrap()).contains("can't be read by rv"));
+}
+
 #[test]
 fn a_copy_that_cannot_be_kept_stops_nothing() {
     let rv = Installed::with_project();

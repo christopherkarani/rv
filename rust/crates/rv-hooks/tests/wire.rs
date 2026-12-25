@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use rv_core::{CallKind, Host, RuleId, Stop, ToolCall};
+use rv_core::{CallKind, Host, RuleId, Stop, Takes, ToolCall};
 use rv_hooks::{Request, codec};
 use serde_json::{Value, json};
 
@@ -157,6 +157,55 @@ fn todays_names() {
     assert_eq!(kind(Host::Openclaw, &exec), shell("export A='b c'; ls"));
     let script = json!({"toolName": "exec", "toolKind": "code_mode_exec", "params": {"code": "1"}});
     assert_eq!(kind(Host::Openclaw, &script), CallKind::Other("exec".to_owned()));
+}
+
+/// What `rv undo` keeps for an agent's own file tools. An edit shows what it
+/// changes, and the agent can take it back.
+#[test]
+fn files_that_go_as_a_whole() {
+    let takes = |host: Host, tool: &str, input: Value| {
+        call(host, &json!({"tool_name": tool, "tool_input": input, "cwd": "/w"})).takes
+    };
+    let of = |deleted: &[&str], replaced: &[&str]| Takes {
+        deleted: deleted.iter().map(PathBuf::from).collect(),
+        replaced: replaced.iter().map(PathBuf::from).collect(),
+    };
+    let write = json!({"file_path": "/w/a", "content": "x"});
+    assert_eq!(takes(Host::Claude, "Write", write), of(&[], &["/w/a"]));
+    let edit = json!({"file_path": "/w/a", "old_string": "x", "new_string": ""});
+    assert_eq!(takes(Host::Claude, "Edit", edit), Takes::default());
+    assert_eq!(takes(Host::Cursor, "Delete", json!({"path": "/w/a"})), of(&["/w/a"], &[]));
+    assert_eq!(takes(Host::Claude, "Read", json!({"file_path": "/w/a"})), Takes::default());
+    let patch = "*** Begin Patch\n*** Update File: a\n*** Move to: b\n@@\n-x\n+y\n\
+                 *** Update File: c\n@@\n-x\n+y\n*** Delete File: d\n*** Add File: e\n+z\n";
+    let patch = json!({"command": patch});
+    assert_eq!(takes(Host::Codex, "apply_patch", patch), of(&["a", "d"], &["b", "e"]));
+}
+
+/// Claude asks before it takes up a project's changed settings.
+#[test]
+fn changed_settings() {
+    let read = |source: &str, file: Option<&str>| {
+        let sent = json!({
+            "session_id": "s1", "cwd": "/w", "hook_event_name": "ConfigChange",
+            "source": source, "file_path": file,
+        });
+        codec(Host::Claude).read(sent.to_string().as_bytes())
+    };
+    let file = |request: Request| match request {
+        Request::Settings(ToolCall { cwd, kind: CallKind::Write(files), .. }) => {
+            assert_eq!(cwd, Some("/w".into()));
+            files
+        }
+        other => panic!("{other:?}"),
+    };
+    let project = "/w/.claude/settings.json";
+    assert_eq!(file(read("project_settings", Some(project))), [PathBuf::from(project)]);
+    let usual = PathBuf::from(".claude/settings.local.json");
+    assert_eq!(file(read("local_settings", None)), [usual]);
+    for source in ["user_settings", "policy_settings", "skills"] {
+        assert_eq!(read(source, Some("/x")), Request::NotForUs);
+    }
 }
 
 /// A search that prints lines is the `rg` that prints them. One that lists

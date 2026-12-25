@@ -10,7 +10,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use rv_core::{CallKind, Config, Host, Judgement, ToolCall};
+use rv_core::{CallKind, Config, Host, Judgement, Takes, ToolCall};
 use rv_guard::{Around, judge};
 
 /// A home with one project in it, on disk, outside the temporary folders.
@@ -55,6 +55,7 @@ impl Place {
             session: None,
             cwd: cwd.map(Path::to_owned),
             kind: CallKind::Shell(command.to_owned()),
+            takes: Takes::default(),
         };
         judge(&call, &around)
     }

@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use rv_core::{CallKind, Config, Host, Judgement, ToolCall};
+use rv_core::{CallKind, Config, Host, Judgement, Takes, ToolCall};
 use rv_guard::{Around, judge};
 use rv_packs::PACKS;
 
@@ -20,6 +20,7 @@ pub(crate) fn call(command: &str) -> ToolCall {
         session: None,
         cwd: Some(PathBuf::from("/Users/ann/work/app")),
         kind: CallKind::Shell(command.to_owned()),
+        takes: Takes::default(),
     }
 }
 

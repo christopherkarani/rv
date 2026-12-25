@@ -78,6 +78,27 @@ pub struct ToolCall {
     pub cwd: Option<PathBuf>,
     /// What it asked for.
     pub kind: CallKind,
+    /// The files that the host's own tool takes away. The guard judges
+    /// [`ToolCall::kind`]; this is for `rv undo`.
+    pub takes: Takes,
+}
+
+/// Files that are gone, as they were, once a file tool is done. What an edit
+/// changes inside a file is not here: the host shows it, and can take it back.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Takes {
+    /// Deleted, or given another name.
+    pub deleted: Vec<PathBuf>,
+    /// Written anew as a whole, when they are there already.
+    pub replaced: Vec<PathBuf>,
+}
+
+impl Takes {
+    /// Whether nothing goes.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.deleted.is_empty() && self.replaced.is_empty()
+    }
 }
 
 /// What a tool call does, reduced to what the guard judges.
@@ -98,6 +119,16 @@ pub enum CallKind {
         paths: Vec<PathBuf>,
         /// Every piece of text the call would write.
         text: String,
+    },
+    /// The host's settings for a project, which something has just changed. The
+    /// host asks whether it may take them up while it runs.
+    Settings {
+        /// The file.
+        path: PathBuf,
+        /// What is in it now.
+        text: String,
+        /// The commands in it that the host would run by itself.
+        commands: Vec<String>,
     },
     /// Anything rv has no opinion on. It runs and is not logged.
     Other(String),

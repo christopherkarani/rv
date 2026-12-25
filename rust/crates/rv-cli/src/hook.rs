@@ -6,7 +6,9 @@
 //! an hour, after the answer, old copies are thrown away.
 
 use std::ffi::OsStr;
-use std::io::{Read as _, Write as _};
+use std::fs::File;
+use std::io::{ErrorKind, Read as _, Write as _};
+use std::iter;
 use std::os::unix::process::CommandExt as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -15,11 +17,11 @@ use std::time::{Duration, Instant, SystemTime};
 
 use jiff::Timestamp;
 use rv_core::{CallKind, Config, Host, Judgement, Paths, Stop, ToolCall, Verdict};
-use rv_guard::{Around, DEADLINE, judge_in_time};
-use rv_hooks::wiring::is_proof;
-use rv_hooks::{Codec, Reply, Request, codec};
+use rv_guard::{Around, DEADLINE, judge_in_time, places};
+use rv_hooks::wiring::{commands_in_settings, is_proof};
+use rv_hooks::{Reply, Request, codec};
 use rv_log::{Entry, Event, Log, NotKept, new_id};
-use rv_undo::{Budget, Folders, Keeper, losses};
+use rv_undo::{Budget, Folders, Keeper, Loss, Losses, losses};
 
 use crate::analytics;
 
@@ -62,7 +64,14 @@ pub(crate) fn answer(host: Option<&OsStr>) -> ExitCode {
     let reply = match request {
         Request::NotForUs => codec.run(),
         Request::Unreadable => codec.stop(&unreadable(), None),
-        Request::Call(call) => judged(codec, &call),
+        Request::Call(call) => match judged(&call) {
+            Some(stop) => codec.stop(&stop, None),
+            None => codec.run(),
+        },
+        Request::Settings(call) => match changed(call) {
+            Some((stop, file)) => codec.keep_out(&stop, &file),
+            None => codec.run(),
+        },
     };
     let code = send(&reply);
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -97,9 +106,38 @@ pub(crate) fn beside(word: &str, paths: &Paths) {
     let _ = rv.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
 }
 
-fn judged(codec: &dyn Codec, call: &ToolCall) -> Reply {
+/// Whether a running agent may take up its settings as they are now, however
+/// they got there: a copied file shows its text to no other rule. Gives the
+/// stop and the file.
+fn changed(mut call: ToolCall) -> Option<(Box<Stop>, PathBuf)> {
+    let CallKind::Write(files) = &call.kind else { return None };
+    let around = around(&call, Paths::installed().ok().as_ref());
+    let path = places::of_file(files.first()?, &call, &around);
+    let mut text = String::new();
+    match File::open(&path) {
+        // Nothing is left to take up.
+        Err(error) if error.kind() == ErrorKind::NotFound => return None,
+        Ok(file) if file.metadata().is_ok_and(|it| it.is_file() && it.len() <= MOST_INPUT) => {
+            if file.take(MOST_INPUT).read_to_string(&mut text).is_err() {
+                return Some((no_text(), path));
+            }
+        }
+        _ => return Some((no_text(), path)),
+    }
+    let commands = commands_in_settings(&text);
+    call.kind = CallKind::Settings { path: path.clone(), text, commands };
+    judged(&call).map(|stop| (stop, path))
+}
+
+fn no_text() -> Box<Stop> {
+    Box::new(Stop { reason: "can't be read by rv".to_owned(), instead: None, ..unreadable() })
+}
+
+/// The stop for a call, or `None` when it runs. What there is to log and to
+/// keep is in place by then.
+fn judged(call: &ToolCall) -> Option<Box<Stop>> {
     if matches!(call.kind, CallKind::Other(_)) {
-        return codec.run();
+        return None;
     }
     // Without its folder rv still guards: every pack that is always on, for a
     // home folder taken from the binary's own place.
@@ -113,9 +151,9 @@ fn judged(codec: &dyn Codec, call: &ToolCall) -> Reply {
         // answer: without one, the agent runs the command.
         let _ = catch_unwind(AssertUnwindSafe(|| record(call, &judgement, micros, paths)));
     }
-    match &judgement.verdict {
-        Verdict::Run => codec.run(),
-        Verdict::Stop(stop) => codec.stop(stop, None),
+    match judgement.verdict {
+        Verdict::Run => None,
+        Verdict::Stop(stop) => Some(stop),
     }
 }
 
@@ -144,12 +182,20 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) {
         CallKind::Read(path) => ("read", shown(&path.display().to_string())),
         CallKind::Write(paths) | CallKind::WriteText { paths, .. } => {
             let all: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
-            ("write", shown(&all.join(" ")))
+            let deletes = call.takes.replaced.is_empty() && *paths == call.takes.deleted;
+            (if deletes { "delete" } else { "write" }, shown(&all.join(" ")))
         }
-        CallKind::Other(_) => return,
+        // What wrote it stands in the log already.
+        CallKind::Settings { path, .. } if judgement.stops() => {
+            ("write", shown(&path.display().to_string()))
+        }
+        CallKind::Settings { .. } | CallKind::Other(_) => return,
     };
     let ((kept, not_kept), stop) = match &judgement.verdict {
-        Verdict::Run => (keep(call, &id, &what, paths), None),
+        Verdict::Run => {
+            let named = if kind == "shell" { what.clone() } else { format!("{kind} {what}") };
+            (keep(call, &id, &named, paths), None)
+        }
         Verdict::Stop(stop) => ((None, None), Some(stop.clone())),
     };
     let entry = Entry {
@@ -187,7 +233,7 @@ fn shown(text: &str) -> String {
     format!("{} … and {more} KB more", rv_core::redact::command(start))
 }
 
-/// Keeps a copy of what the command takes away. Its id is the log line's.
+/// Keeps a copy of what the call takes away. Its id is the log line's.
 /// Without one, why there is none when it deletes something, so that nobody
 /// counts on `rv undo` for it.
 fn keep(
@@ -196,14 +242,27 @@ fn keep(
     shown: &str,
     paths: &Paths,
 ) -> (Option<String>, Option<NotKept>) {
-    let CallKind::Shell(text) = &call.kind else { return (None, None) };
-    // Without a folder no relative name can be told.
-    let Some(start) = call.cwd.as_deref() else { return (None, None) };
-    let reading = rv_guard::read(text);
-    let project = project(start);
-    let known = Folders { start, home: paths.home(), project: project.as_deref() };
-    let losses = losses(&reading, &known);
-    let keeper = Keeper::at(paths.undo()).with_home(paths.home()).started_in(start);
+    let mut keeper = Keeper::at(paths.undo()).with_home(paths.home());
+    if let Some(start) = &call.cwd {
+        keeper = keeper.started_in(start);
+    }
+    let losses = match (&call.kind, call.cwd.as_deref()) {
+        (CallKind::Shell(text), Some(start)) => {
+            let project = project(start);
+            let known = Folders { start, home: paths.home(), project: project.as_deref() };
+            losses(&rv_guard::read(text), &known)
+        }
+        (CallKind::Write(_) | CallKind::WriteText { .. }, _) if !call.takes.is_empty() => {
+            let around = around(call, Some(paths));
+            let place = |path: &PathBuf| places::of_file(path, call, &around);
+            let gone = Loss::Exactly(call.takes.deleted.iter().map(place).collect());
+            let written = call.takes.replaced.iter().map(place);
+            let written = written.map(|at| Loss::Onto { at, from: Vec::new(), moves: false });
+            Losses::from(iter::once(gone).chain(written).collect::<Vec<_>>())
+        }
+        // Without a folder no relative name can be told.
+        _ => return (None, None),
+    };
     match keeper.keep(id, call.host, shown, &losses, Budget::default()) {
         // The copy itself says what else had no name.
         Ok(Some(copy)) => (Some(copy.id), None),

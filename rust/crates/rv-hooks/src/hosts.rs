@@ -7,6 +7,8 @@
 mod reply;
 mod request;
 
+use std::path::Path;
+
 use rv_core::{Host, Stop};
 
 use crate::{Codec, Reply, Request};
@@ -47,5 +49,9 @@ impl Codec for Agent {
 
     fn stop(&self, stop: &Stop, person: Option<&str>) -> Reply {
         reply::stop(self.0, stop, person)
+    }
+
+    fn keep_out(&self, stop: &Stop, file: &Path) -> Reply {
+        reply::keep_out(stop, file)
     }
 }

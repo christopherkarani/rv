@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use rv_box::home::{Fate, Homecoming, Landed, Landing, Lines};
 use rv_box::run::{self, Record, Run};
 use rv_box::talk::{Note, Stopped};
-use rv_core::{CallKind, Config, Host, Judgement, Paths, Result, ToolCall, Verdict, new_id};
+use rv_core::{CallKind, Config, Host, Judgement, Paths, Result, Takes, ToolCall, Verdict, new_id};
 use rv_guard::{Around, DEADLINE, judge_in_time};
 use rv_log::{Entry, Event, Log};
 use rv_undo::Keeper;
@@ -229,7 +229,7 @@ fn judged_again(one: Stopped, host: Host, config: &Config, until: Instant) -> Ev
         rv_root: home.join(".rv2"),
         project: Some("/work".into()),
     };
-    let call = ToolCall { host, session: None, cwd: one.cwd, kind };
+    let call = ToolCall { host, session: None, cwd: one.cwd, kind, takes: Takes::default() };
     let judgement = match until.saturating_duration_since(Instant::now()) {
         Duration::ZERO => Judgement::run(),
         left => judge_in_time(&call, &around, left),

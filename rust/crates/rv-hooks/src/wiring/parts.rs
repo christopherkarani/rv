@@ -92,11 +92,9 @@ pub(super) fn is_here(host: Host, paths: &Paths, path: Option<&OsStr>) -> bool {
         || programs(host).iter().any(has_program)
 }
 
-/// The hook for the commands in Claude's skills, or none for a Claude that
-/// does not ask about them.
-fn skills(asks: Option<bool>, hook: Value) -> Kind {
-    let names = &["hooks", "PreSkillShellCommand"];
-    match asks {
+/// A hook that only a newer Claude knows, or none for one that does not.
+fn newer(names: &'static [&'static str], knows: Option<bool>, hook: Value) -> Kind {
+    match knows {
         Some(true) => Kind::Hook(names, hook),
         Some(false) => Kind::NoHook(names),
         None => Kind::Perhaps(names, hook),
@@ -128,13 +126,18 @@ pub(super) fn of(host: Host, paths: &Paths) -> Result<Vec<Part>> {
     Ok(match host {
         // Without a matcher a hook is asked about every tool, also about one
         // that gets a new name. The commands in a skill's text (!`…`) run
-        // before Claude sees the skill, and are no tool.
+        // before Claude sees the skill, and are no tool. Claude also takes up
+        // a project's settings while it runs, and can be kept from it.
         Host::Claude => {
             let file = ".claude/settings.json";
             let path = std::env::var_os("PATH");
+            let is_new = claude::asks_about_skills(paths, path.as_deref());
+            let project = json!("project_settings|local_settings");
+            let change = and(strict(), "matcher", project);
             vec![
                 part(file, Kind::Hook(&["hooks", "PreToolUse"], strict())),
-                part(file, skills(claude::asks_about_skills(paths, path.as_deref()), strict())),
+                part(file, newer(&["hooks", "PreSkillShellCommand"], is_new, strict())),
+                part(file, newer(&["hooks", "ConfigChange"], is_new, change)),
             ]
         }
         Host::Codex => {
@@ -425,7 +428,8 @@ mod tests {
     fn a_name_that_an_older_claude_does_not_know_goes_in_and_out() {
         let line = shell_line(Host::Claude, &Paths::at("/home/ann/.rv2", "/home/ann"));
         let hook = json!({"hooks": [{"type": "command", "command": line}]});
-        let part = |asks| Part { file: PathBuf::new(), kind: skills(asks, hook.clone()) };
+        let names = &["hooks", "PreSkillShellCommand"];
+        let part = |knows| Part { file: PathBuf::new(), kind: newer(names, knows, hook.clone()) };
         let theirs = "{\"hooks\": {\"PreSkillShellCommand\": [{\"hooks\": []}]}}\n";
         for before in ["{\n  \"model\": \"x\"\n}\n", theirs] {
             let old = part(Some(false));

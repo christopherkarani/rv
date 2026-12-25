@@ -20,6 +20,15 @@ pub fn judge(call: &ToolCall, around: &Around) -> Judgement {
         CallKind::WriteText { paths, text } => {
             paths.iter().flat_map(|path| rules::on_write(path, Some(text), call, around)).collect()
         }
+        CallKind::Settings { path, text, commands } => {
+            let mut stops = rules::agent_settings::on_new_text(path, text, call, around);
+            let judged = commands.iter().map(|command| shell(command, call, around).verdict);
+            stops.extend(judged.filter_map(|verdict| match verdict {
+                Verdict::Stop(stop) => Some(*stop),
+                Verdict::Run => None,
+            }));
+            stops
+        }
         CallKind::Other(_) => Vec::new(),
     };
     settle(stops, Vec::new())

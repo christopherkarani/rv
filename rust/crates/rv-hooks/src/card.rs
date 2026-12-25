@@ -4,6 +4,8 @@
 //! The recorded cards in `Tests/RVHooksTests/Fixtures/stop-shape` and
 //! `self-protection` are the acceptance list; `tests/cards.rs` checks them.
 
+use std::path::Path;
+
 use rv_core::Stop;
 
 /// What kind of stop it is, which decides how the card ends.
@@ -46,6 +48,21 @@ pub fn for_person(stop: &Stop) -> String {
     }
     lines.push(format!("  You    {}", next(stop)));
     lines.join("\n")
+}
+
+/// What both read when the agent may not take up changed settings.
+#[must_use]
+pub fn kept_out(stop: &Stop, file: &Path) -> String {
+    let file = file.display();
+    let reason = &stop.reason;
+    let is_file = stop.rule.as_ref().is_none_or(|rule| rule.as_str() == "rv/hooks-off");
+    let (what, then) = if is_file && stop.instead.is_none() {
+        (format!("{file} {reason}."), "The next session starts without rv otherwise.")
+    } else {
+        let what = format!("a command in {file} {reason}:\n  {}", stop.excerpt);
+        (what, "The next session runs it without asking rv.")
+    };
+    format!("✕ rv kept a change out of this session: {what}\nTake it out of the file. {then}")
 }
 
 /// The one thing the person may want to do.

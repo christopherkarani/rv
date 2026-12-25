@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rv_core::{CallKind, Host, ToolCall};
+use rv_core::{CallKind, Host, Takes, ToolCall};
 use serde_json::{Map, Value};
 
 use crate::Request;
@@ -92,6 +92,11 @@ pub(super) fn read(host: Host, input: &[u8]) -> Request {
     if event.starts_with("post") || event.starts_with("after") {
         return Request::NotForUs;
     }
+    let session = text(&sent, &["session_id", "conversation_id", "session_key"]);
+    let session = session.map(str::to_owned);
+    if event == "configchange" {
+        return settings(host, session, &sent);
+    }
     if tool.is_empty() {
         // A session that starts. Without an event it is no hook call at all.
         return if ["", "pretooluse", "preskillshellcommand"].contains(&event.as_str()) {
@@ -102,12 +107,48 @@ pub(super) fn read(host: Host, input: &[u8]) -> Request {
     }
     let input = input.unwrap_or_default();
     let Some(kind) = kind(host, tool, &input, &sent) else { return Request::Unreadable };
-    Request::Call(ToolCall {
-        host,
-        session: text(&sent, &["session_id", "conversation_id", "session_key"]).map(str::to_owned),
-        cwd: folder(&input, &sent),
-        kind,
-    })
+    let takes = takes(host, tool, &input, &kind);
+    Request::Call(ToolCall { host, session, cwd: folder(&input, &sent), kind, takes })
+}
+
+/// Claude's settings for a project, after a change. Those in the home folder
+/// are the person's, and an agent does not get to write them.
+fn settings(host: Host, session: Option<String>, sent: &Fields) -> Request {
+    let usual = match text(sent, &["source"]).unwrap_or_default() {
+        "project_settings" => ".claude/settings.json",
+        "local_settings" => ".claude/settings.local.json",
+        _ => return Request::NotForUs,
+    };
+    let kind = CallKind::Write(vec![text(sent, &["file_path"]).unwrap_or(usual).into()]);
+    let cwd = folder(&Fields::new(), sent);
+    Request::Settings(ToolCall { host, session, cwd, kind, takes: Takes::default() })
+}
+
+/// The files that a file tool deletes, or writes anew as a whole.
+fn takes(host: Host, tool: &str, input: &Fields, kind: &CallKind) -> Takes {
+    let mut takes = Takes::default();
+    let (CallKind::Write(paths) | CallKind::WriteText { paths, .. }) = kind else { return takes };
+    match plain(tool).as_str() {
+        "write" | "writefile" | "writetofile" | "createfile" => takes.replaced.clone_from(paths),
+        "delete" | "deletefile" => takes.deleted.clone_from(paths),
+        "patch" | "applypatch" => {
+            let mut last = None;
+            for (what, file) in patch(input).into_iter().flat_map(patched) {
+                let file = place(host, file);
+                match what.as_str() {
+                    "addfile" => takes.replaced.push(file),
+                    "deletefile" => takes.deleted.push(file),
+                    "moveto" => {
+                        takes.replaced.push(file);
+                        takes.deleted.extend(last.take());
+                    }
+                    _ => last = Some(file),
+                }
+            }
+        }
+        _ => {}
+    }
+    takes
 }
 
 /// What the call does. `None` when it names no command or no file: then
@@ -135,9 +176,9 @@ fn kind(host: Host, tool: &str, input: &Fields, sent: &Fields) -> Option<CallKin
         Does::Search => Some(search(host, tool, input)),
         Does::Write => written(vec![path()?], input, false),
         Does::Patch => {
-            let patch = text(input, &["patch", "patch_text", "input", "command", "diff"]);
             let mut files: Vec<PathBuf> = path().into_iter().collect();
-            files.extend(patch.into_iter().flat_map(patched).map(|file| place(host, file)));
+            let named = patch(input).into_iter().flat_map(patched);
+            files.extend(named.map(|(_, file)| place(host, file)));
             written(files, input, true)
         }
     }
@@ -182,13 +223,18 @@ fn new_text(name: &str, value: &Value, in_patch: bool, into: &mut String) {
     }
 }
 
-/// The files named in a patch in the `*** Update File: …` format.
-fn patched(patch: &str) -> impl Iterator<Item = &str> {
+fn patch(input: &Fields) -> Option<&str> {
+    text(input, &["patch", "patch_text", "input", "command", "diff"])
+}
+
+/// The files named in a patch in the `*** Update File: …` format, each with
+/// what becomes of it.
+fn patched(patch: &str) -> impl Iterator<Item = (String, &str)> {
     patch.lines().filter_map(|line| {
         let (what, file) = line.trim().strip_prefix("***")?.split_once(':')?;
         let what = plain(what);
         let names = ["addfile", "updatefile", "deletefile", "moveto"].contains(&what.as_str());
-        (names && !file.trim().is_empty()).then(|| file.trim())
+        (names && !file.trim().is_empty()).then(|| (what, file.trim()))
     })
 }
 

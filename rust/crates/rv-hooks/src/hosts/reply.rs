@@ -1,5 +1,7 @@
 //! What each agent wants to hear.
 
+use std::path::Path;
+
 use rv_core::{Host, Stop};
 use serde_json::{Value, json};
 
@@ -54,6 +56,12 @@ pub(super) fn stop(host: Host, stop: &Stop, person: Option<&str>) -> Reply {
         // only on exit 0 and silence.
         Host::Opencode | Host::Pi | Host::Hermes | Host::Openclaw => say(&denied(&text, stop), 1),
     }
+}
+
+/// The answer that keeps changed settings out. Only Claude asks.
+pub(super) fn keep_out(stop: &Stop, file: &Path) -> Reply {
+    let text = card::kept_out(stop, file);
+    say(&json!({ "decision": "block", "reason": text, "systemMessage": text }), 0)
 }
 
 fn say(answer: &Value, exit: u8) -> Reply {

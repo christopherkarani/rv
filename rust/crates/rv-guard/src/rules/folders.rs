@@ -524,6 +524,7 @@ mod tests {
             session: None,
             cwd: Some("/Users/ann/work/app".into()),
             kind: CallKind::Shell(String::new()),
+            takes: rv_core::Takes::default(),
         };
         (around, call)
     }

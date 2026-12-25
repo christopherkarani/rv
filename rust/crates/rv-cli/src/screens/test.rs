@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use rv_core::{CallKind, Host, Judgement, Paths, ToolCall, Verdict};
+use rv_core::{CallKind, Host, Judgement, Paths, Takes, ToolCall, Verdict};
 use rv_guard::{DEADLINE, judge_in_time};
 use serde_json::json;
 
@@ -16,6 +16,7 @@ pub(super) fn show(command: &str, json: bool, paths: Option<&Paths>) -> ExitCode
         session: None,
         cwd: std::env::current_dir().ok(),
         kind: CallKind::Shell(command.to_owned()),
+        takes: Takes::default(),
     };
     let judgement = judge_in_time(&call, &hook::around(&call, paths), DEADLINE);
     if json {

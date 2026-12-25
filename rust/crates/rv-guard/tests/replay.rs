@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use rv_core::{CallKind, Config, Host, ToolCall, Verdict};
+use rv_core::{CallKind, Config, Host, Takes, ToolCall, Verdict};
 use rv_guard::{Around, judge};
 use serde::Deserialize;
 
@@ -63,6 +63,7 @@ fn recorded_commands() {
             session: None,
             cwd,
             kind: CallKind::Shell(row.command.clone()),
+            takes: Takes::default(),
         };
         let judged = judge(&call, &around);
         if let Verdict::Stop(stop) = &judged.verdict {

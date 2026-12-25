@@ -28,6 +28,43 @@ fn in_table(table: &Table) -> bool {
     })
 }
 
+/// The commands that Claude runs by itself for these settings: those of its
+/// hooks, of the status line and of the helpers that fetch a key. None for a
+/// file that Claude can't read either.
+#[must_use]
+pub fn commands_in_settings(settings: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    if let Ok(settings) = serde_json::from_str(settings) {
+        commands_in(&settings, &mut found);
+    }
+    found
+}
+
+fn commands_in(value: &serde_json::Value, found: &mut Vec<String>) {
+    use serde_json::Value;
+    match value {
+        Value::Array(all) => all.iter().for_each(|one| commands_in(one, found)),
+        Value::Object(all) => {
+            for (name, value) in all {
+                let is_command = name == "command"
+                    || ["Helper", "Refresh", "Export"].iter().any(|end| name.ends_with(end));
+                match value.as_str().filter(|_| is_command) {
+                    Some(command) => found.push(with_words(command, all.get("args"))),
+                    None => commands_in(value, found),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `"command": "rm", "args": ["-rf", "x"]` is one command.
+fn with_words(command: &str, words: Option<&serde_json::Value>) -> String {
+    let words = words.and_then(serde_json::Value::as_array).into_iter().flatten();
+    let words = words.filter_map(serde_json::Value::as_str);
+    words.fold(command.to_owned(), |line, word| format!("{line} '{}'", word.replace('\'', r"'\''")))
+}
+
 /// The entry of `OpenCode`'s `plugins` that leaves rv's out: `-rv` or `-*`,
 /// when none after it takes rv in again.
 #[must_use]
@@ -75,6 +112,22 @@ mod tests {
         ] {
             assert_eq!(turns_codex_hooks_off(settings), expected, "{settings}");
         }
+    }
+
+    #[test]
+    fn what_claude_runs_by_itself() {
+        let settings = r#"{
+            "apiKeyHelper": "a",
+            "statusLine": {"type": "command", "command": "b"},
+            "hooks": {"Stop": [{"matcher": "", "hooks": [
+                {"type": "command", "command": "c"},
+                {"type": "command", "command": "rm", "args": ["-rf", "it's"]},
+                {"type": "prompt", "prompt": "command"}
+            ]}]},
+            "env": {"X": "command"}
+        }"#;
+        assert_eq!(commands_in_settings(settings), ["a", "c", r"rm '-rf' 'it'\''s'", "b"]);
+        assert_eq!(commands_in_settings("{"), [""; 0]);
     }
 
     #[test]
