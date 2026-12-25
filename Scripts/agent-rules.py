@@ -1855,6 +1855,29 @@ def check_ignored_params() -> list[str]:
     return errs + [IGNORED_PARAMS_HELP] if errs else []
 
 
+# ─── linux-header: CRVLinux names no type of the system's ───────────────────
+#
+# Its header and Glibc's module both read the system's headers. In a release
+# build (one compiler run for a whole module) Swift then takes a type such as
+# `timespec` for CRVLinux's, and refuses it in every file that imports only
+# Glibc. Debug builds and their tests pass, so nothing else catches it.
+
+LINUX_HEADERS = SOURCES / "CRVLinux" / "include"
+LINUX_HEADER_HELP = """
+  CRVLinux's header may include only <stddef.h> and <stdint.h>: a system type named there breaks release builds.
+    bad:  #include <time.h> … int rv_linux_created(const char *path, struct timespec *time);
+    good: int rv_linux_created(const char *path, int64_t *seconds, int64_t *nanoseconds);"""
+
+
+def check_linux_header(_: bool) -> list[str]:
+    errs = []
+    for p in sorted(LINUX_HEADERS.glob("*.h")):
+        for name in re.findall(r'^[ \t]*#[ \t]*include[ \t]*[<"]([^>"]+)', p.read_text(encoding="utf-8"), re.M):
+            if name not in ("stddef.h", "stdint.h"):
+                errs.append(f"{rel(p)} includes {name}")
+    return errs + [LINUX_HEADER_HELP] if errs else []
+
+
 # ─── cli-style: the one look (docs/cli-style.md) ─────────────────────────────
 #
 # Per file and kind; a file not in the baseline must have none. Counts only go
@@ -2198,6 +2221,7 @@ CHECKS = {
     "long-signatures": check_long_signatures,
     "raw-descriptors": check_raw_descriptors,
     "ignored-params": lambda _rebaseline: check_ignored_params(),
+    "linux-header": check_linux_header,
     "cli-style": check_cli_style,
     "no-rank-int": check_no_rank_int,
     "error-description": check_error_description,
