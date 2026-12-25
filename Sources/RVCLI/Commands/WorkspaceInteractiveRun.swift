@@ -47,13 +47,23 @@ extension WorkspaceCommandRun {
         onStartNote: ((String) -> Void)? = nil,
         onLaunched: () -> Void = {}
     ) throws {
+        defer { if microVM != nil { WorkspaceMicroVM.bringSeatsHome(project: project) } }
         var unfiltered: ClaudeResumeHint?
-        try runInteractive(
-            project: project, executable: executable, arguments: arguments, hook: hook, rows: rows,
-            columns: columns, resourceProfileID: resourceProfileID, microVM: microVM,
-            timeoutSeconds: timeoutSeconds, resumeHint: &unfiltered,
-            // A VM has a terminal of its own, and Ctrl-C is for what runs there.
-            agentGetsInterrupts: microVM != nil, onStartNote: onStartNote, onLaunched: onLaunched)
+        let began = Date()
+        do {
+            try runInteractive(
+                project: project, executable: executable, arguments: arguments, hook: hook, rows: rows,
+                columns: columns, resourceProfileID: resourceProfileID, microVM: microVM,
+                timeoutSeconds: timeoutSeconds, resumeHint: &unfiltered,
+                // A VM has a terminal of its own, and Ctrl-C is for what runs there.
+                agentGetsInterrupts: microVM != nil, onStartNote: onStartNote, onLaunched: onLaunched)
+        } catch let error as ValidationError {
+            guard microVM?.guest == .linux, BoxStartFailure.neverCheckedIn(error.message) else { throw error }
+            throw ValidationError(WorkspaceMicroVM.neverStartedText(
+                reason: MicroVMHelper.currentStateRoot().flatMap {
+                    BoxStartFailureNote.read(stateRoot: $0, project: project, since: began)
+                }))
+        }
     }
 
     /// As above; a set `resumeHint` keeps Claude's own resume lines off the

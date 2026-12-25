@@ -228,6 +228,11 @@ what `rv box` and the agents are built on. What differs from the Mac:
   no cage, no image of your own and no macOS guest, so `--microvm` takes only
   rv's image and `--macvm` is refused. A command that is no agent has the seat
   `shell`: the same VM, without an agent's settings or login.
+- **Commands share the VM.** It ends with the last one, and the next command
+  waits for that and starts it again. In a git project, a command that starts
+  beside another works in a git worktree of its own, and its work comes back to
+  your repository as the branch `rv/shell-<n>`, with a last commit for what it
+  had not committed.
 - **The project stays in use.** Nothing is mounted over it. What a command
   changed arrives when the workspace closes, deletions too.
 - **A close that can't land keeps the work.** When you and the box changed the

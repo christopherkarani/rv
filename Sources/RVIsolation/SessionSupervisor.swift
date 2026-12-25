@@ -1191,7 +1191,7 @@ func watchSeatbeltProcess(
         onDeathObserved: onDeathObserved,
         spared: { recorded in
             guard let helper = live.boxHolderHelper else { return [] }
-            return BoxHolderSpare.holders(
+            return BoxHolderSpare.holdersAndTheirs(
                 among: recorded, root: live.pid, helper: helper, in: HostProcessTable.make())
         }
     )
@@ -1369,7 +1369,7 @@ private func waitForSeatbeltSession(
             }
             recorded.formUnion(visibleSessionPIDs(root: root))
             // A box holder this run started keeps the VM the box's other
-            // agents run in; it stops the VM itself after the last one.
+            // agents run in, and stops it itself after the last one.
             recorded.subtract(spared(recorded))
             terminateSession(pgid: root, also: recorded)
             if outcome.established == false {

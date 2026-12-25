@@ -116,6 +116,22 @@ struct ResumableDownloadTests {
         await #expect(throws: DownloadFailure.self) { try await fetch([.status(404)]) }
     }
 
+    /// A download that ended used to take the process down now and then.
+    @Test func manyInARowAllArrive() async throws {
+        for _ in 0..<60 {
+            let (result, _) = try await fetch([.rest(bytes: 300_000)])
+            #expect(result == Self.file)
+        }
+    }
+
+    @Test(arguments: [0, 1, 20])
+    func aCancelledDownloadEnds(afterMilliseconds: Int) async throws {
+        let download = Task { try await fetch([]) }
+        try await Task.sleep(for: .milliseconds(afterMilliseconds))
+        download.cancel()
+        await #expect(throws: (any Error).self) { try await download.value }
+    }
+
     // MARK: The answers of one request
 
     /// What a file that held "here " holds after `answers` and then `parts`,

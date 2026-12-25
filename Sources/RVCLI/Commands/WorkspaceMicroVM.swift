@@ -7,6 +7,7 @@ import Glibc
 import Foundation
 import RVDomain
 import RVIsolation
+import RVPolicy
 
 /// `rv workspace run --microvm`: option validation and image preparation.
 ///
@@ -24,6 +25,22 @@ enum WorkspaceMicroVM {
     /// In a raw terminal a line has to say that it starts at the left.
     static func notes(of options: MicroVMLaunchOptions?) -> ((String) -> Void)? {
         options.map { _ in say }
+    }
+
+    /// A command whose VM never started it. The host knows only that much;
+    /// `reason` is what the VM's own helper left (``BoxStartFailureNote``).
+    static func neverStartedText(reason: String?) -> String {
+        guard let reason else { return "the box didn't get going in time; run the command again" }
+        return "the box stopped while it was starting: \(DisplayedText.field(reason)); run the command again"
+    }
+
+    /// After a command in a box's VM, or a close that ended one: the work of
+    /// a command that ran beside another, as a branch in your repository.
+    static func bringSeatsHome(project: String) {
+        // The folder the project's host started from here uses.
+        guard let home = BoxRun.passwdHome(), let configDirectory = HomeDirectory.processConfigDirectory() else { return }
+        let lines = BoxSeatFlow.afterRun(project: project, home: home, configDirectory: configDirectory)
+        for line in lines { FileHandle.standardError.write(Data((line + "\n").utf8)) }
     }
 
     private static func say(_ note: String) {

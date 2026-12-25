@@ -86,6 +86,11 @@ class Proof:
         except FileNotFoundError:
             return None
 
+    def git(self, *arguments):
+        return subprocess.run(
+            ["git", "-C", str(self.project), *arguments], env=self.environment, check=True, capture_output=True,
+            text=True).stdout
+
     def hosts(self):
         return [int(line.split()[0]) for line in box_proof.processes(str(self.bin / "rv-workspace-host"))]
 
@@ -200,6 +205,31 @@ def closes_running(proof):
     proof.wait_gone()
 
 
+@check("a second command beside the first goes on when that one ends, and what it committed comes home as a branch")
+def beside(proof):
+    def start(script):
+        return subprocess.Popen(
+            proof.arguments(["/bin/sh", "-c", script]), env=proof.environment, cwd=proof.project,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    first = start("echo ready; read go; echo one > src/first")
+    expect(first.stdout.readline(), "ready\n")
+    second = start(
+        "echo ready; read go; sleep 2; echo two > src/second; git add -A;"
+        " git -c user.name=t -c user.email=t@example.invalid commit -qm second; echo three > src/third; echo done")
+    expect(second.stdout.readline(), "ready\n")
+    # A box gives a command a terminal, which shows what is typed.
+    out, err = first.communicate("go\n", timeout=60)
+    expect((first.returncode, out), (0, "go\n"), err)
+    out, err = second.communicate("go\n", timeout=60)
+    expect((second.returncode, out), (0, "go\ndone\n"), err)
+    expect("rv/shell-1" in err, True, err)
+    expect(proof.git("show", "rv/shell-1:src/third"), "three\n")
+    expect(proof.git("show", "rv/shell-1:src/second"), "two\n")
+    expect((proof.rv("workspace", "close").code, proof.text("src/first"), proof.text("src/second")), (0, "one\n", None))
+    proof.wait_gone()
+
+
 @check("a file changed on both sides stops the close, and rv says where the box's work is")
 def conflict(proof):
     expect(proof.run("echo box > src/a").code, 0)
@@ -219,6 +249,7 @@ def conflict(proof):
 
 @check("a host that is killed loses nothing: its box ends, the project is as it was, and the work is kept")
 def killed(proof):
+    kept = proof.copies()
     expect(proof.run("echo late > src/late").code, 0)
     for pid in proof.hosts():
         os.kill(pid, signal.SIGKILL)
@@ -227,11 +258,12 @@ def killed(proof):
     expect("rv workspace start" in ended.out, True, ended.out + ended.err)
     ended = proof.rv("workspace", "start")
     expect(ended.code, 0, ended.err)
-    expect((proof.text("src/late"), proof.copies()), (None, ["copy", "kept", "kept"]))
+    expect((proof.text("src/late"), proof.copies()), (None, ["copy", *kept, "kept"]))
     ended = proof.rv("workspace", "leftovers")
     found = [Path(line.split()[0]) / "src/late" for line in ended.out.splitlines() if "/kept-" in line]
     expect(sorted(path.read_text() for path in found if path.exists()), ["late\n"], ended.out)
-    expect(proof.run("ls src").lines(), ["a", "later"])
+    # The next box has the project's files, and nothing of the lost one's.
+    expect(sorted(proof.run("ls -1 src").lines()), sorted(os.listdir(proof.project / "src")))
     expect(proof.rv("workspace", "close").code, 0)
     expect(proof.text("src/late"), None)
     proof.wait_gone()

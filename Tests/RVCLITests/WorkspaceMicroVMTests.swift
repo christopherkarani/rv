@@ -64,3 +64,13 @@ import Testing
     #expect(WorkspaceMicroVM.preparesImplicitly(options) == false)
     #expect(WorkspaceMicroVM.preparesImplicitly(MicroVMLaunchOptions(image: "alpine")!))
 }
+
+/// The host knows only that the box never checked in; the reason its own
+/// helper left is said with it, with nothing in it a terminal would act on.
+@Test func aCommandWhoseBoxNeverStartedSaysWhy() {
+    #expect(WorkspaceMicroVM.neverStartedText(reason: nil) == "the box didn't get going in time; run the command again")
+    let said = WorkspaceMicroVM.neverStartedText(reason: "the box's last VM did not stop in time\u{1B}[2J")
+    #expect(said.hasPrefix("the box stopped while it was starting: the box's last VM did not stop in time"))
+    #expect(said.hasSuffix("; run the command again"))
+    #expect(said.contains("\u{1B}") == false)
+}

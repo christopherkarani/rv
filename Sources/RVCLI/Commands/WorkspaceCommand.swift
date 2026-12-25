@@ -562,6 +562,7 @@ enum WorkspaceCommandRun {
             emit(closedLine(
                 project: project, home: BoxRun.passwdHome().flatMap { BoxRun.canonical($0.rawValue) },
                 seconds: BoxRun.seconds(since: began), ink: Ink(palette)))
+            WorkspaceMicroVM.bringSeatsHome(project: project)
         case .failure(let error):
             throw ValidationError(text(error))
         }
@@ -632,13 +633,10 @@ enum WorkspaceCommandRun {
         microVM: MicroVMLaunchOptions? = nil, timeoutSeconds: UInt64? = nil
     ) throws {
         try requireOpen(.workspaceRun)
-        guard let executable = command.first, executable.hasPrefix("/"), executable.contains("\0") == false else {
-            throw ValidationError("executable must be an absolute path")
-        }
+        guard let executable = command.first, executable.hasPrefix("/"),
+            command.contains(where: { $0.contains("\0") }) == false
+        else { throw ValidationError("executable must be an absolute path") }
         let arguments = Array(command.dropFirst())
-        guard arguments.contains(where: { $0.contains("\0") }) == false else {
-            throw ValidationError("executable must be an absolute path")
-        }
         if let hook, AgentTagValidator.isValid(hook) == false {
             throw ValidationError("hook must be an agent tag of 1-32 letters, digits, '-', '.', or '_'")
         }
