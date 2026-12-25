@@ -137,6 +137,15 @@ func cursorDecode_grepCwdWideForNamesIsForeign(input: String) {
     #expect(codec.decode(cursorPre("Grep", input)) == .foreign)
 }
 
+@Test func cursorDecode_grepBraceOverflowFailsClosed() {
+    let glob = "{a,b,c,d}{a,b,c,d}{a,b,c,d}{a,b,c,d}.txt"
+    let action = cursorDecodedFile(cursorPre("Grep", #"{"pattern":"x","glob":"\#(glob)"}"#))
+    #expect(action?.kind == .read)
+    if let action {
+        #expect(SecretPathCatalog.dayOne.firstMatch(of: action.path.rawValue) != nil)
+    }
+}
+
 @Test func cursorDecode_beforeReadFileSecretIsReadAction() {
     let stdin = #"{"hook_event_name":"beforeReadFile","file_path":"/Users/me/.ssh/id_rsa","content":"x","attachments":[]}"#
     let action = cursorDecodedFile(stdin)
