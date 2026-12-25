@@ -288,10 +288,17 @@ struct WorkspaceTUIState: Equatable, Sendable {
            let candidate = detail.candidate, candidate.binding != binding {
             return
         }
-        if let slot = panes[binding.pane]?.terminal {
+        if var slot = panes[binding.pane]?.terminal {
+            // A failed first attach marked the title; this one landed.
+            if slot.state.title.hasSuffix(Self.unavailableSuffix) {
+                slot.state.title.removeLast(Self.unavailableSuffix.count)
+            }
             panes[binding.pane]?.phase = .attached(slot)
         }
     }
+
+    /// Added to a pane's title when its first attach failed.
+    static let unavailableSuffix = " (unavailable)"
 
     mutating func updatePane(_ paneID: PaneID, _ update: (inout WorkspacePane) -> Void) {
         guard var pane = view.panes[paneID] else { return }

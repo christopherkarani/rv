@@ -163,10 +163,16 @@ public enum TermRunScreen {
         canvas.put(1, 1, TermScreen.fit(run.status.word.lowercased() + " · " + run.totals, width - 2), .mute)
         canvas.put(0, 2, String(repeating: "─", count: width), .hair)
         var rows: [[TermSpan]] = []
-        for turn in run.facts.turns {
-            rows.append(aligned([TermSpan("✓ ", .ok), TermSpan("\(turn.number)  ", .fg),
+        // Numbered and timed as `stepLines` does: this run's turns only.
+        let earlier = run.earlierTurns.count
+        if earlier > 0 {
+            rows.append([TermSpan("↺ ", .mute), TermSpan("\(earlier == 1 ? "1 turn" : "\(earlier) turns") from earlier runs", .mute)])
+        }
+        for (index, turn) in run.ownTurns.enumerated() {
+            let took = turn.ended.timeIntervalSince(max(run.began(turn), run.facts.started))
+            rows.append(aligned([TermSpan("✓ ", .ok), TermSpan(turn.kind == .start ? "start  " : "\(index + 1)  ", .fg),
                                  TermSpan(turn.files == 1 ? "1 file" : "\(turn.files) files", .mute)],
-                                right: [TermSpan("[\(duration(turn.ended.timeIntervalSince(run.began(turn))))]", .mute)],
+                                right: [TermSpan("[\(duration(took))]", .mute)],
                                 width: width - 2))
         }
         for line in run.currentLines {
