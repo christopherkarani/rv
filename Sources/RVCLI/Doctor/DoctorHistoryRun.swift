@@ -39,13 +39,21 @@ enum DoctorHistoryRun {
         URL(fileURLWithPath: RVDHealthLog.live(home: home).path, isDirectory: false)
     }
 
+    /// The whole health log, the rotated file first: it holds about a week.
+    static func healthText(home: String) -> String {
+        let log = healthLog(home: home)
+        return [URL(fileURLWithPath: log.path + ".1", isDirectory: false), log]
+            .compactMap { DoctorHistoryLog.ownedRead($0, limit: 2 * RVDHealthLog.maxBytes) }
+            .map { String(decoding: $0, as: UTF8.self) }
+            .joined(separator: "\n")
+    }
+
     /// Every story of the last week: rv's history, rvd's health log, and
     /// the hook stops rvd caused for costs (a command `rv observe on` let
     /// run unchecked was no stop).
     static func stories(configDirectory: URL, home: String, now: Int64) -> [DoctorHistoryStory] {
         let events = DoctorHistoryLog.read(url: DoctorHistoryLog.url(configDirectory: configDirectory), now: now)
-        let health = DoctorHistoryLog.ownedRead(healthLog(home: home), limit: 256 * 1024)
-            .map { DoctorHealthLog.events(String(decoding: $0, as: UTF8.self), now: now) } ?? []
+        let health = DoctorHealthLog.events(healthText(home: home), now: now)
         let stops = HookMissNotes.read(url: HookMissNotes.url(configDirectory: configDirectory), now: now)
             .filter { $0.kind != .untrusted && $0.reason != HookMissNote.observeRan }.map(\.at)
         return DoctorHistoryStories.stories(events + health, stops: stops)
@@ -89,27 +97,35 @@ enum DoctorHistoryRun {
 }
 
 /// rvd's own health log, read tolerantly: another change writes it, and its
-/// shape may differ or be absent. Only a stall and the restart that ended
-/// it become a story; everything else is skipped.
+/// shape may differ or be absent. Only a stall and what ended it (rvd
+/// starting again, or answering calls again) become a story; everything
+/// else is skipped.
 enum DoctorHealthLog {
     static let check = "rvd-stall"
-    /// A restart this long after a stall is the stall's fix.
+    /// rvd back this soon after a stall came back on its own (it restarts
+    /// itself after a hang); later than that, someone started it.
     static let restartWindow: Int64 = 10 * 60
+    /// The lines that show rvd running again after a hang.
+    static let backWords: Set<String> = ["start", "serving"]
 
     struct Line: Equatable {
         var at: Int64
         var stall: Bool
         var seconds: Int?
+        /// A minute of answered calls: rvd got over a stall without a restart.
+        var answered = false
     }
 
-    /// One line, when it names a time and a stall or restart.
+    /// One line, when it names a time and a stall, a restart, a start or
+    /// answered calls.
     static func line(_ text: Substring) -> Line? {
         guard text.utf8.count <= 4096,
               let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
         else { return nil }
         let word = ["event", "kind", "type"].lazy.compactMap { object[$0] as? String }.first?.lowercased() ?? ""
         let stall = word.contains("stall") || word.contains("hang")
-        guard stall || word.contains("restart") else { return nil }
+        let answered = word == "calls"
+        guard stall || answered || backWords.contains(word) || word.contains("restart") else { return nil }
         var at: Int64?
         for key in ["at", "ts", "time", "timestamp"] {
             if let number = object[key] as? NSNumber {
@@ -124,12 +140,28 @@ enum DoctorHealthLog {
         }
         guard let at, at >= 0 else { return nil }
         let seconds = (object["seconds"] as? NSNumber)?.intValue ?? (object["ms"] as? NSNumber).map { $0.intValue / 1000 }
-        return Line(at: at, stall: stall, seconds: seconds.flatMap { $0 >= 0 && $0 < 1_000_000 ? $0 : nil })
+        return Line(
+            at: at, stall: stall, seconds: seconds.flatMap { $0 >= 0 && $0 < 1_000_000 ? $0 : nil }, answered: answered)
     }
 
-    /// Stalls of the last week, each closed by the restart after it.
+    /// The lines worth reading: nearly all of the log is a `calls` line a
+    /// minute, and only the first after a stall says anything here.
+    static func lines(_ text: String) -> [Line] {
+        var sawStall = false
+        return text.split(separator: "\n").compactMap { raw in
+            if raw.contains("\"calls\"") {
+                guard sawStall else { return nil }
+                sawStall = false
+            }
+            let parsed = line(raw)
+            if parsed?.stall == true { sawStall = true }
+            return parsed
+        }
+    }
+
+    /// Stalls of the last week, each closed by what ended it.
     static func events(_ text: String, now: Int64) -> [DoctorHistoryEvent] {
-        let lines = text.split(separator: "\n").compactMap(line)
+        let lines = lines(text)
             .filter { $0.at >= now - DoctorHistoryLog.keepSeconds && $0.at <= now + 60 }.sorted { $0.at < $1.at }
         var events: [DoctorHistoryEvent] = []
         var openStall: Int64?
@@ -140,9 +172,10 @@ enum DoctorHealthLog {
                 let words = "rvd stopped answering" + (entry.seconds.map { " · for \($0)s" } ?? "")
                 events.append(DoctorHistoryEvent(at: entry.at, kind: .broke, check: check, words: words))
             } else if let stalled = openStall {
-                if entry.at - stalled <= restartWindow {
-                    events.append(DoctorHistoryEvent(at: entry.at, kind: .healed, check: check, words: "Restarted rvd"))
-                }
+                let onItsOwn = entry.answered || entry.at - stalled <= restartWindow
+                events.append(DoctorHistoryEvent(
+                    at: entry.at, kind: onItsOwn ? .healed : .fixedByYou, check: check,
+                    words: entry.answered ? "rvd answered again" : "Restarted rvd"))
                 openStall = nil
             }
         }

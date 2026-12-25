@@ -431,6 +431,7 @@ enum DoctorRun {
                         $0.systemdUserManagerReachable, health: snapshot.health, paths: paths)].compactMap { $0 }
             } ?? []) + judgeProblems(environment: environment, diagnostics: diagnostics, paths: paths)
                 + packsConfigProblems(home: environment.home)
+                + [agentWatchProblem(paths: paths, fileManager: environment.fileManager)].compactMap { $0 }
         )
         model.box = environment.box
         model.boxHelpers = environment.boxHelpers
@@ -525,6 +526,16 @@ enum DoctorRun {
         switch mode {
         case .enforce: CommandVocabulary.PlannedWord.guarding
         case .observe: paused ? "paused" : notGuarding
+        }
+    }
+
+    /// Why the agent watch's last quiet run (`rv setup --background`) could
+    /// not act: it prints nothing itself and leaves the reason for here.
+    static func agentWatchProblem(paths: OwnedPaths, fileManager: FileManager) -> DoctorProblem? {
+        AgentWatch.Note.read(layout: paths, files: FileOps(fileManager: fileManager))?.problem.map {
+            DoctorProblem(
+                id: "agent-watch", severity: .warn, summary: DisplayedText.field($0),
+                fix: CommandVocabulary.Command.setup.invocation)
         }
     }
 

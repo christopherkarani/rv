@@ -291,11 +291,35 @@ enum SetupRun {
         var env = env
         try requireInstalledCopy(env)
         try requireTrustedDaemon(env)
+        let files = FileOps(fileManager: env.fileManager)
+        let layout = OwnedPaths(home: env.home)
         // The agent watch's quiet run leaves a stored watch mode for a
         // setup a person sees, which says what changed.
         let retired = startsService ? retireWatchMode(env) : false
-        let files = FileOps(fileManager: env.fileManager)
-        let layout = OwnedPaths(home: env.home)
+        let (installations, plan) = try workPlan(env: &env, layout: layout, files: files, force: force)
+        var steps = plan
+        if startsService == false {
+            // The agent watch's run: rvd is already answering; never restart it.
+            steps.steps.removeAll { [.createConfigDirectory, .writeLaunchAgent, .skipLaunchAgent].contains($0) }
+        }
+        var report = try HostLifecycle.attach(steps, env: env, layout: layout, files: files, phases: &phases)
+        // The agent watch's run speaks only for the hooks it wrote.
+        let wired = HookHost.setupSlotOrder.filter { report.slots.kind(for: $0) == .wired }
+        report.uses = settleHookUse(
+            wired: startsService ? wired : wired.filter(report.wrote.contains),
+            occupied: startsService ? report.slots.occupied : [], env: env)
+        if startsService, env.managesService {
+            AgentWatch.install(env: env, layout: layout, files: files)
+        }
+        return SetupPerformed(report: report, before: installations, retiredWatchMode: retired)
+    }
+
+    /// What setup would do now, and what it found. Reads only: setup acts on
+    /// it and `--dry-run` prints it, so the two can't disagree. Pins the
+    /// interpreters it probed in `env`.
+    static func workPlan(
+        env: inout SetupEnvironment, layout: OwnedPaths, files: FileOps, force: Bool
+    ) throws(SetupError) -> (before: HostAdapterInstallationSnapshot, plan: SetupWorkPlan) {
         // An agent rv wired before and no longer finds gets its hook back.
         let installations = try inspectInstallations(layout: layout, env: env).rewiring(
             remembered: WiredAgentsRecord(
@@ -320,21 +344,7 @@ enum SetupRun {
             missingInterpreters: pinInterpreters(
                 installations: installations, offHosts: offHosts, force: force, env: &env)
         )
-        var steps = plan
-        if startsService == false {
-            // The agent watch's run: rvd is already answering; never restart it.
-            steps.steps.removeAll { [.createConfigDirectory, .writeLaunchAgent, .skipLaunchAgent].contains($0) }
-        }
-        var report = try HostLifecycle.attach(steps, env: env, layout: layout, files: files, phases: &phases)
-        // The agent watch's run speaks only for the hooks it wrote.
-        let wired = HookHost.setupSlotOrder.filter { report.slots.kind(for: $0) == .wired }
-        report.uses = settleHookUse(
-            wired: startsService ? wired : wired.filter(report.wrote.contains),
-            occupied: startsService ? report.slots.occupied : [], env: env)
-        if startsService, env.managesService {
-            AgentWatch.install(env: env, layout: layout, files: files)
-        }
-        return SetupPerformed(report: report, before: installations, retiredWatchMode: retired)
+        return (installations, plan)
     }
 
     /// Interpreters a host's hook this run writes needs that do not run.
@@ -398,32 +408,7 @@ enum SetupRun {
                 env, removeModels: removeModels, purge: purge, palette: palette, animate: animate, write: write,
                 askDelete: askDelete, askReason: askReason, opened: opened, startedAt: startedAt ?? Date())
         }
-        do {
-            let formatted = try uninstallPerform(
-                env,
-                removeModels: removeModels,
-                purge: purge,
-                appearance: appearance,
-                clock: clock,
-                animate: animate,
-                write: write
-            )
-            if formatted.ownedPathStillExists {
-                var failure = failureOutcome(.ownedPathStillExists, command: .uninstall)
-                failure.stderr += formatted.leftovers.note
-                return failure
-            }
-            let note = keptModelsNote(
-                layout: OwnedPaths(home: env.home), files: FileOps(fileManager: env.fileManager))
-            return SetupOutcome(
-                stdout: formatted.text,
-                stderr: note + formatted.leftovers.note,
-                exitCode: formatted.leftovers.purgeFailed ? EX_UNAVAILABLE : 0,
-                emitted: formatted.emitted
-            )
-        } catch {
-            return failureOutcome(error, command: .uninstall)
-        }
+        return robotUninstall(env, removeModels: removeModels, purge: purge)
     }
 }
 

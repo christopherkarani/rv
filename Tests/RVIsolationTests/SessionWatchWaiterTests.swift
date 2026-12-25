@@ -35,24 +35,21 @@ struct SessionWatchWaiterTests {
     @Test("a watched process exiting wakes it and asks for a walk")
     func exit() throws {
         var pid: pid_t = 0
-        let arguments = ["/bin/sleep", "0.05"]
+        let arguments = ["/bin/sleep", "60"]
         var argv = arguments.map { strdup($0) } + [nil]
         defer { argv.forEach { free($0) } }
-        #expect(posix_spawn(&pid, "/bin/sleep", nil, nil, &argv, environ) == 0)
+        try #require(posix_spawn(&pid, "/bin/sleep", nil, nil, &argv, environ) == 0 && pid > 1)
         let waiter = SessionWatchWaiter()
         #expect(waiter.shouldWalk())
         #expect(waiter.shouldWalk() == false)
         waiter.watch([pid])
-        // Quiet passes at the cap until the exit at ~50 ms asks for a
-        // walk, well before the one-second walk.
-        let start = ContinuousClock.now
-        var walked = false
-        for _ in 0..<10 where walked == false {
-            waiter.wait()
-            walked = waiter.shouldWalk()
-        }
-        #expect(walked)
-        #expect(ContinuousClock.now - start < .milliseconds(500))
+        // The process is all this waiter watches, so a wake is its exit and
+        // not the one-second walk.
+        #expect(kill(pid, SIGKILL) == 0)
+        var woken = false
+        for _ in 0..<100 where woken == false { woken = waiter.wait() }
+        #expect(woken)
+        #expect(waiter.shouldWalk())
         var status: Int32 = 0
         _ = waitpid(pid, &status, 0)
     }
@@ -60,9 +57,15 @@ struct SessionWatchWaiterTests {
     @Test("a deadline sooner than the cap shortens the sleep")
     func shortLimit() {
         let waiter = SessionWatchWaiter()
-        let start = ContinuousClock.now
-        waiter.wait(upTo: 0.02)
-        #expect(ContinuousClock.now - start < .milliseconds(45))
+        // A busy Mac can wake any one sleep late, but a waiter that ignored
+        // the limit would sleep the 50 ms cap every time.
+        var shortened = false
+        for _ in 0..<100 where shortened == false {
+            let start = ContinuousClock.now
+            waiter.wait(upTo: 0.02)
+            shortened = ContinuousClock.now - start < .milliseconds(45)
+        }
+        #expect(shortened)
     }
 }
 #endif

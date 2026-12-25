@@ -154,7 +154,7 @@ enum KeeperRun {
             },
             speed: { repair in
                 if case .cleanup(let stop, let socket) = repair,
-                   speedFix.instances.cleanup(stop: stop, socket: socket).isEmpty == false {
+                   speedFix.instances.cleanup(stop: stop, socket: socket).left.isEmpty == false {
                     return .failed("an extra rvd is still running")
                 }
                 if let why = speedFix.restart() { return .failed("restart failed: " + why) }

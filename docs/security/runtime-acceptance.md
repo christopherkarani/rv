@@ -15,7 +15,8 @@ kept as evidence. Where it disagrees with this table, this table wins.
 | Signalling unrelated processes | DENIED | RA `cannotSignalAnUnrelatedProcess` (renamed from a stale `knownGap` name) |
 | Network | Deny by default. Only loopback and the per-host egress proxy (public unicast, ports 80/443) are reachable | `EgressProxy`, `SeatbeltLoopbackTests` |
 | mach-lookup | CLOSED | Phase 1 gap audit |
-| Workspace control files (`.git/hooks`, `.rv/`, `.config/rv/`, `.zshrc` inside the workspace) | **OPEN**: writable by the agent | RA `knownGapWorkspaceGitHooksAndRVConfigurationRemainWritable` (passes, so the gap is still real) |
+| Workspace control files (`.git/hooks`, `.git/config`, `.rv/`, `.config/rv/` inside the workspace) | DENIED: the agent cannot write them | RA `workspaceGitHooksAndRVConfigurationDenyWrites`, `workspaceControlDenyBlocksParentRenameBypass` |
+| Shell startup files inside the workspace (`.zshrc`) | Writable on purpose: accepted residual | RA `workspaceControlDenyKeepsOrdinaryAndGitMetadataWrites` |
 | Runtime identity | PARTIAL: the identity launch path issues an Agent Instance, but the default `rv opencode` / TUI door is still legacy | `AgentInstanceJournal`, plan item 1.6 |
 | Audit trail | PARTIAL: `rv audit tail/export` joins every ledger into `rv.audit.v1`, and admission lines now carry `recordedAt`. Writers are still separate files, not tamper-evident | `AuditLedgerTests`, `AuditCommandTests` |
 | Crash leftovers | PARTIAL: the same project recovers on its next start. `rv workspace leftovers` now reports unfinished sessions, stranded images and unattached image files across all projects. Nothing is cleaned automatically | `WorkspaceLeftoversTests`. Observed on a development Mac: 133 stranded images and 484 unattached image files, all from test runs |
@@ -82,7 +83,7 @@ Each matrix row names the concrete boundary/implementation and the tested effect
 
 Command: `Scripts/swift-6.4 test --filter 'IsolationApplyTests|HostLaunchTests|IsolationApplyLandlockTests|OpenCodeCommandTests|SeatbeltCapabilityTests|RuntimeAdversarialTests|IsolationConformanceTests|SeatbeltContainmentTests|IsolationPlanTests'`. Exit 0. Suites: IsolationApply (both Seatbelt and Landlock compile suites), HostLaunch, OpenCode command, SeatbeltCapability, RuntimeAdversarial, IsolationConformance, SeatbeltContainment, IsolationPlan.
 
-`SeatbeltCapabilityTests.containedProcessCannotConnectOrResolve` runs one native client twice. Outside the sandbox it receives loopback TCP, UDP, IPv6 TCP, `1.1.1.1:443`, a Unix socket, and a DNS answer. Inside `IsolationBackends.apply` the same client prints `errno=1` for each connect or send and `dns rc=` without `dns ok`. A `/bin/sh` child does the same. No listener received a sandboxed payload. `containedProcessCannotReadSiblingFile` copies nothing from a sibling file.
+The test described here has since been replaced by `containedProcessReachesLoopbackOnly`: loopback TCP is now allowed, and UDP, public addresses, Unix sockets and DNS are still denied. What it showed then: `SeatbeltCapabilityTests.containedProcessCannotConnectOrResolve` ran one native client twice. Outside the sandbox it receives loopback TCP, UDP, IPv6 TCP, `1.1.1.1:443`, a Unix socket, and a DNS answer. Inside `IsolationBackends.apply` the same client prints `errno=1` for each connect or send and `dns rc=` without `dns ok`. A `/bin/sh` child does the same. No listener received a sandboxed payload. `containedProcessCannotReadSiblingFile` copies nothing from a sibling file.
 
 | ID | This pass | Why |
 |---|---|---|

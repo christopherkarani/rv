@@ -85,10 +85,14 @@ public struct RVDHealthSummary: Equatable, Sendable {
 
     /// How the last run ended, judged from the log before this start:
     /// `none` with no earlier event, `clean` after an orderly stop, a hang
-    /// exit or an owner restart, otherwise `unclean`.
+    /// exit or an owner restart, otherwise `unclean`. rvd's watchdog thread
+    /// runs on while it stops, so its `calls` or `stall` line can follow the
+    /// stop: what that rvd wrote before it says how it ended.
     public static func previousRun(_ events: [RVDHealthEvent], currentPID: Int32) -> RVDHealthEvent.Previous {
-        guard let last = events.last(where: { $0.pid != currentPID || $0.event == .ownerRestart }) else {
-            return .none
+        let earlier = events.filter { $0.pid != currentPID || $0.event == .ownerRestart }
+        guard var last = earlier.last else { return .none }
+        if last.isWatchLine, let before = earlier.last(where: { $0.pid == last.pid && $0.isWatchLine == false }) {
+            last = before
         }
         return last.endsRunCleanly || last.event == .ownerRestart ? .clean : .unclean
     }

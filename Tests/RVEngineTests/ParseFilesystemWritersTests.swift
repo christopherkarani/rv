@@ -396,7 +396,7 @@ struct ParseFilesystemWritersTests {
             paths: ["/tmp/x"]
         )
         expectWriterParsed(
-            parseFilesystemCommand(["rm", "-z", "x", ">", "/tmp/log"]),
+            parseFilesystemCommand(["touch", "-z", "x", ">", "/tmp/log"]),
             "overwrite",
             paths: ["/tmp/log"]
         )
@@ -607,6 +607,10 @@ struct ParseFilesystemWritersTests {
         expectWriterParsed(parseTar(["-xG", "-C", ".git", "-f", "x.tar"]), "overwrite", paths: [".", ".git"])
         expectWriterParsed(parseTar(["xCf", "/etc", "x.tar"]), "overwrite", paths: ["/etc"])
         expectWriterParsed(parseTar(["cbf", "20", "/tmp/x.tar", "m"]), "overwrite", paths: ["/tmp/x.tar"])
+        // Each `-C` goes on from the folder of the one before it.
+        expectWriterParsed(parseTar(["-xf", "x.tar", "-C", "/etc", "-C", "."]), "overwrite", paths: ["/etc", "/etc/."])
+        expectWriterParsed(parseTar(["-xf", "x.tar", "--directory=/etc", "a", "-C/tmp/y", "b"]), "overwrite", paths: ["/etc", "/tmp/y"])
+        expectWriterParsed(parseTar(["-xf", "x.tar", "-C", "sub", "-C", "."]), "overwrite", paths: ["sub", "sub/."])
     }
 
     @Test func tar_abbreviatedLongsAndSidecars() {

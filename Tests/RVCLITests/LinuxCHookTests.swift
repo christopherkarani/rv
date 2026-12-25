@@ -154,7 +154,7 @@ private func findSwiftRVExecutable() -> URL? {
     var dir = runner.deletingLastPathComponent()
     for _ in 0..<6 {
         let candidate = dir.appendingPathComponent("rv")
-        if FileManager.default.isExecutableFile(atPath: candidate.path) {
+        if isExecutableProgram(candidate) {
             return candidate
         }
         dir = dir.deletingLastPathComponent()

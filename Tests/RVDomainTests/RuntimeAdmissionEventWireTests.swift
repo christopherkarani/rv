@@ -82,7 +82,7 @@ struct RuntimeAdmissionEventWireTests {
         #","httpDestination":"example.com","httpQueryPresent":false}"#,
     ])
     func partialHTTPRowFailsToDecode(fields: String) {
-        let row = String(Self.golden("http:200").dropLast()) + fields + "}"
+        let row = String(Self.golden("http:200").dropLast()) + fields
         #expect(throws: DecodingError.self) {
             _ = try JSONDecoder().decode(RuntimeAdmissionEvent.self, from: Data(row.utf8))
         }

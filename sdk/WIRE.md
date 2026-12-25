@@ -217,8 +217,9 @@ never confer authority (§7 of `sdk/README.md`, identity model).
   reply never carries it.
 - `ExplainParams` / `ClassifyParams`: `request` + optional `cwd`, same rules.
 - `ExplainReply`: `result`, `normalized`, `ruleID?`, `packID?`, `suggestion?`,
-  `stages[]`. Decoders **derive** `ruleID`/`packID` from `result.outcome` and
-  ignore the siblings; encoders emit them.
+  `stages[]`, `wouldBe?` (additive, as on `EvaluateReply`). Decoders **derive**
+  `ruleID`/`packID` from `result.outcome` and ignore the siblings; encoders emit
+  them.
 - `ClassifyReply`: `decision`, `risk`, `ruleID?`, `packID?`, `reasons[]`
   (default `[]`), `suggestions[]` (default `[]`). Decode adopts sibling ids only
   for `allow` (`packID` must equal `ruleID.pack` or the frame is corrupt);
@@ -513,7 +514,7 @@ impossible combinations (the Swift side throws `EvaluationResultDecodingError`):
 `IPCError` (`Sources/RVIPC/IPCEnvelope.swift:134-278`) is a closed, wire-stable
 enum. Wire JSON → meaning (decode order is normative: `authorizationDenied`,
 `unknownMethod`, `decodeFailed`, `protocolSkew`, `engine`, `packNotFound`,
-`allowOnce*`, `pending*`, `rule*`; anything else is `decodeFailed`):
+`allowOnce*`, `pending*`, `rule*`, `launchProposalFailed`; anything else is `decodeFailed`):
 
 | Wire JSON | Meaning | Retriable |
 |---|---|---|
@@ -537,6 +538,7 @@ enum. Wire JSON → meaning (decode order is normative: `authorizationDenied`,
 | `{"pendingFingerprintMismatch":true}` | Fingerprint echo mismatch. | No — caller bug or attack. |
 | `{"ruleDraftMismatch":true}` | Draft does not echo the preview. | No — re-preview. |
 | `{"ruleHardStop":true}` | Allow-side hard stop (secret/protected/shared-branch/…). | No. |
+| `{"launchProposalFailed":"<reason>"}` | A contained launch was not put up for approval (no host, preparation failed, invalid, stale). | No — start the launch again. |
 
 Result-level `protocolSkew` and handshake `HelloAck{ok:false}` both mean
 "negotiate versions, do not retry the call". Transport errors (connect refused,

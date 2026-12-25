@@ -16,8 +16,7 @@ public enum RVDProcess {
         let health = RVDLifecycle.recordStart(environment: ProcessInfo.processInfo.environment)
         let analytics = AnalyticsBootstrap.makeLive(productVersion: ProductVersion.semver)
         let hosts = LiveWorkspaceHostRegistry()
-        let ceremonies = WorkspaceOperatorCeremonyService(hosts: hosts)
-        let actionCeremonies = ActionApprovalCeremonyService(hosts: hosts)
+        let approvals = ApprovalStepAudit.services(hosts: hosts, home: HomeDirectory.process())
         let uiSessions = LiveOperatorUISessionRegistry()
         let runtime = ServiceRuntime(
             snapshots: nil,
@@ -30,8 +29,8 @@ public enum RVDProcess {
             analytics: analytics,
             clock: { Date() },
             pendingApprovals: .automatic,
-            ceremonies: ceremonies,
-            actionCeremonies: actionCeremonies,
+            ceremonies: approvals.launches,
+            actionCeremonies: approvals.actions,
             recordsDecisions: true
         )
         runtime.startHookLocalSpoolTimer()
@@ -113,8 +112,7 @@ public enum RVDProcess {
         let backoff = RVDLifecycle.beginStartup(environment: ProcessInfo.processInfo.environment)
         let health = RVDLifecycle.recordStart(environment: ProcessInfo.processInfo.environment)
         let analytics = AnalyticsBootstrap.makeLive(productVersion: ProductVersion.semver)
-        let ceremonies = WorkspaceOperatorCeremonyService()
-        let actionCeremonies = ActionApprovalCeremonyService()
+        let approvals = ApprovalStepAudit.services(hosts: LiveWorkspaceHostRegistry(), home: HomeDirectory.process())
         let runtime = ServiceRuntime(
             snapshots: nil,
             catalog: nil,
@@ -126,8 +124,8 @@ public enum RVDProcess {
             analytics: analytics,
             clock: { Date() },
             pendingApprovals: .automatic,
-            ceremonies: ceremonies,
-            actionCeremonies: actionCeremonies,
+            ceremonies: approvals.launches,
+            actionCeremonies: approvals.actions,
             recordsDecisions: true
         )
         runtime.startHookLocalSpoolTimer()

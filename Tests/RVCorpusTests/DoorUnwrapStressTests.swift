@@ -17,7 +17,8 @@ struct DoorUnwrapStressTests {
         #expect(pin.decision == .allow, "pin must allow quiet wrapped status, got \(describeDecision(pin))")
         let door = harness.door(command)
         #expect(door.decision == .allow, "door over-block \(describeDecision(door))")
-        #expect(door.analysis.wrappers == [.timeout, .nice, .env, .bash])
+        // `timeout` and `nice` only start it: read as typed without them.
+        #expect(door.analysis.wrappers == [.env, .bash])
     }
 
     @Test func door_wrapperDepth_keepsResetHardFloor() throws {
@@ -35,7 +36,8 @@ struct DoorUnwrapStressTests {
             return
         }
         #expect(deny.ruleID.rawValue == "core.git:reset-hard")
-        #expect(door.analysis.wrappers == [.timeout, .nice, .env, .bash])
+        // `timeout` and `nice` only start it: read as typed without them.
+        #expect(door.analysis.wrappers == [.env, .bash])
     }
 
     @Test func unwrap_maxDepth_isLimited() {

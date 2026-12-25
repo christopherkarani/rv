@@ -23,7 +23,7 @@ enum FilesystemLiveProbe {
         case .complete(let extracted):
             return context(
                 command: extracted.command,
-                cwd: extracted.workingDirectory ?? cwd,
+                cwd: extracted.workingDirectory.map { placingHome($0, home: homeDirectory) } ?? cwd,
                 homeDirectory: homeDirectory
             )
         case .limited:

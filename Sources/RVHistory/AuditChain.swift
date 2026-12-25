@@ -70,7 +70,7 @@ public enum AuditChain {
     /// refuses symlinks and non-regular files: a verifier that can be
     /// pointed at a FIFO or a device is a verifier that can be hung.
     public static func verify(fileURL: URL) -> Result<AuditChainReport, AuditChainError> {
-        let fd = open(fileURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        let fd = open(fileURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else {
             return errno == ENOENT
                 ? .success(verify(Data()))

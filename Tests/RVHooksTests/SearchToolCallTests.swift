@@ -23,6 +23,8 @@ struct SearchToolCallTests {
         (#"{"pattern":"PORT","output_mode":"content","-A":2,"-B":"1","context":3}"#, "rg -n --hidden -A 2 -B 1 -C 3 -e PORT -- ."),
         (#"{"pattern":"KEY","output_mode":"content","glob":"*.{ts,js} !*.test.ts,!.env*"}"#,
          "rg -n --hidden -g '*.{ts,js}' -g '!*.test.ts' -g '!.env*' -e KEY -- ."),
+        // The owner may have allowed `.env` alone: the rest are looked at too.
+        (#"{"pattern":".","output_mode":"content","glob":".env*"}"#, "rg -n --hidden -g '.env*' -e . -- ."),
         (#"{"pattern":"KEY","output_mode":"content","type":"py","path":" "}"#, "rg -n --hidden -t py -e KEY -- ."),
         // Any line may be part of what this finds.
         (#"{"pattern":"PORT[\\s\\S]*","output_mode":"content","multiline":true}"#, "rg -n --hidden -e '' -- ."),

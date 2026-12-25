@@ -89,6 +89,30 @@ struct GlanceFeedTests {
         #expect(pendingReads == 2)
     }
 
+    /// What rvd dropped before this menu opened, or before rvd restarted,
+    /// is not something this menu fell behind on.
+    @Test func onlyEventsMissedOnAStreamThisMenuWasReadingCount() async {
+        let replies = Mutex([
+            EventsReply(stream: stream, cursor: 5000, missed: 4744, events: [Self.denied(5000)]),
+            EventsReply(stream: stream, cursor: 5300, missed: 3, events: [Self.denied(5300)]),
+            EventsReply(stream: restarted, cursor: 900, missed: 600, resync: true, events: [Self.denied(900)]),
+        ])
+        let wire = FakeWire { method in
+            switch method {
+            case .pendingList: .pendingList(PendingListReply(generation: 1, items: []))
+            case .listProposals: .listProposals(ListProposalsReply(proposals: []))
+            default: .events(replies.withLock { $0.removeFirst() })
+            }
+        }
+        var feed = GlanceFeed(reader: GlanceReader(wire: wire), calendar: GlanceSamples.calendar, now: { GlanceSamples.now })
+        _ = await feed.step()
+        #expect(feed.state.missed == 0)
+        _ = await feed.step()
+        #expect(feed.state.missed == 3)
+        _ = await feed.step()
+        #expect(feed.state.missed == 3)
+    }
+
     @Test func aDownRvdBacksOffDoublingToTheCap() async {
         let wire = FakeWire(dead: true) { _ in .pendingList(PendingListReply(generation: 0, items: [])) }
         var feed = GlanceFeed(reader: GlanceReader(wire: wire), calendar: GlanceSamples.calendar, now: { GlanceSamples.now })
