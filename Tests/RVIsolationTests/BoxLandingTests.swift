@@ -14,6 +14,24 @@ import Testing
 /// host's close.
 @Suite("A box's work lands when it ends")
 struct BoxLandingTests {
+    /// Bound to one box, there until released, and a record rv can't look at
+    /// counts as held.
+    @Test func aHoldKeepsOneBoxUntilReleased() throws {
+        let config = FileManager.default.temporaryDirectory.appendingPathComponent("rv-hold-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: config) }
+        let hold = BoxLandingHold(configDirectory: config, workspace: UUID())
+        #expect(hold.isHeld == false)
+        #expect(hold.hold())
+        #expect(hold.isHeld)
+        #expect(BoxLandingHold(configDirectory: config, workspace: UUID()).isHeld == false)
+        hold.release()
+        #expect(hold.isHeld == false)
+        // A name too long to look up stands in for any other failure.
+        let odd = config.appendingPathComponent(String(repeating: "x", count: 300), isDirectory: true)
+        #expect(BoxLandingHold(configDirectory: odd, workspace: UUID()).isHeld)
+        #expect(BoxLandingHold(configDirectory: odd, workspace: UUID()).hold() == false)
+    }
+
     final class World: Sendable {
         let root: URL
         let start: Date

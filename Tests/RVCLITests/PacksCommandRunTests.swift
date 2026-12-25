@@ -142,6 +142,23 @@ struct PacksCommandRunTests {
         }
     }
 
+    @Test func anUnwritableConfigSaysSo() throws {
+        let home = try isolatedHome()
+        // The config folder's own place is taken by a file.
+        let folder = PacksConfigStore.configURL(home: home).deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: folder)
+        let output = CLIOutputCapture()
+        try withCLIProcess(home: home, output: output) {
+            #expect(throws: ExitCode(1)) { try failPackMutation(.configUnwritable, home: home) }
+            #expect(throws: ExitCode(1)) {
+                try applyPackMutation(ids: ["database.redis"], enabling: true, by: .notAsked)
+            }
+        }
+        #expect(output.stderr.contains("config.toml could not be written; nothing changed."))
+        #expect(output.stdout.isEmpty)
+    }
+
     @Test func disableBody_unreadableConfigFailsWithoutOverwriting() async throws {
         let home = try isolatedHome()
         let url = PacksConfigStore.configURL(home: home)

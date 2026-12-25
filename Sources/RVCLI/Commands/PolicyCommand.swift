@@ -454,7 +454,7 @@ enum PolicyShowRun {
 
     static func prettyExemptions(_ view: SecretExemptionsView) -> String {
         func row(_ values: [String]) -> String {
-            values.isEmpty ? "(none)" : values.joined(separator: ", ")
+            values.isEmpty ? "(none)" : values.map { DisplayedText.field($0) }.joined(separator: ", ")
         }
         var lines = [
             "secret.allow_paths",
@@ -673,7 +673,7 @@ enum PolicyValidateRun {
             let detailed = SecretAllowPaths.loadEffectiveDetailed(
                 home: home, workspace: workspace)
             var notes = detailed.droppedRepoLiterals.map {
-                "\(CommandVocabulary.Glyph.watched.rawValue) Dropped unblessed repo literal '\($0)'"
+                "\(CommandVocabulary.Glyph.watched.rawValue) Dropped unblessed repo literal '\(DisplayedText.field($0))'"
                     + " (add to secret.bless_paths to allow)"
             }
             if detailed.documentLoadFailed {

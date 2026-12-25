@@ -242,6 +242,9 @@ enum ConnectRun {
 
         static func crontab(_ line: String) -> String { "    \(line)\n" }
 
+        static let notRecorded =
+            "  \(Glyph.stopped.rawValue) could not save which console this is, so rv connect status can't show it; run rv connect again\n"
+
         static func notScheduled(_ message: String) -> String {
             "  \(Glyph.stopped.rawValue) not scheduled: \(message)\n"
         }

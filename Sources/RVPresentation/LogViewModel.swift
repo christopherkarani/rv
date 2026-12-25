@@ -63,8 +63,14 @@ public struct LogQuery: Equatable, Sendable {
     public var rule: String?
     /// Only this host, any case.
     public var host: String?
-    /// `rv log <run>`: one run in full, named by its id or a prefix of it.
+    /// `rv log <run>`: one run in full, named by its id or a prefix of it,
+    /// or ``other``: the calls that came with no run.
     public var run: String?
+
+    /// `rv log other`.
+    public static let other = "other"
+
+    public var isOther: Bool { run?.lowercased() == Self.other }
 
     public init(all: Bool = false, rule: String? = nil, host: String? = nil, run: String? = nil) {
         self.all = all
@@ -77,6 +83,7 @@ public struct LogQuery: Equatable, Sendable {
 
     func matches(_ entry: LogEntry) -> Bool {
         if let rule, entry.rule.localizedCaseInsensitiveContains(rule) == false { return false }
+        if isOther, entry.session.map(\.isEmpty) == false { return false }
         if let host, entry.agent.caseInsensitiveCompare(host) != .orderedSame { return false }
         return true
     }
@@ -217,7 +224,7 @@ public struct LogViewModel: Equatable, Sendable {
         let windowStart = now.addingTimeInterval(-Double(windowDays) * 86_400)
         let windowed = entries.filter { $0.time >= windowStart }.sorted { $0.time > $1.time }
         let shortIDs = Self.shortIDs(windowed)
-        let runMatch = query.run.map { Self.match($0, in: windowed, shortIDs: shortIDs) }
+        let runMatch = query.isOther ? nil : query.run.map { Self.match($0, in: windowed, shortIDs: shortIDs) }
         let newestFirst = windowed.filter { entry in
             guard query.matches(entry) else { return false }
             guard let runMatch else { return true }
@@ -355,6 +362,7 @@ public struct LogViewModel: Equatable, Sendable {
         let hides: Bool
         switch runMatch {
         case nil:
+            if query.isOther { log += " " + LogQuery.other }
             hides = runs.count < runCount || looseRows.count < looseCount || judgeNotesHidden > 0
         case .one(_, let shortID, _)?:
             log += " " + Self.shellWord(shortID)

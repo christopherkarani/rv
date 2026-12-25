@@ -758,14 +758,18 @@ struct ResidualLinuxEdgesTests {
 
     @Test func policyDraft_saveForbiddenHardStop() async throws {
         let home = try isolatedHome()
-        try await withCLIProcess(home: home) {
-            await #expect(throws: ExitCode(1)) {
+        let output = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: output) {
+            await #expect(throws: ExitCode(OwnerConfirmation.refusalExitCode)) {
                 try await PolicyDraftCommand.parse([
                     "--english", "always allow force-push to main",
                     "--save",
                 ]).run()
             }
         }
+        // The refusal alone, with no second "Failed." under it.
+        #expect(output.stderr.contains("owner authentication"), "\(output.stderr)")
+        #expect(output.stderr.lowercased().contains("failed") == false, "\(output.stderr)")
     }
 
     @Test func leftoverLinuxEdges_healthMergeAndWrites() throws {

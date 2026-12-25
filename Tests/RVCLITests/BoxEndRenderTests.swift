@@ -130,6 +130,13 @@ struct BoxEndRenderTests {
         #expect(text == "◆ claude is still working in this box · ttys004 · 41 min\n  Stop it and bring everything home? [Y/n] ")
     }
 
+    @Test("--all ends with a tick only when every box ended")
+    func allEnded() {
+        #expect(BoxEndRender.allEnded(2, files: 1, memoryMiB: 0, stillOpen: 0, ink: Self.ink) == "✓ 2 boxes ended · 1 file landed\n")
+        #expect(BoxEndRender.allEnded(0, files: 0, memoryMiB: 0, stillOpen: 1, ink: Self.ink)
+            == "✕ 0 boxes ended · 1 still open · 0 files landed\n")
+    }
+
     @Test("bare rv: what's running, and what rv ended while you were away")
     func bareBlock() throws {
         var away = Self.record(files: 7)
