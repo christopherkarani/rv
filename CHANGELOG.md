@@ -64,6 +64,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - A box start no longer remembers a failed MCP pickup as your no. Only your own no is remembered.
 - `rv auth codex logout` fails when the ChatGPT sign-in could not be deleted, and can be run again. `rv auth pi login` exits 1 when it stored no key.
 - `rv auth github login` never runs a `gh` found through a relative folder in PATH.
+- rv answers sooner, long command lines most: about a third less processor time on everyday commands and two fifths less on a 4 KB chain of `&&`. One check read the same piece of a command dozens of times and now reads each once.
 - `rv mcp import` names an app config it could not read instead of saying there is nothing to import.
 - `rv policy show`, `rv policy validate` and `rv workspace abandon` show control characters in file names and paths as text.
 - `rv policy draft --save` prints the refusal once and exits 77 when you are not confirmed.

@@ -98,7 +98,7 @@ func extractHeredoc(_ text: String) -> (header: String, body: String)? {
 
 /// The first top-level heredoc: its header, trimmed body, and where that
 /// body sits in `text`.
-struct HeredocMatch {
+struct HeredocMatch: Sendable {
     let header: String
     let body: String
     /// The trimmed body's range in the scanned text, its lines split on LF
@@ -115,6 +115,10 @@ struct HeredocMatch {
 }
 
 func locateHeredoc(_ text: String) -> HeredocMatch? {
+    DerivationMemo.remember(\.heredocs, ExactText(text)) { scanForHeredoc(text) }
+}
+
+private func scanForHeredoc(_ text: String) -> HeredocMatch? {
     var quote: Character?
     var parenDepth = 0
     var inBacktick = false
