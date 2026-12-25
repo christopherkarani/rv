@@ -109,6 +109,24 @@ struct FirecrackerBoxTests {
         }
     }
 
+    @Test("after a landing the project's disk is mounted before the settle that reads it")
+    func settleFindsTheDisk() async throws {
+        let script = Script()
+        try await withBox(script) { fixture in
+            _ = try await setUp(fixture, settles: true)
+            let mount = try #require(script.commands.firstIndex { $0.contains("A rv-project-disk") })
+            let settle = try #require(script.commands.firstIndex { $0.contains("A rv-box-settle") })
+            #expect(mount < settle)
+            #expect(script.commands[mount].contains("A \(BoxVMBoot.initPath)") && script.commands[mount].contains("U root"))
+            #expect(script.commands[settle].contains("A \(BoxGuestPlan.projectTree)"))
+        }
+        let refused = Script([("rv-project-disk", 32, "mount: no such device\n")])
+        try await withBox(refused) { fixture in
+            await #expect(throws: SetupError.self) { _ = try await setUp(fixture, settles: true) }
+            #expect(refused.commands.contains { $0.contains("A rv-box-settle") } == false)
+        }
+    }
+
     @Test("a step that fails ends the setup there, with what the guest said made safe to print")
     func failures() async throws {
         let cases: [(word: String, says: String, steps: Int)] = [

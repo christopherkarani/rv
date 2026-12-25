@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVEgress
+import RVPolicy
 
 /// The guest operating system of a VM launch.
 public enum MicroVMGuest: String, Sendable, Equatable, Codable {
@@ -125,10 +126,39 @@ public enum MicroVMHelper {
     /// `~/.config/rv/microvm` (kernel, init filesystem, image cache) or
     /// `~/.config/rv/macvm` (prepared macOS images, per-run clones).
     public static func stateRoot(home: String, guest: MicroVMGuest = .linux) -> String {
+        stateRoot(configuration: "\(home)/.config/rv", guest: guest)
+    }
+
+    /// The same under another rv configuration folder.
+    static func stateRoot(configuration: String, guest: MicroVMGuest) -> String {
         switch guest {
-        case .linux: "\(home)/.config/rv/microvm"
-        case .macOS: "\(home)/.config/rv/macvm"
+        case .linux: "\(configuration)/microvm"
+        case .macOS: "\(configuration)/macvm"
         }
+    }
+
+    /// The state root of a session whose rv folder is `session`. On Linux
+    /// that is where it is, whatever HOME says.
+    static func stateRoot(session: URL?, home: String, guest: MicroVMGuest) -> String {
+        #if os(Linux)
+        if let session { return stateRoot(configuration: session.path, guest: guest) }
+        #endif
+        return stateRoot(home: home, guest: guest)
+    }
+
+    /// Where rv keeps the box VM's kernel, images and disks: the folder a
+    /// host started from here uses. Nil when HOME can't be used.
+    package static func currentStateRoot() -> String? {
+        HomeDirectory.processConfigDirectory().map { stateRoot(configuration: $0.path, guest: .linux) }
+    }
+
+    /// Why this command can't have a VM here. On Linux a VM is always the
+    /// project's box, and that boots only rv's own image.
+    static func refusal(isBoxSeat: Bool) -> IsolationApplyError? {
+        #if os(Linux)
+        guard isBoxSeat else { return .resourceStagingFailed("this image (on Linux a box boots only rv's own)") }
+        #endif
+        return nil
     }
 
     /// An empty system folder no rv helper is installed under: the
@@ -137,12 +167,15 @@ public enum MicroVMHelper {
 
     /// Same rules as `rv-pty-claim`: next to the running binary or in a
     /// build tree, never an environment override, never in the workspace.
-    /// Always nil off macOS: the VM backends need a macOS host.
+    /// Nil on Linux while a box can't run there, and always for macOS guests.
     public static func locate(workspace: String, guest: MicroVMGuest = .linux) -> String? {
-        #if os(macOS)
-        resolvedHelperPath(named: executableName(for: guest), workspace: workspace)
+        #if os(Linux)
+        guard guest == .linux, LinuxBoxSupport.isOpen(.workspaceRun) else { return nil }
+        #endif
+        #if os(macOS) || os(Linux)
+        return resolvedHelperPath(named: executableName(for: guest), workspace: workspace)
         #else
-        nil
+        return nil
         #endif
     }
 }
@@ -211,8 +244,11 @@ func prepareMicroVM(
     let resolved: String
     do { resolved = try existingResolvedWorkspacePath(workspace) } catch { return .failure(error) }
     // The guest writes the shared tree directly; a hard link to an outside
-    // inode would let it write that file too.
+    // inode would let it write that file too. On Linux it gets a copy, whose
+    // files have no other names (`ProjectCopying`).
+    #if os(macOS)
     do { try rejectWorkspaceInodeAlias(resolved) } catch { return .failure(error) }
+    #endif
     guard
         let request = IsolatedLaunchRequest(
             plan: plan,
@@ -239,6 +275,8 @@ struct MicroVMSpawnCommand: Equatable {
 /// `gatewayPort` (rv's secret gateway, which gh in the box reaches through
 /// ``BoxGitHubRelay``; passed only when it is also relayed). `addons`
 /// (``BoxAddons``) are attached on a box seat only, and raise its memory.
+/// `source` is the folder a box's files come from where it is not the
+/// workspace itself (Linux, `WorkspaceBoundary.boxRoot`).
 func microVMSpawnCommand(
     helper: String,
     claim: (path: String, slave: String)?,
@@ -250,7 +288,8 @@ func microVMSpawnCommand(
     command: IsolatedCommand,
     homeStage: String? = nil,
     gatewayPort: Int? = nil,
-    addons: [BoxAgentImage.Addon] = []
+    addons: [BoxAgentImage.Addon] = [],
+    source: String? = nil
 ) -> MicroVMSpawnCommand {
     var arguments: [String] = []
     let path: String
@@ -275,6 +314,7 @@ func microVMSpawnCommand(
     }
     if let seat {
         arguments += ["--box-id", seat.id.rawValue, "--box-agent", seat.agent]
+        if let source { arguments += ["--source", source] }
         if let homeStage, BoxHomeStage.isToken(homeStage) { arguments += ["--box-home-stage", homeStage] }
         if let gatewayPort, relayPorts.contains(gatewayPort) { arguments += ["--gateway-port", String(gatewayPort)] }
         for mount in BoxAddons.mounts(attached) { arguments += ["--addon", mount.argument] }
@@ -291,15 +331,26 @@ func microVMSpawnCommand(
 /// project on a persistent disk, a persistent home and build disk, and the
 /// agent a seat in it. Any other image keeps the one-shot VM that shares
 /// the workspace. Nil unless the command is the image's own agent binary.
+/// Linux has no one-shot VM: there every command from the image has a seat,
+/// one that is no agent's as `boxCommandSeat`.
 func microVMBoxSeat(
     profile: MicroVMProfile, command: IsolatedCommand, image: BoxAgentImage = .current
 ) -> (id: BoxProjectID, agent: String)? {
     guard profile.options.guest == .linux, profile.options.image == image.reference,
-        let agent = image.agent(forHostExecutable: command.executable), agent.guestPath == command.executable,
         let id = BoxProjectIdentity.id(forCanonicalProject: profile.workspacePath)
     else { return nil }
-    return (id, agent.command)
+    if let agent = image.agent(forHostExecutable: command.executable), agent.guestPath == command.executable {
+        return (id, agent.command)
+    }
+    #if os(Linux)
+    return (id, boxCommandSeat)
+    #else
+    return nil
+    #endif
 }
+
+/// The seat of a command that is no agent.
+let boxCommandSeat = "shell"
 
 /// Must match `GuestEnvironment.forwardedPrefix` in `Packages/rv-microvm`.
 let microVMForwardedPrefix = "RV_GUEST_"

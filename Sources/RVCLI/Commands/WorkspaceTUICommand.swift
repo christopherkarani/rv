@@ -1,11 +1,11 @@
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVPolicy
 import RVPresentation
 #if os(macOS)
 import Darwin
 import RVIsolation
-import RVPolicy
 import RVWorkspaceTUI
 import RVTheme
 #endif
@@ -190,18 +190,6 @@ enum WorkspaceTUICommand {
         return choices
     }
 
-    /// Operator policy for this account. Any failure reads as an empty policy;
-    /// the launcher below then stays exactly as without a policy file.
-    static func loadResourceProfiles(home: HomeDirectory? = HomeDirectory.process()) -> RuntimeResourcePolicy {
-        guard let home else { return .empty }
-        switch RuntimeResourcePolicyStore.load(from: RVPolicyPaths.configDirectory(home: home)) {
-        case .success(let policy):
-            return policy
-        case .failure:
-            return .empty
-        }
-    }
-
     /// Derive launcher choices from resource profiles. The host still enforces:
     /// this only proposes IDs the server re-validates per launch, so a stale
     /// read degrades to the server's "resource profile unavailable" refusal.
@@ -322,4 +310,18 @@ enum WorkspaceTUICommand {
         return nil
     }
     #endif
+}
+
+extension WorkspaceTUICommand {
+    /// Operator policy for this account. Any failure reads as an empty policy;
+    /// the launcher below then stays exactly as without a policy file.
+    static func loadResourceProfiles(home: HomeDirectory? = HomeDirectory.process()) -> RuntimeResourcePolicy {
+        guard let home else { return .empty }
+        switch RuntimeResourcePolicyStore.load(from: RVPolicyPaths.configDirectory(home: home)) {
+        case .success(let policy):
+            return policy
+        case .failure:
+            return .empty
+        }
+    }
 }

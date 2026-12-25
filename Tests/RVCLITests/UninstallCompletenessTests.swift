@@ -30,6 +30,12 @@ private func touch(_ path: String, _ contents: String = "x") throws {
     try contents.write(toFile: path, atomically: true, encoding: .utf8)
 }
 
+#if os(Linux)
+private let linuxHere = true
+#else
+private let linuxHere = false
+#endif
+
 private func exists(_ path: String) -> Bool {
     FileManager.default.fileExists(atPath: path)
 }
@@ -357,6 +363,62 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             #expect(exists(cache) == false)
             #expect(exists(runtime) == false)
             #expect(exists(outside), "a symlink out of rv's config dir was followed")
+        }
+    }
+
+    /// Work a Linux box did that is not in the project is nobody's to delete
+    /// but its owner's, `--purge` or not.
+    @Test(.enabled(if: linuxHere, "a Mac's box is a disk image"), arguments: ["kept-0a1b2c3d4e5f", "copy-0a1b2c3d4e5f"])
+    func purgeLeavesTheWorkOfABoxAndSaysWhereItIs(copy: String) throws {
+        try withTempHome { home, layout, launchctl in
+            try writeUserData(layout)
+            let work = layout.configDirectory + "/boxes/project/" + copy
+            try touch(work + "/src/new.swift")
+            try touch(layout.configDirectory + "/microvm/image")
+            var environment = env(home: home, launchctl: launchctl)
+            environment.secretKeychain = RecordingSecretStore().writer
+
+            let kept = UninstallKept.measure(
+                configDirectory: layout.configDirectory, otherDirectories: [], storedSecrets: 0, keyStore: "",
+                files: FileOps(fileManager: .default))
+            #expect(kept.rows.first { $0.label == "boxes" }?.detail == "agent image, copies of your projects")
+
+            let refused = SetupRun.uninstall(environment, purge: true)
+            #expect(refused.exitCode != 0)
+            #expect(refused.stderr.contains("\(work): not deleted, a box's work that may not be in its project"), "\(refused.stderr)")
+            #expect(refused.stderr.contains("once you have what you want from the box's work"), "\(refused.stderr)")
+            #expect(exists(work + "/src/new.swift"))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: layout.configDirectory) == ["boxes"])
+
+            try FileManager.default.removeItem(atPath: work)
+            #expect(SetupRun.uninstall(environment, purge: true).exitCode == 0)
+            #expect(exists(layout.configDirectory) == false)
+        }
+    }
+
+    /// A Linux box moves no folder: the screen says where its work is, and
+    /// stops before anything is removed when the box can't be closed.
+    @Test(.enabled(if: linuxHere, "on a Mac the project itself comes home"))
+    func theScreenNamesABoxAndItsWork() throws {
+        try withTempHome { home, layout, launchctl in
+            try touch(layout.configDirectory + "/boxes/project/kept-0a1b2c3d4e5f/new.swift")
+            try FileManager.default.createDirectory(
+                atPath: layout.configDirectory + "/boxes/other", withIntermediateDirectories: true)
+            var environment = env(home: home, launchctl: launchctl)
+            _ = SetupRun.setup(environment, appearance: .robot)
+            environment.parked = { [UninstallParked(folder: home.path + "/app", kind: .box)] }
+            // No box helper stands beside the test program, so it can't close.
+            let stuck = SetupRun.uninstall(environment, appearance: .pretty(colorOffPalette))
+            #expect(stuck.exitCode == ExitStatus.stopped.rawValue)
+            #expect(stuck.stdout.contains("✕ Couldn't close ~/app's box\n"), "\(stuck.stdout)")
+            #expect(stuck.stdout.contains("Nothing was removed."))
+
+            environment.parked = { [] }
+            let done = SetupRun.uninstall(environment, appearance: .pretty(colorOffPalette))
+            #expect(done.stdout.contains(
+                "~/.config/rv/boxes/project/kept-0a1b2c3d4e5f stays: a box's work that may not be in its project"),
+                "\(done.stdout)")
+            #expect(done.stdout.contains("home again") == false)
         }
     }
 

@@ -2,8 +2,10 @@ import ArgumentParser
 import Foundation
 import RVDomain
 import RVIsolation
-#if os(macOS)
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
 #endif
 
 /// The one interactive launch path, apart from the rest of `rv workspace`.
@@ -42,13 +44,26 @@ extension WorkspaceCommandRun {
         resourceProfileID: String? = nil,
         microVM: MicroVMLaunchOptions? = nil,
         timeoutSeconds: UInt64? = nil,
+        onStartNote: ((String) -> Void)? = nil,
         onLaunched: () -> Void = {}
     ) throws {
+        defer { if microVM != nil { WorkspaceMicroVM.bringSeatsHome(project: project) } }
         var unfiltered: ClaudeResumeHint?
-        try runInteractive(
-            project: project, executable: executable, arguments: arguments, hook: hook, rows: rows,
-            columns: columns, resourceProfileID: resourceProfileID, microVM: microVM,
-            timeoutSeconds: timeoutSeconds, resumeHint: &unfiltered, onLaunched: onLaunched)
+        let began = Date()
+        do {
+            try runInteractive(
+                project: project, executable: executable, arguments: arguments, hook: hook, rows: rows,
+                columns: columns, resourceProfileID: resourceProfileID, microVM: microVM,
+                timeoutSeconds: timeoutSeconds, resumeHint: &unfiltered,
+                // A VM has a terminal of its own, and Ctrl-C is for what runs there.
+                agentGetsInterrupts: microVM != nil, onStartNote: onStartNote, onLaunched: onLaunched)
+        } catch let error as ValidationError {
+            guard microVM?.guest == .linux, BoxStartFailure.neverCheckedIn(error.message) else { throw error }
+            throw ValidationError(WorkspaceMicroVM.neverStartedText(
+                reason: MicroVMHelper.currentStateRoot().flatMap {
+                    BoxStartFailureNote.read(stateRoot: $0, project: project, since: began)
+                }))
+        }
     }
 
     /// As above; a set `resumeHint` keeps Claude's own resume lines off the
@@ -110,11 +125,9 @@ extension WorkspaceCommandRun {
         case .legacy:
             break
         }
-        #if !os(macOS)
-        throw ValidationError(ContainedRuntimeRefusal.message)
-        #else
+        try requireOpen(.workspaceRun)
         let endpoint = try requireEndpoint(
-            WorkspaceHosts.ensure(project: project, executable: try hostBinary())
+            WorkspaceHosts.ensure(project: project, executable: try hostBinary()), project: project
         )
         guard let client = connected(endpoint) else {
             throw ValidationError(hostNotReachableText)
@@ -197,6 +210,5 @@ extension WorkspaceCommandRun {
             }
             throw ExitCode(reported.code)
         }
-        #endif
     }
 }

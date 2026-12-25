@@ -18,9 +18,7 @@ enum WorkspaceHostPeer {
         else { return nil }
         return peer
         #else
-        // rv cannot tell its own programs from others on Linux yet, so no
-        // one is let in.
-        return nil
+        return LinuxPeerIdentity.installed()?.evidence(socket)
         #endif
     }
 }

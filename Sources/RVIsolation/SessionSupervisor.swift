@@ -355,7 +355,7 @@ final class LiveSeatbeltChild: Sendable {
 func spawnSeatbeltProcess(
     _ spec: LaunchSpec,
     bindings: LaunchBindings,
-    boundary: WorkspaceInodeBoundary,
+    boundary: any WorkspaceBoundary,
     started: RuntimeSession,
     admission: RuntimeAdmissionConfiguration
 ) -> Result<LiveSeatbeltChild, IsolationApplyError> {
@@ -396,7 +396,7 @@ func terminalOpenFault(for fault: RuntimeSpawnFault?) -> TerminalOpenFault? {
 func spawnSeatbeltProcessBody(
     _ spec: LaunchSpec,
     bindings: LaunchBindings,
-    boundary: WorkspaceInodeBoundary,
+    boundary: any WorkspaceBoundary,
     started: RuntimeSession,
     admission: RuntimeAdmissionConfiguration
 ) -> Result<LiveSeatbeltChild, IsolationApplyError> {
@@ -485,9 +485,11 @@ func spawnSeatbeltProcessBody(
         // agent homes, no host cage environment. Guest values ride
         // rv-microvm's environment and are forwarded by name.
         let guestKind = microVM.options.guest
-        guard let helper = MicroVMHelper.locate(workspace: workspace, guest: guestKind) else {
+        guard let helper = bindings.helper ?? MicroVMHelper.locate(workspace: workspace, guest: guestKind) else {
             return .failure(.lifetimeBoundaryFailed)
         }
+        let seat = microVMBoxSeat(profile: microVM, command: request.command)
+        if let refusal = MicroVMHelper.refusal(isBoxSeat: seat != nil) { return .failure(refusal) }
         let claim: (path: String, slave: String)?
         #if os(macOS)
         if let terminal {
@@ -513,43 +515,41 @@ func spawnSeatbeltProcessBody(
             egressProxyCredential: bindings.egressCredential,
             keychain: bindings.keychain
         )
+        let stateRoot = MicroVMHelper.stateRoot(session: bindings.configuration, home: home, guest: guestKind)
         // No placeholders for a macOS guest (Seatbelt inside) or a box seat
         // (a copy: stubs would fake a `.git`; the way home guards it).
-        if guestKind == .linux, microVMBoxSeat(profile: microVM, command: request.command) == nil {
+        if guestKind == .linux, seat == nil {
             do { try MicroVMControlPlaceholders.shared.acquire(workspace: workspace) } catch { return .failure(error) }
             placeholdersHeld = true
         }
-        // Claude, Codex or Antigravity in the box VM: the same box home the
-        // cage stages (settings, the login's stand-in, git), staged for the
-        // guest home, which takes it when the agent starts.
-        var homeStage: String?
-        var mcpBridge: BoxMCPBridge.Endpoint?
-        if guestKind == .linux, microVMBoxSeat(profile: microVM, command: request.command) != nil {
+        // An agent in the box VM: the box home the cage stages (settings, the
+        // login's stand-in, git), for the guest home to take at its start.
+        var homeStage: String?, mcpBridge: BoxMCPBridge.Endpoint?
+        if let seat {
             boxHolderHelper = helper
-        }
-        if guestKind == .linux, let seat = microVMBoxSeat(profile: microVM, command: request.command),
-            let agent = BoxAgentLaunchStaging.agent(
-                executable: request.command.executable, arguments: request.command.arguments)
-        {
-            let layout = BoxProjectVMLayout(
-                stateRoot: MicroVMHelper.stateRoot(home: home, guest: guestKind), project: seat.id)
-            (homeStage, mcpBridge) = BoxAgentLaunchStaging.stageBoxSeat(
-                agent: agent, lease: bindings.keychain, layout: layout, workspace: workspace, hostHome: home,
-                egressPort: bindings.egressPort, gatewayPort: bindings.gatewayPort)
+            let layout = BoxProjectVMLayout(stateRoot: stateRoot, project: seat.id)
+            BoxVMHomecoming.recordCopy(layout: layout, boxRoot: boundary.boxRoot)
+            if seat.agent != boxCommandSeat, let agent = BoxAgentLaunchStaging.agent(
+                executable: request.command.executable, arguments: request.command.arguments) {
+                (homeStage, mcpBridge) = BoxAgentLaunchStaging.stageBoxSeat(
+                    agent: agent, lease: bindings.keychain, layout: layout, workspace: workspace, hostHome: home,
+                    egressPort: bindings.egressPort, gatewayPort: bindings.gatewayPort)
+            }
         }
         let relayPorts = [bindings.egressPort, bindings.gatewayPort, mcpBridge?.port].compactMap { $0 }
         let command = microVMSpawnCommand(
             helper: helper,
             claim: claim,
             profile: microVM,
-            stateRoot: MicroVMHelper.stateRoot(home: home, guest: guestKind),
+            stateRoot: stateRoot,
             relayPorts: Array(Set(relayPorts)).sorted(),
             forwardedNames: guest.forwardedNames,
             nonce: nonce,
             command: BoxMCPBridge.command(request.command, configPath: homeStage.flatMap(BoxClaudeMCPConfig.guestPath(token:))),
             homeStage: homeStage,
             gatewayPort: bindings.gatewayPort,
-            addons: guestKind == .linux ? BoxAddons.wanted(project: workspace) : []
+            addons: guestKind == .linux ? BoxAddons.wanted(project: boundary.boxRoot) : [],
+            source: boundary.boxRoot == workspace ? nil : boundary.boxRoot
         )
         spawnPath = command.path
         arguments = command.arguments
@@ -1180,7 +1180,7 @@ func watchSeatbeltProcess(
         onDeathObserved: onDeathObserved,
         spared: { recorded in
             guard let helper = live.boxHolderHelper else { return [] }
-            return BoxHolderSpare.holders(
+            return BoxHolderSpare.holdersAndTheirs(
                 among: recorded, root: live.pid, helper: helper, in: HostProcessTable.make())
         }
     )
@@ -1358,7 +1358,7 @@ private func waitForSeatbeltSession(
             }
             recorded.formUnion(visibleSessionPIDs(root: root))
             // A box holder this run started keeps the VM the box's other
-            // agents run in; it stops the VM itself after the last one.
+            // agents run in, and stops it itself after the last one.
             recorded.subtract(spared(recorded))
             terminateSession(pgid: root, also: recorded)
             if outcome.established == false {

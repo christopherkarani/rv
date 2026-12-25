@@ -49,10 +49,16 @@ struct BoxMicroVMSeatTests {
         #expect(microVMBoxSeat(profile: alpine, command: claude) == nil)
         let agent = MicroVMProfile(workspacePath: "/w", options: try #require(MicroVMLaunchOptions(image: Self.agentImage)))
         let shell = try #require(IsolatedCommand(executable: "/bin/sh", arguments: []))
-        #expect(microVMBoxSeat(profile: agent, command: shell) == nil)
-        // The image's agent name, but not its binary: not a seat.
+        // The image's agent name, but not its binary: no agent's seat.
         let elsewhere = try #require(IsolatedCommand(executable: "/tmp/claude", arguments: []))
+        #if os(Linux)
+        // There is no one-shot VM there: any command of the image has a seat.
+        #expect(microVMBoxSeat(profile: agent, command: shell)?.agent == "shell")
+        #expect(microVMBoxSeat(profile: agent, command: elsewhere)?.agent == "shell")
+        #else
+        #expect(microVMBoxSeat(profile: agent, command: shell) == nil)
         #expect(microVMBoxSeat(profile: agent, command: elsewhere) == nil)
+        #endif
         #expect(microVMBoxSeat(profile: agent, command: claude)?.agent == "claude")
         let mac = MicroVMProfile(workspacePath: "/w", options: try #require(MicroVMLaunchOptions(image: "dev", guest: .macOS)))
         #expect(microVMBoxSeat(profile: mac, command: claude) == nil)

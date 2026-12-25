@@ -191,6 +191,13 @@ for name in rv rv-cli rvd rv-workspace-host; do
 done
 if [ "$(uname -s)" = "Linux" ]; then
   [ -x "$BIN/rv-isolation-exec" ] || fail "rv-isolation-exec not staged on Linux"
+  # What a box starts from: both files, or neither from an older release.
+  if [ -e "$BIN/rv-microvm" ] || [ -e "$BIN/rv-guest-init.cpio" ]; then
+    [ -s "$BIN/rv-guest-init.cpio" ] || fail "rv-microvm staged without rv-guest-init.cpio"
+    "$BIN/rv-microvm" --help >"$WORK/help.log" 2>&1 || fail "staged rv-microvm --help exited $?"
+  elif [ "$mode" = local ] && ls "$assets_dir"/rv-microvm-linux-* >/dev/null 2>&1; then
+    fail "the release has rv-microvm, but it was not staged"
+  fi
 fi
 packs=0
 for bundle in "$BIN"/*_RVPacks.bundle "$BIN"/*_RVPacks.resources; do

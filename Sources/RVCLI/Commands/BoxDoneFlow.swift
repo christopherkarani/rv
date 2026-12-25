@@ -36,6 +36,8 @@ struct BoxDoneMachine {
     var write: (String) -> Void
     /// Closes the box: publish, then detach. Nil when it closed.
     var close: () -> BoxCloseRefusal?
+    /// How a refused close keeps the box's work.
+    var keeping: WorkspaceKeeping = .here
     /// Records, before anything is asked, that this box waits for the owner
     /// (`BoxLandingHold`). False when it could not.
     var hold: () -> Bool = { true }
@@ -112,7 +114,9 @@ enum BoxDoneFlow {
         }
         // Your side as the review left it. Publish writes the box over the
         // saved tree, so an edit you make there from now on must stop it.
-        guard let yoursBefore = savedState(machine) else { return .failed }
+        guard let yoursBefore = read(machine, { () throws(BoxHomecomingSource.Failure) in
+            try machine.source.state()
+        }) else { return .failed }
         if stopsForRunning(machine) { return .keptInBox }
         guard machine.source.rootsMatch(boxRoot: machine.boxRoot) else {
             machine.write(BoxDoneRender.notTheBox(machine.source.project))
@@ -138,25 +142,22 @@ enum BoxDoneFlow {
             machine.write(BoxDoneRender.startedBeforeClose(running, trash: trash))
             return .keptInBox
         }
-        if let snapshot = machine.source.snapshot {
-            guard let names = try? BoxHomecomingScan.replaced(savedRoot: machine.source.savedRoot, snapshot: snapshot)
-            else {
-                machine.write(BoxEndRender.unreadable(machine.source.savedRoot, trash: trash))
-                return .failed
-            }
-            if names.isEmpty == false {
-                machine.write(BoxDoneRender.replaced(names) + BoxEndRender.setAside(trash))
-                return .keptInBox
-            }
+        guard let names = read(machine, trash: trash, { () throws(BoxHomecomingSource.Failure) in
+            try machine.source.replaced()
+        }) else { return .failed }
+        if names.isEmpty == false {
+            machine.write(BoxDoneRender.replaced(names) + BoxEndRender.setAside(trash))
+            return .keptInBox
         }
-        guard let yoursNow = savedState(machine, trash: trash) else { return .failed }
-        let edited = yoursNow.changed(since: yoursBefore)
+        guard let edited = read(machine, trash: trash, { () throws(BoxHomecomingSource.Failure) in
+            try machine.source.edited(since: yoursBefore, boxRoot: machine.boxRoot)
+        }) else { return .failed }
         if edited.isEmpty == false {
             machine.write(BoxDoneRender.editedWhileApplying(edited, trash: trash))
             return .keptInBox
         }
         if let refused = machine.close() {
-            machine.write(BoxDoneRender.closeRefused(refused, trash: trash))
+            machine.write(BoxDoneRender.closeRefused(refused, trash: trash, machine.keeping))
             return .failed
         }
         machine.write(BoxDoneRender.done(
@@ -167,19 +168,19 @@ enum BoxDoneFlow {
     /// The review as the two trees stand now; nil (and said) when they
     /// can't be read.
     private static func scan(_ machine: BoxDoneMachine) -> BoxReview? {
-        do {
-            return try BoxHomecomingScan.review(
-                savedRoot: machine.source.savedRoot, boxRoot: machine.boxRoot,
-                startedAt: machine.source.startedAt, snapshot: machine.source.snapshot)
-        } catch {
-            return say(error, machine)
+        read(machine) { () throws(BoxHomecomingSource.Failure) in
+            try machine.source.review(boxRoot: machine.boxRoot)
         }
     }
 
-    /// `trash` holds what was already set aside, when something was.
-    private static func savedState(_ machine: BoxDoneMachine, trash: BoxTrashEntry? = nil) -> BoxTreeState? {
+    /// Nil, and said, when the trees can't be read. `trash` holds what was
+    /// already set aside, when something was.
+    private static func read<Value>(
+        _ machine: BoxDoneMachine, trash: BoxTrashEntry? = nil,
+        _ look: () throws(BoxHomecomingSource.Failure) -> Value
+    ) -> Value? {
         do {
-            return try BoxHomecomingScan.state(machine.source.savedRoot)
+            return try look()
         } catch {
             return say(error, machine, trash: trash)
         }

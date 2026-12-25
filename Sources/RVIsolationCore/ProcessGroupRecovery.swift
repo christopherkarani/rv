@@ -39,13 +39,34 @@ package struct RecordedProcessGroup: Equatable, Sendable {
     package var pgid: ValidatedPGID
     var startSeconds: Int64
     var startMicroseconds: Int64
+    /// The boot the start time counts from (`HostBoot.id`), nil where it is a
+    /// time of day.
+    var boot: String?
 
-    package init(runtime: UUID, pgid: ValidatedPGID, startSeconds: Int64, startMicroseconds: Int64) {
+    package init(
+        runtime: UUID, pgid: ValidatedPGID, startSeconds: Int64, startMicroseconds: Int64,
+        boot: String? = HostBoot.id
+    ) {
         self.runtime = runtime
         self.pgid = pgid
         self.startSeconds = startSeconds
         self.startMicroseconds = startMicroseconds
+        self.boot = boot
     }
+}
+
+/// Which run of the machine this is. Linux gives a process's start as time
+/// since boot, so one written down says nothing after a restart without it.
+/// macOS gives the time of day, and there `id` is nil.
+package enum HostBoot {
+    package static let id: String? = {
+        #if os(Linux)
+        guard case .value(let bytes) = ProcFSReader.file("/proc/sys/kernel/random/boot_id") else { return nil }
+        return UUID(uuidString: String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .newlines))?.uuidString
+        #else
+        return nil
+        #endif
+    }()
 }
 
 package enum ProcessGroupStop: Error, Equatable, Sendable {
@@ -126,6 +147,11 @@ package enum ProcessGroupRecovery {
                 && Int64(exactly: info.startMicroseconds) == group.startMicroseconds
             if sameStart == false {
                 return .absent
+            }
+            // The same moment after another boot is another process. A record
+            // that doesn't say which boot proves nothing.
+            guard group.boot == HostBoot.id else {
+                return group.boot == nil || HostBoot.id == nil ? .refusedIdentity : .absent
             }
             guard info.group == UInt32(group.pgid.rawValue) else { return .refusedIdentity }
             return .owned

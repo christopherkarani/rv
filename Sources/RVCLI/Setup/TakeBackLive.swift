@@ -77,11 +77,12 @@ struct UninstallParked: Equatable, Sendable {
     /// Live boxes an agent works in now are asked about before this runs
     /// (`UninstallBoxes`); the rest are listed here.
     static func live(home: HomeDirectory) -> [UninstallParked] {
-#if os(macOS)
         let now = Date()
-        var found: [UninstallParked] = BoxRun.listings(home: home)
+        let boxes = BoxRun.listings(home: home)
             .filter { BoxListRender.kind($0, now: now) != .working }
             .map { UninstallParked(folder: $0.project, kind: .box) }
+#if os(macOS)
+        var found = boxes
         for saved in WorkspaceHosts.parkedSavedFolders(home: home.rawValue) {
             switch (saved.original, saved.originalFree, saved.guessed) {
             case (let original?, true, false):
@@ -94,7 +95,8 @@ struct UninstallParked: Equatable, Sendable {
         }
         return found
 #else
-        []
+        // A Linux box moves no folder, so there are only the boxes.
+        return boxes
 #endif
     }
 }

@@ -495,7 +495,7 @@ struct WorkspaceHostTests {
         #expect(try client.closeWorkspace().get().phase == .closed)
     }
 
-    @Test(.opensAWorkspace) func runningLimitRefusesASecondLaunch() throws {
+    @Test(.runsInSeatbelt) func runningLimitRefusesASecondLaunch() throws {
         let opened = try TestHost()
         defer { opened.close() }
         let command = try #require(IsolatedCommand(
@@ -594,7 +594,7 @@ struct WorkspaceHostTests {
         #expect(WorkspaceClient.negotiatedFeatures(from: legacyTimeout).isFailure)
     }
 
-    @Test(.opensAWorkspace) func boundedCloseWaitTimesOutBeforeStopAndSucceedsAfter() throws {
+    @Test func boundedCloseWaitTimesOutBeforeStopAndSucceedsAfter() throws {
         let host = try TestHost()
         defer { host.close() }
         #expect(host.server.waitForClose(timeout: .now() + 0.1) == false)
@@ -602,7 +602,7 @@ struct WorkspaceHostTests {
         #expect(host.server.waitForClose(timeout: .now() + 5) == true)
     }
 
-    @Test(.opensAWorkspace) func concurrentControlFileReadsDoNotRaceOrHang() throws {
+    @Test func concurrentControlFileReadsDoNotRaceOrHang() throws {
         let host = try TestHost()
         defer { host.close() }
         let supervisor = host.supervisor
@@ -961,7 +961,7 @@ struct WorkspaceHostTests {
     /// exactly is accepted but stages nothing filtered; a HookHost value
     /// likewise stages nothing; the unfiltered operator-policy entry
     /// stages identically on both.
-    @Test(.opensAWorkspace) func launchHandlerIgnoresWireTagForStaging() throws {
+    @Test(.runsInSeatbelt) func launchHandlerIgnoresWireTagForStaging() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let config = tree.rootURL.appendingPathComponent("config", isDirectory: true)

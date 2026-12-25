@@ -22,7 +22,7 @@ import Foundation
 public struct BoxLandingMachine {
     /// The box's two trees, when it started, and what rv recorded then.
     public var source: BoxHomecomingSource
-    /// The project path, where the box volume is mounted.
+    /// The folder with the box's files (`BoxHomecomingSource.boxRoot`).
     public var boxRoot: String
     public var trash: BoxTrash
     public var log: BoxLandingLog
@@ -129,14 +129,15 @@ public enum BoxLanding {
         }
         if review.blocked.isEmpty == false { return .blocked(review.blocked) }
         if review.replaced.isEmpty == false { return .replaced(review.replaced, trash: nil) }
-        let split = BoxRunOnMac.separate(review, savedRoot: machine.source.savedRoot, boxRoot: machine.boxRoot)
+        let split = BoxRunOnMac.separate(review, source: machine.source, boxRoot: machine.boxRoot)
         let letIn = split.holds.isEmpty ? [] : machine.letIn(split.holds)
         let held = split.holds.map(\.relative).filter { letIn.contains($0) == false }
         let choice: BoxHomeChoice = held.isEmpty
             ? .keepAll : .keep(Set(split.review.items.map(\.id)).subtracting(held))
         let landing = BoxLandingManifest.of(split.review, choice: choice)
         machine.step(.bringingHome(files: landing.files, added: landing.lines.added, removed: landing.lines.removed))
-        guard let yoursBefore = try? BoxHomecomingScan.state(machine.source.savedRoot) else {
+        let yoursBefore: BoxTreeState?
+        do { yoursBefore = try machine.source.state() } catch {
             return .unreadable(machine.source.savedRoot, trash: nil)
         }
         let now = machine.now()
@@ -159,16 +160,12 @@ public enum BoxLanding {
         // replaced or edited outside the box, keeps it open.
         let late = machine.stillRunning()
         if late > 0 { return .stillRunning(late, trash: trash) }
-        if let snapshot = machine.source.snapshot,
-            let names = try? BoxHomecomingScan.replaced(savedRoot: machine.source.savedRoot, snapshot: snapshot),
-            names.isEmpty == false
-        {
+        if let names = try? machine.source.replaced(), names.isEmpty == false {
             return .replaced(names, trash: trash)
         }
-        guard let yoursNow = try? BoxHomecomingScan.state(machine.source.savedRoot) else {
+        guard let edited = try? machine.source.edited(since: yoursBefore, boxRoot: machine.boxRoot) else {
             return .unreadable(machine.source.savedRoot, trash: trash)
         }
-        let edited = yoursNow.changed(since: yoursBefore)
         if edited.isEmpty == false { return .editedWhileLanding(edited, trash: trash) }
         machine.step(.closing)
         if let refused = machine.close() { return .closeRefused(refused, trash: trash) }
@@ -198,9 +195,7 @@ public enum BoxLanding {
 
     private static func scan(_ machine: BoxLandingMachine) -> Scanned {
         do {
-            return .review(try BoxHomecomingScan.review(
-                savedRoot: machine.source.savedRoot, boxRoot: machine.boxRoot,
-                startedAt: machine.source.startedAt, snapshot: machine.source.snapshot))
+            return .review(try machine.source.review(boxRoot: machine.boxRoot))
         } catch {
             switch error {
             case .unreadable(let path): return .stop(.unreadable(path, trash: nil))
@@ -341,6 +336,8 @@ public struct BoxLandingRecord: Codable, Equatable, Sendable {
     /// Set when rv could not end the box on its own: why. The box is still
     /// open and nothing landed.
     public var stuck: String? = nil
+    /// Where rv keeps the work of a box that closed all the same.
+    public var keptIn: String? = nil
     /// True when the last agents' edits did not all leave the VM (a failed
     /// or missing export): `files` counts what came home, the rest is still
     /// in the box and its next start keeps it.
