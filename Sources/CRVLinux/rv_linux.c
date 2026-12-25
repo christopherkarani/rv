@@ -10,13 +10,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/epoll.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <linux/fs.h>
+
 /* The header's names for the system's types. */
+_Static_assert(sizeof(off_t) == sizeof(long) && sizeof(ssize_t) == sizeof(long), "a 64-bit Linux");
 _Static_assert(sizeof(socklen_t) == sizeof(unsigned int) && sizeof(pid_t) == sizeof(int), "a 64-bit Linux");
 
 int rv_linux_pipe(int descriptors[2]) { return pipe2(descriptors, O_CLOEXEC); }
@@ -35,6 +39,29 @@ int rv_linux_terminal_name(int main_end, char *name, size_t size) { return ptsna
 
 int rv_linux_rename_new(int from_folder, const char *from, int to_folder, const char *to) {
     return renameat2(from_folder, from, to_folder, to, RENAME_NOREPLACE);
+}
+
+int rv_linux_rename_swap(int left_folder, const char *left, int right_folder, const char *right) {
+    return renameat2(left_folder, left, right_folder, right, RENAME_EXCHANGE);
+}
+
+int rv_linux_clone_file(int from, int to) { return ioctl(to, FICLONE, from); }
+
+long rv_linux_copy_range(int from, int to, long offset, size_t count) {
+    off_t in = offset, out = offset;
+    return copy_file_range(from, &in, to, &out, count, 0);
+}
+
+long rv_linux_next_data(int file, long offset) { return lseek(file, offset, SEEK_DATA); }
+
+long rv_linux_next_gap(int file, long offset) { return lseek(file, offset, SEEK_HOLE); }
+
+int rv_linux_sync(int file) { return syncfs(file); }
+
+int rv_linux_folds_case(int folder) {
+    int flags = 0;
+    if (ioctl(folder, FS_IOC_GETFLAGS, &flags) != 0) return -1;
+    return (flags & FS_CASEFOLD_FL) != 0;
 }
 
 int rv_linux_process_open(int process) {

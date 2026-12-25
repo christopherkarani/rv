@@ -125,7 +125,7 @@ final class WorkspaceSessionSupervisor: Sendable {
     private let original: WorkingDirectory
     private let protected: WorkingDirectory
     private let createdAt: Date
-    private let boundary: WorkspaceInodeBoundary
+    private let boundary: any WorkspaceBoundary
     private let lifecycleLog: WorkspaceLifecycleStore
     private let ownerLock: WorkspaceOwnerLock
     /// Live Agent Instances this workspace host owns. A box runtime
@@ -179,7 +179,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         original: WorkingDirectory,
         protected: WorkingDirectory,
         createdAt: Date,
-        boundary: WorkspaceInodeBoundary,
+        boundary: any WorkspaceBoundary,
         lifecycleLog: WorkspaceLifecycleStore,
         ownerLock: WorkspaceOwnerLock,
         instanceJournal: AgentInstanceJournalStore,
@@ -231,9 +231,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         runtimeLog: URL? = nil,
         instanceJournal: AgentInstanceJournalStore = .production,
         secretBroker: SecretLaunchBroker? = nil,
-        reviewConfigDirectory: URL? = HomeDirectory.process().map {
-            RVPolicyPaths.configDirectory(home: $0)
-        },
+        reviewConfigDirectory: URL?,
         denialRecorder: (@Sendable (EgressProxyDenial) -> Void)? = nil
     ) -> Result<WorkspaceSessionSupervisor, WorkspaceSessionError> {
         let resolved: String
@@ -273,7 +271,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             ownerLock.release()
         }
         func failOpen(
-            _ boundary: WorkspaceInodeBoundary,
+            _ boundary: any WorkspaceBoundary,
             owner: UUID
         ) -> Result<WorkspaceSessionSupervisor, WorkspaceSessionError> {
             switch boundary.discardAndRestore() {
@@ -285,29 +283,35 @@ final class WorkspaceSessionSupervisor: Sendable {
                 return .failure(.apply(.sessionRecordFailed))
             }
         }
-        switch rejectWorkspaceInodeAlias(resolved) {
-        case .failure(let error):
-            releaseAdmission(owner: nil)
-            return .failure(.apply(error))
-        case .success:
-            break
-        }
-        if blockingWorkIsCancelled() {
-            releaseAdmission(owner: nil)
-            return .failure(.apply(.cancelled))
-        }
-        let boundary: WorkspaceInodeBoundary
-        switch establishWorkspaceInodeBoundary(at: resolved) {
+        let boundary: any WorkspaceBoundary
+        switch establishWorkspaceBoundary(at: resolved, configurationDirectory: reviewConfigDirectory) {
         case .failure(let error):
             releaseAdmission(owner: nil)
             return .failure(.apply(error))
         case .success(let established):
             boundary = established
         }
-        guard boundary.remainsEstablished() else {
+        guard boundary.remainsEstablished(), let copy = WorkingDirectory(validating: boundary.boxRoot) else {
             _ = boundary.discardAndRestore()
             releaseAdmission(owner: nil)
             return .failure(.apply(.workspaceInodeBoundaryFailed))
+        }
+        // Plan 5.3: keys in the project's files become placeholders in the
+        // box copy before any runtime starts; publish puts the real ones back.
+        // Fails closed: a copy rv could not mask never reaches a runtime.
+        let masked: BoxCopySecretMask.Manifest
+        switch boundary.maskSecrets(
+            mint: BoxMaskMint.forProject(directory.rawValue, configDirectory: reviewConfigDirectory))
+        {
+        case .failure(let refusal):
+            StderrWriter.write(Data(("rv stopped the box from starting: " + refusal.message + "\n").utf8))
+            // The refusal is the answer, whatever closing the unused box says.
+            _ = boundary.discardAndRestore()
+            releaseAdmission(owner: nil)
+            return .failure(.apply(.resourceStagingFailed(refusal.message)))
+        case .success(let manifest):
+            masked = manifest
+            if let line = masked.summary { StderrWriter.write(Data((line + "\n").utf8)) }
         }
         let id = WorkspaceSessionID()
         guard WorkspaceOwnerRegistry.adopt(resolved, owner: id.rawValue) else {
@@ -322,7 +326,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             id: id.rawValue
         )
         let snapshotIdentity: (device: UInt64, inode: UInt64)
-        switch WorkspaceRecovery.writeSnapshot(boundary.snapshotStamps(), to: snapshotFile) {
+        switch boundary.writeSnapshot(to: snapshotFile) {
         case .failure:
             return failOpen(boundary, owner: id.rawValue)
         case .success(let identity):
@@ -346,7 +350,7 @@ final class WorkspaceSessionSupervisor: Sendable {
                 kind: .created,
                 workspace: id.rawValue,
                 originalPath: directory.rawValue,
-                protectedPath: directory.rawValue,
+                protectedPath: copy.rawValue,
                 volumeDevice: durable.volumeDevice,
                 disk: durable.disk,
                 runtime: nil,
@@ -365,11 +369,12 @@ final class WorkspaceSessionSupervisor: Sendable {
                 return .failure(.apply(error))
             }
         }
-        retireOrphanMarker(savedPath: boundary.savedPath) // `.created` owns recovery now
+        boundary.wasRecorded()
+        if let notice = boundary.openingNotice { StderrWriter.write(Data((notice + "\n").utf8)) }
         let supervisor = WorkspaceSessionSupervisor(
             id: id,
             original: directory,
-            protected: directory,
+            protected: copy,
             createdAt: createdAt,
             boundary: boundary,
             lifecycleLog: lifecycleLog,
@@ -388,7 +393,7 @@ final class WorkspaceSessionSupervisor: Sendable {
                         kind: .closed,
                         workspace: id.rawValue,
                         originalPath: directory.rawValue,
-                        protectedPath: directory.rawValue,
+                        protectedPath: copy.rawValue,
                         volumeDevice: durable.volumeDevice,
                         disk: durable.disk,
                         runtime: nil,
@@ -402,22 +407,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             releaseAdmission(owner: id.rawValue)
             return .failure(.apply(.workspaceInodeBoundaryFailed))
         }
-        // Plan 5.3: keys in the project's files become placeholders in the
-        // box copy before any runtime starts; publish puts the real ones back.
-        // Fails closed: a copy rv could not mask never reaches a runtime.
-        switch BoxCopySecretMask.maskTree(
-            root: URL(fileURLWithPath: directory.rawValue),
-            mint: BoxMaskMint.forProject(directory.rawValue, configDirectory: reviewConfigDirectory))
-        {
-        case .failure(let refusal):
-            StderrWriter.write(Data(("rv stopped the box from starting: " + refusal.message + "\n").utf8))
-            // The refusal is the answer, whatever closing the unused box says.
-            _ = supervisor.finish(publish: false)
-            return .failure(.apply(.resourceStagingFailed(refusal.message)))
-        case .success(let masked):
-            if let line = masked.summary { StderrWriter.write(Data((line + "\n").utf8)) }
-            supervisor.boxCopyMask.withLock { $0 = masked }
-        }
+        supervisor.boxCopyMask.withLock { $0 = masked }
         supervisor.beginLiveReview()
         return .success(supervisor)
     }
@@ -772,8 +762,8 @@ final class WorkspaceSessionSupervisor: Sendable {
             // work above that changed canonical resolution fails here
             // rather than leaving intent and stamp divergent.
             cwdIdentity.resolvedPath == resolved,
-            // Re-anchor after the slow work: still the boundary volume.
-            cwdIdentity.device == boundary.volumeDeviceIdentifier
+            // Re-anchor after the slow work: still this workspace's folder.
+            boundary.isWorkspaceFolder(device: cwdIdentity.device, inode: cwdIdentity.inode)
         else {
             return .failure(.preparationFailed(.workspaceInodeBoundaryFailed))
         }
@@ -1110,8 +1100,8 @@ final class WorkspaceSessionSupervisor: Sendable {
         }
     }
 
-    /// True when the live resolved workspace path is still the boundary
-    /// volume (same device as the held volume descriptor). Anchors
+    /// True when the live resolved workspace path is still this workspace's
+    /// folder (on the Mac, on the volume rv mounted there). Anchors
     /// preparation against pre-prepare swaps; redemption needs only
     /// stamp equality because the retained stamp was anchored here.
     func cwdAnchoredToVolume(_ resolved: String) -> Bool {
@@ -1120,7 +1110,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         else {
             return false
         }
-        return identity.device == boundary.volumeDeviceIdentifier
+        return boundary.isWorkspaceFolder(device: identity.device, inode: identity.inode)
     }
 
     /// Explicit assurance gate: redemption establishes exactly
@@ -2083,10 +2073,10 @@ final class WorkspaceSessionSupervisor: Sendable {
         secretBroker?.revoke(runtime: session.id.rawValue.uuidString)
         // A box VM session left its tree beside the VM's disks: it comes
         // into this workspace's box copy (never the real folder, so only
-        // while the box volume is still the one mounted there).
+        // while that copy is still the one rv made).
         if let boxConfigDirectory, boundary.remainsEstablished(),
             let layout = BoxVMHomecoming.layout(configDirectory: boxConfigDirectory, workspace: original.rawValue),
-            let line = BoxVMHomecoming.bringHome(layout: layout, boxRoot: original.rawValue)
+            let line = BoxVMHomecoming.bringHome(layout: layout, boxRoot: boundary.boxRoot)
         {
             StderrWriter.write(Data((line + "\n").utf8))
         }

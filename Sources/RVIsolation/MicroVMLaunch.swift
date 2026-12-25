@@ -216,10 +216,13 @@ func prepareMicroVM(
         resolved = path
     }
     // The guest writes the shared tree directly; a hard link to an outside
-    // inode would let it write that file too.
+    // inode would let it write that file too. On Linux it gets a copy, whose
+    // files have no other names (`ProjectCopying`).
+    #if os(macOS)
     if case .failure(let error) = rejectWorkspaceInodeAlias(resolved) {
         return .failure(error)
     }
+    #endif
     guard
         let request = IsolatedLaunchRequest(
             plan: plan,

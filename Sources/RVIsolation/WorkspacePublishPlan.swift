@@ -21,6 +21,12 @@ struct WorkspacePublishRejection: Equatable, Sendable {
         /// The volume entry is a FIFO, socket, or device node, which publish
         /// does not copy.
         case unsupportedFileType
+        /// The box changed it, and so did someone else in the project, since
+        /// the box opened. Only where the project stays in reach meanwhile
+        /// (Linux).
+        case changedInProject
+        /// The folder at the project's path is not the one the box opened.
+        case projectMoved
     }
 
     var relative: String
@@ -67,6 +73,10 @@ extension WorkspacePublishRejection.Reason {
             "differs from another name only by case, which the project's filesystem cannot hold"
         case .unsupportedFileType:
             "is a FIFO, socket, or device file, which publish does not copy"
+        case .changedInProject:
+            "changed in the box and in the project while the box was open"
+        case .projectMoved:
+            "is no longer the folder the box was opened from"
         }
     }
 }

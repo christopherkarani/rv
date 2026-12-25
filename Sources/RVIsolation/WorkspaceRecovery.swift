@@ -719,66 +719,47 @@ extension WorkspaceRecovery {
         _ workspace: WorkspaceReconstruction,
         identity: WorkspaceDurableIdentity
     ) -> Step {
+        #if os(macOS)
         switch action {
         case .publishOwnedMount:
-            guard case .success(let snapshot) = loadSnapshot(identity) else { return .failed }
-            switch WorkspaceInodeBoundary.reattach(
-                project: workspace.originalPath,
-                identity: identity,
-                snapshot: snapshot
-            ) {
-            case .failure:
-                return .failed
-            case .success(let boundary):
-                switch boundary.preflightPublish() {
-                case .failure:
-                    return .blocked(.publicationConflict)
-                case .success:
-                    break
-                }
-                switch boundary.publishPreservingMount() {
-                case .failure:
-                    return .failed
-                case .success:
-                    return .done
-                }
-            }
+            guard let boundary = reattached(workspace, identity: identity) else { return .failed }
+            guard case .success = boundary.preflightPublish() else { return .blocked(.publicationConflict) }
+            guard case .success = boundary.publishPreservingMount() else { return .failed }
         case .detachOwnedMount:
-            guard case .success(let snapshot) = loadSnapshot(identity) else { return .failed }
-            switch WorkspaceInodeBoundary.reattach(
-                project: workspace.originalPath,
-                identity: identity,
-                snapshot: snapshot
-            ) {
-            case .failure:
-                return .failed
-            case .success(let boundary):
-                switch boundary.detachOwnedMount() {
-                case .failure:
-                    return .failed
-                case .success:
-                    return .done
-                }
-            }
+            guard let boundary = reattached(workspace, identity: identity),
+                case .success = boundary.detachOwnedMount()
+            else { return .failed }
         case .removeOwnedImage:
             guard removeOwnedFile(
                 path: identity.imagePath,
                 device: identity.imageDevice,
                 inode: identity.imageInode
             ) else { return .failed }
-            return .done
         case .restoreHiddenOriginal:
-            switch WorkspaceInodeBoundary.restoreHiddenOriginal(
+            guard case .success = WorkspaceInodeBoundary.restoreHiddenOriginal(
                 project: workspace.originalPath,
                 identity: identity
-            ) {
-            case .failure:
-                return .failed
-            case .success:
-                return .done
-            }
+            ) else { return .failed }
         }
+        return .done
+        #else
+        // Each of these is about a mount, and Linux has none.
+        return .failed
+        #endif
     }
+
+    #if os(macOS)
+    /// The workspace's volume, taken up again where its host left it.
+    private static func reattached(
+        _ workspace: WorkspaceReconstruction, identity: WorkspaceDurableIdentity
+    ) -> WorkspaceInodeBoundary? {
+        guard case .success(let snapshot) = loadSnapshot(identity),
+            case .success(let boundary) = WorkspaceInodeBoundary.reattach(
+                project: workspace.originalPath, identity: identity, snapshot: snapshot)
+        else { return nil }
+        return boundary
+    }
+    #endif
 
     private static func cleanupOwnedFiles(_ identity: WorkspaceDurableIdentity) -> Bool {
         let image = removeOwnedFile(
@@ -1114,7 +1095,7 @@ extension WorkspaceRecovery {
         return diskImageRemoveOwnedRegular(path: path, device: device, inode: inode)
     }
 
-    private static func writeExclusiveFile(
+    static func writeExclusiveFile(
         _ data: Data,
         to url: URL
     ) -> Result<(device: UInt64, inode: UInt64), IsolationApplyError> {
