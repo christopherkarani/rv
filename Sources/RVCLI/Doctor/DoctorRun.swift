@@ -146,18 +146,24 @@ struct DoctorEnvironment {
     #if os(Linux)
     /// Which wall a box gets here (plan piece 8.11), in one line.
     static func liveBox() -> DoctorBoxView? {
-        box(LinuxHostProbe.facts(.live()), open: LinuxBoxSupport.isOpen(.box))
+        box(
+            LinuxHostProbe.facts(.live()), open: LinuxBoxSupport.isOpen(.box),
+            lighter: LinuxBoxSupport.isOpen(.cageFallback))
     }
 
-    /// `open`: whether this rv opens boxes on Linux. It takes the VM and no
-    /// weaker wall (`BoxRun.requireMachine`), so the agent cage is none.
-    static func box(_ facts: LinuxHostFacts, open: Bool) -> DoctorBoxView {
+    /// `open`: whether this rv opens boxes on Linux. `lighter`: whether it
+    /// has the lighter box, which nobody gets without a yes (`BoxLighter`).
+    static func box(_ facts: LinuxHostFacts, open: Bool, lighter: Bool) -> DoctorBoxView {
         let choice = LinuxWallChoice.choose(facts)
         guard open else {
             return DoctorBoxView(
                 wall: choice.wallName, line: "rv box isn't on Linux yet · this machine: \(choice.doctorLine)")
         }
         guard let block = LinuxBoxBlock(facts) else { return DoctorBoxView(wall: choice.wallName, line: choice.doctorLine) }
+        if lighter, case .success = LinuxWallChoice.cage(facts) {
+            return DoctorBoxView(
+                wall: choice.wallName, line: "a lighter box, when you say yes to it · no full box: \(block.reason)")
+        }
         return DoctorBoxView(wall: "none", line: "no box can start here: \(block.reason)")
     }
     #else

@@ -294,11 +294,11 @@ def walls(proof):
 
 @check("the box is on the internet through rv alone")
 def internet(proof):
-    page = "https://example.com/"
+    page = "https://github.com/"
     ended = proof.box(
         "curl -sS -o /dev/null -w '%%{http_code}\\n' %s; curl -sS --noproxy '*' --max-time 10 %s >/dev/null 2>&1;"
         " echo direct-$?; curl -sS --max-time 10 -o /dev/null -w 'here-%%{http_code}\\n' http://169.254.169.254/;"
-        " getent hosts example.com; echo name-$?" % (page, page))
+        " getent hosts github.com; echo name-$?" % (page, page))
     lines = ended.out.splitlines()
     expect(("200" in lines, "direct-0" in lines, "here-200" in lines), (True, False, False), ended.out + ended.err)
     proof.expect_nothing_left()

@@ -35,8 +35,10 @@ struct DoctorMoreFacts: Equatable {
 
     /// What rv's box needs from this Linux machine.
     struct LinuxBox: Equatable {
-        /// Why no box can start; nil when one can.
+        /// Why the VM can't start; nil when it can.
         var blocked: String?
+        /// The lighter box can, when the owner says yes to it (`BoxLighter`).
+        var lighter = false
         /// The step that would change it, when there is one.
         var fix: String?
         var freeBytes: UInt64?
@@ -289,9 +291,16 @@ enum DoctorMoreChecks {
     static func linuxBox(_ facts: DoctorMoreFacts.LinuxBox) -> DoctorMoreCheck? {
         guard let why = facts.blocked else { return disk(free: facts.freeBytes, oldImageFiles: 0, on: .linux) }
         return DoctorMoreCheck(
-            id: "microvm-host", row: .boxes, severity: .warn, what: "\(BoxHost.linux.thisFirst) can't run rv's box",
-            body: ["No box can start here: \(why)."],
-            detail: "KVM, the kernel's limits and rv-microvm: \(why)", rowNote: "can't start here",
+            id: "microvm-host", row: .boxes, severity: .warn,
+            what: "\(BoxHost.linux.thisFirst) can't run rv's \(facts.lighter ? "full box" : "box")",
+            body: facts.lighter
+                ? [
+                    "The full box can't start here: \(why).",
+                    "A lighter box can, which shares this machine's kernel. rv asks you before each one.",
+                ]
+                : ["No box can start here: \(why)."],
+            detail: "KVM, the kernel's limits and rv-microvm: \(why)",
+            rowNote: facts.lighter ? "lighter box only" : "can't start here",
             fix: facts.fix, tier: facts.fix == nil ? .info : .you)
     }
 

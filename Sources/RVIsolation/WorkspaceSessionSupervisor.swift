@@ -2176,23 +2176,6 @@ final class WorkspaceSessionSupervisor: Sendable {
     }
     /// SIGHUP to a left runtime's leader, as a closed window would (WorkspaceHostSelfEnd).
     func hangUp(_ runtime: UUID) { if let pid = state.withLock({ $0.children[RuntimeSessionID(rawValue: runtime)]?.live.pid }) { kill(pid, SIGHUP) } }
-    func subscribeTerminal(
-        runtime: UUID,
-        client: UUID,
-        emit: @escaping @Sendable (TerminalNotice) -> Bool,
-        windowNotices: Bool = false,
-        replayBatches: Bool = true
-    ) -> Result<Void, WorkspaceControlCode> {
-        guard let terminal = terminal(runtime) else {
-            return .failure(terminalMissing(runtime))
-        }
-        return terminal.subscribe(client: client, emit: emit, windowNotices: windowNotices, replayBatches: replayBatches)
-            .mapError { self.controlCode($0) }
-    }
-
-    func activateTerminal(runtime: UUID, client: UUID) {
-        terminal(runtime)?.activate(client: client)
-    }
 
     func detachTerminalClient(_ client: UUID) {
         let children = state.withLock { Array($0.children.values) }
@@ -2201,71 +2184,15 @@ final class WorkspaceSessionSupervisor: Sendable {
         }
     }
 
-    func unsubscribeTerminal(runtime: UUID, client: UUID) -> Result<Void, WorkspaceControlCode> {
-        guard let terminal = terminal(runtime) else {
-            return .failure(terminalMissing(runtime))
-        }
-        terminal.detach(client: client)
-        return .success(())
-    }
-
-    func acquireTerminalInput(runtime: UUID, client: UUID) -> Result<Void, WorkspaceControlCode> {
-        guard let terminal = terminal(runtime) else {
-            return .failure(terminalMissing(runtime))
-        }
-        return terminal.acquireInput(client: client).mapError { self.controlCode($0) }
-    }
-
-    func releaseTerminalInput(runtime: UUID, client: UUID) -> Result<Void, WorkspaceControlCode> {
-        guard let terminal = terminal(runtime) else {
-            return .failure(terminalMissing(runtime))
-        }
-        return terminal.releaseInput(client: client).mapError { self.controlCode($0) }
-    }
-
-    func writeTerminal(runtime: UUID, client: UUID, bytes: Data) -> Result<Void, WorkspaceControlCode> {
-        guard let terminal = terminal(runtime) else {
-            return .failure(terminalMissing(runtime))
-        }
-        return terminal.writeInput(client: client, bytes: bytes).mapError { self.controlCode($0) }
-    }
-
-    func resizeTerminal(
-        runtime: UUID,
-        client: UUID,
-        rows: Int,
-        columns: Int
-    ) -> Result<Void, WorkspaceControlCode> {
-        guard let terminal = terminal(runtime) else {
-            return .failure(terminalMissing(runtime))
-        }
-        return terminal.resize(client: client, rows: rows, columns: columns)
-            .mapError { self.controlCode($0) }
-    }
-
-    func terminalWindow(runtime: UUID) -> (rows: Int, columns: Int)? {
-        terminal(runtime)?.window()
-    }
-
-    private func terminal(_ runtime: UUID) -> RuntimeTerminal? {
+    func terminal(_ runtime: UUID) -> RuntimeTerminal? {
         let named = RuntimeSessionID(rawValue: runtime)
         return state.withLock { $0.children[named]?.live.pty }
     }
 
-    private func terminalMissing(_ runtime: UUID) -> WorkspaceControlCode {
+    func terminalMissing(_ runtime: UUID) -> WorkspaceControlCode {
         let named = RuntimeSessionID(rawValue: runtime)
         let known = state.withLock { $0.children[named] != nil }
         return known ? .terminalUnavailable : .runtimeNotFound
-    }
-
-    private func controlCode(_ error: TerminalControlError) -> WorkspaceControlCode {
-        switch error {
-        case .unavailable: .terminalUnavailable
-        case .busy: .terminalBusy
-        case .limit: .terminalLimit
-        case .invalid: .invalidRequest
-        case .prefixCommitted: .terminalPrefixCommitted
-        }
     }
 
     func cancel(runtime rawValue: UUID) -> Result<Void, WorkspaceSessionError> {

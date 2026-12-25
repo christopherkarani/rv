@@ -104,6 +104,8 @@ struct SeatbeltContainmentTests {
                 Issue.record("observed control must not establish seatbelt")
             case .microvm:
                 Issue.record("must not establish a micro-VM")
+            case .agentCage:
+                Issue.record("must not establish the agent cage")
             }
         case .failure(let error):
             recordUnexpectedApplyError(error, expected: "unsandboxed observed outside touch")
@@ -153,6 +155,8 @@ private func expectContainedSeatbelt(
         )
     case .microvm:
         Issue.record("must not establish a micro-VM", sourceLocation: sourceLocation)
+    case .agentCage:
+        Issue.record("must not establish the agent cage", sourceLocation: sourceLocation)
     }
     switch plan.mode {
     case .contained(let guarantees):

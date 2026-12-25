@@ -131,7 +131,10 @@ public struct LinuxWallChoice: Equatable, Sendable {
     }
 
     /// Why this machine gets no box.
-    public enum NoWall: Error, Equatable, Sendable {
+    public enum NoWall: Error, Equatable, Sendable, CustomStringConvertible {
+        /// `"\(error)"` prints `summary`, never the case name.
+        public var description: String { summary }
+
         /// `rv-isolation-exec` is missing or did not answer.
         case cageHelperUnavailable
         /// No Landlock, or it is disabled.

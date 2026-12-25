@@ -26,10 +26,12 @@ struct WorkspaceHostSelfEndTests {
 
     @Test("a command whose VM is still starting is not one nobody is at")
     func aStartingRuntimeIsNotLeft() {
-        func fact(established: Bool, subscribed: Bool = false, running: Bool = true) -> WorkspaceRuntimeFact {
+        func fact(
+            established: Bool, subscribed: Bool = false, running: Bool = true, backend: RuntimeIsolationBackend = .microvm
+        ) -> WorkspaceRuntimeFact {
             WorkspaceRuntimeFact(
                 id: UUID(), hookHost: nil, running: running, terminal: true, rows: 24, columns: 80, inputOwner: false,
-                backend: .microvm, established: established, subscribed: subscribed)
+                backend: backend, established: established, subscribed: subscribed)
         }
         let nobody = fact(established: true)
         let facts = [
@@ -37,6 +39,9 @@ struct WorkspaceHostSelfEndTests {
             nobody,
         ]
         #expect(End.left(among: facts) == [nobody.id])
+        // The lighter box's command as well; the Mac's cage has its own end.
+        let lighter = fact(established: true, backend: .landlock)
+        #expect(End.left(among: [lighter, fact(established: true, backend: .seatbelt)]) == [lighter.id])
         // It still counts as running, so the box does not close under it.
         #expect(facts.count(where: \.running) == 3)
     }

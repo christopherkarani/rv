@@ -46,7 +46,9 @@ enum DoctorMoreProbes {
         }
         #elseif os(Linux)
         if LinuxBoxSupport.isOpen(.box) {
-            let box = linuxBox(LinuxHostProbe.facts(.live()), free: freeBytes(home: paths.home.rawValue))
+            let box = linuxBox(
+                LinuxHostProbe.facts(.live()), free: freeBytes(home: paths.home.rawValue),
+                lighter: LinuxBoxSupport.isOpen(.cageFallback))
             facts.linuxBox = box
             // A first box downloads its image by itself, so only a machine
             // that had a box can miss one.
@@ -62,9 +64,12 @@ enum DoctorMoreProbes {
         ((try? FileManager.default.attributesOfFileSystem(forPath: home))?[.systemFreeSize] as? NSNumber)?.uint64Value
     }
 
-    static func linuxBox(_ machine: LinuxHostFacts, free: UInt64?) -> DoctorMoreFacts.LinuxBox {
+    /// `lighter`: whether this rv has the lighter box.
+    static func linuxBox(_ machine: LinuxHostFacts, free: UInt64?, lighter: Bool) -> DoctorMoreFacts.LinuxBox {
         let block = LinuxBoxBlock(machine)
-        return DoctorMoreFacts.LinuxBox(blocked: block?.reason, fix: block?.fix, freeBytes: free)
+        var box = DoctorMoreFacts.LinuxBox(blocked: block?.reason, fix: block?.fix, freeBytes: free)
+        if lighter, block != nil, case .success = LinuxWallChoice.cage(machine) { box.lighter = true }
+        return box
     }
 
     static func agentImage() -> DoctorMoreFacts.AgentImage? {

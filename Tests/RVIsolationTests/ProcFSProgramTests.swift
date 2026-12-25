@@ -44,6 +44,15 @@ struct ProcFSProgramTests {
     }
 
     #if os(Linux)
+    /// Runs it and waits until its words are there to read: a start returns
+    /// when the new program is loaded, a moment before the kernel notes them.
+    static func start(_ process: Process) throws {
+        try process.run()
+        for _ in 0..<500 where ProcFSProcessTable().program(process.processIdentifier)?.arguments.isEmpty != false {
+            usleep(2_000)
+        }
+    }
+
     /// A program under the name `rv-microvm` that waits to be ended.
     final class Program {
         let folder: String
@@ -54,13 +63,18 @@ struct ProcFSProgramTests {
             folder = NSTemporaryDirectory() + "rv-program-\(UUID().uuidString)"
             try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
             // A shell reads its first word as a script, so `hold` is one.
-            try FileManager.default.copyItem(atPath: "/bin/bash", toPath: folder + "/rv-microvm")
+            // Copied by another program: a child that another test starts
+            // meanwhile would hold the new file open for writing, and Linux
+            // runs no such file.
+            let copy = try Process.run(
+                URL(fileURLWithPath: "/bin/cp"), arguments: ["/bin/bash", folder + "/rv-microvm"])
+            copy.waitUntilExit()
             try Data("read -r _\n".utf8).write(to: URL(fileURLWithPath: folder + "/hold"))
             process.executableURL = URL(fileURLWithPath: folder + "/rv-microvm")
             process.currentDirectoryURL = URL(fileURLWithPath: folder)
             process.arguments = arguments
             process.standardInput = Pipe()
-            try process.run()
+            try ProcFSProgramTests.start(process)
         }
 
         func remove() {
@@ -103,7 +117,7 @@ struct ProcFSProgramTests {
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
         process.arguments = ["-c", "read -r _", "rv-microvm", "hold", "--workspace", project]
         process.standardInput = Pipe()
-        try process.run()
+        try Self.start(process)
         defer {
             kill(process.processIdentifier, SIGKILL)
             process.waitUntilExit()

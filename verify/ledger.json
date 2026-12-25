@@ -611,6 +611,7 @@
         "Sources/RVIsolation/HostNotice.swift",
         "Sources/RVIsolation/MicroVMLaunch.swift",
         "Sources/RVIsolation/ProjectCopy*.swift",
+        "Sources/RVIsolation/SessionEnding.swift",
         "Sources/RVIsolation/SessionSupervisor.swift",
         "Sources/RVIsolation/Workspace*.swift",
         "Scripts/firecracker-box-e2e.sh",
@@ -782,6 +783,43 @@
         {
           "check": "turns that an agent marks itself",
           "why": "no agent is signed in, so a shell runs the command that the agents' hooks run. BOX-06 checks that the image has it"
+        }
+      ]
+    },
+    {
+      "id": "BOX-14",
+      "tier": "T2",
+      "promise": "On Linux without KVM, in a build made with RV_LINUX_BOX=1, rv box and rv claude start a lighter box only after a yes at the terminal or with --lighter, and say each time that it shares the machine's kernel; the program there works on a masked copy and reaches the internet through rv alone; it can't read, change, watch or signal what is the owner's outside its copy, its own home and the tools on the PATH, nor open their other terminals or reach their servers; its changes land when it ends and rv undo takes them back; every program it started ends with it, and where rv can't tell that they did, nothing lands and the work is kept",
+      "artifact": "Linux port plan, step E1; decision 2026-12-25 (offer a lighter box, and ask each time); docs/security/linux-lighter-box.md",
+      "paths": [
+        "Sources/rv-isolation-exec/**",
+        "Sources/RVIsolation/AgentCage*.swift",
+        "Sources/RVIsolation/LinuxAgentCage*.swift",
+        "Sources/RVIsolation/LinuxWallChoice.swift",
+        "Sources/RVIsolation/box_cage.c",
+        "Sources/RVIsolation/landlock_confine.c",
+        "Sources/RVIsolation/proxy_connector.c",
+        "Sources/RVIsolation/socket_filter.c",
+        "Sources/RVCLI/Commands/BoxLighter.swift",
+        "Sources/rv-c/tests/agent_cage_probe.c",
+        "Sources/rv-c/tests/agent_cage_test.sh",
+        "Scripts/lighter-box-e2e.sh",
+        "Scripts/lighter-box-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/lighter-box-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "Linux 6.7 or newer, Swift 6.4, clang, curl, no /dev/kvm this account may open, and an account that is not root's and has no rv of its own",
+        "ci": "lighter-box-e2e / use the lighter box (x86_64)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "a signed-in agent at work in the lighter box",
+          "why": "no agent is signed in on GitHub's machines, so a stand-in runs in the agent's place. Claude Code, Codex, OpenCode and Pi were started there by hand, signed out"
         }
       ]
     },

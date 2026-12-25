@@ -582,13 +582,13 @@ extension HelpCatalog {
                 HelpRow(name: "rv agy [args...]", description: "Antigravity CLI in a box, on the Gemini API key rv holds"),
                 HelpRow(name: "rv opencode [args...]", description: "OpenCode in a box, on every model API key rv holds (OpenAI, Anthropic, Gemini, ...)"),
                 HelpRow(name: "rv pi [args...]", description: "Pi in a box, on every model key rv holds that Pi can use"),
-                HelpRow(name: "rv box claude|codex|agy|opencode|pi [args...]", description: "The same launch spelled long; \(BoxHelp.isLinux ? "rv box takes --profile" : "rv box takes --linux, --mac and --profile")"),
+                HelpRow(name: "rv box claude|codex|agy|opencode|pi [args...]", description: "The same launch spelled long; \(BoxHelp.isLinux ? "rv box takes --lighter and --profile" : "rv box takes --linux, --mac and --profile")"),
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "arguments", description: "Every word after the name goes to the agent; rv claude -- --help shows the agent's own help"),
                 HelpRow(name: "prompts", description: "The agent starts without asking before shell commands or edits (Claude and agy: --dangerously-skip-permissions, which Claude in the micro-VM gets from its settings instead; Codex: --dangerously-bypass-approvals-and-sandbox; OpenCode: --auto). Pi has no prompts; it starts with --offline, so it never calls pi.dev. rv's box is the wall. A mode you pass yourself wins"),
                 HelpRow(name: "wall", description: BoxHelp.isLinux
-                    ? "A micro-VM of its own (KVM). Where it can't run, rv says why and starts nothing"
+                    ? "A micro-VM of its own (KVM). Where it can't run, rv says why and asks whether to start a lighter box this time; rv claude --lighter takes one without asking (rv box --help says what it is)"
                     : "The Linux micro-VM when this machine can run it, else the cage; Mac-only projects take the cage. One line says which and why"),
                 HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv auth codex|agy login). Claude: signs in inside the box and keeps its own login there; rv never holds it. rv auth claude logout signs out every box. OpenCode: a stand-in for each API key rv holds; with none, the first run takes an OpenAI or Anthropic key, and sign-ins OpenCode does itself stay in the box. Pi: every key rv holds for a provider Pi uses (Anthropic, OpenAI, Gemini, OpenRouter, Groq, ...); the first run takes them from your environment, offers Pi's own auth.json once, or asks for one (later: rv auth pi login). Pi's /login signs in inside the box"),
                 HelpRow(name: "git", description: "Your name and email come along; a GitHub remote works through rv, for this project's repository only"),

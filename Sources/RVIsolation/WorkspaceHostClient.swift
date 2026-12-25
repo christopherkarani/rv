@@ -112,57 +112,27 @@ public final class WorkspaceClient: Sendable {
     private let writeLock = Mutex<Void>(())
     private let events = EventBoard()
 
-    /// True when the host advertised `ensureTerminalRuntime`. Read from the
-    /// Mutex-protected state so the Sendable client holds no mutable storage.
-    var supportsEnsureTerminalRuntime: Bool {
-        io.withLock { $0.supportsEnsureTerminalRuntime }
-    }
+    /// What the host said it can do. A launch that needs what is not in it
+    /// fails, rather than run without: a host that knows no resource
+    /// profile would run it under the base fence.
+    private func advertised(_ feature: String) -> Bool { io.withLock { $0.features.contains(feature) } }
 
-    /// True when the host advertised `runtimeResourceProfilesV1`. Launch
-    /// calls carrying a resource profile ID fail against hosts that lack it
-    /// instead of silently running under the base fence.
-    var supportsResourceProfiles: Bool {
-        io.withLock { $0.supportsResourceProfiles }
-    }
-
-    var supportsIdentityAgentLaunch: Bool {
-        io.withLock { $0.supportsIdentityAgentLaunch }
-    }
-
-    var supportsAgentCageLaunch: Bool {
-        io.withLock { $0.supportsAgentCageLaunch }
-    }
-
-    var supportsMicroVMLaunch: Bool {
-        io.withLock { $0.supportsMicroVMLaunch }
-    }
-
-    var supportsRuntimeTimeout: Bool {
-        io.withLock { $0.supportsRuntimeTimeout }
-    }
+    var supportsEnsureTerminalRuntime: Bool { advertised(WorkspaceControlFeature.ensureTerminalRuntime) }
+    var supportsResourceProfiles: Bool { advertised(WorkspaceControlFeature.runtimeResourceProfilesV1) }
+    var supportsIdentityAgentLaunch: Bool { advertised(WorkspaceControlFeature.identityAgentLaunchV1) }
+    var supportsAgentCageLaunch: Bool { advertised(WorkspaceControlFeature.agentCageLaunchV1) }
+    var supportsMicroVMLaunch: Bool { advertised(WorkspaceControlFeature.microVMLaunchV1) }
+    var supportsRuntimeTimeout: Bool { advertised(WorkspaceControlFeature.runtimeTimeoutV1) }
 
     private struct ClientState {
         var fd: Int32
         var open: Bool
-        var supportsEnsureTerminalRuntime: Bool
-        var supportsResourceProfiles: Bool
-        var supportsIdentityAgentLaunch: Bool
-        var supportsMicroVMLaunch: Bool = false
-        var supportsAgentCageLaunch = false
-        var supportsRuntimeTimeout: Bool = false
+        var features: Set<String> = []
     }
 
     private init(fd: Int32, endpoint: WorkspaceEndpoint) {
         self.endpoint = endpoint
-        self.io = Mutex(
-            ClientState(
-                fd: fd,
-                open: true,
-                supportsEnsureTerminalRuntime: false,
-                supportsResourceProfiles: false,
-                supportsIdentityAgentLaunch: false
-            )
-        )
+        self.io = Mutex(ClientState(fd: fd, open: true))
     }
 
     deinit {
@@ -220,26 +190,7 @@ public final class WorkspaceClient: Sendable {
                 client.finish()
                 return .failure(error)
             case .success(let features):
-                client.io.withLock {
-                    $0.supportsEnsureTerminalRuntime = features.contains(
-                        WorkspaceControlFeature.ensureTerminalRuntime
-                    )
-                    $0.supportsIdentityAgentLaunch = features.contains(
-                        WorkspaceControlFeature.identityAgentLaunchV1
-                    )
-                    $0.supportsResourceProfiles = features.contains(
-                        WorkspaceControlFeature.runtimeResourceProfilesV1
-                    )
-                    $0.supportsMicroVMLaunch = features.contains(
-                        WorkspaceControlFeature.microVMLaunchV1
-                    )
-                    $0.supportsAgentCageLaunch = features.contains(
-                        WorkspaceControlFeature.agentCageLaunchV1
-                    )
-                    $0.supportsRuntimeTimeout = features.contains(
-                        WorkspaceControlFeature.runtimeTimeoutV1
-                    )
-                }
+                client.io.withLock { $0.features = Set(features) }
                 client.events.setSupportsReplayBatches(
                     features.contains(WorkspaceControlFeature.terminalReplayBatchesV1)
                 )
@@ -741,7 +692,8 @@ public final class WorkspaceClient: Sendable {
     /// Forces the legacy ensure path for tests. Production sets this once
     /// from the capabilities negotiation in `connect`.
     func testingSetSupportsEnsureTerminalRuntime(_ value: Bool) {
-        io.withLock { $0.supportsEnsureTerminalRuntime = value }
+        let feature = WorkspaceControlFeature.ensureTerminalRuntime
+        io.withLock { if value { $0.features.insert(feature) } else { $0.features.remove(feature) } }
     }
 
     private func ensureTerminalRuntimeOnLegacyHost(

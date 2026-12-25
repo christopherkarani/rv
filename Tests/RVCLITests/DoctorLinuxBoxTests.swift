@@ -19,6 +19,18 @@ struct DoctorLinuxBoxTests {
         #expect(check.severity == .warn)
     }
 
+    @Test("a machine with only the lighter box is told what it is, and what the full box needs")
+    func lighter() throws {
+        let check = try #require(DoctorMoreChecks.linuxBox(.init(
+            blocked: "you may not open /dev/kvm", lighter: true, fix: "sudo usermod -aG kvm $USER", freeBytes: 1)))
+        #expect(check.what == "This machine can't run rv's full box")
+        #expect(check.body == [
+            "The full box can't start here: you may not open /dev/kvm.",
+            "A lighter box can, which shares this machine's kernel. rv asks you before each one.",
+        ])
+        #expect(check.fix == "sudo usermod -aG kvm $USER" && check.severity == .warn)
+    }
+
     @Test("a machine nothing can change is only explained")
     func blockedForGood() throws {
         let check = try #require(DoctorMoreChecks.linuxBox(.init(blocked: "no Landlock")))
@@ -55,20 +67,33 @@ struct DoctorLinuxBoxTests {
 
     @Test("the reason and the fix are the ones rv box gives")
     func probe() {
-        #expect(DoctorMoreProbes.linuxBox(Self.facts(.usable), free: 7) == .init(freeBytes: 7))
-        let blocked = DoctorMoreProbes.linuxBox(Self.facts(.notPermitted), free: nil)
+        #expect(DoctorMoreProbes.linuxBox(Self.facts(.usable), free: 7, lighter: true) == .init(freeBytes: 7))
+        let blocked = DoctorMoreProbes.linuxBox(Self.facts(.notPermitted), free: nil, lighter: false)
+        #expect(blocked.lighter == false)
+        #expect(DoctorMoreProbes.linuxBox(Self.facts(.notPermitted), free: nil, lighter: true).lighter)
+        var root = Self.facts(.notPermitted)
+        root.root = true
+        #expect(DoctorMoreProbes.linuxBox(root, free: nil, lighter: true).lighter == false)
         #expect(blocked.blocked == "it runs in a virtual machine of its own, and you may not open /dev/kvm")
         #expect(blocked.fix?.hasPrefix("sudo usermod -aG kvm $USER") == true)
     }
 
     @Test("the wall is the one a box gets, and none where no box starts")
     func wall() {
-        #expect(DoctorEnvironment.box(Self.facts(.usable), open: true)
+        #expect(DoctorEnvironment.box(Self.facts(.usable), open: true, lighter: true)
             == DoctorBoxView(wall: "firecracker", line: "Firecracker micro-VM (KVM)"))
-        #expect(DoctorEnvironment.box(Self.facts(.absent), open: true) == DoctorBoxView(
+        let none = DoctorBoxView(
             wall: "none",
-            line: "no box can start here: it runs in a virtual machine of its own, and this machine has no KVM"))
-        #expect(DoctorEnvironment.box(Self.facts(.usable), open: false).line
+            line: "no box can start here: it runs in a virtual machine of its own, and this machine has no KVM")
+        #expect(DoctorEnvironment.box(Self.facts(.absent), open: true, lighter: false) == none)
+        #expect(DoctorEnvironment.box(Self.facts(.absent), open: true, lighter: true) == DoctorBoxView(
+            wall: "agent-cage",
+            line: "a lighter box, when you say yes to it · no full box: it runs in a virtual machine of its own, "
+                + "and this machine has no KVM"))
+        var root = Self.facts(.absent)
+        root.root = true
+        #expect(DoctorEnvironment.box(root, open: true, lighter: true) == none)
+        #expect(DoctorEnvironment.box(Self.facts(.usable), open: false, lighter: false).line
             == "rv box isn't on Linux yet · this machine: Firecracker micro-VM (KVM)")
     }
 

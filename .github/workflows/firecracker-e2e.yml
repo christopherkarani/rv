@@ -32,6 +32,7 @@ on:
       - Sources/RVIsolation/HostNotice.swift
       - Sources/RVIsolation/MicroVMLaunch.swift
       - Sources/RVIsolation/ProjectCopy*.swift
+      - Sources/RVIsolation/SessionEnding.swift
       - Sources/RVIsolation/SessionSupervisor.swift
       - Sources/RVIsolation/Workspace*.swift
       - Sources/RVIsolation/BoxHelperProbe*.swift

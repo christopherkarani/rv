@@ -3,7 +3,8 @@
 On a Linux machine with KVM, a box is a Firecracker micro-VM. This page says
 how one boots and what has been proved. `rv-microvm`, the program rv will call,
 starts one. **No released rv does yet**: `rv box` on Linux still refuses. See
-[the switch](#the-switch).
+[the switch](#the-switch). A machine without KVM is offered
+[a lighter box](linux-lighter-box.md).
 
 ## How a box boots
 
@@ -266,17 +267,19 @@ refused on Linux. `rv box` needs none of them.
 With [the switch](#the-switch) on, `rv box` opens a box in the project's
 nearest folder with a `.git`, as on the Mac. It differs in these points:
 
-- **There is one wall, the VM.** `rv box`, `rv box -- <command>` and
+- **The wall is the VM.** `rv box`, `rv box -- <command>` and
   `rv box --linux` are the same box. `--mac` and `rv box setup mac` are
   refused, because a Mac box needs a Mac.
 - **`rv box` alone is `bash` in the VM.** The Mac opens the `rv workspace`
   screen there, which Linux does not have.
-- **Without the VM no box starts.** `BoxHost.linux` never falls back to a
-  weaker wall, whatever the reason. Before rv downloads or copies anything it
-  asks `LinuxWallChoice` whether this machine can run the VM, and looks at the
+- **Without the VM nothing starts by itself.** rv never falls back to a weaker
+  wall, whatever the reason. Before it downloads or copies anything it asks
+  `LinuxWallChoice` whether this machine can run the VM, and looks at the
   memory and the disk. If not, it says why and the one step that would change
   it (`LinuxBoxBlock`): turn on virtualization, join the `kvm` group, reinstall
-  rv, use a machine with more memory, free some space.
+  rv, use a machine with more memory, free some space. Then it offers
+  [the lighter box](linux-lighter-box.md), which starts only after a yes, each
+  time. `--lighter` asks for it by name.
 - **What runs in the VM comes from rv's image.** A bare name is looked up
   there, never on your own `PATH`.
 - **Keys come from a profile that holds only secrets.** One that also shares
@@ -294,8 +297,8 @@ that rv's image holds, in the same box and by the same rules. They differ
 from a Mac in these points:
 
 - **`rv opencode` is a box command here.** On a Mac it starts your own OpenCode
-  in the cage unless you ask for a box. Linux has no cage, so `--executable`
-  and `--workspace` are refused.
+  in the cage unless you ask for a box. Linux has no such cage, so
+  `--executable` and `--workspace` are refused.
 - **The files rv lays out for an agent stay for as long as it runs.** Most are
   copied into the box's home at the start. Claude Code reads its list of MCP
   servers where rv put it, in `/run/rv/home-stage/<run>`, which is mounted
@@ -360,7 +363,8 @@ what boxes have left, as on the Mac:
 - **Whether a box can start here.** It names the first thing in the way (no
   KVM, a `/dev/kvm` you may not open, a kernel older than 6.7, a missing or
   unpaired `rv-microvm`) and the step that would change it. These are the
-  checks `rv box` makes (`LinuxBoxBlock`), so the two never disagree.
+  checks `rv box` makes (`LinuxBoxBlock`), so the two never disagree. Where a
+  [lighter box](linux-lighter-box.md) can start, it says that too.
 - **Less than 10 GB of free disk**, and an agent image that is missing or
   older. A first box downloads its image by itself, so rv looks for the image
   only where a project has had a box.
