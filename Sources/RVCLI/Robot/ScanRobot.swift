@@ -8,6 +8,7 @@ struct ScanSessionsRobotPayload: Equatable, Sendable, Encodable {
     var findings: [ScanFindingRobotRow]
     var warnings: [ScanWarningRobotRow]
     var filesScanned: Int
+    var olderFilesSkipped: Int
     var eventsExtracted: Int
     var setupNudge: Bool
 
@@ -16,6 +17,7 @@ struct ScanSessionsRobotPayload: Equatable, Sendable, Encodable {
         case findings
         case warnings
         case filesScanned = "files_scanned"
+        case olderFilesSkipped = "older_files_skipped"
         case eventsExtracted = "events_extracted"
         case setupNudge = "setup_nudge"
     }
@@ -62,6 +64,7 @@ func scanSessionsRobotPayload(
         findings: report.findings.map { scanFindingRobotRow(from: $0, showCommand: showCommand) },
         warnings: report.warnings.map { ScanWarningRobotRow(code: $0.code, message: $0.message) },
         filesScanned: report.filesScanned,
+        olderFilesSkipped: report.olderFilesSkipped,
         eventsExtracted: report.eventsExtracted,
         setupNudge: setupNudge
     )

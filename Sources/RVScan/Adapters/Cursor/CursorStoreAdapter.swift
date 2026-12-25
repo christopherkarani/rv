@@ -37,6 +37,11 @@ public struct CursorStoreAdapter: SessionStoreAdapter {
         )
     }
 
+    /// Cursor's own transcripts carry no times; a hook-shaped line may.
+    public func lastInstant(inTail tail: Data) -> ScanTailInstant {
+        ScanJSONLEngine.lastInstant(inTail: tail, untimed: .fileTime, instant: Self.profile.occurredAt(in:))
+    }
+
     private static func commands(in value: JSONValue) -> [String] {
         if let command = hookCommand(in: value) {
             return [command]
