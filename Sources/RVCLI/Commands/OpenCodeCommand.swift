@@ -43,6 +43,12 @@ enum OpenCodeRun {
         executable == nil && workspace == nil
     }
 
+    /// The launch without a box runs a program of this machine under the
+    /// Mac's cage. A box on Linux is a VM that has OpenCode in it.
+    static let boxOnlyRefusal = BoxRefusal(
+        why: "--executable and --workspace start OpenCode without a box, which rv does only on a Mac.",
+        fix: "rv opencode in the project's folder")
+
     private static func usableExecutable(_ path: String) -> String? {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
@@ -73,11 +79,9 @@ struct OpenCode: AsyncParsableCommand {
 
     func run() async throws {
         guard Task.isCancelled == false else { throw ExitCode(130) }
-        #if !os(macOS)
         // Refuse before the macOS cage notice or the executable lookup: on
         // Linux neither applies, and a missing opencode is not the reason.
-        throw ValidationError(ContainedRuntimeRefusal.message)
-        #else
+        guard BoxRun.isOpen(.agents) else { throw ValidationError(ContainedRuntimeRefusal.message) }
         if OpenCodeRun.startsBoxed(executable: executable, workspace: workspace, home: CLIProcess.home()) {
             // The agent front door, like `rv claude`. The wall choice, the
             // keys rv holds as stand-ins, rv's plugin in the box and the
@@ -93,6 +97,9 @@ struct OpenCode: AsyncParsableCommand {
             }
             return
         }
+        #if !os(macOS)
+        try BoxRun.refuse(OpenCodeRun.boxOnlyRefusal)
+        #else
         let arguments = agentArguments.first == "--" ? Array(agentArguments.dropFirst()) : agentArguments
         FileHandle.standardError.write(Data(OpenCodeRun.isolationNotice.utf8))
         let project = workspace ?? CLIProcess.workspacePath()

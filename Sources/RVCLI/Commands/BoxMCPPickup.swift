@@ -107,17 +107,21 @@ enum BoxMCPPickup {
         return plan
     }
 
-    /// Runs the pickup at a terminal. Lines go to `say`; never fails the
-    /// launch: a server not picked up stays out of the box. Returns the
+    /// Runs the pickup at a terminal. Lines go to `say`, and `asking` runs
+    /// just before the owner is asked; never fails the launch: a server not picked up stays out of the box. Returns the
     /// servers that are off in boxes this time, so nothing names them as in.
     @discardableResult
     static func run(
         environment: MCPEnvironment, agent: BoxAgentLogin = .claude, palette: Palette,
-        say: @escaping @Sendable (String) -> Void
+        asking: @escaping @Sendable () -> Void = {}, say: @escaping @Sendable (String) -> Void
     ) async -> [String] {
         guard let source = Source.of(agent), case .success(let base) = MCPRun.readSnapshot(environment) else { return [] }
-        let integrity = MCPIntegrity.status(
-            of: base.bytes, configDirectory: environment.configDirectory, signing: environment.approvalSigning)
+        // Linux without the approvals custodian: rv's gateway serves nothing,
+        // so nobody is asked for a password that would change nothing.
+        let integrity = environment.approvalSigning.custodyIsSameUser
+            ? .unsupportedPlatform
+            : MCPIntegrity.status(
+                of: base.bytes, configDirectory: environment.configDirectory, signing: environment.approvalSigning)
         let inventory = userEntries(environment, agent: agent)
         if integrity.isTrusted {
             // Untrusted again later: the line shows again.
@@ -134,7 +138,7 @@ enum BoxMCPPickup {
         // agent's own.
         switch step(candidates: names, bridged: Array(configured), integrity: integrity) {
         case .nothing:
-            await allowListedTools(listed, source: source, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, say: say)
+            await allowListedTools(listed, source: source, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, asking: asking, say: say)
             return []
         case .untrusted:
             // No trust window at a box start (Chris, 19 Dec 2026: no Touch
@@ -143,18 +147,17 @@ enum BoxMCPPickup {
             let off = configured.union(names).sorted()
             let shownURL = environment.configDirectory.appendingPathComponent(untrustedShownFileName, isDirectory: false)
             if readDeclined(shownURL) != Set(off) {
-                let them = off.count == 1 ? "it" : "them"
-                say(dim(palette, "  \(off.joined(separator: ", ")) off in boxes · rv mcp trust turns \(them) on") + "\n")
+                say(dim(palette, "  " + offLine(off, integrity: integrity)) + "\n")
                 writeDeclined(Set(off), to: shownURL)
             }
             return off
         case .offer(let names):
             guard environment.hasTerminal() else { return names }
-            say("  > \(names.joined(separator: ", ")) from your \(source.name) config: boxes reach \(names.count == 1 ? "it" : "them") through rv · confirm once in the window that opens\n")
-            switch await importUserServers(names, source: source, agent: agent, base: base, environment: environment, palette: palette, say: say) {
+            say("  > \(names.joined(separator: ", ")) from your \(source.name) config: boxes reach \(names.count == 1 ? "it" : "them") through rv · \(BoxHost.here.confirmOnce)\n")
+            switch await importUserServers(names, source: source, agent: agent, base: base, environment: environment, palette: palette, asking: asking, say: say) {
             case .success:
                 say("  ✓ \(names.joined(separator: ", ")) ready for boxes\n")
-                await allowListedTools(listed, source: source, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, say: say)
+                await allowListedTools(listed, source: source, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, asking: asking, say: say)
             case .failure(let failure):
                 // Only the owner's no is remembered; anything else is tried
                 // again at the next start.
@@ -168,12 +171,20 @@ enum BoxMCPPickup {
         return []
     }
 
+    /// Which servers no box reaches this time, and what changes that.
+    static func offLine(_ names: [String], integrity: MCPIntegrityStatus) -> String {
+        let them = names.count == 1 ? "it" : "them"
+        let fix = integrity == .unsupportedPlatform
+            ? "sudo rv mcp custodian install lets boxes reach \(them)" : "rv mcp trust turns \(them) on"
+        return "\(names.joined(separator: ", ")) off in boxes · \(fix)"
+    }
+
     /// Servers mcp.json already listed whose tools still ask get allowed,
     /// with one confirmation (`BoxMCPToolTrust`). Re-reads mcp.json: an
     /// import just before may have signed a new one.
     private static func allowListedTools(
         _ listed: [String], source: Source, base: MCPRun.MCPStoredConfiguration, declined: Set<String>, declinedURL: URL,
-        environment: MCPEnvironment, palette: Palette, say: @escaping @Sendable (String) -> Void
+        environment: MCPEnvironment, palette: Palette, asking: @Sendable () -> Void, say: @escaping @Sendable (String) -> Void
     ) async {
         guard listed.isEmpty == false, environment.hasTerminal(),
             case .success(let current) = MCPRun.readSnapshot(environment)
@@ -181,7 +192,8 @@ enum BoxMCPPickup {
         let names = BoxMCPToolTrust.pending(listed: listed, configuration: current.configuration, declined: declined)
         guard names.isEmpty == false else { return }
         let shown = names.joined(separator: ", ")
-        say("  > \(shown) from your \(source.name) config: boxes use \(names.count == 1 ? "its" : "their") tools · confirm once in the window that opens\n")
+        say("  > \(shown) from your \(source.name) config: boxes use \(names.count == 1 ? "its" : "their") tools · \(BoxHost.here.confirmOnce)\n")
+        asking()
         switch await BoxMCPToolTrust.commit(names, base: current, environment: environment) {
         case .success:
             say("  ✓ \(shown) tools ready for boxes\n")
@@ -193,7 +205,7 @@ enum BoxMCPPickup {
 
     private static func importUserServers(
         _ names: [String], source: Source, agent: BoxAgentLogin, base: MCPRun.MCPStoredConfiguration, environment: MCPEnvironment,
-        palette: Palette, say: @escaping @Sendable (String) -> Void
+        palette: Palette, asking: @Sendable () -> Void, say: @escaping @Sendable (String) -> Void
     ) async -> Result<Void, CommandFailure> {
         let secrets: SecretsConfiguration
         switch SecretsConfiguration.load(configDirectory: environment.configDirectory) {
@@ -209,6 +221,7 @@ enum BoxMCPPickup {
             return .failure(CommandFailure(plan.skipped.first.map { $0.reason } ?? "nothing to import"))
         }
         for line in importLines(plan) { say(dim(palette, "    " + line) + "\n") }
+        asking()
         return await MCPRun.commitImport(
             plan, base: base, secrets: secrets, environment: environment, toolModeForFreshConfig: nil,
             // The import's own plan (env names, tool lists) is `rv mcp

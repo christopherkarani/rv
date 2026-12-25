@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- On Linux, when your login password is not taken, `rv mcp add` and `rv mcp approve` say why in one line. They ended it in `not confirmed: ExitCode(rawValue: 77)`.
 - `rv box list` shows an Antigravity box's agent once. It was listed as `antigravity` and again as `agy`.
 - Ctrl-C while `rv box` starts no longer prints `ready in …` and the lines above it before it says that nothing started.
 - Files an agent deletes in a project's first box are deleted in your project too when the box lands. They used to stay, because rv had not noted what that first box started with.

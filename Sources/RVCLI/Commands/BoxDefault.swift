@@ -90,7 +90,13 @@ enum BoxDefaultCoverage {
 
 /// The words of `rv box default`. One idea per line; the next command last.
 enum BoxDefaultText {
-    static func status(on: Bool) -> String {
+    /// The launch the setting changes starts a program of this machine,
+    /// which a box on Linux can't.
+    static let macOnly = BoxRefusal(
+        why: "There is nothing to turn on here: on Linux \(lands).", fix: "take them back: rv undo")
+
+    static func status(on: Bool, supported: Bool = true) -> String {
+        guard supported else { return "\(Glyph.rv.rawValue) rv · \(lands)\n" + undo }
         guard on else {
             return "\(Glyph.rv.rawValue) rv · boxed by default is off · \(lands)\n"
                 + undo
@@ -148,16 +154,18 @@ enum BoxDefaultText {
 /// login password at rvd's prompt), and the hook guard refuses it from an
 /// agent (`SelfProtectionGuard`).
 enum BoxDefaultFlow {
-    static let platformSupportsBoxes = BoxRun.isOpen(.agents)
+    static let platformSupportsBoxes = BoxHost.here == .mac
 
     static func run(_ request: BoxDefaultRequest, supportsBoxes: Bool = platformSupportsBoxes) async throws {
         let home = try CommandContext.requireHome(command: "box default")
         let current = BoxDefaultSetting.isOn(home: home)
         switch request {
         case .show:
-            write(BoxDefaultText.status(on: current))
+            write(BoxDefaultText.status(on: current, supported: supportsBoxes))
         case .turn(let on):
-            if on, supportsBoxes == false { try refuse(BoxPlan.linuxHostRefusal) }
+            if on, supportsBoxes == false {
+                try refuse(BoxRun.isOpen(.agents) ? BoxDefaultText.macOnly : BoxPlan.linuxHostRefusal)
+            }
             if current == on {
                 write(BoxDefaultText.already(on: on))
                 return

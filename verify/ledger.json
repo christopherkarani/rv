@@ -693,6 +693,62 @@
       ]
     },
     {
+      "id": "BOX-10",
+      "tier": "T2",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv claude, codex, agy, opencode and pi start the agent of rv's image in the VM and nowhere else, and its exit status is rv's; an agent is listed by its name while it is open, keeps the files rv laid out for it until it ends, and Ctrl-C ends it; a key rv holds reaches it only as a stand-in; an MCP server that only this computer can run never starts in the box, and rv says so once with the one step that changes it; and rv opencode without a box is refused",
+      "artifact": "Linux port plan, step D3; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVBoxHost/BoxGuestMachine.swift",
+        "Sources/RVBoxHost/BoxHolder.swift",
+        "Sources/RVCLI/Commands/Agent*.swift",
+        "Sources/RVCLI/Commands/BoxHost.swift",
+        "Sources/RVCLI/Commands/BoxMCP*.swift",
+        "Sources/RVCLI/Commands/OpenCodeCommand.swift",
+        "Sources/RVFirecracker/FirecrackerBox+Guest.swift",
+        "Sources/RVIsolation/BoxHomeStag*.swift",
+        "Sources/RVIsolation/BoxMCP*.swift",
+        "Sources/RVIsolation/HostOnlyPlaces.swift",
+        "Packages/rv-microvm/image/agent-image.json",
+        "Scripts/firecracker-agents-proof.py",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-commands-e2e.sh"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-commands-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4, docker, dbus, gnome-keyring, secret-tool, and an account without an rv or a keyring of its own",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "an MCP server that a box reaches through rv's gateway",
+          "why": "it needs the approvals custodian, which only root can install. RVCLITests BoxMCPPickupTests and RVIsolationTests HostOnlyPlacesTests check what rv does with and without it"
+        },
+        {
+          "check": "the first start of an agent that sets rv up",
+          "why": "it would change the account the proof runs in, so the proof sets CI=1, which turns it off"
+        }
+      ]
+    },
+    {
+      "id": "BOX-11",
+      "tier": "T3",
+      "promise": "On Linux with KVM, once Claude Code is signed in in one box, rv claude opens it signed in in every project's box, and it does a task there",
+      "artifact": "Linux port plan, steps C1 and D3; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVCLI/Commands/Agent*.swift",
+        "Sources/RVFirecracker/FolderShare*.swift",
+        "Sources/RVIsolation/BoxClaudeLogin.swift",
+        "Sources/RVIsolation/BoxClaudeSignIn.swift"
+      ],
+      "proof": null,
+      "unproved_because": "it needs a person's own sign-in at a Linux computer with KVM. BOX-06 proves the shared folder with a file in the login's place, and BOX-10 that a signed-out Claude Code opens and ends"
+    },
+    {
       "id": "HELP-01",
       "tier": "T1",
       "artifact": "Product cut page CA8E4akcXx268HzkvkvGLq (Chris chose hide and merge, 2026-12-10)",

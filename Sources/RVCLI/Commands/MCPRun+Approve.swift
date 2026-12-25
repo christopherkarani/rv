@@ -54,7 +54,7 @@ extension MCPRun {
             return ok
         })
         guard case .confirmed(let method) = outcome else {
-            let refusal = if case .refused(let why) = outcome { why } else { "not confirmed" }
+            let refusal = outcome.refusal ?? "not confirmed"
             audit(request, decision: .denied, reason: "user presence not confirmed: \(refusal)", method: nil,
                   always: always, configDirectory: environment.configDirectory)
             return .failure(CommandFailure("not approved: \(refusal)"))

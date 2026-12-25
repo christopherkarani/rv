@@ -569,17 +569,20 @@ def persists(proof):
     expect(proof.box.run("cat ~/kept node_modules/built").lines(), ["kept", "built"])
 
 
-@check("rv's home files reach the agent's home, and only there")
+@check("rv's home files reach the agent's home, and it can read them where they came from but not change them")
 def home_files(proof):
     token = "ab" * 16
     stage = proof.box.state / "home-stage" / token
     write(stage / "owned/.codex/auth.json", '{"stand": "in"}\n', 0o600)
     write(stage / "copied/.config/tool/settings", "mine\n", 0o600)
     ended = proof.box.run(
-        "cat .codex/auth.json .config/tool/settings; stat -c '%a %U' .codex/auth.json; ls /run/rv/home-stage | wc -l"
-        .replace(" .c", " ~/.c"), options=["--box-home-stage", token])
-    expect(ended.lines(), ['{"stand": "in"}', "mine", "600 rv", "0"])
+        "cat .codex/auth.json .config/tool/settings; stat -c '%a %U' .codex/auth.json;"
+        .replace(" .c", " ~/.c") +
+        "cd /run/rv/home-stage; ls; cat */owned/.codex/auth.json; (echo x > */owned/.codex/auth.json; rm -rf *) 2>/dev/null;"
+        "cat */owned/.codex/auth.json", options=["--box-home-stage", token])
+    expect(ended.lines(), ['{"stand": "in"}', "mine", "600 rv", token, '{"stand": "in"}', '{"stand": "in"}'])
     expect(stage.exists(), False, "the stage is still there")
+    expect(proof.box.run("ls /run/rv/home-stage | wc -l").lines(), ["0"])
 
 
 # ---- Claude's sign-in ----

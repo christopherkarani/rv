@@ -51,6 +51,18 @@ enum BoxHost: Equatable, Sendable, CaseIterable {
         }
     }
 
+    /// How the owner confirms a change while a box starts.
+    var confirmOnce: String {
+        switch self {
+        case .mac: "confirm once in the window that opens"
+        case .linux: "confirm once with your password"
+        }
+    }
+
+    /// Whether that question comes up in this terminal, where a line that
+    /// redraws itself would write over it.
+    var asksInTerminal: Bool { self == .linux }
+
     /// The start's row for the check of the computer itself.
     var row: String {
         switch self {

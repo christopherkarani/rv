@@ -283,6 +283,31 @@ The work comes home when the last command in the box ends. Ctrl-C while a box
 starts stops the start, closes the box if this start opened it, and leaves the
 project as it was. rv notices that only once the VM is up.
 
+## Opening an agent
+
+`rv claude`, `rv codex`, `rv agy`, `rv opencode` and `rv pi` open the agent
+that rv's image holds, in the same box and by the same rules. They differ
+from a Mac in these points:
+
+- **`rv opencode` is a box command here.** On a Mac it starts your own OpenCode
+  in the cage unless you ask for a box. Linux has no cage, so `--executable`
+  and `--workspace` are refused.
+- **The files rv lays out for an agent stay for as long as it runs.** Most are
+  copied into the box's home at the start. Claude Code reads its list of MCP
+  servers where rv put it, in `/run/rv/home-stage/<run>`, which is mounted
+  read-only. A Mac serves the folder from its own disk. Here it is copied into
+  the VM, and goes when the agent ends.
+- **MCP servers of this computer.** One that only this computer can run, from
+  your home or a package folder such as `/home/linuxbrew`, never runs in the
+  box (`HostOnlyPlaces`). rv can run it here and hand the box a stand-in, once
+  the approvals custodian is installed. Without it rv says once that the server
+  is off in boxes and that `sudo rv mcp custodian install` lets boxes reach it.
+- **rv asks in the terminal.** Where a Mac shows a sheet, rv asks for your
+  login password, which `rvd` checks. A wrong one is no answer: rv asks again
+  at the next start.
+- **Keys come from the Secret Service**, through `secret-tool`. The box gets
+  stand-ins, and rv's gateway puts the key in on its way out.
+
 ## Ending a box on Linux
 
 `rv box list`, `rv box done`, `rv box close`, `rv box tidy` and `rv undo` after
@@ -414,10 +439,21 @@ which opens boxes with `rv box`: a command and a shell, a second terminal in
 the same box, HTTPS through rv, Ctrl-C during a start, a file hard-linked to a
 store outside the project, and what must be refused before anything starts.
 
+`Scripts/firecracker-agents-proof.py` is the last one (ledger row BOX-10). It
+starts all five agents by rv's names and compares their versions with the
+image's, opens Claude Code at a terminal and ends it with Ctrl-C, looks for a
+stored key in the box and finds only its stand-in, and starts Claude with an
+MCP server that only this computer can run. No agent is signed in, and none is
+asked for work.
+
 Not proved:
 
-- **The agents.** Plain commands and a shell are tried with a real VM; no agent
-  has been started with `rv claude` or the other names yet.
+- **An agent at work.** All five start and end in a real VM, but nobody has
+  signed one in there or given it a task (ledger row BOX-11 for Claude).
+- **An MCP server through rv's gateway.** That needs the approvals custodian.
+  With a real VM, only what rv says and does without one is tried.
+- **An agent's first start setting rv up.** The proof turns that off
+  (`CI=1`), to leave the account it runs in alone.
 - **The refusals of a machine that can't run the VM.** GitHub's runners can, so
   there only `LinuxBoxBlockTests` and `BoxHostTests` check them. The one for a
   machine without KVM was also seen from the real program.

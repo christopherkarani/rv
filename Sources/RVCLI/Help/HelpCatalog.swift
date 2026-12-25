@@ -128,7 +128,7 @@ enum HelpCatalog {
         ]
     )
 
-    static let opencode = HelpViewModel(
+    static let opencode = BoxHelp.isLinux ? BoxHelp.openCodeOnLinux : HelpViewModel(
         title: "",
         blurb: "",
         sections: [

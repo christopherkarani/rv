@@ -8,6 +8,8 @@ struct Seat {
     var worktree: (directory: String, name: String, branch: String)?
     var home: String?
     var lane: BoxOpenLane?
+    /// The launch's staged home files, which its agent may read until it ends.
+    var homeStage: String?
 }
 
 /// One agent's guest command and where its output goes.

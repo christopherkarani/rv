@@ -18,6 +18,7 @@ enum BoxHelp {
     static func usage(linux: Bool) -> [HelpRow] {
         let flags = linux ? "[--profile <id>]" : "[--linux | --mac] [--profile <id>]"
         let setup = HelpRow(name: "rv box setup mac", description: "Build the Mac box image now, in the foreground (about 26 GB)")
+        let ask = HelpRow(name: "rv box default [on | off]", description: "Whether rv opencode --workspace or --executable asks before its changes land in your project. A boxed agent's changes otherwise land when it exits; rv undo takes them back. Off until you turn it on; on or off needs you at your terminal and Touch ID or your password")
         return [
             HelpRow(
                 name: "rv box \(flags) [<agent> [args...]]",
@@ -31,8 +32,7 @@ enum BoxHelp {
         ] + (linux ? [] : [setup]) + [
             HelpRow(name: "rv box tidy [--yes]", description: "Move old box images to a 7-day trash; boxes with unsaved work are never touched. --yes answers the one question, so a script or an agent may run it"),
             HelpRow(name: "rv box done [--all]", description: "End this folder's box now: its work lands and it stops. A box ends by itself when its last agent exits; --all ends every box"),
-            HelpRow(name: "rv box default [on | off]", description: "Whether rv opencode --workspace or --executable asks before its changes land in your project. A boxed agent's changes otherwise land when it exits; rv undo takes them back. Off until you turn it on; on or off needs you at your terminal and \(linux ? "your password" : "Touch ID or your password")"),
-        ]
+        ] + (linux ? [] : [ask])
     }
 
     static func flags(linux: Bool) -> [HelpRow] {
@@ -56,6 +56,27 @@ enum BoxHelp {
             HelpRow(name: "mac", description: "--mac: a whole macOS VM with no network card, cloned fresh for each run"),
         ]
     }
+
+    /// `rv opencode` where a box is the only place it starts.
+    static let openCodeOnLinux = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv opencode [--resource-profile <id>] [--] [args...]", description: "OpenCode in a box for this project, on every model API key rv holds"),
+            ]),
+            HelpSection(heading: "Flags", rows: [
+                HelpRow(name: "--resource-profile", description: "Resource profile to stage. Default: the one that serves OpenCode here, which rv writes at the first start"),
+                HelpRow(name: "--", description: "Pass all following arguments to OpenCode, including --help"),
+            ]),
+            HelpSection(heading: "Notes", rows: walls(linux: true) + [
+                HelpRow(name: "keys", description: "The box gets a stand-in for each API key; rv puts the real one in on the way to its provider"),
+                HelpRow(name: "failure", description: "Where the VM can't run, rv says why and starts nothing"),
+                platform(closed: ""),
+            ]),
+        ],
+        examples: ["rv opencode", "rv opencode -- run 'describe this project'"]
+    )
 
     static func box(linux: Bool) -> HelpViewModel {
         HelpViewModel(
