@@ -36,6 +36,7 @@ class Proof(turns_proof.Proof):
 
     def __init__(self, binaries, built, folder, home):
         super().__init__(binaries, built, folder, home)
+        self.used = set()
         self.visits = folder / "visits"
         self.visits.touch()
         browser = folder / "browser"
@@ -48,19 +49,23 @@ class Proof(turns_proof.Proof):
         """A dev server in the box, at the project's folder."""
         shell.type("python3 -m http.server %d --bind 127.0.0.1 >/dev/null 2>&1 & server=$!\r" % port)
 
+    def new_port(self):
+        """A port nobody has here, and not one the box's kernel hands out.
+
+        rv remembers an answer for the project, so no two checks share one.
+        """
+        self.visits.write_text("")
+        for port in range(3000, 4000):
+            if port not in self.used and not box_proof.listens(port):
+                self.used.add(port)
+                return port
+        raise AssertionError("no free port")
+
     def visited(self, wanted):
         deadline = time.monotonic() + 20
         while self.visits.read_text().split() != wanted and time.monotonic() < deadline:
             time.sleep(0.1)
         expect(self.visits.read_text().split(), wanted, "the browser's pages")
-
-
-def free_port():
-    """A port nobody has here, and not one the box's kernel hands out."""
-    for port in range(3000, 4000):
-        if not box_proof.listens(port):
-            return port
-    raise AssertionError("no free port")
 
 
 def addresses(port):
@@ -83,7 +88,7 @@ def wait_closed(port):
 
 @check("a dev server opens here and in the browser once you say yes, and later without a question")
 def yes(proof):
-    port = free_port()
+    port = proof.new_port()
     shell = proof.shell()
     proof.serve(shell, port)
     asked = shell.until(REQUEST)
@@ -125,7 +130,7 @@ def yes(proof):
 
 @check("a no keeps the port in the box for good, and what the box prints can't open a page")
 def no(proof):
-    port = free_port()
+    port = proof.new_port()
     shell = proof.shell()
     # What rv-microvm tells rv when a page is to open, from the wrong side.
     proof.tell(shell, r"printf '\033]6973;rv-open-port;%d\007'" % port)
@@ -146,7 +151,7 @@ def no(proof):
 
 @check("without a terminal nobody is asked, and nothing opens")
 def piped(proof):
-    port = free_port()
+    port = proof.new_port()
     ended = proof.rv(
         "box", "--", "/bin/sh", "-c",
         "python3 -m http.server %d >/dev/null 2>&1 & sleep 2;"
