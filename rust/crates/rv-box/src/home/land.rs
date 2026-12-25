@@ -51,7 +51,8 @@ pub struct Landed {
     pub held: Vec<Held>,
     /// Where that is.
     pub held_in: Option<PathBuf>,
-    /// New files that have a stand-in where a key would be.
+    /// Files that came with a stand-in where a key would be. Those that stand
+    /// in [`Self::beside`] too did not replace the person's own for that.
     pub stand_ins: Vec<PathBuf>,
 }
 
@@ -200,7 +201,12 @@ impl Landed {
                 }
                 return Ok(());
             }
-            Fate::Beside(_) => return Ok(()),
+            Fate::Beside(_) => {
+                if change.holds_stand_in {
+                    self.stand_ins.push(change.path.clone());
+                }
+                return Ok(());
+            }
             Fate::Stays => {
                 self.stayed.push(change.path.clone());
                 return Ok(());
@@ -209,7 +215,7 @@ impl Landed {
             Fate::Held(why) => (*why).to_owned(),
         };
         if change.kind != ChangeKind::Removed {
-            save(&copy.work.join(&change.path), &held.join(&change.path))?;
+            save(&copy.work.join(&change.path), &held_as(&held.join(&change.path)))?;
             self.held_in = Some(held.to_owned());
         }
         self.held.push(Held { path: change.path.clone(), why });
@@ -406,6 +412,14 @@ fn first_taken(place: &Place, path: &Path) -> PathBuf {
     taken.last().map_or_else(|| path.to_owned(), Path::to_owned)
 }
 
+/// A repository that waits is none until the person gives it its name back: Git
+/// would run its hooks as soon as somebody looks at it.
+fn held_as(path: &Path) -> PathBuf {
+    let is_git = path.file_name().is_some_and(|name| tree::folded(Path::new(name)) == ".git");
+    // Of the project's own, only a file or two are here.
+    if is_git { path.with_file_name(".git-from-box") } else { path.to_owned() }
+}
+
 /// Copies a file, a link or a folder to where the person can look at it. rv's
 /// own folder is closed to agents.
 fn save(from: &Path, to: &Path) -> Result<()> {
@@ -425,7 +439,7 @@ fn save(from: &Path, to: &Path) -> Result<()> {
     if from.is_dir() && !from.is_symlink() {
         for entry in from.read_dir().map_err(Error::file("Reading", from))? {
             let name = entry.map_err(Error::file("Reading", from))?.file_name();
-            save(&from.join(&name), &to.join(&name))?;
+            save(&from.join(&name), &held_as(&to.join(&name)))?;
         }
     }
     Ok(())

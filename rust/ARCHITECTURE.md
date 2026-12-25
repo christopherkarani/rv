@@ -333,9 +333,15 @@ a variable works in a box, where rv controls the certificates, and not under
    Btrfs a copy is a clone and takes no space. Folders that a build fills again,
    and other checkouts inside the project, stay out, and are never read as
    deleted.
-4. **Keys come out of the copy.** Values in `.env` files are replaced by
-   stand-ins, or left empty when rv does not know where they may go. A file that
-   is a key itself stays out. The key swap from section 7 starts.
+4. **Keys come out of the copy.** Their values become stand-ins in `.env` files,
+   sign-in files (`.npmrc`, `.netrc`, `.yarnrc.yml`), settings that people keep
+   keys in (`terraform.tfvars`, `secrets.toml`, `.docker/config.json`,
+   `.mcp.json`), and in every file that repeats one. A stand-in works only where
+   rv knows the key's service. A file that is a key itself stays out. The
+   history goes along whole, with whatever was committed in it, so a private key
+   that Git tracks, as many tests use, is not left out either; and the copy's Git
+   is told not to look at files that rv changed, so that no stand-in is
+   committed. The key swap from section 7 starts.
 5. **The box starts** with `msb run`: the project copy at `/work`, the agent's
    own home, and one way out. `msb` holds the rules outside the virtual machine,
    so root inside could not change them, and the agent is not root. Only TCP
@@ -354,8 +360,11 @@ a variable works in a box, where rv controls the certificates, and not under
    - A file that both sides changed is not overwritten. The box's version comes
      home beside it, as `notes.md.from-box`.
    - A file that something on this computer would run by itself (Git hooks,
-     `.husky`, `.envrc`, editor tasks, agents' settings) is held in
-     `~/.rv2/held`. rv asks about it on a terminal, and says where it is.
+     `.husky`, `.envrc`, `mise.toml`, an editor's settings and tasks, agents'
+     settings, and the scripts that their hooks start) is held in
+     `~/.rv2/held`. rv names all of them, asks once on a terminal, and says where
+     they are. So is a Git setting that gives a remote another address: the next
+     push would go there.
    Commits come home as objects that your `git` fetches and checks. The box's
    `.git` folder never does, because its hooks and settings can start programs.
 9. **Nothing is lost when something dies.** A second rv waits beside each box,

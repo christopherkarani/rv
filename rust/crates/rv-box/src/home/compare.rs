@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 
 use rv_core::{Error, Result};
 
-use super::{Change, ChangeKind, Fate, Lines, care, lines, settings};
+use super::{Change, ChangeKind, Fate, Lines, agent_hooks, care, lines, settings};
 use crate::ProjectCopy;
 use crate::copy::taken;
-use crate::hide::{Hiding, contents};
+use crate::hide::{self, Hiding, contents};
 use crate::tree::{self, Seen, Take, Tree, What, folded};
 
 /// A larger file has its keys looked for, and is then taken as it is.
@@ -74,7 +74,10 @@ pub(super) fn compare(copy: &ProjectCopy) -> Result<Compared> {
     let before = walk(&copy.before, None)?;
     let work = walk(&copy.work, Some(&before))?;
     let now = walk(&copy.project, Some(&before))?;
-    let runs = settings::runs(&copy.project).iter().map(|path| folded(path)).collect();
+    let by_git = settings::runs(&copy.project).into_iter().map(|path| (path, "when git runs it"));
+    let by_agents = agent_hooks::runs(&copy.project).into_iter();
+    let by_agents = by_agents.map(|path| (path, "as an agent's hook"));
+    let runs = by_git.chain(by_agents).map(|(path, when)| (folded(&path), when)).collect();
     let mut look = Look {
         copy,
         hiding: Hiding::again(&copy.project, copy.hidden.clone()),
@@ -135,7 +138,7 @@ struct Look<'a> {
     before: Tree,
     work: Tree,
     now: Tree,
-    runs: Vec<String>,
+    runs: Vec<care::Run>,
     git_names: BTreeSet<String>,
     /// Folders whose place is taken here, and the name they get instead.
     shifted: BTreeMap<PathBuf, PathBuf>,
@@ -208,7 +211,9 @@ impl Look<'_> {
             return Ok(!same(&own, &old)?);
         }
         let own = contents(&own, LARGEST_TEXT)?.unwrap_or_default();
-        Ok(self.hiding.as_copied(path, &own) != contents(&old, LARGEST_TEXT)?.unwrap_or_default())
+        let old = contents(&old, LARGEST_TEXT)?.unwrap_or_default();
+        let is_old = |is_tracked| self.hiding.as_copied(path, &own, is_tracked) == old;
+        Ok(!is_old(true) && !is_old(false))
     }
 
     /// Whether the box has nothing at a path that can come home.
@@ -328,6 +333,11 @@ impl Look<'_> {
             Fate::Beside(if place == path { self.beside(path) } else { place })
         } else {
             let runs = care::when(path, matches!(work.what, What::Link(_)), &self.runs);
+            let runs = runs.or_else(|| {
+                path.extension().filter(|end| end.eq_ignore_ascii_case("md"))?;
+                let text = hide::text(&self.copy.work.join(path))?;
+                care::brings_hooks(path, &text)
+            });
             runs.map_or(Fate::Lands, Fate::Runs)
         };
         if was_a_folder && fate == Fate::Lands {
@@ -370,6 +380,7 @@ impl Look<'_> {
         let is_folder = tree::look(&own)
             .map_err(Error::file("Reading", &own))?
             .is_none_or(|s| s.what == What::Folder);
+        let mut moves = false;
         let runs = if path.starts_with(".git/hooks") {
             let Some(when) = care::hook(path) else { return Ok(()) };
             Some(when)
@@ -382,11 +393,14 @@ impl Look<'_> {
                 // A new repository's own settings. The commits bring those along.
                 return Ok(());
             }
+            let own = self.copy.project.join(path);
+            moves = is_config && settings::moves_a_remote(&self.copy.work.join(path), &own);
             (!is_plain).then_some("when git runs")
         };
         let fate = match runs {
             _ if !is_folder => Fate::Held("the project's Git folder is elsewhere"),
             _ if is_both => Fate::Held("you changed it too"),
+            _ if moves => Fate::Held("it gives a remote or a branch another address"),
             Some(when) => Fate::Runs(when),
             None => Fate::Lands,
         };

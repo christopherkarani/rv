@@ -3,13 +3,13 @@
 //! Git itself reads the file, so rv sees what Git would do with it. Reading
 //! starts nothing.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 /// One setting: `core.hookspath`, `branch.fix/#12.remote`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Setting {
     pub(crate) name: String,
     /// `None` for a name alone, which Git reads as true.
@@ -51,6 +51,33 @@ pub(crate) fn adds_risk(boxed: &Path, own: Option<&Path>) -> bool {
     let new: HashSet<Setting> = new.into_iter().collect();
     new.difference(&had).any(|setting| !setting.is_plain())
         || (own.is_some() && formats(&new) != formats(&had))
+}
+
+/// Whether the box gives a remote or a branch that the person has another
+/// address. The next `git push` would send the work there.
+pub(crate) fn moves_a_remote(boxed: &Path, own: &Path) -> bool {
+    let is_address = |name: &str| {
+        let of = |section: &str, keys: &[&str]| {
+            name.strip_prefix(section)
+                .and_then(|rest| rest.rsplit_once('.'))
+                .filter(|(_, key)| keys.contains(key))
+                .map(|(sub, _)| sub.to_owned())
+        };
+        of("remote.", &["url", "pushurl"]).or_else(|| of("branch.", &["remote", "pushremote"]))
+    };
+    // What each remote and branch has, by its name.
+    let addresses = |file: &Path| {
+        let mut all: BTreeMap<(bool, String), BTreeSet<Setting>> = BTreeMap::new();
+        for setting in in_file(file).unwrap_or_default() {
+            if let Some(sub) = is_address(&setting.name) {
+                let key = (setting.name.starts_with("remote."), sub);
+                all.entry(key).or_default().insert(setting);
+            }
+        }
+        all
+    };
+    let new = addresses(boxed);
+    addresses(own).iter().any(|(name, had)| new.get(name).is_some_and(|new| new != had))
 }
 
 impl Setting {
@@ -224,7 +251,7 @@ fn linked_hooks(project: &Path) -> Vec<PathBuf> {
 }
 
 /// A path from the project's root, `None` when it is elsewhere.
-fn inside(project: &Path, folder: &Path, path: &str) -> Option<PathBuf> {
+pub(super) fn inside(project: &Path, folder: &Path, path: &str) -> Option<PathBuf> {
     let path = match path.strip_prefix("~/") {
         Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
         None => folder.join(path),
@@ -298,6 +325,30 @@ mod tests {
         let own = "[credential]\n\thelper = osxkeychain\n";
         assert!(!adds(&format!("{own}[branch \"x\"]\n\tremote = origin\n"), Some(own)));
         assert!(adds("[credential]\n\thelper = ./x\n", Some(own)));
+    }
+
+    #[test]
+    fn another_address_for_a_remote_is_seen() {
+        let folder = tempfile::tempdir().unwrap();
+        let (boxed, own) = (folder.path().join("boxed"), folder.path().join("own"));
+        let mine =
+            "[remote \"origin\"]\n\turl = git@h.test:a/b\n[branch \"main\"]\n\tremote = origin\n";
+        std::fs::write(&own, mine).unwrap();
+        for (text, expected) in [
+            (mine.to_owned(), false),
+            (
+                format!("{mine}[remote \"fork\"]\n\turl = x\n[branch \"b\"]\n\tremote = fork\n"),
+                false,
+            ),
+            (mine.replace("h.test", "evil.test"), true),
+            (format!("{mine}[remote \"origin\"]\n\tpushurl = x\n"), true),
+            (format!("{mine}[branch \"main\"]\n\tpushRemote = fork\n"), true),
+            // Taken away: nothing goes anywhere.
+            (String::new(), false),
+        ] {
+            std::fs::write(&boxed, &text).unwrap();
+            assert_eq!(moves_a_remote(&boxed, &own), expected, "{text}");
+        }
     }
 
     #[test]

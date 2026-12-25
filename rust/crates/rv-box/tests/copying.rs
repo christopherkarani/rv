@@ -54,6 +54,58 @@ fn a_file_with_keys_that_rv_cannot_read_stays_outside() {
     assert!(!names(&copy.work).iter().any(|name| copy.left_out.contains(&name.into())));
 }
 
+/// The history has them, and a box without them could only commit that they
+/// are gone.
+#[test]
+fn a_private_key_that_git_tracks_goes_along_and_another_stays_outside() {
+    let world = World::new();
+    let pem = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n";
+    put(&world.project, "tests/server.pem", pem);
+    git(&world.project, &["add", "-A"]);
+    git(&world.project, &["commit", "-qm", "a key for the tests"]);
+    put(&world.project, "deploy.pem", pem);
+    put(&world.project, "gcp-service-account.json", "{\"private_key\": \"-----BEGIN x\\n\"}\n");
+    put(&world.project, "secrets.yml", format!("odd: |\n  {}", pem.replace('\n', "\n  ")));
+    put(&world.project, ".git/refs/heads/id_rsa", read(&world.project, ".git/refs/heads/main"));
+    let (copy, _) = world.copy();
+    assert_eq!(copy.left_out, ["deploy.pem", "secrets.yml"].map(Path::new));
+    assert_eq!(read(&copy.work, "tests/server.pem"), pem);
+    assert!(
+        read(&copy.work, "gcp-service-account.json").starts_with("{\"private_key\": \"hidden-")
+    );
+    assert_eq!(
+        git(&copy.work, &["rev-parse", "id_rsa"]),
+        git(&world.project, &["rev-parse", "main"])
+    );
+}
+
+/// Files with keys that somebody committed long ago.
+#[test]
+fn a_box_that_commits_everything_commits_no_stand_in() {
+    let world = World::new();
+    let config = format!("live: {STRIPE}\nword: change-me-please\n");
+    put(&world.project, ".env", format!("STRIPE_KEY={STRIPE}\nAPP_SECRET=change-me-please\n"));
+    put(&world.project, "config.yml", &config);
+    put(&world.project, "src/default.js", "secret || 'change-me-please'\n");
+    put(&world.project, "big.env", "X_KEY=abc\n".repeat(200_000));
+    git(&world.project, &["add", "-A"]);
+    git(&world.project, &["commit", "-qm", "all of it"]);
+    let (copy, _) = world.copy();
+    assert!(!read(&copy.work, ".env").contains("change-me-please"));
+    assert!(!read(&copy.work, "config.yml").contains(STRIPE));
+    assert!(read(&copy.work, "config.yml").ends_with("word: change-me-please\n"));
+    assert_eq!(read(&copy.work, "src/default.js"), "secret || 'change-me-please'\n");
+    assert_eq!(copy.left_out, [Path::new("big.env")]);
+    assert_eq!(git(&copy.work, &["status", "--porcelain"]), "");
+    put(&copy.work, "src/default.js", "secret\n");
+    git(&copy.work, &["add", "-A"]);
+    git(&copy.work, &["commit", "-qam", "from the box"]);
+    assert_eq!(git(&copy.work, &["show", "--name-only", "--format="]), "src/default.js\n");
+    let landed = world.land(&copy, &[]);
+    assert_eq!((landed.files, landed.commits), (1, 1));
+    assert_eq!(git(&world.project, &["status", "--porcelain"]), "");
+}
+
 #[test]
 fn links_are_copied_and_never_followed() {
     let world = World::new();

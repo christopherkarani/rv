@@ -1,8 +1,11 @@
 //! Keys in a project's own files: where they stand in the text.
 //!
-//! Read here: `.env` and its variants, `.npmrc` and `.yarnrc.yml` sign-in
-//! lines, `.netrc` and `.pypirc` passwords, and passwords inside addresses
-//! (`postgres://user:pw@host/db`), also in `.git/config`.
+//! Read here: `.env` and its variants, sign-in files (`.npmrc`, `.yarnrc.yml`,
+//! `.netrc`, `.pypirc`), settings that are known to hold keys
+//! (`terraform.tfvars`, `secrets.toml`, `.docker/config.json`), and passwords
+//! inside addresses (`postgres://user:pw@host/db`), also in `.git/config`.
+
+mod settings;
 
 use std::path::Path;
 
@@ -11,9 +14,13 @@ use std::path::Path;
 pub(crate) enum Kind {
     Dotenv,
     Npmrc,
+    /// `.yarnrc.yml`
+    Yarnrc,
     Netrc,
     Pypirc,
-    /// Only passwords inside addresses.
+    /// Names and values, however they are written.
+    Settings,
+    /// Passwords inside addresses, and Git's `extraheader`.
     Addresses,
 }
 
@@ -29,12 +36,67 @@ pub(crate) fn kind(path: &Path) -> Option<Kind> {
         return (!examples.iter().any(|end| name.ends_with(end))).then_some(Kind::Dotenv);
     }
     match name.as_str() {
-        ".npmrc" | ".yarnrc" | ".yarnrc.yml" => Some(Kind::Npmrc),
+        ".npmrc" | ".yarnrc" => Some(Kind::Npmrc),
+        ".yarnrc.yml" => Some(Kind::Yarnrc),
         ".netrc" | "_netrc" => Some(Kind::Netrc),
         ".pypirc" => Some(Kind::Pypirc),
         ".git-credentials" => Some(Kind::Addresses),
-        "config" if path.iter().any(|part| part == ".git") => Some(Kind::Addresses),
-        _ => None,
+        "config" | "config.worktree" if path.iter().any(|part| part == ".git") => {
+            Some(Kind::Addresses)
+        }
+        _ => {
+            let folder = path.parent().and_then(Path::file_name).unwrap_or_default();
+            let folder = folder.to_string_lossy().to_lowercase();
+            holds_settings_with_keys(&name, &folder).then_some(Kind::Settings)
+        }
+    }
+}
+
+/// Settings that people keep keys in.
+fn holds_settings_with_keys(name: &str, folder: &str) -> bool {
+    const ENDS: [&str; 5] = ["toml", "yml", "yaml", "json", "ini"];
+    let is_example =
+        [".example", ".sample", ".template", ".dist"].iter().any(|word| name.contains(word));
+    let (stem, end) = name.rsplit_once('.').unwrap_or((name, ""));
+    let stem = stem.trim_start_matches('.');
+    let is_called = |names: &[&str]| names.contains(&stem);
+    !is_example
+        && (matches!(
+            (folder, name),
+            (_, ".secrets" | "credentials" | "kubeconfig" | ".mcp.json" | "mcp.json")
+                | (".aws" | ".kube", "config")
+                | (".docker", "config.json")
+                | (".claude", "settings.json" | "settings.local.json")
+        ) || [".tfvars", ".tfvars.json", ".tfstate", ".tfstate.backup"]
+            .iter()
+            .any(|end| name.ends_with(end))
+            || (ENDS.contains(&end)
+                && is_called(&["secret", "secrets", "credential", "credentials"]))
+            || (end == "properties" && is_called(&["local", "key", "keystore", "secrets"]))
+            || (end == "json"
+                && (stem.starts_with("client_secret")
+                    || ["firebase-adminsdk", "service-account", "service_account"]
+                        .iter()
+                        .any(|word| stem.contains(word)))))
+}
+
+/// The parts of a text in which rv puts a key back when nobody changed them.
+/// Where a sign-in goes can stand on another line than the key, so a file of
+/// sign-ins is one part.
+pub(crate) fn parts(text: &str, kind: Option<Kind>) -> Vec<&str> {
+    match kind {
+        Some(Kind::Dotenv) => {
+            let (mut parts, mut rest) = (Vec::new(), text);
+            while !rest.is_empty() {
+                let (part, after) = entry(rest);
+                parts.push(part);
+                rest = after;
+            }
+            parts
+        }
+        Some(Kind::Settings) => settings::chunks(text),
+        Some(Kind::Yarnrc | Kind::Netrc | Kind::Pypirc) => vec![text],
+        Some(Kind::Npmrc | Kind::Addresses) | None => text.split_inclusive('\n').collect(),
     }
 }
 
@@ -45,6 +107,11 @@ pub(crate) fn rewrite(
     kind: Kind,
     replace: &mut dyn FnMut(&str, &str) -> Option<String>,
 ) -> String {
+    match kind {
+        Kind::Settings | Kind::Yarnrc | Kind::Pypirc => return settings::rewrite(text, replace),
+        Kind::Netrc => return settings::netrc(text, replace),
+        Kind::Dotenv | Kind::Npmrc | Kind::Addresses => {}
+    }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while !rest.is_empty() {
@@ -54,13 +121,8 @@ pub(crate) fn rewrite(
         };
         let found = match kind {
             Kind::Dotenv => in_dotenv(line),
-            Kind::Npmrc => after_word(
-                line,
-                &["_authToken", "npmAuthToken", "npmAuthIdent", "_password", "_auth"],
-            ),
-            Kind::Pypirc => after_word(line, &["password"]),
-            Kind::Netrc => in_netrc(line),
-            Kind::Addresses => None,
+            Kind::Npmrc => after_word(line, &["_authToken", "_password", "_auth"]),
+            _ => in_extra_header(line),
         };
         let new = found.and_then(|found| {
             let new = replace(found.name, found.value)?;
@@ -68,7 +130,12 @@ pub(crate) fn rewrite(
             let (before, from) = line.split_at_checked(start)?;
             Some(format!("{before}{new}{}", from.get(found.value.len()..)?))
         });
-        out.push_str(&in_addresses(new.as_deref().unwrap_or(line), replace));
+        let line = new.as_deref().unwrap_or(line);
+        out.push_str(&match kind {
+            // A key can stand in a command there.
+            Kind::Addresses if new.is_none() => settings::between(line, replace),
+            _ => in_addresses(line, replace),
+        });
         rest = after;
     }
     out
@@ -131,13 +198,16 @@ fn in_dotenv(entry: &str) -> Option<Found<'_>> {
 
 /// The first word that starts as the keys of a known service do.
 fn by_its_beginning(text: &str) -> Option<Found<'_>> {
-    let ends = |c: char| c.is_whitespace() || "\"'`=:,;&?#<>()".contains(c);
     let mut name = "";
-    text.split(ends).filter(|word| !word.is_empty()).find_map(|value| {
+    text.split(ends_word).filter(|word| !word.is_empty()).find_map(|value| {
         let found = starts_like_a_key(value).then_some(Found { name, value });
         name = value;
         found
     })
+}
+
+fn ends_word(c: char) -> bool {
+    c.is_whitespace() || "\"'`=:,;&?#<>()[]{}".contains(c)
 }
 
 fn in_assignment(entry: &str) -> Option<Found<'_>> {
@@ -152,19 +222,22 @@ fn in_assignment(entry: &str) -> Option<Found<'_>> {
         let end = ends.into_iter().flatten().min().unwrap_or(rest.len());
         rest.get(..end).unwrap_or(rest).trim_end()
     });
+    if let Some(value) = key_in_address(name, value) {
+        return Some(Found { name, value });
+    }
     // `${OTHER}` names a key and is none.
     let is_key = !value.is_empty() && !value.starts_with("${");
     // An address is no key, and may hold one: see `in_addresses`.
     let is_address = value.contains("://") && (password_in(value).is_some() || !is_key_name(name));
     let is_secret = is_key_name(name)
         || starts_like_a_key(value)
-        || (is_random(value) && !is_open(&words(&name.to_uppercase())));
+        || (is_random(value) && !is_open(&words(&in_words(name))));
     (is_key && !is_address && is_secret).then_some(Found { name, value })
 }
 
 /// Words in a name that say its value is a key.
 fn is_key_name(name: &str) -> bool {
-    const SECRET: [&str; 24] = [
+    const SECRET: [&str; 25] = [
         "KEY",
         "TOKEN",
         "SECRET",
@@ -175,6 +248,7 @@ fn is_key_name(name: &str) -> bool {
         "CREDENTIAL",
         "CREDENTIALS",
         "AUTH",
+        "AUTHORIZATION",
         "PRIVATE",
         "DSN",
         "COOKIE",
@@ -192,12 +266,26 @@ fn is_key_name(name: &str) -> bool {
     ];
     /// `APIKEY`, `accessToken`
     const ENDS: [&str; 4] = ["KEY", "TOKEN", "SECRET", "PASSWORD"];
-    let upper = name.to_uppercase();
+    let upper = in_words(name);
     let words = words(&upper);
     let is_secret =
         |word: &&str| SECRET.contains(word) || ENDS.iter().any(|end| word.ends_with(end));
     // An AWS key's id signs requests together with its secret.
     upper == "AWS_ACCESS_KEY_ID" || (!is_open(&words) && words.iter().any(is_secret))
+}
+
+/// `clientSecret` as `CLIENT_SECRET`.
+fn in_words(name: &str) -> String {
+    let mut upper = String::with_capacity(name.len() + 4);
+    let mut was_small = false;
+    for c in name.chars() {
+        if was_small && c.is_uppercase() {
+            upper.push('_');
+        }
+        was_small = c.is_lowercase();
+        upper.extend(c.to_uppercase());
+    }
+    upper
 }
 
 fn words(name: &str) -> Vec<&str> {
@@ -241,8 +329,13 @@ fn starts_like_a_key(value: &str) -> bool {
     value.len() >= 20 && BEGINNINGS.iter().any(|start| value.starts_with(start))
 }
 
+/// Whether a value is a key by its looks, whatever its name.
+pub(crate) fn is_like_a_key(value: &str) -> bool {
+    starts_like_a_key(value) || is_random(value)
+}
+
 /// Letters and digits mixed as nobody writes them by hand.
-fn is_random(value: &str) -> bool {
+pub(crate) fn is_random(value: &str) -> bool {
     let is_code = |c: char| c.is_ascii_alphanumeric() || "+/=".contains(c);
     !value.starts_with('/')
         && value.split(|c| !is_code(c)).any(|part| {
@@ -265,11 +358,35 @@ fn after_word<'a>(line: &'a str, words: &[&'static str]) -> Option<Found<'a>> {
     })
 }
 
-/// `machine host login me password secret`
-fn in_netrc(line: &str) -> Option<Found<'_>> {
-    let mut words = line.split_whitespace();
-    words.find(|word| *word == "password")?;
-    words.next().map(|value| Found { name: "password", value })
+/// The key that Git sends along: `extraheader = AUTHORIZATION: basic …`.
+fn in_extra_header(line: &str) -> Option<Found<'_>> {
+    let (name, value) = line.split_once('=')?;
+    let is_one = name.trim().eq_ignore_ascii_case("extraheader");
+    let value = value.trim().trim_matches('"').rsplit([' ', ':']).next()?;
+    (is_one && !value.is_empty()).then_some(Found { name: "extraheader", value })
+}
+
+/// The part of an address that lets in whoever has it: the end of a webhook's,
+/// or `?token=…`.
+fn key_in_address<'a>(name: &str, address: &'a str) -> Option<&'a str> {
+    const WEBHOOKS: [&str; 5] = [
+        "hooks.slack.com/",
+        "hooks.zapier.com/",
+        "discord.com/api/webhooks/",
+        "discordapp.com/api/webhooks/",
+        "api.telegram.org/bot",
+    ];
+    let (_, rest) = address.split_once("://")?;
+    let (place, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let in_query = query.split(['&', '#']).find_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        let is_key = is_key_name(name) || ["sig", "signature"].contains(&name);
+        (is_key && value.len() >= 8 && !value.contains(['{', '$'])).then_some(value)
+    });
+    let is_webhook = WEBHOOKS.iter().any(|start| place.starts_with(start))
+        || words(&in_words(name)).contains(&"WEBHOOK");
+    let is_long = |part: &&str| part.len() >= 20 && part.contains(|c: char| c.is_ascii_digit());
+    in_query.or_else(|| place.split('/').skip(1).filter(is_long).last().filter(|_| is_webhook))
 }
 
 /// Replaces the password of every `scheme://user:password@host`, and a key
@@ -391,6 +508,24 @@ mod tests {
     }
 
     #[test]
+    fn an_address_that_lets_anybody_in_holds_a_key() {
+        let long = "a1B2c3D4e5F6g7H8i9J0k1L2";
+        for (line, expected) in [
+            ("SLACK_URL=https://hooks.slack.com/services/T01/B02/%", true),
+            ("DISCORD=https://discord.com/api/webhooks/123456789012345678/%", true),
+            ("DEPLOY_WEBHOOK_URL=\"https://ci.test/hook/%\" # x", true),
+            ("BLOB_URL=https://x.test/a?sv=1&sig=%&se=2", true),
+            ("API_URL=https://api.test/v1?access_token=%", true),
+            ("DOC_URL=https://docs.test/d/%", false),
+            ("API_URL=https://api.test/v1?page=%", false),
+        ] {
+            let (new, found) = hidden(&line.replace('%', long), Kind::Dotenv);
+            assert_eq!(new, line.replace('%', if expected { "X" } else { long }));
+            assert_eq!(found.len(), usize::from(expected));
+        }
+    }
+
+    #[test]
     fn a_quote_that_never_ends_hides_its_line() {
         let (new, _) = hidden("A_KEY=\"abc\nB_KEY=def\n", Kind::Dotenv);
         assert_eq!(new, "A_KEY=X\nB_KEY=X\n");
@@ -405,7 +540,7 @@ mod tests {
                 "//registry.npmjs.org/:_authToken=X\nregistry=https://r.test/\n",
             ),
             (Kind::Npmrc, "_authToken=${NPM_TOKEN}\n", "_authToken=${NPM_TOKEN}\n"),
-            (Kind::Npmrc, "npmAuthToken: \"abc\"\n", "npmAuthToken: \"X\"\n"),
+            (Kind::Yarnrc, "npmAuthToken: \"abc\"\n", "npmAuthToken: \"X\"\n"),
             (
                 Kind::Netrc,
                 "machine h login me password s3 # x\n",
@@ -418,6 +553,11 @@ mod tests {
                 "url = https://ann:X@github.com/a/b.git\nurl = git@github.com:a/b\n",
             ),
             (Kind::Addresses, "https://ann:a/b#c@h.test\n", "https://ann:X@h.test\n"),
+            (
+                Kind::Addresses,
+                "[http \"https://github.com/\"]\n\textraheader = AUTHORIZATION: basic eDp0b2s=\n",
+                "[http \"https://github.com/\"]\n\textraheader = AUTHORIZATION: basic X\n",
+            ),
             (
                 Kind::Addresses,
                 "url = https://ghp_0123456789012345678901@github.com/a/b\nurl = ssh://git@h.test/a\n",

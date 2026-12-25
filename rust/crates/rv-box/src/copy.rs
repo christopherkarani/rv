@@ -1,12 +1,13 @@
 //! The project as the box gets it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs::{File, FileTimes, Permissions};
-use std::io;
+use std::io::{self, Write as _};
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use rv_core::{Error, Result};
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::hide::{Hidden, Hiding};
 use crate::mask;
+use crate::private_key;
 use crate::tree::{self, Seen, Take, Time, Tree, What};
 
 /// Two copies of a project.
@@ -46,10 +48,6 @@ pub struct ProjectCopy {
     pub(crate) work_is: (u64, u64),
 }
 
-/// Files that are nothing but a key.
-const PRIVATE_KEYS: [&str; 6] =
-    ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_ed25519_sk", "id_ecdsa_sk"];
-
 /// One file on its way into the copy.
 struct Coming {
     from: PathBuf,
@@ -60,9 +58,12 @@ struct Coming {
 
 impl ProjectCopy {
     /// Copies a project into `folder`, without its keys: values in `.env`
-    /// files and their like become stand-ins, so no real key enters the box
-    /// in a file. The keys whose service rv knows come back as loans; the
-    /// others work nowhere in the box.
+    /// files and their like become stand-ins. The keys whose service rv knows
+    /// come back as loans; the others work nowhere in the box.
+    ///
+    /// The history is copied whole, with every key that somebody committed. So
+    /// a private key that Git tracks, as the tests of many projects use, is
+    /// copied too: without it, a box could only commit that it was deleted.
     ///
     /// Left out are folders that a build fills again, other checkouts of the
     /// repository inside it, sockets and devices. Links are copied as links
@@ -86,6 +87,7 @@ impl ProjectCopy {
         let mut hiding = Hiding::default();
         let mut folders = Vec::new();
         let mut files = BTreeMap::new();
+        let mut alone = Vec::new();
         for (into, from, tree) in trees {
             for (name, seen) in tree {
                 let (from, to) = (from.join(&name), into.join(&name));
@@ -99,7 +101,9 @@ impl ProjectCopy {
                                 .map_err(Error::file("Copying", &from))?;
                         }
                     }
-                    What::File if is_private_key(&to) => left_out.push(to),
+                    What::File if !to.starts_with(".git") && private_key::is_one(&to, &from) => {
+                        alone.push((to, Coming { from, seen, text: None }));
+                    }
                     What::File => {
                         let text = match mask::kind(&to) {
                             Some(kind) => match hiding.hide(&from, &to, kind) {
@@ -117,6 +121,15 @@ impl ProjectCopy {
                 }
             }
         }
+        let is_any = !(alone.is_empty() && hiding.hidden.is_empty() && left_out.is_empty());
+        let tracked = if is_any { tracked(&project) } else { HashSet::new() };
+        for (to, file) in alone {
+            if tracked.contains(&to) {
+                files.insert(to, file);
+            } else {
+                left_out.push(to);
+            }
+        }
         // Folders first, and open to rv until everything is in them.
         for (name, _) in &folders {
             for side in [&before, &work] {
@@ -125,7 +138,7 @@ impl ProjectCopy {
             }
         }
         let files: Vec<_> = files.into_iter().collect();
-        let unread = all(&files, &hiding, &before, &work)?;
+        let Done { unread, swept } = all(&files, &hiding, &tracked, &before, &work)?;
         let is_there = |to: &PathBuf| !to.starts_with(".git") && !unread.contains(to);
         let files = files.iter().filter(|(to, _)| is_there(to)).count();
         left_out.extend(unread);
@@ -146,6 +159,11 @@ impl ProjectCopy {
             }
         }
         left_out.sort();
+        let is_ours = hiding.files().chain(&left_out).chain(&swept);
+        let is_ours: BTreeSet<&PathBuf> = is_ours.filter(|name| tracked.contains(*name)).collect();
+        for side in [&before, &work] {
+            keep_out_of_commits(side, &is_ours);
+        }
         let work_is = tree::look(&work)
             .map_err(Error::file("Reading", &work))?
             .map(|seen| seen.inode)
@@ -278,31 +296,70 @@ pub(crate) fn git_folders(project: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((own.into(), common.into()))
 }
 
-fn is_private_key(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| PRIVATE_KEYS.iter().any(|key| name.eq_ignore_ascii_case(key)))
+/// What Git tracks in a project.
+fn tracked(project: &Path) -> HashSet<PathBuf> {
+    let output = git_in(project).args(["ls-files", "-z"]).output();
+    let names = output.map(|output| output.stdout).unwrap_or_default();
+    let names = names.split(|b| *b == 0).filter(|name| !name.is_empty());
+    names.map(|name| PathBuf::from(OsStr::from_bytes(name))).collect()
+}
+
+/// Tells the copy's Git not to look at files that rv changed or left out. A
+/// box that commits everything would otherwise commit the stand-ins, or that a
+/// file is gone.
+fn keep_out_of_commits(copy: &Path, files: &BTreeSet<&PathBuf>) {
+    if files.is_empty() {
+        return;
+    }
+    let mut git = git_in(copy);
+    git.args(["update-index", "--skip-worktree", "-z", "--stdin"]).stdin(Stdio::piped());
+    // When it fails, the commits hold stand-ins, and no key.
+    let Ok(mut git) = git.stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return };
+    if let Some(mut input) = git.stdin.take() {
+        for file in files {
+            let _ = input.write_all(&[file.as_os_str().as_bytes(), &[0]].concat());
+        }
+    }
+    let _ = git.wait();
+}
+
+fn git_in(folder: &Path) -> Command {
+    let mut git = Command::new("git");
+    git.arg("-C").arg(folder).args(["-c", "core.fsmonitor=false"]).env_remove("GIT_DIR");
+    git
+}
+
+/// What became of the files that were copied.
+#[derive(Debug, Default)]
+struct Done {
+    /// They could not be read.
+    unread: Vec<PathBuf>,
+    /// A value of a key file was in them.
+    swept: Vec<PathBuf>,
 }
 
 /// Copies files side by side, as many at once as the computer has
-/// processors. Gives those that could not be read.
+/// processors.
 fn all(
     files: &[(PathBuf, Coming)],
     hiding: &Hiding,
+    tracked: &HashSet<PathBuf>,
     before: &Path,
     work: &Path,
-) -> Result<Vec<PathBuf>> {
+) -> Result<Done> {
     let clones = AtomicBool::new(true);
     let next = AtomicUsize::new(0);
     let some = || {
-        let mut unread = Vec::new();
+        let mut done = Done::default();
         while let Some((to, file)) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
             let is_packed = to.starts_with(".git/objects");
-            let hiding = (!is_packed).then_some(hiding);
+            let hiding = (!is_packed).then(|| (hiding, tracked.contains(to)));
             let copied = one(file, hiding, &before.join(to), &work.join(to), &clones);
             match copied {
-                Ok(()) => {}
+                Ok(false) => {}
+                Ok(true) => done.swept.push(to.clone()),
                 Err(why) if is_unreadable(&why) && !is_readable(&file.from) => {
-                    unread.push(to.clone());
+                    done.unread.push(to.clone());
                 }
                 Err(why) => {
                     next.store(files.len(), Ordering::Relaxed);
@@ -310,19 +367,21 @@ fn all(
                 }
             }
         }
-        Ok(unread)
+        Ok(done)
     };
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(8));
-    let done: Vec<Result<Vec<PathBuf>>> = std::thread::scope(|scope| {
+    let parts: Vec<Result<Done>> = std::thread::scope(|scope| {
         let threads: Vec<_> = (0..threads).map(|_| scope.spawn(some)).collect();
         let failed = |_| Err(Error::NotHere("rv broke while it copied the project.".to_owned()));
         threads.into_iter().map(|thread| thread.join().unwrap_or_else(failed)).collect()
     });
-    let mut unread = Vec::new();
-    for part in done {
-        unread.extend(part?);
+    let mut done = Done::default();
+    for part in parts {
+        let part = part?;
+        done.unread.extend(part.unread);
+        done.swept.extend(part.swept);
     }
-    Ok(unread)
+    Ok(done)
 }
 
 fn is_unreadable(why: &io::Error) -> bool {
@@ -333,13 +392,16 @@ fn is_readable(path: &Path) -> bool {
     File::open(path).is_ok()
 }
 
+/// Copies one file twice. `true` when rv took a key's value out of it. `hiding`
+/// is with whether Git tracks the file.
 fn one(
     file: &Coming,
-    hiding: Option<&Hiding>,
+    hiding: Option<(&Hiding, bool)>,
     before: &Path,
     work: &Path,
     clones: &AtomicBool,
-) -> io::Result<()> {
+) -> io::Result<bool> {
+    let mut is_swept = false;
     make_parent(before)?;
     make_parent(work)?;
     if let Some(text) = &file.text {
@@ -348,8 +410,8 @@ fn one(
     } else {
         copy(&file.from, before, clones)?;
         // Git's objects are packed, so no value can be read in them as it is.
-        if let Some(hiding) = hiding {
-            hiding.sweep(before)?;
+        if let Some((hiding, is_tracked)) = hiding {
+            is_swept = hiding.sweep(before, is_tracked)?;
         }
     }
     let (seconds, nanos) = file.seen.written;
@@ -362,7 +424,7 @@ fn one(
     for side in [before, work] {
         File::open(side)?.set_times(times)?;
     }
-    Ok(())
+    Ok(is_swept)
 }
 
 /// A clone where the disk can make one, which takes no room. Otherwise a

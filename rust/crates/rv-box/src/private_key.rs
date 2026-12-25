@@ -1,0 +1,74 @@
+//! Files that are nothing but a key.
+
+use std::path::Path;
+
+use crate::hide::{self, PRIVATE_KEY};
+
+const BY_NAME: [&str; 6] =
+    ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_ed25519_sk", "id_ecdsa_sk"];
+
+/// Whether a file is a private key: by its name alone, or by a name that
+/// certificates and slides have too and what is in it.
+pub(crate) fn is_one(name: &Path, file: &Path) -> bool {
+    let name = name.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    if BY_NAME.contains(&&*name) {
+        return true;
+    }
+    let (stem, end) = name.rsplit_once('.').unwrap_or((&name, ""));
+    match end {
+        "p12" | "pfx" | "jks" | "keystore" | "kdbx" | "ppk" => true,
+        "pem" | "key" | "p8" | "pk8" | "agekey" => holds_one(file, end == "key"),
+        "" | "txt" => {
+            let is_called =
+                stem.starts_with("id_") || ["key", "keys"].iter().any(|w| stem.ends_with(w));
+            is_called && holds_one(file, false)
+        }
+        _ => false,
+    }
+}
+
+fn holds_one(file: &Path, may_be_a_word: bool) -> bool {
+    let Some(text) = hide::text(file) else {
+        // The same key without its letters. Slides end in `.key` too, and are
+        // never this small.
+        return file.metadata().is_ok_and(|meta| (32..=4096).contains(&meta.len()));
+    };
+    // The `master.key` of a Rails project is one word.
+    let word = text.trim();
+    let is_word = (16..=256).contains(&word.len()) && !word.contains(char::is_whitespace);
+    text.contains(PRIVATE_KEY) || text.contains("AGE-SECRET-KEY-") || (may_be_a_word && is_word)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_private_key_is_told_from_what_is_called_like_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let pem = "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n";
+        let cert = "-----BEGIN CERTIFICATE-----\nabc\n";
+        let der = [0x30, 0x82, 0xff].repeat(40);
+        let slides = [0x50, 0x4b, 0xff].repeat(4000);
+        for (name, bytes, expected) in [
+            ("id_rsa", b"" as &[u8], true),
+            ("server.pem", pem.as_bytes(), true),
+            ("ca.pem", cert.as_bytes(), false),
+            ("DEPLOY.KEY", pem.as_bytes(), true),
+            ("master.key", b"0123456789abcdef0123456789abcdef\n", true),
+            ("sign.p8", &der, true),
+            ("talk.key", &slides, false),
+            ("release.jks", b"", true),
+            ("deploy_key", pem.as_bytes(), true),
+            ("id_work", pem.as_bytes(), true),
+            ("deploy_key.pub", b"ssh-ed25519 AAAA\n", false),
+            ("monkey", b"see no evil\n", false),
+            ("keys.txt", b"# created\nAGE-SECRET-KEY-1ABC\n", true),
+            ("notes.md", pem.as_bytes(), false),
+        ] {
+            let path = folder.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(is_one(Path::new(name), &path), expected, "{name}");
+        }
+    }
+}

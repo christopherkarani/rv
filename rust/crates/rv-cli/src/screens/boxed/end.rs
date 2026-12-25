@@ -1,11 +1,11 @@
 //! From the agent's last line to the receipt.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anstyle::{AnsiColor, Style};
 use jiff::Timestamp;
-use rv_box::home::{Change, Homecoming, Landed, Landing, Lines};
+use rv_box::home::{Homecoming, Landed, Landing, Lines};
 use rv_box::run::{self, Record, Run};
 use rv_box::talk::{Note, Stopped};
 use rv_core::{CallKind, Config, Host, Judgement, Paths, Result, ToolCall, Verdict, new_id};
@@ -86,25 +86,53 @@ fn counted(work: &Homecoming) -> (usize, Lines) {
 
 /// The one question: files that this computer would run by itself.
 fn ask(work: &mut Homecoming, stage: &Stage) {
-    let questions: Vec<(Change, &str)> =
-        work.questions().map(|(change, when)| (change.clone(), when)).collect();
-    for (change, when) in questions {
-        let path = plain(&change.path.display().to_string());
-        stage.print(&[format!(
-            "{} {path} {GREY}would run on {THIS_COMPUTER} {when}{GREY:#}",
-            Mark::Partly
-        )]);
-        stage.wrote(1);
-        // Without a person here, it waits.
-        let Some(agrees) = stage.is_live().then(|| person::agrees("  Let it in?").ok()).flatten()
-        else {
-            continue;
-        };
-        stage.wrote(1);
-        if agrees {
-            work.let_in(&change.path);
+    let waiting: Vec<(PathBuf, &str)> =
+        work.questions().map(|(change, when)| (change.path.clone(), when)).collect();
+    if waiting.is_empty() {
+        return;
+    }
+    let lines = waiting_lines(&waiting);
+    stage.print(&lines);
+    stage.wrote(lines.len());
+    let question = if waiting.len() == 1 { "  Let it in?" } else { "  Let them in?" };
+    // Without a person here, they wait.
+    let Some(agrees) = stage.is_live().then(|| person::agrees(question).ok()).flatten() else {
+        return;
+    };
+    stage.wrote(1);
+    if agrees {
+        for (path, _) in waiting {
+            work.let_in(&path);
         }
     }
+}
+
+/// `◐ .husky/pre-commit would run on this Mac at every commit`. More than a
+/// few in one folder get one line. None is left out: the answer is for all.
+fn waiting_lines(waiting: &[(PathBuf, &str)]) -> Vec<String> {
+    let folder = |path: &Path| path.parent().map(Path::to_owned).unwrap_or_default();
+    let mut groups: Vec<(PathBuf, &str, Vec<&Path>)> = Vec::new();
+    for (path, when) in waiting {
+        let folder = folder(path);
+        match groups.iter_mut().find(|(other, at, _)| *other == folder && at == when) {
+            Some((_, _, paths)) => paths.push(path),
+            None => groups.push((folder, when, vec![path])),
+        }
+    }
+    let show = |path: &Path| plain(&path.display().to_string());
+    let line = |what: String, when: &str| {
+        format!("{} {what} {GREY}would run on {THIS_COMPUTER} {when}{GREY:#}", Mark::Partly)
+    };
+    let mut lines = Vec::new();
+    for (folder, when, paths) in groups {
+        if paths.len() > MOST && folder != Path::new("") {
+            let files = look::count(paths.len(), "file", "files");
+            lines.push(line(format!("{files} in {}", show(&folder)), when));
+        } else {
+            lines.extend(paths.iter().map(|path| line(show(path), when)));
+        }
+    }
+    lines
 }
 
 /// Lands the work and writes it down. The caller has the turn.
@@ -261,8 +289,12 @@ pub(super) fn news(host: Host, landed: &Landed) -> Vec<String> {
     let mut lines = Vec::new();
     lines.extend(few(&landed.beside, |(path, beside)| {
         let beside = beside.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let what =
-            format!("you changed it too · yours stays, {whose} is beside it: {}", plain(&beside));
+        let why = if landed.stand_ins.contains(path) {
+            "it changed around a key"
+        } else {
+            "you changed it too"
+        };
+        let what = format!("{why} · yours stays, {whose} is beside it: {}", plain(&beside));
         some(show(path), what)
     }));
     lines.extend(few(&landed.branches, |(branch, beside)| {
@@ -279,7 +311,9 @@ pub(super) fn news(host: Host, landed: &Landed) -> Vec<String> {
     let quiet: Vec<_> =
         landed.held.iter().filter(|held| !held.why.starts_with("would run")).collect();
     lines.extend(few(&quiet, |held| some(show(&held.path), plain(&held.why))));
-    lines.extend(few(&landed.stand_ins, |path| {
+    let is_beside = |path: &Path| landed.beside.iter().any(|(of, _)| of == path);
+    let stand_ins: Vec<_> = landed.stand_ins.iter().filter(|path| !is_beside(path)).collect();
+    lines.extend(few(&stand_ins, |path| {
         some(show(path), "has a stand-in where a key would be".to_owned())
     }));
     lines
@@ -326,4 +360,29 @@ pub(super) fn signed(lines: Lines) -> String {
 
 pub(super) fn grey(text: &str) -> String {
     format!("  {GREY}{text}{GREY:#}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_question_names_everything_it_is_about() {
+        let path = |name: &str| PathBuf::from(name);
+        let mut waiting = vec![(path(".envrc"), "when you cd into the folder")];
+        waiting.extend(
+            ["a", "b", "c", "d"].map(|name| (path(".idea").join(name), "from your editor")),
+        );
+        waiting.push((path(".husky/pre-commit"), "at every commit"));
+        let lines: Vec<String> = waiting_lines(&waiting)
+            .iter()
+            .map(|line| console::strip_ansi_codes(line).into_owned())
+            .collect();
+        let expected = [
+            format!("◐ .envrc would run on {THIS_COMPUTER} when you cd into the folder"),
+            format!("◐ 4 files in .idea would run on {THIS_COMPUTER} from your editor"),
+            format!("◐ .husky/pre-commit would run on {THIS_COMPUTER} at every commit"),
+        ];
+        assert_eq!(lines, expected);
+    }
 }

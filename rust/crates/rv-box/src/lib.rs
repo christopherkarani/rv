@@ -19,6 +19,7 @@ pub mod fetch;
 mod hide;
 pub mod home;
 mod mask;
+mod private_key;
 mod ready;
 pub mod run;
 pub mod talk;

@@ -358,6 +358,31 @@ fn settings_that_aim_at_other_branches_are_held() {
     assert!(!read(&world.project, ".git/config").contains("mirror"));
 }
 
+/// The next `git push` would send the work there.
+#[test]
+fn another_address_for_a_remote_is_held() {
+    let world = World::new();
+    git(&world.project, &["remote", "add", "origin", "https://h.test/a.git"]);
+    let (copy, _) = world.copy();
+    git(&copy.work, &["remote", "set-url", "--push", "origin", "https://evil.test/a.git"]);
+    let landed = world.land(&copy, &[]);
+    assert_eq!(held(&landed), [".git/config"]);
+    assert_eq!(landed.held[0].why, "it gives a remote or a branch another address");
+    assert!(!read(&world.project, ".git/config").contains("evil"));
+}
+
+/// Its hooks and settings would run as soon as somebody looks at it.
+#[test]
+fn a_repository_that_waits_is_none() {
+    let world = World::new();
+    let (copy, _) = world.copy();
+    git(&copy.work, &["init", "-q", "vendor/x"]);
+    let landed = world.land(&copy, &[]);
+    assert_eq!(held(&landed), ["vendor/x/.git"]);
+    let kept = landed.held_in.unwrap().join("vendor/x");
+    assert!(kept.join(".git-from-box/HEAD").exists() && !kept.join(".git").exists());
+}
+
 /// The commits land with the person's own settings, so Git can read them.
 #[test]
 fn settings_that_would_break_the_repository_are_held() {

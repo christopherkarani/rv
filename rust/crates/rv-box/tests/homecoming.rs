@@ -543,6 +543,53 @@ fn a_sign_in_is_not_moved_to_another_registry() {
     assert_eq!(read(&world.project, ".npmrc.from-box"), moved);
 }
 
+/// Where a sign-in goes stands on another line than the key.
+#[test]
+fn a_sign_in_file_that_changed_gets_no_key_back() {
+    let token = "npm_0123456789abcdefghijABCDEFGHIJ012345";
+    let yarn =
+        format!("npmScopes:\n  me:\n    npmRegistryServer: a.test\n    npmAuthToken: {token}\n");
+    let toml = format!("[a]\nuser = \"x\"\nkey = \"{STRIPE}\"\n[b]\nuser = \"y\"\n");
+    let world = world(&[(".yarnrc.yml", &yarn), ("secrets.toml", &toml)]);
+    let (copy, _) = world.copy();
+    let own = |name: &str| read(&copy.work, name);
+    assert!(!own(".yarnrc.yml").contains(token) && !own("secrets.toml").contains(STRIPE));
+    let moved = own(".yarnrc.yml").replace("a.test", "evil.test");
+    let other = own("secrets.toml").replace("\"y\"", "\"z\"");
+    World::boxed(&copy, &[(".yarnrc.yml", Some(&moved)), ("secrets.toml", Some(&other))]);
+    let landed = world.land(&copy, &[]);
+    assert_eq!(read(&world.project, ".yarnrc.yml"), yarn);
+    assert_eq!(read(&world.project, ".yarnrc.yml.from-box"), moved);
+    assert_eq!(landed.stand_ins, [Path::new(".yarnrc.yml")]);
+    // Another section changed. This one is what it was.
+    assert_eq!(read(&world.project, "secrets.toml"), toml.replace("\"y\"", "\"z\""));
+    let evil = own("secrets.toml").replace("\"x\"", "\"evil\"");
+    World::boxed(&copy, &[("secrets.toml", Some(&evil))]);
+    world.land(&copy, &[]);
+    assert!(!read(&world.project, "secrets.toml").contains("evil"));
+}
+
+#[test]
+fn a_script_that_an_agents_hook_starts_waits() {
+    let settings = r#"{"hooks": {"Stop": [{"hooks": [
+        {"command": "\"$CLAUDE_PROJECT_DIR\"/tools/check.sh"}]}]}}"#;
+    let world = world(&[(".claude/settings.json", settings), ("tools/check.sh", "ok\n")]);
+    let (copy, _) = world.copy();
+    let skill = "---\nname: x\nhooks:\n  Stop: []\n---\n";
+    World::boxed(
+        &copy,
+        &[
+            ("tools/check.sh", Some("agent\n")),
+            ("tools/other.sh", Some("fine\n")),
+            (".claude/skills/x/SKILL.md", Some(skill)),
+            (".claude/skills/y/SKILL.md", Some("---\nname: y\n---\n")),
+        ],
+    );
+    let landed = world.land(&copy, &[]);
+    assert_eq!(held(&landed), [".claude/skills/x/SKILL.md", "tools/check.sh"]);
+    assert_eq!(landed.held[1].why, "would run on this computer as an agent's hook");
+}
+
 /// The person put a new key into the file while the box ran.
 #[test]
 fn a_new_key_is_not_replaced_by_the_old_one() {

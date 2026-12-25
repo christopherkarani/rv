@@ -7,6 +7,7 @@
 //! `.git` folder itself never does, because its settings and hooks can start
 //! programs.
 
+mod agent_hooks;
 mod care;
 mod commits;
 mod compare;

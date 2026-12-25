@@ -10,10 +10,15 @@ const AT_A_COMMIT: &str = "at every commit";
 const WHEN_GIT_RUNS: &str = "when git runs";
 const AN_AGENT_STARTS: &str = "when an agent starts";
 const CLAUDE_HOOKS: &str = "as Claude Code hooks";
+const FROM_YOUR_EDITOR: &str = "from your editor";
+const INTO_THE_FOLDER: &str = "when you cd into the folder";
+
+/// A path that something starts, folded, and when.
+pub(super) type Run = (String, &'static str);
 
 /// Folders whose files run by themselves. A link in place of one brings them
 /// in from wherever it points.
-const FOLDERS: [&str; 10] = [
+const FOLDERS: [&str; 18] = [
     ".husky",
     ".lefthook",
     ".claude",
@@ -23,15 +28,23 @@ const FOLDERS: [&str; 10] = [
     ".opencode",
     ".pi",
     ".gemini",
+    ".grok",
+    ".agents",
+    ".github",
+    ".idea",
+    ".run",
+    ".zed",
+    ".devcontainer",
+    ".mise",
     ".rv",
 ];
 
 /// When a path would run on this computer by itself, or `None` for an
 /// ordinary file. Names are compared as a Mac's disk does it, without case.
 ///
-/// `runs` are the paths that the person's own Git settings start. Git's own
-/// folder is looked at in [`in_git`].
-pub(super) fn when(path: &Path, is_link: bool, runs: &[String]) -> Option<&'static str> {
+/// `runs` are the paths that the person's own settings start, and when. Git's
+/// own folder is looked at in [`in_git`].
+pub(super) fn when(path: &Path, is_link: bool, runs: &[Run]) -> Option<&'static str> {
     let path = folded(path);
     let parts: Vec<&str> = path.split('/').collect();
     let name = *parts.last()?;
@@ -41,13 +54,13 @@ pub(super) fn when(path: &Path, is_link: bool, runs: &[String]) -> Option<&'stat
     if is_link && FOLDERS.contains(&name) {
         return Some("from the folder it stands for");
     }
-    let is_run = |run: &String| {
+    let is_run = |(run, _): &&Run| {
         path == *run
             || path.starts_with(&format!("{run}/"))
             || (is_link && run.starts_with(&format!("{path}/")))
     };
-    if runs.iter().any(is_run) {
-        return Some("when git runs it");
+    if let Some((_, when)) = runs.iter().find(is_run) {
+        return Some(when);
     }
     let is_in = |folder: &str| {
         path.starts_with(&format!("{folder}/")) || path.contains(&format!("/{folder}/"))
@@ -58,24 +71,67 @@ pub(super) fn when(path: &Path, is_link: bool, runs: &[String]) -> Option<&'stat
     if is_in(".claude/hooks") {
         return Some(CLAUDE_HOOKS);
     }
-    let folders = [".opencode/plugin", ".opencode/plugins", ".pi/extensions"];
+    let folders = [
+        ".opencode/plugin",
+        ".opencode/plugins",
+        ".pi/extensions",
+        ".github/hooks",
+        ".grok/hooks",
+        ".codex/hooks",
+        ".cursor/hooks",
+        ".gemini/hooks",
+    ];
     if folders.iter().any(|folder| is_in(folder)) {
         return Some(AN_AGENT_STARTS);
+    }
+    if [".idea", ".run", ".zed"].iter().any(|folder| is_in(folder)) {
+        return Some(FROM_YOUR_EDITOR);
+    }
+    if is_in(".devcontainer") || name == ".devcontainer.json" {
+        return Some("when your editor opens the project");
+    }
+    if is_in(".mise") || is_in(".config/mise") {
+        return Some(INTO_THE_FOLDER);
     }
     // direnv loads one in any folder a person goes into, and an agent reads
     // its folder's settings wherever it starts.
     match (parts.iter().rev().nth(1).copied().unwrap_or(""), name) {
-        (_, ".envrc") => Some("when you cd into the folder"),
+        (_, ".envrc") => Some(INTO_THE_FOLDER),
+        (_, name) if is_mise(name) => Some(INTO_THE_FOLDER),
         (".claude", "settings.json" | "settings.local.json") => Some(CLAUDE_HOOKS),
         (_, ".mcp.json" | "opencode.json" | "opencode.jsonc")
-        | (".cursor", "mcp.json" | "hooks.json")
+        | (".cursor" | ".agents", "mcp.json" | "mcp_config.json" | "hooks.json")
         | (".codex", "config.toml" | "hooks.json")
         | (".gemini" | ".pi", "settings.json") => Some(AN_AGENT_STARTS),
-        (".vscode", "tasks.json" | "launch.json") => Some("from your editor"),
+        (".vscode", "tasks.json" | "launch.json" | "settings.json" | "mcp.json")
+        | (_, ".exrc" | ".nvimrc" | ".nvim.lua") => Some(FROM_YOUR_EDITOR),
+        (_, name) if name.ends_with(".code-workspace") => Some(FROM_YOUR_EDITOR),
         ("", ".pre-commit-config.yaml") => Some(AT_A_COMMIT),
         ("", name) if is_lefthook(name) => Some(AT_A_COMMIT),
         _ => None,
     }
+}
+
+/// `mise.toml`, `.mise.local.toml`.
+fn is_mise(name: &str) -> bool {
+    let name = name.strip_prefix('.').unwrap_or(name);
+    name == "mise.toml" || (name.starts_with("mise.") && name.ends_with(".toml"))
+}
+
+/// Whether a skill, a command or an agent of Claude Code brings hooks of its
+/// own, in the settings at its top.
+pub(super) fn brings_hooks(path: &Path, text: &str) -> Option<&'static str> {
+    let path = folded(path);
+    let is_one = path.ends_with(".md")
+        && ["skills", "agents", "commands"].iter().any(|folder| {
+            let folder = format!(".claude/{folder}/");
+            path.starts_with(&folder) || path.contains(&format!("/{folder}"))
+        });
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    let has_settings = is_one && lines.next().is_some_and(|line| line.trim_end() == "---");
+    let mut settings = lines.take_while(|line| line.trim_end() != "---");
+    let is_hooks = |line: &str| line.trim_start_matches(['"', '\'']).starts_with("hooks");
+    (has_settings && settings.any(is_hooks)).then_some(CLAUDE_HOOKS)
 }
 
 fn is_lefthook(name: &str) -> bool {
@@ -184,13 +240,25 @@ mod tests {
             ".pre-commit-config.yaml",
             ".opencode/plugin/x.ts",
             ".gemini/settings.json",
+            ".vscode/settings.json",
+            "shop.code-workspace",
+            ".idea/workspace.xml",
+            ".zed/tasks.json",
+            ".devcontainer/devcontainer.json",
+            "api/.devcontainer.json",
+            "mise.toml",
+            "web/.mise.local.toml",
+            ".config/mise/conf.d/x.toml",
+            ".github/hooks/check.json",
+            ".nvim.lua",
         ] {
             assert!(runs(path).is_some(), "{path}");
         }
         for path in [
             "src/main.rs",
             "docs/config",
-            ".vscode/settings.json",
+            ".vscode/extensions.json",
+            "promise.toml",
             ".claude/skills/x/SKILL.md",
             "docs/lefthook.yml",
             "CLAUDE.md",
@@ -202,11 +270,23 @@ mod tests {
 
     #[test]
     fn a_link_in_place_of_such_a_folder_runs_too() {
-        let is = |path: &str| when(Path::new(path), true, &["scripts/hooks".to_owned()]).is_some();
+        let runs = [("scripts/hooks".to_owned(), "when git runs it")];
+        let is = |path: &str| when(Path::new(path), true, &runs).is_some();
         for path in [".husky", ".Claude", ".vscode", ".git", "sub/.claude", ".rv", "scripts"] {
             assert!(is(path), "{path}");
         }
         assert!(!is("docs/latest"));
+    }
+
+    #[test]
+    fn a_skill_with_hooks_of_its_own_is_seen() {
+        let is = |path: &str, text: &str| brings_hooks(Path::new(path), text).is_some();
+        let with = "---\nname: x\nhooks:\n  Stop:\n    - command: ./x\n---\nDo it.\n";
+        assert!(is(".claude/skills/x/SKILL.md", with));
+        assert!(is("web/.Claude/agents/x.md", with));
+        assert!(!is("docs/x.md", with));
+        assert!(!is(".claude/skills/x/SKILL.md", "---\nname: x\n---\nhooks: none\n"));
+        assert!(!is(".claude/commands/x.md", "hooks: x\n"));
     }
 
     #[test]
