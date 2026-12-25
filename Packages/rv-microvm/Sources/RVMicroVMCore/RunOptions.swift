@@ -79,6 +79,9 @@ public struct RunOptions: Sendable, Equatable {
     /// Boxed runs on Linux only: the copy of the project to send into the
     /// box (``BoxAttachRequest/source``).
     package let source: String?
+    /// Boxed runs on Linux only: a person is at this run's terminal, to say
+    /// whether a port that listens in the box may open on this computer.
+    package let asksPorts: Bool
     /// At most this many `--addon` values.
     public static let maxAddons = 4
 
@@ -108,7 +111,8 @@ public struct RunOptions: Sendable, Equatable {
         boxHomeStage: String? = nil,
         gatewayPort: Int? = nil,
         addons: [String] = [],
-        source: String? = nil
+        source: String? = nil,
+        asksPorts: Bool = false
     ) -> Result<RunOptions, MicroVMOptionError> {
         let all = [root, image, workspace] + command + forwardedEnvironment + addons
             + [nonce ?? "", boxID ?? "", boxAgent ?? "", boxHomeStage ?? "", source ?? ""]
@@ -158,6 +162,7 @@ public struct RunOptions: Sendable, Equatable {
             guard box != nil else { return .failure(.box("--source is for boxed agent runs (--box-id)")) }
             guard source.hasPrefix("/") else { return .failure(.box("--source must be an absolute path: \(source)")) }
         }
+        guard asksPorts == false || box != nil else { return .failure(.box("--ask-ports is for boxed agent runs (--box-id)")) }
         var addonMounts: [BoxAddonMount] = []
         if addons.isEmpty == false {
             guard box != nil else { return .failure(.box("--addon is for boxed agent runs (--box-id)")) }
@@ -207,7 +212,8 @@ public struct RunOptions: Sendable, Equatable {
                 box: box,
                 gatewayPort: gatewayPort,
                 addons: addonMounts,
-                source: source
+                source: source,
+                asksPorts: asksPorts
             )
         )
     }

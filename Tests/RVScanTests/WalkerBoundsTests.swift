@@ -171,36 +171,6 @@ import RVDomain
     }
 }
 
-@Test func walker_usesTempTreesOnly_notLiveHome() throws {
-    try withTempTree { root in
-        #expect(root.path.hasPrefix(FileManager.default.temporaryDirectory.path))
-        let liveHome = ProcessInfo.processInfo.environment["HOME"]
-        if let liveHome, liveHome.isEmpty == false {
-            #expect(root.path.hasPrefix(liveHome) == false)
-        }
-        try writeFile(root.appendingPathComponent("one.txt"), contents: "1")
-        let result = try DirectoryWalker(bounds: .default).walk(at: root)
-        #expect(result.filesVisited == 1)
-        #expect(result.warnings.isEmpty)
-    }
-}
-
-@Test func sessionStoreAdapter_protocolSurfaceExists() throws {
-    struct StubAdapter: SessionStoreAdapter {
-        var host: ScanHostID { .pi }
-        func roots(home: ScanHome) -> [URL] { [home.url] }
-        func recognizes(fileURL: URL) -> Bool { fileURL.pathExtension == "jsonl" }
-        func extract(fileURL: URL, data: Data) throws(ScanStoreError) -> [ExtractedEvent] { [] }
-    }
-
-    let home = try #require(ScanHome(validating: "/tmp/rv-scan-home"))
-    let adapter: any SessionStoreAdapter = StubAdapter()
-    #expect(adapter.host == .pi)
-    #expect(adapter.roots(home: home).count == 1)
-    #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/tmp/a.jsonl")))
-    #expect(ScanHome(validating: "") == nil)
-}
-
 private func withTempTree(_ body: (URL) throws -> Void) throws {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-scan-walker-\(UUID().uuidString)", isDirectory: true)

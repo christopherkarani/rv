@@ -265,11 +265,9 @@ public struct DoctorRenderer: FrameRenderer {
             body = Ink(palette).name("no leftovers")
         case .summary(let summary):
             let stranded = summary.strandedImages.map { counted($0, "stranded image") } ?? "stranded images unknown"
-            let parts = [
-                counted(summary.sessions, "unfinished session"),
-                stranded,
-                counted(summary.unattachedImageFiles, "unattached image file"),
-            ] + (summary.parked.isEmpty ? [] : ["\(summary.parked.count) \(summary.parked.count == 1 ? "folder" : "folders") set aside"])
+            let boxes = summary.copies.map { [counted($0.count, "kept copy", plural: "kept copies")] }
+                ?? [stranded, counted(summary.unattachedImageFiles, "unattached image file")]
+            let parts = [counted(summary.sessions, "unfinished session")] + boxes + (summary.parked.isEmpty ? [] : ["\(summary.parked.count) \(summary.parked.count == 1 ? "folder" : "folders") set aside"])
             let text = parts.joined(separator: " · ")
             body = Ink(palette).warn(text)
         }
@@ -366,8 +364,8 @@ public struct DoctorRenderer: FrameRenderer {
         }
     }
 
-    private func counted(_ count: Int, _ noun: String) -> String {
-        "\(count) \(noun)\(count == 1 ? "" : "s")"
+    private func counted(_ count: Int, _ noun: String, plural: String? = nil) -> String {
+        "\(count) \(count == 1 ? noun : plural ?? noun + "s")"
     }
 
     private func nextSection(_ model: DoctorViewModel, palette: Palette) -> [String]? {
@@ -412,7 +410,8 @@ public struct DoctorRenderer: FrameRenderer {
             let more = summary.hiddenFolders.count > 1 ? " and \(summary.hiddenFolders.count - 1) more" : ""
             actions.append("rv workspace leftovers    Detach the rv image hiding \(folder)\(more)")
         } else if case .summary(let summary) = model.leftovers, summary.isEmpty == false {
-            actions.append("rv workspace leftovers    Review unfinished sessions and stranded images")
+            actions.append("rv workspace leftovers    Review unfinished sessions and "
+                + (summary.copies == nil ? "stranded images" : "kept copies"))
         }
         return actions
     }

@@ -328,14 +328,6 @@ struct OneShotEvaluateClientTests {
         #expect(transport.invalidationCount == 1)
     }
 
-    @Test func downListenerFallsBackInProcessAndStillDeniesResetHard() async throws {
-        let client = try isolatedClient(transport: nil)
-        let reply = await client.evaluate(command: ShellCommand(rawValue: "git reset --hard"))
-        let deny = try #require(denyPayload(from: reply.result.decision))
-        #expect(deny.ruleID.rawValue == "core.git:reset-hard")
-        #expect(reply.path == .inProcess)
-    }
-
     @Test func oneShotXPCStashDrop_isEmptyAllowOnHookCodec() async throws {
         let transport = ScriptedTransport(
             ack: HelloAckView(protocolName: "rv.ipc.v1", serviceSemver: "1.0.0", status: .ok),

@@ -3,6 +3,7 @@ import RVDomain
 import RVTheme
 import RVIsolation
 import RVMCP
+import Synchronization
 import Testing
 @testable import RVCLI
 @testable import RVSecrets
@@ -97,8 +98,28 @@ struct BoxMCPPickupTests {
         #expect(BoxMCPPickup.importLines(plan).allSatisfy { $0.hasSuffix("tools still ask") })
     }
 
+    @Test("without a key custodian nobody is asked: the servers are off, said once, with the way out")
+    func noCustodian() async throws {
+        let fixture = MCPCommandTests.Fixture()
+        try fixture.write(".claude.json", #"{"mcpServers": {"wax": {"command": "/Users/me/.local/bin/wax-mcp"}}}"#)
+        try FileManager.default.createDirectory(at: fixture.config, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let asked = Mutex(0)
+        let said = Locked("")
+        var environment = fixture.environment(presence: UserPresence { _, _ in
+            asked.withLock { $0 += 1 }
+            return .confirmed(method: "test")
+        })
+        environment.approvalSigning = .file(configDirectory: fixture.config, honorsGrants: false)
+        for _ in 0..<2 {
+            let off = await BoxMCPPickup.run(environment: environment, palette: colorOffPalette) { line in said.withLock { $0 += line } }
+            #expect(off == ["wax"])
+        }
+        #expect(asked.withLock { $0 } == 0)
+        #expect(said.value == "  wax off in boxes · sudo rv mcp custodian install lets boxes reach it\n")
+    }
+
     /// Only the owner's no is remembered: any other failure is tried again.
-    @Test(arguments: [("secrets", []), ("no one to ask", []), ("no", ["wax"])] as [(String, Set<String>)])
+    @Test(arguments: [("secrets", []), ("no one to ask", []), ("wrong password", []), ("no", ["wax"])] as [(String, Set<String>)])
     func onlyANoIsRemembered(why: String, remembered: Set<String>) async throws {
         let fixture = MCPCommandTests.Fixture()
         try fixture.write(".claude.json", #"{"mcpServers": {"wax": {"command": "/Users/me/.local/bin/wax-mcp"}}}"#)
@@ -107,13 +128,20 @@ struct BoxMCPPickupTests {
             let secrets = try fixture.write(".config/rv/secrets.json", "{bad")
             chmod(secrets.path, 0o600)
         }
-        let refusal = why == "no" ? "authentication was cancelled or failed" : UserPresence.deviceOwnerRefusal
+        let refusal: PresenceOutcome = switch why {
+        case "no": .refused("authentication was cancelled or failed")
+        case "wrong password": .unanswered("Wrong password")
+        default: .refused(UserPresence.deviceOwnerRefusal)
+        }
+        let asked = Mutex(0)
         let said = Locked("")
         let off = await BoxMCPPickup.run(
-            environment: fixture.environment(presence: UserPresence { _, _ in .refused(refusal) }), palette: colorOffPalette,
+            environment: fixture.environment(presence: UserPresence { _, _ in refusal }), palette: colorOffPalette,
+            asking: { asked.withLock { $0 += 1 } },
             say: { line in said.withLock { $0 += line } })
         #expect(off == ["wax"])
-        #expect(said.value.contains("wax stays on your Mac"), "\(said.value)")
+        #expect(asked.withLock { $0 } == (why == "secrets" ? 0 : 1))
+        #expect(said.value.contains("wax stays on \(BoxHost.here.yours)"), "\(said.value)")
         #expect(BoxMCPPickup.readDeclined(fixture.config.appendingPathComponent(BoxMCPPickup.declinedFileName)) == remembered)
     }
 

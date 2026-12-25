@@ -4,12 +4,14 @@
 # guest kernel. A Mac unpacks the image itself; Linux downloads these.
 #
 # usage:
-#   build-linux.sh [--arch ARCH] [--addon NAME] [--fast] [--cache DIR] [--tools DIR] OUT
+#   build-linux.sh [--arch ARCH] [--addon NAME] [--fast | --published] [--cache DIR] [--tools DIR] OUT
 #
 #   --arch ARCH    x86_64 or aarch64 (default: this machine's). Either works
 #                  on either: the image is only copied, never run.
 #   --fast         lz4 at its default level: 17% bigger, five times quicker.
 #                  For tests; a release uses the default, lz4hc.
+#   --published    make no root filesystem: download the one agent-image.json
+#                  pins, as rv does. Needs no docker and no tools.
 #   --cache DIR    keep the kernel here for the next run
 #   --tools DIR    where Scripts/build-erofs-utils.sh put its tools; without
 #                  it they are built first
@@ -34,18 +36,20 @@ largest=$((1900 * 1024 * 1024))
 
 say() { printf 'build-linux: %s\n' "$*" >&2; }
 die() { say "$1"; exit "${2:-1}"; }
-usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 
 arch=$(uname -m)
 compression=lz4hc,9
 cache=""
 tools=""
 addon=""
+published=""
 out=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --arch) arch="${2:?--arch needs a value}"; shift 2 ;;
     --fast) compression=lz4; shift ;;
+    --published) published=1; shift ;;
     --cache) cache="${2:?--cache needs a value}"; shift 2 ;;
     --tools) tools="${2:?--tools needs a value}"; shift 2 ;;
     --addon) addon="${2:?--addon needs a name}"; shift 2 ;;
@@ -60,7 +64,9 @@ case "$arch" in
   *) die "no Linux box for $arch" 64 ;;
 esac
 case "$addon" in *[!a-z0-9-]*) die "bad add-on name: $addon" 64 ;; esac
-for tool in docker curl zstd python3 tar sha256sum; do
+needs=(curl zstd python3 tar sha256sum)
+[ -n "$published" ] || needs+=(docker)
+for tool in "${needs[@]}"; do
   command -v "$tool" >/dev/null 2>&1 || die "missing tool: $tool" 2
 done
 
@@ -124,6 +130,30 @@ make_root() {
   [ "$(stat -c %s "$out/$root_name")" -le "$largest" ] || die "$root_name is too big for a GitHub release"
 }
 
+# The file a release made, checked against the pin that rv checks it against.
+fetch_root() {
+  local url sha
+  url=$(pinned_root url)
+  sha=$(pinned_root sha256)
+  [ -n "$sha" ] || die "agent-image.json pins no $root_name yet"
+  [ "$url" = "$downloads/$tag/$root_name" ] || die "agent-image.json pins another file than $root_name: $url"
+  say "fetching $root_name"
+  curl -fsSL --retry 5 --proto '=https' -o "$out/$root_name" "$url"
+  is_sha "$sha" "$out/$root_name" || die "SHA-256 mismatch for $root_name"
+}
+
+# pinned_root KEY: of the root filesystem for $arch. Empty when none is pinned.
+pinned_root() {
+  python3 -I - "$manifest" "$addon" "$arch" "$1" <<'PY'
+import json, sys
+image = json.load(open(sys.argv[1]))
+if sys.argv[2]:
+    image = next((a for a in image["addons"] if a["name"] == sys.argv[2]), {})
+files = image.get("linux", {}).get(sys.argv[3], {})
+print(files.get("root", files).get(sys.argv[4], ""))
+PY
+}
+
 version=$(field version)
 tag="agent-image${addon:+-$addon}-$version"
 root_name="rv-agent${addon:+-$addon}-$version-$arch.erofs"
@@ -132,12 +162,12 @@ if [ -z "$addon" ]; then
   kernel_name="rv-guest-kernel-$(kernel_asset 4 | sed 's/^vmlinux-//')-$arch"
 fi
 
-if [ -z "$tools" ]; then
+if [ -z "$published" ] && [ -z "$tools" ]; then
   tools="$work/erofs"
   "$repo/Scripts/build-erofs-utils.sh" "$tools"
 fi
 [ -z "$kernel_name" ] || get_kernel
-make_root
+if [ -n "$published" ]; then fetch_root; else make_root; fi
 
 python3 -I - "$out" "$arch" "$downloads/$tag" "$root_name" "$kernel_name" <<'PY'
 import hashlib, json, os, sys

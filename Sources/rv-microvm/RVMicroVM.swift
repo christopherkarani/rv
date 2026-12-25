@@ -132,6 +132,9 @@ struct Run: AsyncParsableCommand {
     #if !os(macOS)
     @Option(help: "Boxed agent run: rv's private copy of --workspace, which the box takes its files from when this run boots it.")
     var source: String?
+
+    @Flag(help: "Boxed agent run: ask at this terminal before a port that listens in the box opens on this computer.")
+    var askPorts = false
     #endif
 
     @Option(help: "Virtual CPUs.")
@@ -176,6 +179,7 @@ struct Run: AsyncParsableCommand {
     func run() async throws {
         #if os(macOS)
         let source: String? = nil
+        let askPorts = false
         #endif
         let validated = RunOptions.validate(
             root: root.root,
@@ -196,7 +200,8 @@ struct Run: AsyncParsableCommand {
             boxHomeStage: boxHomeStage,
             gatewayPort: gatewayPort,
             addons: addon,
-            source: source
+            source: source,
+            asksPorts: askPorts
         )
         let options: RunOptions
         switch validated {

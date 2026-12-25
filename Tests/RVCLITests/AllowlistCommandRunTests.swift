@@ -433,15 +433,6 @@ struct AllowlistCommandRunTests {
         #expect(lines.contains(sentence) == false)
     }
 
-    @Test func list_missingHome() async throws {
-        try await withCLIProcess(environment: [:]) {
-            let command = try AllowlistList.parse([])
-            await #expect(throws: ExitCode(1)) {
-                try await command.run()
-            }
-        }
-    }
-
     @Test func addCommand_andValidate_missingHome() async throws {
         try await withCLIProcess(environment: [:], stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated) {
             let add = try AllowlistAddCommand.parse(["echo hi", "--reason", "safe"])

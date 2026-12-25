@@ -43,16 +43,45 @@ enum SystemdUserTemplate {
         guard path.contains(where: { $0.isNewline }) == false else {
             throw SetupError.systemdUnitWriteFailed
         }
-        var quoted = "\""
-        for character in path {
-            switch character {
-            case "\\": quoted += "\\\\"
-            case "\"": quoted += "\\\""
-            case "%": quoted += "%%"
-            case "$": quoted += "$$"
-            default: quoted.append(character)
+        // Scalar by scalar: a quote with a combining mark after it is one
+        // `Character` that equals no quote, and systemd reads bytes.
+        var quoted = String.UnicodeScalarView()
+        for scalar in path.unicodeScalars {
+            switch scalar {
+            case "\\", "\"": quoted.append("\\")
+            case "%", "$": quoted.append(scalar)
+            default: break
             }
+            quoted.append(scalar)
         }
-        return quoted + "\""
+        return "\"" + String(quoted) + "\""
+    }
+
+    /// The words of an `ExecStart=` value that `execStartQuoted` wrote, one
+    /// space between them; nil for anything else.
+    static func execStartWords(_ value: Substring) -> [String]? {
+        var words: [String] = []
+        var rest = value.unicodeScalars
+        while true {
+            guard rest.popFirst() == "\"" else { return nil }
+            var word = String.UnicodeScalarView()
+            var closed = false
+            while closed == false {
+                guard let scalar = rest.popFirst() else { return nil }
+                switch scalar {
+                case "\"": closed = true
+                case "\\":
+                    guard let next = rest.popFirst(), next == "\\" || next == "\"" else { return nil }
+                    word.append(next)
+                case "%", "$":
+                    guard rest.popFirst() == scalar else { return nil }
+                    word.append(scalar)
+                default: word.append(scalar)
+                }
+            }
+            words.append(String(word))
+            if rest.isEmpty { return words }
+            guard rest.popFirst() == " " else { return nil }
+        }
     }
 }

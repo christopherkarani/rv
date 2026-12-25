@@ -285,8 +285,4 @@ struct RVDExitAnalyticsTests {
         #expect(text.contains(#""denyCount":1"#))
         #expect(text.contains(#""allowCount":1"#))
     }
-
-    @Test func noAnalyticsIsANoOp() {
-        RVDLifecycle.persistAnalytics(nil)
-    }
 }

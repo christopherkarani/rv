@@ -49,6 +49,21 @@ struct ProjectCopyPublishTests {
         #expect(ProjectCopyFixture.text(kept + "/a.txt") == "a2\n")
     }
 
+    /// Even when the project is as the box found it: such a program could
+    /// change the copy while rv lands it.
+    @Test func aProgramOfTheBoxThatMayBeLeftStopsThePublish() throws {
+        let fixture = try Self.seeded()
+        let boundary = try fixture.open()
+        try Self.edit(boundary.boxRoot)
+        let before = ProjectCopyFixture.state(fixture.project)
+        boundary.programsMayBeLeft()
+        #expect(succeeds(boundary.publishAndRestore()) == false)
+        #expect(boundary.publishOutcome == .rejected([.init(relative: "the box's copy", reason: .programsLeft)]))
+        #expect(ProjectCopyFixture.state(fixture.project) == before)
+        let kept = try #require(boundary.retainedRejectedImagePath)
+        #expect(ProjectCopyFixture.text(kept + "/a.txt") == "a2\n" && boundary.isReleased)
+    }
+
     @Test(arguments: [true, false]) func aFilesOtherNamesKeepTheirContent(inPlace: Bool) throws {
         let fixture = try ProjectCopyFixture()
         try fixture.write("dep", "store")

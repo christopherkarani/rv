@@ -212,9 +212,9 @@ The environment is the same on both: `PATH`, `HOME`, `TMPDIR`, `LANG`,
 ## The agent cage (the Linux box without KVM)
 
 The Linux box puts an agent in a Firecracker micro-VM where `/dev/kvm`
-works, and in this cage where it does not (`LinuxWallChoice`;
-`rv doctor` names the one a machine gets). The agent cage is the same
-helper with an agent's profile (`LinuxAgentCage`):
+works. Where it does not, its owner can say yes to a
+[lighter box](linux-lighter-box.md), whose wall is this cage. The agent cage
+is the same helper with an agent's profile (`LinuxAgentCage`):
 
 - reads: the system (`/usr`, `/bin`, `/lib*`, `/etc`, `/opt`, `/proc`,
   `/sys`) and the agent's install. The user's home is not read at all.
@@ -222,14 +222,14 @@ helper with an agent's profile (`LinuxAgentCage`):
   its `$TMPDIR` is. `/tmp` and `/dev/shm` as shared scratch (`--temp`)
   are opt-in: other programs' files there (a Kerberos ticket cache in
   `/tmp`) would be the agent's to read.
-- devices: `/dev/null` and friends without `ioctl`; `/dev/ptmx`,
-  `/dev/pts` and `/dev/tty` with it (`--device`), so a build or a test
-  can open a terminal from Linux 6.10 (ABI 5), where Landlock handles
-  device `ioctl`. TIOCSTI still needs the terminal to be the caller's
-  controlling one, or `CAP_SYS_ADMIN`, so another terminal of the user's
-  takes no input. Opening one is possible, as it is for a server under
-  `--temp /dev`; reading it races the shell for keystrokes. Run agents
-  on rv's own terminal.
+- devices: `/dev/null` and friends without `ioctl`; `/dev/ptmx` and
+  `/dev/tty` with it (`--device`), so a build or a test can make a
+  terminal from Linux 6.10 (ABI 5), where Landlock handles device `ioctl`.
+  The user's own terminals are in `/dev/pts`, and who opens one reads what
+  is typed there. So no rule names that folder. With `--terminal own` the
+  connector answers an `open` of `/dev/pts/<n>`: when the cage holds the
+  main end of that very terminal, the kernel is asked for its other end
+  (`TIOCGPTPEER`); any other is left to Landlock, which refuses it.
 - network: rv's proxy only, through the connector as above. With
   `--listen loopback` the connector also carries out `bind` (internet
   sockets to loopback only; `0.0.0.0` and `::` are narrowed to loopback)
@@ -267,8 +267,10 @@ helper with an agent's profile (`LinuxAgentCage`):
 
 - signals: only to the cage's own processes, on every kernel. From
   ABI 6 Landlock scopes them; below it the connector judges each `kill`,
-  `tkill`, `tgkill`, `rt_sigqueueinfo`, `rt_tgsigqueueinfo` and
-  `pidfd_send_signal`: one aimed at a descendant of the connector (a
+  `tkill`, `tgkill`, `rt_sigqueueinfo`, `rt_tgsigqueueinfo`,
+  `pidfd_send_signal` and `fcntl(F_SETOWN)`, which has the kernel send
+  signals when a descriptor is ready (`F_SETOWN_EX`, `FIOSETOWN` and
+  `SIOCSPGRP`, which do the same, are refused): one aimed at a descendant of the connector (a
   subreaper, so the cage's orphans stay its descendants) goes to the
   kernel, a process group only when every member is the cage's, `-1` and
   the rest answer `EPERM`. `kill(0, ...)` passes only when the agent runs
@@ -278,12 +280,31 @@ helper with an agent's profile (`LinuxAgentCage`):
   pid reused between the judgment and the kernel's delivery is the one
   race left.
 
+A lighter box's cage (`--box`, `box_cage.c`) closes more, because an agent
+runs for hours, with programs nobody chose:
+
+- A second filter refuses new namespaces (`clone3` answers `ENOSYS`, after
+  which libraries use `clone`), `bpf`, `perf_event_open`, `userfaultfd`,
+  kernel keyrings, the kernel's log, `fanotify`, System V shared memory,
+  semaphores and messages, POSIX message queues, extended attributes, and
+  limits (`prlimit64`) of another process.
+- Mode, times and folder watches, which Landlock covers on no kernel, are
+  carried out by the connector, and only for a file in a folder the box may
+  write (to watch, read). It finds the file from the program's folder and
+  descriptors, holds it open and acts on what it holds, so a name that changes
+  meanwhile changes nothing. A file's owner stays as it is.
+- The helper says on a pipe that the cage is in force, and again when nothing
+  the box started is left. rv lands nothing without the second word.
+
 Not yet: name lookups through the proxy (8.5). An agent that exits 125 itself
 reads as a cage that was not established. `Sources/rv-c/tests/agent_cage_test.sh`
 runs it against the machine's kernel; the pinned-kernel lanes run the
 `agent-*` cases.
 
 ## Known limits
+
+These are an MCP server's. What a lighter box leaves open is on
+[its own page](linux-lighter-box.md#what-it-does-not-hold).
 
 rv handles every Landlock right it knows (through ABI 10) that the running
 kernel has, and when it starts a server on a kernel that leaves one of

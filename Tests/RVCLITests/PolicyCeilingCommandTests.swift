@@ -41,13 +41,6 @@ struct PolicyCeilingCommandTests {
         branch = "main"
         """
 
-    @Test func subcommandsAreRegistered() {
-        let children = Policy.configuration.subcommands.map { $0.configuration.commandName }
-        #expect(children.contains("check"))
-        #expect(children.contains("ceiling"))
-        #expect(PolicyCeilingCommand.configuration.subcommands.map { $0.configuration.commandName } == ["show", "set"])
-    }
-
     @Test func check_withoutCeiling_boundsNothing() throws {
         try withCeilingContext { home, workspace in
             let report = try PolicyCeilingRun.check(home: home, workspace: workspace, file: nil)

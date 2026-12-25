@@ -107,6 +107,28 @@ struct BoxHolderTests {
         #expect(machine.events.last == "stop")
     }
 
+    /// Claude reads its MCP servers from there, whenever it likes.
+    @Test func anAgentsStagedFilesStayUntilItEnds() async throws {
+        let host = try FakeHost()
+        let first = try host.attach()
+        try await first.start(host.request("claude", homeStage: String(repeating: "a", count: 32)))
+        let claude = try await running("rv-claude-1", host)
+        let second = try host.attach()
+        let token = String(repeating: "b", count: 32)
+        try await second.start(host.request("codex", homeStage: token))
+        let codex = try await running("rv-codex-2", host)
+        let machine = try host.machine()
+        #expect(machine.events.contains { $0.hasPrefix("drop home") } == false)
+        codex.exits(0)
+        try await second.expect(.exit(0))
+        try await eventually("its files went") { machine.events.contains("drop home \(token)") }
+        // The last one's go with the VM.
+        claude.exits(0)
+        try await first.expect(.exit(0))
+        #expect(await host.done.wait())
+        #expect(machine.events.count { $0.hasPrefix("drop home") } == 1)
+    }
+
     @Test func steppingAwayKeepsTheAgentAndItsOutput() async throws {
         let host = try FakeHost()
         let run = try host.attach()

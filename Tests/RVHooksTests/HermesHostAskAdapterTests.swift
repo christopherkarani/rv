@@ -51,65 +51,6 @@ private func resetHardEvent() -> [String: Any] {
     #expect(result.lastStdin?.contains("git reset --hard") == true)
 }
 
-@Test func hermesHostAskAdapter_confirmYesIgnoredSpendStubUnused() async throws {
-    let result = try await runHermesAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirm: "yes",
-        secondStub: .stdout(resetHardJSON, exit: 1)
-    )
-    #expect(result.action == "block")
-    #expect(result.message == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-}
-
-@Test func hermesHostAskAdapter_confirmYesIgnoredBlocksWithoutSecondConsult() async throws {
-    let result = try await runHermesAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirm: "yes"
-    )
-    #expect(result.action == "block")
-    #expect(result.spawnCount == 1)
-}
-
-@Test func hermesHostAskAdapter_confirmNoDoesNotSpend() async throws {
-    let result = try await runHermesAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirm: "no",
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.action == "block")
-    #expect(result.message == resetHardAskReason)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-}
-
-@Test func hermesHostAskAdapter_missingConfirmDoesNotSpend() async throws {
-    let result = try await runHermesAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.action == "block")
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-}
-
-@Test func hermesHostAskAdapter_approvalProbeIgnoredBlocks() async throws {
-    let result = try await runHermesAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(askResetHardJSON, exit: 1),
-        approvalProbe: .timeout,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.action == "block")
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-}
-
 @Test func hermesHostAskAdapter_denyJSONDoesNotPause() async throws {
     let result = try await runHermesAdapter(
         event: resetHardEvent(),

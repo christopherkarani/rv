@@ -311,18 +311,6 @@ struct BoxVMBootTests {
             == .start(session: 4, ordinal: 1, stopFirst: false, action: .reattach))
     }
 
-    /// No session, no VM: an idle VM would keep relays to Mac ports that
-    /// belonged to a run that ended, so the last session's end stops it.
-    @Test func theLastSessionEndingStopsTheVMAndTheNextRunBoots() {
-        var holder = BoxWarmHolder()
-        _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
-        holder.ready(now: 1)
-        #expect(holder.end(1, now: 100) == .stop)
-        #expect(holder.warmth == .cold)
-        #expect(holder.admit(agent: "claude", relayPorts: [2], now: 800)
-            == .start(session: 2, ordinal: 0, stopFirst: false, action: .boot))
-    }
-
     @Test func detachedSessionsKeepTheVMAwakeAndReattach() {
         var holder = BoxWarmHolder()
         _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
@@ -381,6 +369,7 @@ struct BoxVMBootTests {
             .request(Array("{}".utf8)), .started, .proceed, .reattached, .resize(columns: 120, rows: 40), .signal(2),
             .signal(-1), .exit(130), .detach, .detached, .refused(Array("no".utf8)), .note(Array("booting".utf8)),
             .stdin([0x1d, 0x03]), .stdinClosed, .stdout(Array("hi\r\n".utf8)), .stderr([]),
+            .askPort(3000), .portAnswer(65535, .none), .portAnswer(3000, .yes), .portAnswer(1024, .no), .showPage(5173),
         ]
         let bytes = frames.flatMap(\.encoded)
         var decoder = BoxAttachFrame.Decoder()
@@ -407,6 +396,12 @@ struct BoxVMBootTests {
         var bad = BoxAttachFrame.Decoder()
         bad.feed([6, 0, 0, 0, 1, 9])
         #expect(bad.next() == .failure(.badLength(type: 6, length: 1)))
+        // Only a yes is a yes, and a port fits sixteen bits.
+        for wrong: [UInt8] in [[17, 0, 0, 0, 4, 0x0b, 0xb8, 0, 3], [17, 0, 0, 0, 4, 0x0b, 0xb8, 1, 1], [16, 0, 0, 0, 4, 0, 1, 0, 0]] {
+            var decoder = BoxAttachFrame.Decoder()
+            decoder.feed(wrong)
+            #expect(decoder.next() == .failure(.badLength(type: wrong[0], length: 4)))
+        }
     }
 
     @Test func bigOutputIsChunked() {

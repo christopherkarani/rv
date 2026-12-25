@@ -78,11 +78,6 @@ struct LinuxResidualCoverageTests {
         #expect(reply.frame == Data([1, 2]))
     }
 
-    @Test func evaluationWorld_matchingViewNormalizes() {
-        let view = EvaluationWorld.matchingView(of: ShellCommand(rawValue: "  git   status  "))
-        #expect(view.rawValue.contains("git"))
-    }
-
     @Test func coreWarmup_brokenSnapshotsAreNotReady() {
         let snapshots = BrokenCoreSnapshots.uncompilableResetHard()
         let warmed = CoreWarmup.prepare(

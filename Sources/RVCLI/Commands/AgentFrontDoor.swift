@@ -40,12 +40,12 @@ enum BoxAgentFrontDoor {
 
     /// The agent's argv for a box launch of `name`: the no-prompt flag
     /// (piece 6.2) for Claude, Codex, Antigravity and OpenCode, `--offline`
-    /// for Pi (no prompts to turn off), else as typed. The Linux VM always
-    /// stages the agent's box home; the cage only with a profile, and the
+    /// for Pi (no prompts to turn off), else as typed. The Linux VM and the
+    /// lighter box always stage the agent's box home; the cage only with a profile, and the
     /// macOS VM never, so those keep Claude's flag.
     static func arguments(_ name: String, user: [String], wall: BoxWall = .cage) -> [String] {
         guard let agent = BoxAgentLogin(agentName: name) else { return user }
-        return BoxAgentMode.arguments(agent, user: user, homeStaged: wall == .linux)
+        return BoxAgentMode.arguments(agent, user: user, homeStaged: wall == .linux || wall == .lighter)
     }
 
     /// The wall an agent launch gets, and the lines that say why.
@@ -150,13 +150,13 @@ enum BoxAgentFrontDoor {
 
     /// Codex starts a detached app-server from its home, which the cage
     /// never lets run ("failed to spawn detached app-server process");
-    /// in the cage it runs without one.
+    /// in the cage it runs without one, and in the lighter box too.
     /// Codex before the daemon (0.142) refuses the flag, so it is added
     /// only when `knowsNoDaemon` says this Codex lists it.
     static func cageArguments(
         agent: String, wall: BoxWall, arguments: [String], knowsNoDaemon: () -> Bool = codexKnowsNoDaemon
     ) -> [String] {
-        guard agent == "codex", wall == .cage, arguments.contains("--no-daemon") == false, knowsNoDaemon()
+        guard agent == "codex", wall.isVM == false, arguments.contains("--no-daemon") == false, knowsNoDaemon()
         else { return arguments }
         return ["--no-daemon"] + arguments
     }
@@ -202,24 +202,30 @@ enum BoxAgentFrontDoor {
     /// Launches `agent` in a box: picks the wall when no flag did, prints
     /// its line, then runs exactly as `rv box` does.
     static func run(
-        agent word: String, arguments: [String], linux: Bool = false, mac: Bool = false, profile: String? = nil,
-        verbose: Bool = false
+        agent word: String, arguments: [String], linux: Bool = false, mac: Bool = false, lighter: Bool = false,
+        profile: String? = nil, verbose: Bool = false
     ) async throws {
-        #if !os(macOS)
-        try BoxRun.refuse(BoxPlan.linuxHostRefusal)
-        #else
+        try BoxRun.require(.agents)
         let started = ContinuousClock.now
+        let host = BoxHost.here
         // `rv claude --linux` (and --mac, --verbose, --profile) are rv's own
         // words, never the agent's: rv's own lines have named them.
         var arguments = arguments
         var linux = linux
         var mac = mac
+        var lighter = lighter
         var verbose = verbose
         var profile = profile
         let own = BoxAgentFlags.take(arguments)
         arguments = own.rest
         linux = linux || own.linux
         mac = mac || own.mac
+        lighter = lighter || own.lighter
+        if case .failure(let refusal) = BoxPlan.wall(
+            linux: linux, mac: mac, lighter: lighter, target: .agent(word, arguments: arguments), host: host)
+        {
+            try BoxRun.refuse(refusal)
+        }
         verbose = verbose || own.verbose
         profile = profile ?? own.profile
         var line: InkLiveLine?
@@ -237,7 +243,7 @@ enum BoxAgentFrontDoor {
             resolve: BoxRun.canonical)
         if mac == false, directory == nil { try BoxRun.refuse(folderGone(agent: word)) }
         if let directory, BoxRun.canonical(FileManager.default.currentDirectoryPath) != directory {
-            FileManager.default.changeCurrentDirectoryPath(directory)
+            _ = FileManager.default.changeCurrentDirectoryPath(directory)
         }
         if mac == false, let directory, let home = BoxRun.passwdHome() {
             let found = projectRoot(
@@ -255,31 +261,44 @@ enum BoxAgentFrontDoor {
             // From here until the agent draws, the live region is always on
             // screen; anything said or asked steps it aside first.
             let live = InkLiveLine.start(
-                BoxStartSteps.checkingMac, palette: palette, isTerminal: isatty(STDERR_FILENO) == 1)
+                BoxStartSteps.checkingHost, palette: palette, isTerminal: isatty(STDERR_FILENO) == 1)
             line = live
             let ink = Ink(palette)
             let shownProject = DisplayedText.field(BoxPlan.displayPath(project, home: BoxRun.canonical(home.rawValue)))
             let stepLines = BoxStartSteps(
                 line: live, ink: ink, header: BoxStartSteps.header(agent: word, shownPath: shownProject, ink: ink))
             steps = stepLines
-            stepLines.begin("Mac", InkLiveRow(BoxStartSteps.checkingMac))
+            stepLines.begin(host.row, InkLiveRow(BoxStartSteps.checkingHost))
             let macBegan = ContinuousClock.now
             // Counted while the rest starts; the line takes it when ready.
             let keys = BoxKeyCount.start(project: project)
             let requested: BoxWall? = linux ? .linux : nil
-            let preflight = requested == nil
+            let preflight = requested == nil && host == .mac
                 ? BoxAgentPreflight.check(
                     project: project, configDirectory: RVPolicyPaths.configDirectory(home: home),
                     helperInstalled: MicroVMHelper.locate(workspace: project) != nil, agent: word)
                 : nil
-            let choice = wall(
-                requested: requested, preflight: preflight,
-                macOnly: MacOnlyProject.scan(project: URL(fileURLWithPath: project, isDirectory: true)))
+            let choice: (wall: BoxWall, lines: [String])
+            switch host {
+            case .linux:
+                // Asks at the terminal, or refuses, where the VM can't run.
+                choice = (
+                    try BoxRun.linuxWall(
+                        project: project, agent: word, linux: linux, lighter: lighter,
+                        again: BoxPlan.lighterCommand([word] + arguments, profile: profile), beforeAsking: live.pause),
+                    [])
+                live.resume()
+            case .mac:
+                choice = wall(
+                    requested: requested, preflight: preflight,
+                    macOnly: MacOnlyProject.scan(project: URL(fileURLWithPath: project, isDirectory: true)))
+            }
             let macSeconds = BoxRun.seconds(since: macBegan)
             for text in frontDoorLines(choice: choice, preflight: preflight, verbose: verbose, palette: palette) {
                 live.say(text)
             }
             linux = choice.wall == .linux
+            lighter = choice.wall == .lighter
             arguments = cageArguments(agent: word, wall: choice.wall, arguments: arguments)
             // These can ask a question (a large copy, a first sign-in, an
             // MCP confirmation): the spinner steps aside while they run.
@@ -326,23 +345,24 @@ enum BoxAgentFrontDoor {
             live.resume()
             stepLines.showHeader()
             if choice.wall == .linux {
-                stepLines.done("Mac", BoxStartSteps.macDetail, seconds: macSeconds, short: "ready for boxes")
+                stepLines.done(host.row, host.detail, seconds: macSeconds, short: "ready for boxes")
             } else {
-                stepLines.drop("Mac")
+                stepLines.drop(host.row)
             }
             let keyFacts = facts(servers: [])
             let keyCount = keyFacts.logins + (keyFacts.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
             stepLines.done(
                 "Keys", BoxStartLine.keysDetail(keyFacts, keys: keyCount), seconds: keysSeconds,
                 short: BoxStartLine.keysDetail(keyFacts, keys: keyCount, short: true))
-            // The pickup only asks in a window of its own: its spinner stays,
-            // and a line it says lands above the rows.
+            // On a Mac the pickup asks in a window of its own: its spinner
+            // stays. A line it says lands above the rows.
             let mcpBegan = ContinuousClock.now
             var off: [String] = []
             if choice.wall == .linux, let agent {
                 stepLines.begin("MCP", InkLiveRow("picking up your MCP servers"))
                 off = await BoxMCPPickup.run(
                     environment: MCPEnvironment.live(home: home), agent: agent, palette: palette,
+                    asking: { if host.asksInTerminal { live.pause() } },
                     say: { text in
                         live.say(text.replacingOccurrences(of: "\n", with: "\r\n"))
                         live.resume()
@@ -360,14 +380,12 @@ enum BoxAgentFrontDoor {
             }
         }
         try await BoxRun.run(
-            linux: linux, mac: mac, profile: profile, captured: boxWords(agent: word, arguments: arguments),
+            linux: linux, mac: mac, lighter: lighter, profile: profile, captured: boxWords(agent: word, arguments: arguments),
             verbose: verbose, presentation: signedIn ? .frontDoor(firstStart: firstStart, summary: summary) : .asked,
             offerSignIn: signedIn == false, line: line, steps: steps)
-        #endif
     }
 }
 
-#if os(macOS)
 extension BoxAgentFrontDoor {
     /// Before the launch: the first sign-in when rv holds no login for the
     /// agent (at a terminal), then the project's profile made to stage the
@@ -448,10 +466,9 @@ extension BoxAgentFrontDoor {
         }
     }
 }
-#endif
 
 /// rv's own flags at the front of `rv claude …`: `--linux`, `--mac`,
-/// `--verbose` and `--profile <id>` are taken by rv (in any order, before
+/// `--lighter`, `--verbose` and `--profile <id>` are taken by rv (in any order, before
 /// the agent's own words); everything from the first other word, or after
 /// `--`, goes to the agent unchanged. `rv claude -- --linux` hands the agent
 /// a literal `--linux`.
@@ -459,6 +476,7 @@ enum BoxAgentFlags {
     struct Taken: Equatable {
         var linux = false
         var mac = false
+        var lighter = false
         var verbose = false
         var profile: String?
         var rest: [String] = []
@@ -472,6 +490,7 @@ enum BoxAgentFlags {
             switch word {
             case "--linux": taken.linux = true
             case "--mac": taken.mac = true
+            case BoxLighter.flag: taken.lighter = true
             case "--verbose": taken.verbose = true
             case "--profile" where index + 1 < words.count:
                 taken.profile = words[index + 1]
@@ -563,15 +582,17 @@ extension HelpCatalog {
                 HelpRow(name: "rv agy [args...]", description: "Antigravity CLI in a box, on the Gemini API key rv holds"),
                 HelpRow(name: "rv opencode [args...]", description: "OpenCode in a box, on every model API key rv holds (OpenAI, Anthropic, Gemini, ...)"),
                 HelpRow(name: "rv pi [args...]", description: "Pi in a box, on every model key rv holds that Pi can use"),
-                HelpRow(name: "rv box claude|codex|agy|opencode|pi [args...]", description: "The same launch spelled long; rv box takes --linux, --mac and --profile"),
+                HelpRow(name: "rv box claude|codex|agy|opencode|pi [args...]", description: "The same launch spelled long; \(BoxHelp.isLinux ? "rv box takes --lighter and --profile" : "rv box takes --linux, --mac and --profile")"),
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "arguments", description: "Every word after the name goes to the agent; rv claude -- --help shows the agent's own help"),
                 HelpRow(name: "prompts", description: "The agent starts without asking before shell commands or edits (Claude and agy: --dangerously-skip-permissions, which Claude in the micro-VM gets from its settings instead; Codex: --dangerously-bypass-approvals-and-sandbox; OpenCode: --auto). Pi has no prompts; it starts with --offline, so it never calls pi.dev. rv's box is the wall. A mode you pass yourself wins"),
-                HelpRow(name: "wall", description: "The Linux micro-VM when this machine can run it, else the cage; Mac-only projects take the cage. One line says which and why"),
+                HelpRow(name: "wall", description: BoxHelp.isLinux
+                    ? "A micro-VM of its own (KVM). Where it can't run, rv says why and asks whether to start a lighter box this time; rv claude --lighter takes one without asking (rv box --help says what it is)"
+                    : "The Linux micro-VM when this machine can run it, else the cage; Mac-only projects take the cage. One line says which and why"),
                 HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv auth codex|agy login). Claude: signs in inside the box and keeps its own login there; rv never holds it. rv auth claude logout signs out every box. OpenCode: a stand-in for each API key rv holds; with none, the first run takes an OpenAI or Anthropic key, and sign-ins OpenCode does itself stay in the box. Pi: every key rv holds for a provider Pi uses (Anthropic, OpenAI, Gemini, OpenRouter, Groq, ...); the first run takes them from your environment, offers Pi's own auth.json once, or asks for one (later: rv auth pi login). Pi's /login signs in inside the box"),
                 HelpRow(name: "git", description: "Your name and email come along; a GitHub remote works through rv, for this project's repository only"),
-                HelpRow(name: "platform", description: "macOS only today; on Linux rv refuses rather than use a weaker wall"),
+                BoxHelp.platform(closed: "macOS only today; on Linux rv refuses rather than use a weaker wall"),
             ]),
         ],
         examples: ["rv claude", "rv codex", "rv agy", "rv opencode", "rv pi", "rv claude --resume", "rv pi --model sonnet", "rv box antigravity"]

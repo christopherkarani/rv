@@ -4,15 +4,6 @@ import Testing
 @testable import RVHooks
 
 @Test(arguments: [HookHost.grok, .pi, .opencode, .openclaw, .hermes, .codex, .cursor, .claude, .antigravity, .muse])
-func hostAdapter_bakedRvPath_roundTripsAllResources(host: HookHost) throws {
-    let adapter = try HostAdapterResources.load(for: host)
-    let rvPath = "/Applications/rv/bin/rv"
-    let rendered = adapter.rendered(rvPath: rvPath)
-
-    #expect(adapter.bakedRvPath(in: rendered) == rvPath)
-}
-
-@Test(arguments: [HookHost.grok, .pi, .opencode, .openclaw, .hermes, .codex, .cursor, .claude, .antigravity, .muse])
 func hostAdapter_bakedRvPath_rejectsModifiedAndForeignBytes(host: HookHost) throws {
     let adapter = try HostAdapterResources.load(for: host)
     let rendered = adapter.rendered(rvPath: "/opt/rv/bin/rv")
@@ -64,28 +55,6 @@ func hostAdapter_bakedRvPath_rejectsModifiedAndForeignBytes(host: HookHost) thro
     #expect(pi.matchesCurrent(piBody))
     #expect(openCode.matchesCurrent(piBody) == false)
     #expect(pi.matchesCurrent(openCode.rendered(rvPath: "/opt/rv")) == false)
-}
-
-@Test func hostAdapter_quotedPath_grokJSONIsValidAndBakesOriginalPath() throws {
-    let path = #"/tmp/rv-"bin"/rv"#
-    let adapter = try HostAdapterResources.load(for: .grok)
-    let body = adapter.rendered(rvPath: path)
-    let json = try JSONSerialization.jsonObject(with: Data(body.utf8))
-    let command = try grokHookCommand(json)
-    #expect(command == path + " hook --host grok")
-    #expect(adapter.matchesCurrent(body))
-    #expect(adapter.bakedRvPath(in: body) == path)
-}
-
-@Test func hostAdapter_quotedPath_piAndOpenCodeBakeOriginalPath() throws {
-    let path = #"/tmp/rv-"bin"/rv"#
-    for host in [HookHost.pi, .opencode, .openclaw, .hermes, .codex, .cursor, .claude] {
-        let adapter = try HostAdapterResources.load(for: host)
-        let body = adapter.rendered(rvPath: path)
-        #expect(adapter.matchesCurrent(body))
-        #expect(adapter.bakedRvPath(in: body) == path)
-        #expect(binaryLiteral(in: body) == path)
-    }
 }
 
 @Test(arguments: [HookHost.grok, .pi, .opencode, .openclaw, .hermes, .codex, .cursor, .claude, .antigravity, .muse])

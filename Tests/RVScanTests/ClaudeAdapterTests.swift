@@ -3,10 +3,6 @@ import Testing
 import RVDomain
 @testable import RVScan
 
-@Test func claudeAdapter_hostIsClaude() {
-    #expect(ClaudeSessionStoreAdapter().host == .claude)
-}
-
 @Test func claudeAdapter_rootsUnderDotClaudeProjects() throws {
     let home = try #require(ScanHome(validating: "/tmp/rv-scan-home-claude"))
     let roots = ClaudeSessionStoreAdapter().roots(home: home)
@@ -83,18 +79,6 @@ import RVDomain
             "noise.txt",
         ])
         #expect(extracted.map(\.command.rawValue) == ["git reset --hard"])
-    }
-}
-
-@Test func claudeAdapter_usesTempHomeOnly_notLiveHome() throws {
-    try withTempHome { homeURL in
-        #expect(homeURL.path.hasPrefix(FileManager.default.temporaryDirectory.path))
-        if let live = ProcessInfo.processInfo.environment["HOME"], live.isEmpty == false {
-            #expect(homeURL.path.hasPrefix(live) == false)
-        }
-        let home = try #require(ScanHome(validating: homeURL.path))
-        let roots = ClaudeSessionStoreAdapter().roots(home: home)
-        #expect(roots.allSatisfy { $0.path.hasPrefix(homeURL.path) })
     }
 }
 

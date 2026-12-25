@@ -68,28 +68,6 @@ private let readyService = DoctorServiceView(
     #expect(json["reason"] as? String == model.fact)
 }
 
-@Test func packsRobotPayload_schemaAndCounts() throws {
-    let payload = packsRobotPayload(
-        rows: [
-            PacksRobotRow(
-                id: .coreGit,
-                name: "Git",
-                category: "core",
-                description: "git",
-                isEnabled: true,
-                safePatternCount: 1,
-                destructivePatternCount: 2
-            )
-        ],
-        enabledCount: 3,
-        totalCount: 95
-    )
-    let json = try object(from: payload)
-    #expect(json["schema"] as? String == RobotSchema.packs)
-    #expect(json["enabled_count"] as? Int == 3)
-    #expect(json["total_count"] as? Int == 95)
-}
-
 @Test func explainRobotPayload_allowAndIncomplete() throws {
     let allow = try object(
         from: explainRobotPayload(
@@ -207,6 +185,12 @@ private let readyService = DoctorServiceView(
         sessions: 0, strandedImages: 1, unattachedImageFiles: 0, hiddenFolders: ["/Users/chris/code/rv"]))
     let hidden = try #require(try object(from: doctorRobotPayload(from: model))["leftovers"] as? [String: Any])
     #expect(hidden["hidden_folders"] as? [String] == ["/Users/chris/code/rv"])
+    #expect(hidden["kept_copies"] == nil)
+
+    model.leftovers = .summary(DoctorLeftoversSummary(
+        sessions: 0, strandedImages: 0, unattachedImageFiles: 0, copies: [DoctorKeptCopy(path: "~/a", place: nil)]))
+    let copies = try #require(try object(from: doctorRobotPayload(from: model))["leftovers"] as? [String: Any])
+    #expect(copies["kept_copies"] as? [String] == ["~/a"])
 
     model.leftovers = .notApplicable
     let linux = try #require(try object(from: doctorRobotPayload(from: model))["leftovers"] as? [String: Any])

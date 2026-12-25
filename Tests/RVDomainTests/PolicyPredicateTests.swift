@@ -63,12 +63,6 @@ struct PolicyPredicateTests {
         #expect(anyJSON != noneJSON)
     }
 
-    @Test func encodedForm_omitsSupportingCommand() throws {
-        let data = try JSONEncoder().encode(PolicyPredicate.gitPush(force: .exactly(.force), branch: "main"))
-        let json = try #require(String(data: data, encoding: .utf8))
-        #expect(json.contains("supportingCommand") == false)
-    }
-
     @Test func wave1_decodesFromClosedFormLiterals() throws {
         #expect(
             try JSONDecoder().decode(

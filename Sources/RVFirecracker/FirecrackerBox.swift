@@ -27,6 +27,10 @@ package final class FirecrackerBox: BoxGuestMachine {
 
     package let plan: BoxVMBootPlan
     package let project: String
+    /// rv's review script on this host, there once `rv review` was on.
+    let review: String
+    /// The review script the guest has.
+    let reviewInGuest = Mutex<Data?>(nil)
     let channel: GuestChannel
     private let ways: BoxWays
     private let process: FirecrackerProcess
@@ -34,11 +38,12 @@ package final class FirecrackerBox: BoxGuestMachine {
     private let stopped = Atomic<Bool>(false)
 
     init(
-        plan: BoxVMBootPlan, project: String, channel: GuestChannel, ways: BoxWays, process: FirecrackerProcess,
-        folders: BootFolders
+        plan: BoxVMBootPlan, project: String, review: String, channel: GuestChannel, ways: BoxWays,
+        process: FirecrackerProcess, folders: BootFolders
     ) {
         self.plan = plan
         self.project = project
+        self.review = review
         self.channel = channel
         self.ways = ways
         self.process = process

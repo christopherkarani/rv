@@ -32,6 +32,7 @@ on:
       - Sources/RVIsolation/HostNotice.swift
       - Sources/RVIsolation/MicroVMLaunch.swift
       - Sources/RVIsolation/ProjectCopy*.swift
+      - Sources/RVIsolation/SessionEnding.swift
       - Sources/RVIsolation/SessionSupervisor.swift
       - Sources/RVIsolation/Workspace*.swift
       - Sources/RVIsolation/BoxHelperProbe*.swift
@@ -39,15 +40,35 @@ on:
       - Sources/RVIsolation/BoxLanding*.swift
       - Sources/RVIsolation/BoxVMHold.swift
       - Sources/RVIsolation/BoxVMMemory.swift
+      - Sources/RVIsolation/BoxAgentPreflight.swift
+      - Sources/RVIsolation/BoxPreflight.swift
+      - Sources/RVIsolation/BoxRunNotes.swift
+      - Sources/RVIsolation/LinuxBoxBlock.swift
+      - Sources/RVIsolation/LinuxWallChoice.swift
       - Sources/RVIsolation/GitIndex.swift
+      - Sources/RVIsolation/BoxHomeStag*.swift
+      - Sources/RVIsolation/BoxCodeReview.swift
+      - Sources/RVHooks/Resources/hosts/rv-review.py
+      - Sources/RVIsolation/BoxMCP*.swift
+      - Sources/RVIsolation/HostOnlyPlaces.swift
+      - Sources/RVIsolation/BoxTurn*.swift
       - Sources/RVCLI/Commands/Box*.swift
       - Sources/RVCLI/Commands/Workspace*.swift
+      - Sources/RVCLI/Commands/Agent*.swift
+      - Sources/RVCLI/Commands/OpenCodeCommand.swift
+      - Sources/RVCLI/Commands/LoginForegroundSpawn.swift
+      - Sources/RVCLI/Commands/Term*.swift
+      - Sources/RVCLI/Commands/UndoTurns.swift
+      - Sources/RVCLI/Doctor/BoxHelperFix.swift
+      - Sources/RVCLI/Doctor/DoctorMore*.swift
+      - Sources/RVCLI/Doctor/DoctorRun.swift
       - Sources/rv-workspace-host/**
       - Sources/RVSecrets/BoxGitHubRelay.swift
       - Sources/rv-isolation-exec/**
       - Sources/RVIsolation/landlock_confine.c
       - Sources/RVIsolation/socket_filter.c
       - Sources/RVIsolation/proxy_connector.c
+      - Sources/RVIsolation/box_cage.c
       - Sources/RVIsolation/include/rv_landlock_apply.h
       - Sources/rv-c/tests/vmm_cage_probe.c
       - Packages/rv-microvm/image/agent-image.json
@@ -63,6 +84,10 @@ on:
       - Scripts/firecracker-workspace-proof.py
       - Scripts/firecracker-commands-e2e.sh
       - Scripts/firecracker-commands-proof.py
+      - Scripts/firecracker-start-proof.py
+      - Scripts/firecracker-agents-proof.py
+      - Scripts/firecracker-turns-proof.py
+      - Scripts/firecracker-ports-proof.py
       - .github/workflows/firecracker-e2e.yml
   push:
     branches: [main]
@@ -166,7 +191,8 @@ jobs:
           Scripts/ci-apt.sh \
             autoconf automake libtool pkg-config make gcc liblz4-dev uuid-dev musl-tools cpio e2fsprogs zstd \
             binutils git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev \
-            libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev tzdata unzip zlib1g-dev
+            libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev tzdata unzip zlib1g-dev \
+            dbus gnome-keyring libsecret-tools xdg-utils
 
       - name: Install official Swift 6.4 Linux tarball
         run: |

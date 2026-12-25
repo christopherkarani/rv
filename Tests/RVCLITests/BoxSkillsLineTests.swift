@@ -10,11 +10,13 @@ struct BoxSkillsLineTests {
         let plain = colorOffPalette
         func kept(_ name: String, _ users: Int = 0) -> BoxSkillStaging.Kept { .init(name: name, users: users) }
         #expect(BoxSkillsLine.text([], palette: plain) == nil)
-        #expect(BoxSkillsLine.text([kept("synced")], palette: plain)
+        #expect(BoxSkillsLine.text([kept("synced")], palette: plain, host: .mac)
             == "  synced skill stays on your Mac · too large for a box\n")
-        #expect(BoxSkillsLine.text([kept("gstack", 57)], palette: plain)
+        #expect(BoxSkillsLine.text([kept("gstack", 57)], palette: plain, host: .mac)
             == "  gstack (and 57 using it) skills stay on your Mac · too large for a box\n")
-        #expect(BoxSkillsLine.text(["a", "b", "c", "d", "e"].map { kept($0) }, palette: plain)
+        #expect(BoxSkillsLine.text(["a", "b", "c", "d", "e"].map { kept($0) }, palette: plain, host: .mac)
             == "  a, b, c and 2 more skills stay on your Mac · too large for a box\n")
+        #expect(BoxSkillsLine.text([kept("synced")], palette: plain, host: .linux)
+            == "  synced skill stays on your machine · too large for a box\n")
     }
 }

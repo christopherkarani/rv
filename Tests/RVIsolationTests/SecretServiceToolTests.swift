@@ -71,6 +71,38 @@ import Testing
         tool: "/usr/bin/secret-tool",
         environment: ["PATH": "/usr/bin:/bin", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus"])
 
+    /// rv moves a value into the keyring on its own only when that asks
+    /// nobody for a password.
+    @Test func aKeyringTakesValuesUnaskedOnlyWhenItSaysItIsUnlocked() {
+        let probe = Self.probe(tools: ["/usr/bin/secret-tool", "/usr/bin/busctl"])
+        func answer(_ status: Int32, _ text: String) -> SecretServiceTool.Runner {
+            { tool, arguments, environment, _, input in
+                #expect(tool == "/usr/bin/busctl")
+                #expect(arguments.last == "Locked" && arguments.contains("/org/freedesktop/secrets/aliases/default"))
+                #expect(environment["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/run/user/1000/bus")
+                #expect(input == nil)
+                return BoundedProcess.Outcome(status: status, stdout: [UInt8](text.utf8), stderr: [])
+            }
+        }
+        #expect(SecretServiceTool.takesValuesUnasked(probe, run: answer(0, "b false\n")))
+        #expect(SecretServiceTool.takesValuesUnasked(probe, run: answer(0, "b true\n")) == false)
+        #expect(SecretServiceTool.takesValuesUnasked(probe, run: answer(1, "b false\n")) == false)
+        #expect(SecretServiceTool.takesValuesUnasked(probe, run: answer(0, "")) == false)
+        #expect(SecretServiceTool.takesValuesUnasked(probe, run: { _, _, _, _, _ in nil }) == false)
+
+        // No busctl to ask with, no bus of the account's own, no keyring tool.
+        let never: SecretServiceTool.Runner = { _, _, _, _, _ in
+            Issue.record("nothing should run")
+            return nil
+        }
+        #expect(SecretServiceTool.takesValuesUnasked(Self.probe(), run: never) == false)
+        #expect(SecretServiceTool.takesValuesUnasked(
+            Self.probe(
+                tools: ["/usr/bin/secret-tool", "/usr/bin/busctl"], ownedSockets: [],
+                environment: ["DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/agent-bus"]), run: never) == false)
+        #expect(SecretServiceTool.takesValuesUnasked(Self.probe(tools: ["/usr/bin/busctl"]), run: never) == false)
+    }
+
     @Test func storeSendsTheValueOnStdinOnly() {
         let value = "sk-live-0123456789abcdef"
         let seen = Mutex<(args: [String], env: [String: String], input: [UInt8]?)?>(nil)

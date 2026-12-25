@@ -8,8 +8,9 @@ import RVFileStore
 import RVIsolation
 import RVMCP
 
-/// `rv audit forward --install`: a user LaunchAgent that runs one forward
-/// pass every five minutes, plus a LaunchDaemon template for root to install.
+/// `rv audit forward --install` on macOS: a user LaunchAgent that runs one
+/// forward pass every five minutes, plus a LaunchDaemon template for root to
+/// install. `AuditForwardTimer.swift` is the Linux half.
 enum AuditForwardInstall {
     static let label = "dev.rv.audit-forward"
     static let interval = 300
@@ -144,13 +145,14 @@ enum AuditForwardInstall {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    /// launchd is macOS only; elsewhere print the equivalent crontab line.
-    static func cronHint(_ plan: Plan) -> String {
+    /// The schedule as a crontab line, for a machine where rv cannot install
+    /// it (Linux with no systemd user manager).
+    static func cronLine(_ plan: Plan) -> String {
         // crontab rewrites an unescaped % to a newline, so quote and escape.
         let command = plan.programArguments
             .map { "'" + $0.replacingOccurrences(of: "'", with: #"'\''"#).replacingOccurrences(of: "%", with: "\\%") + "'" }
             .joined(separator: " ")
-        return "launchd is macOS only; add this line with `crontab -e` instead:\n*/5 * * * * \(command)\n"
+        return "*/\(interval / 60) * * * * \(command)"
     }
 
     private static func serialize(_ object: [String: Any]) -> Data {

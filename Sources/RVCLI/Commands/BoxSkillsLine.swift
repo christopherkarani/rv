@@ -10,12 +10,12 @@ import RVTheme
 enum BoxSkillsLine {
     static let shownFileName = "box-skills-left-out.json"
 
-    static func text(_ kept: [BoxSkillStaging.Kept], palette: Palette) -> String? {
+    static func text(_ kept: [BoxSkillStaging.Kept], palette: Palette, host: BoxHost = .here) -> String? {
         guard kept.isEmpty == false else { return nil }
         let names = kept.map { $0.users > 0 ? "\(DisplayedText.field($0.name)) (and \($0.users) using it)" : DisplayedText.field($0.name) }
         let shown = names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) more" : "")
         let words = kept.count == 1 && kept[0].users == 0 ? "skill stays" : "skills stay"
-        let line = "  \(shown) \(words) on your Mac · too large for a box"
+        let line = "  \(shown) \(words) on \(host.yours) · too large for a box"
         return Ink(palette).detail(line) + "\n"
     }
 

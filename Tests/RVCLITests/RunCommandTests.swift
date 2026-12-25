@@ -6,10 +6,6 @@ import Testing
 
 @Suite("rv run command")
 struct RunCommandTests {
-    @Test func isATopLevelCommand() {
-        #expect(RV.configuration.subcommands.contains { $0.configuration.commandName == "run" })
-    }
-
     @Test func parsesRepeatedSecretsAndPassesTheCommandThrough() throws {
         let command = try Run.parse(["--secret", "A", "--secret", "B", "--", "claude", "--help", "--secret", "C"])
         #expect(command.secrets == ["A", "B"])

@@ -126,6 +126,7 @@ for cage in vmm judged; do
   expect "$cage-signal-outside-refused" "$EPERM" "$cage" kill "${OUTSIDE_PIDS[0]}"
   expect "$cage-signal-the-helper-refused" "$EPERM" "$cage" kill-parent
 done
+expect judged-descriptor-owner-outside-refused "$EPERM" judged descriptor-owner "${OUTSIDE_PIDS[0]}"
 
 # Malformed requests run nothing.
 plain() { rm -f "$SOCKET"; hold --confine 4 "${READS[@]}" "$@" -- "$PROBE" vmm_cage_probe limits; }

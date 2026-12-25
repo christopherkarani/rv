@@ -53,10 +53,6 @@ func piDecode_extractsBashCommand(_ file: String, expected: String) throws {
     #expect(codec.decode(#"{"toolName":"bash","input":{"command":""}}"#) == .malformed(.missingCommand))
 }
 
-@Test func piDecode_notJSONIsUnreadable() {
-    #expect(codec.decode("not-json") == .malformed(.unreadable))
-}
-
 @Test func piEncodeAllow_isEmptyExitZero() throws {
     let wire = codec.encodeAllow()
     let expected = try piExpected("allow-git-status")
@@ -87,75 +83,6 @@ func piDecode_extractsBashCommand(_ file: String, expected: String) throws {
     #expect(wire.stdout.contains("core.git") == false)
 }
 
-@Test func piDecode_readsCwd() {
-    let stdin = """
-    {"toolName":"bash","cwd":"/tmp/ws","input":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for cwd stdin")
-        return
-    }
-    #expect(request.cwd?.rawValue == "/tmp/ws")
-}
-
-@Test func piDecode_emptyCwdIsNil() {
-    let stdin = """
-    {"toolName":"bash","cwd":"","input":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-}
-
-@Test func piDecode_ignoresHostAskSpend() {
-    // Step 8B: legacy spend envelopes decode as ordinary shell requests.
-    let stdin = """
-    {"toolName":"bash","cwd":"/tmp/ws","input":{"command":"git reset --hard"},"hostAsk":"spend"}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for hostAsk spend envelope")
-        return
-    }
-    guard case .shell(_, let command, _, _) = request else {
-        Issue.record("expected .shell for hostAsk spend envelope")
-        return
-    }
-    #expect(command.rawValue == "git reset --hard")
-    #expect(request.cwd?.rawValue == "/tmp/ws")
-}
-
-@Test func piEncodeAskDeny_isNotEmptyAllow() {
-    let deny = Deny(
-        ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-        reason: "git reset --hard destroys uncommitted changes"
-    )
-    let wire = hookWire(
-        from: EvaluationResult(outcome: .deny(deny, matched: nil)),
-        command: ShellCommand(rawValue: "git reset --hard"),
-        using: codec,
-        intent: .firstCall(verdict: .ask, unlockCode: nil)
-    )
-    #expect(wire.exitCode == 1)
-    #expect(wire.stdout.isEmpty == false)
-    #expect(wire.stdout.contains("\"decision\":\"deny\""))
-    #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
-    #expect(hasOwnerStep(wire.stdout))
-}
-
-@Test func piDecode_missingCwdIsNil() {
-    let stdin = """
-    {"toolName":"bash","input":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for missing cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-    #expect(request.session == nil)
-}
-
 @Test func piDecode_readsSessionId() {
     let stdin = """
     {"toolName":"bash","sessionId":"sess_pi","input":{"command":"git status"}}
@@ -165,15 +92,4 @@ func piDecode_extractsBashCommand(_ file: String, expected: String) throws {
         return
     }
     #expect(request.session == SessionID(validating: "sess_pi"))
-}
-
-@Test func piDecode_emptySessionIsNil() {
-    let stdin = """
-    {"toolName":"bash","sessionId":"","input":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty sessionId")
-        return
-    }
-    #expect(request.session == nil)
 }

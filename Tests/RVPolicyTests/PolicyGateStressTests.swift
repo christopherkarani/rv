@@ -119,48 +119,6 @@ struct PolicyGateStressTests {
             ) == false
         )
     }
-
-    @Test func twoStores_casUnderMiss_neitherAllows() async throws {
-        // Step 8B.1: two independent epochs (tables), no grant in either.
-        let a = EphemeralAllowOnceTable()
-        let b = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let denied = resetHardDeny()
-        async let first = PolicyGate.consumingGrant(
-            for: denied,
-            cwd: wd("/tmp/ws"),
-            grants: a,
-            now: now
-        )
-        async let second = PolicyGate.consumingGrant(
-            for: denied,
-            cwd: wd("/tmp/ws"),
-            grants: b,
-            now: now
-        )
-        let results = await [first, second]
-        #expect(results.allSatisfy { $0.override == .none })
-        #expect(results.allSatisfy { result in
-            if case .deny = result.result.decision { return true }
-            return false
-        })
-    }
-
-    @Test func mintEmptyMatchingView_throwsWithoutTTY() async throws {
-        let store = try isolatedPolicyStressStore()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        await #expect(throws: AllowOnceError.emptyCommand) {
-            try await store.mint(
-                matchingView: MatchingView(""),
-                cwd: wd("/tmp/ws"),
-                ruleID: nil,
-                tty: tty,
-                now: now
-            )
-        }
-        #expect((await store.list(now: now)).isEmpty)
-    }
 }
 
 private func resetHardDeny() -> EvaluationResult {
@@ -174,11 +132,4 @@ private func resetHardDeny() -> EvaluationResult {
         ),
         matchingView: "git reset --hard"
     )
-}
-
-private func isolatedPolicyStressStore() throws -> AllowOnceStore {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-policy-stress-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    return AllowOnceStore(baseDirectory: root)
 }

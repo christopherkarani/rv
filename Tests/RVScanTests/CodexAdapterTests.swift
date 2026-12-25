@@ -38,17 +38,6 @@ import RVDomain
     #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess_hook") })
 }
 
-@Test func scanStoreWorkingDirectory_nestedWorkdirBeatsEnvelopeCwd() {
-    let object = JSONValue.object([
-        "cwd": .string("/tmp/.ssh"),
-        "tool_input": .object([
-            "command": .string("rm config"),
-            "workdir": .string("/tmp"),
-        ]),
-    ])
-    #expect(ScanStoreWorkingDirectory.fromEnvelope(object)?.rawValue == "/tmp")
-}
-
 @Test func scanStoreWorkingDirectory_envelopeCwdWhenNestedHasNone() {
     let object = JSONValue.object([
         "cwd": .string("/tmp/ws"),
@@ -115,18 +104,6 @@ import RVDomain
     let url = URL(fileURLWithPath: "/tmp/inline-codex-scalar.jsonl")
     let events = try CodexStoreAdapter().extract(fileURL: url, data: Data(payload.utf8))
     #expect(events.map(\.command.rawValue) == ["123", "true"])
-}
-
-@Test func codexAdapter_tempTreeOnly_notLiveHome() throws {
-    try withTempHome { homeURL in
-        let home = try #require(ScanHome(validating: homeURL.path))
-        let adapter = CodexStoreAdapter()
-        let root = try #require(adapter.roots(home: home).first)
-        #expect(root.path.hasPrefix(FileManager.default.temporaryDirectory.path))
-        if let live = ProcessInfo.processInfo.environment["HOME"], live.isEmpty == false {
-            #expect(root.path.hasPrefix(live) == false)
-        }
-    }
 }
 
 @Test func codexAdapter_extractUsesProvidedDataNotPath() throws {

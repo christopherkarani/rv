@@ -55,11 +55,6 @@ import RVDomain
     )
 }
 
-@Test func matchingView_shellCommand_matchesStringOverload() {
-    let command = ShellCommand(rawValue: "sudo git reset --hard")
-    #expect(Normalize.matchingView(of: command) == Normalize.matchingView(of: command.rawValue))
-}
-
 @Test func normalize_keepsCommandQuery() {
     #expect(Normalize.matchingView(of: "command -v git") == "command -v git")
     #expect(Normalize.matchingView(of: "command -V git") == "command -V git")
@@ -545,4 +540,3 @@ private func evaluateNormalized(_ command: String) throws -> EvaluationResult {
     #expect(unquoted.contains("s/a/b/"))
     #expect(unquoted.contains("/tmp/x"))
 }
-

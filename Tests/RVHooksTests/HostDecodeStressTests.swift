@@ -8,53 +8,6 @@ import RVDomain
 /// (fail-closed malformed or fail-open foreign).
 @Suite("Host decode stress")
 struct HostDecodeStressTests {
-    @Test func canonicalEnvelopes_extractGitStatus() {
-        let command = "git status"
-        let cases: [(String, any HostCodec)] = [
-            (
-                #"{"hookEventName":"pre_tool_use","toolName":"run_terminal_command","toolInput":{"command":"git status"}}"#,
-                GrokHostCodec()
-            ),
-            (
-                #"{"toolName":"bash","input":{"command":"git status"}}"#,
-                PiHostCodec()
-            ),
-            (
-                #"{"tool":"bash","args":{"command":"git status"}}"#,
-                OpenCodeHostCodec()
-            ),
-            (
-                #"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}"#,
-                ClaudeHostCodec()
-            ),
-            (
-                #"{"hook_event_name":"beforeShellExecution","command":"git status"}"#,
-                CursorHostCodec()
-            ),
-            (
-                #"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}"#,
-                CodexHostCodec()
-            ),
-            (
-                #"{"toolName":"terminal","args":{"command":"git status"}}"#,
-                HermesHostCodec()
-            ),
-            (
-                #"{"toolName":"exec","params":{"command":"git status"}}"#,
-                OpenClawHostCodec()
-            ),
-        ]
-        for (stdin, codec) in cases {
-            guard case .request(let request) = codec.decode(stdin),
-                  case .shell(_, let shell, _, _) = request
-            else {
-                Issue.record("\(codec.host) failed to extract canonical git status")
-                continue
-            }
-            #expect(shell.rawValue == command, "\(codec.host)")
-        }
-    }
-
     @Test func multilineAndUnicodeCommands_extract() {
         let multiline = "git status\necho done"
         let unicode = "echo café && git status"

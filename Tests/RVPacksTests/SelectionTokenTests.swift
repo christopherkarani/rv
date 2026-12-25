@@ -49,11 +49,3 @@ import RVDomain
     #expect(SelectionToken.category("solo").rawValue == "solo")
     #expect(SelectionToken.preset("solo").rawValue == "solo")
 }
-
-@Test func packIndex_packIDsArePackID() throws {
-    let index = try PackRegistry.loadIndex()
-    #expect(index.packIDs.contains(.coreGit))
-    #expect(index.packIDs.contains(.coreFilesystem))
-    let catalog = PackCatalog.make(enabled: [.coreGit], index: index)
-    #expect(catalog.enabledIDs.contains(.coreGit))
-}

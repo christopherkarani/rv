@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVEgress
+import RVIsolationCore
 import RVPolicy
 import Synchronization
 
@@ -23,7 +24,7 @@ public final class SpendLine: Sendable {
     private let refresh: Double
     private let now: @Sendable () -> Double
     private let cache = Mutex<Cached?>(nil)
-    /// One Mac notification per day at 80% and one at the line.
+    /// One desktop notice per day at 80% and one at the line.
     private let notify: (@Sendable (String) -> Void)?
 
     public init(
@@ -45,7 +46,7 @@ public final class SpendLine: Sendable {
         return SpendLine(
             mirror: SpendMirror(home: home.path),
             budgetFile: SpendBudgetFile(configDirectory: RVPolicyPaths.configDirectory(home: home)),
-            notify: SpendNotice.post)
+            notify: { DesktopNotice.post($0) })
     }
 
     public func isSpent() -> Bool {

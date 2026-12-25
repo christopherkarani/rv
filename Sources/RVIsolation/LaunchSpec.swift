@@ -15,6 +15,9 @@ struct LaunchSpec: Sendable {
         case seatbelt(SealedSeatbeltProfile, limits: CageProcessLimits)
         /// A VM is sized by its own options and has no deadline.
         case microVM(MicroVMProfile)
+        /// The lighter box. rv sets `limits` before the helper starts, and
+        /// the watch keeps the deadline.
+        case agentCage(AgentCageProfile, limits: CageProcessLimits)
     }
 
     /// Where the launch was decided, and so what is checked again at spawn.
@@ -56,6 +59,8 @@ struct LaunchSpec: Sendable {
         case .microvm(let profile):
             guard timeoutSeconds == nil else { throw .backendMismatch }
             wall = .microVM(profile)
+        case .agentCage(let profile):
+            wall = .agentCage(profile, limits: limits.withRequestedTimeout(timeoutSeconds))
         case .landlock, .unsandboxed:
             throw .containedGuaranteesUnsupported
         }
@@ -71,6 +76,7 @@ struct LaunchSpec: Sendable {
         switch wall {
         case .seatbelt(let profile, _): profile.workspacePath
         case .microVM(let profile): profile.workspacePath
+        case .agentCage(let profile, _): profile.workspacePath
         }
     }
 
@@ -78,12 +84,13 @@ struct LaunchSpec: Sendable {
         switch wall {
         case .seatbelt: .seatbelt
         case .microVM: .microvm
+        case .agentCage: .landlock
         }
     }
 
     var microVMProfile: MicroVMProfile? {
         switch wall {
-        case .seatbelt: nil
+        case .seatbelt, .agentCage: nil
         case .microVM(let profile): profile
         }
     }
@@ -91,14 +98,14 @@ struct LaunchSpec: Sendable {
     var seatbeltProfile: SealedSeatbeltProfile? {
         switch wall {
         case .seatbelt(let profile, _): profile
-        case .microVM: nil
+        case .microVM, .agentCage: nil
         }
     }
 
     /// Caps for this runtime's leader, and for the one-shots it asks for.
     var limits: CageProcessLimits {
         switch wall {
-        case .seatbelt(_, let limits): limits
+        case .seatbelt(_, let limits), .agentCage(_, let limits): limits
         case .microVM: .standard
         }
     }
@@ -181,6 +188,6 @@ struct LaunchBindings: Sendable {
     let keychain: [(name: String, value: String)]
     /// Where this workspace's session keeps rv's files; nil in the usual place.
     var configuration: URL?
-    /// Runs in place of the VM helper; only a test names one.
+    /// Runs in place of the wall's helper; only a test names one.
     var helper: String?
 }

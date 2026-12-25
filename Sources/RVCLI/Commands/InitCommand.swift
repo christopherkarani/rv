@@ -238,16 +238,20 @@ enum InitRun {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    /// The suggested next command. `rv opencode` (the contained runtime that
-    /// uses this profile) is macOS-only, so Linux suggests the hook guard,
-    /// which works there.
-    static func nextLine(project: String, profileID: String) -> String {
-        #if os(macOS)
-        "next: rv opencode --workspace \(shellWord(project)) --resource-profile \(profileID) -- run '...'"
-        #else
-        "next: rv setup (guards your agents through their hooks; rv opencode, which uses this profile, "
-            + "runs only on macOS today)"
-        #endif
+    /// The suggested next command. Linux without boxes suggests the hook
+    /// guard, which works there; with them, OpenCode starts in the project.
+    static func nextLine(
+        project: String, profileID: String, host: BoxHost = .here, boxes: Bool = BoxRun.isOpen(.agents)
+    ) -> String {
+        switch host {
+        case .mac:
+            "next: rv opencode --workspace \(shellWord(project)) --resource-profile \(profileID) -- run '...'"
+        case .linux where boxes:
+            "next: cd \(shellWord(project)) && rv opencode --resource-profile \(profileID) -- run '...'"
+        case .linux:
+            "next: rv setup (guards your agents through their hooks; rv opencode, which uses this profile, "
+                + "runs only on macOS today)"
+        }
     }
 
     /// Quotes a word for the suggested next command when pasting it raw

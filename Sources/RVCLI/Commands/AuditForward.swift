@@ -349,7 +349,7 @@ struct FileLock {
 struct AuditForward: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "forward",
-        abstract: "Send new audit events to a SIEM endpoint (one pass; run it from cron or launchd).")
+        abstract: "Send new audit events to a SIEM endpoint (one pass; --install runs it every 5 minutes).")
 
     @Option(help: "Endpoint URL. Default: audit.forward in the organization policy.") var to: String?
     @Option(name: .customLong("header"), help: "NAME=VALUE request header (repeatable); VALUE may use ${secret:NAME}.")
@@ -357,7 +357,7 @@ struct AuditForward: AsyncParsableCommand {
     @Option(help: "Payload: ocsf or rv.") var format: AuditForwardRun.Format = .ocsf
     @Option(help: "Events per POST (1-5000).") var batchSize = 500
     @Flag(help: "Start from the current end of the audit trail instead of sending history.") var fromNow = false
-    @Flag(help: "Write a user LaunchAgent that runs this forward every 5 minutes, and print a LaunchDaemon template.")
+    @Flag(help: "Run this forward every 5 minutes: a LaunchAgent on macOS (with a LaunchDaemon template for root), a systemd user timer on Linux.")
     var install = false
 
     /// These options again, for the scheduled run.
@@ -405,13 +405,15 @@ struct AuditForward: AsyncParsableCommand {
             }
             return
             #else
-            if let header = AuditForwardInstall.plaintextHeader(plan.forwardArguments) {
-                try ctx.failError("header \(header) must use ${secret:NAME} in a scheduled command")
+            switch AuditForwardInstall.installTimer(plan, systemctl: ProcessSystemctl()) {
+            case .failure(let failure): try ctx.failError("\(failure.message)")
+            case .success(.installed(let lingers)): ctx.writeStdout(AuditForwardInstall.timerText(plan, lingers: lingers))
+            case .success(.noUserManager):
+                try ctx.failError(
+                    "no systemd user manager answers here, so --install cannot schedule this",
+                    label: "Add this line with `crontab -e` instead:", commands: [AuditForwardInstall.cronLine(plan)])
             }
-            let cronLine = AuditForwardInstall.cronHint(plan).split(separator: "\n").last.map(String.init) ?? ""
-            try ctx.failError(
-                "launchd is macOS only, so --install cannot schedule this here",
-                label: "Add this line with `crontab -e` instead:", commands: [cronLine])
+            return
             #endif
         }
         if fromNow {

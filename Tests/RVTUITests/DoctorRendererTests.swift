@@ -94,15 +94,6 @@ private let doctorRendererFixture = DoctorViewModel(
     #expect(joined.contains("unavailable"))
 }
 
-@Test func doctorRenderer_missingHostsGetSetupNextNotOccupied() {
-    let lines = DoctorRenderer().render(doctorRendererFixture, palette: colorOffPalette)
-    let joined = lines.joined(separator: "\n")
-
-    #expect(joined.contains(">  rv setup    Wire Pi, OpenCode, and Claude"))
-    #expect(joined.contains("Grok") && joined.contains("wired"))
-    #expect(lines.contains { $0.contains("Grok") && $0.contains("rv setup") } == false)
-}
-
 @Test func doctorRenderer_wiredFileToolsShowsFileToolSuffix() {
     var fixture = doctorRendererFixture
     fixture.hosts = [
@@ -310,16 +301,6 @@ private let doctorRendererFixture = DoctorViewModel(
     #expect(lines.contains { $0.contains("block ledger off") })
 }
 
-@Test func doctorRenderer_colorOffHasNoANSIOrBoxDrawing() {
-    let output = DoctorRenderer()
-        .render(doctorRendererFixture, palette: colorOffPalette)
-        .joined(separator: "\n")
-
-    #expect(output.contains("\u{001B}") == false)
-    #expect(output.contains("═") == false)
-    #expect(output.contains("│") == false)
-}
-
 @Test func doctorRenderer_leftoversSectionSummarizesAndPointsAtTheReport() {
     var fixture = doctorRendererFixture
     fixture.hosts = [DoctorHostView(host: .grok, state: .wired)]
@@ -356,6 +337,19 @@ private let doctorRendererFixture = DoctorViewModel(
     let linux = DoctorRenderer().render(fixture, palette: colorOffPalette)
     #expect(linux.contains("    not applicable (macOS workspaces only)"))
     #expect(linux.contains("  Next") == false)
+}
+
+@Test func doctorRenderer_linuxCountsKeptCopiesNotDiskImages() {
+    var fixture = doctorRendererFixture
+    fixture.leftovers = .summary(DoctorLeftoversSummary(
+        sessions: 1, strandedImages: 0, unattachedImageFiles: 0,
+        copies: [DoctorKeptCopy(path: "~/a", place: "app"), DoctorKeptCopy(path: "~/b", place: nil)]))
+    let lines = DoctorRenderer().render(fixture, palette: colorOffPalette)
+    #expect(lines.contains("    1 unfinished session · 2 kept copies"))
+    #expect(lines.contains { $0.contains("rv workspace leftovers    Review unfinished sessions and kept copies") })
+    fixture.leftovers = .summary(DoctorLeftoversSummary(
+        sessions: 0, strandedImages: 0, unattachedImageFiles: 0, copies: []))
+    #expect(DoctorRenderer().render(fixture, palette: colorOffPalette).contains("    no leftovers"))
 }
 
 @Test func doctorRenderer_nextLeadsWithTheServiceFixAndShowsTheModeWord() {

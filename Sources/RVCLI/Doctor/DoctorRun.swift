@@ -144,11 +144,27 @@ struct DoctorEnvironment {
     }
 
     #if os(Linux)
-    /// Which wall a box gets here (plan piece 8.11): the micro-VM, else the
-    /// agent cage, else none, in one line.
+    /// Which wall a box gets here (plan piece 8.11), in one line.
     static func liveBox() -> DoctorBoxView? {
-        let choice = LinuxWallChoice.choose(LinuxHostProbe.facts(.live()))
-        return DoctorBoxView(wall: choice.wallName, line: choice.doctorLine)
+        box(
+            LinuxHostProbe.facts(.live()), open: LinuxBoxSupport.isOpen(.box),
+            lighter: LinuxBoxSupport.isOpen(.cageFallback))
+    }
+
+    /// `open`: whether this rv opens boxes on Linux. `lighter`: whether it
+    /// has the lighter box, which nobody gets without a yes (`BoxLighter`).
+    static func box(_ facts: LinuxHostFacts, open: Bool, lighter: Bool) -> DoctorBoxView {
+        let choice = LinuxWallChoice.choose(facts)
+        guard open else {
+            return DoctorBoxView(
+                wall: choice.wallName, line: "rv box isn't on Linux yet · this machine: \(choice.doctorLine)")
+        }
+        guard let block = LinuxBoxBlock(facts) else { return DoctorBoxView(wall: choice.wallName, line: choice.doctorLine) }
+        if lighter, case .success = LinuxWallChoice.cage(facts) {
+            return DoctorBoxView(
+                wall: choice.wallName, line: "a lighter box, when you say yes to it · no full box: \(block.reason)")
+        }
+        return DoctorBoxView(wall: "none", line: "no box can start here: \(block.reason)")
     }
     #else
     static func liveBox() -> DoctorBoxView? { nil }
@@ -194,6 +210,31 @@ struct DoctorEnvironment {
         summary.runsKnown = probe.runsKnown()
         return .summary(summary)
     }
+    #else
+    static func liveLeftovers() -> DoctorLeftoversView {
+        guard LinuxBoxSupport.isOpen(.box) else { return .notApplicable }
+        return leftovers(
+            WorkspaceHosts.leftovers(), copies: WorkspaceCommandRun.unlandedCopies(),
+            runsKnown: WorkspaceHosts.lifecycleLogReadable(), home: CLIProcess.environment()["HOME"], now: Date())
+    }
+
+    /// As `rv workspace leftovers` lists them on Linux, where a box is no
+    /// disk image but a copy in rv's folder. A copy rv has not kept yet goes
+    /// with its run that never finished.
+    static func leftovers(
+        _ runs: [WorkspaceLeftover], copies: [ProjectCopyLeft], runsKnown: Bool, home: String?, now: Date
+    ) -> DoctorLeftoversView {
+        let projects = Set(runs.map(\.project))
+        let runs = unfinished(runs, home: home, now: now)
+        var summary = DoctorLeftoversSummary(
+            sessions: runs.count, strandedImages: 0, unattachedImageFiles: 0, unfinished: runs,
+            copies: copies.filter { $0.isKept || $0.project.map(projects.contains) != true }.map { copy in
+                DoctorKeptCopy(path: shown(copy.path, home: home), place: copy.project.map { BoxHelperFix.place($0, home: home) })
+            })
+        summary.runsKnown = runsKnown
+        return .summary(summary)
+    }
+    #endif
 
     /// Each run the lifecycle log never closed, by its folder: `ncba_demo`,
     /// `~/ncba_demo`, the day it last moved, and whether recovery is blocked.
@@ -202,35 +243,31 @@ struct DoctorEnvironment {
     ) -> [DoctorUnfinishedRun] {
         leftovers.map { leftover in
             let place = BoxHelperFix.place(leftover.project, home: home)
-            let inHome = place != DisplayedText.field(leftover.project) && place != "~"
             var blocked = false
             if case .blocked = leftover.attachment { blocked = true }
             return DoctorUnfinishedRun(
-                place: place, path: inHome ? "~/" + place : DisplayedText.field(leftover.project),
+                place: place, path: shown(leftover.project, home: home),
                 since: BoxHelperFix.day(leftover.recordedAt, now: now, calendar: calendar), blocked: blocked)
         }
     }
-    #else
-    static func liveLeftovers() -> DoctorLeftoversView {
-        .notApplicable
+
+    /// `path` as a command takes it: `~/ncba_demo`.
+    private static func shown(_ path: String, home: String?) -> String {
+        let place = BoxHelperFix.place(path, home: home)
+        let inHome = place != DisplayedText.field(path) && place != "~"
+        return inHome ? "~/" + place : DisplayedText.field(path)
     }
-    #endif
 
     /// Each parked folder as a command takes it (`~/.rv-saved-2E52…`),
     /// with the day it last changed when that is not today.
     static func parked(
         _ folders: [ParkedSavedFolder], home: String?, now: Date, calendar: Calendar = .current
     ) -> [DoctorParkedFolder] {
-        func shown(_ path: String) -> String {
-            let place = BoxHelperFix.place(path, home: home)
-            let inHome = place != DisplayedText.field(path) && place != "~"
-            return inHome ? "~/" + place : DisplayedText.field(path)
-        }
-        return folders.map { folder in
+        folders.map { folder in
             DoctorParkedFolder(
-                path: shown(folder.path),
+                path: shown(folder.path, home: home),
                 since: folder.modified.flatMap { BoxHelperFix.day($0, now: now, calendar: calendar) },
-                was: folder.original.map(shown),
+                was: folder.original.map { shown($0, home: home) },
                 putBack: folder.originalFree
                     ? folder.original.map { DoctorPutBack(saved: folder.path, original: $0) } : nil,
                 guessed: folder.guessed)

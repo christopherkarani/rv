@@ -1,9 +1,12 @@
-#if os(macOS)
-import Darwin
 import Foundation
 import RVDomain
 import RVIsolation
 import RVPolicy
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 extension BoxAgentFrontDoor {
     /// Item 4: a project whose box copy (after the skipped build folders)
@@ -33,4 +36,3 @@ extension BoxAgentFrontDoor {
         }
     }
 }
-#endif

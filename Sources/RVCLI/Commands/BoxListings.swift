@@ -29,21 +29,8 @@ extension BoxRun {
             let configDirectory = RVPolicyPaths.configDirectory(home: home)
             let roster = BoxSharedBox.roster(configDirectory: configDirectory, project: found.project)
             let seats = roster?.seats ?? []
-            let now = Date()
-            var running = BoxRunNotes(configDirectory: configDirectory).live(in: found.project).map {
-                BoxEndRender.Other(agent: $0.agent, place: $0.tty, seconds: now.timeIntervalSince($0.startedAt))
-            }
-            // Seats the notes don't name: stepped away, or started by an older rv.
-            var named = running.map(\.agent)
-            for seat in seats {
-                if seat.detached {
-                    running.append(.init(agent: seat.agent, place: "stepped away (Ctrl-] d)", seconds: nil))
-                } else if let index = named.firstIndex(of: seat.agent) {
-                    named.remove(at: index)
-                } else {
-                    running.append(.init(agent: seat.agent, place: nil, seconds: nil))
-                }
-            }
+            let running = running(
+                BoxRunNotes(configDirectory: configDirectory).live(in: found.project), seats: seats, now: Date())
             return BoxListing(
                 project: found.project, workspace: workspace, state: state, lastActive: found.recordedAt,
                 walls: BoxListRender.walls(for: workspace, runtimes: runtimes), agents: seats, running: running,
@@ -51,6 +38,27 @@ extension BoxRun {
                 restingSince: roster?.restingSince.map { Date(timeIntervalSince1970: $0) })
         }
         return withHolds(found, holds: BoxHelperProbe.vmHolds() ?? [], inUse: BoxVMMemory.inUse())
+    }
+
+    /// What runs in a box: who the notes name, and the seats they don't
+    /// (stepped away, or started by an older rv).
+    static func running(_ notes: [BoxRunNote], seats: [BoxSeatRoster.Seat], now: Date) -> [BoxEndRender.Other] {
+        var running = notes.map {
+            BoxEndRender.Other(agent: $0.agent, place: $0.tty, seconds: now.timeIntervalSince($0.startedAt))
+        }
+        // A note says `antigravity` where the seat says `agy`; a command that
+        // is no agent has its own name in one and none in the other.
+        var named = running.map { BoxAgentLogin(agentName: $0.agent) }
+        for seat in seats {
+            if seat.detached {
+                running.append(.init(agent: seat.agent, place: "stepped away (Ctrl-] d)", seconds: nil))
+            } else if let index = named.firstIndex(of: BoxAgentLogin(agentName: seat.agent)) {
+                named.remove(at: index)
+            } else {
+                running.append(.init(agent: seat.agent, place: nil, seconds: nil))
+            }
+        }
+        return running
     }
 
     /// Micro-VMs still on: their memory on their box's row, and a row of

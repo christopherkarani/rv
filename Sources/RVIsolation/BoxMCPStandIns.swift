@@ -133,7 +133,7 @@ enum CodexMCPTables {
     static func standIns(_ names: [String], endpoint: BoxMCPBridge.Endpoint) -> String {
         names.map { name in
             let arguments = BoxMCPBridge.standInArguments(name, endpoint).map(basicString).joined(separator: ", ")
-            return "# Set by rv for this box: \(name) runs on your Mac, reached through rv's MCP gateway.\n"
+            return "# Set by rv for this box: \(name) runs on your computer, reached through rv's MCP gateway.\n"
                 + "[mcp_servers.\(basicString(name))]\n"
                 + "command = \"python3\"\n"
                 + "args = [\(arguments)]\n"

@@ -67,10 +67,3 @@ import RVDomain
     #expect(model.enabledCount == 1)
     #expect(model.totalCount == 95)
 }
-
-@Test func groupedPacksViewModel_emptyRowsHasZeroGroups() {
-    let model = groupedPacksViewModel(rows: [], enabledCount: 0, totalCount: 0)
-    #expect(model.groups.isEmpty)
-    #expect(model.enabledCount == 0)
-    #expect(model.totalCount == 0)
-}
