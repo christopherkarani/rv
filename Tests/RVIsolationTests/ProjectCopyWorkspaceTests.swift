@@ -101,8 +101,8 @@ struct ProjectCopyWorkspaceTests {
         #expect(fixture.text("a") == "one")
     }
 
-    /// The host has no command to run on Linux yet.
-    @Test func theProductionDoorIsStillShut() throws {
+    /// Boxes on Linux are not open yet (`LinuxBoxSupport`).
+    @Test(.enabled(if: LinuxBoxSupport.isOpen(.workspaceRun) == false)) func theProductionDoorIsStillShut() throws {
         let fixture = try ProjectCopyFixture()
         let directory = try #require(WorkingDirectory(validating: fixture.project))
         guard case .failure(.apply(.containedGuaranteesUnsupported)) = WorkspaceSessionSupervisor.open(directory) else {

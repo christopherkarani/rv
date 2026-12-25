@@ -82,6 +82,11 @@ struct ProjectCopyTree: Equatable, Sendable {
     var entries: [String: ProjectFileStamp] = [:]
     /// Where each link points.
     var targets: [String: String] = [:]
+    /// Folders that never come home, so not in `entries`: builds, and other
+    /// checkouts of a repository. Those are entries too, without what they
+    /// hold.
+    var buildFolders: [String] = []
+    var otherCheckouts: [String] = []
 }
 
 /// What publishing does to the project, in the order it is done.
@@ -144,6 +149,15 @@ struct ProjectCopyPlanner {
     static func plan(
         baseline: [String: ProjectBaseline], box: ProjectCopyTree, facts: ProjectCopyFacts
     ) -> ProjectCopyPlanning {
+        guard let found = decide(baseline: baseline, box: box, facts: facts) else { return .stopped }
+        return found.refusals.isEmpty ? .steps(found.plan) : .refused(found.refusals)
+    }
+
+    /// Everything the box changed: what can land, and what can't, by name.
+    /// Nothing lands while anything can't. Nil when it was told to stop.
+    static func decide(
+        baseline: [String: ProjectBaseline], box: ProjectCopyTree, facts: ProjectCopyFacts
+    ) -> (plan: ProjectCopyPlan, refusals: [WorkspacePublishRejection])? {
         var planner = ProjectCopyPlanner(baseline: baseline, box: box, facts: facts)
         return planner.run()
     }
@@ -154,10 +168,10 @@ struct ProjectCopyPlanner {
         self.facts = facts
     }
 
-    private mutating func run() -> ProjectCopyPlanning {
+    private mutating func run() -> (plan: ProjectCopyPlan, refusals: [WorkspacePublishRejection])? {
         let links = WorkspaceLinkTable(box.targets)
         for (relative, now) in box.entries.sorted(by: { Self.shallower($0.key, $1.key) }) {
-            if facts.shouldStop() { return .stopped }
+            if facts.shouldStop() { return nil }
             let before = baseline[relative]
             if let before, Self.untouched(now, since: before.copy) { continue }
             if now.kind == .folder {
@@ -167,18 +181,15 @@ struct ProjectCopyPlanner {
             }
         }
         for (relative, before) in baseline where box.entries[relative] == nil {
-            if facts.shouldStop() { return .stopped }
+            if facts.shouldStop() { return nil }
             decideMissing(relative, before: before)
         }
         let gone = wholeFolders()
         refuseCaseTwins(gone)
-        if facts.shouldStop() { return .stopped }
-        guard refusals.isEmpty else {
-            return .refused(refusals.sorted { $0.key < $1.key }.map {
-                WorkspacePublishRejection(relative: $0.key, reason: $0.value)
-            })
-        }
-        return .steps(ordered(gone))
+        if facts.shouldStop() { return nil }
+        return (ordered(gone), refusals.sorted { $0.key < $1.key }.map {
+            WorkspacePublishRejection(relative: $0.key, reason: $0.value)
+        })
     }
 
     // MARK: One name

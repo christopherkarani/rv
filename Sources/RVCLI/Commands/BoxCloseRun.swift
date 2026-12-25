@@ -374,7 +374,7 @@ enum BoxCloseRun {
         // after 30 s: the boxes closed here queue for it instead.
         let landed = landing.withLock { _ in
             BoxEnd.land(
-                source: source, workspace: endpoint.workspace, boxRoot: endpoint.canonicalPath, client: client, agent: nil,
+                source: source, workspace: endpoint.workspace, client: client, agent: nil,
                 configDirectory: configDirectory, memoryMiB: memory, tokens: nil, askAtTerminal: false, animate: false)
         }
         switch landed.outcome {

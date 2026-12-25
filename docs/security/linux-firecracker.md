@@ -2,7 +2,8 @@
 
 On a Linux machine with KVM, a box is a Firecracker micro-VM. This page says
 how one boots and what has been proved. `rv-microvm`, the program rv will call,
-starts one. **`rv` itself does not yet**: `rv box` on Linux still refuses.
+starts one. **No released rv does yet**: `rv box` on Linux still refuses. See
+[the switch](#the-switch).
 
 ## How a box boots
 
@@ -214,6 +215,21 @@ is started by hand and never replaces a release. Until one is pinned, an image
 built here can be installed with `rv-microvm prepare --image <reference>
 --load <folder>`. Once it is pinned, `--load` takes only the same bytes.
 
+## The switch
+
+`LinuxBoxSupport` (RVDomain) lists the parts of `rv box` that work on Linux:
+opening a workspace, the box itself, its agents, landing, terminals, dev
+servers, and what rv does on a machine that can't run one. Every place that
+refuses a part asks it. The list is empty, and a part joins it when its proof
+runs in CI.
+
+To work on them, build with the switch on:
+
+    RV_LINUX_BOX=1 swift build
+
+That opens all of them, in a debug build only. A release build ignores it, and
+nothing opens a part once rv is built.
+
 ## The root image and mkfs.erofs
 
 `Scripts/build-erofs-utils.sh` builds a pinned mkfs.erofs 1.9.1. Ubuntu
@@ -250,8 +266,15 @@ another's at the same time, and gone for both once rv deletes it; a hostile
 box gets no further than that folder. Nobody has signed in to Claude for real
 in a box on Linux yet.
 
+`LinuxBoxLaunchTests` takes a box from the launch of its agent to its work in
+the project, with a script in the place of `rv-microvm`. `ProjectCopyReviewTests`
+checks that what the review shows is what lands, over random edits on both
+sides.
+
 Not proved:
 
+- **A box that `rv` itself opens.** The host, the launch and the landing are
+  tested without a VM, and the VM without them.
 - **arm64.** The parts are pinned, and the kernel and init boot under QEMU,
   but hosted arm64 runners have no KVM. Nothing has run under Firecracker on
   arm64.

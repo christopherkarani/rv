@@ -216,6 +216,8 @@ enum ProjectTree {
             case .failure(let error): throw error
             }
             leftOut += listing.leftOut.map { ProjectLeftOut(relative: prefix + $0.name, reason: $0.reason) }
+            tree.buildFolders += listing.buildFolders.map { prefix + $0 }
+            if listing.isOtherCheckout { tree.otherCheckouts.append(String(prefix.dropLast())) }
             for entry in listing.entries {
                 if blockingWorkIsCancelled() { throw .cancelled }
                 let relative = prefix + entry.name

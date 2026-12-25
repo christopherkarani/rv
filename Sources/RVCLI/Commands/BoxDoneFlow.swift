@@ -112,7 +112,7 @@ enum BoxDoneFlow {
         }
         // Your side as the review left it. Publish writes the box over the
         // saved tree, so an edit you make there from now on must stop it.
-        guard let yoursBefore = savedState(machine) else { return .failed }
+        guard let yoursBefore = read(machine.source.state(), machine) else { return .failed }
         if stopsForRunning(machine) { return .keptInBox }
         guard machine.source.rootsMatch(boxRoot: machine.boxRoot) else {
             machine.write(BoxDoneRender.notTheBox(machine.source.project))
@@ -138,20 +138,19 @@ enum BoxDoneFlow {
             machine.write(BoxDoneRender.startedBeforeClose(running, trash: trash))
             return .keptInBox
         }
-        if let snapshot = machine.source.snapshot {
-            switch BoxHomecomingScan.replaced(savedRoot: machine.source.savedRoot, snapshot: snapshot) {
-            case .success(let names) where names.isEmpty:
-                break
-            case .success(let names):
-                machine.write(BoxDoneRender.replaced(names) + BoxEndRender.setAside(trash))
-                return .keptInBox
-            case .failure:
-                machine.write(BoxEndRender.unreadable(machine.source.savedRoot, trash: trash))
-                return .failed
-            }
+        switch machine.source.replaced() {
+        case .success(let names) where names.isEmpty:
+            break
+        case .success(let names):
+            machine.write(BoxDoneRender.replaced(names) + BoxEndRender.setAside(trash))
+            return .keptInBox
+        case .failure:
+            machine.write(BoxEndRender.unreadable(machine.source.savedRoot, trash: trash))
+            return .failed
         }
-        guard let yoursNow = savedState(machine, trash: trash) else { return .failed }
-        let edited = yoursNow.changed(since: yoursBefore)
+        guard let edited = read(
+            machine.source.edited(since: yoursBefore, boxRoot: machine.boxRoot), machine, trash: trash)
+        else { return .failed }
         if edited.isEmpty == false {
             machine.write(BoxDoneRender.editedWhileApplying(edited, trash: trash))
             return .keptInBox
@@ -168,26 +167,17 @@ enum BoxDoneFlow {
     /// The review as the two trees stand now; nil (and said) when they
     /// can't be read.
     private static func scan(_ machine: BoxDoneMachine) -> BoxReview? {
-        switch BoxHomecomingScan.review(
-            savedRoot: machine.source.savedRoot, boxRoot: machine.boxRoot,
-            startedAt: machine.source.startedAt, snapshot: machine.source.snapshot)
-        {
-        case .failure(.unreadable(let path)):
-            machine.write(BoxDoneRender.unreadable(path))
-            return nil
-        case .failure(.tooLarge):
-            machine.write(BoxDoneRender.tooLarge)
-            return nil
-        case .success(let review):
-            return review
-        }
+        read(machine.source.review(boxRoot: machine.boxRoot), machine)
     }
 
-    /// `trash` holds what was already set aside, when something was.
-    private static func savedState(_ machine: BoxDoneMachine, trash: BoxTrashEntry? = nil) -> BoxTreeState? {
-        switch BoxHomecomingScan.state(machine.source.savedRoot) {
-        case .success(let state):
-            return state
+    /// Nil, and said, when the trees can't be read. `trash` holds what was
+    /// already set aside, when something was.
+    private static func read<Value>(
+        _ found: Result<Value, BoxHomecomingSource.Failure>, _ machine: BoxDoneMachine, trash: BoxTrashEntry? = nil
+    ) -> Value? {
+        switch found {
+        case .success(let value):
+            return value
         case .failure(.unreadable(let path)):
             machine.write(BoxEndRender.unreadable(path, trash: trash))
             return nil

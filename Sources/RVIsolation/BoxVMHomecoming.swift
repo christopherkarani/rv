@@ -364,6 +364,9 @@ enum BoxVMHomecoming {
     /// box volume it copies is the baseline, replacing any older one.
     static func recordFirstCopy(layout: BoxProjectVMLayout, boxRoot: String) {
         guard let baseline = stamps(of: boxRoot),
+            // A project's first box: nothing has made its VM's folder yet.
+            (try? FileManager.default.createDirectory(
+                atPath: layout.directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil,
             ensurePrivateFolder(layout.homecoming)
         else { return }
         _ = writeBaseline(baseline, to: layout.homecomingBaseline)

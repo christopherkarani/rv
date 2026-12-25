@@ -173,12 +173,15 @@ public enum BoxRunOnMac {
     /// `review` with every held change as an item of its own (a git hook
     /// out of the `.git/` item, so dropping it keeps your commits), and the
     /// holds. Only changes that land something are held: a removal is not.
-    static func separate(_ review: BoxReview, savedRoot: String, boxRoot: String) -> (review: BoxReview, holds: [Hold]) {
+    static func separate(
+        _ review: BoxReview, source: BoxHomecomingSource, boxRoot: String
+    ) -> (review: BoxReview, holds: [Hold]) {
+        let savedRoot = source.savedRoot
         func text(_ root: String, _ relative: String) -> String? {
             BoxFileRead.contents(root + "/" + relative, limit: 1 << 20).map { String(decoding: $0, as: UTF8.self) }
         }
         let runs = text(savedRoot, ".git/config").map {
-            Self.runs(gitConfig: $0, project: boxRoot, home: UserRecord(uid: getuid())?.home, read: { text(savedRoot, $0) })
+            Self.runs(gitConfig: $0, project: source.project, home: UserRecord(uid: getuid())?.home, read: { text(savedRoot, $0) })
         } ?? []
         var items: [BoxReviewItem] = []
         var holds: [Hold] = []
