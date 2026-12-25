@@ -340,6 +340,36 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+      # On a shard, not in `c hook sanitizers`: that check does not block a merge.
+      - name: C hook units
+        if: ${{ !cancelled() && (matrix.shard == 'isolation' || matrix.shard == 'all') }}
+        run: Sources/rv-c/tests/run.sh
+
+      # The longer real-binary proofs (VERIFY.md), on the shard with the most
+      # time to spare. Six real agents against the rv built here, with a stand-in
+      # for the model (AGENT-01), then rv undo, rv doctor and the audit export.
+      # OpenClaw needs Node 24. Before the SDK's Python 3.10 replaces python3.
+      - uses: actions/setup-node@v4
+        if: ${{ !cancelled() && (matrix.shard == 'isolation' || matrix.shard == 'all') }}
+        with:
+          node-version: "24"
+
+      - name: Install the real agents
+        if: ${{ !cancelled() && (matrix.shard == 'isolation' || matrix.shard == 'all') }}
+        run: python3 Scripts/real-agents-proof.py install
+
+      - name: Proofs (AGENT-01, UNDO-01, DOCTOR-02, DOCTOR-05, AUDIT-01)
+        if: ${{ !cancelled() && (matrix.shard == 'isolation' || matrix.shard == 'all') }}
+        run: python3 Scripts/verify.py run AGENT-01 UNDO-01 DOCTOR-02 DOCTOR-05 AUDIT-01 --bin .build/debug --out "$RUNNER_TEMP/verify-agents" --summary "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && (matrix.shard == 'isolation' || matrix.shard == 'all') }}
+        with:
+          name: proofs-linux-agents-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verify-agents
+          if-no-files-found: ignore
+          retention-days: 30
+
       # Live SDK integration against the debug rvd built above (Python floor).
       - uses: actions/setup-python@v5
         if: ${{ matrix.shard == 'cli' || matrix.shard == 'all' }}
@@ -532,41 +562,11 @@ jobs:
           Scripts/ci-apt.sh patchelf
           sudo env "PATH=$PATH" RV_E2E_PROOFS=1 Scripts/linux-custodian-e2e.sh
 
-      # Real-binary proofs that take longer than the few seconds the
-      # `swift test` job can spare (VERIFY.md): this job ends minutes before
-      # that one. Six real agents against the rv built here, with a stand-in
-      # for the model (AGENT-01), then rv undo, rv doctor and the audit export.
-      # OpenClaw needs Node 24.
-      - uses: actions/setup-node@v4
-        if: ${{ !cancelled() }}
-        with:
-          node-version: "24"
-
-      - name: Install the real agents
-        if: ${{ !cancelled() }}
-        run: python3 Scripts/real-agents-proof.py install
-
-      - name: Proofs (AGENT-01, UNDO-01, DOCTOR-02, DOCTOR-05, AUDIT-01)
-        if: ${{ !cancelled() }}
-        run: python3 Scripts/verify.py run AGENT-01 UNDO-01 DOCTOR-02 DOCTOR-05 AUDIT-01 --bin .build/debug --out "$RUNNER_TEMP/verify" --summary "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: proofs-linux-agents-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/verify
-          if-no-files-found: ignore
-          retention-days: 30
-
-      - name: C hook units
-        if: ${{ !cancelled() }}
-        run: Sources/rv-c/tests/run.sh
-
       # check-no-test-owner-presence.sh must catch what it guards against: a
       # debug rvd built with RV_TEST_OWNER_PRESENCE=1, in a scratch path of
       # its own so it never replaces the binaries above. Only rvd: the markers
-      # are in RVService, which rvd links. In this job because it ends minutes
-      # before `swift test`, which runs the guard on the normal binaries.
+      # are in RVService, which rvd links. In this job because its cache keeps
+      # that build; `swift test` runs the guard on the normal binaries.
       - name: Guard refuses a test-owner-presence rvd
         if: ${{ !cancelled() }}
         run: |
