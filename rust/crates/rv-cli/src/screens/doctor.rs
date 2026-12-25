@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use rv_box::Readiness;
 use rv_core::paths::COMMAND_NAME;
@@ -20,17 +21,36 @@ struct Issue {
     then: String,
 }
 
+/// So many agents are named with how fast each one answers. More are, too,
+/// when a pipe reads it.
+const NAMED: usize = 3;
+
 /// What was found.
 #[derive(Default)]
 struct Found {
     issues: Vec<Issue>,
     /// What works, in a word or two each.
     working: Vec<String>,
+    /// The agents whose hook answered, and how fast.
+    answering: Vec<(String, Duration)>,
     /// `rv setup` can repair it.
     setup_helps: bool,
 }
 
 impl Found {
+    fn working(&self) -> Vec<String> {
+        let each = |(name, took): &(String, Duration)| format!("{name} (answers in {took:.0?})");
+        let mut all: Vec<String> = self.answering.iter().map(each).collect();
+        let slowest = self.answering.iter().map(|(_, took)| *took).max();
+        if let Some(slowest) = slowest.filter(|_| all.len() > NAMED)
+            && look::wrapped(&all.join(" · "), 2).len() > 1
+        {
+            all = vec![format!("{} agents (each answers within {slowest:.0?})", all.len())];
+        }
+        all.extend(self.working.iter().cloned());
+        all
+    }
+
     fn works(&mut self, what: impl Into<String>) {
         self.working.push(what.into());
     }
@@ -97,7 +117,8 @@ fn report(found: &Found) -> ExitCode {
     // What failed comes first.
     let (failed, looks): (Vec<&Issue>, Vec<&Issue>) =
         found.issues.iter().partition(|issue| issue.failed);
-    let checks = format!("{} checks", found.working.len() + found.issues.len());
+    let checks =
+        format!("{} checks", found.answering.len() + found.working.len() + found.issues.len());
     match (failed.len(), looks.len()) {
         (0, 0) => look::success("Everything works", &checks),
         (0, 1) => look::result(Mark::Partly, "One thing needs you", &checks),
@@ -115,9 +136,10 @@ fn report(found: &Found) -> ExitCode {
         let tone = if issue.failed { Tone::Red } else { Tone::Amber };
         look::bar(tone, &issue.what, "", &look::plain(&issue.then));
     }
-    if !found.working.is_empty() {
+    let working = found.working();
+    if !working.is_empty() {
         look::blank();
-        look::detail(&format!("Working: {}", found.working.join(" · ")));
+        look::detail(&format!("Working: {}", working.join(" · ")));
     }
     if found.setup_helps {
         look::next("Repair the agents", "rv setup");
@@ -197,7 +219,7 @@ fn check(host: Host, paths: &Paths, stage: &Stage, found: &mut Found) -> bool {
             (Ok(_), Wired::Waiting(what)) => {
                 found.look(format!("{name} waits for your yes"), &waits(host, &what));
             }
-            (Ok(took), _) => found.works(format!("{name} (answers in {took:.0?})")),
+            (Ok(took), _) => found.answering.push((name.to_owned(), took)),
         },
     }
     if let Some((what, then)) = too_old(host, paths) {

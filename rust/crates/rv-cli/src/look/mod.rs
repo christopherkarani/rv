@@ -414,6 +414,21 @@ pub(crate) fn and(parts: &[String]) -> String {
     }
 }
 
+/// `Claude, Pi and Grok`, or `9 agents` when their names do not fit in a line
+/// after `before` columns.
+pub(crate) fn agents(names: &[String], before: usize) -> String {
+    either(and(names), names.len(), before)
+}
+
+/// The same with dots: `Claude · Pi · Grok`.
+pub(crate) fn agents_apart(names: &[String], before: usize) -> String {
+    either(names.join(" · "), names.len(), before)
+}
+
+fn either(names: String, many: usize, before: usize) -> String {
+    if wrapped(&names, before).len() > 1 { count(many, "agent", "agents") } else { names }
+}
+
 /// With a capital, to stand alone.
 pub(crate) fn sentence(text: &str) -> String {
     let mut letters = text.chars();

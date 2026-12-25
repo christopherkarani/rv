@@ -204,7 +204,8 @@ impl Guard {
         if self.has_here {
             who.push(format!("{} in this folder only", agent(Host::Claude)));
         }
-        let who = if who.is_empty() { "no agent yet".to_owned() } else { who.join(" · ") };
+        let who =
+            if who.is_empty() { "no agent yet".to_owned() } else { look::agents_apart(&who, 12) };
         let mut not = Vec::new();
         if !self.open.is_empty() {
             not.push(format!("not {}", look::and(&self.open)));
@@ -212,9 +213,17 @@ impl Guard {
         if !self.off.is_empty() {
             not.push(format!("not {} in this folder", look::and(&self.off)));
         }
-        let open =
-            if not.is_empty() { String::new() } else { format!("  {}", grey(&not.join(" · "))) };
-        look::fact("Guarding", &format!("{who}{open}"));
+        let not = not.join(" · ");
+        if not.is_empty() {
+            look::fact("Guarding", &who);
+        } else if look::wrapped(&format!("{who}  {not}"), 12).len() > 1 {
+            look::fact("Guarding", &who);
+            for part in look::wrapped(&not, 12) {
+                look::fact("", &grey(&part));
+            }
+        } else {
+            look::fact("Guarding", &format!("{who}  {}", grey(&not)));
+        }
     }
 }
 

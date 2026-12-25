@@ -67,7 +67,10 @@ fn setup_wires_what_is_there_and_doctor_proves_it() {
     let (code, text) = rv.rv(&["setup"]);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(text.matches("asks rv first").count(), 9, "{text}");
-    assert!(text.contains("◐ Codex     open Codex, type /hooks and say yes to rv"), "{text}");
+    assert!(text.contains("◐ Codex       open Codex, type /hooks and say yes to rv"), "{text}");
+    // The longest name makes the column.
+    assert!(text.contains("✓ Antigravity asks rv first"), "{text}");
+    assert!(text.contains("✓ Test stop   a pretend"), "{text}");
     assert!(text.contains("\n✓ rv is guarding Claude, Cursor, "), "{text}");
     let (code, text) = rv.rv(&["doctor"]);
     assert_eq!(code, Some(0), "{text}");
