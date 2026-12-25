@@ -244,6 +244,49 @@ struct GatedEffectTests {
         #expect(ledgerRows(home).isEmpty)
     }
 
+    /// Parity with the inline writes: an enforced apply checks the hook
+    /// deadline even when it allows, so a late allow trips it and the hook
+    /// door answers with the timeout deny.
+    @Test("enforce: a late allowed apply still trips the hook deadline")
+    func lateAllowedApplyTripsDeadline() async throws {
+        let home = try guardHome(mode: nil)
+        defer { remove(home) }
+        let repo = try effectRepo(in: home, named: "repo", dropping: [])
+        let cwd = try #require(WorkingDirectory(validating: repo.path))
+        let door = GatedEvaluate(EvaluateSession(), judge: EffectFixedJudge(run: .unavailable("test")))
+        let inputs = EvaluationInputs(
+            guardMode: .enforce,
+            judge: JudgeSelection(engine: .ft, bundle: Self.fakeBundle, shadow: false),
+            store: .gather(home: home, cwd: cwd)
+        )
+        let stale = HookDeadline(receivedAt: .now - .seconds(30))
+        let result = await HookDeadline.$current.withValue(stale) {
+            await door.gated(
+                .apply, Self.request(ShellCommand(rawValue: "ls")), cwd: cwd, home: home, grants: EphemeralAllowOnceTable(),
+                now: Self.now, allowlist: { .empty }, host: .hook(.claude), tool: .bash, inputs: inputs
+            )
+        }
+        // Late, the check is dropped (`HookCutoff`): indeterminate, never allow.
+        #expect(result == HookCutoff.result)
+        #expect(stale.hasTripped)
+    }
+
+    /// As for a deny: past the hook deadline an indeterminate refusal asks
+    /// for no denial row (`HookDoor` answers with the timeout deny).
+    @Test("enforce: a late indeterminate apply asks for no denial row")
+    func lateIndeterminateApplyEmitsNoDenialRow() async throws {
+        let stale = HookDeadline(receivedAt: .now - .seconds(30))
+        let decided = await HookDeadline.$current.withValue(stale) {
+            await Self.decide(.apply, ShellCommand(rawValue: "rv host mode claude off"), mode: .enforce)
+        }
+        guard case .indeterminate = decided.result.decision else {
+            Issue.record("rv administration from the agent must be indeterminate, got \(decided.result.decision)")
+            return
+        }
+        #expect(!decided.effects.contains { if case .denialRow = $0 { true } else { false } })
+        #expect(stale.hasTripped)
+    }
+
     @Test("observe: every shell door asks for one would-be judge row; apply adds an observed denial row", arguments: [
         EvaluationIntent.peek, .apply,
     ])

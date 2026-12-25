@@ -26,6 +26,19 @@ extension DiskImageCancelBudget {
         wholeSequenceWallTime(reap: reap, sessionWait: sessionWait) < returnBound
     }
 
+    /// Wall time when `copySeconds` is clipped to `copyBudget` and detach
+    /// then uses the reserved remainder. A copy longer than the clock does
+    /// not push the return to `returnBound`.
+    fileprivate static func cancelReturnWithClippedCopy(
+        copySeconds: TimeInterval,
+        timeLeft: TimeInterval
+    ) -> TimeInterval {
+        let budget = copyBudget(timeLeft: timeLeft) ?? 0
+        let ran = min(max(0, copySeconds), budget)
+        let afterCopy = max(0, timeLeft - ran)
+        return ran + min(detachCap, afterCopy)
+    }
+
     /// Detach still has a positive slice after a copy that used `budget`.
     fileprivate static func detachStillFits(afterCopy budget: TimeInterval, timeLeft: TimeInterval) -> Bool {
         let after = max(0, timeLeft) - max(0, budget)
@@ -1081,6 +1094,51 @@ struct DiskImageCancellationTests {
         #expect(DiskImageCancelBudget.detachCap == 5)
     }
 
+    /// The backup lives on `temporaryDirectory`. The saved inode does not.
+    /// `rename` across those volumes is `EXDEV`. A short restore must not
+    /// leave the truncated file where the saved tree is.
+    @Test func shortRestoreAcrossDevicesDoesNotLeaveTheTruncatedInode() throws {
+        let temporary = FileManager.default.temporaryDirectory
+        let (other, cleanup) = try crossDeviceRestoreDirectory(beside: temporary)
+        defer { cleanup() }
+        #expect(diskImageSameDevice(temporary.path, other.path) == false)
+        let originalURL = other.appendingPathComponent(".rv-saved-token")
+        let sourceURL = other.appendingPathComponent("volume")
+        let originalBytes = Data(repeating: 0x41, count: 200_000)
+        let sourceBytes = Data(repeating: 0x42, count: 64)
+        try originalBytes.write(to: originalURL)
+        try sourceBytes.write(to: sourceURL)
+        let original = try FileHandle(forUpdating: originalURL)
+        let source = try FileHandle(forReadingFrom: sourceURL)
+        defer {
+            try? original.close()
+            try? source.close()
+        }
+        let outcome = replaceOriginalOnlyAfterStagedCopy(
+            source: source.fileDescriptor,
+            original: original.fileDescriptor,
+            originalPath: originalURL.path,
+            mayContinue: { point in
+                if point == .xattr { return true }
+                let size = descriptorSize(original.fileDescriptor) ?? -1
+                return size != 0
+            },
+            copyXattr: { _, _ in true }
+        )
+        #expect(outcome.reachedTruncate)
+        #expect(outcome.committed == false)
+        #expect(outcome.mayRenameOntoWorkspace == false)
+        if FileManager.default.fileExists(atPath: originalURL.path) {
+            #expect(try Data(contentsOf: originalURL) == originalBytes)
+        } else {
+            #expect(FileManager.default.fileExists(atPath: originalURL.path) == false)
+        }
+        let leftover = (try? Data(contentsOf: originalURL)) ?? Data([0])
+        #expect(leftover.isEmpty == false)
+        #expect(DiskImageCancelBudget.returnBound == 8)
+        #expect(DiskImageCancelBudget.detachCap == 5)
+    }
+
     /// A clock stop at `ftruncate` is not a finished failure: the parked
     /// worker can still truncate. The tri-state result must say so (nil),
     /// and a finished truncate still reports true.
@@ -1827,5 +1885,99 @@ private func namedForkByteCount(_ path: String) -> Int {
     if fd < 0 { return 0 }
     defer { close(fd) }
     return Int(descriptorSize(fd) ?? 0)
+}
+#endif
+
+/// A directory on a different device from `base`. macOS attaches a small
+/// disk image, because that runner cannot write `/dev/shm`. Linux uses a
+/// writable mount that is already a different device, and only then the
+/// tmpfs at `/dev/shm`.
+private func crossDeviceRestoreDirectory(beside base: URL) throws -> (URL, () -> Void) {
+    #if canImport(Darwin)
+    return try attachedCrossDeviceVolume(beside: base)
+    #else
+    if let found = writableMountDifferentDevice(from: base) {
+        return found
+    }
+    let shm = URL(fileURLWithPath: "/dev/shm", isDirectory: true)
+        .appendingPathComponent("rv-restore-exdev-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: shm, withIntermediateDirectories: true)
+    return (shm, { try? FileManager.default.removeItem(at: shm) })
+    #endif
+}
+
+private func deviceNumber(_ path: String) -> UInt64? {
+    var status = stat()
+    guard path.withCString({ stat($0, &status) }) == 0 else { return nil }
+    return UInt64(status.st_dev)
+}
+
+#if canImport(Darwin)
+private func attachedCrossDeviceVolume(beside base: URL) throws -> (URL, () -> Void) {
+    let root = base.appendingPathComponent("rv-exdev-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let image = root.appendingPathComponent("volume.dmg")
+    let mount = root.appendingPathComponent("mnt")
+    try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+    let created = commandStatus([
+        "/usr/bin/hdiutil", "create", "-size", "8m", "-fs", "HFS+",
+        "-volname", "rvexdev", "-type", "UDIF", "-quiet", image.path,
+    ])
+    guard created == 0 else {
+        try? FileManager.default.removeItem(at: root)
+        throw CocoaError(.fileWriteUnknown)
+    }
+    let attached = commandStatus([
+        "/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", mount.path, "-quiet", image.path,
+    ])
+    guard attached == 0 else {
+        try? FileManager.default.removeItem(at: root)
+        throw CocoaError(.fileWriteUnknown)
+    }
+    return (mount, {
+        _ = commandStatus(["/usr/bin/hdiutil", "detach", "-force", "-quiet", mount.path])
+        try? FileManager.default.removeItem(at: root)
+    })
+}
+
+private func commandStatus(_ arguments: [String]) -> Int32 {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: arguments[0])
+    process.arguments = Array(arguments.dropFirst())
+    let sink = Pipe()
+    process.standardOutput = sink
+    process.standardError = sink
+    do {
+        try process.run()
+    } catch {
+        return 1
+    }
+    process.waitUntilExit()
+    return process.terminationStatus
+}
+#else
+private func writableMountDifferentDevice(from base: URL) -> (URL, () -> Void)? {
+    guard let baseDevice = deviceNumber(base.path) else { return nil }
+    guard let text = try? String(contentsOfFile: "/proc/mounts", encoding: .utf8) else { return nil }
+    var points: [String] = []
+    for line in text.split(separator: "\n") {
+        let fields = line.split(separator: " ", omittingEmptySubsequences: true)
+        guard fields.count >= 2 else { continue }
+        let point = String(fields[1]).replacingOccurrences(of: "\\040", with: " ")
+        if point == "/dev/shm" || point.hasPrefix("/dev/shm/") { continue }
+        points.append(point)
+    }
+    for point in points {
+        guard let device = deviceNumber(point), device != baseDevice else { continue }
+        let url = URL(fileURLWithPath: point, isDirectory: true)
+            .appendingPathComponent("rv-restore-exdev-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return (url, { try? FileManager.default.removeItem(at: url) })
+        } catch {
+            continue
+        }
+    }
+    return nil
 }
 #endif

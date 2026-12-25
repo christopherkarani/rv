@@ -1080,6 +1080,47 @@ struct HostRedemptionTests {
         try supervisor.cancel(runtime).get()
     }
 
+    @Test func identityLaunchDoorRequiresOperatorPermitAndNeverSpawns() throws {
+        // The reserved identity-launch ops answer with the machine-readable
+        // requiresOperatorPermit code instead of launching, even for a
+        // fully valid request: no validation success can unlock a spawn.
+        // Only the prepare→permit→redeem ceremony launches.
+        let tree = try ContainmentTree()
+        defer { tree.tearDown() }
+        let supervisor = try redeemSupervisor(tree)
+        defer { _ = supervisor.close() }
+        let config = tree.rootURL.appendingPathComponent("config", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let server = try WorkspaceHostServer.start(
+            supervisor: supervisor,
+            configurationDirectory: config,
+            sessionStore: .file(tree.rootURL.appendingPathComponent("identity-door.jsonl")),
+            admission: .failClosed
+        ).get()
+        defer { server.stop() }
+        let definition = redeemDefinition(projects: [tree.workspaceURL.path])
+        let requests = [
+            WorkspaceControlRequestFrame(
+                id: UUID(),
+                payload: .launchAgentRuntime(.init(agentDefinitionID: definition.id.rawValue))
+            ),
+            WorkspaceControlRequestFrame(
+                id: UUID(),
+                payload: .launchCustomRuntime(.init(
+                    executable: "/bin/sleep",
+                    customDefinitionDigest: String(repeating: "a", count: 64)
+                ))
+            ),
+        ]
+        for request in requests {
+            let response = server.launchIdentity(request)
+            #expect(response.ok == false)
+            #expect(response.code == .requiresOperatorPermit)
+            #expect(response.operation == request.operation)
+        }
+        #expect(supervisor.runtimeFacts().isEmpty)
+    }
+
     @Test func redeemHandlerRefusesForeignIncarnation() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }

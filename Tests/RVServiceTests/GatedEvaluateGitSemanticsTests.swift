@@ -7,6 +7,20 @@ import RVPolicy
 
 @Suite("GatedEvaluate Git semantics")
 struct GatedEvaluateGitSemanticsTests {
+    @Test func checkoutDiscard_deniesWithPackRuleAndDiscardAnalysis() async throws {
+        let result = try await peek("git checkout -- file.swift")
+        guard case .deny(let deny) = result.decision else {
+            Issue.record("checkout -- must deny")
+            return
+        }
+        #expect(deny.ruleID.rawValue == "core.git:checkout-discard")
+        guard case .git(.discardWorktree(let pathspecs, _)) = result.analysis else {
+            Issue.record("expected discard analysis")
+            return
+        }
+        #expect(pathspecs == ["file.swift"])
+    }
+
     @Test func pushVersusForcePush_differAndForceStaysDenied() async throws {
         let fullStops = try stopsHome("full")
         defer { remove(fullStops) }
