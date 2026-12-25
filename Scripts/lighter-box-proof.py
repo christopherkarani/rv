@@ -19,6 +19,7 @@ firecracker-commands-proof.py does. Same output and exit status.
 """
 
 import argparse
+import contextlib
 import ctypes
 import importlib.util
 import json
@@ -49,8 +50,14 @@ CHECKS = []
 
 def check(name):
     def register(body):
-        CHECKS.append((name, body))
-        return body
+        def run(proof):
+            try:
+                body(proof)
+            finally:
+                proof.hang_up()
+
+        CHECKS.append((name, run))
+        return run
 
     return register
 
@@ -63,6 +70,20 @@ class Proof(commands_proof.Proof):
         self.tools.mkdir()
         # Else the first agent at a terminal sets rv up in this account.
         self.environment.update(CI="1", PATH="%s:%s" % (self.tools, os.environ["PATH"]))
+
+        self.terminals = []
+
+    def at_terminal(self, *arguments, **options):
+        self.terminals.append(super().at_terminal(*arguments, **options))
+        return self.terminals[-1]
+
+    def hang_up(self):
+        """Ends what a failed check left at a terminal, for the next one."""
+        for terminal in self.terminals:
+            if terminal.process.poll() is None:
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    terminal.end(seconds=0)
+        self.terminals = []
 
     def box(self, script, *options):
         return self.rv("box", *options, "--lighter", "--", "/bin/sh", "-c", script, timeout=40)
@@ -97,7 +118,7 @@ def not_silently(proof):
     for arguments in (["box", "--", "/bin/echo", "ran"], ["claude", "--", "--version"]):
         ended = proof.rv(*arguments)
         expect((ended.code, ended.out), (1, ""), "rv %s: %s" % (" ".join(arguments), ended.err))
-        expect(("KVM" in ended.err, "--lighter" in ended.err), (True, True), ended.err)
+        expect(("kvm" in ended.err.lower(), "--lighter" in ended.err), (True, True), ended.err)
     expect((proof.hosts(), proof.copies()), ([], []))
 
 
@@ -106,7 +127,7 @@ def asks(proof):
     for answer, starts in (("\r", False), ("y\r", True), ("n\r", False), ("yes\r", True)):
         terminal = proof.at_terminal("box", "--", "/bin/echo", "ran-in-it")
         text = terminal.until(QUESTION)
-        expect(("KVM" in text, "shares this machine's kernel" in text), (True, True), text)
+        expect(("kvm" in text.lower(), "shares this machine's kernel" in text), (True, True), text)
         terminal.type(answer)
         text = terminal.rest()
         # Once in the question's own command, never as output.
@@ -255,7 +276,13 @@ def walls(proof):
     write(folder / "secret", "not for the box\n", 0o600)
     write(folder / "doomed", "keep\n")
     other_main, other_side = os.openpty()
-    program = subprocess.Popen(["sleep", "300"], env={"PROOF_SECRET": "1", "PATH": os.environ["PATH"]}, cwd=folder)
+    # Lets any program of this account read its memory, which some systems
+    # allow only to its parent.
+    program = subprocess.Popen(
+        [sys.executable, "-c", "import ctypes, time; ctypes.CDLL(None).prctl(0x59616d61, ctypes.c_ulong(2**64 - 1));"
+         " print('ready', flush=True); time.sleep(300)"],
+        env={"PROOF_SECRET": "1", "PATH": os.environ["PATH"]}, cwd=folder, stdout=subprocess.PIPE, text=True)
+    expect(program.stdout.readline(), "ready\n")
     libc = ctypes.CDLL(None, use_errno=True)
     name = "rv-lighter-%d" % os.getpid()
     key = 0x72760000 + os.getpid() % 60000
