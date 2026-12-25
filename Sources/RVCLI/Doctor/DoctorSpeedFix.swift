@@ -42,12 +42,18 @@ struct DoctorSpeedFix {
         let started = clock.now
         var lines: [String] = []
         if case .cleanup(let stop, let socket) = repair {
-            let left = instances.cleanup(stop: stop, socket: socket)
+            let (left, removedSocket) = instances.cleanup(stop: stop, socket: socket)
             let stopped = stop.count - left.count
             if stopped > 0 {
                 lines.append(ink.doneLine(stopped == 1 ? "Stopped the extra rvd" : "Stopped \(stopped) extra rvds"))
             }
-            if socket != nil { lines.append(ink.doneLine("Removed the stale socket")) }
+            if removedSocket {
+                lines.append(ink.doneLine("Removed the stale socket"))
+            } else if socket != nil, case .stale(let path) = instances.socket() {
+                // Not removed and still stale (a new rvd may have taken it).
+                lines.append("\(ink.stopped) The stale socket is still there")
+                lines.append("  " + ink.detail("remove it by hand: ") + ink.command("rm \(ShellWord.quote(path))"))
+            }
             for pid in left {
                 lines.append("\(ink.stopped) rvd pid \(pid) is still running")
                 lines.append("  " + ink.detail("stop it by hand: ") + ink.command("kill -9 \(pid)"))

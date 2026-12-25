@@ -354,6 +354,10 @@ struct MCPConfigurationTests {
         #expect(MCPGlob.matches("*_issue*", "create_issue_comment"))
         #expect(MCPGlob.matches("delete_*", "undelete_x") == false)
         #expect(MCPGlob.matches("a?c", "ac") == false)
+        // `*` in the text is an ordinary character.
+        #expect(MCPGlob.matches("delete*", "delete*all"))
+        #expect(MCPGlob.matches("*_secret", "*_get_secret"))
+        #expect(MCPGlob.matches("a*", "b*") == false)
     }
 
     @Test func rejectsInvalidDocuments() {

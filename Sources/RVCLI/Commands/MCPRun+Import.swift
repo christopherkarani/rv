@@ -37,6 +37,17 @@ extension MCPRun {
         let entries = inventory.entries.filter { entry in
             entry.host == host && (names.isEmpty || names.contains(entry.name)) && seen.insert(entry.name).inserted
         }
+        // A file rv can't read may hold servers it can't name: that is never
+        // "nothing to import". Servers asked for by name and found still go.
+        let paths = MCPHostFile.all(home: environment.home, project: project, environment: environment.processEnvironment)
+            .filter { $0.host == host }.map(\.path.path)
+        let unread = inventory.problems.filter { paths.contains($0.path) }
+        if unread.isEmpty == false, names.isEmpty || names.contains(where: { name in entries.contains { $0.name == name } == false }) {
+            let shown = unread.map {
+                MCPReview.reviewField(MCPReview.abbreviate($0.path, home: environment.home)) + ": " + MCPReview.reviewField($0.message)
+            }
+            return .failure(CommandFailure(shown.joined(separator: "\n") + "\nnothing imported; fix the file, then run it again"))
+        }
         let missing = names.filter { name in entries.contains { $0.name == name } == false }
         guard missing.isEmpty else {
             let shown = missing.map(MCPReview.reviewField).joined(separator: ", ")

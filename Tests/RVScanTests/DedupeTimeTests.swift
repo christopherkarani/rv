@@ -165,3 +165,18 @@ private func resetHardFindings(
     #expect(keys.contains(ScanDedupeKey(matchingView: raw[0].matchingView, ruleID: raw[0].ruleID)))
     #expect(keys.contains(ScanDedupeKey(matchingView: raw[1].matchingView, ruleID: raw[1].ruleID)))
 }
+
+/// Eight groups with one shared time come out in the order they were
+/// found, every time.
+@Test func dedupe_tiedTimesKeepScanOrder() {
+    let at = Date(timeIntervalSince1970: 1_700_000_000)
+    let raw = (0 ..< 8).map { index in
+        ScanFinding(
+            host: .claude, sourcePath: "/tmp/session.jsonl", occurredAt: at,
+            ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
+            matchingView: MatchingView("git reset --hard \(index)"))
+    }
+    for _ in 0 ..< 20 {
+        #expect(ScanDedupe.grouped(raw).map(\.matchingView) == raw.map(\.matchingView))
+    }
+}

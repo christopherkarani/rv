@@ -122,6 +122,90 @@ struct MCPOneEntryTests {
         #expect(String(decoding: undo.writes[0].data, as: UTF8.self) == text)
     }
 
+    /// `[[hooks.X]]` after a server's table is not part of that server. An
+    /// array of tables under the server is.
+    @Test func codexHooksAfterAServerStay() throws {
+        let codex = file(.codex)
+        let hooks = """
+            [[hooks.PreToolUse]]
+            matcher = "Bash"
+
+            [[hooks.PreToolUse.hooks]]
+            type = "command"
+            command = "/usr/local/bin/guard"
+
+            """
+        let text = """
+            [mcp_servers.notes]
+            command = "uvx"
+            args = ["notes-mcp"]
+
+            [[mcp_servers.notes.rules]]
+            tool = "x"
+
+
+            """ + hooks + "\n[features]\nfoo = true\n"
+        for one: Set<String>? in [[codex.path.path], nil] {
+            let planned = try MCPHostSetup.plan(
+                snapshots: [snapshot(codex, text)], manifest: [], configuration: configuration, servers: ["notes"],
+                rvPath: "/opt/rv", oneEntry: one).get()
+            let written = String(decoding: try #require(planned.writes.first).data, as: UTF8.self)
+            #expect(written.contains(hooks))
+            #expect(written.contains("[[mcp_servers.notes.rules]]") == (one == nil))
+            let before = try MiniTOML.parse(text), after = try MiniTOML.parse(written)
+            #expect(after["hooks"] == before["hooks"])
+            #expect(after["hooks"]?["PreToolUse"] == .array([.table([
+                "matcher": .string("Bash"),
+                "hooks": .array([.table(["type": .string("command"), "command": .string("/usr/local/bin/guard")])]),
+            ])]))
+            let undo = try MCPHostSetup.planUndo(
+                manifest: planned.writes[0].records,
+                snapshots: [codex.path.path: MCPFileState(contents: .data(planned.writes[0].data), isSymbolicLink: false)],
+                host: nil, servers: nil
+            ).get()
+            #expect(String(decoding: undo.writes[0].data, as: UTF8.self) == text)
+        }
+        // The check itself sees a lost hook.
+        let gone = MCPCodexRewrite.appendOneEntry("[features]\nfoo = true\n", rvPath: "/opt/rv").text
+        #expect(MCPCodexRewrite.verifyOneEntry(
+            before: hooks + "\n[features]\nfoo = true\n", after: gone, removed: [], rvPath: "/opt/rv") == false)
+    }
+
+    /// The one command rv prints for an inline table names the server as
+    /// mcp.json does, not as the app did.
+    @Test func theCodexCommandNamesARenamedServer() throws {
+        let planned = try MCPHostSetup.plan(
+            snapshots: [snapshot(file(.codex), "[mcp_servers]\ndb = { command = \"db-mcp\" }\n")], manifest: [],
+            configuration: configuration, servers: nil, rvPath: "/opt/rv", aliases: ["db": "notes"]).get()
+        #expect(planned.report.manualSteps == [
+            "codex mcp remove 'db' && codex mcp add 'db' -- '/opt/rv' mcp serve --server 'notes'",
+        ])
+    }
+
+    /// The app's whole server list was deleted after setup: undo makes it
+    /// again. When something else took its place, the record is kept.
+    @Test func undoRestoresAServerWhoseListIsGone() throws {
+        let cursor = file(.cursor)
+        let text = #"{"mcpServers": {"wax": {"command": "wax-mcp"}}}"#
+        let records = try plan([snapshot(cursor, text)], names: ["wax"], entry: [cursor.path.path]).get().writes[0].records
+        func undo(_ now: String) throws -> MCPUndoPlan {
+            try MCPHostSetup.planUndo(
+                manifest: records,
+                snapshots: [cursor.path.path: MCPFileState(contents: .data(Data(now.utf8)), isSymbolicLink: false)],
+                host: nil, servers: nil).get()
+        }
+        for now in [#"{"theme": "dark"}"#, #"{"theme": "dark", "mcpServers": null}"#, #"{"theme": "dark", "mcpServers": {}}"#] {
+            let undone = try undo(now)
+            let restored = try JSONValue.parse(try #require(undone.writes.first).data, maximumDepth: 64)
+            #expect(restored == (try JSONValue.parse(#"{"theme": "dark", "mcpServers": {"wax": {"command": "wax-mcp"}}}"#)))
+            #expect(undone.manifest(written: [cursor.path.path]).isEmpty)
+        }
+        let blocked = try undo(#"{"mcpServers": ["mine"]}"#)
+        #expect(blocked.writes.isEmpty)
+        #expect(blocked.report.skipped.contains { $0.hasPrefix("wax (cursor): mcpServers is not a server list now") })
+        #expect(blocked.manifest(written: []).map(\.name) == ["wax"])
+    }
+
     @Test func routePreviewAddsTheEntryToEveryAppAsked() throws {
         let cursor = file(.cursor)
         let desktop = file(.claudeDesktop)

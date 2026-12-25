@@ -121,6 +121,7 @@ forwarded events carry `rv_chain_head`, so compare it off the machine.
 | `command.observed` | `info` | rule id | as above, plus `would_be` (`deny` or `ask`): observe mode let it run |
 | `command.override` | `allowed` | rule id | `host`, `override` (allowlist, rebase recovery, contained delete; `allow-once` in older rows); `reason` repeats the override |
 | `owner.action` | | | every owner-authentication attempt, passed or not |
+| `approval.step` | `info` | `launch.<step>` or `action.<step>` | one step of approving a contained launch or an agent's action (asked, shown, answered, used, refused): ids, a digest and `outcome`, never the command |
 | `audit.gap` | `failed` | `hook-local` | `lost`: audit rows the hook-local evaluator could not write or spool; the chain is missing that many rows. `at_least: "true"`: `lost` is a lower bound (a count file was full, spool bytes were dropped unread, or a planted spool file was removed) |
 
 Plain allows are not logged. Every hook deny is recorded whatever

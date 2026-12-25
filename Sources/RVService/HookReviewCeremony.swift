@@ -333,7 +333,7 @@ actor HookReviewCeremonyService {
             actionFingerprint: ReviewSanitizer.redactCredentials(in: challenge.fingerprint.rawValue),
             uiConnectionID: challenge.uiConnection.rawValue,
             issuedWall: challenge.issuedWall,
-            advisoryLifetimeSeconds: HookReviewLimits.challengeLifetime
+            advisoryLifetimeSeconds: max(0, challenge.expiresWall.timeIntervalSince(challenge.issuedWall))
         )
     }
 

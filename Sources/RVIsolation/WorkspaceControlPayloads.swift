@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 // Per-op payloads for the workspace control wire. Each struct's properties
 // are the op's wire fields, still optional where the receiving handler
@@ -239,6 +240,23 @@ struct WorkspaceControlResponseFrame: Sendable, Equatable {
     var code: WorkspaceControlCode? {
         get { error.flatMap(WorkspaceControlCode.init(rawValue:)) }
         set { error = newValue?.rawValue }
+    }
+
+    /// What a `workspaceClosed` event says about the close.
+    enum CloseNotice: Sendable, Equatable {
+        /// Teardown has started; the outcome follows.
+        case closing
+        case closed
+        /// The close did not finish, so the workspace is not closed.
+        case failed
+    }
+
+    /// Nil for any other frame. A host that sends one notice, up front,
+    /// says `closed`.
+    var closeNotice: CloseNotice? {
+        guard case .workspaceClosed(let workspace) = payload else { return nil }
+        if ok == false { return .failed }
+        return workspace.phase == WorkspaceLifecycle.closing.rawValue ? .closing : .closed
     }
 
     /// Failure echoing the incoming request's wire op, even when unknown.

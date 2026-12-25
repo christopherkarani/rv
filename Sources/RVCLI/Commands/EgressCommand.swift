@@ -77,6 +77,13 @@ enum EgressReviewBasis: Sendable, Equatable {
 }
 
 enum EgressReviewRun {
+    /// What an approval did. Workspace boxes keep the fixed grant they
+    /// started with (docs/security/runtime-boundary.md, Phase 4), so this
+    /// must not say the host opened.
+    static func approvedText(_ view: EgressProposalView) -> String {
+        "approved \(DisplayedText.field(view.host)):\(view.port) (recorded; boxes don't use approvals yet, so it stays blocked there)"
+    }
+
     static func store(home: HomeDirectory) -> PendingApprovalStore {
         PendingApprovalStore.makeLive(home: home)
     }
@@ -735,7 +742,7 @@ struct EgressApprove: AsyncParsableCommand {
         do {
             let view = try await EgressReviewRun.ownerApprove(id: ApprovalID(rawValue: id), ctx: ctx)
             ctx.writeStdout(
-                "approved \(DisplayedText.field(view.host)):\(view.port) (live within seconds; no restart)\n"
+                EgressReviewRun.approvedText(view) + "\n"
             )
         } catch EgressReviewError.unknownProposal {
             try ctx.failError("unknown proposal", exitCode: 2)

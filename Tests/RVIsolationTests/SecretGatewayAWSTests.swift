@@ -436,6 +436,10 @@ struct SecretGatewayAWSTests {
         #expect(response.body.contains("credentials"))
         #expect(response.body.contains(Self.minted) == false)
         #expect(response.body.contains("ASIANEWKEY") == false)
+        // The held-back start of the answer never left, so the log counts none of it.
+        let refused = h.fixture.auditLines.compactMap { $0["detail"] as? [String: String] }
+            .filter { $0["refusal"] == "awsCredentialsInResponse" }
+        #expect(refused.map { $0["responseBytes"] } == ["0"])
         #expect(refusals(h.fixture) == ["awsCredentialsInResponse"])
         #expect(h.fixture.auditLines.contains { $0["kind"] as? String == "secret.misuse" } == false)
         #expect(h.fixture.auditText.contains(Self.minted) == false)

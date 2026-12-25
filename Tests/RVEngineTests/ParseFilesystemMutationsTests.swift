@@ -46,8 +46,18 @@ struct ParseFilesystemMutationsTests {
     }
 
     @Test func rm_rejectsUnknownAndEmpty() {
-        #expect(parseRm(["-z", "file"]) == nil)
-        #expect(parseRm(["--weird", "file"]) == nil)
+        // An option rv does not know may change what goes: `/` joins it.
+        expectParsed(parseRm(["-z", "file"]), "delete", paths: ["file", "/"])
+        expectParsed(parseRm(["--weird", "file"]), "delete", paths: ["file", "/"])
+        expectParsed(parseRm(["--weird=x", "-r", "file"]), "delete", paths: ["file", "/"])
+        expectParsed(
+            parseRm(["--preserve-root=all", "-rf", "~"]), "delete", paths: ["~"], recursive: true, force: true)
+        expectParsed(parseRm(["-", "file"]), "delete", paths: ["-", "file"])
+        // A BSD rm reads `--help` behind an operand as one more operand.
+        expectParsed(parseRm(["-r", "file", "--help"]), "delete", paths: ["file", "/"])
+        #expect(parseRm(["--help", "file"]) == nil)
+        #expect(parseRm(["--version"]) == nil)
+        #expect(parseRm(["--weird"]) == nil)
         #expect(parseRm([]) == nil)
     }
 
@@ -87,8 +97,9 @@ struct ParseFilesystemMutationsTests {
             "delete",
             paths: ["empty"]
         )
-        #expect(parseRmdir(["-z", "dir"]) == nil)
-        #expect(parseRmdir(["--weird", "dir"]) == nil)
+        expectParsed(parseRmdir(["-z", "dir"]), "delete", paths: ["dir", "/"])
+        expectParsed(parseRmdir(["--weird", "dir"]), "delete", paths: ["dir", "/"])
+        #expect(parseRmdir(["--help"]) == nil)
         #expect(parseRmdir([]) == nil)
     }
 
@@ -113,8 +124,12 @@ struct ParseFilesystemMutationsTests {
             "move",
             paths: ["Sources/Foo.swift", "/tmp/out"]
         )
-        #expect(parseMv(["-z", "a", "b"]) == nil)
-        #expect(parseMv(["--weird", "a", "b"]) == nil)
+        expectParsed(parseMv(["-z", "a", "b"]), "delete", paths: ["a", "b", "/"])
+        expectParsed(parseMv(["--weird", "a", "b"]), "delete", paths: ["a", "b", "/"])
+        for option in ["--update=all", "--update=older", "--no-copy", "--exchange", "--debug", "--up=none"] {
+            expectParsed(parseMv([option, "a", "b"]), "move", paths: ["a", "b"])
+        }
+        #expect(parseMv(["--help"]) == nil)
         #expect(parseMv(["only"]) == nil)
         #expect(parseMv([]) == nil)
     }
@@ -279,7 +294,7 @@ struct ParseFilesystemMutationsTests {
         // Post-`--` words recover verbatim, never resolved.
         expectParsed(parseRm(["--", "--rec"]), "delete", paths: ["--rec"])
         // Ambiguous abbreviations stay unknown (the tool errors).
-        #expect(parseRm(["--d", "a"]) == nil)
+        expectParsed(parseRm(["--d", "a"]), "delete", paths: ["a", "/"])
     }
 
     @Test func mv_suffixAndTargetDirectory() {
@@ -319,7 +334,7 @@ struct ParseFilesystemMutationsTests {
     @Test func rmdir_abbreviations() {
         expectParsed(parseRmdir(["--par", "a"]), "delete", paths: ["a"])
         expectParsed(parseRmdir(["--i", "a"]), "delete", paths: ["a"])
-        #expect(parseRmdir(["--x", "a"]) == nil)
+        expectParsed(parseRmdir(["--x", "a"]), "delete", paths: ["a", "/"])
     }
 
     @Test func truncate_referenceFlags() {

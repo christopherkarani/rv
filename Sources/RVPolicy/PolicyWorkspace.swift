@@ -159,12 +159,13 @@ public struct PolicyWorkspace: Sendable {
     /// Reads only; takes no lock and never consults the revision log
     /// (evaluation does not either). A failed load is reported, never
     /// replaced by an earlier policy: evaluation fails closed on it.
-    public func loadStatus(now: Date) -> PolicyLoadStatus {
+    /// `organization` is what evaluation merges too (`loadEffectiveRules`).
+    public func loadStatus(organization: [TypedRule] = [], now: Date) -> PolicyLoadStatus {
         var step = LoadStep.machine
         let location = (configDirectory: machineDirectory?.path, workspace: workspace?.path)
         let load: EffectiveLoad
         do {
-            load = try loadEffective(now: now) { step = $0 }
+            load = try loadEffective(organization: organization, now: now) { step = $0 }
         } catch {
             let failure: PolicyLoadStatus.Failure = switch step {
             case .machine: .machineInvalid
@@ -358,6 +359,7 @@ public struct PolicyWorkspace: Sendable {
         layer: PolicyDocumentLayer,
         to revision: Int,
         builtin: [TypedRule] = [],
+        organization: [TypedRule] = [],
         now: Date
     ) throws -> RollbackPreview {
         let preview: PolicyRollbackPreview
@@ -399,7 +401,7 @@ public struct PolicyWorkspace: Sendable {
             }
         }
         let ceilingParses = ceilingRefusal != .invalidFile
-        let ceilingRules = ceiling?.typedRules ?? []
+        let ceilingRules = (ceiling?.typedRules ?? []) + organization.filter { $0.verdict != .allow }
         let restoredEffective = ceilingParses == false ? nil : otherRules.map { other in
             layer == .machine
                 ? TypedRuleStore.merge(builtin: builtin, machine: restoredRules, repo: other, ceiling: ceilingRules)
@@ -412,7 +414,9 @@ public struct PolicyWorkspace: Sendable {
             liveParses: preview.live != nil,
             liveHash: preview.live.map(PolicyRevisionIdentity.hash),
             risk: preview.risk,
-            currentEffective: try Self.nilWhenUnparseable { try loadEffectiveRules(builtin: builtin, now: now) },
+            currentEffective: try Self.nilWhenUnparseable {
+                try loadEffectiveRules(builtin: builtin, organization: organization, now: now)
+            },
             restoredEffective: restoredEffective,
             ceilingRefusal: ceilingRefusal
         )

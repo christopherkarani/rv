@@ -47,6 +47,15 @@ struct HTTPEgressTests {
         ).get()
         #expect(request.path == "/a")
         #expect(request.query == "token=A")
+        // A reserved character keeps the spelling that gives it its meaning.
+        for (written, sent) in [
+            ("q=a%26b%3dc%3B&r=1%2B1+2", "q=a%26b%3Dc%3B&r=1%2B1+2"),
+            ("u=https%3A%2F%2Fx.example%2F%3Fa&v=a/b?c:d@e", "u=https%3A%2F%2Fx.example%2F%3Fa&v=a/b?c:d@e"),
+            ("s=a%20b%C3%A9%7e", "s=a%20b%C3%A9~"),
+        ] {
+            let kept = try canonicalizeHTTP(method: "GET", url: "https://example.com/s?\(written)").get()
+            #expect(kept.query == sent)
+        }
         let action = try httpAction(url: "https://example.com/a?token=secret")
         #expect(action.destination.auditedResource == "https://example.com:443/a")
         #expect(action.destination.canonicalURL.contains("secret"))
@@ -153,6 +162,7 @@ struct HTTPEgressTests {
         let loopback = try #require(HTTPIPAddress(ipv4: [127, 0, 0, 1]))
         let public4 = try #require(HTTPIPAddress(ipv4: [1, 1, 1, 1]))
         let public6 = try #require(parseIPv6("2001:4860:4860::8888"))
+        for malformed in ["2606:4700:4700::+111", "::-0", "::0x1", "::\u{FF11}"] { #expect(parseIPv6(malformed) == nil) }
         #expect(selectHTTPAddresses([public4, loopback]) == .forbidden(loopback))
         #expect(selectHTTPAddresses([public6, public4]) == .pinned(public4))
     }
@@ -370,6 +380,19 @@ struct HTTPEgressTests {
         #expect(result == .failure(.opened(.responseTooLarge)))
         #expect(script.stopped)
         #expect(script.leftover > 0)
+    }
+
+    @Test(arguments: ["+5", "-0", "5;x"])
+    func aChunkSizeIsHexDigitsOnly(size: String) throws {
+        let script = ScriptedTransfer(chunks: [
+            .bytes(Data("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\(size)\r\nhello\r\n0\r\n\r\n".utf8)),
+        ])
+        let result = HTTPExchange.perform(
+            destination: try httpAction(url: "https://example.com/").destination,
+            transfer: script.transfer(),
+            deadline: Date().addingTimeInterval(2), now: { Date() }
+        )
+        #expect(result == .failure(.opened(.malformedResponse)))
     }
 
     @Test func stalledReadTimesOut() throws {

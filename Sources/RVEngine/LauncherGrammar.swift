@@ -28,6 +28,8 @@ struct ExecWrapperGrammar {
     /// those that take the next word (`arch -arch x86_64`).
     var words: Set<String> = []
     var valuedWords: Set<String> = []
+    /// A number behind the dash is an option of its own (`nice -5`).
+    var numberOption = false
     /// `script -c CMD`: the option whose value `sh -c` runs, the last one
     /// when it is given twice.
     var payloadOption: (short: Character, long: String)?
@@ -184,9 +186,7 @@ let execWrappers: [String: ExecWrapperGrammar] = [
 /// as a plain launcher and reads every word behind the others as text a
 /// shell runs (`shellRunnerNames`).
 let peelOnlyWrappers: [String: ExecWrapperGrammar] = [
-    "time": ExecWrapperGrammar(
-        flags: ["a", "h", "l", "p", "q", "v", "V"], valued: ["f", "o"],
-        longFlags: ["append", "help", "portability", "quiet", "verbose", "version"], longValued: ["format", "output"]),
+    "time": timeGrammar,
     "watch": ExecWrapperGrammar(
         flags: ["b", "c", "C", "e", "f", "g", "p", "r", "t", "w", "x", "h", "v"], valued: ["n", "q", "s"], optional: ["d"],
         longFlags: [
@@ -234,21 +234,6 @@ let peelOnlyWrappers: [String: ExecWrapperGrammar] = [
         ],
         startsIn: .home(unless: ["--scope", "--same-dir"], short: "d")),
 ]
-
-/// Launchers with a peel of their own (`peelTimeout`, `peelNice`) or with
-/// options that do more (`time -o FILE`): for
-/// `ShellPipeline.startedCommand`.
-let peeledLaunchers: [String: ExecWrapperGrammar] = [
-    "nohup": ExecWrapperGrammar(onlyStarts: true),
-    "time": ExecWrapperGrammar(flags: ["p", "l", "h", "v"], onlyStarts: true),
-    "nice": niceGrammar,
-    "timeout": timeoutGrammar,
-]
-
-private let niceGrammar = ExecWrapperGrammar(valued: ["n"], longValued: ["adjustment"], onlyStarts: true)
-private let timeoutGrammar = ExecWrapperGrammar(
-    flags: ["f", "p", "v"], valued: ["k", "s"], longFlags: ["foreground", "preserve-status", "verbose"],
-    longValued: ["kill-after", "signal"], operands: 1, onlyStarts: true)
 
 /// Programs that start a command behind a word of their own: `uv run CMD`,
 /// `bundle exec CMD`. `before` is what may stand before that word.
@@ -502,7 +487,6 @@ func skipWrapper(_ grammar: ExecWrapperGrammar, _ words: [String], from start: I
             if given == nil, isUnmodelledWrapperWord(word) { return at }
             index += 1
             if word == "--" { break }
-            if grammar.words.contains(word) { continue }
             if grammar.valuedWords.contains(word) {
                 if nextArg() != nil { index += 1 }
                 continue
@@ -599,18 +583,34 @@ private func longName(_ grammar: ExecWrapperGrammar, _ word: String) -> String? 
 
 /// Separate value words one option takes (0 or 1), or nil when the grammar
 /// does not model it (unknown letter, unknown or ambiguous long name).
-private func wrapperOptionValues(_ grammar: ExecWrapperGrammar, _ word: String) -> Int? {
+func wrapperOptionValues(_ grammar: ExecWrapperGrammar, _ word: String) -> Int? {
+    if grammar.words.contains(word) || (grammar.numberOption && Int(word.dropFirst()) != nil) { return 0 }
+    if grammar.valuedWords.contains(word) { return 1 }
+    if grammar.anyLong, word.hasPrefix("--") { return 0 }
+    return readOption(grammar, word).map { $0.takesNext ? 1 : 0 }
+}
+
+/// One option word: the option in it that takes a value, by its long name
+/// or its letter, and the value when it is in the word itself.
+struct ReadOption: Equatable {
+    var name: String?
+    var attached: String?
+    var takesNext: Bool { name != nil && attached == nil }
+}
+
+/// Nil when the grammar does not have the option.
+func readOption(_ grammar: ExecWrapperGrammar, _ word: String) -> ReadOption? {
     if word.hasPrefix("--") {
-        if grammar.anyLong { return 0 }
         guard let name = longName(grammar, word) else { return nil }
-        return grammar.longValued.contains(name) && word.contains("=") == false ? 1 : 0
+        guard grammar.longValued.contains(name) else { return ReadOption() }
+        return ReadOption(name: name, attached: word.firstIndex(of: "=").map { String(word[word.index(after: $0)...]) })
     }
-    let chars = Array(word.dropFirst())
-    for (offset, char) in chars.enumerated() {
-        if grammar.flags.contains(char) { continue }
-        if grammar.optional.contains(char) { return 0 }
-        if grammar.valued.contains(char) { return offset + 1 < chars.count ? 0 : 1 }
-        return nil
+    var rest = word.dropFirst()
+    while let letter = rest.popFirst() {
+        if grammar.flags.contains(letter) { continue }
+        if grammar.optional.contains(letter) { return ReadOption() }
+        guard grammar.valued.contains(letter) else { return nil }
+        return ReadOption(name: String(letter), attached: rest.isEmpty ? nil : String(rest))
     }
-    return 0
+    return ReadOption()
 }

@@ -96,6 +96,15 @@ struct LogBoardTests {
     @Test func theProgramSkipsEnvAndSudo() {
         #expect(LogBoard.program("FOO=1 sudo git push") == "git")
         #expect(LogBoard.program("cd x && swift build") == "swift")
+        #expect(LogBoard.program("sudo git pull") == "git")
+        #expect(LogBoard.program("sudo -u www git pull") == "git")
+        #expect(LogBoard.program("sudo -nu www -- git pull") == "git")
+        #expect(LogBoard.program("sudo --user=www -E git pull") == "git")
+        #expect(LogBoard.program("sudo --user www nice -n 10 make") == "make")
+        #expect(LogBoard.program("nice -n10 make") == "make")
+        #expect(LogBoard.program("env -i -u HOME A=1 git status") == "git")
+        #expect(LogBoard.program("time -p swift build") == "swift")
+        #expect(LogBoard.program("sudo -l") == nil)
         #expect(LogBoard.program(nil) == nil)
     }
 

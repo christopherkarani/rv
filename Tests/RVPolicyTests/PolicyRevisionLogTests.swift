@@ -323,6 +323,8 @@ struct PolicyRevisionLogTests {
         #expect(names.contains(".policy-revisions.key"))
         #expect(names.contains(".policy-revisions.tip"))
         #expect(names.contains(".policy-revisions.lock"))
+        #expect(names.contains("ceiling.toml"))
+        #expect(names.contains("ceiling-revisions.jsonl"))
     }
 }
 

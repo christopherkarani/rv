@@ -380,6 +380,27 @@ import RVIPC
         if breakage == "gone" { #expect(refused.first?.why.contains("gone") == true) }
     }
 
+    @Test(.enabled(if: geteuid() != 0, "root lists a folder of any mode"))
+    func unreadableFolder_isTheReasonForEachEnabledPack() throws {
+        let home = try Self.home()
+        let folder = CustomPackDirectory.url(home: home).path
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+            try? FileManager.default.removeItem(atPath: home.rawValue)
+        }
+        try Self.write(Self.acmeJSON(), "acme.json", home: home)
+        try PacksConfigStore.save(PacksConfig(enabled: ["custom.acme"]), home: home)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder)
+
+        #expect(try PacksFacade.configProblems(home: home).isEmpty, "the pack is there: rv cannot read its folder")
+        let refused = PacksFacade.refusedEnabledCustomPacks(home: home)
+        #expect(refused.map(\.label) == ["custom.acme"])
+        #expect(refused.first?.why == "rv cannot read \(folder)")
+        let doctor = DoctorSnapshotBuilder.make(
+            catalog: try PacksFacade.makeCatalog(home: home), corePacksReady: true, idleExitSeconds: 0, home: home)
+        #expect(doctor.checks.first { $0.id == .packs }?.status == .error)
+    }
+
     @Test func doctor_isAnError_whenAnEnabledPackHasNoStandIn() throws {
         let home = try Self.home()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }

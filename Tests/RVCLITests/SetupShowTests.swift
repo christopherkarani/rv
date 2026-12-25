@@ -344,6 +344,17 @@ private func untimed(_ text: String) -> String {
     #expect(RvdLogTail.clean("   ") == nil)
 }
 
+/// The tail is the last 4096 bytes, which can start inside a character.
+@Test func setup_rvdLogTail_readsPastACutCharacter() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("rv-tail-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: file) }
+    for pad in 0..<3 {
+        let text = String(repeating: "x", count: pad) + String(repeating: "…", count: 2000) + "\nsocket is in use\n"
+        try Data(text.utf8).write(to: file)
+        #expect(RvdLogTail.last(path: file.path) == "socket is in use")
+    }
+}
+
 @Test func setup_robot_wiredIsOneCompleteLine() throws {
     try withTempHome { home, layout, launchctl in
         try FileManager.default.createDirectory(
@@ -525,6 +536,22 @@ private func untimed(_ text: String) -> String {
         #expect(outcome.exitCode == 0)
         #expect(try String(contentsOfFile: zshrc, encoding: .utf8) == "alias ll='ls -l'\nexport EDITOR=vi\n")
         #expect(lines(untimed(outcome.stdout)).contains("  ✓ 1 line                  the PATH line in ~/.zshrc"), "\(outcome.stdout)")
+    }
+}
+
+/// The judge weights are most of what stays: a row of their own, not size
+/// under "rules and log".
+@Test func uninstall_kept_namesTheJudgeWeights() throws {
+    try withTempHome { _, layout, _ in
+        try FileManager.default.createDirectory(atPath: layout.modelsDirectory, withIntermediateDirectories: true)
+        try Data(count: 5000).write(to: URL(fileURLWithPath: layout.modelsDirectory + "/weights.bin"))
+        try Data("{}".utf8).write(to: URL(fileURLWithPath: layout.configDirectory + "/config.json"))
+        let kept = UninstallKept.measure(
+            configDirectory: layout.configDirectory, otherDirectories: [], storedSecrets: 0, keyStore: "",
+            files: FileOps(fileManager: .default))
+        #expect(kept.rows.map(\.label) == ["judge weights", "rules and log"])
+        #expect((kept.rows.first?.bytes ?? 0) >= 5000)
+        #expect((kept.rows.last?.bytes ?? .max) < 5000)
     }
 }
 

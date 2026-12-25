@@ -759,8 +759,20 @@ public final class EgressProxy: @unchecked Sendable {
         client: Int32, header: String, target: EgressTarget, leftover: [UInt8], external: Bool,
         allowedIPs: EgressAllowedIPs?, audited: Bool = false
     ) {
+        // The hop-by-hop proxy credential is consumed here (LEAK-1: the
+        // authenticated Proxy-Authorization field must not travel upstream).
+        guard let request = EgressSingleRequest(header: EgressProxy.stripProxyAuthorization(header: header)) else {
+            deny(client: client, host: target.host, port: target.port, reason: .malformed)
+            return
+        }
         if audited, recordAuditPass(target) == false {
             deny(client: client, host: target.host, port: target.port, reason: .deniedPolicy)
+            return
+        }
+        var single = EgressSingleRequestRelay(body: request.body)
+        var early = leftover
+        guard single.trim(&early) else {
+            deny(client: client, host: target.host, port: target.port, reason: .malformed)
             return
         }
         guard
@@ -769,18 +781,16 @@ public final class EgressProxy: @unchecked Sendable {
         else { return }
         EgressProxy.suppressSIGPIPE(upstream)
         if external, audited == false { allowed?.note(host: target.host, port: target.port) }
-        // Origin servers accept absolute-URI (RFC 7230 5.3.2): forward the
-        // request with hop-by-hop proxy credentials consumed (LEAK-1: the
-        // authenticated Proxy-Authorization field must not travel upstream),
-        // then relay both directions.
-        let forwarded = Array(EgressProxy.stripProxyAuthorization(header: header).utf8) + leftover
+        // Origin servers accept absolute-URI (RFC 7230 5.3.2): forward this
+        // one request, then relay the rest of its body and the answer.
+        let forwarded = Array(request.header.utf8) + early
         let outbound = uploadCheck(host: target.host, external: external)
         guard outbound?(forwarded.count) ?? true, EgressProxy.writeAll(upstream, bytes: forwarded) else {
             close(client)
             close(upstream)
             return
         }
-        relay(client: client, upstream: upstream, outbound: outbound)
+        relay(client: client, upstream: upstream, outbound: outbound, single: single)
     }
 
     /// Establish the golden pin at bind time: construction of a bound
@@ -1065,9 +1075,13 @@ public final class EgressProxy: @unchecked Sendable {
     }
 
     /// `outbound` sees each chunk headed upstream before it is written; false closes the relay.
-    private func relay(client: Int32, upstream: Int32, outbound: (@Sendable (Int) -> Bool)? = nil) {
+    /// `single` holds a plain-HTTP relay to its one admitted request; a CONNECT tunnel has none.
+    private func relay(
+        client: Int32, upstream: Int32, outbound: (@Sendable (Int) -> Bool)? = nil,
+        single: EgressSingleRequestRelay? = nil
+    ) {
         EgressRelay(
-            client: client, upstream: upstream, admitOutbound: outbound, isServing: isRunning,
+            client: client, upstream: upstream, single: single, admitOutbound: outbound, isServing: isRunning,
             startThread: connections.startThread).run()
         shutdown(client, Int32(SHUT_RDWR))
         shutdown(upstream, Int32(SHUT_RDWR))

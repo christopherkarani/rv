@@ -11,7 +11,7 @@ import RVDomain
 /// the use. Its assignment is a top-level command of its own (`NAME=v` or
 /// `export NAME=v`, never a prefix of another command, never inside a
 /// group, subshell, loop or conditional), the value is plain text (no
-/// substitution, expansion, glob or blank; a leading `~` only with a known
+/// substitution, expansion, glob or blank; a leading `~` or `$HOME` only with a known
 /// home), and the assignment runs before the use: it starts its `&&`/`||`
 /// list, or only `&&` joins them. The name appears nowhere else but in
 /// `$NAME` / `${NAME}` uses, so nothing reassigns it (`read`, `for`, a
@@ -129,7 +129,7 @@ private func compoundDepthChange(_ piece: String) -> Int {
 }
 
 /// `NAME=value` words (after an optional `export`) making up the whole
-/// piece, each with its literal value. `~` and `~/...` take `home`.
+/// piece, each with its literal value. A leading `~` or `$HOME` takes `home`.
 private func literalAssignments(
     _ piece: String, home: String?, homeReassigned: Bool, tmpdirSet: Bool, asWords: Bool
 ) -> [(String, String)] {
@@ -153,11 +153,14 @@ private func literalAssignments(
             found.append((name, temporary))
             continue
         }
-        if value.hasPrefix("~") {
-            guard word.wasQuoted == false, homeReassigned == false, value == "~" || value.hasPrefix("~/"),
+        if let spelling = ["~", "$HOME", "${HOME}"].first(where: { value == $0 || value.hasPrefix($0 + "/") }) {
+            // Double quotes keep `~` as it is and expand `$HOME`; single
+            // quotes and a backslash keep both.
+            let expands = spelling == "~" ? word.wasQuoted == false : piece.contains(where: { "'\\".contains($0) }) == false
+            guard expands, homeReassigned == false,
                   let home, home.hasPrefix("/"), home.allSatisfy(isLiteralValueCharacter)
             else { continue }
-            value = home + value.dropFirst()
+            value = home + value.dropFirst(spelling.count)
         }
         guard value.isEmpty == false, value.allSatisfy(isLiteralValueCharacter),
               shellManagedNames.contains(name) == false

@@ -349,55 +349,52 @@ func parseReset(_ argv: Argv) -> GitAction? {
     return .reset(mode: mode, target: target)
 }
 
-/// Parses `git clean` argv; rejects attached `--exclude=x` and interactive flags.
+/// Parses `git clean` argv; nil for an interactive one, which asks. An option
+/// rv does not know may undo `-n`, so the clean counts as a real one.
 func parseClean(_ argv: Argv) -> GitAction? {
     var force = false
     var dryRun = false
     var directories = false
-    var pendingExclude = false
-    for word in argv.args {
-        if pendingExclude {
-            pendingExclude = false
-            continue
-        }
-        switch FlagToken.classify(word) {
-        case .terminator:
-            break
+    var unreadable = false
+    for event in ShellPipeline.splitFlagTerminator(argv, values: cleanFlagValues).flags {
+        switch event {
         case .long("force", nil):
             force = true
         case .long("dry-run", nil):
             dryRun = true
-        case .long("exclude", nil):
-            pendingExclude = true
+        case .long("no-dry-run", nil):
+            dryRun = false
+        case .long("exclude", _), .long("quiet", nil), .long("no-quiet", nil), .positional, .loneDash:
+            break
+        case .long("interactive", nil), .dangling:
+            return nil
         case .shorts(let letters, _):
-            if letters.count == 1 && letters.first == "e" {
-                pendingExclude = true
-            } else {
-                for letter in letters {
-                    switch letter {
-                    case "f":
-                        force = true
-                    case "n":
-                        dryRun = true
-                    case "d":
-                        directories = true
-                    case "q", "x", "X":
-                        break
-                    case "i", "e":
-                        return nil
-                    default:
-                        return nil
-                    }
+            for letter in letters {
+                switch letter {
+                case "f":
+                    force = true
+                case "n":
+                    dryRun = true
+                case "d":
+                    directories = true
+                case "q", "x", "X", "e":
+                    break
+                case "i":
+                    return nil
+                default:
+                    unreadable = true
                 }
             }
-        case .long("quiet", nil):
-            break
-        case .positional:
-            break
         default:
-            return nil
+            unreadable = true
         }
     }
-    if pendingExclude { return nil }
+    if unreadable { dryRun = false }
     return .clean(force: force, dryRun: dryRun, directories: directories)
 }
+
+private let cleanFlagValues = FlagValueSpec(
+    valueShorts: ["e"],
+    valueLongs: ["exclude"],
+    knownLongs: ["force", "dry-run", "quiet", "interactive", "no-force", "no-dry-run", "no-quiet", "no-interactive"]
+)

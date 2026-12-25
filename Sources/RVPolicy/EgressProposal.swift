@@ -123,18 +123,40 @@ public struct EgressLoadedSnapshot: Sendable, Equatable, Codable {
     }
 
     /// Parse or nil. Corrupt bytes, a wrong schema version, and rules
-    /// that no longer canonicalize all read as unknown; invalid rules
-    /// drop individually so one bad row cannot hide the rest.
+    /// with no good row left all read as unknown; invalid rules drop
+    /// individually so one bad row cannot hide the rest.
     public static func parse(_ data: Data) -> EgressLoadedSnapshot? {
         // swallow: display only (`rv egress`): unknown never reads as allowed or denied
-        guard let decoded = try? JSONDecoder().decode(Self.self, from: data),
-            decoded.schemaVersion == currentSchemaVersion
+        guard let stored = try? JSONDecoder().decode(Stored.self, from: data),
+            stored.schemaVersion == currentSchemaVersion
         else { return nil }
-        var snapshot = decoded
-        snapshot.rules = decoded.rules.compactMap {
-            LiveNetworkRule(host: $0.host, port: $0.port)
+        let rules = stored.rules.compactMap(\.rule)
+        guard rules.isEmpty == false || stored.rules.isEmpty else { return nil }
+        return EgressLoadedSnapshot(
+            generation: stored.generation, rules: rules, approvalIDs: stored.approvalIDs,
+            updatedAt: stored.updatedAt)
+    }
+
+    /// The file's fields, with each rule read on its own.
+    private struct Stored: Decodable {
+        struct Row: Decodable {
+            /// Nil for a row that is no live rule.
+            var rule: LiveNetworkRule?
+
+            init(from decoder: Decoder) {
+                do {
+                    rule = try LiveNetworkRule(from: decoder)
+                } catch {
+                    rule = nil
+                }
+            }
         }
-        return snapshot
+
+        var schemaVersion: Int
+        var generation: UInt64
+        var rules: [Row]
+        var approvalIDs: [String]
+        var updatedAt: Date
     }
 }
 

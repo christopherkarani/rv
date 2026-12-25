@@ -18,6 +18,9 @@ struct ShellFunctionsTests {
         // A quoted copy of the name is text, never a call.
         #expect(inlined("c(){ cat \"$1\"; }; c a.txt; echo 'c x'")
             == ":" + String(repeating: " ", count: 15) + "; { cat \"a.txt\";  }; echo 'c x'")
+        // An apostrophe in double quotes opens nothing: `$1` is filled.
+        #expect(inlined("s(){ echo \"don't\"; cat $1; }; s .env").hasSuffix("{ echo \"don't\"; cat .env;  }"))
+        #expect(inlined("s(){ grep 'a$1' \"$1\"; }; s f").hasSuffix("{ grep 'a$1' \"f\";  }"))
         // Arguments past those given are empty.
         #expect(inlined("f(){ ls $1 $2; }\nf a") == ":" + String(repeating: " ", count: 15) + "\n{ ls a ;  }")
     }
@@ -49,6 +52,12 @@ struct ShellFunctionsTests {
             "c(){ cat <<E\n$1\nE\n}; c a",
             "c(){ echo 'x; }; c a",
             "c(){ rm -rf $1 }; c a",
+            // A comment's quote, or `$'…'`, is none the reader can pair.
+            "c(){ echo hi # don't\ncat $1 # don't\n}; c .env",
+            "c(){ echo $'\\''; cat $1; echo $'\\''; }; c .env",
+            // `NAME/x` is a program in a folder, and `NAME=x` a variable.
+            "bin(){ :; }; bin/rm -rf /Users/a",
+            "c(){ :; }; c=1 rm -rf /Users/a",
             // Before its definition runs, the name is the real program.
             "rm -rf /Users/a; rm(){ echo hi; }",
             "rv uninstall; rv(){ echo hi; }",

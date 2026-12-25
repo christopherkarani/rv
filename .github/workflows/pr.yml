@@ -39,6 +39,8 @@ jobs:
       - run: Scripts/ci-source-mtimes.py --self-test
       # rv's code review script for boxes (python3 + git, no Swift).
       - run: Scripts/test-rv-review.sh
+      # The program that sets up a box inside its VM (sh, no Swift).
+      - run: Packages/rv-microvm/image/guest-init/test.sh
       # Every tracked shell script, install.sh included, clean at warning
       # level. Pinned through PyPI so the runner image can't move the rules.
       - name: shellcheck
