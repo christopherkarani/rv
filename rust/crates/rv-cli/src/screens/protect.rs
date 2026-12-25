@@ -56,6 +56,20 @@ fn examples(pack: &Pack) -> Vec<&'static str> {
     rules.filter_map(|rule| rule.stops.first().copied()).take(MOST).collect()
 }
 
+/// The same in one line. What does not fit is left out whole.
+fn said(pack: &Pack) -> String {
+    const ROOM: usize = 64;
+    let mut line = String::new();
+    for example in examples(pack) {
+        if !line.is_empty() && line.chars().count() + 3 + example.chars().count() > ROOM {
+            continue;
+        }
+        line.push_str(if line.is_empty() { "" } else { " · " });
+        line.push_str(example);
+    }
+    line
+}
+
 fn turn_on(chosen: &[&Pack], config: &mut Config, paths: &Paths) -> Result<ExitCode> {
     let new: Vec<&&Pack> =
         chosen.iter().filter(|pack| !pack.always_on && !config.packs.contains(pack.id)).collect();
@@ -69,7 +83,7 @@ fn turn_on(chosen: &[&Pack], config: &mut Config, paths: &Paths) -> Result<ExitC
         } else {
             look::result(Mark::On, &format!("{} was on already", pack.title), "");
         }
-        look::detail(&format!("Stops {}", examples(pack).join(" · ")));
+        look::detail(&format!("Stops {}", said(pack)));
     }
     let example = chosen.first().and_then(|pack| examples(pack).first().copied());
     if let Some(example) = example.filter(|example| !example.contains('"')) {
@@ -127,7 +141,7 @@ fn list(paths: &Paths) -> Result<ExitCode> {
         let view = |at: usize| {
             let Some(pack) = packs.get(at) else { return Vec::new() };
             let word = if config.packs.contains(pack.id) { "Stops" } else { "Would stop" };
-            let line = format!("  {}  {}", grey(word), examples(pack).join(" · "));
+            let line = format!("  {}  {}", grey(word), said(pack));
             vec![beside(&line, "")]
         };
         let (at, key) = list.wait(&[Key::Letter(' '), Key::Enter], &view);

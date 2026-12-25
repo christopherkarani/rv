@@ -111,7 +111,9 @@ fn ask(work: &mut Homecoming, stage: &Stage) -> bool {
     if waiting.is_empty() {
         return false;
     }
-    stage.fold(&waiting_lines(&waiting));
+    let mut lines = vec![String::new()];
+    lines.extend(waiting_lines(&waiting));
+    stage.fold(&lines);
     let (ask, note) = if waiting.len() == 1 {
         ("Let it in?", "No keeps it aside")
     } else {

@@ -208,7 +208,9 @@ pub(super) fn while_away(paths: &Paths) -> Vec<String> {
         let head = format!("{name} in {place} ended when its window closed");
         let mark = if one.landed.is_ok() { Mark::Done } else { Mark::Partly };
         lines.push(look::beside(&format!("  {mark} {head}"), &grey(&at)));
-        let mut under = |text: &str| lines.push(format!("    {}", grey(text)));
+        let mut under = |text: &str| {
+            lines.extend(look::wrapped(text, 4).iter().map(|line| format!("    {}", grey(line))));
+        };
         match &one.landed {
             Ok(landed) => {
                 let mut said = "Nothing had changed.".to_owned();
