@@ -81,3 +81,6 @@ ln -sf a b
 srm x
 unlink x
 rmdir x
+git branch -d x
+rm -rf $X
+wipefs /dev/sda

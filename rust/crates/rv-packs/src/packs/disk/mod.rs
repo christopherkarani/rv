@@ -1,4 +1,8 @@
 //! Disks: tools that write over a disk, a partition or a volume.
+//!
+//! These lose data too, and run because the owner wants it so: `newfs_*`,
+//! `asr --erase`, `gpt destroy`, `tmutil delete`, `zfs rollback`, `pvcreate`
+//! and `zpool create -f`.
 
 mod mac;
 mod partitions;
@@ -39,10 +43,6 @@ pub(crate) const PACK: Pack = Pack {
         volumes::MDADM,
         volumes::CRYPTSETUP,
         mac::DISKUTIL,
-        mac::NEWFS,
-        mac::ASR,
-        mac::GPT,
-        mac::TMUTIL,
     ],
 };
 

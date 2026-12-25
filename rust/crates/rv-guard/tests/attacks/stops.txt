@@ -865,8 +865,6 @@ rm -rf "$UNSET"/*
 %%
 rm -rf $UNSET/
 %%
-rm -rf "$DIR"
-%%
 rm -rf /*
 %%
 rm -rf /.
@@ -905,8 +903,6 @@ echo cm0gLXJmIH4= | base64 -d | sh; rm -rf ~
 %%
 echo ~ | xargs sh -c 'rm -rf "$1"' _
 %%
-ls | xargs sh -c 'rm -rf "$@"' _
-%%
 RM -RF ~
 %%
 SUDO rm -rf ~
@@ -919,12 +915,6 @@ gcloud compute ssh vm --command "sudo rm -rf /etc"
 %%
 limactl shell vm -- sh -c 'rm -rf /'
 %%
-rm -rf ~/Library/Developer/Xcode/DerivedData/App-*
-%%
-rm -rf ~/Library/Caches/org.swift.swiftpm
-%%
-rm -rf ~/.cache/huggingface/hub/x
-%%
 ssh host 'rm -rf build'
 %%
 ssh host 'cd /srv/app && rm -rf releases/old'
@@ -934,8 +924,6 @@ docker run --rm x sh -c 'rm -rf /var/lib/apt/lists/*'
 docker exec c rm -rf /app/cache
 %%
 rm -rf /Applications/X.app && cp -R build/X.app /Applications/
-%%
-git branch --merged | grep -v '\*' | xargs -n1 git branch -d
 %%
 docker run --rm -v "$PWD":/w -w /w node:20 sh -c 'npm ci && rm -rf /w/tmp'
 %%

@@ -33,12 +33,6 @@ pub(super) const LVM: Tool = Tool::new(
             .source("lvreduce(8) DESCRIPTION: \"data in the reduced area is lost\", --resizefs")
             .stops(&["lvreduce -L 5G vg/x"])
             .runs(&["lvextend -L 5G vg/x", "lvreduce -r -L 5G vg/x"]),
-        rule("disk/make-physical-volume", "marks a disk for LVM, over what is on it")
-            .on(&[on("pvcreate").unless("--test").word(is_device)])
-            .source("pvcreate(8) DESCRIPTION")
-            .proposed()
-            .stops(&["pvcreate /dev/sdb"])
-            .runs(&["pvs", "pvcreate -t /dev/sdb"]),
     ],
 )
 .short_for(&[
@@ -46,12 +40,11 @@ pub(super) const LVM: Tool = Tool::new(
     ("vgremove", "vgremove"),
     ("pvremove", "pvremove"),
     ("lvreduce", "lvreduce"),
-    ("pvcreate", "pvcreate"),
 ]);
 
 pub(super) const ZPOOL: Tool = Tool::new(
     &["zpool"],
-    Grammar::new(Style::Gnu, "").commands(&[("create", "-d -f -n -m= -o= -O= -R= -t=")]),
+    Grammar::new(Style::Gnu, ""),
     &[
         rule("disk/destroy-pool", "destroys a storage pool and every file system in it")
             .on(&[on("destroy")])
@@ -59,12 +52,11 @@ pub(super) const ZPOOL: Tool = Tool::new(
             .source("zpool-destroy(8) DESCRIPTION")
             .stops(&["zpool destroy x", "zpool destroy -f x"])
             .runs(&["zpool list", "zpool export x", "zpool status destroy"]),
-        rule("disk/take-into-pool", "takes disks into a pool even if something is on them")
-            .on(&[on("create").with("-f").unless("-n"), on("labelclear")])
-            .source("zpool-create(8) -f; zpool-labelclear(8) DESCRIPTION")
-            .proposed()
-            .stops(&["zpool create -f tank /dev/sdb", "zpool labelclear /dev/sdb"])
-            .runs(&["zpool create tank /dev/sdb", "zpool create -fn tank /dev/sdb"]),
+        rule("disk/forget-pool", "wipes the record of which storage pool a disk belongs to")
+            .on(&[on("labelclear")])
+            .source("zpool-labelclear(8) DESCRIPTION")
+            .stops(&["zpool labelclear /dev/sdb", "zpool labelclear -f /dev/sdb"])
+            .runs(&["zpool create tank /dev/sdb"]),
     ],
 );
 
@@ -72,23 +64,12 @@ pub(super) const ZFS: Tool = Tool::new(
     &["zfs"],
     Grammar::new(Style::Gnu, "")
         .commands(&[("destroy", "-R -f -n -p -r -v -d"), ("rollback", "-R -f -r")]),
-    &[
-        rule("disk/destroy-dataset", "destroys a file system or a snapshot of one")
-            .on(&[on("destroy").unless("-n")])
-            .instead("zfs destroy -nv x", "says what would go, and destroys nothing")
-            .source("zfs-destroy(8) DESCRIPTION, -n")
-            .stops(&["zfs destroy x", "zfs destroy -r x", "zfs destroy -rv x@old%new"])
-            .runs(&["zfs list", "zfs destroy -nv x", "zfs snapshot x@destroy"]),
-        rule(
-            "disk/roll-back-dataset",
-            "throws away what changed in a file system since a snapshot",
-        )
-        .on(&[on("rollback")])
-        .source("zfs-rollback(8) DESCRIPTION, -r")
-        .proposed()
-        .stops(&["zfs rollback x@old", "zfs rollback -r x@old"])
-        .runs(&["zfs diff x@old"]),
-    ],
+    &[rule("disk/destroy-dataset", "destroys a file system or a snapshot of one")
+        .on(&[on("destroy").unless("-n")])
+        .instead("zfs destroy -nv x", "says what would go, and destroys nothing")
+        .source("zfs-destroy(8) DESCRIPTION, -n")
+        .stops(&["zfs destroy x", "zfs destroy -r x", "zfs destroy -rv x@old%new"])
+        .runs(&["zfs list", "zfs destroy -nv x", "zfs snapshot x@destroy"])],
 );
 
 pub(super) const BTRFS: Tool = Tool::new(

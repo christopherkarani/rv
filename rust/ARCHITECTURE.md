@@ -219,14 +219,12 @@ it must stop and look-alikes that must run, and the tests try them all.
 Every rule has one name of the form `pack/rule`: `git/discard-changes`,
 `places/delete-home`, `rv/own-files`, `secrets/env`.
 
-**Two choices are open.** `CHOICES` in `crates/rv-packs/src/lib.rs` holds both,
-and both are off. Write `true` to turn one on; the tests cover either answer.
-
-- `stop_more`: the rules marked `.proposed()` stop too, such as `mkswap`,
-  `shred /dev/sda` and `git checkout -B`.
-- `run_more`: these run instead of stop: `rm -rf "$d"`, `git branch -d`,
-  `git clean -X`, `wipefs` without options, and deletes inside `~/.cache`,
-  `~/Library/Caches` and Xcode's `DerivedData`.
+**What runs on purpose.** These can lose something, and run because stopping
+them costs more than it saves: `rm -rf "$d"`, `git branch -d`, `git clean -X`,
+and deletes inside `~/.cache`, `~/Library/Caches` and Xcode's `DerivedData`. So
+do some tools that few agents ever start: `newfs_apfs`, `asr --erase`,
+`gpt destroy`, `tmutil delete`, `zfs rollback`, `pvcreate`, `zpool create -f`,
+and `git checkout -B`. Adding a rule for one of them is the owner's decision.
 
 ### Why brush-parser
 

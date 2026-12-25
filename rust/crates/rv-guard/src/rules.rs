@@ -13,20 +13,14 @@ pub mod rv_itself;
 use std::path::Path;
 
 use rv_core::{RuleId, Stop, ToolCall};
-use rv_packs::{Choices, Hit};
+use rv_packs::Hit;
 use rv_shell::{Reading, Run};
 
 use crate::Around;
 
 /// Every rule for one of these commands. The first stop is the one that a
 /// person reads.
-pub(crate) fn on_run(
-    at: usize,
-    runs: &[Run],
-    call: &ToolCall,
-    around: &Around,
-    choices: Choices,
-) -> Vec<Stop> {
+pub(crate) fn on_run(at: usize, runs: &[Run], call: &ToolCall, around: &Around) -> Vec<Stop> {
     let Some((run, before)) = runs.get(..=at).and_then(<[Run]>::split_last) else {
         return Vec::new();
     };
@@ -34,9 +28,9 @@ pub(crate) fn on_run(
     let mut stops = rv_itself::on_run(run, &seen, around);
     stops.extend(key_files::on_run(&seen, call, around));
     stops.extend(agent_settings::on_run(run, &seen, call, around));
-    let hits = rv_packs::hits(run, &|pack| around.config.packs.contains(pack), choices);
+    let hits = rv_packs::hits(run, &|pack| around.config.packs.contains(pack));
     stops.extend(hits.iter().map(|hit| of_pack(hit, run)));
-    stops.extend(folders::on_run(run, before, call, around, choices));
+    stops.extend(folders::on_run(run, before, call, around));
     stops
 }
 

@@ -10,7 +10,7 @@ const fn table(id: &'static str) -> Rule {
 }
 
 pub(super) const FDISK: Tool = Tool::new(
-    &["fdisk", "cfdisk", "gdisk", "cgdisk"],
+    &["fdisk", "cfdisk", "gdisk"],
     Grammar::new(
         Style::Gnu,
         "-b|--sector-size= -B|--protect-boot -c|--compatibility[=] -L|--color[=] -l|--list \
@@ -41,8 +41,7 @@ pub(super) const FDISK: Tool = Tool::new(
             .on(&[on("")
                 .unless("--list")
                 .when(|call| call.run.program() != "fdisk" && names_a_disk(call))])
-            .source("cfdisk(8); gdisk(8); cgdisk(8)")
-            .proposed()
+            .source("cfdisk(8); gdisk(8)")
             .stops(&["gdisk /dev/sda", "cfdisk /dev/sda"])
             .runs(&["gdisk -l /dev/sda"]),
     ],
@@ -171,21 +170,19 @@ pub(super) const WIPEFS: Tool = Tool::new(
         "disk/wipefs",
         "erases the marks by which a disk's file systems and partitions are found",
     )
-    .on(&[
-        on("").with("--all|--offset").unless("--no-act").word(is_device),
-        on("")
-            .unless("--no-act|--json|--output|--parsable|--noheadings")
-            .word(is_device)
-            .in_question(),
-    ])
+    .on(&[on("").with("--all|--offset").unless("--no-act").word(is_device)])
     .instead("wipefs --no-act /dev/sda", "lists the marks and erases nothing")
     .source("wipefs(8) DESCRIPTION, --all, --no-act")
     .stops(&[
         "wipefs -a /dev/sda",
-        "wipefs /dev/sda",
         "wipefs --al /dev/sda",
         "wipefs -af /dev/sda1 /dev/sda",
         "wipefs -o 0x438 /dev/sda",
     ])
-    .runs(&["wipefs -n -a /dev/sda", "wipefs --json /dev/sda", "wipefs -a disk.img"])],
+    .runs(&[
+        "wipefs /dev/sda",
+        "wipefs -n -a /dev/sda",
+        "wipefs --json /dev/sda",
+        "wipefs -a disk.img",
+    ])],
 );

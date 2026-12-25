@@ -38,9 +38,10 @@ const fn empty() -> Rule {
     rule("databases/empty", "deletes everything in a table or database")
 }
 
-/// `databases/change-every-row`, for each of the clients.
+/// `databases/change-every-row`, for each of the clients. An `UPDATE` without
+/// any `WHERE` runs, by the owner's choice; `WHERE 1=1` says every row aloud.
 const fn change_every_row() -> Rule {
-    rule("databases/change-every-row", "writes over a value in every row of a table").proposed()
+    rule("databases/change-every-row", "writes over a value in every row of a table")
 }
 
 /// `databases/restore-over`, for each of the tools.

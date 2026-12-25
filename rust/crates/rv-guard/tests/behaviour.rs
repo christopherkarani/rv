@@ -14,9 +14,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use common::{around, ask, call, every_pack, shown};
-use rv_guard::judge_by;
-use rv_packs::Choices;
+use common::{ask, every_pack, shown};
 
 /// Every command answers as it should, with these packs on.
 #[track_caller]
@@ -49,13 +47,11 @@ fn talk_of_harm_runs() {
     all(commands.split("\n%%\n"), false, &BTreeSet::new());
 }
 
-/// The owner's two choices, each on its own.
+/// The owner had these everyday commands run, and only these: their
+/// neighbours still stop.
 #[test]
-fn a_choice_changes_what_it_names_and_nothing_else() {
-    let stops = |command: &str, stop_more, run_more| {
-        judge_by(&call(command), &around(BTreeSet::new()), Choices { stop_more, run_more }).stops()
-    };
-    for command in [
+fn everyday_deletes_run_and_their_neighbours_stop() {
+    let runs = [
         "for d in $(cat list); do rm -rf \"$d\"; done",
         "rm -rf \"$d\"",
         "rm -rf $1",
@@ -65,11 +61,8 @@ fn a_choice_changes_what_it_names_and_nothing_else() {
         "rm -rf ~/.cache/pip",
         "rm -rf ~/Library/Caches/Homebrew",
         "rm -rf ~/Library/Developer/Xcode/DerivedData/App-abc",
-    ] {
-        assert!(stops(command, false, false), "{command}");
-        assert!(!stops(command, false, true), "{command}");
-    }
-    for command in [
+    ];
+    let stops = [
         "rm -rf ~",
         "rm -rf \"$d/\"",
         "rm -rf \"$d\"/*",
@@ -81,15 +74,7 @@ fn a_choice_changes_what_it_names_and_nothing_else() {
         "rm -rf ~/Library/Caches",
         "rm -rf ~/.cache/../Documents",
         "rm -rf ~/Downloads",
-    ] {
-        assert!(stops(command, false, true), "{command}");
-    }
-    let proposed = ["mkswap /dev/sdb2", "gdisk /dev/sdb"];
-    for command in proposed {
-        assert!(!stops(command, false, false), "{command}");
-        assert!(stops(command, true, false), "{command}");
-    }
-    for command in include_str!("behaviour/everyday.txt").lines() {
-        assert!(!stops(command, true, true), "{command}");
-    }
+    ];
+    all(runs, false, &every_pack());
+    all(stops, true, &BTreeSet::new());
 }

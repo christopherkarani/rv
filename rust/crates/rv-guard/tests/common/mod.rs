@@ -7,12 +7,11 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use rv_core::{CallKind, Config, Host, Judgement, ToolCall};
-use rv_guard::{Around, judge_by};
-use rv_packs::{Choices, PACKS};
+use rv_guard::{Around, judge};
+use rv_packs::PACKS;
 
-/// The answer today, whatever the owner chooses later.
 pub(crate) fn ask(command: &str, packs: BTreeSet<String>) -> Judgement {
-    judge_by(&call(command), &around(packs), Choices::default())
+    judge(&call(command), &around(packs))
 }
 
 pub(crate) fn call(command: &str) -> ToolCall {

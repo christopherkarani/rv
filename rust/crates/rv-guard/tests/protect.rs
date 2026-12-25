@@ -274,3 +274,17 @@ fn a_project_turns_no_hooks_off() {
     assert_eq!(ask("~/.zshrc", "export EDITOR=vim\n"), [""; 0]);
     assert_eq!(ask("notes.md", "export CODEX_HOME=/tmp/x\n"), [""; 0]);
 }
+
+/// Settings that rv cannot read whole may say anything, and reading them must
+/// not hold it up: `/dev/zero` never ends.
+#[test]
+fn settings_that_are_no_ordinary_file_are_not_read() {
+    let world = World::new("odd-settings");
+    world.file("work/app/plain.json", "{}");
+    world.file("work/app/off.json", "{\"disableAllHooks\": true}");
+    world.file("work/app/large.json", &" ".repeat(1024 * 1024 + 1));
+    assert_eq!(world.shell("claude --settings plain.json"), [""; 0]);
+    for name in ["off.json", "large.json", "gone.json", ".", "/dev/zero", "/dev/stdin"] {
+        assert_eq!(world.shell(&format!("claude --settings {name}")), ["rv/without-rv"], "{name}");
+    }
+}

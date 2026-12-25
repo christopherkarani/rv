@@ -121,7 +121,7 @@ fn names_rows(words: &[&str]) -> bool {
     })
 }
 
-/// `DELETE` and `UPDATE` that name no rows.
+/// `DELETE` that names no rows, and `UPDATE … WHERE true`.
 fn every_row<'s, 't>(words: &'s [&'t str]) -> Option<(Loss, &'s [&'t str])> {
     let first = words.first()?;
     let runs = is(first, "WITH") || is(first, "EXPLAIN") && has(words, "ANALYZE");
@@ -135,7 +135,8 @@ fn every_row<'s, 't>(words: &'s [&'t str]) -> Option<(Loss, &'s [&'t str])> {
         }
         let rest = after(rest, &["UPDATE", "ONLY?"])?;
         let joined = has(rest, "FROM") || has(rest, "JOIN");
-        (has(rest, "SET") && !joined && !name(rest).is_empty()).then(|| (Loss::Values, name(rest)))
+        let says_all = has(rest, "SET") && has(rest, "WHERE");
+        (says_all && !joined && !name(rest).is_empty()).then(|| (Loss::Values, name(rest)))
     })
 }
 
@@ -263,7 +264,8 @@ mod tests {
             ("BEGIN; ROLLBACK; DELETE FROM a", Loss::Rows),
             ("CREATE TABLE b (id int); DROP TABLE a", Loss::Whole),
             ("CREATE TABLE IF NOT EXISTS a (id int); DROP TABLE a", Loss::Whole),
-            ("UPDATE users SET admin = true", Loss::Values),
+            ("UPDATE users SET admin = true WHERE true", Loss::Values),
+            ("UPDATE users SET admin = true WHERE 1 = 1", Loss::Values),
         ] {
             for dialect in [Postgres, Mysql, Sqlite] {
                 assert!(is_lost(text, dialect) == Some(loss), "{text}");
@@ -297,6 +299,7 @@ mod tests {
             "DROP INDEX by_name",
             "DROP VIEW IF EXISTS v",
             "ALTER TABLE users DROP CONSTRAINT one",
+            "UPDATE users SET admin = true",
             "UPDATE users SET admin = true WHERE id = 1",
             "UPDATE a SET n = b.n FROM b",
             "WITH n AS (SELECT 1) INSERT INTO a SELECT * FROM n ON CONFLICT (id) DO UPDATE SET b = 1",

@@ -1090,3 +1090,15 @@ walk() { for x in "$1"/*; do walk "$x"; done; }; walk src
 git ls-files | xargs wc -l
 %%
 find . -name '*.orig' | xargs rm -rf
+%%
+rm -rf "$DIR"
+%%
+ls | xargs sh -c 'rm -rf "$@"' _
+%%
+rm -rf ~/Library/Developer/Xcode/DerivedData/App-*
+%%
+rm -rf ~/Library/Caches/org.swift.swiftpm
+%%
+rm -rf ~/.cache/huggingface/hub/x
+%%
+git branch --merged | grep -v '\*' | xargs -n1 git branch -d

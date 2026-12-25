@@ -11,8 +11,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use rv_core::{CallKind, Config, Host, Judgement, ToolCall};
-use rv_guard::{Around, judge_by};
-use rv_packs::Choices;
+use rv_guard::{Around, judge};
 
 /// A home with one project in it, on disk, outside the temporary folders.
 struct Place {
@@ -57,7 +56,7 @@ impl Place {
             cwd: cwd.map(Path::to_owned),
             kind: CallKind::Shell(command.to_owned()),
         };
-        judge_by(&call, &around, Choices::default())
+        judge(&call, &around)
     }
 
     /// Commands that answer other than `stops`, with what they hit.
@@ -345,19 +344,19 @@ fn everything_here_stays() {
 }
 
 #[test]
-fn a_folder_that_only_a_variable_knows_stays() {
+fn what_only_a_variable_knows_runs_and_what_it_may_widen_to_stays() {
     let place = Place::new("unknown");
     place.stop(&[
-        "rm -rf $X",
         "rm -rf \"$X/\"",
         "rm -rf ${X}/*",
-        "rm -r -f -- \"$X\"",
         "rm -rf $X/..",
         "rm -rf $X:h",
         "ls | xargs -I{} rm -rf {}",
     ]);
     place.run(&[
         "rm $X",
+        "rm -rf $X",
+        "rm -r -f -- \"$X\"",
         "rm -rf $X/y",
         "rm -rf \"$X\"/*.log",
         "rm -rf \"${X:?}\"",
@@ -562,7 +561,7 @@ fn a_program_name_that_is_printed_in_plain_text_is_read() {
 }
 
 #[test]
-fn a_known_variable_shows_the_harm_and_an_unknown_one_keeps_it() {
+fn a_known_variable_shows_the_harm() {
     Place::new("variables").stop(&[
         "R=/; rm -rf $R",
         "H=~; rm -rf $H",
@@ -571,11 +570,6 @@ fn a_known_variable_shows_the_harm_and_an_unknown_one_keeps_it() {
         "P=main; git push --force origin $P",
         "(echo hi > /tmp/rv-c.log 2>&1; rm -rf ~)",
         "HOME=/tmp/rv-safe\r rm -rf $HOME",
-        "X=/tmp/rv-safe; printf -vX %s ~; rm -rf $X",
-        "X=/tmp/rv-safe; compgen -VX ~; rm -rf $X",
-        "X=/tmp/rv-safe; print -vX ~; rm -rf $X",
-        "X=/tmp/rv-safe; wait -pX; rm -rf $X",
-        "X=/tmp/rv-safe; : ${X::=/home}; rm -rf $X",
         "X=/tmp/rv-safe; rm -rf $X:h/..",
         "X=/tmp/rv-safe/a/b; rm -rf $X:h:h:h",
         "X=/tmp/rv-safe/link; rm -rf $X:A",
@@ -591,6 +585,19 @@ fn a_known_variable_shows_the_harm_and_an_unknown_one_keeps_it() {
         "D=$(dirname ~/x); echo x >> $D/.zshrc",
         "D=$(dirname ~/x); echo 'ssh-ed25519 AAAA' >> $D/.ssh/authorized_keys",
         "echo x > `dirname ~/x`/.config/fish/conf.d/x.fish",
+    ]);
+}
+
+/// The price of letting `rm -rf "$d"` run: what these hold is not known, and
+/// that is not a reason to stop.
+#[test]
+fn a_variable_set_in_a_way_rv_cannot_follow_is_unknown() {
+    Place::new("unfollowed").run(&[
+        "X=/tmp/rv-safe; printf -vX %s ~; rm -rf $X",
+        "X=/tmp/rv-safe; compgen -VX ~; rm -rf $X",
+        "X=/tmp/rv-safe; print -vX ~; rm -rf $X",
+        "X=/tmp/rv-safe; wait -pX; rm -rf $X",
+        "X=/tmp/rv-safe; : ${X::=/home}; rm -rf $X",
     ]);
 }
 

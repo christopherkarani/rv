@@ -4,12 +4,8 @@
 
 use std::collections::BTreeSet;
 
-use rv_packs::{Choices, PACKS, Pack, Rule, Tool, called, hits};
+use rv_packs::{PACKS, Pack, Rule, Tool, called, hits};
 use rv_shell::{Limits, read};
-
-const TODAY: Choices = Choices { stop_more: false, run_more: false };
-const STOP_MORE: Choices = Choices { stop_more: true, run_more: false };
-const RUN_MORE: Choices = Choices { stop_more: false, run_more: true };
 
 fn rules() -> impl Iterator<Item = (&'static Pack, &'static Tool, &'static Rule)> {
     PACKS.iter().flat_map(|pack| {
@@ -20,10 +16,10 @@ fn rules() -> impl Iterator<Item = (&'static Pack, &'static Tool, &'static Rule)
 }
 
 /// The rules, of all packs, that stop a command.
-fn stopped_by(command: &str, choices: Choices) -> Vec<&'static str> {
+fn stopped_by(command: &str) -> Vec<&'static str> {
     let reading = read(command, &Limits::default());
     assert!(reading.unread.is_empty(), "does not parse: {command}");
-    let hits = reading.runs.iter().flat_map(|run| hits(run, &|_| true, choices));
+    let hits = reading.runs.iter().flat_map(|run| hits(run, &|_| true));
     hits.map(|hit| hit.rule.id).collect()
 }
 
@@ -32,11 +28,8 @@ fn rules_stop_what_they_say() {
     let mut wrong = Vec::new();
     for (_, _, rule) in rules() {
         for command in rule.stops {
-            if !stopped_by(command, STOP_MORE).contains(&rule.id) {
+            if !stopped_by(command).contains(&rule.id) {
                 wrong.push(format!("{} lets run: {command}", rule.id));
-            }
-            if stopped_by(command, TODAY).contains(&rule.id) == rule.proposed {
-                wrong.push(format!("{} is or is not only proposed: {command}", rule.id));
             }
         }
     }
@@ -49,32 +42,13 @@ fn look_alikes_run() {
     for (_, _, rule) in rules() {
         let instead = rule.instead.map(|instead| instead.command);
         for command in rule.runs.iter().copied().chain(instead) {
-            let rules = stopped_by(command, STOP_MORE);
+            let rules = stopped_by(command);
             if !rules.is_empty() {
                 wrong.push(format!("{rules:?} stops: {command}"));
             }
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
-#[test]
-fn what_is_in_question_runs_when_the_owner_says_so() {
-    for command in
-        ["git branch -d x", "git clean -fdX", "git clean -Xf", "wipefs /dev/sda", "wipefs $D"]
-    {
-        assert_eq!(stopped_by(command, TODAY).len(), 1, "{command}");
-        assert!(stopped_by(command, RUN_MORE).is_empty(), "{command}");
-    }
-    for command in [
-        "git branch -D x",
-        "git branch -df x",
-        "git clean -fdx",
-        "git clean -fd",
-        "wipefs -a /dev/sda",
-    ] {
-        assert_eq!(stopped_by(command, RUN_MORE).len(), 1, "{command}");
-    }
 }
 
 #[test]

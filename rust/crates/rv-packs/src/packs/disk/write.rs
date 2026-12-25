@@ -114,7 +114,6 @@ pub(super) const MKSWAP: Tool = Tool::new(
     &[rule("disk/make-swap", ERASES)
         .on(&[on("").word(is_device)])
         .source("mkswap(8) DESCRIPTION")
-        .proposed()
         .stops(&["mkswap /dev/sda2"])
         .runs(&["mkswap swapfile"])],
 );
@@ -125,7 +124,6 @@ pub(super) const SHRED: Tool = Tool::new(
     &[rule("disk/shred", ERASES)
         .on(&[on("").word(is_disk)])
         .source("shred(1) DESCRIPTION")
-        .proposed()
         .stops(&["shred -n 1 /dev/sda"])
         .runs(&["shred a", "shred -u notes.txt"])],
 );

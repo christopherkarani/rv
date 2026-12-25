@@ -174,12 +174,6 @@ const RULES: &[Rule] = &[
             "kubectl drain node-1 --force --dry-run=client",
             "kubectl cordon node-1",
         ]),
-    rule("kubernetes/delete-secret", "deletes keys and passwords that may be kept nowhere else")
-        .on(&[on("delete").when(|call| names(call, &["secret", "secrets"])).unless(NOT_REALLY)])
-        .source("https://kubernetes.io/docs/concepts/configuration/secret/")
-        .proposed()
-        .stops(&["kubectl delete secret db"])
-        .runs(&["kubectl get secret db"]),
 ];
 
 const STORAGE: &[&str] = &[

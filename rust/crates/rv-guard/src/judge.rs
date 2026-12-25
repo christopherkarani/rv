@@ -1,7 +1,6 @@
 //! The checks, in order.
 
 use rv_core::{COMMAND_BYTE_CAP, CallKind, Judgement, Stop, ToolCall, Verdict};
-use rv_packs::{CHOICES, Choices};
 use rv_shell::{Limits, Reading, Unread};
 
 use crate::{Around, rules};
@@ -12,13 +11,8 @@ use crate::{Around, rules};
 /// finish reading. This function does not time itself; the hook calls
 /// [`crate::judge_in_time`].
 pub fn judge(call: &ToolCall, around: &Around) -> Judgement {
-    judge_by(call, around, CHOICES)
-}
-
-/// [`judge`], as if the owner had chosen this.
-pub fn judge_by(call: &ToolCall, around: &Around, choices: Choices) -> Judgement {
     let stops = match &call.kind {
-        CallKind::Shell(text) => return shell(text, call, around, choices),
+        CallKind::Shell(text) => return shell(text, call, around),
         CallKind::Read(path) => rules::on_read(path, call, around),
         CallKind::Write(paths) => {
             paths.iter().flat_map(|path| rules::on_write(path, None, call, around)).collect()
@@ -36,7 +30,7 @@ pub fn read(text: &str) -> Reading {
     rv_shell::read(text, &Limits { known: rv_packs::knows, ..Limits::default() })
 }
 
-fn shell(text: &str, call: &ToolCall, around: &Around, choices: Choices) -> Judgement {
+fn shell(text: &str, call: &ToolCall, around: &Around) -> Judgement {
     // 1. Length.
     if text.len() > COMMAND_BYTE_CAP {
         return unfinished("is too long for rv to read", "write it to a file and run the file");
@@ -49,7 +43,7 @@ fn shell(text: &str, call: &ToolCall, around: &Around, choices: Choices) -> Judg
     // 3. Each command on its own, and 4. how they hang together.
     let mut stops = Vec::new();
     for at in 0..reading.runs.len() {
-        stops.extend(rules::on_run(at, &reading.runs, call, around, choices));
+        stops.extend(rules::on_run(at, &reading.runs, call, around));
     }
     stops.extend(rules::on_reading(&reading, text));
     settle(stops, reading.unread)

@@ -12,6 +12,7 @@
 mod agents;
 mod files;
 
+use std::io::Read as _;
 use std::path::Path;
 
 use rv_core::{Stop, ToolCall};
@@ -124,10 +125,7 @@ fn on_agent(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<S
         return Some(changes(Holds::Servers, part));
     }
     let started = agents::started(run)?;
-    let read = |file: &str| {
-        let place = places::of_word(file, run, call, around)?;
-        std::fs::read_to_string(place).ok()
-    };
+    let read = |file: &str| settings_in(&places::of_word(file, run, call, around)?);
     let moved = || {
         let home = |value: &str| {
             let place = places::of_word(value, run, call, around);
@@ -160,6 +158,19 @@ fn on_agent(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<S
     let harm = "starts an agent with its own checks off";
     let instead = Some(format!("leave out {option}"));
     Some(Stop { instead, ..stop("agents/safety-off", harm, part) })
+}
+
+/// What a settings file says. `None` for anything that is not a file of an
+/// ordinary size, such as `/dev/zero` or a pipe that nobody writes to.
+fn settings_in(place: &Path) -> Option<String> {
+    const MOST: u64 = 1024 * 1024;
+    let is_ordinary = std::fs::metadata(place).is_ok_and(|it| it.is_file() && it.len() <= MOST);
+    if !is_ordinary {
+        return None;
+    }
+    let mut text = String::new();
+    std::fs::File::open(place).ok()?.take(MOST).read_to_string(&mut text).ok()?;
+    Some(text)
 }
 
 fn changes(holds: Holds, part: &str) -> Stop {

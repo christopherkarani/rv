@@ -58,8 +58,11 @@ const RULES: &[Rule] = &[
     change_every_row()
         .on(&[on("").when(|call| does(call, Loss::Values))])
         .source("https://www.postgresql.org/docs/current/sql-update.html")
-        .stops(&["psql -c 'UPDATE users SET admin = true'"])
-        .runs(&["psql -c 'UPDATE users SET admin = true WHERE id = 1'"]),
+        .stops(&["psql -c 'UPDATE users SET admin = true WHERE 1=1'"])
+        .runs(&[
+            "psql -c 'UPDATE users SET admin = true WHERE id = 1'",
+            "psql -c 'UPDATE users SET admin = true'",
+        ]),
 ];
 
 pub(super) const DROPDB: Tool = Tool::new(

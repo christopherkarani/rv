@@ -181,12 +181,7 @@ const RULES: &[Rule] = &[
                 .unless("--dry-run|--interactive|-X")
                 .when(cleans_everything),
             on("clean")
-                .with("--force -X")
-                .unless("--dry-run|--interactive")
-                .when(cleans_everything)
-                .in_question(),
-            on("clean")
-                .unless("--force|--dry-run|--interactive")
+                .unless("--force|--dry-run|--interactive|-X")
                 .when(|call| cleans_everything(call) && force_is_not_required(call)),
         ])
         .instead(
@@ -199,7 +194,6 @@ const RULES: &[Rule] = &[
             "git clean -fdx",
             "git clean -xdf",
             "git clean -ffdx",
-            "git clean -fdX",
             "git clean -f",
             "git clean -d --force",
             "git clean -d --f",
@@ -219,6 +213,8 @@ const RULES: &[Rule] = &[
             "git clean -di",
             "git clean -fd build",
             "git clean -fdx -- target",
+            "git clean -fdX",
+            "git -c clean.requireForce=false clean -dX",
             "git -c clean.requireForce=true clean -d",
         ]),
     rule("git/clear-stashes", "deletes every stash, with the work in them")
@@ -238,15 +234,13 @@ const RULES: &[Rule] = &[
         .on(&[
             on("branch").with("-D").unless("--remotes"),
             on("branch").with("--delete --force").unless("--remotes"),
-            on("branch").with("--delete").unless("--remotes").in_question(),
         ])
         .instead("git branch --merged", "shows the branches whose commits you already have here")
         .source("git-branch(1) --delete, -D")
         .stops(&[
-            "git branch -d x",
             "git branch -D x",
             "git branch --delete --force x",
-            "git branch --del x",
+            "git branch -df x",
             "git branch -qD x y",
             "git branch x -D",
         ])
@@ -254,6 +248,8 @@ const RULES: &[Rule] = &[
             "git branch",
             "git branch x",
             "git branch -- -D",
+            "git branch -d x",
+            "git branch --del x",
             "git branch -dr origin/x",
             "git branch --contains -D",
             "git branch -m old new",
@@ -273,26 +269,6 @@ const RULES: &[Rule] = &[
             "git branch -m -f old main",
             "git branch -C old new",
         ]),
-    rule("git/restart-branch", MOVES_BRANCH)
-        .on(&[
-            on("checkout").with("-B"),
-            on("switch").with("--force-create"),
-            on("worktree add").with("-B"),
-        ])
-        .instead("git switch -c new-name", KEEPS_BRANCH)
-        .source(
-            "git-checkout(1) -B \"is equivalent to running git branch with -f\"; git-switch(1) \
-             --force-create; git-worktree(1) -B",
-        )
-        .proposed()
-        .stops(&[
-            "git checkout -B x origin/x",
-            "git checkout -Bx",
-            "git switch -C x",
-            "git switch --force-create=x",
-            "git worktree add -B x ../x",
-        ])
-        .runs(&["git checkout -b x", "git switch -c x", "git worktree add -f ../x x"]),
     rule("git/overwrite-remote", "overwrites commits on the remote that others may have built on")
         .on(&[
             on("push|send-pack").with("--force").unless("--dry-run"),

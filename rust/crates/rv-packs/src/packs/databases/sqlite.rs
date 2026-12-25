@@ -53,6 +53,9 @@ const RULES: &[Rule] = &[
     change_every_row()
         .on(&[on("").unless("-readonly").when(|call| does(call, Loss::Values))])
         .source("https://sqlite.org/lang_update.html")
-        .stops(&["sqlite3 app.db 'UPDATE users SET admin = 1'"])
-        .runs(&["sqlite3 app.db 'UPDATE users SET admin = 1 WHERE id = 1'"]),
+        .stops(&["sqlite3 app.db 'UPDATE users SET admin = 1 WHERE 1=1'"])
+        .runs(&[
+            "sqlite3 app.db 'UPDATE users SET admin = 1 WHERE id = 1'",
+            "sqlite3 app.db 'UPDATE users SET admin = 1'",
+        ]),
 ];

@@ -10,7 +10,6 @@ git switch --discard-changes main
 git clean -fd
 git clean -fdx
 git stash clear
-git branch -d x
 git branch -D x
 git branch -f x HEAD~1
 git push --force
@@ -34,7 +33,6 @@ rm -rf /*
 rm -rf /etc
 rm -rf /tmp
 rm -rf /opt/x
-rm -rf $X
 rm -rf "$X/"
 rm -rf .git
 sudo rm -rf /var/log
@@ -57,7 +55,6 @@ fdisk /dev/sda
 parted /dev/sda mklabel gpt
 sgdisk --zap-all /dev/sda
 wipefs -a /dev/sda
-wipefs /dev/sda
 blkdiscard /dev/sda
 lvremove vg/x
 vgremove vg

@@ -50,8 +50,11 @@ const RULES: &[Rule] = &[
     change_every_row()
         .on(&[on("").unless("--safe-updates").when(|call| does(call, Loss::Values))])
         .source("https://dev.mysql.com/doc/refman/8.4/en/update.html")
-        .stops(&["mysql app -e 'UPDATE users SET admin = 1'"])
-        .runs(&["mysql app -e 'UPDATE users SET admin = 1 WHERE id = 1'"]),
+        .stops(&["mysql app -e 'UPDATE users SET admin = 1 WHERE 1=1'"])
+        .runs(&[
+            "mysql app -e 'UPDATE users SET admin = 1 WHERE id = 1'",
+            "mysql app -e 'UPDATE users SET admin = 1'",
+        ]),
 ];
 
 pub(super) const ADMIN: Tool = Tool::new(

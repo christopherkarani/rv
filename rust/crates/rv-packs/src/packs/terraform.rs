@@ -70,13 +70,11 @@ const RULES: &[Rule] = &[
         .on(&[on("apply").with("-auto-approve").unless("-destroy")])
         .instead("terraform plan -out plan.out", "terraform apply plan.out then does just that")
         .source("https://opentofu.org/docs/cli/commands/apply/ -auto-approve")
-        .proposed()
         .stops(&["terraform apply -auto-approve"])
         .runs(&["terraform apply", "terraform apply -auto-approve=false"]),
     rule("terraform/force-unlock", "takes the lock off while someone else may be changing things")
         .on(&[on("force-unlock")])
         .source("https://opentofu.org/docs/cli/commands/force-unlock/")
-        .proposed()
         .stops(&["terraform force-unlock -force 1234"])
         .runs(&["terraform plan -lock=false"]),
 ];

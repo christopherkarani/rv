@@ -3,10 +3,10 @@
 //! The guard reads a command with `rv-shell` and asks about each of its runs:
 //!
 //! ```
-//! use rv_packs::{CHOICES, hits};
+//! use rv_packs::hits;
 //!
 //! let reading = rv_shell::read("sudo git -C app reset --har", &rv_shell::Limits::default());
-//! let hits: Vec<_> = reading.runs.iter().flat_map(|run| hits(run, &|_| false, CHOICES)).collect();
+//! let hits: Vec<_> = reading.runs.iter().flat_map(|run| hits(run, &|_| false)).collect();
 //! assert_eq!(hits[0].rule.id, "git/discard-changes");
 //! assert_eq!(hits[0].rule.harm, "throws away changes you haven't committed");
 //! ```
@@ -82,29 +82,15 @@ pub struct Hit {
     pub rule: &'static Rule,
 }
 
-/// What the owner has yet to decide: two lists of commands whose answer may
-/// change. Everything is off by default, which is how rv answers today.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Choices {
-    /// Rules that are only [proposed](Rule::proposed) stop too.
-    pub stop_more: bool,
-    /// Commands that are [in question](Shape::in_question) run. The guard adds
-    /// two of its own: `rm -rf "$x"`, and deletes inside a folder of caches.
-    pub run_more: bool,
-}
-
-/// The owner's choice. Write `true` to turn one of the two lists on.
-pub const CHOICES: Choices = Choices { stop_more: false, run_more: false };
-
 /// The rules that stop this command. Empty for nearly all.
 #[must_use]
-pub fn hits(run: &Run, on: &dyn Fn(&str) -> bool, choices: Choices) -> Vec<Hit> {
+pub fn hits(run: &Run, on: &dyn Fn(&str) -> bool) -> Vec<Hit> {
     let mut hits = Vec::new();
     let mut ask = |name: &str| {
         for entry in index::find(name) {
             if entry.pack.always_on || on(entry.pack.id) {
                 let mut call = Call::read(run, &entry.tool.grammar, entry.means);
-                let rules = entry.tool.rules.iter().filter(|rule| rule.matches(&mut call, choices));
+                let rules = entry.tool.rules.iter().filter(|rule| rule.matches(&mut call));
                 hits.extend(rules.map(|rule| Hit { pack: entry.pack, rule }));
             }
         }

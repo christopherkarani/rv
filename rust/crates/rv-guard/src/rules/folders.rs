@@ -11,7 +11,6 @@
 use std::path::{Path, PathBuf};
 
 use rv_core::{Stop, ToolCall};
-use rv_packs::Choices;
 use rv_shell::{RedirectKind, Run, Word};
 
 use super::stop;
@@ -98,18 +97,12 @@ const HARMLESS_DEVICES: [&str; 8] = ["null", "zero", "full", "std", "tty", "pts"
 
 /// A command that does one of these things.
 #[must_use]
-pub(crate) fn on_run(
-    run: &Run,
-    before: &[Run],
-    call: &ToolCall,
-    around: &Around,
-    choices: Choices,
-) -> Vec<Stop> {
+pub(crate) fn on_run(run: &Run, before: &[Run], call: &ToolCall, around: &Around) -> Vec<Stop> {
     let touches = touches(run);
     let why = if run.is_elsewhere() {
         elsewhere(run, &touches)
     } else {
-        let here = Here { run, before, touches: &touches, call, around, choices };
+        let here = Here { run, before, touches: &touches, call, around };
         touches.iter().find_map(|touch| here.kept(touch))
     };
     why.map(|why| why.stop(&run.line())).into_iter().collect()
@@ -157,7 +150,6 @@ struct Here<'a> {
     touches: &'a [Touch],
     call: &'a ToolCall,
     around: &'a Around,
-    choices: Choices,
 }
 
 impl Here<'_> {
@@ -190,7 +182,7 @@ impl Here<'_> {
                     .iter()
                     .map(|folder| home.join(folder))
                     .any(|folder| *place != folder && places::is_in(place, &folder));
-                let runs = self.choices.run_more && in_caches && landing.real == *place;
+                let runs = in_caches && landing.real == *place;
                 (!runs).then(|| Why::Outside(act, place.clone()))
             }
             Act::Move if !self.is_ours(landing) && !landing.real.is_file() => {
@@ -255,7 +247,7 @@ impl Here<'_> {
         if names_nothing(word) {
             let is_variable = !word.text.contains(['/', '*', '(', '…']);
             // The shell stops at `${X:?}` when X is empty.
-            let runs = word.source.contains(":?") || self.choices.run_more && is_variable;
+            let runs = word.source.contains(":?") || is_variable;
             return (!runs).then(unknown);
         }
         let word = places::with_some_name(word)?;
@@ -537,7 +529,7 @@ mod tests {
         let runs = &reading.runs;
         (0..runs.len()).any(|at| {
             let before = &runs[..at];
-            !on_run(&runs[at], before, &call, &around, Choices::default()).is_empty()
+            !on_run(&runs[at], before, &call, &around).is_empty()
         })
     }
 

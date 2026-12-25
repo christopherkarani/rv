@@ -18,7 +18,7 @@ use std::path::PathBuf;
 
 use rv_core::Config;
 
-pub use judge::{judge, judge_by, read};
+pub use judge::{judge, read};
 pub use watch::{DEADLINE, judge_in_time};
 
 /// What the guard needs to know besides the call. The caller finds these out;
