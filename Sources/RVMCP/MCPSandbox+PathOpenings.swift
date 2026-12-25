@@ -405,7 +405,7 @@ extension MCPSandbox {
     } + ["id_dsa", "id_ecdsa_sk", "id_ed25519_sk"]
 
     /// Real directories under `parent` that already contain an SSH key.
-    private static func keyDirectories(under parent: String) -> [String] {
+    static func keyDirectories(under parent: String) -> [String] {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: parent) else { return [] }
         return names.compactMap { name in
             let child = parent == "/" ? "/" + name : parent + "/" + name

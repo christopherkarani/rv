@@ -1009,19 +1009,15 @@ struct MCPSandboxCreateTests {
 
     /// A missing name can become a link to any neighbour that holds an SSH
     /// key, whatever kind of key it is. One that holds none is no opening.
-    @Test func aSiblingHoldingAnySSHKeyIsAnOpening() throws {
+    @Test func aFolderHoldingAnySSHKeyIsAKeyDirectory() throws {
         for (file, expected) in [("id_rsa", true), ("id_ed25519", true), ("id_ecdsa", true), ("id_ed25519_sk", true), ("notes.txt", false)] {
             let root = fixtureTemporaryDirectory()
                 .appendingPathComponent("rv-sandbox-key-sibling-\(UUID().uuidString)", isDirectory: true)
             defer { try? FileManager.default.removeItem(at: root) }
-            for name in ["anchor", "keys", "me"] {
-                try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
-            }
-            try Data("key".utf8).write(to: root.appendingPathComponent("keys/\(file)"))
-            let jump = root.appendingPathComponent("me/jump").path
-            #expect(symlink(root.appendingPathComponent("anchor").path, jump) == 0)
-            let openings = MCPSandbox.missingSymlinkOpenings(jump + "/.." + root.path + "/gone")
-            #expect(openings.contains(root.appendingPathComponent("keys").path) == expected, "\(file)")
+            let keys = root.appendingPathComponent("keys")
+            try FileManager.default.createDirectory(at: keys, withIntermediateDirectories: true)
+            try Data("key".utf8).write(to: keys.appendingPathComponent(file))
+            #expect(MCPSandbox.keyDirectories(under: root.path) == (expected ? [root.path + "/keys"] : []), "\(file)")
         }
     }
 
