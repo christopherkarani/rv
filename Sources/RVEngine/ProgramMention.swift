@@ -9,10 +9,11 @@ import RVDomain
 /// name among its words must be one of `readsItsWords`. A name only the
 /// decoded words hold (`lv\remove`), one outside every command's words
 /// (`X=lvremove`), an assignment, a head the shell expands first, input fed
-/// from elsewhere, or output that a command outside the table could run is no
-/// proof, and the caller stops.
+/// from elsewhere, a comment with lines after it (its quote reads as an open
+/// string: `bash -c "ls # don't` …), or output that a command outside the table
+/// could run is no proof, and the caller stops.
 package func onlyNamesProgram(_ program: String, in raw: String) -> Bool {
-    guard raw.contains(program) else { return false }
+    guard raw.contains(program), raw.contains(#/(?:^|\W)#.*\n/#) == false else { return false }
     let written = programWords(program, in: raw)
     let launched = launchedCommandHeads(raw)
     let naming = launched.filter { command in command.guardArgv.contains { programWords(program, in: $0) > 0 } }

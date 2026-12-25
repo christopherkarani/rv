@@ -259,6 +259,10 @@ struct ObserveWatchedClassesTests {
             "echo 'zfs destroy pool/x' > ~/work/notes.txt", "cat > ~/work/down.sh <<'EOF'\nzfs destroy pool/x\nEOF\nls ~/work",
             "git reset --hard; { cat; date; } > notes.md <<'EOF'\nit's done:\nlvremove -f vg0/x\nEOF",
             "git reset --hard; while read -r l; do echo \"$l\"; done > notes.md <<'EOF'\nit's done:\nlvremove -f vg0/x\nEOF",
+            // A quoted name stays quoted, whatever else the line holds.
+            "grep -rn 'lvremove' docs\ncat > n.md <<'EOF'\nhello\nEOF", "cat <<< hi; grep 'vgremove' a.log",
+            "grep 'lvreduce$' a.log; git reset --hard", "sed -n '/pvremove/,$p' a.log\ncat > n.md <<'EOF'\nhello\nEOF",
+            "grep -n 'lvremove' a.log | head -3; echo \"$x\"; git reset --hard",
         ]
     )
     func namedVolumeCommandIsWatched(command: String) async throws {
@@ -369,6 +373,9 @@ struct ObserveWatchedClassesTests {
             "cat > up.sh <<'EOF'\nzfs create pool/x\nEOF\ncat > down.sh <<'EOF'\nzfs destroy pool/x\nEOF\nsh down.sh",
             "cat > up.sh <<'EOF'\nsh down.sh\nEOF\ncat > down.sh <<'EOF'\nzfs destroy pool/x\nEOF\nsh up.sh",
             "git reset --hard; cat > notes.md <<EOF\nleft: $(lvremove -f vg0/x)\nEOF",
+            // A quote in a comment opens nothing, and a name may go on after a line's end.
+            "sudo bash -c \"\necho removing # it's unused\nlvremove -f vg0/x\n\"", "bash -c 'git status # it'\\''s old\nzfs destroy pool/x'",
+            "sudo lv\\\nremove -f vg0/x", "git branch -D old && zf\\\ns destroy pool/x",
             "sh -c $'git reset --hard\\nzfs destroy pool/x # \\xff'", "ssh nas '(git reset --hard; rm -rf /usr)'", "ssh nas 'git reset --hard; zpool destroy tank'", "ssh nas 'git reset --hard; rm -rf /usr'",
         ]
     )

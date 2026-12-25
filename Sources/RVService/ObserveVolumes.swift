@@ -39,14 +39,9 @@ struct ObserveVolumes {
         guard inTime(), depth < 4 else { return .tooLong }
         // A note or a script nothing runs is left out, as the packs leave it out.
         let shown = maskNonExecutingHeredocBodies(text)
-        if Self.mayName(shown) {
-            // Each command on its own too: `git reset --hard; /sbin/zfs destroy
-            // tank/x` shows the rule its program only there.
-            guard let segments = ObserveFloor.catastropheSegments(ShellCommand(rawValue: shown), inTime: inTime) else { return .tooLong }
-            for command in [shown] + segments where Self.mayName(command) {
-                let read = read(command, in: whole, rules: &rules)
-                guard case .none = read else { return read }
-            }
+        for command in Self.commands(in: shown) {
+            let read = read(command, in: whole, rules: &rules)
+            guard case .none = read else { return read }
         }
         // What a shell reads from its input, the packs may call unread
         // (`timeout 60 bash - <<EOF`).
@@ -68,6 +63,21 @@ struct ObserveVolumes {
         return .tooLong
     }
 
+    /// `text`, then each of its commands, of the scripts in its words and of
+    /// those it writes, as written: `git reset --hard; /sbin/zfs destroy tank/x`
+    /// shows the rule its program only there, and a search keeps the quotes that
+    /// say it is one.
+    private static func commands(in text: String) -> [String] {
+        guard mayName(text) else { return [] }
+        let written = ShellSyntax.parse(text).script.simpleCommands
+            .filter { ["cat", "tee"].contains($0.head?.staticText) }.flatMap(\.redirects).compactMap(\.heredoc?.body)
+        return ([text] + ObserveShellPayloads.payloads(text) + written).flatMap { script in
+            let utf8 = Array(script.utf8)
+            let commands = ShellSyntax.parse(script).script.simpleCommands
+            return [script] + (commands.count > 1 ? commands : []).map { String(decoding: utf8[$0.span.utf8], as: UTF8.self) }
+        }.filter(mayName)
+    }
+
     /// Every pipeline of `script`, those in groups, loops and `$(…)` too.
     private static func pipelines(in script: ShellSyntax.Script) -> [ShellSyntax.Pipeline] {
         script.lists.flatMap(\.pipelines).flatMap { [$0] + $0.commands.flatMap(\.innerScripts).flatMap(pipelines) }
@@ -77,7 +87,8 @@ struct ObserveVolumes {
     /// without one of these names is not read again.
     private static func mayName(_ text: String) -> Bool {
         if text.contains("$'") { return true }
-        let bare = text.contains { "\\'\"".contains($0) } ? text.filter { "\\'\"".contains($0) == false } : text
+        let joined = text.contains("\\\n") ? text.replacing("\\\n", with: "") : text
+        let bare = joined.contains { "\\'\"".contains($0) } ? joined.filter { "\\'\"".contains($0) == false } : joined
         return programs.values.contains { bare.contains($0) }
     }
 

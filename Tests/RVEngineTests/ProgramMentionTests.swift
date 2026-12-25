@@ -20,6 +20,7 @@ struct ProgramMentionTests {
         // The name goes on, so it is another word, whatever reads it.
         "vim docs/lvremove.md", "python3 lvremove.py", "sh lvremove-dry-run.sh", "cat > lvremove.md <<'EOF'\nhello\nEOF",
         "sed -n 1,5p lvremove.md | $PAGER",
+        "rg lvremove # don't", "git commit -m 'fix #12: lvremove'", "rg 'a#b' lvremove\nls",
     ])
     func names(command: String) {
         #expect(onlyNamesProgram("lvremove", in: command))
@@ -56,6 +57,8 @@ struct ProgramMentionTests {
         // Not in the table, whatever it does with the word.
         "python3 -m lvremove", "vim lvremove", "make lvremove", "git fetch --upload-pack=lvremove host",
         "git merge -s lvremove main", "sort --compress-program=lvremove x", "rg lvremove > x.sh; sh x.sh",
+        // The quote in a comment reads as an open string.
+        "bash -c \"echo a # don't\nlvremove vg0/data\"", "bash -c '# it'\\''s old\nrg lvremove'", "bash -c 'ls;# x \\\nlvremove vg0/data'",
         "lv\"\"remove vg0/data lvremove.md", "$(which lvremove) lvremove.md", "echo lvremove.md; lvremove vg0/data", "lvs",
     ])
     func mayRun(command: String) {
