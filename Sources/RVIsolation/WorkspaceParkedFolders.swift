@@ -1,5 +1,6 @@
 import Foundation
 import enum RVDomain.PathText
+import RVIsolationCore
 
 /// A project folder rv renamed aside (`<parent>/.rv-saved-<token>`) while
 /// its box was open, that no open box or attached image claims any more:
@@ -223,17 +224,13 @@ extension WorkspaceHosts {
     /// Puts one parked folder back under its old name, after the person's
     /// yes. Looked up again first: only a folder still parked, with the
     /// same old name, and nothing there now moves. The rename is exclusive
-    /// (`RENAME_EXCL`), so a folder that appeared since is never replaced.
+    /// (`renameToNewName`), so a folder that appeared since is never replaced.
     /// Nothing is deleted; the orphan marker is retired once it moved.
     public static func putBack(saved: String, original: String, home: String) -> Bool {
         guard let folder = parkedSavedFolders(home: home).first(where: { $0.path == saved }),
               folder.original == original, folder.originalFree
         else { return false }
-        func rename() -> Bool {
-            saved.withCString { from in
-                original.withCString { to in renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 }
-            }
-        }
+        func rename() -> Bool { renameToNewName(saved, to: original) == 0 }
         var moved = false
         switch freeOrEmptyFolder(original) {
         case .nothing:

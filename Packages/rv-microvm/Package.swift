@@ -34,9 +34,14 @@ let package = Package(
     ],
     targets: [
         .target(name: "RVMicroVMCore"),
+        // The box holder and the run's side of it, written once for every
+        // wall: symlinks to the main package's Sources/RVBoxHost.
+        .target(name: "RVBoxHost", dependencies: ["RVMicroVMCore"]),
+        .testTarget(name: "RVBoxHostTests", dependencies: ["RVBoxHost", "RVMicroVMCore"]),
         .executableTarget(
             name: "rv-microvm",
             dependencies: [
+                "RVBoxHost",
                 "RVMicroVMCore",
                 .product(name: "Containerization", package: "containerization"),
                 .product(name: "ContainerizationArchive", package: "containerization"),

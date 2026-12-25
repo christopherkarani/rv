@@ -10,7 +10,12 @@ extension BoxBrowser {
                 self.web, self.walled, self.expected, self.helper = None, walls_work(), None, None
                 self.seats, self.active, self.signing, self.loose = [], None, None, None
                 self.driver, self.watching, self.cast, self.visited, self.pictures = "agent", 0, None, set(), 0
-                self.free, self.asked, self.logins = threading.Event(), None, setup.get("logins") or {}
+                self.free, self.asked, self.logins = threading.Event(), None, {}
+                for site, text in (setup.get("logins") or {}).items():
+                    # Text rv keeps and never reads; one that is not JSON signs nothing in.
+                    login = quietly(json.loads, text)
+                    if isinstance(login, dict):
+                        self.logins[site] = login
                 self.free.set()
 
             # -- Chromium

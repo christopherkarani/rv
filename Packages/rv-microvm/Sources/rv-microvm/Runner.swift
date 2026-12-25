@@ -4,6 +4,7 @@ import ContainerizationOCI
 import ContainerizationOS
 import Darwin
 import Foundation
+import RVBoxHost
 import RVMicroVMCore
 import Synchronization
 
@@ -20,8 +21,6 @@ import Synchronization
 struct MicroVMRunner {
     let options: RunOptions
     let hostEnvironment: [String: String]
-
-    private static let readyTimeout: Duration = .seconds(20)
 
     func run() async -> Int32 {
         // Belt and braces with SO_NOSIGPIPE: a dropped relay peer must never kill the VM.
@@ -76,7 +75,8 @@ struct MicroVMRunner {
 
         let workspaceTag = try Mount.share(source: options.workspace, destination: options.workspace).tagHash
 
-        let relayDirectory = try makePrivateDirectory()
+        // The state root is usually too deep for AF_UNIX's 104-byte path limit.
+        let relayDirectory = try makeRelayDirectory()
         cleanup.add { try? FileManager.default.removeItem(atPath: relayDirectory) }
         let plan: RelayPlan
         switch RelayPlan.make(ports: options.relayPorts, hostDirectory: relayDirectory) {
@@ -130,8 +130,8 @@ struct MicroVMRunner {
             config.process.workingDirectory = "/"
             config.process.user = User()
             config.process.terminal = false
-            config.process.stdout = ready
-            config.process.stderr = relayErrors
+            config.process.stdout = SinkWriter(sink: ready)
+            config.process.stderr = SinkWriter(sink: relayErrors)
             config.hostname = MicroVMGuest.hostname
             let workspaceShare = Mount.share(source: options.workspace, destination: options.workspace)
             config.mounts.append(workspaceShare)
@@ -163,7 +163,7 @@ struct MicroVMRunner {
         try interrupt.check()
         try await container.start()
         try interrupt.check()
-        guard await waitReady(ready) else {
+        guard await ready.waitWithinLimit() else {
             let detail = relayErrors.text.trimmingCharacters(in: .whitespacesAndNewlines)
             throw SetupError("guest relay did not start\(detail.isEmpty ? "" : ": \(detail)")")
         }
@@ -215,20 +215,6 @@ struct MicroVMRunner {
         return MicroVMExit.status(fromGuest: exit.exitCode)
     }
 
-    private func waitReady(_ latch: ReadyLatch) async -> Bool {
-        await withTaskGroup(of: Bool.self) { group in
-            group.addTask { await latch.wait() }
-            group.addTask {
-                try? await Task.sleep(for: Self.readyTimeout)
-                latch.fail()
-                return false
-            }
-            let first = await group.next() ?? false
-            group.cancelAll()
-            return first
-        }
-    }
-
     /// Tells the supervisor the guest command is running inside the VM.
     private func writeHandshake() throws {
         guard let handshake = options.handshake else { return }
@@ -241,19 +227,6 @@ struct MicroVMRunner {
             offset += written
         }
         close(handshake.descriptor)
-    }
-
-    /// Short private directory for the host relay sockets. The state root is
-    /// usually too deep for AF_UNIX's 104-byte path limit.
-    private func makePrivateDirectory() throws -> String {
-        RelayDirectories.sweep(in: RelayDirectories.parent, isAlive: { kill($0, 0) == 0 || errno != ESRCH })
-        var template = Array(RelayDirectories.template(pid: getpid()).utf8CString)
-        guard let created = template.withUnsafeMutableBufferPointer({ mkdtemp($0.baseAddress!) }),
-            String(cString: created).hasPrefix("/")
-        else {
-            throw SetupError("cannot create relay directory: \(String(cString: strerror(errno)))")
-        }
-        return String(cString: created)
     }
 
     /// Removes container directories left by runs that were SIGKILLed.
@@ -329,11 +302,6 @@ final class InterruptState: Sendable {
             try? await guest.kill(Signal(rawValue: signal))
         }
     }
-}
-
-struct SetupError: Error, CustomStringConvertible {
-    let description: String
-    init(_ description: String) { self.description = description }
 }
 
 /// Teardown steps, run in reverse order of registration.

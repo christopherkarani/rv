@@ -95,7 +95,8 @@ class World:
     def start_line(self, logins):
         with socket.create_server(("127.0.0.1", 0)) as free:
             port = free.getsockname()[1]
-        return {"mount": self.root + "/mnt", "port": port, "logins": logins, "ways": ["http://rv:tok@127.0.0.1:%d" % self.proxy.getsockname()[1]]}
+        return {"mount": self.root + "/mnt", "port": port, "logins": {site: json.dumps(login) for site, login in logins.items() if login},
+                "ways": ["http://rv:tok@127.0.0.1:%d" % self.proxy.getsockname()[1]]}
 
 
 class Service:
@@ -121,7 +122,7 @@ class Service:
                     self.frames += 1
                     self.tell(do="seen", n=message["n"])
                 elif "keep" in message:
-                    self.keep[message["keep"]["site"]] = message["keep"]["login"]
+                    self.keep[message["keep"]["site"]] = json.loads(message["keep"]["login"] or "null")
                 else:
                     self.said.append(message)
                 self.lock.notify_all()

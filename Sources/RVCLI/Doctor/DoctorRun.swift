@@ -98,7 +98,7 @@ struct DoctorEnvironment {
                 ?? LaunchAgentProbe.isLoaded(label: SetupRun.launchAgentLabel),
             leftovers: leftovers,
             install: install,
-            box: liveBox(environment: environment),
+            box: liveBox(),
             boxHelpers: helperView,
             vmsOn: vmsOn,
             windowless: BoxHelperFix.windowless(
@@ -152,14 +152,14 @@ struct DoctorEnvironment {
     }
 
     #if os(Linux)
-    /// Which wall a box gets here (plan piece 8.11): KVM and Firecracker,
-    /// else the agent cage, else none, in one line.
-    static func liveBox(environment: [String: String]) -> DoctorBoxView? {
-        let choice = LinuxWallChoice.choose(LinuxHostProbe.facts(.live(environment: environment)))
+    /// Which wall a box gets here (plan piece 8.11): the micro-VM, else the
+    /// agent cage, else none, in one line.
+    static func liveBox() -> DoctorBoxView? {
+        let choice = LinuxWallChoice.choose(LinuxHostProbe.facts(.live()))
         return DoctorBoxView(wall: choice.wallName, line: choice.doctorLine)
     }
     #else
-    static func liveBox(environment: [String: String]) -> DoctorBoxView? { nil }
+    static func liveBox() -> DoctorBoxView? { nil }
     #endif
 
     #if os(macOS)

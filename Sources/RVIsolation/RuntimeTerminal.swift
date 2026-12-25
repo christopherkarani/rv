@@ -111,7 +111,7 @@ final class RuntimeTerminal: @unchecked Sendable {
         func injected(_ fault: TerminalOpenFault) -> Bool { fault == openFault }
         guard TerminalStreamLimits.accepts(rows: rows, columns: columns) else { return nil }
         if injected(.master) { return nil }
-        var master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC)
+        var master = PlatformPTY.open()
         guard master >= 0 else { return nil }
         guard relocateDescriptor(&master, above: 16) else {
             Darwin.close(master)
@@ -121,7 +121,7 @@ final class RuntimeTerminal: @unchecked Sendable {
             Darwin.close(master)
             return nil
         }
-        guard grantpt(master) == 0 else {
+        guard PlatformPTY.grant(master) else {
             Darwin.close(master)
             return nil
         }
@@ -129,7 +129,7 @@ final class RuntimeTerminal: @unchecked Sendable {
             Darwin.close(master)
             return nil
         }
-        guard unlockpt(master) == 0 else {
+        guard PlatformPTY.unlock(master) else {
             Darwin.close(master)
             return nil
         }
@@ -137,12 +137,10 @@ final class RuntimeTerminal: @unchecked Sendable {
             Darwin.close(master)
             return nil
         }
-        var name = [CChar](repeating: 0, count: Int(PATH_MAX))
-        guard ptsname_r(master, &name, name.count) == 0 else {
+        guard let slavePath = PlatformPTY.otherEnd(master) else {
             Darwin.close(master)
             return nil
         }
-        let slavePath = String(nulTerminated: name)
         if injected(.slaveOpen) {
             Darwin.close(master)
             return nil

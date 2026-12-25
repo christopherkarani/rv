@@ -154,7 +154,7 @@ extension BoxBrowser {
                     self.wipe(site)
                     self.put_back(login)
                     self.logins[site] = login
-                    tell({"keep": {"site": site, "login": login}})
+                    tell({"keep": {"site": site, "login": json.dumps(login)}})
                 self.leave()
                 for other in list(self.seats):
                     for tab in other.tabs:
@@ -228,6 +228,6 @@ extension BoxBrowser {
                         self.put_cookies(fresh["cookies"])
                     if fresh != login:
                         self.logins[site] = fresh
-                        tell({"keep": {"site": site, "login": fresh}})
+                        tell({"keep": {"site": site, "login": json.dumps(fresh)}})
         """#
 }
