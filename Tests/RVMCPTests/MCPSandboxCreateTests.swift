@@ -25,12 +25,51 @@ private func fixtureTemporaryDirectory() -> URL {
     return URL(fileURLWithPath: resolved, isDirectory: true)
 }
 
-/// Creates `path` when it is absent. Returns whether this call created it,
-/// so the test removes only what it made.
-private func createDirectoryIfMissing(_ path: String) throws -> Bool {
-    guard FileManager.default.fileExists(atPath: path) == false else { return false }
-    try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
-    return true
+/// Fixed paths a test needs to itself. Whatever sits there already is moved
+/// aside first, and `restore` puts it back in place of what the test made.
+private struct BorrowedPaths {
+    private var borrowed: [(path: String, aside: String?)] = []
+    /// Holds what was there. One level down, so a key folder moved aside is
+    /// not itself a neighbour the sandbox would list.
+    private let shelf = "/private/tmp/.rv-test-aside-\(UUID().uuidString)"
+
+    /// Leaves `directories` as new, empty directories and `missing` absent.
+    init(directories: [String], missing: [String] = []) throws {
+        do {
+            for path in directories + missing {
+                var aside: String?
+                // attributesOfItem does not follow symlinks, so files, directories
+                // and dangling links are all moved aside.
+                if (try? FileManager.default.attributesOfItem(atPath: path)) != nil {
+                    try FileManager.default.createDirectory(atPath: shelf, withIntermediateDirectories: true)
+                    let name = shelf + "/\(borrowed.count)"
+                    try FileManager.default.moveItem(atPath: path, toPath: name)
+                    aside = name
+                }
+                borrowed.append((path, aside))
+            }
+            for path in directories {
+                try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+            }
+        } catch {
+            restore()
+            throw error
+        }
+    }
+
+    func restore() {
+        for (path, aside) in borrowed.reversed() {
+            try? FileManager.default.removeItem(atPath: path)
+            guard let aside else { continue }
+            do {
+                try FileManager.default.moveItem(atPath: aside, toPath: path)
+            } catch {
+                Issue.record("failed to restore \(path) from \(aside): \(error)")
+            }
+        }
+        // Only when empty: a failed restore above leaves its files here.
+        rmdir(shelf)
+    }
 }
 
 @Suite("MCP sandbox directory creation")
@@ -968,6 +1007,24 @@ struct MCPSandboxCreateTests {
         #expect(MCPSandbox.missingSymlinkOpenings(nested).contains(opened))
     }
 
+    /// A missing name can become a link to any neighbour that holds an SSH
+    /// key, whatever kind of key it is. One that holds none is no opening.
+    @Test func aSiblingHoldingAnySSHKeyIsAnOpening() throws {
+        for (file, expected) in [("id_rsa", true), ("id_ed25519", true), ("id_ecdsa", true), ("id_ed25519_sk", true), ("notes.txt", false)] {
+            let root = fixtureTemporaryDirectory()
+                .appendingPathComponent("rv-sandbox-key-sibling-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            for name in ["anchor", "keys", "me"] {
+                try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+            }
+            try Data("key".utf8).write(to: root.appendingPathComponent("keys/\(file)"))
+            let jump = root.appendingPathComponent("me/jump").path
+            #expect(symlink(root.appendingPathComponent("anchor").path, jump) == 0)
+            let openings = MCPSandbox.missingSymlinkOpenings(jump + "/.." + root.path + "/gone")
+            #expect(openings.contains(root.appendingPathComponent("keys").path) == expected, "\(file)")
+        }
+    }
+
     @Test func laterNameUnderPrivateTmpStillOpensTheCreationDirectory() throws {
         let root = fixtureTemporaryDirectory()
             .appendingPathComponent("rv-sandbox-private-tmp-later-\(UUID().uuidString)", isDirectory: true)
@@ -987,12 +1044,8 @@ struct MCPSandboxCreateTests {
         defer { Self.hostPrivateTmpLock.unlock() }
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
-        let createdOpened = try createDirectoryIfMissing(opened)
-        let createdAnchor = try createDirectoryIfMissing(anchor)
-        defer {
-            if createdOpened { try? FileManager.default.removeItem(atPath: opened) }
-            if createdAnchor { try? FileManager.default.removeItem(atPath: anchor) }
-        }
+        let borrowed = try BorrowedPaths(directories: [opened, anchor])
+        defer { borrowed.restore() }
         let root = fixtureTemporaryDirectory()
             .appendingPathComponent("rv-sandbox-final-name-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1010,38 +1063,11 @@ struct MCPSandboxCreateTests {
     @Test(.enabled(if: hostHasPrivateTmp, "/private/tmp fixture needs a Darwin-shaped /private")) func singleNameUnderPrivateTmpStillOpensTheKeyDirectory() throws {
         Self.hostPrivateTmpLock.lock()
         defer { Self.hostPrivateTmpLock.unlock() }
-        // The shapes below name /private/tmp/x and /private/tmp/foo as
-        // missing. A real directory leaked at either path by an earlier
-        // interrupted run silently changes the openings, so move any
-        // pre-existing one aside for the test and put it back after.
-        var movedAside: [(from: String, to: String)] = []
-        for name in ["x", "foo"] {
-            let path = "/private/tmp/" + name
-            // attributesOfItem does not follow symlinks, so files, directories
-            // and dangling links are all moved aside.
-            if (try? FileManager.default.attributesOfItem(atPath: path)) != nil {
-                let aside = path + ".rv-test-aside-\(UUID().uuidString)"
-                try FileManager.default.moveItem(atPath: path, toPath: aside)
-                movedAside.append((from: path, to: aside))
-            }
-        }
-        defer {
-            for moved in movedAside.reversed() {
-                do {
-                    try FileManager.default.moveItem(atPath: moved.to, toPath: moved.from)
-                } catch {
-                    Issue.record("failed to restore \(moved.from) from \(moved.to): \(error)")
-                }
-            }
-        }
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
-        let createdOpened = try createDirectoryIfMissing(opened)
-        let createdAnchor = try createDirectoryIfMissing(anchor)
-        defer {
-            if createdOpened { try? FileManager.default.removeItem(atPath: opened) }
-            if createdAnchor { try? FileManager.default.removeItem(atPath: anchor) }
-        }
+        let borrowed = try BorrowedPaths(
+            directories: [opened, anchor], missing: ["/private/tmp/x", "/private/tmp/foo"])
+        defer { borrowed.restore() }
         try Data("key".utf8).write(to: URL(fileURLWithPath: opened + "/id_rsa"))
         let root = fixtureTemporaryDirectory()
             .appendingPathComponent("rv-sandbox-single-name-\(UUID().uuidString)", isDirectory: true)
@@ -1061,9 +1087,7 @@ struct MCPSandboxCreateTests {
         for shape in exact {
             #expect(MCPSandbox.missingSymlinkOpenings(shape) == [opened])
         }
-        if createdOpened {
-            try FileManager.default.removeItem(atPath: opened)
-        }
+        try FileManager.default.removeItem(atPath: opened)
         for shape in exact {
             #expect(MCPSandbox.missingSymlinkOpenings(shape) == [opened])
         }
@@ -1074,12 +1098,8 @@ struct MCPSandboxCreateTests {
         defer { Self.hostPrivateTmpLock.unlock() }
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
-        let createdOpened = try createDirectoryIfMissing(opened)
-        let createdAnchor = try createDirectoryIfMissing(anchor)
-        defer {
-            if createdOpened { try? FileManager.default.removeItem(atPath: opened) }
-            if createdAnchor { try? FileManager.default.removeItem(atPath: anchor) }
-        }
+        let borrowed = try BorrowedPaths(directories: [opened, anchor])
+        defer { borrowed.restore() }
         try Data("key".utf8).write(to: URL(fileURLWithPath: opened + "/id_rsa"))
         let root = fixtureTemporaryDirectory()
             .appendingPathComponent("rv-sandbox-link-dotdot-\(UUID().uuidString)", isDirectory: true)
@@ -1105,22 +1125,8 @@ struct MCPSandboxCreateTests {
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
         let hostFoo = anchor + "/foo"
-        let createdOpened = try createDirectoryIfMissing(opened)
-        let createdAnchor = try createDirectoryIfMissing(anchor)
-        let fooExisted = FileManager.default.fileExists(atPath: hostFoo)
-        if fooExisted {
-            try FileManager.default.removeItem(atPath: hostFoo)
-        }
-        defer {
-            if createdOpened { try? FileManager.default.removeItem(atPath: opened) }
-            if createdAnchor {
-                try? FileManager.default.removeItem(atPath: anchor)
-            } else if fooExisted {
-                try? FileManager.default.createDirectory(atPath: hostFoo, withIntermediateDirectories: true)
-            } else {
-                try? FileManager.default.removeItem(atPath: hostFoo)
-            }
-        }
+        let borrowed = try BorrowedPaths(directories: [opened, anchor])
+        defer { borrowed.restore() }
         try Data("key".utf8).write(to: URL(fileURLWithPath: opened + "/id_rsa"))
         let root = fixtureTemporaryDirectory()
             .appendingPathComponent("rv-sandbox-anchor-dotdot-\(UUID().uuidString)", isDirectory: true)
@@ -1149,23 +1155,8 @@ struct MCPSandboxCreateTests {
         defer { Self.hostPrivateTmpLock.unlock() }
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
-        let hostFoo = anchor + "/foo"
-        let createdOpened = try createDirectoryIfMissing(opened)
-        let createdAnchor = try createDirectoryIfMissing(anchor)
-        let fooExisted = FileManager.default.fileExists(atPath: hostFoo)
-        if fooExisted {
-            try FileManager.default.removeItem(atPath: hostFoo)
-        }
-        defer {
-            if createdOpened { try? FileManager.default.removeItem(atPath: opened) }
-            if createdAnchor {
-                try? FileManager.default.removeItem(atPath: anchor)
-            } else if fooExisted {
-                try? FileManager.default.createDirectory(atPath: hostFoo, withIntermediateDirectories: true)
-            } else {
-                try? FileManager.default.removeItem(atPath: hostFoo)
-            }
-        }
+        let borrowed = try BorrowedPaths(directories: [opened, anchor])
+        defer { borrowed.restore() }
         try Data("key".utf8).write(to: URL(fileURLWithPath: opened + "/id_rsa"))
         let root = fixtureTemporaryDirectory()
             .appendingPathComponent("rv-sandbox-dot-before-key-\(UUID().uuidString)", isDirectory: true)
@@ -1191,23 +1182,8 @@ struct MCPSandboxCreateTests {
         defer { Self.hostPrivateTmpLock.unlock() }
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
-        let hostFoo = anchor + "/foo"
-        let createdOpened = try createDirectoryIfMissing(opened)
-        let createdAnchor = try createDirectoryIfMissing(anchor)
-        let fooExisted = FileManager.default.fileExists(atPath: hostFoo)
-        if fooExisted {
-            try FileManager.default.removeItem(atPath: hostFoo)
-        }
-        defer {
-            if createdOpened { try? FileManager.default.removeItem(atPath: opened) }
-            if createdAnchor {
-                try? FileManager.default.removeItem(atPath: anchor)
-            } else if fooExisted {
-                try? FileManager.default.createDirectory(atPath: hostFoo, withIntermediateDirectories: true)
-            } else {
-                try? FileManager.default.removeItem(atPath: hostFoo)
-            }
-        }
+        let borrowed = try BorrowedPaths(directories: [opened, anchor])
+        defer { borrowed.restore() }
         try Data("key".utf8).write(to: URL(fileURLWithPath: opened + "/id_rsa"))
         let root = fixtureTemporaryDirectory()
             .appendingPathComponent("rv-sandbox-sibling-link-\(UUID().uuidString)", isDirectory: true)
@@ -1235,23 +1211,8 @@ struct MCPSandboxCreateTests {
         defer { Self.hostPrivateTmpLock.unlock() }
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
-        let hostFoo = anchor + "/foo"
-        let createdOpened = try createDirectoryIfMissing(opened)
-        let createdAnchor = try createDirectoryIfMissing(anchor)
-        let fooExisted = FileManager.default.fileExists(atPath: hostFoo)
-        if fooExisted {
-            try FileManager.default.removeItem(atPath: hostFoo)
-        }
-        defer {
-            if createdOpened { try? FileManager.default.removeItem(atPath: opened) }
-            if createdAnchor {
-                try? FileManager.default.removeItem(atPath: anchor)
-            } else if fooExisted {
-                try? FileManager.default.createDirectory(atPath: hostFoo, withIntermediateDirectories: true)
-            } else {
-                try? FileManager.default.removeItem(atPath: hostFoo)
-            }
-        }
+        let borrowed = try BorrowedPaths(directories: [opened, anchor])
+        defer { borrowed.restore() }
         try Data("key".utf8).write(to: URL(fileURLWithPath: opened + "/id_rsa"))
         let root = fixtureTemporaryDirectory()
             .appendingPathComponent("rv-sandbox-missing-suffix-\(UUID().uuidString)", isDirectory: true)
@@ -1278,23 +1239,8 @@ struct MCPSandboxCreateTests {
         defer { Self.hostPrivateTmpLock.unlock() }
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
-        let hostFoo = anchor + "/foo"
-        let createdOpened = try createDirectoryIfMissing(opened)
-        let createdAnchor = try createDirectoryIfMissing(anchor)
-        let fooExisted = FileManager.default.fileExists(atPath: hostFoo)
-        if fooExisted {
-            try FileManager.default.removeItem(atPath: hostFoo)
-        }
-        defer {
-            if createdOpened { try? FileManager.default.removeItem(atPath: opened) }
-            if createdAnchor {
-                try? FileManager.default.removeItem(atPath: anchor)
-            } else if fooExisted {
-                try? FileManager.default.createDirectory(atPath: hostFoo, withIntermediateDirectories: true)
-            } else {
-                try? FileManager.default.removeItem(atPath: hostFoo)
-            }
-        }
+        let borrowed = try BorrowedPaths(directories: [opened, anchor])
+        defer { borrowed.restore() }
         try Data("key".utf8).write(to: URL(fileURLWithPath: opened + "/id_rsa"))
         let root = fixtureTemporaryDirectory()
             .appendingPathComponent("rv-sandbox-anchor-name-\(UUID().uuidString)", isDirectory: true)

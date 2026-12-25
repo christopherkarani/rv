@@ -116,7 +116,7 @@ package enum SecretPatternRules {
     }
 
     static func isCandidate(_ secret: String, rule: SecretPatternRule) -> Bool {
-        guard isPlaceholder(secret) == false, entropy(secret) >= rule.minimumEntropy else { return false }
+        guard isPlaceholder(secret, generic: rule.generic) == false, entropy(secret) >= rule.minimumEntropy else { return false }
         guard rule.generic else { return true }
         let hasDigit = secret.contains(where: \.isNumber)
         let hasLetter = secret.contains(where: \.isLetter)
@@ -124,10 +124,14 @@ package enum SecretPatternRules {
     }
 
     /// rv's own placeholders and the usual documentation stand-ins.
-    static func isPlaceholder(_ secret: String) -> Bool {
+    /// A real issuer token holds `xxx` now and then, so under an issuer's own
+    /// rule it takes a long run of them, or a third of the token.
+    static func isPlaceholder(_ secret: String, generic: Bool) -> Bool {
         let lowered = secret.lowercased()
+        if lowered.contains(generic ? "xxx" : "xxxxxx") { return true }
+        if lowered.contains("xxx"), lowered.filter({ $0 == "x" }).count * 3 >= lowered.count { return true }
         let markers = [
-            "rvph_", "xxx", "your-", "your_", "example", "changeme", "change-me", "change_me",
+            "rvph_", "your-", "your_", "example", "changeme", "change-me", "change_me",
             "placeholder", "redacted", "dummy", "sample", "replace",
         ]
         return markers.contains { lowered.contains($0) }
