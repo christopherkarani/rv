@@ -66,6 +66,14 @@ public struct ScanClassify: Sendable {
     struct Question: Hashable {
         var command: ShellCommand
         var workingDirectory: WorkingDirectory?
+
+        /// By bytes: `String` takes `é` and `e` + accent for one text, and
+        /// `;` and its Greek look-alike, but a shell and the packs do not.
+        static func == (one: Self, other: Self) -> Bool {
+            func same(_ one: String?, _ other: String?) -> Bool { one.map { Array($0.utf8) } == other.map { Array($0.utf8) } }
+            return same(one.command.rawValue, other.command.rawValue)
+                && same(one.workingDirectory?.rawValue, other.workingDirectory?.rawValue)
+        }
     }
 
     struct DenyVerdict {

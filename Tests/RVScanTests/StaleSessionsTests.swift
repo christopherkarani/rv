@@ -274,6 +274,20 @@ func staleSessions_unreadableOldFile_stillFailsTheScan(_ lines: [String]) throws
     #expect(findings == events.flatMap { classify.classify([$0]) })
 }
 
+/// `String` calls these pairs equal; a shell does not.
+@Test(arguments: [("echo ok; \(recentDeny)", "echo ok\u{37E} \(recentDeny)"), ("rm -rf \u{E9}", "rm -rf e\u{301}")])
+func classify_asksForEachSpellingOfACommand(one: String, other: String) {
+    #expect(one == other)
+    var asked: [[UInt8]] = []
+    _ = ScanClassify.findings(in: [one, other].map {
+        ExtractedEvent(host: .claude, sourcePath: "/tmp/a.jsonl", occurredAt: daysAgo(1), command: ShellCommand(rawValue: $0))
+    }) { question in
+        asked.append(Array(question.command.rawValue.utf8))
+        return nil
+    }
+    #expect(asked == [Array(one.utf8), Array(other.utf8)])
+}
+
 @Test func walker_overTheByteCap_keepsTheNewestInWalkOrder() throws {
     try withHome { home in
         for (name, age) in [("a", 9.0), ("b", 1), ("c", 5), ("d", 2)] {
