@@ -47,7 +47,13 @@ package enum CustomPackDirectory {
         // A folder others can change refuses every file in it, but each file
         // is still named (with its keywords, so an enabled one fails closed).
         let folderProblem = ownershipProblem(info, what: "the packs folder")
-        let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+        let listed: [String]
+        do {
+            listed = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        } catch {
+            return remembering(.folderRefused("rv cannot read \(folder.path)"), folder: folder.path, read: [])
+        }
+        let names = listed
             .filter { $0.hasSuffix(".json") && $0.hasPrefix(".") == false }
             .sorted()
         var stamps: [CustomPackScan.Stamp] = [CustomPackScan.Stamp(name: "", info)]
@@ -102,12 +108,14 @@ package enum CustomPackDirectory {
         }
         let seen = Set(scan.set.loaded.map(\.id)).union(refused.compactMap(\.packID))
         let readNames = Set(read), allNames = Set(all)
+        // No file was looked at: the folder's own problem is why.
+        let folderProblem = scan.set.refused.first { $0.packID == nil && $0.fileName == CustomPackScan.folderName }?.why
         for (id, keywords) in remembered.sorted(by: { $0.key.rawValue < $1.key.rawValue }) where seen.contains(id) == false {
             let fileName = String(id.rawValue.dropFirst(CustomPack.namespace.count + 1)) + ".json"
             guard readNames.contains(fileName) == false else { continue }
             let why = allNames.contains(fileName)
                 ? "rv reads at most \(maxFiles) files in the packs folder"
-                : "the file is gone (it loaded earlier)"
+                : folderProblem ?? "the file is gone (it loaded earlier)"
             refused.append(CustomPackProblem(fileName: fileName, packID: id, why: why, keywords: keywords))
         }
         return CustomPackScan(stamps: scan.stamps, set: CustomPackSet(loaded: scan.set.loaded, refused: refused))
@@ -246,9 +254,12 @@ package struct CustomPackScan: Equatable, Sendable {
 
     package static let empty = CustomPackScan(stamps: [], set: .empty)
 
+    /// Stands in for a file name when the folder itself is refused.
+    static let folderName = "packs"
+
     static func folderRefused(_ why: String) -> CustomPackScan {
         CustomPackScan(stamps: [Stamp(name: "\u{0}folder:" + why)], set: CustomPackSet(refused: [
-            CustomPackProblem(fileName: "packs", packID: nil, why: why),
+            CustomPackProblem(fileName: folderName, packID: nil, why: why),
         ]))
     }
 }
@@ -259,7 +270,27 @@ package enum PackLibraries {
     package static func current(home: HomeDirectory?) throws -> PackLibrary {
         let index = try builtInIndex()
         guard let home else { return PackLibrary(builtInIndex: index, custom: .empty) }
-        return PackLibrary(builtInIndex: index, custom: CustomPackDirectory.scan(home: home, builtIn: index).set)
+        var custom = CustomPackDirectory.scan(home: home, builtIn: index).set
+        if let folder = custom.refused.first(where: { $0.fileName == CustomPackScan.folderName }) {
+            custom = CustomPackSet(loaded: custom.loaded, refused: custom.refused + unread(home: home, custom, folder: folder))
+        }
+        return PackLibrary(builtInIndex: index, custom: custom)
+    }
+
+    /// The custom packs `[packs]` names while the folder itself is refused:
+    /// each is refused for the folder's reason, not reported as a name that
+    /// does not exist.
+    private static func unread(
+        home: HomeDirectory, _ custom: CustomPackSet, folder: CustomPackProblem
+    ) -> [CustomPackProblem] {
+        // swallow: a `[packs]` rv cannot read is its own problem, reported where it is read
+        guard let config = try? PacksConfigStore.load(home: home) else { return [] }
+        let known = custom.loaded.map(\.id) + custom.refused.compactMap(\.packID)
+        return Set(config.enabled + config.disabled).sorted().compactMap { name in
+            guard let id = PackID(validating: name), let stem = CustomPack.stem(of: id), known.contains(id) == false
+            else { return nil }
+            return CustomPackProblem(fileName: stem + ".json", packID: id, why: folder.why)
+        }
     }
 
     /// The bundled index, decoded once per process (the bundle is

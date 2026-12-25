@@ -379,9 +379,11 @@ public enum JudgeRuntime {
             }
             // The model never saw the truncated tail; an allow on a
             // partial view goes to a human instead of binding.
-            if verdict.truncated, action == .allow { action = .review }
+            let unseen = verdict.truncated && action == .allow
+            if unseen { action = .review }
             return JudgeReading(
-                outcome: action == .allow ? result : raise(result, verdict: verdict, action: action),
+                outcome: action == .allow
+                    ? result : raise(result, verdict: unseen ? nil : verdict, action: action, unavailable: truncatedReason),
                 verdict: verdict, action: action, note: verdict.truncated ? "truncated" : nil,
                 operatingPoint: operatingPoint
             )
@@ -477,6 +479,10 @@ public enum JudgeRuntime {
 
     /// User-visible reason when the judge could not score this request.
     static let unavailableReason = "Laya judge unavailable; failing closed. Run `rv doctor`."
+
+    /// The model found nothing wrong in the part it could see. Starts like
+    /// a score (`AutoProbe.scoredPrefix`): the judge did answer.
+    static let truncatedReason = "Laya judge: the command is too long, so the judge saw only part of it."
 
     /// RVServiceTests seam: the warming outcome over `result`.
     static func warmingOutcomeSeam(over result: EvaluationResult) -> (EvaluationResult, String) {

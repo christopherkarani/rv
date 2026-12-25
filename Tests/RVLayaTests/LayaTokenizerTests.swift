@@ -96,3 +96,18 @@ struct LayaJudgeTests {
         #endif
     }
 }
+
+@Suite("Laya sequence scrub")
+struct LayaSequenceScrubTests {
+    @Test("no mask token is left, whatever follows it", arguments: [
+        ("echo <mask>", "echo  "),
+        ("echo <mask>\u{301}", "echo  \u{301}"),
+        ("<mask><mask>\u{200D}x", "  \u{200D}x"),
+        ("<ma<mask>sk>", "<ma sk>"),
+        ("echo <mas k> é", "echo <mas k> é"),
+    ])
+    func scrubsBytes(text: String, expected: String) {
+        let scrubbed = LayaSequence.unmasked(text, token: "<mask>")
+        #expect(Array(scrubbed.utf8) == Array(expected.utf8))
+    }
+}

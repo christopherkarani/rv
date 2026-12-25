@@ -402,6 +402,28 @@ struct LocalHookRecordFailureTests {
         #expect(drained.lostAudits == 3)
     }
 
+    /// As when rvd is out of file handles: the user's own rows wait for a
+    /// later drain, and newer ones are not renamed over them.
+    @Test(.enabled(if: geteuid() != 0, "root opens a file of any mode"))
+    func aDrainThatCannotOpenItsFileKeepsIt() throws {
+        let fixture = try LocalHookFixture()
+        func write() -> Bool {
+            HookLocalSpool.write(.init(decision: nil, drops: [], audits: [Self.validAudit()]), home: fixture.home)
+        }
+        func drained() -> Int {
+            HookLocalSpool.drain(home: fixture.home, now: Date()) { _ in true }.audits.count
+        }
+        #expect(write())
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0], ofItemAtPath: HookLocalSpool.fileURL(home: fixture.home).path)
+        #expect(drained() == 0)
+        #expect(write())
+        #expect(drained() == 0)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o600], ofItemAtPath: HookLocalSpool.drainingURL(home: fixture.home).path)
+        #expect(drained() == 2)
+    }
+
     // MARK: Planted files at the spool paths
 
     @Test(arguments: ["symlink", "fifo", "hardlink"])
