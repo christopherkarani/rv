@@ -197,7 +197,7 @@ pub(super) fn land(paths: &Paths, record: &Record, work: Homecoming) -> Result<L
 pub(super) fn log_stops(paths: &Paths, run: &Run, record: &Record) -> Vec<Entry> {
     let Some(Note::Ended { stops }) = run.talk().heard() else { return Vec::new() };
     let is_id = |id: &str| (6..=16).contains(&id.len()) && id.chars().all(char::is_alphanumeric);
-    let config = Config::load_or_default(&paths.config());
+    let config = Config::load_or_last(&paths.config());
     // One deadline for all: the commands are the box's.
     let until = Instant::now() + DEADLINE;
     let mut all = Vec::new();

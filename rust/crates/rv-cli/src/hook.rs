@@ -161,7 +161,7 @@ fn judged(call: &ToolCall) -> Option<Box<Stop>> {
 pub(crate) fn around(call: &ToolCall, paths: Option<&Paths>) -> Around {
     let nowhere = PathBuf::from("/nonexistent");
     Around {
-        config: paths.map(|p| Config::load_or_default(&p.config())).unwrap_or_default(),
+        config: paths.map(|p| Config::load_or_last(&p.config())).unwrap_or_default(),
         home: paths.map_or_else(|| nowhere.clone(), |p| p.home().to_owned()),
         rv_root: paths.map_or(nowhere, |p| p.root().to_owned()),
         project: call.cwd.as_deref().and_then(project),

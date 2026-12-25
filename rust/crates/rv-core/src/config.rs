@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -29,9 +29,8 @@ pub struct Analytics {
 }
 
 impl Config {
-    /// Reads the file. A missing file is the default. A damaged file is also
-    /// the default for the guard, which uses [`Config::load_or_default`]; a
-    /// person's command reports it.
+    /// Reads the file. A missing file is the default. For a damaged one there
+    /// is [`Config::load_or_last`].
     ///
     /// # Errors
     ///
@@ -46,31 +45,42 @@ impl Config {
             .map_err(|e| Error::Damaged { path: path.to_path_buf(), why: e.to_string() })
     }
 
-    /// The guard's way in: a damaged file never turns the guard off and never
-    /// stops ordinary work. The packs that are always on still apply.
+    /// The guard's way in: a damaged file takes no pack away, and never stops
+    /// ordinary work. What rv saved last counts then, and without that the
+    /// packs that are always on.
     #[must_use]
-    pub fn load_or_default(path: &Path) -> Self {
-        Self::load(path).unwrap_or_default()
+    pub fn load_or_last(path: &Path) -> Self {
+        Self::load(path).or_else(|_| Self::load(&last(path))).unwrap_or_default()
     }
 
     /// Writes the file next to itself and renames it into place, so a reader
-    /// sees the old file or the new one.
+    /// sees the old file or the new one. A second copy is there for the day
+    /// that something damages the first.
     ///
     /// # Errors
     ///
     /// When the folder is not writable.
     pub fn save(&self, path: &Path) -> Result<()> {
-        let temporary = path.with_extension("json.new");
         let mut text = serde_json::to_vec_pretty(self)
             .map_err(|e| Error::Damaged { path: path.to_path_buf(), why: e.to_string() })?;
         text.push(b'\n');
-        let mut file =
-            std::fs::File::create(&temporary).map_err(Error::file("Writing", &temporary))?;
-        file.write_all(&text)
-            .and_then(|()| file.sync_all())
-            .map_err(Error::file("Writing", &temporary))?;
-        std::fs::rename(&temporary, path).map_err(Error::file("Writing", path))
+        put(path, &text)?;
+        put(&last(path), &text)
     }
+}
+
+/// Where the second copy is.
+fn last(path: &Path) -> PathBuf {
+    path.with_extension("last.json")
+}
+
+fn put(path: &Path, text: &[u8]) -> Result<()> {
+    let temporary = path.with_extension("json.new");
+    let mut file = std::fs::File::create(&temporary).map_err(Error::file("Writing", &temporary))?;
+    file.write_all(text)
+        .and_then(|()| file.sync_all())
+        .map_err(Error::file("Writing", &temporary))?;
+    std::fs::rename(&temporary, path).map_err(Error::file("Writing", path))
 }
 
 #[cfg(test)]
@@ -78,13 +88,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_damaged_file_reads_as_the_default() {
+    fn a_damaged_file_with_none_before_it_is_the_default() {
         let dir = std::env::temp_dir().join(format!("rv-config-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.json");
         std::fs::write(&path, b"{ not json").unwrap();
         assert!(Config::load(&path).is_err());
-        assert_eq!(Config::load_or_default(&path), Config::default());
+        assert_eq!(Config::load_or_last(&path), Config::default());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -99,6 +109,12 @@ mod tests {
         };
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), config);
+        std::fs::write(&path, b"{\"packs\": [").unwrap();
+        assert!(Config::load(&path).is_err());
+        assert_eq!(Config::load_or_last(&path), config);
+        // Nobody chose anything yet, or took it all back by hand.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(Config::load_or_last(&path), Config::default());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

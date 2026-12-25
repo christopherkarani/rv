@@ -29,13 +29,20 @@ pub(super) fn show(names: &[String], off: bool, paths: &Paths) -> Result<ExitCod
             chosen.push(pack);
         }
     }
-    // A damaged file has no packs in it that count, so a new one loses none.
-    let mut config = match Config::load(&paths.config()) {
-        Ok(config) => config,
-        Err(Error::Damaged { .. }) => Config::default(),
-        Err(other) => return Err(other),
-    };
+    let mut config = as_it_was(paths)?;
     if off { turn_off(&chosen, &mut config, paths) } else { turn_on(&chosen, &mut config, paths) }
+}
+
+/// What is on. A damaged file is written anew from what rv saved last.
+fn as_it_was(paths: &Paths) -> Result<Config> {
+    match Config::load(&paths.config()) {
+        Err(Error::Damaged { .. }) => {
+            let config = Config::load_or_last(&paths.config());
+            config.save(&paths.config())?;
+            Ok(config)
+        }
+        read => read,
+    }
 }
 
 /// The words that can be typed after `rv protect`.
@@ -122,7 +129,7 @@ fn turn_off(chosen: &[&Pack], config: &mut Config, paths: &Paths) -> Result<Exit
 
 /// What is on, and what else there is. A person switches with the space bar.
 fn list(paths: &Paths) -> Result<ExitCode> {
-    let mut config = Config::load(&paths.config())?;
+    let mut config = as_it_was(paths)?;
     look::header("protect", "");
     look::detail("Always on   folders, Git work, disks, your keys, and rv itself");
     look::blank();

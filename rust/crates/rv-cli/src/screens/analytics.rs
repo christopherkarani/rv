@@ -74,7 +74,7 @@ fn on(paths: &Paths) -> Result<()> {
 }
 
 fn choose(enabled: bool, paths: &Paths) -> Result<()> {
-    let mut config = Config::load(&paths.config())?;
+    let mut config = Config::load_or_last(&paths.config());
     config.analytics = Some(Analytics { enabled });
     config.save(&paths.config())
 }

@@ -255,20 +255,25 @@ fn command(paths: &Paths, found: &mut Found) {
 
 /// The tools the person turned on.
 fn tools(paths: &Paths, found: &mut Found) {
-    match Config::load(&paths.config()) {
-        Ok(config) => {
-            let on = rv_packs::PACKS.iter().filter(|pack| config.packs.contains(pack.id));
-            on.for_each(|pack| found.works(pack.title));
-        }
-        Err(_) => {
-            let file = look::place(&paths.config(), paths.home());
+    let config = Config::load_or_last(&paths.config());
+    if Config::load(&paths.config()).is_err() {
+        let file = look::place(&paths.config(), paths.home());
+        if config.packs.is_empty() {
             let then = format!(
                 "{file} is damaged. Turn them on again with {COMMAND_NAME} protect and the \
                  tool's name"
             );
             found.failed("The tools you turned on are off", &then);
+        } else {
+            let then = format!(
+                "{file} can't be read, so rv goes by what it saved last. {COMMAND_NAME} protect \
+                 writes it anew"
+            );
+            found.look("The list of your tools is damaged", &then);
         }
     }
+    let on = rv_packs::PACKS.iter().filter(|pack| config.packs.contains(pack.id));
+    on.for_each(|pack| found.works(pack.title));
 }
 
 /// Which keys rv keeps. Not whether they open: that may ask the person.

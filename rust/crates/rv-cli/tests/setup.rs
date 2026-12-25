@@ -263,6 +263,17 @@ fn protect_turns_packs_on_and_only_a_person_turns_them_off() {
     let (_, text) = rv.rv(&["doctor"]);
     assert!(text.contains("Terraform and OpenTofu · Amazon Web Services"), "{text}");
 
+    // Something damages the file: what was on stays on.
+    fs::write(rv.at(".rv2/config.json"), "{").unwrap();
+    assert!(stops(&rv));
+    let (_, text) = rv.rv(&["doctor"]);
+    assert!(text.contains("The list of your tools is damaged"), "{text}");
+    rv.rv(&["protect"]);
+    assert!(!rv.rv(&["doctor"]).1.contains("is damaged"));
+    fs::write(rv.at(".rv2/config.json"), "{").unwrap();
+    assert_eq!(rv.rv(&["analytics", "off"]).0, Some(0));
+    assert!(stops(&rv) && !rv.rv(&["doctor"]).1.contains("is damaged"));
+
     let (code, text) = rv.rv(&["protect", "--off", "terraform"]);
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("Only a person can turn protection off."), "{text}");

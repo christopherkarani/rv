@@ -145,8 +145,8 @@ Outside the guard, in `rv hook <agent>`:
    that does not parse stops, and the card says to run `rv doctor`.
 2. Find rv's folder from where the program itself sits. No environment
    variable can move it, because a project's agent settings can set variables
-   for the hook. Read `config.json`. When it is missing or damaged, the packs
-   that are always on still apply, and nothing extra stops.
+   for the hook. Read `config.json`. When it is damaged, what rv saved last
+   counts, and when it is missing, the packs that are always on.
 3. Hand the call to a worker thread with a 64 MB stack, and wait at most 1.5
    seconds.
 
@@ -187,7 +187,7 @@ because they are on a Mac.
 | 1.5 seconds passed | Stop | The same |
 | The guard panicked | Stop: "made rv fail while checking it" | An unearned stop is better than a missed one |
 | The request does not parse | Stop: "couldn't read this request" | As the Swift rv does today |
-| `config.json` is damaged | Judge with the packs that are always on | A bad file must not stop ordinary work |
+| `config.json` is damaged | Judge with the packs that rv saved last (`config.last.json`), or without that with those that are always on | A bad file must not stop ordinary work |
 | No copy could be kept, or the log is full | Run | Copies and the log are best effort |
 | The `rv` program is missing, killed or broken | Stop: "rv is missing or broken" | Claude would run the command. So the line rv puts in the agent's settings is a small shell line that turns every odd ending into a stop. Today's rv stops here too |
 | The hook line itself is gone from the agent's settings | **The agent runs the command** | Nothing asks rv any more. `rv doctor` finds it, and the first rules of step 6 keep agents from causing it |

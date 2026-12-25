@@ -464,7 +464,7 @@ fn due(state: &mut State, now: Timestamp, is_last: bool, paths: &Paths) -> Vec<W
         state.has_sent_first_stop = true;
     }
     if state.day != today {
-        day.packs = Config::load_or_default(&paths.config()).packs.into_iter().collect();
+        day.packs = Config::load_or_last(&paths.config()).packs.into_iter().collect();
         day.hosts = Host::ALL.into_iter().map(|host| (host, stands(host, paths))).collect();
         day.commands = commands(paths);
         news.push(What::Day(day));
