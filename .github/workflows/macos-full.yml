@@ -305,14 +305,17 @@ jobs:
 
   # Compiler host is macos-26. Advertised Darwin floor is macOS 15.
   # sequoia-smoke executes the staged binaries; it does not compile Swift.
+  #
+  # The release half of the grade: stage the shipped binaries and prove them.
+  # The debug half (`hook-grade-tests`) runs beside it. They share no build
+  # product (`-c release` here, debug there), so in one job the test build
+  # only waited half an hour for the release build to end.
   hook-grade:
     name: macos hook grade
     needs: gate
     if: needs.gate.outputs.hook == 'true'
     runs-on: macos-26
-    # Release staging and the test build alone took 57 of the old 60 minutes
-    # on a slow hosted Mac, and the job was cut off in the middle of its tests.
-    timeout-minutes: 80
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -361,14 +364,96 @@ jobs:
           RV_RELEASE_STAGE: ${{ github.workspace }}/.build/release-stage
         run: Scripts/c-hook-proof.sh
 
+      - name: Isolated-HOME host attach
+        env:
+          RV_C_HOOK_SKIP_RELEASE: "1"
+          RV_RELEASE_STAGE: ${{ github.workspace }}/.build/release-stage
+        run: Scripts/host-attach-proof.sh
+
+      # Live SDK integration against the staged release rvd (shipped pairing).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python SDK integration (macOS)
+        env:
+          RV_RVD: ${{ github.workspace }}/.build/release-stage/rvd
+        run: |
+          python -m pip install -e "./sdk/python[test]"
+          python -m pytest sdk/python/tests -m integration -q
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rv-macos-stage
+          path: .build/release-stage/
+          if-no-files-found: error
+
+      # A test process killed by a signal (e.g. SIGBUS) leaves only
+      # "unexpected signal code N" in the log. Keep the Darwin crash
+      # reports so the faulting thread and frame are visible. ReportCrash
+      # writes them asynchronously, hence the short wait.
+      - name: Collect crash reports
+        if: failure()
+        run: |
+          sleep 15
+          dest="$RUNNER_TEMP/crash-reports"
+          mkdir -p "$dest"
+          find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -type f \
+            \( -name '*.ips' -o -name '*.crash' \) -mmin -180 \
+            -exec cp {} "$dest/" \; 2>/dev/null || true
+          ls -l "$dest"
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: crash-reports-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/crash-reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The debug half of the hook grade: the XPC / LaunchAgent / CLI suites and
+  # the isolated-HOME oracle, which drives the debug `rv`.
+  hook-grade-tests:
+    name: macos hook grade tests
+    needs: gate
+    if: needs.gate.outputs.hook == 'true'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Swift toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Developer/Toolchains/swift-6.4-RELEASE.xctoolchain
+            ~/Library/Developer/Toolchains/swift-6.4.0-RELEASE.xctoolchain
+          key: swift-6.4-RELEASE-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install Swift 6.4
+        run: Scripts/install-official-swift-macos.sh
+
+      # Packages only, not compiled artifacts: a restored build plan embeds
+      # the Metal toolchain cryptex path, which is random per runner, so an
+      # incremental rebuild fails spawning `metal` (SwiftTerm shaders).
+      - name: Cache SwiftPM packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build/checkouts
+            ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-pkgs-hook-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            swiftpm-pkgs-hook-${{ runner.os }}-${{ runner.arch }}-
+
       # Linux PR already ran unfiltered swift test. Darwin XPC / LaunchAgent
       # and the isolated-HOME oracle only exist here. RVIsolationTests run in
-      # the parallel macos isolation job. Only the MCPSandboxCreateTests and
+      # the parallel macos isolation jobs. Only the MCPSandboxCreateTests and
       # MCPSandboxLongPathTests suites are added from RVMCPTests: they are
       # Darwin-shaped (/private firmlinks, Seatbelt compile) and were
       # silently never run on macOS. All of RVMCPTests and
       # RVMCPCustodianCoreTests run in the macos-mcp job. Skip the
-      # in-process CHookPipeTests proof — this job already ran
+      # in-process CHookPipeTests proof — `hook-grade` runs
       # Scripts/c-hook-proof.sh. Build once, then one --skip-build run per
       # test product under a watchdog: `swift test` block-buffers each
       # product's output, so a stalled product used to print nothing until
@@ -423,30 +508,6 @@ jobs:
 
       - name: Isolated-HOME oracle
         run: Scripts/host-oracle.sh
-
-      - name: Isolated-HOME host attach
-        env:
-          RV_C_HOOK_SKIP_RELEASE: "1"
-          RV_RELEASE_STAGE: ${{ github.workspace }}/.build/release-stage
-        run: Scripts/host-attach-proof.sh
-
-      # Live SDK integration against the staged release rvd (shipped pairing).
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Python SDK integration (macOS)
-        env:
-          RV_RVD: ${{ github.workspace }}/.build/release-stage/rvd
-        run: |
-          python -m pip install -e "./sdk/python[test]"
-          python -m pytest sdk/python/tests -m integration -q
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: rv-macos-stage
-          path: .build/release-stage/
-          if-no-files-found: error
 
       # A test process killed by a signal (e.g. SIGBUS) leaves only
       # "unexpected signal code N" in the log. Keep the Darwin crash
