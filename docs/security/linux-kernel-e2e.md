@@ -54,7 +54,7 @@ workspace. Each must exit 125 and never exec. The 5.10 and 6.1 lanes skip
 those cases: below ABI 3 the trampoline exits 125 for every argv, so they
 could not tell the argv lock from the ABI refusal. Those lanes prove only the
 refusal. The host script pins the exact number of checks each regime runs (8
-below ABI 3, 24 at ABI 3, 103 from ABI 4), so a dropped case fails the lane.
+below ABI 3, 24 at ABI 3, 109 from ABI 4), so a dropped case fails the lane.
 The guest compares the live Landlock ABI with the lane's expected ABI, so a
 kernel that boots with Landlock disabled fails its lane instead of quietly
 testing the wrong regime. The kernel command line passes `lsm=landlock` so
