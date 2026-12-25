@@ -164,6 +164,9 @@ struct UndoOutsideTests {
         defer { scratch.remove() }
         try scratch.write("home/d/f.txt", "old")
         let folder = scratch.path("home/d")
+        try scratch.write("home/d/in/g.txt", "old")
+        try FileManager.default.createSymbolicLink(
+            atPath: scratch.path("home/link"), withDestinationPath: folder + "/in")
         defer { chmod(folder, 0o700) }
         let store = Self.store(scratch)
         func keep(_ name: String) -> UndoManifest {
@@ -177,6 +180,7 @@ struct UndoOutsideTests {
         // rv cannot even look: not knowing is not `nothing`.
         #expect(chmod(folder, 0o200) == 0)
         #expect(UndoKeeper.keptWholly(keep("f.txt")) == false)
+        #expect(UndoKeeper.keptWholly(keep("../link/g.txt")) == false, "nor through a link")
         #expect(chmod(folder, 0o700) == 0)
         #expect(keep("gone/f.txt").notes == [UndoOutside.nothingReplacedNote])
     }

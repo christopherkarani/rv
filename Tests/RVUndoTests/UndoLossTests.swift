@@ -338,6 +338,19 @@ struct UndoLossTests {
         #expect(kept.notes == [UndoSkip.outsideRepository(scratch.path("Documents/old")).note])
     }
 
+    @Test("a glob through a linked folder names what the shell finds there")
+    func globThroughALink() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.makeProject()
+        try scratch.write("src/f.txt", "new\n")
+        try scratch.write("Documents/f.txt", "old\n")
+        try FileManager.default.createSymbolicLink(atPath: scratch.path("link"), withDestinationPath: scratch.path("src"))
+        let kept = scratch.keep(landings: [("Documents", ["link/*"])])
+        #expect(kept.kind == .outside)
+        #expect(kept.paths == [scratch.path("Documents/f.txt")])
+    }
+
     @Test("a folder git does not track, and a worktree, keep their files too")
     func anyFolder() throws {
         let scratch = try Scratch()
