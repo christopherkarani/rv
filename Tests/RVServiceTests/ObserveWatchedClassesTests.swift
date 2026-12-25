@@ -375,6 +375,7 @@ struct ObserveWatchedClassesTests {
             "git reset --hard; cat > notes.md <<EOF\nleft: $(lvremove -f vg0/x)\nEOF",
             // A quote in a comment opens nothing, and a name may go on after a line's end.
             "sudo bash -c \"\necho removing # it's unused\nlvremove -f vg0/x\n\"", "bash -c 'git status # it'\\''s old\nzfs destroy pool/x'",
+            "git reset --hard\nsudo sh -c \"ls # it's old\r\nlvremove -f vg0/x\r\n\"",
             "sudo lv\\\nremove -f vg0/x", "git branch -D old && zf\\\ns destroy pool/x",
             "sh -c $'git reset --hard\\nzfs destroy pool/x # \\xff'", "ssh nas '(git reset --hard; rm -rf /usr)'", "ssh nas 'git reset --hard; zpool destroy tank'", "ssh nas 'git reset --hard; rm -rf /usr'",
         ]

@@ -13,7 +13,7 @@ import RVDomain
 /// string: `bash -c "ls # don't` …), or output that a command outside the table
 /// could run is no proof, and the caller stops.
 package func onlyNamesProgram(_ program: String, in raw: String) -> Bool {
-    guard raw.contains(program), raw.contains(#/(?:^|\W)#.*\n/#) == false else { return false }
+    guard raw.contains(program), mayCommentAboveLines(raw) == false else { return false }
     let written = programWords(program, in: raw)
     let launched = launchedCommandHeads(raw)
     let naming = launched.filter { command in command.guardArgv.contains { programWords(program, in: $0) > 0 } }
@@ -27,6 +27,19 @@ package func onlyNamesProgram(_ program: String, in raw: String) -> Bool {
     guard kept.allSatisfy(isPlainOutput) else { return false }
     let hands = raw.contains("|") || kept.isEmpty == false
     return (hands ? launched : naming).allSatisfy { readsItsWords([$0.head] + $0.guardArgv.dropFirst()) }
+}
+
+/// Whether a `#` that may open a comment stands above the last line of `raw`.
+/// Read byte by byte: as a `Character`, the end of a `\r\n` line is no `\n`.
+private func mayCommentAboveLines(_ raw: String) -> Bool {
+    var before: UInt8?
+    var opened = false
+    for byte in raw.utf8 {
+        if byte == UInt8(ascii: "\n"), opened { return true }
+        if byte == UInt8(ascii: "#"), isASCIIWordByte(before) == false { opened = true }
+        before = byte
+    }
+    return false
 }
 
 /// `raw` with the words that are only text for git or GitHub to keep written as

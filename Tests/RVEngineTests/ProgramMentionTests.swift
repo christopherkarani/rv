@@ -59,6 +59,7 @@ struct ProgramMentionTests {
         "git merge -s lvremove main", "sort --compress-program=lvremove x", "rg lvremove > x.sh; sh x.sh",
         // The quote in a comment reads as an open string.
         "bash -c \"echo a # don't\nlvremove vg0/data\"", "bash -c '# it'\\''s old\nrg lvremove'", "bash -c 'ls;# x \\\nlvremove vg0/data'",
+        "bash -c \"ls # it's\r\nlvremove vg0/data\"", "bash -c \"ls # it's \u{2028}\nlvremove vg0/data\"", "bash -c \"ls #\u{301} it's\nlvremove vg0/data\"",
         "lv\"\"remove vg0/data lvremove.md", "$(which lvremove) lvremove.md", "echo lvremove.md; lvremove vg0/data", "lvs",
     ])
     func mayRun(command: String) {
