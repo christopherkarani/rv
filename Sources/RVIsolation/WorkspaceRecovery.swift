@@ -138,8 +138,7 @@ enum WorkspaceRecovery {
     }
 }
 
-#if os(macOS)
-import Darwin
+#if os(macOS) || os(Linux)
 import RVIsolationCore
 
 extension WorkspaceRecovery {

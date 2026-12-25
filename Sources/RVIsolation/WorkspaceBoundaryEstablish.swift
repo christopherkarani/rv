@@ -160,13 +160,6 @@ private struct MountedDisk {
     var imagePath: String?
 }
 
-struct TreeEntry {
-    var stamp: WorkspaceInodeStamp
-    var mode: mode_t
-    var bytes: UInt64
-    var kind: WorkspaceInodeStamp.Kind { stamp.kind }
-}
-
 private func createMountedDisk(
     byteCount: UInt64,
     mountPoint: String,

@@ -123,14 +123,21 @@ package enum BoxGuestStep: Equatable, Sendable {
     }
 }
 
-/// Where the three box disks appear in the guest. Virtio block devices are
-/// named in attach order, and each runtime attaches something first.
+/// Where the box disks appear in the guest. Virtio block devices are named
+/// in attach order, and each runtime attaches something first.
 package struct BoxGuestDevices: Equatable, Sendable {
     package let project: String
     package let home: String
     package let build: String
 
+    package init(project: String, home: String, build: String) {
+        self.project = project
+        self.home = home
+        self.build = build
+    }
+
     /// Firecracker: the root filesystem is `vda`, the box disks follow.
+    /// `vde` is the scratch disk, which `rv-guest-init` takes.
     package static let firecracker = BoxGuestDevices(project: "/dev/vdb", home: "/dev/vdc", build: "/dev/vdd")
     /// Containerization on the Mac: the init filesystem is `vda` and the
     /// container root filesystem `vdb`; block mounts follow in order.
@@ -138,7 +145,7 @@ package struct BoxGuestDevices: Equatable, Sendable {
 }
 
 /// Builds the guest setup for one project. The disks appear as virtio
-/// block devices in attach order: project, home, build.
+/// block devices in attach order (``BoxGuestDevices``).
 package enum BoxGuestPlan {
     /// The block devices, in the order the runner attaches them (Firecracker).
     package static let projectDevice = BoxGuestDevices.firecracker.project
