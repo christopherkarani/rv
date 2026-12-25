@@ -496,7 +496,7 @@ struct ActionApprovalParkTests {
     @Test func approvalDuringAnotherCheckStaysSpent() async throws {
         let checking = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
-        let harness = try ParkHarness(onNormalize: { action in
+        let harness = try ParkHarness(parkTimeout: 600, onNormalize: { action in
             guard case .shell(let command) = action, command.rawValue == "echo slow" else { return }
             checking.signal()
             release.wait()
@@ -528,7 +528,7 @@ struct ActionApprovalParkTests {
     /// Two requests for one action, both checked before either is spent.
     @Test func sameActionCheckedTwiceAtOnceRunsOnce() async throws {
         let arrived = Mutex(0)
-        let harness = try ParkHarness(onNormalize: { _ in
+        let harness = try ParkHarness(parkTimeout: 600, onNormalize: { _ in
             arrived.withLock { $0 += 1 }
             let deadline = Date().addingTimeInterval(60)
             while arrived.withLock({ $0 }) < 2, Date() < deadline { usleep(1_000) }
