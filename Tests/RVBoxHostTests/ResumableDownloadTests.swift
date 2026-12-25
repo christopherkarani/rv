@@ -4,6 +4,9 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Synchronization
 import Testing
 @testable import RVBoxHost
@@ -129,7 +132,9 @@ struct ResumableDownloadTests {
         let download = Task { try await fetch([]) }
         try await Task.sleep(for: .milliseconds(afterMilliseconds))
         download.cancel()
-        await #expect(throws: (any Error).self) { try await download.value }
+        await #expect { try await download.value } throws: { error in
+            error is CancellationError || (error as? URLError)?.code == .cancelled
+        }
     }
 
     // MARK: The answers of one request
