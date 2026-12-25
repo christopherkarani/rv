@@ -54,12 +54,14 @@ PATTERNS = (
 SECRET = re.compile(
     r"(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}"
     r"|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
-    # A secret's name (its closing quote too, as in JSON), a flag or an
-    # Authorization header, kept; then the whole value, to its closing quote.
+    # A secret's name (its closing quote too, as in JSON), a flag, an
+    # Authorization header or `-u name:`, kept; then the whole value, to its
+    # closing quote.
     r"|(?P<name>(?i:(?:key|token|secret|password|passwd)[A-Za-z0-9_]*(?:\\*['\"])?\s*[=:]"
-    r"|--?(?:(?:[a-z0-9]+-)*(?:token|secret|password|passwd)|(?:[a-z0-9]+-)+key) (?!-)"
-    r"|authorization(?:\\*['\"])?\s*[=:]\s*(?:\\*['\"])?(?:bearer|basic|token) ))"
-    r"\s*(?:\\*\"[^\"]{8,}|\\*'[^']{8,}|[^\s'\"]{8,}))"
+    r"|--?(?:(?:[a-z0-9]+-)*(?:token|secret|password|passwd|apikey)|(?:[a-z0-9]+-)+key) (?!-)"
+    r"|authorization(?:\\*['\"])?\s*[=:]\s*(?:\\*['\"])?(?:(?:bearer|basic|token) )?"
+    r"|(?<!\S)(?:-u|--user)[ =]?['\"]?[^\s:'\"]+:))"
+    r"\s*(?:\$?\"(?:\\.|[^\"\\]){8,}|\$?'(?:\\.|[^'\\]){8,}|\\+\"[^\"]{8,}|\\+'[^']{8,}|[^\s'\"]{8,}))"
 )
 URL_PASSWORD = re.compile(r"(://[^\s/?#:@'\"]*:)[^\s/?#'\"]+(?=@)")
 
@@ -72,6 +74,10 @@ def subject(text):
     if not isinstance(text, str):
         return ""
     one = " ".join(text.split())
+    # A whole file can be in one command, and only its start is shown: the
+    # patterns above take the square of the length on some text.
+    if len(one) > 2000:
+        one = one[:2000].rsplit(" ", 1)[0] + "…"
     one = mask(one)
     return one if len(one) <= SUBJECT else one[: SUBJECT - 1] + "…"
 
