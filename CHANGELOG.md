@@ -42,6 +42,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - When a gateway secret rotates while a request waits for your OK, an upstream that echoes the login the request carried answers the agent with its own placeholder again, not with a cut-off redacted one. The value itself was already hidden.
 - On Linux, `rv doctor` no longer reports a hook as too slow because its script uses `wait`. rv started the hook with signals held back, so the script never heard that its own child had ended.
 - On Linux, the hidden prompt of `rv secrets set` no longer keeps waiting when a signal arrives just as you type.
+- The secret gateway checks an answer for your secret much faster, so a large download through it takes about a sixth of the processor time. On Linux a download over 64 MiB from a fast server often broke off part way, because the check could not keep up; it now arrives whole when your program reads as fast as the server sends. What is removed is the same.
 
 ### Security
 

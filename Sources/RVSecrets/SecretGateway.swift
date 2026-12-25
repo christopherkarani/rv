@@ -823,7 +823,7 @@ final class GatewayResponseWriter: SecretResponseSink, @unchecked Sendable {
         let watching = tripwires.isEmpty == false
         self.watching = watching
         scrubber = SecretScrubber(pairs, tripwires: tripwires)
-        headerScrubber = SecretScrubber(pairs)
+        headerScrubber = watching ? SecretScrubber(pairs) : scrubber
     }
 
     func head(status: Int, headers: [(name: String, value: String)]) {

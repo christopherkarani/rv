@@ -72,6 +72,64 @@ struct SecretScrubber {
         }
     }
 
+    /// The three bytes a match can begin with, in every spelling and case,
+    /// hashed into a table. A collision only sends a position to the matcher
+    /// that did not need it; a position that can begin a match always goes.
+    struct Openings {
+        private static let length = 3
+        private var slots = [Bool](repeating: false, count: 1 << 16)
+
+        /// Nil when some match can end before its third byte.
+        init?(_ patterns: [Pattern]) {
+            for pattern in patterns where insert(pattern.forms, from: 0, after: 0, count: 0) == false { return nil }
+        }
+
+        /// Marks every opening that continues `head`, `count` bytes packed
+        /// low byte first, with the forms from `offset` on. False when the
+        /// value ends before the opening does.
+        private mutating func insert(_ forms: [[Form]], from offset: Int, after head: UInt32, count: Int) -> Bool {
+            if count == Self.length {
+                slots[Self.slot(head)] = true
+                return true
+            }
+            guard offset < forms.count else { return false }
+            for form in forms[offset] {
+                let bytes = form.bytes.prefix(Self.length - count)
+                // Bit k of `upper` spells byte k in upper case.
+                for upper in 0..<(form.caseless ? 1 << bytes.count : 1) {
+                    var next = head
+                    for (k, byte) in bytes.enumerated() {
+                        let spelled = form.caseless == false ? byte
+                            : upper >> k & 1 == 0 ? SecretScrubber.lower(byte) : SecretScrubber.upper(byte)
+                        next |= UInt32(spelled) << (8 * (count + k))
+                    }
+                    guard insert(forms, from: offset + form.consumes, after: next, count: count + bytes.count)
+                    else { return false }
+                }
+            }
+            return true
+        }
+
+        private static func slot(_ opening: UInt32) -> Int {
+            Int((opening &* 2_654_435_761) >> 16)
+        }
+
+        /// The first position at or after `start` where a match could begin.
+        /// The last two bytes are always such positions: too little follows
+        /// them to tell.
+        func next(in buffer: [UInt8], from start: Int) -> Int {
+            let bytes = buffer.span
+            let slots = slots.span
+            var index = start
+            while index + 2 < bytes.count {
+                let opening = UInt32(bytes[index]) | UInt32(bytes[index + 1]) << 8 | UInt32(bytes[index + 2]) << 16
+                if slots[Self.slot(opening)] { break }
+                index += 1
+            }
+            return index
+        }
+    }
+
     enum Match: Equatable {
         case none
         /// The buffer ended while a match was still possible.
@@ -82,6 +140,8 @@ struct SecretScrubber {
     private let patterns: [Pattern]
     /// Bytes that can begin some pattern; everything else is emitted at once.
     private let starts: [Bool]
+    /// Nil when a match can be shorter than three bytes: every position is then tried.
+    let openings: Openings?
     private var pending: [UInt8] = []
     /// True once a tripwire matched; nothing more is emitted.
     private(set) var tripped = false
@@ -104,6 +164,7 @@ struct SecretScrubber {
         let sorted = patterns.sorted { $0.length > $1.length }.map(\.pattern)
         self.patterns = sorted
         starts = (0..<256).map { byte in sorted.contains { $0.starts[byte] } }
+        openings = Openings(sorted)
     }
 
     mutating func process(_ chunk: [UInt8]) -> [UInt8] {
@@ -128,6 +189,11 @@ struct SecretScrubber {
         output.reserveCapacity(pending.count)
         var index = 0
         scan: while index < pending.count {
+            if let openings {
+                let next = openings.next(in: pending, from: index)
+                output += pending[index..<next]
+                index = next
+            }
             let byte = Int(pending[index])
             if starts[byte] {
                 for pattern in patterns where pattern.starts[byte] {
