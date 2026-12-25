@@ -189,7 +189,7 @@ public enum AllowlistTOML {
             var lines = ["[[allow]]"]
             switch entry.selector {
             case .rule(let ruleID):
-                lines.append("rule = \"\(ruleID.rawValue)\"")
+                lines.append("rule = \"\(escapeTOMLString(ruleID.rawValue))\"")
             case .exactCommand(let command):
                 lines.append("exact_command = \"\(escapeTOMLString(command.rawValue))\"")
             }

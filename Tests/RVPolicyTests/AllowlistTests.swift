@@ -125,7 +125,9 @@ struct AllowlistTests {
     func hostileTextRoundTripsAsOneEntry(_ text: String) throws {
         let rule = RuleID(pack: .coreGit, pattern: "clean-force")
         let entries = [
-            AllowlistEntry(selector: .rule(rule), reason: text, addedAt: Date(timeIntervalSince1970: 0)),
+            AllowlistEntry(
+                selector: .rule(RuleID(pack: .coreGit, pattern: "x" + text + "x")), reason: text,
+                addedAt: Date(timeIntervalSince1970: 0)),
             AllowlistEntry(
                 selector: .exactCommand(MatchingView(text)), reason: "ok", addedAt: Date(timeIntervalSince1970: 0),
                 repo: "/work/" + text),
