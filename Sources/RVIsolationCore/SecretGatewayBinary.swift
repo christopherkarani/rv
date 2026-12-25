@@ -103,13 +103,13 @@ package struct GatewayBinaryPin: Sendable, Equatable {
     }
 
     /// Everything but the path.
-    func sameFile(_ other: GatewayBinaryPin) -> Bool {
+    package func sameFile(_ other: GatewayBinaryPin) -> Bool {
         device == other.device && inode == other.inode && size == other.size
             && changedSeconds == other.changedSeconds && changedNanoseconds == other.changedNanoseconds
     }
 
     /// `path`'s file, links followed (`stat`); nil unless it is a regular file.
-    static func identity(_ path: String) -> GatewayBinaryPin? {
+    package static func identity(_ path: String) -> GatewayBinaryPin? {
         var info = stat()
         guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
         #if canImport(Darwin)

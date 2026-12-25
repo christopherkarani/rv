@@ -80,6 +80,9 @@ struct UndoCommandTests {
         #expect(screen.restored(.files(restored: 1, leftInPlace: [], swapped: one), store: store, manifest: manifest) == [
             "✓ Back, 1 file. Nothing was overwritten.", "  The agent's version is src/main.py.from-agent.",
         ])
+        let short = [UndoPutBack(path: "x", beside: "x.from-agent")]
+        #expect(screen.restored(.files(restored: 1, leftInPlace: [], swapped: short), store: store, manifest: manifest)[1]
+            == "  The agent's version is x.from-agent.")
         let many = (1...8).map { UndoPutBack(path: "f\($0)", beside: "f\($0).from-agent") }
         #expect(screen.restored(.files(restored: 8, leftInPlace: [], swapped: many), store: store, manifest: manifest)[1]
             == "  The agent's versions are f1.from-agent, f2.from-agent, f3.from-agent, f4.from-agent, "

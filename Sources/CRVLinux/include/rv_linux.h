@@ -14,6 +14,7 @@
 #define RV_LINUX_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 /* pipe2 and accept4, close-on-exec from the start: a process that another
  * thread spawns meanwhile cannot get the descriptors. `address` is a
@@ -33,10 +34,31 @@ int rv_linux_terminal_name(int main_end, char *name, size_t size);
  * file system that cannot promise that. */
 int rv_linux_rename_new(int from_folder, const char *from, int to_folder, const char *to);
 
+/* A descriptor for one process, close-on-exec: it becomes readable when the
+ * process ends, and stays that process's when the pid is used again. */
+int rv_linux_process_open(int process);
+
 /* A handle on the file or folder `name` in `folder` itself, without opening
  * it (O_PATH): never what a link leads to, and nothing a pipe or a device
  * can hold up. fstat takes it. */
 int rv_linux_file_handle(int folder, const char *name);
+
+/* The number of the mount that holds `path`, as /proc/self/mountinfo gives
+ * it. An error number, 0 on success; ENOTSUP before Linux 5.8. */
+int rv_linux_mount_number(const char *path, uint64_t *number);
+
+/* When what `path` names was made. An error number, 0 on success; ENOTSUP
+ * from a file system that keeps no such time. */
+int rv_linux_created(const char *path, int64_t *seconds, int64_t *nanoseconds);
+
+/* One place to sleep until any of several files has something new: bytes to
+ * read, its end, or for a process's descriptor the end of the process. Each
+ * file wakes it once for each change, not for as long as it is ready. */
+int rv_linux_watch_open(void);
+int rv_linux_watch_add(int watch, int file);
+int rv_linux_watch_drop(int watch, int file);
+/* How many of `files` (`room` at most) changed within `milliseconds`. */
+int rv_linux_watch_wait(int watch, int *files, int room, int milliseconds);
 
 /* Steps of a posix_spawn_file_actions_t. An error number, 0 on success. */
 int rv_linux_spawn_close_from(void *actions, int lowest);

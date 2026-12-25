@@ -1820,7 +1820,7 @@ def check_long_signatures(rebaseline: bool) -> list[str]:
 # it leaks the descriptor, and a second close on the same number can hit a file
 # another thread just opened. OwnedDescriptor closes once, when its scope ends.
 
-RAW_CLOSE = re.compile(r"(?<![\w.])(?:(?:Darwin|Glibc)\.)?(?:close|closeOwnedSocket)\(\s*[\w($]")
+RAW_CLOSE = re.compile(r"(?<![\w.])(?:(?:Darwin|Foundation|Glibc)\.)?(?:close|closeOwnedSocket)\(\s*[\w($]")
 RAW_CLOSE_DECLARATION = re.compile(r"\bfunc\s+$")
 RAW_DESCRIPTORS_HELP = """
   a descriptor is closed by hand; let its owner close it:

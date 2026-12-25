@@ -1,9 +1,14 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
+import Foundation
 import RVIsolation
 
 guard let restorer = LocalTerminalRestorer.engage(STDIN_FILENO) else {
-    fputs("probe: stdin is not a terminal\n", stderr)
+    FileHandle.standardError.write(Data("probe: stdin is not a terminal\n".utf8))
     exit(2)
 }
 // engage() arms SIGINT. Dropping the restorer here disarms that handler,

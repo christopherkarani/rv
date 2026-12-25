@@ -249,6 +249,43 @@ package enum ProcFSParse {
         }
     }
 
+    /// What the mount numbered `number` shows (its source: a device, or a
+    /// name such as `overlay`) and where. Nil when no line has that number
+    /// or the line is malformed.
+    static func mount(_ number: UInt64, mountinfo bytes: [UInt8]) -> (source: String, point: String)? {
+        for line in bytes.split(separator: UInt8(ascii: "\n")) {
+            let columns = fields(line)
+            guard let first = columns.first, decimal(first) == number else { continue }
+            guard let separator = columns.dropFirst(6).firstIndex(where: { Array($0) == [UInt8(ascii: "-")] }),
+                columns.count > separator + 2,
+                let source = unescapedMountPath(columns[separator + 2]),
+                let point = unescapedMountPath(columns[4])
+            else { return nil }
+            return (source, point)
+        }
+        return nil
+    }
+
+    /// The text of a mountinfo column. Nil when it is not UTF-8, holds a
+    /// NUL or has a backslash that no octal number of three digits follows.
+    private static func unescapedMountPath(_ column: ArraySlice<UInt8>) -> String? {
+        var text: [UInt8] = []
+        var rest = column
+        while let byte = rest.popFirst() {
+            guard byte == UInt8(ascii: "\\") else {
+                text.append(byte)
+                continue
+            }
+            let digits = rest.prefix(3)
+            guard digits.count == 3, digits.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "7")).contains($0) }),
+                let value = UInt8(String(decoding: digits, as: UTF8.self), radix: 8)
+            else { return nil }
+            text.append(value)
+            rest = rest.dropFirst(3)
+        }
+        return text.contains(0) ? nil : String(validating: text, as: UTF8.self)
+    }
+
     /// mountinfo escapes space, tab, newline and backslash as octal.
     private static func escapedMountPath(_ path: String) -> String {
         var escaped = ""
