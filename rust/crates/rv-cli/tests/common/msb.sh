@@ -59,7 +59,8 @@ while [ $# -gt 0 ]; do
         /rv/talk) talk="$from" ;;
         /etc/rv/trusted.pem) trusted="$from" ;;
         /opt/rv/browser) ;;
-        *) guard="$from" ;;
+        */bin/rv) guard="$from" ;;
+        /etc/*) echo "${to%%:*}" | cat - "$from" > "$MSB_HOME/above-projects" ;;
         esac
         shift
         ;;

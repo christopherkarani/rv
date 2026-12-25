@@ -126,7 +126,7 @@ mod tests {
             ]}]},
             "env": {"X": "command"}
         }"#;
-        assert_eq!(commands_in_settings(settings), ["a", "c", r"rm '-rf' 'it'\''s'", "b"]);
+        assert_eq!(commands_in_settings(settings), ["a", "b", "c", r"rm '-rf' 'it'\''s'"]);
         assert_eq!(commands_in_settings("{"), [""; 0]);
     }
 

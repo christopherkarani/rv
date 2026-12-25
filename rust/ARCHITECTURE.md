@@ -257,6 +257,10 @@ line carries the copy's id, which is also what `rv undo` and `rv why` take.
 
 The commands that a skill or a slash command runs by itself go the same way,
 with Claude 2.1.332 or newer. Older ones do not ask, and `rv doctor` says so.
+That Claude also asks before it takes up settings of a project that changed
+while it runs (`ConfigChange`). Settings that leave rv out, or whose own
+commands rv would stop, stay out of the session. What a project's settings said
+before Claude started counts: every screen of rv then says so in red.
 
 Most commands match nothing. For those the whole thing, from process start to
 process end with the log written, took 1.7 ms.
@@ -373,7 +377,9 @@ a variable works in a box, where rv controls the certificates, and not under
    read-only. A box protects your computer, but a lent GitHub key can still
    delete a repository, so the stop list still matters there. What it stopped is
    written down by the box, so rv judges each such command again outside before
-   it says so.
+   it says so. A project's own settings cannot leave rv out in a box: its hook
+   also stands, read-only, in the settings that Claude, Codex and OpenCode put
+   above those of a project.
 8. **The agent ends, the box ends, and then the work comes home**, all of it and
    without a question. Undo first keeps what will be replaced, and `rv undo`
    puts the whole landing back. Two kinds wait:

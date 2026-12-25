@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rv_core::{Host, Paths};
-use rv_hooks::wiring::{Wired, check, install, remove, shell_line};
+use rv_hooks::wiring::{
+    Wired, above_projects, check, install, leaves_out_opencode_plugin, remove, shell_line,
+    turns_codex_hooks_off,
+};
 
 /// A home folder that goes away.
 struct Home {
@@ -460,4 +463,23 @@ console.log(said?.block ? said.blockReason : 'runs');
         }
     }
     .to_owned()
+}
+
+/// Inside a box rv stands above a project that tells its agent to leave rv
+/// out.
+#[test]
+fn settings_above_those_of_a_project() {
+    let inside = Paths::at("/home/rv/.rv2", "/home/rv");
+    let (file, text) = above_projects(Host::Claude, &inside).unwrap();
+    assert_eq!(file, "/etc/claude-code/managed-settings.json");
+    let settings: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for event in ["PreToolUse", "PreSkillShellCommand", "ConfigChange"] {
+        let line = settings["hooks"][event][0]["hooks"][0]["command"].as_str().unwrap();
+        assert_eq!(line, shell_line(Host::Claude, &inside), "{event}");
+    }
+    let codex = above_projects(Host::Codex, &inside).unwrap().1;
+    assert!(!turns_codex_hooks_off(&codex) && codex.contains("hooks = true"), "{codex}");
+    let opencode = above_projects(Host::Opencode, &inside).unwrap().1;
+    assert_eq!(leaves_out_opencode_plugin(&opencode), None);
+    assert_eq!(above_projects(Host::Pi, &inside), None);
 }

@@ -18,6 +18,7 @@ use rv_box::terminal::Interrupt;
 use rv_box::{Agent, IMAGE_SIZE, ProjectCopy, Readiness, fetch, readiness};
 use rv_browser::Browser;
 use rv_core::{App, Error, Host, Paths, Result, new_id};
+use rv_hooks::wiring::above_projects;
 use rv_keys::proxy::{OnUse, Outside, Proxy, Use};
 use rv_keys::{Loan, session_environment, store};
 use rv_log::{Entry, Event, Log};
@@ -28,7 +29,7 @@ use super::browser::{self, Got, MEMORY, browser_line};
 use super::watch::Watcher;
 use super::{COMPUTER, THIS_COMPUTER, project_name};
 use crate::look::{self, Arrived, Mark, Stage, Step as Row, line, short};
-use crate::screens::{mcp, off};
+use crate::screens::mcp;
 
 /// How often rv looks for the box's next note.
 const LOOK: Duration = Duration::from_millis(30);
@@ -150,21 +151,11 @@ impl Start<'_> {
         let ready = line(Mark::Done, "Ready", &facts.join(" · "), &short(clock.elapsed()));
         let mut lines = vec![ready];
         lines.extend(started.wrong.iter().cloned());
-        lines.extend(self.unguarded());
         self.stage.fold(&lines);
         // Until the agent names its window itself.
         let place = look::place(&self.project.join(self.start_in), self.paths.home());
         self.stage.title(&format!("{} · {place}", self.agent.program));
         Ok(started)
-    }
-
-    /// The box still is a wall when the project keeps the agent from asking
-    /// rv.
-    fn unguarded(&self) -> Option<String> {
-        let here = self.project.join(self.start_in);
-        let is_off = off::here(&here, self.paths).iter().any(|off| off.host == self.host);
-        let says = "nothing is stopped in the box: this project switches rv off";
-        is_off.then(|| line(Mark::Partly, "Guard", says, ""))
     }
 
     /// `rv claude · 41%`, for a person who does something else meanwhile.
@@ -464,6 +455,15 @@ impl Start<'_> {
             environment.extend(browser::environment());
         }
 
+        // The project may tell the agent to leave rv out. Inside a box rv can
+        // say that it stays.
+        let inside = Paths::from_binary(Path::new(engine::GUARD_INSIDE));
+        let settings = run.folder().join("above-projects");
+        let above = inside.and_then(|inside| above_projects(self.host, &inside));
+        if let Some((_, text)) = &above {
+            std::fs::write(&settings, text).map_err(Error::file("Writing", &settings))?;
+        }
+
         let mut words: Vec<OsString> =
             [super::INSIDE, self.host.word(), engine::TALK_INSIDE, "--"].map(Into::into).to_vec();
         words.extend(self.agent.words(self.typed));
@@ -478,6 +478,7 @@ impl Start<'_> {
             environment,
             trusted_file: &trusted,
             guard: &self.paths.helpers().join("rv-linux"),
+            above_projects: above.as_ref().map(|(at, _)| (&*settings, *at)),
             browser: browser.as_deref(),
             size,
             words,

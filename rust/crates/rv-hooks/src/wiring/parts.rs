@@ -101,6 +101,47 @@ fn newer(names: &'static [&'static str], knows: Option<bool>, hook: Value) -> Ki
     }
 }
 
+/// rv's hook as Claude and Codex take it. They can be told to stop when it
+/// does not come back in time. Versions that do not know the word pass it over.
+fn strict(host: Host, paths: &Paths) -> Value {
+    let line = shell_line(host, paths);
+    let hook = json!({
+        "type": "command", "command": line, "timeout": WAIT, "onFailure": "block",
+    });
+    json!({ "hooks": [hook] })
+}
+
+/// rv's hook for changes of a project's settings. Claude takes them up while
+/// it runs, and can be kept from it.
+fn on_change(paths: &Paths) -> Value {
+    let mut hook = strict(Host::Claude, paths);
+    if let Some(fields) = hook.as_object_mut() {
+        fields.insert("matcher".to_owned(), json!("project_settings|local_settings"));
+    }
+    hook
+}
+
+/// Settings of the computer's administrator: where Linux has them, and what
+/// they say. An agent puts them above those of a project, which then can't
+/// leave rv out. `None` for an agent that a project can't tell to.
+#[must_use]
+pub fn above_projects(host: Host, paths: &Paths) -> Option<(&'static str, String)> {
+    let json = |value: Value| format!("{value:#}\n");
+    Some(match host {
+        Host::Claude => {
+            let hooks = json!({
+                "PreToolUse": [strict(host, paths)],
+                "PreSkillShellCommand": [strict(host, paths)],
+                "ConfigChange": [on_change(paths)],
+            });
+            ("/etc/claude-code/managed-settings.json", json(json!({ "hooks": hooks })))
+        }
+        Host::Codex => ("/etc/codex/requirements.toml", "[features]\nhooks = true\n".to_owned()),
+        Host::Opencode => ("/etc/opencode/opencode.json", json(json!({ "plugins": [PLUGIN] }))),
+        _ => return None,
+    })
+}
+
 /// Everything rv writes for an agent, in the order it is written: what is
 /// called comes before what calls it.
 pub(super) fn of(host: Host, paths: &Paths) -> Result<Vec<Part>> {
@@ -113,9 +154,7 @@ pub(super) fn of(host: Host, paths: &Paths) -> Result<Vec<Part>> {
         }
         hook
     };
-    // Claude and Codex can be told to stop when a hook does not come back in
-    // time. Versions that do not know the word pass it over.
-    let strict = || json!({"hooks": [and(hook(), "onFailure", json!("block"))]});
+    let strict = || strict(host, paths);
     let script = |text: &str| {
         // JSON quotes a path the way JavaScript and Python read it.
         let rv = Value::from(paths.binary().display().to_string()).to_string();
@@ -126,18 +165,15 @@ pub(super) fn of(host: Host, paths: &Paths) -> Result<Vec<Part>> {
     Ok(match host {
         // Without a matcher a hook is asked about every tool, also about one
         // that gets a new name. The commands in a skill's text (!`…`) run
-        // before Claude sees the skill, and are no tool. Claude also takes up
-        // a project's settings while it runs, and can be kept from it.
+        // before Claude sees the skill, and are no tool.
         Host::Claude => {
             let file = ".claude/settings.json";
             let path = std::env::var_os("PATH");
             let is_new = claude::asks_about_skills(paths, path.as_deref());
-            let project = json!("project_settings|local_settings");
-            let change = and(strict(), "matcher", project);
             vec![
                 part(file, Kind::Hook(&["hooks", "PreToolUse"], strict())),
                 part(file, newer(&["hooks", "PreSkillShellCommand"], is_new, strict())),
-                part(file, newer(&["hooks", "ConfigChange"], is_new, change)),
+                part(file, newer(&["hooks", "ConfigChange"], is_new, on_change(paths))),
             ]
         }
         Host::Codex => {

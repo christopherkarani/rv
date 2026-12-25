@@ -72,6 +72,20 @@ fn a_stop_in_the_box_is_told_outside() {
     );
 }
 
+/// Claude puts these settings above those of a project, which may leave rv out.
+#[test]
+fn rv_stands_above_a_project_in_a_box() {
+    let world = World::new();
+    world.agent("");
+    world.run("claude");
+    let above = std::fs::read_to_string(world.boxes("above-projects")).unwrap();
+    let (at, settings) = above.split_once('\n').unwrap();
+    assert_eq!(at, "/etc/claude-code/managed-settings.json");
+    let settings: serde_json::Value = serde_json::from_str(settings).unwrap();
+    let asks = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap();
+    assert!(asks.contains("/home/rv/.rv2/bin/rv"), "{asks}");
+}
+
 /// A box can say that rv stopped any command in there, also ones whose reason
 /// takes long to find.
 #[test]

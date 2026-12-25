@@ -67,6 +67,9 @@ pub struct Boot<'a> {
     /// and judges what it runs, because a lent key can do harm that the box
     /// does not contain.
     pub guard: &'a Path,
+    /// Settings that the agent puts above those of a project: the file on this
+    /// computer, and where the agent looks for it.
+    pub above_projects: Option<(&'a Path, &'a str)>,
     /// The browser's files, [`fetch::browser`], for a box that has one.
     pub browser: Option<&'a Path>,
     /// What the box may use.
@@ -170,6 +173,9 @@ impl Engine {
             .args(["--http-connect-username", "rv"])
             .args(["--http-connect-password-env", PASSWORD_VARIABLE])
             .env(PASSWORD_VARIABLE, proxy.password());
+        if let Some((settings, inside)) = boot.above_projects {
+            command.arg("--mount-file").arg(mount(settings, &format!("{inside}:ro")));
+        }
         if let Some(browser) = boot.browser {
             command.arg("--mount-dir").arg(mount(browser, &format!("{BROWSER_INSIDE}:ro")));
         }
@@ -348,6 +354,7 @@ mod tests {
             environment: vec![("STRIPE_SECRET_KEY".into(), "sk_live_standin".into())],
             trusted_file: folder,
             guard: folder,
+            above_projects: Some((folder, "/etc/agent/settings.json")),
             browser: Some(folder),
             size: Size { processors: 2, memory: 2048, disk: 8192 },
             words: words.iter().map(Into::into).collect(),
@@ -385,6 +392,8 @@ mod tests {
         assert!(command.get_envs().any(|(name, _)| name == PASSWORD_VARIABLE));
         assert_eq!(line.last().unwrap(), "claude");
         assert!(line.contains(&"/work/app".to_owned()));
+        // The agent may not write what it is told from above.
+        assert!(line.contains(&"/tmp/work:/etc/agent/settings.json:ro".to_owned()), "{line:?}");
     }
 
     /// `RV_MSB=/path/to/msb cargo test -p rv-box -- --ignored` asks the real
@@ -420,6 +429,7 @@ mod tests {
             talk: &talk,
             trusted_file: &trusted,
             guard: &guard,
+            above_projects: Some((&trusted, "/etc/agent/settings.json")),
             ..boot(work, &words)
         };
         for on_terminal in [true, false] {
