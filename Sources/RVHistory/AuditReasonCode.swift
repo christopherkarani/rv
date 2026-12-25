@@ -158,7 +158,7 @@ public enum AuditReasonCode: String, Sendable, CaseIterable {
             case .commandObserved, .commandOverride, .egressObserved, .egressUpload, .egressAllowed, .runtimeSession,
                  .runtimeStarted,
                  .runtimeEnded, .mcpToolChanged, .mcpHostsUngoverned, .policyChanged, .policyManaged, .configChanged,
-                 .auditGap:
+                 .approvalStep, .auditGap:
                 return .deniedOther
             }
         case .agent: return .agentRefused
