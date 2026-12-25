@@ -8,7 +8,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use super::Doubt;
+use rv_shell::Word;
+
+use super::{Doubt, Here};
 use crate::Loss;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,8 +110,9 @@ pub(super) struct Taken {
     pub(super) near: Vec<PathBuf>,
 }
 
-/// What a program's text takes away. `place` turns a name into a full path.
-pub(super) fn losses(text: &str, place: &dyn Fn(&str) -> Option<PathBuf>) -> Taken {
+/// What a program's text takes away when it runs `here`.
+pub(super) fn losses(text: &str, here: &Here<'_>) -> Taken {
+    let place: &dyn Fn(&str) -> Option<PathBuf> = &|name| here.place(&Word::plain(name));
     // Perl and Ruby write a home folder into a string.
     let text = ["$ENV{HOME}", "#{ENV['HOME']}", "#{Dir.home}"]
         .iter()
@@ -177,6 +180,10 @@ pub(super) fn losses(text: &str, place: &dyn Fn(&str) -> Option<PathBuf>) -> Tak
                 let second = matches!(arguments.get(1), Some(Token::Sign(',')))
                     .then(|| value(arguments.get(2..).unwrap_or(&[])))
                     .flatten();
+                // `shutil.move("src", "/tmp/x")`
+                let is_gone = matches!(does, Does::Moves)
+                    && second.as_deref().is_some_and(|to| here.is_thrown_away(&Word::plain(to)));
+                let does = if is_gone { Does::DeletesAll } else { does };
                 add(does, first, second, place, &mut taken.named);
             }
             // `unlink glob("src/*.txt")`, `unlink <src/*.txt>`

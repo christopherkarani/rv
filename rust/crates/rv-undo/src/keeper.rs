@@ -97,7 +97,10 @@ impl Keeper {
         let project = start.as_deref().and_then(git::find).and_then(|place| place.top).or(start);
         keeping.project.clone_from(&project);
         let mut each = losses.named.iter();
-        let mut kept = each.try_for_each(|loss| keeping.loss(loss)).and_then(|()| keeping.rest());
+        let mut kept = keeping
+            .before_all(&losses.named)
+            .and_then(|()| each.try_for_each(|loss| keeping.loss(loss)))
+            .and_then(|()| keeping.rest());
         if losses.doubt > Doubt::None && kept.is_ok() {
             kept = keeping.in_case(losses).map(|found| {
                 if !found && losses.has_unnamed() && !keeping.is_empty() {

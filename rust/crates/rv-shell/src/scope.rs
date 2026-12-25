@@ -54,9 +54,9 @@ impl Scope {
                 Some(args.iter().map(known).collect::<Option<Vec<_>>>()?.join(" "))
             }
             "IFS" => Some(" ".to_owned()),
-            "PWD" => {
-                let dir = self.dir.as_deref()?.to_str()?;
-                Some(match dir {
+            "PWD" | "OLDPWD" => {
+                let dir = if name == "PWD" { &self.dir } else { &self.last_dir };
+                Some(match dir.as_deref()?.to_str()? {
                     "" => START.to_owned(),
                     known if known.starts_with(['/', '~', '$']) => known.to_owned(),
                     below => format!("{START}/{below}"),

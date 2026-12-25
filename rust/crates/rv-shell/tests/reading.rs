@@ -61,6 +61,22 @@ fn cd_moves_the_commands_after_it() {
 }
 
 #[test]
+fn values_are_split_as_the_shell_does() {
+    for (text, expected) in [
+        ("IFS=, ; X=a,b; rm $X", "rm a b"),
+        ("X='a b'; IFS=,; rm $X", "rm 'a b'"),
+        ("X='a b'; rm $X", "rm a b"),
+        ("X=a,b; rm $X", "rm a,b"),
+        ("X='a b'; IFS= read -r l; rm $X", "rm a b"),
+        ("cd /tmp; cd a; rm $OLDPWD/x ~-/y", "rm /tmp/x /tmp/y"),
+    ] {
+        assert_eq!(lines(text).last().map(String::as_str), Some(expected), "{text}");
+    }
+    let each = "wipe() { for f; do rm $f; done; }; wipe a b";
+    assert_eq!(lines(each), ["rm a", "rm b", "wipe a b"]);
+}
+
+#[test]
 fn broken_text_is_cut_and_reported() {
     let reading = read("if then ( rm -rf ~", &Limits::default());
     assert_eq!(reading.unread, [Unread::BadSyntax]);

@@ -96,6 +96,28 @@ fn what_git_does_not_have_is_kept_first() {
     assert!(!world.exists("node_modules"));
 }
 
+/// The same when the command names what goes.
+#[test]
+fn what_nobody_else_has_goes_before_a_large_folder() {
+    for command in ["rm -rf many drafts .env", "rm -rf many; rm -r drafts; rm .env"] {
+        let world = World::new();
+        world.run("mkdir many; for i in $(seq 200); do echo $i > many/$i; done; git add many");
+        world.run("git commit -qm many; mkdir drafts many/new; echo mine > drafts/1.md");
+        world.run("echo KEY=1 > .env; echo changed >> many/77; echo x > many/new/x");
+        let budget = Budget { entries: 60, ..Budget::default() };
+        let copy = world.keep_in(&world.project, command, budget).unwrap();
+        assert!(copy.missing[0].starts_with("The rest of "), "{:?}", copy.missing);
+        world.run(command);
+        world.undo(&copy);
+        assert_eq!(world.read("drafts/1.md"), "mine\n", "{command}");
+        assert_eq!(world.read("many/77"), "77\nchanged\n", "{command}");
+        assert_eq!(
+            (world.read("many/new/x"), world.read(".env")),
+            ("x\n".into(), "KEY=1\n".into())
+        );
+    }
+}
+
 #[test]
 fn a_home_folder_is_never_kept_whole() {
     let world = World::new();
@@ -133,6 +155,12 @@ fn scripts_are_read_for_what_they_delete() {
     );
     world.write("tools/one.py", "import shutil\nshutil.rmtree('src')\nopen('a.txt', 'w')\n");
     world.write("tools/some.py", "import shutil, sys\nshutil.rmtree(sys.argv[1])\n");
+    world.write("tools/shell.py", "import os\nos.system('rm -rf src')\n");
+    world.write("tools/runs.js", "require('child_process').execSync('bash clean.sh')\n");
+    world.write("tools/moves.py", "import shutil\nshutil.move('src', '/tmp/x')\n");
+    world.write("tools/pack/__main__.py", "import os\nos.remove('a.txt')\n");
+    world.write("bare", "#!/usr/bin/env python3\nimport os\nos.system('rm -rf src')\n");
+    world.write("tools/chain.sh", "python3 tools/moves.py\n");
     world.write("tools/log.sh", "rm -f \"$LOG\"\necho hi\n");
     world.write("tools/outer.sh", "./clean.sh\n");
     world.write("tools/clean.js", "require('x').go()\n");
@@ -169,10 +197,19 @@ fn scripts_are_read_for_what_they_delete() {
         ("python3 tools/one.py", &["src"], Doubt::None),
         ("python3 tools/some.py out", &[], Doubt::Perhaps),
         ("python3 tools/each.py", &[], Doubt::Perhaps),
+        ("python3 tools/shell.py", &["src"], Doubt::None),
+        ("python3 -I tools/shell.py", &["src"], Doubt::None),
+        ("./bare", &["src"], Doubt::None),
+        ("node tools/runs.js", &["src", "notes"], Doubt::None),
+        ("bash tools/chain.sh", &["src"], Doubt::None),
+        ("python3 -m tools.one", &["src"], Doubt::None),
+        ("python3 -m tools.pack", &["a.txt"], Doubt::None),
+        ("PYTHONPATH=x:tools python3 -m one -v", &["src"], Doubt::None),
         ("make clean", &["src", "out"], Doubt::Perhaps),
         ("make -C sub clean", &["src"], Doubt::None),
         ("make clean OUT=notes", &["src", "notes"], Doubt::Perhaps),
         ("make", &[], Doubt::None),
+        ("make -f - <<'E'\nx:\n\trm -rf src\nE", &["src"], Doubt::None),
         ("node tools/clean.js", &[], Doubt::Perhaps),
         ("bash tools/log.sh", &[], Doubt::None),
         ("npm run clean", &["src"], Doubt::None),

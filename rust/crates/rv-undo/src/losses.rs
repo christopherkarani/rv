@@ -435,6 +435,13 @@ impl Finder<'_, '_> {
             "patch" => self.patch(words),
             "apply_patch" | "applypatch" => self.apply_patch(words),
             "sqlite3" => self.sqlite(words),
+            // `ex -sc '%d|x' a.txt`, `vim -es a.txt`, `ed -s a.txt <<< …`
+            "ex" | "ed" | "vi" | "vim" | "nvim" => {
+                let mut args = parse(words, "cSuUiTwWp", &["--cmd"]);
+                args.plain.retain(|word| !word.text.starts_with('+'));
+                let paths = self.here.all(args.plain);
+                self.written(paths);
+            }
             "find" | "fd" | "fdfind" => {
                 if found::deletes_unnamed(self.run, &self.here) {
                     self.unnamed(true);
@@ -447,10 +454,28 @@ impl Finder<'_, '_> {
                     let program = words.first().map_or("", |w| w.text.as_str());
                     let program = program.rsplit('/').next().unwrap_or("").to_owned();
                     self.program(&program, words.get(1..).unwrap_or(&[]));
+                    // `-exec sh -c 'rm "$1"' _ {} \;`: the reader has what is
+                    // in the text, in front of this.
+                    if SHELLS.contains(&program.as_str()) {
+                        self.in_a_shell(&found::names(self.run, &self.here));
+                    }
                 }
             }
             "git" => git::losses(words, &self.here, self.run, self.earlier, self.found),
             _ => self.other(name, words),
+        }
+    }
+
+    /// The commands that a `find` starts through a shell, on what it finds.
+    fn in_a_shell(&mut self, names: &[PathBuf]) {
+        let inside = self.earlier.iter().rev().take_while(|run| run.depth > self.run.depth);
+        let plain = |path: &PathBuf| path.to_str().map(Word::plain);
+        for run in inside.filter(|run| !SHELLS.contains(&run.program())) {
+            let words = run.args().iter().flat_map(|word| match word.text.ends_with("/…") {
+                true => names.iter().filter_map(plain).collect(),
+                false => vec![word.clone()],
+            });
+            self.program(run.program(), &words.collect::<Vec<_>>());
         }
     }
 
@@ -472,8 +497,7 @@ impl Finder<'_, '_> {
     }
 
     fn code(&mut self, text: &str) {
-        let here = &self.here;
-        let taken = code::losses(text, &|name| here.place(&Word::plain(name)));
+        let taken = code::losses(text, &self.here);
         self.found.extend(taken.named);
         self.near.extend(taken.near);
         self.doubt = self.doubt.max(taken.doubt);
@@ -721,6 +745,9 @@ impl Finder<'_, '_> {
         }
     }
 }
+
+/// The shells that read a script, or a text after `-c`.
+const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "dash", "ksh", "source", "."];
 
 /// Whether rv reads the language of this interpreter: `python3.12`.
 fn is_language(name: &str) -> bool {

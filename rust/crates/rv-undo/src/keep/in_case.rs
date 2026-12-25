@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use rv_core::Result;
 
 use super::Keeping;
-use crate::git::{self, Git};
+use crate::git;
 use crate::{KeptFile, Kind, Losses, Only, find};
 
 impl Keeping {
@@ -118,14 +118,7 @@ impl Keeping {
         if !project.join(".git").exists() {
             return Ok(());
         }
-        let deadline = self.limits.deadline;
-        let git = Git::open(project, self.home.as_deref(), deadline).ok().flatten();
-        let words = ["ls-files", "-z", "--others", "--modified", "--directory"];
-        let names = git.and_then(|git| git.ask(&words, None, deadline).ok()).unwrap_or_default();
-        for name in names.split(|byte| *byte == 0).filter(|name| !name.is_empty()) {
-            let at: PathBuf = git::path(name).components().collect();
-            let path = project.join(&at);
-            let Ok(meta) = path.symlink_metadata() else { continue };
+        for (at, path, meta) in self.lacking(project, project) {
             if self.is_not_for(&path, &meta) {
                 continue;
             }

@@ -103,8 +103,14 @@ impl Builder<'_> {
 
     /// An unquoted value is split at white space, as the shell does.
     fn push_split(&mut self, text: &str) {
-        let mut parts = text.split_whitespace();
-        if text.starts_with(char::is_whitespace) && self.open {
+        // `IFS=,` splits at other places.
+        let marks = (self.lookup)("IFS").filter(|marks| marks != " ");
+        let splits = |c: char| match &marks {
+            Some(marks) => marks.contains(c),
+            None => c.is_whitespace(),
+        };
+        let mut parts = text.split(splits).filter(|part| !part.is_empty());
+        if text.starts_with(splits) && self.open {
             self.fields.push(String::new());
             self.open = false;
         }
@@ -115,7 +121,7 @@ impl Builder<'_> {
             self.fields.push(String::new());
             self.push(part);
         }
-        if text.ends_with(char::is_whitespace) && self.open {
+        if text.ends_with(splits) && self.open {
             self.fields.push(String::new());
             self.open = false;
         }
@@ -155,6 +161,9 @@ impl Builder<'_> {
             WordPiece::TildeExpansion(TildeExpr::Home) => self.push("~"),
             WordPiece::TildeExpansion(TildeExpr::UserHome(user)) => self.push(&format!("~{user}")),
             WordPiece::TildeExpansion(TildeExpr::WorkingDir) => self.named("PWD", None, quoted),
+            WordPiece::TildeExpansion(TildeExpr::OldWorkingDir) => {
+                self.named("OLDPWD", None, quoted);
+            }
             WordPiece::TildeExpansion(_) => {
                 self.exact = false;
                 self.push("$OLDPWD");

@@ -1,5 +1,6 @@
 //! Copies what a command would take away into the copy's folder.
 
+mod first;
 mod in_case;
 
 use std::collections::{HashMap, HashSet};
@@ -101,6 +102,10 @@ pub(crate) struct Keeping {
     /// What is in the copy: single paths, and folders with all they hold.
     seen: HashSet<PathBuf>,
     whole: HashSet<PathBuf>,
+    /// Folders of which only a part is in it yet, with their place in `files`,
+    /// and that part.
+    begun: HashMap<PathBuf, usize>,
+    first: HashSet<PathBuf>,
     /// Files with more than one name, by their number on the disk.
     several_names: HashMap<(u64, u64), Option<u32>>,
     folders: HashMap<PathBuf, Option<PathBuf>>,
@@ -153,6 +158,8 @@ impl Keeping {
             numbered: 0,
             seen: HashSet::new(),
             whole: HashSet::new(),
+            begun: HashMap::new(),
+            first: HashSet::new(),
             several_names: HashMap::new(),
             folders: HashMap::new(),
             clones: HashMap::new(),
@@ -363,18 +370,24 @@ impl Keeping {
         } else {
             Kind::File
         };
-        let of = self.files.len();
-        self.files.push(KeptFile {
-            was_at: path.clone(),
-            kind,
-            entries: 0,
-            folders: 0,
-            of_git,
-            only: None,
-        });
+        let begun = self.begun.remove(&path);
+        let of = begun.unwrap_or(self.files.len());
+        if begun.is_none() {
+            self.files.push(KeptFile {
+                was_at: path.clone(),
+                kind,
+                entries: 0,
+                folders: 0,
+                of_git,
+                only: None,
+            });
+        }
         self.seen.insert(path.clone());
         if kind == Kind::Folder {
             self.whole.insert(path.clone());
+            if self.first.contains(&path) {
+                return Ok(());
+            }
             if find::is_rebuilt(&path) {
                 self.later.push(Later { of, at: PathBuf::new(), path, meta });
             } else {
@@ -594,7 +607,9 @@ impl Keeping {
             for entry in entries.flatten() {
                 let (path, name): (PathBuf, OsString) = (entry.path(), entry.file_name());
                 let Ok(meta) = entry.metadata() else { continue };
-                if self.stays.contains(&path) || (self.in_case && self.is_not_for(&path, &meta)) {
+                let is_kept =
+                    self.first.contains(&path) || (self.in_case && self.is_not_for(&path, &meta));
+                if is_kept || self.stays.contains(&path) {
                     continue;
                 }
                 let at = at.join(name);

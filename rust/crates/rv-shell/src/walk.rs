@@ -270,8 +270,11 @@ impl Reader {
                 self.alone(|reader| reader.group(&shell.list, joint, fed));
             }
             C::ForClause(clause) => {
-                let values: Vec<Word> =
-                    clause.values.iter().flatten().flat_map(|w| self.word(w)).collect();
+                // `for f; do` goes through the arguments.
+                let values: Vec<Word> = match &clause.values {
+                    Some(values) => values.iter().flat_map(|w| self.word(w)).collect(),
+                    None => self.scope.args.clone().unwrap_or_default(),
+                };
                 let known = !values.is_empty()
                     && values.len() <= FOLLOWED_VALUES
                     && values.iter().all(|v| v.exact);

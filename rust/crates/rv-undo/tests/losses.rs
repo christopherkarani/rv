@@ -87,6 +87,17 @@ fn deleted_files_are_named() {
         ("find . -type f -name '*.log' -mtime +3 -exec rm -f {} +", &["/repo/**/*.log"]),
         ("sudo find . docs -name x.log -delete", &["/repo/**/x.log", "/repo/docs/**/x.log"]),
         ("find build -type d -delete", &["/repo/build"]),
+        ("find . -name '*.log' -exec sh -c 'rm \"$1\"' _ {} \\;", &["/repo/**/*.log"]),
+        (
+            "find src -name '*.md' -exec bash -c 'for f; do rm -f \"$f\"; done' _ {} +",
+            &["/repo/src/**/*.md"],
+        ),
+        ("find src -type f -exec sh -c 'rm {}' \\;", &["/repo/src"]),
+        ("cd /tmp && rm -rf \"$OLDPWD/src\"", &["/repo/src"]),
+        ("cd sub; cd ..; rm -r ~-/x", &["/repo/sub/x"]),
+        ("IFS=, ; X=src,docs; rm -rf $X", &["/repo/src", "/repo/docs"]),
+        ("X='src docs'; while IFS= read -r l; do rm -rf $X; done", &["/repo/src", "/repo/docs"]),
+        ("python3 -c \"import shutil; shutil.move('src', '/tmp/x')\"", &["/repo/src"]),
         // Any of the two names, where the Swift rv keeps the whole folder.
         ("find . -name a.txt -o -name b.txt -delete", &["/repo/**/a.txt", "/repo/**/b.txt"]),
         ("find src -name '*.tmp' -exec rm {} \\; -exec echo {} \\;", &["/repo/src/**/*.tmp"]),
