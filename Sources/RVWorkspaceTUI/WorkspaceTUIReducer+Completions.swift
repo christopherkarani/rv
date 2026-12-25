@@ -247,6 +247,11 @@ extension WorkspaceTUIReducer {
         effects: inout [TUIRuntimeEffect],
         presentationChanged: inout Bool
     ) {
+        // Detached state is final; a grant that raced the detach goes back.
+        guard next.lifecycle != .detached else {
+            if outcome == .owned { effects = [.release(runtime: binding.runtime)] }
+            return
+        }
         switch outcome {
         case .owned, .readOnly:
             let previousKey = next.bindingKey(for: binding.pane)
@@ -338,8 +343,17 @@ extension WorkspaceTUIReducer {
         // A contended attach still subscribes; the lease stays
         // read-only until the host reports it free. Stale grants
         // (or detached ones) claim nothing.
-        guard next.lifecycle == .connected,
-              next.bindingKey(for: binding.pane) == binding else { return }
+        guard next.lifecycle == .connected else { return }
+        guard next.bindingKey(for: binding.pane) == binding else {
+            // The pane closed or moved on meanwhile. The host still counts
+            // this subscription and refuses a second one, so unless another
+            // pane holds it, it goes back.
+            let holder = next.paneID(for: binding.runtime)
+            if holder.flatMap({ next.terminal(for: $0) })?.state.subscribed != true {
+                effects = [.release(runtime: binding.runtime)]
+            }
+            return
+        }
         if context == .probe {
             // Probe success means the host had silently dropped us;
             // the subscription is live again. Lease claimants keep
@@ -400,7 +414,7 @@ extension WorkspaceTUIReducer {
             presentationChanged = presentationChanged
                 || next.terminal(for: binding.pane)?.state.lease != .readOnly
             next.updateTerminal(binding.pane) {
-                $0.state.title += " (unavailable)"
+                $0.state.title += WorkspaceTUIState.unavailableSuffix
                 $0.state.lease = .readOnly
                 $0.state.subscribed = false
             }

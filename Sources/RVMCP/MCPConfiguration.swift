@@ -857,13 +857,15 @@ public enum MCPGlob {
         let p = Array(pattern), t = Array(text)
         var pi = 0, ti = 0, star = -1, mark = 0
         while ti < t.count {
-            if pi < p.count, p[pi] == "?" || p[pi] == t[ti] {
-                pi += 1
-                ti += 1
-            } else if pi < p.count, p[pi] == "*" {
+            // The star first: `*` in `text` is an ordinary character, and
+            // must not use up a `*` in `pattern`.
+            if pi < p.count, p[pi] == "*" {
                 star = pi
                 mark = ti
                 pi += 1
+            } else if pi < p.count, p[pi] == "?" || p[pi] == t[ti] {
+                pi += 1
+                ti += 1
             } else if star >= 0 {
                 pi = star + 1
                 mark += 1

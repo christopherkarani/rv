@@ -246,16 +246,26 @@ public enum ProposalReviewRunner {
             do {
                 let reply = try await bridge.complete(completion)
                 guard reply.id == completion.id else {
-                    return .completeReplied(challenge: completion.challengeID, .failure(.refused))
+                    return .completeReplied(challenge: completion.challengeID, .failure(lost(completion)))
                 }
                 return .completeReplied(challenge: completion.challengeID, .success(reply))
+            } catch let failure as UnlockFailure {
+                // rvd answered, and the bridge says what it said.
+                return .completeReplied(challenge: completion.challengeID, .failure(failure))
             } catch {
-                return .completeReplied(challenge: completion.challengeID, .failure(.refused))
+                return .completeReplied(challenge: completion.challengeID, .failure(lost(completion)))
             }
         case .release(let id):
             _ = try? await bridge.release(id: id)
             return nil
         }
+    }
+
+    /// No usable answer to `completion`. Only an authenticated approval can
+    /// change anything.
+    private static func lost(_ completion: UIProposalCompletion) -> UnlockFailure {
+        completion.decision == .approve && completion.outcome == .authenticated
+            ? .proposalUnknown : .unreachable
     }
 
     public static func send(

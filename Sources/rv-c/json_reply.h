@@ -34,8 +34,9 @@ enum RvHookReplyKind rv_parse_hook_reply(
  * resolution (GuardModeResolution.resolve) minus the environment:
  * guard.hosts.<host> (block = enforce; observe / off = observe), then a
  * non-empty nested guard.mode, then a non-empty flat "guard.mode", then
- * enforce. Malformed JSON, a duplicated guard key, NULL arguments or
- * anything else rvd would not read as observe is 0 (enforce). */
+ * enforce. JSON that rv_json_strict_object refuses (malformed, or
+ * any key repeated), NULL arguments or anything else rvd would not read
+ * as observe is 0 (enforce). */
 int rv_guard_config_observes(const char *json, size_t n, const char *host);
 
 /* 1 when config.json bytes hold the owner's `rv observe on`: a nested

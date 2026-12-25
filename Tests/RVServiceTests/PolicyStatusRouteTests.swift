@@ -125,6 +125,18 @@ struct PolicyStatusRouteTests {
             let loaded = layer == .machine ? status.machine : status.repo
             #expect(loaded?.ruleCount == 1)
             #expect(status.effectiveRuleCount == 1)
+
+            // A pack may stop this push too, so the rule named is the proof.
+            let reply = await runtime.evaluate(
+                EvaluationRequest(
+                    command: ShellCommand(rawValue: "git push --force-with-lease origin feature"),
+                    enabledPacks: dayOnePackIDs),
+                cwd: WorkingDirectory(validating: workspace.path))
+            guard case .deny(let deny) = reply.result.decision else {
+                Issue.record("\(layer): the symlinked policy must be enforced, got \(reply.result.decision)")
+                return
+            }
+            #expect(deny.ruleID.rawValue == "typed.git:no-lease-push")
         }
     }
 
@@ -200,10 +212,10 @@ struct PolicyStatusRouteTests {
         schema_version = 1
 
         [[rule]]
-        id = "typed.git:no-force-push"
+        id = "typed.git:no-lease-push"
         verdict = "deny"
         predicate = "gitPush"
-        force = "force"
+        force = "forceWithLease"
 
         """
 

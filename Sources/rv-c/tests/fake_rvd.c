@@ -15,6 +15,7 @@
  *   fake_rvd answer <socket> <record> like drop, but replies to the
  *       request's id with a well-formed hookEvaluate reply whose stdout is
  *       RVD-ANSWER-MARKER: a live rvd that answered.
+ *   fake_rvd skew   <socket> <record> like answer, from another major version.
  */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -80,7 +81,7 @@ static int write_all(int fd, const char *p, size_t n) {
 }
 
 /* Replies to the request id (the first "id":"<36 chars>" in the frame). */
-static int answer(int conn, const unsigned char *body, uint32_t len, int deny) {
+static int answer(int conn, const unsigned char *body, uint32_t len, int deny, const char *semver) {
     static const char key[] = "\"id\":\"";
     char id[37];
     char reply[512];
@@ -94,8 +95,8 @@ static int answer(int conn, const unsigned char *body, uint32_t len, int deny) {
     id[36] = '\0';
     n = snprintf(reply, sizeof reply,
         "{\"id\":\"%s\",\"protocol\":\"rv.ipc.v1\",\"result\":{\"hookEvaluate\":"
-        "{\"exitCode\":0,\"serviceSemver\":\"1.0.0\",\"stdout\":\"%s\",\"via\":\"xpc\"}}}",
-        id,
+        "{\"exitCode\":0,\"serviceSemver\":\"%s\",\"stdout\":\"%s\",\"via\":\"xpc\"}}}",
+        id, semver,
         deny ? "{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PreToolUse\\\","
                "\\\"permissionDecision\\\":\\\"deny\\\",\\\"permissionDecisionReason\\\":\\\"RVD-DENY-MARKER\\\"}}\\n"
              : "RVD-ANSWER-MARKER\\n");
@@ -139,8 +140,8 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc != 4 || (strcmp(argv[1], "drop") != 0 && strcmp(argv[1], "answer") != 0
-                      && strcmp(argv[1], "deny") != 0)) {
-        fprintf(stderr, "usage: fake_rvd drop|answer|deny <socket> <record> | stale <socket> | hold <socket> <seconds>\n");
+                      && strcmp(argv[1], "deny") != 0 && strcmp(argv[1], "skew") != 0)) {
+        fprintf(stderr, "usage: fake_rvd drop|answer|deny|skew <socket> <record> | stale <socket> | hold <socket> <seconds>\n");
         return 2;
     }
     alarm(20); /* never hang the suite */
@@ -165,8 +166,9 @@ int main(int argc, char **argv) {
     }
     fprintf(record, "%lu\n", (unsigned long)len + 4);
     fclose(record);
-    if ((strcmp(argv[1], "answer") == 0 || strcmp(argv[1], "deny") == 0)
-        && answer(conn, body, len, strcmp(argv[1], "deny") == 0) != 0) {
+    if (strcmp(argv[1], "drop") != 0
+        && answer(conn, body, len, strcmp(argv[1], "deny") == 0,
+                  strcmp(argv[1], "skew") == 0 ? "2.0.0" : "1.0.0") != 0) {
         goto out;
     }
     status = 0;

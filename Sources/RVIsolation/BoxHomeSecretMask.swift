@@ -314,18 +314,31 @@ enum BoxHomeSecretMask {
         return ""
     }
 
-    /// A TOML basic or literal string's text (simple escapes only), or nil.
+    /// A TOML basic or literal string's text, or nil when it holds an escape
+    /// TOML does not have.
     static func stringValue(_ token: String) -> String? {
         guard token.count >= 2, let open = token.first, open == "\"" || open == "'", token.last == open else { return nil }
         let body = token.dropFirst().dropLast()
         guard open == "\"" else { return String(body) }
         var out = ""
         var escaped = false
-        for character in body {
+        var rest = body
+        while let character = rest.popFirst() {
             if escaped {
                 switch character {
                 case "n": out.append("\n")
                 case "t": out.append("\t")
+                case "r": out.append("\r")
+                case "b": out.append("\u{08}")
+                case "f": out.append("\u{0C}")
+                case "e": out.append("\u{1B}")
+                case "u", "U":
+                    let digits = rest.prefix(character == "u" ? 4 : 8)
+                    guard digits.count == (character == "u" ? 4 : 8), digits.allSatisfy(\.isHexDigit),
+                        let scalar = UInt32(digits, radix: 16).flatMap(Unicode.Scalar.init)
+                    else { return nil }
+                    out.unicodeScalars.append(scalar)
+                    rest = rest.dropFirst(digits.count)
                 case "\"", "\\": out.append(character)
                 default: return nil
                 }

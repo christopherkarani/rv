@@ -88,6 +88,20 @@ struct EgressCommandRunTests {
         #expect(out.stderr == "✕ Device-owner authentication required.\n")
     }
 
+    /// No owner answer given at all: refused, and the request stays pending.
+    @Test func approveAndDenyRefusedWithoutOwnerAuth() async throws {
+        let home = try isolatedHome()
+        let id = try await pendingProposalID(home: home)
+        try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true) {
+            await #expect(throws: ExitCode(EX_NOPERM)) { try await EgressApprove.parse([id]).run() }
+            await #expect(throws: ExitCode(EX_NOPERM)) {
+                try await EgressDeny.parse([id, "--reason", "nope"]).run()
+            }
+        }
+        let pending = try await EgressReviewRun.store(home: home).list(now: Date())
+        #expect(pending.map(\.id.rawValue) == [id])
+    }
+
     @Test func approve_missingHomeStillExit1() async throws {
         let out = CLIOutputCapture()
         try await withCLIProcess(environment: [:], stdinIsTTY: true, stdoutIsTTY: true, output: out) {

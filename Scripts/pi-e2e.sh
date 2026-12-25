@@ -112,7 +112,7 @@ JSON
   # Pi's own settings: no project trust prompt, nothing fetched.
   printf '{"defaultProjectTrust":"never"}\n' > "$agent/settings.json"
   # The package as rv installs it on a Mac: index.ts with the rv binary baked
-  # in, package.json naming it, rv-context.json saying host mode.
+  # in, the shipped package.json, rv-context.json saying host mode.
   local rv_escaped
   rv_escaped="$(printf '%s' "$rv" | sed 's/[&#\\]/\\&/g')"
   sed "s#__RV_BINARY__#$rv_escaped#g" "$EXTENSION_SOURCE" > "$pkg/index.ts"
@@ -120,12 +120,11 @@ JSON
     fail "$(basename "$EXTENSION_SOURCE") has placeholders this test does not fill: $(grep -Eo '__RV_[A-Z_]+__' "$pkg/index.ts" | sort -u | tr '\n' ' ')"
   fi
   local manifest
-  manifest="$(dirname "$EXTENSION_SOURCE")/package.json"
-  if [ -f "$manifest" ]; then
-    cp "$manifest" "$pkg/package.json"
-  else
-    printf '{"name":"rv-pi","private":true,"type":"module","pi":{"extensions":["./index.ts"]}}\n' > "$pkg/package.json"
-  fi
+  for manifest in "$(dirname "$EXTENSION_SOURCE")"/{rv-pi-package,package}.json \
+    "$ROOT"/Sources/RVDomain/Resources/pi/rv-pi-package.json; do
+    if [ -f "$manifest" ]; then break; fi
+  done
+  cp "$manifest" "$pkg/package.json" || fail "no rv Pi manifest found"
   node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({mode: "host", rvBinary: process.argv[2]}) + "\n")' \
     "$pkg/rv-context.json" "$rv"
 }

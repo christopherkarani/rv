@@ -21,6 +21,20 @@ struct PiFrontDoorTests {
         #expect(BoxAgentFrontDoor.arguments("pi", user: ["mcp", "list"]) == ["mcp", "list"])
     }
 
+    @Test func aSignInThatStoresNothingFails() throws {
+        let home = try isolatedHome()
+        let config = URL(fileURLWithPath: home.rawValue).appendingPathComponent(".config/rv", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let secrets = config.appendingPathComponent("secrets.json")
+        try Data("{bad".utf8).write(to: secrets)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: secrets.path)
+        let output = CLIOutputCapture()
+        try withCLIProcess(home: home, output: output) {
+            #expect(throws: ExitCode(1)) { try LoginConnect.parse(["pi"]).run() }
+        }
+        #expect(output.stderr.contains("secrets.json"), "\(output.stderr)")
+    }
+
     @Test func helpListsPi() {
         #expect(HelpDispatch.topic(arguments: ["pi", "--help"]) == .agents)
         #expect(HelpDispatch.topic(arguments: ["pi", "--", "--help"]) == nil)

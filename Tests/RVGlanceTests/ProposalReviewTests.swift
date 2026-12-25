@@ -209,6 +209,24 @@ struct ProposalReviewTests {
         #expect(bridge.completions.withLock { $0.map(\.decision) } == [.approve])
     }
 
+    /// The approval left for rvd and its reply was lost: the sheet may not
+    /// say nothing changed. A lost reject changes nothing either way.
+    @Test func aLostReplyToAnApprovalSaysTheChangeMayHaveGoneThrough() async throws {
+        let bridge = FakeProposalBridge(bundle: Self.bundle(), completeError: CancellationError())
+        let authenticator = CountingAuthenticator(.authenticated)
+        let challenge = try #require(bridge.bundle.challenge).challengeID
+        var review = Self.reviewing(bridge.bundle)
+        await ProposalReviewRunner.send(
+            .approveTapped(challenge: challenge), to: &review, bridge: bridge, authenticator: authenticator)
+        #expect(review.notice == UnlockFailure.proposalUnknown.message)
+
+        var rejected = Self.reviewing(bridge.bundle)
+        await ProposalReviewRunner.send(
+            .rejectTapped(challenge: challenge), to: &rejected, bridge: bridge, authenticator: authenticator)
+        #expect(rejected.notice == UnlockFailure.unreachable.message)
+        #expect(bridge.completions.withLock { $0.map(\.decision) } == [.approve, .reject])
+    }
+
     // MARK: Banner
 
     @Test func aBannerOnlyOpensTheSheet() {
@@ -252,15 +270,19 @@ struct ProposalReviewTests {
 final class FakeProposalBridge: ProposalBridge {
     let bundle: UIProposalChallengeBundleDTO
     let completions = Mutex<[UIProposalCompletion]>([])
+    /// Thrown after the answer is taken, as when the reply is lost.
+    let completeError: (any Error)?
 
-    init(bundle: UIProposalChallengeBundleDTO) {
+    init(bundle: UIProposalChallengeBundleDTO, completeError: (any Error)? = nil) {
         self.bundle = bundle
+        self.completeError = completeError
     }
 
     func list() async throws -> UIProposalListDTO { UIProposalListDTO(items: []) }
     func bind(id: ProposalID) async throws -> UIProposalChallengeBundleDTO { bundle }
     func complete(_ completion: UIProposalCompletion) async throws -> UIProposalStatusDTO {
         completions.withLock { $0.append(completion) }
+        if let completeError { throw completeError }
         return UIProposalStatusDTO(id: completion.id, status: .approved)
     }
     func release(id: ProposalID) async throws -> UIProposalStatusDTO {

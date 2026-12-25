@@ -242,7 +242,7 @@ public struct AuditLedger: Sendable {
     }()
 
     static func tailLines(of url: URL) -> [Substring] {
-        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return [] }
         defer { close(fd) }
         var info = stat()

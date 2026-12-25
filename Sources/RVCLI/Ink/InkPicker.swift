@@ -53,23 +53,29 @@ struct InkPicker {
         write("\u{1B}[?25l")
         defer { write("\u{1B}[?25h") }
         var state = State(count: items.count)
-        var drawn = 0
+        var drawn = ""
         while true {
-            let frame = render(items, state)
-            write((drawn > 0 ? "\r\u{1B}[\(drawn)A\u{1B}[J" : "") + frame.joined(separator: "\n") + "\n")
-            drawn = frame.count
+            let frame = render(items, state).joined(separator: "\n") + "\n"
+            write(Self.erase(drawn, columns: terminalColumns(isTerminal: true)) + frame)
+            drawn = frame
             let key = Self.readKey()
             switch state.apply(key, items: items) {
             case .keepGoing:
                 continue
             case .picked(let index):
-                write("\r\u{1B}[\(drawn)A\u{1B}[J")
+                write(Self.erase(drawn, columns: terminalColumns(isTerminal: true)))
                 return index
             case .left:
-                write("\r\u{1B}[\(drawn)A\u{1B}[J")
+                write(Self.erase(drawn, columns: terminalColumns(isTerminal: true)))
                 return nil
             }
         }
+    }
+
+    /// Moves up over what `drawn` takes on screen and clears it. A long line
+    /// wraps, so rows are counted, not lines.
+    static func erase(_ drawn: String, columns: Int) -> String {
+        drawn.isEmpty ? "" : "\r\u{1B}[\(InkSteps.rows(drawn, columns: columns))A\u{1B}[J"
     }
 
     /// The picker's lines for `state`: the rows (a window of

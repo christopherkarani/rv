@@ -19,7 +19,8 @@ extension MCPEnvironment {
         let outcome = await presence.confirm(reason, .deviceOwner(sheet: sheet))
         guard case .confirmed(let method) = outcome else {
             let why = if case .refused(let reason) = outcome { reason } else { "not confirmed" }
-            throw SigningRefused(reason: why)
+            let couldNotAsk = why == UserPresence.deviceOwnerRefusal || why == UserPresence.noTerminalRefusal
+            throw SigningRefused(reason: why, declined: couldNotAsk == false)
         }
         // The integrity check may already have authenticated the key's
         // context; end that window so signing asks for itself.
@@ -44,6 +45,8 @@ struct SigningApproval: ~Copyable {
 /// The owner said no, or could not be asked.
 struct SigningRefused: Error {
     let reason: String
+    /// False when nobody could be asked.
+    let declined: Bool
 }
 
 /// How the owner was asked about a signed change.
@@ -60,6 +63,12 @@ enum SigningAsk: Equatable, Sendable {
         case .confirmed(let method): method
         case .atSigning: "Touch ID or password (rv's approvals key)"
         }
+    }
+
+    /// Whether a failed signature was the owner's no: they were asked by the
+    /// key's own sheet, and the key is there to sign.
+    func declined(_ error: MCPConfigurationError, signing: MCPApprovalSigning) -> Bool {
+        self == .atSigning && error == .unreadable && signing.status() != .unavailable
     }
 
     /// What to say when signing failed after this approval.

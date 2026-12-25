@@ -262,6 +262,7 @@
       "paths": [
         "Sources/RVEngine/SelfProtection*.swift",
         "Sources/RVEngine/LaunchedCommands.swift",
+        "Sources/RVEngine/LauncherGrammar.swift",
         "Sources/RVHooks/SelfProtectionStop.swift",
         "Sources/RVDomain/CommandVocabulary.swift",
         "Sources/RVCLI/Commands/Login*",

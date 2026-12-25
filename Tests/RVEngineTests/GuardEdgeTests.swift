@@ -146,6 +146,14 @@ struct GuardEdgeTests {
         #expect(hiddenCommands(of: body(HiddenCommandBudget.judgements + 10)) == nil)
     }
 
+    @Test("a shell's input is commands only when no option gives it some", arguments: [
+        ("bash -o pipefail -c 'cat'", 0), ("bash -euo pipefail -c 'cat'", 0), ("bash +e -c 'cat'", 0),
+        ("bash", 1), ("bash -o pipefail", 1), ("bash -o pipefail -s c", 1),
+    ])
+    func shellInputBehindOptions(shell: String, commands: Int) {
+        #expect(hiddenCommands(of: ShellCommand(rawValue: "\(shell) <<'E'\nls\nE"))?.commands.count == commands)
+    }
+
     @Test("a patch names the file it changes")
     func patchedFile() {
         let patch = "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: .git/config\n@@\n-a\n+b\n*** End Patch\nEOF"

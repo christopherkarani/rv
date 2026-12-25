@@ -26,6 +26,14 @@ import Testing
         #expect(state.apply(.enter, items: Self.items) == .picked(1))
     }
 
+    /// A row wider than the terminal takes two of its rows; erasing one per
+    /// line left the top of the old list on screen.
+    @Test func erasingCountsWrappedRows() {
+        #expect(InkPicker.erase("", columns: 20) == "")
+        #expect(InkPicker.erase("one\ntwo\n", columns: 20) == "\r\u{1B}[2A\u{1B}[J")
+        #expect(InkPicker.erase(String(repeating: "x", count: 45) + "\ntwo\n", columns: 20) == "\r\u{1B}[4A\u{1B}[J")
+    }
+
     @Test func escapeLeavesWithNothingPicked() {
         var state = InkPicker.State(count: 3)
         _ = state.apply(.down, items: Self.items)

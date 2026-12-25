@@ -69,10 +69,14 @@ func applyRoleAwareQuotes(tokens: [ShellPipeline.Token]) -> String {
 /// what `rvHeadIsTrusted` reads to decide a bare `rv` is rv.
 func applyRoleAwareQuotesDetailed(
     tokens: [ShellPipeline.Token], revealSearchOperands: Bool = false, wholeCommand: String? = nil
-) -> (view: String, masked: [String]) {
+) -> (view: String, masked: [String], hidesSeparator: Bool) {
     var tokens = tokens
-    guard !tokens.isEmpty else { return ("", []) }
+    guard !tokens.isEmpty else { return ("", [], false) }
     var masked: [String] = []
+    // The view is the grant key, so its bytes stay as they always were; a
+    // separator it lost is told to the resolved spelling instead.
+    var hidesSeparator = false
+    var ranOn = false
     var commandBase: String?
     var gitSubcommand: String?
     var pendingGitGlobalArg = false
@@ -99,6 +103,7 @@ func applyRoleAwareQuotesDetailed(
     // arm below. The glued form must read like the spaced one: the next
     // command starts fresh, or its data (a grep pattern) stays unmasked.
     func resetCommandState() {
+        ranOn = false
         commandBase = nil
         gitSubcommand = nil
         pendingGitGlobalArg = false
@@ -113,6 +118,18 @@ func applyRoleAwareQuotesDetailed(
     }
 
     for index in tokens.indices {
+        let maskedBefore = masked.count
+        let isStructural = tokens[index].isRedirectStructural
+        defer { if isStructural || ranOn, masked.count > maskedBefore { hidesSeparator = true } }
+        // These end a command too, but the arms below read on past them.
+        if tokens[index].wasQuoted == false, ["&", "|&", ";;"].contains(tokens[index].lexeme) { ranOn = true }
+        // A lone `;` at the end of a quoted word is read below; any other
+        // separator glued to one is not.
+        if isStructural, pendingInterpreterPayload || tokens[index].wasQuoted {
+            let word = tokens[index].lexeme
+            let rest = pendingInterpreterPayload || word.hasSuffix(";") == false ? word[...] : word.dropLast()
+            if rest.contains(where: { ";|&".contains($0) }) { hidesSeparator = true }
+        }
         if index > tokens.startIndex, endsWithGluedSeparator(tokens[index - 1]) {
             resetCommandState()
         }
@@ -165,6 +182,7 @@ func applyRoleAwareQuotesDetailed(
         }
 
         if isShellSeparator(decoded) {
+            ranOn = false
             commandBase = nil
             gitSubcommand = nil
             pendingGitGlobalArg = false
@@ -263,7 +281,7 @@ func applyRoleAwareQuotesDetailed(
         }
 
         if decoded.hasPrefix("-") {
-            if gitSubcommand == "grep", decoded == "--" || isGitGrepPatternFileFlag(decoded) {
+            if gitSubcommand == "grep", decoded == "--" || givesGitGrepPattern(decoded) {
                 gitGrepPatternPending = false
                 continue
             }
@@ -397,7 +415,7 @@ func applyRoleAwareQuotesDetailed(
     for index in tokens.indices where tokens[index].wasQuoted && tokens[index].isRedirectStructural {
         tokens[index].lexeme = tokens[index].lexeme.replacingOccurrences(of: "\\", with: "\\\\")
     }
-    return (joinTokenLexemes(tokens), masked)
+    return (joinTokenLexemes(tokens), masked, hidesSeparator)
 }
 
 /// Heads whose quoted words are only printed or matched as text: their

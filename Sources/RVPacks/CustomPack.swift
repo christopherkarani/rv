@@ -22,7 +22,7 @@ import RVDomain
 /// the caller, and so does the pattern check (the engine's own compile).
 public enum CustomPack {
     /// The id prefix every custom pack carries.
-    public static let namespace = "custom"
+    public static let namespace = PackID.ownerNamespace
 
     /// `custom.<stem>` for a valid stem (`acme_deploy`), else nil.
     public static func packID(stem: String) -> PackID? {

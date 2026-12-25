@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVIPC
+import RVPolicy
 import Synchronization
 import Testing
 @testable import RVIsolation
@@ -123,6 +124,37 @@ struct ActionApprovalCeremonyTests {
         let created = try #require(snapshot.first(where: { $0.kind == .approvalCreated }))
         #expect(created.principal?.owner == OwnerPrincipal(uid: 502))
         #expect(created.principal?.definitionID.rawValue == "test-agent")
+    }
+
+    /// rvd's own services: each step is a chained `audit.jsonl` row that
+    /// names ids and never the command.
+    @Test func rvdRecordsEachStep() async throws {
+        let home = try isolatedHomeDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let hosts = LiveWorkspaceHostRegistry()
+        let services = ApprovalStepAudit.services(hosts: hosts, home: HomeDirectory(validating: home.path))
+        let ref = reference()
+        let host = peer()
+        try await register(hosts, ref, host)
+        let created = try await requested(services.actions, dto: createDTO(reference: ref), peer: host)
+        await services.launches.uiSessionAuthenticated()
+
+        let log = home.appendingPathComponent(".config/rv/audit.jsonl")
+        var text = ""
+        // Written off the actor, in order: the last step ends the wait.
+        for _ in 0..<500 where text.contains("launch.uiSessionAuthenticated") == false {
+            try await Task.sleep(for: .milliseconds(10))
+            text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        }
+        let rows = text.split(separator: "\n")
+        #expect(rows.count == 4)
+        #expect(rows.allSatisfy { $0.contains(#""kind":"approval.step""#) })
+        for step in ["action.askReceived", "action.approvalCreated", "launch.uiSessionAuthenticated"] {
+            #expect(text.contains("\"subject\":\"\(step)\""), "\(step)")
+        }
+        #expect(text.contains(created.approvalID.uuidString))
+        #expect(text.contains(ref.runtimeSessionID.rawValue.uuidString))
+        #expect(text.contains("git push") == false)
     }
 
     @Test func deadPrincipalCannotCreate() async throws {
