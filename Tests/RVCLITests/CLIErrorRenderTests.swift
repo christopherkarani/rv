@@ -54,6 +54,29 @@ struct CLIErrorRenderTests {
         #expect(CLIErrorRender.message(for: ExitCode(2), arguments: ["undo"], palette: colorOffPalette) == nil)
     }
 
+    /// A refused close says where the work is kept on the lines after the
+    /// first. They were dropped from 20 to 25 December 2026.
+    @Test("a refusal of more than one line keeps them all, as written")
+    func laterLines() throws {
+        let refusal = ValidationError("workspace close refused: src/a changed\nthe work is kept in /b/kept-1\nremove: rm -r /b/kept-1")
+        let text = try #require(CLIErrorRender.message(for: refusal, arguments: ["workspace", "close"], palette: colorOffPalette))
+        #expect(text == """
+            ✕ Workspace close refused: src/a changed.
+
+              the work is kept in /b/kept-1
+              remove: rm -r /b/kept-1
+
+              How to use it:
+                rv workspace close --help
+
+            """)
+        let line = try #require(CLIErrorRender.agentJSON(for: refusal, arguments: ["workspace", "close"], code: 64))
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        #expect(object["message"] as? String == "Workspace close refused: src/a changed.")
+        #expect(object["why"] as? [String] == ["the work is kept in /b/kept-1", "remove: rm -r /b/kept-1"])
+        #expect(line.filter { $0 == "\n" }.count == 1)
+    }
+
     @Test("help for a command path stops at the first word that is no command")
     func helpCommand() {
         #expect(CLIErrorRender.helpCommand(["keys", "forget", "X"]) == "rv keys forget --help")
