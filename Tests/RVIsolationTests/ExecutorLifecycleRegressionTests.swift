@@ -117,8 +117,8 @@ struct ExecutorLifecycleRegressionTests {
         #endif
     }
 
+    #if os(macOS)
     @Test func cancellationTerminatesOwnedProcessesBeforeReturn() async throws {
-        #if os(macOS)
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let started = tree.workspaceURL.appendingPathComponent("started")
@@ -184,8 +184,8 @@ struct ExecutorLifecycleRegressionTests {
         let probeError = errno
         #expect(probe == -1)
         #expect(probeError == ESRCH)
-        #endif
     }
+    #endif
 
     #if os(macOS)
     @Test func cancellingAHelperDoesNotWaitForItToExit() throws {

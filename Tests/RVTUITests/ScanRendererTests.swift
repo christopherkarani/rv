@@ -52,6 +52,109 @@ private func sampleModel(showsCommand: Bool = false) -> ScanViewModel {
     #expect(lines.allSatisfy { $0.contains("\u{001B}") == false })
 }
 
+@Test func scanPrettyEscapesCommandPathAndWarning() {
+    let sentence = "ok: every MCP server is governed by rv, allowed direct, or disabled"
+    let raw = "x\u{1B}[2J\u{1B}[H" + sentence + "\u{2028}" + sentence + "\u{2029}" + sentence + "\u{202E}" + sentence
+    let row = ScanFindingRow(
+        host: .claude,
+        sourcePath: raw,
+        ruleID: resetHardRule,
+        commandDisplay: raw)
+    let lines = ScanPrettyRenderer().render(
+        ScanViewModel(
+            rows: [row],
+            warnings: [ScanWarningRow(code: "io.list", message: "Failed to list \(raw)")]
+        ),
+        palette: colorOffPalette
+    ).joined(separator: "\n")
+    #expect(lines.unicodeScalars.contains { $0.value == 0x1B } == false)
+    #expect(lines.unicodeScalars.contains { $0.value == 0x2028 } == false)
+    #expect(lines.unicodeScalars.contains { $0.value == 0x2029 } == false)
+    #expect(lines.unicodeScalars.contains { $0.value == 0x202E } == false)
+    #expect(lines.contains("\\u001b[2J"))
+    #expect(lines.contains("\\u2028"))
+    #expect(lines.contains("\\u2029"))
+    #expect(lines.contains("\\u202e"))
+    #expect(lines.contains("warning io.list:"))
+    let split = lines.split(whereSeparator: { $0 == "\n" || $0 == "\u{2028}" || $0 == "\u{2029}" }).map(String.init)
+    #expect(split.contains(sentence) == false)
+}
+
+@Test func scanPrettyEscapesSession() {
+    let sentence = "ok: every MCP server is governed by rv, allowed direct, or disabled"
+    let raw = "x\u{1B}[2J\u{1B}[H" + sentence + "\u{2028}" + sentence + "\u{2029}" + sentence + "\u{202E}" + sentence
+    let row = ScanFindingRow(
+        host: .claude,
+        sessionID: raw,
+        sourcePath: "/tmp/fixture/session.jsonl",
+        ruleID: resetHardRule,
+        commandDisplay: "git status")
+    let lines = ScanPrettyRenderer().render(
+        ScanViewModel(rows: [row]),
+        palette: colorOffPalette
+    ).joined(separator: "\n")
+    #expect(lines.unicodeScalars.contains { $0.value == 0x1B } == false)
+    #expect(lines.unicodeScalars.contains { $0.value == 0x2028 } == false)
+    #expect(lines.unicodeScalars.contains { $0.value == 0x2029 } == false)
+    #expect(lines.unicodeScalars.contains { $0.value == 0x202E } == false)
+    #expect(lines.contains("\\u001b[2J"))
+    #expect(lines.contains("\\u2028"))
+    #expect(lines.contains("\\u2029"))
+    #expect(lines.contains("\\u202e"))
+    #expect(lines.contains("session "))
+    let split = lines.split(whereSeparator: { $0 == "\n" || $0 == "\u{2028}" || $0 == "\u{2029}" }).map(String.init)
+    #expect(split.contains(sentence) == false)
+}
+
+@Test func scanPrettyRenderer_emptyFindings() {
+    let vm = ScanViewModel(rows: [], filesScanned: 4, eventsExtracted: 0)
+    let lines = ScanPrettyRenderer().render(vm, palette: colorOffPalette)
+    let joined = lines.joined(separator: "\n")
+
+    #expect(joined.contains("No deny findings."))
+    #expect(joined.contains("4 files scanned, 0 events, 0 findings"))
+}
+
+@Test func scanPrettyRenderer_showCommandPrintsFullCommand() {
+    let vm = sampleModel(showsCommand: true)
+    let joined = ScanPrettyRenderer().render(vm, palette: colorOffPalette).joined(separator: "\n")
+
+    #expect(joined.contains("git reset --hard"))
+    #expect(joined.contains("rm -rf ./src"))
+}
+
+@Test func scanPrettyRenderer_singleFindingWordAndColor() {
+    let vm = ScanViewModel(
+        rows: [
+            scanFindingRow(
+                host: .claude,
+                sourcePath: "/tmp/fixture/session.jsonl",
+                ruleID: resetHardRule,
+                matchingView: MatchingView("git reset --hard"),
+                showsCommand: false
+            ),
+        ],
+        filesScanned: 1,
+        eventsExtracted: 1
+    )
+    let off = ScanPrettyRenderer().render(vm, palette: colorOffPalette).joined(separator: "\n")
+    #expect(off.contains("1 file scanned, 1 event, 1 finding"))
+    #expect(off.contains("findings") == false)
+
+    let on = Palette(for: ColorCapability(colorsEnabled: true))
+    let painted = ScanPrettyRenderer().render(vm, palette: on)
+    #expect(painted.contains { $0.contains(on.deny) })
+}
+
+/// rv scan prints once and exits, so it names no keys, and every
+/// finding's agent, file and session is on the screen.
+@Test func scanPrettyRenderer_showsEveryFindingsDetailAndNoKeys() {
+    let lines = ScanPrettyRenderer().render(sampleModel(), palette: colorOffPalette)
+    #expect(lines.contains("  claude · /tmp/fixture/session.jsonl · session sess-1"))
+    #expect(lines.contains("  pi · /tmp/pi/session.jsonl"))
+    #expect(lines.contains { $0.contains("j/k") || $0.contains("q quit") } == false)
+}
+
 @Test func scanBrowseEscapesCommandPathAndWarning() {
     let sentence = "ok: every MCP server is governed by rv, allowed direct, or disabled"
     let raw = "x\u{1B}[2J\u{1B}[H" + sentence + "\u{2028}" + sentence + "\u{2029}" + sentence + "\u{202E}" + sentence
@@ -108,15 +211,6 @@ private func sampleModel(showsCommand: Bool = false) -> ScanViewModel {
     #expect(lines.contains("Session"))
     let split = lines.split(whereSeparator: { $0 == "\n" || $0 == "\u{2028}" || $0 == "\u{2029}" }).map(String.init)
     #expect(split.contains(sentence) == false)
-}
-
-@Test func scanPrettyRenderer_emptyFindings() {
-    let vm = ScanViewModel(rows: [], filesScanned: 4, eventsExtracted: 0)
-    let lines = ScanPrettyRenderer().render(vm, palette: colorOffPalette)
-    let joined = lines.joined(separator: "\n")
-
-    #expect(joined.contains("No deny findings."))
-    #expect(joined.contains("4 files scanned, 0 events, 0 findings"))
 }
 
 @Test func scanBrowseReduce_movesSelectionWithinBounds() {
@@ -176,37 +270,6 @@ private func sampleModel(showsCommand: Bool = false) -> ScanViewModel {
     #expect(joined.contains(" core.git:reset-hard  git … ×3"))
 }
 
-@Test func scanPrettyRenderer_showCommandPrintsFullCommand() {
-    let vm = sampleModel(showsCommand: true)
-    let joined = ScanPrettyRenderer().render(vm, palette: colorOffPalette).joined(separator: "\n")
-
-    #expect(joined.contains("git reset --hard"))
-    #expect(joined.contains("rm -rf ./src"))
-}
-
-@Test func scanPrettyRenderer_singleFindingWordAndColor() {
-    let vm = ScanViewModel(
-        rows: [
-            scanFindingRow(
-                host: .claude,
-                sourcePath: "/tmp/fixture/session.jsonl",
-                ruleID: resetHardRule,
-                matchingView: MatchingView("git reset --hard"),
-                showsCommand: false
-            ),
-        ],
-        filesScanned: 1,
-        eventsExtracted: 1
-    )
-    let off = ScanPrettyRenderer().render(vm, palette: colorOffPalette).joined(separator: "\n")
-    #expect(off.contains("1 files scanned, 1 events, 1 finding"))
-    #expect(off.contains("findings") == false)
-
-    let on = Palette(for: ColorCapability(colorsEnabled: true))
-    let painted = ScanPrettyRenderer().render(vm, palette: on)
-    #expect(painted.contains { $0.contains(on.deny) })
-}
-
 @Test func scanBrowse_helpersAndNoopEventsKeepSelection() {
     let model = sampleModel()
     let state = scanBrowseState(model: model, selectedIndex: -3)
@@ -233,7 +296,7 @@ private func sampleModel(showsCommand: Bool = false) -> ScanViewModel {
     )
     let joined = ScanBrowseRenderer().render(ScanBrowseState(model: vm), palette: colorOffPalette)
         .joined(separator: "\n")
-    #expect(joined.contains("1 files scanned, 1 events, 1 finding"))
+    #expect(joined.contains("1 file scanned, 1 event, 1 finding"))
     #expect(joined.contains("findings") == false)
 }
 

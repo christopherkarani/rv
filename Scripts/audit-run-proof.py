@@ -14,7 +14,7 @@ reads them back through `rv audit export`:
   and what a SIEM already holds stay the same.
 Exit 0 when every step passes.
 """
-import json, os, subprocess, sys, tempfile, time
+import atexit, json, os, shutil, subprocess, sys, tempfile, time
 
 if len(sys.argv) != 2:
     sys.exit(__doc__)
@@ -28,6 +28,7 @@ def step(name, ok, detail=""):
 
 
 root = tempfile.mkdtemp(prefix="rv-audit-run-")
+atexit.register(shutil.rmtree, root, ignore_errors=True)
 home = os.path.join(root, "home")
 config = os.path.join(home, ".config", "rv")
 os.makedirs(config, mode=0o700)

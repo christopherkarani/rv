@@ -14,6 +14,11 @@ func shellKind(_ head: String) -> WrapperKind? {
         return .sh
     case "zsh":
         return .zsh
+    case "rbash":
+        return .bash
+    case "dash", "ash", "ksh", "ksh93", "mksh", "yash", "fish", "csh", "tcsh":
+        // They take `-c TEXT` and stdin as `sh` does.
+        return .sh
     default:
         return nil
     }
@@ -24,43 +29,53 @@ func peelShell(
     kind: WrapperKind,
     workingDirectory: WorkingDirectory?
 ) -> Peel {
+    peelShellCommandText(tokens, kind: kind, cwd: workingDirectory) ?? .notWrapper
+}
+
+/// The commands a shell takes as text: the first word after its options
+/// when `-c` is among them (`-euo pipefail -c TEXT`, `-c -e TEXT`). Nil when
+/// it takes none: a script file, or stdin.
+func peelShellCommandText(_ words: [ShellPipeline.Token], kind: WrapperKind, cwd: WorkingDirectory?) -> Peel? {
+    let tokens = droppingRedirectWords(words)
     var index = 1
+    var takesCommands = false
     while index < tokens.count {
         let token = tokens[index].lexeme
-        if token == "--" {
-            return .notWrapper
-        }
-        if token == "-c" || token == "--command" {
-            guard index + 1 < tokens.count else { return .limited(kind) }
-            return peelShellPayload(tokens[index + 1], kind: kind, cwd: workingDirectory)
+        if token == "--" || token == "-" {
+            index += 1
+            break
         }
         if let value = attachedOptionValue(token, long: "--command") {
             return peelShellPayload(
                 ShellPipeline.Token(lexeme: value, wasQuoted: tokens[index].wasQuoted),
                 kind: kind,
-                cwd: workingDirectory
+                cwd: cwd
             )
         }
-        if token == "-o" || token == "-O" {
-            guard index + 1 < tokens.count else { return .limited(kind) }
-            index += 2
-            continue
-        }
-        if token.hasPrefix("--") {
-            index += 1
-            continue
-        }
-        if token.hasPrefix("-"), token.contains("c") {
-            guard index + 1 < tokens.count else { return .limited(kind) }
-            return peelShellPayload(tokens[index + 1], kind: kind, cwd: workingDirectory)
-        }
-        if token.hasPrefix("-") {
-            index += 1
-            continue
-        }
-        return .notWrapper
+        guard let option = ShellOptionWord(token, zsh: kind == .zsh) else { break }
+        if option.takesCommands || token == "--command" { takesCommands = true }
+        index += 1 + option.values
     }
-    return .notWrapper
+    guard takesCommands else { return index > tokens.count ? .limited(kind) : nil }
+    guard index < tokens.count else { return .limited(kind) }
+    return peelShellPayload(tokens[index], kind: kind, cwd: cwd)
+}
+
+/// `tokens` less its redirects (`bash 2>/dev/null -c TEXT`): the shell takes
+/// those out, wherever they stand, before the program sees its words.
+func droppingRedirectWords(_ tokens: [ShellPipeline.Token]) -> [ShellPipeline.Token] {
+    var kept: [ShellPipeline.Token] = []
+    var index = 0
+    while index < tokens.count {
+        let token = tokens[index]
+        // `<(…)` is a word: the shell hands the program a file name.
+        let isWord = (token.wasQuoted && token.isRedirectStructural == false)
+            || token.lexeme.hasPrefix("<(") || token.lexeme.hasPrefix(">(")
+        let redirect = isWord ? 0 : redirectWordCount(token.lexeme)
+        if redirect == 0 { kept.append(token) }
+        index += max(redirect, 1)
+    }
+    return kept
 }
 
 /// Unquoted, `$`, and `$'…'` `-c` payloads are uncertain. Fail-closed.
@@ -78,67 +93,30 @@ func peelShellPayload(
     return .next(token.lexeme, kind, cwd)
 }
 
+/// `python3 -c`, `node -e`, `ruby -e`: every program its words give, read
+/// as one. An option rv does not know that may hide a program limits.
 func peelInterpreter(
     _ tokens: [ShellPipeline.Token],
     kind: WrapperKind,
-    flags: Set<String>,
+    reader: InlineProgramReader,
     extract: (String) -> InterpreterExtract,
     workingDirectory: WorkingDirectory?
 ) -> Peel {
-    var index = 1
-    while index < tokens.count {
-        let token = tokens[index].lexeme
-        if flags.contains(token) {
-            guard index + 1 < tokens.count else { return .limited(kind) }
-            return peelCapturedInterpreterPayload(
-                tokens[index + 1],
-                kind: kind,
-                extract: extract,
-                cwd: workingDirectory
-            )
-        }
-        if kind == .ruby, token.hasPrefix("-e"), token.count > 2 {
-            // Same gate as a separate `-e` payload: expanding text is unknown.
-            if tokens[index].wasQuoted == false || token.contains("$") || token.contains("`") {
-                return .limited(kind)
-            }
-            return interpreterPeel(
-                extract(String(token.dropFirst(2))),
-                kind: kind,
-                cwd: workingDirectory
-            )
-        }
-        if token == "-W" || token == "-X" || token == "--check-hash-based-pycs"
-            || token == "-r" || token == "-I" || token == "-C" || token == "--title"
-        {
-            guard index + 1 < tokens.count else { return .limited(kind) }
-            index += 2
-            continue
-        }
-        if token.hasPrefix("-") {
-            index += 1
-            continue
-        }
-        return .notWrapper
-    }
-    return .notWrapper
-}
-
-/// Quoted `-c`/`-e` with no `$` / backtick is a captured program. Unquoted
-/// or expanding payloads are an unknown inner program (never-slip).
-private func peelCapturedInterpreterPayload(
-    _ payload: ShellPipeline.Token,
-    kind: WrapperKind,
-    extract: (String) -> InterpreterExtract,
-    cwd: WorkingDirectory?
-) -> Peel {
-    if payload.wasQuoted == false {
+    let words = Array(droppingRedirectWords(tokens).dropFirst())
+    let found = reader.programs(in: words.map(\.lexeme))
+    if found.isUnreadable { return .limited(kind) }
+    if found.programs.isEmpty { return .notWrapper }
+    // Quoted text with no `$` is a captured program. Unquoted or expanding
+    // text is an unknown inner program (never-slip), and so is a backtick
+    // in the flag's own word.
+    for program in found.programs
+    where words[program.word].wasQuoted == false || program.text.contains("$")
+        || (program.isAttached && program.text.contains("`"))
+    {
         return .limited(kind)
     }
-    if payload.lexeme.contains("$") {
-        return .limited(kind)
-    }
-    return interpreterPeel(extract(payload.lexeme), kind: kind, cwd: cwd)
+    let code = found.programs.map(\.text).joined(separator: "\n")
+    return interpreterPeel(extract(code), kind: kind, cwd: workingDirectory)
 }
 
 func interpreterPeel(

@@ -359,7 +359,7 @@ public actor PendingApprovalStore: PendingApprovalCoordinating {
         before: [PendingApproval],
         after: [PendingApproval]
     ) -> [PendingApprovalEvent] {
-        let previous = Dictionary(uniqueKeysWithValues: before.map { ($0.id, $0) })
+        let previous = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return after.compactMap { record in
             guard case .timedOut = record.state else { return nil }
             if let existing = previous[record.id], case .timedOut = existing.state {

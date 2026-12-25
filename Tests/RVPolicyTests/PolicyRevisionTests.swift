@@ -5,6 +5,29 @@ import RVPolicy
 
 @Suite("PolicyRevision")
 struct PolicyRevisionTests {
+    /// A full disk cannot leave half a line: the log is replaced whole, so
+    /// the file a reader holds is never written to.
+    @Test func aNewRevisionReplacesTheLogAndNeverAppendsInPlace() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rv-revision-log-\(UUID().uuidString)", isDirectory: true)
+        let workspace = root.appendingPathComponent("repo", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TypedRuleStore(baseDirectory: root)
+        func rule(_ name: String, _ predicate: PolicyPredicate) -> PolicyDocumentRule {
+            PolicyDocumentRule(id: RuleID(pack: .typedGit, pattern: name), verdict: .deny, predicate: predicate)
+        }
+        let first = rule("a", .filesystemMove)
+        try store.saveRepo(PolicyDocument(rules: [first]), workspace: workspace)
+        let log = RVPolicyPaths.repoRevisionsFile(inConfigDir: root, workspace: workspace)
+        let held = root.appendingPathComponent("held")
+        try FileManager.default.linkItem(at: log, to: held)
+        let before = try Data(contentsOf: held)
+        try store.saveRepo(PolicyDocument(rules: [first, rule("b", .gitReset(mode: nil))]), workspace: workspace)
+        #expect(try Data(contentsOf: held) == before)
+        #expect(try store.listRepoRevisions(workspace: workspace).map(\.revision) == [1, 2])
+    }
+
     @Test func machineSavesAppendMonotonicRevisions() throws {
         let root = try isolatedRevisionDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

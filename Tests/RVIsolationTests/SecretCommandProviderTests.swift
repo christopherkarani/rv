@@ -41,6 +41,14 @@ struct SecretCommandProviderTests {
             return
         }
 
+        // Loopback may be plain http, in every spelling; nothing else may.
+        for local in ["http://127.0.0.1:8200", "http://localhost:8200", "http://[::1]:8200"] {
+            #expect(SecretVaultProvider.vaultAddress(local)?.port == 8200, "\(local)")
+        }
+        for remote in ["http://10.0.0.1:8200", "http://[::2]:8200", "http://vault.corp.example"] {
+            #expect(SecretVaultProvider.vaultAddress(remote) == nil, "\(remote)")
+        }
+
         let same = URL(string: "https://Vault.Corp.Example:443")!
         let corp = URL(string: "https://vault.corp.example")!
         #expect(SecretVaultProvider.sameOrigin(same, corp))
@@ -144,7 +152,7 @@ struct SecretCommandProviderTests {
             Issue.record("oversized output was accepted")
             return
         }
-        #expect(oversized.message.contains("1 MiB") || oversized.message.contains("did not return"))
+        #expect(oversized.message.contains("1 MiB"))
         #expect(BoundedProcess.run("/bin/sleep", ["2"], environment: [:], timeout: 0.2) == nil)
     }
 

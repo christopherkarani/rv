@@ -430,7 +430,8 @@ class Analysis:
             (leaf_kind,) = leaf.keys() if len(leaf) == 1 else ("unknown",)
             if not isinstance(leaf_kind, str):
                 leaf_kind = "unknown"
-            nested = cls.from_wire(node) if leaf_kind != "unknown" else None
+            # Still a wrapper: a layer whose shape this SDK does not know.
+            nested = cls.from_wire(node) if leaf_kind not in ("unknown", "wrapper") else None
             innermost = nested.innermost_kind if nested else "unknown"
             all_wrappers = tuple(wrappers) + (nested.wrappers if nested else ())
             return cls(

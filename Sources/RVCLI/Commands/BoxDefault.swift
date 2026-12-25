@@ -7,9 +7,10 @@ import RVPolicy
 private typealias Glyph = CommandVocabulary.Glyph
 
 /// Boxed by default (L5, Q6: opt-in now, the default only after a
-/// release of real use). Once the owner turns it on, an agent rv starts
-/// (`rv opencode`) runs in a box without `rv box`, and every boxed
-/// session ends with the review on the way home (`rv box done`).
+/// release of real use). `rv opencode` runs in a box either way, and a
+/// boxed agent's changes land when it exits (`BoxEnd`). What the setting
+/// still decides: after `rv opencode --workspace` or `--executable`, on
+/// asks before anything comes home (`BoxDoneRun`); off lands it.
 ///
 /// Stored as `~/.config/rv/box.json`. A missing or unreadable file is
 /// off, which is how rv behaved before: never weaker than today.
@@ -91,26 +92,33 @@ enum BoxDefaultCoverage {
 enum BoxDefaultText {
     static func status(on: Bool) -> String {
         guard on else {
-            return "\(Glyph.rv.rawValue) rv · boxed by default is off · \(offMeans)\n"
+            return "\(Glyph.rv.rawValue) rv · boxed by default is off · \(lands)\n"
+                + undo
                 + "  \(Glyph.next.rawValue) turn it on: rv box default on\n"
         }
-        return (["\(Glyph.rv.rawValue) rv · boxed by default is on · changes come home as a review"]
+        return (["\(Glyph.rv.rawValue) rv · boxed by default is on · \(asks)", othersLand]
             + BoxDefaultCoverage.lines.map(BoxDefaultCoverage.text)
             + ["  \(Glyph.next.rawValue) turn it off: rv box default off"]).joined(separator: "\n") + "\n"
     }
 
     static let turnedOn = (
-        ["  \(Glyph.done.rawValue) Boxed by default. rv opencode starts in a box, and its changes come home as a review."]
+        ["  \(Glyph.done.rawValue) Boxed by default is on. \(asks).", othersLand]
             + BoxDefaultCoverage.lines.filter { $0.boxed == false }.map(BoxDefaultCoverage.text)
             + ["  \(Glyph.next.rawValue) Undo: rv box default off"]
     ).joined(separator: "\n") + "\n"
 
-    /// What off means, said truly: `rv opencode`, like `rv claude`, always
-    /// starts in a box; off only leaves its changes there until
-    /// `rv box done` instead of reviewing them on the way out.
-    static let offMeans = "boxed agents leave their changes in the box until rv box done"
+    /// The one launch the setting changes: with it on, rv asks first.
+    static let asks = "rv opencode --workspace or --executable asks before its changes land"
 
-    static let turnedOff = "  \(Glyph.done.rawValue) Boxed by default is off. Boxed agents leave their changes in the box until rv box done.\n"
+    /// Every other boxed agent, on or off (`BoxEnd.afterAgent`).
+    static let othersLand = "    any other boxed agent's changes land in your project when it exits; rv undo takes them back"
+
+    static let lands = "a boxed agent's changes land in your project when it exits"
+
+    static let undo = "  \(Glyph.next.rawValue) take them back: rv undo\n"
+
+    static let turnedOff = "  \(Glyph.done.rawValue) Boxed by default is off. A boxed agent's changes land in your project when it exits.\n"
+        + undo
         + "  \(Glyph.next.rawValue) Turn it back on: rv box default on\n"
 
     static func already(on: Bool) -> String {

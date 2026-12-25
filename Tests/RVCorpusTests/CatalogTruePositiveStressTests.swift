@@ -19,6 +19,12 @@ struct CatalogTruePositiveStressTests {
         "sed-exec-unverified",
     ]
 
+    /// Fixtures whose command another rule reports first.
+    static let shadowedFixtures: [String: String] = [
+        "cat.database.mongodb.collection-drop": "database.mongodb:drop-collection",
+        "cat.system.disk.dd-wipe": "system.disk:dd-device",
+    ]
+
     @Test func catalog_blockingDest_withoutDenyRow_fails() throws {
         let session = try CatalogFNSession.make()
         var missing = 0
@@ -72,9 +78,10 @@ struct CatalogTruePositiveStressTests {
                 Issue.record("\(row.id) must deny \(command), got \(describeDecision(result))")
                 continue
             }
-            if deny.ruleID.rawValue != ruleID, deny.ruleID.pack != parsed.pack {
+            let expected = Self.shadowedFixtures[row.id] ?? ruleID
+            if deny.ruleID.rawValue != expected {
                 Issue.record(
-                    "\(row.id) denied \(deny.ruleID.rawValue), fixture named \(ruleID)"
+                    "\(row.id) denied \(deny.ruleID.rawValue), fixture named \(expected)"
                 )
             }
         }
@@ -94,7 +101,7 @@ struct CatalogTruePositiveStressTests {
         }
         #expect(unverified.isEmpty == false)
         for name in Self.unverifiedPatterns {
-            #expect(unverified.contains { $0.hasSuffix(":\(name)") } || true)
+            #expect(unverified.contains { $0.hasSuffix(":\(name)") }, "\(name)")
         }
     }
 }

@@ -75,7 +75,7 @@ enum LogRun {
         case nil:
             let seconds = timed ? Date().timeIntervalSince(started) : nil
             lines = renderer.board(board, ink: ink, width: width, seconds: seconds, all: all)
-        case "other"?:
+        case LogQuery.other?:
             lines = renderer.other(board, ink: ink, width: width)
         case let word?:
             lines = renderer.receipt(try found(word, on: board, ink: ink), board: board, ink: ink, width: width)
@@ -236,7 +236,7 @@ struct Log: AsyncParsableCommand {
             // `rv log 1` names the board's first run in every form. A word
             // the board doesn't know may still be in the older ledger.
             var known: LogBoardRun?
-            if let runID, let board = LogRun.board(home: home, now: Date(), calendar: .current) {
+            if let runID, LogQuery(run: runID).isOther == false, let board = LogRun.board(home: home, now: Date(), calendar: .current) {
                 if case .none = board.match(runID) {} else { known = try LogRun.found(runID, on: board, ink: Ink(palette)) }
             }
             text = try LogRun.output(

@@ -125,4 +125,29 @@ struct TermPaletteTests {
         #expect(state.takeEnter() == nil)
         #expect(state.message?.command == "cd /Users/chris/code/site && rv claude")
     }
+
+    @Test func onARunPageThePaletteListsOnlyWhatWorksThere() {
+        var state = TermRunTests.busyRun()
+        #expect(TermPalette.items(state).contains { $0.input == .why })
+        _ = state.press(.enter, width: 80)
+        #expect(state.openRun == "cc8a1")
+        #expect(!TermPalette.items(state).contains { $0.input == .why || $0.input == .boxOnly })
+        // On the changes page a picked action leaves the page and happens.
+        _ = state.press(.changes, width: 80)
+        _ = state.press(.palette, width: 80)
+        Self.type("stream every", into: &state)
+        _ = state.press(.enter, width: 80)
+        #expect(state.changes == nil && state.openRun == nil)
+        #expect(state.navigation.current == .stream)
+    }
+
+    @Test func questionMarkOnARunPageComesBackToTheRun() {
+        var state = TermRunTests.busyRun()
+        _ = state.press(.enter, width: 80)
+        _ = state.press(.character("?"), width: 80)
+        #expect(state.sheet == .keys)
+        _ = state.press(.navigation(.escape), width: 80)
+        #expect(state.sheet == nil)
+        #expect(state.openRun == "cc8a1")
+    }
 }

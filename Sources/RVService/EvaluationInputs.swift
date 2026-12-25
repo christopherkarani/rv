@@ -61,7 +61,8 @@ struct PolicyStoreInputs: Sendable {
     /// `rv policy status`: the typed-policy load `gather` runs, for the
     /// same (home, cwd), reported instead of enforced.
     static func loadStatus(home: HomeDirectory?, cwd: WorkingDirectory?) -> PolicyLoadStatus {
-        PolicyWorkspace(home: home, workspace: workspaceURL(cwd)).loadStatus(now: Date())
+        PolicyWorkspace(home: home, workspace: workspaceURL(cwd))
+            .loadStatus(organization: ManagedGate.requiredShellRules(home: home), now: Date())
     }
 
     private static func workspaceURL(_ cwd: WorkingDirectory?) -> URL? {

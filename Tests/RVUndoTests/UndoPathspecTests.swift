@@ -194,4 +194,30 @@ struct UndoPathspecTests {
             }
         }
     }
+
+    @Test("an untracked folder where a tracked file was: the copy is not whole", arguments: [false, true])
+    func untrackedFolderInAFilesPlace(isUnmerged: Bool) throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try makeRepo(scratch)
+        if isUnmerged {
+            // Half a merge: git makes no commit, so files are copied.
+            try scratch.write("repo/Sources/x.swift", "main's own\n")
+            try scratch.git(["commit", "-q", "-am", "main's own"])
+            #expect(try scratch.git(["merge", "other"]).contains("CONFLICT"))
+        }
+        try FileManager.default.removeItem(atPath: scratch.path("repo/a.txt"))
+        try scratch.write("repo/a.txt/new", "precious\n")
+        for target in [UndoTarget.gitWorkingTree, .gitPathspecs(["a.txt"], source: nil), .gitPathspecs(["a.txt"], source: "other")] {
+            let kept = UndoKeeper.keep(request(target, cwd: scratch.path("repo")), in: scratch.store)
+            #expect(kept.notes == [UndoSkip.untrackedOverwrite("a.txt").note], "\(target)")
+            #expect(UndoKeeper.keptWholly(kept) == false)
+        }
+        // Another file's checkout leaves the folder alone.
+        if isUnmerged == false {
+            let other = UndoKeeper.keep(
+                request(.gitPathspecs(["Sources/x.swift"], source: nil), cwd: scratch.path("repo")), in: scratch.store)
+            #expect(other.notes.isEmpty)
+        }
+    }
 }

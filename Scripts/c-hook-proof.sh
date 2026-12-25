@@ -188,6 +188,9 @@ LIVE_PLIST="$LOGIN_HOME/Library/LaunchAgents/dev.rv.evaluate.plist"
 ASIDE_PLIST="${LIVE_PLIST}.rv-c-hook-proof-aside"
 HAD_LIVE=0
 PARKED=0
+# Cleanup undoes only what this run did: the lock it took, the rvd it stopped.
+HAVE_LOCK=0
+STOPPED_RVD=0
 RESTORE_PLIST=""
 CLEANED=0
 
@@ -209,16 +212,29 @@ restore_live_plist() {
   if [[ -f "$LIVE_PLIST" ]]; then
     return 0
   fi
-  mkdir -p "$LOGIN_HOME"/Library/LaunchAgents
-  if [[ -n "$RESTORE_PLIST" && -f "$RESTORE_PLIST" ]]; then
-    cp "$RESTORE_PLIST" "$LIVE_PLIST" || return 1
+  mkdir -p "$LOGIN_HOME"/Library/LaunchAgents || return 1
+  # The parked plist first: a rename needs no free disk space.
+  if [[ -f "$ASIDE_PLIST" ]] && mv "$ASIDE_PLIST" "$LIVE_PLIST"; then
     return 0
   fi
-  if [[ -f "$ASIDE_PLIST" ]]; then
-    mv "$ASIDE_PLIST" "$LIVE_PLIST" || return 1
-    return 0
+  if [[ -n "$RESTORE_PLIST" && -f "$RESTORE_PLIST" ]]; then
+    if cp "$RESTORE_PLIST" "$LIVE_PLIST"; then
+      return 0
+    fi
+    rm -f "$LIVE_PLIST"
   fi
   return 1
+}
+
+release_lock() {
+  if [[ "$HAVE_LOCK" -eq 1 ]]; then
+    rmdir "$LOCKDIR" >/dev/null 2>&1 || true
+  fi
+}
+
+remove_scratch() {
+  rm -rf "$PROOF_ROOT"
+  release_lock
 }
 
 cleanup() {
@@ -226,35 +242,41 @@ cleanup() {
     return
   fi
   CLEANED=1
-  /bin/launchctl bootout "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || true
+  if [[ "$STOPPED_RVD" -eq 0 && "$PARKED" -eq 0 ]]; then
+    remove_scratch
+    return
+  fi
+  bootout_label
   wait_unloaded
   if [[ "$HAD_LIVE" -eq 1 || "$PARKED" -eq 1 ]]; then
     if ! restore_live_plist; then
-      printf 'c-hook-proof: LaunchAgent plist could not be restored' >&2
-      rm -f "$ASIDE_PLIST"
-      rm -rf "$PROOF_ROOT"
-      rmdir "$LOCKDIR" >/dev/null 2>&1 || true
+      # Keep every copy; the next run puts a parked one back by itself.
+      printf 'c-hook-proof: could not put your LaunchAgent back at %s; copies kept:\n' "$LIVE_PLIST" >&2
+      ls "$ASIDE_PLIST" "$RESTORE_PLIST" >&2 2>/dev/null || true
+      release_lock
       exit 1
     fi
     if [[ "$HAD_LIVE" -eq 1 ]]; then
       if ! /bin/launchctl bootstrap "$DOMAIN" "$LIVE_PLIST"; then
-      printf 'c-hook-proof: failed to restore LaunchAgent from %s\n' "$LIVE_PLIST" >&2
-      rm -rf "$PROOF_ROOT"
-      rmdir "$LOCKDIR" >/dev/null 2>&1 || true
-      exit 1
-    fi
+        printf 'c-hook-proof: failed to restore LaunchAgent from %s\n' "$LIVE_PLIST" >&2
+        remove_scratch
+        exit 1
+      fi
     fi
   fi
   rm -f "$ASIDE_PLIST"
-  rm -rf "$PROOF_ROOT"
-  rmdir "$LOCKDIR" >/dev/null 2>&1 || true
+  remove_scratch
 }
 
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+# A bare `trap cleanup INT` would carry on with the proof after cleaning up.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 mkdir -p /tmp/swift-arch-c8hook21
 for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
   if mkdir "$LOCKDIR" 2>/dev/null; then
+    HAVE_LOCK=1
     break
   fi
   sleep 1
@@ -582,6 +604,7 @@ fi
 
 # Shipped posture with no daemon reachable: staged rv denies with the
 # unreachable reason, no evaluation, no command echo.
+STOPPED_RVD=1
 bootout_label
 wait_unloaded
 set +e
@@ -851,7 +874,11 @@ if cli_invoked; then
 fi
 printf 'AC-004 ok\n'
 
-# AC-003 skew: major-semver listener returns empty allow; C must fail closed.
+# AC-003 skew: something that is not the sibling rvd takes the Mach name and
+# answers an allow from another major version; C must fail closed. The
+# identity check stops it before the version is read. That the hook refuses a
+# trusted rvd of another major version is proved in Sources/rv-c/tests/run.sh
+# (rvd-skew), through the same accept_reply in rv.c.
 cat > "$PROOF_ROOT/skew-rvd.c" <<'EOF'
 #include <dispatch/dispatch.h>
 #include <string.h>

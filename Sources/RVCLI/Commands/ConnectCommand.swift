@@ -264,7 +264,8 @@ enum ConnectFlow {
 
     /// Stores the token, records the connection, sends once, schedules, and
     /// returns the frame's last lines. `failed` when the token could not be
-    /// kept (nothing else is done then) or the schedule did not install.
+    /// kept (nothing else is done then), the connection could not be saved, or
+    /// the schedule did not install.
     static func complete(
         grant: ConnectRun.Grant, console: ConnectRun.Console, plan: AuditForwardInstall.Plan,
         secrets: SecretsEnvironment, steps: Steps
@@ -277,9 +278,12 @@ enum ConnectFlow {
             console: console.base.absoluteString, ingest: console.ingest.absoluteString,
             organization: grant.organization, device: grant.device, connectedAt: steps.now(),
             tokenSecret: ConnectRun.tokenSecret)
-        _ = steps.record(connection)
-        let sent = steps.forwardOnce(console.ingest)
         var failed = false
+        if steps.record(connection) == false {
+            text += ConnectRun.Text.notRecorded
+            failed = true
+        }
+        let sent = steps.forwardOnce(console.ingest)
         switch steps.schedule(plan) {
         case .failure(let failure):
             text += ConnectRun.Text.notScheduled(failure.message)
