@@ -175,13 +175,16 @@ fn a_program_runs_as_ever_and_the_key_never_shows() {
 
     // Nothing yet.
     let empty = rv.typed("shop", "rv keys").end();
-    check(empty, 0, &["◆ rv keys", "No keys yet", "→ Add one: rv2 keys add STRIPE_SECRET_KEY"]);
+    check(empty, 0, &["◆ rv keys", "○ No keys yet", "> Add one: rv2 keys add STRIPE_SECRET_KEY"]);
     let empty = rv.typed("shop", "rv run env").end();
-    check(empty, 125, &["✕ rv keeps no key yet", "→ rv2 keys add STRIPE_SECRET_KEY"]);
+    check(empty, 125, &["✕ rv keeps no key yet", "rv2 keys add STRIPE_SECRET_KEY"]);
 
     rv.keep_a_key();
-    let list = rv.typed("shop", "rv keys").end();
-    check(list, 0, &["● STRIPE_SECRET_KEY  api.stripe.com  ~/work/shop"]);
+    let mut list = rv.typed("shop", "rv keys");
+    // The list stays open for a person.
+    let _ = write!(list.input, "q");
+    let shown = ["Work in this folder", "● Stripe    STRIPE_SECRET_KEY", "not used yet"];
+    check(list.end(), 0, &shown);
 
     // The program gets a stand-in, also in place of what this terminal has.
     let variables = format!("export STRIPE_SECRET_KEY={REAL} OLD='key={REAL}' LEFT=1\n");
@@ -195,9 +198,9 @@ fn a_program_runs_as_ever_and_the_key_never_shows() {
         ran,
         0,
         &[
-            "◆ rv STRIPE_SECRET_KEY is a stand-in here. The real one goes only to api.stripe.com.",
-            "◆ rv Left out, because a real key is in it: OLD.",
-            "◐ .env still holds the real STRIPE_SECRET_KEY.",
+            "◆ rv  env gets a stand-in for STRIPE_SECRET_KEY",
+            "◆ rv  left out OLD, because a real key is in it",
+            "◆ rv  .env still holds the real STRIPE_SECRET_KEY on line 1",
             "STRIPE_API_BASE=http://127.0.0.1:",
         ],
     );
@@ -225,12 +228,12 @@ fn a_program_runs_as_ever_and_the_key_never_shows() {
     std::thread::sleep(Duration::from_millis(300));
     running.input.write_all(&[3]).unwrap();
     let ran = running.end();
-    assert_eq!(ran.0.matches("caught").count(), 1, "{}", ran.0);
+    assert_eq!(ran.0.matches("caught\n").count(), 1, "{}", ran.0);
     check(ran, 0, &["gone"]);
 
     // Another project has nothing until a person says so.
     let ran = rv.typed("blog", "rv run env").end();
-    check(ran, 125, &["✕ No key works in this folder. Elsewhere: STRIPE_SECRET_KEY."]);
+    check(ran, 125, &["✕ No key works in this folder.", "Elsewhere: STRIPE_SECRET_KEY."]);
 
     // The wrong password.
     let mut running = rv.typed("shop", "rv run env");
@@ -269,7 +272,11 @@ fn a_key_is_never_taken_from_a_command_line_or_a_script() {
         "only travels over https",
     );
     run(&["keys", "add", "AWS_ACCESS_KEY_ID"], 64, "Which part of AWS");
-    run(&["keys", "add", "ACME_API_KEY", "--for", "api.acme.com"], 1, "Only a person can do this");
+    run(
+        &["keys", "add", "ACME_API_KEY", "--for", "api.acme.com"],
+        1,
+        "Only a person can add a key",
+    );
     run(&["keys", "forget", "ACME_API_KEY"], 2, "no key by that name");
     run(&["run", "env"], 125, "rv keeps no key yet");
     assert!(!rv.home.path().join(".rv2/keys").exists());
@@ -283,7 +290,7 @@ fn a_key_is_not_added_without_a_yes() {
     let mut asking = rv.typed("shop", "rv keys add STRIPE_SECRET_KEY");
     let _ = writeln!(asking.input, "n");
     let (shown, code) = asking.end();
-    let refused = code == 1 && shown.contains("Only a person can do this");
+    let refused = code == 1 && shown.contains("Only a person can add a key");
     assert!(refused || (code == 0 && shown.contains("Nothing changed.")), "[{code}] {shown}");
     assert!(!rv.home.path().join(".rv2/keys").exists());
 }

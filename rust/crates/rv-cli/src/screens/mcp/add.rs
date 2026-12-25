@@ -18,8 +18,7 @@ use rv_mcp::servers::{is_here as is_on_this_computer, tidy_name};
 use rv_mcp::{Around, Catalog, How, NoSignIn, Offer, Server, Trouble, Vault, activity, offer};
 
 use super::{Person, apps, names, place, servers, title};
-use crate::look::{self, Mark, plain};
-use crate::screens::boxed::stage::Stage;
+use crate::look::{self, Mark, Stage, plain};
 
 /// How long a person has to sign in.
 const TO_SIGN_IN: Duration = Duration::from_secs(5 * 60);
@@ -59,7 +58,10 @@ pub(super) fn add(
         _ => None,
     });
     let typed = typed.map(|name| tidy_name(name).ok_or_else(no_name)).transpose()?;
-    look::header(typed.as_deref().map_or("mcp add".into(), |n| format!("mcp add {n}")).as_str());
+    look::header(
+        typed.as_deref().map_or("mcp add".into(), |n| format!("mcp add {n}")).as_str(),
+        "",
+    );
 
     if let Some(there) =
         typed.as_deref().filter(|_| name.is_none()).and_then(|name| servers(paths).get(name).ok())
@@ -107,8 +109,8 @@ pub(super) fn add(
             finish(&server, offer, &taken, paths, person)
         }
         Err(why) => {
-            look::result(Mark::Stopped, &format!("{why} Nothing was added."));
-            look::next("Try again:", &format!("rv mcp add {name}"));
+            look::result(Mark::Stopped, &format!("{why} Nothing was added."), "");
+            look::next("Try again", &format!("rv mcp add {name}"));
             Ok(ExitCode::FAILURE)
         }
     }
@@ -124,11 +126,11 @@ fn no_name() -> Error {
 fn has_it(server: &Server) -> ExitCode {
     let name = &server.name;
     if server.on {
-        look::done(&format!("Your agents already have {name}"));
-        look::next("More about it:", &format!("rv mcp {name}"));
+        look::result(Mark::Done, &format!("Your agents already have {name}"), "");
+        look::next("More about it", &format!("rv mcp {name}"));
     } else {
-        look::result(Mark::Off, &format!("rv has {name}, and it is off"));
-        look::next("Turn it on:", &format!("rv mcp {name} on"));
+        look::result(Mark::Off, &format!("rv has {name}, and it is off"), "");
+        look::next("Turn it on", &format!("rv mcp {name} on"));
     }
     ExitCode::SUCCESS
 }
@@ -207,8 +209,8 @@ fn wait_for_a_copy(name: Option<&str>, person: &dyn Person) -> Result<Option<Fou
         let Some(text) = person.copies() else {
             drop(waiting);
             drop(stage);
-            look::result(Mark::Off, "Nothing was copied that rv could see");
-            look::next("Put the address behind it:", "rv mcp add https://mcp.acme.com/mcp");
+            look::result(Mark::Off, "Nothing was copied that rv could see", "");
+            look::next("Put the address behind it", "rv mcp add https://mcp.acme.com/mcp");
             return Ok(None);
         };
         let all = copied::read(&text);
@@ -256,18 +258,22 @@ fn say_what_it_is(name: &str, found: &Found, person: &dyn Person) -> Result<bool
     let place = place(&found.draft.how);
     match found.origin {
         Origin::Known(known) if found.draft.how.url().is_some() => {
-            look::done(&format!("{}'s own server · {place}", known.title));
+            look::result(Mark::Done, &format!("{}'s own server · {place}", known.title), "");
         }
-        Origin::Known(known) => look::done(&format!("{} · {place}", known.title)),
+        Origin::Known(known) => look::result(Mark::Done, &format!("{} · {place}", known.title), ""),
         Origin::App(app) => {
-            look::done(&format!("{name} · already in {}, now for every agent", app.name()));
+            look::result(
+                Mark::Done,
+                &format!("{name} · already in {}, now for every agent", app.name()),
+                "",
+            );
         }
-        Origin::Again => look::done(&format!("{name}, as it was · {place}")),
-        Origin::Typed => look::done(&format!("{name} · {place}")),
+        Origin::Again => look::result(Mark::Done, &format!("{name}, as it was · {place}"), ""),
+        Origin::Typed => look::result(Mark::Done, &format!("{name} · {place}"), ""),
         Origin::Copied if found.draft.how.url().is_some() => {}
         Origin::Copied => {
             look::point("It is a program that runs on this computer, outside any box:");
-            look::command(&place);
+            look::bar(look::Tone::Amber, &place, "", "");
             return person.agrees("Start it for your agents?");
         }
     }
@@ -314,12 +320,12 @@ impl Adding<'_> {
                     // A program gets a stand-in, which works only at the
                     // key's own sites.
                     server.keys.push(variable.clone());
-                    look::done(&format!("{variable} · the one in rv keys"));
+                    look::result(Mark::Done, &format!("{variable} · the one in rv keys"), "");
                     continue;
                 };
                 if key.sites.contains(&site) {
                     server.keys.push(variable.clone());
-                    look::done(&format!("{variable} · the one in rv keys"));
+                    look::result(Mark::Done, &format!("{variable} · the one in rv keys"), "");
                     continue;
                 }
                 let question = format!("Give {site} the {variable} that rv keeps?");
@@ -435,7 +441,9 @@ impl Adding<'_> {
         let waiting = stage.act("Signed in", "Waiting for you to sign in, in your browser");
         let open = |page: &str| {
             if !self.person.opens(page) {
-                stage.hold(|| look::point(&format!("Open this page to sign in: {}", plain(page))));
+                stage.hold(1, || {
+                    look::point(&format!("Open this page to sign in: {}", plain(page)))
+                });
             }
         };
         let done = rv_mcp::sign_in(&server.name, &server.how, &self.vault, TO_SIGN_IN, open)?;
@@ -483,14 +491,14 @@ fn finish(
     let placed = apps::place(paths, taken);
     let all: Vec<App> = placed.already.iter().chain(&placed.new).copied().collect();
     if all.is_empty() && placed.failed.is_empty() {
-        look::result(Mark::Partly, &format!("rv keeps {}", server.name));
+        look::result(Mark::Partly, &format!("rv keeps {}", server.name), "");
         look::detail(&apps::nobody().to_string());
         return Ok(ExitCode::SUCCESS);
     }
     let at_once = if placed.new.is_empty() { " now · no restart" } else { "" };
-    look::done(&format!("Every agent has it{at_once}"));
+    look::result(Mark::Done, &format!("Every agent has it{at_once}"), "");
     look::detail(&names(&all));
     apps::tell(&placed, person)?;
-    look::next("What it can touch:", &format!("rv mcp {}", server.name));
+    look::next("What it can touch", &format!("rv mcp {}", server.name));
     Ok(if placed.failed.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

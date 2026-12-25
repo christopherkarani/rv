@@ -24,8 +24,9 @@ use rv_log::{Entry, Event, Log};
 use rv_mcp::{Around, How, Server, Servers, Vault, known};
 
 use crate::args::Mcp;
+use crate::look::Question;
 use crate::person;
-pub(super) use apps::{check, give_back, put_back};
+pub(super) use apps::{check, give_back, put_back, with_rv};
 
 pub(super) fn show(action: Option<Mcp>, paths: &Paths) -> Result<ExitCode> {
     let person = &AtTheTerminal;
@@ -77,15 +78,18 @@ trait Person {
     fn restarts(&self, app: App) -> bool;
 }
 
+/// What only a person can do.
+const DEED: &str = "change the servers of your agents";
+
 struct AtTheTerminal;
 
 impl Person for AtTheTerminal {
     fn is_here(&self) -> Result<()> {
-        person::is_here()
+        person::check(DEED)
     }
 
     fn agrees(&self, question: &str) -> Result<bool> {
-        person::agrees(question)
+        person::agrees(DEED, &Question::no(question))
     }
 
     fn types(&self, question: &str) -> Result<Value> {

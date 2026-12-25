@@ -1,215 +1,281 @@
 //! `rv setup` and `rv uninstall`. Lane B.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
-use anstream::println;
-use anstyle::{AnsiColor, Style};
+use jiff::Timestamp;
 use rv_core::paths::COMMAND_NAME;
 use rv_core::{Error, Host, Paths, Result};
 use rv_hooks::wiring::{self, Wired};
+use rv_log::Log;
+use rv_undo::Keeper;
 
-use crate::{look, person};
+use super::{doctor, log};
+use crate::look::{self, Mark, Question, Stage, agent, line};
+use crate::person;
 
-/// The mark in front of a row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Mark {
-    /// ✓ It works.
-    Done,
-    /// ◐ The person has something to do.
-    Look,
-    /// ✕ It does not work.
-    Failed,
-    /// ○ Not there, or not looked at.
-    Off,
-    /// ● On.
-    On,
-}
-
-/// `✓ Claude        asks rv first`
-pub(super) fn row(mark: Mark, label: &str, text: &str) {
-    let (sign, colour) = match mark {
-        Mark::Done => ("✓", AnsiColor::Green.on_default()),
-        Mark::Look => ("◐", AnsiColor::Yellow.on_default()),
-        Mark::Failed => ("✕", AnsiColor::Red.on_default()),
-        Mark::Off => ("○", look::GREY),
-        Mark::On => ("●", AnsiColor::Green.on_default()),
-    };
-    let (bold, grey) = (look::BOLD, look::GREY);
-    let name = if mark == Mark::Off { Style::new() } else { bold };
-    println!("{colour}{sign}{colour:#} {name}{label:<13}{name:#} {grey}{text}{grey:#}");
-}
-
-/// What people call the agent.
-pub(super) const fn name(host: Host) -> &'static str {
-    match host {
-        Host::Claude => "Claude",
-        Host::Codex => "Codex",
-        Host::Cursor => "Cursor",
-        Host::Grok => "Grok",
-        Host::Opencode => "OpenCode",
-        Host::Pi => "Pi",
-        Host::Hermes => "Hermes",
-        Host::Openclaw => "OpenClaw",
-        Host::Antigravity => "Antigravity",
-        Host::Muse => "Muse",
-    }
-}
-
-/// A path the way a person writes it.
-pub(super) fn short(path: &Path, paths: &Paths) -> String {
-    match path.strip_prefix(paths.home()) {
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.display().to_string(),
-    }
-}
-
-/// An error without the home folder in it.
-pub(super) fn plainly(error: &Error, paths: &Paths) -> String {
-    let home = format!("{}/", paths.home().display());
-    error.to_string().replace(&home, "~/")
-}
-
-/// Finds the agents on this computer and puts rv's hook into each.
+/// Finds the agents on this computer and puts rv's hook into each. It ends on
+/// proof: every hook is asked about a harmful command.
 pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
-    look::header("setup");
-    let mut failed = false;
-    let mut found = false;
-    for host in Host::ALL {
-        let (mark, text) = match set_up(host, paths) {
-            Ok(None) => continue,
-            Ok(Some(row)) => row,
-            Err(why) => (Mark::Failed, why),
-        };
-        found = true;
-        failed |= mark == Mark::Failed;
-        row(mark, name(host), &text);
-    }
-    if !found {
-        row(Mark::Off, "No agents", "found on this computer");
-        look::next("Install one, such as Claude Code, then run", &format!("{COMMAND_NAME} setup"));
+    look::header("setup", "");
+    let stage = Stage::new();
+    let step = stage.step("Found", "Looking for agents");
+    let is_here = |host: &Host| !matches!(wiring::check(*host, paths), Ok(Wired::NoAgent));
+    let hosts: Vec<Host> = Host::ALL.into_iter().filter(is_here).collect();
+    if hosts.is_empty() {
+        drop(step);
+        look::result(Mark::Off, "There is no agent on this computer", "");
+        look::detail("Install one, such as Claude Code.");
+        look::next("Then", "rv setup");
         return Ok(ExitCode::SUCCESS);
     }
-    if let Some((is_well, text)) = super::mcp::put_back(paths) {
-        failed |= !is_well;
-        row(if is_well { Mark::Done } else { Mark::Failed }, "Servers", &text);
+    let names: Vec<String> = hosts.iter().map(|host| agent(*host).to_owned()).collect();
+    step.done(&look::and(&names));
+
+    let mut guarded = Vec::new();
+    let mut waiting = Vec::new();
+    let mut failed = false;
+    for host in hosts {
+        let name = agent(host);
+        let step = stage.step(name, &format!("Adding rv to {name}"));
+        match set_up(host, paths) {
+            Ok(None) => {
+                step.done("asks rv first");
+                guarded.push((host, name.to_owned()));
+            }
+            Ok(Some(what)) => {
+                step.became(Mark::Partly, &look::lower(&what));
+                waiting.push(host);
+            }
+            Err(why) => {
+                step.became(Mark::Stopped, &look::plain(&why));
+                failed = true;
+            }
+        }
+    }
+    for host in waiting {
+        if let Err(why) = wiring::prove(host, paths) {
+            stage.print(&[line(Mark::Stopped, agent(host), &look::plain(&why), "")]);
+            failed = true;
+        }
+    }
+    let mut proved = Vec::new();
+    if !guarded.is_empty() {
+        let step = stage.step("Test stop", "Trying a pretend harmful command");
+        let mut slowest = Duration::ZERO;
+        let mut broken = None;
+        for (host, name) in guarded {
+            match wiring::prove(host, paths) {
+                Ok(took) => {
+                    slowest = slowest.max(took);
+                    proved.push(name);
+                }
+                Err(why) => broken = broken.or(Some(format!("{name}: {why}"))),
+            }
+        }
+        match broken {
+            None => {
+                step.done(&format!("a pretend harmful command was stopped in {slowest:.0?}"));
+            }
+            Some(why) => {
+                step.became(Mark::Stopped, &look::plain(&why));
+                failed = true;
+            }
+        }
+    }
+    let step = stage.step("Servers", "Giving every agent your servers");
+    match super::mcp::put_back(paths) {
+        None => drop(step),
+        Some((true, text)) => step.done(&text),
+        Some((false, why)) => {
+            step.became(Mark::Stopped, &look::plain(&why));
+            failed = true;
+        }
+    }
+    drop(stage);
+    look::blank();
+    if !proved.is_empty() {
+        look::success(&format!("rv is guarding {}", look::and(&proved)), "");
+        look::detail("Restart the agents that are open now.");
     }
     if failed {
-        look::next("See what is wrong:", &format!("{COMMAND_NAME} doctor"));
+        look::next("See what is wrong", "rv doctor");
         return Ok(ExitCode::FAILURE);
     }
-    println!();
-    look::detail("Restart the agents that are open now. They ask rv from their next start on.");
-    look::next("Check it at any time:", &format!("{COMMAND_NAME} doctor"));
+    look::next("Start Claude in a box", "rv claude");
     Ok(ExitCode::SUCCESS)
 }
 
-/// Wires one agent and asks its hook. `None` when the agent is not here.
-fn set_up(host: Host, paths: &Paths) -> Result<Option<(Mark, String)>, String> {
-    let plain = |error: Error| plainly(&error, paths);
-    let before = wiring::check(host, paths);
-    if matches!(before, Ok(Wired::NoAgent)) {
-        return Ok(None);
-    }
+/// Wires one agent. What is left for the person to do, if anything.
+fn set_up(host: Host, paths: &Paths) -> Result<Option<String>, String> {
+    let plain = |error: Error| look::plainly(&error, paths.home());
     wiring::install(host, paths).map_err(plain)?;
-    let now = wiring::check(host, paths).map_err(plain)?;
-    if let Wired::Broken(why) = now {
-        return Err(why);
+    match wiring::check(host, paths).map_err(plain)? {
+        Wired::Broken(why) => Err(why),
+        Wired::Waiting(what) => Ok(Some(doctor::waits(host, &what))),
+        _ => Ok(None),
     }
-    wiring::prove(host, paths)?;
-    Ok(Some(match now {
-        Wired::Waiting(what) => (Mark::Look, what),
-        _ if matches!(before, Ok(Wired::Yes)) => {
-            (Mark::Done, "asks rv first, as before".to_owned())
-        }
-        _ => (Mark::Done, "asks rv first".to_owned()),
-    }))
 }
 
-/// Takes the hooks out, then rv's folder, after asking about kept copies.
+/// Takes the hooks out, then rv's folder. The one question lists what goes
+/// and what stays.
 ///
 /// The hooks go first. A hook that calls an rv that is gone stops every
 /// command of its agent, so when one cannot be taken out, rv stays.
 pub(super) fn uninstall(paths: &Paths) -> Result<ExitCode> {
     if rv_box::run::has_work(paths)? {
         return Err(Error::NotHere(
-            "A box still runs, or its work has not come home yet. End it, or start the agent \
+            "A box still runs, or its work has not come home yet.\nEnd it, or start the agent \
              once more, and then uninstall."
                 .to_owned(),
         ));
     }
-    let question = "Take rv off this computer? Agents then run commands without asking it.";
-    if !person::agrees(question)? {
-        println!("\nNothing was changed.");
+    let deed = "take rv off this computer";
+    person::check(deed)?;
+    look::header("uninstall", &so_far(paths));
+    let hooked = Host::ALL
+        .into_iter()
+        .filter(|host| !matches!(wiring::check(*host, paths), Ok(Wired::NoAgent | Wired::No)));
+    let hooked: Vec<String> = hooked.map(|host| agent(host).to_owned()).collect();
+    let copies = Keeper::at(paths.undo()).list().unwrap_or_default();
+    if !hooked.is_empty() {
+        look::fact("Goes", &format!("rv's hook in {}", look::and(&hooked)));
+    }
+    let apps: Vec<String> =
+        super::mcp::with_rv(paths).iter().map(|app| app.name().to_owned()).collect();
+    if !apps.is_empty() {
+        let label = if hooked.is_empty() { "Goes" } else { "" };
+        look::fact(label, &format!("rv's servers in {}. Their own come back", look::and(&apps)));
+    }
+    let root = look::place(paths.root(), paths.home());
+    let kept = if copies.is_empty() {
+        root
+    } else {
+        let bytes: u64 = copies.iter().map(|copy| copy.bytes).sum();
+        let size =
+            look::grey(&format!("{} MB", look::megabytes(bytes.next_multiple_of(1_000_000))));
+        let copies = look::count(copies.len(), "copy", "copies");
+        format!("{root}, with {copies} for undo  {size}")
+    };
+    look::fact(if hooked.is_empty() && apps.is_empty() { "Goes" } else { "" }, &kept);
+    look::fact("Stays", &stays(paths));
+    look::blank();
+    let this = if cfg!(target_os = "macos") {
+        "Take rv off this Mac?"
+    } else {
+        "Take rv off this computer?"
+    };
+    if !person::agrees(deed, &Question::no(this))? {
+        look::detail("Nothing changed. rv is still guarding.");
         return Ok(ExitCode::SUCCESS);
     }
-    let copies = count(&paths.undo());
-    let keep_copies = copies > 0
-        && !person::agrees(&format!(
-            "Also delete the {} for {COMMAND_NAME} undo?",
-            many(copies, "kept copy")
-        ))?;
-    println!();
-    take_off(paths, keep_copies, &rv_mcp::Vault::new(paths))
+    take_off(paths, &rv_mcp::Vault::new(paths))
+}
+
+/// `31 stops and 4 things brought back since 24 December`
+fn so_far(paths: &Paths) -> String {
+    let (mut stops, mut first) = (0, None);
+    for entry in Log::at(paths.log()).entries().into_iter().flatten().flatten() {
+        stops += usize::from(log::was_stopped(&entry));
+        first = Some(entry.at);
+    }
+    let copies = Keeper::at(paths.undo()).list().unwrap_or_default();
+    let back = copies.iter().filter(|c| c.put_back.is_some() && c.undoes.is_none()).count();
+    let mut parts = Vec::new();
+    if stops > 0 {
+        parts.push(look::count(stops, "stop", "stops"));
+    }
+    if back > 0 {
+        parts.push(look::count(back, "thing brought back", "things brought back"));
+    }
+    let Some(first) = first.filter(|_| !parts.is_empty()) else { return String::new() };
+    let since = match look::day(first, Timestamp::now()).as_str() {
+        "Today" => "today".to_owned(),
+        "Yesterday" => "since yesterday".to_owned(),
+        _ => format!("since {}", look::date(first)),
+    };
+    format!("{} {since}", look::and(&parts))
+}
+
+fn stays(paths: &Paths) -> String {
+    let mut parts = vec!["your projects".to_owned()];
+    let keys = rv_keys::index::load(&paths.keys()).map_or(0, |keys| keys.len());
+    if keys > 0 {
+        parts.push(look::count(keys, "key", "keys"));
+    }
+    let held = rv_box::run::held(paths);
+    if held.exists() {
+        parts.push(format!("held files in {}", look::place(&held, paths.home())));
+    }
+    parts.join(" · ")
 }
 
 /// What `rv uninstall` does once the person has answered.
-fn take_off(paths: &Paths, keep_copies: bool, vault: &rv_mcp::Vault) -> Result<ExitCode> {
-    look::header("uninstall");
-    let mut failed = false;
+fn take_off(paths: &Paths, vault: &rv_mcp::Vault) -> Result<ExitCode> {
+    let stage = Stage::new();
     // An app that starts an rv that is gone only misses its servers, but they
     // are in rv's folder, and so is what it takes to give them back.
+    let step = stage.step("Servers", "Giving your apps their own servers back");
     let gave_back = super::mcp::give_back(paths, vault)?;
-    for app in gave_back.already {
-        row(Mark::Done, app.name(), "starts its servers itself again");
+    let names: Vec<String> = gave_back.already.iter().map(|app| app.name().to_owned()).collect();
+    match &*names {
+        [] => drop(step),
+        [one] => step.done(&format!("{one} starts its own again")),
+        all => step.done(&format!("{} start their own again", look::and(all))),
     }
+    let mut stuck: Vec<String> = Vec::new();
     for (app, why) in gave_back.failed {
-        failed = true;
-        row(Mark::Failed, app.name(), &why);
+        stuck.push(line(Mark::Stopped, app.name(), &look::plain(&why), ""));
     }
+    let step = stage.step("Hooks", "Taking the hooks out");
+    let mut out = Vec::new();
     for host in Host::ALL {
         let was = wiring::check(host, paths);
-        let result = wiring::remove(host, paths);
-        match (was, result) {
+        match (was, wiring::remove(host, paths)) {
             (_, Err(error)) => {
-                failed = true;
-                row(Mark::Failed, name(host), &plainly(&error, paths));
+                let why = look::plain(&look::plainly(&error, paths.home()));
+                stuck.push(line(Mark::Stopped, agent(host), &why, ""));
             }
             (Ok(Wired::NoAgent | Wired::No), Ok(())) => {}
-            (_, Ok(())) => row(Mark::Done, name(host), "no longer asks rv"),
+            (_, Ok(())) => out.push(agent(host).to_owned()),
         }
     }
-    if failed {
-        println!();
-        look::detail(
-            "rv itself stays, because a hook that calls a missing rv stops every command.",
-        );
-        look::next("Repair those settings, then run", &format!("{COMMAND_NAME} uninstall"));
+    if stuck.is_empty() {
+        step.done(&match &*out {
+            [] => "none were left".to_owned(),
+            [one] => format!("{one} no longer asks rv"),
+            all => format!("{} no longer ask rv", look::and(all)),
+        });
+    } else {
+        drop(step);
+        stage.print(&stuck);
+        drop(stage);
+        look::blank();
+        look::result(Mark::Stopped, "rv stays for now", "");
+        look::detail("A hook that calls a missing rv stops every command of its agent.");
+        look::next("Repair those settings, then", "rv uninstall");
         return Ok(ExitCode::FAILURE);
     }
-    let has_keys = paths.keys().join("index.json").exists();
+    let root = look::place(paths.root(), paths.home());
+    let step = stage.step("Files", &format!("Deleting {root}"));
     let held = rv_box::run::held(paths);
-    let has_held = held.exists();
-    let kept = [(keep_copies, paths.undo()), (has_keys, paths.keys()), (has_held, held.clone())];
+    // The values are in the keychain, and only rv knows under which names.
+    let has_keys = paths.keys().join("index.json").exists();
+    let kept = [(has_keys, paths.keys()), (held.exists(), held)];
     let kept: Vec<PathBuf> =
         kept.into_iter().filter_map(|(keep, folder)| keep.then_some(folder)).collect();
     take_away(paths, &kept)?;
-    row(Mark::Done, "rv", "is off this computer");
-    if keep_copies {
-        row(Mark::Off, "Kept copies", &format!("stay in {}", short(&paths.undo(), paths)));
-    }
-    if has_held {
-        row(Mark::Off, "Held files", &format!("from boxes stay in {}", short(&held, paths)));
-    }
-    if has_keys {
-        // The values are in the keychain, and only rv knows under which names.
-        row(
-            Mark::Off,
-            "Keys",
-            &format!("stay in {} and the keychain", short(&paths.keys(), paths)),
-        );
-    }
-    println!();
+    step.done(&if kept.is_empty() {
+        format!("{root} is gone")
+    } else {
+        let kept: Vec<String> = kept.iter().map(|at| look::place(at, paths.home())).collect();
+        format!("gone, but for {}", look::and(&kept))
+    });
+    drop(stage);
+    look::blank();
+    let this = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+    look::result(Mark::Done, &format!("rv is off {this}"), "");
     look::detail("Restart the agents that are open now, or they will miss rv.");
     Ok(ExitCode::SUCCESS)
 }
@@ -236,20 +302,6 @@ fn take_away(paths: &Paths, kept: &[PathBuf]) -> Result<()> {
         std::fs::remove_dir(root).map_err(Error::file("Deleting", root))?;
     }
     Ok(())
-}
-
-/// How many things are in a folder.
-fn count(folder: &Path) -> usize {
-    std::fs::read_dir(folder).map_or(0, Iterator::count)
-}
-
-/// `1 kept copy`, `3 kept copies`.
-fn many(count: usize, one: &str) -> String {
-    match (count, one.strip_suffix('y')) {
-        (1, _) => format!("1 {one}"),
-        (_, Some(start)) => format!("{count} {start}ies"),
-        (_, None) => format!("{count} {one}s"),
-    }
 }
 
 #[cfg(test)]
@@ -281,20 +333,12 @@ mod tests {
     #[test]
     fn rv_goes_and_the_agents_stay() {
         let (home, paths) = wired();
-        take_off(&paths, false, &rv_mcp::Vault::quiet(&paths)).unwrap();
+        take_off(&paths, &rv_mcp::Vault::quiet(&paths)).unwrap();
         assert!(!paths.root().exists());
         assert!(!home.path().join(".local/bin/rv2").is_symlink());
         assert!(!home.path().join(".pi/agent").exists());
         let settings = fs::read_to_string(home.path().join(".claude/settings.json")).unwrap();
         assert_eq!(settings, "{\"model\": \"x\"}");
-    }
-
-    #[test]
-    fn kept_copies_stay_when_asked() {
-        let (_home, paths) = wired();
-        take_off(&paths, true, &rv_mcp::Vault::quiet(&paths)).unwrap();
-        assert!(paths.undo().join("one").exists());
-        assert!(!paths.binary().exists());
     }
 
     /// Without rv, a hook that is left behind stops every command.
@@ -304,14 +348,8 @@ mod tests {
         let settings = home.path().join(".claude/settings.json");
         let broken = fs::read_to_string(&settings).unwrap() + "}";
         fs::write(&settings, &broken).unwrap();
-        take_off(&paths, false, &rv_mcp::Vault::quiet(&paths)).unwrap();
+        take_off(&paths, &rv_mcp::Vault::quiet(&paths)).unwrap();
         assert!(paths.binary().exists());
         assert_eq!(fs::read_to_string(&settings).unwrap(), broken);
-    }
-
-    #[test]
-    fn counts_read_well() {
-        assert_eq!(many(1, "kept copy"), "1 kept copy");
-        assert_eq!(many(3, "kept copy"), "3 kept copies");
     }
 }

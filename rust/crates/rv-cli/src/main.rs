@@ -4,14 +4,16 @@
 //! an agent waits for on every command.
 
 mod args;
+mod help;
 mod hook;
 mod look;
 mod person;
 mod screens;
+mod typo;
 
+use std::ffi::OsString;
 use std::process::ExitCode;
 
-use clap::Parser as _;
 use screens::boxed;
 
 fn main() -> ExitCode {
@@ -22,7 +24,12 @@ fn main() -> ExitCode {
         Some(first) if first == boxed::WATCH => return boxed::watch(arguments.next().as_deref()),
         _ => {}
     }
-    match screens::show(args::Rv::parse().command) {
+    let words: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let command = match typo::read(&words) {
+        Ok(command) => command,
+        Err(code) => return code,
+    };
+    match screens::show(command) {
         Ok(code) => code,
         Err(error) => {
             look::error(&error);

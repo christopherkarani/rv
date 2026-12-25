@@ -11,68 +11,61 @@ use rv_mcp::servers::unknown;
 use rv_mcp::{How, Server, activity, known, offer};
 
 use super::{apps, names, place, servers};
-use crate::look::{self, Item, Mark, ago, plain};
+use crate::look::{self, Mark, ago, beside, grey, pad, plain};
 
 /// Every server, and what it did last.
 pub(super) fn all(paths: &Paths) -> Result<ExitCode> {
     let all = servers(paths).all()?;
     let own = only_in_apps(&all, paths);
-    look::header("mcp");
+    look::header("mcp", "");
     if all.is_empty() {
-        look::result(Mark::Off, "No servers yet");
+        look::result(Mark::Off, "No servers yet", "");
         look::detail("One that you add here works in every agent, and no agent sees its key.");
         tell_of_their_own(&own);
         let first = own.first().map_or("linear", |(name, _)| name);
-        look::next("Add one:", &format!("rv mcp add {first}"));
+        look::next("Add one", &format!("rv mcp add {first}"));
         return Ok(ExitCode::SUCCESS);
     }
     let (folder, now) = (paths.servers(), Timestamp::now());
     let going = activity::now(&folder);
     let mut broken = None;
-    let items: Vec<Item> = all
-        .iter()
-        .map(|server| {
-            let name = &server.name;
-            let running = going.iter().find(|call| call.server == *name);
-            let last = running.cloned().or_else(|| activity::last(&folder, name));
-            let trouble = activity::trouble(&folder, name).filter(|_| server.on);
-            if broken.is_none() && trouble.is_some() {
-                broken = Some(name.clone());
-            }
-            let changes =
-                offer::load(&folder, name).ok().flatten().map_or(0, |c| c.changes().len());
-            let when = match (&last, running) {
-                (_, Some(_)) => "now".to_owned(),
-                (Some(call), None) => ago(call.at, now),
-                (None, None) => String::new(),
-            };
-            Item {
-                mark: match (server.on, &trouble) {
-                    (false, _) => Mark::Off,
-                    (true, Some(_)) => Mark::Partly,
-                    (true, None) => Mark::Done,
-                },
-                id: name.clone(),
-                when,
-                who: last.as_ref().map_or("", |call| call.app.name()),
-                text: match (&trouble, &last) {
-                    _ if !server.on => "off".to_owned(),
-                    (Some(why), _) => plain(&why.to_string()),
-                    (None, Some(call)) => in_words(&call.tool),
-                    (None, None) => "not used yet".to_owned(),
-                },
-                under: (changes > 0 && server.on).then(|| {
-                    format!("{} for you to look at", look::count(changes, "change", "changes"))
-                }),
-                quiet: !server.on,
-            }
-        })
-        .collect();
-    look::list(&items);
+    for server in &all {
+        let name = &server.name;
+        let running = going.iter().find(|call| call.server == *name);
+        let last = running.cloned().or_else(|| activity::last(&folder, name));
+        let trouble = activity::trouble(&folder, name).filter(|_| server.on);
+        if broken.is_none() && trouble.is_some() {
+            broken = Some(name.clone());
+        }
+        let mark = match (server.on, &trouble) {
+            (false, _) => Mark::Off,
+            (true, Some(_)) => Mark::Partly,
+            (true, None) => Mark::On,
+        };
+        let when = match (&last, running) {
+            (_, Some(_)) => "now".to_owned(),
+            (Some(call), None) => ago(call.at, now),
+            (None, None) => String::new(),
+        };
+        let who = last.as_ref().map_or("", |call| call.app.name());
+        let text = match (&trouble, &last) {
+            _ if !server.on => "off".to_owned(),
+            (Some(why), _) => plain(&why.to_string()),
+            (None, Some(call)) => in_words(&call.tool),
+            (None, None) => "not used yet".to_owned(),
+        };
+        let left = format!("  {mark} {}{}{}", pad(name, 14), pad(who, 9), grey(&text));
+        look::say(&beside(&left, &grey(&when)));
+        let changes = offer::load(&folder, name).ok().flatten().map_or(0, |c| c.changes().len());
+        if changes > 0 && server.on {
+            let changes = look::count(changes, "change", "changes");
+            look::say(&format!("{:18}{}", "", grey(&format!("{changes} for you to look at"))));
+        }
+    }
     tell_of_their_own(&own);
     match (broken, all.first()) {
-        (Some(name), _) => look::next("Repair it:", &format!("rv mcp fix {name}")),
-        (None, Some(server)) => look::next("Open one:", &format!("rv mcp {}", server.name)),
+        (Some(name), _) => look::next("Repair it", &format!("rv mcp fix {name}")),
+        (None, Some(server)) => look::next("Open one", &format!("rv mcp {}", server.name)),
         (None, None) => {}
     }
     Ok(ExitCode::SUCCESS)
@@ -104,7 +97,7 @@ fn only_in_apps(all: &[Server], paths: &Paths) -> Vec<(String, Vec<App>)> {
 fn tell_of_their_own(own: &[(String, Vec<App>)]) {
     for (at, (name, apps)) in own.iter().enumerate() {
         if at == 0 {
-            anstream::println!();
+            look::blank();
         }
         look::detail(&format!("{name} is only in {}.", names(apps)));
     }
@@ -138,64 +131,64 @@ pub(super) fn one(name: &str, paths: &Paths) -> Result<ExitCode> {
     let server = named.ok_or_else(|| unknown(name))?;
     let name = &server.name;
     let folder = paths.servers();
-    look::header(&format!("mcp {name}"));
+    look::header(&format!("mcp {name}"), "");
     let trouble = activity::trouble(&folder, name).filter(|_| server.on);
     match &trouble {
-        _ if !server.on => look::result(Mark::Off, "Off"),
-        Some(why) => look::result(Mark::Partly, &format!("{name} {}", plain(&why.to_string()))),
-        None => look::done("On"),
+        _ if !server.on => look::result(Mark::Off, "Off", ""),
+        Some(why) => look::result(Mark::Partly, &format!("{name} {}", plain(&why.to_string())), ""),
+        None => look::result(Mark::Done, "On", ""),
     }
-    anstream::println!();
+    look::blank();
     let catalog = offer::load(&folder, name).ok().flatten();
     if let Some(known) = known::same_as(&server.how) {
-        look::row("Does", known.does);
+        look::fact("Does", known.does);
     }
     match &server.how {
-        How::Address { .. } => look::row("Reaches", &place(&server.how)),
+        How::Address { .. } => look::fact("Reaches", &place(&server.how)),
         How::Program { .. } => {
-            look::row("Runs", &place(&server.how));
-            look::row("", "on this computer, outside any box");
+            look::fact("Runs", &place(&server.how));
+            look::fact("", "on this computer, outside any box");
         }
     }
     if server.signs_in {
-        look::row("Sign-in", "kept by rv, never shown to an agent");
+        look::fact("Sign-in", "kept by rv, never shown to an agent");
     }
     for key in &server.keys {
-        look::row("Key", &format!("{key}, in rv keys · the server gets a stand-in"));
+        look::fact("Key", &format!("{key}, in rv keys · the server gets a stand-in"));
     }
     for own in &server.own {
         let gets = match server.how.url() {
             Some(_) => "sent only there, never shown to an agent",
             None => "the program gets it as it is",
         };
-        look::row("Key", &format!("{own} · {gets}"));
+        look::fact("Key", &format!("{own} · {gets}"));
     }
     if let Some(catalog) = &catalog {
         let tools = catalog.tools();
         let some: Vec<String> = tools.iter().take(4).map(|tool| in_words(&tool.name)).collect();
         let more = tools.len().saturating_sub(some.len());
         let more = if more > 0 { format!(" · {more} more") } else { String::new() };
-        look::row("Tools", &format!("{}{more}", some.join(" · ")));
+        look::fact("Tools", &format!("{}{more}", some.join(" · ")));
     }
     let has: Vec<App> =
         apps::with_rv(paths).into_iter().filter(|app| server.is_on_for(*app)).collect();
-    look::row("Has it", &if has.is_empty() { "nobody".to_owned() } else { names(&has) });
+    look::fact("Has it", &if has.is_empty() { "nobody".to_owned() } else { names(&has) });
     let (count, by) = used_today(name, paths);
     let today = match count {
         0 => "nothing yet".to_owned(),
         _ => format!("{} · {}", look::count(count, "call", "calls"), names(&by)),
     };
-    look::row("Today", &today);
+    look::fact("Today", &today);
 
     let changes = catalog.map_or(0, |catalog| catalog.changes().len());
     match (&trouble, server.on) {
-        (Some(_), _) => look::next("Repair it:", &format!("rv mcp fix {name}")),
+        (Some(_), _) => look::next("Repair it", &format!("rv mcp fix {name}")),
         (None, _) if changes > 0 => {
             let what = look::count(changes, "change", "changes");
-            look::next(&format!("See {what} in what it says:"), &format!("rv mcp {name} changes"));
+            look::next(&format!("See {what} in what it says"), &format!("rv mcp {name} changes"));
         }
-        (None, true) => look::next("Turn it off:", &format!("rv mcp {name} off")),
-        (None, false) => look::next("Turn it on:", &format!("rv mcp {name} on")),
+        (None, true) => look::next("Turn it off", &format!("rv mcp {name} off")),
+        (None, false) => look::next("Turn it on", &format!("rv mcp {name} on")),
     }
     Ok(ExitCode::SUCCESS)
 }

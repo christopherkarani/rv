@@ -18,7 +18,6 @@ workspace = true
 anstream.workspace = true
 anstyle.workspace = true
 clap.workspace = true
-cliclack.workspace = true
 console.workspace = true
 jiff.workspace = true
 rv-box.workspace = true
@@ -31,7 +30,7 @@ rv-mcp.workspace = true
 rv-packs.workspace = true
 rv-shell.workspace = true
 rv-undo.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["termios"] }
 serde_json.workspace = true
 strsim.workspace = true
 

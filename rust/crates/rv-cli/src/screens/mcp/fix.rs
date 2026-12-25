@@ -22,25 +22,25 @@ pub(super) fn fix(name: Option<&str>, paths: &Paths, person: &dyn Person) -> Res
         },
         None => servers(paths).all()?.into_iter().filter(|server| server.on).collect(),
     };
-    look::header(&name.map_or("mcp fix".to_owned(), |name| format!("mcp fix {name}")));
+    look::header(&name.map_or("mcp fix".to_owned(), |name| format!("mcp fix {name}")), "");
     if all.is_empty() {
-        look::result(Mark::Off, "There are no servers to fix");
-        look::next("Add one:", "rv mcp add linear");
+        look::result(Mark::Off, "There are no servers to fix", "");
+        look::next("Add one", "rv mcp add linear");
         return Ok(ExitCode::SUCCESS);
     }
     let adding = Adding { paths, person, vault: person.vault(paths) };
     let mut left = None;
     for server in all {
         if let Err(why) = one(&adding, &server)? {
-            look::result(Mark::Stopped, &why);
+            look::result(Mark::Stopped, &why, "");
             left.get_or_insert(server.name);
         }
     }
     let placed = apps::place(paths, &[]);
     apps::tell(&placed, person)?;
     match &left {
-        Some(name) => look::next("Take it away:", &format!("rv mcp remove {name}")),
-        None => look::next("Every server:", "rv mcp"),
+        Some(name) => look::next("Take it away", &format!("rv mcp remove {name}")),
+        None => look::next("Every server", "rv mcp"),
     }
     let is_well = left.is_none() && placed.failed.is_empty();
     Ok(if is_well { ExitCode::SUCCESS } else { ExitCode::FAILURE })
@@ -73,7 +73,7 @@ fn one(adding: &Adding<'_>, server: &Server) -> Result<Result<(), String>> {
                     known.signs_in = now.signs_in;
                 })?;
             }
-            look::done(&format!("{} works", server.name));
+            look::result(Mark::Done, &format!("{} works", server.name), "");
             Ok(Ok(()))
         }
         Err(why) => Ok(Err(why.in_words(server))),

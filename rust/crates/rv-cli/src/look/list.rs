@@ -1,0 +1,238 @@
+//! A list that stays open: the arrows move, a key acts, Esc leaves it on the
+//! screen. In a pipe the same rows print once.
+
+use std::io::Write as _;
+use std::time::Instant;
+
+use console::{Term, truncate_str};
+
+use super::paint::{self, SPINNER, Surface, columns, finish, picked, surface};
+use super::stage::{BETWEEN_FRAMES, frame};
+use super::tty::{Key, Keys};
+use super::{Tone, grey};
+
+/// One line of a list.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Row {
+    /// A grey line above it, such as `Elsewhere`.
+    pub(crate) top: String,
+    /// The line. A [`SPINNER`] in it turns.
+    pub(crate) text: String,
+}
+
+impl Row {
+    pub(crate) fn new(text: String) -> Self {
+        Self { top: String::new(), text }
+    }
+}
+
+/// The list on the screen.
+pub(crate) struct List {
+    rows: Vec<Row>,
+    /// `↑↓ move   ⏎ open   esc`
+    foot: String,
+    at: usize,
+    first: usize,
+    painted: usize,
+    began: Instant,
+}
+
+/// What stands below the rows for the one that is picked.
+pub(crate) type View<'a> = &'a dyn Fn(usize) -> Vec<String>;
+
+impl List {
+    pub(crate) fn new(rows: Vec<Row>, foot: &str) -> Self {
+        let foot = format!("  {}", grey(foot));
+        Self { rows, foot, at: 0, first: 0, painted: 0, began: Instant::now() }
+    }
+
+    pub(crate) fn change(&mut self, rows: Vec<Row>) {
+        self.rows = rows;
+        self.at = self.at.min(self.rows.len().saturating_sub(1));
+    }
+
+    pub(crate) fn pick(&mut self, at: usize) {
+        self.at = at.min(self.rows.len().saturating_sub(1));
+    }
+
+    /// Waits for one of these keys, or for the person to leave. The list
+    /// stays on the screen; see [`Self::clear`] and [`Self::leave`].
+    pub(crate) fn wait(&mut self, keys: &[Key], view: View<'_>) -> (usize, Key) {
+        let Some(mut typed) = Keys::open() else { return (self.at, Key::Leave) };
+        let moves = self.rows.iter().any(|row| row.text.contains(SPINNER));
+        write("\x1b[?25l");
+        let _shows = Shows;
+        self.paint(view);
+        loop {
+            let key = typed.next();
+            let last = self.rows.len().saturating_sub(1);
+            match key {
+                None if !moves => continue,
+                None => {}
+                Some(Key::Down | Key::Letter('j')) => {
+                    self.at = if self.at == last { 0 } else { self.at + 1 };
+                }
+                Some(Key::Up | Key::Letter('k')) => {
+                    self.at = self.at.checked_sub(1).unwrap_or(last)
+                }
+                Some(Key::Leave | Key::Letter('q')) => return (self.at, Key::Leave),
+                Some(key) if keys.contains(&key) => return (self.at, key),
+                Some(_) => {}
+            }
+            self.paint(view);
+        }
+    }
+
+    /// Takes the list off the screen, for what comes in its place.
+    pub(crate) fn clear(&mut self) {
+        self.write(&[]);
+    }
+
+    /// Leaves the rows on the screen, and nothing that waits for a key.
+    pub(crate) fn leave(&mut self) {
+        let lines = self.lines(None, &[], usize::MAX, columns(&Term::stdout()), on());
+        self.write(&lines);
+        self.painted = 0;
+    }
+
+    fn paint(&mut self, view: View<'_>) {
+        let term = Term::stdout();
+        let height = term.size_checked().map_or(24, |(height, _)| usize::from(height));
+        let mut below = vec![String::new()];
+        below.extend(view(self.at));
+        if below.len() > 1 {
+            below.push(String::new());
+        }
+        // The header, a blank line and the line the cursor is on.
+        let tops = self.rows.iter().filter(|row| !row.top.is_empty()).count();
+        let room = height.saturating_sub(below.len() + 5 + tops).max(3);
+        self.first = self.first.min(self.at).max((self.at + 1).saturating_sub(room));
+        let mut foot = self.foot.clone();
+        if self.rows.len() > room {
+            foot = format!("{foot}   {}", grey(&format!("{} of {}", self.at + 1, self.rows.len())));
+        }
+        below.push(foot);
+        let lines = self.lines(Some(self.at), &below, room, columns(&term), on());
+        self.write(&lines);
+    }
+
+    /// Each line as it goes to the terminal.
+    fn lines(
+        &self,
+        at: Option<usize>,
+        below: &[String],
+        room: usize,
+        columns: usize,
+        on: Surface,
+    ) -> Vec<String> {
+        let first = if room == usize::MAX { 0 } else { self.first };
+        let spinner = paint::paint(Tone::Green, &frame(self.began.elapsed()).to_string());
+        let resting = paint::paint(Tone::Green, "●");
+        let mut lines = Vec::new();
+        for (number, row) in self.rows.iter().enumerate().skip(first).take(room) {
+            if !row.top.is_empty() {
+                lines.push(finish(&format!("  {}", grey(&row.top)), on, columns));
+            }
+            let turns = if at.is_some() { &spinner } else { &resting };
+            let text = finish(&row.text, on, columns).replace(SPINNER, turns);
+            lines.push(if at == Some(number) { picked(&text, on, columns) } else { text });
+        }
+        lines.extend(below.iter().map(|line| finish(line, on, columns)));
+        lines.iter().map(|line| truncate_str(line, columns, "…").into_owned()).collect()
+    }
+
+    fn write(&mut self, lines: &[String]) {
+        let mut text = String::new();
+        if self.painted > 0 {
+            text = format!("\x1b[{}A\r\x1b[J", self.painted);
+        }
+        for line in lines {
+            text.push_str(line);
+            text.push_str("\r\n");
+        }
+        self.painted = lines.len();
+        write(&text);
+    }
+}
+
+fn on() -> Surface {
+    surface(&std::io::stdout())
+}
+
+/// Shows the cursor again, however the list ends.
+struct Shows;
+
+impl Drop for Shows {
+    fn drop(&mut self) {
+        write("\x1b[?25h");
+    }
+}
+
+fn write(text: &str) {
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+}
+
+/// `✓ dist is back  2 files`: the check pops in and one faint light crosses
+/// the words. Elsewhere it is one line.
+pub(crate) fn success(text: &str, note: &str) {
+    let line = |mark: &str, text: &str| format!("{mark} {text}  {}", grey(note));
+    let done = line(&super::green("✓"), &super::bold(text));
+    if on() == Surface::Colour && super::is_live() && measure(&done) < columns(&Term::stdout()) {
+        let letters: Vec<char> = text.chars().collect();
+        let last = letters.len() + 4;
+        // The whole of it takes about half a second.
+        let steps = 14_usize;
+        for step in 0..=steps {
+            let light = step * last / steps;
+            let (mut before, mut lit, mut after) = (String::new(), String::new(), String::new());
+            for (at, letter) in letters.iter().enumerate() {
+                match at {
+                    _ if at + 4 < light => before.push(*letter),
+                    _ if at < light => lit.push(*letter),
+                    _ => after.push(*letter),
+                }
+            }
+            let mark = if step < 2 { grey("✓") } else { super::green("✓") };
+            let words =
+                format!("{}{}{}", super::bold(&before), super::green(&lit), super::bold(&after));
+            write(&format!("\r\x1b[K{}", line(&mark, &words)));
+            std::thread::sleep(BETWEEN_FRAMES / 2);
+        }
+        write("\r\x1b[K");
+    }
+    super::say(&done);
+}
+
+fn measure(line: &str) -> usize {
+    console::measure_text_width(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::beside;
+    use super::*;
+
+    #[test]
+    fn a_list_shows_its_picked_row_and_a_window_of_the_rest() {
+        let row = |n: usize| Row::new(beside(&format!("  row {n}"), "now"));
+        let mut list = List::new((0..9).map(row).collect(), "↑↓ move   esc");
+        list.rows[0].top = "Here".to_owned();
+        let below = [String::new(), list.foot.clone()];
+        let lines = list.lines(Some(1), &below, 3, 20, Surface::Plain);
+        assert_eq!(
+            lines,
+            [
+                "  Here",
+                "  row 0          now",
+                "> row 1          now",
+                "  row 2          now",
+                "",
+                "  ↑↓ move   esc"
+            ]
+        );
+        list.first = 6;
+        let lines = list.lines(None, &[], usize::MAX, 20, Surface::Plain);
+        assert_eq!(lines.len(), 10);
+    }
+}

@@ -6,7 +6,9 @@ use rv_core::{CallKind, Host, Judgement, Paths, ToolCall, Verdict};
 use rv_guard::{DEADLINE, judge_in_time};
 use serde_json::json;
 
-use crate::{hook, look};
+use super::log;
+use crate::hook;
+use crate::look::{self, Header, Tone};
 
 pub(super) fn show(command: &str, json: bool, paths: Option<&Paths>) -> ExitCode {
     let call = ToolCall {
@@ -17,29 +19,30 @@ pub(super) fn show(command: &str, json: bool, paths: Option<&Paths>) -> ExitCode
     };
     let judgement = judge_in_time(&call, &hook::around(&call, paths), DEADLINE);
     if json {
-        anstream::println!("{}", as_json(command, &judgement));
+        look::data(&as_json(command, &judgement).to_string());
     } else {
-        as_screen(&judgement);
+        as_screen(command, &judgement);
     }
     if judgement.stops() { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
-fn as_screen(judgement: &Judgement) {
-    look::header("test");
+/// The same card as `rv why`, so that there is one shape to learn.
+fn as_screen(command: &str, judgement: &Judgement) {
+    let head = Header::new("test", "nothing was run");
     let Verdict::Stop(stop) = &judgement.verdict else {
-        look::done("Runs");
+        head.verdict(Tone::Green, "WOULD RUN").print();
+        look::detail("Nothing in it is on the list of what rv stops.");
         return;
     };
-    look::stopped(&format!("Stopped · {}", stop.reason));
-    look::detail(&look::plain(&stop.excerpt));
-    if let Some(rule) = &stop.rule {
-        look::detail(rule.as_str());
+    head.verdict(Tone::Red, "WOULD STOP").print();
+    look::bar(Tone::Red, command, "", &log::reason(stop));
+    look::blank();
+    let part = look::plain(&stop.excerpt);
+    if !part.is_empty() && part != look::plain(command) {
+        look::told("Part", &part, None);
     }
-    match (&stop.instead, &stop.instead_note) {
-        (Some(instead), Some(note)) => look::next_with("Safer:", instead, note),
-        (Some(instead), None) => look::next("Safer:", instead),
-        (None, _) => {}
-    }
+    log::safer(stop);
+    log::rule(stop);
 }
 
 /// One line, the same words as the log's.

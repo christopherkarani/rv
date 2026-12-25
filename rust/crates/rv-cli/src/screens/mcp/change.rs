@@ -13,19 +13,19 @@ pub(super) fn remove(name: Option<&str>, paths: &Paths, person: &dyn Person) -> 
     let Some(name) = name else {
         let all: Vec<String> = servers(paths).all()?.into_iter().map(|one| one.name).collect();
         let Some(first) = all.first() else {
-            look::header("mcp remove");
-            look::result(Mark::Off, "There are no servers");
+            look::header("mcp remove", "");
+            look::result(Mark::Off, "There are no servers", "");
             return Ok(ExitCode::SUCCESS);
         };
-        look::header("mcp remove");
+        look::header("mcp remove", "");
         look::point("Which one?");
         all.iter().for_each(|name| look::detail(name));
-        look::next("Say its name:", &format!("rv mcp remove {first}"));
+        look::next("Say its name", &format!("rv mcp remove {first}"));
         return Ok(ExitCode::from(64));
     };
     let Some(server) = find(name, paths, person)? else { return Ok(unchanged()) };
     let name = &server.name;
-    look::header(&format!("mcp remove {name}"));
+    look::header(&format!("mcp remove {name}"), "");
     let (count, by) = show::used_today(name, paths);
     look::point(&match count {
         0 => "Nobody used it today.".to_owned(),
@@ -49,21 +49,21 @@ pub(super) fn remove(name: Option<&str>, paths: &Paths, person: &dyn Person) -> 
     }
     if !person.agrees(&format!("Remove {name}?"))? {
         look::detail("Nothing changed.");
-        look::next("Only turn it off:", &format!("rv mcp {name} off"));
+        look::next("Only turn it off", &format!("rv mcp {name} off"));
         return Ok(ExitCode::SUCCESS);
     }
     let all = servers(paths);
     all.remember(&server)?;
     all.remove(name)?;
     let forgotten = person.vault(paths).forget(&server);
-    look::done(&format!("{name} is gone · no restart"));
+    look::result(Mark::Done, &format!("{name} is gone · no restart"), "");
     look::detail(&names(&apps::with_rv(paths)));
     if let Err(why) = forgotten {
-        look::result(Mark::Partly, &format!("rv could not delete {}", look::and(&goes)));
+        look::result(Mark::Partly, &format!("rv could not delete {}", look::and(&goes)), "");
         look::detail(&why.to_string());
         return Ok(ExitCode::FAILURE);
     }
-    look::next("Bring it back:", &format!("rv mcp add {name}"));
+    look::next("Bring it back", &format!("rv mcp add {name}"));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -117,8 +117,8 @@ pub(super) fn turn(
     })?;
     let word = if on { "on" } else { "off" };
     let whose = app.map_or("everyone", App::name);
-    look::header(&format!("mcp {name} {word}"));
-    look::done(&format!("{name} is {word} for {whose} · no restart"));
+    look::header(&format!("mcp {name} {word}"), "");
+    look::result(Mark::Done, &format!("{name} is {word} for {whose} · no restart"), "");
     let (other, say) = if on { ("off", "Turn it off again:") } else { ("on", "Bring it back:") };
     let of = app.map_or_else(String::new, |app| format!(" {app}"));
     look::next(say, &format!("rv mcp {name} {other}{of}"));
@@ -131,47 +131,47 @@ pub(super) fn changes(name: &str, paths: &Paths, person: &dyn Person) -> Result<
     let name = &server.name;
     let catalog = offer::load(&paths.servers(), name)?;
     let changes = catalog.as_ref().map(offer::Catalog::changes).unwrap_or_default();
-    look::header(&format!("mcp {name} changes"));
+    look::header(&format!("mcp {name} changes"), "");
     if changes.is_empty() {
-        look::done(&format!("{name} says the same as when you added it"));
+        look::result(Mark::Done, &format!("{name} says the same as when you added it"), "");
         return Ok(ExitCode::SUCCESS);
     }
     let count = look::count(changes.len(), "thing is", "things are");
-    look::result(Mark::Partly, &format!("{count} different"));
+    look::result(Mark::Partly, &format!("{count} different"), "");
     look::detail("Agents still read the words you accepted, and get no new tool.");
     let words = |tool: &offer::Tool| tool.description.as_deref().map_or("no words".into(), plain);
     for change in &changes {
-        anstream::println!();
+        look::blank();
         match change {
             Change::New(tool) => {
-                look::row("New", &plain(&tool.name));
-                look::row("", &words(tool));
+                look::fact("New", &plain(&tool.name));
+                look::fact("", &words(tool));
             }
             Change::Reworded { was, now } => {
-                look::row("Tool", &plain(&now.name));
+                look::fact("Tool", &plain(&now.name));
                 if words(was) == words(now) {
-                    look::row("", "takes other values than before");
+                    look::fact("", "takes other values than before");
                 } else {
-                    look::row("Was", &words(was));
-                    look::row("Now", &words(now));
+                    look::fact("Was", &words(was));
+                    look::fact("Now", &words(now));
                 }
             }
             Change::About { was, now } => {
-                look::row("About", "what it tells every agent about itself");
-                look::row("Was", &was.as_deref().map_or("nothing".into(), plain));
-                look::row("Now", &now.as_deref().map_or("nothing".into(), plain));
+                look::fact("About", "what it tells every agent about itself");
+                look::fact("Was", &was.as_deref().map_or("nothing".into(), plain));
+                look::fact("Now", &now.as_deref().map_or("nothing".into(), plain));
             }
         }
     }
     if person.is_here().is_err() {
-        look::next("A person can accept them:", &format!("rv mcp {name} changes"));
+        look::next("A person can accept them", &format!("rv mcp {name} changes"));
         return Ok(ExitCode::SUCCESS);
     }
-    anstream::println!();
+    look::blank();
     if !person.agrees("Let agents have all of this?")? {
         return Ok(unchanged());
     }
     offer::accept(&paths.servers(), name)?;
-    look::done("Agents have it now · no restart");
+    look::result(Mark::Done, "Agents have it now · no restart", "");
     Ok(ExitCode::SUCCESS)
 }

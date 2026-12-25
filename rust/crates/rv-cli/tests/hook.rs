@@ -63,7 +63,7 @@ fn rv_test_answers_a_person() {
     let rv = Installed::new();
     let stopped = rv.rv(&["test", "git reset --hard"], "");
     assert_eq!(stopped.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&stopped.stdout).contains("✕ Stopped"));
+    assert!(String::from_utf8_lossy(&stopped.stdout).contains("WOULD STOP"));
     assert!(rv.rv(&["test", "git status"], "").status.success());
 }
 

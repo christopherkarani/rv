@@ -11,7 +11,6 @@ use rv_mcp::{Vault, activity};
 
 use super::{names, servers};
 use crate::look::{self, Mark};
-use crate::screens::setup::plainly;
 
 /// Who has rv's entry after rv tried to give it to everyone.
 #[derive(Debug, Default)]
@@ -37,14 +36,14 @@ pub(super) fn place(paths: &Paths, taken: &[(App, Theirs)]) -> Placed {
         match entries::install(app, paths, &taken) {
             Ok(()) if matches!(before, Ok(Wired::Yes)) => placed.already.push(app),
             Ok(()) => placed.new.push(app),
-            Err(why) => placed.failed.push((app, plainly(&why, paths))),
+            Err(why) => placed.failed.push((app, look::plainly(&why, paths.home()))),
         }
     }
     placed
 }
 
 /// The apps that start rv for their servers.
-pub(super) fn with_rv(paths: &Paths) -> Vec<App> {
+pub(in crate::screens) fn with_rv(paths: &Paths) -> Vec<App> {
     let has = |app: &App| matches!(entries::check(*app, paths), Ok(Wired::Yes));
     App::ALL.into_iter().filter(has).collect()
 }
@@ -83,7 +82,7 @@ pub(in crate::screens) fn check(paths: &Paths) -> Option<(bool, String)> {
             Ok(Wired::NoAgent | Wired::Yes) => {}
             Ok(Wired::Broken(why)) => return Some((false, format!("{}: {why}", app.name()))),
             Ok(_) => return Some((false, format!("{} does not have them", app.name()))),
-            Err(why) => return Some((false, plainly(&why, paths))),
+            Err(why) => return Some((false, look::plainly(&why, paths.home()))),
         }
     }
     let count = look::count(all.len(), "server", "servers");
@@ -117,7 +116,7 @@ pub(in crate::screens) fn give_back(paths: &Paths, vault: &Vault) -> Result<Plac
             Ok(()) => {}
             // An app that rv never wrote to is not rv's to repair.
             Err(_) if !had => {}
-            Err(why) => placed.failed.push((app, plainly(&why, paths))),
+            Err(why) => placed.failed.push((app, look::plainly(&why, paths.home()))),
         }
     }
     if placed.failed.is_empty() {
@@ -182,7 +181,7 @@ pub(super) fn open_page(page: &str) -> bool {
 /// Says what happened in the apps after a server was added or repaired.
 pub(super) fn tell(placed: &Placed, person: &dyn super::Person) -> Result<()> {
     for (app, why) in &placed.failed {
-        look::result(Mark::Stopped, &format!("{} does not have it", app.name()));
+        look::result(Mark::Stopped, &format!("{} does not have it", app.name()), "");
         look::detail(why);
     }
     let (windows, terminals) = by_kind(&placed.new);
@@ -203,10 +202,10 @@ pub(super) fn tell(placed: &Placed, person: &dyn super::Person) -> Result<()> {
     }
     for app in open {
         if person.restarts(app) {
-            look::done(&format!("{} has it too", app.name()));
+            look::result(Mark::Done, &format!("{} has it too", app.name()), "");
         } else {
             let text = format!("{} did not close. Restart it yourself", app.name());
-            look::result(Mark::Partly, &text);
+            look::result(Mark::Partly, &text, "");
         }
     }
     Ok(())

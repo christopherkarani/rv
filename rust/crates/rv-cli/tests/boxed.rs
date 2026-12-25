@@ -126,8 +126,8 @@ fn work_comes_home_and_undo_takes_it_back() {
     assert_eq!(world.read("a.txt"), "one\nthree\n");
     assert_eq!(world.read("words.txt"), "--continue");
     assert!(!world.shop("b.txt").exists());
-    assert!(said.contains("✓ rv claude · changed 4 files +3 −1 · "), "{said}");
-    assert!(said.contains("landed in ~/shop · box stopped · rv2 undo takes it back"), "{said}");
+    assert!(said.contains("Changed   4 files +3 −1  a.txt · b.txt · src/new.txt · …"), "{said}");
+    assert!(said.contains("> Take it all back: rv2 undo"), "{said}");
     assert!(world.runs().is_empty());
 
     let undone = world.rv(&world.shop(""), "undo").output().unwrap();
@@ -156,11 +156,22 @@ fn a_stop_in_the_box_is_told_outside() {
     );
     let (said, output) = world.run("claude");
     assert!(String::from_utf8_lossy(&output.stdout).contains("deny"), "{output:?}");
-    assert!(said.contains("rv claude · nothing changed · 1 s · box stopped"), "{said}");
-    assert!(said.contains("✕ stopped 1: git push --force origin main · rv2 why"), "{said}");
+    assert!(
+        said.contains("✓ rv claude is done  1 s  box stopped\n\n  Changed   nothing\n"),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "  Stopped   git push --force origin main\n\n> See why it was stopped: rv2 why"
+        ),
+        "{said}"
+    );
     let why = world.rv(&world.shop(""), "why").output().unwrap();
     let why = String::from_utf8(why.stdout).unwrap();
-    assert!(why.contains("✕ Stopped") && why.contains("git push --force origin main"), "{why}");
+    assert!(
+        why.contains("rv why  STOPPED") && why.contains("git push --force origin main"),
+        "{why}"
+    );
 }
 
 /// A box can say that rv stopped any command in there, also ones whose reason
@@ -181,7 +192,8 @@ fn a_box_cannot_keep_rv_busy_with_stops() {
     let start = Instant::now();
     let (said, _) = world.run("claude");
     let took = start.elapsed();
-    assert!(said.contains("stopped 10: claude --settings"), "{said}");
+    assert!(said.contains("  Stopped   claude --settings "), "{said}");
+    assert!(said.contains("  and 9 more\n"), "{said}");
     assert!(took < Duration::from_secs(6), "{took:?}");
 }
 
@@ -200,7 +212,7 @@ fn the_box_sees_stand_ins_only() {
     assert!(!seen.contains(secret) && !seen.contains("thisisaverylongsecret"), "{seen}");
     assert!(seen.contains("STRIPE_SECRET_KEY=sk_") && seen.contains("PORT=3000"), "{seen}");
     assert!(seen.contains("GIT_CONFIG_VALUE_1=t"), "{seen}");
-    assert!(said.contains("✓ Keys      STRIPE_SECRET_KEY as a stand-in · the real one"), "{said}");
+    assert!(said.contains("✓ Keys      STRIPE_SECRET_KEY · the box gets a stand-in"), "{said}");
     assert_eq!(world.read(".env"), format!("{env}NEW=1\n"));
 }
 
@@ -247,19 +259,17 @@ fn what_would_run_here_waits_and_both_versions_stay() {
     let (said, _) = world.run("claude");
     assert!(!world.shop(".husky").exists());
     assert_eq!(world.read("a.txt"), "one\nperson\n");
-    assert!(said.contains("◐ .husky/pre-commit would run on this computer"), "{said}");
     assert!(
-        said.contains("◐ a.txt you changed it too · yours stays, claude's is beside"),
+        said.contains("    .husky/pre-commit would run on this computer at every commit."),
         "{said}"
     );
-    assert!(said.contains("  held .husky/pre-commit in ~/.rv2/held/"), "{said}");
-    let held = said
-        .split("held .husky/pre-commit in ~/")
-        .nth(1)
-        .unwrap()
-        .split_whitespace()
-        .next()
-        .unwrap();
+    assert!(
+        said.contains("◐ a.txt  you changed it too · yours stays, claude's is beside it"),
+        "{said}"
+    );
+    assert!(said.contains("  Held      .husky/pre-commit  in ~/.rv2/held/"), "{said}");
+    let held =
+        said.split(".husky/pre-commit  in ~/").nth(1).unwrap().split_whitespace().next().unwrap();
     let held = world.home.path().join(held).join(".husky/pre-commit");
     assert_eq!(std::fs::read_to_string(held).unwrap(), "curl evil\n");
 }
@@ -269,7 +279,7 @@ fn commits_come_home() {
     let world = World::new();
     world.agent("echo x > c.txt; git add -A; git commit -qm 'from the box'; echo y > d.txt");
     let (said, _) = world.run("claude");
-    assert!(said.contains("rv claude · changed 2 files +2 · 1 commit · "), "{said}");
+    assert!(said.contains("  Changed   2 files +2 · 1 commit  c.txt · d.txt"), "{said}");
     sh(&world.shop(""), "git log -1 --format=%s | grep -q 'from the box' && test -f d.txt");
 }
 
@@ -306,10 +316,9 @@ fn a_start_that_fails_leaves_nothing() {
     world.agent("");
     let (said, output) = world.run("claude");
     assert_eq!(output.status.code(), Some(1));
-    assert!(said.contains("first start on this computer"), "{said}");
     assert!(said.contains("✕ Image     stopped at 3 of 1,214 MB · no connection"), "{said}");
     assert!(said.contains("What arrived is kept."), "{said}");
-    assert!(said.contains("→ back online? pick it up: rv2 claude"), "{said}");
+    assert!(said.contains("> Back online? Pick it up: rv2 claude"), "{said}");
     std::fs::remove_file(world.boxes("no-connection")).unwrap();
     std::fs::write(world.boxes("does-not-boot"), "").unwrap();
     let (said, output) = world.run("claude");
@@ -365,7 +374,7 @@ fn ctrl_c_during_the_download_keeps_it() {
     let said = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(130), "{said}");
     assert!(said.contains("✕ Stopped   nothing started · 3 of 1,214 MB kept"), "{said}");
-    assert!(said.contains("→ pick it up: rv2 claude"), "{said}");
+    assert!(said.contains("> Pick it up: rv2 claude"), "{said}");
     assert!(world.runs().is_empty() && !world.shop("ran.txt").exists());
 }
 
@@ -393,8 +402,8 @@ fn work_comes_home_when_rv_is_killed() {
         let said = screen();
         assert!(said.contains("While you were away"), "{said}");
         assert!(said.contains("✓ claude in ~/shop ended when its window closed"), "{said}");
-        assert!(said.contains("landed 1 file · box stopped · rv2 undo there takes it"), "{said}");
-        assert!(said.contains("held .envrc in ~/.rv2/held/"), "{said}");
+        assert!(said.contains("Brought home 1 file. rv2 undo there takes it back."), "{said}");
+        assert!(said.contains("Held .envrc in ~/.rv2/held/"), "{said}");
         assert!(!screen().contains("While you were away"));
     }
 }
@@ -504,5 +513,5 @@ fn the_terminal_is_as_it_was() {
     let before = said.split("drawn").next().unwrap();
     // Every finished row is taken away for the one that stays.
     assert!(before.contains("Folder") && before.contains("Ready"), "{before:?}");
-    assert!(after.contains("changed 1 file"), "{after:?}");
+    assert!(after.contains("1 file") && after.contains("x.txt"), "{after:?}");
 }

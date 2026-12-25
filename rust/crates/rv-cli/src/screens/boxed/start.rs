@@ -22,10 +22,10 @@ use rv_keys::{Loan, session_environment, store};
 use rv_log::{Entry, Event, Log};
 use rv_mcp::{ForBox, Servers, Sorted};
 
-use super::stage::{Arrived, Stage, Step as Row, line, short};
+use super::super::run::{Calls, few};
 use super::watch::Watcher;
 use super::{COMPUTER, THIS_COMPUTER, project_name};
-use crate::look::{self, Mark};
+use crate::look::{self, Arrived, Mark, Stage, Step as Row, line, short};
 use crate::screens::mcp;
 
 /// How often rv looks for the box's next note.
@@ -53,6 +53,8 @@ pub(super) struct Started {
     pub(super) watcher: Watcher,
     pub(super) began: Instant,
     pub(super) doors: Doors,
+    /// Where the real keys went.
+    pub(super) calls: Arc<Mutex<Calls>>,
 }
 
 /// The ways out of the box, for as long as this lives.
@@ -93,7 +95,7 @@ struct Packed {
 impl Start<'_> {
     pub(super) fn begin(&self, others: usize) -> Step<Started> {
         let clock = Instant::now();
-        let step = self.stage.step(COMPUTER, &format!("checking {THIS_COMPUTER}"));
+        let step = self.stage.step(COMPUTER, &format!("Checking {THIS_COMPUTER}"));
         let (computer, has_engine) = match readiness(self.paths) {
             Readiness::Ready { computer, has_engine } => (computer, has_engine),
             Readiness::No(why) => return Err(failed(COMPUTER, why)),
@@ -102,15 +104,15 @@ impl Start<'_> {
         step.done(&format!("{computer} · ready for boxes"));
 
         let engine = Engine::installed(self.paths);
-        let whole = self.stage.whole("Box", "starting the box");
+        let whole = self.stage.whole("Box", "Starting the box");
         let run = Run::begin(self.paths).map_err(at("Box"))?;
         let ready = self.prepare(&run, &engine, has_engine).and_then(|packed| {
             let home = run::home(self.paths, self.host).map_err(at("Box"))?;
             // Held until the agent can draw.
             let turn = self.turn_to_start(&home)?;
-            Ok((packed, home, turn))
+            Ok((packed, turn))
         });
-        let (packed, home, _turn) = match ready {
+        let (packed, _turn) = match ready {
             Ok(ready) => ready,
             Err(why) => {
                 let _ = run.done();
@@ -118,16 +120,22 @@ impl Start<'_> {
             }
         };
         let says = packed.says.clone();
-        let (started, signed_in) = self.boot(run, engine, packed, &home, size)?;
-        let is_brief = whole.is_some();
+        let (started, signed_in) = self.boot(run, engine, packed, size)?;
         drop(whole);
         let mut facts = vec!["micro-VM".to_owned()];
-        facts.extend((!is_brief).then(|| project_name(self.project)));
         facts.extend(says);
         facts.extend(signed_in.then(|| "signed in".to_owned()));
         let ready = line(Mark::Done, "Ready", &facts.join(" · "), &short(clock.elapsed()));
         self.stage.fold(&[ready]);
+        // Until the agent names its window itself.
+        let place = look::place(&self.project.join(self.start_in), self.paths.home());
+        self.stage.title(&format!("{} · {place}", self.agent.program));
         Ok(started)
+    }
+
+    /// `rv claude · 41%`, for a person who does something else meanwhile.
+    fn title(&self, how: &str) {
+        self.stage.title(&format!("rv {} · {how}", self.agent.program));
     }
 
     /// The downloads and the copy, side by side.
@@ -161,7 +169,7 @@ impl Start<'_> {
         let _turn = if let Some(turn) = turn {
             turn
         } else {
-            let step = self.stage.step("Image", "one download for both");
+            let step = self.stage.step("Image", "One download for both");
             loop {
                 arrived.now(engine.arrived(), IMAGE_SIZE);
                 step.bar(&arrived);
@@ -175,7 +183,7 @@ impl Start<'_> {
             }
         };
         if !matches!(readiness(self.paths), Readiness::Ready { has_engine: true, .. }) {
-            let step = self.stage.step("Engine", "getting microsandbox");
+            let step = self.stage.step("Engine", "Getting microsandbox");
             let mut arrived = Arrived::new();
             let got = fetch::fetch(self.paths, &mut |now, all| {
                 arrived.now(now, all);
@@ -189,16 +197,17 @@ impl Start<'_> {
             ));
         }
         if !engine.has_image() {
-            let step = self.stage.step("Image", "getting the agent image");
+            let step = self.stage.step("Image", "Getting the agent image");
             let got = engine.pull(&mut |now, all| {
                 arrived.now(now, all);
                 step.bar(&arrived);
+                self.title(&format!("{}%", arrived.percent()));
                 goes_on()
             });
             self.has_come("Image", got, &arrived)?;
             let size =
                 format!("{}.{} GB", IMAGE_SIZE / 1_000_000_000, IMAGE_SIZE / 100_000_000 % 10);
-            step.done(&format!("agent image {size} · downloaded once, unpacked"));
+            step.done(&format!("{size}, only this once"));
         }
         Ok(())
     }
@@ -217,13 +226,13 @@ impl Start<'_> {
         let kept = "What arrived is kept.";
         let (why, then, say) = if is_disk_full(&why) {
             let why = format!("{THIS_COMPUTER}'s disk is full at {}", arrived.of());
-            (why, kept.to_owned(), "free some space, then:")
+            (why, kept.to_owned(), "Free some space, then")
         } else if is_offline(&why) {
             let why = format!("stopped at {} · no connection", arrived.of());
             let then = format!("{kept} Nothing on {THIS_COMPUTER} changed.");
-            (why, then, "back online? pick it up:")
+            (why, then, "Back online? Pick it up")
         } else {
-            (why, kept.to_owned(), "try again:")
+            (why, kept.to_owned(), "Try again")
         };
         Err(NotStarted::Failed { label, why, then: Some((then, say)) })
     }
@@ -231,7 +240,7 @@ impl Start<'_> {
     /// The copy of the project, and the keys it gets.
     fn pack(&self, run: &Run) -> Step<Packed> {
         let name = project_name(self.project);
-        let step = self.stage.step("Folder", &format!("packing {name} for its box"));
+        let step = self.stage.step("Folder", &format!("Copying {name}"));
         let (copy, in_files) =
             ProjectCopy::make(self.project, run.folder()).map_err(at("Folder"))?;
         let mut found = format!("{name} · {}", look::count(copy.files, "file", "files"));
@@ -242,19 +251,19 @@ impl Start<'_> {
         }
         step.done(&found);
 
-        let step = self.stage.step("Keys", "finding the keys this project uses");
+        let step = self.stage.step("Keys", "Finding the keys this project uses");
         step.when_slow("A window is asking to use rv's keys: choose Always Allow.");
         let kept = self.kept_keys().map_err(at("Keys"))?;
-        let mut names: Vec<&str> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
         for loan in kept.iter().chain(&in_files).filter(|loan| !loan.key.sites.is_empty()) {
-            if !names.contains(&&*loan.key.name) {
-                names.push(&loan.key.name);
+            if !names.contains(&loan.key.name) {
+                names.push(loan.key.name.clone());
             }
         }
         step.done(&match &*names {
             [] => "none needed".to_owned(),
-            [one] => format!("{one} as a stand-in · the real one stays here"),
-            all => format!("{} as stand-ins · the real ones stay here", and_more(all)),
+            [one] => format!("{one} · the box gets a stand-in"),
+            all => format!("{} · the box gets stand-ins", few(all)),
         });
         let keys = Some(names.len()).filter(|keys| *keys > 0);
         let servers = self.servers();
@@ -272,14 +281,12 @@ impl Start<'_> {
         if inside.is_empty() && outside.is_empty() {
             return None;
         }
-        let step = self.stage.step("Servers", "finding your MCP servers");
-        let all =
-            |names: &[String]| and_more(&names.iter().map(String::as_str).collect::<Vec<_>>());
+        let step = self.stage.step("Servers", "Finding your MCP servers");
         let mut found = Vec::new();
-        found.extend((!inside.is_empty()).then(|| all(&inside)));
+        found.extend((!inside.is_empty()).then(|| few(&inside)));
         found.extend((!outside.is_empty()).then(|| {
             let stay = if outside.len() == 1 { "stays" } else { "stay" };
-            format!("{} {stay} out, to keep {THIS_COMPUTER} out of reach", all(&outside))
+            format!("{} {stay} out, to keep {THIS_COMPUTER} out of reach", few(&outside))
         }));
         step.done(&found.join(" · "));
         Some(inside.len()).filter(|servers| *servers > 0)
@@ -297,22 +304,24 @@ impl Start<'_> {
         };
         // A Mac asks in a window of its own. Elsewhere the question for the
         // password may come here.
-        if cfg!(target_os = "macos") { lend() } else { self.stage.hold(lend) }
+        if cfg!(target_os = "macos") {
+            lend()
+        } else {
+            {
+                // The sealed file asks for its password.
+                let lines = usize::from(folder.join("values.age").exists());
+                self.stage.hold(lines, lend)
+            }
+        }
     }
 
     /// Starts the box, and gives it back when the agent can draw.
-    fn boot(
-        &self,
-        run: Run,
-        engine: Engine,
-        packed: Packed,
-        home: &Path,
-        size: Size,
-    ) -> Step<(Started, bool)> {
+    fn boot(&self, run: Run, engine: Engine, packed: Packed, size: Size) -> Step<(Started, bool)> {
         let record =
             Record { host: self.host, started_at: Timestamp::now(), copy: packed.copy.clone() };
-        let step = self.stage.step("Box", "starting the micro-VM");
-        let booted = self.spawn(&run, &engine, &packed, home, &record, size);
+        let step = self.stage.step("Box", "Starting the micro-VM");
+        let calls = Arc::default();
+        let booted = self.spawn(&run, &engine, &packed, &record, size, &calls);
         let (child, watcher, doors) = match booted {
             Ok(booted) => booted,
             Err(why) => {
@@ -321,7 +330,7 @@ impl Start<'_> {
             }
         };
         let began = Instant::now();
-        let mut started = Started { run, record, engine, child, watcher, began, doors };
+        let mut started = Started { run, record, engine, child, watcher, began, doors, calls };
         match self.wait(&mut started, step, size) {
             Ok(signed_in) => Ok((started, signed_in)),
             Err(why) => {
@@ -349,9 +358,9 @@ impl Start<'_> {
             }
             waits.get_or_insert_with(|| {
                 let doing = if program.symlink_metadata().is_err() {
-                    "another start is installing it, once for both"
+                    "Another start is installing it, once for both"
                 } else {
-                    "another start goes first"
+                    "Another start goes first"
                 };
                 self.stage.step(look::agent(self.host), doing)
             });
@@ -367,10 +376,11 @@ impl Start<'_> {
         run: &Run,
         engine: &Engine,
         packed: &Packed,
-        home: &Path,
         record: &Record,
         size: Size,
+        calls: &Arc<Mutex<Calls>>,
     ) -> Result<(Child, Watcher, Doors)> {
+        let home = &run::home(self.paths, self.host)?;
         let loans: Vec<Loan> = packed.kept.iter().chain(&packed.in_files).cloned().collect();
         let mut rooms = HashMap::new();
         let mut servers = None;
@@ -380,7 +390,8 @@ impl Start<'_> {
             rooms.insert(rv_mcp::ROOM.to_owned(), room);
             servers = Some(answers);
         }
-        let proxy = Proxy::start_for_box(loans, self.on_use(), Outside::default(), rooms)?;
+        let on_use = self.on_use(calls);
+        let proxy = Proxy::start_for_box(loans, on_use, Outside::default(), rooms)?;
         let names = proxy
             .names()
             .ok_or_else(|| Error::NotHere("rv cannot answer the box's names.".to_owned()))?;
@@ -444,7 +455,7 @@ impl Start<'_> {
             {
                 let (processors, memory) = (size.processors, size.memory / 1024);
                 step.done(&format!("micro-VM · {processors} CPUs · {memory} GB"));
-                draws = Some(self.stage.step(name, &format!("waiting for {name} to draw")));
+                draws = Some(self.stage.step(name, &format!("Waiting for {name} to draw")));
             }
             match note {
                 Some(Note::Ready { signed_in }) => {
@@ -464,7 +475,7 @@ impl Start<'_> {
                 }
                 Some(Note::Installing) => {
                     if let Some(step) = &draws {
-                        step.doing(&format!("installing {name}, once for every box"));
+                        step.doing(&format!("Installing {name}, once for every box"));
                     }
                 }
                 _ => {}
@@ -520,11 +531,12 @@ impl Start<'_> {
     }
 
     /// Writes down where the keys went: each place and answer once.
-    fn on_use(&self) -> OnUse {
+    fn on_use(&self, calls: &Arc<Mutex<Calls>>) -> OnUse {
         let log = Log::at(self.paths.log());
         let (host, project) = (self.host, self.project.to_owned());
-        let told = Mutex::new(HashSet::new());
+        let (told, calls) = (Mutex::new(HashSet::new()), Arc::clone(calls));
         Arc::new(move |one: Use| {
+            calls.lock().unwrap_or_else(PoisonError::into_inner).saw(&one);
             if one.refused.is_some() {
                 return;
             }
@@ -553,16 +565,6 @@ fn failed(label: &'static str, why: String) -> NotStarted {
 
 fn at(label: &'static str) -> impl Fn(Error) -> NotStarted {
     move |why| failed(label, why.to_string())
-}
-
-/// `A, B and 3 more`
-fn and_more(names: &[&str]) -> String {
-    match names {
-        [first, second, more @ ..] if !more.is_empty() => {
-            format!("{first}, {second} and {} more", more.len())
-        }
-        all => look::and(&all.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>()),
-    }
 }
 
 /// Why the box did not start, as the engine says it.
