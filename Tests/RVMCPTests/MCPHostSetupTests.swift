@@ -347,7 +347,10 @@ struct MCPImportTests {
                 entries: [entry("srv", transport: .stdio(command: "srv", args: args))],
                 configuration: MCPConfiguration(), secrets: SecretsConfiguration())
         }
-        for args in [["--api-key", "-Ab3xYz9KqLmN4pQrStUv7wXy12Zk"], ["-aTOKEN1234567890abcdefghijkl"]] {
+        for args in [
+            ["--api-key", "-Ab3xYz9KqLmN4pQrStUv7wXy12Zk"], ["-aTOKEN1234567890abcdefghijkl"],
+            ["--db=postgres://u:p@h/db"],
+        ] {
             let planned = plan(args)
             #expect(planned.servers.isEmpty, "\(args)")
             #expect(planned.secrets.isEmpty)
@@ -355,7 +358,7 @@ struct MCPImportTests {
         }
         for args in [
             ["-y", "@scope/notes-mcp@1.2.3"], ["--port", "8080", "-v"], ["--transport=stdio", "--read-only"], ["-m", "notes_mcp"],
-            ["--allow-long-running-operations-everywhere"],
+            ["--allow-long-running-operations-everywhere"], ["--url=https://mcp.example.com/v1?a=b"], ["--token", "--verbose"],
         ] {
             #expect(plan(args).servers.first?.args == args)
         }
