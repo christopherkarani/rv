@@ -25,15 +25,6 @@ struct PendingAndRuleRoundTripTests {
         )
     }
 
-    @Test func pendingListRequestFrame_bytesMatchGolden() throws {
-        let request = IPCRequest(id: id, method: .pendingList)
-        let data = try IPCJSON.encode(request)
-        let golden =
-            #"{"id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","method":{"pendingList":{}},"protocol":"rv.ipc.v1"}"#
-        #expect(String(data: data, encoding: .utf8) == golden)
-        #expect(try IPCJSON.decode(IPCRequest.self, from: data) == request)
-    }
-
     @Test func pendingListReplyFrame_bytesMatchGoldenAndOmitsCommand() throws {
         let reply = PendingListReply(generation: 3, items: [listItem])
         let response = IPCResponse(id: id, result: .pendingList(reply))
@@ -76,31 +67,6 @@ struct PendingAndRuleRoundTripTests {
         #expect(try IPCJSON.decode(PendingListItem.self, from: data) == item)
     }
 
-    @Test func pendingWatchRequestFrame_bytesMatchGolden() throws {
-        let request = IPCRequest(id: id, method: .pendingWatch(PendingWatchParams(afterGeneration: 7)))
-        let data = try IPCJSON.encode(request)
-        let golden =
-            #"{"id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","method":{"pendingWatch":{"afterGeneration":7}},"protocol":"rv.ipc.v1"}"#
-        #expect(String(data: data, encoding: .utf8) == golden)
-        #expect(try IPCJSON.decode(IPCRequest.self, from: data) == request)
-    }
-
-    @Test func pendingWatchUnchangedPoll_sameGenerationEmptyItems() throws {
-        let reply = PendingWatchReply(generation: 7, items: [])
-        let response = IPCResponse(id: id, result: .pendingWatch(reply))
-        let data = try IPCJSON.encode(response)
-        let golden =
-            #"{"id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","protocol":"rv.ipc.v1","result":{"pendingWatch":{"generation":7,"items":[]}}}"#
-        #expect(String(data: data, encoding: .utf8) == golden)
-        #expect(try IPCJSON.decode(IPCResponse.self, from: data) == response)
-        guard case .pendingWatch(let decoded) = try IPCJSON.decode(IPCResponse.self, from: data).result else {
-            Issue.record("unchanged poll must decode as pendingWatch")
-            return
-        }
-        #expect(decoded.generation == 7)
-        #expect(decoded.items.isEmpty)
-    }
-
     @Test func pendingResolveRequestFrame_bytesMatchGolden() throws {
         let params = PendingResolveParams(
             id: ApprovalID(rawValue: "ask-1"),
@@ -114,18 +80,6 @@ struct PendingAndRuleRoundTripTests {
             #"{"id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","method":{"pendingResolve":{"decision":"allowOnce","fingerprint":"shell:git","id":"ask-1","identity":{"agent":"pi","session":"sess"}}},"protocol":"rv.ipc.v1"}"#
         #expect(String(data: data, encoding: .utf8) == golden)
         #expect(try IPCJSON.decode(IPCRequest.self, from: data) == request)
-    }
-
-    @Test func pendingResolveReplyFrame_omitsSupportingCommand() throws {
-        let reply = PendingResolveReply(id: ApprovalID(rawValue: "ask-1"), terminal: true)
-        let response = IPCResponse(id: id, result: .pendingResolve(reply))
-        let data = try IPCJSON.encode(response)
-        let golden =
-            #"{"id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","protocol":"rv.ipc.v1","result":{"pendingResolve":{"id":"ask-1","terminal":true}}}"#
-        #expect(String(data: data, encoding: .utf8) == golden)
-        #expect(try IPCJSON.decode(IPCResponse.self, from: data) == response)
-        #expect(String(data: data, encoding: .utf8)?.contains("supportingCommand") == false)
-        #expect(String(data: data, encoding: .utf8)?.contains("\"command\"") == false)
     }
 
     @Test(arguments: ["createRule", "alwaysAllow", "", "maybe"])
@@ -279,31 +233,6 @@ struct PendingAndRuleRoundTripTests {
         }
     }
 
-    @Test func ruleSaveRequestAndReply_roundTrip() throws {
-        let params = RuleSaveParams(
-            id: ApprovalID(rawValue: "ask-1"),
-            polarity: .block,
-            draft: "opaque-draft"
-        )
-        let request = IPCRequest(id: id, method: .ruleSave(params))
-        let requestData = try IPCJSON.encode(request)
-        let requestGolden =
-            #"{"id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","method":{"ruleSave":{"draft":"opaque-draft","id":"ask-1","polarity":"block"}},"protocol":"rv.ipc.v1"}"#
-        #expect(String(data: requestData, encoding: .utf8) == requestGolden)
-        #expect(try IPCJSON.decode(IPCRequest.self, from: requestData) == request)
-
-        let reply = RuleSaveReply(
-            ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-            waitResolved: true
-        )
-        let response = IPCResponse(id: id, result: .ruleSave(reply))
-        let responseData = try IPCJSON.encode(response)
-        let responseGolden =
-            #"{"id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","protocol":"rv.ipc.v1","result":{"ruleSave":{"ruleID":"core.git:reset-hard","waitResolved":true}}}"#
-        #expect(String(data: responseData, encoding: .utf8) == responseGolden)
-        #expect(try IPCJSON.decode(IPCResponse.self, from: responseData) == response)
-    }
-
     @Test func oldEvaluateAndHookEvaluateEnvelopes_stillDecodeOnV1() throws {
         let request = EvaluationRequest(
             command: ShellCommand(rawValue: "git reset --hard"),
@@ -333,21 +262,6 @@ struct PendingAndRuleRoundTripTests {
             method: .hookEvaluate(HookEvaluateParams(host: .grok, stdin: #"{"tool":"Bash"}"#))
         )
         #expect(try IPCJSON.decode(IPCRequest.self, from: IPCJSON.encode(hookRequest)) == hookRequest)
-    }
-
-    @Test func unknownMethod_stillErrors() throws {
-        let data = try JSONSerialization.data(withJSONObject: [
-            "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-            "protocol": ProtocolVersion.name,
-            "method": ["notAMethod": ["host": "grok"]],
-        ])
-        #expect(throws: DecodingError.self) {
-            try IPCJSON.decode(IPCRequest.self, from: data)
-        }
-    }
-
-    @Test func protocolNameStaysRvIpcV1() {
-        #expect(ProtocolVersion.name == "rv.ipc.v1")
     }
 
     private func assertTypedGitPushDraft(

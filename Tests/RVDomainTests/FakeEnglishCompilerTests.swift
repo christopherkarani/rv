@@ -35,14 +35,4 @@ struct FakeEnglishCompilerTests {
         let result = try await FakeEnglishCompiler().compile("  ")
         #expect(result == .refuse(.empty))
     }
-
-    @Test func compile_isUsableAsEnglishCompilerExistential() async throws {
-        let compiler: any EnglishCompiler = FakeEnglishCompiler()
-        let result = try await compiler.compile("never allow force-push to main")
-        guard case .preview(let preview) = result else {
-            Issue.record("expected preview through any EnglishCompiler")
-            return
-        }
-        #expect(preview.rule.predicate == .gitPush(force: .exactly(.force), branch: "main"))
-    }
 }

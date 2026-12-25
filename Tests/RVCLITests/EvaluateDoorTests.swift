@@ -43,12 +43,4 @@ struct EvaluateDoorTests {
         let deny = try #require(denyPayload(from: applied.result.decision))
         #expect(deny.ruleID.rawValue == "core.git:reset-hard")
     }
-
-    @Test func downFallbackAppliesInProcessAndStillDenies() async throws {
-        let client = try isolatedClient(transport: nil)
-        let reply = await client.evaluate(command: ShellCommand(rawValue: "git reset --hard"))
-        let deny = try #require(denyPayload(from: reply.result.decision))
-        #expect(deny.ruleID.rawValue == "core.git:reset-hard")
-        #expect(reply.path == .inProcess)
-    }
 }

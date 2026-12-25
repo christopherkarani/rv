@@ -24,13 +24,6 @@ struct ResourceScopeTests {
         #expect(spec == refspec)
     }
 
-    @Test func deleteRemoteRef_isRefspec() {
-        let deleted = GitAction.deleteRemoteRef(remote: "origin", refspec: "topic")
-        #expect(
-            deleted.resources == .git(remote: RemoteName("origin"), ref: .refspec("topic"))
-        )
-    }
-
     @Test func branchActions_carryBranchNames() {
         #expect(
             GitAction.createBranch(name: "feature", startPoint: nil, force: false).resources

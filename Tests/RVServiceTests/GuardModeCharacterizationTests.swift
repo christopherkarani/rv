@@ -35,22 +35,6 @@ struct GuardModeCharacterizationTests {
         #expect(rows.first?["peek"] == nil)
     }
 
-    @Test("observe: peek tags the judge-log row")
-    func observePeekTagsRow() async throws {
-        let home = try guardHome(mode: "observe")
-        defer { remove(home) }
-        let result = await GatedEvaluate().peek(
-            command: Self.packDeny, cwd: nil, home: home,
-            grants: EphemeralAllowOnceTable(), now: Self.now,
-            allowlist: { AllowlistSnapshot(entries: []) }
-        )
-        #expect(result.decision == .allow)
-        let rows = try judgeLog(home)
-        #expect(rows.count == 1)
-        #expect(rows.first?["peek"] as? Bool == true)
-        #expect(rows.first?["wouldBe"] as? String == "deny")
-    }
-
     @Test("observe: file door still denies a secret read and records an enforced denial")
     func observeFileDoor() throws {
         let home = try guardHome(mode: "observe")

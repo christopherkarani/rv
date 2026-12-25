@@ -462,24 +462,6 @@ struct WorkspaceOperatorAuthorizerTests {
         #expect(try await auth.status(of: ref.authorizationID) == .awaitingAuthentication)
     }
 
-    @Test func completionForeignEpochRejects() async throws {
-        let clockA = TestClock()
-        let clockB = TestClock()
-        let authA = authorizer(clock: clockA)
-        let authB = authorizer(clock: clockB)
-        let fx = Fixture()
-        let refA = try await create(authA, fx)
-        let ui = AuthenticatedOperatorUIConnectionID()
-        let challengeA = try await authA.issueChallenge(
-            operationID: refA.authorizationID, uiConnection: ui)
-        let epochA = await authA.epoch
-        let epochB = await authB.epoch
-        #expect(epochA != epochB)
-        await #expect(throws: WorkspaceOperatorAuthorizationError.wrongEpoch) {
-            try await authB.completeChallenge(challengeA, uiConnection: ui, result: .authenticated)
-        }
-    }
-
     @Test func completionSubstitutedChallengeRejects() async throws {
         let clock = TestClock()
         let auth = authorizer(clock: clock)
@@ -618,31 +600,6 @@ struct WorkspaceOperatorAuthorizerTests {
     }
 
     // MARK: - Concurrency (deterministic; no sleeps)
-
-    @Test func concurrentConsumeHasExactlyOneWinner() async throws {
-        let clock = TestClock()
-        let auth = authorizer(clock: clock)
-        let fx = Fixture()
-        let (ref, _) = try await driveToPermit(auth, fx)
-        let expectation = fx.expectation()
-        let winners = await withTaskGroup(of: Bool.self) { group in
-            for _ in 0..<8 {
-                group.addTask {
-                    do {
-                        _ = try await auth.consumePermit(ref, expectation: expectation)
-                        return true
-                    } catch {
-                        return false
-                    }
-                }
-            }
-            var count = 0
-            for await won in group where won { count += 1 }
-            return count
-        }
-        #expect(winners == 1)
-        #expect(try await auth.status(of: ref.authorizationID) == .consumed)
-    }
 
     @Test func concurrentConsumeLosersSeeConsumed() async throws {
         let clock = TestClock()

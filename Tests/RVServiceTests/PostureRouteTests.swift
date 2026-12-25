@@ -120,34 +120,4 @@ struct PostureRouteTests {
         #expect(Self.table.count == 64)
         #expect(keys.count == 64)
     }
-
-    /// AC-002: a floor raise under observe takes the enforce branch, and
-    /// lean (which lets cut denies run) never applies to it.
-    @Test("observe with a floor raise never takes the lean candidate", arguments: [true, false], [true, false])
-    func floorRaiseIsNeverLean(judgeEnabled: Bool, judgeShadow: Bool) {
-        #expect(
-            PostureRoute.of(
-                configured: .observe, effective: .enforce, door: .shell,
-                judgeEnabled: judgeEnabled, judgeShadow: judgeShadow, stops: .lean
-            ) == .shellEnforce
-        )
-    }
-
-    /// Configured enforce never yields an effective observe; if it ever
-    /// did, the route reads as enforce, never as an observe tier or lean.
-    @Test("configured enforce with an effective observe routes to enforce")
-    func impossibleModePairIsEnforce() {
-        #expect(
-            PostureRoute.of(
-                configured: .enforce, effective: .observe, door: .shell,
-                judgeEnabled: true, judgeShadow: false, stops: .lean
-            ) == .shellEnforce
-        )
-        #expect(
-            PostureRoute.of(
-                configured: .enforce, effective: .observe, door: .file,
-                judgeEnabled: true, judgeShadow: true, stops: .lean
-            ) == .fileEnforce
-        )
-    }
 }

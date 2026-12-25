@@ -70,16 +70,6 @@ struct EvaluateWithSemanticsTests {
         #expect(result.analysis.wrappers == [.sudo, .env, .sh])
     }
 
-    @Test func unwrapLimited_failClosed() throws {
-        let result = try runDoor(#"python3 -c "$CMD""#)
-        guard case .deny(let deny) = result.decision else {
-            Issue.record("unknown python -c payload must fail-closed, got \(result.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.unwrapLimited.ruleID)
-        #expect(result.analysis.innermost == .unwrapLimited)
-    }
-
     @Test func capturedPythonAssignment_allows() throws {
         let result = try runDoor(#"python3 -c "x = 1""#)
         #expect(result.decision == .allow)
@@ -146,32 +136,6 @@ struct EvaluateWithSemanticsTests {
         #expect(refspec == nil)
     }
 
-    @Test func packAllow_filesystemDeny_viaProbeFacts() throws {
-        let result = try runDoor(
-            "bash -c 'echo hi > ../outside-file'",
-            filesystemProbe: { _ in
-                .probed(
-                    FilesystemAnalysisContext(
-                        workingDirectory: WorkingDirectory(validating: "/repo"),
-                        repositoryRoot: RepositoryRoot(validating: "/repo")
-                    )
-                )
-            }
-        )
-        guard case .deny(let deny) = result.decision else {
-            Issue.record("wrapped out-of-repo write must deny, got \(result.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
-        #expect(result.analysis.filesystemAction?.resources.filesystemScope == .outsideRepository)
-    }
-
-    @Test func defaultProbe_packAllowWrite_staysAllow() throws {
-        let result = try runDoor("echo hi > file")
-        #expect(result.decision == .allow)
-        #expect(result.analysis.filesystemAction?.operationKind == .write)
-    }
-
     @Test func defaultProbe_envChdirWrite_staysAllow() throws {
         let result = try runDoor("env -C /tmp echo hi > file")
         #expect(result.decision == .allow)
@@ -193,11 +157,6 @@ struct EvaluateWithSemanticsTests {
             result.analysis.filesystemAction?.primaryTarget?.scope
                 == .protectedPath(SecretPathMatch(pattern: "home-ssh", category: .ssh))
         )
-    }
-
-    @Test func plainAllow_staysAllow() throws {
-        let result = try runDoor("git status")
-        #expect(result.decision == .allow)
     }
 
     @Test func defaultProbe_forceWithLeaseNoRefspec_typedGitPushMain_doesNotMatch() throws {

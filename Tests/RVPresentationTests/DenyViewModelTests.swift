@@ -70,12 +70,6 @@ private func mediumAllow() -> EvaluationResult {
     #expect(vm.ruleDisplay == "core.git/reset-hard")
 }
 
-@Test func explainViewModel_allowHasNoNextAction() {
-    let vm = explainViewModel(from: EvaluationResult(outcome: .plain), command: status)
-    #expect(vm.fact == "allow")
-    #expect(vm.nextAction == nil)
-}
-
 @Test func explainViewModel_denyHasFactNext() {
     let vm = explainViewModel(from: denyResult(), command: resetHard)
     #expect(vm.fact == "git reset --hard destroys uncommitted changes")

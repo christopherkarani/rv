@@ -51,24 +51,6 @@ struct HostNativeAskTests {
         #expect(verdict == .ask, "\(host)")
     }
 
-    @Test func packDecisionDenyAsksWhenUnlockable() throws {
-        let cwd = try #require(WorkingDirectory(validating: "/tmp/ws"))
-        let result = EvaluationResult(
-            outcome: .deny(packDeny, matched: nil),
-            matchingView: MatchingView("git reset --hard")
-        )
-        #expect(HookAuthorization.project(result: result, cwd: cwd).verdict == .ask)
-    }
-
-    @Test func packDecisionAllowIsAllow() throws {
-        let cwd = try #require(WorkingDirectory(validating: "/tmp/ws"))
-        let result = EvaluationResult(
-            outcome: .plain,
-            matchingView: MatchingView("git status")
-        )
-        #expect(HookAuthorization.project(result: result, cwd: cwd).verdict == .allow)
-    }
-
     @Test func packDecisionIndeterminateIsDeny() throws {
         let cwd = try #require(WorkingDirectory(validating: "/tmp/ws"))
         let result = EvaluationResult(

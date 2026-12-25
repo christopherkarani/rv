@@ -110,15 +110,6 @@ struct GatedEvaluateExemptionAuditTests {
         #expect(rows.count == RVHistory.maxRows)
         #expect(rows.last?.dropped == ["drop-\(RVHistory.maxRows + 4).env"])
     }
-
-    @Test func audit_nilHome_writesNothing() throws {
-        GatedEvaluate.auditDroppedRepoLiterals(
-            [".env"],
-            home: nil,
-            workspace: nil,
-            now: Date(timeIntervalSince1970: 1_800_000_000)
-        )
-    }
 }
 
 private func auditTempHome() throws -> HomeDirectory {

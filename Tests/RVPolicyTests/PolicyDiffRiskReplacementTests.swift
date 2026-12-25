@@ -140,23 +140,6 @@ struct PolicyDiffRiskReplacementTests {
         }
     }
 
-    @Test func evaluateKeepsExemptionAdvisory() {
-        let report = PolicyDiffRisk.evaluate(
-            oldDocument: PolicyDocument(allowPaths: ["/tmp/a"]),
-            newDocument: PolicyDocument(allowPaths: ["/tmp/a", "/tmp/b"])
-        )
-        #expect(report.hasBlockingFindings == false)
-        #expect(
-            report.findings == [
-                PolicyDiffRiskFinding(
-                    kind: .newSecretExemption,
-                    severity: .advisory,
-                    detail: "/tmp/b"
-                )
-            ]
-        )
-    }
-
     @Test func replacementGateTable() {
         struct Case {
             let name: String

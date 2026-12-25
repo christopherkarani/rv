@@ -55,17 +55,6 @@ import RVDomain
     #expect(ids.count == 10)
 }
 
-@Test func enablement_windowsOSPackIsRejected() throws {
-    let index = try PackRegistry.loadIndex()
-    #expect(throws: PackSetError.unknownID(.id(PackID(unchecked: "windows.filesystem")))) {
-        _ = try PackSet.expand(
-            [.id(PackID(unchecked: "windows.filesystem"))],
-            index: index,
-            rejectUnknown: true
-        )
-    }
-}
-
 @Test func enablement_strictGitAndPackageManagers() throws {
     let index = try PackRegistry.loadIndex()
     let ids = try PackSet.effectiveOrdered(

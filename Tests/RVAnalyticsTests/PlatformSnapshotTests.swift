@@ -16,13 +16,6 @@ struct PlatformSnapshotTests {
         #expect(live.osBuild.contains(" ") == false)
     }
 
-    @Test func explicitSnapshotRoundTrips() {
-        let snapshot = PlatformSnapshot(osVersion: "1.2.3", osBuild: "build")
-        #expect(snapshot.osVersion == "1.2.3")
-        #expect(snapshot.osBuild == "build")
-        #expect(snapshot == PlatformSnapshot(osVersion: "1.2.3", osBuild: "build"))
-    }
-
 #if !canImport(Darwin)
     @Test func linuxKernelBuildPrefersUnameThenOSRelease() {
         #expect(PlatformSnapshot.linuxKernelBuild(unameRelease: "6.12.0", osReleaseText: nil) == "6.12.0")

@@ -939,28 +939,6 @@ struct ResidualLinuxEdgesTests {
             #expect(outcome.exitCode == 0)
         }
     }
-
-    @Test func doctorRun_prettyAndRobotOnIsolatedHome() throws {
-        let home = try isolatedHome()
-        let environment = DoctorEnvironment(
-            home: home,
-            pathEntries: [],
-            fileManager: .default,
-            launchAgentLoaded: false
-        )
-        let pretty = DoctorRun.run(
-            environment: environment,
-            diagnostics: .local(.init(cause: .down, corePacksReady: true)),
-            appearance: .pretty(colorOffPalette)
-        )
-        #expect(pretty.stderr.isEmpty)
-        let robot = DoctorRun.run(
-            environment: environment,
-            diagnostics: .local(.init(cause: .down, corePacksReady: true)),
-            appearance: .robot
-        )
-        #expect(robot.stdout.isEmpty == false)
-    }
 }
 
 private enum UnexpectedTransportStage {

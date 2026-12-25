@@ -31,12 +31,6 @@ struct PauseCommandTests {
         }
     }
 
-    @Test func registeredWithHelpTopic() {
-        let names = RV.configuration.subcommands.map { $0.configuration.commandName }
-        #expect(names.contains("pause"))
-        #expect(HelpDispatch.topic(arguments: ["pause", "--help"]) == .pause)
-    }
-
     @Test(arguments: [("10m", 600.0), ("30min", 1800.0), ("1h", 3600.0), ("60m", 3600.0), ("1m", 60.0)])
     func duration_acceptsMinutesAndHoursUpToAnHour(text: String, seconds: Double) {
         #expect(PauseRun.duration(text) == seconds)

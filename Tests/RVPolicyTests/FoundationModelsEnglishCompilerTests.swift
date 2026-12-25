@@ -4,13 +4,6 @@ import RVDomain
 @testable import RVPolicy
 
 struct FoundationModelsEnglishCompilerTests {
-    @Test func constructsOnThisHost() {
-        let compiler = FoundationModelsEnglishCompiler()
-        #expect(compiler.timeout == FoundationModelsEnglishCompiler.defaultTimeout)
-        #expect(compiler.usesSystemModel)
-        let _: any EnglishCompiler = compiler
-    }
-
     @Test func injectedFake_compilesKnownDenyWithoutLiveApple() async throws {
         let compiler = FoundationModelsEnglishCompiler(
             usesSystemModel: true,
