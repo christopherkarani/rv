@@ -66,6 +66,19 @@ struct WorkspaceClientQueueTests {
         #expect(last.sequence == 2)
     }
 
+    /// Once the host says it is closing, a runtime's exit is that close at
+    /// work and is not reported as the runtime's own end.
+    @Test func exitDuringACloseIsNotReported() throws {
+        let board = EventBoard()
+        let runtime = UUID()
+        #expect(board.deliver(WorkspaceControlResponseFrame(ok: true, payload: .workspaceClosed(.init(phase: "closing")))))
+        #expect(board.deliver(WorkspaceControlResponseFrame(
+            ok: true, payload: .runtimeExited(.init(runtime: runtime, running: false, exitStatus: 137)))))
+        #expect(try board.next(timeout: 0).get() == nil)
+        #expect(WorkspaceClient.streamEnd(.closed) == .workspaceClosed)
+        #expect(WorkspaceClient.streamEnd(.failed) == .disconnected)
+    }
+
     @Test func overflowIsAttributedToItsRuntimeAndDoesNotDropAnotherStream() throws {
         let board = EventBoard()
         let flooding = UUID()

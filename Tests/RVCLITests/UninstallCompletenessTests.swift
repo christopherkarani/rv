@@ -8,7 +8,9 @@ import Testing
 import RVAnalytics
 import RVDomain
 import RVIsolation
+import RVMCP
 import RVPolicy
+import RVPresentation
 import RVTheme
 import Synchronization
 @testable import RVCLI
@@ -135,6 +137,153 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             #expect(exists(layout.modelsDirectory) == false)
             #expect(exists(layout.configDirectory) == false)
             #expect(outcome.stderr.contains("Kept judge weights") == false)
+        }
+    }
+
+    /// `--json` gives adopted MCP servers back like the plain uninstall:
+    /// an app left pointing at a removed rv has no servers at all.
+    @Test(arguments: [false, true])
+    func jsonUninstallGivesMCPServersBack(purge: Bool) throws {
+        try withTempHome { home, layout, launchctl in
+            let app = home.appendingPathComponent(".cursor/mcp.json").path
+            let gateway = #"{"command":"/x/rv","args":["mcp","serve","--server","files"]}"#
+            let original = #"{"command":"files-server","args":["--root"]}"#
+            try touch(app, #"{"mcpServers":{"files":\#(gateway)}}"#)
+            try touch(layout.configDirectory + "/" + MCPHostSetup.manifestName, """
+                {"version":1,"records":[{"host":"cursor","configPath":"\(app)","keyPath":["mcpServers"],"name":"files",
+                "original":\(original),"written":\(gateway)}]}
+                """)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600], ofItemAtPath: layout.configDirectory + "/" + MCPHostSetup.manifestName)
+            #expect(MCPHostSetup.adoptedRecords(
+                configDirectory: URL(fileURLWithPath: layout.configDirectory, isDirectory: true)).count == 1)
+            var environment = env(home: home, launchctl: launchctl)
+            environment.secretKeychain = RecordingSecretStore().writer
+            let outcome = SetupRun.uninstall(environment, purge: purge, appearance: .robot)
+            #expect(outcome.exitCode == 0, "\(outcome.stderr)")
+            let after = try String(contentsOfFile: app, encoding: .utf8)
+            #expect(after.contains("files-server") && after.contains("/x/rv") == false, "\(after)")
+            if purge { #expect(exists(layout.configDirectory) == false) }
+        }
+    }
+
+    /// Nothing goes while a project folder can't go home; an unknown one is
+    /// named and waits on nothing.
+    @Test func jsonUninstallStopsOnAParkedFolderThatCannotGoHome() throws {
+        try withTempHome { home, layout, launchctl in
+            try touch(layout.localRv)
+            var environment = env(home: home, launchctl: launchctl)
+            let folder = home.path + "/app.rv-saved-1"
+            environment.parked = { [UninstallParked(folder: folder, kind: .stuck(original: home.path + "/app"))] }
+            let stuck = SetupRun.uninstall(environment, appearance: .robot)
+            #expect(stuck.exitCode == ExitStatus.stopped.rawValue)
+            #expect(stuck.stderr.contains("Nothing was removed: ~/app.rv-saved-1"), "\(stuck.stderr)")
+            #expect(exists(layout.localRv))
+            environment.parked = { [UninstallParked(folder: folder, kind: .unknown)] }
+            let unknown = SetupRun.uninstall(environment, appearance: .robot)
+            #expect(unknown.exitCode == 0)
+            #expect(unknown.stderr.contains("Left ~/app.rv-saved-1 where it is"))
+            #expect(exists(layout.localRv) == false)
+        }
+    }
+
+    /// The second look counts under `--json` too, and what a reinstall reads
+    /// back is written.
+    @Test func jsonUninstallLooksAgainAndLeavesTheNote() throws {
+        try withTempHome { home, layout, launchctl in
+            try touch(layout.configDirectory + "/audit.jsonl", "{}\n")
+            try touch(layout.localRv)
+            var environment = env(home: home, launchctl: launchctl)
+            environment.rvdStillRunning = { true }
+            let outcome = SetupRun.uninstall(environment, appearance: .robot)
+            #expect(outcome.exitCode == EX_UNAVAILABLE)
+            #expect(outcome.stderr.contains("Looked again: rvd still here"), "\(outcome.stderr)")
+            #expect(outcome.stdout != uninstallRobotCompleteLine + "\n")
+            #expect(LeftNote.read(configDirectory: layout.configDirectory) != nil)
+        }
+    }
+
+    /// An uninstall for another HOME stops no service, so the login home's
+    /// running rvd is not a leftover of it.
+    @Test func uninstallForAnotherHomeIgnoresTheLoginHomesRvd() throws {
+        try withTempHome { home, layout, launchctl in
+            try touch(layout.localRv)
+            var environment = env(home: home, launchctl: launchctl)
+            environment.touchLaunchd = false
+            environment.touchSystemd = false
+            environment.rvdStillRunning = { true }
+            let outcome = SetupRun.uninstall(environment, appearance: .robot)
+            #expect(outcome.exitCode == 0, "\(outcome.stderr)")
+            #expect(outcome.stderr.contains("still here") == false, "\(outcome.stderr)")
+        }
+    }
+
+    /// rv never deletes itself while a hook that calls it is still in place:
+    /// every tool call of that agent would fail.
+    @Test(.enabled(if: geteuid() != 0, "root writes through a read-only folder"))
+    func aHookThatCannotBeRemovedKeepsRv() throws {
+        try withTempHome { home, layout, launchctl in
+            try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
+            _ = SetupRun.setup(env(home: home, launchctl: launchctl), appearance: .robot)
+            try #require(exists(layout.grokHook))
+            try touch(layout.localRv)
+            let folder = (layout.grokHook as NSString).deletingLastPathComponent
+            #expect(chmod(folder, 0o500) == 0)
+            defer { chmod(folder, 0o700) }
+            for appearance in [CLIAppearance.robot, .pretty(colorOffPalette)] {
+                let outcome = SetupRun.uninstall(env(home: home, launchctl: launchctl), appearance: appearance)
+                #expect(outcome.exitCode == EX_CANTCREAT)
+                #expect(outcome.stderr.contains(layout.grokHook), "\(outcome.stderr)")
+                #expect(exists(layout.localRv))
+            }
+        }
+    }
+
+    /// `rv secrets hook install` writes into a repository; uninstall takes
+    /// only its block back, and a hook deleted meanwhile is no trouble.
+    @Test(arguments: [false, true])
+    func uninstallTakesTheCommitCheckBackOut(pretty: Bool) throws {
+        try withTempHome { home, layout, launchctl in
+            let trees = ["one", "two", "gone"].map { home.appendingPathComponent($0, isDirectory: true) }
+            for tree in trees {
+                try FileManager.default.createDirectory(at: tree, withIntermediateDirectories: true)
+                let git = Process()
+                git.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+                git.arguments = ["git", "init", "-q", tree.path]
+                try git.run()
+                git.waitUntilExit()
+                try #require(git.terminationStatus == 0)
+            }
+            let own = trees[1].appendingPathComponent(".git/hooks/pre-commit").path
+            try touch(own, "#!/bin/sh\nmake lint\n")
+            for tree in trees {
+                _ = try SecretsHookInstall.install(
+                    workTree: tree, rvPath: layout.localRv, configDirectory: layout.configDirectory).get()
+            }
+            try FileManager.default.removeItem(at: trees[2])
+            #expect(InstallRecord.read(configDirectory: layout.configDirectory).entries.count == 3)
+            let outcome = SetupRun.uninstall(
+                env(home: home, launchctl: launchctl), appearance: pretty ? .pretty(colorOffPalette) : .robot)
+            #expect(outcome.exitCode == 0, "\(outcome.stderr)")
+            #expect(exists(trees[0].appendingPathComponent(".git/hooks/pre-commit").path) == false)
+            #expect(try String(contentsOfFile: own, encoding: .utf8) == "#!/bin/sh\nmake lint\n")
+            #expect(InstallRecord.read(configDirectory: layout.configDirectory).entries.isEmpty)
+        }
+    }
+
+    /// Taking the block out by hand forgets it.
+    @Test func removingTheCommitCheckForgetsIt() throws {
+        try withTempHome { home, layout, _ in
+            let git = Process()
+            git.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            git.arguments = ["git", "init", "-q", home.path]
+            try git.run()
+            git.waitUntilExit()
+            _ = try SecretsHookInstall.install(
+                workTree: home, rvPath: layout.localRv, configDirectory: layout.configDirectory).get()
+            #expect(InstallRecord.read(configDirectory: layout.configDirectory).entries.map(\.kind) == ["git-hook"])
+            _ = try SecretsHookUninstall.uninstall(workTree: home, configDirectory: layout.configDirectory).get()
+            #expect(InstallRecord.read(configDirectory: layout.configDirectory).entries.isEmpty)
         }
     }
 

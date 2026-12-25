@@ -36,6 +36,8 @@ struct AnsiCQuotesTests {
             "cat <<E\n$'x'\nE",
             "echo `echo $'x'`",
             #"echo "$(echo $'x')""#,
+            // `$$` is the pid; the quote after it has no escapes.
+            #"echo $$'\'; cd ../other; echo '\'"#,
         ]
     )
     func staysAsWritten(raw: String) {

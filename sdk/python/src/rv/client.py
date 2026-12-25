@@ -101,10 +101,7 @@ class Client:
                 raise _skew_error(ack)
             product = _probe_product()
             if product is None:
-                raise RuntimeNotFound(
-                    f"rvd not found on PATH; cannot verify minimum RV {versions.MIN_PRODUCT}",
-                    remediation="install RV: curl -fsSL https://rykanv.com/install | sh",
-                )
+                raise _unverified_product()
             versions.check_product_floor(product)
         except BaseException:
             self._service_semver = None
@@ -320,6 +317,24 @@ def _find_rvd(explicit: str | None = None) -> str | None:
     if override:
         return override
     return shutil.which("rvd")
+
+
+def _unverified_product() -> RuntimeNotFound:
+    """Why the product floor could not be checked: no ``rvd``, or one that
+    does not tell its version."""
+    floor = f"cannot verify minimum RV {versions.MIN_PRODUCT}"
+    binary = _find_rvd()
+    if binary is None:
+        return RuntimeNotFound(
+            f"rvd not found on PATH; {floor}",
+            remediation="install RV: curl -fsSL https://rykanv.com/install | sh",
+        )
+    named = " (from RV_RVD)" if os.environ.get("RV_RVD") else ""
+    return RuntimeNotFound(
+        f"{binary}{named} did not report a version; {floor}",
+        path=binary,
+        remediation=f"check that this prints a version: {binary} --version",
+    )
 
 
 def _probe_product(rvd: str | None = None) -> str | None:

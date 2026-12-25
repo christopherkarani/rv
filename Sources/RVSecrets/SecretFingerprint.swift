@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVFileStore
 
 /// Correlates secret use without storing the value: the first 16 hex digits
 /// of HMAC-SHA256 under a per-install key (`~/.config/rv/audit.key`, 0600).
@@ -29,28 +30,36 @@ public struct SecretFingerprinter: Sendable {
     }
 
     /// A per-install key in `configDirectory/fileName` (32 random bytes,
-    /// 0600, owned by this user), created if absent.
+    /// 0600, owned by this user), created if absent. The file appears whole or
+    /// not at all, and one an earlier rv left unfinished (a full disk) is made
+    /// again. Creators take turns, so they all return the same key.
     package static func installKey(configDirectory: URL, fileName: String) -> [UInt8]? {
         let url = configDirectory.appendingPathComponent(fileName, isDirectory: false)
         if let key = readKey(url) { return key }
         try? FileManager.default.createDirectory(
             at: configDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        var key = [UInt8](repeating: 0, count: 32)
-        var generator = SystemRandomNumberGenerator()
-        for index in key.indices { key[index] = generator.next() }
-        let fd = open(url.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        if fd < 0 {
-            // Lost a creation race: use the winner's key.
-            return readKey(url)
+        let lock = configDirectory.appendingPathComponent(fileName + ".lock", isDirectory: false)
+        return try? ExclusiveFileLock.withLock(at: lock) { () -> [UInt8]? in
+            if let key = readKey(url) { return key }
+            guard isAbsentOrUnfinished(url) else { return nil }
+            var key = [UInt8](repeating: 0, count: 32)
+            var generator = SystemRandomNumberGenerator()
+            for index in key.indices { key[index] = generator.next() }
+            return OwnerOnlyFile.replace(Data(key), at: url) == .notReplaced ? nil : key
         }
-        defer { close(fd) }
-        let written = key.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
-        guard written == key.count, fsync(fd) == 0 else { return nil }
-        return key
+    }
+
+    /// Nothing there, or this user's own file with less than a whole key in
+    /// it. Anything else (a link, another user's file, a readable key) is left
+    /// alone and refused.
+    private static func isAbsentOrUnfinished(_ url: URL) -> Bool {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return errno == ENOENT }
+        return (info.st_mode & S_IFMT) == S_IFREG && info.st_uid == getuid() && info.st_size < 32
     }
 
     private static func readKey(_ url: URL) -> [UInt8]? {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var info = stat()

@@ -334,7 +334,7 @@ detail_later() {
 # step it waits for the step's own line.
 warn() {
   dirty=1
-  warned="$lead$e_amber◐$e_reset $1
+  warned="$lead${e_amber}◐$e_reset $1
 "
   shift
   for warn_detail in "$@"; do
@@ -511,7 +511,15 @@ tmp_span=""
 tmp_isolation=""
 tmp_custodian=""
 tmp_local=""
+tmp_claim=""
+tmp_judge=""
+tmp_helper=""
+tmp_app=""
 tmp_models=""
+# The curl running in the background, or nothing.
+cpid=""
+# Set while an upgrade is between its first and its last file.
+swapping=""
 
 # Download progress: bytes so far and expected, shown after the spinner.
 progress_total=0
@@ -527,19 +535,48 @@ cleanup() {
   [ -n "${tmp_isolation:-}" ] && rm -f "$tmp_isolation"
   [ -n "${tmp_custodian:-}" ] && rm -f "$tmp_custodian"
   [ -n "${tmp_local:-}" ] && rm -f "$tmp_local"
+  [ -n "${tmp_claim:-}" ] && rm -f "$tmp_claim"
+  [ -n "${tmp_judge:-}" ] && rm -f "$tmp_judge"
+  [ -n "${tmp_helper:-}" ] && rm -f "$tmp_helper"
+  [ -n "${tmp_app:-}" ] && rm -rf "$tmp_app"
   [ -n "${tmp_models:-}" ] && rm -rf "$tmp_models"
   [ -n "${tmp_fetch:-}" ] && rm -rf "$tmp_fetch"
   :
 }
 
+# Stops process $1, then everything it started. Background jobs of a script
+# ignore Ctrl-C, so an installer that ends has to stop its own.
+stop_tree() {
+  tree_children="$(ps -A -o pid= -o ppid= 2>/dev/null | awk -v p="$1" '$2 == p { print $1 }')" || tree_children=""
+  kill "$1" 2>/dev/null || :
+  for tree_child in $tree_children; do
+    stop_tree "$tree_child"
+  done
+}
+
 on_exit() {
   spin_stop || :
+  [ -z "$cpid" ] || stop_tree "$cpid" || :
   if [ -n "${box_pid:-}" ]; then
-    kill "$box_pid" 2>/dev/null || :
+    stop_tree "$box_pid" || :
+    for box_part in $box_parts; do
+      rm -f "$bin/.$box_part.installing" || :
+    done
   fi
   [ -z "${box_state:-}" ] || rm -rf "$box_state" || :
   [ -z "$spin_note" ] || rm -f "$spin_note" || :
   cleanup || :
+  # An upgrade that stopped halfway (a full disk, Ctrl-C) must not leave the
+  # new hook talking to the old rvd.
+  if [ -n "$swapping" ]; then
+    swapping=""
+    if restore_previous; then
+      fail "The upgrade stopped halfway. rv $old_version is back in place."
+    else
+      fail "The upgrade stopped halfway and rv $old_version couldn't be put back"
+      hint "" "run the install line again"
+    fi
+  fi
 }
 trap on_exit EXIT
 trap 'exit 130' INT
@@ -591,7 +628,7 @@ progress_bar() {
   bar_off=""
   bar_cell=0
   while [ "$bar_cell" -lt 12 ]; do
-    if [ "$bar_cell" -lt "$bar_filled" ]; then bar_on="$bar_on▇"; else bar_off="$bar_off░"; fi
+    if [ "$bar_cell" -lt "$bar_filled" ]; then bar_on="${bar_on}▇"; else bar_off="${bar_off}░"; fi
     bar_cell=$((bar_cell + 1))
   done
   printf '%s%s%s%s%s  %s of %s MB%s' "$o_blue" "$bar_on" "$o_grey" "$bar_off" "" "$(megabytes "$1")" "$(megabytes "$2")" "$o_reset"
@@ -599,6 +636,7 @@ progress_bar() {
 
 # ✕ for a download that stopped: nothing on this machine changed yet.
 refuse_download() {
+  cpid=""
   if [ "$progress_total" -gt 0 ]; then
     stopped="Download stopped at $(megabytes "$progress_have") of $(megabytes "$progress_total") MB"
   else
@@ -637,6 +675,19 @@ refuse_unchecked() {
   refuse "$(release_label) can't be checked. Nothing was installed." "$@"
 }
 
+# 0 when SHA256SUMS lists release file $1.
+release_lists() {
+  [ -n "$sums_file" ] || return 1
+  awk -v n="$1" '$2 == n || $2 == "*" n { found = 1 } END { exit !found }' "$sums_file"
+}
+
+# 0 when this release has the optional file $1, whose size probe said $2. A
+# probe can fail on its own, so size 0 means "not in this release" only when
+# SHA256SUMS doesn't list the file either.
+release_has() {
+  [ "$2" -gt 0 ] || release_lists "$1"
+}
+
 # Download one release asset. Updates the progress from real bytes while
 # curl runs. $4 is the local filename when the asset name carries a target
 # suffix.
@@ -670,6 +721,7 @@ download_release_asset() {
   if ! wait "$cpid"; then
     refuse_download "failed to download $name from $url"
   fi
+  cpid=""
   verify_checksum "$name" "$out"
   verified_assets="$verified_assets$name $local_name
 "
@@ -791,35 +843,20 @@ fetch_pack_bundles() {
   expected="$2"
   # GitHub release assets are files. A bare *_RVPacks.bundle file is not a
   # payload: staging only copies a directory. Optional tarball unpacks to
-  # $dest/rv_RVPacks.bundle so the existing [ -d ] stage works. 404 is fine.
+  # $dest/rv_RVPacks.bundle so the existing [ -d ] stage works. A release
+  # without one is fine; a download that breaks off is not.
   name="rv_RVPacks-$target.tar.gz"
-  url="$release_base/$name"
   tarball="$dest/$name"
 
-  if [ "$expected" -gt 0 ]; then
-    curl -fsSL "$url" -o "$tarball" &
-    cpid=$!
-    while kill -0 "$cpid" 2>/dev/null; do
-      got="$(bytes_of "$tarball")"
-      if [ "$got" -gt "$expected" ]; then
-        got=$expected
-      fi
-      progress_have=$((progress_base + got))
-      progress_update
-      sleep 0.05
-    done
-    if ! wait "$cpid"; then
-      rm -f "$tarball"
-      return 0
-    fi
+  if release_has "$name" "$expected"; then
+    download_release_asset "$dest" "$name" "$expected"
   else
-    if ! curl -fsSL "$url" -o "$tarball" 2>/dev/null; then
+    if ! curl -fsSL "$release_base/$name" -o "$tarball" 2>/dev/null; then
       rm -f "$tarball"
       return 0
     fi
+    verify_checksum "$name" "$tarball"
   fi
-
-  verify_checksum "$name" "$tarball"
 
   # Unpack into a scratch dir, never straight over $dest: the tarball is
   # not signature-checked, and an entry named like a binary must not
@@ -837,11 +874,6 @@ fetch_pack_bundles() {
       mv "$bundle" "$dest/$promoted"
     done
     rm -rf "$unpack"
-    if [ "$expected" -gt 0 ]; then
-      progress_base=$((progress_base + expected))
-      progress_have=$progress_base
-      progress_update
-    fi
     return 0
   fi
   rm -rf "$unpack"
@@ -876,6 +908,7 @@ fetch_swift_libs() {
     if ! wait "$cpid"; then
       refuse_download "failed to download $name from $url"
     fi
+    cpid=""
   else
     if ! curl -fsSL "$url" -o "$tarball" 2>/dev/null; then
       refuse_download "failed to download $name from $url"
@@ -960,11 +993,13 @@ fetch_model_bundle() {
       sleep 0.05
     done
     if ! wait "$cpid"; then
+      cpid=""
       warn "failed to download judge weights ($rel); continuing packs-only"
       rm -rf "$tmp_models"
       tmp_models=""
       return 0
     fi
+    cpid=""
     progress_base=$((progress_base + $(bytes_of "$out")))
     progress_have=$progress_base
     progress_update
@@ -996,6 +1031,21 @@ EOF
   fi
   tmp_models=""
   detail_later "with the judge's weights, $(megabytes "$total") MB ($models_hf_repo @ $(printf '%s' "$models_hf_rev" | cut -c1-12))"
+}
+
+# The same version again with RV_INSTALL_MODELS=1: only the weights are new.
+repair_model_bundle() {
+  models_wanted || return 0
+  step_begin "Getting the judge's weights"
+  progress_base=0
+  progress_have=0
+  progress_total="$(models_bytes)"
+  fetch_model_bundle
+  if models_wanted; then
+    step_watch "Couldn't get the judge's weights"
+  else
+    step_done "Got the judge's weights"
+  fi
 }
 
 # The last physical line whose text starts with $2. A newline inside
@@ -1685,34 +1735,36 @@ download_release() {
   download_release_asset "$tmp_fetch" "rvd-$target" "$size_rvd" "rvd"
   download_release_asset "$tmp_fetch" "rv-workspace-host-$target" "$size_host" "rv-workspace-host"
   chmod 755 "$tmp_fetch/rv" "$tmp_fetch/rv-cli" "$tmp_fetch/rvd" "$tmp_fetch/rv-workspace-host"
-  if [ "$size_local" -gt 0 ]; then
+  if release_has "rv-hook-local-$target" "$size_local"; then
     download_release_asset "$tmp_fetch" "rv-hook-local-$target" "$size_local" "rv-hook-local"
     chmod 755 "$tmp_fetch/rv-hook-local"
   fi
-  if [ "$os" = "Darwin" ] && [ "$size_span" -gt 0 ]; then
+  if [ "$os" = "Darwin" ] && release_has "libswiftCompatibilitySpan.dylib" "$size_span"; then
     download_release_asset "$tmp_fetch" "libswiftCompatibilitySpan.dylib" "$size_span"
     chmod 755 "$tmp_fetch/libswiftCompatibilitySpan.dylib"
   fi
-  if [ "$os" = "Darwin" ] && [ "$box_later" = 0 ] && [ "$size_claim" -gt 0 ]; then
+  if [ "$os" = "Darwin" ] && [ "$box_later" = 0 ] && release_has "rv-pty-claim-$target" "$size_claim"; then
     download_release_asset "$tmp_fetch" "rv-pty-claim-$target" "$size_claim" "rv-pty-claim"
     chmod 755 "$tmp_fetch/rv-pty-claim"
   fi
-  if [ "$os" = "Darwin" ] && [ "$size_judge" -gt 0 ]; then
+  if [ "$os" = "Darwin" ] && release_has "rv-judge-$target" "$size_judge"; then
     download_release_asset "$tmp_fetch" "rv-judge-$target" "$size_judge" "rv-judge"
     chmod 755 "$tmp_fetch/rv-judge"
   fi
-  if [ "$os" = "Darwin" ] && [ "$box_later" = 0 ] && [ "$size_microvm" -gt 0 ] && [ "$size_relay" -gt 0 ]; then
+  if [ "$os" = "Darwin" ] && [ "$box_later" = 0 ] \
+    && release_has "rv-microvm-$target" "$size_microvm" && release_has "rv-guest-relay-$target" "$size_relay"; then
     download_release_asset "$tmp_fetch" "rv-microvm-$target" "$size_microvm" "rv-microvm"
     download_release_asset "$tmp_fetch" "rv-guest-relay-$target" "$size_relay" "rv-guest-relay"
     chmod 755 "$tmp_fetch/rv-microvm" "$tmp_fetch/rv-guest-relay"
   fi
-  if [ "$os" = "Darwin" ] && [ "$box_later" = 0 ] && [ "$size_macvm" -gt 0 ] && [ "$size_macvm_agent" -gt 0 ]; then
+  if [ "$os" = "Darwin" ] && [ "$box_later" = 0 ] \
+    && release_has "rv-macvm-$target" "$size_macvm" && release_has "rv-macvm-agent-$target" "$size_macvm_agent"; then
     download_release_asset "$tmp_fetch" "rv-macvm-$target" "$size_macvm" "rv-macvm"
     download_release_asset "$tmp_fetch" "rv-macvm-agent-$target" "$size_macvm_agent" "rv-macvm-agent"
     chmod 755 "$tmp_fetch/rv-macvm" "$tmp_fetch/rv-macvm-agent"
   fi
   # Optional: releases without a provisioned custodian bundle omit the asset.
-  if [ "$os" = "Darwin" ] && [ "$size_approvals" -gt 0 ]; then
+  if [ "$os" = "Darwin" ] && release_has "rv-approvals-darwin-arm64.zip" "$size_approvals"; then
     download_release_asset "$tmp_fetch" "rv-approvals-darwin-arm64.zip" "$size_approvals"
     ditto -x -k "$tmp_fetch/rv-approvals-darwin-arm64.zip" "$tmp_fetch"
     rm -f "$tmp_fetch/rv-approvals-darwin-arm64.zip"
@@ -1720,7 +1772,7 @@ download_release() {
   if [ "$os" = "Linux" ]; then
     download_release_asset "$tmp_fetch" "rv-isolation-exec-$target" "$size_isolation" "rv-isolation-exec"
     chmod 755 "$tmp_fetch/rv-isolation-exec"
-    if [ "$size_custodian" -gt 0 ]; then
+    if release_has "rv-mcp-custodian-$target" "$size_custodian"; then
       download_release_asset "$tmp_fetch" "rv-mcp-custodian-$target" "$size_custodian" "rv-mcp-custodian"
       chmod 755 "$tmp_fetch/rv-mcp-custodian"
     fi
@@ -1927,6 +1979,12 @@ keep_aside() {
       keep_one "$bin/$kept" "$aside/lib/$kept" || return 1
     done < "$bin/.rv-swiftlibs"
   fi
+  # A library nothing recorded that the new version writes over.
+  for lib in "$src"/*.so; do
+    kept="$(basename "$lib")"
+    [ -f "$lib" ] && [ -f "$bin/$kept" ] && [ ! -e "$aside/lib/$kept" ] || continue
+    keep_one "$bin/$kept" "$aside/lib/$kept" || return 1
+  done
   for bundle in "$bin"/*_RVPacks.bundle "$bin"/*_RVPacks.resources; do
     [ -d "$bundle" ] && [ ! -L "$bundle" ] || continue
     cp -R "$bundle" "$aside/bundles/" || return 1
@@ -1968,15 +2026,18 @@ shelve_previous() {
   return 0
 }
 
+# Whether the kept file $1 still is the file at $2 (its hard link): not
+# replaced yet, and GNU mv refuses to move a file onto itself.
+same_file() {
+  [ "$(ls -di "$1" | awk '{ print $1 }')" = "$(ls -di "$2" 2>/dev/null | awk '{ print $1 }')" ]
+}
+
 # Puts the kept files back with the install's own care: renames into place,
 # packs and helpers first, rvd last. Called in an `if`, so every step
 # checks its own status.
 restore_previous() {
   [ -d "$aside" ] || return 1
-  while read -r added; do
-    case "$added" in ''|rvd|*/*) continue ;; esac
-    rm -f "$bin/$added" || return 1
-  done < "$aside/.added"
+  # Before .added: that list can name .rv-swiftlibs itself.
   if [ -f "$bin/.rv-swiftlibs" ]; then
     while read -r lib; do
       case "$lib" in lib*.so*) ;; *) continue ;; esac
@@ -1984,13 +2045,18 @@ restore_previous() {
       [ -e "$aside/lib/$lib" ] || rm -f "$bin/$lib" || return 1
     done < "$bin/.rv-swiftlibs"
   fi
+  while read -r added; do
+    case "$added" in ''|rvd|*/*) continue ;; esac
+    rm -f "$bin/$added" || return 1
+  done < "$aside/.added"
   for lib in "$aside/lib"/*; do
     [ -e "$lib" ] || [ -L "$lib" ] || continue
-    mv -f "$lib" "$bin/$(basename "$lib")" || return 1
+    kept="$bin/$(basename "$lib")"
+    same_file "$lib" "$kept" || mv -f "$lib" "$kept" || return 1
   done
   for kept in $aside_files; do
     [ -e "$aside/$kept" ] || [ -L "$aside/$kept" ] || continue
-    mv -f "$aside/$kept" "$bin/$kept" || return 1
+    same_file "$aside/$kept" "$bin/$kept" || mv -f "$aside/$kept" "$bin/$kept" || return 1
   done
   for bundle in "$aside/bundles"/*; do
     [ -d "$bundle" ] || continue
@@ -2011,7 +2077,7 @@ restore_previous() {
   # rvd last, as in the install: the running rvd exits once its binary
   # changes, and launchd or systemd start the old one.
   if [ -e "$aside/rvd" ] || [ -L "$aside/rvd" ]; then
-    mv -f "$aside/rvd" "$bin/rvd" || return 1
+    same_file "$aside/rvd" "$bin/rvd" || mv -f "$aside/rvd" "$bin/rvd" || return 1
   fi
   rm -rf "$aside" || :
   return 0
@@ -2127,6 +2193,7 @@ install_binaries() {
 
   # Unlink dest first: BSD cp writes through an existing dest symlink. Same
   # directory rename after a successful staging is metadata-only.
+  [ "$install_kind" != "upgrade" ] || swapping=1
   rm -f "$bin/rv" "$bin/rv-cli" "$bin/rv-workspace-host"
   mv -f "$tmp_rv" "$bin/rv"
   mv -f "$tmp_cli" "$bin/rv-cli"
@@ -2165,21 +2232,25 @@ install_binaries() {
   # beside itself. rv-guest-relay is a Linux binary and carries no signature.
   if [ "$os" = "Darwin" ] && [ "$box_later" = 0 ] && [ -x "$src/rv-microvm" ] && [ -x "$src/rv-guest-relay" ]; then
     for helper in rv-microvm rv-guest-relay; do
-      rm -f "$bin/.$helper.installing"
-      cp "$src/$helper" "$bin/.$helper.installing"
-      chmod 755 "$bin/.$helper.installing"
+      tmp_helper="$bin/.$helper.installing"
+      rm -f "$tmp_helper"
+      cp "$src/$helper" "$tmp_helper"
+      chmod 755 "$tmp_helper"
       rm -f "$bin/$helper"
-      mv -f "$bin/.$helper.installing" "$bin/$helper"
+      mv -f "$tmp_helper" "$bin/$helper"
+      tmp_helper=""
     done
   fi
   # Optional pair: `rv-macvm prepare` installs rv-macvm-agent from beside itself.
   if [ "$os" = "Darwin" ] && [ "$box_later" = 0 ] && [ -x "$src/rv-macvm" ] && [ -x "$src/rv-macvm-agent" ]; then
     for helper in rv-macvm rv-macvm-agent; do
-      rm -f "$bin/.$helper.installing"
-      cp "$src/$helper" "$bin/.$helper.installing"
-      chmod 755 "$bin/.$helper.installing"
+      tmp_helper="$bin/.$helper.installing"
+      rm -f "$tmp_helper"
+      cp "$src/$helper" "$tmp_helper"
+      chmod 755 "$tmp_helper"
       rm -f "$bin/$helper"
-      mv -f "$bin/.$helper.installing" "$bin/$helper"
+      mv -f "$tmp_helper" "$bin/$helper"
+      tmp_helper=""
     done
   fi
   tmp_rv=""
@@ -2204,10 +2275,11 @@ install_binaries() {
   for lib in "$src"/*.so; do
     [ -f "$lib" ] && [ ! -L "$lib" ] || continue
     name="$(basename "$lib")"
+    # On the list first: one cut off halfway has to leave with the rest.
+    printf '%s\n' "$name" >> "$bin/.rv-swiftlibs"
     rm -f "$bin/$name"
     cp "$lib" "$bin/$name"
     chmod 755 "$bin/$name"
-    printf '%s\n' "$name" >> "$bin/.rv-swiftlibs"
   done
   if [ -f "$bin/.rv-swiftlibs" ]; then
     sort -u "$bin/.rv-swiftlibs" > "$bin/.rv-swiftlibs.installing" \
@@ -2225,6 +2297,7 @@ install_binaries() {
     cp -R "$src/RVApprovals.app" "$tmp_app"
     rm -rf "$apps_dir/RVApprovals.app"
     mv -f "$tmp_app" "$apps_dir/RVApprovals.app"
+    tmp_app=""
   fi
 
   # rvd goes last. The running rvd exits once its binary changes, and launchd
@@ -2233,6 +2306,7 @@ install_binaries() {
   rm -f "$bin/rvd"
   mv -f "$tmp_rvd" "$bin/rvd"
   tmp_rvd=""
+  swapping=""
 }
 
 # --- box parts ------------------------------------------------------------------
@@ -2289,6 +2363,16 @@ place_box_part() {
   return 1
 }
 
+# 0 when the job should download part $1, whose size is $2. A repair has set
+# the size of every part that is already there to 0.
+box_part_wanted() {
+  if [ "$install_kind" = "repair" ]; then
+    [ "$2" -gt 0 ]
+  else
+    release_has "$1-$target" "$2"
+  fi
+}
+
 # The background job. It runs in its own subshell: no spinner, no
 # terminal, and the guard's download directory is already gone.
 box_parts_job() {
@@ -2313,14 +2397,14 @@ box_parts_job() {
     fi
     part_src="$box_state/download"
     mkdir -p "$part_src"
-    if [ "$size_claim" -gt 0 ]; then
+    if box_part_wanted rv-pty-claim "$size_claim"; then
       download_release_asset "$part_src" "rv-pty-claim-$target" "$size_claim" "rv-pty-claim"
     fi
-    if [ "$size_microvm" -gt 0 ] && [ "$size_relay" -gt 0 ]; then
+    if box_part_wanted rv-microvm "$size_microvm" && box_part_wanted rv-guest-relay "$size_relay"; then
       download_release_asset "$part_src" "rv-microvm-$target" "$size_microvm" "rv-microvm"
       download_release_asset "$part_src" "rv-guest-relay-$target" "$size_relay" "rv-guest-relay"
     fi
-    if [ "$size_macvm" -gt 0 ] && [ "$size_macvm_agent" -gt 0 ]; then
+    if box_part_wanted rv-macvm "$size_macvm" && box_part_wanted rv-macvm-agent "$size_macvm_agent"; then
       download_release_asset "$part_src" "rv-macvm-$target" "$size_macvm" "rv-macvm"
       download_release_asset "$part_src" "rv-macvm-agent-$target" "$size_macvm_agent" "rv-macvm-agent"
     fi
@@ -2402,8 +2486,7 @@ repair_box_parts() {
     esac
     # The release lists it but didn't say its size: the network, not an
     # older release without the part.
-    if [ "$box_part_size" = 0 ] && [ -n "$sums_file" ] \
-      && awk -v n="$box_part-$target" '$2 == n || $2 == "*" n { found = 1 } END { exit !found }' "$sums_file"; then
+    if [ "$box_part_size" = 0 ] && release_lists "$box_part-$target"; then
       box_parts_missed
       return 0
     fi
@@ -2453,7 +2536,7 @@ path_line='export PATH="$HOME/.local/bin:$PATH"'
 
 path_added=0
 path_by_hand() {
-  say "$lead$o_amber◐$o_reset rv isn't on your PATH yet"
+  say "$lead${o_amber}◐$o_reset rv isn't on your PATH yet"
   say_detail "$1"
   say "$lead  $o_blue$path_line$o_reset"
 }
@@ -2510,7 +2593,7 @@ put_back_previous() {
   if restore_previous && RV_FROM_INSTALL=rollback "$bin/rv" "$@" > /dev/null; then
     step_done "Put $old_version back, rvd is answering"
     say ""
-    say "$o_bold◆ rv $old_version$o_reset is still guarding $machine_word. Nothing was lost."
+    say "${o_bold}◆ rv $old_version$o_reset is still guarding $machine_word. Nothing was lost."
     say "$o_grey>$o_reset What went wrong: $o_blue""rv doctor$o_reset"
     exit 75
   fi
@@ -2618,7 +2701,10 @@ fi
 dirty=0
 print_header
 
-if [ "$install_kind" = "repair" ]; then repair_box_parts; fi
+if [ "$install_kind" = "repair" ]; then
+  repair_box_parts
+  repair_model_bundle
+fi
 if [ "$install_kind" != "repair" ]; then
   if [ -z "${RV_INSTALL_BIN:-}" ]; then
     download_release

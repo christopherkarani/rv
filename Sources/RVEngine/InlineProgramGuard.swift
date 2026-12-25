@@ -51,7 +51,7 @@ func inlineProgram(_ argv: [String]) -> InlineProgram? {
         return .script(.awk, body)
     }
     if sedNames.contains(program) {
-        return .sed(sedScripts(args))
+        return .sed(sedScriptTexts(args))
     }
     if isPythonExecutable(program) {
         return args.contains(where: { isBundledFlag($0, letters: "c") }) ? .script(.plain, body) : nil
@@ -78,59 +78,17 @@ func inlineProgram(_ argv: [String]) -> InlineProgram? {
 let awkNames: Set<String> = ["awk", "gawk", "mawk", "nawk"]
 private let sedNames: Set<String> = ["sed", "gsed"]
 
-/// `-e`, `-ne`, `-lane`, `-ecode`: a single-dash word carrying one of `letters`.
+/// `-e`, `-ne`, `-0777ne`, `-ecode`: a single-dash word carrying one of `letters`.
 private func isBundledFlag(_ word: String, letters: String) -> Bool {
     guard word.hasPrefix("-"), word.hasPrefix("--") == false, word.count > 1 else { return false }
-    return word.dropFirst().prefix(while: { $0.isLetter }).contains(where: { letters.contains($0) })
+    return word.dropFirst().prefix(while: { $0.isLetter || $0.isNumber }).contains(where: { letters.contains($0) })
 }
 
-/// Script operands: `-e`/`--expression` values, else the first operand.
-private func sedScripts(_ args: [String]) -> [String] {
-    var scripts: [String] = []
-    var operands: [String] = []
-    var index = 0
-    while index < args.count {
-        let arg = args[index]
-        if arg == "-e" || arg == "--expression", index + 1 < args.count {
-            scripts.append(args[index + 1])
-            index += 2
-            continue
-        }
-        if arg.hasPrefix("--expression=") {
-            scripts.append(String(arg.dropFirst("--expression=".count)))
-        } else if arg.hasPrefix("-") == false {
-            operands.append(arg)
-        }
-        index += 1
-    }
-    if scripts.isEmpty, let first = operands.first {
-        scripts.append(first)
-    }
-    return scripts
-}
-
-/// GNU sed runs a shell for the `e` command and the `s///e` flag.
+/// GNU sed runs a shell for the `e` command and the `s///e` flag, whatever
+/// the delimiter (`s|a|b|e`). A script rv cannot read to its end may too.
 func sedExecutes(_ script: String) -> Bool {
-    let chars = Array(script)
-    for (index, char) in chars.enumerated() where char == "e" {
-        let before = index == 0 ? nil : chars[index - 1]
-        let after = index + 1 < chars.count ? chars[index + 1] : nil
-        let endsCommand = after == nil || after == " " || after == ";" || after == "}" || after == "\n"
-        guard endsCommand else { continue }
-        // `e` command: at a command position (start, after `;`/`{`/newline,
-        // or after an address such as `1`, `$`, `/re/`).
-        guard let before else { return true }
-        if before == ";" || before == "{" || before == "\n" || before == " " || before.isNumber
-            || before == "$" || before == "/" || before == "!"
-        {
-            return true
-        }
-        // `s///e` with other flags first (`s/a/b/ge`).
-        if "gpiImM0123456789".contains(before), substituteFlagRun(chars, endingAt: index) {
-            return true
-        }
-    }
-    return false
+    let effects = sedScriptEffects(script)
+    return effects.executes || effects.unparseable
 }
 
 /// AppleScript or JXA that may run a command: `do shell script` (any
@@ -152,14 +110,6 @@ func appleScriptRunsCommand(_ text: String) -> Bool {
 private let appleScriptRunMarkers = [
     "doshellscript", "doscript", "runscript", "«event", "<<event", "sysoexec", "nstask", "nsapplescript",
 ]
-
-private func substituteFlagRun(_ chars: [Character], endingAt index: Int) -> Bool {
-    var cursor = index - 1
-    while cursor >= 0, "gpiImM0123456789".contains(chars[cursor]) {
-        cursor -= 1
-    }
-    return cursor >= 0 && chars[cursor] == "/"
-}
 
 func scriptIsRisky(_ source: String, kind: ProgramKind, secrets: SecretPathCatalog) -> Bool {
     let text = removingBenignEval(source, arithmeticLiterals: kind == .plain, blockEval: kind == .shellQuoting)

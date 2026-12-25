@@ -96,6 +96,17 @@ struct EgressProposalTests {
         #expect(EgressLoadedSnapshot.parse(snapshot) == nil)
     }
 
+    @Test func aBadLoadedRowHidesOnlyItself() throws {
+        for bad in [#"{"host":"*","port":443}"#, #"{"host":"a.com"}"#, "7", "null", "[]"] {
+            let data = Data(
+                #"{"schemaVersion":1,"generation":3,"rules":[\#(bad),{"host":"api.example.com","port":443}],"approvalIDs":["a"],"updatedAt":0}"#
+                    .utf8)
+            let snapshot = try #require(EgressLoadedSnapshot.parse(data), "\(bad)")
+            #expect(snapshot.rules == [LiveNetworkRule(host: "api.example.com", port: 443)])
+            #expect(snapshot.generation == 3)
+        }
+    }
+
     @Test func requestIsHumanByDefault() throws {
         let (id, directory) = try egressWorkspace()
         let rule = LiveNetworkRule(host: "api.example.com", port: 443)!

@@ -79,7 +79,8 @@ public struct SpendTokens: Sendable, Hashable, Codable {
 
 /// `1.9M tokens`, `840K tokens`, `312 tokens`: what a person reads.
 public func spendTokensDisplay(_ count: Int64) -> String {
-    if count >= 1_000_000 {
+    // From 999,500 the thousands would round to `1000K`.
+    if count >= 999_500 {
         let tenths = (count + 50_000) / 100_000
         return "\(tenths / 10).\(tenths % 10)M tokens"
     }

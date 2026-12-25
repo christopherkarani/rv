@@ -64,6 +64,21 @@ struct PolicyDocumentTOMLErrorTests {
         #expect(found.fix == "did you mean branch?")
     }
 
+    @Test func aKeyOfAnotherPredicate_isRefused() throws {
+        let found = try #require(problem("""
+        schema_version = 1
+        [[rule]]
+        id = "typed.git:x"
+        verdict = "deny"
+        predicate = "gitClean"
+        directories = "true"
+        force = "force"
+        """))
+        #expect(found.line == 7)
+        #expect(found.problem == "force does not apply to gitClean")
+        #expect(found.fix == "remove the force line; gitClean takes flag_force, directories")
+    }
+
     @Test func missingSchemaVersion_hasNoLineButAFix() throws {
         let found = try #require(problem("""
         [[rule]]

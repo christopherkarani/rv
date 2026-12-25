@@ -4,10 +4,12 @@ import Foundation
 /// Text a person reads in a terminal before they approve. Control characters
 /// stay inside the field, so a value cannot redraw the screen or start a line.
 /// A literal backslash is doubled before a control is written as `\n` or
-/// `\uXXXX`, so the escape text is not the same field as the control.
+/// `\uXXXX`, so the escape text is not the same field as the control. Scalars
+/// that show as nothing or as a plain space (U+00A0, U+2800, a joiner) are
+/// escaped too, as in rv's own approval prompts.
 public enum MCPDisplayedText {
     public static func field(_ text: String) -> String {
-        DisplayedText.field(text)
+        DisplayedText.approvalText(text)
     }
 
     /// True when `text` holds any scalar `DisplayedText.needsEscape` flags,
@@ -25,7 +27,7 @@ public enum MCPDisplayedText {
     /// overrides and isolates, zero-width and invisible tag characters, the
     /// BOM), and the line and paragraph separators. The joiners and the soft
     /// hyphen stay (`DisplayedText.needsEscape`). A literal backslash is not
-    /// doubled, so `‮` in the source and an escaped U+202E read alike;
+    /// doubled, so `\u202e` in the source and an escaped U+202E read alike;
     /// that is display text, never matched or hashed.
     public static func description(_ text: String) -> String {
         var shown = ""

@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import RVPolicy
 import RVPresentation
+import RVService
 
 /// What rvd said about its typed-policy load, or why it said nothing.
 enum PolicyStatusObservation: Sendable, Equatable {
@@ -126,7 +127,7 @@ enum PolicyStatusRun {
             status = answered
             source = .rvd
         case .unavailable(let why):
-            status = session.loadStatus(now: Date())
+            status = session.loadStatus(organization: ManagedGate.requiredShellRules(home: session.home), now: Date())
             source = .local
             unavailable = why
         }

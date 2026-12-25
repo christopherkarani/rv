@@ -11,6 +11,8 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
+import calibrate_v3  # noqa: E402
+import convert_ft  # noqa: E402
 import laya_v3_metrics as M  # noqa: E402
 from laya_v3_common import LAYA_ROOT  # noqa: E402
 
@@ -73,6 +75,14 @@ def test_derive_thresholds_infeasible_review():
     probs = [[0.2, 0.7, 0.1]] * 10 + [[0.9, 0.05, 0.05]] * 90   # 10% argmax review
     th = M.derive_thresholds(probs, 0.005, 0.03)
     assert th["notes"] and th["review_threshold"] == th["block_threshold"]
+
+
+def test_convert_reads_the_notes_calibrate_writes():
+    rows = [{"set": "benign", "logits": {"bare": [0.2, 3.0, 0.1]}, "truncated": {}}] * 10
+    targets = {"max_benign_block": 0.005, "max_benign_block_or_review": 0.03}
+    cal = calibrate_v3.calibrate(np.array([[2.0, 0.0, 0.0]] * 4), [0, 0, 0, 1], rows, [], targets)
+    assert cal["metrics"]["main_pooled_fit"]["notes"]
+    assert convert_ft.calibration_notes(cal) == cal["metrics"]["main_pooled_fit"]["notes"]
 
 
 def test_ece():

@@ -150,6 +150,10 @@ enum UndoGitCopy {
         /// something there: a checked-out submodule, a `skip-worktree` or
         /// `intent-to-add` file.
         var leftAlone: [String] = []
+        /// Untracked things where tracked files were (a folder `a` in place
+        /// of the file `a`): git clears them away to put the file back, and
+        /// this copy holds tracked files only.
+        var inTheWay: [String] = []
     }
 
     static func keep(
@@ -190,6 +194,7 @@ enum UndoGitCopy {
         var touched = Set<String>()
         var tally = UndoTally()
         var leftAlone: [String] = []
+        var inTheWay = Set<String>()
         let rootFD = try UndoTree.openDirectory(root)
         var cursor = try UndoDirCursor(root: rootFD)
         for (number, entry) in entries.enumerated() {
@@ -217,7 +222,10 @@ enum UndoGitCopy {
             } catch {
                 // A folder that is gone: the file is gone. One that is now
                 // a link is not followed, and the entry is left as it was.
-                guard case .missing = error else { continue }
+                guard case .missing = error else {
+                    inTheWay.insert(components.dropLast().joined(separator: "/"))
+                    continue
+                }
                 if budget.isSecret(entry.path) { notes.append(UndoSkip.secret(entry.path).note); continue }
                 records.append("0 \(zeros)\t\(entry.path)"); touched.insert(entry.path)
                 continue
@@ -229,6 +237,7 @@ enum UndoGitCopy {
             }
             switch state {
             case .missing, .other:
+                if isFolder(name, in: parent) { inTheWay.insert(entry.path) }
                 records.append("0 \(zeros)\t\(entry.path)"); touched.insert(entry.path)
             case .file(let size, _, _, let executable):
                 // A second name for another file (a secret, say) would put
@@ -262,10 +271,12 @@ enum UndoGitCopy {
         tally.entries = tally.files
         tally.lines = nil
         guard records.isEmpty == false || staged.isEmpty == false else {
-            guard indexTree != headTree else { return Kept(head: head, stash: nil, leftAlone: leftAlone) }
+            guard indexTree != headTree else {
+                return Kept(head: head, stash: nil, leftAlone: leftAlone, inTheWay: inTheWay.sorted())
+            }
             return Kept(
                 head: head, stash: try commitPair(runner, head: head, index: indexTree, work: indexTree), tally: tally,
-                trees: indexTree + " " + indexTree, leftAlone: leftAlone)
+                trees: indexTree + " " + indexTree, leftAlone: leftAlone, inTheWay: inTheWay.sorted())
         }
         // The objects land in the copy's folder in the store: the same
         // floor as file copies applies.
@@ -285,11 +296,11 @@ enum UndoGitCopy {
         _ = try runner.text(["update-index", "-z", "--index-info"], input: Data(info.utf8), indexFile: tempIndex)
         let workTree = try runner.text(["write-tree"], indexFile: tempIndex)
         guard workTree != headTree || indexTree != headTree else {
-            return Kept(head: head, stash: nil, leftAlone: leftAlone)
+            return Kept(head: head, stash: nil, leftAlone: leftAlone, inTheWay: inTheWay.sorted())
         }
         return Kept(
             head: head, stash: try commitPair(runner, head: head, index: indexTree, work: workTree), tally: tally,
-            trees: indexTree + " " + workTree, leftAlone: leftAlone)
+            trees: indexTree + " " + workTree, leftAlone: leftAlone, inTheWay: inTheWay.sorted())
     }
 
     /// The commit HEAD is at. Nil before the first one.
@@ -300,8 +311,10 @@ enum UndoGitCopy {
     }
 
     /// The tracked files on the disk whose content no commit has: changed,
-    /// staged or in conflict.
-    static func uncommittedPaths(runner: UndoGit, root: String, budget: UndoBudget) throws(UndoSkip) -> [String] {
+    /// staged or in conflict. `inTheWay` is as in `Kept`.
+    static func uncommittedPaths(
+        runner: UndoGit, root: String, budget: UndoBudget
+    ) throws(UndoSkip) -> (paths: [String], inTheWay: [String]) {
         let listing = try runner.run(["ls-files", "-s", "--debug", "-z"], maxOutput: 64 * 1024 * 1024)
         guard listing.status == 0 else { throw .gitFailed("ls-files") }
         guard let entries = UndoIndexListing.parse(listing.stdout, deadline: budget.deadline) else {
@@ -316,19 +329,27 @@ enum UndoGitCopy {
         let rootFD = try UndoTree.openDirectory(root)
         var cursor = try UndoDirCursor(root: rootFD)
         var found: Set<String> = []
+        var inTheWay = Set<String>()
         for (number, entry) in entries.enumerated() where entry.isFile || entry.isLink {
             if number & 0x3F == 0, ContinuousClock.now >= budget.deadline { throw .outOfTime }
             let components = entry.path.split(separator: "/").map(String.init)
-            guard let name = components.last, components.count <= budget.maxDepth,
-                let parent = try? cursor.directory(components.dropLast(), shown: entry.path)
-            else { continue }
+            guard let name = components.last, components.count <= budget.maxDepth else { continue }
+            let parent: Int32
+            do throws(UndoSkip) {
+                parent = try cursor.directory(components.dropLast(), shown: entry.path)
+            } catch {
+                if case .missing = error { continue }
+                inTheWay.insert(components.dropLast().joined(separator: "/"))
+                continue
+            }
+            if isFolder(name, in: parent) { inTheWay.insert(entry.path) }
             let state = worktreeFile(name, in: parent)
             guard state != .missing, state != .other else { continue }
             if entry.stage != 0 || staged?.contains(entry.path) ?? true || state.mayDiffer(from: entry, indexWritten: written) {
                 found.insert(entry.path)
             }
         }
-        return found.sorted()
+        return (found.sorted(), inTheWay.sorted())
     }
 
     /// Paths whose index entry differs from HEAD's tree (added, changed or
@@ -386,6 +407,11 @@ enum UndoGitCopy {
         let to = UndoFD(output)
         try UndoTree.pump(from: from.raw, to: to.raw, shown: "index", limit: UInt64(maxIndexBytes), deadline: deadline)
         return UndoStat.mtime(info)
+    }
+
+    private static func isFolder(_ name: String, in parent: Int32) -> Bool {
+        var info = stat()
+        return fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 && info.st_mode & S_IFMT == S_IFDIR
     }
 
     private static func worktreeFile(_ name: String, in parent: Int32) -> UndoWorktreeFile {

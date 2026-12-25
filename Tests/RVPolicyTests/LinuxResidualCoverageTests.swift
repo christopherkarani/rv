@@ -1,6 +1,3 @@
-#if canImport(Glibc)
-import Glibc
-#endif
 import Foundation
 import Testing
 import RVDomain
@@ -8,16 +5,10 @@ import RVDomain
 
 struct LinuxResidualCoverageTests {
     @Test func processHome_emptyWhenHOMEUnset() {
-        let previous = getenv("HOME").map { String(cString: $0) }
-        unsetenv("HOME")
-        defer {
-            if let previous {
-                setenv("HOME", previous, 1)
-            } else {
-                unsetenv("HOME")
-            }
-        }
-        #expect(HomeDirectory.process() == nil)
+        // Given, not set: other tests of this process read HOME meanwhile.
+        #expect(HomeDirectory.process(environment: [:]) == nil)
+        #expect(HomeDirectory.process(environment: ["HOME": ""]) == nil)
+        #expect(HomeDirectory.process(environment: ["HOME": "/tmp/rv-home"])?.rawValue == "/tmp/rv-home")
     }
 
     @Test func rebaseRecovery_allowIsNotEligible() {

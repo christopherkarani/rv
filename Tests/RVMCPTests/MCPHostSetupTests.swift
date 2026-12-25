@@ -339,6 +339,28 @@ struct MCPImportTests {
         #expect(reasons["referenced"] == "rv does not expand ${GITHUB_TOKEN} in args, and a value there is shown by ps to every user; remove it from the args in cursor's config so the server reads $GITHUB_TOKEN itself, then rv mcp add")
     }
 
+    /// A credential that starts with a dash, or is glued to a short flag,
+    /// reads like another flag; the server is skipped all the same.
+    @Test func importSkipsACredentialSpelledLikeAFlag() {
+        func plan(_ args: [String]) -> MCPImportPlan {
+            MCPImport.plan(
+                entries: [entry("srv", transport: .stdio(command: "srv", args: args))],
+                configuration: MCPConfiguration(), secrets: SecretsConfiguration())
+        }
+        for args in [["--api-key", "-Ab3xYz9KqLmN4pQrStUv7wXy12Zk"], ["-aTOKEN1234567890abcdefghijkl"]] {
+            let planned = plan(args)
+            #expect(planned.servers.isEmpty, "\(args)")
+            #expect(planned.secrets.isEmpty)
+            #expect(planned.skipped.map(\.reason) == [MCPImport.literalArgumentSkip(host: .cursor)])
+        }
+        for args in [
+            ["-y", "@scope/notes-mcp@1.2.3"], ["--port", "8080", "-v"], ["--transport=stdio", "--read-only"], ["-m", "notes_mcp"],
+            ["--allow-long-running-operations-everywhere"],
+        ] {
+            #expect(plan(args).servers.first?.args == args)
+        }
+    }
+
     /// E3: only a bare launcher name, or one in a system bin directory, opens
     /// its registry; a lookalike file anywhere else gets no network.
     @Test func onlyARealLauncherGetsItsRegistry() {

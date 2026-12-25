@@ -189,11 +189,11 @@ struct ConnectTests {
     }
 
     private func steps(
-        stored: Result<Void, CommandFailure> = .success(()), sent: Result<String, CommandFailure> = .success("ok"),
+        stored: Result<Void, CommandFailure> = .success(()), sent: Result<String, CommandFailure> = .success("ok"), recorded: Bool = true,
         schedule: Result<ConnectFlow.Schedule, CommandFailure> = .success(.installed)
     ) -> ConnectFlow.Steps {
         ConnectFlow.Steps(
-            storeToken: { _ in stored }, record: { _ in true }, forwardOnce: { _ in sent }, schedule: { _ in schedule },
+            storeToken: { _ in stored }, record: { _ in recorded }, forwardOnce: { _ in sent }, schedule: { _ in schedule },
             now: { Date(timeIntervalSince1970: 0) })
     }
 
@@ -222,6 +222,12 @@ struct ConnectTests {
             steps: steps(sent: .failure("sent 0 events, then HTTP 401; the cursor is kept, rerun to retry")))
         #expect(failedSend.failed == false)
         #expect(failedSend.text.contains("  ✕ first send failed: sent 0 events, then HTTP 401"))
+
+        let notRecorded = ConnectFlow.complete(
+            grant: grant, console: console, plan: plan(home: fixture.directory), secrets: fixture.environment(),
+            steps: steps(recorded: false))
+        #expect(notRecorded.failed)
+        #expect(notRecorded.text.contains("  ✕ could not save which console this is"))
 
         let notKept = ConnectFlow.complete(
             grant: grant, console: console, plan: plan(home: fixture.directory), secrets: fixture.environment(),

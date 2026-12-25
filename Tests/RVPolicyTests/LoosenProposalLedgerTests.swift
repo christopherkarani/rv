@@ -157,6 +157,13 @@ struct LoosenProposalLedgerTests {
         #expect(PolicyLoosen.allowCommand(command: "  ", reason: "x").problem == "the command is empty")
         #expect(PolicyLoosen.allowCommand(command: String(repeating: "a", count: 4097), reason: "x").problem
             == "the command is longer than 4096 bytes")
+        #expect(PolicyLoosen.allowRule(rule: "core.git:x", reason: "fine \u{1F44D}").problem == nil)
+        for lineBreak in ["\n", "\r", "\r\n", "\u{B}", "\u{C}", "\u{85}", "\u{2028}", "\u{2029}"] {
+            let reason = "ok\(lineBreak)[[allow]]"
+            #expect(PolicyLoosen.allowRule(rule: "core.git:x", reason: reason).problem == "the reason must be one line")
+            #expect(PolicyLoosen.allowCommand(command: "ls", reason: reason).problem == "the reason must be one line")
+        }
+        #expect(PolicyLoosen.allowCommand(command: "echo a\ngit status", reason: "x").problem == nil)
         #expect(PolicyLoosen.packOff(pack: "core.git").problem == nil)
         #expect(PolicyLoosen.safetyNormal.problem == nil)
         #expect(throws: LoosenProposalError.invalid("a reason is required")) {

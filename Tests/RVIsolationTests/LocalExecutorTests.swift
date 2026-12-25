@@ -665,7 +665,7 @@ private func expectApplyFailed(
     case .applyFailed(let apply) where apply == expected:
         break
     case .cancelled:
-        Issue.record("expected applyFailed(backendUnavailable), got cancelled", sourceLocation: sourceLocation)
+        Issue.record("expected applyFailed(\(expected)), got cancelled", sourceLocation: sourceLocation)
     case .unexpected(let detail):
         Issue.record("expected applyFailed(\(expected)), got unexpected \(detail)", sourceLocation: sourceLocation)
     case .alreadyExecuted(let fingerprint):
@@ -677,55 +677,6 @@ private func expectApplyFailed(
         recordUnexpectedApplyError(
             apply,
             expected: "applyFailed(\(expected))",
-            sourceLocation: sourceLocation
-        )
-    }
-}
-
-private func recordUnexpectedApplyError(
-    _ error: IsolationApplyError,
-    expected: String,
-    sourceLocation: SourceLocation = #_sourceLocation
-) {
-    switch error {
-    case .commandContainsNUL:
-        Issue.record("expected \(expected), got commandContainsNUL", sourceLocation: sourceLocation)
-    case .backendUnavailable:
-        Issue.record("expected \(expected), got backendUnavailable", sourceLocation: sourceLocation)
-    case .backendMismatch:
-        Issue.record("expected \(expected), got backendMismatch", sourceLocation: sourceLocation)
-    case .workspaceMustBeAbsolute:
-        Issue.record("expected \(expected), got workspaceMustBeAbsolute", sourceLocation: sourceLocation)
-    case .workspaceDoesNotExist:
-        Issue.record("expected \(expected), got workspaceDoesNotExist", sourceLocation: sourceLocation)
-    case .workspacePathUnresolvable:
-        Issue.record(
-            "expected \(expected), got workspacePathUnresolvable",
-            sourceLocation: sourceLocation
-        )
-    case .workspacePathUnsafe:
-        Issue.record("expected \(expected), got workspacePathUnsafe", sourceLocation: sourceLocation)
-    case .workspaceContainsInodeAlias:
-        Issue.record("expected \(expected), got workspaceContainsInodeAlias", sourceLocation: sourceLocation)
-    case .workspaceInodeBoundaryFailed:
-        Issue.record("expected \(expected), got workspaceInodeBoundaryFailed", sourceLocation: sourceLocation)
-    case .containedGuaranteesUnsupported:
-        Issue.record(
-            "expected \(expected), got containedGuaranteesUnsupported",
-            sourceLocation: sourceLocation
-        )
-    case .profileNotApplicable:
-        Issue.record("expected \(expected), got profileNotApplicable", sourceLocation: sourceLocation)
-    case .resourceStagingFailed(let detail):
-        Issue.record(
-            "expected \(expected), got resourceStagingFailed(\(detail))",
-            sourceLocation: sourceLocation
-        )
-    case .processSpawnFailed:
-        Issue.record("expected \(expected), got processSpawnFailed", sourceLocation: sourceLocation)
-    case .commandExecutableMustBeAbsolute, .sessionRecordFailed, .seatbeltNotEstablished, .lifetimeBoundaryFailed, .cancelled, .workspaceUnresolved:
-        Issue.record(
-            "expected \(expected), got commandExecutableMustBeAbsolute",
             sourceLocation: sourceLocation
         )
     }

@@ -440,14 +440,7 @@ public struct TermState: Equatable, Sendable {
             startAgent(agent)
             return true
         }
-        if changes != nil { return pressOnChanges(input) }
-        if rewind != nil { return pressOnRewind(input) }
-        if openRun != nil { return pressOnRun(input, width: width) }
-        if let closing = confirmingClose {
-            confirmingClose = nil
-            if input == .enter, let run = runs.first(where: { $0.id == closing }) { close(run) }
-            return true
-        }
+        // A sheet lies over the run page too, so it takes the key first.
         if sheet != nil {
             switch input {
             case .navigation(.escape), .navigation(.space), .enter, .quit, .keys:
@@ -455,6 +448,14 @@ public struct TermState: Equatable, Sendable {
             default:
                 break
             }
+            return true
+        }
+        if changes != nil { return pressOnChanges(input) }
+        if rewind != nil { return pressOnRewind(input) }
+        if openRun != nil { return pressOnRun(input, width: width) }
+        if let closing = confirmingClose {
+            confirmingClose = nil
+            if input == .enter, let run = runs.first(where: { $0.id == closing }) { close(run) }
             return true
         }
         let view = navigation.current

@@ -185,6 +185,25 @@ struct LoginCodexChatGPTTests {
         #expect(throws: Never.self) { _ = try RV.parseAsRoot(["login", "connect", "codex", "--device-code"]) }
     }
 
+    @Test func logoutFailsWhileTheTokenIsStillThere_andCanBeRunAgain() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let account = CodexChatGPTLogin.accountFile(configDirectory: fixture.directory)
+        try FileManager.default.createDirectory(at: account.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: account)
+        var environment = fixture.environment()
+        environment.keychain.delete = { _, _ in false }
+        for _ in 0..<2 {
+            guard case .failure(let failure) = LoginCodexChatGPT.logout(environment: environment) else {
+                Issue.record("a token still there is not disconnected")
+                return
+            }
+            #expect(failure.message.hasPrefix("could not delete the ChatGPT sign-in"))
+        }
+        #expect(try LoginCodexChatGPT.logout(environment: fixture.environment()).get() == "Disconnected Codex (ChatGPT sign-in).\n")
+        #expect(FileManager.default.fileExists(atPath: account.path) == false)
+    }
+
     @Test func theSignInRunsInRvsFolderAndKeepsOnlyWhatRvNeeds() throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }

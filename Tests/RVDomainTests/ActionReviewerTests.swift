@@ -59,6 +59,17 @@ struct ActionReviewerTests {
         )
     }
 
+    @Test(arguments: [
+        (#"tool login "ghp_0123456789abcdef""#, "tool login [redacted]"),
+        ("X='sk-live0123456789' run", "X=[redacted] run"),
+        (#"curl -d '{"key":"AKIA0123456789"}'"#, "curl -d [redacted]"),
+        ("x=$(tool ghp_0123456789);tool", "x=$(tool [redacted]"),
+        (#"echo "task-list" 'desk-top' (risk-free)"#, #"echo "task-list" 'desk-top' (risk-free)"#),
+    ])
+    func quotedTokensAreRedacted(text: String, expected: String) {
+        #expect(ReviewSanitizer.redactCredentials(in: text) == expected)
+    }
+
     @Test func reviewRequest_redactsSecretShapedValuesAndMidTokenPrefixes() {
         let dirty = ProposedAction.shell(
             ShellAction.effectOnly(

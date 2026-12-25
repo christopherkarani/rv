@@ -88,7 +88,7 @@ private final class EvaluateProbe: Sendable {
     #expect(probe.files.isEmpty)
     #expect(wire.exitCode == 0)
     #expect(wire.stdout.contains("permissionDecision\":\"deny\""))
-    #expect(wire.stdout.contains("the request carried no command"))
+    #expect(wire.stdout.contains("the request named no file"))
 }
 
 @Test func hookDispatch_omittedEvaluateFileFailClosesIncomplete() async {

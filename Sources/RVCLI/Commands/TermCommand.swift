@@ -327,8 +327,11 @@ enum TermLoop {
     static func bringHome(_ request: TermHomeRequest) async -> (ok: Bool, line: String) {
         await TermTerminal.pauseKeys()
         TermTerminal.restore()
-        TermTerminal.write("\(CommandVocabulary.Glyph.rv.rawValue) rv term  cd \(request.project) && rv box done\n\n")
+        TermTerminal.write("\(CommandVocabulary.Glyph.rv.rawValue) rv term  cd \(DisplayedText.field(request.project)) && rv box done\n\n")
+        // Ctrl-C at the review's question is the review's, not rv term's.
+        TermTerminal.handingOver.withLock { $0 = true }
         let status = TermBox.boxDone(in: request.project)
+        TermTerminal.handingOver.withLock { $0 = false }
         let ok = status == 0
         let line = ok ? "Run \(request.run) came home" : "Run \(request.run) did not come home; nothing changed here"
         if !ok {
