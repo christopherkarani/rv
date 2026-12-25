@@ -5,6 +5,7 @@ mod claude;
 mod codex;
 mod json;
 mod keep;
+mod off;
 mod parts;
 mod prove;
 pub mod servers;
@@ -18,6 +19,7 @@ use rv_core::{Host, Paths, Result};
 
 pub use boxed::install_in_box;
 use keep::Kept;
+pub use off::{leaves_out_opencode_plugin, turns_codex_hooks_off};
 use parts::{Part, State};
 pub use prove::{is_proof, prove};
 
@@ -173,6 +175,15 @@ fn switched_off(host: Host, paths: &Paths) -> Result<Wired> {
             }
         }
         Host::Codex => return codex::listens(paths),
+        Host::Opencode => {
+            for file in ["opencode.json", "opencode.jsonc"] {
+                let text = read(&format!(".config/opencode/{file}"))?.unwrap_or_default();
+                if let Some(entry) = leaves_out_opencode_plugin(&text) {
+                    let why = format!("its settings leave rv's plugin out ({entry})");
+                    return Ok(Wired::Broken(why));
+                }
+            }
+        }
         _ => {}
     }
     Ok(Wired::Yes)

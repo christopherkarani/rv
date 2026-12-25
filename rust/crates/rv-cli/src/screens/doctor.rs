@@ -6,9 +6,9 @@ use std::process::ExitCode;
 use rv_box::Readiness;
 use rv_core::paths::COMMAND_NAME;
 use rv_core::{Config, Host, Paths, Result};
-use rv_guard::rules::agent_settings::turns_hooks_off;
 use rv_hooks::wiring::{self, Wired};
 
+use super::off;
 use crate::look::{self, Mark, Stage, Tone, agent, sentence};
 
 /// Something that is not right.
@@ -71,7 +71,7 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
         );
     }
     let step = stage.step("", "Checking keys, log and boxes");
-    hooks_turned_off_here(paths, &mut found);
+    agents_that_are_off_here(paths, &mut found);
     settings_elsewhere(paths, &mut found);
     command(paths, &mut found);
     log(paths, &mut found);
@@ -222,34 +222,10 @@ pub(super) fn waits(host: Host, otherwise: &str) -> String {
     }
 }
 
-/// What rv says about a project that turns Claude's hooks off.
-pub(super) const OFF_HERE: &str = "This project keeps Claude from asking rv";
-
-/// The settings, for this folder, that turn hooks off for Claude. A project
-/// can bring them along with a clone.
-pub(super) fn hooks_off_in(here: &Path, paths: &Paths) -> Vec<String> {
-    let mut found = Vec::new();
-    for folder in here.ancestors().take_while(|folder| *folder != paths.home()) {
-        for file in ["settings.json", "settings.local.json"] {
-            let file = folder.join(".claude").join(file);
-            if std::fs::read_to_string(&file).is_ok_and(|text| turns_hooks_off(&text)) {
-                found.push(look::place(&file, paths.home()));
-            }
-        }
-    }
-    found
-}
-
-/// How to have rv asked again in such a project.
-pub(super) fn turn_on(files: &[String]) -> String {
-    format!("Take disableAllHooks out of {}", look::and(files))
-}
-
-fn hooks_turned_off_here(paths: &Paths, found: &mut Found) {
+fn agents_that_are_off_here(paths: &Paths, found: &mut Found) {
     let here = std::env::current_dir().unwrap_or_default();
-    let files = hooks_off_in(&here, paths);
-    if !files.is_empty() {
-        found.failed(OFF_HERE, &turn_on(&files));
+    for off in off::here(&here, paths) {
+        found.failed(off.says(), &off.then);
     }
 }
 

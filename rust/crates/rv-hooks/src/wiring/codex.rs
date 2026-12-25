@@ -11,12 +11,13 @@ use rv_core::{Host, Paths, Result};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
+use super::off::turns_codex_hooks_off;
 use super::{Wired, json, keep, shell_line};
 
 /// Whether Codex asks rv, when rv's line is in `hooks.json`.
 pub(super) fn listens(paths: &Paths) -> Result<Wired> {
     let settings = keep::read(&paths.home().join(".codex/config.toml"))?.unwrap_or_default();
-    if hooks_off(&settings) {
+    if turns_codex_hooks_off(&settings) {
         return Ok(Wired::Broken("its settings turn all hooks off".to_owned()));
     }
     let hooks = keep::read(&paths.home().join(".codex/hooks.json"))?.unwrap_or_default();
@@ -75,18 +76,6 @@ fn set(text: &str, table: &str, name: &str, value: &str) -> String {
 fn with_end(text: &str) -> String {
     let end = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
     format!("{text}{end}")
-}
-
-fn hooks_off(settings: &str) -> bool {
-    let mut section = "";
-    settings.lines().map(str::trim).any(|line| {
-        if line.starts_with('[') {
-            section = line;
-        }
-        let line = line.replace(' ', "");
-        section == "[features]" && line.starts_with("hooks=false")
-            || line.starts_with("features.hooks=false")
-    })
 }
 
 struct Hook {

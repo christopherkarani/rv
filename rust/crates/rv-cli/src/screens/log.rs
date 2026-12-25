@@ -9,7 +9,7 @@ use rv_core::{Error, Paths, Result, Stop, Unread};
 use rv_log::{Entry, Event, Log};
 use rv_undo::{Copy, Keeper};
 
-use super::{doctor, undo};
+use super::{off, undo};
 use crate::look::{
     self, Header, Key, List, Mark, Row, Tone, agent, ago, beside, blue, grey, pad, plain, short_id,
 };
@@ -44,10 +44,9 @@ pub(super) fn show(wanted: Wanted, paths: &Paths) -> Result<ExitCode> {
     let right =
         if wanted.stopped { "only the stops".to_owned() } else { Today::read(paths, now)?.says() };
     look::header("log", &right);
-    let off = doctor::hooks_off_in(&std::env::current_dir().unwrap_or_default(), paths);
-    if !off.is_empty() {
-        let why = format!("What it runs here is not in the log. {}.", doctor::turn_on(&off));
-        look::bar(Tone::Red, doctor::OFF_HERE, "", &why);
+    for off in off::here(&std::env::current_dir().unwrap_or_default(), paths) {
+        let why = format!("What it runs here is not in the log. {}.", off.then);
+        look::bar(Tone::Red, &off.says(), "", &why);
         look::blank();
     }
     let entries = read(&log, wanted, is_wanted)?;

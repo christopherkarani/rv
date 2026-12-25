@@ -28,8 +28,7 @@ use super::browser::{self, Got, MEMORY, browser_line};
 use super::watch::Watcher;
 use super::{COMPUTER, THIS_COMPUTER, project_name};
 use crate::look::{self, Arrived, Mark, Stage, Step as Row, line, short};
-use crate::screens::doctor::hooks_off_in;
-use crate::screens::mcp;
+use crate::screens::{mcp, off};
 
 /// How often rv looks for the box's next note.
 const LOOK: Duration = Duration::from_millis(30);
@@ -159,11 +158,12 @@ impl Start<'_> {
         Ok(started)
     }
 
-    /// The box still is a wall when the project keeps Claude from asking rv.
+    /// The box still is a wall when the project keeps the agent from asking
+    /// rv.
     fn unguarded(&self) -> Option<String> {
         let here = self.project.join(self.start_in);
-        let is_off = self.host == Host::Claude && !hooks_off_in(&here, self.paths).is_empty();
-        let says = "nothing is stopped in the box: this project turns Claude's hooks off";
+        let is_off = off::here(&here, self.paths).iter().any(|off| off.host == self.host);
+        let says = "nothing is stopped in the box: this project switches rv off";
         is_off.then(|| line(Mark::Partly, "Guard", says, ""))
     }
 
@@ -305,7 +305,12 @@ impl Start<'_> {
             }
         }
         step.done(&match &*names {
-            [] => "none needed".to_owned(),
+            // rv knows no service that takes them.
+            [] if !in_files.is_empty() => {
+                let stay = look::count(in_files.len(), "stays here", "stay here");
+                format!("{stay} · the box gets stand-ins")
+            }
+            [] => "none found".to_owned(),
             [one] => format!("{one} · the box gets a stand-in"),
             all => format!("{} · the box gets stand-ins", few(all)),
         });

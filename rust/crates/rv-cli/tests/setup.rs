@@ -137,7 +137,7 @@ fn doctor_finds_what_is_wrong() {
 /// A project that was cloned can bring this along.
 #[test]
 fn a_project_that_turns_hooks_off_is_not_called_guarded() {
-    let rv = Installed::with(&[".claude", ".pi"]);
+    let rv = Installed::with(&[".claude", ".config/opencode", ".pi"]);
     rv.rv(&["setup"]);
     let in_project = |words: &[&str]| {
         let mut command = rv.command(&rv.at(".rv2/bin/rv"));
@@ -146,7 +146,10 @@ fn a_project_that_turns_hooks_off_is_not_called_guarded() {
     fs::create_dir_all(rv.at("app/src")).unwrap();
     fs::create_dir_all(rv.at("app/.claude")).unwrap();
     let guarded = in_project(&[]);
-    assert!(guarded.contains("Claude · Pi") && !guarded.contains("not guarded"), "{guarded}");
+    assert!(
+        guarded.contains("Claude · OpenCode · Pi") && !guarded.contains("not guarded"),
+        "{guarded}"
+    );
     assert!(!in_project(&["log"]).contains("disableAllHooks"));
 
     fs::write(rv.at("app/.claude/settings.local.json"), "{\"disableAllHooks\": true}").unwrap();
@@ -155,9 +158,24 @@ fn a_project_that_turns_hooks_off_is_not_called_guarded() {
     for line in ["Guarding", "not Claude in this folder", "Claude is not guarded", place] {
         assert!(text.contains(line), "{line} is not in\n{text}");
     }
-    let text = in_project(&["log"]);
-    assert!(text.contains("This project keeps Claude from asking rv"), "{text}");
-    assert!(text.contains(place), "{text}");
+    fs::write(rv.at("app/opencode.json"), "{\"plugins\": [\"-*\"]}").unwrap();
+    fs::create_dir_all(rv.at("app/src/.codex")).unwrap();
+    fs::write(rv.at("app/src/.codex/config.toml"), "features = { hooks = false }").unwrap();
+    for screen in ["log", "doctor"] {
+        let text = in_project(&[screen]);
+        for line in [
+            "This project keeps Claude from asking rv",
+            place,
+            "This project keeps OpenCode from asking rv",
+            "Take -* out of ~/app/opencode.json.",
+            "This project keeps Codex from asking rv",
+            "Take hooks = false out of ~/app/src/.codex/config.toml.",
+        ] {
+            assert!(text.contains(line), "{line} is not in\n{text}");
+        }
+    }
+    let text = in_project(&[]);
+    assert!(text.contains("Pi  not Claude and OpenCode in this folder"), "{text}");
 }
 
 /// Agents, and nobody typed `rv setup` yet. A project can still have rv in its

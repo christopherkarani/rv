@@ -29,6 +29,9 @@ enum Kind {
     Hook(&'static [&'static str], Value),
     /// Nothing of rv's in a list of hooks: the agent does not know that list.
     NoHook(&'static [&'static str]),
+    /// Such an item when it is there already. rv can't tell whether the agent
+    /// knows the list.
+    Perhaps(&'static [&'static str], Value),
     /// `"name": value`, under these names.
     Entry(&'static [&'static str], &'static str, Value),
     /// rv's name in a list that says which plugins may load. An empty list or
@@ -91,9 +94,13 @@ pub(super) fn is_here(host: Host, paths: &Paths, path: Option<&OsStr>) -> bool {
 
 /// The hook for the commands in Claude's skills, or none for a Claude that
 /// does not ask about them.
-fn skills(asks: bool, hook: Value) -> Kind {
+fn skills(asks: Option<bool>, hook: Value) -> Kind {
     let names = &["hooks", "PreSkillShellCommand"];
-    if asks { Kind::Hook(names, hook) } else { Kind::NoHook(names) }
+    match asks {
+        Some(true) => Kind::Hook(names, hook),
+        Some(false) => Kind::NoHook(names),
+        None => Kind::Perhaps(names, hook),
+    }
 }
 
 /// Everything rv writes for an agent, in the order it is written: what is
@@ -241,7 +248,7 @@ impl Part {
     pub(super) fn state(&self, text: Option<&str>, host: Host) -> Result<State> {
         let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
             return Ok(match self.kind {
-                Kind::Allowed(_) | Kind::NoHook(_) => State::There,
+                Kind::Allowed(_) | Kind::NoHook(_) | Kind::Perhaps(..) => State::There,
                 _ => State::Missing,
             });
         };
@@ -249,11 +256,14 @@ impl Part {
         Ok(match &self.kind {
             Kind::Own(own) if text == own => State::There,
             Kind::Own(_) => State::Other,
-            Kind::Hook(names, wanted) => match ours(&parsed()?, names, host).as_slice() {
-                [] => State::Missing,
-                [one] if one == wanted => State::There,
-                _ => State::Other,
-            },
+            Kind::Hook(names, wanted) | Kind::Perhaps(names, wanted) => {
+                match ours(&parsed()?, names, host).as_slice() {
+                    [] if matches!(self.kind, Kind::Perhaps(..)) => State::There,
+                    [] => State::Missing,
+                    [one] if one == wanted => State::There,
+                    _ => State::Other,
+                }
+            }
             Kind::NoHook(names) => {
                 if ours(&parsed()?, names, host).is_empty() {
                     State::There
@@ -297,7 +307,7 @@ impl Part {
         let text = match &self.kind {
             Kind::Own(own) => Ok(own.clone()),
             Kind::NoHook(_) => return Ok(rest.map(str::to_owned)),
-            Kind::Hook(names, hook) => {
+            Kind::Hook(names, hook) | Kind::Perhaps(names, hook) => {
                 json::add(rest.unwrap_or("{}\n"), names, &New::Item(hook.clone())).map_err(damaged)
             }
             Kind::Entry(names, name, value) => {
@@ -333,7 +343,7 @@ impl Part {
             Kind::Yaml => return yaml::cut(text, PLUGIN).map(Some).map_err(damaged),
             // Whoever took rv in, Cursor's version number is not rv's.
             Kind::Entry(_, "version", _) => return Ok(Some(text.to_owned())),
-            Kind::Hook(names, _) | Kind::NoHook(names) => {
+            Kind::Hook(names, _) | Kind::NoHook(names) | Kind::Perhaps(names, _) => {
                 (names, json::cut(text, names, |_, item| is_ours(item, host)))
             }
             Kind::Allowed(names) => (names, json::cut(text, names, |_, item| *item == PLUGIN)),
@@ -418,11 +428,11 @@ mod tests {
         let part = |asks| Part { file: PathBuf::new(), kind: skills(asks, hook.clone()) };
         let theirs = "{\"hooks\": {\"PreSkillShellCommand\": [{\"hooks\": []}]}}\n";
         for before in ["{\n  \"model\": \"x\"\n}\n", theirs] {
-            let old = part(false);
+            let old = part(Some(false));
             assert!(old.state(Some(before), Host::Claude).unwrap() == State::There);
             assert_eq!(old.put_in(Some(before), Host::Claude).unwrap().as_deref(), Some(before));
 
-            let new = part(true);
+            let new = part(Some(true));
             assert!(new.state(Some(before), Host::Claude).unwrap() == State::Missing);
             let with = new.put_in(Some(before), Host::Claude).unwrap().unwrap();
             assert!(with.contains("/bin/rv' hook claude"), "{with}");
@@ -432,6 +442,17 @@ mod tests {
             let without = old.put_in(Some(&with), Host::Claude).unwrap().unwrap();
             let same = |text: &str| serde_json::from_str::<Value>(text).unwrap();
             assert_eq!(same(&without), same(before));
+
+            let unknown = part(None);
+            for text in [before, &*with] {
+                assert!(unknown.state(Some(text), Host::Claude).unwrap() == State::There);
+                let left = unknown.put_in(Some(text), Host::Claude).unwrap();
+                assert_eq!(left.as_deref(), Some(text));
+            }
+            // An older line of rv's is brought up to date.
+            let odd = with.replace("nothing ran", "nothing was run");
+            let new = unknown.put_in(Some(&odd), Host::Claude).unwrap().unwrap();
+            assert_eq!(same(&new), same(&with));
         }
     }
 }

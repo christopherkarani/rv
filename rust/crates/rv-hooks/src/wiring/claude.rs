@@ -4,7 +4,7 @@
 //! new name. Older ones do not take that name well: 2.1.331 complains at every
 //! start, and 2.1.20 throws all of its settings away, rv's hook with them. All
 //! of them read the same file. So the name goes in only when each Claude that
-//! rv finds knows it.
+//! rv finds knows it, and goes out again only when rv finds an older one.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -27,8 +27,9 @@ const PACKAGE: &str = "@anthropic-ai/claude-code";
 const PATIENCE: Duration = Duration::from_secs(5);
 
 /// Whether every Claude here asks its hooks about the commands in skills.
-/// `false` when rv finds none, or one that does not say what it is.
-pub(super) fn asks_about_skills(paths: &Paths, path: Option<&OsStr>) -> bool {
+/// `None` when rv finds none, as in a shell that does not know where it is, or
+/// one that does not say what it is.
+pub(super) fn asks_about_skills(paths: &Paths, path: Option<&OsStr>) -> Option<bool> {
     let home = paths.home();
     let mut folders: Vec<PathBuf> =
         path.map(|path| std::env::split_paths(path).collect()).unwrap_or_default();
@@ -46,7 +47,10 @@ pub(super) fn asks_about_skills(paths: &Paths, path: Option<&OsStr>) -> bool {
     }
     let app = home.join("Library/Application Support/Claude/claude-code");
     found.extend(newest(&app, "").map(Some));
-    !found.is_empty() && found.iter().all(|version| version.is_some_and(|version| version >= ASKS))
+    if found.iter().flatten().any(|version| *version < ASKS) {
+        return Some(false);
+    }
+    (!found.is_empty() && found.iter().all(Option::is_some)).then_some(true)
 }
 
 /// What a program is, from where it is: its maker's installer and Homebrew
@@ -137,7 +141,7 @@ mod tests {
             symlink(self.0.path().join(to), from).unwrap();
         }
 
-        fn asks(&self) -> bool {
+        fn asks(&self) -> Option<bool> {
             let home = self.0.path();
             let path = std::env::join_paths([home.join("bin"), home.join("brew/bin")]).unwrap();
             asks_about_skills(&Paths::at(home.join(".rv2"), home), Some(&path))
@@ -166,7 +170,7 @@ mod tests {
                 let computer = computer();
                 computer.put(program, "");
                 computer.link(program, link);
-                assert_eq!(computer.asks(), wanted, "{program}");
+                assert_eq!(computer.asks(), Some(wanted), "{program}");
             }
         }
         for (version, wanted) in [("2.1.358", true), ("2.1.331", false), ("2.0.0", false)] {
@@ -176,35 +180,35 @@ mod tests {
             let about = format!(r#"{{"name": "{PACKAGE}", "version": "{version}"}}"#);
             computer.put(&format!("{package}/package.json"), &about);
             computer.link(&format!("{package}/bin/claude.exe"), "bin/claude");
-            assert_eq!(computer.asks(), wanted, "{version}");
+            assert_eq!(computer.asks(), Some(wanted), "{version}");
         }
     }
 
     #[test]
-    fn one_old_or_unknown_claude_is_enough_to_say_no() {
+    fn one_old_claude_is_enough_to_say_no() {
         let computer = computer();
-        assert!(!computer.asks(), "none at all");
+        assert_eq!(computer.asks(), None, "none at all");
         computer.put("Library/Application Support/Claude/claude-code/2.1.350/claude", "");
         computer.put("Library/Application Support/Claude/claude-code/2.1.200/claude", "");
-        assert!(computer.asks());
+        assert_eq!(computer.asks(), Some(true));
         computer.put(".vscode/extensions/anthropic.claude-code-2.1.340-darwin-arm64/a", "");
         computer.put(".vscode/extensions/other.thing-1.0.0/a", "");
-        assert!(computer.asks());
+        assert_eq!(computer.asks(), Some(true));
         computer.put(".cursor/extensions/anthropic.claude-code-2.1.300-darwin-arm64/a", "");
-        assert!(!computer.asks());
+        assert_eq!(computer.asks(), Some(false));
         computer.put(".cursor/extensions/anthropic.claude-code-2.1.345-darwin-arm64/a", "");
-        assert!(computer.asks());
+        assert_eq!(computer.asks(), Some(true));
         computer.script("bin/claude", "exit 1");
-        assert!(!computer.asks(), "it does not say what it is");
+        assert_eq!(computer.asks(), None, "it does not say what it is");
     }
 
     #[test]
     fn a_script_in_its_place_is_asked() {
         for (says, wanted) in [
-            ("echo '2.1.358 (Claude Code)'", true),
-            ("echo '2.1.20 (Claude Code)'", false),
-            ("echo 'No version is set for claude'", false),
-            ("echo '2.1.358 (Claude Code)'; exit 3", false),
+            ("echo '2.1.358 (Claude Code)'", Some(true)),
+            ("echo '2.1.20 (Claude Code)'", Some(false)),
+            ("echo 'No version is set for claude'", None),
+            ("echo '2.1.358 (Claude Code)'; exit 3", None),
         ] {
             let computer = computer();
             computer.script("bin/claude", says);

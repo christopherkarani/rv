@@ -10,6 +10,7 @@ use rv_hooks::wiring::{self, Wired};
 use rv_log::Event;
 
 use super::log::{self, Today};
+use super::off::{self, Off};
 use super::{boxed, doctor, keys};
 use crate::look::{self, Header, Tone, agent, ago, blue, bold, grey, red};
 
@@ -22,7 +23,7 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     let mut guard = Guard::of(|host| wiring::check(host, paths));
     if let Some(here) = &here {
         guard.only_here(wiring::check_project(here, paths));
-        guard.off_here(&doctor::hooks_off_in(here, paths));
+        guard.off_here(&off::here(here, paths));
     }
 
     let place = here.as_deref().map(|here| look::place(here, paths.home())).unwrap_or_default();
@@ -116,6 +117,8 @@ struct Guard {
     /// The agent and why.
     broken: Vec<(String, String)>,
     waiting: Vec<(String, String)>,
+    /// Not guarded in this folder, by the project's own settings.
+    off: Vec<String>,
     /// Claude calls rv from the settings of this project, and only there.
     has_here: bool,
 }
@@ -158,18 +161,20 @@ impl Guard {
         self.open.retain(|name| name != claude);
     }
 
-    /// A project's own settings can keep Claude from asking anybody.
-    fn off_here(&mut self, files: &[String]) {
-        let claude = agent(Host::Claude);
-        let asked = self.has_here || self.guarded.iter().any(|name| name == claude);
-        if files.is_empty() || !asked {
-            return;
+    /// What a project's own settings switch off is not guarded there.
+    fn off_here(&mut self, all: &[Off]) {
+        for off in all.iter().rev() {
+            let name = agent(off.host);
+            let is_claude = off.host == Host::Claude;
+            let is_here = is_claude && std::mem::take(&mut self.has_here);
+            if !is_here && !self.guarded.iter().any(|guarded| guarded == name) {
+                continue;
+            }
+            self.guarded.retain(|guarded| guarded != name);
+            self.off.insert(0, name.to_owned());
+            let why = format!("This project switches rv off for it. {}.", off.then);
+            self.broken.insert(0, (format!("In this folder {name}"), why));
         }
-        self.has_here = false;
-        self.guarded.retain(|name| name != claude);
-        self.open.push(format!("{claude} in this folder"));
-        let why = format!("This project turns its hooks off. {}.", doctor::turn_on(files));
-        self.broken.insert(0, (format!("In this folder {claude}"), why));
     }
 
     const fn tone(&self) -> Tone {
@@ -188,10 +193,15 @@ impl Guard {
             who.push(format!("{} in this folder only", agent(Host::Claude)));
         }
         let who = if who.is_empty() { "no agent yet".to_owned() } else { who.join(" · ") };
-        let open = match &*self.open {
-            [] => String::new(),
-            open => format!("  {}", grey(&format!("not {}", look::and(open)))),
-        };
+        let mut not = Vec::new();
+        if !self.open.is_empty() {
+            not.push(format!("not {}", look::and(&self.open)));
+        }
+        if !self.off.is_empty() {
+            not.push(format!("not {} in this folder", look::and(&self.off)));
+        }
+        let open =
+            if not.is_empty() { String::new() } else { format!("  {}", grey(&not.join(" · "))) };
         look::fact("Guarding", &format!("{who}{open}"));
     }
 }
@@ -246,17 +256,19 @@ mod tests {
 
     #[test]
     fn a_project_can_turn_the_guard_off() {
-        let files = ["~/app/.claude/settings.json".to_owned()];
-        let mut found = guard(&[(Host::Claude, Wired::Yes), (Host::Pi, Wired::Yes)]);
+        let off = |host| Off { host, then: "Take x out of ~/app/y".to_owned() };
+        let all = [(Host::Claude, Wired::Yes), (Host::Codex, Wired::Yes), (Host::Pi, Wired::Yes)];
+        let mut found = guard(&all);
         found.off_here(&[]);
-        assert_eq!(found.guarded.len(), 2);
-        found.off_here(&files);
+        assert_eq!(found.guarded.len(), 3);
+        found.off_here(&[off(Host::Claude), off(Host::Codex)]);
         assert_eq!(found.guarded, ["Pi"]);
-        assert_eq!(found.open, ["Claude in this folder"]);
-        assert!(found.broken[0].1.contains("~/app/.claude/settings.json"));
+        assert_eq!(found.off, ["Claude", "Codex"]);
+        assert_eq!(found.broken.len(), 2);
+        assert!(found.broken[0].0.contains("Claude") && found.broken[0].1.contains("~/app/y"));
         // Nobody asks rv there anyway.
         let mut found = guard(&[(Host::Claude, Wired::No), (Host::Pi, Wired::Yes)]);
-        found.off_here(&files);
+        found.off_here(&[off(Host::Claude)]);
         assert!(found.broken.is_empty());
     }
 

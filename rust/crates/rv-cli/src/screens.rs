@@ -9,6 +9,7 @@ mod home;
 mod keys;
 mod log;
 mod mcp;
+mod off;
 mod protect;
 mod run;
 mod setup;
