@@ -192,6 +192,13 @@ enum LeanStops {
             // first; when rv can't list them, the cut doesn't hold.
             guard let kept = homeRedirectCut(command.rawValue, cwd: cwd, home: home, verdict: nil) else { return nil }
             copies += kept
+            // A command alone is not among the segments read below: `zpool
+            // destroy tank > ~/logs/a.log` stops as it does without its log.
+            let isAlone = shellChainSegments(command.rawValue, keepingGroups: true).count < 2
+            if isAlone, let bare = withoutOutputRedirects(command.rawValue)?.trimmingCharacters(in: .whitespaces),
+               let read = segmentVerdict?(ShellCommand(rawValue: bare)), case .deny(let hidden) = read.decision,
+               hidden.ruleID != homeRedirectRule, onlyNamesDiskProgram(hidden.ruleID, in: bare) == false,
+               isCut(read, command: bare, cwd: cwd, home: home) == false { return nil }
         }
         if let target = copyFirstTarget(result, segment: command.rawValue) {
             guard let cwd else { return nil }

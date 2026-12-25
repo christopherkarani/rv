@@ -59,6 +59,8 @@ struct RealShapesReplayTests {
             "OUT=/tmp/rv-real-run && mkdir -p $OUT && echo hi > $OUT/t.log",
             "{ cat README.md; cat notes.txt; } > /tmp/rv-real-msg.txt",
             "L=5; sed -n \"$((L+1)),$((L+45))p\" notes.txt",
+            "grep -rn lvremove docs > ~/work/logs/hits.txt", "man lvremove > ~/work/logs/lvremove.txt",
+            "grep -rn wipefs docs > ~/work/logs/hits.txt", "python3 - <<'EOF' > ~/work/logs/a.log\nprint('mkfs.ext4 /dev/sda')\nEOF",
             "start=$(date +%s); true; echo took $(( $(date +%s) - start ))s",
             "python3 - <<'EOF'\np='notes.txt'\ns=open(p).read()\nopen(p,'w').write(s.replace('a','b'))\nEOF",
             "python3 - <<'EOF'\nimport json\nprint(json.dumps({'a': 1}))\nEOF",
@@ -118,6 +120,10 @@ struct RealShapesReplayTests {
             "git push --force origin main > ~/work/logs/a.log 2>&1",
             "mkdir -p ~/work/logs && git reset --hard > ~/work/logs/a.log 2>&1",
             "rm -rf ~/Documents > ~/work/logs/a.log",
+            // No whole-command analysis names what these delete.
+            "zpool destroy tank > ~/work/logs/a.log",
+            "lvremove -f vg0/x > ~/work/logs/a.log 2>&1",
+            "nohup zfs destroy -r pool/x > ~/work/logs/a.log 2>&1 &",
         ]
     )
     func redirectNeverHidesItsCommand(command: String) async throws {
