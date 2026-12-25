@@ -54,8 +54,7 @@ public struct PiStoreAdapter: SessionStoreAdapter {
             else {
                 continue
             }
-            let occurredAt = ScanTimestamp.coerce(object["timestamp"], allowEpoch: true, requirePositive: false)
-                ?? ScanTimestamp.coerce(message["timestamp"], allowEpoch: true, requirePositive: false)
+            let occurredAt = Self.occurredAt(in: object)
             for item in content {
                 guard item["type"]?.string == "toolCall",
                       let name = item["name"]?.string,
@@ -84,5 +83,14 @@ public struct PiStoreAdapter: SessionStoreAdapter {
             throw ScanStoreError.unreadable(sourcePath: sourcePath)
         }
         return events
+    }
+
+    public func lastInstant(inTail tail: Data) -> ScanTailInstant {
+        ScanJSONLEngine.lastInstant(inTail: tail, untimed: .unknown, instant: Self.occurredAt(in:))
+    }
+
+    private static func occurredAt(in line: JSONValue) -> Date? {
+        ScanTimestamp.coerce(line["timestamp"], allowEpoch: true, requirePositive: false)
+            ?? ScanTimestamp.coerce(line["message"]?["timestamp"], allowEpoch: true, requirePositive: false)
     }
 }

@@ -55,13 +55,21 @@ public struct ClaudeSessionStoreAdapter: SessionStoreAdapter {
         return events
     }
 
+    public func lastInstant(inTail tail: Data) -> ScanTailInstant {
+        ScanJSONLEngine.lastInstant(inTail: tail, untimed: .unknown, instant: Self.occurredAt(in:))
+    }
+
+    private static func occurredAt(in root: JSONValue) -> Date? {
+        root["timestamp"]?.string.flatMap(ScanTimestamp.iso8601)
+    }
+
     private static func events(
         fromRoot root: JSONValue,
         host: ScanHostID,
         sourcePath: String,
         fallbackSessionID: SessionID?
     ) -> [ExtractedEvent] {
-        let occurredAt = root["timestamp"]?.string.flatMap(ScanTimestamp.iso8601)
+        let occurredAt = Self.occurredAt(in: root)
         let envelopeCwd = ScanStoreWorkingDirectory.fromEnvelope(root)
         let sessionID = ScanJSONLEngine.sessionID(keys: ClaudeWireKeys.sessionKeys, in: root) ?? fallbackSessionID
 

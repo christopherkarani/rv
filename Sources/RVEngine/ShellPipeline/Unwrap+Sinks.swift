@@ -5,6 +5,14 @@ import RVDomain
 // recursion, budget, and `peel` dispatch.
 
 func peelExecutingSink(_ text: String, workingDirectory: WorkingDirectory?) -> Peel? {
+    let question = SinkQuestion(
+        text: ExactText(text), workingDirectory: workingDirectory.map { ExactText($0.rawValue) })
+    return DerivationMemo.remember(\.sinks, question) {
+        peelingExecutingSink(text, workingDirectory: workingDirectory)
+    }
+}
+
+private func peelingExecutingSink(_ text: String, workingDirectory: WorkingDirectory?) -> Peel? {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.isEmpty { return nil }
 

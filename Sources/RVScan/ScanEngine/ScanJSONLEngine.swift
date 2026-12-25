@@ -34,6 +34,13 @@ struct ScanJSONLProfile: Sendable {
         self.allowEpochTimestamp = allowEpochTimestamp
         self.commands = commands
     }
+
+    func occurredAt(in line: JSONValue) -> Date? {
+        ScanTimestamp.coerce(
+            ScanTimestamp.firstValue(keys: timestampKeys, in: line),
+            allowEpoch: allowEpochTimestamp
+        )
+    }
 }
 
 enum ScanJSONLEngine {
@@ -122,10 +129,7 @@ enum ScanJSONLEngine {
             sawJSON = true
             let session = sessionIDDeep(keys: profile.sessionKeys, recurse: profile.recurseSessionKeys, in: object)
                 ?? fallbackSession
-            let occurredAt = ScanTimestamp.coerce(
-                ScanTimestamp.firstValue(keys: profile.timestampKeys, in: object),
-                allowEpoch: profile.allowEpochTimestamp
-            )
+            let occurredAt = profile.occurredAt(in: object)
             for command in profile.commands(object) {
                 events.append(
                     ExtractedEvent(

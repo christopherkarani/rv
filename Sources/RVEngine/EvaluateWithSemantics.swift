@@ -78,10 +78,12 @@ public func evaluateWithSemantics<E: PatternEngine>(
             return judge(inner)
         }
     }
-    guard judgesHiddenCommands else { return door(request) }
-    // `pu\sh` is judged as `push` too, and what runs inside `$( )` and
-    // backticks is judged as a command of its own; each only tightens.
-    return judgingHiddenCommands(request, door: door)
+    return DerivationMemo.forOneEvaluation {
+        guard judgesHiddenCommands else { return door(request) }
+        // `pu\sh` is judged as `push` too, and what runs inside `$( )` and
+        // backticks is judged as a command of its own; each only tightens.
+        return judgingHiddenCommands(request, door: door)
+    }
 }
 
 private func evaluateSemanticsOnce<E: PatternEngine>(

@@ -76,7 +76,7 @@ public struct ScanBrowseRenderer: FrameRenderer {
             )
         }
         lines.append("")
-        lines.append(ScanPrettyRenderer().summaryLine(state.model, palette: palette))
+        lines.append(Ink(palette).detail(state.model.summary))
         if state.model.setupNudgeRecommended {
             lines.append(
                 Ink(palette).detail("Some hosts are not wired. Run rv setup or rv doctor.")
