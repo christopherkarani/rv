@@ -96,11 +96,13 @@ import SwiftOverlayShims
     }
 
     /// A client that ends its side after asking still gets the whole answer.
+    /// It reads slowly, so the server's hangup reaches the proxy while much
+    /// of the answer is still unread there.
     @Test func halfClosedClientGetsTheWholeAnswer() throws {
-        let size = 4_000_000
+        let size = 2_000_000
         let server = try #require(OneShotServer(answer: String(repeating: "x", count: size), closes: true))
         let proxy = EgressProxy(record: { _ in })
-        let client = try #require(OneShotServer.connect(port: try proxy.start().get()))
+        let client = try #require(OneShotServer.connect(port: try proxy.start().get(), receiveBuffer: 32_768))
         defer {
             close(client)
             proxy.stop()
@@ -108,7 +110,7 @@ import SwiftOverlayShims
         #expect(OneShotServer.send(client, "GET http://127.0.0.1:\(server.port)/ HTTP/1.1\r\n\r\n"))
         shutdown(client, Int32(SHUT_WR))
         usleep(300_000)
-        #expect(OneShotServer.read(client, until: nil).utf8.count == size)
+        #expect(OneShotServer.read(client, until: nil, pause: 2000).utf8.count == size)
         _ = server.finish(client: client)
     }
 }
@@ -170,8 +172,11 @@ private final class OneShotServer: Sendable {
         return seen.withLock { $0 }
     }
 
-    static func connect(port: Int) -> Int32? {
+    static func connect(port: Int, receiveBuffer: Int32? = nil) -> Int32? {
         let fd = socketFD()
+        if var receiveBuffer {
+            setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &receiveBuffer, socklen_t(MemoryLayout<Int32>.size))
+        }
         var address = loopback(port)
         let ok = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -208,7 +213,7 @@ private final class OneShotServer: Sendable {
     }
 
     /// Reads until `end` shows up, or to the end of the stream.
-    static func read(_ fd: Int32, until end: String?) -> String {
+    static func read(_ fd: Int32, until end: String?, pause: UInt32 = 0) -> String {
         var bytes: [UInt8] = []
         var buffer = [UInt8](repeating: 0, count: 65_536)
         while true {
@@ -219,6 +224,7 @@ private final class OneShotServer: Sendable {
                 break
             }
             bytes += buffer[..<count]
+            if pause > 0 { usleep(pause) }
         }
         return String(decoding: bytes, as: UTF8.self)
     }
