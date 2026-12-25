@@ -353,7 +353,10 @@ struct MCPImportTests {
             #expect(planned.secrets.isEmpty)
             #expect(planned.skipped.map(\.reason) == [MCPImport.literalArgumentSkip(host: .cursor)])
         }
-        for args in [["-y", "@scope/notes-mcp@1.2.3"], ["--port", "8080", "-v"], ["--transport=stdio", "--read-only"], ["-m", "notes_mcp"]] {
+        for args in [
+            ["-y", "@scope/notes-mcp@1.2.3"], ["--port", "8080", "-v"], ["--transport=stdio", "--read-only"], ["-m", "notes_mcp"],
+            ["--allow-long-running-operations-everywhere"],
+        ] {
             #expect(plan(args).servers.first?.args == args)
         }
     }

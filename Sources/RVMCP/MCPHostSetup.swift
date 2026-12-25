@@ -148,7 +148,7 @@ public enum MCPImport {
             }
             // A value the templating above does not lift out: it starts with
             // a dash (`--api-key -Ab3…`) or is glued to a short flag (`-a…`).
-            if MCPRedaction.args(definition.args).credentials.isEmpty == false {
+            if definition.args.contains(where: Self.isDashedCredential) {
                 plan.secrets.removeSubrange(secretsBefore...)
                 plan.skipped.append((entry.name, Self.literalArgumentSkip(host: entry.host)))
                 continue
@@ -378,6 +378,13 @@ public enum MCPImport {
             }
         }
         return output
+    }
+
+    /// A token that reads like a flag: `-Ab3…` as a flag's value, or
+    /// `-a<token>`. `--flag=value` is not one; `templatedArgs` reads those.
+    static func isDashedCredential(_ arg: String) -> Bool {
+        guard arg.hasPrefix("-"), arg.contains("=") == false else { return false }
+        return MCPRedaction.looksLikeToken(flagWord(arg))
     }
 
     static func flagWord(_ flag: String) -> String {

@@ -62,12 +62,22 @@ public enum MCPReview {
     /// A literal backslash is doubled, so `\n` typed as text and a line break
     /// never look alike.
     public static func visible(_ text: String) -> String {
+        visible(text, doublingBackslash: true)
+    }
+
+    /// `visible` for JSON text, which escapes its own backslashes and line
+    /// breaks: doubling them again would only make it harder to read.
+    public static func visibleJSON(_ json: String) -> String {
+        visible(json, doublingBackslash: false)
+    }
+
+    private static func visible(_ text: String, doublingBackslash: Bool) -> String {
         var output = ""
         output.reserveCapacity(text.utf8.count)
         for scalar in text.unicodeScalars {
             if scalar == "\n" {
                 output += "\\n"
-            } else if scalar == "\\" {
+            } else if scalar == "\\", doublingBackslash {
                 output += "\\\\"
             } else if concealsOnATerminal(scalar) {
                 switch scalar.value {

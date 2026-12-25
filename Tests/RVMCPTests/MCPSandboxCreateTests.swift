@@ -29,6 +29,9 @@ private func fixtureTemporaryDirectory() -> URL {
 /// aside first, and `restore` puts it back in place of what the test made.
 private struct BorrowedPaths {
     private var borrowed: [(path: String, aside: String?)] = []
+    /// Holds what was there. One level down, so a key folder moved aside is
+    /// not itself a neighbour the sandbox would list.
+    private let shelf = "/private/tmp/.rv-test-aside-\(UUID().uuidString)"
 
     /// Leaves `directories` as new, empty directories and `missing` absent.
     init(directories: [String], missing: [String] = []) throws {
@@ -38,7 +41,8 @@ private struct BorrowedPaths {
                 // attributesOfItem does not follow symlinks, so files, directories
                 // and dangling links are all moved aside.
                 if (try? FileManager.default.attributesOfItem(atPath: path)) != nil {
-                    let name = path + ".rv-test-aside-\(UUID().uuidString)"
+                    try FileManager.default.createDirectory(atPath: shelf, withIntermediateDirectories: true)
+                    let name = shelf + "/\(borrowed.count)"
                     try FileManager.default.moveItem(atPath: path, toPath: name)
                     aside = name
                 }
@@ -63,6 +67,8 @@ private struct BorrowedPaths {
                 Issue.record("failed to restore \(path) from \(aside): \(error)")
             }
         }
+        // Only when empty: a failed restore above leaves its files here.
+        rmdir(shelf)
     }
 }
 
