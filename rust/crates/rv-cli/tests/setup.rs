@@ -134,6 +134,32 @@ fn doctor_finds_what_is_wrong() {
     assert!(text.contains("✓ Cursor") && text.contains("✓ Pi"), "{text}");
 }
 
+/// A project that was cloned can bring this along.
+#[test]
+fn a_project_that_turns_hooks_off_is_not_called_guarded() {
+    let rv = Installed::with(&[".claude", ".pi"]);
+    rv.rv(&["setup"]);
+    let in_project = |words: &[&str]| {
+        let mut command = rv.command(&rv.at(".rv2/bin/rv"));
+        said(&command.args(words).current_dir(rv.at("app/src")).output().unwrap()).1
+    };
+    fs::create_dir_all(rv.at("app/src")).unwrap();
+    fs::create_dir_all(rv.at("app/.claude")).unwrap();
+    let guarded = in_project(&[]);
+    assert!(guarded.contains("Claude · Pi") && !guarded.contains("not guarded"), "{guarded}");
+    assert!(!in_project(&["log"]).contains("disableAllHooks"));
+
+    fs::write(rv.at("app/.claude/settings.local.json"), "{\"disableAllHooks\": true}").unwrap();
+    let place = "Take disableAllHooks out of ~/app/.claude/settings.local.json.";
+    let text = in_project(&[]);
+    for line in ["Guarding", "not Claude in this folder", "Claude is not guarded", place] {
+        assert!(text.contains(line), "{line} is not in\n{text}");
+    }
+    let text = in_project(&["log"]);
+    assert!(text.contains("This project keeps Claude from asking rv"), "{text}");
+    assert!(text.contains(place), "{text}");
+}
+
 /// Agents, and nobody typed `rv setup` yet. A project can still have rv in its
 /// own settings.
 #[test]

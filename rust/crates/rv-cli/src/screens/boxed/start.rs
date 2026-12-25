@@ -28,6 +28,7 @@ use super::browser::{self, Got, MEMORY, browser_line};
 use super::watch::Watcher;
 use super::{COMPUTER, THIS_COMPUTER, project_name};
 use crate::look::{self, Arrived, Mark, Stage, Step as Row, line, short};
+use crate::screens::doctor::hooks_off_in;
 use crate::screens::mcp;
 
 /// How often rv looks for the box's next note.
@@ -150,11 +151,20 @@ impl Start<'_> {
         let ready = line(Mark::Done, "Ready", &facts.join(" · "), &short(clock.elapsed()));
         let mut lines = vec![ready];
         lines.extend(started.wrong.iter().cloned());
+        lines.extend(self.unguarded());
         self.stage.fold(&lines);
         // Until the agent names its window itself.
         let place = look::place(&self.project.join(self.start_in), self.paths.home());
         self.stage.title(&format!("{} · {place}", self.agent.program));
         Ok(started)
+    }
+
+    /// The box still is a wall when the project keeps Claude from asking rv.
+    fn unguarded(&self) -> Option<String> {
+        let here = self.project.join(self.start_in);
+        let is_off = self.host == Host::Claude && !hooks_off_in(&here, self.paths).is_empty();
+        let says = "nothing is stopped in the box: this project turns Claude's hooks off";
+        is_off.then(|| line(Mark::Partly, "Guard", says, ""))
     }
 
     /// `rv claude · 41%`, for a person who does something else meanwhile.

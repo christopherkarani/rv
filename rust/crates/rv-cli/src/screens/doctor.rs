@@ -200,8 +200,18 @@ fn check(host: Host, paths: &Paths, stage: &Stage, found: &mut Found) -> bool {
             (Ok(took), _) => found.works(format!("{name} (answers in {took:.0?})")),
         },
     }
+    if let Some((what, then)) = too_old(host, paths) {
+        found.look(what, &then);
+    }
     step.shown();
     true
+}
+
+/// An agent that asks rv about less than a newer one would, and what to do.
+pub(super) fn too_old(host: Host, paths: &Paths) -> Option<(String, String)> {
+    let is_old = host == Host::Claude && wiring::skills_run_unasked(paths).unwrap_or(false);
+    let what = format!("This {} is too old to ask rv about commands in skills", agent(host));
+    is_old.then(|| (what, format!("Update it, then run {COMMAND_NAME} setup once more")))
 }
 
 /// What the person has to do before the agent asks rv.
@@ -212,19 +222,34 @@ pub(super) fn waits(host: Host, otherwise: &str) -> String {
     }
 }
 
-/// A project can turn hooks off for Claude in its own settings, and those
-/// come with a clone.
-fn hooks_turned_off_here(paths: &Paths, found: &mut Found) {
-    let here = std::env::current_dir().unwrap_or_default();
+/// What rv says about a project that turns Claude's hooks off.
+pub(super) const OFF_HERE: &str = "This project keeps Claude from asking rv";
+
+/// The settings, for this folder, that turn hooks off for Claude. A project
+/// can bring them along with a clone.
+pub(super) fn hooks_off_in(here: &Path, paths: &Paths) -> Vec<String> {
+    let mut found = Vec::new();
     for folder in here.ancestors().take_while(|folder| *folder != paths.home()) {
         for file in ["settings.json", "settings.local.json"] {
             let file = folder.join(".claude").join(file);
             if std::fs::read_to_string(&file).is_ok_and(|text| turns_hooks_off(&text)) {
-                let file = look::place(&file, paths.home());
-                let then = format!("Take disableAllHooks out of {file}");
-                found.failed("This project keeps Claude from asking rv", &then);
+                found.push(look::place(&file, paths.home()));
             }
         }
+    }
+    found
+}
+
+/// How to have rv asked again in such a project.
+pub(super) fn turn_on(files: &[String]) -> String {
+    format!("Take disableAllHooks out of {}", look::and(files))
+}
+
+fn hooks_turned_off_here(paths: &Paths, found: &mut Found) {
+    let here = std::env::current_dir().unwrap_or_default();
+    let files = hooks_off_in(&here, paths);
+    if !files.is_empty() {
+        found.failed(OFF_HERE, &turn_on(&files));
     }
 }
 

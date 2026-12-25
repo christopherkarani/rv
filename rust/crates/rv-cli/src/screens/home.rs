@@ -22,6 +22,7 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     let mut guard = Guard::of(|host| wiring::check(host, paths));
     if let Some(here) = &here {
         guard.only_here(wiring::check_project(here, paths));
+        guard.off_here(&doctor::hooks_off_in(here, paths));
     }
 
     let place = here.as_deref().map(|here| look::place(here, paths.home())).unwrap_or_default();
@@ -157,6 +158,20 @@ impl Guard {
         self.open.retain(|name| name != claude);
     }
 
+    /// A project's own settings can keep Claude from asking anybody.
+    fn off_here(&mut self, files: &[String]) {
+        let claude = agent(Host::Claude);
+        let asked = self.has_here || self.guarded.iter().any(|name| name == claude);
+        if files.is_empty() || !asked {
+            return;
+        }
+        self.has_here = false;
+        self.guarded.retain(|name| name != claude);
+        self.open.push(format!("{claude} in this folder"));
+        let why = format!("This project turns its hooks off. {}.", doctor::turn_on(files));
+        self.broken.insert(0, (format!("In this folder {claude}"), why));
+    }
+
     const fn tone(&self) -> Tone {
         if !self.broken.is_empty() {
             Tone::Red
@@ -227,6 +242,22 @@ mod tests {
         let mut found = guard(&[(Host::Claude, Wired::Yes)]);
         found.only_here(Ok(Wired::Yes));
         assert!(!found.has_here);
+    }
+
+    #[test]
+    fn a_project_can_turn_the_guard_off() {
+        let files = ["~/app/.claude/settings.json".to_owned()];
+        let mut found = guard(&[(Host::Claude, Wired::Yes), (Host::Pi, Wired::Yes)]);
+        found.off_here(&[]);
+        assert_eq!(found.guarded.len(), 2);
+        found.off_here(&files);
+        assert_eq!(found.guarded, ["Pi"]);
+        assert_eq!(found.open, ["Claude in this folder"]);
+        assert!(found.broken[0].1.contains("~/app/.claude/settings.json"));
+        // Nobody asks rv there anyway.
+        let mut found = guard(&[(Host::Claude, Wired::No), (Host::Pi, Wired::Yes)]);
+        found.off_here(&files);
+        assert!(found.broken.is_empty());
     }
 
     #[test]

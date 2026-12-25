@@ -255,6 +255,9 @@ calling it.
 runs. Before the answer goes out, rv keeps `dist`. The log
 line carries the copy's id, which is also what `rv undo` and `rv why` take.
 
+The commands that a skill or a slash command runs by itself go the same way,
+with Claude 2.1.332 or newer. Older ones do not ask, and `rv doctor` says so.
+
 Most commands match nothing. For those the whole thing, from process start to
 process end with the log written, took 1.7 ms.
 
@@ -294,9 +297,13 @@ process end with the log written, took 1.7 ms.
    for the key's own sites, and its private key never touches the disk.
 4. The program starts with stand-ins in its environment, and with the variables
    that send it through the key swap.
-5. A connection to `api.stripe.com` is opened and read. The real key goes into
-   headers, Basic sign-in and the address. A connection to any other site is
-   passed through unread, so the stand-in arrives there and is worthless.
+5. A connection to `api.stripe.com` is opened and read. The real key goes only
+   where a key signs somebody in: headers such as `Authorization` and
+   `X-Api-Key`, address parameters such as `key=`, and the path at the few sites
+   that want it there (Telegram, Infura, Alchemy). Anywhere else the stand-in
+   stays, because what stands in a file name or a note may be read by others. A
+   connection to any other site is passed through unread, so the stand-in
+   arrives there and is worthless.
 6. The answer is scrubbed on the way back, streaming answers included. A real
    value that the API echoes becomes the stand-in again. The last word of a
    chunk waits for the next chunk, because it may be the beginning of a value.

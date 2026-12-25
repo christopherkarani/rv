@@ -100,6 +100,9 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     if !proved.is_empty() {
         look::success(&format!("rv is guarding {}", look::and(&proved)), "");
         look::detail("Restart the agents that are open now.");
+        if let Some((what, then)) = doctor::too_old(Host::Claude, paths) {
+            look::detail(&format!("{what}. {then}."));
+        }
     }
     if failed {
         look::next("See what is wrong", "rv doctor");
