@@ -216,6 +216,37 @@ fn the_box_sees_stand_ins_only() {
     assert_eq!(world.read(".env"), format!("{env}NEW=1\n"));
 }
 
+/// The box itself reaches them through `msb`, which only a real one has.
+/// `rv-mcp/tests/boxes.rs` plays that part.
+#[test]
+fn a_boxed_agent_has_the_servers_too() {
+    let world = World::new();
+    let paths = rv_core::Paths::at(world.home.path().join(".rv2"), world.home.path());
+    let servers = rv_mcp::Servers::at(paths.servers());
+    for (name, program) in [("memory", "acme"), ("screen", "open-computer-use")] {
+        let how = rv_mcp::How::Program {
+            program: program.into(),
+            arguments: Vec::new(),
+            variables: std::collections::BTreeMap::new(),
+            folder: None,
+        };
+        servers.put(&rv_mcp::Server::new(name, how)).unwrap();
+        let offers = rv_mcp::Catalog::new(rv_mcp::Offer::default());
+        rv_mcp::offer::save(servers.folder(), name, &offers).unwrap();
+    }
+    world.agent("cat ~/.claude.json; ~/.rv2/bin/rv mcp serve claude < /dev/null; echo \"[$?]\"");
+    let (said, output) = world.run("claude");
+    println!("{said}");
+    let row = "✓ Servers   memory · screen stays out, to keep this computer out of reach";
+    assert!(said.contains(if cfg!(target_os = "macos") { "screen stays out" } else { row }));
+    assert!(said.contains("1 MCP server"), "{said}");
+    let shown = String::from_utf8_lossy(&output.stdout).into_owned();
+    println!("{shown}");
+    assert!(shown.contains("\"rv2\"") && shown.contains("\"serve\""), "{shown}");
+    // Here nobody answers at the name.
+    assert!(shown.contains("[1]"), "{shown}");
+}
+
 #[test]
 fn what_would_run_here_waits_and_both_versions_stay() {
     let world = World::new();

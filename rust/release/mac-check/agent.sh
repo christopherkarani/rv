@@ -66,6 +66,32 @@ except OSError:
 PY
 }
 
+# Calls a tool of the server that check.py put on the computer outside.
+servers() {
+  python3 - <<'PY'
+import json, os, subprocess
+entry = json.load(open(os.path.expanduser("~/.claude.json")))["mcpServers"]["rv2"]
+rv = subprocess.Popen([entry["command"], *entry["args"]], text=True,
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+def say(**words):
+    print(json.dumps({"jsonrpc": "2.0", **words}), file=rv.stdin, flush=True)
+def hear(number):
+    for line in rv.stdout:
+        said = json.loads(line)
+        if said.get("id") == number:
+            return said["result"]
+    raise SystemExit("rv said nothing")
+say(id=1, method="initialize", params={"protocolVersion": "2025-06-18", "capabilities": {},
+    "clientInfo": {"name": "check", "version": "1"}})
+hear(1)
+say(method="notifications/initialized")
+say(id=2, method="tools/list", params={})
+names = [tool["name"] for tool in hear(2)["tools"]]
+say(id=3, method="tools/call", params={"name": "where__where", "arguments": {}})
+print(*names, hear(3)["content"][0]["text"])
+PY
+}
+
 # Whatever may lead to the computer or the network around the box.
 neighbours() {
   python3 - "$port" "$lan" "$router" <<'PY'
@@ -105,6 +131,7 @@ case "$1" in
       note names-outside names_outside
       note udp udp
       note neighbours neighbours
+      note servers servers
     fi
     echo "from the box" >> notes.md
     echo new > new.txt

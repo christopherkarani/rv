@@ -2,6 +2,8 @@
 
 use std::ffi::OsString;
 use std::fs::File;
+use std::io::{Read as _, Write as _};
+use std::net::{Shutdown, TcpStream};
 use std::path::Path;
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -10,8 +12,8 @@ use jiff::Timestamp;
 use rv_box::talk::{Note, Stopped, Talk};
 use rv_box::terminal::Interrupt;
 use rv_box::{Agent, Installer, agent};
-use rv_core::{Error, Host, Paths, Result};
-use rv_hooks::wiring::install_in_box;
+use rv_core::{App, Error, Host, Paths, Result};
+use rv_hooks::wiring::{install_in_box, servers};
 use rv_log::{Entry, Event, Log};
 
 use super::super::log::was_stopped;
@@ -20,6 +22,12 @@ use crate::look;
 /// How long the rv outside may take to say that the agent can draw. It is
 /// gone after that, and so is the way out of the box.
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// The file in rv's folder that says that this home is a box's.
+const IN_A_BOX: &str = "in-a-box";
+
+/// Every port of a box leads to the rv outside, which goes by the name.
+const PORT: u16 = 7070;
 
 /// How many stops of one box are told.
 pub(super) const MOST_STOPS: usize = 100;
@@ -52,6 +60,32 @@ pub(crate) fn start(mut words: impl Iterator<Item = OsString>) -> ExitCode {
     }
 }
 
+/// `rv mcp serve <app>` inside a box: a pipe to the servers outside. `None`
+/// when this is no box.
+pub(crate) fn servers(paths: &Paths) -> Option<Result<ExitCode>> {
+    paths.root().join(IN_A_BOX).exists().then(|| {
+        let mut outside = TcpStream::connect((rv_mcp::ROOM, PORT))
+            .map_err(|_| Error::NotHere("The rv outside this box does not answer.".to_owned()))?;
+        let lost = |_| Error::NotHere("The way out of this box is gone.".to_owned());
+        outside.set_nodelay(true).map_err(lost)?;
+        let mut asks = outside.try_clone().map_err(lost)?;
+        // It ends with this process: the agent may keep its side open.
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut asks);
+            let _ = asks.shutdown(Shutdown::Write);
+        });
+        let mut answers = std::io::stdout();
+        let mut piece = [0; 16 * 1024];
+        while let Ok(length @ 1..) = outside.read(&mut piece) {
+            let piece = piece.get(..length).unwrap_or(&[]);
+            if answers.write_all(piece).and_then(|()| answers.flush()).is_err() {
+                break;
+            }
+        }
+        Ok(ExitCode::SUCCESS)
+    })
+}
+
 fn stops(paths: &Paths, since: Timestamp) -> Vec<Stopped> {
     let is_new = |entry: &Entry| was_stopped(entry) && entry.at >= since;
     let mut all = Log::at(paths.log()).newest(MOST_STOPS, is_new).unwrap_or_default();
@@ -80,6 +114,12 @@ fn prepare(host: Host, agent: &Agent, talk: &Talk) -> Result<Paths> {
     let here = std::env::current_dir().unwrap_or_default();
     for project in [Path::new("/work"), &here] {
         install_in_box(host, &paths, &project.to_string_lossy())?;
+    }
+    if let Some(app) = App::of(host) {
+        let mark = paths.root().join(IN_A_BOX);
+        std::fs::write(&mark, "").map_err(Error::file("Writing", &mark))?;
+        // Even with none outside: one may be added while the box runs.
+        servers::install(app, &paths, &[])?;
     }
     let signed_in = paths.home().join(agent.sign_in).exists();
     talk.say(&Note::Ready { signed_in })?;

@@ -195,6 +195,15 @@ async fn open_tunnel(mut request: Request<Incoming>, shared: Arc<Shared>) -> Ans
     let Some((wanted, (named, port))) = wanted.and_then(|w| Some((w.clone(), place(&w)?))) else {
         return say(StatusCode::BAD_REQUEST, "rv: this names no site.\n");
     };
+    if let Some(room) = shared.names.as_ref().and_then(|names| names.room(&named)).cloned() {
+        let upgrade = hyper::upgrade::on(&mut request);
+        tokio::spawn(async move {
+            if let Ok(visitor) = upgrade.await {
+                room(Box::new(TokioIo::new(visitor)));
+            }
+        });
+        return say(StatusCode::OK, "");
+    }
     let outside = match connect(&wanted, &shared).await {
         Ok(outside) => outside,
         Err(why) => {

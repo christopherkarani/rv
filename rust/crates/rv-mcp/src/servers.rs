@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use rv_core::{App, Error, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::files;
+use crate::{Reach, files};
 
 /// How a server is reached.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +125,10 @@ pub struct Server {
     /// The apps that do not have it although it is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_in: Vec<App>,
+    /// The person's word on it for the boxes of a project. Without one,
+    /// [`reach`](crate::reach) decides.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub boxes: BTreeMap<PathBuf, bool>,
     /// Keys from `rv keys` that it uses, by their variable. A program gets a
     /// stand-in, and a header the key itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -160,6 +164,7 @@ impl Server {
             how,
             on: true,
             not_in: Vec::new(),
+            boxes: BTreeMap::new(),
             keys: Vec::new(),
             own: Vec::new(),
             signs_in: false,
@@ -173,6 +178,12 @@ impl Server {
     #[must_use]
     pub fn is_on_for(&self, app: App) -> bool {
         self.on && !self.not_in.contains(&app)
+    }
+
+    /// Whether the boxes of a project have it, when it is on.
+    #[must_use]
+    pub fn is_in_boxes_of(&self, project: &Path, reach: Reach) -> bool {
+        self.boxes.get(project).copied().unwrap_or(reach == Reach::Itself)
     }
 }
 

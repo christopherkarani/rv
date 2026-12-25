@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -53,20 +53,42 @@ where
     T: IntoTransport<RoleServer, E, A>,
     E: std::error::Error + Send + Sync + 'static,
 {
-    let (changed, hears) = unbounded_channel();
-    let gateway = Gateway::new(app, paths, around, changed);
     // Before the app is there, so that none is missed.
     let mut stop = stops().map_err(Error::file("Starting", &paths.binary()))?;
-    // An app that closes before it said hello wanted nothing.
-    let Ok(service) = gateway.clone().serve(over).await else { return Ok(()) };
-    let watch = tokio::spawn(gateway.clone().watch(service.peer().clone(), hears));
-    tokio::select! {
-        _ = service.waiting() => {}
-        _ = stop.recv() => {}
-    }
-    watch.abort();
-    gateway.close().await;
+    answer(app, None, paths, around, over, async move {
+        let _ = stop.recv().await;
+    })
+    .await;
     Ok(())
+}
+
+/// Answers one app until it leaves or `stop` comes. `project` is the one whose
+/// box the app is in, for an app in a box.
+pub(crate) async fn answer<T, E, A>(
+    app: App,
+    project: Option<&Path>,
+    paths: &Paths,
+    around: Around,
+    over: T,
+    stop: impl Future<Output = ()>,
+) where
+    T: IntoTransport<RoleServer, E, A>,
+    E: std::error::Error + Send + Sync + 'static,
+{
+    let (changed, hears) = unbounded_channel();
+    let gateway = Gateway::new(app, project, paths, around, changed);
+    let served = async {
+        // An app that closes before it said hello wanted nothing.
+        let Ok(service) = gateway.clone().serve(over).await else { return };
+        let watch = tokio::spawn(gateway.clone().watch(service.peer().clone(), hears));
+        let _ = service.waiting().await;
+        watch.abort();
+    };
+    tokio::select! {
+        () = served => {}
+        () = stop => {}
+    }
+    gateway.close().await;
 }
 
 /// Told when the system or the app wants this process to end.
@@ -90,6 +112,8 @@ struct Gateway(Arc<Inner>);
 
 struct Inner {
     app: App,
+    /// The project whose box the app is in.
+    project: Option<PathBuf>,
     servers: Servers,
     around: Around,
     log: Log,
@@ -112,15 +136,23 @@ enum No {
 }
 
 impl Gateway {
-    fn new(app: App, paths: &Paths, around: Around, changed: UnboundedSender<String>) -> Self {
+    fn new(
+        app: App,
+        project: Option<&Path>,
+        paths: &Paths,
+        around: Around,
+        changed: UnboundedSender<String>,
+    ) -> Self {
         let servers = Servers::at(&around.folder);
-        let view = View::read(app, &servers);
+        let view = View::read(app, project, &servers);
+        let project = project.map(Path::to_owned);
         Self(Arc::new(Inner {
             app,
             servers,
             around,
             log: Log::at(paths.log()),
-            cwd: std::env::current_dir().ok(),
+            cwd: project.clone().or_else(|| std::env::current_dir().ok()),
+            project,
             view: Mutex::new(Arc::new(view)),
             seats: Mutex::default(),
             listeners: Mutex::default(),
@@ -156,7 +188,7 @@ impl Gateway {
 
     /// Reads the view again, ends what is off now, and tells the app.
     async fn look(&self, app: &Peer<RoleServer>) {
-        let new = Arc::new(View::read(self.0.app, &self.0.servers));
+        let new = Arc::new(View::read(self.0.app, self.0.project.as_deref(), &self.0.servers));
         let old = {
             let mut view = self.0.view.lock().unwrap_or_else(PoisonError::into_inner);
             std::mem::replace(&mut *view, Arc::clone(&new))

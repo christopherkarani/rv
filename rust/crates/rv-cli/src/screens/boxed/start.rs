@@ -1,6 +1,6 @@
 //! From the word to the agent's first line.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::IsTerminal as _;
@@ -16,15 +16,17 @@ use rv_box::run::{self, Record, Run};
 use rv_box::talk::Note;
 use rv_box::terminal::Interrupt;
 use rv_box::{Agent, IMAGE_SIZE, ProjectCopy, Readiness, fetch, readiness};
-use rv_core::{Error, Host, Paths, Result, new_id};
+use rv_core::{App, Error, Host, Paths, Result, new_id};
 use rv_keys::proxy::{OnUse, Outside, Proxy, Use};
 use rv_keys::{Loan, session_environment, store};
 use rv_log::{Entry, Event, Log};
+use rv_mcp::{ForBox, Servers, Sorted};
 
 use super::super::run::{Calls, few};
 use super::watch::Watcher;
 use super::{COMPUTER, THIS_COMPUTER, project_name};
 use crate::look::{self, Arrived, Mark, Stage, Step as Row, line, short};
+use crate::screens::mcp;
 
 /// How often rv looks for the box's next note.
 const LOOK: Duration = Duration::from_millis(30);
@@ -50,10 +52,17 @@ pub(super) struct Started {
     pub(super) child: Child,
     pub(super) watcher: Watcher,
     pub(super) began: Instant,
-    /// The way out of the box, for as long as this lives.
-    pub(super) proxy: Proxy,
+    pub(super) doors: Doors,
     /// Where the real keys went.
     pub(super) calls: Arc<Mutex<Calls>>,
+}
+
+/// The ways out of the box, for as long as this lives.
+pub(super) struct Doors {
+    /// To the MCP servers of this computer.
+    pub(super) servers: Option<ForBox>,
+    /// To everything else.
+    pub(super) proxy: Proxy,
 }
 
 /// Why no agent started. Nothing in the project has changed.
@@ -79,8 +88,8 @@ struct Packed {
     kept: Vec<Loan>,
     /// Those of its `.env` files.
     in_files: Vec<Loan>,
-    /// `2 keys`
-    says: Option<String>,
+    /// `2 keys`, `1 MCP server`
+    says: Vec<String>,
 }
 
 impl Start<'_> {
@@ -256,9 +265,31 @@ impl Start<'_> {
             [one] => format!("{one} · the box gets a stand-in"),
             all => format!("{} · the box gets stand-ins", few(all)),
         });
-        let says = Some(names.len()).filter(|keys| *keys > 0);
-        let says = says.map(|keys| look::count(keys, "key", "keys"));
-        Ok(Packed { copy, kept, in_files, says })
+        let keys = Some(names.len()).filter(|keys| *keys > 0);
+        let servers = self.servers();
+        let says = [
+            keys.map(|keys| look::count(keys, "key", "keys")),
+            servers.map(|servers| look::count(servers, "MCP server", "MCP servers")),
+        ];
+        Ok(Packed { copy, kept, in_files, says: says.into_iter().flatten().collect() })
+    }
+
+    /// Says which MCP servers the box has. How many, when there are some.
+    fn servers(&self) -> Option<usize> {
+        let servers = Servers::at(self.paths.servers());
+        let Sorted { inside, outside } = Sorted::read(App::of(self.host)?, self.project, &servers);
+        if inside.is_empty() && outside.is_empty() {
+            return None;
+        }
+        let step = self.stage.step("Servers", "Finding your MCP servers");
+        let mut found = Vec::new();
+        found.extend((!inside.is_empty()).then(|| few(&inside)));
+        found.extend((!outside.is_empty()).then(|| {
+            let stay = if outside.len() == 1 { "stays" } else { "stay" };
+            format!("{} {stay} out, to keep {THIS_COMPUTER} out of reach", few(&outside))
+        }));
+        step.done(&found.join(" · "));
+        Some(inside.len()).filter(|servers| *servers > 0)
     }
 
     fn kept_keys(&self) -> Result<Vec<Loan>> {
@@ -291,7 +322,7 @@ impl Start<'_> {
         let step = self.stage.step("Box", "Starting the micro-VM");
         let calls = Arc::default();
         let booted = self.spawn(&run, &engine, &packed, &record, size, &calls);
-        let (child, watcher, proxy) = match booted {
+        let (child, watcher, doors) = match booted {
             Ok(booted) => booted,
             Err(why) => {
                 let _ = run.done();
@@ -299,7 +330,7 @@ impl Start<'_> {
             }
         };
         let began = Instant::now();
-        let mut started = Started { run, record, engine, child, watcher, began, proxy, calls };
+        let mut started = Started { run, record, engine, child, watcher, began, doors, calls };
         match self.wait(&mut started, step, size) {
             Ok(signed_in) => Ok((started, signed_in)),
             Err(why) => {
@@ -348,10 +379,19 @@ impl Start<'_> {
         record: &Record,
         size: Size,
         calls: &Arc<Mutex<Calls>>,
-    ) -> Result<(Child, Watcher, Proxy)> {
+    ) -> Result<(Child, Watcher, Doors)> {
         let home = &run::home(self.paths, self.host)?;
         let loans: Vec<Loan> = packed.kept.iter().chain(&packed.in_files).cloned().collect();
-        let proxy = Proxy::start_for_box(loans, self.on_use(calls), Outside::default())?;
+        let mut rooms = HashMap::new();
+        let mut servers = None;
+        if let Some(app) = App::of(self.host) {
+            let around = mcp::around(app, Some(self.project), self.paths);
+            let (answers, room) = ForBox::start(app, self.project, self.paths, around)?;
+            rooms.insert(rv_mcp::ROOM.to_owned(), room);
+            servers = Some(answers);
+        }
+        let on_use = self.on_use(calls);
+        let proxy = Proxy::start_for_box(loans, on_use, Outside::default(), rooms)?;
         let names = proxy
             .names()
             .ok_or_else(|| Error::NotHere("rv cannot answer the box's names.".to_owned()))?;
@@ -397,7 +437,7 @@ impl Start<'_> {
             why: format!("could not be started: {why}"),
         });
         drop(lock);
-        Ok((child?, watcher, proxy))
+        Ok((child?, watcher, Doors { servers, proxy }))
     }
 
     /// Reads the box's notes until the agent can draw.

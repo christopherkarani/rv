@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 use rustls::pki_types::CertificateDer;
 use rv_core::{Error, Result};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::oneshot;
 
 use crate::authority::Authority;
@@ -54,6 +55,18 @@ pub struct Use {
 
 /// Told about every use of a key.
 pub type OnUse = Arc<dyn Fn(Use) + Send + Sync>;
+
+/// A connection from a box to a [`Room`].
+pub type Visitor = Box<dyn Stream>;
+
+/// What goes both ways.
+pub trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<S: AsyncRead + AsyncWrite + Send + Unpin> Stream for S {}
+
+/// Who answers at a name that leads to rv itself. It must not wait: the
+/// visitor is its own from then on.
+pub type Room = Arc<dyn Fn(Visitor) + Send + Sync>;
 
 /// What a test changes about the world outside. Everywhere else, the default.
 #[derive(Debug, Default)]
@@ -98,21 +111,31 @@ impl Proxy {
     /// When the port, the random password or the run's certificate cannot be
     /// made.
     pub fn start(loans: Vec<Loan>, on_use: OnUse, world: Outside) -> Result<Self> {
-        Self::begin(loans, on_use, world, false)
+        Self::begin(loans, on_use, world, None)
     }
 
     /// The same for a box. It also answers the box's questions for names, at
     /// [`Proxy::names`], and leads to the internet only: never to this
-    /// computer or its network.
+    /// computer or its network. The names in `rooms` lead to rv itself.
     ///
     /// # Errors
     ///
     /// As [`Proxy::start`].
-    pub fn start_for_box(loans: Vec<Loan>, on_use: OnUse, world: Outside) -> Result<Self> {
-        Self::begin(loans, on_use, world, true)
+    pub fn start_for_box(
+        loans: Vec<Loan>,
+        on_use: OnUse,
+        world: Outside,
+        rooms: HashMap<String, Room>,
+    ) -> Result<Self> {
+        Self::begin(loans, on_use, world, Some(rooms))
     }
 
-    fn begin(loans: Vec<Loan>, on_use: OnUse, world: Outside, for_box: bool) -> Result<Self> {
+    fn begin(
+        loans: Vec<Loan>,
+        on_use: OnUse,
+        world: Outside,
+        rooms: Option<HashMap<String, Room>>,
+    ) -> Result<Self> {
         let failed = |what: &str, why: &dyn std::fmt::Display| {
             Error::NotHere(format!("rv could not {what}: {why}"))
         };
@@ -126,7 +149,7 @@ impl Proxy {
             .and_then(|l| l.set_nonblocking(true).map(|()| l))
             .map_err(|e| failed("open a port", &e))?;
         let address = listener.local_addr().map_err(|e| failed("open a port", &e))?;
-        let asked = for_box.then(names::listen).transpose();
+        let asked = rooms.is_some().then(names::listen).transpose();
         let asked = asked.map_err(|e| failed("open a port for names", &e))?;
         let names = asked.as_ref().and_then(|(udp, _)| udp.local_addr().ok());
         let shared = Arc::new(Shared {
@@ -134,7 +157,7 @@ impl Proxy {
             authority,
             outside,
             addresses: world.addresses,
-            names: for_box.then(names::Names::default),
+            names: rooms.map(names::Names::new),
             address,
             password: password.clone(),
             welcome: serve::basic("rv", &password),
