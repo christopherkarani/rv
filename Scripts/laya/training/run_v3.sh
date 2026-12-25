@@ -44,14 +44,28 @@ run() {  # run <step> <command...>  (tee'd to $LOG/<step>.log)
   if [[ "$step" == "$FROM" ]]; then active=1; fi
   if [[ $active -eq 1 ]]; then
     echo "=== [$step] $* ($(date '+%H:%M:%S'))"
-    "$@" 2>&1 | tee "$LOG/$step.log"
+    # errexit off around the pipeline, so a failure reaches the line below;
+    # on again inside it, for steps that are functions (v1_build).
+    set +e
+    { set -e; "$@"; } 2>&1 | tee "$LOG/$step.log"
     local rc=${PIPESTATUS[0]}
+    set -e
     if [[ $rc -ne 0 ]]; then echo "=== [$step] FAILED (exit $rc); log $LOG/$step.log"; exit "$rc"; fi
   fi
   if [[ "$step" == "$TO" ]]; then echo "=== stopped after [$TO]"; exit 0; fi
 }
 
-printf '%s\n' "${STEPS[@]}" | grep -qx "$FROM" || { echo "unknown step $FROM (${STEPS[*]})"; exit 2; }
+step_index() {  # step_index <step>: its place in STEPS
+  local i
+  for i in "${!STEPS[@]}"; do
+    if [[ "${STEPS[$i]}" == "$1" ]]; then echo "$i"; return 0; fi
+  done
+  echo "unknown step $1 (${STEPS[*]})" >&2
+  return 1
+}
+from_index=$(step_index "$FROM") || exit 2
+to_index=$(step_index "$TO") || exit 2
+if [[ $to_index -lt $from_index ]]; then echo "step $TO comes before $FROM (${STEPS[*]})" >&2; exit 2; fi
 [[ -x "$PY" ]] || { echo "venv python missing: $PY"; exit 2; }
 
 # 0. eval lock (every later script re-checks it)
