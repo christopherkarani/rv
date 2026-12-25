@@ -334,7 +334,7 @@ detail_later() {
 # step it waits for the step's own line.
 warn() {
   dirty=1
-  warned="$lead$e_amber◐$e_reset $1
+  warned="$lead${e_amber}◐$e_reset $1
 "
   shift
   for warn_detail in "$@"; do
@@ -518,6 +518,8 @@ tmp_app=""
 tmp_models=""
 # The curl running in the background, or nothing.
 cpid=""
+# Set while an upgrade is between its first and its last file.
+swapping=""
 
 # Download progress: bytes so far and expected, shown after the spinner.
 progress_total=0
@@ -564,6 +566,17 @@ on_exit() {
   [ -z "${box_state:-}" ] || rm -rf "$box_state" || :
   [ -z "$spin_note" ] || rm -f "$spin_note" || :
   cleanup || :
+  # An upgrade that stopped halfway (a full disk, Ctrl-C) must not leave the
+  # new hook talking to the old rvd.
+  if [ -n "$swapping" ]; then
+    swapping=""
+    if restore_previous; then
+      fail "The upgrade stopped halfway. rv $old_version is back in place."
+    else
+      fail "The upgrade stopped halfway and rv $old_version couldn't be put back"
+      hint "" "run the install line again"
+    fi
+  fi
 }
 trap on_exit EXIT
 trap 'exit 130' INT
@@ -615,7 +628,7 @@ progress_bar() {
   bar_off=""
   bar_cell=0
   while [ "$bar_cell" -lt 12 ]; do
-    if [ "$bar_cell" -lt "$bar_filled" ]; then bar_on="$bar_on▇"; else bar_off="$bar_off░"; fi
+    if [ "$bar_cell" -lt "$bar_filled" ]; then bar_on="${bar_on}▇"; else bar_off="${bar_off}░"; fi
     bar_cell=$((bar_cell + 1))
   done
   printf '%s%s%s%s%s  %s of %s MB%s' "$o_blue" "$bar_on" "$o_grey" "$bar_off" "" "$(megabytes "$1")" "$(megabytes "$2")" "$o_reset"
@@ -2013,6 +2026,12 @@ shelve_previous() {
   return 0
 }
 
+# Whether the kept file $1 still is the file at $2 (its hard link): not
+# replaced yet, and GNU mv refuses to move a file onto itself.
+same_file() {
+  [ "$(ls -di "$1" | awk '{ print $1 }')" = "$(ls -di "$2" 2>/dev/null | awk '{ print $1 }')" ]
+}
+
 # Puts the kept files back with the install's own care: renames into place,
 # packs and helpers first, rvd last. Called in an `if`, so every step
 # checks its own status.
@@ -2032,11 +2051,12 @@ restore_previous() {
   done < "$aside/.added"
   for lib in "$aside/lib"/*; do
     [ -e "$lib" ] || [ -L "$lib" ] || continue
-    mv -f "$lib" "$bin/$(basename "$lib")" || return 1
+    kept="$bin/$(basename "$lib")"
+    same_file "$lib" "$kept" || mv -f "$lib" "$kept" || return 1
   done
   for kept in $aside_files; do
     [ -e "$aside/$kept" ] || [ -L "$aside/$kept" ] || continue
-    mv -f "$aside/$kept" "$bin/$kept" || return 1
+    same_file "$aside/$kept" "$bin/$kept" || mv -f "$aside/$kept" "$bin/$kept" || return 1
   done
   for bundle in "$aside/bundles"/*; do
     [ -d "$bundle" ] || continue
@@ -2057,7 +2077,7 @@ restore_previous() {
   # rvd last, as in the install: the running rvd exits once its binary
   # changes, and launchd or systemd start the old one.
   if [ -e "$aside/rvd" ] || [ -L "$aside/rvd" ]; then
-    mv -f "$aside/rvd" "$bin/rvd" || return 1
+    same_file "$aside/rvd" "$bin/rvd" || mv -f "$aside/rvd" "$bin/rvd" || return 1
   fi
   rm -rf "$aside" || :
   return 0
@@ -2173,6 +2193,7 @@ install_binaries() {
 
   # Unlink dest first: BSD cp writes through an existing dest symlink. Same
   # directory rename after a successful staging is metadata-only.
+  [ "$install_kind" != "upgrade" ] || swapping=1
   rm -f "$bin/rv" "$bin/rv-cli" "$bin/rv-workspace-host"
   mv -f "$tmp_rv" "$bin/rv"
   mv -f "$tmp_cli" "$bin/rv-cli"
@@ -2254,10 +2275,11 @@ install_binaries() {
   for lib in "$src"/*.so; do
     [ -f "$lib" ] && [ ! -L "$lib" ] || continue
     name="$(basename "$lib")"
+    # On the list first: one cut off halfway has to leave with the rest.
+    printf '%s\n' "$name" >> "$bin/.rv-swiftlibs"
     rm -f "$bin/$name"
     cp "$lib" "$bin/$name"
     chmod 755 "$bin/$name"
-    printf '%s\n' "$name" >> "$bin/.rv-swiftlibs"
   done
   if [ -f "$bin/.rv-swiftlibs" ]; then
     sort -u "$bin/.rv-swiftlibs" > "$bin/.rv-swiftlibs.installing" \
@@ -2284,6 +2306,7 @@ install_binaries() {
   rm -f "$bin/rvd"
   mv -f "$tmp_rvd" "$bin/rvd"
   tmp_rvd=""
+  swapping=""
 }
 
 # --- box parts ------------------------------------------------------------------
@@ -2513,7 +2536,7 @@ path_line='export PATH="$HOME/.local/bin:$PATH"'
 
 path_added=0
 path_by_hand() {
-  say "$lead$o_amber◐$o_reset rv isn't on your PATH yet"
+  say "$lead${o_amber}◐$o_reset rv isn't on your PATH yet"
   say_detail "$1"
   say "$lead  $o_blue$path_line$o_reset"
 }
@@ -2570,7 +2593,7 @@ put_back_previous() {
   if restore_previous && RV_FROM_INSTALL=rollback "$bin/rv" "$@" > /dev/null; then
     step_done "Put $old_version back, rvd is answering"
     say ""
-    say "$o_bold◆ rv $old_version$o_reset is still guarding $machine_word. Nothing was lost."
+    say "${o_bold}◆ rv $old_version$o_reset is still guarding $machine_word. Nothing was lost."
     say "$o_grey>$o_reset What went wrong: $o_blue""rv doctor$o_reset"
     exit 75
   fi
