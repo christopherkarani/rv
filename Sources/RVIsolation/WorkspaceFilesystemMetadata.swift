@@ -1,5 +1,9 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 #endif
 
 /// Reserved names emitted by filesystems used for workspace volumes. A
@@ -33,11 +37,15 @@ enum WorkspaceFilesystemMetadata {
             && (ownersIgnored || ownerUid == 0)
     }
 
-#if os(macOS)
+#if os(macOS) || os(Linux)
     /// True when the filesystem containing `path` ignores ownership
     /// (`MNT_IGNORE_OWNERSHIP`), so `st_uid` cannot identify the daemon's
-    /// copy. Unknown paths fail closed toward honoring ownership.
+    /// copy. Unknown paths fail closed toward honoring ownership. No Linux
+    /// file system is mounted that way.
     static func filesystemIgnoresOwnership(path: String) -> Bool {
+        #if os(Linux)
+        return false
+        #else
         let target = path
         let ignored = diskImageValueWithinCopyClock { () -> Bool in
             var info = statfs()
@@ -45,16 +53,21 @@ enum WorkspaceFilesystemMetadata {
             return info.f_flags & UInt32(MNT_IGNORE_OWNERSHIP) != 0
         }
         return ignored == true
+        #endif
     }
 
     /// Same check for an already-open directory descriptor.
     static func filesystemIgnoresOwnership(descriptor: Int32) -> Bool {
+        #if os(Linux)
+        return false
+        #else
         let ignored = diskImageValueWithinCopyClock(duplicating: descriptor) { copy -> Bool in
             var info = statfs()
             let stated = fstatfs(copy, &info) == 0
             return stated && info.f_flags & UInt32(MNT_IGNORE_OWNERSHIP) != 0
         }
         return ignored == true
+        #endif
     }
 #endif
 }
