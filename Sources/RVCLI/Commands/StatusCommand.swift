@@ -194,6 +194,9 @@ enum StatusRun {
         }
         let probes = Set(decisions?.records.filter(isProbe).compactMap(\.id) ?? [])
         decisions?.records.removeAll(where: isProbe)
+        // Status shows no command, and redacting a week of them is most of
+        // its time.
+        for index in decisions?.records.indices ?? 0..<0 { decisions?.records[index].command = nil }
         let ledger = DenialLedger(configDirectory: configDirectory).records(asOf: now)
             .filter { record in record.id.map(probes.contains) != true && isProofSession(record.session) == false }
         let entries = LogSources.entries(

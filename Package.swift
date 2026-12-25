@@ -289,7 +289,7 @@ let coreTestTargets: [Target] = [
         dependencies: ["RVWorkspaceTUI", "RVIsolation", "RVTestLaws"]
     ),
     .testTarget(name: "RVHistoryTests", dependencies: ["RVHistory"], exclude: ["Fixtures"]),
-    .testTarget(name: "RVTermTests", dependencies: ["RVTerm"]),
+    .testTarget(name: "RVTermTests", dependencies: ["RVTerm", "RVTestLaws"]),
     .testTarget(name: "RVAnalyticsTests", dependencies: ["RVAnalytics"]),
     .testTarget(name: "RVMCPTests", dependencies: mcpTestDependencies),
     .testTarget(
