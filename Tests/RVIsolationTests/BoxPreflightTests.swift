@@ -44,7 +44,7 @@ struct BoxPreflightTests {
         let cases: [(BoxPreflightFacts, String)] = [
             (facts(host: .macOS(major: 15, appleSilicon: true)), "the micro-VM needs macOS 26 or later"),
             (facts(host: .macOS(major: 26, appleSilicon: false)), "the micro-VM needs Apple silicon"),
-            (facts(host: .linux(kvm: false)), "this machine has no /dev/kvm for a micro-VM"),
+            (facts(host: .linux(.noKVM)), "it runs in a virtual machine of its own, and this machine has no KVM"),
             (facts(helper: false), "rv-microvm is not installed next to rv"),
             (facts(markers: ["Zed.xcworkspace", "App.xcodeproj"]), "App.xcodeproj needs macOS and the micro-VM runs Linux"),
             (facts(memory: 3072), "the box needs 2 GB of memory and this machine has 3 GB"),
@@ -59,7 +59,7 @@ struct BoxPreflightTests {
     }
 
     @Test func linuxWithKVMBoxes() {
-        #expect(BoxPreflight.verdict(facts(host: .linux(kvm: true)), agent: "agy").wall == .linuxVM)
+        #expect(BoxPreflight.verdict(facts(host: .linux(nil)), agent: "agy").wall == .linuxVM)
     }
 
     @Test func byteFormatting() {

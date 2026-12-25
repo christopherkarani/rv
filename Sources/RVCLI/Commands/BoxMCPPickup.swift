@@ -161,7 +161,7 @@ enum BoxMCPPickup {
                 if failure.ownerDeclined { writeDeclined(declined.union(names), to: declinedURL) }
                 let later = failure.ownerDeclined
                     ? "rv mcp import --host \(source.host.rawValue) adds it later" : "rv tries again at the next start"
-                say(dim(palette, "  \(names.joined(separator: ", ")) stays on your Mac (\(failure.message)) · \(later)") + "\n")
+                say(dim(palette, "  \(names.joined(separator: ", ")) stays on \(BoxHost.here.yours) (\(failure.message)) · \(later)") + "\n")
                 return names
             }
         }

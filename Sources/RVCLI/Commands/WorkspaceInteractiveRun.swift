@@ -78,6 +78,7 @@ extension WorkspaceCommandRun {
         resourceProfileID: String? = nil,
         microVM: MicroVMLaunchOptions? = nil,
         timeoutSeconds: UInt64? = nil,
+        hostNotices: @escaping WorkspaceHosts.Report = WorkspaceHosts.standardErrorReport,
         resumeHint: inout ClaudeResumeHint?,
         agentGetsInterrupts: Bool = false,
         interrupted: () -> Bool = { false },
@@ -91,7 +92,7 @@ extension WorkspaceCommandRun {
             project: project,
             selection: .legacy(executable: executable, hook: hook),
             arguments: arguments, rows: rows, columns: columns, resourceProfileID: resourceProfileID,
-            microVM: microVM, timeoutSeconds: timeoutSeconds, resumeHint: &resumeHint,
+            microVM: microVM, timeoutSeconds: timeoutSeconds, hostNotices: hostNotices, resumeHint: &resumeHint,
             agentGetsInterrupts: agentGetsInterrupts, interrupted: interrupted, closesOnInterrupt: closesOnInterrupt,
             onFirstOutput: onFirstOutput, onStartNote: onStartNote, readyAtAgentStart: readyAtAgentStart,
             onLaunched: onLaunched
@@ -107,6 +108,7 @@ extension WorkspaceCommandRun {
         resourceProfileID: String? = nil,
         microVM: MicroVMLaunchOptions? = nil,
         timeoutSeconds: UInt64? = nil,
+        hostNotices: @escaping WorkspaceHosts.Report = WorkspaceHosts.standardErrorReport,
         resumeHint: inout ClaudeResumeHint?,
         agentGetsInterrupts: Bool = false,
         interrupted: () -> Bool = { false },
@@ -127,7 +129,7 @@ extension WorkspaceCommandRun {
         }
         try requireOpen(.workspaceRun)
         let endpoint = try requireEndpoint(
-            WorkspaceHosts.ensure(project: project, executable: try hostBinary()), project: project
+            WorkspaceHosts.ensure(project: project, executable: try hostBinary(), report: hostNotices), project: project
         )
         guard let client = connected(endpoint) else {
             throw ValidationError(hostNotReachableText)

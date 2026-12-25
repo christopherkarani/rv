@@ -5,42 +5,6 @@ import RVSecrets
 
 private typealias Glyph = CommandVocabulary.Glyph
 
-/// How strong a box's walls are. `rv box` takes the cage; `--linux` and
-/// `--mac` take the VMs the workspace host already launches
-/// (`rv workspace run --microvm` / `--macvm`). Every wall keeps the
-/// project's writes on the workspace volume until it is closed.
-enum BoxWall: String, Equatable, Sendable, CaseIterable {
-    /// The Seatbelt cage on the workspace host. Starts at once.
-    case cage
-    /// A network-less Linux micro-VM booted from ``linuxImage``.
-    case linux
-    /// A network-less macOS VM cloned from the prepared ``macImage``.
-    case mac
-
-    /// The OCI image `--linux` boots; pulled and cached on first use.
-    static let linuxImage = "alpine:3.20"
-    /// The prepared image `--mac` clones (`rv box setup mac` builds it).
-    static let macImage = "dev"
-
-    /// The VM this wall launches, or nil for the cage. Default sizes.
-    var microVM: MicroVMLaunchOptions? {
-        switch self {
-        case .cage: nil
-        case .linux: MicroVMLaunchOptions(image: Self.linuxImage)
-        case .mac: MicroVMLaunchOptions(image: Self.macImage, guest: .macOS)
-        }
-    }
-
-    /// The flag that picks this wall, or nil for the default cage.
-    var flag: String? {
-        switch self {
-        case .cage: nil
-        case .linux: "--linux"
-        case .mac: "--mac"
-        }
-    }
-}
-
 /// What `rv box` was asked to do.
 enum BoxTarget: Equatable, Sendable {
     /// `rv box`: the workspace shell for the project.
@@ -106,6 +70,7 @@ struct BoxLaunch: Equatable, Sendable {
     var profile: RuntimeResourceProfile?
     /// The keys line, and the step that stages keys when there are none.
     var keys: BoxKeys
+    var host = BoxHost.mac
 }
 
 /// What the keys line says.
@@ -115,8 +80,9 @@ enum BoxKeys: Equatable, Sendable {
     case placeholders([String])
     /// Secrets, files or keychain values from this profile.
     case profile(id: String, secrets: [String])
-    /// Nothing staged; `next` is the command that would stage keys.
-    case none(next: String)
+    /// Nothing staged; `next` is the command that would stage keys, when
+    /// there is one.
+    case none(next: String?)
 }
 
 /// What `rv box` resolved to.
@@ -142,6 +108,7 @@ struct FileIdentity: Hashable, Sendable {
 }
 
 struct BoxSurroundings {
+    var host = BoxHost.mac
     /// Canonical current directory.
     var workingDirectory: String
     /// Canonical home directory from the passwd entry, never `$HOME`; nil
@@ -172,15 +139,18 @@ enum BoxPlan {
     // MARK: Arguments
 
     /// The wall `--linux` / `--mac` ask for. `target` only shapes the fix.
-    static func wall(linux: Bool, mac: Bool, target: BoxTarget) -> Result<BoxWall, BoxRefusal> {
+    static func wall(
+        linux: Bool, mac: Bool, target: BoxTarget, host: BoxHost = .mac
+    ) -> Result<BoxWall, BoxRefusal> {
         switch (linux, mac) {
+        case (_, true) where host == .linux: .failure(BoxHost.macBoxNeedsAMac)
         case (true, true):
             .failure(BoxRefusal(
                 why: "Pick one wall: --linux or --mac.",
                 fix: invocation(wall: .linux, target: target), exitCode: 64))
         case (true, false): .success(.linux)
         case (false, true): .success(.mac)
-        case (false, false): .success(.cage)
+        case (false, false): .success(host.wall)
         }
     }
 
@@ -284,7 +254,7 @@ enum BoxPlan {
     }
 
     static func checkFlags(
-        linux: Bool, mac: Bool, profile: String?, target: BoxTarget
+        linux: Bool, mac: Bool, profile: String?, target: BoxTarget, host: BoxHost = .mac
     ) -> BoxRefusal? {
         switch target {
         case .done, .defaultSwitch, .close:
@@ -302,6 +272,9 @@ enum BoxPlan {
             case .tidy: return wallFlagsRefusal("rv box tidy")
             default: return wallFlagsRefusal("rv box list")
             }
+        // A shell in the VM is a command like any other.
+        case .shell where host == .linux:
+            return nil
         case .shell:
             if linux || mac {
                 let wall: BoxWall = linux ? .linux : .mac
@@ -440,7 +413,7 @@ enum BoxPlan {
     /// means no credentials are staged.
     static func profile(
         for target: BoxTarget, named explicit: String?, wall: BoxWall,
-        policy: RuntimeResourcePolicy, project: String, workingDirectory: String
+        policy: RuntimeResourcePolicy, project: String, workingDirectory: String, host: BoxHost = .mac
     ) -> Result<RuntimeResourceProfile?, BoxRefusal> {
         let serving = policy.profiles.filter { $0.projects.contains(project) }
         let usable = wall == .cage ? serving : serving.filter { $0.grantsHostPaths == false }
@@ -449,7 +422,9 @@ enum BoxPlan {
             if serving.contains(where: { $0.id == explicit }) {
                 return .failure(BoxRefusal(
                     why: "Profile \(DisplayedText.field(explicit)) shares host files, which a VM box can't see.",
-                    fix: invocation(wall: .cage, target: target, profile: explicit)))
+                    fix: host == .linux
+                        ? "name a profile that holds only secrets, or none"
+                        : invocation(wall: .cage, target: target, profile: explicit)))
             }
             return .failure(BoxRefusal(
                 why: "No profile \(DisplayedText.field(explicit)) serves \(DisplayedText.field(displayPath(project))).",
@@ -495,9 +470,10 @@ enum BoxPlan {
     /// What the keys line says for `profile`.
     static func keys(
         _ profile: RuntimeResourceProfile?, secrets: SecretsConfiguration, wall: BoxWall, target: BoxTarget,
-        policy: RuntimeResourcePolicy, project: String, workingDirectory: String
+        policy: RuntimeResourcePolicy, project: String, workingDirectory: String, host: BoxHost = .mac
     ) -> BoxKeys {
         guard let profile else {
+            if host == .linux { return .none(next: nil) }
             // `rv init` writes links and credential files, which a VM
             // refuses; keys for a VM need a profile written by hand.
             let next = wall == .cage
@@ -534,12 +510,14 @@ enum BoxPlan {
     /// and it would run with the profile's keys.
     static func launch(
         _ target: BoxTarget, wall: BoxWall, project: String, profile: RuntimeResourceProfile?,
-        keys: BoxKeys, workingDirectory: String, findOnPath: (String) -> BoxPathHit?
+        keys: BoxKeys, workingDirectory: String, host: BoxHost = .mac, findOnPath: (String) -> BoxPathHit?
     ) -> Result<BoxStart, BoxRefusal> {
         let name: String
         let arguments: [String]
         let hook: HookHost?
         switch target {
+        case .shell where host == .linux:
+            (name, arguments, hook) = ("bash", [], nil)
         case .shell:
             return .success(.shell(project: project))
         case .list, .sent, .setupMac, .tidy, .done, .close, .defaultSwitch:
@@ -579,7 +557,7 @@ enum BoxPlan {
         }
         return .success(.launch(BoxLaunch(
             wall: wall, project: project, executable: executable, arguments: argv,
-            hook: hook, profile: profile, keys: keys)))
+            hook: hook, profile: profile, keys: keys, host: host)))
     }
 
     /// The whole resolution, from parsed flags and captured words.
@@ -595,10 +573,11 @@ enum BoxPlan {
         case .failure(let refusal): return .failure(refusal)
         case .success(let value): target = value
         }
-        if let refusal = checkFlags(linux: linux, mac: mac, profile: explicit, target: target) {
+        let host = surroundings.host
+        if let refusal = checkFlags(linux: linux, mac: mac, profile: explicit, target: target, host: host) {
             return .failure(refusal)
         }
-        switch Self.wall(linux: linux, mac: mac, target: target) {
+        switch Self.wall(linux: linux, mac: mac, target: target, host: host) {
         case .failure(let refusal): return .failure(refusal)
         case .success(let value): wall = value
         }
@@ -611,17 +590,17 @@ enum BoxPlan {
         }
         switch Self.profile(
             for: target, named: explicit, wall: wall, policy: surroundings.policy,
-            project: project, workingDirectory: surroundings.workingDirectory)
+            project: project, workingDirectory: surroundings.workingDirectory, host: host)
         {
         case .failure(let refusal): return .failure(refusal)
         case .success(let value): profile = value
         }
         let keys = Self.keys(
             profile, secrets: surroundings.secrets, wall: wall, target: target, policy: surroundings.policy,
-            project: project, workingDirectory: surroundings.workingDirectory)
+            project: project, workingDirectory: surroundings.workingDirectory, host: host)
         return launch(
             target, wall: wall, project: project, profile: profile, keys: keys,
-            workingDirectory: surroundings.workingDirectory, findOnPath: surroundings.findOnPath)
+            workingDirectory: surroundings.workingDirectory, host: host, findOnPath: surroundings.findOnPath)
     }
 
     // MARK: Refusals from the machine
@@ -638,11 +617,11 @@ enum BoxPlan {
         fix: "rv box --help", exitCode: 64)
 
     /// A VM wall whose helper or image is not ready.
-    static func refusal(_ unready: WorkspaceMicroVM.Unready) -> BoxRefusal {
+    static func refusal(_ unready: WorkspaceMicroVM.Unready, host: BoxHost = .here) -> BoxRefusal {
         switch unready {
         case .helperMissing(.linux):
             BoxRefusal(
-                why: "Linux boxes need rv-microvm next to rv.",
+                why: "\(host == .mac ? "Linux boxes" : "Boxes") need rv-microvm next to rv.",
                 fix: "reinstall rv, or build it: Scripts/build-microvm.sh")
         case .helperMissing(.macOS):
             BoxRefusal(
@@ -684,8 +663,10 @@ enum BoxPlan {
         switch launch.wall {
         case .cage:
             return "\(Glyph.rv.rawValue) rv · box for \(place)\n"
+        case .linux where launch.host == .linux:
+            return "\(Glyph.rv.rawValue) rv · box for \(place)\n"
         case .linux:
-            return "\(Glyph.rv.rawValue) rv · linux box for \(place) · \(BoxWall.linuxImage.replacingOccurrences(of: ":", with: " "))\n"
+            return "\(Glyph.rv.rawValue) rv · linux box for \(place) · \(BoxWall.linuxImage(on: launch.host).replacingOccurrences(of: ":", with: " "))\n"
         case .mac:
             return "\(Glyph.rv.rawValue) rv · mac box for \(place) · image \(BoxWall.macImage)\n"
         }

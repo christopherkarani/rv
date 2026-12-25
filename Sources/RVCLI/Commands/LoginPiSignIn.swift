@@ -204,7 +204,7 @@ enum PiLines {
 
     /// The one auth.json question.
     static func authFileQuestion(_ names: [String], palette: Palette) -> String {
-        "Use the API keys in Pi's auth.json on this Mac? " + grey("(\(names.joined(separator: ", ")); rv holds them, the box gets stand-ins)", palette)
+        "Use the API keys in Pi's auth.json on \(BoxHost.here.this)? " + grey("(\(names.joined(separator: ", ")); rv holds them, the box gets stand-ins)", palette)
             + " " + blue("[Y/n]", palette) + " "
     }
 

@@ -14,8 +14,9 @@
 # the same boxes, opened and closed with `rv workspace`.
 #
 # --box-commands does that and goes on to firecracker-commands-proof.py, which
-# ends boxes with `rv box` and `rv undo`. It works in the home of the account
-# that runs it, so that account can't have an rv: run it as another one.
+# ends boxes with `rv box` and `rv undo`, and firecracker-start-proof.py, which
+# starts them with `rv box`. These two work in the home of the account that
+# runs them, so that account can't have an rv: run them as another one.
 #
 # Scripts/firecracker-e2e.sh is the other half: the VM and Firecracker's
 # limits by themselves, without a line of Swift.
@@ -37,7 +38,7 @@ CONFIGURATION=release PROOFS=(firecracker-box-proof.py)
 PRODUCTS=(rv-microvm rv-isolation-exec)
 
 die() { printf 'firecracker-box-e2e: %s\n' "$1" >&2; exit "${2:-1}"; }
-usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -45,7 +46,7 @@ while [[ $# -gt 0 ]]; do
       CONFIGURATION=debug PROOFS=(firecracker-workspace-proof.py)
       PRODUCTS+=(rv rv-workspace-host)
       if [[ "$1" == --box-commands ]]; then
-        PROOFS+=(firecracker-commands-proof.py)
+        PROOFS+=(firecracker-commands-proof.py firecracker-start-proof.py)
         account="$(getent passwd "$(id -u)" | cut -d: -f6)"
         [[ ! -e "$account/.config/rv" ]] || die "$account/.config/rv exists: run this from an account that has no rv" 2
       fi

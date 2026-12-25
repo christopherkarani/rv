@@ -15,13 +15,9 @@ extension HelpCatalog {
     /// the root help, `rv help undo` and the first boxed start.
     static let undoLimit = "rv undo can't take back pushes, API calls or uploads"
 
-    /// The box words, macOS only today; said only where it is not a Mac.
+    /// The box words; `macOS only` is said only where no box starts.
     static var boxNote: String {
-        #if os(macOS)
-        "each in its own box, signed in"
-        #else
-        "each in its own box, signed in (macOS only)"
-        #endif
+        "each in its own box, signed in" + (BoxRun.isOpen(.agents) ? "" : " (macOS only)")
     }
 
     /// `rv --help`, round two (Chris, 2026-12-11): the version and where
@@ -65,7 +61,7 @@ extension HelpCatalog {
         blurb: "Every command. Old names still work.",
         sections: [
             HelpSection(heading: "Run an agent", rows: [
-                HelpRow(name: "claude, codex, agy, pi, opencode", description: "An agent in its own box (macOS only)"),
+                HelpRow(name: "claude, codex, agy, pi, opencode", description: "An agent in its own box" + (BoxRun.isOpen(.agents) ? "" : " (macOS only)")),
                 HelpRow(name: "box, workspace, run", description: "The long spelling; the engine; placeholders"),
                 HelpRow(name: "review", description: "Opus 5.5 checks a box's finished code"),
             ]),

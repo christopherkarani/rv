@@ -121,7 +121,9 @@ class Terminal:
         self.resize(rows, columns)
         self.process = subprocess.Popen(
             box.arguments(command, **options), env=dict(box.proof.environment, TERM="xterm-256color"),
-            stdin=side, stdout=side, stderr=side, start_new_session=True)
+            stdin=side, stdout=side, stderr=side, start_new_session=True,
+            # Its own: Ctrl-C reaches rv until rv takes the keys itself.
+            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
         os.close(side)
         self.text = ""
 
@@ -146,6 +148,17 @@ class Terminal:
                 raise AssertionError("the terminal closed before %r: %r" % (wanted, self.text[-600:]))
             self.text += got.decode("utf-8", "replace")
         return self.text
+
+    def rest(self):
+        """Reads until the terminal closes; all that came."""
+        while True:
+            try:
+                got = os.read(self.main, 65536)
+            except OSError:
+                got = b""
+            if not got:
+                return self.text
+            self.text += got.decode("utf-8", "replace")
 
     def end(self, seconds=30):
         try:

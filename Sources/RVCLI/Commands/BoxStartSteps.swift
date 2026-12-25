@@ -54,7 +54,7 @@ struct BoxStartSteps: Sendable {
         self.header = header
     }
 
-    static let checkingMac = "checking this Mac"
+    static var checkingHost: String { "checking \(BoxHost.here.this)" }
     static let startingBox = "starting the box"
 
     /// `◆ rv claude  ~/rv-qa-box`, painted.
@@ -197,17 +197,6 @@ struct BoxStartSteps: Sendable {
     private func push() {
         let rows = state.withLock { state in state.order.compactMap { state.running[$0]?.row } }
         line.setRows(rows)
-    }
-
-    /// `Apple Silicon · macOS 26 · ready for boxes`.
-    static var macDetail: String {
-        let version = ProcessInfo.processInfo.operatingSystemVersion
-        #if arch(arm64)
-        let chip = "Apple Silicon · "
-        #else
-        let chip = ""
-        #endif
-        return "\(chip)macOS \(version.majorVersion) · ready for boxes"
     }
 
     /// The agent's name on its ✓ line: `Claude`, `Codex`, `OpenCode`.
