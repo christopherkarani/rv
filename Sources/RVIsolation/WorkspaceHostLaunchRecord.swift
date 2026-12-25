@@ -18,6 +18,8 @@ struct WorkspaceHostLaunch: Codable, Equatable, Sendable {
     var pid: Int32
     var startSeconds: UInt64
     var startMicroseconds: UInt64
+    /// The boot the start time counts from (`HostBoot`), nil on the Mac.
+    var boot: String?
 }
 
 /// What `rv workspace close` did about a host that would not answer.
@@ -61,7 +63,7 @@ public enum WorkspaceHostLaunchRecord {
               case .found(let identity) = HostProcessTable.make().lookup(pid) else { return }
         let launch = WorkspaceHostLaunch(
             v: WorkspaceHostLaunch.version, pid: pid,
-            startSeconds: identity.startSeconds, startMicroseconds: identity.startMicroseconds
+            startSeconds: identity.startSeconds, startMicroseconds: identity.startMicroseconds, boot: HostBoot.id
         )
         guard let data = try? JSONEncoder().encode(launch) else { return }
         _ = WorkspaceEndpointStore.writeOwnerFile(data, to: file(in: configuration, canonicalPath: canonical))
@@ -97,13 +99,17 @@ public enum WorkspaceHostLaunchRecord {
     }
 
     struct StopSeams {
+        var boot: String? = HostBoot.id
         var lookup: (pid_t) -> ProcessLookup = { HostProcessTable.make().lookup($0) }
         var executable: (pid_t) -> String? = { pid in
             switch HostProcessTable.make().executable(pid) {
             case .path(let path): return path
+            // An rv update replaced the file while the host ran.
+            case .file(let path, _) where path.hasSuffix(ProcFSParse.deletedSuffix):
+                return String(path.dropLast(ProcFSParse.deletedSuffix.count))
             // The path alone could name another file since, or another file
             // in the process's own view of the disk.
-            case .file(let path, let running): 
+            case .file(let path, let running):
                 return GatewayBinaryPin.identity(path)?.sameFile(running) == true ? path : nil
             case nil: return nil
             }
@@ -143,7 +149,10 @@ public enum WorkspaceHostLaunchRecord {
             return .leftAlone("the endpoint belongs to process \(endpointPID), not the host rv launched (pid \(pid))")
         }
         func isRecorded() -> Bool? {
-            switch seams.lookup(pid) {
+            guard launch.boot == seams.boot else {
+                return launch.boot == nil || seams.boot == nil ? nil : false
+            }
+            return switch seams.lookup(pid) {
             case .found(let identity):
                 identity.startSeconds == launch.startSeconds
                     && identity.startMicroseconds == launch.startMicroseconds

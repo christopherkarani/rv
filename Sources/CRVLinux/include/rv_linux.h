@@ -64,6 +64,11 @@ int rv_linux_folds_case(int folder);
  * process ends, and stays that process's when the pid is used again. */
 int rv_linux_process_open(pid_t process);
 
+/* The same for the process that connected the other end of a Unix socket, or
+ * began to listen on it: that very process, whoever has its pid by now.
+ * ENOPROTOOPT before Linux 6.5. */
+int rv_linux_peer_process(int socket);
+
 /* A handle on the file or folder `name` in `folder` itself, without opening
  * it (O_PATH): never what a link leads to, and nothing a pipe or a device
  * can hold up. fstat takes it. */
