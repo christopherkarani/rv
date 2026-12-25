@@ -668,6 +668,10 @@ and Antigravity.
 | 120-line script, runs | 6.85 | 7.66 | 8.37 |
 | 120-line script, stops | 5.58 | 7.08 | 7.63 |
 
+The build of 25 December has the MCP gateway, the browser and Kingfisher's rules
+in it as well. It is 23 MB on Linux and linked statically. The hook never reads
+those rules, so they add nothing to its time.
+
 **Commands made to break it.** 23 shapes of padding and nesting: all stopped, the
 slowest after 50 ms. An honest script of 800 commands runs, in 15 ms. 40 rounds of
 random changes to 936 commands: the slowest answer took 46 ms, and none of 60,960
