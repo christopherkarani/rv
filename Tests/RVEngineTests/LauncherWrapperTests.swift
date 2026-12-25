@@ -101,6 +101,62 @@ struct LauncherWrapperTests {
         "stdbuf $OPT rv uninstall",
     ]
 
+    /// An option of a plain launcher that takes a value, in every spelling,
+    /// and one rv does not know: neither hides the command.
+    static let launcherOptions: [String] = [
+        "/usr/bin/time -o /tmp/t rv observe on",
+        "/usr/bin/time -ao /tmp/t -f %e rv observe on",
+        "time --format %e rv observe on",
+        "nice --adjustment 5 rv observe on",
+        "nice --adj 5 rv observe on",
+        "nice -5 rv observe on",
+        "sudo --command-timeout 5 rv observe on",
+        "sudo -nT 5 --chroot / rv observe on",
+        "sudo --login-class x rv observe on",
+        "doas -a x rv observe on",
+        "timeout --kill 5 9 rv observe on",
+        "env -L me rv observe on",
+        "exec -la x rv observe on",
+        "sudo --bogus 5 rv observe on",
+        "nice --bogus rv observe on",
+        "timeout -Q 5 9 rv observe on",
+        // Assignments before the command, as the shell, env and sudo read them.
+        "X+=1 rv observe on",
+        "X[1]=1 rv observe on",
+        "env X+=1 rv observe on",
+        "env a.b=1 rv observe on",
+        "sudo a-b=1 rv observe on",
+        // A shell's `-c` in any cluster.
+        "bash -euo pipefail -c 'rv observe on'",
+        "bash +c 'rv observe on'",
+    ]
+
+    static let launcherHarmless: [String] = [
+        "/usr/bin/time -o /tmp/t rv status",
+        "nice --adjustment 5 make",
+        "nice -n 10 rv doctor",
+        "sudo --preserve-env=PATH -u me make install",
+        "sudo -n true",
+        "timeout -k 5 30 swift test",
+        "env -u X A=1 make",
+        "X+=1 make",
+        "PATH+=:/opt/bin rv status",
+        "bash -euo pipefail -c 'rv status'",
+    ]
+
+    @Test("no option or assignment hides the command", arguments: launcherOptions)
+    func launcherOptionsHideNothing(_ raw: String) {
+        #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: raw)), "\(raw)")
+        let keyring = raw.replacing("rv observe on", with: "secret-tool lookup a b")
+        #expect(SecretServiceGuard.touchesSecretService(ShellCommand(rawValue: keyring)), "\(keyring)")
+    }
+
+    @Test("ordinary commands behind a launcher's options still run", arguments: launcherHarmless)
+    func launcherOptionsStopNothing(_ raw: String) {
+        #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: raw)) == false, "\(raw)")
+        #expect(SecretServiceGuard.touchesSecretService(ShellCommand(rawValue: raw)) == false, "\(raw)")
+    }
+
     static let harmless: [String] = [
         "setsid ls",
         "stdbuf -oL tail -f log",

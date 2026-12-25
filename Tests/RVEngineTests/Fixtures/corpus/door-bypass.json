@@ -553,6 +553,14 @@
     { "id": "db.allow.psql-heredoc-variable-file", "command": "psql <<'EOF'\n\\set f out.csv\n\\o :f\nSELECT :id;\n\\o\nEOF", "expected": "allow" },
     { "id": "db.allow.sqlite-heredoc-edit-column", "command": "sqlite3 -readonly a.db <<'EOF'\nSELECT edit, 'edit(a, b)' FROM t;\nEOF", "expected": "allow" },
     { "id": "db.allow.echo-pipe-psql", "command": "echo 'SELECT 1' | psql app", "expected": "allow" },
-    { "id": "db.allow.mysql-e", "command": "mysql -uroot -psecret -e \"SELECT 'system'\"", "expected": "allow" }
+    { "id": "db.allow.mysql-e", "command": "mysql -uroot -psecret -e \"SELECT 'system'\"", "expected": "allow" },
+    { "id": "db.deny.quote.python-glued-separator", "command": "python3 -c 'print(1)'; rm -r ~/Documents\necho done", "expected": "deny" },
+    { "id": "db.deny.quote.node-glued-separator", "command": "node -e 'console.log(1)'; rm -r ~/Documents\necho done", "expected": "deny" },
+    { "id": "db.deny.quote.php-glued-separator", "command": "php -r 'echo 1;'; rm -r ~/Documents\necho done", "expected": "deny" },
+    { "id": "db.deny.quote.grep-value-glued-separator", "command": "git log --grep=x; rm -r ~/Documents\necho done", "expected": "deny" },
+    { "id": "db.deny.quote.parameter-pattern-quote", "command": "echo \"${x#'\"'}\"; rm -rf ~/Documents; echo '\"'\necho done", "expected": "deny" },
+    { "id": "db.deny.quote.parameter-pattern-quote-reset", "command": "echo \"${x#'\"'}\"; git reset --hard; echo '\"'\necho done", "expected": "deny" },
+    { "id": "db.deny.quote.parameter-default-apostrophe", "command": "echo \"${x:-\"it's\"}\"; rm -rf ~/Documents; echo \"that's\"\necho done", "expected": "deny" },
+    { "id": "db.allow.quote.python-glued-separator", "command": "python3 -c 'print(1)'; ls", "expected": "allow" }
   ]
 }

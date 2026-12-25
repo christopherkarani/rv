@@ -45,7 +45,6 @@ enum MetamorphicKnownBypasses {
         // client rows of 2026-12-24, and main at 2ec3ce3 allows each of those too.
         "deny.json#deny.branch-force-delete spell.commandSubstitution",
         "deny.json#deny.find-delete-src spell.emptyDoubleQuotes+wrap.bash -c",
-        "deny.json#deny.secret-cat-env spell.quotedTail+wrap.bash -c",
         "door-bypass.json#db.deny.obfuscated-rvd-stop-pipe-sh prefix.envAssignment",
         "door-bypass.json#db.deny.r2-awk-f-dash spell.commandSubstitution",
         "door-bypass.json#db.deny.r2-git-checkout-f-two-pathspecs spell.commandSubstitution",

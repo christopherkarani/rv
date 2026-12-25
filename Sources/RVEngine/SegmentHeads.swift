@@ -12,9 +12,6 @@ private let leadingReservedWords: Set<String> = [
 /// Prefix builtins whose own option words precede the command.
 private let optionTakingHeads: Set<String> = ["time", "exec", "builtin"]
 
-/// `exec` options that consume the following word.
-private let execValueOptions: Set<String> = ["-a"]
-
 private func isBlank(_ character: Character) -> Bool {
     character == " " || character == "\t"
 }
@@ -179,8 +176,8 @@ func stripLeadingReservedWords(_ piece: String, noting structure: inout [ShellSt
     }
 }
 
-/// Drops `-p`-style option words (and `exec -a NAME`, `--`) after `time`,
-/// `exec`, or `builtin`.
+/// Drops `-p`-style option words (and `exec -a NAME`, `time -o FILE`, `--`)
+/// after `time`, `exec`, or `builtin`.
 private func dropOptionWords(_ text: Substring, head: String) -> Substring {
     var rest = text
     while rest.first == "-" {
@@ -189,7 +186,7 @@ private func dropOptionWords(_ text: Substring, head: String) -> Substring {
         // the `$(...)` would be split off and lost.
         if carriesSubstitutionSyntax(word) { break }
         var remainder = rest.dropFirst(word.count).drop(while: isBlank)
-        if head == "exec", execValueOptions.contains(String(word)) {
+        if word != "--", launcherOptionValues(head, String(word)) == 1 {
             let value = shellWordPrefix(remainder)
             if carriesSubstitutionSyntax(value) { break }
             remainder = remainder.dropFirst(value.count).drop(while: isBlank)

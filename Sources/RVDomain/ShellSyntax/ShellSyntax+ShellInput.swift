@@ -17,7 +17,7 @@ extension ShellSyntax.Pipeline {
             let input = own.isEmpty ? piped : own
             let program = ShellSyntax.program(simple.words)
             if let program, ShellSyntax.shells.contains(program.name),
-               ShellSyntax.takesCommandText(program.arguments) == false
+               ShellSyntax.takesCommandText(program.arguments, zsh: program.name == "zsh") == false
             {
                 scripts += input
             }
@@ -36,7 +36,7 @@ extension ShellSyntax.SimpleCommand {
     /// given a file may still read the input as data, and counts.
     public var isShellReadingInput: Bool {
         guard let program, ShellSyntax.shells.contains(program.name) else { return false }
-        return ShellSyntax.takesCommandText(program.arguments) == false
+        return ShellSyntax.takesCommandText(program.arguments, zsh: program.name == "zsh") == false
     }
 }
 
@@ -77,11 +77,13 @@ extension ShellSyntax {
         return nil
     }
 
-    /// `-c` among a shell's options (`-lc` included): it runs that text.
-    fileprivate static func takesCommandText(_ arguments: ArraySlice<Word>) -> Bool {
-        for word in arguments {
-            guard let text = word.staticText, text.hasPrefix("-"), text.hasPrefix("--") == false else { return false }
-            if text.contains("c") { return true }
+    /// `-c` among a shell's options (`-lc`, `-o pipefail -c`): it runs that
+    /// text.
+    fileprivate static func takesCommandText(_ arguments: ArraySlice<Word>, zsh: Bool) -> Bool {
+        var rest = arguments
+        while let text = rest.first?.staticText, text != "--", let option = ShellOptionWord(text, zsh: zsh) {
+            if option.takesCommands { return true }
+            rest = rest.dropFirst(1 + option.values)
         }
         return false
     }

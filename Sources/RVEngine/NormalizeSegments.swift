@@ -249,7 +249,7 @@ func splitSegments(_ text: String) -> [String] {
 
 /// Tokenizes for the filesystem parsers, splitting mid-word redirect
 /// operators quoting-aware: `b>/tmp/x` → `["b", ">", "/tmp/x"]`, `a2>>b` →
-/// `["a", "2>>", "b"]`. Without this, attached redirects hide their target in an
+/// `["a2", ">>", "b"]`. Without this, attached redirects hide their target in an
 /// operand (`echo hi>/tmp/x` evaluated as no-action). Only unquoted,
 /// non-ANSI-C tokens without a substitution span split: quoted metachars
 /// are literal (`"a>b"` stays one word), while `$(...)`/backtick/`${...}`
@@ -264,7 +264,7 @@ func tokenizeFilesystemWords(_ text: String) -> [String] {
 
 /// Splits unquoted tokens at redirect-operator boundaries into alternating
 /// word/operator pieces: `b>/tmp/x` → `["b", ">", "/tmp/x"]`, `a2>>b` →
-/// `["a", "2>>", "b"]`. Operator pieces carry their fd digits so they read
+/// `["a2", ">>", "b"]`. Operator pieces carry their fd digits so they read
 /// exactly like the separate form; dup/close targets stay glued to their
 /// operator (`2>&1` never splits, so the `1` cannot pollute operands).
 func splitMidWordRedirects(_ tokens: [ShellPipeline.Token]) -> [ShellPipeline.Token] {

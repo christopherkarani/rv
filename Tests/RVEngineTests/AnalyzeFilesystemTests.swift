@@ -266,8 +266,8 @@ struct AnalyzeFilesystemTests {
         #expect(read.resources.filesystemScope == .insideRepository)
     }
 
+    #if os(Linux)
     @Test func caseSensitiveRoot_doesNotMatchDifferentCaseOnLinux() {
-        #if os(Linux)
         let analysis = analyzeFilesystem(
             ShellCommand(rawValue: "rm /REPO/file"),
             context: repo
@@ -278,12 +278,12 @@ struct AnalyzeFilesystemTests {
         }
         #expect(targets[0].canonical == "/REPO/file")
         #expect(targets[0].scope == .outsideRepository)
-        #endif
     }
+    #endif
 
     @Test func unsupportedSyntax_isUnknown() {
         #expect(analyzeFilesystem(ShellCommand(rawValue: "echo hello")) == .unknown)
-        #expect(analyzeFilesystem(ShellCommand(rawValue: "rm --weird-flag file")) == .unknown)
+        #expect(analyzeFilesystem(ShellCommand(rawValue: "cat --weird-flag file")) == .unknown)
         #expect(
             analyzeFilesystem(ShellCommand(rawValue: "bash -c 'rm -rf Sources'")) == .unknown
         )

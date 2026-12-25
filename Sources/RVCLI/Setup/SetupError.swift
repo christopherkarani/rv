@@ -48,7 +48,7 @@ enum SetupError: Error, Equatable, Sendable {
     /// Could not write an owned hook payload.
     case hostHookWriteFailed(HookHost)
     /// An owned hook payload survived removal (`rv host mode <host> off`).
-    case hostHookRemoveFailed(HookHost)
+    case hostHookRemoveFailed(HookHost, path: String? = nil)
     /// Could not write the LaunchAgent plist.
     case launchAgentWriteFailed
     /// launchctl refused or failed the given step.
@@ -162,9 +162,13 @@ private func setupFailureParts(
     case .hostHookWriteFailed(let host):
         phrase = "unable to write \(host.rawValue) hook"
         exitCode = EX_CANTCREAT
-    case .hostHookRemoveFailed(let host):
+    case .hostHookRemoveFailed(let host, let path):
         phrase = "unable to remove \(host.rawValue) hook"
         exitCode = EX_CANTCREAT
+        if let path {
+            detail.append("still there: \(DisplayedText.field(path))")
+            detail.append("fix: make its folder writable, then run the command again")
+        }
     case .launchAgentWriteFailed:
         phrase = "unable to write LaunchAgent"
         exitCode = EX_CANTCREAT

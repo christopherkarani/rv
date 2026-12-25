@@ -11,11 +11,9 @@ public enum DenialPathRedaction {
         if trimmed.hasPrefix(homePath + "/") {
             return "~" + trimmed.dropFirst(homePath.count)
         }
-        if trimmed.hasPrefix("$HOME") {
-            return "~" + trimmed.dropFirst(5)
-        }
-        if trimmed.hasPrefix("${HOME}") {
-            return "~" + trimmed.dropFirst(7)
+        // The whole word only: `$HOMEBREW_PREFIX` is another variable.
+        for home in ["$HOME", "${HOME}"] where trimmed == home || trimmed.hasPrefix(home + "/") {
+            return "~" + trimmed.dropFirst(home.count)
         }
         return trimmed
     }

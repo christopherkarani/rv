@@ -62,7 +62,8 @@ env vars override the manifest pins for testing, same as `export-onnx.sh`.
 
 ## Curl path (live 2026-10-22)
 
-`install.sh` fetches the ft bundle on macOS curl installs (repo, revision,
+With `RV_INSTALL_MODELS=1`, `install.sh` fetches the ft bundle on macOS
+curl installs (`rv auto` fetches it otherwise; repo, revision,
 and per-file hashes baked in, verified per file, best-effort — any failure
 warns and the install continues packs-only). Skipped for local stages
 (`RV_INSTALL_BIN`), with `RV_INSTALL_NO_MODELS=1`, when a bundle is already

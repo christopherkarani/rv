@@ -109,9 +109,21 @@ struct SavedReplaceOutcome: Equatable, Sendable {
     var reachedTruncate: Bool
     var originalIntact: Bool
     var mayRenameOntoWorkspace: Bool
-    /// With `retainBackup`, the host path of the pre-commit bytes after a
-    /// commit. The caller owns and unlinks it.
+    /// The host path of the pre-commit bytes: after a commit with
+    /// `retainBackup` (the caller owns and unlinks it), and whenever
+    /// `originalIntact` is false, where it is the last good copy and stays.
     var retainedBackup: String? = nil
+
+    /// Whether the tree must not be renamed onto the workspace. When
+    /// `relative` is not whole, its last good copy is named in the host's log.
+    func reportsUnrestored(_ relative: String?) -> Bool {
+        guard reachedTruncate, mayRenameOntoWorkspace == false else { return false }
+        if let relative, originalIntact == false, let retainedBackup {
+            FileHandle.standardError.write(
+                Data("rv could not put \(relative) back; its last good copy is \(retainedBackup)\n".utf8))
+        }
+        return true
+    }
 }
 
 /// Stage `source` onto a temp file. `ftruncate` of `original` runs only
@@ -119,7 +131,8 @@ struct SavedReplaceOutcome: Equatable, Sendable {
 /// stop before that leaves `original` untouched. A stop after `ftruncate`
 /// restores from the backup under the same clock. It does not force the
 /// clock on. A short restore puts the backup file back at `originalPath`
-/// and reports that the tree must not be renamed onto the workspace.
+/// and reports that the tree must not be renamed onto the workspace. When
+/// that fails too, the backup file stays where it is and is named.
 func replaceOriginalOnlyAfterStagedCopy(
     source: Int32,
     original: Int32,
@@ -197,11 +210,13 @@ func replaceOriginalOnlyAfterStagedCopy(
         // The parked worker can still truncate the original after this
         // return. The bytes are not known-intact and the tree must not
         // be renamed onto the workspace.
+        consumedBackup = true
         return SavedReplaceOutcome(
             committed: false,
             reachedTruncate: true,
             originalIntact: false,
-            mayRenameOntoWorkspace: false
+            mayRenameOntoWorkspace: false,
+            retainedBackup: backupURL.path
         )
     }
     let committed = copyFileLeavingDetachReserve(
@@ -272,23 +287,18 @@ func restoreBackupAfterTruncate(
                 originalIntact: true,
                 mayRenameOntoWorkspace: false
             )
-        case .preservedBackup:
-            consumedBackup = true
-            return SavedReplaceOutcome(
-                committed: false,
-                reachedTruncate: true,
-                originalIntact: false,
-                mayRenameOntoWorkspace: false
-            )
-        case .failed:
+        case .preservedBackup, .failed:
             break
         }
     }
+    // The original is empty or cut short: the backup is the last good copy.
+    consumedBackup = true
     return SavedReplaceOutcome(
         committed: false,
         reachedTruncate: true,
         originalIntact: false,
-        mayRenameOntoWorkspace: false
+        mayRenameOntoWorkspace: false,
+        retainedBackup: backupURL.path
     )
 }
 

@@ -10,15 +10,16 @@ import Darwin
 import Glibc
 #endif
 
-/// The imperative shell of `rv box done`: finds this project's open box,
-/// reads where it started from, and hands `BoxDoneFlow` the live box.
-/// macOS only, like every box. Runs on its own (`rv box done`) and right
-/// after a boxed session ends when boxed by default is on.
+/// The imperative shell of the review on the way home: finds this project's
+/// open box, reads where it started from, and hands `BoxDoneFlow` the live
+/// box. macOS only, like every box. Runs after `rv opencode --workspace` or
+/// `--executable` when boxed by default is on. `rv box done` itself is
+/// `BoxEnd.endNow`.
 enum BoxDoneRun {
     /// The words `rv box done` takes after `done`.
     static let words: Set = ["--help", "-h", "--all"]
 
-    /// `rv box done`. `agent` names who worked in the box when rv knows
+    /// `agent` names who worked in the box when rv knows
     /// it; `project` is the box's project when the caller already has it.
     static func run(agent: String? = nil, project known: String? = nil) throws {
         #if !os(macOS)
@@ -48,6 +49,12 @@ enum BoxDoneRun {
         case let other:
             try BoxRun.refuse(BoxStartFailure.refusal(WorkspaceCommandRun.text(other)))
         }
+        let home = BoxRun.passwdHome()
+        let configDirectory = home.map { RVPolicyPaths.configDirectory(home: $0) }
+        guard let configDirectory else { try BoxRun.refuse(BoxPlan.noHome) }
+        // Before anything that can fail: a review rv couldn't show is no yes.
+        let hold = BoxLandingHold(configDirectory: configDirectory, workspace: endpoint.workspace)
+        let held = hold.hold()
         guard case .success(let client) = WorkspaceClient.connect(endpoint) else {
             try BoxRun.refuse(BoxStartFailure.refusal(WorkspaceCommandRun.hostNotReachableText))
         }
@@ -58,9 +65,6 @@ enum BoxDoneRun {
         if case .failure(let error) = client.listRuntimes() {
             try BoxRun.refuse(BoxStartFailure.refusal(WorkspaceCommandRun.text(error)))
         }
-        let home = BoxRun.passwdHome()
-        let configDirectory = home.map { RVPolicyPaths.configDirectory(home: $0) }
-        guard let configDirectory else { try BoxRun.refuse(BoxPlan.noHome) }
         let machine = BoxDoneMachine(
             source: source,
             boxRoot: endpoint.canonicalPath,
@@ -95,6 +99,8 @@ enum BoxDoneRun {
                     return BoxCloseRefusal(reason: WorkspaceCommandRun.text(error), retainedImage: nil)
                 }
             },
+            hold: { held },
+            release: { hold.release() },
             ink: Ink(stdoutPalette)
         )
         switch BoxDoneFlow.run(machine) {

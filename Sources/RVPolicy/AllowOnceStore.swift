@@ -689,7 +689,8 @@ public actor AllowOnceStore {
                 {
                     stamps = decoded
                 }
-                stamps = stamps.filter { $0 >= cutoff }
+                // A stamp from the future (the clock was set back) counts for nothing.
+                stamps = stamps.filter { $0 >= cutoff && $0 <= now.timeIntervalSince1970 }
                 guard stamps.count < Self.maxLAPromptsPerWindow else { return false }
                 stamps.append(now.timeIntervalSince1970)
                 // swallow: a missing directory fails the write below, which refuses the prompt

@@ -94,6 +94,28 @@ struct UnwrapInterpreterTests {
         )
     }
 
+    /// Every spelling of a program flag, and the options before it, read as
+    /// the interpreter reads them.
+    @Test func programFlagSpellingsAndOptionsExtract() {
+        for flags in ["-I -c ", "-uc ", "-c", "-Iuc", "-W ignore -Bc ", "-Wignore -X dev -c ", "-I -B -c", "2>/dev/null -c "] {
+            expectComplete("python3 \(flags)\"os.remove('/w/a')\"", inner: "rm /w/a", layers: [.python])
+        }
+        for flags in ["-e", "-we ", "-ne ", "-r fileutils -e ", "-I lib -W0 -ne", "-W:no-deprecated -e ", "-e 'puts 1' -e "] {
+            expectComplete("ruby \(flags)\"File.delete('/w/a')\"", inner: "rm /w/a", layers: [.ruby])
+        }
+        for flags in ["-pe ", "--eval=", "--print=", "-r x -e ", "--import x -e ", "-p -e ", "--no-warnings -e "] {
+            expectComplete("node \(flags)\"fs.unlinkSync('/w/a')\"", inner: "rm /w/a", layers: [.node])
+        }
+        expectLimited("python3 -Zc 'print(1)'", .python)
+        expectLimited("node --bogus x -e 'console.log(1)'", .node)
+        for plain in [
+            "python3 -uc 'print(1)'", "python3 -I -c 'print(1)'", "python3 -m http.server -c x", "python3 -u run.py -c 'os.remove(1)'",
+            "node --no-warnings app.js -e prod", "node -r ts-node/register app.ts", "ruby -ne 'puts 1' f", "node --max-old-space-size=4096 b.js",
+        ] {
+            #expect(unwrapCommand(ShellCommand(rawValue: plain)).layersForTest == [], "\(plain)")
+        }
+    }
+
     @Test func pythonDataOnlyAndLimited() {
         expectNotWrapper(#"python -c "import os""#)
         expectLimited(#"python -c "from os import path""#, .python)
@@ -290,4 +312,12 @@ private func expectNotWrapper(_ raw: String) {
     }
     #expect(unwrapped.layers.isEmpty)
     #expect(unwrapped.command.rawValue == raw)
+}
+
+extension UnwrapOutcome {
+    /// The layers of a complete unwrap; nil when it is limited.
+    fileprivate var layersForTest: [WrapperKind]? {
+        guard case .complete(let unwrapped) = self else { return nil }
+        return unwrapped.layers
+    }
 }

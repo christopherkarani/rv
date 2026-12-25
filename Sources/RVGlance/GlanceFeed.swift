@@ -62,8 +62,11 @@ public struct GlanceFeed: Sendable {
         // numbers include what happened before the menu bar started.
         let params = EventsParams(stream: stream, after: cursor ?? 0, waitMs: Self.pollWaitMs)
         switch await reader.events(params) {
-        case .events(let reply):
+        case .events(var reply):
             backoff = Self.firstBackoff
+            // On a new stream or a resync this menu starts over: what rvd
+            // dropped before that was never this menu's to miss.
+            if reply.resync || stream != reply.stream { reply.missed = 0 }
             if reply.resync || (stream != nil && stream != reply.stream) { needsPending = true }
             stream = reply.stream
             cursor = reply.cursor
