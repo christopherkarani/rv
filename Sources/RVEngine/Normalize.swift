@@ -263,7 +263,7 @@ func applyRoleAwareQuotesDetailed(
         }
 
         if decoded.hasPrefix("-") {
-            if gitSubcommand == "grep", decoded == "--" || isGitGrepPatternFileFlag(decoded) {
+            if gitSubcommand == "grep", decoded == "--" || givesGitGrepPattern(decoded) {
                 gitGrepPatternPending = false
                 continue
             }

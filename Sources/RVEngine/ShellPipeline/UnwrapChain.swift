@@ -106,12 +106,13 @@ func chainSegmentView(of command: ShellCommand) -> String {
 /// that do not peel cleanly, or that a wrapper runs in another folder, come
 /// back unchanged.
 func peeledSegments(_ segment: String) -> [String] {
-    let peeled = peeledSegmentsAndFolder(segment)
-    return peeled.folder == nil ? peeled.segments : [segment]
+    let peeled = peeledStepsAndFolder(segment)
+    return peeled.folder == nil ? peeled.steps.commands : [segment]
 }
 
-/// The same, with the folder a wrapper runs them in (`env -C`), as written.
-func peeledSegmentsAndFolder(_ segment: String) -> (segments: [String], folder: String?) {
+/// The same as steps, with the folder a wrapper runs them in (`env -C`), as
+/// written. Only `command` runs them in the shell itself.
+func peeledStepsAndFolder(_ segment: String) -> (steps: [SegmentStep], folder: String?) {
     let outcome = ShellPipeline.unwrap(
         segment,
         workingDirectory: nil,
@@ -121,9 +122,13 @@ func peeledSegmentsAndFolder(_ segment: String) -> (segments: [String], folder: 
         splitChains: false
     )
     guard case .complete(let unwrapped) = outcome, unwrapped.layers.isEmpty == false else {
-        return ([segment], nil)
+        return ([.command(segment)], nil)
     }
-    return (splitSegments(unwrapped.command.rawValue), unwrapped.workingDirectory?.rawValue)
+    var steps = segmentSteps(unwrapped.command.rawValue)
+    if unwrapped.layers.contains(where: { $0 != .command }) {
+        steps = [.enters(.ownShell)] + steps + [.leaves]
+    }
+    return (steps, unwrapped.workingDirectory?.rawValue)
 }
 
 /// The commands `segment` starts through wrappers of these `kinds` alone
