@@ -95,7 +95,9 @@ def yes(proof):
     expect(box_proof.listens(port), False, "open before the question could be read")
     shell.type("only\r")
     shell.until("only\r\x1b[K  " + REQUEST)
+    # Keys that come in one read with an arrow key are dropped with it.
     shell.type("\x1b[A")
+    time.sleep(1)
     expect(box_proof.listens(port), False, "open after another word")
     shell.type("y\r")
     shell.until("box port %d is open on this computer: http://localhost:%d" % (port, port))
