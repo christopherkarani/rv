@@ -40,11 +40,11 @@ enum ClaudeSearchTarget {
     /// `search`: the `rg` that prints its answer, when that is lines.
     static func searchRead(path: String?, glob: String?, printing search: ShellCommand? = nil) -> FileToolAction? {
         let explicit = path.flatMap { isBlank($0) ? nil : $0 }
-        if let glob, let target = secretGlobTarget(glob) {
-            return FileToolAction.make(toolName: "Read", filePath: join(explicit, target))
-        }
-        guard explicit != nil || search != nil else { return nil }
-        var action = FileToolAction.make(toolName: "Read", filePath: explicit ?? ".")
+        let secret = glob.flatMap(secretGlobTarget).map { join(explicit, $0) }
+        guard secret != nil || explicit != nil || search != nil else { return nil }
+        // A glob may select more secrets than the one named here, and the
+        // owner may have allowed just that one: the search is judged too.
+        var action = FileToolAction.make(toolName: "Read", filePath: secret ?? explicit ?? ".")
         action?.search = search
         return action
     }

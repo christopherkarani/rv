@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import RVDomain
 import RVHistory
+import RVHooks
 import RVPolicy
 import Testing
 @testable import RVEngine
@@ -261,6 +262,29 @@ struct SecretFolderStopTests {
         #expect(stopped("rg -n --hidden -g '!.env*' -e 'STRIPE' -- '.'") == nil)
         #expect(stopped(nil) == nil)
         #expect(stopped("rg -n --hidden -e 'x' -- '.env'", path: ".env") == "core.secrets:env")
+    }
+
+    /// The owner allowed `.env` alone; `.env*` selects its neighbours too.
+    @Test func aSearchByGlobIsJudgedByEveryFileItPrints() throws {
+        let shop = try Project([".env": "\(Self.key)\n", ".env.example": "KEY=your-key-here\n", "app.py": "KEY = 1\n"])
+        let cwd = try #require(WorkingDirectory(validating: shop.folder.path))
+        func stopped(_ glob: String) throws -> String? {
+            let call = #"{"hook_event_name":"PreToolUse","tool_name":"Grep","tool_input":{"pattern":".","output_mode":"content","glob":"\#(glob)"}}"#
+            guard case .request(.file(_, let file, _, _)) = ClaudeHostCodec().decode(call) else {
+                Issue.record("not a file call")
+                return nil
+            }
+            let result = GatedEvaluate.fileRuling(
+                file, allowPaths: SecretAllowPathSet(literals: [".env", shop.folder.path + "/.env"]), hostConfig: nil,
+                home: shop.home, cwd: cwd)
+            guard case .deny(let deny) = result.decision else { return nil }
+            return UnnamedSecretRead(reason: deny.reason)?.file ?? deny.ruleID.rawValue
+        }
+        for glob in [".env", ".env*", "*.py"] { #expect(try stopped(glob) == nil, "\(glob)") }
+        try shop.write("\(Self.key)\n", to: ".env.production")
+        #expect(try stopped(".env*") == ".env.production")
+        #expect(try stopped("*.{py,production}") == ".env.production")
+        #expect(try stopped(".env") == nil)
     }
 
     // MARK: What it can't finish
