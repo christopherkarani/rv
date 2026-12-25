@@ -1,5 +1,4 @@
 import Foundation
-import RVDomain
 
 /// rv's agent image: the Linux guest an agent runs in when it is boxed in a
 /// micro-VM (plan piece 1.1). One image for every agent, built for arm64 and
@@ -10,7 +9,38 @@ import RVDomain
 /// both in one commit. A release pushes the image, then pins its
 /// manifest-list digest in both places; until then ``reference`` names the
 /// version tag.
+///
+/// A Mac pulls the image and unpacks it. A Linux host downloads it as one
+/// read-only file, with the guest's kernel (``linux``), which a release
+/// makes from the pinned digest (`build-linux.sh`).
 public struct BoxAgentImage: Sendable, Equatable, Codable {
+    /// One published file, pinned.
+    public struct Download: Sendable, Equatable, Codable {
+        public let url: String
+        /// 64 lowercase hex digits.
+        public let sha256: String
+        public let bytes: Int64
+
+        public init(url: String, sha256: String, bytes: Int64) {
+            self.url = url
+            self.sha256 = sha256
+            self.bytes = bytes
+        }
+    }
+
+    /// What a Linux host of one architecture boots.
+    public struct LinuxFiles: Sendable, Equatable, Codable {
+        /// The image as one EROFS file.
+        public let root: Download
+        /// The guest's kernel.
+        public let kernel: Download
+
+        public init(root: Download, kernel: Download) {
+            self.root = root
+            self.kernel = kernel
+        }
+    }
+
     /// One agent CLI baked into the image.
     public struct Agent: Sendable, Equatable, Codable {
         /// The program name: matched against the last path component of
@@ -53,10 +83,13 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
         public let memoryMiB: Int
         /// A file at the top of the project that asks for it.
         public let marker: String
+        /// The add-on as one EROFS file, by host architecture (`x86_64`,
+        /// `aarch64`). Empty until a release published it.
+        public let linux: [String: Download]
 
         public init(
             name: String, version: String, source: String, repository: String, digest: String?,
-            guestMount: String, memoryMiB: Int, marker: String
+            guestMount: String, memoryMiB: Int, marker: String, linux: [String: Download] = [:]
         ) {
             self.name = name
             self.version = version
@@ -66,6 +99,26 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
             self.guestMount = guestMount
             self.memoryMiB = memoryMiB
             self.marker = marker
+            self.linux = linux
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case name, version, source, repository, digest, guestMount, memoryMiB, marker, linux
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(
+                name: try c.decode(String.self, forKey: .name),
+                version: try c.decode(String.self, forKey: .version),
+                source: try c.decode(String.self, forKey: .source),
+                repository: try c.decode(String.self, forKey: .repository),
+                digest: try c.decodeIfPresent(String.self, forKey: .digest),
+                guestMount: try c.decode(String.self, forKey: .guestMount),
+                memoryMiB: try c.decode(Int.self, forKey: .memoryMiB),
+                marker: try c.decode(String.self, forKey: .marker),
+                linux: try c.decodeIfPresent([String: Download].self, forKey: .linux) ?? [:]
+            )
         }
 
         /// By digest once pinned, otherwise by version tag.
@@ -92,11 +145,14 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
     public let tools: [String]
     /// Optional toolchains (``Addon``). Absent in an older manifest.
     public let addons: [Addon]
+    /// By host architecture (`x86_64`, `aarch64`). Empty until a release
+    /// published them: no box starts on Linux from this image before that.
+    public let linux: [String: LinuxFiles]
 
     public init(
         schema: Int, name: String, version: String, repository: String, digest: String?,
         platforms: [String], base: String, user: String, home: String,
-        agents: [Agent], tools: [String], addons: [Addon] = []
+        agents: [Agent], tools: [String], addons: [Addon] = [], linux: [String: LinuxFiles] = [:]
     ) {
         self.schema = schema
         self.name = name
@@ -110,10 +166,11 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
         self.agents = agents
         self.tools = tools
         self.addons = addons
+        self.linux = linux
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schema, name, version, repository, digest, platforms, base, user, home, agents, tools, addons
+        case schema, name, version, repository, digest, platforms, base, user, home, agents, tools, addons, linux
     }
 
     public init(from decoder: Decoder) throws {
@@ -130,7 +187,8 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
             home: try c.decode(String.self, forKey: .home),
             agents: try c.decode([Agent].self, forKey: .agents),
             tools: try c.decode([String].self, forKey: .tools),
-            addons: try c.decodeIfPresent([Addon].self, forKey: .addons) ?? []
+            addons: try c.decodeIfPresent([Addon].self, forKey: .addons) ?? [],
+            linux: try c.decodeIfPresent([String: LinuxFiles].self, forKey: .linux) ?? [:]
         )
     }
 

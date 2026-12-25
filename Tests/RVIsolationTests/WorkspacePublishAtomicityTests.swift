@@ -1,5 +1,7 @@
 #if canImport(Darwin)
 import Darwin
+#else
+import Glibc
 #endif
 import Foundation
 import Testing
@@ -53,11 +55,11 @@ struct WorkspacePublishSymlinkPolicyTests {
     }
 }
 
-#if os(macOS)
+#if os(macOS) || os(Linux)
 @Suite("Workspace publish atomicity", .serialized)
 struct WorkspacePublishAtomicityTests {
     /// One rejected entry among many: nothing is written to the saved tree.
-    @Test func oneRejectedEntryPublishesNothing() throws {
+    @Test(.opensAWorkspace) func oneRejectedEntryPublishesNothing() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         try seed(tree)
@@ -85,7 +87,7 @@ struct WorkspacePublishAtomicityTests {
     /// step (its directory mode), so the retire of "gone" and every earlier
     /// step have applied and must be undone, including the rename back out
     /// of the rollback directory and the restored 0o750 mode.
-    @Test(arguments: ["gone", "keep"])
+    @Test(.opensAWorkspace, arguments: ["gone", "keep"])
     func midCommitFailureRollsBack(_ failingName: String) throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
@@ -110,7 +112,7 @@ struct WorkspacePublishAtomicityTests {
         #expect(rollbackLeftovers(tree).isEmpty)
     }
 
-    @Test(arguments: ["/etc/passwd", "../outside", "nested/../../outside"])
+    @Test(.opensAWorkspace, arguments: ["/etc/passwd", "../outside", "nested/../../outside"])
     func escapingSymlinkIsRefusedAndNothingPublishes(_ target: String) throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
@@ -131,7 +133,7 @@ struct WorkspacePublishAtomicityTests {
 
     /// A symlink-policy rejection publishes nothing but must not destroy the
     /// agent's work: the detached image is kept under a name nothing sweeps.
-    @Test func symlinkPolicyRejectionRetainsTheImage() throws {
+    @Test(.opensAWorkspace) func symlinkPolicyRejectionRetainsTheImage() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         try seed(tree)
@@ -163,7 +165,7 @@ struct WorkspacePublishAtomicityTests {
     /// The cage can write the directory that holds the image. A symlink
     /// planted over the image name must be neither retained nor followed: the
     /// victim keeps its mode and the planted name is removed.
-    @Test func plantedImageSymlinkIsNotRetainedOrChmodded() throws {
+    @Test(.opensAWorkspace) func plantedImageSymlinkIsNotRetainedOrChmodded() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         try seed(tree)
@@ -193,7 +195,7 @@ struct WorkspacePublishAtomicityTests {
     /// An inode rejection publishes nothing, so the volume is still the only
     /// copy of the agent's work: the image is kept, exactly as for a
     /// symlink-policy rejection.
-    @Test func tamperRejectionRetainsTheImage() throws {
+    @Test(.opensAWorkspace) func tamperRejectionRetainsTheImage() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         try seed(tree)
@@ -215,7 +217,7 @@ struct WorkspacePublishAtomicityTests {
     /// `git status`, which replaces `.git/index` with a new inode. That name
     /// is refused by path (the inode authority check stays), and the
     /// agent's volume is kept.
-    @Test func hostReplacedGitIndexIsNamedAndTheImageKept() throws {
+    @Test(.opensAWorkspace) func hostReplacedGitIndexIsNamedAndTheImageKept() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         try seed(tree)
@@ -243,7 +245,7 @@ struct WorkspacePublishAtomicityTests {
     /// A FIFO the agent left on the volume cannot be published. It is
     /// refused by name instead of failing the whole tree walk, nothing is
     /// written, and the image is kept.
-    @Test func specialFileIsRefusedByNameAndTheImageKept() throws {
+    @Test(.opensAWorkspace) func specialFileIsRefusedByNameAndTheImageKept() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         try seed(tree)
@@ -265,7 +267,7 @@ struct WorkspacePublishAtomicityTests {
 
     /// `p -> .` and `y -> P/..`: on the case-insensitive saved tree `y` would
     /// resolve to the workspace's parent. The case-only match is refused.
-    @Test func caseOnlyLinkChainIsRefusedAndNothingPublishes() throws {
+    @Test(.opensAWorkspace) func caseOnlyLinkChainIsRefusedAndNothingPublishes() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         try seed(tree)
@@ -285,7 +287,7 @@ struct WorkspacePublishAtomicityTests {
         #expect(try treeState(tree.workspaceURL.path) == before)
     }
 
-    @Test func inTreeRelativeSymlinksPublish() throws {
+    @Test(.opensAWorkspace) func inTreeRelativeSymlinksPublish() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         try seed(tree)
@@ -312,7 +314,7 @@ struct WorkspacePublishAtomicityTests {
 
     /// A pre-existing absolute link the agent left alone still publishes;
     /// retargeting it to another absolute path is refused.
-    @Test func unchangedAbsoluteSymlinkPublishesButRetargetIsRefused() throws {
+    @Test(.opensAWorkspace) func unchangedAbsoluteSymlinkPublishesButRetargetIsRefused() throws {
         for retarget in [false, true] {
             let tree = try ContainmentTree()
             defer { tree.tearDown() }

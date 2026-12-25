@@ -1,5 +1,10 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import CRVLinux
+import Glibc
+#endif
 import Foundation
 import RVDomain
 import Testing
@@ -449,7 +454,13 @@ import Testing
     @Test func liveIdentityChecksReadTheKernel() throws {
         let seams = WorkspaceHostLaunchRecord.StopSeams()
         #expect(seams.isOwnUser(getpid()))
+        #if os(Linux)
+        // Pid 1 of a container can be this user's.
+        let first = try FileManager.default.attributesOfItem(atPath: "/proc/1")[.ownerAccountID] as? NSNumber
+        #expect(seams.isOwnUser(1) == (first?.uint32Value == getuid()))
+        #else
         #expect(seams.isOwnUser(1) == false)
+        #endif
         let leader = try Self.spawnSleeper(setsid: true)
         defer { Self.reap(leader) }
         #expect(seams.isSessionLeader(leader))
@@ -459,11 +470,17 @@ import Testing
     }
 
     private static func spawnSleeper(setsid: Bool) throws -> pid_t {
+        #if canImport(Darwin)
         var attributes: posix_spawnattr_t?
+        let newSession = Int16(POSIX_SPAWN_SETSID)
+        #else
+        var attributes = posix_spawnattr_t()
+        let newSession = rv_linux_spawn_new_session()
+        #endif
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
         if setsid {
-            posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID))
+            posix_spawnattr_setflags(&attributes, newSession)
         }
         var pid: pid_t = 0
         let arguments: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("30"), nil]

@@ -1,6 +1,11 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
+import RVIsolationCore
 import Synchronization
 
 /// How a workspace terminal session ended without a failure.
@@ -320,7 +325,7 @@ public enum WorkspaceTerminalSession {
             guard let base = buffer.baseAddress else { return .written }
             var offset = 0
             while offset < buffer.count {
-                let count = Darwin.write(fd, base + offset, buffer.count - offset)
+                let count = Foundation.write(fd, base + offset, buffer.count - offset)
                 if count > 0 {
                     offset += count
                 } else if count < 0, errno == EINTR {
@@ -351,10 +356,7 @@ public enum WorkspaceTerminalSession {
             state.withLock { state in
                 state.holders += 1
                 guard state.holders == 1 else { return }
-                var action = sigaction()
-                action.__sigaction_u.__sa_handler = SIG_IGN
-                sigemptyset(&action.sa_mask)
-                action.sa_flags = 0
+                var action = PlatformCalls.ignoringAction()
                 sigaction(SIGPIPE, &action, &state.previous)
             }
         }

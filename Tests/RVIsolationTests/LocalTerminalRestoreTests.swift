@@ -1,8 +1,12 @@
 import Foundation
 import Synchronization
 import Testing
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import RVDomain
 @testable import RVIsolation
 
@@ -210,8 +214,8 @@ private struct OpenedPTY {
     }
 
     func close() {
-        Darwin.close(master)
-        Darwin.close(slave)
+        Foundation.close(master)
+        Foundation.close(slave)
     }
 }
 

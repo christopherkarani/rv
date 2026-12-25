@@ -1,9 +1,20 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import RVDomain
 import RVIsolationCore
 import Synchronization
+
+struct TreeEntry {
+    var stamp: WorkspaceInodeStamp
+    var mode: mode_t
+    var bytes: UInt64
+    var kind: WorkspaceInodeStamp.Kind { stamp.kind }
+}
 
 func collectTree(root: Int32, checkDevice: UInt64) -> [String: TreeEntry]? {
     var entries: [String: TreeEntry] = [:]
@@ -68,12 +79,16 @@ func fstatWithinCopyClock(_ fd: Int32) -> stat? {
 }
 
 private func ownersIgnoredWithinCopyClock(_ dirfd: Int32) -> Bool? {
+    #if os(Linux)
+    return false
+    #else
     // A failed duplicate or fstatfs is `false`; only the clock is nil.
     return diskImageValueWithinCopyClock(duplicating: dirfd, duplicateFailed: false) { copy -> Bool in
         var status = statfs()
         let stated = fstatfs(copy, &status) == 0
         return stated && status.f_flags & UInt32(MNT_IGNORE_OWNERSHIP) != 0
     }
+    #endif
 }
 
 /// Whether the folder at `dirfd` holds a `.git` file naming a linked
