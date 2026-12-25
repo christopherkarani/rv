@@ -30,6 +30,20 @@ struct BoxDefaultTests {
         #expect(OpenCodeRun.startsBoxed(executable: nil, workspace: nil, home: home))
     }
 
+    @Test("where no launch asks first, it says what happens instead of offering the setting")
+    func nothingToTurnOn() {
+        #expect(BoxDefaultText.status(on: false, supported: false) == """
+            ◆ rv · a boxed agent's changes land in your project when it exits
+              > take them back: rv undo
+
+            """)
+        #expect(BoxDefaultText.macOnly.text == """
+            ✕ There is nothing to turn on here: on Linux a boxed agent's changes land in your project when it exits.
+              > take them back: rv undo
+
+            """)
+    }
+
     @Test(arguments: [true, false])
     func withoutATerminalNothingChanges(on: Bool) async throws {
         let home = try isolatedHome()

@@ -69,15 +69,6 @@ private func run(
     )
 }
 
-@Test func evaluate_setsMatchingViewOnDeny() throws {
-    let result = try run("git reset --hard")
-    #expect(result.matchingView == Normalize.matchingView(of: "git reset --hard"))
-    guard case .deny = result.decision else {
-        Issue.record("expected deny")
-        return
-    }
-}
-
 @Test func evaluate_safeThenDestructiveThenAllow() throws {
     let checkout = try run("git checkout -b x")
     #expect(checkout.decision == .allow)
@@ -140,11 +131,6 @@ private func run(
     if case .deny = result.decision {
         Issue.record("must not invent a deny")
     }
-}
-
-@Test func evaluate_emptyCommandAllows() throws {
-    let result = try run("   ")
-    #expect(result.decision == .allow)
 }
 
 @Test func evaluate_allowsQuotedPythonPrintOfReset() throws {

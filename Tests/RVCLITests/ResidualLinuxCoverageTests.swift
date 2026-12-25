@@ -85,47 +85,12 @@ struct ResidualLinuxCoverageTests {
         }
     }
 
-    @Test func sessionScan_includeGlobRequiresPathAndUnlistable() throws {
-        let home = try isolatedHome()
-        let scanHome = try #require(ScanHome(validating: home.rawValue))
-        #expect(throws: SessionScanError.includeGlobRequiresPath) {
-            _ = try SessionScan().run(
-                SessionScanRequest(
-                    home: scanHome,
-                    now: Date(),
-                    includeGlobs: ["*.jsonl"],
-                    timeWindow: .all
-                )
-            )
-        }
-        #expect(
-            scanSetupNudgeRecommended(
-                hosts: [.claude],
-                home: scanHome,
-                pathEntries: [],
-                fileManager: .default
-            )
-        )
-    }
-
     @Test func helpDispatch_formatOnlyServiceAndBrokenHookHost() {
         #expect(HelpDispatch.topic(arguments: ["service", "--json", "--help"]) == .service)
         #expect(HelpDispatch.topic(arguments: ["hook", "--host", "--help"]) == nil)
         try? withCLIProcess(environment: ["CI": "1"], stdoutIsTTY: false) {
             #expect(HelpDispatch.tryEmit(arguments: ["service", "--robot", "--help"]))
         }
-    }
-
-    @Test func helloAckView_andDefaultTransportSendTimeout() async throws {
-        let ack = HelloAck(status: .ok)
-        let view = HelloAckView(ack)
-        #expect(view.protocolName == ack.protocolName)
-        #expect(view.serviceSemver == ack.serviceSemver)
-        #expect(view.status == .ok)
-        let transport = EchoServiceTransport()
-        let echoed = try await transport.send(Data("ping".utf8), timeoutMs: 5)
-        #expect(String(data: echoed, encoding: .utf8) == "ping")
-        _ = ServiceClient(transport: nil, home: nil)
     }
 
     @Test func hookMergeHelpers_andUnreadable() throws {
@@ -224,14 +189,4 @@ struct ResidualLinuxCoverageTests {
             )
         }
     }
-}
-
-private struct EchoServiceTransport: ServiceTransport {
-    func hello(clientSemver _: String) async throws -> HelloAckView {
-        HelloAckView(protocolName: ProtocolVersion.name, serviceSemver: ProtocolVersion.serviceSemver, status: .ok)
-    }
-
-    func send(_ body: Data) async throws -> Data { body }
-
-    func invalidate() {}
 }

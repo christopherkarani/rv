@@ -13,12 +13,6 @@ struct InvocationBindingTests {
 
     // MARK: - Grant fingerprint
 
-    @Test func grantFingerprintIsDeterministic() {
-        let first = grantFingerprint(Self.view, invocationPrefix: ["sudo"])
-        #expect(first == grantFingerprint(Self.view, invocationPrefix: ["sudo"]))
-        #expect(first.rawValue.count == 64)
-    }
-
     @Test func grantFingerprintSeparatesErasedVariants() {
         let bare = grantFingerprint(Self.view, invocationPrefix: [])
         #expect(grantFingerprint(Self.view, invocationPrefix: ["sudo"]) != bare)

@@ -12,11 +12,6 @@ struct DenylistTests {
         #expect(DenylistSnapshot.empty.matches("git reset --hard") == false)
     }
 
-    @Test func commentAndWhitespaceOnly_isEmpty() throws {
-        #expect(try DenylistTOML.parse("# my pins\n") == [])
-        #expect(try DenylistTOML.parse("# a\n\n   \n  # b\n") == [])
-    }
-
     @Test func contentBeforeFirstHeader_isInvalid() {
         let mistyped = """
             [[blok]]

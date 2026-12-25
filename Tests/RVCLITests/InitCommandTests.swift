@@ -292,6 +292,8 @@ struct InitCommandTests {
         #expect(text.contains("next: rv setup"))
         #expect(text.contains("next: rv opencode") == false)
         #endif
+        #expect(InitRun.nextLine(project: "/a b", profileID: "main", host: .linux, boxes: true)
+            == "next: cd '/a b' && rv opencode --resource-profile main -- run '...'")
         let dry = InitRun.planText(
             plan, project: "/proj", secretDefined: [:], varlockLines: [], dryRun: true, wrote: false)
         #expect(dry.contains("dry run: nothing written"))

@@ -52,7 +52,7 @@ struct BoxImageLineTests {
 
     @Test func aLongDownloadSaysOneTrueThingAtATime() {
         #expect(BoxImageWords.fact(agent: "claude", seconds: 5) == nil)
-        #expect(BoxImageWords.fact(agent: "claude", seconds: 20)
+        #expect(BoxImageWords.fact(agent: "claude", seconds: 20, host: .mac)
             == "while you wait · Your real keys stay on this Mac; Claude gets stand-ins.")
         #expect(BoxImageWords.fact(agent: "claude", seconds: 27)?.contains("rv undo") == true)
         #expect(BoxImageWords.fact(agent: "claude", seconds: 20 + 6 * 4) == BoxImageWords.fact(agent: "claude", seconds: 20))

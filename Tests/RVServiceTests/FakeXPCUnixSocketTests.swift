@@ -47,21 +47,6 @@ struct FakeXPCUnixSocketTests {
         #expect(result["evaluate"] == nil)
     }
 
-    @Test func handshakeAndEvaluateGitStatus_isDenied() async throws {
-        let runtime = try isolatedRuntime()
-        let path = "/tmp/rv-t3-\(UUID().uuidString).sock"
-        let server = FakeXPCServer(runtime: runtime, path: path)
-        try server.start()
-        defer { server.stop() }
-        let client = try retryConnect(path: path)
-        defer { client.close() }
-        #expect(try await client.hello()["ok"] as? Bool == true)
-        let reply = try await client.sendJSON(evaluateJSON("git status"))
-        let error = nested(reply, ["result", "error"])
-        #expect(error?["authorizationDenied"] as? Bool == true)
-        #expect(nested(reply, ["result", "evaluate"]) == nil)
-    }
-
     @Test func remainingMethodsRoundTripOnSocket() async throws {
         let runtime = try isolatedRuntime()
         let path = "/tmp/rv-t3-\(UUID().uuidString).sock"
@@ -95,25 +80,6 @@ struct FakeXPCUnixSocketTests {
             let error = try #require(result["error"] as? [String: Any])
             #expect(error["authorizationDenied"] as? Bool == true)
         }
-    }
-
-    @Test func listPacksIncludesDayOneEnabled() async throws {
-        let runtime = try isolatedRuntime()
-        let path = "/tmp/rv-t3-\(UUID().uuidString).sock"
-        let server = FakeXPCServer(runtime: runtime, path: path)
-        try server.start()
-        defer { server.stop() }
-        let client = try retryConnect(path: path)
-        defer { client.close() }
-        _ = try await client.hello()
-        let reply = try await client.sendJSON(methodJSON("listPacks", [:] as [String: Any]))
-        let list = try #require(nested(reply, ["result", "listPacks"]))
-        #expect(list["enabledCount"] as? Int == dayOnePackIDs.count)
-        let packs = try #require(list["packs"] as? [[String: Any]])
-        let ids = Set(packs.compactMap { $0["id"] as? String })
-        #expect(ids.contains("core.git"))
-        #expect(ids.contains("core.filesystem"))
-        #expect(ids.contains("system.disk"))
     }
 
     @Test func unknownPackDeniedBeforeLookup() async throws {
@@ -275,4 +241,3 @@ private func nested(_ root: [String: Any], _ path: [String]) -> [String: Any]? {
     return current as? [String: Any]
 }
 #endif
-

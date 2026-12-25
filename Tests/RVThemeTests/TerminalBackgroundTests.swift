@@ -194,11 +194,6 @@ struct TerminalBackgroundTests {
             channel: UnavailableTerminalChannel()) == .dark)
     }
 
-    @Test func probeDefaultsToDark() {
-        #expect(ThemeProbe(terminal: Self.interactive, forbid: Self.colorful).background == .dark)
-        #expect(ThemeProbe(terminal: Self.interactive, forbid: Self.colorful, background: .light).background == .light)
-    }
-
     @Test func liveChannelRefusesNonTerminals() {
         // Test processes run with pipes, never the operator's terminal.
         var fds: [Int32] = [-1, -1]

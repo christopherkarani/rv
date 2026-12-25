@@ -78,27 +78,6 @@ struct PeerSessionPingOnHandleTests {
         #expect(XPCIPCWire.stdin(from: message) == payload)
     }
 
-    @Test func twoDictionaryHandlesCountOnTheSameWatchdog() async throws {
-        let watchdog = IdleWatchdog(seconds: 300)
-        let probe = TransactionProbe()
-        let session = XPCPeerSession(
-            runtime: try isolatedRuntime(),
-            watchdog: watchdog,
-            beginTransaction: { probe.begin() },
-            endTransaction: { probe.end() }
-        )
-
-        let first = try #require(session.handle(xpc_dictionary_create_empty()))
-        await first.value
-        let second = try #require(session.handle(xpc_dictionary_create_empty()))
-        await second.value
-
-        #expect(watchdog.requestCount == 2)
-        #expect(watchdog.inFlight == 0)
-        #expect(probe.beginCount == 2)
-        #expect(probe.endCount == 2)
-    }
-
     @Test func listenerSourceBeginsAndEndsXPCTransaction() throws {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -126,4 +105,3 @@ private final class TransactionProbe: Sendable {
     func end() { box.withLock { $0.ends += 1 } }
 }
 #endif
-

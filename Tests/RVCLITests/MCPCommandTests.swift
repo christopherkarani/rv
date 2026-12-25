@@ -4052,6 +4052,14 @@ struct MCPCommandTests {
         }
         #expect(wrong == .refused("wrong password; import sha256 \(digest) was not done"))
 
+        // rvd's own refusals keep their words; only an empty prompt is a no.
+        let notTyped = await UserPresence.ownerPassword("rv: import") { _ in throw OwnerConfirmation.Refused("x", nothingTyped: true) }
+        #expect(notTyped == .refused("it needs your login password, typed in your own terminal"))
+        let down = await UserPresence.ownerPassword("rv: import") { _ in
+            throw OwnerConfirmation.Refused("rvd is not reachable", label: "Find out why:", commands: ["rv doctor"])
+        }
+        #expect(down == .unanswered("rvd is not reachable (rv doctor)"))
+
         let long = "rv: " + String(repeating: "x", count: 2000) + "\nmore"
         #expect(UserPresence.ownerSummary(long).unicodeScalars.count == ConfirmOwnerActionParams.maxSummaryBytes)
         #expect(UserPresence.ownerSummary("no prefix\nsecond") == "no prefix")

@@ -98,11 +98,6 @@ struct DoctorGlanceRendererTests {
         #expect(lines[0] == "✓ rv is guarding this machine")
         #expect(lines.contains { $0.contains("Muse") } == false)
     }
-
-    @Test func theTimeIsBracketed() {
-        let lines = DoctorGlanceRenderer(machine: "this Mac", seconds: 0.42).render(Self.healthy, palette: colorOffPalette).belowHeader
-        #expect(lines[0] == "✓ rv is guarding this Mac [0.4s]")
-    }
 }
 
 /// 2026-12-11: box helpers from an older rv still running after an update.

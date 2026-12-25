@@ -141,12 +141,12 @@ public enum CageLocalPorts {
     ]
 }
 
-#if os(macOS)
 extension CageLocalPorts {
     /// The reachable ports right now, from `netstat -an -p tcp` (it lists
     /// every user's listeners without root). Nil when netstat can't run;
     /// the start line then says nothing rather than guess.
     public static func discover(excluding: Set<UInt16> = []) -> [UInt16]? {
+        #if os(macOS)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/netstat")
         process.arguments = ["-an", "-p", "tcp"]
@@ -159,6 +159,9 @@ extension CageLocalPorts {
         process.waitUntilExit()
         guard process.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else { return nil }
         return reachablePorts(listeners(netstat: text), excluding: excluding)
+        #else
+        // No box is a cage here.
+        return nil
+        #endif
     }
 }
-#endif

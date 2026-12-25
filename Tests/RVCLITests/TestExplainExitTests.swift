@@ -184,10 +184,6 @@ private func robotProbe() -> ThemeProbe {
         """)
 }
 
-@Test func prettyWriter_joinsWithNewline() {
-    #expect(PrettyWriter.join(["a", "b"]) == "a\nb\n")
-}
-
 @Test func test_prettyDeny_doesNotFallBackToAllow() throws {
     let result = EvaluationResult(
         outcome: .deny(

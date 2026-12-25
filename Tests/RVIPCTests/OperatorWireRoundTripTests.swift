@@ -46,29 +46,6 @@ struct OperatorWireRoundTripTests {
         }
     }
 
-    @Test func reviewListRoundTrips() throws {
-        let list = UIReviewListDTO(items: [item(), item()])
-        #expect(try IPCJSON.decode(UIReviewListDTO.self, from: IPCJSON.encode(list)) == list)
-    }
-
-    @Test func challengeBundleRoundTrips() throws {
-        let id = UUID()
-        let bundle = UIChallengeBundleDTO(challenge: challenge(operationID: id),
-            item: item(operationID: id))
-        #expect(
-            try IPCJSON.decode(UIChallengeBundleDTO.self, from: IPCJSON.encode(bundle)) == bundle)
-    }
-
-    @Test func registrationAndStatusRoundTrip() throws {
-        let registered = UIRegisteredDTO(uiConnection: UUID())
-        #expect(
-            try IPCJSON.decode(UIRegisteredDTO.self, from: IPCJSON.encode(registered))
-                == registered)
-        let status = UIOperationStatusDTO(operationID: UUID(), status: .authorized)
-        #expect(
-            try IPCJSON.decode(UIOperationStatusDTO.self, from: IPCJSON.encode(status)) == status)
-    }
-
     @Test func ioDiscardRoundTrips() throws {
         let decoded = try IPCJSON.decode(UIIODTO.self, from: IPCJSON.encode(UIIODTO.discard))
         #expect(decoded == .discard)

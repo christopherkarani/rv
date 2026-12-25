@@ -18,6 +18,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- On Linux, when your login password is not taken, `rv mcp add` and `rv mcp approve` say why in one line. They ended it in `not confirmed: ExitCode(rawValue: 77)`.
+- `rv term`: reopening an agent (`e`) and landing a run's files (`h`) give the command they start the whole terminal. The system could stop it at its first question, and the screen stayed empty.
+- `rv box list` shows an Antigravity box's agent once. It was listed as `antigravity` and again as `agy`.
+- Ctrl-C while `rv box` starts no longer prints `ready in …` and the lines above it before it says that nothing started.
 - Files an agent deletes in a project's first box are deleted in your project too when the box lands. They used to stay, because rv had not noted what that first box started with.
 - A refusal that takes more than one line is shown whole again. When `rv workspace close` could not bring a box's work home it kept the work and printed only its first line, not where the work is or how to get it back. An agent gets the other lines as `"why"`.
 - `rv workspace run --microvm` prints the box's own lines (`rv-microvm: first start: …`) on stderr. They were mixed into the command's output, so a file or a program that read it got them too.

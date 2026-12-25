@@ -4,7 +4,7 @@
 #   Scripts/firecracker-box-e2e.sh [--commands | --box-commands] [--cache DIR]
 #
 # Builds what rv installs, as a release does (rv-microvm, rv-isolation-exec, rv-guest-init.cpio)
-# and the files a release holds (image/build-linux.sh), then runs
+# and gets the image and kernel rv downloads (image/build-linux.sh), then runs
 # firecracker-box-proof.py: from an empty home it prepares a box, starts it
 # again and again, and checks what came in, what came out, what the agent
 # cannot reach and what is left when it ends.
@@ -14,15 +14,20 @@
 # the same boxes, opened and closed with `rv workspace`.
 #
 # --box-commands does that and goes on to firecracker-commands-proof.py, which
-# ends boxes with `rv box` and `rv undo`. It works in the home of the account
-# that runs it, so that account can't have an rv: run it as another one.
+# ends boxes with `rv box` and `rv undo`, firecracker-start-proof.py, which
+# starts them with `rv box`, firecracker-agents-proof.py, which starts the
+# agents with `rv claude` and the other names, and firecracker-turns-proof.py,
+# which rewinds one with `rv undo` and `rv term`. These four work in the home
+# of the account that runs them, so that account can't have an rv or a
+# keyring: run them as another one.
 #
 # Scripts/firecracker-e2e.sh is the other half: the VM and Firecracker's
 # limits by themselves, without a line of Swift.
 #
 # Needs a Linux host with a usable /dev/kvm and Landlock ABI 4, Swift, docker,
 # curl, zstd, git, python3, e2fsprogs, cpio, zig or musl-gcc, and what
-# build-erofs-utils.sh names; about 6 GB under ${TMPDIR:-/tmp}, beside
+# build-erofs-utils.sh names, and for --box-commands dbus, gnome-keyring and
+# secret-tool; about 6 GB under ${TMPDIR:-/tmp}, beside
 # docker's copy of the image. Every download is checked against a pinned
 # SHA-256.
 #
@@ -35,9 +40,10 @@ IMAGE="$ROOT/Packages/rv-microvm/image"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/rv-firecracker-e2e"
 CONFIGURATION=release PROOFS=(firecracker-box-proof.py)
 PRODUCTS=(rv-microvm rv-isolation-exec)
+TOOLS=(swift docker curl zstd git python3 e2fsck dumpe2fs cpio autoconf unshare)
 
 die() { printf 'firecracker-box-e2e: %s\n' "$1" >&2; exit "${2:-1}"; }
-usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -45,7 +51,8 @@ while [[ $# -gt 0 ]]; do
       CONFIGURATION=debug PROOFS=(firecracker-workspace-proof.py)
       PRODUCTS+=(rv rv-workspace-host)
       if [[ "$1" == --box-commands ]]; then
-        PROOFS+=(firecracker-commands-proof.py)
+        PROOFS+=(firecracker-commands-proof.py firecracker-start-proof.py firecracker-agents-proof.py firecracker-turns-proof.py)
+        TOOLS+=(dbus-daemon dbus-send gnome-keyring-daemon secret-tool)
         account="$(getent passwd "$(id -u)" | cut -d: -f6)"
         [[ ! -e "$account/.config/rv" ]] || die "$account/.config/rv exists: run this from an account that has no rv" 2
       fi
@@ -58,7 +65,7 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "$(uname -s)" == Linux ]] || die "needs a Linux host" 2
 [[ -r /dev/kvm && -w /dev/kvm ]] || die "/dev/kvm is missing or not usable by this user" 2
-for tool in swift docker curl zstd git python3 e2fsck dumpe2fs cpio autoconf unshare; do
+for tool in "${TOOLS[@]}"; do
   command -v "$tool" >/dev/null 2>&1 || die "missing tool: $tool" 2
 done
 
@@ -69,8 +76,15 @@ mkdir "$RUN/bin"
 
 # The image needs the network and the disk, the build the processors.
 {
-  "$ROOT/Scripts/build-erofs-utils.sh" "$RUN/erofs"
-  "$IMAGE/build-linux.sh" --arch "$(uname -m)" --fast --cache "$CACHE" --tools "$RUN/erofs" "$RUN/image"
+  # The published files, once agent-image.json pins them. Before that, ones
+  # made the same way.
+  if python3 -I -c 'import json, sys; sys.exit(sys.argv[2] not in json.load(open(sys.argv[1])).get("linux", {}))' \
+    "$IMAGE/agent-image.json" "$(uname -m)"; then
+    "$IMAGE/build-linux.sh" --published --cache "$CACHE" "$RUN/image"
+  else
+    "$ROOT/Scripts/build-erofs-utils.sh" "$RUN/erofs"
+    "$IMAGE/build-linux.sh" --fast --cache "$CACHE" --tools "$RUN/erofs" "$RUN/image"
+  fi
 } > "$RUN/image.log" 2>&1 &
 image=$!
 cd "$ROOT"

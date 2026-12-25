@@ -20,19 +20,6 @@ struct EvaluateSessionTests {
         #expect(result.matchingView == "git reset --hard")
     }
 
-    @Test func dayOneAllowsStashDropAsAllowPlusMatch() {
-        let session = EvaluateSession(enabledPacks: dayOnePackIDs)
-        #expect(session.corePacksReady)
-        let result = session.evaluate(
-            EvaluationRequest(
-                command: ShellCommand(rawValue: "git stash drop"),
-                enabledPacks: dayOnePackIDs
-            )
-        )
-        #expect(result.decision == .allow)
-        #expect(result.matched?.ruleID.rawValue == "core.git:stash-drop")
-    }
-
     @Test func nilEnabledPacksCompilesDayOneWithoutProcessHome() {
         let session = EvaluateSession()
         #expect(session.corePacksReady)

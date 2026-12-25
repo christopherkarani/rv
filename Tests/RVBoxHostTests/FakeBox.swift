@@ -74,6 +74,7 @@ final class FakeMachine: BoxGuestMachine {
 
     func closeLane(_ lane: BoxOpenLane) async { record("close lane \(lane.lease.lane)") }
     func stageHome(token: String, home: String?) async -> Bool { true }
+    func dropHome(token: String) async { record("drop home \(token)") }
     func usage() async -> BoxGuestUsage? { nil }
     func rest() async throws { record("rest") }
     func wake() async throws { record("wake") }
@@ -149,10 +150,13 @@ final class FakeHost: Sendable {
         try #require(boots.indices.contains(index) ? boots[index] : nil)
     }
 
-    func request(_ agent: String, relayPorts: [Int] = [41000], terminal: Bool = true) -> BoxAttachRequest {
+    func request(
+        _ agent: String, relayPorts: [Int] = [41000], terminal: Bool = true, homeStage: String? = nil
+    ) -> BoxAttachRequest {
         BoxAttachRequest(
             project: options.project, image: options.image, agent: agent, command: ["/usr/local/bin/\(agent)"],
-            environment: ["TOKEN=stand-in"], terminal: terminal, relayPorts: relayPorts, publishPorts: [])
+            environment: ["TOKEN=stand-in"], terminal: terminal, relayPorts: relayPorts, publishPorts: [],
+            homeStage: homeStage)
     }
 
     func attach() throws -> FakeRun { try FakeRun(holder: holder) }

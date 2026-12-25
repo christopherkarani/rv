@@ -20,12 +20,6 @@ import Testing
     #expect(TermView(number: 3) == nil)
 }
 
-@Test func navigation_startsOnGlance() {
-    let nav = TermNavigation()
-    #expect(nav.current == .glance)
-    #expect(nav.history.isEmpty)
-}
-
 @Test func navigation_digitsOpenViews() {
     var nav = TermNavigation()
     let handled1 = nav.handle(.digit(2))

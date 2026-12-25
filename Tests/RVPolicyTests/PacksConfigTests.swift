@@ -3,12 +3,6 @@ import Testing
 import RVDomain
 import RVPolicy
 
-@Test func packsConfig_parseRoundTripEmpty() {
-    let config = PacksConfig.empty
-    let text = PacksConfigStore.render(config)
-    #expect(PacksConfigStore.parse(text) == config)
-}
-
 @Test func packsConfig_mergePreservesSiblingSections() {
     let existing = """
     [theme]

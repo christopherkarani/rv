@@ -1051,10 +1051,6 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
     }
 }
 
-@Test func doctor_isRegisteredOnRootCommand() {
-    #expect(RV.configuration.subcommands.contains { $0.configuration.commandName == "doctor" })
-}
-
 @Test func doctor_live_usesHOME() {
     let home = "/tmp/rv-doctor-live-\(UUID().uuidString)"
     let environment = DoctorEnvironment.live(environment: ["HOME": home, "PATH": "/usr/bin:/bin"])

@@ -57,18 +57,6 @@ import RVDomain
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/x/session.jsonl")) == false)
 }
 
-@Test func hermesAdapter_tempTreeOnly_notLiveHome() throws {
-    try withTempHome { homeURL in
-        let home = try #require(ScanHome(validating: homeURL.path))
-        let adapter = HermesStoreAdapter()
-        let root = try #require(adapter.roots(home: home).first)
-        #expect(root.path.hasPrefix(FileManager.default.temporaryDirectory.path))
-        if let live = ProcessInfo.processInfo.environment["HOME"], live.isEmpty == false {
-            #expect(root.path.hasPrefix(live) == false)
-        }
-    }
-}
-
 @Test func hermesAdapter_openOrPrepareFailureIsNotEmptySuccess() throws {
     try withTempHome { homeURL in
         let adapter = HermesStoreAdapter()

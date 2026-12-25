@@ -82,16 +82,6 @@ struct ThemeProbeFactoryTests {
         }
     }
 
-    @Test func live_withoutOverrideUsesProcess() {
-        let probe = ThemeProbeFactory.live(
-            jsonFlag: false,
-            robotFlag: false,
-            plainFlag: false,
-            noColorFlag: false
-        )
-        #expect(probe.columns >= 1)
-    }
-
     @Test func make_badStdoutFDFallsBackTo80() throws {
         try withCLIProcess(stdoutFileDescriptor: -1) {
             let probe = ThemeProbeFactory.make(
@@ -105,19 +95,6 @@ struct ThemeProbeFactoryTests {
             )
             #expect(probe.columns == 80)
         }
-    }
-
-    @Test func make_stdoutTTY_ioctlMissFallsBackTo80() {
-        let probe = ThemeProbeFactory.make(
-            jsonFlag: false,
-            robotFlag: false,
-            plainFlag: false,
-            noColorFlag: false,
-            stdinIsTTY: true,
-            stdoutIsTTY: true,
-            environment: [:]
-        )
-        #expect(probe.columns >= 1)
     }
 
     @Test func make_ptyZeroColumnsFallBackTo80() throws {

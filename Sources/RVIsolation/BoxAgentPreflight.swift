@@ -14,11 +14,14 @@ package struct BoxAgentPreflightResult: Equatable, Sendable {
     package var line: String
     /// Why this wall, in plain words (`BoxPreflightVerdict.reason`).
     package var reason: String
+    /// What would get the micro-VM, when something would.
+    package var fix: String?
 
-    package init(microVM: Bool, line: String, reason: String = "") {
+    package init(microVM: Bool, line: String, reason: String = "", fix: String? = nil) {
         self.microVM = microVM
         self.line = line
         self.reason = reason
+        self.fix = fix
     }
 }
 
@@ -37,7 +40,7 @@ package enum BoxAgentPreflight {
     }
 
     static func result(_ verdict: BoxPreflightVerdict) -> BoxAgentPreflightResult {
-        BoxAgentPreflightResult(microVM: verdict.wall == .linuxVM, line: verdict.line, reason: verdict.reason)
+        BoxAgentPreflightResult(microVM: verdict.wall == .linuxVM, line: verdict.line, reason: verdict.reason, fix: verdict.fix)
     }
 
     /// Mac-only projects are not judged here: `MacOnlyProject` and the
@@ -51,7 +54,7 @@ package enum BoxAgentPreflight {
         let host = BoxPreflightFacts.Host.macOS(major: ProcessInfo.processInfo.operatingSystemVersion.majorVersion, appleSilicon: false)
         #endif
         #else
-        let host = BoxPreflightFacts.Host.linux(kvm: access("/dev/kvm", R_OK | W_OK) == 0)
+        let host = BoxPreflightFacts.Host.linux(LinuxBoxBlock(LinuxHostProbe.facts(.live())))
         #endif
         let free = (try? FileManager.default.attributesOfFileSystem(forPath: configDirectory.deletingLastPathComponent().path))?[
             .systemFreeSize] as? NSNumber

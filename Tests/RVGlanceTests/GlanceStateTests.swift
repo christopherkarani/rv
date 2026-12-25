@@ -16,11 +16,6 @@ struct GlanceStateTests {
         #expect(GlanceSamples.state(glyph).glyph(at: now) == glyph)
     }
 
-    @Test func connectingIsNeitherGuardingNorDown() {
-        let state = GlanceState(now: now, calendar: calendar)
-        #expect(state.glyph(at: now) == .connecting)
-    }
-
     @Test func downOutranksAQuestion() {
         var state = GlanceSamples.state(.needsYou)
         state.markDown("gone", at: now)

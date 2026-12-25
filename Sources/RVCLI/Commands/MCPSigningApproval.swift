@@ -18,8 +18,8 @@ extension MCPEnvironment {
         #endif
         let outcome = await presence.confirm(reason, .deviceOwner(sheet: sheet))
         guard case .confirmed(let method) = outcome else {
-            let why = if case .refused(let reason) = outcome { reason } else { "not confirmed" }
-            let couldNotAsk = why == UserPresence.deviceOwnerRefusal || why == UserPresence.noTerminalRefusal
+            let why = outcome.refusal ?? "not confirmed"
+            let couldNotAsk = outcome == .unanswered(why) || why == UserPresence.deviceOwnerRefusal || why == UserPresence.noTerminalRefusal
             throw SigningRefused(reason: why, declined: couldNotAsk == false)
         }
         // The integrity check may already have authenticated the key's

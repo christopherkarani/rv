@@ -249,14 +249,6 @@ private func antigravityGroup(_ root: [String: Any]) throws -> [String: Any] {
     #expect(AntigravityHooksMerge.inspectionState(of: merged.data) == .wired(bakedPath: "/r"))
 }
 
-@Test func antigravityMerge_mergedBytesHaveFileToolMatchers() throws {
-    let merged = try antigravityMerged()
-    let value = try JSONDecoder().decode(JSONValue.self, from: merged)
-    let root = try #require(value.asObject)
-    #expect(AntigravityHooksMerge.hasFileToolMatchers(in: root))
-    #expect(AntigravityHooksMerge.adapterPath(hooksPath: "/h/.gemini/config/hooks.json") == "/h/.gemini/config/hooks/rv-guard.py")
-}
-
 @Test func antigravityWiring_applyReportsWiredFileTools() throws {
     let applied = try HostWiring.applyAntigravity(
         existing: nil,

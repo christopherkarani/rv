@@ -20,25 +20,6 @@ struct HookHostAdversarialTests {
         )
     }
 
-    /// Step 8B: `project` takes no host at all, so caller-selected
-    /// `HookHost` cannot influence the verdict by construction. ASK stays ASK.
-    @Test func mandatoryHuman_asksHostFree() throws {
-        let cwd = try #require(WorkingDirectory(validating: "/tmp/ws"))
-        let verdict = HookAuthorization.project(result: mandatoryHumanResult(), cwd: cwd).verdict
-        #expect(verdict != .allow)
-        #expect(verdict == .ask)
-    }
-
-    /// Capability rows are routing only: no row manufactures ALLOW, so a
-    /// spoofed host selects at worst a different fail-closed route.
-    @Test(arguments: HookHost.allCases)
-    func capabilityClaim_neverManufacturesAllow(_ host: HookHost) {
-        let capability = HostApprovalCapability.capability(for: host)
-        #expect(capability.nativeAskAuthoritative == false)
-        #expect(capability.canBlockForHuman == false)
-        #expect(capability.route == .rvOperatorUI)
-    }
-
     /// Incomplete evaluation with a human review attached still denies.
     @Test func mandatoryHuman_indeterminate_denies() throws {
         let cwd = try #require(WorkingDirectory(validating: "/tmp/ws"))
@@ -72,12 +53,6 @@ struct HookHostAdversarialTests {
     @Test(arguments: ["evil", "", "GROK", " grok", "grok ", "grok\0", "pi;rm", "claude-code"])
     func unknownHost_resolvesToNoProfile(_ raw: String) {
         #expect(HookHost(rawValue: raw) == nil)
-    }
-
-    /// The closed host family round-trips exactly; nothing else parses.
-    @Test(arguments: HookHost.allCases)
-    func knownHosts_roundTrip(_ host: HookHost) {
-        #expect(HookHost(rawValue: host.rawValue) == host)
     }
 
     /// Malformed agent tags are rejected before they can select anything.

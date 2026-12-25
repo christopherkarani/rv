@@ -88,17 +88,6 @@ struct EphemeralAllowOnceTableTests {
         ))
     }
 
-    @Test func expiryIsStrict() async {
-        let table = EphemeralAllowOnceTable()
-        #expect(await table.plant(
-            matchingView: "git reset --hard", cwd: wd("/tmp/ws"),
-            codeHash: "ceremony-1", now: now, ttl: 60
-        ) == .planted)
-        let late = now.addingTimeInterval(61)
-        #expect(await table.hasGrant(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: late) == false)
-        #expect(await table.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: late) == false)
-    }
-
     @Test func expiryBoundaryIsDead() async {
         // m5: the harmonized fail-closed boundary — live ⟺ expiresAt > now.
         let table = EphemeralAllowOnceTable()

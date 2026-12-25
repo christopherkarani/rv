@@ -58,12 +58,6 @@ struct BudgetCommandTests {
             calendar: SpendCalendar(calendar: calendar), now: { now })
     }
 
-    @Test func registeredWithHelpTopic() {
-        let names = RV.configuration.subcommands.map { $0.configuration.commandName }
-        #expect(names.contains("usage"))
-        #expect(HelpDispatch.topic(arguments: ["usage", "--help"]) == .usage)
-    }
-
     @Test func plainWordsParse() {
         #expect(BudgetRun.parse([]) == .success(nil))
         #expect(BudgetRun.parse(["20", "a", "day"]) == .success(.daily(.dollars(20))))

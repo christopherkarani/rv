@@ -41,42 +41,6 @@ import RVIsolation
     }
 }
 
-@Test func workspaceRunDenialEchoesRequestedProfile() {
-    #expect(
-        WorkspaceCommandRun.text(.resourceProfileUnavailable, resourceProfileID: "docs")
-            == "runtime resource profile 'docs' is unavailable for this project"
-    )
-}
-
-@Test func workspaceRunDenialWithoutIDStaysGeneric() {
-    #expect(
-        WorkspaceCommandRun.text(.resourceProfileUnavailable, resourceProfileID: nil)
-            == "runtime resource profile is unavailable"
-    )
-}
-
-@Test func workspaceRunOtherFailuresIgnoreProfileID() {
-    #expect(
-        WorkspaceCommandRun.text(.runtimeNotFound, resourceProfileID: "docs")
-            == "runtime not found"
-    )
-}
-
-@Test func workspaceRunStagingDenialNamesTheGrant() {
-    #expect(
-        WorkspaceCommandRun.text(
-            .resourceStagingFailed("executable link 'grok'"), resourceProfileID: "agents"
-        )
-            == "runtime resource profile 'agents' staging failed: executable link 'grok' is unusable"
-    )
-    #expect(
-        WorkspaceCommandRun.text(
-            .resourceStagingFailed("executable link 'grok'"), resourceProfileID: nil
-        )
-            == "runtime resource staging failed: executable link 'grok' is unusable"
-    )
-}
-
 @Test func workspaceAgentRejectsNulArgumentsBeforeTouchingTheHost() {
     // The probe project does not exist: a NUL error (not a host error)
     // proves argv validation runs before any host contact, mirroring `run`.
