@@ -42,6 +42,9 @@ def seed(home, rv, agents):
     for folder in [".rv2/bin", ".local/bin", "shop/dist", "shop/src/legacy", *agents]:
         os.makedirs(f"{home}/{folder}")
     shutil.copy2(rv, f"{home}/.rv2/bin/rv")
+    lib = os.path.join(os.path.dirname(rv), "../lib")
+    if os.path.isdir(lib):
+        shutil.copytree(lib, f"{home}/.rv2/lib", symlinks=True)
     os.symlink(f"{home}/.rv2/bin/rv", f"{home}/.local/bin/rv2")
     files = {f"src/legacy/f{n}.ts": f"export const a{n} = 1\n" for n in range(1, 13)}
     files.update({"package.json": '{"name":"shop"}\n', "a.txt": "one\n", ".gitignore": "dist\n",
@@ -79,7 +82,7 @@ def show(home, keys, command, mark):
         time.sleep(0.1)
         os.execve("/bin/bash", ["bash", "-c", command], around(home))
     fcntl.ioctl(terminal, termios.TIOCSWINSZ, size)
-    waiting, quiet, start = keys.split(), time.time(), time.time()
+    waiting, quiet, start, has_begun = keys.split(), time.time(), time.time(), False
     while time.time() - start < 40:
         ready = select.select([terminal, 0], [], [], 0.1)[0]
         if 0 in ready:
@@ -92,8 +95,8 @@ def show(home, keys, command, mark):
             if not said:
                 break
             os.write(1, said)
-            quiet = time.time()
-        elif time.time() - quiet > 1:
+            quiet, has_begun = time.time(), True
+        elif has_begun and time.time() - quiet > 1:
             if not waiting:
                 if time.time() - quiet > 2.5:
                     break
@@ -128,6 +131,8 @@ def picture(home, name, keys, command, folder, work):
         time.sleep(0.1)
     found = terminal(f'get id of first window whose name contains "{title}"')
     number = found.stdout.strip()
+    if os.path.exists(f"{folder}/{name}.png"):
+        os.remove(f"{folder}/{name}.png")
     took = subprocess.run(["screencapture", "-x", "-o", "-l", number, f"{folder}/{name}.png"],
                           capture_output=True, text=True)
     is_there = os.path.exists(f"{folder}/{name}.png")
