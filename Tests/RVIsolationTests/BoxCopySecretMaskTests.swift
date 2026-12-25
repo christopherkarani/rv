@@ -113,6 +113,22 @@ struct BoxCopySecretMaskTests {
         #expect(BoxCopySecretMask.restore(boxText: boxed, savedText: saved, kind: .dotenv) == saved + "CC=new@d" + end)
     }
 
+    /// Every spelling the mask reads comes home byte for byte.
+    @Test(arguments: [
+        ("A_KEY=hunter1\r\nDB=postgres://a:pw1\r\nU=postgres://b:pw2@h\r\nPEM_KEY=\"x\r\ny\"\r\n", ProjectSecretMask.FileKind.dotenv),
+        ("url = https://chris@github.com/o/r\nurl = https://ghp_abcdefghijklmnopqrst0123456789@github.com/o/r\n"
+            + "url = https://0123456789abcdef0123456789abcdef01234567:x-oauth-basic@github.com/o/r\n"
+            + "url = https://ghp_zyxwvutsrqponmlkjihg0123456789:pw3@github.com/o/r\n", .urlsOnly),
+        ("machine h\n\tlogin me\n\tpassword \"hunter 2\"\nmachine i password\nhunter3\n", .netrc),
+    ])
+    func homecomingRestoresEveryLayout(text: String, kind: ProjectSecretMask.FileKind) {
+        let path = [.dotenv: ".env", .urlsOnly: ".git/config", .netrc: ".netrc"][kind] ?? ""
+        let (files, manifest) = BoxCopySecretMask.mask(files: [(path, text)], mint: BoxMaskMint.standard)
+        #expect(manifest.swaps.isEmpty == false)
+        for swap in manifest.swaps { #expect(files[0].text.contains(swap.value) == false || swap.value == "x-oauth-basic") }
+        #expect(BoxCopySecretMask.restore(boxText: files[0].text, savedText: text, kind: kind) == text)
+    }
+
     /// The real value is with the gateway: a request carrying the placeholder
     /// goes upstream with the key, and only for the masked name's upstream.
     @Test func theGatewaySwapsAMaskedKeyBack() throws {

@@ -79,6 +79,27 @@ struct GraphQLOperationReaderTests {
         #expect(GraphQLRequestSummary.parse(body: Self.body(query)) == .failure(.tooComplex))
     }
 
+    /// Fifteen fragments that each spread the next ten times would read as
+    /// 10^15 fields. Undefined leaves count too, though they add no field.
+    @Test(arguments: ["x", "...Nowhere"])
+    func fragmentFanOutIsBounded(leaf: String) throws {
+        func query(levels: Int, spreads: Int) -> String {
+            (0..<levels).reduce("mutation { ...F0 }") {
+                $0 + " fragment F\($1) on Mutation { " + String(repeating: "...F\($1 + 1) ", count: spreads) + "}"
+            } + " fragment F\(levels) on Mutation { \(leaf) }"
+        }
+        #expect(GraphQLRequestSummary.parse(query: query(levels: 15, spreads: 10)) == .failure(.tooComplex))
+        #expect(try GraphQLRequestSummary.parse(query: query(levels: 3, spreads: 10)).get().count == 1)
+    }
+
+    @Test func deepInlineFragmentsAreBounded() {
+        let deep = String(repeating: "...{", count: 60_000)
+        #expect(GraphQLRequestSummary.parse(query: "{" + deep) == .failure(.tooComplex))
+        #expect(GraphQLRequestSummary.parse(query: "mutation {" + deep) == .failure(.tooComplex))
+        #expect(GraphQLRequestSummary.parse(query: "{ a } fragment F on Q {" + deep) == .failure(.tooComplex))
+        #expect(GraphQLRequestSummary.parse(query: "{ ...{ ...{ a } } }").map(\.first?.rootFields) == .success(["a"]))
+    }
+
     @Test func everyOperationIsRead() throws {
         let summary = try Self.summary("query A { viewer { login } } mutation B { createRef(input: {}) { ref { id } } }")
         #expect(summary.operations.map(\.type) == [.query, .mutation])

@@ -134,6 +134,11 @@ test("footer: rv pi's shape, with stops and $", async () => {
   assert.equal(rest.fg, tui.INK.grey);
 });
 
+test("tokens: just under a million reads in millions", async () => {
+  const tui = await loadTui();
+  assert.deepEqual([999949, 999950, 1200000].map(tui.formatTokens), ["999.9k", "1.0M", "1.2M"]);
+});
+
 test("panel: rows from the run state, newest step first", async () => {
   const tui = await loadTui();
   const text = tui.panelLines(boxState, NOW).map(tui.plain);

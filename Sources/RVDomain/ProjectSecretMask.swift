@@ -8,7 +8,7 @@ import Foundation
 /// Read here: `.env` and its variants (`.env.local`, `prod.env`), `.npmrc`
 /// and `.yarnrc.yml` auth lines, `.netrc` passwords, `.pypirc` passwords,
 /// and credentials inside URLs (`https://user:token@host`,
-/// `postgres://user:pw@host/db`) in those files and in `.git/config` and
+/// `https://token@host`, `postgres://user:pw@host/db`) in those files and in `.git/config` and
 /// `.git-credentials`. A placeholder keeps the value's issuer prefix
 /// (`sk-ant-api03-`, `ghp_`, `npm_`) so config checks that look at the
 /// shape still pass.
@@ -20,7 +20,7 @@ import Foundation
 public enum ProjectSecretMask {
     public struct Masked: Sendable, Equatable {
         public var text: String
-        /// The names masked, in file order (`OPENAI_API_KEY`, `url password`).
+        /// The names masked, in file order (`OPENAI_API_KEY`, `url password`, `url token`).
         public var names: [String]
     }
 
@@ -58,28 +58,46 @@ public enum ProjectSecretMask {
 
     public static func mask(_ text: String, kind: FileKind, mint: Mint) -> Masked {
         var names: [String] = []
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var lines = lines(of: kind == .netrc ? netrcPasswords(text, mint: mint, names: &names) : text)
         var index = 0
         while index < lines.count {
-            let line = lines[index]
+            let line = lines[index].text
             switch kind {
             case .dotenv:
                 let (replaced, consumed) = dotenvLine(lines, at: index, mint: mint, names: &names)
-                lines.replaceSubrange(index..<(index + consumed), with: [replaced])
+                let end = lines[index + consumed - 1].end
+                lines.replaceSubrange(index..<(index + consumed), with: [Line(text: replaced, end: end)])
             case .npmrc:
-                lines[index] = afterKey(line, keys: ["_authToken", "_auth", "_password", "npmAuthToken", "npmAuthIdent"],
+                lines[index].text = afterKey(line, keys: ["_authToken", "_auth", "_password", "npmAuthToken", "npmAuthIdent"],
                     separators: ["=", ":"], mint: mint, names: &names)
-            case .netrc:
-                lines[index] = netrcLine(line, mint: mint, names: &names)
             case .pypirc:
-                lines[index] = afterKey(line, keys: ["password"], separators: ["=", ":"], mint: mint, names: &names)
-            case .urlsOnly:
+                lines[index].text = afterKey(line, keys: ["password"], separators: ["=", ":"], mint: mint, names: &names)
+            case .netrc, .urlsOnly:
                 break
             }
-            lines[index] = urlCredentials(lines[index], mint: mint, names: &names)
+            lines[index].text = urlCredentials(lines[index].text, mint: mint, names: &names)
             index += 1
         }
-        return Masked(text: lines.joined(separator: "\n"), names: names)
+        return Masked(text: lines.map { $0.text + $0.end }.joined(), names: names)
+    }
+
+    /// One line and what ended it (`\n`, `\r\n`, `\r`; empty at the end of the file).
+    struct Line {
+        var text: String
+        var end: String
+    }
+
+    /// `text` cut at every line ending. Swift reads `\r\n` as one character,
+    /// so a split on `\n` alone finds no lines in a file saved on Windows.
+    static func lines(of text: String) -> [Line] {
+        var lines: [Line] = []
+        var rest = Substring(text)
+        while let end = rest.firstIndex(where: { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }) {
+            lines.append(Line(text: String(rest[..<end]), end: String(rest[end])))
+            rest = rest[rest.index(after: end)...]
+        }
+        lines.append(Line(text: String(rest), end: ""))
+        return lines
     }
 
     /// `rv masked 3 keys in the box copy (.env, .npmrc).` plus the note on
@@ -124,17 +142,18 @@ public enum ProjectSecretMask {
 
     /// One `.env` entry starting at `lines[index]`: the replacement line and
     /// how many input lines it consumed (a quoted value may span lines).
-    static func dotenvLine(_ lines: [String], at index: Int, mint: Mint, names: inout [String]) -> (String, Int) {
-        let line = lines[index]
-        let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
+    static func dotenvLine(_ lines: [Line], at index: Int, mint: Mint, names: inout [String]) -> (String, Int) {
+        let line = lines[index].text
+        // A file saved on Windows may start with a byte-order mark.
+        let trimmed = line.drop(while: { $0 == " " || $0 == "\t" || $0 == "\u{FEFF}" })
         guard trimmed.isEmpty == false, trimmed.first != "#", let equals = trimmed.firstIndex(of: "=") else {
             return (line, 1)
         }
         let lead = String(line[..<trimmed.startIndex])
         var key = trimmed[..<equals]
         var export = ""
-        if key.hasPrefix("export ") {
-            export = "export "
+        if key.hasPrefix("export ") || key.hasPrefix("export\t") {
+            export = String(key.prefix(7))
             key = key.dropFirst(7)
         }
         let name = key.trimmingCharacters(in: [" ", "\t"])
@@ -161,8 +180,8 @@ public enum ProjectSecretMask {
                     return (head + String(quote) + placeholder + String(quote) + tail, consumed)
                 }
                 guard index + consumed < lines.count, consumed < 200 else { return (line, 1) }
-                value += current + "\n"
-                current = Substring(lines[index + consumed])
+                value += current + lines[index + consumed - 1].end
+                current = Substring(lines[index + consumed].text)
                 consumed += 1
             }
         }
@@ -173,7 +192,7 @@ public enum ProjectSecretMask {
             value = rest[..<comment.lowerBound]
             tail = String(rest[comment.lowerBound...])
         }
-        let core = value.trimmingCharacters(in: [" ", "\t", "\r"])
+        let core = value.trimmingCharacters(in: [" ", "\t"])
         let trailing = String(value.dropFirst(core.count))
         guard core.isEmpty == false, isSecretName(name) || looksLikeKey(core),
             // A URL whose only secret is its password is left to `urlCredentials`.
@@ -219,7 +238,7 @@ public enum ProjectSecretMask {
                 quote = String(first)
                 rest = rest.dropFirst()
             }
-            let value = rest.prefix(while: { quote.isEmpty ? ($0 != " " && $0 != "\t" && $0 != "\r") : String($0) != quote })
+            let value = rest.prefix(while: { quote.isEmpty ? ($0 != " " && $0 != "\t") : String($0) != quote })
             guard value.isEmpty == false, value.hasPrefix("${") == false,
                 let placeholder = mint(key, String(value), issuerPrefix(of: String(value)))
             else { return line }
@@ -229,38 +248,100 @@ public enum ProjectSecretMask {
         return line
     }
 
-    /// `machine host login me password secret` (any order, one line).
-    static func netrcLine(_ line: String, mint: Mint, names: inout [String]) -> String {
-        let words = line.split(separator: " ", omittingEmptySubsequences: false)
-        guard let at = words.firstIndex(of: "password"), at + 1 < words.count, words[at + 1].isEmpty == false else {
-            return line
+    /// `machine host login me password secret`, the words apart by any
+    /// whitespace: one line, tabs, or a line each. The word after `password`
+    /// is masked (a `"quoted one"` whole), whatever it is.
+    static func netrcPasswords(_ text: String, mint: Mint, names: inout [String]) -> String {
+        var out = ""
+        var rest = Substring(text)
+        // The last two words, lowercased: `login password password x` is a
+        // user called password.
+        var previous = "", beforePrevious = ""
+        while rest.isEmpty == false {
+            let gap = rest.prefix(while: isNetrcSpace)
+            out += gap
+            rest = rest.dropFirst(gap.count)
+            var word = rest.prefix(while: { isNetrcSpace($0) == false })
+            guard word.isEmpty == false else { break }
+            let isUserName = ["machine", "login", "account"].contains(beforePrevious) && word.lowercased() == "password"
+            guard previous == "password", isUserName == false else {
+                out += word
+                rest = rest[word.endIndex...]
+                (beforePrevious, previous) = (previous, word.lowercased())
+                continue
+            }
+            var quote = ""
+            if word.first == "\"" {
+                quote = "\""
+                let body = rest.dropFirst()
+                let line = body.prefix(while: { $0.isNewline == false })
+                word = closingQuote(line, quote: "\"").map { line[..<$0] } ?? line
+            }
+            out += quote
+            if word.isEmpty == false, let placeholder = mint("password", String(word), "") {
+                names.append("netrc password")
+                out += placeholder
+            } else {
+                out += word
+            }
+            rest = rest[word.endIndex...]
+            if quote.isEmpty == false, rest.first == "\"" {
+                out += quote
+                rest = rest.dropFirst()
+            }
+            (beforePrevious, previous) = ("password", "")
         }
-        guard let placeholder = mint("password", String(words[at + 1]), "") else { return line }
-        names.append("netrc password")
-        var replaced = words.map(String.init)
-        replaced[at + 1] = placeholder
-        return replaced.joined(separator: " ")
+        return out
     }
 
-    /// Every `scheme://user:password@` on the line, password masked.
+    private static func isNetrcSpace(_ character: Character) -> Bool {
+        character.isASCII && character.isWhitespace
+    }
+
+    /// Every `scheme://user:password@` on the line, password masked, and
+    /// the user part too when it is itself a token.
     static func urlCredentials(_ line: String, mint: Mint, names: inout [String]) -> String {
         var out = ""
         var rest = Substring(line)
         while let scheme = rest.range(of: "://") {
+            let isHTTP = ["http", "https"].contains(where: rest[..<scheme.lowerBound].suffix(5).lowercased().hasSuffix)
             out += rest[..<scheme.upperBound]
             rest = rest[scheme.upperBound...]
             let authorityEnd = rest.firstIndex(where: { "/?# \t\"'".contains($0) }) ?? rest.endIndex
             let authority = rest[..<authorityEnd]
-            guard let at = authority.lastIndex(of: "@"), let colon = authority[..<at].firstIndex(of: ":") else { continue }
-            let password = authority[authority.index(after: colon)..<at]
+            guard let at = authority.lastIndex(of: "@") else { continue }
+            let colon = authority[..<at].firstIndex(of: ":")
+            let user = authority[..<(colon ?? at)]
+            let secret = colon.map { authority[authority.index(after: $0)..<at] }
+            if isToken(user, password: secret, isHTTP: isHTTP),
+                let placeholder = mint("url token", String(user), issuerPrefix(of: String(user)))
+            {
+                names.append("url token")
+                out += placeholder
+                rest = rest[user.endIndex...]
+            }
+            guard let colon, let password = secret else { continue }
             guard password.isEmpty == false, password.contains("rvph_") == false,
                 let placeholder = mint("url password", String(password), issuerPrefix(of: String(password)))
             else { continue }
             names.append("url password")
-            out += String(authority[...colon]) + placeholder
+            out += rest[...colon]
+            out += placeholder
             rest = rest[at...]
         }
         return out + rest
+    }
+
+    /// Whether a URL's user part is a token rather than a login name: a
+    /// known key format anywhere, and in a web URL with no real password
+    /// (`https://token@`, `token:@`, `token:x-oauth-basic@`) also any long
+    /// name with a digit in it. `git`, `chris` and `chris%40example.com` stay.
+    static func isToken(_ user: Substring, password: Substring?, isHTTP: Bool) -> Bool {
+        if looksLikeKey(String(user)) || user.contains("rvph_") { return true }
+        guard isHTTP, user.isEmpty == false else { return false }
+        if password == "x-oauth-basic" { return true }
+        guard password?.isEmpty != false else { return false }
+        return user.count >= 20 && user.contains(where: \.isNumber) && user.contains("%40") == false
     }
 
     static func userInfoPassword(_ url: String) -> String? {

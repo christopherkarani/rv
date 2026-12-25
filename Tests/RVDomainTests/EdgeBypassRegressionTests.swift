@@ -182,6 +182,29 @@ struct EdgeBypassRegressionTests {
         #expect(Self.isPass(AWSEdgeRules.verdict(agree)))
     }
 
+    @Test(arguments: [
+        ("ec2", "GET", "/", "%41ction=TerminateInstances&InstanceId.1=i-1", nil, "ask"),
+        ("ec2", "GET", "/", "Action=DescribeInstances&%41ctio%6E=TerminateInstances", nil, "ask"),
+        ("ec2", "GET", "/", "Action=DescribeInstances&Act%ion=TerminateInstances", nil, "ask"),
+        ("ec2", "GET", "/", "%zz=1", nil, "ask"),
+        ("ec2", "GET", "/", "action=TerminateInstances", nil, "ask"),
+        ("ec2", "GET", "/", "%41ction=Describe%49nstances", nil, "pass"),
+        ("sqs", "GET", "/123/queue", "Action=GetQueueAttributes", nil, "pass"),
+        // A REST service ignores the name; it must not cover for the method.
+        ("s3", "DELETE", "/bucket/key", "Action=GetObject", nil, "ask"),
+        ("s3", "POST", "/", "delete&Action=GetObject", nil, "ask"),
+        ("lambda", "DELETE", "/2015-03-31/functions/f", "", "x.GetFunction", "ask"),
+        ("execute-api", "POST", "/", "", "x.GetThing", "ask"),
+        ("s3", "GET", "/bucket", "Action=GetObject&prefix=a%2Fb", nil, "pass"),
+        ("dynamodb", "POST", "/", "", "DynamoDB_20120810.GetItem", "pass"),
+    ])
+    func awsNamesCannotHideAWrite(
+        service: String, method: String, path: String, query: String, target: String?, expected: String
+    ) {
+        let call = AWSEdgeCall(service: service, method: method, path: path, query: query, target: target)
+        #expect(PublishAndCloudEdgeTests.kind(AWSEdgeRules.verdict(call)) == expected)
+    }
+
     // MARK: 6. unknown origin
 
     @Test func unknownOriginMakesEveryWriteForeign() {

@@ -34,8 +34,9 @@ public struct AWSEdgeCall: Hashable, Sendable {
         case none
         case named(String)
         /// More than one name (the header, the query and the body
-        /// disagree, or one of them repeats `Action`), or a form body too
-        /// large to read: rv can't tell which one the service runs.
+        /// disagree, or one of them repeats `Action`), a parameter name
+        /// rv can't decode, or a form body too large to read: rv can't tell
+        /// which one the service runs.
         case ambiguous([String])
     }
 
@@ -46,7 +47,21 @@ public struct AWSEdgeCall: Hashable, Sendable {
         "cloudsearch", "importexport",
     ]
 
+    /// Services that have no operation names, or run customer code at any
+    /// path: a name in the call says nothing about what it does there.
+    static let namelessServices: Set<String> = ["execute-api", "lambda", "es", "aoss", "vpc-lattice-svcs"]
+
+    /// Whether the service picks its operation by the name the call carries.
+    /// A REST service ignores a stray `Action=` or `X-Amz-Target`, so there
+    /// a read's name must not cover for the method and path.
+    var isOperationNamed: Bool {
+        if Self.queryProtocolServices.contains(service) || service == "sqs" { return true }
+        return method == "POST" && (path.isEmpty || path == "/") && service.hasPrefix("s3") == false
+            && Self.namelessServices.contains(service) == false
+    }
+
     static let maximumFormBytes = 1024 * 1024
+    static let unreadableName = "(unreadable parameter name)"
 
     /// Every place the call names an operation: `X-Amz-Target` (JSON
     /// protocols; ignored for query-protocol services, as they do), and
@@ -67,6 +82,7 @@ public struct AWSEdgeCall: Hashable, Sendable {
         for name in names where distinct.contains(name) == false { distinct.append(name) }
         switch distinct.count {
         case 0: return .none
+        case 1 where distinct[0] == Self.unreadableName: return .ambiguous(distinct)
         case 1: return .named(distinct[0])
         default: return .ambiguous(distinct)
         }
@@ -83,10 +99,16 @@ public struct AWSEdgeCall: Hashable, Sendable {
     static func formValues(_ name: String, in text: String) -> [String] {
         text.split(separator: "&").compactMap { pair in
             let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts.count == 2, parts[0] == name else { return nil }
-            let raw = parts[1].replacingOccurrences(of: "+", with: " ")
-            return raw.removingPercentEncoding ?? raw
+            // The service decodes names too: `%41ction` is `Action`. A name
+            // that does not decode may be the one it runs.
+            guard let found = decoded(parts[0]) else { return unreadableName }
+            guard parts.count == 2, found == name else { return nil }
+            return decoded(parts[1]) ?? String(parts[1])
         }
+    }
+
+    private static func decoded(_ text: Substring) -> String? {
+        text.replacingOccurrences(of: "+", with: " ").removingPercentEncoding
     }
 }
 
@@ -127,6 +149,15 @@ public enum AWSEdgeRules {
         "ec2:CreateKeyPair", "iot:CreateKeysAndCertificate", "s3express:CreateSession",
     ]
 
+    /// IoT's calls that answer with a private key are REST: the path names
+    /// them (`POST /keys-and-certificate`,
+    /// `POST /provisioning-templates/{name}/provisioning-claim`).
+    static func mintsByPath(_ call: AWSEdgeCall) -> Bool {
+        guard call.service == "iot", ["GET", "HEAD", "OPTIONS"].contains(call.method) == false else { return false }
+        let last = call.path.split(separator: "/").last.map { $0.removingPercentEncoding ?? String($0) }
+        return ["keys-and-certificate", "provisioning-claim"].contains(last?.lowercased())
+    }
+
     /// Reads whose answer is secret material: they ask like a write.
     static let revealing: Set<String> = [
         "secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "ssm:GetParameter",
@@ -138,6 +169,7 @@ public enum AWSEdgeRules {
     static let readPostServices: Set<String> = ["bedrock-runtime", "bedrock-agent-runtime"]
 
     public static func effect(of call: AWSEdgeCall) -> Effect {
+        if mintsByPath(call) { return .mint }
         if case .ambiguous = call.actionReading { return .write }
         if let action = call.action {
             let key = "\(call.service):\(action)"
@@ -147,10 +179,14 @@ public enum AWSEdgeRules {
                 return .mint
             }
             if revealing.contains(key) { return .reveal }
-            return readPrefixes.contains(where: action.hasPrefix) ? .read : .write
+            if readPrefixes.contains(where: action.hasPrefix) == false { return .write }
+            if call.isOperationNamed { return .read }
         }
         if ["GET", "HEAD", "OPTIONS"].contains(call.method) {
-            return .read
+            // `GET /` on a query-protocol service always names an action:
+            // with none found, the service may read one rv did not.
+            let isUnnamed = call.action == nil && AWSEdgeCall.queryProtocolServices.contains(call.service)
+            return isUnnamed && (call.path.isEmpty || call.path == "/") && call.query.isEmpty == false ? .write : .read
         }
         if call.method == "POST", readPostServices.contains(call.service) { return .read }
         // S3 SELECT is a read sent as POST `?select&select-type=2`.
@@ -161,14 +197,18 @@ public enum AWSEdgeRules {
     }
 
     public static func verdict(_ call: AWSEdgeCall) -> EdgeVerdict {
-        if case .ambiguous(let names) = call.actionReading {
+        if case .ambiguous(let names) = call.actionReading, mintsByPath(call) == false {
             return .ask(EdgeAsk(
                 summary: "AWS \(call.service) call that names more than one operation (\(names.joined(separator: ", "))); "
                     + "rv can't tell which one runs",
                 binding: .exactRequest))
         }
-        let name = call.action.map { "\(call.service):\($0)" } ?? "\(call.service) \(call.method) \(call.path)"
-        switch effect(of: call) {
+        let effect = effect(of: call)
+        let isMisnamed = effect == .write && call.isOperationNamed == false
+            && call.action.map { action in readPrefixes.contains(where: action.hasPrefix) } == true
+        let named = isMisnamed ? nil : call.action.map { "\(call.service):\($0)" }
+        let name = named ?? "\(call.service) \(call.method) \(call.path)"
+        switch effect {
         case .read:
             return .pass(log: name)
         case .reveal:

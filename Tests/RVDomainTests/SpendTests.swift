@@ -85,9 +85,22 @@ struct SpendTests {
         #expect(total.rows.dropFirst().first?.moneyDisplay == "$1.50")
     }
 
+    /// Same agent, same dollars: the folder decides, not the run's hash seed.
+    @Test func equalRowsKeepOneOrder() {
+        let folders = (0..<12).map { "/p/\(Character(UnicodeScalar(97 + UInt8($0))))" }
+        let ledger = SpendLedger(samples: folders.shuffled().map {
+            SpendSample(agent: "codex", project: $0, source: $0, callID: nil, at: 0, model: "gpt-unknown",
+                        tokens: SpendTokens(output: 1), reportedCost: nil, payer: .plan)
+        })
+        let day = SpendDay(year: 2026, month: 12, day: 20)
+        #expect(ledger.total(on: day) { _ in day }.rows.map(\.project) == folders)
+    }
+
     @Test func tokensReadShort() {
         #expect(spendTokensDisplay(1_940_000) == "1.9M tokens")
         #expect(spendTokensDisplay(840_400) == "840K tokens")
+        #expect(spendTokensDisplay(999_499) == "999K tokens")
+        #expect(spendTokensDisplay(999_500) == "1.0M tokens")
         #expect(spendTokensDisplay(312) == "312 tokens")
     }
 }
