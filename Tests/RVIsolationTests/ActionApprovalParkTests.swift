@@ -522,7 +522,7 @@ struct ActionApprovalParkTests {
         harness.backend.setStatusScript([.authorized], for: parked[1])
         await waitFor("replay rejection") { harness.session.queuedCompletionCountForTesting == 2 }
         #expect(harness.effect.runs == 1)
-        #expect(harness.evidence.snapshot().filter { $0.result.wire == "replay" }.count == 1)
+        #expect(harness.evidence.snapshot().count { $0.result.wire == "replay" } == 1)
     }
 
     /// Two requests for one action, both checked before either is spent.
