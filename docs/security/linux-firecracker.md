@@ -94,8 +94,8 @@ bytes travel in frames, an empty one marks an end, and the host closes first
 (`RelayFrames`, and the top of `rv_guest_relay.c`). A connection that breaks
 off without the mark is closed on both sides.
 
-On Linux nothing asks yet whether a port that a box opened may be reached from
-the host. Only a published port, or one the owner allowed before, is opened.
+A port that a program in the box opens stays in the box until you say yes; see
+"A box's dev server in your browser".
 
 ## Rest, stepping away, undo and crashes
 
@@ -325,6 +325,33 @@ agent again (`e`) and lands a run's files (`h`): it hands the terminal to
 another `rv`, which stays in its process group. A program outside the group
 would be stopped at its first question.
 
+## A box's dev server in your browser
+
+When something in the box starts to listen on a port, rv asks once per port
+and project whether it may open on this computer. A yes opens the same port on
+`127.0.0.1` and nowhere else, and is remembered, as on a Mac. These differ:
+
+- **The question is in the terminal.** A Mac shows a dialog. Here the question
+  takes the terminal of the agent you last typed to, on a screen of its own,
+  and works over SSH. What the agent prints meanwhile comes after it.
+- **Only `y` or `n` and then Enter answers.** You may be typing to the agent
+  when the question appears, so keys from its first half second don't count,
+  nor does the line they began. Esc and Ctrl-C put it off to the box's next
+  start, as do two minutes without an answer.
+- **It waits for someone to ask.** When nobody is at a terminal, for example
+  because you stepped away, the question comes when you are back. A command
+  whose input or output is not a terminal is never interrupted, so its ports
+  stay in the box.
+- **`rv` itself opens the page**, with `/usr/bin/xdg-open`, because it runs in
+  your desktop session. Without `DISPLAY` or `WAYLAND_DISPLAY` it opens none,
+  and you have the address from the question. Over SSH, forward the port:
+  `ssh -L 3000:localhost:3000 host`.
+
+`rv-microvm` tells `rv` which page to open with a mark in the terminal's
+stream (`BoxPageMark`). It breaks any such mark that the box prints, so only a
+yes opens a page. Other users of this computer can reach a port on `127.0.0.1`,
+as with any dev server you start yourself.
+
 ## Ending a box on Linux
 
 `rv box list`, `rv box done`, `rv box close`, `rv box tidy` and `rv undo` after
@@ -493,6 +520,12 @@ asked for work.
 with `rv undo` and with `rv term`'s keys, reads its changes there, and reopens
 a finished run's agent from it. A shell stands in for the agent and marks its
 turns with the command an agent's hooks run.
+
+`Scripts/firecracker-ports-proof.py` (ledger row BOX-13) starts a web server in
+a box and answers the question about its port with a yes, a no and other
+words. It reads a page from this computer, looks at the addresses the port
+listens on, opens the next box to see the answer remembered, and prints rv's
+own page mark from inside the box. A script takes the browser's place.
 
 Not proved:
 

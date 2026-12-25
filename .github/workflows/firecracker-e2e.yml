@@ -85,6 +85,7 @@ on:
       - Scripts/firecracker-start-proof.py
       - Scripts/firecracker-agents-proof.py
       - Scripts/firecracker-turns-proof.py
+      - Scripts/firecracker-ports-proof.py
       - .github/workflows/firecracker-e2e.yml
   push:
     branches: [main]
@@ -189,7 +190,7 @@ jobs:
             autoconf automake libtool pkg-config make gcc liblz4-dev uuid-dev musl-tools cpio e2fsprogs zstd \
             binutils git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev \
             libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev tzdata unzip zlib1g-dev \
-            dbus gnome-keyring libsecret-tools
+            dbus gnome-keyring libsecret-tools xdg-utils
 
       - name: Install official Swift 6.4 Linux tarball
         run: |

@@ -787,6 +787,40 @@
       ]
     },
     {
+      "id": "BOX-13",
+      "tier": "T2",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, a port that a program in a box listens on stays closed on this computer until the person at the box's terminal types y and Enter; it then opens on 127.0.0.1 alone, and its page opens once in their browser. The answer is remembered for the project. A no, any other word, keys typed as the question appears, a run without a terminal, and what the box prints open nothing",
+      "artifact": "Linux port plan, step D6; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVBoxHost/BoxHolder+Ports.swift",
+        "Sources/RVBoxHost/BoxRunScreen.swift",
+        "Sources/RVBoxHost/PortForwarder.swift",
+        "Sources/RVCLI/Commands/BoxPage.swift",
+        "Sources/RVCLI/Commands/WorkspaceInteractiveRun.swift",
+        "Sources/RVIsolation/BoxPortForward.swift",
+        "Packages/rv-microvm/Sources/RVMicroVMCore/BoxPortPrompt.swift",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-commands-e2e.sh",
+        "Scripts/firecracker-ports-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-commands-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4, docker, dbus, gnome-keyring, secret-tool, xdg-open, and an account without an rv or a keyring of its own",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "a real browser",
+          "why": "the runner has no desktop, so xdg-open is given a script that writes down the address"
+        }
+      ]
+    },
+    {
       "id": "BOX-14",
       "tier": "T2",
       "promise": "On Linux without KVM, in a build made with RV_LINUX_BOX=1, rv box and rv claude start a lighter box only after a yes at the terminal or with --lighter, and say each time that it shares the machine's kernel; the program there works on a masked copy and reaches the internet through rv alone; it can't read, change, watch or signal what is the owner's outside its copy, its own home and the tools on the PATH, nor open their other terminals or reach their servers; its changes land when it ends and rv undo takes them back; every program it started ends with it, and where rv can't tell that they did, nothing lands and the work is kept",

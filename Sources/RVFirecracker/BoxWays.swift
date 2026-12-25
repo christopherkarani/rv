@@ -58,7 +58,7 @@ struct BoxWays: Sendable {
         let (publish, busy) = PublishRelay.start(relays.published, activity: activity)
         let ports = BoxPortForwarder.start(
             hostSocket: relays.forwardSocket, project: project, layout: layout,
-            reserved: Set(plan.relayPorts + plan.publishPorts), activity: activity)
+            reserved: Set(plan.relayPorts + plan.publishPorts), activity: activity, asksAtTerminal: true)
         return BoxWays(relays: relays, busyPublishPorts: busy, ports: ports, doors: doors, publish: publish)
     }
 
