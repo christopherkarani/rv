@@ -94,7 +94,7 @@ pub(super) fn read(host: Host, input: &[u8]) -> Request {
     }
     if tool.is_empty() {
         // A session that starts. Without an event it is no hook call at all.
-        return if event.is_empty() || event == "pretooluse" {
+        return if ["", "pretooluse", "preskillshellcommand"].contains(&event.as_str()) {
             Request::Unreadable
         } else {
             Request::NotForUs

@@ -207,6 +207,17 @@ fn spellings() {
     }
 }
 
+/// Claude's skills hold commands, which it asks about under another name.
+#[test]
+fn a_command_in_a_skill() {
+    let sent = json!({
+        "session_id": "s1", "cwd": "/w", "hook_event_name": "PreSkillShellCommand",
+        "command_name": "check", "command_source": "project", "invoked_by": "user",
+        "tool_name": "Bash", "tool_input": {"command": "git status"},
+    });
+    assert_eq!(kind(Host::Claude, &sent), CallKind::Shell("git status".to_owned()));
+}
+
 /// The folder decides what counts as inside the project.
 #[test]
 fn folders() {
@@ -226,6 +237,7 @@ fn unreadable() {
         json!([]),
         json!({}),
         json!({"hook_event_name": "PreToolUse"}),
+        json!({"hook_event_name": "PreSkillShellCommand"}),
         json!({"tool_name": "Bash", "tool_input": {}}),
         json!({"tool_name": "Bash", "tool_input": {"command": 7}}),
         json!({"tool_name": "Read", "tool_input": {"where": ".env"}}),

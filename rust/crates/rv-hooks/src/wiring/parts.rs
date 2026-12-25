@@ -7,7 +7,7 @@ use rv_core::{Error, Host, Paths, Result};
 use serde_json::{Value, json};
 
 use super::json::{self, New};
-use super::{keep, shell_line, yaml};
+use super::{claude, keep, shell_line, yaml};
 
 /// Seconds an agent waits for rv. rv needs a few milliseconds.
 const WAIT: u32 = 30;
@@ -27,6 +27,8 @@ enum Kind {
     Own(String),
     /// One item in a list of hooks, under these names.
     Hook(&'static [&'static str], Value),
+    /// Nothing of rv's in a list of hooks: the agent does not know that list.
+    NoHook(&'static [&'static str]),
     /// `"name": value`, under these names.
     Entry(&'static [&'static str], &'static str, Value),
     /// rv's name in a list that says which plugins may load. An empty list or
@@ -87,6 +89,13 @@ pub(super) fn is_here(host: Host, paths: &Paths, path: Option<&OsStr>) -> bool {
         || programs(host).iter().any(has_program)
 }
 
+/// The hook for the commands in Claude's skills, or none for a Claude that
+/// does not ask about them.
+fn skills(asks: bool, hook: Value) -> Kind {
+    let names = &["hooks", "PreSkillShellCommand"];
+    if asks { Kind::Hook(names, hook) } else { Kind::NoHook(names) }
+}
+
 /// Everything rv writes for an agent, in the order it is written: what is
 /// called comes before what calls it.
 pub(super) fn of(host: Host, paths: &Paths) -> Result<Vec<Part>> {
@@ -111,9 +120,15 @@ pub(super) fn of(host: Host, paths: &Paths) -> Result<Vec<Part>> {
     let json_file = |value: Value| Kind::Own(format!("{value:#}\n"));
     Ok(match host {
         // Without a matcher a hook is asked about every tool, also about one
-        // that gets a new name.
+        // that gets a new name. The commands in a skill's text (!`…`) run
+        // before Claude sees the skill, and are no tool.
         Host::Claude => {
-            vec![part(".claude/settings.json", Kind::Hook(&["hooks", "PreToolUse"], strict()))]
+            let file = ".claude/settings.json";
+            let path = std::env::var_os("PATH");
+            vec![
+                part(file, Kind::Hook(&["hooks", "PreToolUse"], strict())),
+                part(file, skills(claude::asks_about_skills(paths, path.as_deref()), strict())),
+            ]
         }
         Host::Codex => {
             vec![part(".codex/hooks.json", Kind::Hook(&["hooks", "PreToolUse"], strict()))]
@@ -226,7 +241,7 @@ impl Part {
     pub(super) fn state(&self, text: Option<&str>, host: Host) -> Result<State> {
         let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
             return Ok(match self.kind {
-                Kind::Allowed(_) => State::There,
+                Kind::Allowed(_) | Kind::NoHook(_) => State::There,
                 _ => State::Missing,
             });
         };
@@ -234,18 +249,16 @@ impl Part {
         Ok(match &self.kind {
             Kind::Own(own) if text == own => State::There,
             Kind::Own(_) => State::Other,
-            Kind::Hook(names, wanted) => {
-                let root = parsed()?;
-                let list = root.at(names).map_or(&[][..], json::Node::list);
-                let ours: Vec<Value> = list
-                    .iter()
-                    .map(|item| item.value.value())
-                    .filter(|value| is_ours(value, host))
-                    .collect();
-                match ours.as_slice() {
-                    [] => State::Missing,
-                    [one] if one == wanted => State::There,
-                    _ => State::Other,
+            Kind::Hook(names, wanted) => match ours(&parsed()?, names, host).as_slice() {
+                [] => State::Missing,
+                [one] if one == wanted => State::There,
+                _ => State::Other,
+            },
+            Kind::NoHook(names) => {
+                if ours(&parsed()?, names, host).is_empty() {
+                    State::There
+                } else {
+                    State::Other
                 }
             }
             Kind::Entry(names, name, wanted) => {
@@ -283,6 +296,7 @@ impl Part {
         let rest = rest.as_deref().filter(|text| !text.trim().is_empty());
         let text = match &self.kind {
             Kind::Own(own) => Ok(own.clone()),
+            Kind::NoHook(_) => return Ok(rest.map(str::to_owned)),
             Kind::Hook(names, hook) => {
                 json::add(rest.unwrap_or("{}\n"), names, &New::Item(hook.clone())).map_err(damaged)
             }
@@ -319,7 +333,9 @@ impl Part {
             Kind::Yaml => return yaml::cut(text, PLUGIN).map(Some).map_err(damaged),
             // Whoever took rv in, Cursor's version number is not rv's.
             Kind::Entry(_, "version", _) => return Ok(Some(text.to_owned())),
-            Kind::Hook(names, _) => (names, json::cut(text, names, |_, item| is_ours(item, host))),
+            Kind::Hook(names, _) | Kind::NoHook(names) => {
+                (names, json::cut(text, names, |_, item| is_ours(item, host)))
+            }
             Kind::Allowed(names) => (names, json::cut(text, names, |_, item| *item == PLUGIN)),
             Kind::Entry(names, name, _) => {
                 (names, json::cut(text, names, |own, _| own == Some(name)))
@@ -350,6 +366,11 @@ impl Part {
         Ok((is_left || !matches!(before, Some(None))).then_some(text))
     }
 
+    /// Whether this is the list of hooks that an older agent does not know.
+    pub(super) const fn is_unknown(&self) -> bool {
+        matches!(self.kind, Kind::NoHook(_))
+    }
+
     /// Whether rv is in a file with this text, in this version or another.
     pub(super) fn is_in(&self, text: &str, host: Host) -> bool {
         match self.kind {
@@ -361,6 +382,12 @@ impl Part {
     fn damaged(&self, why: String) -> Error {
         Error::Damaged { path: self.file.clone(), why }
     }
+}
+
+/// The hooks in a list that call this kind of rv.
+fn ours(root: &json::Node, names: &[&str], host: Host) -> Vec<Value> {
+    let list = root.at(names).map_or(&[][..], json::Node::list);
+    list.iter().map(|item| item.value.value()).filter(|value| is_ours(value, host)).collect()
 }
 
 /// Whether rv wrote a file, this version or another.
@@ -378,4 +405,33 @@ fn is_ours(hook: &Value, host: Host) -> bool {
     };
     let group = hook.get("hooks").and_then(Value::as_array);
     calls(hook) || group.is_some_and(|hooks| hooks.iter().any(calls))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_that_an_older_claude_does_not_know_goes_in_and_out() {
+        let line = shell_line(Host::Claude, &Paths::at("/home/ann/.rv2", "/home/ann"));
+        let hook = json!({"hooks": [{"type": "command", "command": line}]});
+        let part = |asks| Part { file: PathBuf::new(), kind: skills(asks, hook.clone()) };
+        let theirs = "{\"hooks\": {\"PreSkillShellCommand\": [{\"hooks\": []}]}}\n";
+        for before in ["{\n  \"model\": \"x\"\n}\n", theirs] {
+            let old = part(false);
+            assert!(old.state(Some(before), Host::Claude).unwrap() == State::There);
+            assert_eq!(old.put_in(Some(before), Host::Claude).unwrap().as_deref(), Some(before));
+
+            let new = part(true);
+            assert!(new.state(Some(before), Host::Claude).unwrap() == State::Missing);
+            let with = new.put_in(Some(before), Host::Claude).unwrap().unwrap();
+            assert!(with.contains("/bin/rv' hook claude"), "{with}");
+            assert!(new.state(Some(&with), Host::Claude).unwrap() == State::There);
+
+            assert!(old.state(Some(&with), Host::Claude).unwrap() == State::Other);
+            let without = old.put_in(Some(&with), Host::Claude).unwrap().unwrap();
+            let same = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+            assert_eq!(same(&without), same(before));
+        }
+    }
 }

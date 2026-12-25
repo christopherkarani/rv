@@ -79,7 +79,9 @@ impl World {
     pub fn agent(&self, script: &str) {
         let paths = rv_core::Paths::at(self.home.path().join(".rv2"), self.home.path());
         let home = rv_box::run::home(&paths, rv_core::Host::Claude).unwrap();
-        program(&home.join(".local/bin/claude"), &format!("#!/bin/bash\n{script}\n"));
+        // rv asks which Claude it is before it writes Claude's settings.
+        let version = "[ \"$1\" != --version ] || exec echo '2.1.358 (Claude Code)'";
+        program(&home.join(".local/bin/claude"), &format!("#!/bin/bash\n{version}\n{script}\n"));
     }
 
     pub fn rv(&self, folder: &Path, line: &str) -> Command {

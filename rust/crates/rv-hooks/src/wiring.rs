@@ -1,6 +1,7 @@
 //! Puts rv's hook into an agent's settings, and takes it out again.
 
 mod boxed;
+mod claude;
 mod codex;
 mod json;
 mod keep;
@@ -68,24 +69,40 @@ pub enum Wired {
 ///
 /// When the settings exist and cannot be read or understood.
 pub fn check(host: Host, paths: &Paths) -> Result<Wired> {
+    let parts = parts::of(host, paths)?;
     let mut states = Vec::new();
-    for part in parts::of(host, paths)? {
+    for part in &parts {
         states.push(part.state(keep::read(&part.file)?.as_deref(), host)?);
     }
     let is = |wanted: State| states.iter().filter(|state| **state == wanted).count();
     // What rv leaves alone when it is there already does not count.
-    if is(State::Other) == 0 && !calls_rv(host, paths)? {
+    if is(State::Other) == 0 && !calls_rv(host, &parts)? {
         let path = std::env::var_os("PATH");
         let is_here = parts::is_here(host, paths, path.as_deref());
         return Ok(if is_here { Wired::No } else { Wired::NoAgent });
     }
     if is(State::There) < states.len() {
-        return Ok(Wired::Broken("its hook is not the one this rv writes".to_owned()));
+        let why = if is(State::Other) > 0 {
+            "its hook is not the one this rv writes"
+        } else {
+            "a part of rv's hook is missing"
+        };
+        return Ok(Wired::Broken(why.to_owned()));
     }
     if !paths.binary().is_file() {
         return Ok(Wired::Broken(format!("{} is not there", paths.binary().display())));
     }
     switched_off(host, paths)
+}
+
+/// Whether there is a Claude here that runs the commands in its skills without
+/// asking a hook. A newer one asks, and then `check` misses rv's hook for them.
+///
+/// # Errors
+///
+/// When rv's own line cannot be made.
+pub fn skills_run_unasked(paths: &Paths) -> Result<bool> {
+    Ok(parts::of(Host::Claude, paths)?.iter().any(Part::is_unknown))
 }
 
 /// Whether Claude calls rv in this project alone: from the project's own
@@ -96,26 +113,36 @@ pub fn check(host: Host, paths: &Paths) -> Result<Wired> {
 ///
 /// When those settings cannot be read or understood.
 pub fn check_project(here: &Path, paths: &Paths) -> Result<Wired> {
+    let mut parts = None;
     for folder in here.ancestors().take_while(|folder| *folder != paths.home()) {
-        for part in parts::of(Host::Claude, &Paths::at(paths.root(), folder))? {
-            for file in [part.file.clone(), part.file.with_file_name("settings.local.json")] {
-                let Some(text) = keep::read(&file)?.filter(|t| part.is_in(t, Host::Claude)) else {
-                    continue;
-                };
-                return Ok(if part.state(Some(&text), Host::Claude)? == State::There {
-                    Wired::Yes
-                } else {
-                    Wired::Broken("its hook in this project is not the one this rv writes".into())
-                });
+        for name in ["settings.json", "settings.local.json"] {
+            let file = folder.join(".claude").join(name);
+            let text = keep::read(&file)?.unwrap_or_default();
+            if text.is_empty() {
+                continue;
             }
+            let parts = match &mut parts {
+                Some(parts) => parts,
+                None => parts.insert(parts::of(Host::Claude, paths)?),
+            };
+            if !parts.iter().any(|part| part.is_in(&text, Host::Claude)) {
+                continue;
+            }
+            for part in &*parts {
+                if part.state(Some(&text), Host::Claude)? != State::There {
+                    let why = "its hook in this project is not the one this rv writes";
+                    return Ok(Wired::Broken(why.to_owned()));
+                }
+            }
+            return Ok(Wired::Yes);
         }
     }
     Ok(Wired::NoAgent)
 }
 
 /// Whether anything of rv's own is in the agent's settings.
-fn calls_rv(host: Host, paths: &Paths) -> Result<bool> {
-    for part in parts::of(host, paths)? {
+fn calls_rv(host: Host, parts: &[Part]) -> Result<bool> {
+    for part in parts {
         let text = keep::read(&part.file)?.unwrap_or_default();
         if part.is_in(&text, host) {
             return Ok(true);
