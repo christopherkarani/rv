@@ -159,6 +159,16 @@ pub(super) fn is_project_settings(name: &Name) -> bool {
         .any(|spot| name.in_any(spot) == Some(Fit::Inside))
 }
 
+/// Whether a change to this may change the settings that a project has for an
+/// agent: `files` are theirs, and a folder such as `.claude` may bring one.
+pub(super) fn is_or_holds(name: &Name, files: &[&str], deep: bool) -> bool {
+    files.iter().any(|spot| match name.in_any(spot) {
+        Some(Fit::Inside) => true,
+        Some(Fit::Holds) => deep,
+        None => false,
+    })
+}
+
 /// Whether text that goes into an agent's settings switches its hooks off:
 /// by the setting itself, or by a variable that Claude sets for every hook
 /// and with which a shell runs nothing.

@@ -276,6 +276,7 @@ fn step(peeled: &mut Peeled, sets: &[(String, Word)], fed: &Fed<'_>) -> bool {
 /// Where the wrapped program starts, after options, `NAME=value` and the
 /// words the wrapper keeps for itself.
 fn program_at(wrapper: &Wrapper, peeled: &mut Peeled) -> usize {
+    let program = wrapper.name.split(' ').next().unwrap_or("");
     let mut at = 1;
     let mut skip = wrapper.skip;
     if let Some((_, second)) = wrapper.name.split_once(' ') {
@@ -321,6 +322,7 @@ fn program_at(wrapper: &Wrapper, peeled: &mut Peeled) -> usize {
             };
             if wrapper.name == "env" && is("C", "--chdir")
                 || wrapper.name == "sudo" && is("D", "--chdir")
+                || program == "tmux" && is("c", "--c")
             {
                 peeled.dir = value;
             }

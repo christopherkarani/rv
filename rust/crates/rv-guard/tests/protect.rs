@@ -331,3 +331,69 @@ fn settings_that_are_no_ordinary_file_are_not_read() {
         assert_eq!(world.shell(&format!("claude --settings {name}")), ["rv/without-rv"], "{name}");
     }
 }
+
+/// A new session takes the settings of its folder as they are.
+#[test]
+fn an_agent_starts_where_rv_is_asked() {
+    let world = World::new("start");
+    let runs = |command: &str| assert_eq!(world.shell(command), [""; 0], "{command}");
+    let stops = |command: &str| assert_eq!(world.shell(command), ["rv/without-rv"], "{command}");
+    let agents = ["claude -p x", "codex exec x", "opencode run x"];
+    agents.iter().for_each(|agent| runs(agent));
+    world.file("work/claude/.claude/settings.local.json", "{\"disableAllHooks\": true}");
+    world.file("work/claude/src/a", "");
+    world.file("work/codex/.codex/config.toml", "[features]\nhooks = false\n");
+    world.file("work/opencode/opencode.json", "{\"plugins\": [\"-*\"]}");
+    world.file("work/fine/.claude/settings.json", "{\"disableAllHooks\": false}");
+    world.file("work/fine/.codex/config.toml", "[features]\nhooks = true\n");
+    world.file("work/fine/opencode.json", "{\"plugins\": [\"-other\"]}");
+    for agent in agents {
+        let name = agent.split(' ').next().unwrap();
+        for folder in ["claude", "codex", "opencode", "fine"] {
+            let command = format!("cd ../{folder} && {agent}");
+            if folder == name { stops(&command) } else { runs(&command) }
+        }
+        // Where rv cannot tell.
+        stops(&format!("cd $WHERE && {agent}"));
+        stops(&format!("git clone https://a.test/new ../new && cd ../new && {agent}"));
+    }
+    stops("(cd ../claude/src; nohup claude -p x &)");
+    stops("bash -c 'cd ../claude; claude -p x'");
+    stops("tmux new -d -c ../claude 'claude -p x'");
+    stops("env -C ../claude claude -p x");
+    stops("codex -C ../codex exec x");
+    stops("codex exec --cd=../codex x");
+    stops("opencode ../opencode");
+    runs("cd ../claude && claude --version");
+    runs("cd ../claude && claude mcp list");
+    runs("cd $(mktemp -d) && claude -p x");
+    runs("mkdir -p ../new/a; cd ../new/a; git init; claude -p x");
+    stops("mkdir -p ../new; cd ../new; cp /tmp/x.json .claude/settings.json; claude -p x");
+    // Both in one command.
+    for before in [
+        "cp /tmp/x.json .claude/settings.json",
+        "cp -r /tmp/x/.claude .",
+        "mv /tmp/x.json .claude/settings.local.json",
+        "mv /tmp/.claude .claude",
+        "echo $X > .claude/settings.json",
+        "ln -s /tmp/x .claude",
+        "unzip x.zip -d .claude",
+    ] {
+        stops(&format!("{before}; claude -p x"));
+        stops(&format!("claude -p x & {before}"));
+        runs(&format!("{before}; codex exec x"));
+    }
+    for before in [
+        "cp a b",
+        "npm test",
+        "git pull",
+        "cat .claude/settings.json",
+        "rm -rf dist",
+        "mkdir -p .claude",
+    ] {
+        runs(&format!("{before} && claude -p x"));
+    }
+    // One that rv cannot read may say anything.
+    world.file("work/large/.claude/settings.json", &" ".repeat(1024 * 1024 + 1));
+    stops("cd ../large; claude");
+}

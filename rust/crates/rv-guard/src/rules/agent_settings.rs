@@ -3,7 +3,8 @@
 //!
 //! - `rv/hook-line`: a change to the settings that call rv.
 //! - `rv/hooks-off`: settings for a project that switch hooks off.
-//! - `rv/without-rv`: an agent started so that rv never sees its commands.
+//! - `rv/without-rv`: an agent started so that rv never sees its commands, also
+//!   by the settings of the folder it starts in.
 //! - `agents/change-settings`: a change to an agent's MCP servers.
 //! - `agents/safety-off`: `claude --dangerously-skip-permissions`.
 //!
@@ -11,6 +12,7 @@
 
 mod agents;
 mod files;
+mod start;
 
 use std::io::Read as _;
 use std::path::Path;
@@ -26,10 +28,17 @@ use files::Holds;
 /// `claude --dangerously-skip-permissions`, `codex --yolo`, and commands
 /// that write an agent's MCP or hook settings.
 #[must_use]
-pub(crate) fn on_run(run: &Run, seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Stop> {
-    let part = run.line();
+pub(crate) fn on_run(
+    at: usize,
+    runs: &[Run],
+    seen: &[Look],
+    call: &ToolCall,
+    around: &Around,
+) -> Vec<Stop> {
+    let part = runs.get(at).map(Run::line).unwrap_or_default();
     for Look { run: inner, touches } in seen {
         let found = on_agent(inner, call, around, &part)
+            .or_else(|| start::on_agent(inner, (at, runs), call, around, &part))
             .or_else(|| on_file(inner, touches, call, around, &part))
             .or_else(|| for_all(inner, touches, &part));
         if let Some(found) = found {

@@ -27,7 +27,7 @@ pub(crate) fn on_run(at: usize, runs: &[Run], call: &ToolCall, around: &Around) 
     let seen = rv_itself::touch::look(run, call, around);
     let mut stops = rv_itself::on_run(run, &seen, around);
     stops.extend(key_files::on_run(&seen, call, around));
-    stops.extend(agent_settings::on_run(run, &seen, call, around));
+    stops.extend(agent_settings::on_run(at, runs, &seen, call, around));
     let hits = rv_packs::hits(run, &|pack| around.config.packs.contains(pack));
     stops.extend(hits.iter().map(|hit| of_pack(hit, run)));
     stops.extend(folders::on_run(run, before, call, around));
