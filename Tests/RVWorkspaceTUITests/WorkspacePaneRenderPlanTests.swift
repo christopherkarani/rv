@@ -61,6 +61,16 @@ import Testing
             == "exited")
     #expect(WorkspacePaneChrome.status(WorkspacePane(id: pane, lifecycle: .running), terminal: stale)
             == "read only")
+    // Truncated or skipped output does not hide that the program ended.
+    var skipped = stale
+    skipped.overflowed = true
+    let failed = WorkspacePane(id: pane, lifecycle: .exited, lastOutcome: .exited(1))
+    #expect(WorkspaceStatusLabel.pane(failed, terminal: skipped, recentOutputOnly: true)
+            == WorkspaceToned(text: "exited 1", tone: .stopped))
+    #expect(WorkspaceStatusLabel.pane(WorkspacePane(id: pane, lifecycle: .disconnected), terminal: stale,
+                                      recentOutputOnly: true) == WorkspaceToned(text: "disconnected", tone: .stopped))
+    #expect(WorkspaceStatusLabel.pane(WorkspacePane(id: pane, lifecycle: .running), terminal: skipped,
+                                      recentOutputOnly: true) == WorkspaceToned(text: "skipped · recent", tone: .wants))
 }
 
 @Test func paneStatusWordsStayForEveryLifecycle() {

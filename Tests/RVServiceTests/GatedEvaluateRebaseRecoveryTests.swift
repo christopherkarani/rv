@@ -60,6 +60,10 @@ struct GatedEvaluateRebaseRecoveryTests {
     @Test("everything else stays a stop during a rebase", arguments: [
         ("git reset --hard", "core.git:reset-hard"), ("git checkout -- notes.txt; git reset --hard", nil),
         ("bash -c git checkout -- notes.txt", nil),
+        ("git checkout -- notes.txt > ~/.zshrc", nil), ("git checkout -- notes.txt 2> ~/.bashrc", nil),
+        ("git restore . > /etc/passwd", nil), ("git checkout -- notes.txt > .mcp.json", nil),
+        ("bash -c 'git checkout -- notes.txt > ~/.zshrc'", nil), ("bash -c 'git checkout -- notes.txt' > ~/.zshrc", nil),
+        ("GIT_WORK_TREE=/tmp git checkout -- notes.txt", nil), ("git checkout -- notes.txt\necho x > ~/.zshrc", nil),
     ])
     func othersStayStopped(_ command: String, _ rule: String?) async throws {
         let place = try Stopped.rebase.place()

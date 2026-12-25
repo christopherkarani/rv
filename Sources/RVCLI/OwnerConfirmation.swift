@@ -229,28 +229,18 @@ enum OwnerConfirmation {
     }
 
     /// Reads a password from the controlling terminal with echo off. nil
-    /// when there is no terminal (an agent's pipe) or input is empty.
+    /// when there is no terminal (an agent's pipe), input is empty or too
+    /// long, or the person pressed Ctrl-C. `HiddenLinePrompt` puts echo back
+    /// on every way out, a signal included.
     static func readOwnerPassword(prompt: String) -> String? {
-        let fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC)
-        guard fd >= 0 else { return nil }
-        defer { close(fd) }
-        var original = termios()
-        guard tcgetattr(fd, &original) == 0 else { return nil }
-        var silent = original
-        silent.c_lflag &= ~tcflag_t(ECHO)
-        silent.c_lflag |= tcflag_t(ECHONL)
-        _ = prompt.withCString { write(fd, $0, strlen($0)) }
-        guard tcsetattr(fd, TCSAFLUSH, &silent) == 0 else { return nil }
-        defer { _ = tcsetattr(fd, TCSAFLUSH, &original) }
-        var bytes: [UInt8] = []
-        var byte: UInt8 = 0
-        while read(fd, &byte, 1) == 1 {
-            if byte == UInt8(ascii: "\n") || byte == UInt8(ascii: "\r") { break }
-            bytes.append(byte)
-            if bytes.count > 1024 { return nil }
-        }
-        let password = String(decoding: bytes, as: UTF8.self)
-        return password.isEmpty ? nil : password
+        password(HiddenLinePrompt.readFromTerminal(prompt: prompt, maximumBytes: maximumPasswordBytes))
+    }
+
+    static let maximumPasswordBytes = 1024
+
+    static func password(_ outcome: HiddenLinePrompt.Outcome) -> String? {
+        guard case .line(let bytes) = outcome, bytes.isEmpty == false, bytes.count <= maximumPasswordBytes else { return nil }
+        return String(decoding: bytes, as: UTF8.self)
     }
 }
 

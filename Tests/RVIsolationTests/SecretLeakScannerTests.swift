@@ -72,6 +72,21 @@ struct SecretLeakScannerTests {
         }
     }
 
+    /// A real token may hold `xXx` by chance; a stand-in is mostly `x`.
+    @Test func aTokenHoldingAFewXsIsStillAToken() {
+        for token in [Fake.github, Fake.githubFineGrained, Fake.slack] {
+            let middle = token.index(token.endIndex, offsetBy: -10)
+            let held = token[..<middle] + "xXx" + token[token.index(middle, offsetBy: 3)...]
+            #expect(scan("v=\(held)\n").count == 1, "\(held)")
+        }
+        for standIn in [
+            "gh" + "p_" + String(repeating: "x", count: 36), "gh" + "p_a1B2" + String(repeating: "X", count: 32),
+            "xo" + "xb-" + "1234567890-xxxx-xxxx-xxxx-xxx1",
+        ] {
+            #expect(scan("v=\(standIn)\n").isEmpty, "\(standIn)")
+        }
+    }
+
     @Test func specificRuleWinsOverGenericOnTheSameLine() {
         #expect(scan("GITHUB_TOKEN=\(Fake.github)\n") == [SecretLeakFinding(path: "f.txt", line: 1, secret: "github-token")])
     }

@@ -26,6 +26,7 @@
 # mtime). At each boot after the first:
 #   - changed in the folder, untouched in the box: the folder's version is
 #     copied in; a name deleted in the folder is deleted in the box;
+#     when one can't be, the box does not start and the next start retries;
 #   - changed on both sides: the box's version stays, and one line names
 #     it (once per change in the folder);
 #   - only in the box (never from the folder): never touched;
@@ -318,9 +319,10 @@ note_link() {
 }
 
 # Deletes what the Mac deleted (list: path TAB kind, deepest first). A
-# folder goes only once empty. Prints how many went.
+# folder goes only once empty. A name that could not go is listed in $3.
+# Prints how many went.
 refresh_deletions() {
-    dest=$1 list=$2 gone=0
+    dest=$1 list=$2 failed=$3 gone=0
     while IFS="$tab" read -r path kind; do
         [ -n "$path" ] || continue
         entry="${dest:?}/${path:?}"
@@ -329,7 +331,7 @@ refresh_deletions() {
             [ -d "$entry" ] && [ ! -L "$entry" ] || continue
             rmdir -- "$entry" 2>/dev/null || continue
         else
-            rm -f -- "$entry" || continue
+            rm -f -- "$entry" || { echo "$path" >> "$failed"; continue; }
         fi
         gone=$((gone + 1))
     done < "$list"
@@ -339,7 +341,8 @@ refresh_deletions() {
 # make_user_folders <dest> <relative>: the folders of <relative> under
 # <dest> that are missing, made one at a time and given to the guest
 # user (a bare mkdir -p as root leaves them root's, which the agent then
-# cannot write in). Never through a link.
+# cannot write in). Never through a link. Returns 1 when something else
+# is in a folder's place, 2 when a folder could not be made.
 make_user_folders() {
     made=$1
     rest=$2
@@ -351,16 +354,37 @@ make_user_folders() {
         esac
         [ -L "$made" ] && return 1
         [ -d "$made" ] && continue
-        mkdir -- "$made" 2>/dev/null || return 1
+        [ -e "$made" ] && return 1
+        mkdir -- "$made" || return 2
         chown -h "$user:$user" "$made"
     done
 }
 
+# Puts a copy of $1 at $2, whole or not at all: it is copied to $3 first
+# (beside the sync state: the same disk, outside the tree), then renamed.
+# Returns 1 when the copy failed, 2 when $2 is a folder that is not empty;
+# $2 is as it was either way.
+place_copy() {
+    if ! rm -rf -- "${3:?}" || ! cp -a --no-preserve=ownership -- "$1" "$3"; then
+        rm -rf -- "${3:?}"
+        return 1
+    fi
+    # A folder the Mac made a file: only an empty one gives way.
+    if [ -d "$2" ] && [ ! -L "$2" ] && ! rmdir -- "$2" 2>/dev/null; then
+        rm -rf -- "${3:?}"
+        return 2
+    fi
+    mv -fT -- "$3" "$2" && return 0
+    rm -rf -- "${3:?}"
+    return 1
+}
+
 # Copies the Mac's version of each name in (list: path TAB kind TAB id,
 # shallowest first). Records what it took in $4; a name it could not
-# place as the Mac has it goes to $5 as both-changed. Prints the count.
+# place as the Mac has it goes to $5 as both-changed, one whose copy
+# failed to $6. Copies pass through $7 (place_copy). Prints the count.
 refresh_writes() {
-    src=$1 dest=$2 list=$3 record=$4 kept=$5 done_count=0
+    src=$1 dest=$2 list=$3 record=$4 kept=$5 failed=$6 incoming=$7 done_count=0
     while IFS="$tab" read -r path kind id; do
         [ -n "$path" ] || continue
         target="${dest:?}/${path:?}"
@@ -368,27 +392,33 @@ refresh_writes() {
         if has_link "$parent"; then note_link "$path"; continue; fi
         folders=
         case "$path" in */*) folders=${path%/*} ;; esac
-        if ! make_user_folders "$dest" "$folders" || has_link "$parent"; then
+        placed=0
+        make_user_folders "$dest" "$folders" || placed=$?
+        if [ "$placed" = 1 ] || has_link "$parent"; then
             echo "$path" >> "$kept"
             continue
         fi
-        if [ -d "$target" ] && [ ! -L "$target" ]; then
-            if [ "$kind" = d ]; then
-                chmod "${id#d:}" "$target" || continue
-                printf '%s\t%s\t%s\n' "$path" "$kind" "$id" >> "$record"
-                done_count=$((done_count + 1))
-                continue
+        if [ "$placed" = 0 ]; then
+            if [ "$kind" != d ]; then
+                place_copy "$src/$path" "$target" "$incoming" || placed=$?
+            elif [ -d "$target" ] && [ ! -L "$target" ]; then
+                if chmod "${id#d:}" "$target"; then
+                    printf '%s\t%s\t%s\n' "$path" "$kind" "$id" >> "$record"
+                    done_count=$((done_count + 1))
+                    continue
+                fi
+                placed=1
+            else
+                rm -f -- "$target" && mkdir -- "$target" && chmod "${id#d:}" "$target" || placed=1
             fi
-            # A folder the Mac made a file: only an empty one gives way.
-            if ! rmdir -- "$target" 2>/dev/null; then
+            if [ "$placed" = 2 ]; then
                 echo "$path" >> "$kept"
                 continue
             fi
         fi
-        if [ "$kind" = d ]; then
-            rm -f -- "$target" && mkdir -- "$target" && chmod "${id#d:}" "$target" || continue
-        else
-            cp -a --no-preserve=ownership --remove-destination -- "$src/$path" "$target" || continue
+        if [ "$placed" != 0 ]; then
+            echo "$path" >> "$failed"
+            continue
         fi
         chown -h "$user:$user" "$target"
         printf '%s\t%s\t%s\n' "$path" "$kind" "$id" >> "$record"
@@ -397,7 +427,18 @@ refresh_writes() {
     echo "$done_count"
 }
 
+# The names listed in $1, the first three by name: "a, b, c and 2 more".
+some_names() {
+    LC_ALL=C sort -u "$1" | awk '
+        NR <= 3 { names = names (NR > 1 ? ", " : "") $0 }
+        END { print names (NR > 3 ? " and " (NR - 3) " more" : "") }'
+}
+
 # Brings what changed in the share $1 into the tree $2 (see "Live folder").
+# A name that could not be copied or deleted stops the box, once the state
+# says what did come in: started anyway, the box's old copy would later
+# come home over your newer file. Its state entry stays as it was, so the
+# next start tries it again.
 refresh_tree() {
     src=$1 dest=$2 state=$3
     scratch=$(mktemp -d "${TMPDIR:-/tmp}/rv-refresh.XXXXXX")
@@ -417,19 +458,25 @@ refresh_tree() {
     hash_files "$dest" "$scratch/both" > "$scratch/both-hash"
     : > "$scratch/record"
     : > "$scratch/kept"
+    : > "$scratch/failed"
     awk -F '\t' '$1 == "D" { print $2 "\t" $3 }' "$scratch/actions" | LC_ALL=C sort -r > "$scratch/delete"
-    removed=$(refresh_deletions "$dest" "$scratch/delete")
+    removed=$(refresh_deletions "$dest" "$scratch/delete" "$scratch/failed")
     awk -F '\t' '$1 == "W" { print $2 "\t" $3 "\t" $4 }' "$scratch/actions" | LC_ALL=C sort > "$scratch/write"
-    changed=$(refresh_writes "$src" "$dest" "$scratch/write" "$scratch/record" "$scratch/kept")
+    changed=$(refresh_writes "$src" "$dest" "$scratch/write" "$scratch/record" "$scratch/kept" \
+        "$scratch/failed" "${state%/*}/.rv-incoming")
     # The new state: entries kept as they were; names the box took from
     # the Mac (or already held as the Mac has them) with the box stamp they
     # have now; both-changed names with the Mac version seen and the old
-    # stamp, so the box's version stays its own until the Mac changes again.
+    # stamp, so the box's version stays its own until the Mac changes again;
+    # names that failed with the entry they had, while the box has them
+    # (a name it lacks and the state does not know comes in next time).
     list_tree "$dest" > "$scratch/guest"
     { cat "$scratch/both-hash"; sed "s/^/G$tab/" "$scratch/guest"; sed "s/^/T$tab/" "$scratch/record"
-      cat "$scratch/actions"; } | awk -F '\t' -v kept="$scratch/kept" "$stamp_program"'
+      sed "s/^/F$tab/" "$scratch/failed"; cat "$scratch/known" "$scratch/actions"; } | awk -F '\t' -v kept="$scratch/kept" "$stamp_program"'
         $1 == "H" { boxhash[$2] = $3; next }
         $1 == "G" { gkind[$2] = $3; gstamp[$2] = $4; glink[$2] = $5; next }
+        $1 == "F" { failed[$2] = 1; next }
+        $1 == "S" { if (($2 in failed) && ($2 in gkind)) print $2 "\t" $3 "\t" $4 "\t" $5; next }
         $1 == "T" || $1 == "R" { took[$2] = $3 "\t" $4; next }
         $1 == "K" { print $2 "\t" $3 "\t" $4 "\t" $5; next }
         $1 == "C" {
@@ -475,11 +522,7 @@ refresh_tree() {
         echo "rv: brought your folder's changes into the box ($changed updated, $removed removed)"
     fi
     if [ -s "$scratch/kept" ]; then
-        count=$(LC_ALL=C sort -u "$scratch/kept" | wc -l | tr -d ' ')
-        names=$(LC_ALL=C sort -u "$scratch/kept" | head -n 3 | awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $0 }')
-        more=
-        [ "$count" -gt 3 ] && more=" and $((count - 3)) more"
-        echo "rv: kept the box's own version of $names$more, changed in the box and in your folder"
+        echo "rv: kept the box's own version of $(some_names "$scratch/kept"), changed in the box and in your folder"
     fi
     if [ -e "$scratch/kept.held" ]; then
         held=$(cat "$scratch/kept.held")
@@ -487,7 +530,10 @@ refresh_tree() {
     elif [ -e "$scratch/kept.git" ]; then
         echo "rv: kept the box's own git history (it has commits of its own); new commits in your folder are not in the box"
     fi
+    unplaced=
+    [ -s "$scratch/failed" ] && unplaced=$(some_names "$scratch/failed")
     rm -rf -- "${scratch:?}"
+    [ -z "$unplaced" ] || fail "could not bring your folder's changes to $unplaced into the box; the next start tries again"
 }
 
 # After a seed: the sync state $2 records the whole tree $1.
@@ -709,11 +755,13 @@ while IFS="$tab" read -r verb a b c extra || [ -n "${verb:-}" ]; do
             if [ -d "$b" ]; then
                 refresh_tree "$a" "$b" "$c"
             else
-                # A disk that lost its tree: copy the folder whole again.
-                mkdir -p "$b"
-                no_links "$b" "$c"
-                seed_copy "$a" "$b"
-                chown -hR "$user:$user" "$b"
+                # A disk that lost its tree: copy the folder whole again,
+                # in place only once it is all there.
+                rm -rf -- "${c%/*}/.rv-incoming" "$c"
+                mkdir -p "${c%/*}/.rv-incoming"
+                seed_copy "$a" "${c%/*}/.rv-incoming"
+                chown -hR "$user:$user" "${c%/*}/.rv-incoming"
+                mv -T -- "${c%/*}/.rv-incoming" "$b"
                 seed_state "$b" "$c"
             fi
             sync

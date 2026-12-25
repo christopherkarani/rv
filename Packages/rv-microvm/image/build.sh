@@ -101,7 +101,7 @@ case "${1:-}" in
     docker buildx imagetools inspect "$repository:$version" --format '{{json .Manifest.Digest}}'
     ;;
   *)
-    sed -n '2,24p' "$0" >&2
+    sed -n '/^# usage:/,/^#$/p' "$0" >&2
     exit 64
     ;;
 esac

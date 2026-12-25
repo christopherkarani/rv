@@ -51,6 +51,9 @@ enum WorkspaceHostMain {
         resetHostSignalMask()
         signal(SIGHUP, SIG_IGN)
         signal(SIGPIPE, SIG_IGN)
+        // Ignored child-exit signals are inherited (`trap '' CHLD`) and make
+        // the kernel drop exit statuses, so an ended box would look alive.
+        signal(SIGCHLD, SIG_DFL)
         let principalBridge = WorkspaceHostBridgeClient()
         Darwin.exit(
             WorkspaceHostProcess.run(

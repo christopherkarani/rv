@@ -59,6 +59,49 @@ enum RedirectOperatorLexer {
         splitRedirectPieces(word)
     }
 
+    /// `cat<.env`, `cat .env>out`: the words of a glued word, each redirect
+    /// with its operator and target in one (`["cat", "<.env"]`). What an
+    /// expansion holds (`$(…)`, `${…}`, `<(…)`, backticks) is not split.
+    static func splitWords(_ word: String) -> [String] {
+        var rest = word[...]
+        var words: [String] = []
+        for piece in splitRedirectPieces(blankingExpansions(word)) {
+            let text = rest.prefix(piece.count)
+            rest = rest.dropFirst(piece.count)
+            if let last = words.last, classify(last) != nil {
+                words[words.count - 1] = last + text
+            } else {
+                words.append(String(text))
+            }
+        }
+        return words
+    }
+
+    /// `word` with every character inside an expansion written as `x`.
+    private static func blankingExpansions(_ word: String) -> String {
+        var out: [Character] = []
+        var closers: [Character] = []
+        var escaped = false
+        for char in word {
+            let inside = closers.isEmpty == false
+            if escaped {
+                escaped = false
+            } else if char == "\\" {
+                escaped = true
+            } else if char == closers.last {
+                closers.removeLast()
+            } else if char == "(" {
+                closers.append(")")
+            } else if char == "{", out.last == "$" || inside {
+                closers.append("}")
+            } else if char == "`" {
+                closers.append("`")
+            }
+            out.append(inside ? "x" : char)
+        }
+        return String(out)
+    }
+
     private static func splitRedirectPieces(_ word: String) -> [String] {
         let chars = Array(word)
         var pieces: [String] = []
@@ -69,14 +112,16 @@ enum RedirectOperatorLexer {
                 index += 2
                 continue
             }
-            if chars[index] == ">" || chars[index] == "<" {
+            let isAmpersandLed = chars[index] == "&" && index + 1 < chars.count && chars[index + 1] == ">"
+                && (index == 0 || chars[index - 1] != "&")
+            if chars[index] == ">" || chars[index] == "<" || isAmpersandLed {
                 let runEnd = redirectRunEnd(chars, from: index)
-                // A digit run immediately before the operator is its fd (`a2>b`
-                // redirects fd 2, word `a`), maximal like the shell's own read.
-                var fdStart = index
-                while fdStart > wordStart, chars[fdStart - 1].isASCII, chars[fdStart - 1].isNumber {
-                    fdStart -= 1
-                }
+                // Digits before the operator are its fd only when they are the
+                // whole word: `2>b` redirects fd 2, `a2>b` writes the word `a2`
+                // to `b`. `&>` takes no fd.
+                let isFD = isAmpersandLed == false
+                    && chars[wordStart..<index].allSatisfy { $0.isASCII && $0.isNumber }
+                let fdStart = isFD ? wordStart : index
                 if wordStart < fdStart {
                     pieces.append(String(chars[wordStart..<fdStart]))
                 }
@@ -94,9 +139,7 @@ enum RedirectOperatorLexer {
     }
 
     /// End index of the redirect operator run starting at `from`, longest
-    /// table match, with dup/close targets glued on the right. `&`-led
-    /// spellings never match here: the split triggers only on `>`/`<`, so
-    /// `&>` splits after the `&` exactly as before.
+    /// table match, with dup/close targets glued on the right.
     private static func redirectRunEnd(_ chars: [Character], from: Int) -> Int {
         if let entries = operatorsByLeader[chars[from]] {
             for entry in entries {

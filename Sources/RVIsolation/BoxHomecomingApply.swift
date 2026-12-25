@@ -134,7 +134,7 @@ public enum BoxHomecomingApply {
     }
 
     private static func copyFile(_ name: String, from source: Int32, as target: String, into folder: Int32, mode: mode_t) -> Bool {
-        guard let input = OwnedDescriptor(openat(source, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)) else { return false }
+        guard let input = OwnedDescriptor(openat(source, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)) else { return false }
         var info = stat()
         guard fstat(input.raw, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
         guard let output = OwnedDescriptor(

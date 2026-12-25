@@ -244,6 +244,14 @@ func openClawAdapter_unusableOutputNamesExitCode(stdout: String, exit: Int32) as
     )
 }
 
+/// rv stops reading a command over 1 MB: the plugin's write fails, and rv's
+/// answer still decides. The failed write used to end the gateway.
+@Test func openClawAdapter_aCommandRvStopsReadingIsAStop() async throws {
+    let result = try await runOpenClawAdapter(event: resetHardEvent(), stub: .deaf, commandLength: 1_200_000)
+    #expect(result.block == true)
+    #expect(result.blockReason == "rv exited with code 1 without a usable decision. Run `rv doctor`.")
+}
+
 private func adapterSource(for host: HookHost, rvPath: String) throws -> String {
     try HostAdapterResources.load(for: host).rendered(rvPath: rvPath).guardingTestOwner()
 }
@@ -252,6 +260,8 @@ private enum StubRV {
     case missing
     case stdout(String, exit: Int32)
     case sleep(seconds: Int)
+    /// Closes its input unread, then exits 1.
+    case deaf
 }
 
 private struct OpenClawAdapterRun {
@@ -275,7 +285,8 @@ private func runOpenClawAdapter(
     gatewayNoRoute: Bool = false,
     abort: Bool = false,
     secondStub: StubRV? = nil,
-    timeoutMs: Int? = nil
+    timeoutMs: Int? = nil,
+    commandLength: Int? = nil
 ) async throws -> OpenClawAdapterRun {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-openclaw-\(UUID().uuidString)", isDirectory: true)
@@ -319,6 +330,9 @@ private func runOpenClawAdapter(
         exit "${RV_STUB_EXIT:-0}"
         """
         try writeExecutableStub(script, toFile: rvPath)
+    case .deaf:
+        rvPath = root.appendingPathComponent("rv-stub").path
+        try writeExecutableStub("#!/bin/sh\nexec <&-\nsleep 0.2\nexit 1\n", toFile: rvPath)
     }
 
     var source = try adapterSource(for: .openclaw, rvPath: rvPath)
@@ -343,6 +357,9 @@ private func runOpenClawAdapter(
     } else {
         environment.removeValue(forKey: "RV_ASK_CONFIRM")
     }
+    if let commandLength {
+        environment["RV_COMMAND_LENGTH"] = String(commandLength)
+    }
     if let gatewayDecision {
         environment["RV_GATEWAY_DECISION"] = gatewayDecision
     }
@@ -363,12 +380,12 @@ private func runOpenClawAdapter(
         case .stdout(let stdout, let exitCode):
             environment["RV_STUB_STDOUT_2"] = stdout
             environment["RV_STUB_EXIT_2"] = String(exitCode)
-        case .missing, .sleep:
+        case .missing, .sleep, .deaf:
             break
         }
     }
     switch stub {
-    case .missing:
+    case .missing, .deaf:
         break
     case .stdout(let stdout, let exitCode):
         environment["RV_STUB_STDOUT"] = stdout

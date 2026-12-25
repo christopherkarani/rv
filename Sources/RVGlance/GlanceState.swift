@@ -171,9 +171,11 @@ public struct GlanceState: Sendable, Equatable {
         agents.values.filter { !$0.isIdle(at: now) }.count
     }
 
-    /// Asks, unlockable stops and answerable proposals waiting for the
-    /// person.
-    public var waitingCount: Int { pending.count + unlocks.count + proposalAsks.count }
+    /// Asks, unlockable stops and proposals waiting for the person. A
+    /// proposal counts once, whether or not the menu can answer it yet.
+    public var waitingCount: Int {
+        pending.count + unlocks.count + proposals.union(proposalAsks.keys).count
+    }
 
     /// The agents with an ask waiting, in a stable order.
     public var waitingHosts: [HookHost] {

@@ -10,6 +10,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVFileStore
 import RVHistory
 
 public enum PolicyCeilingError: Error, Sendable, Equatable {
@@ -147,9 +148,22 @@ public struct PolicyCeiling: Sendable, Equatable {
 /// `ceiling.toml`: `schema_version`, optional `egress.hosts`, then
 /// `[[rule]]` blocks parsed by `PolicyDocumentTOML`. Strict: unknown keys,
 /// `allow` rules, `safety.level`, and `secret.allow_paths` are errors, so a
-/// typo cannot silently widen the bound.
+/// typo cannot silently widen the bound. So is `expires_at`: a ceiling
+/// holds until the owner replaces it.
 public enum PolicyCeilingTOML {
-    public static func parse(_ text: String) throws -> PolicyCeiling {
+    public static func parse(_ text: String) throws(PolicyCeilingError) -> PolicyCeiling {
+        try parse(text, isSaved: false)
+    }
+
+    /// `ceiling.toml` as already saved. An earlier rv took a rule with
+    /// `expires_at` and never ended it: that rule still holds, with no end.
+    static func parseSaved(_ text: String) throws(PolicyCeilingError) -> PolicyCeiling {
+        var ceiling = try parse(text, isSaved: true)
+        for index in ceiling.rules.indices { ceiling.rules[index].expiresAt = nil }
+        return ceiling
+    }
+
+    private static func parse(_ text: String, isSaved: Bool) throws(PolicyCeilingError) -> PolicyCeiling {
         var preamble: [Substring] = []
         var body: [Substring] = []
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -189,8 +203,8 @@ public enum PolicyCeilingTOML {
         guard schemaVersion != nil else { throw PolicyCeilingError.invalidFile }
         let document: PolicyDocument
         do {
-            document = try PolicyDocumentTOML.parse(
-                "schema_version = \(PolicyCeiling.currentSchemaVersion)\n" + body.joined(separator: "\n"))
+            let rules = "schema_version = \(PolicyCeiling.currentSchemaVersion)\n" + body.joined(separator: "\n")
+            document = try isSaved ? PolicyDocumentTOML.parse(rules) : PolicyDocumentTOML.parseShare(rules)
         } catch {
             throw PolicyCeilingError.invalidFile
         }
@@ -201,7 +215,7 @@ public enum PolicyCeilingTOML {
     public static func render(_ ceiling: PolicyCeiling) -> String {
         var lines = ["schema_version = \(PolicyCeiling.currentSchemaVersion)"]
         if let hosts = ceiling.egressHosts {
-            lines.append("egress.hosts = [\(hosts.map { "\"\(escapeTOMLDisplayed($0))\"" }.joined(separator: ", "))]")
+            lines.append("egress.hosts = [\(hosts.map { "\"\(escapeTOMLString($0))\"" }.joined(separator: ", "))]")
         }
         let rules = PolicyDocumentTOML.render(PolicyDocument(rules: ceiling.rules))
             .split(separator: "\n", omittingEmptySubsequences: false)
@@ -211,7 +225,7 @@ public enum PolicyCeilingTOML {
 
     /// `host` or `*.host`, canonicalized like a live network rule. Anything
     /// else (`*`, `*github.com`, IP literals, ports) is invalid.
-    static func canonicalHostPattern(_ raw: String) throws -> String {
+    static func canonicalHostPattern(_ raw: String) throws(PolicyCeilingError) -> String {
         let wildcard = raw.hasPrefix("*.")
         let host = wildcard ? String(raw.dropFirst(2)) : raw
         guard let canonical = LiveNetworkRule(host: host, port: 443)?.host else {
@@ -274,7 +288,7 @@ public struct PolicyCeilingStore: Sendable {
     /// unparseable file) throws `invalidFile`: callers refuse, never skip.
     public func load() throws -> PolicyCeiling? {
         guard let text = try Self.readText(at: fileURL, followSymlinks: false) else { return nil }
-        return try PolicyCeilingTOML.parse(text)
+        return try PolicyCeilingTOML.parseSaved(text)
     }
 
     /// Why `load()` refuses `ceiling.toml`, or nil when it loads or is absent.
@@ -283,7 +297,7 @@ public struct PolicyCeilingStore: Sendable {
             guard let text = try PolicyFileRead.text(
                 at: fileURL, maximumBytes: PolicyCeiling.maximumBytes, followSymlinks: false)
             else { return nil }
-            _ = try PolicyCeilingTOML.parse(text)
+            _ = try PolicyCeilingTOML.parseSaved(text)
             return nil
         } catch PolicyFileRead.Failure.refused(let problem) {
             return problem
@@ -342,7 +356,7 @@ public struct PolicyCeilingStore: Sendable {
         }
         guard let text else { return (.missing, ConfigChangeAudit.unset) }
         do {
-            return (.ceiling(try PolicyCeilingTOML.parse(text)), Self.sha256(text))
+            return (.ceiling(try PolicyCeilingTOML.parseSaved(text)), Self.sha256(text))
         } catch {
             return (.invalid, Self.sha256(text))
         }
@@ -404,6 +418,11 @@ public struct PolicyCeilingStore: Sendable {
             unlink(temp.path)
             throw PolicyCeilingError.writeFailed(
                 "cannot replace ceiling.toml; ceiling-revisions.jsonl has a line for a ceiling that never took effect")
+        }
+        // Without it a power cut can bring the previous ceiling back.
+        guard OwnerOnlyFile.syncDirectory(configDirectory) else {
+            throw PolicyCeilingError.writeFailed(
+                "ceiling.toml was replaced, but the disk did not confirm it; set the ceiling again")
         }
     }
 

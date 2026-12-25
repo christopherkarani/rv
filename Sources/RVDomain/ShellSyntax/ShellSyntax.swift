@@ -420,10 +420,14 @@ public enum ShellSyntax {
     /// it cannot read exactly is reported in the result's coverage.
     public static func parse(_ text: String, budget: ParseBudget = .default) -> ParseResult {
         var parser = Parser(Array(text.utf8), budget: budget)
+        return result(of: &parser)
+    }
+
+    static func result(of parser: inout Parser) -> ParseResult {
         let script = parser.parseAll()
         // A spent budget already makes the whole parse partial; the walk
         // below only adds sites for text that was read.
-        let sites = parser.sites + unresolvedSites(in: script, budget: budget)
+        let sites = parser.sites + unresolvedSites(in: script, budget: parser.budget)
         let ambiguous = parser.ambiguous || sites.contains { $0.site == .syntax }
         return ParseResult(script: script, coverage: sites.isEmpty ? .complete : .partial(sites), ambiguous: ambiguous)
     }

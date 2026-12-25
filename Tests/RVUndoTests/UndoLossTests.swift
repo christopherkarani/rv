@@ -216,6 +216,29 @@ struct UndoLossTests {
         #expect(scratch.copies.list().contains { $0.kind == .git })
     }
 
+    @Test("too many files outside the project: the copy says so")
+    func tooManyOutside() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.makeRepo()
+        try FileManager.default.createDirectory(atPath: scratch.path("config"), withIntermediateDirectories: true)
+        try scratch.write("repo/a.txt", "changed\n")
+        for number in 0..<30 {
+            try scratch.write("src/\(number).txt", "new\n")
+            try scratch.write("big/\(number).txt", "old\n")
+        }
+        let note = UndoSkip.tooManyFiles(count: 20).note
+        let kept = scratch.keep(landings: [("big", ["src/*"])], maxEntries: 20)
+        #expect(kept.notes == [note])
+        #expect(scratch.copies.list().contains { $0.kind == .git }, "the project's own change is kept")
+        // Inside the project git has them all.
+        for number in 0..<30 { try scratch.write("repo/many/\(number).txt", "x\n") }
+        try scratch.git(["add", "-A"])
+        try scratch.git(["commit", "-q", "-m", "many"])
+        try scratch.write("repo/a.txt", "again\n")
+        #expect(scratch.keep(deleted: ["repo/many/*"], maxEntries: 20).notes.isEmpty)
+    }
+
     @Test("a new file, an empty one or nothing at all writes no copy")
     func nothingLost() throws {
         let scratch = try Scratch()
@@ -313,6 +336,19 @@ struct UndoLossTests {
         #expect(outside.paths == [scratch.path("Documents/tax.pdf")])
         #expect(outside.isOffered(repository: scratch.path("repo"), cwd: scratch.path("repo")))
         #expect(kept.notes == [UndoSkip.outsideRepository(scratch.path("Documents/old")).note])
+    }
+
+    @Test("a glob through a linked folder names what the shell finds there")
+    func globThroughALink() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.makeProject()
+        try scratch.write("src/f.txt", "new\n")
+        try scratch.write("Documents/f.txt", "old\n")
+        try FileManager.default.createSymbolicLink(atPath: scratch.path("link"), withDestinationPath: scratch.path("src"))
+        let kept = scratch.keep(landings: [("Documents", ["link/*"])])
+        #expect(kept.kind == .outside)
+        #expect(kept.paths == [scratch.path("Documents/f.txt")])
     }
 
     @Test("a folder git does not track, and a worktree, keep their files too")
