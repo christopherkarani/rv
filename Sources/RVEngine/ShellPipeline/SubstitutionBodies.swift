@@ -30,14 +30,16 @@ extension ShellPipeline {
 
     /// The bodies the parse found, and whether they are all of them.
     static func readableBodies(of command: String) -> (bodies: [String], areAll: Bool) {
-        guard mayHoldBody(Array(command.utf8)) else { return ([], true) }
+        let holdsBody = mayHoldBody(Array(command.utf8))
+        guard holdsBody || WrappedText.mayHold(command) else { return ([], true) }
         let command = closingEmptyHeredocs(command)
         let utf8 = Array(command.utf8)
         let parse = ShellSyntax.parse(command)
         var walk = BodyWalk(utf8: utf8, moves: parse.script.simpleCommands.contains(where: BodyWalk.moves))
         _ = walk.walk(parse.script, from: [])
         let isWhole = parse.ambiguous == false && parse.unresolved.contains(where: { $0.site == .limit }) == false
-        return (walk.bodies + clientEscapes(of: command), isWhole)
+        // Without a substitution or heredoc, nothing the parse lost is a body.
+        return (walk.bodies + clientEscapes(of: command), isWhole || holdsBody == false)
     }
 
     /// The shell commands a database client runs from the heredoc of
@@ -127,6 +129,7 @@ private struct BodyWalk {
                 // Another shell starts in this folder, not with these variables.
                 let folder = local.filter { if case .directory = $0 { true } else { false } }
                 for input in pipeline.shellInputs { add(input, after: folder) }
+                addWrappedTexts(of: pipeline, after: folder)
             }
             // So does a background list.
             if list.background == false { settings = local }
@@ -178,6 +181,24 @@ private struct BodyWalk {
 
     private mutating func add(_ body: String, after settings: [Setting]) {
         bodies.append((settings.map(\.text) + [body]).joined(separator: "\n"))
+    }
+
+    /// The text a wrapper in `pipeline` runs (`bash -c '…'`, `echo '…' |
+    /// sh`) when a quote in it could hide what runs (`WrappedText`), and the
+    /// file `time -o` writes, as the redirect it amounts to.
+    private mutating func addWrappedTexts(of pipeline: ShellSyntax.Pipeline, after folder: [Setting]) {
+        let spans = pipeline.commands.map(\.span.utf8)
+        for command in pipeline.commands {
+            if case .simple(let simple) = command, let write = WrappedText.timeOutput(simple, source: source) {
+                add(write, after: folder)
+            }
+        }
+        guard let first = spans.first, let last = spans.last else { return }
+        let whole = spans.count > 1 && first.lowerBound < last.upperBound ? [first.lowerBound..<last.upperBound] : []
+        for span in spans + whole {
+            guard let text = source(span), let run = WrappedText.run(by: text) else { continue }
+            add(run.text, after: run.movesFolder ? folder + [Self.unknownFolder] : folder)
+        }
     }
 
     private func source(_ span: Range<Int>) -> String? {

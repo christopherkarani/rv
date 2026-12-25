@@ -71,6 +71,13 @@ extension ShellPipeline {
                 edits.append((first.span.utf8.lowerBound..<last.span.utf8.upperBound, "{ " + payload + "\n}"))
             }
             let words = simple.words + simple.redirects.compactMap(\.target)
+            // What `echo` and `printf` are given is only printed again.
+            let prints = ["echo", "printf"].contains(simple.words.first?.staticText)
+            for word in words where prints == false {
+                guard let source = slice(word.span.utf8), let printed = PrintedWords.spelling(of: word, source: source)
+                else { continue }
+                edits.append((word.span.utf8, printed))
+            }
             for word in words where spellsIndirectly(word.parts) {
                 guard let readings = spliceReadings(word, marking: marksTildes), readings.isEmpty == false,
                       let source = slice(word.span.utf8),
