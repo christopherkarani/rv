@@ -310,7 +310,9 @@ both the new reasons and the new key.
 
 Blocked CONNECTs produce scoped proposals on the shared pending-approval
 review queue; a human approves or denies them; approvals load into the
-running egress proxy without restart. Filesystem and process posture stay
+running egress proxy without restart where that proxy honors live rules.
+Per-runtime proxies do not yet (below), so `rv egress approve` says the
+approval is recorded and the box stays blocked. Filesystem and process posture stay
 startup-fixed: the live channel carries exact `host:port` rules only, and
 the seatbelt profile is untouched.
 
@@ -1443,6 +1445,11 @@ Fix: `EgressProxy.stripProxyAuthorization` drops every
 extended to colon-less malformed lines; similarly-named fields
 kept) and the forward sends the stripped head. The CONNECT path
 forwards no headers (tunnel bytes only) and is unchanged.
+A later request on the same connection used to skip the strip and the
+admission check. An absolute-URI connection now carries one request
+(`EgressSingleRequest`): the proxy forwards the body its header announces
+and nothing after it, sends `Connection: close` upstream, drops `Upgrade`,
+and refuses a header whose body length is not certain as `malformed`.
 Verification: socket-level
 `egressProxyStripsProxyAuthorizationOnAbsoluteHTTPForward`
 (upstream stub sees the POST but neither the field nor the
