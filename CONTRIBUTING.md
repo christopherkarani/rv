@@ -90,9 +90,15 @@ write the change. A skipped check counts as a failure.
 - PR runs start from the build of the last merge to main.
   [`Scripts/ci-source-mtimes.py`](Scripts/ci-source-mtimes.py) gives each
   file main already built its old time back, so only what the PR changed is
-  compiled. Main itself compiles everything. The `swift test` job builds the
+  compiled. Main itself compiles everything. The Linux test jobs build the
   modules a verdict runs through with `-O` (`RV_OPTIMIZE_DECISIONS=1`); set
   it locally too when you run the corpus suites.
+- On a PR the Linux suite runs as shards side by side (`swift test (cli)`,
+  ...), each compiling only its own test targets. `testShards` in
+  [`Package.swift`](Package.swift) names them, and `rest` takes every target
+  it does not name, so a new test target needs no CI change. To run one
+  locally: `RV_TEST_SHARD=cli swift test`. `swift test` is green only when
+  every shard is. Main runs the whole suite in one job.
 - A failed test in the blocking Swift runs gets one more run alone
   ([`Scripts/ci-retry-failed.py`](Scripts/ci-retry-failed.py)). If it
   passes then, the check stays green with a "flaky test" warning naming
@@ -108,7 +114,7 @@ write the change. A skipped check counts as a failure.
 - Required checks: `preflight`, `swift test`, `linux root e2e` and
   `macos essentials`. Everything else (fuzz, SDK, macos full) informs but
   does not block a merge.
-- `linux root e2e` ends with six real agents (Claude Code, Codex, Hermes,
+- `swift test (isolation)` ends with six real agents (Claude Code, Codex, Hermes,
   OpenClaw, Pi, OpenCode) against the rv it built, with a stand-in for the
   model: no account, no key ([`Scripts/real-agents-proof.py`](Scripts/real-agents-proof.py),
   `AGENT-01`). Their versions are pinned there.
