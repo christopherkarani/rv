@@ -6,6 +6,7 @@ import Foundation
 import RVDomain
 import Synchronization
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 @Suite("HTTP admission")
@@ -162,7 +163,7 @@ struct HTTPAdmissionTests {
     @Test func directConnectorRefusesLoopbackBeforeAccept() throws {
         let listener = try BoundListener()
         defer { listener.close() }
-        let action = try loopbackAction()
+        let action = try loopbackAction(port: listener.port)
         let result = HTTPDirectExecutor.perform(
             action,
             cancellation: HTTPCancellation(),
@@ -398,28 +399,6 @@ private final class TransferState: Sendable {
     }
 }
 
-#if os(macOS)
-private func loopbackAction() throws -> HTTPAction {
-    let workspace = try #require(WorkingDirectory(validating: "/tmp/rv-http-admission"))
-    let session = RuntimeSession(
-        id: RuntimeSessionID(),
-        workspaceSessionID: WorkspaceSessionID(),
-        host: .opencode,
-        workspace: workspace,
-        backend: .seatbelt,
-        startedAt: Date(timeIntervalSince1970: 0),
-        child: nil
-    )
-    let canonical = try canonicalizeHTTP(method: "GET", url: "https://127.0.0.1/").get()
-    return try #require(
-        makeRuntimeHTTPAction(
-            subject: RuntimeAdmissionSubject(session: session, policyWorkspace: workspace),
-            canonical: canonical,
-            resolved: .empty
-        )
-    )
-}
-
 @Suite("Binary-scoped egress admission")
 struct BinaryEgressAdmissionTests {
     @Test func rulePathsAreStrictlyCanonical() {
@@ -595,6 +574,28 @@ private final class BinaryPinScript: @unchecked Sendable {
     }
 }
 
+#if os(macOS)
+private func loopbackAction(port: UInt16) throws -> HTTPAction {
+    let workspace = try #require(WorkingDirectory(validating: "/tmp/rv-http-admission"))
+    let session = RuntimeSession(
+        id: RuntimeSessionID(),
+        workspaceSessionID: WorkspaceSessionID(),
+        host: .opencode,
+        workspace: workspace,
+        backend: .seatbelt,
+        startedAt: Date(timeIntervalSince1970: 0),
+        child: nil
+    )
+    let canonical = try canonicalizeHTTP(method: "GET", url: "https://127.0.0.1:\(port)/").get()
+    return try #require(
+        makeRuntimeHTTPAction(
+            subject: RuntimeAdmissionSubject(session: session, policyWorkspace: workspace),
+            canonical: canonical,
+            resolved: .empty
+        )
+    )
+}
+
 private final class BoundListener {
     let fd: Int32
     let port: UInt16
@@ -629,7 +630,7 @@ private final class BoundListener {
         let flags = fcntl(fd, F_GETFL)
         _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
         self.fd = fd
-        port = storage.sin_port
+        port = UInt16(bigEndian: storage.sin_port)
     }
 
     var accepted: Bool {

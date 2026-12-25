@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import Synchronization
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 /// Owner-set `allowed_ips` at the proxy: which answer sets an endpoint's

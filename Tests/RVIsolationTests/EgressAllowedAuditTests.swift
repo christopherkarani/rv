@@ -8,6 +8,7 @@ import RVDomain
 import RVHistory
 import Synchronization
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 /// `egress.allowed`: one row the first time a runtime's proxy dials an

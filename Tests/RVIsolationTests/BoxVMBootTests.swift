@@ -231,6 +231,12 @@ struct BoxVMBootTests {
         var other = BoxDetachKeys()
         #expect(other.feed([0x1d]) == ([], false))
         #expect(other.feed([0x03]) == ([0x1d, 0x03], false))
+        // Esc reaches the agent when it is pressed, not with the next key.
+        for chunks: [[UInt8]] in [[[0x1d], [0x1b]], [[0x1d, 0x1b]]] {
+            var escape = BoxDetachKeys()
+            #expect(chunks.flatMap { escape.feed($0).forward } == [0x1d, 0x1b])
+            #expect(escape.feed([0x64]) == ([0x64], false))
+        }
     }
 
     @Test("Ctrl-] d still steps away while the mouse moves")

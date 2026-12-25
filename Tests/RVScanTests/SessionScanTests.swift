@@ -468,3 +468,89 @@ private func writeSQLiteDatabase(at url: URL, sql: String) throws {
         throw SessionScanSQLiteFixtureError.execFailed
     }
 }
+
+private let openCodeTable = """
+CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT,
+  time_created INTEGER, time_updated INTEGER, data TEXT);
+"""
+
+private let openCodeResetHardRow = """
+INSERT INTO part VALUES ('p1', 'm1', 's1', 1, 1,
+  '{"type":"tool","tool":"bash","state":{"input":{"command":"git reset --hard"}}}');
+"""
+
+/// Runs `body` while a WAL-mode opencode.db is open, as a running host
+/// keeps it: `checkpointed` is in the main file, `live` only in the -wal.
+private func withLiveOpenCodeStore(
+    checkpointed: String, live: String, body: (URL) throws -> Void
+) throws {
+    try withTempTree { root in
+        let url = root.appendingPathComponent("opencode.db")
+        var db: OpaquePointer?
+        guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else {
+            throw SessionScanSQLiteFixtureError.openFailed
+        }
+        defer { _ = sqlite3_close(db) }
+        let sql = "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;" + checkpointed
+            + "PRAGMA wal_checkpoint(TRUNCATE);" + live
+        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+            throw SessionScanSQLiteFixtureError.execFailed
+        }
+        let wal = try Data(contentsOf: URL(fileURLWithPath: url.path + "-wal"))
+        try #require(wal.isEmpty == false)
+        try body(root)
+    }
+}
+
+private func scanTree(_ root: URL) throws -> ScanReport {
+    try SessionScan().run(SessionScanRequest(
+        home: try #require(ScanHome(validating: "/tmp/rv-scan-unused-home")),
+        now: Date(timeIntervalSince1970: 1_777_000_000),
+        rootPath: root.path, timeWindow: .all)).report
+}
+
+@Test(arguments: [
+    (openCodeTable, openCodeResetHardRow),
+    // The table itself is still only in the -wal.
+    ("", openCodeTable + openCodeResetHardRow),
+    // More new pages than the main file has.
+    (openCodeTable, "INSERT INTO part VALUES ('p0', 'm', 's', 1, 1, hex(zeroblob(40000)));" + openCodeResetHardRow),
+])
+func sessionScan_readsTheNewestRowsOfALiveDatabase(checkpointed: String, live: String) throws {
+    try withLiveOpenCodeStore(checkpointed: checkpointed, live: live) { root in
+        let report = try scanTree(root)
+        #expect(report.findings.map(\.ruleID.rawValue) == ["core.git:reset-hard"])
+        #expect(report.warnings.isEmpty)
+    }
+}
+
+@Test func sessionScan_ignoresAnUnfinishedTransactionInTheWAL() throws {
+    try withLiveOpenCodeStore(checkpointed: openCodeTable, live: openCodeResetHardRow) { root in
+        // The last frame carries the commit; without all of it the
+        // transaction never finished, and SQLite drops it too.
+        let wal = root.appendingPathComponent("opencode.db-wal")
+        let copy = root.appendingPathComponent("copy", isDirectory: true)
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(
+            at: root.appendingPathComponent("opencode.db"), to: copy.appendingPathComponent("opencode.db"))
+        try Data(contentsOf: wal).dropLast().write(to: copy.appendingPathComponent("opencode.db-wal"))
+        let report = try scanTree(copy)
+        #expect(report.findings.isEmpty)
+        #expect(report.warnings.isEmpty)
+    }
+}
+
+@Test func sessionScan_saysWhenItCannotReadTheNewestRows() throws {
+    try withLiveOpenCodeStore(checkpointed: openCodeTable, live: openCodeResetHardRow) { root in
+        let copy = root.appendingPathComponent("copy", isDirectory: true)
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(
+            at: root.appendingPathComponent("opencode.db"), to: copy.appendingPathComponent("opencode.db"))
+        let wal = copy.appendingPathComponent("opencode.db-wal")
+        try FileManager.default.createDirectory(at: wal, withIntermediateDirectories: true)
+        let report = try scanTree(copy)
+        #expect(report.findings.isEmpty)
+        #expect(report.warnings.map(\.code) == ["io.wal"])
+        #expect(report.warnings.first?.message.contains("opencode.db-wal") == true)
+    }
+}

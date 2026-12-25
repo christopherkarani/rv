@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVEgress
 import RVPolicy
 import Synchronization
 
@@ -60,27 +61,9 @@ public final class SpendLine: Sendable {
         }
         return spent
     }
-
-    /// Model APIs a box agent calls: Claude, Codex (API and ChatGPT plan),
-    /// Gemini, OpenRouter, OpenCode's gateway. Sign-in and other hosts
-    /// stay open, so the owner can still raise the line and resume.
-    public static let modelHosts: Set<String> = [
-        "api.anthropic.com", "api.openai.com", "chatgpt.com", "generativelanguage.googleapis.com",
-        "openrouter.ai", "opencode.ai", "api.x.ai", "api.mistral.ai", "api.deepseek.com",
-    ]
-
-    public static func isModelHost(_ host: String) -> Bool {
-        modelHosts.contains(host.lowercased())
-    }
 }
 
 extension EgressProxy {
-    /// While `spent` says so, new tunnels to model APIs are refused
-    /// (`budget-spent`). Set once, when the box's proxy starts.
-    public func refuseModelCalls(when spent: @escaping @Sendable () -> Bool) {
-        modelCallsRefused.withLock { $0 = spent }
-    }
-
     /// The box's proxy, refusing model calls past today's line (`rv usage`).
     func budgeted(_ line: SpendLine? = SpendLine.live()) -> EgressProxy {
         if let line { refuseModelCalls(when: line.isSpent) }

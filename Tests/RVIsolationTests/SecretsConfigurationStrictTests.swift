@@ -65,6 +65,23 @@ struct SecretsConfigurationStrictTests {
         #expect(why == "not valid UTF-8")
     }
 
+    /// A number is not a pin rv may drop: `"version": 3` once meant latest.
+    @Test func anOptionalFieldOfTheWrongTypeIsRefused() {
+        func gcp(_ version: String) -> String? {
+            reason(#"{"version":1,"secrets":[{"name":"X","source":{"gcp":{"secret":"db"\#(version)}},"delivery":{"environment":{}}}]}"#)
+        }
+        #expect(gcp(#","version":3"#) == "X.source.gcp.version is invalid")
+        #expect(gcp(#","version":null"#) == "X.source.gcp.version is invalid")
+        #expect(gcp(#","version":"3""#) == nil)
+        #expect(gcp("") == nil)
+        func gateway(_ prefix: String) -> String? {
+            reason(#"{"version":1,"secrets":[{"name":"X","source":{"hostEnvironment":{"variable":"X"}},"delivery":{"gateway":{"upstream":"https://a.example","baseURLEnv":"X_URL"\#(prefix)}}}]}"#)
+        }
+        #expect(gateway(#","placeholderPrefix":7"#) == "X.delivery.gateway.placeholderPrefix must be up to 32 letters, digits, _ or -")
+        #expect(gateway(#","placeholderPrefix":"sk-""#) == nil)
+        #expect(gateway("") == nil)
+    }
+
     @Test func mixedAgentArrayAndNumericFieldsStayRefused() {
         let mixed = #"{"version":1,"secrets":[{"name":"X","agents":["codex",1],"source":{"hostEnvironment":{"variable":"X"}},"delivery":{"environment":{}}}]}"#
         #expect(reason(mixed) == "X.agents must be up to 8 distinct agent tags")

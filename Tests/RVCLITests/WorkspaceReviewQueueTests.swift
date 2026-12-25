@@ -121,7 +121,7 @@ struct WorkspaceReviewQueueTests {
         ) {
             await WorkspaceReviewQueue().approve(egress: proposal.id.rawValue, reviewToken: token)
         }
-        #expect(outcome == .completed("approved api.example.com:443 (live within seconds; no restart)"))
+        #expect(outcome == .completed("approved api.example.com:443 (recorded; boxes don't use approvals yet, so it stays blocked there)"))
         #expect(try await stillAwaiting(proposal, home: home) == false)
     }
 

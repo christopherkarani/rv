@@ -129,8 +129,7 @@ struct WorkspaceSessionLifecycleTests {
     @Test func splitPathsAreCorrupt() {
         let records = [
             line(.created, original: "/tmp/proj"),
-            line(.created, original: "/tmp/other"),
-            line(.closed),
+            line(.closed, original: "/tmp/other"),
         ]
         #expect(phase(of: records) == .corrupt)
     }
@@ -160,6 +159,9 @@ struct WorkspaceSessionLifecycleTests {
             line(.created, identity: second),
         ]
         #expect(phase(of: records) == .corrupt)
+        // The second creation alone makes this corrupt. What the comparison
+        // adds: the later identity never replaces the first.
+        #expect(WorkspaceSessionLifecycle.reconstruct(records).first?.identity == first)
     }
 
     @Test func unknownBlockReasonIsCorrupt() {

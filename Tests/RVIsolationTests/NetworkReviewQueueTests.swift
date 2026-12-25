@@ -8,6 +8,7 @@ import Foundation
 import RVDomain
 import RVPolicy
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 private func reviewTempConfig(named: String) throws -> URL {
@@ -100,6 +101,7 @@ private func reviewConnectAndClose(port: Int, host: String, targetPort: Int) -> 
 struct NetworkReviewQueueTests {
     @Test func denialCreatesScopedProposal() async throws {
         let config = try reviewTempConfig(named: "intake")
+        defer { try? FileManager.default.removeItem(at: config) }
         let queue = NetworkReviewQueue(configDirectory: config)
         let (workspace, directory) = try reviewWorkspace()
         let now = Date()
@@ -125,6 +127,7 @@ struct NetworkReviewQueueTests {
 
     @Test func intakeIgnoresNonPolicyDenials() async throws {
         let config = try reviewTempConfig(named: "nonpolicy")
+        defer { try? FileManager.default.removeItem(at: config) }
         let queue = NetworkReviewQueue(configDirectory: config)
         let (workspace, directory) = try reviewWorkspace()
         let now = Date()
@@ -152,6 +155,7 @@ struct NetworkReviewQueueTests {
 
     @Test func intakeDedupesRetryStorms() async throws {
         let config = try reviewTempConfig(named: "dedupe")
+        defer { try? FileManager.default.removeItem(at: config) }
         let queue = NetworkReviewQueue(configDirectory: config)
         let (workspace, directory) = try reviewWorkspace()
         let now = Date()
@@ -172,6 +176,7 @@ struct NetworkReviewQueueTests {
     /// same one across a retry storm, and nil when nothing awaits.
     @Test func intakeReturnsTheAwaitingProposalID() async throws {
         let config = try reviewTempConfig(named: "returns-id")
+        defer { try? FileManager.default.removeItem(at: config) }
         let queue = NetworkReviewQueue(configDirectory: config)
         let (workspace, directory) = try reviewWorkspace()
         let now = Date()
@@ -196,6 +201,7 @@ struct NetworkReviewQueueTests {
     // same host files its own proposal and never gets this one's id.
     @Test func intakeNeverReturnsAnotherWorkspacesProposalID() async throws {
         let config = try reviewTempConfig(named: "cross-workspace")
+        defer { try? FileManager.default.removeItem(at: config) }
         let queue = NetworkReviewQueue(configDirectory: config)
         let (first, directory) = try reviewWorkspace()
         let second = WorkspaceSessionID()
@@ -214,6 +220,7 @@ struct NetworkReviewQueueTests {
 
     @Test func intakeSkipsLiveRules() async throws {
         let config = try reviewTempConfig(named: "live-skip")
+        defer { try? FileManager.default.removeItem(at: config) }
         let queue = NetworkReviewQueue(configDirectory: config)
         let (workspace, directory) = try reviewWorkspace()
         let rule = LiveNetworkRule(host: "blocked.invalid", port: 443)!
@@ -232,6 +239,7 @@ struct NetworkReviewQueueTests {
 
     @Test func approvalAppliesOnce() async throws {
         let config = try reviewTempConfig(named: "apply")
+        defer { try? FileManager.default.removeItem(at: config) }
         let queue = NetworkReviewQueue(configDirectory: config)
         let (workspace, directory) = try reviewWorkspace()
         let now = Date()
@@ -261,6 +269,7 @@ struct NetworkReviewQueueTests {
 
     @Test func denialAppliesNothing() async throws {
         let config = try reviewTempConfig(named: "deny-apply")
+        defer { try? FileManager.default.removeItem(at: config) }
         let queue = NetworkReviewQueue(configDirectory: config)
         let (workspace, directory) = try reviewWorkspace()
         let now = Date()
@@ -288,6 +297,7 @@ struct NetworkReviewQueueTests {
 
     @Test func driftedRowFailsClosed() async throws {
         let config = try reviewTempConfig(named: "drift")
+        defer { try? FileManager.default.removeItem(at: config) }
         let queue = NetworkReviewQueue(configDirectory: config)
         let (workspace, directory) = try reviewWorkspace()
         let now = Date()
@@ -322,6 +332,7 @@ struct NetworkReviewQueueTests {
 
     @Test func approvalLoadsLiveIntoRunningProxy() async throws {
         let config = try reviewTempConfig(named: "live")
+        defer { try? FileManager.default.removeItem(at: config) }
         let queue = NetworkReviewQueue(configDirectory: config)
         let collector = ReviewDenialCollector()
         let proxy = EgressProxy(policy: .agentAPIs, record: { collector.record($0) })
@@ -401,6 +412,7 @@ struct NetworkReviewQueueTests {
 
     @Test func recordLoadedWritesSnapshotFile() async throws {
         let config = try reviewTempConfig(named: "loaded")
+        defer { try? FileManager.default.removeItem(at: config) }
         let queue = NetworkReviewQueue(configDirectory: config)
         let ruleB = try #require(LiveNetworkRule(host: "b.example.com", port: 443))
         let ruleA = try #require(LiveNetworkRule(host: "a.example.com", port: 80))
@@ -428,8 +440,7 @@ struct NetworkReviewQueueTests {
 
 /// The owner's policy ceiling bounds what an approved proposal may load.
 struct NetworkReviewQueueCeilingTests {
-    private func approvedQueue(named: String, ceiling: String?) async throws -> NetworkReviewQueue {
-        let config = try reviewTempConfig(named: named)
+    private func approvedQueue(config: URL, ceiling: String?) async throws -> NetworkReviewQueue {
         if let ceiling {
             try ceiling.write(to: RVPolicyPaths.policyCeilingFile(inConfigDir: config), atomically: true, encoding: .utf8)
         }
@@ -455,19 +466,25 @@ struct NetworkReviewQueueCeilingTests {
     }
 
     @Test func hostOutsideCeilingIsNeverLoaded() async throws {
-        let queue = try await approvedQueue(named: "ceiling-out", ceiling: "schema_version = 1\negress.hosts = [\"github.com\"]\n")
+        let config = try reviewTempConfig(named: "ceiling-out")
+        defer { try? FileManager.default.removeItem(at: config) }
+        let queue = try await approvedQueue(config: config, ceiling: "schema_version = 1\negress.hosts = [\"github.com\"]\n")
         #expect(await queue.applyResolved(now: Date()) == nil)
         #expect(await queue.liveChannel.snapshot().rules.isEmpty)
     }
 
     @Test func hostInsideCeilingLoads() async throws {
-        let queue = try await approvedQueue(named: "ceiling-in", ceiling: "schema_version = 1\negress.hosts = [\"github.com\", \"blocked.invalid\"]\n")
+        let config = try reviewTempConfig(named: "ceiling-in")
+        defer { try? FileManager.default.removeItem(at: config) }
+        let queue = try await approvedQueue(config: config, ceiling: "schema_version = 1\negress.hosts = [\"github.com\", \"blocked.invalid\"]\n")
         let update = try #require(await queue.applyResolved(now: Date()))
         #expect(update.rules == [LiveNetworkRule(host: "blocked.invalid", port: 443)!])
     }
 
     @Test func unreadableCeilingLoadsNothing() async throws {
-        let queue = try await approvedQueue(named: "ceiling-bad", ceiling: "schema_version = 1\negress.hosts = github.com\n")
+        let config = try reviewTempConfig(named: "ceiling-bad")
+        defer { try? FileManager.default.removeItem(at: config) }
+        let queue = try await approvedQueue(config: config, ceiling: "schema_version = 1\negress.hosts = github.com\n")
         #expect(await queue.applyResolved(now: Date()) == nil)
         #expect(await queue.liveChannel.snapshot().rules.isEmpty)
     }

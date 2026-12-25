@@ -123,12 +123,16 @@ extension ShellPipeline {
         guard mayHold else { return nil }
         let parse = ShellSyntax.parse(command)
         let utf8 = Array(command.utf8)
-        let sites = parse.unresolved.filter { $0.site == .dynamicHead }.map(\.span.utf8)
-        let simples = parse.script.simpleCommands
+        let written = parse.script.simpleCommands
+        let simples = written.map(behindLaunchers)
+        // `uv run $X`: `$X` is the head, as in `$X` alone.
+        let launched = zip(written, simples).filter { $0.words.count > $1.words.count }.compactMap(\.1.head)
+            .filter { $0.isDynamic && $0.dynamicPathBasename == nil }
+        let sites = parse.unresolved.filter { $0.site == .dynamicHead }.map(\.span.utf8) + launched.map(\.span.utf8)
         // Only the first command at the top of the line runs before
         // anything else on it: not one in a function or loop body.
         var first: Range<Int>?
-        if case .simple(let simple)? = parse.script.topLevelCommands.first { first = simple.head?.span.utf8 }
+        if case .simple(let simple)? = parse.script.topLevelCommands.first { first = behindLaunchers(simple).head?.span.utf8 }
         var named: [(Range<Int>, String)] = []
         var liftable = definesFunction(utf8) == false && rebindsNames(utf8) == false
         var splits = false
@@ -192,6 +196,25 @@ extension ShellPipeline {
             programs: unnamed ? dynamicHeadReadings.map { program in (program, spliced { _ in program }) } : [],
             emptied: emptied, defaults: defaulted(nil), shell: defaulted("bash"), splitOnIFS: ifs,
             assigned: assigned, liftable: liftable && holdsHead)
+    }
+
+    /// `simple` with the launchers before its command off (`uv run $X -f`
+    /// reads as `$X -f`), as far as rv can tell where that command starts.
+    private static func behindLaunchers(_ simple: ShellSyntax.SimpleCommand) -> ShellSyntax.SimpleCommand {
+        var inner = simple
+        // A word rv cannot read stands for any: `$` is never an option's
+        // value or an operand to `skipWrapper`.
+        var words = simple.words.map { $0.staticText ?? "$" }
+        for _ in 0..<UnwrapBudget.default.maxDepth {
+            guard let head = words.first else { break }
+            let grammar = execWrappers[decodedCommandName(head)] ?? peelOnlyWrappers[decodedCommandName(head)]
+            guard case .command(let at)? = grammar.map({ skipWrapper($0, words, from: 1) }) ?? verbLauncherCommand(words),
+                  at < words.count
+            else { break }
+            words.removeFirst(at)
+            inner.words.removeFirst(at)
+        }
+        return inner
     }
 
     /// Which of `count` heads to drop, per reading: every mix, or past
@@ -460,9 +483,16 @@ func judgingDynamicHeads(
     }
     // The git stand-in on a line that is not git's (`git notes.md`) reads
     // as an unknown git alias, which says nothing about the line: only
-    // git's rules count. Every other reading is judged in full.
+    // git's rules count. An option rm does not have (`$SHELL -lc x`) says
+    // the program is not rm: the `rm --` reading judges the same words as
+    // files. Every other reading is judged in full.
     func guessed(_ program: String, _ text: String) -> EvaluationResult {
         let result = judged(text)
+        if program == "rm", case .deny(let deny) = result.decision, BuiltinRule(deny.ruleID) == .outOfRepoWrite,
+           carriesUnreadableOption(text)
+        {
+            return EvaluationResult(outcome: .plain, matchingView: written.matchingView)
+        }
         guard program == "git", result.decision == .indeterminate(.unresolvedInvocation) else { return result }
         return EvaluationResult(outcome: .plain, matchingView: written.matchingView)
     }

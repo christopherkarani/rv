@@ -8,6 +8,7 @@ import Foundation
 import RVDomain
 import Testing
 import Synchronization
+@testable import RVEgress
 @testable import RVIsolation
 
 @Test func egressProxyParsesStrictCONNECTOnly() {
@@ -1497,6 +1498,6 @@ private func egressAllowlistGrantProxy(
     #expect(response.contains("rv usage +10 today"))
     egressAwaitDenials(collector, count: 1)
     #expect(collector.all.first?.reason == .budgetSpent)
-    #expect(SpendLine.isModelHost("API.Anthropic.com"))
-    #expect(SpendLine.isModelHost("auth.openai.com") == false)
+    #expect(ModelHosts.contains("API.Anthropic.com"))
+    #expect(ModelHosts.contains("auth.openai.com") == false)
 }

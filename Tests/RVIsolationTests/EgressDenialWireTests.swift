@@ -9,6 +9,7 @@ import RVDomain
 import RVPolicy
 import Synchronization
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 /// Socket-level proof that refusals reach the client as status + headers +

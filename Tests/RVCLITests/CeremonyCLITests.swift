@@ -80,20 +80,49 @@ struct CeremonyCLITests {
         }
     }
 
-    @Test func emit_writesPendingStdoutAndStderrThenThrows() {
-        #expect(throws: ExitCode(2)) {
-            try CeremonyCLI.emit(
-                SetupOutcome(stdout: "out\n", stderr: "err\n", exitCode: 2, emitted: false)
-            )
+    @Test func emit_writesPendingStdoutAndStderrThenThrows() throws {
+        let output = CLIOutputCapture()
+        try withCLIProcess(output: output) {
+            #expect(throws: ExitCode(2)) {
+                try CeremonyCLI.emit(
+                    SetupOutcome(stdout: "out\n", stderr: "err\n", exitCode: 2, emitted: false)
+                )
+            }
         }
+        #expect(output.stdout == "out\n")
+        #expect(output.stderr == "err\n")
     }
 
-    @Test func emit_skipsAlreadyEmittedStdout() {
-        #expect(throws: ExitCode(0)) {
-            try CeremonyCLI.emit(
-                SetupOutcome(stdout: "already-painted\n", stderr: "", exitCode: 0, emitted: true)
-            )
+    @Test func emit_skipsAlreadyEmittedStdout() throws {
+        let output = CLIOutputCapture()
+        try withCLIProcess(output: output) {
+            #expect(throws: ExitCode(0)) {
+                try CeremonyCLI.emit(
+                    SetupOutcome(stdout: "already-painted\n", stderr: "warned\n", exitCode: 0, emitted: true)
+                )
+            }
         }
+        #expect(output.stdout.isEmpty)
+        #expect(output.stderr == "warned\n")
+    }
+
+    @Test func emit_emptyStreamsStillThrowsExit() throws {
+        let output = CLIOutputCapture()
+        try withCLIProcess(output: output) {
+            #expect(throws: ExitCode(1)) {
+                try CeremonyCLI.emit(SetupOutcome(stdout: "", stderr: "", exitCode: 1))
+            }
+        }
+        #expect(output.stdout.isEmpty)
+        #expect(output.stderr.isEmpty)
+    }
+
+    @Test func stdoutWriter_writesChunk() throws {
+        let output = CLIOutputCapture()
+        try withCLIProcess(output: output) {
+            CeremonyCLI.stdoutWriter()("ceremony-chunk\n")
+        }
+        #expect(output.stdout == "ceremony-chunk\n")
     }
 
     @Test func liveClock_zeroIsNoOp_andPositiveSleeps() {

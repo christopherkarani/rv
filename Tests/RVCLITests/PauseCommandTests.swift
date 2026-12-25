@@ -209,6 +209,20 @@ struct PauseCommandTests {
         }
     }
 
+    /// `--end` that can't write says whether rv is still paused; "it was not
+    /// paused" was the answer to the other question.
+    @Test func anEndThatCannotWriteSaysWhereThePauseStands() {
+        struct Unwritable: Error {}
+        let utc = TimeZone(identifier: "UTC")!
+        let window = GuardWindow(from: Date(timeIntervalSince1970: 0), until: Date(timeIntervalSince1970: 600))
+        let open = PauseRun.endFailure(Unwritable(), open: window, timeZone: utc)
+        #expect(open.contains("rv is still paused: rv could not write config.json"))
+        #expect(open.contains("ends on its own at 00:10"))
+        let over = PauseRun.endFailure(Unwritable(), open: nil, timeZone: utc)
+        #expect(over.contains("the pause had already ended"))
+        #expect(open.contains("was not paused") == false && over.contains("was not paused") == false)
+    }
+
     @Test func organizationGate_refusesBeforeAnyPrompt() async throws {
         try await withHome { home, base in
             var environment = base

@@ -10,8 +10,9 @@ private func guardBundleURL() -> URL? {
 
 /// The CPU-only fallback against the real fine-tuned model: after two
 /// recorded Core ML crashes the judge loads `.cpuOnly` and still scores.
-/// Set RV_FT_BUNDLE to run; skipped otherwise.
-@Suite("Core ML guard (CoreML, bundle-gated)", .enabled(if: guardBundleURL() != nil))
+/// Set RV_FT_BUNDLE to run; skipped otherwise. Serialized: one test sets
+/// TMPDIR and compiles into the temp folder another one checks for leftovers.
+@Suite("Core ML guard (CoreML, bundle-gated)", .serialized, .enabled(if: guardBundleURL() != nil))
 struct CoreMLGuardBundleTests {
     /// Pins why rvd does not set TMPDIR: Core ML compiles into the per-user
     /// temp dir from `confstr`, whatever TMPDIR says. If this ever fails,

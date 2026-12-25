@@ -33,6 +33,15 @@ sections below where they disagree:
   in their own terminal (`Sources/RVCLI/Commands/NoCodes.swift`). The
   allow-once machinery in section 3.3 is still in `rvd`, but no command
   redeems a code.
+- **Releases are signed, and the installer checks it** (since 0.2.2 and
+  0.3.0). `install.sh` pins rv's Developer ID team and rv's release SSH key.
+  Every download needs a `SHA256SUMS.sig` made with that key. macOS files
+  must also be signed by that team and notarized. A bad signature always
+  refuses. A missing one refuses unless `RV_INSTALL_ALLOW_UNSIGNED=1`.
+  Nothing verifies the `install.sh` you pipe to `sh` (`install.sh`
+  `signed_releases`, `release_team_id`, `release_ssh_allowed_signers`).
+- **The installer no longer downloads the judge weights by itself.** It does
+  only with `RV_INSTALL_MODELS=1`, on macOS.
 - **`rv setup --observe` installs rv guarding.** It loosens nothing, so it
   is no longer an owner action.
 
@@ -43,9 +52,8 @@ Seatbelt, LocalAuthentication, codesign) that cannot run on Linux and was
 read, not executed. "Not verified" means the source did not settle the
 question.
 
-**Release status.** No signed release exists yet. The installer's signature
-pins are empty, and the latest published release (v0.2.1, 2026-10-26)
-predates most of what this document describes. See
+**Release status.** Releases are signed since v0.2.2 (2026-11-18), and the
+installer refuses one that is not. See
 [section 6](#6-key-custody-and-the-release-chain).
 
 Contents
@@ -294,7 +302,10 @@ stopping or asking.
   lets go **[C52]**, and only once rv has a copy of the unsaved work the
   command throws away. The proof is the commit ids git itself writes into
   `rebase-merge` or `rebase-apply` before it touches a file **[C51]**; the
-  folder alone, which any command could make, proves nothing.
+  folder alone, which any command could make, proves nothing. It holds only for
+  one plain `git checkout` or `git restore`, alone or in `bash -c '…'`: a
+  redirect, a substitution, an assignment or a second command on the line
+  keeps the stop **[C47]**.
 - Observe mode lets denied calls run (they are recorded as observed),
   except rv's own floor: self-protection, rv's config directory, rv's
   Linux Secret Service rule and rv's wiring files, and, in observe only,
@@ -741,7 +752,7 @@ gives the hook no signal for auto-run, background agents or
 
 | Situation | Enforce mode | Observe mode |
 | --- | --- | --- |
-| `rvd` absent. macOS: the XPC connection is invalid (service not registered; an `rvd` that launchd is restarting is not absent). Linux: `ENOENT`/`ECONNREFUSED` on the uid-derived socket path **[C152]** | Deny (stop) by default. Only `RV_HOOK_WHEN_DOWN=ask` turns it into the host's native prompt (Claude Code, Cursor); no value allows **[C153]** | The call runs unchecked and unlogged, only if the owner's config selects observe for that host, the config file passes ownership checks, no organization policy directory exists, `RV_HOOK_WHEN_DOWN` is not `deny`, and the rvd state marker (`~/.config/rv/rvd-state`) is absent (rvd never ran) or announces a restart due within 120 s. Once `rvd` has run, a stop or crash leaves the marker `armed` and the hook asks or denies as in enforce **[C154]** |
+| `rvd` absent. macOS: the XPC connection is invalid (service not registered; an `rvd` that launchd is restarting is not absent). Linux: `ENOENT`/`ECONNREFUSED` on the uid-derived socket path **[C152]** | Deny (stop) by default. Only `RV_HOOK_WHEN_DOWN=ask` turns it into the host's native prompt (Claude Code, Cursor, Pi with a screen, OpenCode 2); no value allows **[C153]** | The call runs unchecked and unlogged, only if the owner's config selects observe for that host, the config file passes ownership checks, no organization policy directory exists, `RV_HOOK_WHEN_DOWN` is not `deny`, and the rvd state marker (`~/.config/rv/rvd-state`) is absent (rvd never ran) or announces a restart due within 120 s. Once `rvd` has run, a stop or crash leaves the marker `armed` and the hook asks or denies as in enforce **[C154]** |
 | `rvd` slow or the connection drops (hook timeouts: 3 s per hello, 8 s for the evaluation, request never sent after 5 s, one retry before sending) **[C155]** | Deny (stop), whatever `RV_HOOK_WHEN_DOWN` says: a slow or dropped `rvd` never falls back to the agent's prompt | Same as enforce (observe never steps aside for a slow or dropped `rvd`) **[C153]** |
 | `rvd` fails its identity check, sends a malformed reply, or skews in major version; hook input invalid | Deny **[C153]** | Deny |
 | `rvd` exceeds its own 7 s budget | Side effects attempted after 7 s are skipped and the reply becomes a timeout deny, unless an allow-once grant was already spent (its allow is sent); a slow reply that attempted no side effect is returned as computed **[C156]** | Same |
@@ -766,7 +777,8 @@ gives the hook no signal for auto-run, background agents or
 | No Landlock/seccomp (Linux) | Sandboxed servers refused; servers without `sandbox` run uncaged **[C123]** | n/a |
 | `/proc` hides processes (Linux) | `rv run` refuses **[C80]** | n/a |
 | Installer: checksum mismatch | Install refused **[C164]** | — |
-| Installer: no release signature pinned | Linux warns **[C165]**; macOS warns on unsigned, ad-hoc and Developer ID files, refuses invalid signatures and non-Developer-ID signatures **[C199]** | — |
+| Installer: bad signature, or one by another key or team | Install refused | — |
+| Installer: missing signature | Install refused, unless `RV_INSTALL_ALLOW_UNSIGNED=1` | — |
 
 Three allow paths exist by design and are worth naming: the observe-mode
 step-aside above; "foreign" tool payloads, which are allowed without
@@ -809,7 +821,7 @@ a hook call can reach ends in the call running
 | The organization's or user's audit sink | Events from `audit.jsonl` and six other local ledgers (denials, egress denials, runtime admission, workspace and runtime sessions, agent instances), as rv JSON or OCSF; OCSF includes the device hostname. Only `audit.jsonl` is hash-chained **[C182]** | Only when `rv audit forward` runs: by hand, or on macOS as a LaunchAgent installed with `--install` (on Linux `--install` only prints a cron hint). `audit.forward` in organization policy supplies the default destination and headers. HTTPS, or HTTP to localhost only; no redirects **[C183]** |
 | Secret upstreams, Vault, OAuth token endpoints, provider CLIs | Requests with the real credential | When a placeholder is spent or a secret is read **[C77] [C73]** |
 | Remote MCP servers and their OAuth endpoints | MCP traffic | As configured in `mcp.json` |
-| GitHub releases, Hugging Face | Installer downloads (binaries; judge weights on macOS) **[C184]** | At install |
+| GitHub releases, Hugging Face | Installer downloads (binaries; judge weights on macOS with `RV_INSTALL_MODELS=1`) **[C184]** | At install |
 
 No remote model is called. The judge is a local CoreML model **[C23]**.
 On macOS 26 with Apple's on-device Foundation Models available,
@@ -879,31 +891,27 @@ would use is writable only by root **[C191]**; the installer's
 - Every asset is checked against `SHA256SUMS` from the same release; a
   mismatch refuses the install. `RV_INSTALL_SKIP_CHECKSUMS=1` skips this
   with a warning **[C164]**.
-- `signed_releases=0`, `release_team_id=""`,
-  `release_ssh_allowed_signers=""` **[C198]**. With the SSH signer pin
-  empty, `SHA256SUMS` is not checked against any key; Linux installs warn
-  that release signatures are not verified **[C165]**. On macOS an invalid
-  code signature, or a valid one without Developer ID authority, is
-  refused; with no team pinned, unsigned, ad-hoc and Developer ID files
-  all take the warn-only path **[C199]**.
-- macOS judge weights are fetched from Hugging Face at a pinned revision
-  and checked against SHA-256 values and sizes hard-coded in `install.sh`
-  **[C200]**.
+- `SHA256SUMS` must carry a `SHA256SUMS.sig` made with rv's release SSH
+  key, which is pinned in `install.sh` (`release_ssh_allowed_signers`)
+  **[C198]**. A bad signature always refuses; a missing one refuses unless
+  `RV_INSTALL_ALLOW_UNSIGNED=1`, which warns **[C165]**.
+- On macOS every executable must be signed by rv's pinned Developer ID team
+  (`release_team_id`) and notarized. An invalid signature or another team
+  always refuses. Unsigned and ad-hoc files refuse unless
+  `RV_INSTALL_ALLOW_UNSIGNED=1`; a mix of signed and unsigned never
+  installs **[C199]**.
+- With `RV_INSTALL_MODELS=1` on macOS, judge weights are fetched from
+  Hugging Face at a pinned revision and checked against SHA-256 values and
+  sizes hard-coded in `install.sh` **[C200]**.
 - On macOS, if an administrator has installed `peer-trust.json`, an
   unsigned, ad-hoc or non-hardened `rvd` is refused, unless
   `RV_INSTALL_ALLOW_UNSIGNED=1`, which stages it anyway with a warning
   **[C201]**.
 
-**Consequence today.** `SHA256SUMS` comes from the same place as the
-binaries, so it protects against corruption, not against whoever controls
-the release or the download path. The README's install command pipes a
-script from `rykanv.com` to `sh`; nothing verifies that script.
-
-**No signed release exists yet.** The latest release, v0.2.1
-(2026-10-26), has `SHA256SUMS` and no `SHA256SUMS.sig` and no
-`RVApprovals.app` archive (GitHub releases API, read 2026-11-17). Whether
-its macOS binaries carry a Developer ID signature was not verified. The
-code described here is not in any release.
+**Consequence today.** Whoever controls the release files or the download
+path cannot pass changed files off as rv's without rv's keys. The README's
+install command pipes a script from `rykanv.com` to `sh`, and the pins live
+in that script; nothing verifies the script itself.
 
 ---
 
@@ -996,8 +1004,8 @@ commit.
 27. An organization policy without `org-key.pub` is accepted unsigned;
     rollback protection is user-owned; Linux skips the ACL check
     **[C146] [C149] [C150]**.
-28. No signed release exists. `install.sh` verifies checksums against a
-    file from the same release; signature pins are empty **[C198]**.
+28. `install.sh` holds the pinned release keys **[C198]**, and nothing
+    verifies `install.sh` when it is piped from the web to `sh`.
 
 ---
 
@@ -1032,7 +1040,7 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C22 | Sources/RVService/UnixConnectionLimits.swift:8-17; Sources/RVIPC/FrameCodec.swift:11 |
 | C23 | Sources/RVLaya/LayaJudge.swift:115-143 |
 | C24 | Sources/RVSecrets/SecretGatewayPeer.swift:57-65; Sources/RVSecrets/SecretGatewayPeer.swift:145-180; Sources/RVSecrets/SecretGateway.swift:580; Sources/RVSecrets/SecretGateway.swift:837-881 |
-| C25 | Sources/RVIsolation/EgressProxy.swift:55-90 |
+| C25 | Sources/RVEgress/EgressProxy.swift:55-90 |
 | C26 | Sources/RVIsolation/SessionSupervisor.swift:1089-1105 |
 | C27 | Sources/RVCLI/Resources/launchd/dev.rv.mcp-custodian.plist |
 | C28 | Sources/RVCLI/Commands/MCPCustodianCommand.swift:38-39; Sources/RVCLI/Commands/MCPCustodianCommand.swift:80-81; Sources/rv-mcp-custodian-linux/main.swift:98 |
@@ -1054,12 +1062,12 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C44 | Sources/RVService/JudgeGate.swift:501-503; Sources/RVService/JudgeGate.swift:535-541; Sources/RVService/JudgeAdmission.swift:23; Sources/RVService/JudgeAdmission.swift:55-65 |
 | C45 | Sources/RVPolicy/PolicyGate.swift:42-87; Sources/RVPolicy/ContainedReversibleDelete.swift:15-19 |
 | C46 | Sources/RVDomain/HookAuthorization.swift:39-58 |
-| C47 | Sources/RVPolicy/RebaseRecovery.swift:35-44 |
+| C47 | Sources/RVPolicy/RebaseRecovery.swift:43-87 |
 | C48 | Sources/RVHooks/HookDispatch.swift:72-73; Sources/RVHooks/HookDecode.swift:13 |
 | C49 | Sources/RVHooks/ClaudeHostCodec.swift:10-11; Sources/RVHooks/ClaudeHostCodec.swift:61 |
 | C50 | Sources/RVService/JudgeGate.swift:412-423; Sources/RVService/JudgeGate.swift:584-585 |
 | C51 | Sources/RVService/GitRebaseProbe.swift:7-41 |
-| C52 | Sources/RVPolicy/RebaseRecovery.swift:20-30; Sources/RVPolicy/PolicyGate.swift:51-53 |
+| C52 | Sources/RVPolicy/RebaseRecovery.swift:9-48; Sources/RVPolicy/PolicyGate.swift:54-58 |
 | C53 | Sources/RVService/ObserveFloor.swift:5-26; Sources/RVService/ObserveFloor.swift:68-116; Sources/RVService/ObserveFloor.swift:122-132; Sources/RVService/ObserveFloor.swift:159-220; Sources/RVService/ObserveFloor.swift:237-280; Sources/RVService/ObserveReadProof.swift:3-32; Sources/RVEngine/OpaqueExecution.swift:3-32; Sources/RVEngine/OpaqueExecution+Programs.swift:219-315; Sources/RVEngine/OpaqueExecution+Input.swift:4-16; Sources/RVEngine/OpaqueExecution+Scan.swift:3-80; Sources/RVEngine/OpaqueExecution+Lexer.swift:3-12; Sources/RVEngine/OpaqueExecution+Lexer.swift:77-82; Sources/RVService/GatedEvaluate.swift:710-719 |
 | C54 | Sources/RVEngine/FileToolEvaluate.swift:10-33 |
 | C55 | Sources/RVDomain/SecretPathCatalog.swift:93-127 |
@@ -1103,9 +1111,9 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C93 | Tests/RVIsolationTests/URLSessionStreamingTransportTests.swift:736-761; CHANGELOG.md:116 |
 | C94 | Sources/RVSecrets/URLSessionStreamingTransport.swift:19-31; Sources/RVSecrets/URLSessionStreamingTransport.swift:42-63; Sources/RVSecrets/URLSessionStreamingTransport.swift:208; Sources/RVSecrets/URLSessionStreamingTransport.swift:339-347; Sources/RVSecrets/SecretGateway.swift:1054-1084 |
 | C95 | Sources/RVIsolation/WorkspaceSessionSupervisor.swift:1462; Sources/RVDomain/EgressPolicy.swift:49-61; Sources/RVDomain/EgressPolicy.swift:69-100 |
-| C96 | Sources/RVIsolation/EgressAdmission.swift:88-93 |
-| C97 | Sources/RVIsolation/EgressProxy.swift:695-696 |
-| C98 | Sources/RVIsolation/EgressProxy.swift:712-718; Sources/RVIsolation/WorkspaceSessionSupervisor.swift:1478-1485 |
+| C96 | Sources/RVEgress/EgressAdmission.swift:88-93 |
+| C97 | Sources/RVEgress/EgressProxy.swift:695-696 |
+| C98 | Sources/RVEgress/EgressProxy.swift:712-718; Sources/RVIsolation/WorkspaceSessionSupervisor.swift:1478-1485 |
 | C99 | Sources/RVMCP/MCPConfiguration.swift:268-277 |
 | C100 | Sources/RVMCP/MCPToolPins.swift:122-130; Sources/RVMCP/MCPApprovals.swift:399-415; Sources/RVMCP/MCPGatewayCore.swift:1455-1467 |
 | C101 | Sources/RVMCP/MCPToolPins.swift:34-35 |
@@ -1173,7 +1181,7 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C162 | Sources/RVHistory/AuditLog.swift:24; Sources/RVHistory/AuditLog.swift:288-306; Sources/RVHistory/ConfigChangeAudit.swift:52 |
 | C163 | Sources/RVMCP/MCPApprovalKey.swift:180-192 |
 | C164 | install.sh:274; install.sh:320-334; install.sh:380-392 |
-| C165 | install.sh:341-345 |
+| C165 | install.sh `verify_checksums_signature` (0.3.0 and later, not the commit above) |
 | C166 | Sources/RVFileStore/FileLockedJSONLStore.swift:178; Sources/RVFileStore/FileLockedJSONLStore.swift:243-258 |
 | C167 | Sources/RVFileStore/OwnerOnlyFile.swift:30-32; Sources/RVFileStore/OwnerOnlyFile.swift:50-61 |
 | C168 | Sources/RVSecrets/SecretFingerprint.swift:14; Sources/RVSecrets/SecretFingerprint.swift:30-41 |
@@ -1206,8 +1214,8 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C195 | .github/workflows/release.yml:390-391; Scripts/release-sign-sums.sh:36-37; Scripts/release-sign-sums.sh:58-71 |
 | C196 | .github/workflows/release.yml:24 |
 | C197 | install.sh:71; install.sh:252 |
-| C198 | install.sh:101-111 |
-| C199 | install.sh:829-831; install.sh:866-881; install.sh:925-930 |
+| C198 | install.sh `release_ssh_allowed_signers`, `verify_checksums_signature` (0.3.0 and later) |
+| C199 | install.sh `signed_releases`, `release_team_id`, `verify_release_signatures` (0.3.0 and later) |
 | C200 | install.sh:82-90; install.sh:570-579 |
 | C201 | install.sh:1009-1039 |
 | C202 | Tests/RVEngineTests/MCPHostSpellingTests.swift:40-42; Tests/RVEngineTests/MCPHostSpellingTests.swift:72-104; Tests/RVEngineTests/MCPHostSpellingTests.swift:128-131; Tests/RVEngineTests/MCPHostSpellingTests.swift:226-231; Tests/RVEngineTests/MCPHostSpellingTests.swift:406-411 |

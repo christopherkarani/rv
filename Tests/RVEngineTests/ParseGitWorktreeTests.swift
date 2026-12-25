@@ -161,19 +161,29 @@ struct ParseGitWorktreeTests {
         #expect(parseClean(["-e", "*.o", "--exclude", "build", "extra"]) == .clean(force: false, dryRun: false, directories: false))
         #expect(parseClean(["--quiet", "--", "path"]) == .clean(force: false, dryRun: false, directories: false))
         #expect(parseClean([]) == .clean(force: false, dryRun: false, directories: false))
+        // Behind `--`, `-n` is a file name.
+        let real = GitAction.clean(force: true, dryRun: false, directories: true)
+        #expect(parseClean(["-d", "-f", "--", "-n", "."]) == real)
+        #expect(parseClean(["-d", "--force", "--exclude", "x", "--", "-n"]) == real)
+        #expect(parseClean(["-d", "-f", "--exclude=x"]) == real)
+        #expect(parseClean(["-fde", "x"]) == real)
+        #expect(parseClean(["-fd", "-e*.o"]) == real)
+        #expect(parseClean(["-df", "--no-quiet"]) == real)
+        #expect(parseClean(["-dfn", "--no-dry-run"]) == real)
+        // An option rv does not know never leaves a dry run.
+        #expect(parseClean(["-dfn", "--weird"]) == real)
+        #expect(parseClean(["-dfn", "-e", "x"]) == .clean(force: true, dryRun: true, directories: true))
+        #expect(parseClean(["-dfn", "--dry"]) == .clean(force: true, dryRun: true, directories: true))
     }
 
-    @Test func clean_rejectsInteractiveUnknownAndDanglingExclude() {
+    @Test func clean_rejectsInteractiveAndDanglingExclude() {
         #expect(parseClean(["-i"]) == nil)
         #expect(parseClean(["--interactive"]) == nil)
         #expect(parseClean(["-e"]) == nil)
         #expect(parseClean(["--exclude"]) == nil)
-        #expect(parseClean(["--exclude=x"]) == nil)
-        #expect(parseClean(["-z"]) == nil)
         #expect(parseClean(["-qxX"]) == .clean(force: false, dryRun: false, directories: false))
         #expect(parseClean(["-fde"]) == nil)
         #expect(parseClean(["-fdie"]) == nil)
-        #expect(parseClean(["--unknown"]) == nil)
         #expect(parseClean(["-e"]) == nil)
     }
 }

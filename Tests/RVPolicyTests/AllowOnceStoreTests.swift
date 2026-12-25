@@ -241,13 +241,9 @@ struct AllowOnceStoreTests {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("rv-home-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        let previousHome = ProcessInfo.processInfo.environment["HOME"]
         let previousXDG = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]
-        setenv("HOME", home.path, 1)
         setenv("XDG_CONFIG_HOME", "/tmp/should-not-use-xdg", 1)
         defer {
-            if let previousHome { setenv("HOME", previousHome, 1) }
-            else { unsetenv("HOME") }
             if let previousXDG { setenv("XDG_CONFIG_HOME", previousXDG, 1) }
             else { unsetenv("XDG_CONFIG_HOME") }
         }
@@ -538,6 +534,11 @@ struct AllowOnceStoreTests {
         // The window slides: past-window stamps stop counting.
         let later = now.addingTimeInterval(AllowOnceStore.laPromptWindow + 1)
         #expect(await store.reserveLAPrompt(now: later))
+        // A clock set back starts a fresh window: `later` is in the future now.
+        for _ in 0..<AllowOnceStore.maxLAPromptsPerWindow {
+            #expect(await store.reserveLAPrompt(now: now.addingTimeInterval(-86_400)))
+        }
+        #expect(await store.reserveLAPrompt(now: now.addingTimeInterval(-86_400)) == false)
     }
 
     @Test func laPromptBudgetSelfHealsCorruptFile() async throws {

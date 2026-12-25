@@ -30,7 +30,7 @@ public enum CustodianProcess {
         let listener = CustodianXPCListener(handler: handler, watchdog: watchdog)
         slot.set(listener)
         listener.start()
-        Task { await watchdog.ping() }
+        watchdog.start()
         RunLoop.main.run()
     }
 }

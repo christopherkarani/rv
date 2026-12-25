@@ -301,6 +301,46 @@ struct KeeperRunTests {
         #expect(DoctorHealthLog.events("", now: 1).isEmpty)
     }
 
+    /// Each hang ends where rvd was back: its own restart, a later start,
+    /// or answering calls again. Two hangs never read as one.
+    @Test func aHangEndsWhenRvdIsBackHoweverItCameBack() {
+        func healing(_ lines: String...) -> [String] {
+            DoctorHealthLog.events(lines.joined(separator: "\n"), now: 1_800_010_000)
+                .filter { $0.kind != .broke }.map { "\($0.kind.rawValue) \($0.words) \($0.at)" }
+        }
+        let stall = #"{"event":"stall","at":1800000000,"seconds":6}"#
+        let healed = DoctorHistoryKind.healed.rawValue, you = DoctorHistoryKind.fixedByYou.rawValue
+        #expect(healing(stall, #"{"event":"start","at":1800000030}"#) == ["\(healed) Restarted rvd 1800000030"])
+        #expect(healing(stall, #"{"event":"serving","at":1800000031}"#) == ["\(healed) Restarted rvd 1800000031"])
+        #expect(healing(stall, #"{"event":"start","at":1800005000}"#) == ["\(you) Restarted rvd 1800005000"])
+        #expect(healing(#"{"event":"calls","at":1799999940,"calls":4}"#, stall, #"{"event":"calls","at":1800000060,"calls":2}"#)
+            == ["\(healed) rvd answered again 1800000060"])
+        #expect(healing(stall).isEmpty)
+        let two = DoctorHealthLog.events(
+            [stall, #"{"event":"calls","at":1800000060,"calls":2}"#, #"{"event":"stall","at":1800003000}"#]
+                .joined(separator: "\n"), now: 1_800_010_000)
+        #expect(two.map(\.kind) == [.broke, .healed, .broke])
+    }
+
+    /// The log holds a week in two files; a hang is found in either, however
+    /// far from the end of it.
+    @Test func theWholeHealthLogIsRead() throws {
+        let (home, _) = try Self.tempHome()
+        let log = DoctorHistoryRun.healthLog(home: home.rawValue)
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let now = Int64(Date().timeIntervalSince1970)
+        let call = #"{"event":"calls","at":\#(now - 100),"calls":1}"# + "\n"
+        let filler = String(repeating: call, count: 400 * 1024 / call.utf8.count)
+        try Data("{\"event\":\"stall\",\"at\":\(now - 5000)}\n{\"event\":\"start\",\"at\":\(now - 4990)}\n".utf8).write(to: URL(fileURLWithPath: log.path + ".1"))
+        try Data(("{\"event\":\"stall\",\"at\":\(now - 3000)}\n" + filler).utf8).write(to: log)
+        for path in [log.path, log.path + ".1"] {
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+        }
+        let broke = DoctorHealthLog.events(DoctorHistoryRun.healthText(home: home.rawValue), now: now)
+            .filter { $0.kind == .broke }.map(\.at)
+        #expect(broke == [now - 5000, now - 3000])
+    }
+
     @Test func bareRvSaysWhatHappenedSinceTheLastLookOnce() throws {
         let (home, config) = try Self.tempHome()
         let now = Int64(Date().timeIntervalSince1970)

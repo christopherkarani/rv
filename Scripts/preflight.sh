@@ -65,8 +65,8 @@ Available checks:
   corpus-quarantine     reset-hard and fork-bomb are not in quarantine.json
   corpus-landmines      near-miss.json retains required landmine commands
   corpus-structure      All corpus files have valid schema (cases array)
-  test-target-isolation Only RVCorpusTests may list 3+ module deps
-  isolation-test-modules RVIsolationTests may depend on RVIsolation*, RVSecrets, rv-isolation-exec, and rv-pty-claim only
+  test-target-isolation Only RVCorpusTests may list 3+ module deps (known ones: Scripts/agent-rules/test-target-modules.txt)
+  isolation-test-modules RVIsolationTests may depend on RVIsolation*, RVSecrets, RVEgress, rv-isolation-exec, and rv-pty-claim only
   file-lines            No Sources Swift file over 800 lines (ratchet: Scripts/agent-rules/)
   unsafe-concurrency    @unchecked Sendable/nonisolated(unsafe)/@preconcurrency carry an invariant comment (ratchet)
   module-layers         Every Sources module imports only modules on a lower layer (Scripts/agent-rules.py MODULE_LAYERS)
@@ -107,6 +107,8 @@ Available checks:
   long-signatures       RVIsolation functions with 10+ parameters only go down (ratchet)
   raw-descriptors       RVIsolation descriptors closed by hand only go down (OwnedDescriptor)
   ignored-params        No RVIsolation function throws a parameter away with _ = name
+  cli-style             rv: prefixes, → marks, raw escapes and palette slots on rv's screens only go down (docs/cli-style.md)
+  rules-wired           Every check in Scripts/agent-rules.py is run here
 EOF
 }
 
@@ -146,7 +148,7 @@ check_value_types() {
   #   class  — RVService/RVXPC (XPC/NSObject) and RVWorkspaceTUI/RVOperatorUI/
   #            RVGlanceUI (framework/session adapters).
   #   actor  — RVService, RVPolicy, RVAnalytics, and RVIsolation (LocalExecutor).
-  #   RVIsolation*, RVSecrets — RVIsolation and the modules split out of it
+  #   RVIsolation*, RVSecrets, RVEgress — RVIsolation and the modules split out of it
   #            keep its allowance: they own processes, sockets and kernel state.
   #            Domain/Engine/Packs/Presentation remain value-only.
   #   RVMCP/MCPGatewayRuntime.swift — owns upstream processes and reader
@@ -197,7 +199,7 @@ check_value_types() {
   local matches
   matches=$(grep -rnE "$pat" "$SOURCES" --include='*.swift' \
     | grep -v 'Sources/RVService/' | grep -v 'Sources/RVXPC/' | grep -v 'Sources/RVPolicy/' | grep -v 'Sources/RVAnalytics/' \
-    | grep -vE 'Sources/(RVIsolation[A-Za-z]*|RVSecrets)/' | grep -v 'Sources/RVWorkspaceTUI/' | grep -v 'Sources/RVLaya/' \
+    | grep -vE 'Sources/(RVIsolation[A-Za-z]*|RVSecrets|RVEgress)/' | grep -v 'Sources/RVWorkspaceTUI/' | grep -v 'Sources/RVLaya/' \
     | grep -v 'Sources/RVOperatorUI/' | grep -v 'Sources/RVGlanceUI/' | grep -v 'Sources/RVMCPCustodianCore/' | grep -v 'Sources/RVJudgePool/' \
     | grep -v 'Sources/RVMCP/MCPGatewayRuntime.swift:' \
     | grep -v 'Sources/RVMCP/MCPRemoteUpstream.swift:' \
@@ -534,9 +536,9 @@ check_graph_no_engine_packs() {
 }
 
 check_corpus_quarantine() {
-  # Never quarantine reset-hard or fork-bomb. Match the COMMAND field only, with
-  # word boundaries, so a note like "reset-hardening" does not false-positive
-  # (the previous version substring-matched the whole serialized case object).
+  # Never quarantine reset-hard or fork-bomb: not the rule (`rule_id` is
+  # pack:pattern), not the command itself. Notes are not read, so one that
+  # only mentions them passes.
   local fail=0
   local qfile="$CORPUS/quarantine.json"
   if [ ! -f "$qfile" ]; then
@@ -548,12 +550,11 @@ check_corpus_quarantine() {
 import json, re
 d = json.load(open('$qfile'))
 for c in d.get('cases', []):
-    cmd = c.get('command', '').lower()
-    for token in ('reset-hard', 'fork-bomb'):
-        # token-boundary match: not a substring of a larger word
-        if re.search(r'(^|[^a-z-])' + re.escape(token) + r'([^a-z-]|\$)', cmd):
-            print(c.get('id', '?'))
-            break
+    pattern = str(c.get('rule_id', '')).lower().rpartition(':')[2]
+    cmd = ' '.join(str(c.get('command', '')).lower().split())
+    if (re.match(r'(reset-hard|fork-bomb)(?![a-z])', pattern)
+            or re.search(r'\bgit\b.*\breset\b.*--hard\b|:\s*\(\)\s*\{', cmd)):
+        print(c.get('id', '?'))
 " 2>&1) || err=1
   if [ "${err:-0}" = 1 ]; then
     printf "  %b✗ quarantine.json: python parse failed%b\n" "$RED" "$NC"
@@ -645,16 +646,18 @@ if not isinstance(d, dict) or 'cases' not in d or not isinstance(d['cases'], lis
 }
 
 check_test_target_isolation() {
-  # Only RVCorpusTests may list 3+ module deps.
-  # RVServiceTests and RVCLITests list 2 (RVPolicy as test fake) — warn, not fail.
+  # Only RVCorpusTests may list 3+ module deps; lists held in a variable
+  # count, on every platform (test-target-modules). Two deps in a literal
+  # list (a test fake) warn, except where that is known.
   local pkg="$ROOT/Package.swift"
   if [ ! -f "$pkg" ]; then
     printf "  %b✗ Package.swift missing%b\n" "$RED" "$NC"
     return 1
   fi
   local fail=0
-  local output err
-  output=$(python3 -c "
+  check_agent_rule test-target-modules || fail=1
+  local warns err
+  warns=$(python3 -c "
 import re, sys
 content = open('$pkg').read()
 pattern = r'\.testTarget\(\s*name:\s*\"([^\"]+)\"\s*,\s*dependencies:\s*\[([^\]]*)\]'
@@ -663,38 +666,25 @@ for m in re.finditer(pattern, content):
     deps = [d.strip().strip('\"') for d in deps_raw.split(',') if d.strip()]
     # RVTestLaws: dependency-free shared test laws, not a module under test.
     module_deps = [d for d in deps if not d.startswith('.') and d != 'RVTestLaws']
-    if len(module_deps) >= 3 and name != 'RVCorpusTests':
-        print(f'FAIL\t{name}\t{len(module_deps)} modules: {module_deps}')
-    elif len(module_deps) == 2 and name not in ('RVCorpusTests', 'RVServiceTests', 'RVCLITests'):
+    if len(module_deps) == 2 and name not in ('RVCorpusTests', 'RVServiceTests', 'RVCLITests'):
         print(f'WARN\t{name}\t{len(module_deps)} modules: {module_deps}')
 " 2>&1) || err=1
   if [ "${err:-0}" = 1 ]; then
     printf "  %b✗ Package.swift: python parse failed%b\n" "$RED" "$NC"
-    echo "$output" | indent
+    echo "$warns" | indent
     return 1
-  fi
-  local fails warns
-  fails=$(echo "$output" | grep '^FAIL' || true)
-  warns=$(echo "$output" | grep '^WARN' || true)
-  if [ -n "$fails" ]; then
-    printf "  %b✗ Test target with 3+ deps (only RVCorpusTests allowed)%b\n" "$RED" "$NC"
-    echo "$fails" | indent
-    fail=1
   fi
   if [ -n "$warns" ]; then
     printf "  %b⚠ Test target with 2 module deps%b (test fakes — review)\n" "$YELLOW" "$NC"
     echo "$warns" | indent
     WARNINGS=$((WARNINGS + 1))
   fi
-  if [ -z "$fails" ] && [ -z "$warns" ]; then
-    if [ "$QUIET" -eq 0 ]; then printf "  %b✓%b %s\n" "$GREEN" "$NC" "Test target isolation OK"; fi
-  fi
   return $fail
 }
 
 check_isolation_test_modules() {
   # RVIsolationTests uses `dependencies: isolationTestDependencies`, which
-  # test-target-isolation cannot see (it only parses literal arrays).
+  # must stay a list of its own: exactly these modules and C helpers.
   local output
   if output=$(python3 "$ROOT/Scripts/check-swift-test-preflight.py" 2>&1); then
     if [ "$QUIET" -eq 0 ]; then printf "  %b✓%b %s\n" "$GREEN" "$NC" "RVIsolationTests deps ok"; fi
@@ -796,6 +786,8 @@ ALL_CHECKS=(
   long-signatures
   raw-descriptors
   ignored-params
+  cli-style
+  rules-wired
 )
 
 run_check() {
@@ -863,6 +855,8 @@ run_check() {
     long-signatures) check_agent_rule long-signatures ;;
     raw-descriptors) check_agent_rule raw-descriptors ;;
     ignored-params) check_agent_rule ignored-params ;;
+    cli-style) check_agent_rule cli-style ;;
+    rules-wired) check_agent_rule rules-wired ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

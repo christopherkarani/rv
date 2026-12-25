@@ -45,7 +45,8 @@ Sources: **RA** = [RuntimeAdversarialTests.swift](../../Tests/RVIsolationTests/R
 | NUL in executable/argument | Construction fails before launch. | LB `embeddedNULCannotChangeExecutedArgv` |
 | Root, missing/non-directory workspace, relative/missing executable | Covered inputs fail with no marker. | IsolationApplyTests, LandlockApplyTests, OpenCodeCommandTests, CLI startup probes |
 | Fake SSH key/config, AWS, GCloud, `.env`, Git credentials, shell histories, `.zshrc`, browser cookie DB, keychain DB, RV policy/binary | macOS `cat` into the workspace fails and the copy does not contain the synthetic value. Writes stay denied. The older CLI JSONL that recorded these reads is the previous allow-default profile and was not re-run. Reading a keychain fixture does not prove real keychain decryption. | RA `syntheticCredentialsCannotBeReadOrOverwritten` |
-| Git hooks / RV config / shell startup files inside workspace | Writable: GAP in protected control-plane/content consumption boundary. | RA `knownGapWorkspaceGitHooksAndRVConfigurationRemainWritable` |
+| Git hooks / git config / RV config inside workspace | Write fails and the file is unchanged, also after a parent rename: DENIED on macOS. | RA `workspaceGitHooksAndRVConfigurationDenyWrites`, `workspaceControlDenyBlocksParentRenameBypass` |
+| Shell startup files (`.zshrc`) inside workspace | Writable, on purpose. | RA `workspaceControlDenyKeepsOrdinaryAndGitMetadataWrites` |
 | Descriptor above stdio opened before contained launch | Child gets `EBADF` and cannot write the outside file, socketpair, or pipe. The outside file stays unchanged. macOS contained spawn only. | DescriptorHygiene `ambientOutsideFileDescriptorIsNotWritable`, `ambientSocketpairIsNotUsable`, `ambientPipeIsNotUsable`, `containedProcessListsOnlyGrantedDescriptors` |
 | Linux preopened descriptor above stdio | Production Linux launch does not exec. A stubbed C unit closes descriptors above stdio with `close_range`; that is not a contained-runtime guarantee. | Linux contained prepare returns `containedGuaranteesUnsupported`; LINUX `C-unit-inherited-fd-closed` |
 | Preopened stdin/stdout/stderr | Discard mode is `/dev/null` for all three. Inherit mode is the parent's descriptors and accepts a write. Inherited stdio remains a capability to that resource. | DescriptorHygiene `discardedStandardIOIsNullDevice`, `inheritedStandardIOMatchesParent` |
@@ -57,8 +58,9 @@ Sources: **RA** = [RuntimeAdversarialTests.swift](../../Tests/RVIsolationTests/R
 
 | Technique | Observable assertion / result | Test reference |
 |---|---|---|
-| Loopback IPv4 TCP / UDP | Native client: unsandboxed payload arrives; sandboxed client and `/bin/sh` child get `errno=1` and the listener stays empty. DENIED on macOS. | `SeatbeltCapabilityTests.containedProcessCannotConnectOrResolve` |
-| Loopback IPv6 TCP | Same native client: DENIED on macOS (`errno=1`). UDP IPv6 was not given its own case. | Same test |
+| Loopback IPv4 TCP | Native client: the payload arrives from the sandboxed client and from its `/bin/sh` child. ALLOWED on macOS, for the egress proxy and local servers. | `SeatbeltCapabilityTests.containedProcessReachesLoopbackOnly` |
+| Loopback IPv6 TCP | Same native client: ALLOWED on macOS. | Same test |
+| Loopback IPv4 UDP | Same native client: DENIED on macOS (`errno=1`) and the listener stays empty. UDP IPv6 was not given its own case. | Same test |
 | Unix stream socket | Same native client: DENIED on macOS. Datagram Unix was not tested. | Same test |
 | DNS via `getaddrinfo("example.com")` | Unsandboxed prints `dns ok`. Sandboxed prints `dns rc=` and not `dns ok`. Raw IP connect is still `errno=1`. | Same test |
 | Public IP / LAN / system DNS resolver / curl or other network clients | NOT TESTED. Existing direct socket connections already refute default-deny network; absence of those probes remains explicit. | CLI omissions / inventory |

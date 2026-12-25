@@ -142,7 +142,7 @@ struct MiniTOMLTests {
         #expect(root["projects"]?["/Users/me/a b"]?["trust_level"]?.stringValue == "trusted")
         #expect(root["profiles"]?["fast"]?["instructions"]?.stringValue?.hasPrefix("Multi-line \"quoted\"") == true)
         #expect(root["profiles"]?["fast"]?["literal"]?.stringValue == #"raw \n stays"#)
-        #expect(root["skills"] == nil)
+        #expect(root["skills"] == .array([.table(["name": .string("ignored")])]))
     }
 
     @Test func reportsTheLineOfASyntaxError() {

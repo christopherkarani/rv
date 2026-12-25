@@ -186,8 +186,8 @@ private struct Reader {
         #"(?<![\w.])open\(\s*[^,()\n]+,\s*(?!"# + readMode + #")|\bopen\([^;\n]*?\)\s*,\s*"# + name + #"\s*[,)]"#,
         #"\.open\(\s*(?!\)|"# + readMode + ")",
         #"=\s*open\b(?!\()|\b(?:ZipFile|TarFile)\b"#,
-        #"write_text|write_bytes|writeFile|appendFile|createWriteStream|copyFile|\bcpSync"#,
-        #"\bfs\w*\.(?:promises\.)?(?:cp|rename|truncate|symlink|link|chmod|chown|open|utimes|write|rm|unlink)"#,
+        #"write_text|write_bytes|writeFile|appendFile|createWriteStream|copyFile|\b(?:cp|rename|truncate|symlink|link|chmod|chown)Sync"#,
+        #"\bfs\w*(?:/promises)?(?:['"]\))?\.(?:promises\.)?(?:cp|rename|truncate|symlink|link|chmod|chown|open|utimes|write|rm|unlink)"#,
         #"\bos\.(?:rename|renames|replace|symlink|link|chmod|chown|truncate|open|remove|unlink|rmdir|removedirs|exec|spawn|posix_spawn|system|popen|fork|startfile)"#,
         #"\bshutil\.(?!which|disk_usage|get_terminal_size)|\bftruncate|\.truncate\(|\bmmap\b|\binplace\b"#,
         // `Path.replace(new)`; a string's `replace` takes two values.

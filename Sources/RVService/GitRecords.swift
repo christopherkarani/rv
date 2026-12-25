@@ -14,7 +14,10 @@ struct GitRecords {
     init?(of folder: String, home: String?) {
         guard let root = FilesystemLiveProbe.discoverRepositoryRoot(from: folder)?.rawValue else { return nil }
         self.root = root
-        general = [home.map { $0 + "/.config/git/ignore" }, root + "/.git/info/exclude"].compactMap(\.self)
+        general = [
+            home.map { $0 + "/.config/git/ignore" },
+            GitLiveProbe.commonGitDir(repoRoot: root).map { $0 + "/info/exclude" },
+        ].compactMap(\.self)
     }
 
     /// For a search that knows nothing of git but its `.gitignore` files, and

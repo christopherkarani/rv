@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import RVDomain
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 @testable import RVIsolationCore
 import RVHistory
@@ -129,6 +130,28 @@ struct BoxReviewRoundTwoTests {
         #expect(text.contains("token=rv-masked&team=core"))
         #expect(text.contains(#"env_vars = ["OPENAI_API_KEY"]"#))
         #expect(masked == 6)
+    }
+
+    @Test(arguments: ["\n", "\r\n", "\r"]) func aCodexConfigLosesItsSecretsWhateverItsLineEndings(end: String) throws {
+        let toml = [
+            "model_provider = \"azure\"", "model = \"o3\"", "[mcp_servers.s]", "command = \"npx\"", "args = [", "  \"--token\",",
+            "  \"tok-456\" ]", "[mcp_servers.s.env]", "INTERNAL_TOKEN = \"plainvalue\"", "REGION = \"eu\"", "",
+        ].joined(separator: end)
+        let (data, masked) = try #require(BoxHomeStaging.apply(.codexConfig, to: Data(toml.utf8)))
+        let text = String(decoding: data, as: UTF8.self)
+        for gone in ["azure", "tok-456", "plainvalue", "\r"] { #expect(text.contains(gone) == false, "\(gone)") }
+        #expect(text.contains("model = \"o3\"\n") && text.contains("REGION = \"eu\"\n"))
+        #expect(masked == 3)
+    }
+
+    /// Rewritten strings stay TOML, and an escape in one argument does not
+    /// keep the secret beside it from being read.
+    @Test func aMaskedArgumentListKeepsItsEscapes() throws {
+        let line = #"args = ["--token", "abc", "line1\nline2\r\u001B[1m\U0001F600"]"#
+        let masked = try #require(BoxHomeSecretMask.tomlLine(line)).0
+        #expect(masked == #"args = ["--token", "rv-masked", "line1\nline2\r\u001B[1m"# + "\u{1F600}\"]")
+        #expect(BoxHomeSecretMask.stringValue(#""\u00""#) == nil)
+        #expect(CodexConfigFile.tomlString("a\n\"b\"\\") == #""a\n\"b\"\\""#)
     }
 
     @Test func mcpJSONArgsHeadersAndURLsLoseTheirSecrets() throws {

@@ -5,41 +5,11 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVEgress
 import RVIPC
 import RVPolicy
 import Synchronization
 import RVIsolationCore
-
-/// In-memory admission evidence. The shell records the final outcome before
-/// it returns, so the snapshot always holds the event; a failed file append
-/// is diagnosed on stderr by `appendAdmissionEvent` instead of vanishing.
-public final class RuntimeAdmissionEvidence: Sendable {
-    private let events = Mutex<[RuntimeAdmissionEvent]>([])
-    private let file: URL?
-
-    public init(appendingTo file: URL? = nil) {
-        self.file = file
-    }
-
-    /// `$HOME/.config/rv/runtime-admission.jsonl`, beside the session start log.
-    public static func productionFile() -> URL? {
-        HomeDirectory.processConfigDirectory()?
-            .appendingPathComponent("runtime-admission.jsonl", isDirectory: false)
-    }
-
-    public func record(_ event: RuntimeAdmissionEvent) {
-        events.withLock { $0.append(event) }
-        if let file {
-            var stamped = event
-            stamped.recordedAt = Date().timeIntervalSince1970
-            appendAdmissionEvent(stamped, to: file)
-        }
-    }
-
-    public func snapshot() -> [RuntimeAdmissionEvent] {
-        events.withLock { $0 }
-    }
-}
 
 /// How an authorized action is performed. The contained agent is not a case.
 public enum RuntimeAdmissionExecutor: Sendable {
@@ -49,21 +19,6 @@ public enum RuntimeAdmissionExecutor: Sendable {
     case containedCommand
     /// Test and caller-supplied side effect. Invoked only after authorization.
     case effect(@Sendable (AllowedAction) -> Result<Int32, RuntimeAdmissionExecutorError>)
-}
-
-/// Cooperative cancel for one HTTPS GET. `finish` on the runtime sets it.
-public final class HTTPCancellation: Sendable {
-    private let state = Mutex(false)
-
-    public init() {}
-
-    public func cancel() {
-        state.withLock { $0 = true }
-    }
-
-    public var isCancelled: Bool {
-        state.withLock { $0 }
-    }
 }
 
 /// How an authorized HTTPS GET is performed. The contained agent is not a case.
@@ -305,28 +260,6 @@ public struct ContainedCredentialBroker: Sendable, Equatable {
             BrokeredCredentialInjection(credentialName: name, host: key, value: credential.value)
         )
     }
-}
-
-/// Supervisor-side injection resolved for one authorized HTTP action.
-/// Host memory only: passed as an argument to the performing transport
-/// (and to the legacy `credentialDelivery` tap when one is set), never
-/// encoded, never logged, never sent over the pipes. Public so
-/// supervisor-side transports in other modules can consume it; the cage
-/// is a separate process and cannot reach host-side Swift state at all.
-public struct BrokeredCredentialInjection: Sendable, Equatable, CustomStringConvertible,
-    CustomDebugStringConvertible
-{
-    public var credentialName: String
-    public var host: String
-    public var value: String
-
-    /// Redacted by construction: interpolating an injection into a log
-    /// line can never carry the secret value with it.
-    public var description: String {
-        "BrokeredCredentialInjection(credentialName: \(credentialName), host: \(host), value: <redacted>)"
-    }
-
-    public var debugDescription: String { description }
 }
 
 /// Why the broker withheld an injection. Names-only audit vocabulary.
@@ -600,7 +533,7 @@ final class RuntimeAdmissionSession: Sendable {
         let gateEntry = principalRequired
             ? RuntimeAdmissionGate.submitIdentityRequired
             : RuntimeAdmissionGate.submitLegacy
-        let decision = gateEntry(
+        var decision = gateEntry(
             &binding,
             frame,
             configuration.policy(subject.session),
@@ -617,10 +550,17 @@ final class RuntimeAdmissionSession: Sendable {
                 }
             }
         )
-        state.withLock { channel in
+        let spentMeanwhile = state.withLock { channel -> Bool in
             if channel.stop {
                 binding?.phase = .finished
             }
+            // The gate judged a snapshot. What an approval or another
+            // request spent since then stays spent, and an action that ran
+            // meanwhile must not run again here.
+            let spent = channel.binding?.consumedFingerprints ?? []
+            let spentMeanwhile = decision.execute.map { spent.contains($0.action.fingerprint) } ?? false
+            binding?.consumedFingerprints.formUnion(spent)
+            binding?.consumedRequestIDs.formUnion(channel.binding?.consumedRequestIDs ?? [])
             // Only auth state (consumed sets, phase) flows back. Identity
             // fields never change via the gate, so a binding installed
             // after this submit snapshotted must survive the write-back
@@ -629,6 +569,10 @@ final class RuntimeAdmissionSession: Sendable {
                 binding?.agentInstanceID = channel.binding?.agentInstanceID
             }
             channel.binding = binding
+            return spentMeanwhile
+        }
+        if spentMeanwhile {
+            decision = rejectedDecision(binding: binding, event: decision.event, reason: .replay)
         }
         if let parked = tryParkApproval(
             frame: frame, decision: decision, agentContext: agentContext, binding: binding) {
@@ -638,7 +582,7 @@ final class RuntimeAdmissionSession: Sendable {
         }
         guard let allowed = decision.execute, binding?.phase == .active else {
             if decision.execute != nil {
-                let inactive = inactiveDecision(binding: binding, event: decision.event)
+                let inactive = rejectedDecision(binding: binding, event: decision.event, reason: .inactiveSession)
                 configuration.evidence.record(inactive.event)
                 return inactive
             }
@@ -1318,20 +1262,21 @@ final class RuntimeAdmissionSession: Sendable {
         state.withLock { $0.httpToken = nil }
     }
 
-    private func inactiveDecision(
+    private func rejectedDecision(
         binding: RuntimeChannelBinding?,
-        event: RuntimeAdmissionEvent
+        event: RuntimeAdmissionEvent,
+        reason: RuntimeAdmissionRejection
     ) -> RuntimeAdmissionDecision {
         RuntimeAdmissionDecision(
             binding: binding,
-            outcome: .answer(.rejected(.inactiveSession)),
+            outcome: .answer(.rejected(reason)),
             event: RuntimeAdmissionEvent(
                 session: event.session,
                 requestID: event.requestID,
                 fingerprint: event.fingerprint,
                 authorization: .rejected,
                 executionAttempted: false,
-                result: .rejected(.inactiveSession),
+                result: .rejected(reason),
                 workspace: event.workspace,
                 agentInstance: event.agentInstance,
                 agentDefinition: event.agentDefinition

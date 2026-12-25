@@ -132,6 +132,14 @@ struct GlanceStateTests {
         state.apply(reply([]), now: now, calendar: calendar)
         state.replaceProposals([ProposalID(rawValue: "p-4")!])
         #expect(state.glyph(at: now) == .needsYou)
+        // Counted the moment it is known, and once.
+        #expect(state.waitingCount == 1)
+        #expect(GlanceStatusSentence.make(state, now: now, calendar: calendar).hasPrefix("rv needs you · 1 request"))
+        state.proposalAsks = GlanceProposalAsk.asks(from: [
+            UIProposalSummaryDTO(
+                id: ProposalID(rawValue: "p-4")!, from: "claude", title: "x", status: .waiting, expiresWall: now),
+        ])
+        #expect(state.waitingCount == 1)
         state.markDown("gone", at: now)
         #expect(state.proposals.isEmpty)
     }

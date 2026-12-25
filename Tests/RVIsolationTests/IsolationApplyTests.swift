@@ -1268,50 +1268,6 @@ private func expectProfileNotApplicable(
     }
 }
 
-private func recordUnexpectedApplyError(
-    _ error: IsolationApplyError,
-    expected: String,
-    sourceLocation: SourceLocation = #_sourceLocation
-) {
-    switch error {
-    case .backendUnavailable:
-        Issue.record("expected \(expected), got backendUnavailable", sourceLocation: sourceLocation)
-    case .backendMismatch:
-        Issue.record("expected \(expected), got backendMismatch", sourceLocation: sourceLocation)
-    case .workspaceMustBeAbsolute:
-        Issue.record("expected \(expected), got workspaceMustBeAbsolute", sourceLocation: sourceLocation)
-    case .workspaceDoesNotExist:
-        Issue.record("expected \(expected), got workspaceDoesNotExist", sourceLocation: sourceLocation)
-    case .workspacePathUnresolvable:
-        Issue.record(
-            "expected \(expected), got workspacePathUnresolvable",
-            sourceLocation: sourceLocation
-        )
-    case .workspacePathUnsafe:
-        Issue.record("expected \(expected), got workspacePathUnsafe", sourceLocation: sourceLocation)
-    case .workspaceContainsInodeAlias:
-        Issue.record("expected \(expected), got workspaceContainsInodeAlias", sourceLocation: sourceLocation)
-    case .workspaceInodeBoundaryFailed:
-        Issue.record("expected \(expected), got workspaceInodeBoundaryFailed", sourceLocation: sourceLocation)
-    case .containedGuaranteesUnsupported:
-        Issue.record(
-            "expected \(expected), got containedGuaranteesUnsupported",
-            sourceLocation: sourceLocation
-        )
-    case .profileNotApplicable:
-        Issue.record("expected \(expected), got profileNotApplicable", sourceLocation: sourceLocation)
-    case .processSpawnFailed:
-        Issue.record("expected \(expected), got processSpawnFailed", sourceLocation: sourceLocation)
-    case .commandContainsNUL:
-        Issue.record("unexpected NUL command rejection")
-    case .commandExecutableMustBeAbsolute, .sessionRecordFailed, .seatbeltNotEstablished, .lifetimeBoundaryFailed, .cancelled, .workspaceUnresolved, .resourceStagingFailed:
-        Issue.record(
-            "expected \(expected), got commandExecutableMustBeAbsolute",
-            sourceLocation: sourceLocation
-        )
-    }
-}
-
 private struct ProbeFixture {
     let containedInside: Result<IsolatedRunResult, IsolationApplyError>
     let containedOutside: Result<IsolatedRunResult, IsolationApplyError>

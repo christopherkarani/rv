@@ -14,17 +14,25 @@ public struct GitHubRepository: Hashable, Sendable, CustomStringConvertible {
     }
 
     /// From a remote URL: `https://github.com/o/r(.git)`, `ssh://git@github.com/o/r`
-    /// or `git@github.com:o/r.git`. Nil for any other host.
+    /// or `git@github.com:o/r.git`, with the scheme's own port or none.
+    /// Nil for any other host.
     public init?(remoteURL: String) {
         var rest = Substring(remoteURL)
-        for prefix in ["https://", "http://", "ssh://", "git://"] where rest.hasPrefix(prefix) {
+        var port = ""
+        for (prefix, usual) in [("https://", ":443/"), ("http://", ":80/"), ("ssh://", ":22/"), ("git://", ":9418/")]
+        where rest.hasPrefix(prefix) {
             rest = rest.dropFirst(prefix.count)
+            port = usual
+            break
         }
         if let at = rest.firstIndex(of: "@"), rest[..<at].contains("/") == false { rest = rest[rest.index(after: at)...] }
         guard let separator = rest.firstIndex(where: { $0 == "/" || $0 == ":" }),
             rest[..<separator].lowercased() == "github.com"
         else { return nil }
-        let parts = rest[rest.index(after: separator)...].split(separator: "/", omittingEmptySubsequences: false)
+        // Only a URL has a port: in `git@github.com:22/r` it is the owner.
+        let hasPort = port.isEmpty == false && rest[separator...].hasPrefix(port)
+        let path = hasPort ? rest[separator...].dropFirst(port.count) : rest[rest.index(after: separator)...]
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         let trimmed = parts.last == "" ? Array(parts.dropLast()) : parts
         guard trimmed.count == 2 else { return nil }
         self.init(owner: trimmed[0], name: trimmed[1])
@@ -392,12 +400,26 @@ public enum GitHubEdgeRules {
                 ask("change to workflow file \(workflow) through the API")
             } else if scope.isProtected(short) {
                 ask("commit to \(short) through the API")
+            } else if input?["branch"]?["id"].map(\.isNull) == false {
+                ask("commit through the API to a branch named by id; rv can't tell which repo that is")
+            } else if let repository = Self.repository(of: input?["branch"]) {
+                if scope.isForeign(repository) {
+                    ask("commit to \(short) in \(repository), which is not this project's remote")
+                } else {
+                    verdicts.append(.pass(log: "graphql createCommitOnBranch \(short)"))
+                }
             } else {
-                verdicts.append(.pass(log: "graphql createCommitOnBranch \(short)"))
+                ask("commit to \(short) through the API in a repo rv could not read")
             }
         default:
             verdicts.append(.pass(log: "graphql \(field)"))
         }
+    }
+
+    /// The `repositoryNameWithOwner` (`owner/name`) of a commit's branch.
+    static func repository(of branch: JSONValue?) -> GitHubRepository? {
+        let parts = branch?["repositoryNameWithOwner"]?.string?.split(separator: "/", omittingEmptySubsequences: false) ?? []
+        return parts.count == 2 ? GitHubRepository(owner: parts[0], name: parts[1]) : nil
     }
 }
 

@@ -25,7 +25,7 @@ struct StrictHookJSONTests {
             #"{"tool_name":"Foo","tool_name":"Bash"}"#,
             #"[1,{"x":[{"k":1,"k":1}]}]"#,
             // Escapes decode before comparison.
-            #"{"command":"ls","command":"rm -rf /"}"#,
+            #"{"command":"ls","\u0063ommand":"rm -rf /"}"#,
             #"{"a\/b":1,"a/b":2}"#,
             // Canonically equivalent spellings count as one key.
             "{\"caf\u{00E9}\":1,\"cafe\u{0301}\":2}",

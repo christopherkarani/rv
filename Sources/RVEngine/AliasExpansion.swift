@@ -435,35 +435,13 @@ private func isNamedEditorOrPager(_ key: String, value: String) -> Bool {
 }
 
 /// `git config [scope] alias.NAME BODY` (also `set`, `--add`,
-/// `--replace-all`). Reads, unsets, and lists define nothing.
+/// `--replace-all`). Reads, unsets, and lists define nothing. An option rv
+/// does not know may hide which word is the key.
 private func gitConfigAliasDefinition(_ args: [String]) -> GitConfigAliasDefinition {
-    let readOnlyFlags: Set<String> = [
-        "--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool",
-        "--unset", "--unset-all", "-l", "--list", "--rename-section", "--remove-section",
-        "-e", "--edit",
-    ]
-    let valueFlags: Set<String> = ["-f", "--file", "--blob", "--type", "--default", "--comment", "--value"]
-    var positionals: [String] = []
-    var index = 0
-    while index < args.count {
-        let arg = args[index]
-        if readOnlyFlags.contains(arg) { return .notADefinition }
-        if valueFlags.contains(arg) {
-            index += 2
-            continue
-        }
-        if arg.hasPrefix("-") == false || arg == "-" {
-            positionals.append(arg)
-        }
-        index += 1
-    }
-    if let verb = positionals.first?.lowercased() {
-        if ["get", "unset", "list", "rename-section", "remove-section", "edit"].contains(verb) {
-            return .notADefinition
-        }
-        if verb == "set" { positionals.removeFirst() }
-    }
-    guard positionals.count >= 2 else { return .notADefinition }
+    let call = GitConfigCall(args)
+    let positionals = call.operands
+    guard call.mode == .set, positionals.count >= 2 else { return .notADefinition }
+    if call.unknownOption { return .dynamic }
     let key = positionals[0]
     if isDynamicWord(key), positionals[1].isEmpty == false { return .dynamic }
     if isProgramOrIncludeConfigKey(key), isInertProgramSetting(key, value: positionals[1]) == false {

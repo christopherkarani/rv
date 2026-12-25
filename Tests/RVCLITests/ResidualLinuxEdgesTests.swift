@@ -503,7 +503,7 @@ struct ResidualLinuxEdgesTests {
         }
     }
 
-    @Test func uninstall_claudeAdapterSymlinkAndWriteFail() throws {
+    @Test func uninstall_claudeAdapterSymlink() throws {
         try withTempHome { home, layout, launchctl in
             try FileManager.default.createDirectory(
                 atPath: layout.claudeDirectory,
@@ -520,14 +520,25 @@ struct ResidualLinuxEdgesTests {
             let outcome = SetupRun.uninstall(setupEnv)
             #expect(outcome.exitCode == 0)
         }
+    }
 
+    /// Settings with the person's own keys are rewritten; rv-only ones are
+    /// deleted. Neither can happen in a read-only folder, and both must say so.
+    @Test(
+        .enabled(if: getuid() != 0, "root writes in a read-only directory"),
+        arguments: [nil, #"{"model":"opus"}"#])
+    func uninstall_claudeReadOnlyDirectoryFails(ownSettings: String?) throws {
         try withTempHome { home, layout, launchctl in
             try FileManager.default.createDirectory(
                 atPath: layout.claudeDirectory,
                 withIntermediateDirectories: true
             )
+            if let ownSettings {
+                try Data(ownSettings.utf8).write(to: URL(fileURLWithPath: layout.claudeSettings))
+            }
             let setupEnv = env(home: home, launchctl: launchctl, touchLaunchd: false)
             #expect(SetupRun.setup(setupEnv).exitCode == 0)
+            let wired = FileManager.default.contents(atPath: layout.claudeSettings)
             try FileManager.default.setAttributes(
                 [.posixPermissions: 0o555],
                 ofItemAtPath: layout.claudeDirectory
@@ -539,7 +550,9 @@ struct ResidualLinuxEdgesTests {
                 )
             }
             let outcome = SetupRun.uninstall(setupEnv)
-            #expect(outcome.stderr.contains("unable to write claude hook") || outcome.exitCode == 0)
+            #expect(outcome.exitCode != 0)
+            #expect(outcome.stderr.contains("claude hook"), "\(outcome.stderr)")
+            #expect(FileManager.default.contents(atPath: layout.claudeSettings) == wired)
         }
     }
 
@@ -743,16 +756,20 @@ struct ResidualLinuxEdgesTests {
         }
     }
 
-    @Test func policyDraft_saveForbiddenHardStop() async throws {
+    @Test func policyDraft_saveWithoutOwnerIsRefused() async throws {
         let home = try isolatedHome()
-        try await withCLIProcess(home: home) {
-            await #expect(throws: ExitCode(1)) {
+        let output = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: output) {
+            await #expect(throws: ExitCode(OwnerConfirmation.refusalExitCode)) {
                 try await PolicyDraftCommand.parse([
                     "--english", "always allow force-push to main",
                     "--save",
                 ]).run()
             }
         }
+        // The refusal alone, with no second "Failed." under it.
+        #expect(output.stderr.contains("owner authentication"), "\(output.stderr)")
+        #expect(output.stderr.lowercased().contains("failed") == false, "\(output.stderr)")
     }
 
     @Test func leftoverLinuxEdges_healthMergeAndWrites() throws {

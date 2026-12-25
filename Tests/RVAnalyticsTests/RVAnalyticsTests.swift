@@ -392,6 +392,50 @@ struct AnalyticsCoordinatorTests {
         #expect(FileManager.default.fileExists(atPath: paths.hostsFile.path) == false)
     }
 
+    @Test func callsDuringTheSendNeitherSendAgainNorLoseTheirCounts() async throws {
+        let sink = SlowAnalyticsSink()
+        let coordinator = AnalyticsCoordinator(
+            paths: AnalyticsPaths(configDirectory: try temporaryConfigRoot()),
+            preferences: .enabledByDefault,
+            identity: AnalyticsIdentity(distinctID: "user-1"),
+            sink: sink,
+            productVersion: "1.0.0",
+            platform: PlatformSnapshot(osVersion: "26.0.0", osBuild: "25A354")
+        )
+        await coordinator.recordDecision(.allow)
+        await sink.whileSending {
+            await coordinator.recordDecision(.allow)
+            await coordinator.recordDecision(.deny)
+            await coordinator.flushDailyIfNeeded(now: day(2026, 8, 20))
+        }
+        await coordinator.flushDailyIfNeeded(now: day(2026, 8, 20))
+        await coordinator.flushDailyIfNeeded(now: day(2026, 8, 21))
+        let events = await sink.events
+        #expect(events.map { $0.properties["allow_count"] } == [.int(1), .int(1)])
+        #expect(events.map { $0.properties["deny_count"] } == [.int(0), .int(1)])
+    }
+
+    @Test func turningReportsOffStopsThemWithoutARestart() async throws {
+        let paths = AnalyticsPaths(configDirectory: try temporaryConfigRoot())
+        let sink = RecordingAnalyticsSink()
+        let coordinator = AnalyticsCoordinator(
+            paths: paths,
+            preferences: .enabledByDefault,
+            identity: AnalyticsIdentity(distinctID: "user-1"),
+            sink: sink,
+            productVersion: "1.0.0",
+            platform: PlatformSnapshot(osVersion: "26.0.0", osBuild: "25A354"),
+            persistDelay: .zero
+        )
+        await coordinator.recordDecision(.allow)
+        let counted = try Data(contentsOf: paths.countersFile)
+        try Data(#"{"analytics":{"enabled":false}}"#.utf8).write(to: paths.configFile)
+        await coordinator.recordDecision(.allow)
+        await coordinator.flushDailyIfNeeded(now: day(2026, 8, 20))
+        #expect(await sink.events.isEmpty)
+        #expect(try Data(contentsOf: paths.countersFile) == counted)
+    }
+
     @Test func alreadySentInstallOnlyNotesHosts() async throws {
         let root = try temporaryConfigRoot()
         let paths = AnalyticsPaths(configDirectory: root)

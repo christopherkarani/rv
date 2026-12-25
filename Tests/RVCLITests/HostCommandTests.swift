@@ -774,6 +774,20 @@ struct HostCommandTests {
         HostModeStore(configDirectory: home.appendingPathComponent(".config/rv", isDirectory: true))
     }
 
+    /// The mode is saved before the agent's block is taken out: a failure
+    /// there must not read "the mode is unchanged".
+    @Test func aBlockThatCouldNotBeEndedSaysTheModeIsSaved() {
+        struct Unwritable: Error {}
+        let window = GuardWindow(from: Date(timeIntervalSince1970: 0), until: Date(timeIntervalSince1970: 3600))
+        let text = HostModeRun.blockLeft(
+            host: .claude, mode: .observe, ends: window, error: Unwritable(), timeZone: TimeZone(identifier: "UTC")!)
+        #expect(text.contains("Claude is now observe, but the agent's block of it could not be ended"))
+        #expect(text.contains("ends on its own at 01:00"))
+        let record = HostModeRun.blockLeft(host: .claude, mode: .block, ends: nil, error: Unwritable())
+        #expect(record.contains("Claude is now block"))
+        #expect(record.contains("unchanged") == false)
+    }
+
     private func withTempHomeAsync(
         _ body: (URL, OwnedPaths, SetupEnvironment) async throws -> Void
     ) async throws {

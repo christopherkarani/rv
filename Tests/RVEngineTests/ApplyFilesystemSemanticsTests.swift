@@ -207,56 +207,43 @@ struct ApplyFilesystemSemanticsTests {
         #expect(deny.ruleID == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
     }
 
-    @Test(.disabled("FORK-SEMANTICS FOLLOW-UP: verified allow; needs fork-aware cwd threading")) func forkPipeCwd_isDeniedByBoundary() throws {
-        // FORK-SEMANTICS FOLLOW-UP (verified allow on 2026-10-07): `cd`
-        // in a pipeline forks, so the runtime stays in /tmp while the
-        // tracker models /repo. Correct verdict is deny; observed allow.
-        let command = "cd /tmp && cd /repo | touch evil"
-        let pack = try runFilesystemPack(command)
+    private func denyingRule(_ command: String) throws -> RuleID? {
         let composed = applyFilesystemSemantics(
-            pack: pack,
+            pack: try runFilesystemPack(command),
             command: ShellCommand(rawValue: command),
             filesystemWorld: repo
         )
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("fork-pipe chain must deny, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
+        guard case .deny(let deny) = composed.decision else { return nil }
+        return deny.ruleID
     }
 
-    @Test(.disabled("FORK-SEMANTICS FOLLOW-UP: verified allow; needs fork-aware cwd threading")) func forkBackgroundCwd_isDeniedByBoundary() throws {
-        // FORK-SEMANTICS FOLLOW-UP (verified allow on 2026-10-07):
-        // backgrounded `cd` forks; same divergence as pipes.
-        let command = "cd /tmp && cd /repo & touch evil"
-        let pack = try runFilesystemPack(command)
-        let composed = applyFilesystemSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: command),
-            filesystemWorld: repo
-        )
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("fork-background chain must deny, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
+    /// A `cd` in a shell of its own does not bring the outer one back: the
+    /// last command of each still runs in `/tmp`.
+    @Test(arguments: [
+        "cd /tmp && cd /repo | touch evil", "cd /tmp && (cd /repo) && touch evil",
+        "cd /tmp && (cd /repo && ls) && touch evil", "cd /tmp && ( cd /repo ) > /repo/log && touch evil",
+        "cd /tmp; cd /repo & touch evil", "cd /tmp && x=$(cd /repo && pwd) && touch evil",
+        "cd /tmp && echo $(cd /repo) && touch evil", "cd /tmp; ls | cd /repo | cat; touch evil",
+        "cd /tmp; ls | while read x; do cd /repo; done; touch evil", "cd /tmp; ls | { cd /repo; }; touch evil",
+        "cd /tmp; f() { cd /repo; }; touch evil", "cd /tmp; function f { cd /repo; }; touch evil",
+        "cd /tmp && bash -c 'cd /repo' && touch evil", "cd /tmp && env cd /repo && touch evil",
+        "cd /tmp && bash -c 'cd /tmp && (cd /repo) && touch evil'",
+        "cd /tmp && ((cd /repo) && touch evil)",
+    ])
+    func childShellCd_staysInItsShell(command: String) throws {
+        #expect(try denyingRule(command) == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
     }
 
-    @Test(.disabled("FORK-SEMANTICS FOLLOW-UP: verified allow; needs fork-aware cwd threading")) func forkSubshellCwd_isDeniedByBoundary() throws {
-        // FORK-SEMANTICS FOLLOW-UP (verified allow on 2026-10-07):
-        // subshell `cd` never escapes; same divergence as pipes.
-        let command = "cd /tmp && (cd /repo) && touch evil"
-        let pack = try runFilesystemPack(command)
-        let composed = applyFilesystemSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: command),
-            filesystemWorld: repo
-        )
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("fork-subshell chain must deny, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
+    /// `cd /tmp && cd /repo &` goes to the background whole, so `touch` runs
+    /// in the folder the shell started in.
+    @Test(arguments: [
+        "cd /tmp && cd /repo & touch new", "cd Sources && (cd ..) && touch new", "(cd Sources && touch new); touch new",
+        "cd Sources && ls | cat; touch new", "x=$(cd Sources && pwd); touch new", "cd Sources & touch new",
+        "for d in a b; do (cd $d && ls); done", "cd /tmp && { cd /repo; } && touch new",
+        "f() { cd Sources; }; f; touch new", "cd Sources && if true; then ls | cat; fi && touch new",
+    ])
+    func childShellCd_ordinaryCommandsRun(command: String) throws {
+        #expect(try denyingRule(command) == nil)
     }
 
     @Test func symlinkEscape_usesCanonicalScopeForPolicy() throws {
@@ -490,7 +477,7 @@ struct ApplyFilesystemSemanticsTests {
     }
 
     @Test func unknownSyntax_neverBecomesMorePermissive() throws {
-        let command = "rm --weird-flag -rf /"
+        let command = "touch --weird-flag /etc/x"
         #expect(analyzeFilesystem(ShellCommand(rawValue: command)) == .unknown)
         let packDeny = EvaluationResult(
             outcome: .deny(

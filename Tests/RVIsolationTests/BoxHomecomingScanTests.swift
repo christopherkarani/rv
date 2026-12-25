@@ -173,4 +173,22 @@ struct BoxHomecomingScanTests {
         try Fixture.put("log", at: fixture.box + "/.fseventsd/0001")
         #expect(try fixture.review().isEmpty)
     }
+
+    /// Opening a named pipe waits for a writer: a review that did would
+    /// hold the landing lock for good.
+    @Test(.timeLimit(.minutes(1))) func aNamedPipeWhereAFileIsExpectedDoesNotHangTheReview() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rv-pipe-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for folder in ["saved", "box/sub"] {
+            try FileManager.default.createDirectory(
+                at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        let pipe = root.appendingPathComponent("box/sub/.git").path
+        try #require(mkfifo(pipe, 0o600) == 0)
+        #expect(BoxFileRead.contents(pipe, limit: 1) == nil)
+        let review = try BoxHomecomingScan.review(
+            savedRoot: root.appendingPathComponent("saved").path, boxRoot: root.appendingPathComponent("box").path,
+            startedAt: Date(timeIntervalSinceNow: -60)).get()
+        #expect(review.checkouts.isEmpty)
+    }
 }

@@ -147,6 +147,14 @@ struct MacVMImageTests {
         #expect(layout.runs.path == "/state/macvm/runs")
     }
 
+    @Test("a resumed restore image download needs room only for what is missing")
+    func downloadSpace() {
+        #expect(MacVMLayout.partialDownload(of: URL(fileURLWithPath: "/c/x.ipsw")).path == "/c/x.ipsw.partial")
+        #expect(MacVMLayout.downloadSpace(total: 26 << 30, partial: 25 << 30) == 1 << 30)
+        #expect(MacVMLayout.downloadSpace(total: 26 << 30, partial: 0) == 26 << 30)
+        #expect(MacVMLayout.downloadSpace(total: 1, partial: 2) == 0)
+    }
+
     @Test("the image record round-trips and refuses unknown versions")
     func record() throws {
         let record = MacVMImageRecord(
