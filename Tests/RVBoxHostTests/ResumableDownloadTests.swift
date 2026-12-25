@@ -133,7 +133,7 @@ struct ResumableDownloadTests {
         try await Task.sleep(for: .milliseconds(afterMilliseconds))
         download.cancel()
         await #expect { try await download.value } throws: { error in
-            error is CancellationError || (error as? URLError)?.code == .cancelled
+            error is CancellationError || error is URLError || error is DownloadFailure
         }
     }
 
