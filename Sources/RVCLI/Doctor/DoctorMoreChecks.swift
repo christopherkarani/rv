@@ -88,6 +88,7 @@ struct DoctorMoreFacts: Equatable {
     var microVM: MicroVM?
     var agentImage: AgentImage?
     var logins: [ExpiredLogin] = []
+    var tokenFiles: TokenFiles?
     var path: PathOrder?
     var openCode: OpenCode?
     var judge: Judge?
@@ -109,6 +110,7 @@ enum DoctorMoreChecks {
             facts.microVM.flatMap { microVMHost($0, minimumMacOS: minimumMacOS) },
             facts.microVM.flatMap(microVMDisk),
             facts.agentImage.flatMap(agentImage),
+            facts.tokenFiles.map(tokenFiles),
         ].compactMap { $0 } + facts.logins.map(login)
     }
 

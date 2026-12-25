@@ -126,11 +126,15 @@ struct SetupEnvironment {
     /// socket sits in the config dir), for a HOME that is not the login
     /// home, and in tests.
     var runtimeSocketDirectories: [String] = []
-    /// macOS: `rv mcp connect` keeps OAuth tokens in the Keychain
+    /// The system key store `rv mcp connect` keeps OAuth tokens in
     /// (`MCPOAuthTokenStore.keychainService`, account = server name), so
     /// uninstall names them and `--purge` deletes them through
-    /// `secretKeychain`. Elsewhere they are files in the config dir.
-    var mcpOAuthInKeychain = false
+    /// `secretKeychain`. Default nil: they are files in the config dir.
+    var mcpOAuthItems: MCPOAuthItems?
+    /// Whether that key store can be asked at all. `secretKeychain` takes a
+    /// missing `secret-tool` for "rv never stored anything", and for an
+    /// OAuth item rv knows that it did. Live: true on macOS.
+    var mcpOAuthItemsReachable: () -> Bool = { true }
     /// System files `sudo rv mcp custodian install` writes. Uninstall only
     /// names the ones present. Default none; live Linux: the custodian's.
     var custodianSystemPaths: [String] = []

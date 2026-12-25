@@ -572,8 +572,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           test -d /run/systemd/system
-          Scripts/ci-apt.sh patchelf
-          sudo env "PATH=$PATH" RV_E2E_PROOFS=1 Scripts/linux-custodian-e2e.sh
+          Scripts/ci-apt.sh patchelf dbus gnome-keyring libsecret-tools
+          sudo env "PATH=$PATH" RV_E2E_PROOFS=1 RV_E2E_KEYRING=1 Scripts/linux-custodian-e2e.sh
 
       # check-no-test-owner-presence.sh must catch what it guards against: a
       # debug rvd built with RV_TEST_OWNER_PRESENCE=1, in a scratch path of

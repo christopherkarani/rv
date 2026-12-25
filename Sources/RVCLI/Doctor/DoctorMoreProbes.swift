@@ -44,6 +44,9 @@ enum DoctorMoreProbes {
                 modelInstalled: install.judgeBundleInstalled,
                 canRestart: FileManager.default.isExecutableFile(atPath: judge))
         }
+        #else
+        facts.tokenFiles = tokenFiles(
+            configDirectory: URL(fileURLWithPath: paths.configDirectory, isDirectory: true))
         #endif
         return facts
     }

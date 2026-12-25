@@ -27,10 +27,13 @@ struct UninstallLeftovers: Equatable, Sendable {
     /// `--purge` when it refused the config dir; those a delete failed for
     /// otherwise.
     var storedSecrets: [String] = []
-    /// macOS: MCP servers whose OAuth tokens `rv mcp connect` stored in the
-    /// Keychain (`MCPOAuthTokenStore.keychainService`) and that are still
-    /// there, with the same plain/`--purge` meaning as `storedSecrets`.
+    /// MCP servers whose OAuth tokens `rv mcp connect` stored in the
+    /// Keychain or the Secret Service keyring
+    /// (`MCPOAuthTokenStore.keychainService`) and that are still there, with
+    /// the same plain/`--purge` meaning as `storedSecrets`.
     var storedOAuthServers: [String] = []
+    /// Which of the two holds them.
+    var oauthItems: MCPOAuthItems?
     /// `--purge` tried the deletes, so `storedSecrets` are the failures.
     /// False when it did not try (secrets.json is behind a config dir it
     /// refused).
@@ -99,12 +102,12 @@ struct UninstallLeftovers: Equatable, Sendable {
                 lead + " rv stored in \(Self.store): "
                     + storedSecrets.map { DisplayedText.field($0) }.joined(separator: ", "))
         }
-        if storedOAuthServers.isEmpty == false {
+        if let oauthItems, storedOAuthServers.isEmpty == false {
             let count = storedOAuthServers.count == 1
                 ? "1 MCP server's OAuth tokens" : "\(storedOAuthServers.count) MCP servers' OAuth tokens"
             let lead = purged ? (secretDeletesAttempted ? "could not delete " : "did not delete ") + count : count
             lines.append(
-                lead + " rv stored in the Keychain (service \(MCPOAuthTokenStore.keychainService)): "
+                lead + " rv stored in \(oauthItems.storeName) (service \(MCPOAuthTokenStore.keychainService)): "
                     + storedOAuthServers.map { DisplayedText.field($0) }.joined(separator: ", "))
         }
         if let secretsUnreadable {
@@ -162,8 +165,8 @@ struct UninstallLeftovers: Equatable, Sendable {
         if storedSecrets.isEmpty == false || secretsUnreadable != nil {
             commands += secretRemovalCommands
         }
-        commands += storedOAuthServers.map {
-            "security delete-generic-password -s \(MCPOAuthTokenStore.keychainService) -a \(Self.shellQuoted($0))"
+        if let oauthItems {
+            commands += storedOAuthServers.map { oauthItems.removalCommand(account: Self.shellQuoted($0)) }
         }
         // No `rm -rf` through a link: a refused config dir is named, not removed.
         let paths = (configEntries.isEmpty || configRefused ? [] : [configDirectory]) + otherPaths
@@ -225,22 +228,35 @@ extension SetupRun {
         names.filter { keychain.delete(SecretKeychain.service, $0) == false }
     }
 
-    /// macOS: the servers `rv mcp connect` stored OAuth tokens for. Every
-    /// save holds the server's lock file, `mcp-oauth/.<server>.lock` in the
-    /// config dir, so those files name them.
-    static func oauthKeychainServers(configDirectory: String, files: FileOps) -> [String] {
+    /// The servers `rv mcp connect` stored OAuth tokens for, from the files
+    /// in `mcp-oauth/` that name them.
+    static func oauthServers(in items: MCPOAuthItems, configDirectory: String, files: FileOps) -> [String] {
         let directory = configDirectory + "/" + MCPOAuthTokenStore.directoryName
         guard let entries = try? files.fileManager.contentsOfDirectory(atPath: directory) else { return [] }
         return entries.compactMap { entry -> String? in
-            guard entry.hasPrefix("."), entry.hasSuffix(".lock"), entry.count > ".lock".count + 1 else { return nil }
-            return String(entry.dropFirst().dropLast(".lock".count))
+            let suffix = items.nameSuffix
+            guard entry.hasPrefix("."), entry.hasSuffix(suffix), entry.count > suffix.count + 1 else { return nil }
+            return String(entry.dropFirst().dropLast(suffix.count))
         }.sorted()
     }
 
-    /// `--purge`: deletes each server's OAuth tokens from the Keychain.
+    /// `--purge`: deletes each server's OAuth tokens from the key store.
     /// Returns the servers whose tokens may still be there.
-    static func purgeOAuthTokens(_ servers: [String], keychain: SecretKeychainWriter) -> [String] {
-        servers.filter { keychain.delete(MCPOAuthTokenStore.keychainService, $0) == false }
+    static func purgeOAuthTokens(
+        _ servers: [String], reachable: () -> Bool, keychain: SecretKeychainWriter
+    ) -> [String] {
+        guard servers.isEmpty == false, reachable() else { return servers }
+        return servers.filter { keychain.delete(MCPOAuthTokenStore.keychainService, $0) == false }
+    }
+
+    /// `--purge`: empties `mcp-oauth/` but for the files that name `servers`.
+    static func purgeOAuthDirectory(
+        configDirectory: String, keeping servers: [String], items: MCPOAuthItems, files: FileOps
+    ) {
+        let directory = configDirectory + "/" + MCPOAuthTokenStore.directoryName
+        // Never through a link: what it points at is not known to be rv's.
+        guard files.isSymbolicLink(directory) == false else { return }
+        purgeConfigDirectory(directory, keeping: Set(servers.map { "." + $0 + items.nameSuffix }), files: files)
     }
 
     /// rv's directories outside the config dir: rvd's log directory, the MCP

@@ -800,7 +800,7 @@ a hook call can reach ends in the call running
 | `secrets.json` | `~/.config/rv/` | 0600 on write; on load, refused if group/world-writable but not if readable **[C75]** |
 | Secret values rv stores | macOS Keychain `rv.secrets`; Linux Secret Service **[C69] [C70]** | keychain / keyring |
 | OAuth refresh state | `~/.config/rv/secrets-oauth/*.json`: an HMAC of the token, not the token; rotated refresh tokens go back to the keychain **[C169]** | 0600 |
-| MCP OAuth tokens (`rv mcp connect`) | macOS Keychain; Linux a 0600 file under the config directory **[C170]** | 0600 (Linux) |
+| MCP OAuth tokens (`rv mcp connect`) | macOS Keychain; Linux Secret Service, or without one a 0600 file under the config directory **[C170]** | keychain / keyring; 0600 (file) |
 | Allow-once rows | store a redacted command and the cwd **[C171]** | as JSONL stores |
 | Pending approvals | store the full proposed action **[C172]** | as JSONL stores |
 | Denial ledger `blocks.jsonl` | timestamp, host, tool, rule, category, path, observed; no argv; 200 rows or 7 days (the file may hold up to 50 more rows between rewrites; `rv blocks` reads at most 200); on unless `blocks.enabled` is false **[C173]** | as JSONL stores |
@@ -1186,7 +1186,7 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C167 | Sources/RVFileStore/OwnerOnlyFile.swift:30-32; Sources/RVFileStore/OwnerOnlyFile.swift:50-61 |
 | C168 | Sources/RVSecrets/SecretFingerprint.swift:14; Sources/RVSecrets/SecretFingerprint.swift:30-41 |
 | C169 | Sources/RVSecrets/SecretOAuth.swift:71; Sources/RVSecrets/SecretOAuth.swift:139-149; Sources/RVSecrets/SecretOAuth.swift:378-401 |
-| C170 | Sources/RVMCP/MCPOAuth.swift:736-760 |
+| C170 | Sources/RVMCP/MCPOAuthTokenStore.swift; Sources/RVMCP/MCPOAuthKeyringStore.swift (later than the commit above) |
 | C171 | Sources/RVPolicy/AllowOnceRecord.swift:64-66 |
 | C172 | Sources/RVDomain/PendingApproval.swift:275 |
 | C173 | Sources/RVHistory/DenialLedgerRecord.swift:150-151; Sources/RVHistory/DenialLedger.swift:4; Sources/RVHistory/DenialLedgerPreferences.swift:4 |
