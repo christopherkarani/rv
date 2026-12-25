@@ -493,7 +493,7 @@ struct LoginConnect: AsyncParsableCommand {
             return
         }
         if let agent = BoxAgentLogin(agentName: provider), agent.recipe.holdsLogin == false {
-            throw ValidationError(BoxClaudeLoginHost.connectRefusal)
+            throw ValidationError(BoxClaudeLoginHost.loginRefusal)
         }
         guard let known = LoginProvider.named(provider) else {
             throw ValidationError(LoginRun.unknownProvider(provider))

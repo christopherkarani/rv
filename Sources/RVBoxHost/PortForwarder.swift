@@ -171,9 +171,7 @@ package final class BoxPortForwarder: Sendable {
     private func ask(_ port: Int) {
         let yes = Self.dialog(projectName: projectName, port: port)
         if let yes {
-            var record = BoxVMRecordFile.read(layout)
-            record.recordForward(port, yes: yes)
-            BoxVMRecordFile.write(record, layout)
+            BoxVMRecordFile.update(layout) { $0.recordForward(port, yes: yes) }
         }
         let actions = state.withLock { state -> [BoxPortWatch.Action] in
             if let yes { state.grants.record(port, yes: yes) }

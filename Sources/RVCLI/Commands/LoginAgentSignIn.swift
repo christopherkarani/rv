@@ -26,7 +26,7 @@ enum LoginAgentSignIn {
     ) -> Step {
         switch recipe.signIn {
         case .insideBox:
-            return .refuse(BoxClaudeLoginHost.connectRefusal)
+            return .refuse(BoxClaudeLoginHost.loginRefusal)
         case .apiKey:
             if readStdin { return .prompt }
             if let found = LoginAcquire.agentValue(recipe, variables: variables) {

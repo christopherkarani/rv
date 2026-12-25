@@ -234,6 +234,9 @@ class Proof:
         self.environment = {name: os.environ[name] for name in keep if name in os.environ}
         self.environment["HOME"] = str(self.home)
         self.box = Box(self, 0)
+        # For the check of a box left alone, which takes five minutes.
+        self.quiet = Box(self, 1)
+        self.quiet_run = None
 
     def rv(self, *arguments, offline=False):
         command = [str(self.helper), *arguments, "--root", str(self.root)]
@@ -242,6 +245,14 @@ class Proof:
         ended = subprocess.run(
             command, env=self.environment, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
         return Ended(ended.returncode, ended.stdout, ended.stderr)
+
+
+def turns(box, verb):
+    """`rv-microvm turn`, which rv undo and rv term call."""
+    ended = subprocess.run(
+        [str(box.proof.helper), "turn", "--box-id", box.id, "--workspace", PROJECT, verb], env=box.proof.environment,
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    return Ended(ended.returncode, ended.stdout, ended.stderr)
 
 
 def no_network(command, environment):
@@ -302,6 +313,18 @@ def first_start(proof):
     expect(ended.lines(), [
         PROJECT, "rv", "600 rv", "755 rv", "KEY=stand-in", "one", "one", "odd", "tool ran", "src/a.txt",
         "/etc/hostname", "0", "0", "first"])
+
+
+@check("another project's box starts beside it, and shares nothing with it")
+def beside(proof):
+    write(proof.quiet.source / "quiet.txt", "another project\n")
+    # Left at its prompt from here on, for the check that it rests.
+    proof.quiet_run = Terminal(proof.quiet, ["/bin/bash", "--norc", "-i"], agent="claude")
+    proof.quiet_run.until("$ ")
+    proof.quiet_run.type("ls; echo mine > /tmp/mine; echo sum-$((40 + 2))\r")
+    text = proof.quiet_run.until("sum-42")
+    expect(("quiet.txt" in text, "tool.sh" in text), (True, False), text)
+    expect(proof.box.run("ls /tmp/mine quiet.txt 2>/dev/null; ls tool.sh").out, "tool.sh\n")
 
 
 @check("exit statuses, stdout and stderr come back apart")
@@ -374,6 +397,46 @@ def killed_run(proof):
     out, _ = run.communicate(timeout=30)
     expect((run.returncode != 0, out), (True, ""), "exit status %d" % run.returncode)
     proof.box.wait_ended()
+
+
+@check("a person steps away from an agent, which goes on, and comes back to it")
+def steps_away(proof):
+    first = Terminal(proof.box, ["/bin/bash", "--norc", "-i"], agent="claude")
+    first.until("$ ")
+    first.type("kept=here; echo go-$((40 + 2))\r")
+    first.until("go-42")
+    first.type("\x1dd")
+    first.until("rv-stepped-away")
+    back = Terminal(proof.box, ["/bin/bash", "--norc", "-i"], agent="claude")
+    back.type("echo still-$kept\r")
+    back.until("still-here")
+    back.type("exit 4\r")
+    expect((back.end(), first.end()), (4, 4))
+
+
+@check("rv lists an agent's turns and takes the last one back while the agent runs")
+def undo(proof):
+    run = Terminal(proof.box, ["/bin/bash", "--norc", "-i"], agent="claude")
+    run.until("$ ")
+    deadline = time.monotonic() + 30
+    # rv records how the agent found the project first, beside the agent.
+    while "idle" not in turns(proof.box, "now").out:
+        expect(time.monotonic() < deadline, True, "no first checkpoint")
+        time.sleep(0.2)
+    # What an agent's own hook runs when its turn ends.
+    run.type("echo turned > src/turned.txt; rv-box-turns checkpoint turn; echo turn-$((40 + 2))\r")
+    run.until("turn-42")
+    listed = [line.split("\t") for line in turns(proof.box, "list").lines()]
+    expect([line[1:2] + line[3:] for line in listed[:1]], [["1", "turn", "1", "src/turned.txt"]])
+    expect("undone" in turns(proof.box, "undo").lines()[-1], True)
+    run.type("ls src/turned.txt; echo after-$((40 + 2))\r")
+    run.until("after-42")
+    expect("No such file" in run.text, True, run.text[-300:])
+    run.type("exit 0\r")
+    expect(run.end(), 0)
+    proof.box.wait_ended()
+    # rv's own words for a box that does not run.
+    expect(turns(proof.box, "list").code, 69)
 
 
 # ---- the walls ----
@@ -517,6 +580,116 @@ def home_files(proof):
     expect(stage.exists(), False, "the stage is still there")
 
 
+# ---- Claude's sign-in ----
+
+
+@check("Claude's login stays on the project's own disk, and rv can have it removed")
+def sign_in(proof):
+    """With a file in the login's place: rv looks at its name, never in it."""
+    login = '"$CLAUDE_SECURESTORAGE_CONFIG_DIR/.credentials.json"'
+    disk, record = proof.box.state / "login.ext4", proof.box.state / "vm.json"
+
+    def signed_in():
+        return json.loads(record.read_text()).get("claudeSignedIn")
+
+    def sign_out():
+        asked = subprocess.run(
+            [str(proof.helper), "sign-out", "--box-id", proof.box.id], env=proof.environment,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        return asked.returncode
+
+    expect(proof.box.run("umask 077; echo stand-in > %s" % login).code, 0)
+    proof.box.wait_ended()
+    expect(signed_in(), True, "after the box ended")
+    # rv's own words for a box that does not run: it starts none.
+    expect(sign_out(), 69)
+    expect(disk.exists(), True)
+
+    run = Terminal(proof.box, ["/bin/bash", "--norc", "-i"], agent="claude")
+    run.until("$ ")
+    run.type("cat %s; echo in-$((40 + 2))\r" % login)
+    run.until("in-42")
+    expect("stand-in" in run.text, True, run.text[-300:])
+    expect(sign_out(), 0)
+    run.type("ls %s; echo out-$((40 + 2))\r" % login)
+    run.until("out-42")
+    expect("No such file" in run.text, True, run.text[-300:])
+    # As rv auth claude logout does, while the VM still has the disk.
+    disk.unlink()
+    run.type("exit 0\r")
+    expect(run.end(), 0)
+    proof.box.wait_ended()
+    expect(disk.exists(), False)
+
+    expect(proof.box.run("ls -A /rv/claude-login | grep -v lost+found; true").lines(), [])
+    proof.box.wait_ended()
+    expect((signed_in(), disk.stat().st_mode & 0o777), (False, 0o600))
+
+
+# ---- what ends by accident ----
+
+
+def cut_short(proof, word, name):
+    """Kills the box's process with `word` in its arguments while an agent works."""
+    run = subprocess.Popen(
+        proof.box.arguments(["/bin/sh", "-c", "echo %s > src/%s; sync; echo working; sleep 300" % (name, name)]),
+        env=proof.environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    expect(run.stdout.readline(), "working\n")
+    found = [
+        int(line.split()[0]) for line in processes(proof.box.id) if word in line and "rv-isolation-exec " not in line]
+    expect(len(found), 1, "%r processes" % word)
+    os.kill(found[0], signal.SIGKILL)
+    out, error = run.communicate(timeout=60)
+    expect((run.returncode != 0, out), (True, ""), "exit status %d" % run.returncode)
+    proof.box.wait_ended(seconds=10)
+    expect(processes(proof.box.id), [], "processes")
+    # Its disks were cut off in the middle, as by a power failure.
+    expect(proof.box.run("cat src/" + name).lines(), [name])
+    return error
+
+
+@check("a VM that dies ends the run with a failure, and the next start has what was written")
+def dead_vm(proof):
+    expect("could not be left" in cut_short(proof, "--config-file", "vm"), True)
+
+
+@check("a killed holder takes its VM with it, and the next start has what was written")
+def dead_holder(proof):
+    cut_short(proof, " hold ", "holder")
+
+
+@check("a box left alone rests: no processor time until a key wakes it, with the right clock")
+def rests(proof):
+    if proof.quiet_run is None:
+        beside(proof)
+    run, roster = proof.quiet_run, proof.quiet.state / "seats.json"
+    deadline = time.monotonic() + 540
+    while json.loads(roster.read_text()).get("restingSince") is None:
+        expect(time.monotonic() < deadline, True, "it did not rest")
+        time.sleep(1)
+    vm = [int(line.split()[0]) for line in processes(proof.quiet.id) if "--config-file" in line]
+
+    def used():
+        """The states of the VM's processes, and the processor time they used."""
+        fields = [Path("/proc/%d/stat" % pid).read_text().rsplit(")", 1)[1].split() for pid in vm]
+        return [field[0] for field in fields], sum(int(field[11]) + int(field[12]) for field in fields)
+
+    states, before = used()
+    # Long enough that a clock which stood still would show it below.
+    time.sleep(10)
+    expect((len(vm) > 0, set(states), used()[1] - before), (True, {"T"}, 0))
+    run.type("echo clock-$(date +%s); echo awake-$((40 + 2))\r")
+    guest = int(run.until("awake-42", seconds=20).rsplit("clock-", 1)[1].split()[0])
+    expect(abs(guest - time.time()) < 4, True, "the box's clock is %d s off" % (guest - time.time()))
+    deadline = time.monotonic() + 10
+    while json.loads(roster.read_text()).get("restingSince") is not None:
+        expect(time.monotonic() < deadline, True, "its roster still says that it rests")
+        time.sleep(0.1)
+    run.type("exit 6\r")
+    expect(run.end(), 6)
+    proof.quiet.wait_ended()
+
+
 # ---- the end ----
 
 
@@ -544,11 +717,11 @@ def ends_clean(proof):
         expect("needs_recovery" in header, False, "journal of " + name)
         expect(os.stat(disk).st_mode & 0o777, 0o600, "mode of " + name)
     expect((state / "boot").exists(), False, "the boot folder is still there")
-    expect(processes(str(proof.root)), [], "processes")
+    expect(processes(proof.box.id), [], "processes")
 
 
 def processes(word):
-    """The programs with `word` in their arguments, but for this one."""
+    """The programs with `word` in their arguments, but for this one: "<pid> <arguments>"."""
     found = []
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit() or int(entry.name) == os.getpid():
@@ -558,7 +731,7 @@ def processes(word):
         except OSError:
             continue
         if word in arguments:
-            found.append("%s %s" % (entry.name, arguments[:200]))
+            found.append("%s %s" % (entry.name, arguments))
     return found
 
 

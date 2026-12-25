@@ -45,6 +45,6 @@ struct Turn: ParsableCommand {
             report("turn takes --box-id <16-64 hex>, an absolute --workspace, an optional --seat <agent>-<n> and a verb with its words")
             throw ExitCode(MicroVMExit.usage)
         }
-        throw ExitCode(BoxTurnClient(project: workspace, id: id).run(call, seat: seat))
+        throw ExitCode(BoxHolderClient(id: id).ask(.turn(project: workspace, call: call, seat: seat)))
     }
 }

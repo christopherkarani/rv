@@ -466,7 +466,8 @@ enum BoxRun {
                     BoxClaudeLoginHost.hint(
                         agent: launch.agentName.flatMap(BoxAgentLogin.init(agentName:))
                             ?? BoxAgentLaunchStaging.agent(executable: launch.executable, arguments: launch.arguments),
-                        wall: launch.wall, configDirectory: RVPolicyPaths.configDirectory(home: rvHome))
+                        wall: launch.wall, project: launch.project,
+                        configDirectory: RVPolicyPaths.configDirectory(home: rvHome))
                 }
                 line.stop()
                 writeTerminal(BoxFrontDoorLines.readyLines(

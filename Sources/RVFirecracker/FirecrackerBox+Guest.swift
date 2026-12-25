@@ -78,8 +78,8 @@ extension FirecrackerBox {
         return copied
     }
 
-    /// The guest's clock stood still while the VM rested, and sign-ins and
-    /// TLS fail minutes behind.
+    /// The guest's clock can fall behind while the VM rests or the host
+    /// sleeps, and sign-ins and TLS fail minutes behind.
     func setClock() async {
         _ = try? await asRoot("rv-clock", ["/bin/date", "-s", "@\(Self.now)"])
     }

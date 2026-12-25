@@ -1,9 +1,9 @@
 import Foundation
 import Glibc
-import RVBoxHost
 import RVMicroVMCore
 import Synchronization
 import Testing
+@testable import RVBoxHost
 @testable import RVFirecracker
 
 /// What happens around a boot and before the first agent, against a guest
@@ -44,6 +44,8 @@ struct FirecrackerBoxTests {
         let folder: String
         let guest: FakeGuest
         let box: FirecrackerBox
+        let process: FirecrackerProcess
+        let layout: BoxProjectVMLayout
         var source: String { "\(folder)/copy" }
     }
 
@@ -52,7 +54,15 @@ struct FirecrackerBoxTests {
         _ script: Script, relayPorts: [Int] = [], publishPorts: [Int] = [], gatewayPort: Int? = nil,
         _ body: (Fixture) async throws -> Void
     ) async throws {
-        let guest = try FakeGuest { script.play($0) }
+        try await withBox(
+            try FakeGuest { script.play($0) }, relayPorts: relayPorts, publishPorts: publishPorts,
+            gatewayPort: gatewayPort, body)
+    }
+
+    private func withBox(
+        _ guest: FakeGuest, relayPorts: [Int] = [], publishPorts: [Int] = [], gatewayPort: Int? = nil,
+        _ body: (Fixture) async throws -> Void
+    ) async throws {
         let folder = guest.folder
         try FileManager.default.createDirectory(atPath: "\(folder)/copy/src", withIntermediateDirectories: true)
         try "one\n".write(toFile: "\(folder)/copy/src/a.txt", atomically: false, encoding: .utf8)
@@ -72,7 +82,7 @@ struct FirecrackerBoxTests {
         let box = FirecrackerBox(
             plan: plan, project: "/work/app", channel: guest.channel, ways: ways, process: process,
             folders: try BootFolders.make(files: "\(folder)/boot"))
-        try await body(Fixture(folder: folder, guest: guest, box: box))
+        try await body(Fixture(folder: folder, guest: guest, box: box, process: process, layout: layout))
     }
 
     private func setUp(_ fixture: Fixture, addons: [String] = [], settles: Bool = false) async throws -> [String] {
@@ -202,6 +212,103 @@ struct FirecrackerBoxTests {
         let all = lanes + [BoxWays.Port.github, BoxWays.Port.forward]
         #expect(Set(all).count == all.count)
         #expect(all.allSatisfy { $0 > BoxWays.Port.service(65_535) && $0 < BoxWays.Port.published(1) })
+    }
+
+    // MARK: Claude's sign-in
+
+    /// What `vm.json` says after a box whose check ends with `status` was
+    /// set up, starting from `before`.
+    private func signedIn(status: UInt8, before: Bool?) async throws -> Bool? {
+        var after: Bool?
+        try await withBox(Script([("rv-login", status, "")])) { fixture in
+            try FileManager.default.createDirectory(
+                atPath: fixture.layout.directory, withIntermediateDirectories: true)
+            var record = BoxVMRecord(seeded: true, image: "img")
+            record.forwardAllowed = [3000]
+            record.claudeSignedIn = before
+            BoxVMRecordFile.write(record, fixture.layout)
+            await fixture.box.recordSignIn(in: fixture.layout)
+            let kept = BoxVMRecordFile.read(fixture.layout)
+            #expect(kept.seeded && kept.image == "img" && kept.forwardAllowed == [3000])
+            after = kept.claudeSignedIn
+        }
+        return after
+    }
+
+    @Test("the box says whether Claude is signed in; a check that failed changes nothing")
+    func signIn() async throws {
+        #expect(try await signedIn(status: 0, before: nil) == true)
+        #expect(try await signedIn(status: 3, before: nil) == false)
+        #expect(try await signedIn(status: 0, before: false) == true)
+        #expect(try await signedIn(status: 3, before: true) == false)
+        #expect(try await signedIn(status: 1, before: true) == true)
+        #expect(try await signedIn(status: 127, before: nil) == nil)
+    }
+
+    @Test("the sign-in is looked up again with each reading and at the end, as root, and never before the box is set up")
+    func signInIsKeptUp() async throws {
+        let script = Script()
+        try await withBox(script) { fixture in
+            func looks() -> Int { script.commands.count { $0.contains("A rv-login") } }
+            _ = await fixture.box.usage()
+            #expect(looks() == 0)
+            await fixture.box.recordSignIn(in: fixture.layout)
+            #expect(looks() == 1)
+            _ = await fixture.box.usage()
+            #expect(looks() == 2)
+            // The VM has ended when it is asked to: `sleep` never does.
+            async let ended: Void = fixture.box.stop()
+            while looks() < 3 { try await Task.sleep(for: .milliseconds(5)) }
+            fixture.process.kill()
+            await ended
+            #expect(script.commands.filter { $0.contains("A rv-login") }.allSatisfy { $0.contains("U root") })
+        }
+    }
+
+    @Test("a box that never got ready says nothing about the sign-in")
+    func signInNeedsASetUpBox() async throws {
+        let script = Script()
+        try await withBox(script) { fixture in
+            async let ended: Void = fixture.box.stop()
+            try await Task.sleep(for: .milliseconds(100))
+            fixture.process.kill()
+            await ended
+            // The one thing it asked for is the VM's end.
+            #expect(script.commands == [["P "]])
+        }
+    }
+
+    // MARK: a VM that ends early
+
+    @Test("an export the VM's end cut short replaces nothing and leaves nothing")
+    func exportCutShort() async throws {
+        let guest = try FakeGuest { peer in
+            _ = peer.request()
+            peer.send("R")
+            peer.send("O", "half a tar")
+            // No status: the VM is gone.
+        }
+        try await withBox(guest) { fixture in
+            let layout = fixture.layout
+            try FileManager.default.createDirectory(atPath: layout.homecoming, withIntermediateDirectories: true)
+            try "earlier".write(toFile: layout.homecomingArchive, atomically: false, encoding: .utf8)
+            #expect(await fixture.box.exportProject(to: layout) == false)
+            #expect(try String(contentsOfFile: layout.homecomingArchive, encoding: .utf8) == "earlier")
+            #expect(try FileManager.default.contentsOfDirectory(atPath: layout.homecoming) == ["tree.tar"])
+        }
+    }
+
+    @Test("a VM that dies while it rests: waking it and ending it are quick, and leave no folder")
+    func deadWhileResting() async throws {
+        try await withBox(try FakeGuest { _ in }) { fixture in
+            try await fixture.box.rest()
+            fixture.process.kill()
+            _ = await fixture.process.wait()
+            try await fixture.box.wake()
+            await fixture.box.stop()
+            #expect(FileManager.default.fileExists(atPath: "\(fixture.folder)/boot") == false)
+            #expect(await fixture.box.usage() == nil)
+        }
     }
 
     // MARK: before a boot

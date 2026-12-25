@@ -22,6 +22,8 @@ on:
       - Sources/RVIsolation/BoxLandedSettle.swift
       - Sources/RVIsolation/BoxSharedSeat.swift
       - Sources/RVIsolation/BoxPortForward.swift
+      - Sources/RVIsolation/BoxRest.swift
+      - Sources/RVIsolation/BoxClaudeLogin.swift
       - Sources/RVSecrets/BoxGitHubRelay.swift
       - Sources/rv-isolation-exec/**
       - Sources/RVIsolation/landlock_confine.c

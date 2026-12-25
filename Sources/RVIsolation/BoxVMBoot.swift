@@ -107,6 +107,10 @@ package struct BoxVMRecord: Codable, Equatable, Sendable {
     /// still decodes (a record that fails to decode would seed again).
     package var forwardAllowed: [Int]?
     package var forwardRefused: [Int]?
+    /// Whether Claude had left its login on ``BoxProjectVMLayout/loginDisk``
+    /// when the box last looked: rv never opens that disk, so the box says.
+    /// Nil on a Mac, and when the box could not tell.
+    package var claudeSignedIn: Bool?
 
     package init(seeded: Bool = false, image: String? = nil, allowedPorts: [Int] = [], refusedPorts: [Int] = []) {
         self.seeded = seeded
@@ -272,49 +276,6 @@ package enum BoxVMBoot {
             home: home,
             user: user
         ))
-    }
-}
-
-// MARK: - Claude's own login
-
-/// Where Claude Code keeps its subscription login in a box. Claude signs
-/// itself in inside the box (`/login`, Anthropic's own flow) and writes
-/// its login file to this folder; rv never reads, keeps or swaps it.
-/// Anthropic's terms bar developers from collecting, storing or
-/// intermediating Claude.ai credentials, and allow an end user signing in
-/// to the unmodified Claude Code binary where a platform hosts it.
-///
-/// One folder for every box on the Mac, so a second project starts signed
-/// in. `CLAUDE_SECURESTORAGE_CONFIG_DIR` moves only Claude's login file
-/// there; its settings, history and memory stay in each box's own home.
-/// Should Claude stop reading that variable, it keeps the login in the
-/// box's home disk instead: one sign-in per project, nothing worse.
-///
-/// Firecracker has no shared folders, so on Linux it is a disk of the
-/// project's (``BoxProjectVMLayout/loginDisk``): one sign-in per project,
-/// on a disk rv never opens.
-package enum BoxClaudeLogin {
-    /// Read by Claude Code: the folder for its login file alone.
-    package static let storageVariable = "CLAUDE_SECURESTORAGE_CONFIG_DIR"
-    /// Under `/rv`, which ``BoxGuestPlan`` reserves.
-    package static let guestDirectory = "/rv/claude-login"
-    /// The file Claude writes there. rv only checks that it exists and
-    /// deletes it on sign-out, never opening it.
-    package static let fileName = ".credentials.json"
-
-    /// The owner-only host folder under the micro-VM state root.
-    package static func hostFolder(stateRoot: String) -> String {
-        var root = stateRoot
-        while root.count > 1, root.hasSuffix("/") { root.removeLast() }
-        return "\(root)/claude-login"
-    }
-
-    /// Set on every session of a box booted with the share.
-    package static var environment: [String] { ["\(storageVariable)=\(guestDirectory)"] }
-
-    /// `entries` with rv's value for ``storageVariable`` in place of any other.
-    package static func applied(to entries: [String]) -> [String] {
-        entries.filter { $0.hasPrefix(storageVariable + "=") == false } + environment
     }
 }
 

@@ -96,6 +96,43 @@ off without the mark is closed on both sides.
 On Linux nothing asks yet whether a port that a box opened may be reached from
 the host. Only a published port, or one the owner allowed before, is opened.
 
+## Rest, stepping away, undo and crashes
+
+These are the Mac's own code in `RVBoxHost`; only the machine under it differs.
+
+- **Rest.** A box nobody typed in for five minutes, and that uses under three
+  percent of a processor, is stopped with `SIGSTOP`: no processor time, its
+  memory kept. The first key wakes it with `SIGCONT`, and rv then sets its
+  clock from the host's.
+- **Stepping away.** Ctrl-] then d leaves an agent running, and the next run in
+  that project comes back to it.
+- **Undo.** The box keeps a snapshot before each turn of the agent, inside the
+  VM. `rv-microvm turn` lists them and takes the last one back.
+- **A crash.** When the VM dies, every terminal in it ends with a failure.
+  When the holder is killed, the VM goes with it. Either way the disks keep
+  what was written, and the next start repairs their journals in the VM and
+  brings home what the crash left behind.
+
+## Claude's sign-in
+
+Claude Code signs itself in inside the box and keeps its login there, as on a
+Mac. A Mac's boxes share one folder for it. Firecracker shares none, so here
+each project has a small disk of its own (`login.ext4`), and Claude asks once
+per project. rv never copies a login from one box to another.
+
+rv never opens that disk. The box itself looks whether the login file exists,
+after each start, every minute while it is awake and when it ends, and rv
+keeps the yes or no in `vm.json`. rv believes a yes only while the disk is
+there. The answer decides one line of text and whether OpenCode is told of
+Claude, so a box that lies gains nothing.
+
+`rv auth claude logout` goes through every project (`BoxClaudeSignIn`, the one
+place on the host that touches a login). A running box is first asked to
+remove the file (`rv-microvm sign-out`), then the disk is deleted, because a
+VM keeps a disk that was deleted under it. When a running box does not confirm,
+rv says so and fails. A Claude that is running keeps what it has already read
+until it ends.
+
 ## Limits on Firecracker itself
 
 Firecracker runs as the user, without root and without its jailer. A guest
@@ -186,13 +223,17 @@ must not be able to change, the archive for rv, a changed kernel file, and
 clean disks with no process or folder left behind. Stand-ins for rv's services
 check the relays: megabytes both ways, forty requests at once, a joining
 agent's lane, `gh` itself, ports into the box, and that nothing else of the
-host answers.
+host answers. Two projects run beside each other and share nothing, a person
+steps away and comes back, a turn is undone while the agent runs, the VM and
+the holder are each killed, and a quiet box rests and wakes. A file in the
+place of Claude's login is found, removed from a running box, and gone with
+its disk. Nobody has signed in to Claude for real in a box on Linux yet.
 
 Not proved:
 
 - **arm64.** The parts are pinned, and the kernel and init boot under QEMU,
   but hosted arm64 runners have no KVM. Nothing has run under Firecracker on
   arm64.
-- **An independent look at the limits and the relays.** They were tested by
-  the author, the limits with a probe that asks for what an escaped guest
-  would. Nobody else has reviewed them yet.
+- **An independent look at the limits, the relays and the sign-in.** They were
+  tested by the author, the limits with a probe that asks for what an escaped
+  guest would. Nobody else has reviewed them yet.

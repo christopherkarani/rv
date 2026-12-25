@@ -35,6 +35,10 @@ extension FirecrackerBox {
             throw SetupError(line)
         }
         if seeded == false { note("first start: copying \(options.project) into its box (once)") }
+        if FileManager.default.fileExists(atPath: layout.loginDisk) == false {
+            // What the box said was about a disk that is gone.
+            BoxVMRecordFile.update(layout) { $0.claudeSignedIn = nil }
+        }
         for disk in plan.disks { try BoxDiskFiles.make(disk.hostPath, bytes: disk.bytes) }
 
         let folders = try BootFolders.make(files: plan.bootDirectory)
@@ -67,12 +71,11 @@ extension FirecrackerBox {
                 await box.stop()
                 throw error
             }
-            if record.seeded == false || record.image != options.image {
-                var updated = record
-                updated.seeded = true
-                updated.image = options.image
-                BoxVMRecordFile.write(updated, layout)
+            BoxVMRecordFile.update(layout) {
+                $0.seeded = true
+                $0.image = options.image
             }
+            await box.recordSignIn(in: layout)
             return box
         } catch {
             folders.remove()

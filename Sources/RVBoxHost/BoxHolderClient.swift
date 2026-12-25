@@ -6,28 +6,24 @@ import Glibc
 import Foundation
 import RVMicroVMCore
 
-/// Asks a project's running holder to run one ``BoxTurnCall`` in the guest
-/// and prints its answer (`rv-microvm turn`, which `rv undo` calls). Never
-/// starts a holder.
-package struct BoxTurnClient {
-    let project: String
+/// Asks a project's running holder for one thing in its guest and prints
+/// the answer: a ``BoxTurnCall`` (`rv-microvm turn`, which `rv undo` calls)
+/// or Claude's sign-out (`rv-microvm sign-out`). Never starts a holder.
+package struct BoxHolderClient {
     let id: BoxProjectID
 
-    package init(project: String, id: BoxProjectID) {
-        self.project = project
-        self.id = id
-    }
+    package init(id: BoxProjectID) { self.id = id }
 
     /// The guest's status; ``BoxTurnVerb/notRunningStatus`` with no holder,
     /// 125 when the holder refused.
-    package func run(_ call: BoxTurnCall, seat: String?) -> Int32 {
+    package func ask(_ request: BoxAttachRequest) -> Int32 {
         let uid = getuid()
         guard BoxHolderMain.ownPrivateDirectory(BoxHolderPaths.directory(uid: uid)),
             let fd = connectUnix(path: BoxHolderPaths.socket(uid: uid, project: id))
         else { return BoxTurnVerb.notRunningStatus }
         defer { close(fd) }
         SocketBridge.suppressSigpipe(fd)
-        guard let body = try? JSONEncoder().encode(BoxAttachRequest.turn(project: project, call: call, seat: seat)),
+        guard let body = try? JSONEncoder().encode(request),
             writeAll(fd, BoxAttachFrame.request(Array(body)).encoded)
         else {
             report("the box holder closed the connection")

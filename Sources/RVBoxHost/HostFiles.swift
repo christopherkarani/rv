@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVMicroVMCore
+import Synchronization
 
 package struct SetupError: Error, CustomStringConvertible {
     package let description: String
@@ -86,4 +87,18 @@ package enum BoxVMRecordFile {
         guard let data = try? JSONEncoder().encode(record) else { return }
         try? writeAtomically(String(decoding: data, as: UTF8.self), to: layout.stateFile)
     }
+
+    /// Changes the record as it is now. One at a time in this process, the
+    /// project's one holder: an answer about a port and what the box says
+    /// about a sign-in must not undo each other.
+    package static func update(_ layout: BoxProjectVMLayout, _ change: (inout BoxVMRecord) -> Void) {
+        changing.withLock { _ in
+            let before = read(layout)
+            var record = before
+            change(&record)
+            if record != before { write(record, layout) }
+        }
+    }
+
+    private static let changing = Mutex(())
 }
