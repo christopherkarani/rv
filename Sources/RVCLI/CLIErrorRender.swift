@@ -69,9 +69,24 @@ public enum CLIErrorRender {
         }
         let full = RV.fullMessage(for: error)
         guard full.isEmpty == false else { return nil }
-        let what = RV.message(for: error)
-        let help = helpCommand(arguments)
-        return ink.error(sentence(what.isEmpty ? firstLine(full) : what), label: "How to use it:", commands: [help])
+        let short = RV.message(for: error)
+        let what = sentence(short.isEmpty ? firstLine(full) : short)
+        let label = "How to use it:", help = helpCommand(arguments)
+        let more = laterLines(of: error)
+        guard more.isEmpty == false else { return ink.error(what, label: label, commands: [help]) }
+        return Screen(
+            [.error(what), .gap] + more.map { .note($0) }
+                + [.gap, .note(label), .raw("    " + ink.command(help))]
+        ).render(ink)
+    }
+
+    /// What a command said after its first line, for example where a
+    /// refused close keeps the work and how to get it back. Only a
+    /// command's own message has such lines; the parser's are its usage
+    /// block. Printed as written: a stop after a path would break a paste.
+    static func laterLines(of error: Error) -> [String] {
+        guard let own = error as? ValidationError else { return [] }
+        return own.message.split(separator: "\n", omittingEmptySubsequences: true).dropFirst().map(String.init)
     }
 
     /// `{"status":"error","reason":"usage","message":"…","next":{…},"exit":64}`
@@ -93,7 +108,8 @@ public enum CLIErrorRender {
             commands = [helpCommand(arguments)]
             reason = code == ExitStatus.usage.rawValue ? "usage" : "failed"
         }
-        return agentLine(reason: reason, message: what, next: commands.first, code: code)
+        return agentLine(
+            reason: reason, message: what, why: laterLines(of: error), next: commands.first, code: code)
     }
 
     /// The one JSON line every error under an agent is. `next` is a command

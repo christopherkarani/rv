@@ -71,6 +71,32 @@ struct BoxHolderSpareTests {
         #expect(spared == [501])
     }
 
+    /// On Linux the VM is the holder's own child: a second command in the
+    /// box lost it when the first one ended.
+    @Test func whatTheHolderStartedStaysWithIt() throws {
+        let (directory, helper, other) = try files()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func child(_ pid: pid_t, of parent: pid_t) -> Table.Entry {
+            var entry = entry(pid, session: pid, running: other)
+            entry.identity.parent = UInt32(parent)
+            return entry
+        }
+        let table = Table([
+            500: entry(500, session: 500, running: helper),
+            501: child(501, of: 1),
+            510: child(510, of: 501),  // the VM's keeper
+            511: child(511, of: 510),  // the VM
+            520: child(520, of: 500),  // something else the run left
+            521: child(521, of: 520),
+            530: child(530, of: 531), 531: child(531, of: 530),
+        ])
+        table.entries[501]?.running = .path(helper)
+        let recorded: Set<pid_t> = [500, 501, 510, 511, 520, 521, 530, 599]
+        #expect(BoxHolderSpare.holdersAndTheirs(among: recorded, root: 500, helper: helper, in: table) == [501, 510, 511])
+        table.entries[501]?.running = .path(other)
+        #expect(BoxHolderSpare.holdersAndTheirs(among: recorded, root: 500, helper: helper, in: table) == [])
+    }
+
     @Test func aPidReusedDuringTheCheckIsNotSpared() throws {
         let (directory, helper, _) = try files()
         defer { try? FileManager.default.removeItem(at: directory) }

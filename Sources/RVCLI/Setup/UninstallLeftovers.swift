@@ -40,6 +40,9 @@ struct UninstallLeftovers: Equatable, Sendable {
     /// rv paths uninstall would not enter, each with why
     /// (`SetupRun.purgeRefusal`). Left out of the `rm -rf` line.
     var refusedPaths: [RefusedPath] = []
+    /// `--purge`: copies of a project with a box's work in them, which it
+    /// leaves for their owner.
+    var keptWork: [ProjectCopyLeft] = []
     /// System files `sudo rv mcp custodian install` wrote. Never removed
     /// here: `sudo rv mcp custodian uninstall` owns them.
     var custodianSystemPaths: [String] = []
@@ -71,6 +74,10 @@ struct UninstallLeftovers: Equatable, Sendable {
             lines.append(
                 DisplayedText.field(configDirectory) + ": "
                     + configEntries.map { DisplayedText.field($0) }.joined(separator: ", "))
+        }
+        lines += keptWork.map { copy in
+            let project = copy.project.map { DisplayedText.field($0) } ?? "its project"
+            return "\(DisplayedText.field(copy.path)): not deleted, a box's work that may not be in \(project)"
         }
         lines += otherPaths.map { DisplayedText.field($0) }
         // A plain uninstall never enters these: it keeps them like the rest,
@@ -119,7 +126,8 @@ struct UninstallLeftovers: Equatable, Sendable {
             text += kept.map { "  \($0)\n" }.joined()
             let commands = removalCommands
             if purged {
-                text += commands.isEmpty ? "" : "> Remove the rest by hand:\n"
+                let look = keptWork.isEmpty ? "" : ", once you have what you want from the box's work"
+                text += commands.isEmpty ? "" : "> Remove the rest by hand\(look):\n"
             } else if commands.isEmpty == false {
                 // --purge refuses what is kept for a symlink and cannot find
                 // values while secrets.json is unreadable: do not promise it.

@@ -607,7 +607,7 @@ struct BoxPlanTests {
         #expect(WorkspaceCommandRun.ensureFailureText(.timedOut, hostTrustReason: nil) == timedOutText)
         #endif
         #expect(BoxPlan.hostRefusal(trustText).text
-            == "✕ Boxes can't open on this Mac: the box helper's trust pin doesn't match this rv.\n  > see the fix (it needs an administrator): rv doctor\n")
+            == "✕ Boxes can't open on \(SetupScreenWords.machine): the box helper's trust pin doesn't match this rv.\n  > see the fix (it needs an administrator): rv doctor\n")
         #expect(BoxPlan.hostRefusal(WorkspaceCommandRun.hostNotReachableText).text
             == "✕ The box helper started but rv can't reach it.\n  > check on it: rv workspace status\n")
         #expect(BoxPlan.hostRefusal(timedOutText).text

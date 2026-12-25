@@ -25,9 +25,7 @@ enum BoxTidyRun {
     /// (`BoxTidy.confirm`), and attachment is checked once more right
     /// before each rename and before each trash entry is emptied.
     static func run(yes: Bool) throws {
-        #if !os(macOS)
-        try BoxRun.refuse(BoxPlan.linuxHostRefusal)
-        #else
+        try BoxRun.require(.landing)
         guard let home = BoxRun.passwdHome() else { try BoxRun.refuse(BoxPlan.noHome) }
         let shownHome = BoxRun.canonical(home.rawValue)
         let trash = BoxTrash(configDirectory: RVPolicyPaths.configDirectory(home: home))
@@ -62,7 +60,6 @@ enum BoxTidyRun {
             confirmed, trash: trash, now: now,
             attachedNow: WorkspaceHosts.attachedImageNames, detach: detach)
         write(BoxTidyRender.done(outcome, asked: asked.moves.count + asked.expired.count))
-        #endif
     }
 
     #if os(macOS)
@@ -84,6 +81,9 @@ enum BoxTidyRun {
         }
         return process.terminationStatus == 0
     }
+    #else
+    /// Linux attaches no disk images, so tidy asks for none.
+    private static func detach(_: String) -> Bool { false }
     #endif
 
     private static let stdoutPalette = BoxInk.palette(

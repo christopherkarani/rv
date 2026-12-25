@@ -89,6 +89,7 @@ struct BoxCloseTests {
         let ink = Ink(colorOffPalette)
         #expect(BoxCloseRender.doneDetail(.landed(files: 3, stopped: ["pi"], memoryMiB: 2048)) == "pi stopped · 3 files landed")
         #expect(BoxCloseRender.doneDetail(.landed(files: 0, stopped: [], memoryMiB: nil)) == "nothing changed")
+        #expect(BoxCloseRender.doneDetail(.landed(files: 0, stopped: [], memoryMiB: nil, kept: ["/k"])) == "its work did not land")
         #expect(BoxCloseRender.doneDetail(.cleared) == "cleared")
         #expect(BoxCloseRender.summary([
             ("~/qa-pi-4", .landed(files: 3, stopped: ["pi"], memoryMiB: 2048)),
@@ -100,6 +101,13 @@ struct BoxCloseTests {
 
             """)
         #expect(BoxCloseRender.summary([("~/x", .failed("rv doctor"))], keptRunning: [], ink: ink) == "✕ ~/x  rv doctor\n")
+        #expect(BoxCloseRender.summary(
+            [("~/x", .landed(files: 0, stopped: [], memoryMiB: nil, kept: ["/Users/chris/.config/rv/boxes/ab/kept-1"]))],
+            keptRunning: [], home: "/Users/chris", ink: ink) == """
+            ✓ 1 box closed · 0 files landed
+            ◐ ~/x  was cut off, so its work is kept in ~/.config/rv/boxes/ab/kept-1
+
+            """)
     }
 
     @Test("a VM left on after its box ended gets a row, its memory, and a tick (Mac, 19 Dec: rv_test's hold)")

@@ -19,7 +19,7 @@ import Testing
 /// machine; the supervisor owns the lock discipline and the threads.
 @Suite("Workspace lifecycle", .serialized)
 struct WorkspaceLifecycleTests {
-    @Test(.opensAWorkspace) func openReachesActiveAndClosePublishesOnce() throws {
+    @Test func openReachesActiveAndClosePublishesOnce() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let opened = try openLifecycleWorkspace(tree)
@@ -31,7 +31,7 @@ struct WorkspaceLifecycleTests {
         #expect(closedRecordCount(in: opened.lifeLog) == 1)
     }
 
-    @Test(.opensAWorkspace) func concurrentClosesElectOneLeader() throws {
+    @Test(.runsInSeatbelt) func concurrentClosesElectOneLeader() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let opened = try openLifecycleWorkspace(tree)
@@ -64,7 +64,7 @@ struct WorkspaceLifecycleTests {
         #expect(closedRecordCount(in: opened.lifeLog) == 1)
     }
 
-    @Test(.opensAWorkspace) func closeAfterCloseReplaysWithoutNewWork() throws {
+    @Test func closeAfterCloseReplaysWithoutNewWork() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let opened = try openLifecycleWorkspace(tree)
@@ -77,7 +77,7 @@ struct WorkspaceLifecycleTests {
         #expect(closedRecordCount(in: opened.lifeLog) == 1)
     }
 
-    @Test(.opensAWorkspace) func abandonedCloseAnswersAlreadyClosed() throws {
+    @Test func abandonedCloseAnswersAlreadyClosed() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let opened = try openLifecycleWorkspace(tree)
@@ -119,7 +119,7 @@ struct WorkspaceLifecycleTests {
         #expect(workspacePublishRejectedDetail(image) == (image: image, reason: ""))
     }
 
-    @Test(.opensAWorkspace) func closeTerminalFailureReplaysWithoutNewWork() throws {
+    @Test func closeTerminalFailureReplaysWithoutNewWork() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let lifeLog = tree.rootURL.appendingPathComponent("workspace-\(UUID().uuidString).jsonl")
@@ -152,7 +152,7 @@ struct WorkspaceLifecycleTests {
         #expect(closedRecordCount(in: lifeLog) == 0)
     }
 
-    @Test(.opensAWorkspace) func discardClosePublishesNothing() throws {
+    @Test func discardClosePublishesNothing() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let opened = try openLifecycleWorkspace(tree)
@@ -167,7 +167,7 @@ struct WorkspaceLifecycleTests {
         #expect(closedRecordCount(in: opened.lifeLog) == 1)
     }
 
-    @Test(.opensAWorkspace) func discardCloseReplaysWithoutNewWork() throws {
+    @Test func discardCloseReplaysWithoutNewWork() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let opened = try openLifecycleWorkspace(tree)
@@ -186,7 +186,7 @@ struct WorkspaceLifecycleTests {
         #expect(closedRecordCount(in: opened.lifeLog) == 1)
     }
 
-    @Test(.opensAWorkspace) func cancelUnknownRuntimeAnswersWithoutWork() throws {
+    @Test func cancelUnknownRuntimeAnswersWithoutWork() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let opened = try openLifecycleWorkspace(tree)
@@ -199,7 +199,7 @@ struct WorkspaceLifecycleTests {
         #expect(answered == unknown)
     }
 
-    @Test(.opensAWorkspace) func launchAfterCloseIsRefused() throws {
+    @Test(.runsInSeatbelt) func launchAfterCloseIsRefused() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let opened = try openLifecycleWorkspace(tree)

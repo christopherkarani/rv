@@ -62,6 +62,16 @@ struct SystemctlApplyingTests {
         try ProcessSystemctl(executableURL: five).disableNow(unit: "dev.rv.evaluate.service")
     }
 
+    /// Without systemd on the machine there is no unit to turn off, so
+    /// `rv uninstall` must not stop there.
+    @Test func processSystemctl_disableWithoutSystemctlIsDone() throws {
+        let missing = URL(fileURLWithPath: "/nonexistent/systemctl")
+        try ProcessSystemctl(executableURL: missing).disableNow(unit: "dev.rv.evaluate.service")
+        #expect(throws: CocoaError.self) {
+            try ProcessSystemctl(executableURL: missing).enableNow(unit: "dev.rv.evaluate.service")
+        }
+    }
+
     @Test func processSystemctl_disableRejectsOtherStatuses() throws {
         let tool = try fakeProcessTool(exit: 2)
         defer { try? FileManager.default.removeItem(at: tool) }

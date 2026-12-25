@@ -31,6 +31,9 @@ extension IsolationApplyError: CustomStringConvertible {
     private static func unresolvedText(_ code: String) -> String {
         if code == "liveOwner" { return "another rv process holds this project's protected workspace" }
         if code == "recoveryInProgress" { return "this project's protected workspace is still being recovered" }
+        if code == BoxVMEnding.stillStopping {
+            return "this project's last box has not stopped yet: try again in a minute"
+        }
         let why = switch WorkspaceRecoveryBlock.Reason(rawValue: code) {
         case .publicationConflict: "its last changes clash with the project"
         case .missingVolume: "its volume is gone"

@@ -1,7 +1,7 @@
 # `filter-count` sites per module (only goes down)
 # path count  (may shrink, never grow; regenerate with --rebaseline)
 RVCLI 34
-RVCLITests 15
+RVCLITests 13
 RVCorpusTests 1
 RVDomain 3
 RVEngine 8

@@ -26,6 +26,21 @@ struct WorkspaceDurableIdentity: Equatable, Sendable, Codable {
     var snapshotPath: String
     var snapshotDevice: UInt64
     var snapshotInode: UInt64
+    /// The private copy, where it is a folder (Linux): the project then
+    /// stayed where it was, so `savedPath` is the project itself and there
+    /// is no quarantine, disk or mount to name.
+    var copy: WorkspaceCopyIdentity?
+}
+
+/// A private copy's folder, as it was made. A file system may give a removed
+/// folder's inode number to the next one, so its time of birth counts too,
+/// where the file system keeps one.
+struct WorkspaceCopyIdentity: Equatable, Sendable, Codable {
+    var path: String
+    var device: UInt64
+    var inode: UInt64
+    var createdSeconds: Int64?
+    var createdNanoseconds: UInt32?
 }
 
 /// One line in the workspace lifecycle log.
@@ -64,6 +79,9 @@ struct WorkspaceLifecycleRecord: Codable, Equatable, Sendable {
     /// Why a runtime ended, when rv ended it on purpose (`timeout`).
     /// Absent for an ordinary exit and on older lines.
     var endReason: String?
+    /// The boot `processStartSeconds` counts from, where it counts from one
+    /// (Linux).
+    var processBoot: String?
 }
 
 /// Append-only workspace lifetime log. Not the denial ledger.

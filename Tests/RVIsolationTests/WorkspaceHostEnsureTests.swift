@@ -382,6 +382,7 @@ import Testing
 
     private final class Kernel {
         var alive = true
+        var boot: String?
         var startSeconds: UInt64 = 50
         var executable: String? = WorkspaceHostLaunchStopTests.host
         var signals: [Int32] = []
@@ -394,6 +395,7 @@ import Testing
 
         func seams() -> WorkspaceHostLaunchRecord.StopSeams {
             WorkspaceHostLaunchRecord.StopSeams(
+                boot: self.boot,
                 lookup: { pid in
                     if self.now >= self.unreadableAfter { return .unavailable }
                     return self.alive
@@ -431,6 +433,24 @@ import Testing
         }
         #expect(why.contains("888"))
         #expect(newer.signals.isEmpty)
+    }
+
+    /// Linux counts a start time from boot, so after a restart another
+    /// process can have the recorded pid and start time.
+    @Test func aHostFromAnotherBootIsNotRunning() {
+        var launch = Self.launch
+        launch.boot = "before"
+        let now = Kernel()
+        now.boot = "after"
+        #expect(Self.stop(now, launch) == .notRunning)
+        now.boot = nil
+        guard case .leftAlone = Self.stop(now, launch) else {
+            Issue.record("a record rv can't compare must be left alone")
+            return
+        }
+        #expect(now.signals.isEmpty)
+        now.boot = "before"
+        #expect(Self.stop(now, launch) == .stopped(777))
     }
 
     /// An older host does not name its pid in the endpoint: nothing proves

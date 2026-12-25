@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import RVDomain
 import RVIsolationCore
@@ -68,26 +73,27 @@ public struct BoxVMHold: Equatable, Sendable {
     }
 }
 
-#if os(macOS)
+#if os(macOS) || os(Linux)
 extension BoxHelperProbe {
     /// This user's running micro-VM holds; nil when the process list
     /// could not be read. Read-only.
     public static func vmHolds() -> [BoxVMHold]? {
-        let table = LibprocProcessTable()
+        let table = HostProcessTable.make()
         guard let pids = table.userProcesses() else { return nil }
         return pids.compactMap { pid in
-            guard let launch = arguments(pid) else { return nil }
-            let executable = GatewayBinaryScan.executablePath(pid) ?? launch.executablePath
-            guard var hold = BoxVMHold.parse(pid: pid, executable: executable, arguments: launch.arguments) else { return nil }
+            guard case .found(let identity) = table.lookup(pid), let program = program(pid, identity: identity),
+                var hold = hold(pid, program)
+            else { return nil }
             hold.empty = BoxVMHold.seatsEmpty(root: hold.root, workspace: hold.workspace, pid: pid)
-            if case .found(let identity) = table.lookup(pid) {
-                hold.startSeconds = identity.startSeconds
-                let path = launch.executablePath.hasPrefix("/") ? launch.executablePath : executable
-                hold.olderRv = replaced(
-                    path: path, startSeconds: identity.startSeconds, startMicroseconds: identity.startMicroseconds)
-            }
+            hold.startSeconds = program.startedAt
+            hold.olderRv = isReplaced(pid, program, identity: identity)
             return hold
         }
+    }
+
+    private static func hold(_ pid: pid_t, _ program: Program) -> BoxVMHold? {
+        guard let running = program.running, let arguments = program.arguments else { return nil }
+        return BoxVMHold.parse(pid: pid, executable: running, arguments: arguments)
     }
 
     /// A run the box log never closed may be in `workspace`: an unclosed
@@ -123,11 +129,11 @@ extension BoxHelperProbe {
     /// list rv can't read, so emptiness is not required; the helper
     /// recheck still is.
     public static func stopHold(pid: Int32, workspace: String, askedPerson: Bool = false) -> Bool {
-        guard LibprocProcessTable().userProcesses()?.contains(pid) == true,
-              let launch = arguments(pid),
-              let hold = BoxVMHold.parse(
-                  pid: pid, executable: GatewayBinaryScan.executablePath(pid) ?? launch.executablePath,
-                  arguments: launch.arguments),
+        let table = HostProcessTable.make()
+        guard table.userProcesses()?.contains(pid) == true,
+              case .found(let identity) = table.lookup(pid),
+              let program = program(pid, identity: identity),
+              let hold = hold(pid, program),
               hold.workspace == workspace
         else { return kill(pid, 0) != 0 && errno == ESRCH }
         // Right before the signal: still nobody in it by its own seat list,

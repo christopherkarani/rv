@@ -407,7 +407,7 @@ struct RuntimeTerminalTests {
         #expect(size.ws_col == 120)
     }
 
-    @Test(.opensAWorkspace) func containedPTYIsAForegroundSessionAndAdmissionStaysOnFourAndFive() async throws {
+    @Test(.runsInSeatbelt) func containedPTYIsAForegroundSessionAndAdmissionStaysOnFourAndFive() async throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let probe = try compileProbe(in: tree.workspaceURL)
@@ -903,7 +903,7 @@ struct RuntimeTerminalTests {
         expectNoNewPTYs(since: before)
     }
 
-    @Test(.opensAWorkspace) func registerFaultRetiresTheStagedPrivateHome() throws {
+    @Test(.runsInSeatbelt) func registerFaultRetiresTheStagedPrivateHome() throws {
         // retireUnrecorded must remove the staged credential home, like
         // the normal watch-path teardown does.
         let opened = try PTYHost()

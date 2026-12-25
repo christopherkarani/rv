@@ -42,6 +42,7 @@ extension FirecrackerBox {
             "rv-prepare", ["/bin/sh", "-c", Self.prepareScript, "rv-prepare", Self.now] + devices,
             input: Self.one(Data(plan.planText.utf8)))
         guard prepared.status == 0 else { throw Self.failure("cannot prepare the box", prepared) }
+        if settles { try await mountProject() }
         try await unpack(source, into: Self.sourceStage)
         // Nothing but this ever runs with the plan's mounts and chowns to do.
         let setup = try await asRoot(
@@ -54,6 +55,19 @@ extension FirecrackerBox {
         // The project's own disk has it now.
         _ = try await asRoot("rv-clear", ["/bin/rm", "-rf", Self.sourceStage])
         return BoxGuestInitOutput.ownerLines(setup.output)
+    }
+
+    /// The plan's own first mount, before the settle that reads the tree on
+    /// that disk. The plan finds it there and goes on; on the Mac the runtime
+    /// mounts the disks before anything runs.
+    private func mountProject() async throws {
+        guard let disk = plan.disks.first(where: { $0.role == .project }) else { return }
+        let step = BoxGuestPlan.render([.mountDisk(device: disk.guestDevice, at: disk.guestMount)])
+        let mounted = try await asRoot(
+            "rv-project-disk",
+            ["/bin/sh", "-c", #"cat > "$2" && exec "$1" "$2""#, "rv-project-disk", BoxVMBoot.initPath, "/run/rv/box/project-disk"],
+            environment: ["RV_BOX_USER=\(plan.user)"], input: Self.one(Data(step.utf8)))
+        guard mounted.status == 0 else { throw Self.failure("cannot mount the project's disk", mounted) }
     }
 
     /// Add-ons follow the scratch disk, `vde`.

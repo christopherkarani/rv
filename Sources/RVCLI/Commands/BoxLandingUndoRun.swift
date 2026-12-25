@@ -16,8 +16,7 @@ enum BoxLandingUndoRun {
     /// The newest landing in the project `cwd` is in, newer than `since`,
     /// that undo can still take back; nil when a box is open there again.
     static func latest(cwd: String, home: HomeDirectory, newerThan since: Date?, now: Date = Date()) -> BoxLandingRecord? {
-        #if os(macOS)
-        guard let canonical = BoxRun.canonical(cwd) else { return nil }
+        guard BoxRun.isOpen(.landing), let canonical = BoxRun.canonical(cwd) else { return nil }
         let log = BoxLandingLog(configDirectory: RVPolicyPaths.configDirectory(home: home))
         guard let record = log.records().last(where: {
             ($0.project == canonical || canonical.hasPrefix($0.project + "/")) && $0.undone == false && $0.undo != nil
@@ -26,9 +25,6 @@ enum BoxLandingUndoRun {
         if let since, record.landedAt < since { return nil }
         guard WorkspaceHosts.inspect(project: record.project) == .absent else { return nil }
         return record
-        #else
-        return nil
-        #endif
     }
 
     /// Asks, then puts the project back. Needs a terminal.
