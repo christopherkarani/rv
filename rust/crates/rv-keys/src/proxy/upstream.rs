@@ -106,7 +106,7 @@ impl Upstream {
         self.tidy(&mut parts, empty, socket.is_some());
 
         let mut used = self.used(&parts);
-        used.keys = swap::request(&mut parts, &self.loans);
+        used.keys = swap::request(&mut parts, &self.host, &self.loans);
         let body = match self.signed(&mut parts, body, &mut used).await {
             Ok(body) => body,
             Err((status, why)) => return self.refuse(status, why, used),

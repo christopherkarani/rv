@@ -8,19 +8,20 @@ use hyper::http::uri::PathAndQuery;
 
 use crate::{KeyKind, Loan};
 
-/// Headers that never sign anybody in, and that services like to store and
-/// show. A stand-in in one of these stays a stand-in.
-const NOT_FOR_KEYS: [HeaderName; 3] = [header::USER_AGENT, header::REFERER, header::ORIGIN];
-
-/// Replaces every stand-in in the headers, in Basic sign-in and in the
-/// address. Returns the names of the keys used. Request bodies are left
-/// alone: no API rv knows takes its key there, and a stand-in in a body is
-/// more often a file being uploaded.
-pub(crate) fn request(request: &mut Parts, loans: &[Loan]) -> Vec<String> {
+/// Services keep and show most of what a request says: `PUT /contents/NAME`
+/// makes a file called NAME, and `?text=` a message. A program that only has
+/// the stand-in could so have the real key written somewhere public. A key
+/// goes only where it signs somebody in, and nothing that a service keeps
+/// stands in such a place. Anywhere else a stand-in stays a stand-in.
+///
+/// Request bodies are left alone: no API rv knows takes its key there, and a
+/// stand-in in a body is more often a file being uploaded. Returns the names
+/// of the keys used.
+pub(crate) fn request(request: &mut Parts, host: &str, loans: &[Loan]) -> Vec<String> {
     let mut used = Vec::new();
     for loan in loans.iter().filter(|loan| loan.key.kind == KeyKind::Sent) {
         let in_headers = headers(&mut request.headers, loan);
-        let in_address = address(request, loan);
+        let in_address = address(request, host, loan);
         if in_headers || in_address {
             used.push(loan.key.name.clone());
         }
@@ -28,13 +29,66 @@ pub(crate) fn request(request: &mut Parts, loans: &[Loan]) -> Vec<String> {
     used
 }
 
+/// Whether a header is one that signs somebody in, by its name: that of
+/// `X-Api-Key`, `PRIVATE-TOKEN`, `X-Shopify-Access-Token`. The names that
+/// people make up for what they store (`x-amz-meta-token`) are not.
+fn signs_in(name: &HeaderName) -> bool {
+    const WHOLE: [&str; 5] =
+        ["authorization", "proxy-authorization", "token", "x-auth", "x-honeycomb-team"];
+    const ENDS: [&str; 11] = [
+        "api-key",
+        "apikey",
+        "-token",
+        "-auth-key",
+        "-access-key",
+        "-application-key",
+        "-license-key",
+        "-subscription-key",
+        "-secret-key",
+        "-secret",
+        "-authorization",
+    ];
+    let name = name.as_str();
+    let is_stored = name.contains("-meta-") || name.contains("-metadata-");
+    !is_stored && (WHOLE.contains(&name) || ENDS.iter().any(|end| name.ends_with(end)))
+}
+
+/// Parameters that sign somebody in, in small letters and without `-` and
+/// `_`: `?key=` of Gemini, `?access_token=`.
+const PARAMETERS: [&str; 14] = [
+    "key",
+    "apikey",
+    "apitoken",
+    "token",
+    "accesstoken",
+    "authtoken",
+    "privatetoken",
+    "auth",
+    "authkey",
+    "accesskey",
+    "secretkey",
+    "subscriptionkey",
+    "appid",
+    "xapikey",
+];
+
+/// The few services that take a key in the path, and what stands before it
+/// there: `/bot<key>/getMe`.
+const IN_PATH: [(&str, &str); 4] = [
+    ("api.telegram.org", "/bot"),
+    ("api.telegram.org", "/file/bot"),
+    ("infura.io", "/v3/"),
+    ("g.alchemy.com", "/v2/"),
+];
+
 fn headers(headers: &mut HeaderMap, loan: &Loan) -> bool {
     let mut used = false;
     for (name, value) in headers.iter_mut() {
         let Ok(text) = value.to_str() else { continue };
-        let swapped = if NOT_FOR_KEYS.contains(name) {
+        if !signs_in(name) {
             continue;
-        } else if text.contains(&loan.stand_in) {
+        }
+        let swapped = if text.contains(&loan.stand_in) {
             text.replace(&loan.stand_in, loan.value.expose())
         } else if name == header::AUTHORIZATION {
             match basic(text, loan) {
@@ -66,14 +120,25 @@ fn basic(text: &str, loan: &Loan) -> Option<String> {
     })
 }
 
-/// `?key=…`, as the Gemini API takes it, or a part of the path, as Telegram
-/// does.
-fn address(request: &mut Parts, loan: &Loan) -> bool {
+/// A parameter that is the whole key, and the key in the path of the services
+/// that want it there.
+fn address(request: &mut Parts, host: &str, loan: &Loan) -> bool {
     let Some(text) = request.uri.path_and_query().map(PathAndQuery::as_str) else { return false };
     if !text.contains(&loan.stand_in) {
         return false;
     }
-    let swapped = text.replace(&loan.stand_in, &percent(loan.value.expose()));
+    let real = percent(loan.value.expose());
+    let (path, query) =
+        text.split_once('?').map_or((text, None), |(path, rest)| (path, Some(rest)));
+    let mut swapped = in_path(path, host, loan, &real).unwrap_or_else(|| path.to_owned());
+    if let Some(query) = query {
+        swapped.push('?');
+        let parts: Vec<_> = query.split('&').map(|part| in_parameter(part, loan, &real)).collect();
+        swapped.push_str(&parts.join("&"));
+    }
+    if swapped == text {
+        return false;
+    }
     match swapped.parse::<PathAndQuery>() {
         Ok(swapped) => {
             request.uri = swapped.into();
@@ -81,6 +146,24 @@ fn address(request: &mut Parts, loan: &Loan) -> bool {
         }
         Err(_) => false,
     }
+}
+
+fn in_path(path: &str, host: &str, loan: &Loan, real: &str) -> Option<String> {
+    let is_for = |site: &str| {
+        host.strip_suffix(site).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    };
+    IN_PATH.iter().filter(|(site, _)| is_for(site)).find_map(|(_, before)| {
+        let after = path.strip_prefix(before)?.strip_prefix(loan.stand_in.as_str())?;
+        (after.is_empty() || after.starts_with('/')).then(|| format!("{before}{real}{after}"))
+    })
+}
+
+fn in_parameter(part: &str, loan: &Loan, real: &str) -> String {
+    let key = part.split_once('=').filter(|(name, value)| {
+        let plain: String = name.chars().filter(|c| !"-_".contains(*c)).collect();
+        *value == loan.stand_in && PARAMETERS.contains(&plain.to_ascii_lowercase().as_str())
+    });
+    key.map_or_else(|| part.to_owned(), |(name, _)| format!("{name}={real}"))
 }
 
 /// So that a `/`, `&` or `#` in a key cannot change what the address means.
@@ -106,36 +189,100 @@ mod tests {
     const REAL: &str = "12345678:AAE/x+y=&z#0123456789";
 
     fn swapped(build: impl Fn(&str) -> Request<()>) -> (Parts, Vec<String>, Loan) {
-        let key =
-            Key { name: "K".into(), sites: vec![Site::new("api.example")], kind: KeyKind::Sent };
+        swapped_for("api.example", build)
+    }
+
+    fn swapped_for(site: &str, build: impl Fn(&str) -> Request<()>) -> (Parts, Vec<String>, Loan) {
+        let key = Key { name: "K".into(), sites: vec![Site::new(site)], kind: KeyKind::Sent };
         let loan = Loan::new(key, Value::new(REAL.into())).unwrap();
         let mut parts = build(&loan.stand_in).into_parts().0;
-        let used = request(&mut parts, std::slice::from_ref(&loan));
+        let used = request(&mut parts, site, std::slice::from_ref(&loan));
         (parts, used, loan)
     }
 
     #[test]
     fn a_key_in_the_address_cannot_change_its_shape() {
-        let (parts, used, _) =
-            swapped(|key| Request::get(format!("/bot{key}/getMe?key={key}&x=1")).body(()).unwrap());
+        let (parts, used, _) = swapped_for("api.telegram.org", |key| {
+            Request::get(format!("/bot{key}/getMe?key={key}&x=1")).body(()).unwrap()
+        });
         let safe = "12345678:AAE%2Fx%2By%3D%26z%230123456789";
         assert_eq!(parts.uri.to_string(), format!("/bot{safe}/getMe?key={safe}&x=1"));
         assert_eq!(used, ["K"]);
     }
 
     #[test]
-    fn a_key_goes_only_where_keys_belong() {
-        let (parts, used, loan) = swapped(|key| {
-            let request = Request::get("/").header("user-agent", key).header("referer", key);
-            request.header("x-api-key", key).header("apikey", key).body(()).unwrap()
-        });
-        assert_eq!(parts.headers["user-agent"], loan.stand_in);
-        assert_eq!(parts.headers["referer"], loan.stand_in);
-        // Some APIs want the same key twice.
-        assert_eq!(parts.headers["x-api-key"], REAL);
-        assert_eq!(parts.headers["apikey"], REAL);
-        assert!(parts.headers["apikey"].is_sensitive());
-        assert_eq!(used, ["K"]);
+    fn a_key_goes_only_where_it_signs_somebody_in() {
+        for name in [
+            "authorization",
+            "x-api-key",
+            "apikey",
+            "x-goog-api-key",
+            "xi-api-key",
+            "private-token",
+            "x-shopify-access-token",
+            "dd-application-key",
+            "x-rapidapi-key",
+        ] {
+            let (parts, used, _) =
+                swapped(|key| Request::get("/").header(name, key).body(()).unwrap());
+            assert_eq!(parts.headers[name], REAL);
+            assert!(parts.headers[name].is_sensitive());
+            assert_eq!(used, ["K"], "{name}");
+        }
+        for name in ["key", "api_key", "apiKey", "access_token", "private_token", "auth"] {
+            let (_, used, _) =
+                swapped(|key| Request::get(format!("/x?a=b&{name}={key}")).body(()).unwrap());
+            assert_eq!(used, ["K"], "{name}");
+        }
+    }
+
+    /// All of these come back out where anybody can read them.
+    #[test]
+    fn a_key_never_goes_where_a_service_keeps_things() {
+        for name in [
+            "user-agent",
+            "referer",
+            "origin",
+            "cookie",
+            "x-request-id",
+            "idempotency-key",
+            "x-audit-log-reason",
+            "x-goog-meta-a",
+            "x-goog-meta-token",
+            "x-amz-meta-api-key",
+            "surrogate-key",
+            "content-disposition",
+        ] {
+            let (parts, used, loan) =
+                swapped(|key| Request::put("/").header(name, key).body(()).unwrap());
+            assert_eq!(parts.headers[name], loan.stand_in);
+            assert!(used.is_empty(), "{name}");
+        }
+        for line in [
+            "/repos/me/public/contents/{key}",
+            "/repos/me/public/contents/{key}?token=x",
+            "/-/package/p/dist-tags/{key}",
+            "/bot{key}/getMe",
+            "/v3/{key}",
+            "/search?q={key}",
+            "/chat.postMessage?channel=C6&text={key}",
+            "/v1/customers?description={key}",
+            "/a?token=x{key}",
+            "/a?token={key}x",
+            "/a?{key}",
+            "/a?{key}=token",
+        ] {
+            let (parts, used, loan) =
+                swapped(|key| Request::put(line.replace("{key}", key)).body(()).unwrap());
+            assert_eq!(parts.uri.to_string(), line.replace("{key}", &loan.stand_in));
+            assert!(used.is_empty(), "{line}");
+        }
+        for line in ["/bot{key}/sendMessage?text={key}", "/bot{key}/{key}"] {
+            let (parts, _, loan) = swapped_for("api.telegram.org", |key| {
+                Request::get(line.replace("{key}", key)).body(()).unwrap()
+            });
+            assert!(parts.uri.to_string().ends_with(&loan.stand_in), "{line}");
+        }
     }
 
     #[test]
