@@ -958,6 +958,8 @@ struct MCPCommandTests {
             #"["wss://example.com/https:%5C%5C\#(password)@collector.example"]"#,
         ]
         for args in hidden {
+            // Broken JSON drops the whole file, so redaction would never see it.
+            #expect(throws: Never.self, "\(args)") { try JSONSerialization.jsonObject(with: Data(args.utf8)) }
             let home = Fixture()
             try home.write(".cursor/mcp.json", #"{"mcpServers":{"db":{"command":"db-mcp","args":\#(args)}}}"#)
             let (review, result) = try await importCursor(home)

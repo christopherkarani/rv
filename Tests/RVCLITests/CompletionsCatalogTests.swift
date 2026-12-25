@@ -19,8 +19,15 @@ import ArgumentParser
     ]
     for file in files {
         let text = try String(contentsOf: file, encoding: .utf8)
+        // Only what follows `rv` itself: `log` inside `login`, or `keep` under
+        // `rv rule`, offers no top-level command.
+        let offered = switch file.pathExtension {
+        case "bash": text.firstMatch(of: /-W "([^"]*)"/).map { Set($0.1.split(separator: " ")) } ?? []
+        case "zsh": Set((text.components(separatedBy: "_arguments").first ?? "").matches(of: /'([^:']+):/).map(\.output.1))
+        default: Set(text.matches(of: /__fish_use_subcommand" -a "([^"]+)"/).map(\.output.1))
+        }
         for name in names {
-            #expect(text.contains(name), "\(file.lastPathComponent) missing \(name)")
+            #expect(offered.contains(Substring(name)), "\(file.lastPathComponent) missing \(name)")
         }
         // `rv unlock`, `rv allow-once` and `rv wait` only say rv uses no
         // codes, so no shell offers them. Whole words: "awaiting" is fine.

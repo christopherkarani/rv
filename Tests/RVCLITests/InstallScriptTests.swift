@@ -1004,26 +1004,33 @@ func installSh_unsearchableManifestDirectory_refusesLikeInvalidManifest() throws
     }
 
     let src = root.appendingPathComponent("src", isDirectory: true)
-    let dummy = "#!/bin/sh\nexit 0\n"
-    try writeExecutable(src.appendingPathComponent("rv"), contents: dummy)
-    try writeExecutable(src.appendingPathComponent("rv-cli"), contents: dummy)
-    // Owner-exec without owner-read: passes the `-x` precheck, fails `cp`.
-    let brokenRvd = src.appendingPathComponent("rvd")
-    try dummy.write(to: brokenRvd, atomically: true, encoding: .utf8)
-    try FileManager.default.setAttributes([.posixPermissions: 0o100], ofItemAtPath: brokenRvd.path)
+    try writeDummyTrio(in: src)
 
     let shim = root.appendingPathComponent("shim", isDirectory: true)
     try writeDarwinShims(in: shim)
+    // The disk fills up halfway through rvd, after rv and rv-cli were copied.
+    try writeExecutable(
+        shim.appendingPathComponent("cp"),
+        contents: """
+        #!/bin/sh
+        for to in "$@"; do :; done
+        case "$to" in
+          */.rvd.installing) echo half > "$to"; echo "cp: $to: No space left on device" >&2; exit 1 ;;
+        esac
+        exec /bin/cp "$@"
+        """
+    )
 
     let result = try runInstallScript(home: home, src: src, pathPrefix: shim.path)
     #expect(result.status != 0)
+    #expect(result.stderr.contains(".rvd.installing: No space left on device"), "\(result.stderr)")
 
     for name in ["rv", "rv-cli", "rvd"] {
         let dest = destBin.appendingPathComponent(name)
         #expect(FileManager.default.fileExists(atPath: dest.path))
         #expect(try String(contentsOf: dest, encoding: .utf8).contains("installed-v1"))
     }
-    for leftover in [".rv.installing", ".rv-cli.installing", ".rvd.installing"] {
+    for leftover in [".rv.installing", ".rv-cli.installing", ".rvd.installing", ".rv-workspace-host.installing"] {
         #expect(FileManager.default.fileExists(atPath: destBin.appendingPathComponent(leftover).path) == false)
     }
 }
