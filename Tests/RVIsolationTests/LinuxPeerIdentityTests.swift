@@ -91,6 +91,15 @@ struct LinuxPeerIdentityTests {
         _ program: String, in place: borrowing Place, script: String = connects,
         by identity: LinuxPeerIdentity? = nil, meanwhile: () throws -> Void = {}
     ) throws -> PlatformPeerEvidence? {
+        let identity = identity ?? place.identity
+        return try connected(program, in: place, script: script, meanwhile: meanwhile) { identity.evidence($0) }
+    }
+
+    /// What `ask` says of the socket that `program` connected.
+    private static func connected<Answer>(
+        _ program: String, in place: borrowing Place, script: String = connects, meanwhile: () throws -> Void = {},
+        ask: (Int32) -> Answer
+    ) throws -> Answer {
         let (listener, _) = try WorkspaceControlSocket.openListener(path: place.socket).get()
         defer { close(listener) }
         let running = try Running(program, script, [place.socket, "\(getpid())"])
@@ -100,9 +109,9 @@ struct LinuxPeerIdentityTests {
         var byte: UInt8 = 0
         try #require(read(connection, &byte, 1) == 1)
         try meanwhile()
-        let evidence = (identity ?? place.identity).evidence(connection)
+        let answer = ask(connection)
         _ = running.process.processIdentifier
-        return evidence
+        return answer
     }
 
     @Test(arguments: LinuxPeerIdentity.programs.map { ($0.key, $0.value) })
@@ -176,6 +185,28 @@ struct LinuxPeerIdentityTests {
         #expect(try Self.calling(program, in: place, by: other) == nil)
     }
 
+    /// What rv's commands ask before anything goes to rvd, on kernels that
+    /// can't hold the peer too: is this the rvd installed beside me?
+    @Test func rvdIsTheInstalledFileAndNoOther() throws {
+        let place = try Place()
+        let rvd = place.programs + "/rvd"
+        for path in [rvd, place.programs + "/rv-cli", place.elsewhere + "/rvd"] { try place.install(path) }
+        func isRVD(_ program: String, as user: uid_t = getuid(), meanwhile: () throws -> Void = {}) throws -> Bool {
+            defer { unlink(place.socket) }
+            let identity = LinuxPeerIdentity(folder: place.programs, user: user)
+            return try Self.connected(program, in: place, meanwhile: meanwhile) { identity.runs("rvd", $0) }
+        }
+        #expect(try isRVD(rvd))
+        #expect(try isRVD(place.programs + "/rv-cli") == false)
+        #expect(try isRVD(place.elsewhere + "/rvd") == false)
+        #expect(try isRVD(rvd, as: getuid() + 1) == false)
+        // An update put another file there while the old one still runs.
+        let new = place.programs + "/.new"
+        try place.install(new)
+        #expect(try isRVD(rvd) { try #require(rename(new, rvd) == 0) } == false)
+        #expect(place.identity.runs("rvd", -1) == false)
+    }
+
     /// In its own view of the disk a process can mount any file over an rv
     /// program. The kernel then shows the program's path for it.
     @Test(.enabled(if: canMountForItself, "no user namespaces for this user here"))
@@ -201,6 +232,7 @@ struct LinuxPeerIdentityTests {
         let peer = try #require(place.identity.evidence(connection))
         #expect(peer.codeIdentity.executablePath == program)
         #expect(peer.componentRole == nil)
+        #expect(place.identity.runs("rv-cli", connection) == false)
         _ = running.process.processIdentifier
     }
 

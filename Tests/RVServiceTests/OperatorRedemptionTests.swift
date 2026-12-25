@@ -559,7 +559,10 @@ struct OperatorRedemptionTests {
             .events,
             // F2 loosen proposals: file, list, decide. Approving applies
             // the stored row after rvd's own owner check; no permit.
-            .proposeLoosen, .listProposals, .decideProposal:
+            .proposeLoosen, .listProposals, .decideProposal,
+            // A box's asks on Linux: the owner's answer lets one held
+            // request out of a box; it opens no workspace.
+            .listBoxAsks, .decideBoxAsk:
             return false
         }
     }

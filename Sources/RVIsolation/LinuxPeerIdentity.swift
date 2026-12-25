@@ -13,10 +13,15 @@ import RVIsolationCore
 ///
 /// It tells programs apart, not people or intentions: another program of the
 /// same user can always start rv itself, or load code into it.
-struct LinuxPeerIdentity {
+package struct LinuxPeerIdentity: Sendable {
     /// Where rv's programs are.
-    var folder: String
-    var user: uid_t = getuid()
+    package var folder: String
+    package var user: uid_t = getuid()
+
+    package init(folder: String, user: uid_t = getuid()) {
+        self.folder = folder
+        self.user = user
+    }
 
     /// rv's programs that may talk to a workspace host, and as what. `rv` is
     /// the front door that becomes `rv-cli`, and the whole command line
@@ -27,7 +32,7 @@ struct LinuxPeerIdentity {
 
     /// Beside the program that is running, whether or not an update has
     /// replaced it since.
-    static func installed() -> LinuxPeerIdentity? {
+    package static func installed() -> LinuxPeerIdentity? {
         guard case .file(let path, _) = HostProcessTable.make().executable(getpid()),
             let end = path.lastIndex(of: "/")
         else { return nil }
@@ -37,7 +42,7 @@ struct LinuxPeerIdentity {
     /// Nil when the peer is another user's, has ended, or can't be read. A
     /// peer that runs anything but rv's own programs has no role, which lets
     /// it do nothing.
-    func evidence(_ socket: Int32) -> PlatformPeerEvidence? {
+    package func evidence(_ socket: Int32) -> PlatformPeerEvidence? {
         guard let peer = PlatformCalls.peer(socket), peer.user == user,
             let process = OwnedDescriptor(rv_linux_peer_process(socket)),
             case .file(let path, let running) = HostProcessTable.make().executable(peer.process),
@@ -49,6 +54,24 @@ struct LinuxPeerIdentity {
         return PlatformPeerEvidence(
             processID: peer.process, effectiveUserID: peer.user, auditToken: nil,
             codeIdentity: .linuxProgram(program?.key, path: path), componentRole: program?.value)
+    }
+
+    /// The peer as rvd's registry of workspace hosts keeps it.
+    package func peer(_ socket: Int32, connectionID: UUID) -> AuthenticatedPeer? {
+        evidence(socket).map { AuthenticatedPeer(evidence: $0, connectionID: connectionID) }
+    }
+
+    /// Whether the peer runs rv's own `program` from this folder. For rv's
+    /// commands, which also run on kernels before 6.5: those can't hold the
+    /// peer's process (`SO_PEERPIDFD`), so there only its file is compared.
+    package func runs(_ program: String, _ socket: Int32) -> Bool {
+        guard let peer = PlatformCalls.peer(socket), peer.user == user else { return false }
+        let descriptor = rv_linux_peer_process(socket)
+        guard descriptor >= 0 || errno == ENOPROTOOPT,
+            case .file(_, let running) = HostProcessTable.make().executable(peer.process)
+        else { return false }
+        if let process = OwnedDescriptor(descriptor), Self.isRunning(process) == false { return false }
+        return GatewayBinaryPin.identity("\(folder)/\(program)")?.sameFile(running) == true
     }
 
     /// A process descriptor is readable once the process has ended.

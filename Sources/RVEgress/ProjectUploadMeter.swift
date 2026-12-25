@@ -219,10 +219,10 @@ package final class ProjectUploadMeter: Sendable {
     static func action(host: String, total: Int) -> SecretRequestAction {
         let bound = RVDigest.sha256Hex(Array("rv.edge.upload.v1\n\(host)".utf8))
         return SecretRequestAction(
-            secret: "no rv key: upload to a new host", method: "UPLOAD", host: host, path: "",
+            secret: "\(SecretRequestAction.noKey): upload to a new host", method: "UPLOAD", host: host, path: "",
             targetSHA256: bound, bodySHA256: bound, bodyBytes: total, headersSHA256: bound,
             operationHeaders: [
-                SecretRequestAction.Header(name: "x-rv-edge", value: UnknownHostUploadMeter.question(host: host, total: total))
+                SecretRequestAction.Header(name: SecretRequestAction.edgeHeader, value: UnknownHostUploadMeter.question(host: host, total: total))
             ])
     }
 
@@ -232,11 +232,11 @@ package final class ProjectUploadMeter: Sendable {
     static func allSitesAction(host: String, total: Int) -> SecretRequestAction {
         let bound = RVDigest.sha256Hex(Array("rv.edge.upload.all.v1".utf8))
         return SecretRequestAction(
-            secret: "no rv key: uploads to new hosts", method: "UPLOAD", host: host, path: "",
+            secret: "\(SecretRequestAction.noKey): uploads to new hosts", method: "UPLOAD", host: host, path: "",
             targetSHA256: bound, bodySHA256: bound, bodyBytes: total, headersSHA256: bound,
             operationHeaders: [
                 SecretRequestAction.Header(
-                    name: "x-rv-edge", value: UnknownHostUploadMeter.allSitesQuestion(host: host, total: total))
+                    name: SecretRequestAction.edgeHeader, value: UnknownHostUploadMeter.allSitesQuestion(host: host, total: total))
             ])
     }
 }

@@ -330,8 +330,7 @@ public enum GatewayRefusal: String, Error, Equatable, Sendable, CaseIterable, Cu
         case .awsKeyMismatch: "the request is signed with an access key other than this secret's AWS_ACCESS_KEY_ID"
         case .awsSignedStreaming:
             "signed streaming payloads cannot be re-signed; send UNSIGNED-PAYLOAD or STREAMING-UNSIGNED-PAYLOAD-TRAILER"
-        case .approvalPending:
-            "this request needs a human's approval in rv; once approved, retry the identical request"
+        case .approvalPending: HeldRequestWords.refusal
         case .approvalDenied: "the approval for this request was denied, expired, or already used"
         case .approvalUnavailable:
             "this request needs a human's approval, and no approver is available for this runtime"

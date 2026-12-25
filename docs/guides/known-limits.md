@@ -48,7 +48,7 @@ measurements; they were not run for these guides.
   anything you can, including where the real values are stored.
 - **An MCP server's cage does not stop it asking your keychain or a
   provider for a value itself.**
-- **`approve` rules are refused outside a workspace.** There is no
+- **`approve` rules are refused outside a box or workspace.** There is no
   approver for `rv run` or an MCP server, so requests an `approve` rule
   matches are refused under `rv run`, and an MCP placeholder server with
   such a secret is refused.

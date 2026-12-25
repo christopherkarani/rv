@@ -316,6 +316,47 @@ from a Mac in these points:
 - **Keys come from the Secret Service**, through `secret-tool`. The box gets
   stand-ins, and rv's gateway puts the key in on its way out.
 
+## When a box asks you
+
+Some requests leave a box only after your yes: a push to a protected branch,
+publishing a package, a change at AWS, a large upload to a site rv hasn't
+seen, and whatever an `approve` rule of yours holds. On a Mac rv's own window
+asks. Here you answer at a terminal:
+
+    rv box asks               what waits, and for which project
+    rv box approve [<id>]     let exactly that request through, once
+    rv box decline [<id>]     refuse it
+
+The agent is told that its request waits and which command you run. It waits 20
+seconds by itself. After that it has to send the same request again, within a
+minute of your yes. An ask waits 15 minutes.
+
+- **`rvd` holds the ask and checks the password.** `rv box approve` shows what
+  rvd holds and sends your login password with the fingerprint of what you
+  saw. rvd compares the fingerprint, checks the password as for `rv
+  proposals`, writes the outcome to the audit trail and only then says yes. No
+  record, no yes. A no needs the password too, so that no other program
+  answers for you.
+- **The yes is for one request.** It is bound to the method, site, path, body
+  and headers (a push: to the branch and commits), to the agent that asked and
+  to its box, and is spent by the first request that matches.
+- **The box's host asks over `rvd`'s socket.** Each end reads from the kernel
+  which file the other one runs, and goes on only with rv's own
+  `rv-workspace-host` and `rvd` from the same install (`LinuxPeerIdentity`).
+  rvd reads it again for every message, and asks the host whether the agent
+  still runs before and after it decides. When the host ends, its asks do too.
+- **Every failure is a no.** No `rvd`, one that is slow or was replaced by an
+  update, a full list (16 for a box), an agent that ended: the request is
+  refused, as every one of them was before.
+- **This tells programs apart, not intentions.** Another program of yours can
+  start rv itself, as anywhere on Linux. It can't answer without your password.
+- **rv's guard refuses `rv box approve` and `rv box decline` to an agent** that
+  runs on this computer.
+
+After an `rvd` restart what waited is gone, and the box's next request asks the
+new one. rvd takes each host once: when only their connection broke, that box
+can't ask until rvd or the box starts again.
+
 ## Rewinding a running box
 
 `rv undo` in the project of an open box takes back the agent's last turn, in
@@ -528,6 +569,14 @@ words. It reads a page from this computer, looks at the addresses the port
 listens on, opens the next box to see the answer remembered, and prints rv's
 own page mark from inside the box. A script takes the browser's place.
 
+`Scripts/firecracker-asks-e2e.sh` comes last (ledger row BOX-15). A program in
+a box sends a request that an `approve` rule holds. The check reads it with `rv
+box asks`, answers with a wrong password, without a terminal and then properly,
+and counts what reached the provider, which is a server on localhost: one
+request for one yes, none after a no, none without `rvd`. Nobody can type a
+login password there, so `rv` and `rvd` are
+[test-owner-presence](test-owner-presence.md) builds.
+
 Not proved:
 
 - **An agent at work.** All five start and end in a real VM, but nobody has
@@ -542,6 +591,6 @@ Not proved:
 - **arm64.** The parts are pinned, and the kernel and init boot under QEMU,
   but hosted arm64 runners have no KVM. Nothing has run under Firecracker on
   arm64.
-- **An independent look at the limits, the relays and the sign-in.** They were
-  tested by the author, the limits with a probe that asks for what an escaped
-  guest would. Nobody else has reviewed them yet.
+- **An independent look at the limits, the relays, the sign-in and the line to
+  `rvd`.** They were tested by the author, the limits with a probe that asks
+  for what an escaped guest would. Nobody else has reviewed them yet.

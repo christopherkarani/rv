@@ -112,7 +112,8 @@ public enum RVDProcess {
         let backoff = RVDLifecycle.beginStartup(environment: ProcessInfo.processInfo.environment)
         let health = RVDLifecycle.recordStart(environment: ProcessInfo.processInfo.environment)
         let analytics = AnalyticsBootstrap.makeLive(productVersion: ProductVersion.semver)
-        let approvals = ApprovalStepAudit.services(hosts: LiveWorkspaceHostRegistry(), home: HomeDirectory.process())
+        let hosts = LiveWorkspaceHostRegistry()
+        let approvals = ApprovalStepAudit.services(hosts: hosts, home: HomeDirectory.process())
         let runtime = ServiceRuntime(
             snapshots: nil,
             catalog: nil,
@@ -141,7 +142,8 @@ public enum RVDProcess {
         let listener = UnixEvaluateListener(
             runtime: runtime,
             watchdog: watchdog,
-            socketURL: socketURL
+            socketURL: socketURL,
+            hostLines: HostLineListener(hosts: hosts, approvals: approvals.actions)
         )
         slot.set(listener)
         // The socket is Linux's only transport: a start failure is fatal.

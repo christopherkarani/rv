@@ -25,8 +25,10 @@ enum UnixFrameIO {
         return fd
     }
 
-    static func writeFrame(fd: Int32, body: Data) throws {
-        try sendAll(fd: fd, data: try ServiceFrames.encode(body: body))
+    /// `waits` false fails at once when the peer has not read enough of what
+    /// it was sent before.
+    static func writeFrame(fd: Int32, body: Data, waits: Bool = true) throws {
+        try sendAll(fd: fd, data: try ServiceFrames.encode(body: body), waits: waits)
     }
 
     static func readFrame(fd: Int32) throws -> Data {
@@ -56,14 +58,15 @@ enum UnixFrameIO {
         return data
     }
 
-    static func sendAll(fd: Int32, data: Data) throws {
+    static func sendAll(fd: Int32, data: Data, waits: Bool = true) throws {
+        let flags = Int32(MSG_NOSIGNAL) | (waits ? 0 : Int32(MSG_DONTWAIT))
         var offset = 0
         // unsafe: `base + offset` stays inside the buffer because the loop runs only while offset < count,
         // and the closure's buffer outlives the syscall.
         unsafe try data.withUnsafeBytes { buf in
             guard let base = buf.baseAddress else { throw UnixFrameError.eof }
             while offset < data.count {
-                let n = unsafe Glibc.send(fd, base + offset, data.count - offset, Int32(MSG_NOSIGNAL))
+                let n = unsafe Glibc.send(fd, base + offset, data.count - offset, flags)
                 if n < 0 {
                     if errno == EINTR { continue }
                     throw UnixFrameError.eof
@@ -100,6 +103,8 @@ public final class UnixEvaluateListener: Sendable {
     public let socketURL: URL
     private let limits: UnixConnectionLimits
     private let slots: UnixConnectionSlots
+    /// Where workspace hosts open their lines. Nil takes none.
+    private let hostLines: HostLineListener?
     private let state = Mutex<ListenerState>(ListenerState())
     private let queue = DispatchQueue(label: "rv.unix-evaluate")
 
@@ -120,12 +125,23 @@ public final class UnixEvaluateListener: Sendable {
         let source: DispatchSourceRead
     }
 
-    public init(
+    public convenience init(
         runtime: ServiceRuntime,
         watchdog: IdleWatchdog,
         socketURL: URL,
         limits: UnixConnectionLimits = .standard
     ) {
+        self.init(runtime: runtime, watchdog: watchdog, socketURL: socketURL, limits: limits, hostLines: nil)
+    }
+
+    init(
+        runtime: ServiceRuntime,
+        watchdog: IdleWatchdog,
+        socketURL: URL,
+        limits: UnixConnectionLimits = .standard,
+        hostLines: HostLineListener?
+    ) {
+        self.hostLines = hostLines
         self.runtime = runtime
         self.watchdog = watchdog
         self.socketURL = socketURL
@@ -255,16 +271,23 @@ public final class UnixEvaluateListener: Sendable {
         // cold burst parked every worker on a reply gate with none left to
         // run the evaluations: every hook timed out. `slots` caps the count.
         let thread = Thread { [self] in
-            defer { slots.release() }
-            serve(client)
+            let opening = serve(client)
+            slots.release()
+            // A line stays open as long as its box, so it keeps none of the
+            // slots that hooks need.
+            if let opening, let hostLines {
+                hostLines.serve(client, opening: opening.line, connection: opening.connection, watchdog: watchdog)
+            }
+            _ = Glibc.close(client)
         }
         thread.name = "rv.unix-evaluate-connection"
         thread.start()
     }
 
-    private func serve(_ fd: Int32) {
+    /// Answers requests until the peer hangs up, or until it asks for a
+    /// workspace host's line instead. The caller closes the socket.
+    private func serve(_ fd: Int32) -> (line: HostLineOpening, connection: UUID)? {
         var handshakeOK = false
-        defer { _ = Glibc.close(fd) }
         // Kernel-attested peer credentials, captured once per connection
         // (SO_PEERCRED is fixed at connect time). Same-user socket peers get
         // a role-less context so hook consult works; anything else — capture
@@ -280,11 +303,14 @@ public final class UnixEvaluateListener: Sendable {
             context = .unauthenticated
         }
         while true {
-            guard let body = try? UnixFrameIO.readFrame(fd: fd) else { return }
+            guard let body = try? UnixFrameIO.readFrame(fd: fd) else { return nil }
             let receivedAt = ContinuousClock.now
+            if handshakeOK, hostLines != nil, let opening = HostLineOpening.read(body) {
+                return (opening, connectionID)
+            }
             // Refused once rvd decided to exit: closing the connection sends
             // the client to the relaunched daemon.
-            guard watchdog.beginRequest() else { return }
+            guard watchdog.beginRequest() else { return nil }
             let runtime = self.runtime
             let incoming: IncomingReply
             // Hello on this thread: never behind the actor or queued evaluations.
@@ -306,7 +332,7 @@ public final class UnixEvaluateListener: Sendable {
             // the stream mid-frame: close the connection, freeing its slot.
             let sent = (try? UnixFrameIO.writeFrame(fd: fd, body: incoming.frame)) != nil
             watchdog.endRequest()
-            guard sent else { return }
+            guard sent else { return nil }
         }
     }
 }

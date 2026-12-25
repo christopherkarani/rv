@@ -54,6 +54,9 @@ enum CLIProcess: Sendable {
         /// installed context answers "no transport", so tests never reach
         /// the live daemon.
         var proposalService: (any ProposalServicing)?
+        /// Stand-in for rvd and the open boxes behind `rv box asks` and
+        /// `rv box approve`. Nil in an installed context reaches neither.
+        var boxAsks: BoxAsksRun.Seams?
         /// Stand-in for the wall clock in what rv prints ("just now").
         /// Nil reads the real time.
         var now: (@Sendable () -> Date)?

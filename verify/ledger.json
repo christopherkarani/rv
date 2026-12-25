@@ -865,6 +865,50 @@
       ]
     },
     {
+      "id": "BOX-15",
+      "tier": "T2",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, a request of a box that the owner's approve rule holds waits in rv's service and reaches no provider; rv box asks shows its method, host, path, key name and project; rv box approve, at a terminal and with the right password, lets that request through once, and the same request then needs a new yes; rv box decline refuses it; a wrong password, no terminal and no service let nothing through",
+      "artifact": "Linux port plan, step G0; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVCLI/Commands/BoxAsks*.swift",
+        "Sources/RVCLI/OwnerPasswordProof.swift",
+        "Sources/RVIPC/HostBridgeMessages.swift",
+        "Sources/RVIPC/IPCBoxAsks.swift",
+        "Sources/RVIsolation/LinuxPeerIdentity.swift",
+        "Sources/RVSecrets/HeldRequestWords.swift",
+        "Sources/RVSecrets/SecretGatewayApproval.swift",
+        "Sources/RVService/ActionApprovalCeremony.swift",
+        "Sources/RVService/BoxAskDesk.swift",
+        "Sources/RVService/HostLine*.swift",
+        "Sources/rv-c/daemon_trust.c",
+        "Sources/rv-workspace-host/**",
+        "Scripts/firecracker-asks-e2e.sh",
+        "Scripts/firecracker-asks-proof.py",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-commands-e2e.sh"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-commands-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4, docker, dbus, gnome-keyring, secret-tool, xdg-open, openssl, root through sudo, and an account without an rv or a keyring of its own",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "the account's own login password",
+          "why": "nobody can type one on GitHub's machines, so rv and rvd are test-owner-presence builds (docs/security/test-owner-presence.md). TestOwnerPresenceTests and OwnerPresence's tests cover the checker a release uses"
+        },
+        {
+          "check": "a real provider",
+          "why": "the requests go to a server on localhost, so that no made-up key reaches anyone"
+        }
+      ]
+    },
+    {
       "id": "HELP-01",
       "tier": "T1",
       "artifact": "Product cut page CA8E4akcXx268HzkvkvGLq (Chris chose hide and merge, 2026-12-10)",
