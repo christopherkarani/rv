@@ -37,6 +37,8 @@ final class FakeWorkspaceSession: WorkspaceTUISession, @unchecked Sendable {
     let resizeGate = DispatchSemaphore(value: 0)
     let cancelStarted = DispatchSemaphore(value: 0)
     let cancelGate = DispatchSemaphore(value: 0)
+    private var storedCancelGateOpened = false
+    var cancelGateOpened: Bool { withLock { storedCancelGateOpened } }
     let launchStarted = DispatchSemaphore(value: 0)
     let launchGate = DispatchSemaphore(value: 0)
 
@@ -244,7 +246,8 @@ final class FakeWorkspaceSession: WorkspaceTUISession, @unchecked Sendable {
         }
         if block {
             cancelStarted.signal()
-            _ = cancelGate.wait(timeout: .now() + 5)
+            let opened = cancelGate.wait(timeout: .now() + 5) == .success
+            withLock { storedCancelGateOpened = opened }
         }
     }
 
@@ -814,6 +817,9 @@ private func model(_ session: FakeWorkspaceSession) -> WorkspaceTUIModel {
     #expect(shell.snapshot().mode != .terminal)
     session.cancelGate.signal()
     shell.waitForRoutedEffects()
+    // The cancel was still waiting when the gate opened; run on the key
+    // thread it would have given up before this test got here.
+    #expect(session.cancelGateOpened)
     #expect(session.cancels == [runtime])
 }
 
