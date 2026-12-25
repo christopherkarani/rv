@@ -288,6 +288,7 @@ private func resolve(_ input: [String], depth: Int, expand: Bool) -> [LaunchedCo
     var index = 0
     var launcher: String?
     var optionsEnded = false
+    var sawUnknownOption = false
     var splits = 0
     var assignments: [String] = []
     var launchers: [String] = []
@@ -298,7 +299,7 @@ private func resolve(_ input: [String], depth: Int, expand: Bool) -> [LaunchedCo
             continue
         }
         if isAssignmentWord(word) {
-            assignments.append(word)
+            assignments.append(withoutAppend(word))
             index += 1
             continue
         }
@@ -324,7 +325,19 @@ private func resolve(_ input: [String], depth: Int, expand: Bool) -> [LaunchedCo
                 index = 0
                 launcher = nil
                 optionsEnded = false
+            case .unknown:
+                // With or without a value, any later word may be the command.
+                if expand, sawUnknownOption == false {
+                    out.append(contentsOf: speculativeSuffixes(Array(words[(index + 1)...]), depth: depth))
+                }
+                sawUnknownOption = true
+                index += 1
             }
+            continue
+        }
+        if launcher == "env" || launcher == "sudo", isEnvironmentWord(word) {
+            assignments.append(word)
+            index += 1
             continue
         }
         if launcher == "timeout" {
@@ -511,58 +524,6 @@ func redirectWordCount(_ word: String) -> Int {
     return i >= chars.count ? 2 : 1
 }
 
-private enum LauncherOption {
-    case consume(Int)
-    case split(payload: String, consumed: Int)
-}
-
-private let shortValuedOptions: [String: Set<Character>] = [
-    "sudo": ["u", "g", "C", "D", "h", "p", "r", "t", "U", "T"],
-    "env": ["u", "C", "P", "a"],
-    "nice": ["n"],
-    "doas": ["u", "C"],
-    "timeout": ["s", "k"],
-    "exec": ["a"],
-]
-
-private let longValuedOptions: [String: [String]] = [
-    "sudo": ["user", "group", "host", "prompt", "chdir", "close-from", "role", "type", "other-user"],
-    "env": ["unset", "chdir", "argv0"],
-    "timeout": ["signal", "kill-after"],
-]
-
-/// Parses one launcher option word (already unescaped): short clusters like
-/// `-iS` and `-nu`, long options with unambiguous-prefix abbreviations.
-private func launcherOption(_ launcher: String, _ word: String, next: String?) -> LauncherOption {
-    let nextCount = next == nil ? 1 : 2
-    if word.hasPrefix("--") {
-        let body = word.dropFirst(2)
-        let name = String(body.prefix { $0 != "=" })
-        let value = body.firstIndex(of: "=").map { String(body[body.index(after: $0)...]) }
-        if launcher == "env", "split-string".hasPrefix(name) {
-            if let value { return .split(payload: value, consumed: 1) }
-            return .split(payload: next ?? "", consumed: nextCount)
-        }
-        if value == nil, longValuedOptions[launcher, default: []].contains(where: { $0.hasPrefix(name) }) {
-            return .consume(nextCount)
-        }
-        return .consume(1)
-    }
-    let chars = Array(word.dropFirst())
-    let valued = shortValuedOptions[launcher] ?? []
-    for (offset, char) in chars.enumerated() {
-        // The remainder is only built where it is used: clusters can be huge.
-        if launcher == "env", char == "S" {
-            if offset + 1 < chars.count { return .split(payload: String(chars[(offset + 1)...]), consumed: 1) }
-            return .split(payload: next ?? "", consumed: nextCount)
-        }
-        if valued.contains(char) {
-            return .consume(offset + 1 < chars.count ? 1 : nextCount)
-        }
-    }
-    return .consume(1)
-}
-
 /// Option grammar of a transparent exec wrapper: `wrapper [options]
 /// [operands] command...`. Every one stops option parsing at its first
 /// non-option word (getopt `+`), so the command never precedes an option.
@@ -718,7 +679,7 @@ private func isPriorityWord(_ word: String) -> Bool {
 
 /// Separate value words one option takes (0 or 1), or nil when the grammar
 /// does not model it (unknown letter, unknown or ambiguous long name).
-private func wrapperOptionValues(_ grammar: ExecWrapperGrammar, _ word: String) -> Int? {
+func wrapperOptionValues(_ grammar: ExecWrapperGrammar, _ word: String) -> Int? {
     if word.hasPrefix("--") {
         let body = word.dropFirst(2)
         let name = String(body.prefix { $0 != "=" })
@@ -831,9 +792,9 @@ let shellNames: Set<String> = [
 
 /// Any short-option cluster containing `c` (`-c`, `-lc`, `-ce`, `-cex`)
 /// takes the next non-option word as the command string; pwsh/nu spell it
-/// `-c`/`-Command`.
+/// `-c`/`-Command`. A shell reads `+c` the same way.
 private func isShellCommandFlag(_ word: String, shell: String) -> Bool {
-    guard word.hasPrefix("-"), word.hasPrefix("--") == false else { return false }
+    guard word.hasPrefix("-") || word.hasPrefix("+"), word.hasPrefix("--") == false else { return false }
     if word.hasPrefix("-command") { return true }
     return word.dropFirst().contains("c")
 }
@@ -841,9 +802,11 @@ private func isShellCommandFlag(_ word: String, shell: String) -> Bool {
 /// Launchers whose next non-flag word is the real command.
 let plainLaunchers: Set<String> = ["command", "exec", "nohup", "time", "builtin", "nice", "doas"]
 
+/// `NAME=value` or `NAME+=value`.
 func isAssignmentWord(_ word: String) -> Bool {
-    guard let equals = word.firstIndex(of: "="), equals != word.startIndex else { return false }
-    let name = word[..<equals]
+    guard let equals = word.firstIndex(of: "=") else { return false }
+    var name = word[..<equals]
+    if name.last == "+" { name = name.dropLast() }
     guard let first = name.first, assignmentNameStart.contains(first) else { return false }
     return name.allSatisfy { assignmentNameChars.contains($0) }
 }

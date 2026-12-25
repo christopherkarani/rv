@@ -79,15 +79,12 @@ extension FolderReads {
     private mutating func shell(_ args: [Flow], _ input: Flow) -> Flow {
         var rest = args[...]
         var takesText = false
-        while let option = rest.first?.text, option.hasPrefix("-") || option.hasPrefix("+"), option.count > 1 {
+        while let word = rest.first?.text, let option = shellOptionWord(word, zsh: false) {
             rest = rest.dropFirst()
-            if option == "--" { break }
-            if ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"].contains(option) {
-                if rest.first?.text == "dotglob" { globsTakeHidden = true }
-                rest = rest.dropFirst()
-            } else if option.hasPrefix("--") == false, option.contains("c") {
-                takesText = true
-            }
+            if word == "--" { break }
+            if option.takesCommands { takesText = true }
+            for value in rest.prefix(option.values) where value.text == "dotglob" { globsTakeHidden = true }
+            rest = rest.dropFirst(option.values)
         }
         let first = rest.first
         let program = takesText ? first?.text : first.map { contents(of: $0).text } ?? input.text

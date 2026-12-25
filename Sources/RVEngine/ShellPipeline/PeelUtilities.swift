@@ -45,8 +45,6 @@ private func peelRVRun(_ tokens: [ShellPipeline.Token], workingDirectory: Workin
     }
 }
 
-private let doasValueLetters: Set<Character> = ["u", "C"]
-
 /// True when the short-flag word `token` (`-u`, `-nu`, `-Eu`) ends in a
 /// flag that takes its value from the next word. A value letter followed by
 /// more characters has its value attached (`-uroot`) and consumes nothing.
@@ -65,19 +63,10 @@ private func peelDoas(_ tokens: [ShellPipeline.Token], workingDirectory: Working
             index += 1
             break
         }
-        if shortClusterConsumesValue(token, valueLetters: doasValueLetters) {
-            guard index + 1 < tokens.count else { return .limited(.doas) }
-            index += 2
-            continue
-        }
-        if token == "-s" {
-            return .limited(.doas)
-        }
-        if token.hasPrefix("-") {
-            index += 1
-            continue
-        }
-        break
+        guard token.hasPrefix("-") else { break }
+        guard token != "-s", let values = launcherOptionValues("doas", token), index + values < tokens.count
+        else { return .limited(.doas) }
+        index += 1 + values
     }
     let rest = Array(tokens.dropFirst(index))
     if rest.isEmpty { return .notWrapper }
@@ -352,16 +341,17 @@ private func peelScriptInterpreter(
     workingDirectory: WorkingDirectory?
 ) -> Peel? {
     let words = tokens.map(\.lexeme)
+    let given = droppingRedirectWords(tokens).map(\.lexeme)
     if head == "perl" || head.hasPrefix("perl5") {
-        if perlPrograms(words).contains(where: perlCodeCanSpawn) { return .limited(.perl) }
+        if inlineProgramLimits(given, .perl, canSpawn: perlCodeCanSpawn) { return .limited(.perl) }
         let edited = parsePerl(Argv(program: head, args: Array(words.dropFirst())))?.paths ?? []
         return writeProxy(edited, .perl, workingDirectory)
     }
     if head == "php" || head.hasPrefix("php7") || head.hasPrefix("php8") {
-        return flagValues(words, flags: ["-r"]).contains(where: phpCodeCanSpawn) ? .limited(.php) : nil
+        return inlineProgramLimits(given, .php, canSpawn: phpCodeCanSpawn) ? .limited(.php) : nil
     }
     if head == "lua" || head.hasPrefix("lua5") || head == "luajit" {
-        return flagValues(words, flags: ["-e"]).contains(where: luaCodeCanSpawn) ? .limited(.lua) : nil
+        return inlineProgramLimits(given, .lua, canSpawn: luaCodeCanSpawn) ? .limited(.lua) : nil
     }
     if head == "sed" || head == "gsed" {
         let args = Array(words.dropFirst())
@@ -371,70 +361,26 @@ private func peelScriptInterpreter(
         return writeProxy(sedScriptWrites(args), .sed, workingDirectory)
     }
     if ["awk", "gawk", "mawk", "nawk"].contains(head) {
-        let sources = awkSources(words)
-        if sources.readsStdin || sources.programs.contains(where: awkCodeCanSpawn) { return .limited(.awk) }
-        guard awkRequestsInPlace(words) else { return nil }
-        let files = awkFileOperands(words)
+        let sources = awkSources(given)
+        if sources.readsStdin || sources.hasUnknownOption
+            || sources.programs.contains(where: { awkCodeCanSpawn($0.text) }) { return .limited(.awk) }
+        guard sources.editsInPlace else { return nil }
+        let files = awkFileOperands(sources)
         return files.isEmpty ? .limited(.awk) : writeProxy(files, .awk, workingDirectory)
     }
     return nil
 }
 
-/// gawk `-i inplace[.awk]` / `--include=inplace` (also abbreviated) or an
-/// `@include "inplace"` in the program rewrites its file operands.
-private func awkRequestsInPlace(_ words: [String]) -> Bool {
-    for (index, word) in words.enumerated().dropFirst() {
-        if word.hasPrefix("-iinplace") { return true }
-        if word.hasPrefix("--inc"), let equals = word.firstIndex(of: "="),
-            "--include".hasPrefix(word[..<equals]), word[word.index(after: equals)...].hasPrefix("inplace")
-        {
-            return true
-        }
-        if word == "-i" || (word.hasPrefix("--inc") && "--include".hasPrefix(word)),
-            index + 1 < words.count, words[index + 1].hasPrefix("inplace")
-        {
-            return true
-        }
-        if word.contains("@include"), word.contains("inplace") { return true }
-    }
-    return false
+/// Whether an inline program in `words` may run a command, or an option rv
+/// does not know may hide one.
+private func inlineProgramLimits(_ words: [String], _ reader: InlineProgramReader, canSpawn: (String) -> Bool) -> Bool {
+    let found = reader.programs(in: Array(words.dropFirst()))
+    return found.isUnreadable || found.programs.contains { canSpawn($0.text) }
 }
 
-/// The file operands of an awk invocation: words after the options and the
-/// program (unless `-f`/`--file`/`--source` gave it), less `var=value`.
-private func awkFileOperands(_ words: [String]) -> [String] {
-    let valueFlags: Set<String> = ["-F", "-v", "-f", "-i", "-e", "-E", "-l", "--file", "--include", "--source",
-                                   "--field-separator", "--assign", "--load"]
-    var operands: [String] = []
-    var programGiven = false
-    var index = 1
-    while index < words.count {
-        let word = words[index]
-        index += 1
-        if word == "--" {
-            operands += words[index...]
-            break
-        }
-        if word.hasPrefix("-"), word.count > 1 {
-            if ["-f", "--file", "-e", "--source", "-E", "--exec"].contains(word) || word.hasPrefix("--file=")
-                || word.hasPrefix("--source=") || (word.hasPrefix("-f") && word.count > 2)
-            {
-                programGiven = true
-            }
-            if valueFlags.contains(word) { index += 1 }
-            continue
-        }
-        operands.append(word)
-    }
-    if programGiven == false, operands.isEmpty == false { operands.removeFirst() }
-    return operands.filter { $0.contains("=") == false || $0.hasPrefix("/") || $0.hasPrefix(".") }
-}
-
-/// The files an awk invocation's program prints over (`print > "out"`), nil
-/// for one whose name it works out (`print > $1`).
-func awkOverwrittenFiles(_ words: [String]) -> [String?] {
-    awkSources(words).programs.flatMap { AwkProgramEffects($0).redirects }
-        .filter { $0.appends == false }.map(\.file)
+/// The file operands of an awk invocation, less `var=value`.
+private func awkFileOperands(_ sources: AwkSources) -> [String] {
+    sources.operands.filter { $0.contains("=") == false || $0.hasPrefix("/") || $0.hasPrefix(".") }
 }
 
 /// Files a sed invocation writes because of its script (`w`, `s///w`) plus
@@ -454,79 +400,4 @@ private func sedScriptWrites(_ args: [String]) -> [String] {
 private func writeProxy(_ paths: [String], _ kind: WrapperKind, _ workingDirectory: WorkingDirectory?) -> Peel? {
     guard paths.isEmpty == false else { return nil }
     return .next(writeProxyCommand(paths), kind, workingDirectory)
-}
-
-private func flagValues(_ words: [String], flags: Set<String>) -> [String] {
-    var values: [String] = []
-    for index in words.indices.dropFirst() where flags.contains(words[index]) && index + 1 < words.count {
-        values.append(words[index + 1])
-    }
-    return values
-}
-
-/// `-e`/`-E` programs including clustered switches such as `-ne` and `-lane`.
-private func perlPrograms(_ words: [String]) -> [String] {
-    var values: [String] = []
-    for index in words.indices.dropFirst() {
-        let word = words[index]
-        guard word.hasPrefix("-"), word.hasPrefix("--") == false, word.count >= 2 else { continue }
-        let isProgramFlag = word.last == "e" || word.last == "E"
-        let letters = word.dropFirst().allSatisfy { $0.isLetter || $0.isNumber }
-        if isProgramFlag, letters, index + 1 < words.count {
-            values.append(words[index + 1])
-        }
-    }
-    return values
-}
-
-private struct AwkSources {
-    /// Inline programs: every `-e`/`--source`, or the first operand.
-    var programs: [String] = []
-    /// A program file that is stdin (`-f -`, `-f /dev/stdin`): unknowable.
-    var readsStdin = false
-}
-
-private func awkSources(_ words: [String]) -> AwkSources {
-    var sources = AwkSources()
-    var hasSource = false
-    var index = 1
-    func note(file: String) {
-        hasSource = true
-        let dynamic = file.hasPrefix("<(") || file.contains("$(") || file.contains("`")
-        if file == "-" || file.hasPrefix("/dev/") || file.hasPrefix("/proc/") || dynamic { sources.readsStdin = true }
-    }
-    while index < words.count {
-        let word = words[index]
-        let next = index + 1 < words.count ? words[index + 1] : nil
-        if word == "--" {
-            if hasSource == false, let next { sources.programs.append(next) }
-            return sources
-        }
-        if word == "-e" || word == "--source" {
-            hasSource = true
-            if let next { sources.programs.append(next) }
-            index += 2
-        } else if word.hasPrefix("--source=") {
-            hasSource = true
-            sources.programs.append(String(word.dropFirst("--source=".count)))
-            index += 1
-        } else if ["-f", "-E", "--file", "--exec"].contains(word) {
-            note(file: next ?? "-")
-            index += 2
-        } else if word.hasPrefix("--file=") || word.hasPrefix("--exec=") {
-            note(file: String(word.drop { $0 != "=" }.dropFirst()))
-            index += 1
-        } else if word.hasPrefix("-f"), word.hasPrefix("--") == false {
-            note(file: String(word.dropFirst(2)))
-            index += 1
-        } else if ["-F", "-v", "-i", "-l", "-W"].contains(word) {
-            index += 2
-        } else if word.hasPrefix("-") {
-            index += 1
-        } else {
-            if hasSource == false { sources.programs.append(word) }
-            return sources
-        }
-    }
-    return sources
 }

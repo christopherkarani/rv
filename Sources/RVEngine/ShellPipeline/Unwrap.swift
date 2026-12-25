@@ -273,7 +273,7 @@ extension ShellPipeline {
             return peelInterpreter(
                 tokens,
                 kind: .python,
-                flags: pythonEvalFlags,
+                reader: .python,
                 extract: extractPython,
                 workingDirectory: workingDirectory
             )
@@ -282,7 +282,7 @@ extension ShellPipeline {
             return peelInterpreter(
                 tokens,
                 kind: .node,
-                flags: nodeEvalFlags,
+                reader: .node,
                 extract: extractNode,
                 workingDirectory: workingDirectory
             )
@@ -291,7 +291,7 @@ extension ShellPipeline {
             return peelInterpreter(
                 tokens,
                 kind: .ruby,
-                flags: rubyEvalFlags,
+                reader: .ruby,
                 extract: extractRuby,
                 workingDirectory: workingDirectory
             )
@@ -310,10 +310,6 @@ enum Peel: Sendable, Equatable {
     case limited(WrapperKind)
     case next(String, WrapperKind, WorkingDirectory?)
 }
-
-private let pythonEvalFlags: Set<String> = ["-c"]
-private let nodeEvalFlags: Set<String> = ["-e", "--eval", "-p", "--print"]
-private let rubyEvalFlags: Set<String> = ["-e"]
 
 func attachedOptionValue(_ token: String, long: String) -> String? {
     let prefix = long + "="

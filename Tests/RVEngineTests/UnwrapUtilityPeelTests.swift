@@ -91,6 +91,34 @@ struct UnwrapUtilityPeelTests {
         expectNotWrapper(#"lua -e 'print(1)'"#)
     }
 
+    /// The program may share its word with the flag, or the flag's cluster.
+    @Test func attachedProgramsLimitLikeSpacedOnes() {
+        expectLimited(#"perl -e'system("rm -r /w")'"#, .perl)
+        expectLimited(#"perl -e'system "rm","-rf","/w"'"#, .perl)
+        expectLimited(#"perl -0777ne'unlink "/w/a"'"#, .perl)
+        expectLimited(#"perl -we 'unlink "/w/a"'"#, .perl)
+        expectLimited(#"perl -Mstrict -I lib -E'unlink "/w/a"'"#, .perl)
+        expectLimited(#"php -r'shell_exec("rm -r /w");'"#, .php)
+        expectLimited(#"php -nr 'shell_exec("id");'"#, .php)
+        expectLimited(#"php --run='shell_exec("id");'"#, .php)
+        expectLimited(#"php -d a=b -R 'shell_exec("id");'"#, .php)
+        expectLimited(#"lua -e'io.popen("id")'"#, .lua)
+        expectLimited(#"gawk -be 'BEGIN{system("id")}'"#, .awk)
+        expectLimited(#"gawk -e'BEGIN{system("id")}'"#, .awk)
+        expectLimited(#"gawk --sou='BEGIN{system("id")}'"#, .awk)
+        expectLimited(#"perl 2>/dev/null -e 'system("id")'"#, .perl)
+        expectLimited("doas -a x -z rm -r /w", .doas)
+        expectComplete("doas -a x rm -r /w", inner: "rm -r /w", layers: [.doas])
+        expectLimited(#"perl -z 1 -e 'print 1'"#, .perl)
+        expectNotWrapper(#"perl -ne'print if /x/' f"#)
+        expectNotWrapper(#"perl -lane 'print $F[0]' f"#)
+        expectNotWrapper(#"perl run.pl -e 'system'"#)
+        expectNotWrapper(#"php -r'echo 1;'"#)
+        expectNotWrapper(#"php -d memory_limit=1G artisan migrate"#)
+        expectNotWrapper(#"gawk -v x=1 -F'|' '{print $2}' f"#)
+        expectNotWrapper(#"mawk -W version"#)
+    }
+
     @Test func pythonNodeRubyGenericSpawnReferencesLimit() {
         expectLimited(#"python3 -c 'import os as o; o.system(x)'"#, .python)
         expectLimited(#"python3 -c 'from os import system; system(x)'"#, .python)

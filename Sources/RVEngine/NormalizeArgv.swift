@@ -1,17 +1,11 @@
 import Foundation
 
-/// sudo short options whose value is the next word (`-u root`, `-p prompt`,
-/// BSD `-a type`). A superset of what any one sudo build accepts:
-/// consuming a word that was really argv0 only moves argv0 later, which
-/// never hides an operand.
-private let sudoValueLetters: Set<Character> = [
-    "u", "g", "h", "p", "C", "U", "T", "r", "t", "D", "R", "c", "a",
-]
-
 /// True when a short sudo option (or cluster ending in one) takes the next
-/// word as its value.
+/// word as its value. The letters are a superset of what any one sudo build
+/// accepts: consuming a word that was really argv0 only moves argv0 later,
+/// which never hides an operand.
 func sudoFlagTakesValue(_ option: String) -> Bool {
-    shortClusterConsumesValue(option, valueLetters: sudoValueLetters)
+    shortClusterConsumesValue(option, valueLetters: launcherValueLetters("sudo"))
 }
 
 /// How one `env` option word shapes the words after it.
