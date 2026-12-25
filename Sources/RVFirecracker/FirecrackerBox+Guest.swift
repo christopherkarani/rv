@@ -56,9 +56,9 @@ extension FirecrackerBox {
         return BoxGuestInitOutput.ownerLines(setup.output)
     }
 
-    /// Add-ons follow the sign-in disk, `vdf`.
+    /// Add-ons follow the scratch disk, `vde`.
     static func addonDevice(_ index: Int) -> String {
-        "/dev/vd\(Character(UnicodeScalar(UInt8(ascii: "g") + UInt8(index))))"
+        "/dev/vd\(Character(UnicodeScalar(UInt8(ascii: "f") + UInt8(index))))"
     }
 
     package func stageHome(token: String, home: String?) async -> Bool {

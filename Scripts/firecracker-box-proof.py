@@ -583,47 +583,64 @@ def home_files(proof):
 # ---- Claude's sign-in ----
 
 
-@check("Claude's login stays on the project's own disk, and rv can have it removed")
+@check("one sign-in to Claude serves every project's box, and signing out ends it in all of them")
 def sign_in(proof):
-    """With a file in the login's place: rv looks at its name, never in it."""
+    """With a file in the login's place: rv deletes it by name, and never looks in it."""
     login = '"$CLAUDE_SECURESTORAGE_CONFIG_DIR/.credentials.json"'
-    disk, record = proof.box.state / "login.ext4", proof.box.state / "vm.json"
-
-    def signed_in():
-        return json.loads(record.read_text()).get("claudeSignedIn")
-
-    def sign_out():
-        asked = subprocess.run(
-            [str(proof.helper), "sign-out", "--box-id", proof.box.id], env=proof.environment,
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
-        return asked.returncode
-
-    expect(proof.box.run("umask 077; echo stand-in > %s" % login).code, 0)
-    proof.box.wait_ended()
-    expect(signed_in(), True, "after the box ended")
-    # rv's own words for a box that does not run: it starts none.
-    expect(sign_out(), 69)
-    expect(disk.exists(), True)
-
+    folder = proof.root / "claude-login"
+    other = Box(proof, 2)
     run = Terminal(proof.box, ["/bin/bash", "--norc", "-i"], agent="claude")
     run.until("$ ")
-    run.type("cat %s; echo in-$((40 + 2))\r" % login)
+    # As Claude does it: a new file beside it, flushed, renamed over it.
+    run.type("umask 022; cd $CLAUDE_SECURESTORAGE_CONFIG_DIR; for n in old new; do echo stand-in $n > .t;"
+             " sync .t; mv .t .credentials.json; done; chmod 600 .credentials.json; cd; echo in-$((40 + 2))\r")
     run.until("in-42")
-    expect("stand-in" in run.text, True, run.text[-300:])
-    expect(sign_out(), 0)
+    expect([entry.name for entry in folder.iterdir()], [".credentials.json"])
+    expect((folder / ".credentials.json").read_text(), "stand-in new\n")
+    expect([path.stat().st_mode & 0o777 for path in (folder, folder / ".credentials.json")], [0o700, 0o600])
+
+    seen = other.run("cat %s; stat -c '%%a %%U %%G' %s; mkdir $(dirname %s)/lock; echo by the other >> %s" % ((login,) * 4))
+    expect(seen.lines(), ["stand-in new", "600 rv rv"], seen.err)
+    run.type("cat %s; mkdir $(dirname %s)/lock; echo two-$((40 + 2))\r" % (login, login))
+    run.until("two-42")
+    expect(("by the other" in run.text, "File exists" in run.text), (True, True), run.text[-400:])
+
+    # As `rv auth claude logout` does.
+    (folder / ".credentials.json").unlink()
     run.type("ls %s; echo out-$((40 + 2))\r" % login)
     run.until("out-42")
     expect("No such file" in run.text, True, run.text[-300:])
-    # As rv auth claude logout does, while the VM still has the disk.
-    disk.unlink()
+    expect(other.run("ls -A /rv/claude-login; rmdir /rv/claude-login/lock").lines(), ["lock"])
     run.type("exit 0\r")
     expect(run.end(), 0)
-    proof.box.wait_ended()
-    expect(disk.exists(), False)
+    other.wait_ended()
 
-    expect(proof.box.run("ls -A /rv/claude-login | grep -v lost+found; true").lines(), [])
-    proof.box.wait_ended()
-    expect((signed_in(), disk.stat().st_mode & 0o777), (False, 0o600))
+
+@check("the folder with Claude's login leads nowhere else, takes nothing but files, and cannot fill the disk")
+def share_holds(proof):
+    folder = proof.root / "claude-login"
+    secret = proof.folder / "secret"
+    write(secret, "not for boxes\n")
+    (folder / "link").symlink_to(secret)
+    os.mkfifo(folder / "pipe")
+    ended = proof.box.run("""
+        cd /rv/claude-login || exit 9
+        for t in "cat link" "cat pipe" "ln -s /etc/passwd mine" "ln /etc/hostname mine" "mkfifo mine" "touch lock/x"; do
+          mkdir -p lock; timeout 5 $t > /dev/null 2>&1; echo "$t: $?"
+        done
+        head -c 3000000 /dev/zero > big; echo "big: $? $(stat -c %s big)"; rm big
+        for n in $(seq 100); do true > f$n || break; done 2> /dev/null; ls | wc -l; rm -f f*; rmdir lock; ls -A
+        umount /rv/claude-login 2> /dev/null; echo "umount: $?"; cat /dev/fuse 2> /dev/null; echo "fuse: $?"
+        findmnt -no FSTYPE,OPTIONS /rv/claude-login | tr ', ' '\n\n' | grep -E '^(fuse|nosuid|nodev|noexec)$' | sort | xargs
+        """, agent="claude")
+    lines = ended.lines()
+    expect([line.endswith(": 1") for line in lines[:6]], [True] * 6, lines)
+    expect((lines[6].startswith("big: 1 "), int(lines[6].split()[2]) <= 1 << 20), (True, True), lines)
+    expect(int(lines[7]) <= 64, True, lines)
+    expect(lines[8:], ["umount: 32", "fuse: 1", "fuse nodev noexec nosuid"], ended.err)
+    expect(sorted(entry.name for entry in folder.iterdir()), ["link", "pipe"])
+    for name in ("link", "pipe"):
+        (folder / name).unlink()
 
 
 # ---- what ends by accident ----

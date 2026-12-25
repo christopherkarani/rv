@@ -95,7 +95,7 @@ make_disks() {
   mv "$RUN"/image/rv-agent-*.erofs "$RUN/rootfs.erofs"
   mv "$RUN"/image/rv-guest-kernel-* "$RUN/vmlinux"
   mkdir "$RUN/label"
-  for name in project home build signin; do
+  for name in project home build; do
     printf '%s\n' "$name" > "$RUN/label/label"
     truncate -s 64M "$RUN/$name.ext4"
     mkfs.ext4 -q -F -d "$RUN/label" "$RUN/$name.ext4"
@@ -182,7 +182,7 @@ result "$status" "the box's own checks"
 status=0
 wait_vm 30 || status=$?
 result "$status" "the VM ends when it is asked to"
-for name in project home build signin; do
+for name in project home build; do
   status=0
   e2fsck -fn "$RUN/$name.ext4" > "$RUN/fsck.log" 2>&1 || status=$?
   # Clean means unmounted, not only repairable from its journal.

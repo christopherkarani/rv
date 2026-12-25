@@ -32,9 +32,6 @@ package final class FirecrackerBox: BoxGuestMachine {
     private let process: FirecrackerProcess
     private let folders: BootFolders
     private let stopped = Atomic<Bool>(false)
-    /// Where ``recordSignIn(in:)`` writes, once the box is set up: before
-    /// that the sign-in disk may not be mounted.
-    private let signInRecord = Mutex<BoxProjectVMLayout?>(nil)
 
     init(
         plan: BoxVMBootPlan, project: String, channel: GuestChannel, ways: BoxWays, process: FirecrackerProcess,
@@ -89,7 +86,10 @@ package final class FirecrackerBox: BoxGuestMachine {
     }
 
     /// The guest's end of every way. It relays for as long as the VM runs.
-    func connect() async throws { _ = try await startRelay("rv-relay", arguments: ways.guestArguments) }
+    func connect() async throws {
+        _ = try await startRelay("rv-relay", arguments: ways.guestArguments)
+        _ = try await startRelay("rv-share", arguments: BoxWays.shareArguments(user: plan.user))
+    }
 
     // MARK: Rest
 
@@ -104,26 +104,9 @@ package final class FirecrackerBox: BoxGuestMachine {
         ports.wake()
     }
 
-    /// The holder asks every minute while the box is awake, which also
-    /// keeps the sign-in's record up to date.
     package func usage() async -> BoxGuestUsage? {
-        await updateSignIn()
         guard let answer = try? await asRoot("rv-usage", GuestUsage.arguments), answer.status == 0 else { return nil }
         return GuestUsage.read(answer.output)
-    }
-
-    // MARK: Claude's sign-in
-
-    /// Starts keeping `vm.json`'s word on whether Claude is signed in here:
-    /// rv never opens the disk the login is on, so the box has to say.
-    func recordSignIn(in layout: BoxProjectVMLayout) async {
-        signInRecord.withLock { $0 = layout }
-        await updateSignIn()
-    }
-
-    private func updateSignIn() async {
-        guard let layout = signInRecord.withLock({ $0 }), let signedIn = await hasClaudeLogin() else { return }
-        BoxVMRecordFile.update(layout) { $0.claudeSignedIn = signedIn }
     }
 
     // MARK: The end
@@ -136,7 +119,6 @@ package final class FirecrackerBox: BoxGuestMachine {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
         ways.stop()
         process.resume()
-        if process.isRunning { await updateSignIn() }
         if (try? await channel.powerOff()) != nil {
             let deadline = ContinuousClock.now + Self.endLimit
             while process.isRunning, ContinuousClock.now < deadline {

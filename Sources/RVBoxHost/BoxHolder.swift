@@ -102,10 +102,6 @@ actor BoxHolder {
             await turn(request, from: connection)
             return
         }
-        if request.schema == BoxAttachRequest.signOutSchema {
-            await signOut(request, from: connection)
-            return
-        }
         await awake()
         guard request.schema == 1, request.project == options.project, BoxAgentSeat.isAgentName(request.agent),
             let executable = request.command.first, executable.hasPrefix("/"),

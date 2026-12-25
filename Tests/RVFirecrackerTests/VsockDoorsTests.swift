@@ -190,6 +190,39 @@ struct VsockDoorsTests {
         }
     }
 
+    @Test("a port rv answers itself takes the guest's bytes as they are, from one connection at a time")
+    func service() throws {
+        let fake = try FakeGuest { _ in }
+        let doors = try VsockDoors.open(fake.channel, into: [], outOf: [], services: [
+            .init(port: 6) { connection in
+                Self.echo(connection)
+                HostSocket.close(connection)
+            }
+        ])
+        defer { doors.stop() }
+        func connect() throws -> Int32 { try #require(connectUnix(path: "\(fake.folder)/v.sock_6")) }
+        let first = try connect()
+        #expect(writeAll(first, Array("raw".utf8)))
+        usleep(50_000)
+        let second = try connect()
+        #expect(Self.all(second).isEmpty)
+        HostSocket.close(second)
+        HostSocket.endSending(first)
+        #expect(Self.all(first) == Array("raw".utf8))
+        HostSocket.close(first)
+        // The next one has its turn once the first is over.
+        var answer: [UInt8] = []
+        for _ in 0..<100 where answer.isEmpty {
+            usleep(10_000)
+            let third = try connect()
+            _ = writeAll(third, [7])
+            HostSocket.endSending(third)
+            answer = Self.all(third)
+            HostSocket.close(third)
+        }
+        #expect(answer == [7])
+    }
+
     @Test("nothing behind a door: the connection closes")
     func nobodyThere() throws {
         let fake = try FakeGuest { _ in }

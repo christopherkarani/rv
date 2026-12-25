@@ -500,18 +500,6 @@ final class BoxMachine: BoxGuestMachine {
         return total
     }
 
-    /// A 0700 directory of this user, not a link (made when missing).
-    private static func makeOwnerOnlyDirectory(_ path: String) throws {
-        try FileManager.default.createDirectory(
-            atPath: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        var info = stat()
-        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(),
-            chmod(path, 0o700) == 0
-        else {
-            throw SetupError("\(path) is not a private directory rv can share")
-        }
-    }
-
     /// A 0755 directory, not a link (made when missing).
     private static func makeSharedDirectory(_ path: String) throws {
         try FileManager.default.createDirectory(

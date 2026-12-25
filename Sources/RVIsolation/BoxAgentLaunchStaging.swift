@@ -100,8 +100,7 @@ public enum BoxAgentLaunchStaging {
             input.review = BoxCodeReview.installScript(stateRoot: MicroVMHelper.stateRoot(home: hostHome))
         }
         if agent == .opencode {
-            input.claudeAgent = BoxClaudeSignIn(stateRoot: MicroVMHelper.stateRoot(home: hostHome))
-                .isSignedIn(project: workspace)
+            input.claudeAgent = BoxClaudeSignIn(stateRoot: MicroVMHelper.stateRoot(home: hostHome)).isSignedIn
         }
         if agent == .pi {
             let routes = (try? ProviderCatalog.shipped.get()).map(PiProviders.routes(catalog:)) ?? []

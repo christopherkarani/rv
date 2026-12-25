@@ -48,10 +48,6 @@ package struct BoxProjectVMLayout: Equatable, Sendable {
     /// Build folders (1.7): `node_modules`, `.venv`, `target`, `.build`.
     /// Linux builds land here, never in the Mac folder.
     package var buildDisk: String { "\(directory)/build.ext4" }
-    /// Claude's own login where the VM has no shared folders
-    /// (``BoxGuestDevices/signIn``): one per project, and only the box
-    /// writes or reads it.
-    package var loginDisk: String { "\(directory)/login.ext4" }
     /// Per-launch box home files rv stages for the guest (owner-only, one
     /// folder per launch), shared read-only at ``BoxHomeStage/guestDirectory``.
     /// Placeholders and settings only, never a real login.
@@ -69,8 +65,6 @@ package enum BoxDiskSizing {
     package static let homeDiskBytes: UInt64 = 16 * gibibyte
     package static let buildDiskBytes: UInt64 = 32 * gibibyte
     package static let minimumProjectDiskBytes: UInt64 = 8 * gibibyte
-    /// One small file, and ext4's own needs.
-    package static let loginDiskBytes: UInt64 = 64 << 20
 
     /// Room for the copy, its git history growing, and the agent's edits:
     /// three times the tree, never under ``minimumProjectDiskBytes``,
@@ -135,21 +129,16 @@ package struct BoxGuestDevices: Equatable, Sendable {
     package let project: String
     package let home: String
     package let build: String
-    /// Claude's own login (``BoxClaudeLogin``) on a disk of its own; nil
-    /// where the runtime shares a host folder for it instead.
-    package let signIn: String?
 
-    package init(project: String, home: String, build: String, signIn: String? = nil) {
+    package init(project: String, home: String, build: String) {
         self.project = project
         self.home = home
         self.build = build
-        self.signIn = signIn
     }
 
     /// Firecracker: the root filesystem is `vda`, the box disks follow.
     /// `vde` is the scratch disk, which `rv-guest-init` takes.
-    package static let firecracker = BoxGuestDevices(
-        project: "/dev/vdb", home: "/dev/vdc", build: "/dev/vdd", signIn: "/dev/vdf")
+    package static let firecracker = BoxGuestDevices(project: "/dev/vdb", home: "/dev/vdc", build: "/dev/vdd")
     /// Containerization on the Mac: the init filesystem is `vda` and the
     /// container root filesystem `vdb`; block mounts follow in order.
     package static let containerization = BoxGuestDevices(project: "/dev/vdc", home: "/dev/vdd", build: "/dev/vde")
@@ -321,10 +310,6 @@ package enum BoxGuestPlan {
             steps.append(.bind(source: "\(buildMount)/\(folder)", target: "\(projectPath)/\(folder)"))
             // The bind made the folder as root; the agent installs into it.
             steps.append(.own(path: "\(buildMount)/\(folder)"))
-        }
-        if let signIn = devices.signIn {
-            steps.append(.mountDisk(device: signIn, at: BoxClaudeLogin.guestDirectory))
-            steps.append(.own(path: BoxClaudeLogin.guestDirectory))
         }
         return .success(steps)
     }

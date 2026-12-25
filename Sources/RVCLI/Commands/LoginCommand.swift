@@ -9,6 +9,7 @@ import RVDomain
 import RVHistory
 import RVIsolation
 import RVPolicy
+import RVPresentation
 import RVSecrets
 import RVTheme
 
@@ -493,7 +494,7 @@ struct LoginConnect: AsyncParsableCommand {
             return
         }
         if let agent = BoxAgentLogin(agentName: provider), agent.recipe.holdsLogin == false {
-            throw ValidationError(BoxClaudeLoginHost.loginRefusal)
+            throw ValidationError(ClaudeSignInWords.loginRefusal)
         }
         guard let known = LoginProvider.named(provider) else {
             throw ValidationError(LoginRun.unknownProvider(provider))

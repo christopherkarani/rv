@@ -6,9 +6,9 @@ import Glibc
 import Foundation
 import RVMicroVMCore
 
-/// Asks a project's running holder for one thing in its guest and prints
-/// the answer: a ``BoxTurnCall`` (`rv-microvm turn`, which `rv undo` calls)
-/// or Claude's sign-out (`rv-microvm sign-out`). Never starts a holder.
+/// Asks a project's running holder for one ``BoxTurnCall`` in its guest and
+/// prints the answer (`rv-microvm turn`, which `rv undo` calls). Never
+/// starts a holder.
 package struct BoxHolderClient {
     let id: BoxProjectID
 

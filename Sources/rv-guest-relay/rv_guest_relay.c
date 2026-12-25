@@ -58,7 +58,18 @@
  * `npm test` and every child it started, not only the first process. Exits
  * with the command's status (128+n when a signal ended it).
  *
- * Prints "ready\n" on stdout once every listener is bound. Setup failures
+ *   rv-guest-relay --share <user> <absolute folder> <endpoint>
+ *
+ * Fourth role, under Firecracker, which has no virtiofs: mount a folder of
+ * the host at <absolute folder>, for <user>. The guest's kernel speaks FUSE,
+ * and this carries its messages to rv on the host (`FolderShare`), which
+ * answers them; it reads none of them. The connection starts with the
+ * user's and the group's number, 4 bytes little-endian each. FUSE messages
+ * begin with their own length, so there are no frames on this one, and it
+ * lasts as long as the VM.
+ *
+ * Prints "ready\n" on stdout once every listener is bound, or the folder
+ * answers. Setup failures
  * exit 1 before "ready". Not an SPM target: built statically for Linux by
  * Scripts/build-guest-relay.sh and natively by tests/run.sh.
  */
@@ -85,6 +96,8 @@
 #include <unistd.h>
 #ifdef __linux__
 #include <linux/vm_sockets.h>
+#include <pwd.h>
+#include <sys/mount.h>
 #endif
 
 #define RV_RELAY_MAX_PAIRS 8
@@ -751,7 +764,140 @@ static int exec_in_group(int argc, char **argv) {
     return 1;
 }
 
+#ifdef __linux__
+/* The longest FUSE message either way: `FuseWire.maximumMessage`. The kernel
+ * hands out no message that is longer than the buffer it reads into, and
+ * refuses one that is too short for a write of `FuseWire.maximumData`. */
+#define RV_SHARE_DATA_MAX 16384
+#define RV_SHARE_MESSAGE_MAX (40 + 40 + RV_SHARE_DATA_MAX)
+
+/* The kernel's requests, one whole message a read, to the host. */
+static void share_requests(int kernel, int host) {
+    static char message[RV_SHARE_MESSAGE_MAX];
+    for (;;) {
+        ssize_t got = read(kernel, message, sizeof(message));
+        /* ENOENT: the program that asked was stopped meanwhile. */
+        if (got < 0 && (errno == EINTR || errno == EAGAIN || errno == ENOENT)) {
+            continue;
+        }
+        if (got <= 0 || write_all(host, message, got) != 0) {
+            return;
+        }
+    }
+}
+
+static int read_exactly(int fd, char *buffer, size_t length) {
+    while (length > 0) {
+        ssize_t got = read(fd, buffer, length);
+        if (got < 0 && errno == EINTR) {
+            continue;
+        }
+        if (got <= 0) {
+            return -1;
+        }
+        buffer += got;
+        length -= (size_t)got;
+    }
+    return 0;
+}
+
+/* The host's answers, one whole message a write, to the kernel. */
+static void share_answers(int host, int kernel) {
+    static char message[RV_SHARE_MESSAGE_MAX];
+    for (;;) {
+        unsigned int length;
+        if (read_exactly(host, message, sizeof(length)) != 0) {
+            return;
+        }
+        memcpy(&length, message, sizeof(length));
+        if (length < sizeof(length) || length > sizeof(message) ||
+            read_exactly(host, message + sizeof(length), length - sizeof(length)) != 0) {
+            return;
+        }
+        ssize_t wrote;
+        do {
+            wrote = write(kernel, message, length);
+        } while (wrote < 0 && errno == EINTR);
+        /* ENOENT, as above. */
+        if (wrote != (ssize_t)length && errno != ENOENT) {
+            return;
+        }
+    }
+}
+
+static int share_failed(const char *what) {
+    fprintf(stderr, "rv-guest-relay: cannot share %s: %s\n", what, strerror(errno));
+    return 1;
+}
+
+static int share(int argc, char **argv) {
+    struct endpoint end;
+    if (argc != 3 || argv[1][0] != '/' || parse_endpoint(argv[2], &end) != 0) {
+        fprintf(stderr, "usage: rv-guest-relay --share <user> <absolute folder> <endpoint>\n");
+        return 1;
+    }
+    const char *folder = argv[1];
+    const struct passwd *user = getpwnam(argv[0]);
+    if (user == NULL) {
+        return share_failed(argv[0]);
+    }
+    unsigned int owner[2] = {user->pw_uid, user->pw_gid};
+    (void)signal(SIGPIPE, SIG_IGN);
+    int kernel = open("/dev/fuse", O_RDWR | O_CLOEXEC);
+    int host = connect_to(&end);
+    if (kernel < 0 || host < 0 || write_all(host, (const char *)owner, sizeof(owner)) != 0) {
+        return share_failed(folder);
+    }
+    if (mkdir(folder, 0700) != 0 && errno != EEXIST) {
+        return share_failed(folder);
+    }
+    char options[160];
+    (void)snprintf(options, sizeof(options),
+                   "fd=%d,rootmode=40700,user_id=%u,group_id=%u,default_permissions,allow_other,max_read=%d", kernel,
+                   owner[0], owner[1], RV_SHARE_DATA_MAX);
+    if (mount("rv", folder, "fuse", MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_NOATIME, options) != 0) {
+        return share_failed(folder);
+    }
+    pid_t requests = fork();
+    if (requests == 0) {
+        share_requests(kernel, host);
+        /* The other half reads the end of the connection. */
+        (void)shutdown(host, SHUT_RDWR);
+        _exit(0);
+    }
+    pid_t answers = requests < 0 ? -1 : fork();
+    if (answers == 0) {
+        share_answers(host, kernel);
+        /* Nothing answers any more: programs must not wait for it. */
+        (void)umount2(folder, MNT_FORCE | MNT_DETACH);
+        _exit(0);
+    }
+    if (answers < 0) {
+        return share_failed(folder);
+    }
+    close(kernel);
+    close(host);
+    /* Waits for the host's first answers; fails when it gives none. */
+    struct stat info;
+    if (stat(folder, &info) != 0) {
+        return share_failed(folder);
+    }
+    if (write_all(STDOUT_FILENO, "ready\n", 6) != 0) {
+        return 1;
+    }
+    while (waitpid(answers, NULL, 0) < 0 && errno == EINTR) {
+    }
+    fprintf(stderr, "rv-guest-relay: %s is no longer shared\n", folder);
+    return 1;
+}
+#endif
+
 int main(int argc, char **argv) {
+#ifdef __linux__
+    if (argc >= 2 && strcmp(argv[1], "--share") == 0) {
+        return share(argc - 2, argv + 2);
+    }
+#endif
     if (argc >= 2 && strcmp(argv[1], "--exec-sized") == 0) {
         return exec_when_sized(argc - 2, argv + 2);
     }

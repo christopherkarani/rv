@@ -18,13 +18,19 @@ final class VsockDoors: Sendable {
         var socket: String
     }
 
+    /// A vsock port that rv itself answers, one connection at a time.
+    struct Service: Sendable {
+        var port: UInt32
+        /// Takes over the guest's connection and closes it.
+        var serve: @Sendable (Int32) -> Void
+    }
+
     private struct Listener {
         var descriptor: Int32
         var path: String
         var budget: BridgeBudget
-        /// The two ends of an accepted connection, nil when the far one is
-        /// not there.
-        var join: @Sendable (Int32) -> Bridge?
+        /// Takes over an accepted connection and closes it.
+        var serve: @Sendable (Int32) -> Void
     }
 
     /// The sockets it listens on.
@@ -35,20 +41,23 @@ final class VsockDoors: Sendable {
 
     /// `into` the host: the guest connects to the port, and a relay listens
     /// on the socket. `outOf` the host: a relay connects to the socket, and
-    /// the guest listens on the port. All sockets are bound when it returns,
-    /// or none.
+    /// the guest listens on the port. `services`: the guest connects to
+    /// each. All sockets are bound when it returns, or none.
     static func open(
-        _ channel: GuestChannel, into: [Door], outOf: [Door]
+        _ channel: GuestChannel, into: [Door], outOf: [Door], services: [Service] = []
     ) throws(SetupError) -> VsockDoors {
         // What the guest keeps open never uses up the host's own share.
         let (fromGuest, fromHost) = (BridgeBudget(), BridgeBudget())
         var listeners: [Listener] = []
+        @Sendable func relay(_ connection: Int32, _ join: (Int32) -> Bridge?) {
+            if let bridge = join(connection) { bridge.run() } else { HostSocket.close(connection) }
+        }
         func listen(
-            _ path: String, _ budget: BridgeBudget, _ join: @escaping @Sendable (Int32) -> Bridge?
+            _ path: String, _ budget: BridgeBudget, _ serve: @escaping @Sendable (Int32) -> Void
         ) throws(SetupError) {
             switch HostRelay.bindListener(path: path) {
             case .success(let descriptor):
-                listeners.append(Listener(descriptor: descriptor, path: path, budget: budget, join: join))
+                listeners.append(Listener(descriptor: descriptor, path: path, budget: budget, serve: serve))
             case .failure(let error):
                 for listener in listeners {
                     HostSocket.close(listener.descriptor)
@@ -59,14 +68,20 @@ final class VsockDoors: Sendable {
             }
         }
         for door in into {
-            try listen(FirecrackerMachine.relaySocket(channel.socketPath, port: door.port), fromGuest) { guest in
-                connectUnix(path: door.socket).map { Bridge(guest: guest, host: $0) }
+            try listen(FirecrackerMachine.relaySocket(channel.socketPath, port: door.port), fromGuest) {
+                relay($0) { guest in connectUnix(path: door.socket).map { Bridge(guest: guest, host: $0) } }
             }
         }
         for door in outOf {
-            try listen(door.socket, fromHost) { host in
-                (try? channel.dial(door.port, writePatience: 0)).map { Bridge(guest: $0, host: host) }
+            try listen(door.socket, fromHost) {
+                relay($0) { host in
+                    (try? channel.dial(door.port, writePatience: 0)).map { Bridge(guest: $0, host: host) }
+                }
             }
+        }
+        for service in services {
+            let path = FirecrackerMachine.relaySocket(channel.socketPath, port: service.port)
+            try listen(path, BridgeBudget(limit: 1), service.serve)
         }
         let doors = VsockDoors(paths: listeners.map(\.path))
         for listener in listeners {
@@ -98,7 +113,7 @@ final class VsockDoors: Sendable {
                 continue
             }
             Thread.detachNewThread {
-                if let bridge = listener.join(connection) { bridge.run() } else { HostSocket.close(connection) }
+                listener.serve(connection)
                 listener.budget.release()
             }
         }

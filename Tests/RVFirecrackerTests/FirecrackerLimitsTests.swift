@@ -10,7 +10,7 @@ struct FirecrackerLimitsTests {
         image: .init(kernel: "/i/vmlinux", initialRamdisk: "/i/init.cpio", rootFilesystem: "/i/agent.erofs"),
         disks: .init(
             project: "/b/project.ext4", home: "/b/home.ext4", build: "/b/build.ext4", scratch: "/b/scratch.ext4",
-            signIn: "/b/login.ext4", addons: ["/i/swift.erofs"]),
+            addons: ["/i/swift.erofs"]),
         vsockPath: "/b/s/v.sock")
     private let limits = FirecrackerLimits(
         helper: "/x/rv-isolation-exec", binary: "/i/firecracker", configuration: "/b/firecracker.json")
@@ -28,7 +28,7 @@ struct FirecrackerLimitsTests {
             "/i/firecracker", "/b/firecracker.json", "/i/vmlinux", "/i/init.cpio", "/i/agent.erofs", "/i/swift.erofs",
         ])
         #expect(values("--write") == [
-            "/b/project.ext4", "/b/home.ext4", "/b/build.ext4", "/b/scratch.ext4", "/b/login.ext4",
+            "/b/project.ext4", "/b/home.ext4", "/b/build.ext4", "/b/scratch.ext4",
         ])
         #expect(values("--device") == ["/dev/kvm"])
         #expect(values("--vsock") == ["/b/s/v.sock"])
@@ -57,22 +57,12 @@ struct FirecrackerLimitsTests {
                 kernel: run + "/vmlinux", initialRamdisk: run + "/init.cpio", rootFilesystem: run + "/rootfs.erofs"),
             disks: .init(
                 project: run + "/project.ext4", home: run + "/home.ext4", build: run + "/build.ext4",
-                scratch: run + "/scratch.ext4", signIn: run + "/signin.ext4", addons: [run + "/addon.erofs"]),
+                scratch: run + "/scratch.ext4", addons: [run + "/addon.erofs"]),
             vsockPath: run + "/v.sock")
         let written = FirecrackerLimits(
             helper: "", binary: run + "/firecracker", configuration: run + "/machine.json"
         ).arguments(for: booted, id: "rv-e2e", parent: 41)
         #expect(written.map { $0 == "41" ? "PARENT" : $0 } == proof)
-    }
-
-    @Test("a box without a sign-in disk writes one disk less")
-    func withoutSignIn() {
-        var plain = machine
-        plain.disks.signIn = nil
-        plain.disks.addons = []
-        let arguments = limits.arguments(for: plain, id: "box-1", parent: 41)
-        #expect(arguments.contains("/b/login.ext4") == false)
-        #expect(arguments.filter { $0 == "--write" }.count == 4)
     }
 
     @Test("a machine that cannot be, or a folder that is gone, starts nothing")

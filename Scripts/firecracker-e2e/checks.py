@@ -181,9 +181,9 @@ def no_new_privileges(path):
 def disks(path):
     script = """
         mkdir -p /run/d
-        for d in vdb vdc vdd vdf vdg; do mount -r /dev/$d /run/d && cat /run/d/label && umount /run/d; done
+        for d in vdb vdc vdd vdf; do mount -r /dev/$d /run/d && cat /run/d/label && umount /run/d; done
     """
-    expect(root(path, script), (0, b"project\nhome\nbuild\nsignin\naddon\n", b""))
+    expect(root(path, script), (0, b"project\nhome\nbuild\naddon\n", b""))
 
 
 @check("the root is the shared image under the box's own scratch disk")
@@ -195,7 +195,7 @@ def root_disk(path):
 @check("not even root can write the shared image or an add-on")
 def shared_image(path):
     script = """
-        for d in vda vdg; do
+        for d in vda vdf; do
             blockdev --getro /dev/$d
             if dd if=/dev/zero of=/dev/$d bs=4096 count=1 conv=fsync 2>/dev/null; then echo "wrote $d"; fi
         done

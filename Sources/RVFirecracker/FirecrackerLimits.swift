@@ -31,7 +31,6 @@ package struct FirecrackerLimits: Equatable, Sendable {
         let read = [binary, configuration, machine.image.kernel, machine.image.initialRamdisk, machine.image.rootFilesystem]
             + machine.disks.addons
         let written = [machine.disks.project, machine.disks.home, machine.disks.build, machine.disks.scratch]
-            + (machine.disks.signIn.map { [$0] } ?? [])
         return ["--confine", String(Self.floorABI)]
             + read.flatMap { ["--read", $0] }
             + written.flatMap { ["--write", $0] }

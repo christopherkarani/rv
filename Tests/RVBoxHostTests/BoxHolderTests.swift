@@ -207,67 +207,6 @@ struct BoxHolderTests {
         try await run.expect(.exit(0))
     }
 
-    // MARK: Claude's sign-out
-
-    /// Asks `host`'s box to sign Claude out, over a connection of its own.
-    private func signOut(_ host: FakeHost, _ request: BoxAttachRequest = .signOut) throws -> FakeRun {
-        let asking = try host.attach()
-        try asking.ask(request)
-        return asking
-    }
-
-    @Test func signingOutRemovesTheLoginAsRootAndLeavesTheAgentRunning() async throws {
-        let host = try FakeHost()
-        let run = try host.attach()
-        try await run.start(host.request("claude"))
-        let agent = try await running("rv-claude-1", host)
-        await host.holder.restNow(try host.machine())
-        let asking = try signOut(host)
-        try await eventually("the removal") { host.boots[0].agent("rv-sign-out") != nil }
-        let removal = try #require(try host.machine().agent("rv-sign-out"))
-        #expect(removal.request.arguments == BoxClaudeLogin.removeArguments)
-        #expect(removal.request.account == .root)
-        // A paused guest removes nothing: it is woken first.
-        #expect(try host.machine().events.suffix(2) == ["rest", "wake"])
-        #expect(asking.frames.isEmpty)
-        removal.exits(0)
-        try await asking.expect(.exit(0))
-        #expect(run.frames.contains(.exit(0)) == false)
-        agent.exits(0)
-        try await run.expect(.exit(0))
-    }
-
-    @Test func aLoginThatStayedIsNeverSaidToBeGone() async throws {
-        let host = try FakeHost()
-        let run = try host.attach()
-        try await run.start(host.request("claude"))
-        let agent = try await running("rv-claude-1", host)
-        let asking = try signOut(host)
-        try await eventually("the removal") { host.boots[0].agent("rv-sign-out") != nil }
-        try #require(try host.machine().agent("rv-sign-out")).exits(1)
-        try await eventually("the refusal") { asking.refusal != nil }
-        #expect(asking.frames.contains(.exit(0)) == false)
-        agent.exits(0)
-        try await run.expect(.exit(0))
-    }
-
-    @Test func onlyThePlainSignOutIsTakenAndItBootsNothing() async throws {
-        let host = try FakeHost()
-        let early = try signOut(host)
-        try await eventually("the refusal") { early.refusal != nil }
-        #expect(host.boots.isEmpty)
-        let run = try host.attach()
-        try await run.start(host.request("claude"))
-        let agent = try await running("rv-claude-1", host)
-        var other = BoxAttachRequest.signOut
-        other.command = ["/bin/sh"]
-        let odd = try signOut(host, other)
-        try await eventually("the refusal") { odd.refusal != nil }
-        #expect(try host.machine().agent("rv-sign-out") == nil)
-        agent.exits(0)
-        try await run.expect(.exit(0))
-    }
-
     @Test func aBootThatFailsSaysWhyAndLetsTheHolderExit() async throws {
         let host = try FakeHost()
         let run = try host.attach()

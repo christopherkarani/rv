@@ -27,6 +27,10 @@ int rv_linux_rename_new(int from_folder, const char *from, int to_folder, const 
     return renameat2(from_folder, from, to_folder, to, RENAME_NOREPLACE);
 }
 
+int rv_linux_file_handle(int folder, const char *name) {
+    return openat(folder, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+}
+
 int rv_linux_spawn_close_from(posix_spawn_file_actions_t *actions, int lowest) {
     return posix_spawn_file_actions_addclosefrom_np(actions, lowest);
 }

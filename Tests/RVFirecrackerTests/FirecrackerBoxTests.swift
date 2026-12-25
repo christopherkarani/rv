@@ -101,7 +101,7 @@ struct FirecrackerBoxTests {
             try #require(commands.count == 4)
             #expect(commands.allSatisfy { $0.contains("U root") })
             #expect(commands[0].suffix(6).contains("A /opt/other"))
-            #expect(commands[0].contains("A /dev/vdg") && commands[0].contains("A /dev/vdh"))
+            #expect(commands[0].contains("A /dev/vdf") && commands[0].contains("A /dev/vdg"))
             #expect(commands[1].contains("A /rv/stage/source"))
             #expect(commands[2].contains("E RV_BOX_USER=rv"))
             #expect(commands[2].contains { $0.contains(BoxVMBoot.initPath) })
@@ -165,15 +165,20 @@ struct FirecrackerBoxTests {
                     "A 41000=vsock:41000", "A 41001=vsock:41001", "A fwd=vsock:65536",
                     "A sock:/run/rv/gh.sock=vsock:65537",
                 ])
+            let share = try #require(script.commands.last)
+            #expect(share.contains("U root"))
+            #expect(share.filter { $0.hasPrefix("A ") }.dropFirst() == [
+                "A --share", "A rv", "A \(BoxClaudeLogin.guestDirectory)", "A vsock:65538",
+            ])
             let sockets = try FileManager.default.contentsOfDirectory(atPath: fixture.folder)
                 .filter { $0.hasPrefix("v.sock_") }
             let lanes = (0..<9).map { "v.sock_\(65792 + $0)" }
-            #expect(Set(sockets) == Set(["v.sock_41000", "v.sock_41001", "v.sock_65537"] + lanes))
+            #expect(Set(sockets) == Set(["v.sock_41000", "v.sock_41001", "v.sock_65537", "v.sock_65538"] + lanes))
         }
         // No gateway of this run's: no way to it.
         try await withBox(script, relayPorts: [41_000], gatewayPort: 41_001) { fixture in
             try await fixture.box.connect()
-            #expect(script.commands.last?.contains { $0.contains("gh.sock") } == false)
+            #expect(script.commands.suffix(2).contains { $0.contains { $0.contains("gh.sock") } } == false)
             #expect(FileManager.default.fileExists(atPath: "\(fixture.folder)/v.sock_65537") == false)
         }
     }
@@ -209,73 +214,9 @@ struct FirecrackerBoxTests {
     @Test("every way has a vsock port of its own")
     func waysDiffer() {
         let lanes = BoxSeatLanes.slots.map { BoxWays.Port.lane($0.lane, slot: $0.slot) }
-        let all = lanes + [BoxWays.Port.github, BoxWays.Port.forward]
+        let all = lanes + [BoxWays.Port.github, BoxWays.Port.claudeLogin, BoxWays.Port.forward]
         #expect(Set(all).count == all.count)
         #expect(all.allSatisfy { $0 > BoxWays.Port.service(65_535) && $0 < BoxWays.Port.published(1) })
-    }
-
-    // MARK: Claude's sign-in
-
-    /// What `vm.json` says after a box whose check ends with `status` was
-    /// set up, starting from `before`.
-    private func signedIn(status: UInt8, before: Bool?) async throws -> Bool? {
-        var after: Bool?
-        try await withBox(Script([("rv-login", status, "")])) { fixture in
-            try FileManager.default.createDirectory(
-                atPath: fixture.layout.directory, withIntermediateDirectories: true)
-            var record = BoxVMRecord(seeded: true, image: "img")
-            record.forwardAllowed = [3000]
-            record.claudeSignedIn = before
-            BoxVMRecordFile.write(record, fixture.layout)
-            await fixture.box.recordSignIn(in: fixture.layout)
-            let kept = BoxVMRecordFile.read(fixture.layout)
-            #expect(kept.seeded && kept.image == "img" && kept.forwardAllowed == [3000])
-            after = kept.claudeSignedIn
-        }
-        return after
-    }
-
-    @Test("the box says whether Claude is signed in; a check that failed changes nothing")
-    func signIn() async throws {
-        #expect(try await signedIn(status: 0, before: nil) == true)
-        #expect(try await signedIn(status: 3, before: nil) == false)
-        #expect(try await signedIn(status: 0, before: false) == true)
-        #expect(try await signedIn(status: 3, before: true) == false)
-        #expect(try await signedIn(status: 1, before: true) == true)
-        #expect(try await signedIn(status: 127, before: nil) == nil)
-    }
-
-    @Test("the sign-in is looked up again with each reading and at the end, as root, and never before the box is set up")
-    func signInIsKeptUp() async throws {
-        let script = Script()
-        try await withBox(script) { fixture in
-            func looks() -> Int { script.commands.count { $0.contains("A rv-login") } }
-            _ = await fixture.box.usage()
-            #expect(looks() == 0)
-            await fixture.box.recordSignIn(in: fixture.layout)
-            #expect(looks() == 1)
-            _ = await fixture.box.usage()
-            #expect(looks() == 2)
-            // The VM has ended when it is asked to: `sleep` never does.
-            async let ended: Void = fixture.box.stop()
-            while looks() < 3 { try await Task.sleep(for: .milliseconds(5)) }
-            fixture.process.kill()
-            await ended
-            #expect(script.commands.filter { $0.contains("A rv-login") }.allSatisfy { $0.contains("U root") })
-        }
-    }
-
-    @Test("a box that never got ready says nothing about the sign-in")
-    func signInNeedsASetUpBox() async throws {
-        let script = Script()
-        try await withBox(script) { fixture in
-            async let ended: Void = fixture.box.stop()
-            try await Task.sleep(for: .milliseconds(100))
-            fixture.process.kill()
-            await ended
-            // The one thing it asked for is the VM's end.
-            #expect(script.commands == [["P "]])
-        }
     }
 
     // MARK: a VM that ends early

@@ -11,7 +11,7 @@ struct FirecrackerMachineTests {
             rootFilesystem: "/state/microvm/images/agent.erofs"),
         disks: .init(
             project: "/run/rv/box-1/project.ext4", home: "/run/rv/box-1/home.ext4", build: "/run/rv/box-1/build.ext4",
-            scratch: "/run/rv/box-1/scratch.ext4", signIn: "/run/rv/box-1/login.ext4",
+            scratch: "/run/rv/box-1/scratch.ext4",
             addons: ["/state/microvm/images/swift.erofs"]),
         vsockPath: "/run/rv/box-1/v.sock")
 
@@ -33,9 +33,9 @@ struct FirecrackerMachineTests {
         #expect((boot["boot_args"] as? String)?.contains("ip=") == false)
         let drives = try #require(object["drives"] as? [[String: Any]])
         #expect(drives.map { $0["drive_id"] as? String } 
-            == ["rootfs", "project", "home", "build", "scratch", "signin", "addon0"])
-        #expect(drives.map { $0["is_root_device"] as? Bool } == [true, false, false, false, false, false, false])
-        #expect(drives.map { $0["is_read_only"] as? Bool } == [true, false, false, false, false, false, true])
+            == ["rootfs", "project", "home", "build", "scratch", "addon0"])
+        #expect(drives.map { $0["is_root_device"] as? Bool } == [true, false, false, false, false, false])
+        #expect(drives.map { $0["is_read_only"] as? Bool } == [true, false, false, false, false, true])
         let vsock = try #require(object["vsock"] as? [String: Any])
         #expect(vsock["guest_cid"] as? Int == 3)
         #expect(vsock["uds_path"] as? String == "/run/rv/box-1/v.sock")
@@ -49,11 +49,10 @@ struct FirecrackerMachineTests {
         let drives = try #require(try json(machine)["drives"] as? [[String: Any]])
         let named = Dictionary(
             uniqueKeysWithValues: zip(
-                drives.compactMap { $0["drive_id"] as? String }, "abcdefg".map { "/dev/vd\($0)" }))
+                drives.compactMap { $0["drive_id"] as? String }, "abcdef".map { "/dev/vd\($0)" }))
         #expect(named["project"] == BoxGuestDevices.firecracker.project)
         #expect(named["home"] == BoxGuestDevices.firecracker.home)
         #expect(named["build"] == BoxGuestDevices.firecracker.build)
-        #expect(named["signin"] == BoxGuestDevices.firecracker.signIn)
         #expect(named["addon0"] == FirecrackerBox.addonDevice(0))
         // rv-guest-init formats this one, so nothing else may land on it.
         #expect(named["scratch"] == "/dev/vde")
@@ -65,7 +64,7 @@ struct FirecrackerMachineTests {
     func keptDisksFlush() throws {
         let drives = try #require(try json(machine)["drives"] as? [[String: Any]])
         let flushed = drives.filter { $0["cache_type"] as? String == "Writeback" }
-        #expect(flushed.compactMap { $0["drive_id"] as? String } == ["project", "home", "build", "signin"])
+        #expect(flushed.compactMap { $0["drive_id"] as? String } == ["project", "home", "build"])
     }
 
     /// `Scripts/firecracker-e2e.sh` boots this file under real Firecracker,
@@ -81,7 +80,7 @@ struct FirecrackerMachineTests {
                 kernel: run + "/vmlinux", initialRamdisk: run + "/init.cpio", rootFilesystem: run + "/rootfs.erofs"),
             disks: .init(
                 project: run + "/project.ext4", home: run + "/home.ext4", build: run + "/build.ext4",
-                scratch: run + "/scratch.ext4", signIn: run + "/signin.ext4", addons: [run + "/addon.erofs"]),
+                scratch: run + "/scratch.ext4", addons: [run + "/addon.erofs"]),
             vsockPath: run + "/v.sock")
         #expect(try booted.configuration().get() + Data("\n".utf8) == proof)
     }
@@ -106,9 +105,6 @@ struct FirecrackerMachineTests {
         var disk = machine
         disk.disks.home = "home.ext4"
         #expect(disk.configuration() == .failure(.notAbsolute("home.ext4")))
-        var addon = machine
-        addon.disks.signIn = nil
-        #expect(addon.configuration() == .failure(.addonWithoutSignIn))
         var cpus = machine
         cpus.vcpuCount = 0
         #expect(cpus.validate() == .vcpuCount(0))

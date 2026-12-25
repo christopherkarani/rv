@@ -48,25 +48,18 @@ package struct FirecrackerMachine: Equatable, Sendable {
         /// Writable, blank at every boot: `rv-guest-init` formats it and
         /// keeps the box's changes to the image there.
         package var scratch: String
-        /// Writable, kept between boots: the agent's sign-in.
-        package var signIn: String?
         /// Read-only EROFS files, such as the Swift toolchain.
         package var addons: [String]
 
-        package init(
-            project: String, home: String, build: String, scratch: String, signIn: String? = nil, addons: [String] = []
-        ) {
+        package init(project: String, home: String, build: String, scratch: String, addons: [String] = []) {
             self.project = project
             self.home = home
             self.build = build
             self.scratch = scratch
-            self.signIn = signIn
             self.addons = addons
         }
 
-        var paths: [String] {
-            [project, home, build, scratch] + (signIn.map { [$0] } ?? []) + addons
-        }
+        var paths: [String] { [project, home, build, scratch] + addons }
     }
 
     package enum Invalid: Error, Equatable, Sendable {
@@ -77,8 +70,6 @@ package struct FirecrackerMachine: Equatable, Sendable {
         case guestCID(UInt32)
         /// `<vsock path>_<port>` must fit a Unix socket address (107 bytes).
         case vsockPathTooLong(String)
-        /// Without the sign-in disk an add-on would take its device name.
-        case addonWithoutSignIn
     }
 
     /// The vsock CID that means "the host" to a guest.
@@ -109,7 +100,6 @@ package struct FirecrackerMachine: Equatable, Sendable {
         guard (1...32).contains(vcpuCount) else { return .vcpuCount(vcpuCount) }
         guard memoryMiB >= 128 else { return .memory(memoryMiB) }
         guard guestCID > Self.hostCID else { return .guestCID(guestCID) }
-        guard disks.addons.isEmpty || disks.signIn != nil else { return .addonWithoutSignIn }
         let longest = Self.relaySocket(vsockPath, port: .max)
         guard longest.utf8.count <= Self.maximumSocketPath else { return .vsockPathTooLong(longest) }
         return nil
@@ -126,9 +116,6 @@ package struct FirecrackerMachine: Equatable, Sendable {
             Configuration.Drive(id: "build", path: disks.build, cache: "Writeback"),
             Configuration.Drive(id: "scratch", path: disks.scratch),
         ]
-        if let signIn = disks.signIn {
-            drives.append(Configuration.Drive(id: "signin", path: signIn, cache: "Writeback"))
-        }
         for (index, addon) in disks.addons.enumerated() {
             drives.append(Configuration.Drive(id: "addon\(index)", path: addon, readOnly: true))
         }

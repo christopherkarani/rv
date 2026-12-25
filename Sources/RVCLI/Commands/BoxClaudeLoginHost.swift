@@ -10,32 +10,17 @@ import RVSecrets
 /// about it is `BoxClaudeSignIn`, which never opens it. This also removes
 /// the setup-token an earlier rv kept, which rv no longer holds or leases.
 enum BoxClaudeLoginHost {
-    static func words(_ place: BoxClaudeSignIn.Place = .here) -> ClaudeSignInWords {
-        switch place {
-        case .sharedFolder: .onceForEveryBox
-        case .projectDisks: .oncePerProject
-        }
+    static func signIn(configDirectory: URL) -> BoxClaudeSignIn {
+        BoxClaudeSignIn(stateRoot: configDirectory.appendingPathComponent("microvm", isDirectory: true).path)
     }
 
-    /// Why `rv auth claude login` takes nothing.
-    static var loginRefusal: String { words().loginRefusal }
-
-    static func signIn(configDirectory: URL, place: BoxClaudeSignIn.Place = .here) -> BoxClaudeSignIn {
-        BoxClaudeSignIn(
-            stateRoot: configDirectory.appendingPathComponent("microvm", isDirectory: true).path, place: place)
-    }
-
-    /// The hint for a launch of `agent` on `project` in `wall`: only
-    /// Claude, only in the Linux micro-VM (the one wall that keeps its
-    /// login), and only while no login is known to be there.
-    static func hint(
-        agent: BoxAgentLogin?, wall: BoxWall, project: String, configDirectory: URL,
-        place: BoxClaudeSignIn.Place = .here
-    ) -> String? {
-        guard wall == .linux, agent == .claude,
-            signIn(configDirectory: configDirectory, place: place).isSignedIn(project: project) == false
+    /// The hint for a launch of `agent` in `wall`: only Claude, only in the
+    /// Linux micro-VM (the one wall that shares the login's folder), and
+    /// only while no login is there.
+    static func hint(agent: BoxAgentLogin?, wall: BoxWall, configDirectory: URL) -> String? {
+        guard wall == .linux, agent == .claude, signIn(configDirectory: configDirectory).isSignedIn == false
         else { return nil }
-        return words(place).hint
+        return ClaudeSignInWords.hint
     }
 
     /// Whether `definition` is the setup-token an earlier rv kept for
@@ -57,26 +42,17 @@ enum BoxClaudeLoginHost {
         ).map { _ in true }
     }
 
-    /// `rv auth claude logout`: the login in every box and any token an
+    /// `rv auth claude logout`: the login every box shares and any token an
     /// earlier rv kept. One line for stdout.
-    static func logout(
-        environment: SecretsEnvironment, place: BoxClaudeSignIn.Place = .here,
-        helper: String? = MicroVMHelper.locate(workspace: MicroVMHelper.noWorkspace)
-    ) -> Result<String, CommandFailure> {
+    static func logout(environment: SecretsEnvironment) -> Result<String, CommandFailure> {
         forgetHeldToken(environment: environment).flatMap { forgot in
-            let signIn = signIn(configDirectory: environment.configDirectory, place: place)
-            var text: String
-            switch signIn.signOut(ask: { signIn.askToRemove($0, helper: helper) }) {
-            case .failure(let failure):
-                return .failure(CommandFailure(
-                    "could not remove Claude's login from \(DisplayedText.field(failure.path)): \(failure.reason)"))
-            case .success(.exceptRunning(let boxes)):
-                return .failure(CommandFailure(ClaudeSignInWords.stillRunning(boxes.count)))
-            case .success(.everywhere): text = words(place).signedOut + "\n"
-            case .success(.nothingThere): text = ClaudeSignInWords.nothingThere + "\n"
+            signIn(configDirectory: environment.configDirectory).signOut().map { signedOut in
+                (signedOut ? ClaudeSignInWords.signedOut : ClaudeSignInWords.nothingThere) + "\n"
+                    + (forgot ? "Removed the Claude token an earlier rv kept.\n" : "")
+            }.mapError { failure in
+                CommandFailure(
+                    "could not remove Claude's login from \(DisplayedText.field(failure.path)): \(failure.reason)")
             }
-            if forgot { text += "Removed the Claude token an earlier rv kept.\n" }
-            return .success(text)
         }
     }
 }

@@ -55,11 +55,10 @@ Firecracker shares no folders, so files are copied:
 - **What the agent changed** leaves as a tar archive that rv reads. The
   project's folder on the host is never written from here.
 
-Four disks are kept per project under `~/.config/rv/microvm/projects/<id>`:
-the project, the home, build folders, and Claude Code's own sign-in, which
-stays per project on Linux. They are sparse files only the user can read. The
-box formats them, and rv never mounts or parses one on the host. A flush in
-the box reaches the host's disk (`cache_type` `Writeback`).
+Three disks are kept per project under `~/.config/rv/microvm/projects/<id>`:
+the project, the home and build folders. They are sparse files only the user
+can read. The box formats them, and rv never mounts or parses one on the
+host. A flush in the box reaches the host's disk (`cache_type` `Writeback`).
 
 Two VMs on one disk would destroy it. A lock on `disks.lock` is handed to
 Firecracker's own process, so it lasts as long as anything can still write,
@@ -115,23 +114,43 @@ These are the Mac's own code in `RVBoxHost`; only the machine under it differs.
 
 ## Claude's sign-in
 
-Claude Code signs itself in inside the box and keeps its login there, as on a
-Mac. A Mac's boxes share one folder for it. Firecracker shares none, so here
-each project has a small disk of its own (`login.ext4`), and Claude asks once
-per project. rv never copies a login from one box to another.
+Claude Code signs itself in inside the box and keeps its login in one folder
+of this host, `~/.config/rv/microvm/claude-login`, which every project's box
+has at `/rv/claude-login`. One sign-in serves them all, as on a Mac. rv
+shares the folder. It never opens the login, and never copies one from box to
+box.
 
-rv never opens that disk. The box itself looks whether the login file exists,
-after each start, every minute while it is awake and when it ends, and rv
-keeps the yes or no in `vm.json`. rv believes a yes only while the disk is
-there. The answer decides one line of text and whether OpenCode is told of
-Claude, so a box that lies gains nothing.
+A Mac shares the folder with virtiofs. Firecracker has no such device, so rv
+serves it itself, over vsock:
 
-`rv auth claude logout` goes through every project (`BoxClaudeSignIn`, the one
-place on the host that touches a login). A running box is first asked to
-remove the file (`rv-microvm sign-out`), then the disk is deleted, because a
-VM keeps a disk that was deleted under it. When a running box does not confirm,
-rv says so and fails. A Claude that is running keeps what it has already read
-until it ends.
+- The guest's kernel mounts it as FUSE. `rv-guest-relay --share` hands the
+  kernel's messages to the host as they are, and the answers back.
+- `FolderShare` answers them from the folder: `FuseWire` reads and writes the
+  messages, `SharedFolder` does the file work. Nothing is cached on either
+  side, so a login that one box renewed or rv removed is so for all of them
+  at the next look.
+
+The guest may be hostile, root included. What it can do is what a box can do
+to that folder on a Mac: read, replace or delete the login that is there.
+Beyond that:
+
+- A name is one name. A slash, `..` or a zero byte is refused, every call on
+  the host is relative to the open folder, and a link is never followed.
+- The host makes files and empty folders for it, all of them the user's alone
+  (0600 and 0700). Links, devices and pipes are refused, and those that are
+  there already are not shown.
+- One box makes at most 64 entries of at most 1 MiB, has 64 files open and 256
+  known, one connection, and one message of at most 16,464 bytes at a time.
+  A message that is not FUSE ends the share.
+- rv serves only a folder that is this user's, closed to everyone else and no
+  link. In the guest it is mounted `nosuid,nodev,noexec`.
+
+`FolderShareTests` and the fuzz harness in `Fuzz/FolderShare` hold rv to
+this, and `Scripts/firecracker-box-proof.py` tries it from inside a box.
+
+`rv auth claude logout` deletes the file (`BoxClaudeSignIn`, the one place on
+the host that touches a login), for running boxes too. A Claude that is
+running keeps what it has already read until it ends.
 
 ## Limits on Firecracker itself
 
@@ -226,8 +245,10 @@ agent's lane, `gh` itself, ports into the box, and that nothing else of the
 host answers. Two projects run beside each other and share nothing, a person
 steps away and comes back, a turn is undone while the agent runs, the VM and
 the holder are each killed, and a quiet box rests and wakes. A file in the
-place of Claude's login is found, removed from a running box, and gone with
-its disk. Nobody has signed in to Claude for real in a box on Linux yet.
+place of Claude's login is written in one project's box, read and changed in
+another's at the same time, and gone for both once rv deletes it; a hostile
+box gets no further than that folder. Nobody has signed in to Claude for real
+in a box on Linux yet.
 
 Not proved:
 

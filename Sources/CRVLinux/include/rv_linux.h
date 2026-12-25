@@ -30,6 +30,11 @@ int rv_linux_terminal_name(int main_end, char *name, size_t size);
  * file system that cannot promise that. */
 int rv_linux_rename_new(int from_folder, const char *from, int to_folder, const char *to);
 
+/* A handle on the file or folder `name` in `folder` itself, without opening
+ * it (O_PATH): never what a link leads to, and nothing a pipe or a device
+ * can hold up. fstat takes it. */
+int rv_linux_file_handle(int folder, const char *name);
+
 /* posix_spawn file actions. An error number, 0 on success. */
 int rv_linux_spawn_close_from(posix_spawn_file_actions_t *actions, int lowest);
 int rv_linux_spawn_change_folder(posix_spawn_file_actions_t *actions, const char *path);

@@ -248,9 +248,9 @@ struct LoginCommandTests {
         let environment = fixture.environment()
         let folder = fixture.directory.path + "/microvm/claude-login"
         func logout() throws -> String {
-            try BoxClaudeLoginHost.logout(environment: environment, place: .sharedFolder, helper: nil).get()
+            try BoxClaudeLoginHost.logout(environment: environment).get()
         }
-        let signIn = BoxClaudeLoginHost.signIn(configDirectory: fixture.directory, place: .sharedFolder)
+        let signIn = BoxClaudeLoginHost.signIn(configDirectory: fixture.directory)
         #expect(try logout() == "No Claude login was in rv's boxes.\n")
 
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -258,7 +258,7 @@ struct LoginCommandTests {
         let file = folder + "/.credentials.json"
         #expect(FileManager.default.createFile(atPath: file, contents: Data(#"{"claudeAiOauth":{}}"#.utf8)))
         chmod(file, 0o000)
-        #expect(signIn.isSignedIn(project: "/work/app"))
+        #expect(signIn.isSignedIn)
         // A token an earlier rv kept, written the way `login connect` did.
         _ = try SecretsRun.set(
             name: "CLAUDE_CODE_OAUTH_TOKEN", value: Data(("sk-ant-oat01-" + String(repeating: "q", count: 40)).utf8),
@@ -273,7 +273,7 @@ struct LoginCommandTests {
         #expect(said.contains("Removed the Claude token an earlier rv kept."))
         #expect(FileManager.default.fileExists(atPath: file) == false)
         #expect(FileManager.default.fileExists(atPath: folder), "the folder stays; only the login goes")
-        #expect(signIn.isSignedIn(project: "/work/app") == false)
+        #expect(signIn.isSignedIn == false)
         #expect(try SecretsRun.configuration(environment).get().secret(named: "CLAUDE_CODE_OAUTH_TOKEN") == nil)
     }
 
@@ -296,10 +296,9 @@ struct LoginCommandTests {
         defer { fixture.tearDown() }
         let config = fixture.directory
         func hint(_ agent: BoxAgentLogin?, _ wall: BoxWall) -> String? {
-            BoxClaudeLoginHost.hint(
-                agent: agent, wall: wall, project: "/work/app", configDirectory: config, place: .sharedFolder)
+            BoxClaudeLoginHost.hint(agent: agent, wall: wall, configDirectory: config)
         }
-        #expect(hint(.claude, .linux) == ClaudeSignInWords.onceForEveryBox.hint)
+        #expect(hint(.claude, .linux) == ClaudeSignInWords.hint)
         #expect(hint(.claude, .cage) == nil)
         #expect(hint(.codex, .linux) == nil)
         #expect(hint(nil, .linux) == nil)
@@ -311,47 +310,6 @@ struct LoginCommandTests {
         try FileManager.default.removeItem(atPath: folder + "/.credentials.json")
         #expect(FileManager.default.createFile(atPath: folder + "/.credentials.json", contents: Data("{}".utf8)))
         #expect(hint(.claude, .linux) == nil)
-    }
-
-    /// Where every project's box keeps a login of its own (Linux).
-    @Test func eachProjectSignsInAndOutOnItsOwn() throws {
-        let fixture = try SecretsCLIFixture()
-        defer { fixture.tearDown() }
-        let config = fixture.directory
-        func hint(_ project: String) -> String? {
-            BoxClaudeLoginHost.hint(
-                agent: .claude, wall: .linux, project: project, configDirectory: config, place: .projectDisks)
-        }
-        func logout() -> Result<String, CommandFailure> {
-            BoxClaudeLoginHost.logout(environment: fixture.environment(), place: .projectDisks, helper: nil)
-        }
-        func layout(_ project: String) throws -> BoxProjectVMLayout {
-            BoxProjectVMLayout(
-                stateRoot: config.path + "/microvm", project: try #require(BoxProjectIdentity.id(forCanonicalProject: project)))
-        }
-        let app = try layout("/work/app")
-        try FileManager.default.createDirectory(atPath: app.directory, withIntermediateDirectories: true)
-        #expect(FileManager.default.createFile(atPath: app.loginDisk, contents: nil))
-        var record = BoxVMRecord(seeded: true)
-        record.claudeSignedIn = true
-        try JSONEncoder().encode(record).write(to: URL(fileURLWithPath: app.stateFile))
-        #expect(hint("/work/app") == nil)
-        #expect(hint("/work/other") == "Claude will ask you to sign in, once for this project.")
-
-        // This process stands in for the box's holder: it runs, and there
-        // is nothing to ask it with.
-        let roster = BoxSeatRoster(holderPID: getpid(), seats: [], restingSince: nil)
-        try JSONEncoder().encode(roster).write(to: URL(fileURLWithPath: app.seatRoster))
-        guard case .failure(let failure) = logout() else {
-            Issue.record("a running box was called signed out")
-            return
-        }
-        #expect(failure.message.hasPrefix("1 box is running and did not confirm"))
-        try FileManager.default.removeItem(atPath: app.seatRoster)
-        #expect(FileManager.default.createFile(atPath: app.loginDisk, contents: nil))
-        #expect(try logout().get() == ClaudeSignInWords.oncePerProject.signedOut + "\n")
-        #expect(try logout().get() == "No Claude login was in rv's boxes.\n")
-        #expect(hint("/work/app") != nil)
     }
 
     @Test func firstBoxRunOffersTheSignInOnlyWhenNoLoginIsHeld() throws {

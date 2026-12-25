@@ -12,6 +12,7 @@ struct BoxWays: Sendable {
     enum Port {
         // The guest connects to these, and rv listens.
         static let github: UInt32 = 0x1_0001
+        static let claudeLogin: UInt32 = 0x1_0002
         static func service(_ port: Int) -> UInt32 { UInt32(truncatingIfNeeded: port) }
         static func lane(_ lane: Int, slot: Int) -> UInt32 {
             0x1_0100 + UInt32(truncatingIfNeeded: lane * BoxSeatLanes.portsPerLane + slot)
@@ -44,9 +45,12 @@ struct BoxWays: Sendable {
         if let socket = relays.githubSocket { into.append(VsockDoors.Door(port: Port.github, socket: socket)) }
         var outOf = relays.published.map { VsockDoors.Door(port: Port.published($0.port), socket: $0.hostSocket) }
         outOf.append(VsockDoors.Door(port: Port.forward, socket: relays.forwardSocket))
+        let login = FolderShare(path: plan.claudeLoginShare)
         let doors: VsockDoors
         do throws(SetupError) {
-            doors = try VsockDoors.open(channel, into: into, outOf: outOf)
+            doors = try VsockDoors.open(channel, into: into, outOf: outOf, services: [
+                VsockDoors.Service(port: Port.claudeLogin) { login.serve($0) }
+            ])
         } catch {
             relays.stop()
             throw error
@@ -75,6 +79,12 @@ struct BoxWays: Sendable {
         BoxSeatLanes.relayArguments(relayPath: MicroVMGuest.relayPath, lane: lane, ports: ports) { slot in
             end(Port.lane(lane, slot: slot))
         }
+    }
+
+    /// The guest's half of ``FolderShare``: mounts the folder with Claude's
+    /// login for the image's user, one folder for every box on this host.
+    static func shareArguments(user: String) -> [String] {
+        [MicroVMGuest.relayPath, "--share", user, BoxClaudeLogin.guestDirectory, end(Port.claudeLogin)]
     }
 
     private static func end(_ port: UInt32) -> String { "vsock:\(port)" }

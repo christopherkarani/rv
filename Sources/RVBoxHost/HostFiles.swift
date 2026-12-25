@@ -39,6 +39,16 @@ package func makePrivateDirectory(_ path: String) throws {
         atPath: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 }
 
+/// A 0700 directory of this user, not a link (made when missing).
+package func makeOwnerOnlyDirectory(_ path: String) throws {
+    try makePrivateDirectory(path)
+    var info = stat()
+    guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(), chmod(path, 0o700) == 0
+    else {
+        throw SetupError("\(path) is not a private directory rv can share")
+    }
+}
+
 /// A new folder for one VM's sockets (``RelayDirectories``); those of runs
 /// that are gone go first.
 package func makeRelayDirectory() throws -> String {

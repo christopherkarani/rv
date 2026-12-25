@@ -107,10 +107,6 @@ package struct BoxVMRecord: Codable, Equatable, Sendable {
     /// still decodes (a record that fails to decode would seed again).
     package var forwardAllowed: [Int]?
     package var forwardRefused: [Int]?
-    /// Whether Claude had left its login on ``BoxProjectVMLayout/loginDisk``
-    /// when the box last looked: rv never opens that disk, so the box says.
-    /// Nil on a Mac, and when the box could not tell.
-    package var claudeSignedIn: Bool?
 
     package init(seeded: Bool = false, image: String? = nil, allowedPorts: [Int] = [], refusedPorts: [Int] = []) {
         self.seeded = seeded
@@ -134,8 +130,6 @@ package struct BoxVMRecord: Codable, Equatable, Sendable {
 package struct BoxDisk: Equatable, Sendable {
     package enum Role: String, Equatable, Sendable {
         case project, home, build
-        /// Claude's own login, where the runtime shares no folders.
-        case signIn
     }
 
     package let role: Role
@@ -167,7 +161,7 @@ package struct BoxVMBootPlan: Equatable, Sendable {
     package let homeStageShare: String
     /// ``BoxClaudeLogin/hostFolder(stateRoot:)``, shared read-write at
     /// ``BoxClaudeLogin/guestDirectory``: where Claude Code keeps its own
-    /// login, one for every box on this Mac.
+    /// login, one for every box on this machine.
     package let claudeLoginShare: String
     /// The guest init run as root before any agent.
     package let initArguments: [String]
@@ -246,7 +240,7 @@ package enum BoxVMBoot {
         }
         let total = relayPorts.count + request.publishPorts.count
         guard total <= BoxRelayPlan.maxPorts else { return .failure(.tooManyPorts(total)) }
-        var disks = [
+        let disks = [
             BoxDisk(
                 role: .project, hostPath: layout.projectDisk,
                 bytes: BoxDiskSizing.projectDiskBytes(treeBytes: treeBytes),
@@ -258,11 +252,6 @@ package enum BoxVMBoot {
                 role: .build, hostPath: layout.buildDisk, bytes: BoxDiskSizing.buildDiskBytes,
                 guestMount: BoxGuestPlan.buildMount, guestDevice: devices.build),
         ]
-        if let signIn = devices.signIn {
-            disks.append(BoxDisk(
-                role: .signIn, hostPath: layout.loginDisk, bytes: BoxDiskSizing.loginDiskBytes,
-                guestMount: BoxClaudeLogin.guestDirectory, guestDevice: signIn))
-        }
         return .success(BoxVMBootPlan(
             disks: disks,
             sourceShare: BoxGuestPlan.needsSourceShare(seeded: seeded) ? request.project : nil,

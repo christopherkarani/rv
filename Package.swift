@@ -560,6 +560,9 @@ let boxHostFuzzTargets: [Target] = Context.environment["RV_FUZZ"] == "1" ? [
     .executableTarget(
         name: "rv-fuzz-guest-frames", dependencies: ["RVFirecracker"], path: "Fuzz/GuestFrames",
         exclude: ["seeds"], swiftSettings: fuzzHarness),
+    .executableTarget(
+        name: "rv-fuzz-folder-share", dependencies: ["RVFirecracker"], path: "Fuzz/FolderShare",
+        exclude: ["seeds"], swiftSettings: fuzzHarness),
 ] : []
 #else
 let boxHostTargets: [Target] = []
