@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 ### Fixed
 
 - Files an agent deletes in a project's first box are deleted in your project too when the box lands. They used to stay, because rv had not noted what that first box started with.
+- On a Linux without systemd, `rv uninstall` finishes. Where there was no `systemctl` at all it stopped at "Couldn't stop rvd" and left everything in place.
 - On Linux, `rv undo` no longer crashes after it puts back a file with a one-letter name (`x`) that the agent had written over. The file was back, but rv died before it said so.
 - `eval` nested many times (`eval $(eval $(…))`) is read several times faster: ten levels took rv 14 seconds in a debug build and now take 2 to 3.
 - A lost or damaged policy history no longer leaves you unable to save a rule. `rv rule`, `rv protect` and `rv policy apply` say that the history is the problem and name `rv policy reset-log`, which shows the rules in use now and, with `--save` and your approval, starts the history over from them. The rules stay as they are; earlier revisions can't be restored after that. An intact history, or one save that was cut short, is left alone. `rv policy list` says the same instead of "invalid policy file".

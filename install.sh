@@ -510,6 +510,8 @@ tmp_host=""
 tmp_span=""
 tmp_isolation=""
 tmp_custodian=""
+tmp_microvm=""
+tmp_init=""
 tmp_local=""
 tmp_models=""
 
@@ -526,6 +528,8 @@ cleanup() {
   [ -n "${tmp_span:-}" ] && rm -f "$tmp_span"
   [ -n "${tmp_isolation:-}" ] && rm -f "$tmp_isolation"
   [ -n "${tmp_custodian:-}" ] && rm -f "$tmp_custodian"
+  [ -n "${tmp_microvm:-}" ] && rm -f "$tmp_microvm"
+  [ -n "${tmp_init:-}" ] && rm -f "$tmp_init"
   [ -n "${tmp_local:-}" ] && rm -f "$tmp_local"
   [ -n "${tmp_models:-}" ] && rm -rf "$tmp_models"
   [ -n "${tmp_fetch:-}" ] && rm -rf "$tmp_fetch"
@@ -1612,6 +1616,13 @@ print_header() {
   say ""
 }
 
+# Whether the release's checksums name asset $1. When they do and its size is
+# unknown, that is the network, not an older release without it.
+release_lists() {
+  [ -n "$sums_file" ] \
+    && awk -v n="$1" '$2 == n || $2 == "*" n { found = 1 } END { exit !found }' "$sums_file"
+}
+
 # What each box part weighs in this release; 0 for one it doesn't ship.
 box_part_sizes() {
   size_claim="$(normalize_size "$(content_length "$release_base/rv-pty-claim-$target")")"
@@ -1671,7 +1682,11 @@ download_release() {
     size_swiftlibs="$(normalize_size "$(content_length "$release_base/rv-swiftlibs-$target.tar.gz")")"
     # Optional: releases before the Linux approvals custodian omit it.
     size_custodian="$(normalize_size "$(content_length "$release_base/rv-mcp-custodian-$target")")"
-    progress_total=$((progress_total + size_isolation + size_swiftlibs + size_custodian))
+    # What a box's VM starts from. Small, so it comes with the guard; the
+    # first box downloads its image. Older releases omit both.
+    size_microvm="$(normalize_size "$(content_length "$release_base/rv-microvm-$target")")"
+    size_init="$(normalize_size "$(content_length "$release_base/rv-guest-init-$target.cpio")")"
+    progress_total=$((progress_total + size_isolation + size_swiftlibs + size_custodian + size_microvm + size_init))
   fi
   if models_wanted; then
     progress_total=$((progress_total + $(models_bytes)))
@@ -1723,6 +1738,13 @@ download_release() {
     if [ "$size_custodian" -gt 0 ]; then
       download_release_asset "$tmp_fetch" "rv-mcp-custodian-$target" "$size_custodian" "rv-mcp-custodian"
       chmod 755 "$tmp_fetch/rv-mcp-custodian"
+    fi
+    # Both, or neither: one starts no box.
+    if { [ "$size_microvm" -gt 0 ] || release_lists "rv-microvm-$target"; } \
+      && { [ "$size_init" -gt 0 ] || release_lists "rv-guest-init-$target.cpio"; }; then
+      download_release_asset "$tmp_fetch" "rv-microvm-$target" "$size_microvm" "rv-microvm"
+      download_release_asset "$tmp_fetch" "rv-guest-init-$target.cpio" "$size_init" "rv-guest-init.cpio"
+      chmod 755 "$tmp_fetch/rv-microvm"
     fi
   fi
   fetch_pack_bundles "$tmp_fetch" "$size_packs"
@@ -1797,23 +1819,13 @@ EOF
   fi
 }
 
-# Step 3, macOS upgrades only. An rv-workspace-host (a box helper) from the
-# old version outlives the swap, and the next `rv claude` then fails with a
-# false "trust pin … needs an administrator". So the helpers that serve no
-# box stop before the swap. A host runs each box's agent as its own child
-# process (WorkspaceSessionSupervisor), so a host with no child runs nothing.
-# Only hosts this user's rv launched are touched: argv is exactly
-# "$bin/rv-workspace-host --workspace <dir>" (WorkspaceHostLauncher), the
-# host leads its own process group (rv spawns it with setsid), and it is
-# this user's. SIGTERM only: the host keeps SIGTERM's default action, so its
-# lock drops and the next start recovers the box's volume and saved changes.
-# A host with a child, one that does not go, or one ps cannot read stays
-# running on the old version, and is named.
-stop_idle_box_helpers() {
+# The box helpers this user's rv launched: $helper_hosts holds a line each,
+# its pid, 1 when it has a child, and its box's folder.
+list_box_helpers() {
   helper_prefix="$bin/rv-workspace-host --workspace "
   helper_me="$(id -u)"
-  helper_table="$(ps -A -o pid= -o ppid= -o pgid= -o uid= -o args= 2>/dev/null)" || return 0
-  # pid, then 1 when it has a child, then the workspace.
+  # -ww: a long folder name is not cut off.
+  helper_table="$(ps -A -ww -o pid= -o ppid= -o pgid= -o uid= -o args= 2>/dev/null)" || return 1
   helper_hosts="$(printf '%s\n' "$helper_table" | awk -v prefix="$helper_prefix" -v me="$helper_me" '
     { line = $0; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+-?[0-9]+[ \t]+[0-9]+[ \t]/, "", line)
       pid[NR] = $1; ppid[NR] = $2; pgid[NR] = $3; uid[NR] = $4; args[NR] = line; parent[$2] = 1 }
@@ -1829,6 +1841,42 @@ stop_idle_box_helpers() {
         print pid[i] "\t" (busy ? 1 : 0) "\t" substr(args[i], length(prefix) + 1)
       }
     }')"
+}
+
+# Linux, before anything is downloaded or replaced. rv refuses a box helper
+# whose file is no longer the installed one, so a box still open could not
+# bring its changes home after the swap. Its owner ends it first.
+refuse_while_a_box_is_open() {
+  [ "$os" = "Linux" ] || return 0
+  list_box_helpers || return 0
+  [ -n "$helper_hosts" ] || return 0
+  open_boxes=""
+  helper_tab="$(printf '\t')"
+  while IFS="$helper_tab" read -r _ _ helper_workspace; do
+    [ -n "$helper_workspace" ] || continue
+    open_boxes="${open_boxes:+$open_boxes, }$(tilde "$helper_workspace")"
+  done <<EOF
+$helper_hosts
+EOF
+  fail "A box is open in $open_boxes. Nothing was installed." "after an update rv could not bring its changes home"
+  hint "Close it, then try again:" "rv box close --all"
+  exit 1
+}
+
+# Step 3, macOS upgrades only. An rv-workspace-host (a box helper) from the
+# old version outlives the swap, and the next `rv claude` then fails with a
+# false "trust pin … needs an administrator". So the helpers that serve no
+# box stop before the swap. A host runs each box's agent as its own child
+# process (WorkspaceSessionSupervisor), so a host with no child runs nothing.
+# Only hosts this user's rv launched are touched: argv is exactly
+# "$bin/rv-workspace-host --workspace <dir>" (WorkspaceHostLauncher), the
+# host leads its own process group (rv spawns it with setsid), and it is
+# this user's. SIGTERM only: the host keeps SIGTERM's default action, so its
+# lock drops and the next start recovers the box's volume and saved changes.
+# A host with a child, one that does not go, or one ps cannot read stays
+# running on the old version, and is named.
+stop_idle_box_helpers() {
+  list_box_helpers || return 0
   [ -n "$helper_hosts" ] || return 0
 
   step_begin "Stopping idle box helpers"
@@ -1894,7 +1942,7 @@ stop_box_helper() {
 # adds, which go when the old one comes back. A later install replaces the
 # directory, and a successful setup deletes it.
 aside="$bin/.rv-previous"
-aside_files="rv rv-cli rv-workspace-host rv-hook-local libswiftCompatibilitySpan.dylib rv-isolation-exec rv-mcp-custodian rv-pty-claim rv-judge rv-microvm rv-guest-relay rv-macvm rv-macvm-agent .rv-swiftlibs"
+aside_files="rv rv-cli rv-workspace-host rv-hook-local libswiftCompatibilitySpan.dylib rv-isolation-exec rv-mcp-custodian rv-pty-claim rv-judge rv-microvm rv-guest-relay rv-guest-init.cpio rv-macvm rv-macvm-agent .rv-swiftlibs"
 
 keep_one() {
   if [ -L "$1" ]; then
@@ -2099,6 +2147,17 @@ install_binaries() {
       cp "$src/rv-mcp-custodian" "$tmp_custodian"
       chmod 755 "$tmp_custodian"
     fi
+    # Optional pair: older stages omit it. rv-microvm starts a box's VM with
+    # the rv-guest-init.cpio beside it, so the two are one version's.
+    if [ -x "$src/rv-microvm" ] && [ -f "$src/rv-guest-init.cpio" ]; then
+      tmp_microvm="$bin/.rv-microvm.installing"
+      tmp_init="$bin/.rv-guest-init.cpio.installing"
+      rm -f "$tmp_microvm" "$tmp_init"
+      cp "$src/rv-microvm" "$tmp_microvm"
+      cp "$src/rv-guest-init.cpio" "$tmp_init"
+      chmod 755 "$tmp_microvm"
+      chmod 644 "$tmp_init"
+    fi
   fi
   # Optional: older stages and the Darwin install fixtures omit it. A present
   # helper must land next to rv-workspace-host or contained PTY launches fail closed.
@@ -2144,6 +2203,13 @@ install_binaries() {
       rm -f "$bin/rv-mcp-custodian"
       mv -f "$tmp_custodian" "$bin/rv-mcp-custodian"
       tmp_custodian=""
+    fi
+    if [ -n "$tmp_microvm" ]; then
+      rm -f "$bin/rv-microvm" "$bin/rv-guest-init.cpio"
+      mv -f "$tmp_init" "$bin/rv-guest-init.cpio"
+      tmp_init=""
+      mv -f "$tmp_microvm" "$bin/rv-microvm"
+      tmp_microvm=""
     fi
   fi
   if [ -n "$tmp_claim" ]; then
@@ -2243,6 +2309,7 @@ install_binaries() {
 # appears at the end as "ok <bytes> <ms>" or "failed"). Each part is checked
 # against SHA256SUMS and its signature like the guard, then staged beside
 # its place and renamed in. install.sh waits for the job after rv setup.
+# macOS only: what a Linux box needs is small and comes with the guard.
 box_parts="rv-pty-claim rv-microvm rv-guest-relay rv-macvm rv-macvm-agent"
 box_later=0
 box_state=""
@@ -2400,10 +2467,7 @@ repair_box_parts() {
       rv-macvm) box_part_size=$size_macvm ;;
       *) box_part_size=$size_macvm_agent ;;
     esac
-    # The release lists it but didn't say its size: the network, not an
-    # older release without the part.
-    if [ "$box_part_size" = 0 ] && [ -n "$sums_file" ] \
-      && awk -v n="$box_part-$target" '$2 == n || $2 == "*" n { found = 1 } END { exit !found }' "$sums_file"; then
+    if [ "$box_part_size" = 0 ] && release_lists "$box_part-$target"; then
       box_parts_missed
       return 0
     fi
@@ -2620,6 +2684,7 @@ print_header
 
 if [ "$install_kind" = "repair" ]; then repair_box_parts; fi
 if [ "$install_kind" != "repair" ]; then
+  refuse_while_a_box_is_open
   if [ -z "${RV_INSTALL_BIN:-}" ]; then
     download_release
     check_release

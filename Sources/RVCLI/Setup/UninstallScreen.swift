@@ -40,7 +40,8 @@ struct UninstallKept: Equatable, Sendable {
 
     /// Box state under the config dir: the agent image, copies, sign-ins.
     static let boxParts: [(name: String, words: String)] = [
-        ("microvm", "agent image"), ("box-copy", "box copies"), ("box-trash", "box trash"), ("logins", "sign-ins"),
+        ("microvm", "agent image"), ("boxes", "copies of your projects"), ("box-copy", "box copies"),
+        ("box-trash", "box trash"), ("logins", "sign-ins"),
     ]
 
     /// Reads what is left after a plain uninstall. Every walk shares one
@@ -61,8 +62,9 @@ struct UninstallKept: Equatable, Sendable {
         var boxWords: [String] = []
         var boxBytes: Int64? = 0
         for part in boxParts where files.fileExists(configDirectory + "/" + part.name) {
-            boxWords.append(part.words)
             let size = clock.size(configDirectory + "/" + part.name)
+            if size == 0 { continue }  // An empty folder keeps nothing.
+            boxWords.append(part.words)
             boxBytes = boxBytes.flatMap { total in size.map { total + $0 } }
         }
         if boxWords.isEmpty == false {

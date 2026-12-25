@@ -2431,6 +2431,7 @@ private func runChecksumInstall(
     uid: Int = 0,
     extraShims: [String: String] = [:],
     previousRV: String = "#!/bin/sh\n# installed-v1\n",
+    extraAssets: [String] = [],
     afterSums: (URL) throws -> Void = { _ in }
 ) throws -> ChecksumRun {
     let root = FileManager.default.temporaryDirectory
@@ -2455,6 +2456,7 @@ private func runChecksumInstall(
         try writeSwiftLibsTarball(in: assets)
     }
     try writePackBundleTarball(in: assets, target: target, bundle: darwin ? "rv_RVPacks.bundle" : "rv_RVPacks.resources")
+    for name in extraAssets { try writeExecutable(assets.appendingPathComponent(name), contents: "the \(name)\n") }
     if writeSums { try writeChecksums(in: assets) }
     try afterSums(assets)
 
@@ -2502,6 +2504,64 @@ private func corrupt(_ assets: URL, _ name: String) throws {
     #expect(run.status == 0, "\(run.stderr)")
     #expect(run.curlLog.contains("SHA256SUMS"))
     #expect(run.stderr.contains("checksum") == false)
+}
+
+private let linuxBoxAssets = ["rv-microvm-linux-x86_64", "rv-guest-init-linux-x86_64.cpio"]
+
+/// The two files a Linux box's VM starts from, as they were released.
+private func expectLinuxBoxFiles(in bin: URL) throws {
+    let helper = bin.appendingPathComponent("rv-microvm")
+    #expect(FileManager.default.isExecutableFile(atPath: helper.path))
+    #expect(try String(contentsOf: helper, encoding: .utf8) == "the rv-microvm-linux-x86_64\n")
+    let start = bin.appendingPathComponent("rv-guest-init.cpio")
+    #expect(try String(contentsOf: start, encoding: .utf8) == "the rv-guest-init-linux-x86_64.cpio\n")
+    let mode = try FileManager.default.attributesOfItem(atPath: start.path)[.posixPermissions] as? NSNumber
+    #expect(mode?.intValue == 0o644)
+    let names = try FileManager.default.contentsOfDirectory(atPath: bin.path)
+    #expect(names.contains { $0.hasSuffix(".installing") } == false, "\(names)")
+}
+
+@Test func installSh_linuxPlacesTheTwoFilesABoxStartsFrom() throws {
+    let run = try runChecksumInstall(extraAssets: linuxBoxAssets)
+    defer { try? FileManager.default.removeItem(at: run.root) }
+    #expect(run.status == 0, "\(run.stderr)")
+    try expectLinuxBoxFiles(in: run.destBin)
+}
+
+/// Older releases have neither, and half a pair starts no box.
+@Test(arguments: [[], [linuxBoxAssets[0]], [linuxBoxAssets[1]]])
+func installSh_linuxTakesBothBoxFilesOrNeither(_ released: [String]) throws {
+    let run = try runChecksumInstall(extraAssets: released)
+    defer { try? FileManager.default.removeItem(at: run.root) }
+    #expect(run.status == 0, "\(run.stderr)")
+    for name in ["rv-microvm", "rv-guest-init.cpio"] {
+        #expect(FileManager.default.fileExists(atPath: run.destBin.appendingPathComponent(name).path) == false, "\(name)")
+    }
+}
+
+@Test(arguments: linuxBoxAssets)
+func installSh_linuxABoxFileThatIsNotTheReleasedOneStopsTheInstall(_ name: String) throws {
+    let run = try runChecksumInstall(extraAssets: linuxBoxAssets, afterSums: { try corrupt($0, name) })
+    defer { try? FileManager.default.removeItem(at: run.root) }
+    #expect(run.status != 0)
+    #expect(run.stderr.contains("checksum mismatch"), "\(run.stderr)")
+    try expectOldInstallIntact(run)
+}
+
+/// The release has them and the network did not say how big they are: they
+/// are not quietly left out.
+@Test func installSh_linuxFetchesBoxFilesOfUnknownSize() throws {
+    let run = try runChecksumInstall(
+        extraShims: ["awk": """
+            #!/bin/sh
+            case "$*" in *content-length*) exit 0 ;; esac
+            exec /usr/bin/awk "$@"
+
+            """],
+        extraAssets: linuxBoxAssets)
+    defer { try? FileManager.default.removeItem(at: run.root) }
+    #expect(run.status == 0, "\(run.stderr)")
+    try expectLinuxBoxFiles(in: run.destBin)
 }
 
 @Test func installSh_checksumsVerifyUnderATmpdirWithNewlineAndBackslash() throws {

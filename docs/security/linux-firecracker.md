@@ -219,6 +219,28 @@ is started by hand and never replaces a release. Until one is pinned, an image
 built here can be installed with `rv-microvm prepare --image <reference>
 --load <folder>`. Once it is pinned, `--load` takes only the same bytes.
 
+## Installing, updating and removing
+
+`install.sh` takes the two files with the guard, checks both against the
+release's SHA256SUMS and places them together or not at all: an older release
+that has only one of them leaves the box out, and a file that is not the
+released one stops the installation. An update that fails puts the old pair
+back.
+
+**An update waits for open boxes.** A box's host and `rv` check each other by
+the installed file itself, so a host from before an update can no longer be
+reached by the new `rv`, and its box could not land. While a host that belongs
+to this installation is running, `install.sh` stops before it downloads or
+replaces anything, names the project, and says `rv box close --all`. A repair
+is not held up: it replaces nothing a box uses.
+
+**`rv uninstall` lands boxes first.** Every project whose box is not closed is
+settled the way `rv box close` does it. For one whose host has died, rv starts
+a host, which recovers it and never lands the copy by itself. If a copy of the
+work is kept, `rv uninstall --purge` leaves `~/.config/rv/boxes` in place and
+prints each copy's path with its project (`ProjectCopiesLeft`). A folder rv
+can't read counts as work.
+
 ## The switch
 
 `LinuxBoxSupport` (RVDomain) lists the parts of `rv box` that work on Linux:

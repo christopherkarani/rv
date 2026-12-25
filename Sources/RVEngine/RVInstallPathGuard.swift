@@ -576,7 +576,7 @@ private func isInstalledBinary(_ name: String) -> Bool {
 
 private let binarySamples = [
     "rv", "rvd", "rv-cli", "rv-workspace-host", "rv-hook-local", "rv-isolation-exec", "rv-pty-claim", "rv-judge", "rv-microvm",
-    "rv-guest-relay", "rv-macvm", "rv-macvm-agent", ".rvd.installing", "rv_rvpacks.bundle",
+    "rv-guest-relay", "rv-guest-init.cpio", "rv-macvm", "rv-macvm-agent", ".rvd.installing", "rv_rvpacks.bundle",
     "rv_rvpacks.resources", "libswiftcompatibilityspan.dylib", "libswiftcore.so",
 ]
 

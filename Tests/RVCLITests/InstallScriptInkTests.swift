@@ -38,10 +38,18 @@ private func processArguments() -> [String] {
         /// The RV_INSTALL_* contract the last `rv setup` was given, sorted.
         var setupEnvironment: String { (try? String(contentsOf: home.appendingPathComponent("setup.env"), encoding: .utf8)) ?? "" }
 
+        /// Where rvd's socket goes on Linux; a Mac has none.
+        let runtime: URL?
+
         init(darwin: Bool = true) throws {
             root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("rv-install-ink-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: root.appendingPathComponent("home"), withIntermediateDirectories: true)
+            runtime = darwin ? nil : root.appendingPathComponent("runtime")
+            if let runtime {
+                try FileManager.default.createDirectory(
+                    at: runtime, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            }
             let os = darwin ? "Darwin" : "Linux"
             let arch = darwin ? "arm64" : "x86_64"
             try writeExecutableScript(
@@ -90,7 +98,7 @@ private func processArguments() -> [String] {
                 "PATH": shim.path + ":/usr/bin:/bin",
                 "RV_INSTALL_BIN": src.path,
                 "RV_INSTALL_TRUST_MANIFEST": InstallScriptInkTests.absentTrustManifest,
-            ].merging(environment) { $1 }
+            ].merging(runtime.map { ["XDG_RUNTIME_DIR": $0.path] } ?? [:]) { $1 }.merging(environment) { $1 }
             let out = root.appendingPathComponent("stdout-\(UUID().uuidString)")
             let err = root.appendingPathComponent("stderr-\(UUID().uuidString)")
             try Data().write(to: out)
@@ -236,9 +244,7 @@ private func processArguments() -> [String] {
     @Test func linuxFreshInstallHasNoBoxPartsJob() throws {
         let box = try Sandbox(darwin: false)
         defer { try? FileManager.default.removeItem(at: box.root) }
-        let runtime = box.root.appendingPathComponent("runtime")
-        try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let run = try box.run(try box.stage("0.4.0"), ["XDG_RUNTIME_DIR": runtime.path])
+        let run = try box.run(try box.stage("0.4.0"))
         #expect(run.status == 0, "\(run.stderr)")
         #expect(box.setupEnvironment.contains("RV_INSTALL_BOX_PARTS=\n"), "\(box.setupEnvironment)")
     }
@@ -425,10 +431,7 @@ private func processArguments() -> [String] {
         defer { try? FileManager.default.removeItem(at: box.root) }
         let bashrc = box.home.appendingPathComponent(".bashrc")
         try "alias ll='ls -l'".write(to: bashrc, atomically: true, encoding: .utf8)
-        // A Linux install needs rvd's runtime directory; a macOS runner has no /run/user.
-        let runtime = box.root.appendingPathComponent("runtime")
-        try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let run = try box.run(try box.stage("0.4.0"), ["SHELL": "/usr/bin/bash", "XDG_RUNTIME_DIR": runtime.path])
+        let run = try box.run(try box.stage("0.4.0"), ["SHELL": "/usr/bin/bash"])
         #expect(run.status == 0, "\(run.stderr)")
         #expect(run.stdout.hasPrefix("rv install · 0.4.0 · Linux · x86_64\n"), "\(run.stdout)")
         #expect(box.setupEnvironment.contains("RV_INSTALL_PATH_ADDED=1\n"), "\(box.setupEnvironment)")
@@ -530,6 +533,51 @@ private func processArguments() -> [String] {
         #expect(left.contains(prefix + workspaces[0]) == false)
         #expect(left.contains(prefix + workspaces[1]) == false)
         #expect(left.contains(prefix + workspaces[2]))
+    }
+
+    /// rv on Linux refuses a box helper from before an update, so the box
+    /// could not bring its changes home: nothing is replaced while one is open.
+    @Test(.enabled(if: canFakeBoxHelpers, "needs setsid, perl and /proc"), arguments: [false, true])
+    func aLinuxUpgradeWaitsForAnOpenBox(busy: Bool) throws {
+        let box = try Sandbox(darwin: false)
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        #expect(try box.run(try box.stage("0.3.0")).status == 0)
+        let workspace = box.home.path + "/my app"
+        let host = try fakeHost(bin: box.bin, workspace: workspace, busy: busy)
+        let prefix = box.bin.path + "/rv-workspace-host --workspace "
+        func stop() throws {
+            if host.isRunning { host.terminate() }
+            try Process.run(URL(fileURLWithPath: "/usr/bin/pkill"), arguments: ["-f", prefix]).waitUntilExit()
+        }
+        defer { try? stop() }
+        Thread.sleep(forTimeInterval: 0.5)
+        try #require(processArguments().contains(prefix + workspace))
+
+        let refused = try box.run(try box.stage("0.4.0"))
+        #expect(refused.status == 1)
+        #expect(refused.stderr.contains("A box is open in ~/my app. Nothing was installed."), "\(refused.stderr)")
+        #expect(refused.stderr.contains("> Close it, then try again: rv box close --all"), "\(refused.stderr)")
+        #expect(box.body("rvd").contains("0.3.0"))
+        #expect(processArguments().contains(prefix + workspace), "the installer stopped the box")
+
+        try stop()
+        #expect(try box.run(try box.stage("0.4.0")).status == 0)
+        #expect(box.body("rvd").contains("0.4.0"))
+    }
+
+    /// The two files a Linux box starts from come and go as a pair, with the
+    /// version they were built with.
+    @Test func aLinuxUpgradeThatFailsPutsTheOldBoxFilesBack() throws {
+        let box = try Sandbox(darwin: false)
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let pair = ["rv-microvm", "rv-guest-init.cpio"]
+        #expect(try box.run(try box.stage("0.3.0", extra: pair)).status == 0)
+        for name in pair { #expect(box.body(name).contains("0.3.0"), "\(name)") }
+        let failed = try box.run(try box.stage("0.4.0", setupExit: 75, extra: pair))
+        #expect(failed.status != 0)
+        for name in pair + ["rvd"] { #expect(box.body(name).contains("0.3.0"), "\(name)") }
+        #expect(try box.run(try box.stage("0.4.0", extra: pair)).status == 0)
+        for name in pair + ["rvd"] { #expect(box.body(name).contains("0.4.0"), "\(name)") }
     }
 
     @Test func freshInstallAndNoHelpersPrintNoHelperStep() throws {
