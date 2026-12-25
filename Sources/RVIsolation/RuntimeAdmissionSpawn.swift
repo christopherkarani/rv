@@ -80,37 +80,6 @@ struct RuntimeAdmissionPipes {
     }
 }
 
-#if os(macOS)
-func installAdmissionDescriptors(
-    _ actions: inout posix_spawn_file_actions_t?,
-    pipes: RuntimeAdmissionPipes
-) -> Bool {
-    guard posix_spawn_file_actions_adddup2(
-        &actions,
-        pipes.requestWrite,
-        RuntimeAdmissionDescriptors.request
-    ) == 0
-    else {
-        return false
-    }
-    guard posix_spawn_file_actions_adddup2(
-        &actions,
-        pipes.responseRead,
-        RuntimeAdmissionDescriptors.response
-    ) == 0
-    else {
-        return false
-    }
-    let sources = [
-        pipes.requestRead, pipes.requestWrite, pipes.responseRead, pipes.responseWrite,
-    ]
-    for fd in sources {
-        guard posix_spawn_file_actions_addclose(&actions, fd) == 0 else { return false }
-    }
-    return true
-}
-#endif
-
 /// Appends one admission audit event. Returns true only when the line is
 /// persisted. Every failure path reports through `diagnose` (stderr by
 /// default) instead of dropping the audit row silently: the admission
@@ -445,18 +414,6 @@ private func waitForAdmittedPayload(
         }
         usleep(10_000)
     }
-}
-
-/// `WNOWAIT` observes the leader without reaping it. The session loop still
-/// owns that `waitpid`. A zombie is enough: `kill(pid, 0)` stays true until
-/// the leader is reaped, which cannot happen while this wait is running.
-func sessionLeaderHasExited(_ pid: pid_t) -> Bool {
-    guard pid > 1 else { return false }
-    var info = siginfo_t()
-    memset(&info, 0, MemoryLayout<siginfo_t>.size)
-    let result = waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT)
-    if result != 0 { return false }
-    return info.si_pid == pid
 }
 
 private func killAdmitted(_ pid: pid_t) {

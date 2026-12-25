@@ -213,17 +213,6 @@ private func workspaceImageDevice(
     return .device(device)
 }
 
-enum RetainedImage {
-    case retained(String)
-    /// The cancel clock stopped the move. The image is where it was.
-    case stopped
-    /// No unused retained name could be taken. The image is where it was.
-    case left
-    /// The path is not the recorded image: a different inode, a symlink, a
-    /// non-regular file, or a hard-linked one. Nothing was moved.
-    case notOurs
-}
-
 /// Moves the detached image of a rejected workspace to a name nothing
 /// sweeps: `rv-rejected-<token>-<UTC>.sparseimage` beside it. The
 /// `rv-inode-` prefix is what `rv workspace leftovers` lists for deletion,

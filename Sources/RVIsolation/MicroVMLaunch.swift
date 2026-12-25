@@ -311,7 +311,7 @@ func microVMBoxSeat(
 /// Must match `GuestEnvironment.forwardedPrefix` in `Packages/rv-microvm`.
 let microVMForwardedPrefix = "RV_GUEST_"
 
-#if os(macOS)
+#if os(macOS) || os(Linux)
 struct MicroVMRuntimeEnvironment: Equatable {
     /// envp of the `rv-microvm` process.
     let environment: [String]
