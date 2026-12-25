@@ -1,17 +1,20 @@
 //! Agents may not turn rv off, change its settings or take it apart.
 //!
-//! Three rules, all of them `rv/…`, for this rv and for the Swift rv that
-//! lives beside it until the switch:
+//! Three rules, all of them `rv/…`:
 //!
 //! - `rv/weakens`: an `rv` command that makes rv weaker (`verbs`).
 //! - `rv/own-files`: a write, move or delete in rv's folder, of its program,
 //!   or of what starts it.
 //! - `rv/stays-on`: stopping rv's processes or taking the program out.
 //!
+//! The commands are also the Swift rv's, which lives beside this one until the
+//! switch. Its files are not protected (`beside`).
+//!
 //! What a command does to a file (`touch`), where a name points (`spots`) and
 //! what a command starts (`inner`) are worked out here once, and the rules for
 //! key files and for agents' settings use the same answers.
 
+pub(super) mod beside;
 mod disk;
 mod inner;
 mod programs;
@@ -31,27 +34,8 @@ use crate::{Around, rules::stop};
 use spots::{Fit, Name};
 use touch::{How, Look, Touch};
 
-/// Folders and files of the Swift rv, in the home folder.
-const SWIFT_PLACES: [&str; 7] = [
-    ".config/rv",
-    ".rv",
-    ".local/state/rv",
-    "library/caches/rvd",
-    "library/launchagents/dev.rv.rvd.plist",
-    "applications/rvapprovals.app",
-    ".config/systemd/user/rvd.service",
-];
-
-/// Names of rv's programs, in a folder called `bin`.
-const PROGRAMS: [&str; 7] = [
-    "rv",
-    rv_core::paths::COMMAND_NAME,
-    "rvd",
-    "rv-cli",
-    "rv-judge",
-    "rv-hook-local",
-    "rv-microvm",
-];
+/// The name of rv's program in its own folder, and that of the command.
+const PROGRAMS: [&str; 2] = ["rv", rv_core::paths::COMMAND_NAME];
 
 /// `rv` commands that weaken rv, and writes, moves, deletes and kills aimed
 /// at rv's folder, its binary, or the line that calls it in an agent's
@@ -109,7 +93,7 @@ fn aim(touch: &Touch, around: &Around) -> Option<Fit> {
     // `hyperfine '~/.rv2/bin/rv log'`, `lldb ~/.rv2/bin/rv`. One that breaks
     // it is caught by the hook line, which stops everything then.
     let unknown = touch.how == How::Unknown;
-    if unknown && (is_program(name) || touch.text.contains(' ')) {
+    if unknown && (is_program(name, &PROGRAMS) || touch.text.contains(' ')) {
         return None;
     }
     fits(name, around).filter(|fit| {
@@ -123,23 +107,20 @@ fn aim(touch: &Touch, around: &Around) -> Option<Fit> {
 
 fn fits(name: &Name, around: &Around) -> Option<Fit> {
     let best = |a: Option<Fit>, b: Option<Fit>| if a == Some(Fit::Inside) { a } else { b.or(a) };
-    let mut fit = name.in_folder(&around.rv_root);
-    fit = best(fit, name.in_home(rv_core::paths::ROOT_NAME));
-    for place in SWIFT_PLACES {
-        fit = best(fit, name.in_home(place));
-    }
-    if is_program(name) { Some(Fit::Inside) } else { fit }
+    let fit = best(name.in_folder(&around.rv_root), name.in_home(rv_core::paths::ROOT_NAME));
+    if is_program(name, &[rv_core::paths::COMMAND_NAME]) { Some(Fit::Inside) } else { fit }
 }
 
-/// `~/.local/bin/rv2`, `/opt/homebrew/bin/rv`, `~/.rv2/bin/rv`.
-fn is_program(name: &Name) -> bool {
+/// `~/.local/bin/rv2`, `~/.rv2/bin/rv`: one of `names`, in a folder called
+/// `bin`.
+fn is_program(name: &Name, names: &[&str]) -> bool {
     name.readings().any(|parts| {
         let mut last = parts.iter().rev();
         let file = last.next();
         let in_bin = last.next().is_some_and(|folder| folder == "bin");
         in_bin
             && file.is_some_and(|file| {
-                file != "*" && PROGRAMS.iter().any(|name| words::glob_matches(file, name))
+                file != "*" && names.iter().any(|name| words::glob_matches(file, name))
             })
     })
 }

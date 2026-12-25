@@ -450,6 +450,11 @@ Both can be wired into the same agent. The agent then asks both, and either may
 stop a command. That is a good way to compare them: `rv2 log --json` and the
 Swift log see the same commands.
 
+Agents may change the Swift rv's files, stop `rvd` and put new builds in, because
+that is daily work while both are tried out (the owner's choice, 25 December).
+`rv_itself/beside.rs` lists the places. Its keys stay closed, and `rm -rf` of a
+whole folder outside the project stops there as anywhere.
+
 The switch, when you decide:
 
 1. `rv2 setup --switch` adds the new hooks and checks each one with a real
@@ -460,7 +465,8 @@ The switch, when you decide:
    them.
 3. The Swift rv's own `rv uninstall` takes its hooks and daemon out.
 4. The name `rv` points at `~/.rv2/bin/rv`. The folder keeps its name, so there
-   is no second move.
+   is no second move. `rv_itself/beside.rs` goes, so that `~/.local/bin/rv` is
+   protected like `~/.local/bin/rv2` before it.
 
 Going back is the same in reverse, because nothing of the old one was changed.
 
