@@ -126,7 +126,7 @@ struct PolicyStatusRouteTests {
             #expect(loaded?.ruleCount == 1)
             #expect(status.effectiveRuleCount == 1)
 
-            // No pack stops a lease push to a feature branch: only this rule does.
+            // A pack may stop this push too, so the rule named is the proof.
             let reply = await runtime.evaluate(
                 EvaluationRequest(
                     command: ShellCommand(rawValue: "git push --force-with-lease origin feature"),
