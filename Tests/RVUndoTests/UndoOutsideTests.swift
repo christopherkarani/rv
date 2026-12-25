@@ -157,4 +157,27 @@ struct UndoOutsideTests {
         #expect(kept.notes == [UndoOutside.nothingReplacedNote])
         #expect(store.list().isEmpty)
     }
+
+    @Test("a file in a folder rv cannot open is a note, never `nothing was there`", .enabled(if: getuid() != 0, "root opens any folder"))
+    func unreadableFolder() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.write("home/d/f.txt", "old")
+        let folder = scratch.path("home/d")
+        defer { chmod(folder, 0o700) }
+        let store = Self.store(scratch)
+        func keep(_ name: String) -> UndoManifest {
+            UndoKeeper.keep(Self.request([folder + "/" + name], cwd: scratch.path("home")), in: store)
+        }
+        // The command can write in it, so the old file would be gone.
+        #expect(chmod(folder, 0o311) == 0)
+        #expect(keep("f.txt").notes == [UndoSkip.io(UndoKeeper.realPath(folder) ?? folder, errno: EACCES).note])
+        #expect(UndoKeeper.keptWholly(keep("f.txt")) == false)
+        #expect(keep("new.txt").notes == [UndoOutside.nothingReplacedNote], "a new file still loses nothing")
+        // rv cannot even look: not knowing is not `nothing`.
+        #expect(chmod(folder, 0o200) == 0)
+        #expect(UndoKeeper.keptWholly(keep("f.txt")) == false)
+        #expect(chmod(folder, 0o700) == 0)
+        #expect(keep("gone/f.txt").notes == [UndoOutside.nothingReplacedNote])
+    }
 }

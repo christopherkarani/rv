@@ -323,38 +323,67 @@ public enum AllowlistTOML {
     }
 }
 
+/// A TOML basic string without its quotes and with its escapes read: the
+/// inverse of `escapeTOMLString`. An escape TOML does not know stays as it
+/// is written.
 func parseTOMLString(_ raw: String) -> String {
-    var text = raw.trimmingCharacters(in: .whitespaces)
-    if text.hasPrefix("\""), text.hasSuffix("\""), text.count >= 2 {
-        text.removeFirst()
-        text.removeLast()
-        return text
-            .replacingOccurrences(of: "\\\"", with: "\"")
-            .replacingOccurrences(of: "\\\\", with: "\\")
+    let scalars = Array(raw.trimmingCharacters(in: .whitespaces).unicodeScalars)
+    guard scalars.count >= 2, scalars.first == "\"", scalars.last == "\"" else {
+        return String(String.UnicodeScalarView(scalars))
     }
-    return text
+    var text = String.UnicodeScalarView()
+    var rest = scalars[1..<(scalars.count - 1)]
+    while let scalar = rest.popFirst() {
+        guard scalar == "\\", let escape = rest.first else {
+            text.append(scalar)
+            continue
+        }
+        if let plain = shortTOMLEscapes.first(where: { $0.letter == escape }) {
+            rest.removeFirst()
+            text.append(plain.scalar)
+        } else if let width = escape == "u" ? 4 : escape == "U" ? 8 : nil,
+            let decoded = hexScalar(rest.dropFirst().prefix(width), width: width)
+        {
+            rest = rest.dropFirst(1 + width)
+            text.append(decoded)
+        } else {
+            text.append(scalar)
+        }
+    }
+    return String(text)
 }
 
+private let shortTOMLEscapes: [(letter: Unicode.Scalar, scalar: Unicode.Scalar)] = [
+    ("\\", "\\"), ("\"", "\""), ("n", "\n"), ("r", "\r"), ("t", "\t"), ("b", "\u{8}"), ("f", "\u{C}"),
+]
+
+private func hexScalar(_ digits: ArraySlice<Unicode.Scalar>, width: Int) -> Unicode.Scalar? {
+    guard digits.count == width, digits.allSatisfy(\.properties.isASCIIHexDigit) else { return nil }
+    return UInt32(String(String.UnicodeScalarView(digits)), radix: 16).flatMap(Unicode.Scalar.init)
+}
+
+/// The inside of a TOML basic string. Anything that could end the line, act
+/// on a terminal or hide is written as an escape, never raw: a value can
+/// only ever be one value on one line.
 func escapeTOMLString(_ text: String) -> String {
-    text
-        .replacingOccurrences(of: "\\", with: "\\\\")
-        .replacingOccurrences(of: "\"", with: "\\\"")
-}
-
-/// Policy export text. Quotes and backslashes stay TOML escapes. ESC,
-/// U+2028, U+2029, and U+202E are spellings, not raw scalars.
-func escapeTOMLDisplayed(_ text: String) -> String {
-    var escaped = escapeTOMLString(text)
-    let scalars: [(Unicode.Scalar, String)] = [
-        ("\u{1B}", "\\u001b"),
-        ("\u{2028}", "\\u2028"),
-        ("\u{2029}", "\\u2029"),
-        ("\u{202E}", "\\u202e"),
-    ]
-    for (scalar, spelling) in scalars {
-        escaped = escaped.replacingOccurrences(of: String(scalar), with: spelling)
+    var escaped = String.UnicodeScalarView()
+    for scalar in text.unicodeScalars {
+        if let short = shortTOMLEscapes.first(where: { $0.scalar == scalar }) {
+            escaped.append("\\")
+            escaped.append(short.letter)
+        } else if DisplayedText.needsApprovalEscape(scalar)
+            || (escaped.isEmpty && scalar.properties.isGraphemeExtend) {
+            // A leading combining mark would join the opening quote.
+            let isWide = scalar.value > 0xFFFF
+            let digits = String(scalar.value, radix: 16)
+            escaped.append(contentsOf: (isWide ? "\\U" : "\\u").unicodeScalars)
+            escaped.append(contentsOf: String(repeating: "0", count: (isWide ? 8 : 4) - digits.count).unicodeScalars)
+            escaped.append(contentsOf: digits.unicodeScalars)
+        } else {
+            escaped.append(scalar)
+        }
     }
-    return escaped
+    return String(escaped)
 }
 
 func parseISO8601(_ text: String) -> Date? {

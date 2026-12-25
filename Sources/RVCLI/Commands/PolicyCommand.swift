@@ -4,6 +4,7 @@ import RVDomain
 import RVHistory
 import RVPolicy
 import RVPresentation
+import RVService
 
 struct Policy: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
@@ -421,7 +422,8 @@ enum PolicyShowRun {
         workspace: URL,
         builtin: [TypedRule] = []
     ) throws -> [TypedRule] {
-        try PolicyWorkspace(home: home, workspace: workspace).loadEffectiveRules(builtin: builtin, now: Date())
+        try PolicyWorkspace(home: home, workspace: workspace).loadEffectiveRules(
+            builtin: builtin, organization: ManagedGate.requiredShellRules(home: home), now: Date())
     }
 
     /// Read-only exemption view. Missing files are empty; nothing is minted.

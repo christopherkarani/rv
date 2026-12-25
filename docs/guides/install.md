@@ -422,14 +422,15 @@ rv uninstall
 It asks for owner authentication, removes rv's hooks from every host,
 stops and removes the `rvd` service, and deletes the files `install.sh`
 put in `~/.local/bin` and `~/Applications/RVApprovals.app`, plus
-`config.json` and the policy, allowlist, analytics and denial files in
-`~/.config/rv`. If `rvd` is not running you confirm at the terminal
+`config.json` and the policy (the policy ceiling too), allowlist, analytics
+and denial files in `~/.config/rv`. If `rvd` is not running you confirm at the terminal
 instead.
 
 It keeps your own data, so a reinstall picks it up: secret definitions
 (`secrets.json`) and the values rv stored in the Keychain or the Secret
 Service keyring under the service `rv.secrets`, `mcp.json` and its trust,
-pin, review and approval files, on macOS the OAuth tokens `rv mcp connect`
+pin, review and approval files, `managed-state.json` (so an organization
+policy older than the last one you had is still refused), on macOS the OAuth tokens `rv mcp connect`
 stored in the Keychain (service `rv.mcp.oauth`, one item per server), the
 audit log and `audit.key`, the judge weights, rvd's log (`~/.local/state/rv`, or `~/Library/Logs/rv` on macOS)
 and the MCP server caches. It prints each kept path, the number of stored

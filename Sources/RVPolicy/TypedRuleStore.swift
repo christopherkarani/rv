@@ -111,6 +111,7 @@ public struct PolicyRevision: Sendable, Equatable, Codable {
 struct RollbackInterlock {
     var beforeLiveRead: (() -> Void)?
     var beforeWrite: (() -> Void)?
+    var afterUnlock: (() -> Void)?
 
     /// True when another open of `lockURL` cannot take `LOCK_EX`. Used to
     /// prove rollback still holds `.policy.lock` across the re-read and
@@ -638,7 +639,9 @@ public struct TypedRuleStore: Sendable {
         let lock = file.deletingLastPathComponent()
             .appendingPathComponent(".policy.lock", isDirectory: false)
         let revisionsURL = repoRevisionsURL(workspace: workspace)
-        try withFileLock(at: lock) {
+        // The revision this rollback wrote, named under the lock: a save
+        // right after it has its own.
+        let newHead = try withFileLock(at: lock) {
             let entries = try readRevisions(from: revisionsURL)
             if let expected {
                 try Self.requireBinding(expected, target: revision, in: entries)
@@ -664,7 +667,7 @@ public struct TypedRuleStore: Sendable {
             )
             try admit?(targetDocument)
             interlock?.beforeWrite?()
-            try saveUnlocked(
+            return try saveUnlocked(
                 targetDocument,
                 to: file,
                 revisionsURL: revisionsURL,
@@ -673,10 +676,7 @@ public struct TypedRuleStore: Sendable {
                 by: authority
             )
         }
-        let newHead = try listRepoRevisions(workspace: workspace).last
-        guard let newHead else {
-            throw TypedRuleStoreError.invalidFile
-        }
+        interlock?.afterUnlock?()
         return newHead
     }
 
@@ -1051,7 +1051,9 @@ public struct TypedRuleStore: Sendable {
     /// lands before the file moves, so a change the audit log cannot hold is
     /// not saved. Putting the head revision back over a file edited by hand
     /// mints no revision but is a change all the same; a re-save of what the
-    /// file already says is not, and records nothing.
+    /// file already says is not, and records nothing. Returns the head
+    /// revision after the save.
+    @discardableResult
     private func saveUnlocked(
         _ document: PolicyDocument,
         to url: URL,
@@ -1060,7 +1062,7 @@ public struct TypedRuleStore: Sendable {
         by authority: borrowing ChangeAuthority,
         sealed: MachineRevisionLog.VerifiedChain? = nil,
         recordedAtMs: Int64? = nil
-    ) throws {
+    ) throws -> PolicyRevision {
         try prepareDirectory(url.deletingLastPathComponent())
         let text = PolicyDocumentTOML.render(document)
         guard let data = text.data(using: .utf8) else {
@@ -1084,6 +1086,7 @@ public struct TypedRuleStore: Sendable {
             try MachineRevisionLog.checkDisplay(sealed, matches: display)
         }
         try write(data, to: url, pending, revisionsURL: revisionsURL, document: document, change: change, by: authority)
+        return pending.entry
     }
 
     /// The document file and then its revision line, weighed and recorded
@@ -1220,20 +1223,21 @@ public struct TypedRuleStore: Sendable {
         return PendingRevision(line: lineData, entry: entry, previous: entries.last)
     }
 
-    /// Appends one already-encoded revision line under the caller's lock.
+    /// Adds one already-encoded revision line under the caller's lock. The
+    /// log is written whole beside itself and renamed in: an append the disk
+    /// cuts short would leave half a line, and every later save reads the
+    /// log first and refuses.
     private func appendRevisionLine(
         _ lineData: Data,
         to url: URL
     ) throws {
         if FileManager.default.fileExists(atPath: url.path) {
-            do {
-                let handle = try FileHandle(forWritingTo: url)
-                try handle.seekToEnd()
-                try handle.write(contentsOf: lineData)
-                try handle.close()
-            } catch {
+            guard var log = FileManager.default.contents(atPath: url.path) else {
                 throw TypedRuleStoreError.invalidFile
             }
+            if log.isEmpty == false, log.last != 0x0A { log.append(0x0A) }
+            log.append(lineData)
+            try writeFileBytes(log, to: url)
         } else {
             do {
                 try lineData.write(to: url, options: .atomic)

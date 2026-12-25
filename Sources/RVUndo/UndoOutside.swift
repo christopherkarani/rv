@@ -146,9 +146,12 @@ enum UndoOutside {
             }
             let normalized = UndoPlan.lexicallyNormalized(path.path)
             let name = (normalized as NSString).lastPathComponent
-            guard name.isEmpty == false, name != "/", name != ".", name != "..",
-                let parent = UndoKeeper.realPath((normalized as NSString).deletingLastPathComponent)
-            else { continue }
+            guard name.isEmpty == false, name != "/", name != ".", name != ".." else { continue }
+            let written = (normalized as NSString).deletingLastPathComponent
+            guard let parent = UndoKeeper.realPath(written) else {
+                if let code = problem(readingInfoOf: written) { notes.append(UndoSkip.io(path.path, errno: code).note) }
+                continue
+            }
             let full = parent == "/" ? "/" + name : parent + "/" + name
             if let realRepository, full == realRepository || full.hasPrefix(realRepository + "/") { continue }
             guard seen.insert(full).inserted else { continue }
@@ -157,9 +160,22 @@ enum UndoOutside {
                 notes.append(UndoSkip.secret(path.path).note)
                 continue
             }
-            guard let folder = try? UndoTree.openDirectory(parent) else { continue }
+            let folder: UndoFD
+            do throws(UndoSkip) {
+                folder = try UndoTree.openDirectory(parent)
+            } catch {
+                // The command may still write in a folder rv cannot open:
+                // only a file that is not there loses nothing.
+                var info = stat()
+                if lstat(full, &info) == 0 || isGone(errno) == false { notes.append(error.note) }
+                continue
+            }
             var info = stat()
-            guard fstatat(folder.raw, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
+            guard fstatat(folder.raw, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+                let code = errno
+                if isGone(code) == false { notes.append(UndoSkip.io(path.path, errno: code).note) }
+                continue
+            }
             switch info.st_mode & S_IFMT {
             case S_IFREG:
                 guard info.st_nlink == 1 else {
@@ -177,6 +193,18 @@ enum UndoOutside {
         }
         return found
     }
+
+    /// Why `lstat` cannot read `path`; nil when it can, or nothing is there.
+    private static func problem(readingInfoOf path: String) -> Int32? {
+        var info = stat()
+        guard lstat(path, &info) != 0 else { return nil }
+        let code = errno
+        return isGone(code) ? nil : code
+    }
+
+    /// The two errors that say nothing is there. Any other one says only
+    /// that rv could not look.
+    private static func isGone(_ code: Int32) -> Bool { code == ENOENT || code == ENOTDIR }
 
     private static func copyAll(
         _ found: [Found], into copy: borrowing UndoFD, maxBytes: UInt64, deadline: ContinuousClock.Instant,

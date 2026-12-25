@@ -216,6 +216,29 @@ struct UndoLossTests {
         #expect(scratch.copies.list().contains { $0.kind == .git })
     }
 
+    @Test("too many files outside the project: the copy says so")
+    func tooManyOutside() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.makeRepo()
+        try FileManager.default.createDirectory(atPath: scratch.path("config"), withIntermediateDirectories: true)
+        try scratch.write("repo/a.txt", "changed\n")
+        for number in 0..<30 {
+            try scratch.write("src/\(number).txt", "new\n")
+            try scratch.write("big/\(number).txt", "old\n")
+        }
+        let note = UndoSkip.tooManyFiles(count: 20).note
+        let kept = scratch.keep(landings: [("big", ["src/*"])], maxEntries: 20)
+        #expect(kept.notes == [note])
+        #expect(scratch.copies.list().contains { $0.kind == .git }, "the project's own change is kept")
+        // Inside the project git has them all.
+        for number in 0..<30 { try scratch.write("repo/many/\(number).txt", "x\n") }
+        try scratch.git(["add", "-A"])
+        try scratch.git(["commit", "-q", "-m", "many"])
+        try scratch.write("repo/a.txt", "again\n")
+        #expect(scratch.keep(deleted: ["repo/many/*"], maxEntries: 20).notes.isEmpty)
+    }
+
     @Test("a new file, an empty one or nothing at all writes no copy")
     func nothingLost() throws {
         let scratch = try Scratch()
