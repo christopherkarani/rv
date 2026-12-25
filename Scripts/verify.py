@@ -196,17 +196,24 @@ def yaml_scalar(lines: list, key: str) -> str:
     return " ".join(line.strip() for line in yaml_child(lines, key))[len(key) + 1:].strip()
 
 
-def job_named(workflow: list, name: str) -> list:
-    """The body of the job with this `name:` (or id), or nothing."""
+def job_named(workflow: list, name: str) -> tuple:
+    """The body of the job with this `name:` (or id), or nothing, and the matrix
+    value in its name (`swift test (cli)` of `swift test (${{ matrix.shard }})`)."""
     jobs = yaml_child(workflow, "jobs")[1:]
     top = min((indent(line) for line in jobs), default=0)
     for line in jobs:
         if indent(line) == top:
             key = line.strip().rstrip(":")
             body = yaml_child(jobs, key)[1:]
-            if name in (key, yaml_scalar(body, "name").strip("'\"")):
-                return body
-    return []
+            title = yaml_scalar(body, "name").strip("'\"")
+            if name in (key, title):
+                return body, ""
+            parts = re.split(r"\$\{\{ *matrix\.[^}]*\}\}", title)
+            if len(parts) == 2 and name.startswith(parts[0]) and name.endswith(parts[1]):
+                value = name[len(parts[0]):len(name) - len(parts[1])]
+                if re.search(r"[\"' ]%s\b" % re.escape(value), yaml_scalar(body, "strategy")):
+                    return body, value
+    return [], ""
 
 
 def ci_claim_problems(row: dict, workflow_text) -> list:
@@ -221,7 +228,7 @@ def ci_claim_problems(row: dict, workflow_text) -> list:
     if text is None:
         return ["ci %r: no .github/workflows/%s.yml" % (claim, file)]
     workflow = yaml_lines(text)
-    job = job_named(workflow, job_name)
+    job, value = job_named(workflow, job_name)
     if not job:
         return ["ci %r: %s.yml has no job named %r" % (claim, file, job_name)]
     script = next((part for part in proof["run"] if str(part).startswith("Scripts/")), None)
@@ -233,7 +240,10 @@ def ci_claim_problems(row: dict, workflow_text) -> list:
     problems = []
 
     def hollow(part: list) -> list:
-        why = [reason for pattern, reason in HOLLOW if pattern.search(yaml_scalar(part, "if"))]
+        condition = yaml_scalar(part, "if")
+        why = [reason for pattern, reason in HOLLOW if pattern.search(condition)]
+        if value and "matrix." in condition and "'%s'" % value not in condition:
+            why.append("is skipped for %r" % value)
         return why + (["may fail and stay green (continue-on-error)"] if yaml_scalar(part, "continue-on-error") not in ("", "false") else [])
 
     for reason in hollow(job):
@@ -290,6 +300,14 @@ jobs:
     if: vars.ON == '1'
     steps:
       - run: Scripts/a-proof.py
+  fourth:
+    name: split (${{ matrix.part }})
+    strategy:
+      matrix:
+        part: ${{ fromJSON(github.event_name == 'pull_request' && '["one","two"]' || '["all"]') }}
+    steps:
+      - if: ${{ matrix.part == 'one' || matrix.part == 'all' }}
+        run: Scripts/a-proof.py
 """
     failures = 0
 
@@ -313,6 +331,9 @@ jobs:
     expect("runner condition", "the step that runs the proof depends on which runner", script="Scripts/runner-proof.py")
     expect("continue-on-error", "may fail and stay green", script="Scripts/soft-proof.py")
     expect("job behind a variable", "the job depends on a repo variable", ci="w / switched job")
+    expect("the part that runs it", None, ci="w / split (one)")
+    expect("a part that skips it", "is skipped for 'two'", ci="w / split (two)")
+    expect("no such part", "has no job named", ci="w / split (three)")
     expect("path filter", "doesn't start for Sources/B/**", paths=("Sources/A/**", "Sources/B/**"))
     print("verify self-test: %s" % ("%d failed" % failures if failures else "ok"))
     return 1 if failures else 0

@@ -108,7 +108,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "last_run": "2026-12-08 linux: PROVED, no known gaps after the lean list allows named /tmp deletes"
     },
@@ -131,7 +131,7 @@
           "linux",
           "macos"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "last_run": "2026-12-08 linux container: needs node to play OpenClaw (CI has it)"
     },
@@ -250,7 +250,7 @@
           "linux",
           "macos"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "last_run": "2026-12-08 linux: PROVED 14/14 after the proof was brought up to the current hook and provider rules (c1f0fbd2)"
     },
@@ -281,7 +281,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       }
     },
     {
@@ -304,7 +304,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "allowed_gaps": [
         {
@@ -344,7 +344,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "allowed_gaps": [
         {
@@ -384,7 +384,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "allowed_gaps": [
         {
@@ -464,7 +464,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "last_run": "2026-12-08 linux: PROVED 16/16 (1273c1ad)"
     },
