@@ -60,7 +60,8 @@ private func proposedGitSemantics(
     // whole-command analysis.
     let view = chainSegmentView(of: command)
     let gitContext = gitAnalysisContext(context)
-    if splitSegments(Normalize.matchingView(of: command.rawValue).rawValue).count > 1 {
+    let written = Normalize.matchingView(of: command.rawValue).rawValue
+    if view != written || splitSegments(written).count > 1 {
         if let action = analysis.gitAction,
             let denied = gitSegmentResult(
                 action: action,

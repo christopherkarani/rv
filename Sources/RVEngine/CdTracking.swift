@@ -9,12 +9,11 @@ import RVDomain
 /// index) resolves to nil, and a nil cwd fails closed: relative paths can
 /// never match the repository prefix, so later relative mutations deny.
 ///
-/// Deliberate limits (documented residuals, all fail-closed except where
-/// noted): subshell/paren groups, `&`/`|` boundaries, and substitution
-/// inners share the flat segment list, so a `cd` inside them leaks forward
-/// (over-approximate deny on bizarre shapes); loop- or conditional-carried
-/// `cd` (`do cd …`, `then cd …`) is not modeled (blind: later segments keep
-/// the outer cwd); bare-name `cd sub` assumes CDPATH is unset; `cd` through
+/// Deliberate limits (documented residuals): the tracker reads one flat list,
+/// so `FolderReadings` keeps one tracker for each way a `cd` in a subshell,
+/// a pipeline or a function may or may not reach the later segments; a `cd`
+/// that a condition may skip (`if`, `||`, a `cd` that fails) counts as run
+/// (blind: later segments lose the folder it leaves); bare-name `cd sub` assumes CDPATH is unset; `cd` through
 /// a symlinked directory tracks the logical path (the live probe covers
 /// single-segment symlink facts; chains are lexical-only).
 struct DirectoryTracker {
@@ -338,5 +337,55 @@ struct DirectoryTracker {
             workingDirectory: workingDirectory,
             homeDirectory: homeDirectory
         )
+    }
+}
+
+/// Every folder a segment may run in: one tracker for each reading of where
+/// a `cd` ends (`SegmentScope`). The first follows every `cd` as if nothing
+/// had a shell of its own, so a mistake in the scopes only adds folders.
+struct FolderReadings {
+    private struct Reading {
+        /// The scopes whose `cd`s end with them.
+        let ending: Set<SegmentScope>
+        var tracker: DirectoryTracker
+        var outer: [DirectoryTracker] = []
+    }
+
+    private var readings: [Reading]
+    private var open: [SegmentScope] = []
+
+    init(_ tracker: DirectoryTracker) {
+        let endings: [Set<SegmentScope>] = [
+            [], [.ownShell], [.ownShell, .pipeEnd], [.ownShell, .functionBody], Set(SegmentScope.allCases),
+        ]
+        readings = endings.map { Reading(ending: $0, tracker: tracker) }
+    }
+
+    /// The folders, each once, the flat reading's first.
+    var working: [String?] {
+        readings.reduce(into: []) { folders, reading in
+            if folders.contains(reading.tracker.working) == false { folders.append(reading.tracker.working) }
+        }
+    }
+
+    mutating func apply(tokens: [String]) {
+        for index in readings.indices { readings[index].tracker.apply(tokens: tokens) }
+    }
+
+    /// Applies the edge of a scope. A command moves the shell by its words.
+    mutating func apply(_ step: SegmentStep) {
+        switch step {
+        case .command: break
+        case .enters(let scope):
+            open.append(scope)
+            for index in readings.indices where readings[index].ending.contains(scope) {
+                readings[index].outer.append(readings[index].tracker)
+            }
+        case .leaves:
+            guard let scope = open.popLast() else { return }
+            for index in readings.indices where readings[index].ending.contains(scope) {
+                if let outer = readings[index].outer.popLast() { readings[index].tracker = outer }
+            }
+        }
     }
 }

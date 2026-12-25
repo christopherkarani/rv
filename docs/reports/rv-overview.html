@@ -153,16 +153,16 @@
       <div class="stats">
         <div class="stat"><b>95</b><span>rule packs</span></div>
         <div class="stat"><b>9</b><span>agent hosts</span></div>
-        <div class="stat"><b>17</b><span>CLI commands</span></div>
+        <div class="stat"><b>0</b><span>unlock codes to copy</span></div>
         <div class="stat"><b>2</b><span>runtimes: hook + sandbox</span></div>
       </div>
     </div>
-    <div class="term" aria-label="Example deny and redeem session">
+    <div class="term" aria-label="Example of a stopped command">
       <div class="term-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
       <div class="term-body"><span class="c-dim">$ agent runs:</span> git reset --hard
-<span class="c-red">✕ denied</span> <span class="c-dim">core.git · code</span> <span class="c-blue">a1b2c3</span>
-<span class="c-dim">$</span> rv allow-once a1b2c3
-<span class="c-green">✓ redeemed</span> <span class="c-dim">— next match in this dir runs once</span>
+<span class="c-red">✕ stopped</span> <span class="c-dim">core.git</span>
+<span class="c-dim">if you meant it, run it yourself, in your terminal:</span>
+<span class="c-dim">$</span> git reset --hard
 <span class="c-dim">$</span> rv blocks
 <span class="c-dim">… every deny, logged with rule + path</span> <span class="cursor"></span></div>
     </div>
@@ -183,9 +183,9 @@
       </div>
       <div class="arr">→</div>
       <div class="node ok"><b>✓ allow</b><small>host runs it</small></div>
-      <div class="node deny"><b>✕ deny + code</b><small>6-char unlock</small></div>
+      <div class="node deny"><b>✕ deny</b><small>the agent sees why</small></div>
     </div>
-    <div class="loop">↩&nbsp; redeem path&nbsp; <code>rv allow-once a1b2c3</code> → next matching call in this directory runs once
+    <div class="loop">↩&nbsp; you meant it?&nbsp; Run the command yourself, in your terminal. There are no codes
       <span style="margin-left:auto">every deny → ledger → <code>rv blocks</code> · <code>rv scan</code></span></div>
   </section>
   <section id="packs">
@@ -242,21 +242,21 @@
     </div>
   </section>
   <section id="commands">
-    <h2>17 commands, three rhythms</h2>
+    <h2>The commands, three rhythms</h2>
     <p class="lede">Bare <b>rv</b> opens the workspace shell. Everything renders pretty, <b>--robot</b>, or <b>--plain</b>.</p>
     <div class="cmd-groups">
       <div class="cmd-g"><h3>GET STARTED</h3><div class="chips"><span class="chip">rv</span><span class="chip">setup</span><span class="chip">opencode</span><span class="chip">workspace</span><span class="chip">test</span><span class="chip">doctor</span></div></div>
-      <div class="cmd-g"><h3>EVERYDAY</h3><div class="chips"><span class="chip">explain</span><span class="chip">allow-once</span><span class="chip">scan</span><span class="chip">safety</span><span class="chip">blocks</span><span class="chip">service</span></div></div>
+      <div class="cmd-g"><h3>EVERYDAY</h3><div class="chips"><span class="chip">explain</span><span class="chip">scan</span><span class="chip">safety</span><span class="chip">blocks</span><span class="chip">service</span></div></div>
       <div class="cmd-g"><h3>ADVANCED</h3><div class="chips"><span class="chip">packs</span><span class="chip">policy</span><span class="chip">allowlist</span><span class="chip">hook</span><span class="chip">operator</span><span class="chip">uninstall</span></div></div>
     </div>
   </section>
 
   <section id="value">
     <h2>Business value</h2>
-    <p class="lede">The before / after is the pitch: accidents become approvals.</p>
+    <p class="lede">The before / after is the pitch: accidents stop before they run.</p>
     <div class="ba">
       <div class="ba-card without"><h3>Without rv</h3><div class="ba-flow"><i>agent</i>→<i>rm -rf ~</i>→<span class="x">✕ gone</span></div></div>
-      <div class="ba-card with"><h3>With rv</h3><div class="ba-flow"><i>agent</i>→<i>deny + code</i>→<i>human redeems</i>→<span class="ok">✓ intentional</span></div></div>
+      <div class="ba-card with"><h3>With rv</h3><div class="ba-flow"><i>agent</i>→<i>stopped</i>→<i>you run it, if you meant it</i>→<span class="ok">✓ intentional</span></div></div>
     </div>
     <div class="vals">
       <div class="val">

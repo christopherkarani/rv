@@ -81,6 +81,10 @@ public struct GraphQLRequestSummary: Equatable, Sendable {
     static let maximumTokens = 200_000
     static let maximumDepth = 256
     static let maximumFragmentDepth = 16
+    /// Root selections read per document once its fragments are spread. A
+    /// few fragments that each spread the next ten times would otherwise
+    /// multiply into millions.
+    static let maximumResolvedSelections = 10_000
     static let maximumBatch = 32
 
     public init(operations: [Operation], variables: JSONValue? = nil) {
@@ -257,6 +261,8 @@ struct GraphQLLexer {
 struct GraphQLDocumentReader {
     let tokens: [GraphQLToken]
     var index = 0
+    /// Inline fragments went past `maximumDepth`: too complex, not a syntax error.
+    private var isTooDeep = false
 
     /// A root selection: a field name, a named spread, or an inline fragment's selections.
     indirect enum RootSelection {
@@ -275,7 +281,7 @@ struct GraphQLDocumentReader {
         while index < tokens.count {
             switch tokens[index] {
             case .punctuator(UInt8(ascii: "{")):
-                guard let selections = rootSelections() else { return .failure(.syntax) }
+                guard let selections = rootSelections() else { return .failure(rootFailure) }
                 operations.append((.query, nil, selections))
             case .name("fragment"):
                 index += 1
@@ -285,7 +291,7 @@ struct GraphQLDocumentReader {
                 index += 1
                 guard case .name = peek() else { return .failure(.syntax) }
                 index += 1
-                guard skipDirectives(), let selections = rootSelections() else { return .failure(.syntax) }
+                guard skipDirectives(), let selections = rootSelections() else { return .failure(rootFailure) }
                 // A duplicate fragment name is a validation error upstream;
                 // keep both readings by merging.
                 fragments[name, default: []] += selections
@@ -304,7 +310,7 @@ struct GraphQLDocumentReader {
                 if peek() == .punctuator(UInt8(ascii: "(")) {
                     guard skipBalanced() else { return .failure(.syntax) }
                 }
-                guard skipDirectives(), let selections = rootSelections() else { return .failure(.syntax) }
+                guard skipDirectives(), let selections = rootSelections() else { return .failure(rootFailure) }
                 operations.append((type, name, selections))
             default:
                 return .failure(.syntax)
@@ -312,23 +318,26 @@ struct GraphQLDocumentReader {
         }
         guard operations.isEmpty == false else { return .failure(.syntax) }
         var result: [GraphQLRequestSummary.Operation] = []
+        var budget = GraphQLRequestSummary.maximumResolvedSelections
         for (type, name, selections) in operations {
             var fields: [GraphQLRequestSummary.RootField] = []
             var unresolved = false
-            guard Self.resolve(selections, fragments: fragments, depth: 0, into: &fields, unresolved: &unresolved) else {
-                return .failure(.tooComplex)
-            }
+            guard Self.resolve(
+                selections, fragments: fragments, depth: 0, budget: &budget, into: &fields, unresolved: &unresolved)
+            else { return .failure(.tooComplex) }
             result.append(.init(type: type, name: name, fields: fields, unresolvedSpread: unresolved))
         }
         return .success(result)
     }
 
     static func resolve(
-        _ selections: [RootSelection], fragments: [String: [RootSelection]], depth: Int,
+        _ selections: [RootSelection], fragments: [String: [RootSelection]], depth: Int, budget: inout Int,
         into fields: inout [GraphQLRequestSummary.RootField], unresolved: inout Bool
     ) -> Bool {
         guard depth <= GraphQLRequestSummary.maximumFragmentDepth else { return false }
         for selection in selections {
+            guard budget > 0 else { return false }
+            budget -= 1
             switch selection {
             case .field(let field):
                 fields.append(field)
@@ -337,10 +346,12 @@ struct GraphQLDocumentReader {
                     unresolved = true
                     continue
                 }
-                guard resolve(fragment, fragments: fragments, depth: depth + 1, into: &fields, unresolved: &unresolved)
+                guard resolve(
+                    fragment, fragments: fragments, depth: depth + 1, budget: &budget, into: &fields, unresolved: &unresolved)
                 else { return false }
             case .inline(let inner):
-                guard resolve(inner, fragments: fragments, depth: depth + 1, into: &fields, unresolved: &unresolved)
+                guard resolve(
+                    inner, fragments: fragments, depth: depth + 1, budget: &budget, into: &fields, unresolved: &unresolved)
                 else { return false }
             }
         }
@@ -349,8 +360,15 @@ struct GraphQLDocumentReader {
 
     private func peek() -> GraphQLToken? { index < tokens.count ? tokens[index] : nil }
 
-    /// `{ selection* }` at the current token; nil on a syntax error.
-    private mutating func rootSelections() -> [RootSelection]? {
+    private var rootFailure: GraphQLRequestSummary.Failure { isTooDeep ? .tooComplex : .syntax }
+
+    /// `{ selection* }` at the current token; nil on a syntax error, or
+    /// (with `isTooDeep`) when inline fragments nest past `maximumDepth`.
+    private mutating func rootSelections(depth: Int = 0) -> [RootSelection]? {
+        guard depth <= GraphQLRequestSummary.maximumDepth else {
+            isTooDeep = true
+            return nil
+        }
         guard peek() == .punctuator(UInt8(ascii: "{")) else { return nil }
         index += 1
         var selections: [RootSelection] = []
@@ -375,7 +393,7 @@ struct GraphQLDocumentReader {
                     guard case .name = peek() else { return nil }
                     index += 1
                 }
-                guard skipDirectives(), let inner = rootSelections() else { return nil }
+                guard skipDirectives(), let inner = rootSelections(depth: depth + 1) else { return nil }
                 selections.append(.inline(inner))
             case .name(let first)?:
                 index += 1

@@ -74,7 +74,7 @@ struct CLIErrorRenderTests {
         let object = try #require(try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
         #expect(object["message"] as? String == "Workspace close refused: src/a changed.")
         #expect(object["why"] as? [String] == ["the work is kept in /b/kept-1", "remove: rm -r /b/kept-1"])
-        #expect(line.filter { $0 == "\n" }.count == 1)
+        #expect(line.count { $0 == "\n" } == 1)
     }
 
     @Test("help for a command path stops at the first word that is no command")
@@ -92,7 +92,7 @@ struct CLIErrorRenderTests {
             for: CLIUsageError("rv why needs the command to judge, in quotes", examples: ["rv why 'git reset --hard'"]),
             arguments: ["why"], code: ExitStatus.usage.rawValue))
         #expect(line == #"{"status":"error","reason":"usage","message":"rv why needs the command to judge, in quotes.","next":{"command":"rv why 'git reset --hard'","needs_you":false},"exit":64}"# + "\n")
-        #expect(line.filter { $0 == "\n" }.count == 1)
+        #expect(line.count { $0 == "\n" } == 1)
     }
 
     @Test("an agent gets a parse error as one JSON line naming the command's help")
@@ -123,7 +123,7 @@ struct CLIErrorRenderTests {
         #expect(object["exit"] as? Int == 1)
         #expect(object["message"] as? String == "The \"store\" broke.")
         #expect((object["next"] as? [String: Any])?["command"] as? String == "rv log --help")
-        #expect(line.filter { $0 == "\n" }.count == 1)
+        #expect(line.count { $0 == "\n" } == 1)
     }
 
     @Test("an exit code a command chose gives an agent no second line")

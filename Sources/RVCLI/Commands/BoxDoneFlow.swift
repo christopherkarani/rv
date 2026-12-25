@@ -38,6 +38,11 @@ struct BoxDoneMachine {
     var close: () -> BoxCloseRefusal?
     /// How a refused close keeps the box's work.
     var keeping: WorkspaceKeeping = .here
+    /// Records, before anything is asked, that this box waits for the owner
+    /// (`BoxLandingHold`). False when it could not.
+    var hold: () -> Bool = { true }
+    /// Drops that record once the box closed.
+    var release: () -> Void = {}
     /// rv ink for what `write` and `ask` show; colour off by default.
     var ink: Ink = Ink(colorOffPalette)
 }
@@ -61,6 +66,17 @@ enum BoxDoneFlow {
     static let rounds = 3
 
     static func run(_ machine: BoxDoneMachine) -> Outcome {
+        let held = machine.hold()
+        let outcome = review(machine)
+        if case .home = outcome {
+            machine.release()
+        } else if held == false {
+            machine.write(BoxDoneRender.notHeld(machine.ink))
+        }
+        return outcome
+    }
+
+    private static func review(_ machine: BoxDoneMachine) -> Outcome {
         if stopsForRunning(machine) { return .keptInBox }
         guard var review = scan(machine) else { return .failed }
         machine.write(BoxDoneRender.review(review, agent: machine.agent, now: machine.now(), home: machine.home, ink: machine.ink))
@@ -128,15 +144,15 @@ enum BoxDoneFlow {
         case .success(let names) where names.isEmpty:
             break
         case .success(let names):
-            machine.write(BoxDoneRender.replaced(names))
+            machine.write(BoxDoneRender.replaced(names) + BoxEndRender.setAside(trash))
             return .keptInBox
         case .failure:
-            machine.write(BoxDoneRender.unreadable(machine.source.savedRoot))
+            machine.write(BoxEndRender.unreadable(machine.source.savedRoot, trash: trash))
             return .failed
         }
-        guard let edited = read(machine.source.edited(since: yoursBefore, boxRoot: machine.boxRoot), machine) else {
-            return .failed
-        }
+        guard let edited = read(
+            machine.source.edited(since: yoursBefore, boxRoot: machine.boxRoot), machine, trash: trash)
+        else { return .failed }
         if edited.isEmpty == false {
             machine.write(BoxDoneRender.editedWhileApplying(edited, trash: trash))
             return .keptInBox
@@ -156,18 +172,19 @@ enum BoxDoneFlow {
         read(machine.source.review(boxRoot: machine.boxRoot), machine)
     }
 
-    /// Nil, and said, when the trees can't be read.
+    /// Nil, and said, when the trees can't be read. `trash` holds what was
+    /// already set aside, when something was.
     private static func read<Value>(
-        _ found: Result<Value, BoxHomecomingSource.Failure>, _ machine: BoxDoneMachine
+        _ found: Result<Value, BoxHomecomingSource.Failure>, _ machine: BoxDoneMachine, trash: BoxTrashEntry? = nil
     ) -> Value? {
         switch found {
         case .success(let value):
             return value
         case .failure(.unreadable(let path)):
-            machine.write(BoxDoneRender.unreadable(path))
+            machine.write(BoxEndRender.unreadable(path, trash: trash))
             return nil
         case .failure(.tooLarge):
-            machine.write(BoxDoneRender.tooLarge)
+            machine.write(BoxDoneRender.tooLarge + BoxEndRender.setAside(trash))
             return nil
         }
     }

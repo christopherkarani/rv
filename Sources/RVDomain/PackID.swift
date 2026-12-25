@@ -7,6 +7,12 @@ public struct PackID: RawRepresentable, Hashable, Sendable, Equatable, Codable {
         self.rawValue = rawValue
     }
 
+    /// The id prefix of a pack the owner wrote (`custom.acme_deploy`).
+    public static let ownerNamespace = "custom"
+
+    /// A pack the owner wrote (`~/.config/rv/packs`), not one rv ships.
+    public var isOwnerWritten: Bool { rawValue.hasPrefix(Self.ownerNamespace + ".") }
+
     public init?(validating rawValue: String) {
         self.init(rawValue: rawValue)
     }

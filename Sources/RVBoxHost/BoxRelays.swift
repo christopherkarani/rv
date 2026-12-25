@@ -111,29 +111,27 @@ package final class BoxRelays: Sendable {
     /// come up.
     package func openLane(
         _ lane: Int, ports: [Int], arguments: [String]?, in machine: any BoxGuestMachine
-    ) async -> (any BoxGuestProcess)? {
+    ) async -> BoxOpenLane? {
         guard let arguments else { return nil }
         machine.ports.reserveLane(ports)
-        lanes.open(lane: lane, ports: ports)
+        let lease = lanes.open(lane: lane, ports: ports)
         do {
-            return try await machine.startRelay("rv-lane-\(lane)", arguments: arguments)
+            return BoxOpenLane(lease: lease, relay: try await machine.startRelay("rv-lane-\(lane)", arguments: arguments))
         } catch {
             report("\(error)")
             // Its ports may be offered again.
-            machine.ports.releaseLane(lanes.close(lane: lane))
+            machine.ports.releaseLane(lanes.close(lease))
             return nil
         }
     }
 
-    /// Closes lane `lane` and ends its guest relay. Its ports may be
-    /// offered again only once that relay stopped listening on them.
-    package func closeLane(_ lane: Int, relay: (any BoxGuestProcess)?, in machine: any BoxGuestMachine) async {
-        let freed = lanes.close(lane: lane)
-        if let relay {
-            try? await relay.signal(SIGKILL)
-            _ = try? await relay.wait()
-            await relay.close()
-        }
+    /// Closes a lane and ends its guest relay. Its ports may be offered
+    /// again only once that relay stopped listening on them.
+    package func closeLane(_ lane: BoxOpenLane, in machine: any BoxGuestMachine) async {
+        let freed = lanes.close(lane.lease)
+        try? await lane.relay.signal(SIGKILL)
+        _ = try? await lane.relay.wait()
+        await lane.relay.close()
         machine.ports.releaseLane(freed)
     }
 }

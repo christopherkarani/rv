@@ -21,6 +21,9 @@ jobs:
     name: warm linux caches
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    # As pr.yml's `swift test` job sets it: this job can save that cache's key.
+    env:
+      RV_OPTIMIZE_DECISIONS: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -78,6 +81,9 @@ jobs:
       # Build (do not run) everything `swift test` needs, so PRs restore it.
       - name: Warm debug build with tests
         run: swift build --build-tests
+
+      - name: Record file times of the built sources
+        run: Scripts/ci-source-mtimes.py save .build/source-mtimes.json
 
   macos:
     name: warm macos caches

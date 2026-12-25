@@ -54,18 +54,19 @@ enum WorkspacePaneChrome {
 
     static func status(_ pane: WorkspacePane, terminal: WorkspaceTerminalState?,
                        recentOutputOnly: Bool = false) -> String {
-        if terminal?.overflowed == true {
-            return recentOutputOnly ? "skipped · recent" : "output skipped"
-        }
-        if recentOutputOnly { return "recent output only" }
         // The lifecycle tells the truth; a stale read-only lease must never
         // mask it (after a crash, missing runtimes would read as merely
-        // unowned). The lease refines the running state only.
+        // unowned). The lease and the skipped or truncated output refine the
+        // running state only.
         switch pane.lifecycle {
         case .empty: return "new shell"
         case .launching: return "launching"
         case .attaching: return "attaching"
         case .running:
+            if terminal?.overflowed == true {
+                return recentOutputOnly ? "skipped · recent" : "output skipped"
+            }
+            if recentOutputOnly { return "recent output only" }
             if terminal?.lease == .readOnly { return "read only" }
             return terminal?.lease == .owned ? "running" : "running · no input"
         case .exited:

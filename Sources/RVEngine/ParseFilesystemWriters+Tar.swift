@@ -6,7 +6,7 @@ import RVDomain
 // MARK: - tar
 
 /// `tar` destination by mode. Create/append/update/delete write the `-f`
-/// archive; extract writes the `-C` directory, `--one-top-level`, or the
+/// archive; extract writes every `-C` directory, `--one-top-level`, or the
 /// working directory; `--recursive-unlink` extract parses as a recursive
 /// `.delete` (it empties the tree first); list/compare parse to nil. Old-style
 /// bundles (`tar xvf f.tar`) parse only as the FIRST word, matching tar, and
@@ -92,7 +92,9 @@ func parseTar(_ args: [String]) -> ParsedFilesystemCommand? {
 private struct TarScan {
     var mode: Character?
     var archive: String?
-    var changeDir: String?
+    /// Every `-C` folder, in order: tar goes to each from the one before, so
+    /// `-C /etc -C .` stays in `/etc`.
+    var changeDirs: [String] = []
     var oneTopLevel: String?
     var snapshotFiles: [String] = []
     var absoluteNames = false
@@ -102,7 +104,7 @@ private struct TarScan {
     /// The words that name what it packs or unpacks, each in the folder the
     /// `-C`s before it leave.
     var members: [String] = []
-    private var memberFolder: String?
+    private var memberFolder: String? { changeDirs.last }
 
     /// `--remove-files` while it packs: the members are deleted.
     var removesMembers: Bool {
@@ -119,8 +121,7 @@ private struct TarScan {
 
     mutating func changeDirectory(to dir: String) {
         let isAbsolute = dir.hasPrefix("/") || dir.hasPrefix("~")
-        memberFolder = isAbsolute ? dir : [memberFolder, dir].compactMap(\.self).joined(separator: "/")
-        changeDir = dir
+        changeDirs.append(isAbsolute ? dir : [memberFolder, dir].compactMap(\.self).joined(separator: "/"))
     }
 }
 
@@ -428,14 +429,11 @@ private func tarNamedPlaces(_ scan: TarScan) -> ParsedFilesystemCommand? {
                 paths: [unboundedWriteSentinel]
             )
         }
-        var dirs = scan.snapshotFiles
-        if let dir = scan.changeDir {
-            dirs.append(dir)
-        }
+        var dirs = scan.snapshotFiles + scan.changeDirs
         if let top = scan.oneTopLevel {
             dirs.append(top)
         }
-        if scan.changeDir == nil, scan.oneTopLevel == nil {
+        if scan.changeDirs.isEmpty, scan.oneTopLevel == nil {
             dirs.append(".")
         }
         if scan.recursiveUnlink {

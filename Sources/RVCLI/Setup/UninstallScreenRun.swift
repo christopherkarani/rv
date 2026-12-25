@@ -146,6 +146,7 @@ extension SetupRun {
         // 7. A second look before it says rv is off.
         screen.lookingAgain()
         let left = lookAgain(env: env, layout: layout, files: files)
+            + first.gitHooksKept.map { gitHookLeft($0, home: home) }
         screen.lookedAgain(left)
 
         let kept = UninstallKept.measure(
@@ -206,6 +207,103 @@ extension SetupRun {
         return SetupOutcome(stdout: shown(), stderr: stderr, exitCode: exitCode, emitted: streams)
     }
 
+    static func gitHookLeft(_ hook: String, home: String) -> String {
+        "rv's block in \(SetupScreenWords.tilde(hook, home: home))"
+    }
+
+    /// `rv uninstall --json` and `--robot`: the steps `prettyUninstall`
+    /// takes, in its order, with one line at the end and no questions.
+    static func robotUninstall(_ env: SetupEnvironment, removeModels: Bool, purge: Bool) -> SetupOutcome {
+        let layout = OwnedPaths(home: env.home)
+        let files = FileOps(fileManager: env.fileManager)
+        let home = layout.home.rawValue
+        let config = URL(fileURLWithPath: layout.configDirectory, isDirectory: true)
+        func stopped(_ what: String) -> SetupOutcome {
+            SetupOutcome(
+                stdout: "", stderr: CLIErrorLine.text("nothing was removed: \(what)"), exitCode: ExitStatus.stopped.rawValue)
+        }
+        func shown(_ path: String) -> String { SetupScreenWords.tilde(path, home: home) }
+
+        // 1. Parked folders and boxes, a stuck one before any is moved.
+        let parked = env.parked()
+        for folder in parked {
+            if case .stuck(let original) = folder.kind {
+                return stopped(
+                    "\(shown(folder.folder)) can't go back; \(shown(original)) is there now, "
+                        + "and rv won't put one over the other")
+            }
+        }
+        for folder in parked where folder.kind != .unknown {
+            if let why = bringHome(folder, env: env) {
+                // Linux: the project never left, so only the box is in the way.
+                return stopped(shown(folder.folder)
+                    + (WorkspaceKeeping.here == .copy ? "'s box can't be closed; \(why)" : " can't go back; \(why)"))
+            }
+        }
+        var note = parked.filter { $0.kind == .unknown }.map {
+            "\(CommandVocabulary.Glyph.watched.rawValue) Left \(shown($0.folder)) where it is: "
+                + "rv doesn't know where it came from.\n"
+        }.joined()
+        note += ProjectCopiesLeft.find(configurationDirectory: config).map { copy in
+            "\(CommandVocabulary.Glyph.watched.rawValue) Left \(shown(copy.path)) where it is: a box's work that may not be in "
+                + "\(copy.project.map(shown) ?? "its project").\n"
+        }.joined()
+
+        // 2. Adopted MCP servers go back to their apps.
+        let adopted = MCPHostSetup.adoptedRecords(configDirectory: config)
+        if adopted.isEmpty == false,
+           case .failure(let error) = MCPHostSetup.undo(host: nil, servers: nil, configDirectory: config) {
+            return stopped("your MCP servers could not go back to their apps: \(error.message)")
+        }
+
+        // 3-6. Agents, services, files, the PATH line.
+        let done: UninstallPerformed
+        do {
+            var quiet = QuietUninstallPhases()
+            done = try uninstallPerform(
+                env, removeModels: removeModels, purge: purge, appearance: .robot, clock: ZeroSetupCeremonyClock(),
+                animate: false, write: nil, phases: &quiet)
+        } catch {
+            let output = setupFailureOutput(error, command: .uninstall)
+            return SetupOutcome(stdout: "", stderr: note + output.stderr, exitCode: output.exitCode)
+        }
+        if done.ownedPathStillExists {
+            let output = setupFailureOutput(.ownedPathStillExists, command: .uninstall)
+            return SetupOutcome(
+                stdout: "", stderr: note + output.stderr + done.leftovers.note, exitCode: output.exitCode)
+        }
+
+        // 7. A second look before it says rv is gone.
+        let left = lookAgain(env: env, layout: layout, files: files) + done.gitHooksKept.map { gitHookLeft($0, home: home) }
+        if left.isEmpty == false {
+            note += "\(CommandVocabulary.Glyph.watched.rawValue) Looked again: \(left.joined(separator: ", ")) still here\n"
+        }
+        for file in done.pathLinesKept {
+            note += "\(CommandVocabulary.Glyph.watched.rawValue) rv's PATH line is still in \(shown(file)); "
+                + "take out the line that ends with \(InstallerPathLine.marker)\n"
+        }
+        if purge == false {
+            let kept = UninstallKept.measure(
+                configDirectory: layout.configDirectory,
+                otherDirectories: ownedDataDirectories(layout: layout, env: env),
+                storedSecrets: done.leftovers.storedSecrets.count, keyStore: keyStoreWords, files: files)
+            LeftNote.write(
+                LeftNote(
+                    leftAt: Date(), version: ProductVersion.semver, mcpServers: adopted.count,
+                    mcpApps: Set(adopted.map(\.host)).count, kept: kept.summary.isEmpty ? nil : kept.summary),
+                configDirectory: layout.configDirectory)
+        }
+        var text = done.text
+        if left.isEmpty == false, var report = done.report {
+            report.incomplete = true
+            text = SetupFormat.uninstallStdout(report: report, appearance: .robot).text
+        }
+        return SetupOutcome(
+            stdout: text,
+            stderr: note + keptModelsNote(layout: layout, files: files) + done.leftovers.note,
+            exitCode: done.leftovers.purgeFailed || left.isEmpty == false ? EX_UNAVAILABLE : 0)
+    }
+
     /// Brings one parked folder or unclosed box home. nil when it is home;
     /// otherwise why it can't come home (nothing else has been touched).
     static func bringHome(_ folder: UninstallParked, env: SetupEnvironment) -> String? {
@@ -242,7 +340,9 @@ extension SetupRun {
                         layout.custodianLaunchAgent, keeperLaunchAgent(layout), AgentWatch.plistPath(layout: layout)]
         if services.contains(where: { files.fileExists($0) }) { left.append("a service file") }
         if files.fileExists(layout.localRv) || files.fileExists(layout.localRvd) { left.append("rv's binaries") }
-        if env.rvdStillRunning() { left.append("rvd") }
+        // For another HOME, rv never stopped a service: a running rvd is the
+        // login home's, not this install's.
+        if env.managesService, env.rvdStillRunning() { left.append("rvd") }
         return left
     }
 

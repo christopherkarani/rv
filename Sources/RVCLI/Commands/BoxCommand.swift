@@ -37,7 +37,7 @@ struct BoxCommand: AsyncParsableCommand {
         HelpRow(name: "rv box setup mac", description: "Build the Mac box image now, in the foreground (about 26 GB)"),
         HelpRow(name: "rv box tidy [--yes]", description: "Move old box images to a 7-day trash; boxes with unsaved work are never touched. --yes answers the one question, so a script or an agent may run it"),
         HelpRow(name: "rv box done [--all]", description: "End this folder's box now: its work lands and it stops. A box ends by itself when its last agent exits; --all ends every box"),
-        HelpRow(name: "rv box default [on | off]", description: "Boxed by default: rv opencode starts in a box and every boxed session ends with rv box done. Off until you turn it on; on or off needs you at your terminal and Touch ID or your password"),
+        HelpRow(name: "rv box default [on | off]", description: "Whether rv opencode --workspace or --executable asks before its changes land in your project. A boxed agent's changes otherwise land when it exits; rv undo takes them back. Off until you turn it on; on or off needs you at your terminal and Touch ID or your password"),
     ]
 
     static let flags = [
@@ -402,8 +402,6 @@ enum BoxRun {
             BoxPlan.offersResume(agentName: launch.agentName, wall: launch.wall) ? ClaudeResumeHint() : nil
         // 7.4: read before the launch, so the box's own servers are not listed.
         let cagePorts = launch.wall == .cage && presentation == .asked ? CageLocalPorts.discover() : nil
-        // Boxed by default: the review comes on the way home, at a
-        // terminal. Anywhere else the exit line says how to ask for it.
         let launchedAt = Date()
         #if os(macOS)
         // What the VM really holds, read while it runs: the receipt says

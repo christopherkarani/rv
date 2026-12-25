@@ -95,7 +95,7 @@ mkdir -p .build/fuzz-corpus/chook && cp Fuzz/CHook/seeds/* .build/fuzz-corpus/ch
 ```
 
 CI keeps its corpus between runs and fuzzes it 5 minutes in the weekly
-run. The Swift harnesses below run 60 s from seeds.
+run. The Swift harnesses below run two minutes from seeds, normalize five.
 
 The harnesses are only in the package graph when `RV_FUZZ=1`. They need a
 toolchain that ships the libFuzzer runtime:
@@ -118,10 +118,10 @@ mkdir -p .build/fuzz-corpus/normalize
 
 On Linux drop `SDKROOT`. The two `RVIsolation` harnesses run several
 hundred thousand inputs a minute; `rv-fuzz-normalize` evaluates every
-input twice through both doors and runs a few thousand. Seed its corpus
+input twice through both doors and runs a few hundred. Seed its corpus
 directory with the `command` strings from
 `Tests/RVEngineTests/Fixtures/corpus/*.json` for a faster start (the
-workflow's "Seed corpus" step does this); the others start from
+workflow's "Seed corpora" step does this); the others start from
 `Fuzz/<Harness>/seeds`. Pass the harness's dictionary
 (`Fuzz/Normalize/shell.dict`, `Fuzz/GatewayRequest/http.dict`,
 `Fuzz/MCPJSON/json.dict`, `Fuzz/SecretRewrite/rewrite.dict`,
@@ -166,5 +166,6 @@ yields a `..` segment. `SecretGateway` re-parses the rewritten target with
 the disabled `SecretRewriteFuzzTests.dotSecretBesideADotIsRefusedInAPath`
 pins it for the fix.
 
-CI runs each harness for 60 seconds on Linux in the `fuzz` workflow. It is
+CI runs the harnesses on Linux in the `fuzz` workflow, four at a time: two
+minutes each, and five for normalize, which replays its seeds first. It is
 not a required check.

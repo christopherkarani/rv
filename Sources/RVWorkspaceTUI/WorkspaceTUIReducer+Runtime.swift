@@ -11,11 +11,11 @@ extension WorkspaceTUIReducer {
         presentationChanged: inout Bool
     ) {
         // Re-gate on the terminal worker: the lease may have moved since
-        // the key was pressed or the emulator replied.
+        // the key was pressed or the emulator replied. Focus is not part of
+        // the gate: keys belong to the pane they were typed in.
         guard next.lifecycle == .connected, next.shouldExit == false,
-              next.activeBindingKey == binding,
-              let terminal = next.terminal,
-              terminal.state.running else { return }
+              next.bindingKey(for: binding.pane) == binding,
+              next.terminal(for: binding.pane)?.state.running == true else { return }
         guard next.panes[binding.pane]?.leaseClaim == binding else {
             // The attach is still in flight; hold the keystrokes as
             // typeahead instead of dropping them on the floor.

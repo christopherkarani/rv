@@ -14,16 +14,13 @@ import RVIPC
 /// reconnects and re-binds (fail-closed: nothing completes across it).
 public final class XPCOperatorUIClient: Sendable {
     public let serviceName: String
+    /// The action connection, registered before anyone is handed it.
+    private let actions = RegisteredSession<XPCHeld>()
     private let state: Mutex<ClientState>
 
     /// Never cancel/resume a connection while holding the state lock.
     private struct ClientState {
         var discovery: xpc_connection_t?
-        var actions: xpc_connection_t?
-        /// In-flight first-connect. Concurrent callers join it instead of
-        /// building a second connection, so nobody ever observes (or sends
-        /// on) a session the server has not registered yet.
-        var connecting: Task<xpc_connection_t, Error>?
     }
 
     public init(serviceName: String = RVMachService.name) {
@@ -32,14 +29,13 @@ public final class XPCOperatorUIClient: Sendable {
     }
 
     public func invalidate() {
-        let (discovery, actions) = state.withLock { state -> (xpc_connection_t?, xpc_connection_t?) in
-            let pair = (state.discovery, state.actions)
+        let discovery = state.withLock { state -> xpc_connection_t? in
+            let current = state.discovery
             state.discovery = nil
-            state.actions = nil
-            return pair
+            return current
         }
         if let discovery { xpc_connection_cancel(discovery) }
-        if let actions { xpc_connection_cancel(actions) }
+        forgetActions()
     }
 
     /// Establishes the session: discovery Hello, action Hello, register.
@@ -298,12 +294,23 @@ public final class XPCOperatorUIClient: Sendable {
         }
     }
 
-    private func register() async throws -> UIRegisteredDTO {
-        let response = try await roundTrip(.register)
-        guard case .uiRegistered(let receipt) = response.result else {
-            throw mapUnexpected(response.result)
+    /// Registers the UI session on `connection` itself, never through
+    /// `roundTrip`: that asks for the live connection, which is waiting for
+    /// this registration.
+    private func register(on connection: XPCHeld) async throws {
+        do {
+            let frame = try await exchange(try IPCJSON.encode(UIBridgeRequest.register), on: connection.object)
+            let response = try IPCJSON.decode(IPCResponse.self, from: frame)
+            guard case .uiRegistered = response.result else {
+                throw mapUnexpected(response.result)
+            }
+        } catch let error as XPCOperatorUIClientError {
+            xpc_connection_cancel(connection.object)
+            throw error
+        } catch {
+            xpc_connection_cancel(connection.object)
+            throw XPCOperatorUIClientError.protocolMismatch
         }
-        return receipt
     }
 
     private func actionRoundTrip(_ request: UIActionBridgeRequest) async throws -> IPCResponse {
@@ -383,52 +390,15 @@ public final class XPCOperatorUIClient: Sendable {
     }
 
     private func liveActions() async throws -> xpc_connection_t {
-        enum Next {
-            case use(xpc_connection_t)
-            case join(Task<xpc_connection_t, Error>)
-            case establish(Task<xpc_connection_t, Error>)
-        }
-        // Check-and-join-or-start under ONE lock: two concurrent
-        // first-connects must not both build a connection, or the loser
-        // would send on the winner's session before registration lands
-        // (spurious Denied until refresh on cold start). The flight
-        // check comes first: `establishActions` stores `actions` a full
-        // RTT before `register()` completes, so an in-flight caller that
-        // used the stored connection would send on an unregistered
-        // session. Joining observes only the registered session.
-        let next: Next = state.withLock { state in
-            if let flight = state.connecting {
-                return .join(flight)
-            }
-            if let existing = state.actions {
-                return .use(existing)
-            }
-            let flight = Task<xpc_connection_t, Error> { try await self.establishActions() }
-            state.connecting = flight
-            return .establish(flight)
-        }
-        switch next {
-        case .use(let existing):
-            return existing
-        case .join(let flight):
-            // Joins observe only the registered session: the flight
-            // completes after `register()` inside `establishActions`.
-            return try await flight.value
-        case .establish(let flight):
-            do {
-                let actions = try await flight.value
-                state.withLock { $0.connecting = nil }
-                return actions
-            } catch {
-                state.withLock { $0.connecting = nil }
-                throw error
-            }
-        }
+        try await actions.current(
+            open: { try await self.openActions() },
+            register: { try await self.register(on: $0) }
+        ).object
     }
 
-    /// Builds, authenticates, stores, and registers one action connection.
-    /// Runs at most once at a time (see `liveActions`).
-    private func establishActions() async throws -> xpc_connection_t {
+    /// Builds and authenticates one action connection. Runs at most once at
+    /// a time (`RegisteredSession`).
+    private func openActions() async throws -> XPCHeld {
         let discovery = try liveDiscovery()
         let hello = try IPCJSON.encode(Hello())
         // This reply is authenticated before its endpoint field is inspected.
@@ -454,24 +424,7 @@ public final class XPCOperatorUIClient: Sendable {
             xpc_connection_cancel(actions)
             throw XPCOperatorUIClientError.authenticationFailed
         }
-        let winner = state.withLock { state -> xpc_connection_t in
-            if let existing = state.actions {
-                return existing
-            }
-            state.actions = actions
-            return actions
-        }
-        if winner !== actions {
-            xpc_connection_cancel(actions)
-            return winner
-        }
-        do {
-            _ = try await register()
-        } catch {
-            forgetActions()
-            throw error
-        }
-        return actions
+        return heldActions
     }
 
     private func liveDiscovery() throws -> xpc_connection_t {
@@ -510,13 +463,8 @@ public final class XPCOperatorUIClient: Sendable {
     }
 
     private func forgetActions() {
-        let existing = state.withLock { state -> xpc_connection_t? in
-            let current = state.actions
-            state.actions = nil
-            return current
-        }
-        if let existing {
-            xpc_connection_cancel(existing)
+        if let existing = actions.drop() {
+            xpc_connection_cancel(existing.object)
         }
     }
 

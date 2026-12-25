@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import RVDomain
@@ -119,6 +120,78 @@ struct EgressEdgeAndMaskTests {
         #expect(netrc.text == "machine api.example.com login me password \(Self.placeholder)")
         let pypirc = ProjectSecretMask.mask("[pypi]\nusername = __token__\npassword = pypi-AgEIcHlwaS5vcmc", kind: .pypirc, mint: Self.mint)
         #expect(pypirc.text.hasSuffix("password = pypi-\(Self.placeholder)"))
+    }
+
+    /// A file saved on Windows (`\r\n`, a byte-order mark) hides nothing,
+    /// and everything but the key keeps its bytes.
+    @Test func windowsFilesAreMaskedLineByLine() {
+        let key = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789", token = "npm_abcdefghijklmnopqrstuvwxyz"
+        for (text, kind, names) in [
+            ("\u{FEFF}A_KEY=\(key)\r\n# app\r\nPORT=1\r\nB_KEY=\(key) \r\nC_KEY=\"\(key)\"\r\nEND=1\r\n",
+                ProjectSecretMask.FileKind.dotenv, ["A_KEY", "B_KEY", "C_KEY"]),
+            ("FOO=1\rA_KEY=\(key)\rEND=1", .dotenv, ["A_KEY"]),
+            ("a=1\r\n//r/:_authToken=\(token)\r\nb=1\r\n", .npmrc, ["_authToken"]),
+            ("[a]\r\n\turl = https://x:\(token)@h/r\r\n[b]\r\n", .urlsOnly, ["url password"]),
+        ] {
+            let masked = ProjectSecretMask.mask(text, kind: kind, mint: Self.mint)
+            #expect(masked.names == names)
+            #expect(masked.text == text.replacingOccurrences(of: key, with: "sk-proj-" + Self.placeholder)
+                .replacingOccurrences(of: token, with: "npm_" + Self.placeholder))
+        }
+        // A key across lines is one value, its line endings included.
+        var value = ""
+        let pem = "PRIVATE_KEY=\"a\r\nb\"\r\nNEXT=1"
+        let masked = ProjectSecretMask.mask(pem, kind: .dotenv) { _, found, _ in value = found; return "X" }
+        #expect(value == "a\r\nb")
+        #expect(masked.text == "PRIVATE_KEY=\"X\"\r\nNEXT=1")
+    }
+
+    /// A quote that never closes, or closes too early, hides no part of the key.
+    @Test(arguments: [
+        ("A_KEY=\"hunter1 # x \nB=1", "A_KEY=\"@ \nB=1", ["A_KEY"]),
+        (#"A_KEY="C:\hunter1\""# + "\nB_KEY=\"hunter2\"\n", "A_KEY=\"@\nB_KEY=\"@\"\n", ["A_KEY", "B_KEY"]),
+        ("A_KEY='hunter1'hunter2'", "A_KEY='@", ["A_KEY"]),
+        ("A_KEY='hunter1'  # mine", "A_KEY='@'  # mine", ["A_KEY"]),
+        ("NAME=\"it", "NAME=\"it", []),
+    ])
+    func oddQuotesInADotenv(text: String, expected: String, names: [String]) {
+        let masked = ProjectSecretMask.mask(text, kind: .dotenv, mint: Self.mint)
+        #expect(masked.text == expected.replacingOccurrences(of: "@", with: Self.placeholder))
+        #expect(masked.names == names)
+    }
+
+    @Test(arguments: [
+        // A token in the user's place, with or without a stand-in password.
+        ("https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/o/r.git", ["url token"]),
+        ("https://ghp_abcdefghijklmnopqrstuvwxyz0123456789:@github.com/o/r.git", ["url token"]),
+        ("https://ghp_abcdefghijklmnopqrstuvwxyz0123456789:x-oauth-basic@github.com/o/r", ["url token", "url password"]),
+        ("https://0123456789abcdef0123456789abcdef01234567@github.com/o/r", ["url token"]),
+        ("https://me:ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/o/r", ["url password"]),
+        // Login names stay readable.
+        ("https://chris@github.com/o/r", []),
+        ("https://chris.karani1990%40example.com@dev.azure.com/o/r", []),
+        ("ssh://git@github.com/o/r", []),
+        ("postgres://application_user_2024@db/app", []),
+    ])
+    func tokensInTheUserPartOfAURL(url: String, names: [String]) {
+        let masked = ProjectSecretMask.mask("\turl = \(url)\n", kind: .urlsOnly, mint: Self.mint)
+        #expect(masked.names == names)
+        #expect(masked.text.contains("ghp_abc") == false && masked.text.contains("0123456789abcdef") == false)
+        #expect((masked.text == "\turl = \(url)\n") == names.isEmpty)
+    }
+
+    @Test(arguments: [
+        ("machine h\n\tlogin me\n\tpassword hunter2\n", "machine h\n\tlogin me\n\tpassword @\n"),
+        ("machine h login me password\n  hunter2\nmachine i\tpassword\thunter3", "machine h login me password\n  @\nmachine i\tpassword\t@"),
+        ("machine h\r\nlogin me\r\npassword hunter2\r\n", "machine h\r\nlogin me\r\npassword @\r\n"),
+        ("machine h login password password hunter2", "machine h login password password @"),
+        ("machine h password \"a \\\" b\" login me", "machine h password \"@\" login me"),
+        ("default login anonymous", "default login anonymous"),
+        ("machine h login ghp_abcdefghijklmnopqrstuvwxyz password x", "machine h login ghp_@ password @"),
+    ])
+    func netrcPasswordsOnAnyLayout(text: String, expected: String) {
+        let masked = ProjectSecretMask.mask(text, kind: .netrc, mint: Self.mint)
+        #expect(masked.text == expected.replacingOccurrences(of: "@", with: Self.placeholder))
     }
 
     @Test(arguments: [

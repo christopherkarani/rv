@@ -17,7 +17,7 @@ import Synchronization
 enum HostNotice {
     /// Starts each of them, which sets them apart from everything else a
     /// host may write there.
-    static let mark = "rv: "
+    static let mark = "rv-host: "
 
     static func tell(_ words: String) {
         StderrWriter.write(Data((mark + words.replacingOccurrences(of: "\n", with: " ") + "\n").utf8))
