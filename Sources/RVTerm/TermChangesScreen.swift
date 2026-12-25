@@ -58,9 +58,15 @@ enum TermChangesScreen {
     }
 
     /// Diff lines worth showing: the hunks, without git's file headers.
+    /// Headers end at the first `@@`: past it, `--- x` is a deleted line
+    /// `-- x`, and only a new `diff --git` starts headers again.
     static func shown(_ diff: [String]) -> [String] {
-        diff.filter { line in
-            !line.hasPrefix("diff --git") && !line.hasPrefix("index ") && !line.hasPrefix("--- ") && !line.hasPrefix("+++ ")
+        var inHeader = true
+        return diff.filter { line in
+            if line.hasPrefix("diff --git") { inHeader = true }
+            if line.hasPrefix("@@") { inHeader = false }
+            guard inHeader else { return true }
+            return !line.hasPrefix("diff --git") && !line.hasPrefix("index ") && !line.hasPrefix("--- ") && !line.hasPrefix("+++ ")
                 && !line.hasPrefix("new file mode") && !line.hasPrefix("deleted file mode")
         }
     }
@@ -194,9 +200,12 @@ enum TermChangesScreen {
                 y += 1
             }
             canvas.put(dx, y + 1, TermScreen.fit("The agent's conversation doesn't go back, so tell it what you want next.", detailWidth), .mute)
+        } else if let why = page.previewUnavailable {
+            canvas.put(dx, y, TermScreen.fit(why, detailWidth), .soft)
+            canvas.put(dx, y + 1, TermScreen.fit("⏎ asks again.", detailWidth), .mute)
         } else if !turns.isEmpty {
             canvas.put(dx, y, "\(TermRunScreen.spin(state.now)) asking what goes back…", .mute)
         }
-        keys(&canvas, [("↑↓", "turn"), ("⏎", "rewind"), ("r", "redo the last rewind"), ("esc", "cancel")], row: height - 1)
+        keys(&canvas, [("↑↓", "turn"), ("⏎", page.previewUnavailable == nil ? "rewind" : "ask again"), ("r", "redo the last rewind"), ("esc", "cancel")], row: height - 1)
     }
 }

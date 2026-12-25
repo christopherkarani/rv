@@ -128,6 +128,11 @@ struct DenialLedgerTests {
         let home = try #require(HomePath(validating: "/Users/ada"))
         #expect(DenialPathRedaction.redact("/Users/ada/.env", home: home) == "~/.env")
         #expect(DenialPathRedaction.redact("$HOME/.ssh/id_rsa", home: home) == "~/.ssh/id_rsa")
+        #expect(DenialPathRedaction.redact("${HOME}/.ssh", home: home) == "~/.ssh")
+        #expect(DenialPathRedaction.redact("$HOME", home: home) == "~")
+        for other in ["$HOMEBREW_PREFIX/etc/x", "${HOME}brew/x"] {
+            #expect(DenialPathRedaction.redact(other, home: home) == other)
+        }
         #expect(DenialPathRedaction.redact("/tmp/rv-oracle/.env", home: home) == "/tmp/rv-oracle/.env")
     }
 

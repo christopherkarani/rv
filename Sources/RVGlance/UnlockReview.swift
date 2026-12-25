@@ -35,10 +35,18 @@ public struct UnlockFailure: Error, Sendable, Equatable {
 
     public static let refused = UnlockFailure("rv didn't accept that answer. Nothing was allowed.")
     public static let unreachable = UnlockFailure("rv isn't answering. Nothing was allowed.")
+    /// An approval left for rvd and no usable answer came back: it may
+    /// have been stored, so nothing here may say it wasn't.
+    public static let unlockUnknown = UnlockFailure(
+        "rv's answer didn't arrive. The command may be allowed now.")
+    public static let proposalUnknown = UnlockFailure(
+        "rv's answer didn't arrive. The change may have gone through. Check with rv proposals.")
 }
 
 /// rvd's unlock-review calls, as the sheet needs them. The macOS app adapts
-/// the operator-UI XPC client; tests fake it.
+/// the operator-UI XPC client; tests fake it. `complete` throws
+/// `UnlockFailure.refused` when rvd refused the answer; any other error
+/// means the answer is not known.
 public protocol UnlockBridge: Sendable {
     func list() async throws -> UIUnlockListDTO
     func bind(codeHash: String) async throws -> UIUnlockChallengeBundleDTO
@@ -287,16 +295,24 @@ public enum UnlockReviewRunner {
             do {
                 let reply = try await bridge.complete(completion)
                 guard reply.codeHash == completion.codeHash else {
-                    return .completeReplied(challenge: completion.challengeID, .failure(.refused))
+                    return .completeReplied(challenge: completion.challengeID, .failure(lost(completion)))
                 }
                 return .completeReplied(challenge: completion.challengeID, .success(reply.status))
+            } catch let failure as UnlockFailure {
+                // rvd answered, and the bridge says what it said.
+                return .completeReplied(challenge: completion.challengeID, .failure(failure))
             } catch {
-                return .completeReplied(challenge: completion.challengeID, .failure(.refused))
+                return .completeReplied(challenge: completion.challengeID, .failure(lost(completion)))
             }
         case .release(let codeHash):
             _ = try? await bridge.release(codeHash: codeHash)
             return nil
         }
+    }
+
+    /// No usable answer to `completion`. Only an authenticated one can grant.
+    private static func lost(_ completion: UIUnlockCompletion) -> UnlockFailure {
+        completion.outcome == .authenticated ? .unlockUnknown : .unreachable
     }
 
     /// Feeds `event` in and runs every command it leads to, in order.

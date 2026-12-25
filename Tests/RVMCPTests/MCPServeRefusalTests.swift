@@ -214,6 +214,10 @@ struct MCPServeRefusalTests {
         let configuration = try Self.configuration()
         let secrets = try Self.secrets()
         let resolver = SecretResolver { _ in .success(SecretValue("value-0123456789")!) }
+        let fixture = try PlaceholderSecretsFixture(Self.secretsJSON)
+        defer { fixture.tearDown() }
+        let broker = SecretPlaceholderBroker(configDirectory: fixture.directory, resolver: resolver)
+        defer { broker.stop() }
         for cage in [true, false] {
             let hook: (MCPServerDefinition, MCPUpstreamLaunch, MCPCageReach) -> Result<MCPUpstreamLaunch, MCPLaunchError> = {
                 definition, launch, _ in
@@ -232,21 +236,24 @@ struct MCPServeRefusalTests {
                 }
                 #expect((listed != nil) == serveRefuses, "\(server.name) cage=\(cage): list \(String(describing: listed))")
             }
+            // The lease and the cage succeed, so a refusal here is the planner's own.
+            let leased = SecretPlaceholderLease(
+                broker: broker.broker, lease: SecretLease(placeholders: [], environment: [(name: "API_KEY", value: "ph")]),
+                gatewayPort: 1)
             for server in configuration.servers where server.placeholders.isEmpty == false {
                 let listed = MCPServeRefusal.cause(
                     serving: server.name, configuration: configuration, integrity: .trusted, secrets: secrets,
                     requireSandbox: cage, placeholdersSupported: true)
-                guard listed != nil else { continue }
                 let planned = MCPLaunchPlanner.plan(
                     servers: [server.name], configuration: configuration, secrets: secrets, resolver: resolver,
-                    baseEnvironment: [:], requireSandbox: cage, sandbox: hook,
+                    baseEnvironment: [:], requireSandbox: cage, sandbox: cagingHook,
                     placeholders: MCPPlaceholderLeasing(
-                        platformSupported: true, capability: { nil }, lease: { _, _ in .failure(.gatewayUnavailable) }))
+                        platformSupported: true, capability: { nil }, lease: { _, _ in .success(leased) }))
                 let serveRefuses: Bool = switch planned {
                 case .failure: true
                 case .success(let launches): MCPServeRefusal.cause(ofPlanned: launches.map(\.1), configuration: configuration) != nil
                 }
-                #expect(serveRefuses, "\(server.name) cage=\(cage): list says off, serve would plan it")
+                #expect((listed != nil) == serveRefuses, "\(server.name) cage=\(cage): list \(String(describing: listed))")
             }
         }
     }

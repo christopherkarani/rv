@@ -88,10 +88,11 @@ enum DoctorMoreProbes {
             guard let text = read(home + "/" + name) else { continue }
             for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
-                guard trimmed.hasPrefix("#") == false, trimmed.contains("PATH"),
-                      trimmed.contains(folder) || trimmed.contains(shown)
-                        || (folder == "/opt/homebrew/bin" && trimmed.contains("brew shellenv"))
-                else { continue }
+                // Homebrew's own line, `eval "$(/opt/homebrew/bin/brew shellenv)"`,
+                // sets PATH without naming it.
+                let named = trimmed.contains(folder) || trimmed.contains(shown)
+                let brew = trimmed.contains("brew shellenv") && (named || folder == "/opt/homebrew/bin")
+                guard trimmed.hasPrefix("#") == false, brew || (named && trimmed.contains("PATH")) else { continue }
                 rcLine = "~/\(name):\(index + 1)"
                 break
             }

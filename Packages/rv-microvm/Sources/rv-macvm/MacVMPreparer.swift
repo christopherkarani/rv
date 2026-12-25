@@ -161,7 +161,9 @@ struct MacVMPreparer {
             return (target, false)
         }
         report("checking the size of \(remote.lastPathComponent)")
-        try requireFreeSpace(downloadBytes: await contentLength(remote) ?? (26 << 30))
+        let partial = try? FileManager.default.attributesOfItem(atPath: MacVMLayout.partialDownload(of: target).path)
+        try requireFreeSpace(downloadBytes: MacVMLayout.downloadSpace(
+            total: await contentLength(remote) ?? (26 << 30), partial: partial?[.size] as? Int64 ?? 0))
         report("downloading \(remote.absoluteString)")
         try await Downloader().download(remote, to: target)
         return (target, true)
@@ -459,7 +461,7 @@ final class Downloader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
             try await attempt(url, to: destination)
         } catch is ResumeMismatch {
             // Restart from zero: the server answered the range with something else.
-            let partial = destination.appendingPathExtension("partial")
+            let partial = MacVMLayout.partialDownload(of: destination)
             try? FileManager.default.removeItem(at: partial)
             try? FileManager.default.removeItem(at: Self.etagFile(partial))
             // A fresh delegate: the failed attempt's state must not leak in.
@@ -470,7 +472,7 @@ final class Downloader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private static func etagFile(_ partial: URL) -> URL { partial.appendingPathExtension("etag") }
 
     fileprivate func attempt(_ url: URL, to destination: URL) async throws {
-        let partial = destination.appendingPathExtension("partial")
+        let partial = MacVMLayout.partialDownload(of: destination)
         let etag = (try? String(contentsOf: Self.etagFile(partial), encoding: .utf8))
         if etag == nil { try? FileManager.default.removeItem(at: partial) }
         resumeOffset = 0

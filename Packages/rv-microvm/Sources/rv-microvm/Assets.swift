@@ -89,15 +89,19 @@ struct AssetPreparer {
     private func prepareKernel() async throws {
         if (try? sha256(of: layout.kernel)) == MicroVMPins.kernelSHA256 { return }
         try FileManager.default.createDirectory(at: layout.kernelDirectory, withIntermediateDirectories: true)
-        report("downloading guest kernel (kata-containers 3.32.0, ~700 MB, once)")
         let downloaded = downloads.appendingPathComponent("\(MicroVMPins.kernelArchiveSHA256).partial")
-        reporter.begin(.kernel, done: fileSize(downloaded), total: 0)
-        _ = try await ResumableDownload(reporter: reporter).fetch(
-            MicroVMPins.kernelArchiveURL, into: downloaded, expectedSize: nil)
-        let archiveDigest = try sha256(of: downloaded)
-        guard archiveDigest == MicroVMPins.kernelArchiveSHA256 else {
-            try? FileManager.default.removeItem(at: downloaded)
-            throw DownloadFailure(kind: .verify, description: "kernel archive digest mismatch: got \(archiveDigest)")
+        // Whole already when an earlier prepare stopped after the download.
+        // Asking the server for more would answer 416 and start it over.
+        if (try? sha256(of: downloaded)) != MicroVMPins.kernelArchiveSHA256 {
+            report("downloading guest kernel (kata-containers 3.32.0, ~700 MB, once)")
+            reporter.begin(.kernel, done: fileSize(downloaded), total: 0)
+            _ = try await ResumableDownload(reporter: reporter).fetch(
+                MicroVMPins.kernelArchiveURL, into: downloaded, expectedSize: nil)
+            let archiveDigest = try sha256(of: downloaded)
+            guard archiveDigest == MicroVMPins.kernelArchiveSHA256 else {
+                try? FileManager.default.removeItem(at: downloaded)
+                throw DownloadFailure(kind: .verify, description: "kernel archive digest mismatch: got \(archiveDigest)")
+            }
         }
         defer { try? FileManager.default.removeItem(at: downloaded) }
         let staged = layout.kernelDirectory.appendingPathComponent(".vmlinux.\(getpid())")

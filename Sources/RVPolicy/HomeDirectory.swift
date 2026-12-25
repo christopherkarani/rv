@@ -11,7 +11,11 @@ extension HomeDirectory {
     /// callers that build filesystem paths use `processValidatedHome()` or
     /// `processConfigDirectory()`, which also require an absolute, NUL-free HOME.
     public static func process() -> HomeDirectory? {
-        HomeDirectory(validating: ProcessInfo.processInfo.environment["HOME"] ?? "")
+        process(environment: ProcessInfo.processInfo.environment)
+    }
+
+    static func process(environment: [String: String]) -> HomeDirectory? {
+        HomeDirectory(validating: environment["HOME"] ?? "")
     }
 
     /// `process()` narrowed to an absolute, NUL-free path, as a raw string for

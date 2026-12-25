@@ -95,7 +95,13 @@ enum LoginPiSignIn {
     static func run(home: HomeDirectory, forced: Bool, say: (String) -> Void) -> Bool {
         let environment = SecretsEnvironment.live(home: home)
         let atTerminal = isatty(STDIN_FILENO) == 1 && isatty(STDERR_FILENO) == 1
-        guard case .success(let configuration) = SecretsRun.configuration(environment) else { return false }
+        let configuration: SecretsConfiguration
+        switch SecretsRun.configuration(environment) {
+        case .success(let loaded): configuration = loaded
+        case .failure(let failure):
+            if forced { say("\(LoginRun.spelling("pi", "login")): \(failure.message)\n") }
+            return false
+        }
         if forced == false, atTerminal == false || holdsAny(configuration) { return false }
         let palette = BoxInk.palette(isTerminal: isatty(STDERR_FILENO) == 1, environment: CLIProcess.environment())
         let began = ContinuousClock.now
@@ -135,11 +141,15 @@ enum LoginPiSignIn {
                 }
                 // Read again after the yes: the keys are taken only now.
                 let keys = BoxHomeStaging.readRegularFile(authPath, relative: authFile).map { fromAuthFile($0, routes: routes) } ?? []
+                if keys.isEmpty { say(PiLines.noKey(palette: palette)) }
                 return store(keys, from: "Pi's auth.json")
             }
         }
         let rows = choices(routes)
-        guard rows.isEmpty == false else { return false }
+        guard rows.isEmpty == false else {
+            say(PiLines.noKey(palette: palette))
+            return false
+        }
         say(PiLines.picker(rows.map(\.name), palette: palette))
         guard let index = choice(readLine(), count: rows.count) else {
             say(PiLines.noKey(palette: palette))

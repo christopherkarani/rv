@@ -95,6 +95,8 @@ struct GuestChild {
             }
         }
         childEnds.forEach { close($0) }
+        // Closed once: a relay may already hold one of these numbers again.
+        childEnds = []
         guard status == 0 else {
             closeAll()
             return .failure(AgentError("cannot start \(request.arguments[0]): \(String(cString: strerror(status)))"))

@@ -1,3 +1,4 @@
+import RVDomain
 import RVPresentation
 import Testing
 
@@ -114,7 +115,9 @@ struct DoctorSpeedTests {
             service: DoctorServiceView(
                 state: .running, protocolName: "rv.ipc.v1", serviceSemver: "1.0.0" as String?,
                 label: "dev.rv.evaluate", fallback: .ready, launchAgent: .loaded),
-            packs: DoctorPacksView(enabled: [], registry: .ready), hosts: [], config: .readable)
+            packs: DoctorPacksView(enabled: dayOnePackIDs, registry: .ready), hosts: [], config: .readable)
+        // Healthy until the timing, so the timing alone fails it.
+        #expect(model.isHealthy)
         model.speed = DoctorSpeedView(timing: DoctorSpeedTiming(answeredMs: [900], sent: 1))
         #expect(model.isHealthy == false)
         let plan = DoctorRepairPlan.plan(model)
@@ -136,7 +139,7 @@ struct DoctorSpeedTests {
             service: DoctorServiceView(
                 state: .running, protocolName: "rv.ipc.v1", serviceSemver: "1.0.0" as String?,
                 label: "dev.rv.evaluate", fallback: .ready, launchAgent: .loaded),
-            packs: DoctorPacksView(enabled: [], registry: .ready), hosts: [], config: .readable)
+            packs: DoctorPacksView(enabled: dayOnePackIDs, registry: .ready), hosts: [], config: .readable)
         model.speed = DoctorSpeedView(
             timing: DoctorSpeedTiming(answeredMs: [900], sent: 1),
             instances: DoctorRvdInstances(pids: [1, 2], servingPid: 1))

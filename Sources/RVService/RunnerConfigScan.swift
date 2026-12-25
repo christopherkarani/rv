@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVFileStore
 
 /// Persistent runner config the script gate cannot model: a key that swaps
 /// the shell every script runs under or preloads code into it (`.npmrc`
@@ -7,7 +8,8 @@ import RVDomain
 /// `preload`). A command line can set these once (`npm config set`) and a
 /// later, innocent-looking `npm test` runs under them, so a runner whose
 /// package (or an ancestor, or the home directory) carries one is
-/// unresolved. A file the scan cannot read counts as carrying one.
+/// unresolved. A file the scan cannot read whole (no permission, over 1 MiB,
+/// not a regular file) counts as carrying one; an empty one carries none.
 enum RunnerConfigScan {
     static let fileNames = [".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", ".pnpmrc"]
     static let dangerousKeys = ["shell", "node-options", "nodeoptions", "node_options", "preload"]
@@ -31,10 +33,7 @@ enum RunnerConfigScan {
 
     private static func carriesDangerousKey(_ file: URL) -> Bool {
         guard FileManager.default.fileExists(atPath: file.path) else { return false }
-        guard let handle = try? FileHandle(forReadingFrom: file),
-              let data = try? handle.read(upToCount: maxBytes)
-        else { return true }
-        try? handle.close()
+        guard let data = readRegularFile(file, limit: maxBytes) else { return true }
         let text = String(decoding: data, as: UTF8.self).lowercased()
         return dangerousKeys.contains { text.contains($0) }
     }

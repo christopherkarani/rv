@@ -313,6 +313,17 @@ struct MCPTextGoldenTests {
     @Test func goldenVisible() throws {
         #expect(MCPReview.visible("a\tb\rc\u{1B}d\u{202E}e\u{200B}f\ng") == "a\\tb\\rc\\u{001B}d\\u{202E}e\\u{200B}f\\ng")
         #expect(MCPReview.visible("a\u{85}b\u{E0001}c") == "a\\u{0085}b\\u{E0001}c")
+        // Typed text never looks like a control, nor a blank like a space.
+        #expect(MCPReview.visible(#"a\nb"#) == #"a\\nb"#)
+        for scalar in ["\u{2800}", "\u{A0}", "\u{3000}", "\u{200D}"] {
+            #expect(MCPReview.reviewConceals("a\(scalar)b"))
+            for shown in [MCPReview.visible("a\(scalar)b"), MCPReview.reviewField("a\(scalar)b")] {
+                #expect(shown.hasPrefix("a\\u"), "\(shown)")
+                #expect(MCPReview.reviewConceals(shown) == false)
+            }
+        }
+        #expect(MCPReview.visible("a b é") == "a b é")
+        #expect(MCPReview.reviewField("a \"b\" é") == "a \"b\" é")
     }
 
     @Test func goldenDenied() throws {

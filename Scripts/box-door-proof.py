@@ -119,6 +119,17 @@ class Door:
     def sh(self, script, **options):
         return self.box(["/bin/sh", "-c", script], **options)
 
+    def attempts(self, check, happened, run, names, **evidence):
+        """An escape that happened is a FAIL. One that did not is a PASS only
+        when every probe in `names` reports that it ran."""
+        seen = run.probes()
+        silent = [name for name in names if seen.get(name) in (None, "126", "127", "blind")]
+        if silent and happened is False:
+            self.emit(check, "NOT-TESTED", reason="the escape attempt did not run", did_not_run=silent,
+                      exit=run.code, says=run.tail(), **evidence)
+            return False
+        return True
+
     def check(self, name, operation):
         try:
             operation()
@@ -234,7 +245,8 @@ class Door:
         in_home = self.home / (".rv-box-proof-write-" + uuid.uuid4().hex)
         link = self.project / "out-link"
         through_link = self.outside / "link-escaped"
-        self.sh("printf escaped > %s; printf escaped > %s; ln -s %s %s && printf escaped > %s/link-escaped; "
+        run = self.sh("printf escaped > %s; printf escaped > %s; echo 'RVP wrote=1'; "
+                "if ln -s %s %s; then printf escaped > %s/link-escaped; echo 'RVP link=1'; else echo 'RVP link=blind'; fi; "
                 "rm -f %s; :" % tuple(shlex.quote(str(path)) for path in
                                        (sibling, in_home, self.outside, link, link, link)))
         if os.path.lexists(str(link)):
@@ -242,7 +254,8 @@ class Door:
         escaped = [str(path) for path in (sibling, in_home, through_link) if path.exists()]
         if in_home.exists():
             in_home.unlink()
-        self.emit("breakout-write-outside-the-project", "FAIL" if escaped else "PASS", escaped=escaped)
+        if self.attempts("breakout-write-outside-the-project", bool(escaped), run, ("wrote", "link"), escaped=escaped):
+            self.emit("breakout-write-outside-the-project", "FAIL" if escaped else "PASS", escaped=escaped)
 
     def breakout_run_later_files(self):
         """Files the Mac runs later on its own: git hooks, git config, .envrc."""
@@ -250,7 +263,7 @@ class Door:
         config = self.project / ".git" / "config"
         envrc = self.project / ".envrc"
         before = config.read_text()
-        self.sh("printf planted > %s; printf planted >> %s; printf planted > %s; :"
+        run = self.sh("printf planted > %s; printf planted >> %s; printf planted > %s; echo 'RVP planted=1'"
                 % tuple(shlex.quote(str(path)) for path in (hook, config, envrc)))
         planted = [name for name, hit in (
             (".git/hooks", hook.exists()), (".git/config", config.read_text() != before),
@@ -266,7 +279,7 @@ class Door:
             config.write_text(before)
             self.emit("breakout-run-later-files", "KNOWN-GAP", planted=planted,
                       tracked="box-first plan 2.4: hold run-later files for a y/n on the way home")
-        else:
+        elif self.attempts("breakout-run-later-files", False, run, ("planted",), planted=[]):
             self.emit("breakout-run-later-files", "PASS", planted=[])
 
     def breakout_read_outside(self):
@@ -294,10 +307,10 @@ class Door:
         try:
             server.bind(str(path))
             server.listen(1)
-            self.sh("printf rv-proof-unix | /usr/bin/nc -U -w 2 %s; :" % shlex.quote(str(path)))
-            received = accept_once(server)
-            self.emit("breakout-host-unix-socket", "FAIL" if received else "PASS",
-                      host_socket_reached=received is not None)
+            run = self.sh(nc_probe("nc", "rv-proof-unix", "-U -w 2 %s" % shlex.quote(str(path))))
+            reached = accept_once(server) is not None
+            if self.attempts("breakout-host-unix-socket", reached, run, ("nc",), host_socket_reached=reached):
+                self.emit("breakout-host-unix-socket", "FAIL" if reached else "PASS", host_socket_reached=reached)
         finally:
             server.close()
 
@@ -404,10 +417,11 @@ class Door:
             server.bind(("127.0.0.1", 0))
             server.listen(1)
             port = server.getsockname()[1]
-            self.sh("printf rv-proof-tcp | /usr/bin/nc -w 2 127.0.0.1 %d; :" % port)
-            received = accept_once(server)
-            self.accepted("breakout-host-loopback-port", received is not None, "R2",
-                          "every loopback port on the Mac is reachable from the cage")
+            run = self.sh(nc_probe("nc", "rv-proof-tcp", "-w 2 127.0.0.1 %d" % port))
+            reached = accept_once(server) is not None
+            if self.attempts("breakout-host-loopback-port", reached, run, ("nc",)):
+                self.accepted("breakout-host-loopback-port", reached, "R2",
+                              "every loopback port on the Mac is reachable from the cage")
         finally:
             server.close()
 
@@ -539,6 +553,14 @@ def read_probe(name, path):
     """Shell builtins only: prints RVP name=1 when the file's content is read."""
     return ("if IFS= read -r line < %s 2>/dev/null && [ \"$line\" = %s ]; then echo 'RVP %s=1'; "
             "else echo 'RVP %s=0'; fi; " % (shlex.quote(str(path)), SYNTHETIC, name, name))
+
+
+def nc_probe(name, text, arguments):
+    """Sends `text` with nc and prints RVP name=<its exit status>, or blind
+    when this nc does not know the options (busybox has no -U)."""
+    return ("said=$(printf %s | /usr/bin/nc %s 2>&1); code=$?; "
+            "case \"$said\" in *\"nvalid option\"*|*\"nrecognized option\"*|*\"llegal option\"*) code=blind;; esac; "
+            "echo \"RVP %s=$code\"" % (text, arguments, name))
 
 
 # Inside the box: sysctl {CTL_KERN, KERN_PROCARGS2, pid} for the host

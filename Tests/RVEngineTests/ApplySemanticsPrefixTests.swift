@@ -12,8 +12,8 @@ struct ApplySemanticsPrefixTests {
             Issue.record("direct reset --hard must deny")
             return
         }
-        #expect(wrapped.analysis.innermost == direct.analysis.innermost)
-        #expect(wrapped.analysis.wrappers == [.timeout])
+        // It only starts the command, so the line is read as typed alone.
+        #expect(wrapped.analysis == direct.analysis)
     }
 
     @Test func niceReset_matchesDirectDecision() throws {
@@ -24,8 +24,8 @@ struct ApplySemanticsPrefixTests {
             Issue.record("direct reset --hard must deny")
             return
         }
-        #expect(wrapped.analysis.innermost == direct.analysis.innermost)
-        #expect(wrapped.analysis.wrappers == [.nice])
+        // It only starts the command, so the line is read as typed alone.
+        #expect(wrapped.analysis == direct.analysis)
     }
 
     @Test func miseExecReset_matchesDirectDecision() throws {

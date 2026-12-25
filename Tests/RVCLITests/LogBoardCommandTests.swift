@@ -79,6 +79,25 @@ struct LogBoardCommandTests {
         #expect(LogRun.board(home: home, now: Self.now, calendar: .current)?.run(named: "1")?.session == "cc8a1")
     }
 
+    /// `rv log other` is the same calls as rows, whatever goes with it.
+    @Test(arguments: [["--json"], ["--all"], ["--host", "claude"], ["--rule", "core.filesystem"]])
+    func otherWorksWithEveryFlag(flags: [String]) throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        let log = DecisionLog(configDirectory: RVPolicyPaths.configDirectory(home: home))
+        for (command, session) in [("rm -rf /tmp/probe", nil), ("rm -rf /tmp/inrun", "otherwise-1")] as [(String, String?)] {
+            log.append(DecisionRecord(time: Date().addingTimeInterval(-60), verdict: .denied, host: .hook(.claude), tool: .bash,
+                                      command: command, cwd: "/w", rule: "core.filesystem:rm-rf-general", session: session), now: Date())
+        }
+        let output = CLIOutputCapture()
+        try withCLIProcess(home: home, output: output) { try Log.parse(["other"] + flags).run() }
+        #expect(output.stdout.contains("/tmp/probe") || output.stdout.contains("\\/tmp\\/probe"), "\(output.stdout)")
+        #expect(output.stdout.contains("inrun") == false)
+        let none = CLIOutputCapture()
+        try withCLIProcess(home: home, output: none) { try Log.parse(["other", "--host", "codex"]).run() }
+        #expect(none.stdout.contains("Nothing matches"))
+    }
+
     /// `rv log 1` names the same run in every form, and two runs under one
     /// prefix are listed, not called missing.
     @Test func everyFormReadsTheSameWord() throws {

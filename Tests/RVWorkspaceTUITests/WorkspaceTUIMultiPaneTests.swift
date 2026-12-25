@@ -105,4 +105,23 @@ private func prefixed(_ state: WorkspaceTUIState, _ key: Character) -> Workspace
         #expect(closed.effects.contains(.release(runtime: runtime)))
         #expect(closed.effects.contains { if case .cancel = $0 { true } else { false } } == false)
     }
+
+    @Test func keysTypedBeforeAFocusChangeReachTheirOwnPane() throws {
+        var state = multiState()
+        let first = try #require(state.activePaneID)
+        let runtime = UUID(uuidString: "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC")!
+        state.terminal = WorkspaceTUIState.AttachedTerminal(
+            state: WorkspaceTerminalState(runtime: runtime, title: "shell", running: true,
+                                          lease: .owned, subscribed: true),
+            resize: ResizeCoalescer()
+        )
+        state.leasedRuntime = runtime
+        let binding = try #require(state.activeBindingKey)
+        let moved = prefixed(state, "v").state
+        #expect(moved.activePaneID != first)
+        let sent = WorkspaceTUIReducer.reduce(moved, .sendDue(binding: binding, bytes: Data("ls\r".utf8)))
+        #expect(sent.effects == [.write(binding: binding, bytes: Data("ls\r".utf8))])
+        let closed = prefixed(prefixed(moved, "h").state, "x").state
+        #expect(WorkspaceTUIReducer.reduce(closed, .sendDue(binding: binding, bytes: Data("x".utf8))).effects.isEmpty)
+    }
 }

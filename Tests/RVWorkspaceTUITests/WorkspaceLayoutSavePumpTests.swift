@@ -40,13 +40,20 @@ private func savePumpFixture() throws -> (URL, URL) {
         failures.record(message)
     }
     pump.start()
+    // Two views that differ, so an unchanged view cannot skip the save, and
+    // the worker keeps saving the model's own view between them.
+    let final = model.snapshotView()
+    let area = CellRect(x: 0, y: 0, width: 100, height: 40)
+    let split = try #require(final.splittingFocusedPane(axis: .vertical, in: area))
+    let zoomed = try #require(split.togglingZoom())
+    #expect(split != zoomed)
     let group = DispatchGroup()
     for _ in 0..<4 {
         group.enter()
         DispatchQueue.global().async {
-            for _ in 0..<50 {
+            for round in 0..<50 {
                 pump.kick()
-                pump.saveSync(model.snapshotView())
+                pump.saveSync(round.isMultiple(of: 2) ? split : zoomed)
             }
             group.leave()
         }
@@ -54,7 +61,9 @@ private func savePumpFixture() throws -> (URL, URL) {
     group.wait()
     #expect(pump.stop() == nil)
     #expect(failures.messages.isEmpty)
-    #expect(opened.revision >= 1)
+    // One thread's 50 rounds alternate, so at least 50 saves change the view.
+    #expect(opened.revision >= 50)
+    #expect(opened.view == final, "the last save is the view on screen")
 }
 
 private final class SaveFailureBox: @unchecked Sendable {

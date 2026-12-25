@@ -116,9 +116,39 @@ struct RebaseRecoveryTests {
         let result = deny(
             pack: .systemDisk,
             pattern: "checkout-discard",
-            analysis: .unknown
+            analysis: .git(.discardWorktree(pathspecs: ["file"], source: nil))
         )
         #expect(RebaseRecovery.isEligible(result: result) == false)
+    }
+
+    private static let lines: [(view: String, masked: [String], prefix: [String], isEligible: Bool)] = [
+        ("git checkout -- file", [], [], true), ("git restore .", [], [], true),
+        ("git checkout --theirs -- src/*.swift", [], [], true), ("git checkout HEAD~1 -- caf\u{E9}.txt", [], [], true),
+        ("bash -c git checkout -- file", [], [], true),
+        ("git checkout -- file > ~/.zshrc", [], [], false), ("git restore . 2>x", [], [], false),
+        ("git checkout -- file < x", [], [], false), ("git checkout -- $(x)", [], [], false),
+        ("git checkout -- `x`", [], [], false), ("git checkout -- file; x", [], [], false),
+        ("git checkout -- file | x", [], [], false), ("git checkout -- file & x", [], [], false),
+        ("git checkout -- file\nx", [], [], false), ("git checkout -- {a,b}", [], [], false),
+        ("git -C /other checkout -- file", [], [], false), ("git -c core.hooksPath=x checkout -- file", [], [], false),
+        ("git checkout -- file", [">x"], [], false), ("git checkout -- file", [], ["GIT_DIR=/other/.git"], false),
+        ("bash -c git checkout -- file > x", [], [], false), ("bash -c x; git checkout -- file", [], [], false),
+        ("bash -c  ", ["git checkout -- file"], [], false),
+    ]
+
+    /// The copy rv keeps is of the git work: anything else on the line stays
+    /// a stop, also when only the hidden part of the command shows it.
+    @Test(arguments: lines)
+    func onlyThePlainGitCommandIsEligible(_ view: String, _ masked: [String], _ prefix: [String], _ isEligible: Bool) {
+        let result = EvaluationResult(
+            outcome: .deny(Deny(ruleID: RuleID(pack: .coreGit, pattern: "checkout-discard"), reason: "x"), matched: nil),
+            matchingView: MatchingView(view), analysis: .git(.discardWorktree(pathspecs: ["file"], source: nil)))
+        #expect(
+            RebaseRecovery.isEligible(result: result, maskedSegments: masked, invocationPrefix: prefix) == isEligible)
+        let gated = PolicyGate.decision(
+            for: result, cwd: wd("/tmp/ws"), allowlist: .empty, grant: .none, now: Date(timeIntervalSince1970: 0),
+            rebaseInProgress: true, maskedSegments: masked, invocationPrefix: prefix)
+        #expect(gated.override == (isEligible ? .rebaseRecovery : .none))
     }
 
     @Test func unknownAnalysisDoesNotLiftCompoundCommand() {
@@ -306,7 +336,7 @@ private func deny(pack: PackID, pattern: String, analysis: SemanticAnalysis) -> 
             Deny(ruleID: RuleID(pack: pack, pattern: pattern), reason: pattern),
             matched: nil
         ),
-        matchingView: MatchingView(pattern),
+        matchingView: "git checkout -- file",
         analysis: analysis
     )
 }

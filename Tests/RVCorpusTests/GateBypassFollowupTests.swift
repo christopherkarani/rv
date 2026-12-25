@@ -272,6 +272,33 @@ struct GateBypassFollowupTests {
         }
     }
 
+    /// Options before the key are read as git reads them, so the word after
+    /// `-t` is never taken for the key.
+    @Test(arguments: [
+        "git config -t path core.sshCommand /tmp/x.sh", "git config -tpath core.hooksPath /tmp/h",
+        "git config --typ path core.hooksPath /tmp/h", "git config --type=path core.hooksPath /tmp/h",
+        "git config --weird core.hooksPath /tmp/h", "git config --weird path core.hooksPath /tmp/h",
+        "git config -t path alias.z '!rm -rf /'",
+    ])
+    func configOptionsNeverHideTheKey(_ command: String) throws {
+        let harness = try StressHarness.dayOne()
+        for result in [harness.pin(command), harness.door(command)] {
+            #expect(result.decision != .allow, "\(command)")
+        }
+    }
+
+    @Test(arguments: [
+        "git config user.name x", "git config --global user.email a@b.c", "git config --get core.hooksPath",
+        "git config -t bool core.filemode false", "git config -l", "git config --unset core.hooksPath",
+        "git config get --show-names core.hooksPath", "git config set user.name x",
+    ])
+    func ordinaryConfigRuns(_ command: String) throws {
+        let harness = try StressHarness.dayOne()
+        for result in [harness.pin(command), harness.door(command)] {
+            #expect(result.decision == .allow, "\(command): \(describeDecision(result))")
+        }
+    }
+
     @Test func unresolvedInvocationNeedsCoreGit() throws {
         let harness = try StressHarness.dayOne()
         let result = harness.pin("git st", enabled: [.coreFilesystem])

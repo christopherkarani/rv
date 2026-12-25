@@ -6,9 +6,14 @@
 #
 # Env: RV_LAYA_EVAL_OUT_DIR (default Scripts/laya/eval/out), SWIFT (default
 # Scripts/swift-6.4 when present, else swift on PATH). Build the tests first
-# (`swift build --build-tests`): each attempt runs with --skip-build.
+# (`swift build --build-tests`): each attempt runs with --skip-build. Needs
+# GNU timeout, which macOS does not ship: `brew install coreutils`.
 set -u
 cd "$(dirname "$0")/../../.." || exit 1
+TIMEOUT=$(command -v timeout || command -v gtimeout) || {
+  echo "drive.sh: timeout is not installed (brew install coreutils)" >&2
+  exit 127
+}
 DIR=Scripts/laya/eval
 OUT_DIR=${RV_LAYA_EVAL_OUT_DIR:-$DIR/out}
 case "$OUT_DIR" in /*) ;; *) OUT_DIR="$PWD/$OUT_DIR" ;; esac
@@ -27,7 +32,7 @@ for attempt in $(seq 1 30); do
   DONE=$(( $(wc -l < "$OUT") / 2 ))
   [ "$DONE" -ge "$TOTAL" ] && { echo "complete $DONE" >> "$LOG"; exit 0; }
   echo "attempt $attempt start=$DONE $(date +%T)" >> "$LOG"
-  RV_LAYA_EVAL=1 RV_LAYA_EVAL_START=$DONE timeout 5000 $SWIFT test --skip-build --filter LayaEvalHarness \
+  RV_LAYA_EVAL=1 RV_LAYA_EVAL_START=$DONE "$TIMEOUT" 5000 $SWIFT test --skip-build --filter LayaEvalHarness \
     > "$OUT_DIR/run-$attempt.log" 2>&1
   rc=$?
   if grep -q "failed assertion" "$OUT_DIR/run-$attempt.log"; then
