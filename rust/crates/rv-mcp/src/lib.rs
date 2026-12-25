@@ -36,7 +36,7 @@ pub use gateway::serve_over;
 pub use inside::{Inside, Runs};
 pub use link::{Around, look};
 pub use offer::{Catalog, Offer};
-pub use reach::{Reach, reach};
+pub use reach::{InBoxes, Reach, in_boxes, reach};
 pub use servers::{How, Server, Servers};
 pub use sign_in::{NoSignIn, sign_in};
 pub use trouble::Trouble;

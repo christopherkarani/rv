@@ -35,7 +35,7 @@ use rv_core::paths::COMMAND_NAME;
 pub(crate) use ask::{Question, asking, instead, words};
 pub(crate) use error::{error, is_for_a_person, unknown, wrong};
 pub(crate) use list::{List, Row, success};
-pub(crate) use paint::{Tone, beside, blue, bold, green, grey, paint, red};
+pub(crate) use paint::{SPINNER, Tone, beside, blue, bold, green, grey, paint, red};
 pub(crate) use stage::{Arrived, Stage, Step, line, long, megabytes, short};
 pub(crate) use tty::Key;
 

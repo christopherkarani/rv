@@ -12,7 +12,7 @@ use super::tty::{Key, Keys};
 use super::{Tone, grey};
 
 /// One line of a list.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Row {
     /// A grey line above it, such as `Elsewhere`.
     pub(crate) top: String,
@@ -58,16 +58,37 @@ impl List {
     /// Waits for one of these keys, or for the person to leave. The list
     /// stays on the screen; see [`Self::clear`] and [`Self::leave`].
     pub(crate) fn wait(&mut self, keys: &[Key], view: View<'_>) -> (usize, Key) {
+        self.watch(keys, view, None)
+    }
+
+    /// The same, with rows that are looked at again twice a second.
+    pub(crate) fn watch(
+        &mut self,
+        keys: &[Key],
+        view: View<'_>,
+        now: Option<&dyn Fn() -> Vec<Row>>,
+    ) -> (usize, Key) {
+        /// A read of the keys gives up after a tenth of a second.
+        const READS: u8 = 5;
         let Some(mut typed) = Keys::open() else { return (self.at, Key::Leave) };
-        let moves = self.rows.iter().any(|row| row.text.contains(SPINNER));
+        let mut reads = 0;
         write("\x1b[?25l");
         let _shows = Shows;
         self.paint(view);
         loop {
             let key = typed.next();
+            let mut is_new = false;
+            reads = if key.is_none() { reads + 1 } else { reads };
+            if let Some(now) = now.filter(|_| reads >= READS) {
+                reads = 0;
+                let rows = now();
+                is_new = rows != self.rows;
+                self.change(rows);
+            }
+            let moves = self.rows.iter().any(|row| row.text.contains(SPINNER));
             let last = self.rows.len().saturating_sub(1);
             match key {
-                None if !moves => continue,
+                None if !moves && !is_new => continue,
                 None => {}
                 Some(Key::Down | Key::Letter('j')) => {
                     self.at = if self.at == last { 0 } else { self.at + 1 };

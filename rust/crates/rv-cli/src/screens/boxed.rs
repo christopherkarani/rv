@@ -126,6 +126,11 @@ pub(super) fn project(here: &Path, paths: &Paths) -> Result<(PathBuf, PathBuf)> 
     Ok((project.to_owned(), inside.to_owned()))
 }
 
+/// Whether the boxes of a project get a browser: it is a web project.
+pub(super) fn gets_browser(project: &Path) -> bool {
+    project.join("package.json").is_file()
+}
+
 fn project_name(project: &Path) -> String {
     let name = project.file_name().unwrap_or_default().to_string_lossy();
     look::cut(&plain(&name), 30)

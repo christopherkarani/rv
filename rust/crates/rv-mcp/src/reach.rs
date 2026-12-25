@@ -6,10 +6,12 @@
 //! files, runs commands or moves the mouse would let the agent do outside
 //! what the box keeps it from.
 
+use std::path::Path;
+
 use rmcp::model::Tool;
 
 use crate::servers::is_here;
-use crate::{How, Server};
+use crate::{How, Server, inside};
 
 /// How far a server goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +115,29 @@ pub fn reach(server: &Server, tools: &[Tool]) -> Reach {
         files || (has(&RUNS) && has(&PROGRAMS)) || has(&HANDS)
     });
     if uses { Reach::Computer } else { Reach::Itself }
+}
+
+/// Where the agents in a project's boxes find a server that is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InBoxes {
+    /// Outside, through rv.
+    Through,
+    /// Its program runs in the box, on the box's own browser.
+    Inside,
+    /// Nowhere, because it goes this far or the person said so.
+    Not(Reach),
+}
+
+/// Where the boxes of `project` find a server. `has_browser` is whether they
+/// have one of their own.
+#[must_use]
+pub fn in_boxes(server: &Server, tools: &[Tool], project: &Path, has_browser: bool) -> InBoxes {
+    let is_kept_out = server.boxes.get(project) == Some(&false);
+    if has_browser && !is_kept_out && inside::words(server).is_some() {
+        return InBoxes::Inside;
+    }
+    let reach = reach(server, tools);
+    if server.is_in_boxes_of(project, reach) { InBoxes::Through } else { InBoxes::Not(reach) }
 }
 
 fn is_elsewhere(tool: &Tool) -> bool {

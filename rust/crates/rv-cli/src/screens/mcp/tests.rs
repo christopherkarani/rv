@@ -50,6 +50,8 @@ impl Store for Memory {
 #[derive(Default)]
 struct Scripted {
     no: bool,
+    /// The place of every other answer.
+    answer: RefCell<usize>,
     types: RefCell<Vec<String>>,
     copies: RefCell<Vec<String>>,
     asked: RefCell<Vec<String>>,
@@ -62,10 +64,14 @@ impl Person for Scripted {
     fn is_here(&self) -> Result<()> {
         Ok(())
     }
-    fn agrees(&self, question: &str) -> Result<bool> {
-        println!("{question} (y/N) {}", if self.no { "n" } else { "y" });
-        self.asked.borrow_mut().push(question.to_owned());
-        Ok(!self.no)
+    fn answers(&self, question: &Question<'_>) -> Result<usize> {
+        let at = if self.no { question.answers.len() - 1 } else { *self.answer.borrow() };
+        println!("{}  {}", question.ask, question.answers[at]);
+        self.asked.borrow_mut().push(question.ask.to_owned());
+        Ok(at)
+    }
+    fn picks(&self, names: &[String]) -> Option<usize> {
+        (!self.no).then(|| names.len() - 1)
     }
     fn types(&self, question: &str) -> Result<Value> {
         println!("{question}: ••••••••");
@@ -198,7 +204,7 @@ fn a_program_that_is_typed_goes_to_every_agent() {
     // Again, by its name or its command.
     assert!(good(home.add(&["notes"], &person)) && good(home.add(&[&home.notes()], &person)));
     assert!(home.all().len() == 1 && person.asked.take().is_empty());
-    assert!(good(show::all(&home.paths)) && good(show::one("Notes", &home.paths)));
+    assert!(good(show::all(&home.paths, &person)) && good(show::one("Notes", &home.paths)));
 }
 
 #[test]
@@ -300,7 +306,44 @@ fn off_on_and_gone() {
     assert!(home.all().is_empty() && home.is_in(App::Cursor));
     // The name alone brings it back.
     assert!(good(home.add(&["notes"], &person)) && home.all().len() == 1);
-    change::remove(None, &home.paths, &person).unwrap();
+    // Off is the gentle one of the three answers.
+    person.answer.replace(1);
+    assert!(good(change::remove(Some("notes"), &home.paths, &person)));
+    assert!(home.all().len() == 1 && !home.all()[0].on);
+    person.answer.replace(0);
+    // One of the list. Esc there changes nothing.
+    assert!(good(change::remove(None, &home.paths, &no)) && home.all().len() == 1);
+    assert!(good(change::remove(None, &home.paths, &person)) && home.all().is_empty());
+    assert!(good(change::remove(None, &home.paths, &person)));
+}
+
+#[test]
+fn a_person_decides_about_the_boxes_of_one_project() {
+    let home = Home::new();
+    let person = Scripted::default();
+    home.add(&[&home.notes()], &person).unwrap();
+    let turn = |on| change::turn_in_boxes("notes", on, &home.at("shop"), &home.paths, &person);
+    let have = |project: &str| {
+        let boxes = Boxes::of(Some(home.at(project)), &home.paths);
+        boxes.have(&home.all()[0])
+    };
+    assert_eq!(have("shop"), InBoxes::Through);
+    assert!(good(turn(false)));
+    assert_eq!((have("shop"), have("blog")), (InBoxes::Not(Reach::Itself), InBoxes::Through));
+    assert!(good(turn(true)) && home.all()[0].boxes.is_empty());
+
+    // One that can use this computer waits for a word.
+    let moves = PROGRAM.replace("add_note", "move_mouse");
+    std::fs::write(home.at("notes"), moves).unwrap();
+    fix::fix(Some("notes"), &home.paths, &person).unwrap();
+    change::changes("notes", &home.paths, &person).unwrap();
+    assert_eq!(have("shop"), InBoxes::Not(Reach::Computer));
+    assert!(good(turn(true)));
+    assert_eq!(have("shop"), InBoxes::Through);
+    assert_eq!(have("blog"), InBoxes::Not(Reach::Computer));
+    // Off for everyone comes first.
+    change::turn("notes", false, None, &home.paths, &person).unwrap();
+    assert!(!good(turn(true)));
 }
 
 #[test]
@@ -321,7 +364,7 @@ fn new_words_wait_for_a_person() {
     let no = Scripted { no: true, ..Scripted::default() };
     change::changes("notes", &home.paths, &no).unwrap();
     assert_eq!((known().changes().len(), no.asked.take().len()), (2, 1));
-    assert!(good(show::all(&home.paths)) && good(show::one("notes", &home.paths)));
+    assert!(good(show::all(&home.paths, &person)) && good(show::one("notes", &home.paths)));
     change::changes("notes", &home.paths, &person).unwrap();
     assert_eq!((known().changes().len(), known().tools().len()), (0, 3));
 }
@@ -429,7 +472,7 @@ fn trouble_shows_until_it_is_mended() {
         .unwrap();
     let (is_well, why) = check(&home.paths).unwrap();
     assert!(!is_well && why.contains("notes needs notes"), "{why}");
-    assert!(good(show::all(&home.paths)) && good(show::one("notes", &home.paths)));
+    assert!(good(show::all(&home.paths, &person)) && good(show::one("notes", &home.paths)));
     std::fs::rename(home.at("away"), home.at("notes")).unwrap();
     assert!(good(fix::fix(None, &home.paths, &person)));
     assert!(check(&home.paths).unwrap().0);
@@ -437,6 +480,42 @@ fn trouble_shows_until_it_is_mended() {
     home.put(".claude.json", "{}");
     assert!(!check(&home.paths).unwrap().0);
     assert!(put_back(&home.paths).unwrap().0 && check(&home.paths).unwrap().0);
+}
+
+/// The open list, to look at in a terminal:
+/// `cargo test --bin rv the_open_list -- --ignored --nocapture`.
+#[test]
+#[ignore = "waits for keys"]
+fn the_open_list() {
+    let home = Home::new();
+    let person = Scripted::default();
+    home.add(&[&home.notes()], &person).unwrap();
+    let add = |name: &str, what: &str| {
+        let how = known::find(name).map_or_else(
+            || How::Address { url: what.to_owned(), headers: std::collections::BTreeMap::new() },
+            |known| known.how(),
+        );
+        servers(&home.paths).put(&Server::new(name, how)).unwrap();
+    };
+    add("linear", "");
+    add("playwright", "");
+    add("revenuecat", "https://mcp.revenuecat.ai/mcp");
+    add("stripe", "");
+    change::turn("stripe", false, None, &home.paths, &person).unwrap();
+    let call = |server: &str, tool: &str, app: &str, minutes: i64| {
+        let at = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(minutes);
+        let call = serde_json::json!(
+            {"server": server, "tool": tool, "app": app, "at": at, "pid": std::process::id()}
+        );
+        call.to_string()
+    };
+    home.put(".rv2/mcp/last/linear.json", &call("linear", "list_issues", "claude", 2));
+    home.put(".rv2/mcp/now/1.json", &call("playwright", "take_screenshot", "codex", 0));
+    let why = serde_json::to_string(&Trouble::SignIn).unwrap();
+    home.put(".rv2/mcp/trouble/revenuecat.json", &why);
+    let all = home.all();
+    crate::look::header("mcp", "");
+    show::opened(&all, &[], None, &home.paths, &person).unwrap();
 }
 
 /// Real servers from the internet, in a home folder that stays, to look at
@@ -451,6 +530,6 @@ fn real_servers() {
         let what: Vec<String> = what.split(' ').map(str::to_owned).collect();
         println!("{:?}", add::add(&what, None, &paths, &person));
     }
-    println!("{:?}", show::all(&paths));
+    println!("{:?}", show::all(&paths, &person));
     println!("{:?}", check(&paths));
 }

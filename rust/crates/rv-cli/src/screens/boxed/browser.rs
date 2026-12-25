@@ -41,7 +41,7 @@ impl Start<'_> {
     /// Chromium for boxes, when this project wants it. One rv gets it, and
     /// others wait for it.
     pub(super) fn get_browser(&self, is_over: &AtomicBool) -> Step<Got> {
-        if !self.project.join("package.json").is_file() {
+        if !super::gets_browser(self.project) {
             return Ok(Got::NotWanted);
         }
         if fetch::has_browser(self.paths) {

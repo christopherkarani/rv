@@ -200,9 +200,13 @@ case "$1" in
     note again browser
     note chrome chrome
     note others others
-    echo AGENT-IS-UP
-    # Until check.py outside has watched it.
-    until [ -e "$HOME/go" ]; do sleep 0.1; done
+    # An agent keeps its page for as long as it is connected. check.py outside
+    # watches this one.
+    mcp '
+import pathlib, time
+call(3, "browser__open", url="localhost:3000")
+print("AGENT-IS-UP", flush=True)
+while not pathlib.Path.home().joinpath("go").exists(): time.sleep(0.1)'
     kill %1
     ;;
   pair)

@@ -10,7 +10,7 @@ use rv_mcp::servers::Before;
 use rv_mcp::{Vault, activity};
 
 use super::{names, servers};
-use crate::look::{self, Mark};
+use crate::look::{self, Mark, Question};
 
 /// Who has rv's entry after rv tried to give it to everyone.
 #[derive(Debug, Default)]
@@ -187,7 +187,8 @@ pub(super) fn tell(placed: &Placed, person: &dyn super::Person) -> Result<()> {
     }
     let (windows, terminals) = by_kind(&placed.new);
     if !terminals.is_empty() {
-        look::detail(&format!("{} from their next session on.", names(&terminals)));
+        let whose = if terminals.len() == 1 { "its" } else { "their" };
+        look::detail(&format!("{} from {whose} next session on.", names(&terminals)));
     }
     let open: Vec<App> = windows.into_iter().filter(|app| person.has_open(*app)).collect();
     if open.is_empty() {
@@ -198,7 +199,8 @@ pub(super) fn tell(placed: &Placed, person: &dyn super::Person) -> Result<()> {
     } else {
         "need one restart, their last"
     };
-    if !person.agrees(&format!("{} {needs}. Restart now?", names(&open)))? {
+    let ask = format!("{} {needs}. Restart now?", names(&open));
+    if !person.agrees(&Question { ask: &ask, answers: &["Yes", "later"], usual: 0, note: "" })? {
         return Ok(());
     }
     for app in open {

@@ -15,10 +15,12 @@ use rv_mcp::copied::{self, Draft};
 use rv_mcp::known::{self, Known, Needs};
 use rv_mcp::servers::Before;
 use rv_mcp::servers::{is_here as is_on_this_computer, tidy_name};
-use rv_mcp::{Around, Catalog, How, NoSignIn, Offer, Server, Trouble, Vault, activity, offer};
+use rv_mcp::{
+    Around, Catalog, How, InBoxes, NoSignIn, Offer, Server, Trouble, Vault, activity, offer,
+};
 
-use super::{Person, apps, names, place, servers, title};
-use crate::look::{self, Mark, Stage, plain};
+use super::{Boxes, Person, apps, place, servers, some, title};
+use crate::look::{self, Mark, Question, Stage, plain};
 
 /// How long a person has to sign in.
 const TO_SIGN_IN: Duration = Duration::from_secs(5 * 60);
@@ -274,7 +276,8 @@ fn say_what_it_is(name: &str, found: &Found, person: &dyn Person) -> Result<bool
         Origin::Copied => {
             look::point("It is a program that runs on this computer, outside any box:");
             look::bar(look::Tone::Amber, &place, "", "");
-            return person.agrees("Start it for your agents?");
+            look::blank();
+            return person.agrees(&Question::no("Start it for your agents?"));
         }
     }
     Ok(true)
@@ -329,7 +332,7 @@ impl Adding<'_> {
                     continue;
                 }
                 let question = format!("Give {site} the {variable} that rv keeps?");
-                if self.person.agrees(&question)? {
+                if self.person.agrees(&Question::no(&question))? {
                     values.push((variable.clone(), self.vault.value(&key)?));
                     continue;
                 }
@@ -484,7 +487,7 @@ fn finish(
     paths: &Paths,
     person: &dyn Person,
 ) -> Result<ExitCode> {
-    let folder = paths.servers();
+    let (folder, tools) = (paths.servers(), offer.tools.len());
     offer::save(&folder, &server.name, &Catalog::new(offer))?;
     activity::works(&folder, &server.name);
     servers(paths).put(server)?;
@@ -495,9 +498,18 @@ fn finish(
         look::detail(&apps::nobody().to_string());
         return Ok(ExitCode::SUCCESS);
     }
-    let at_once = if placed.new.is_empty() { " now · no restart" } else { "" };
-    look::result(Mark::Done, &format!("Every agent has it{at_once}"), "");
-    look::detail(&names(&all));
+    let tools = look::count(tools, "tool", "tools");
+    if placed.new.is_empty() {
+        look::success("Every agent has it now", &format!("{tools}, no restart"));
+    } else {
+        look::success("Every agent has it", &tools);
+    }
+    let boxes = Boxes::here(paths);
+    let in_boxes = match boxes.have(server) {
+        InBoxes::Not(_) => String::new(),
+        _ => format!(" · {}", boxes.called(paths)),
+    };
+    look::detail(&format!("{}{in_boxes}", some(&all)));
     apps::tell(&placed, person)?;
     look::next("What it can touch", &format!("rv mcp {}", server.name));
     Ok(if placed.failed.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE })

@@ -9,7 +9,7 @@ use rmcp::model::{Prompt, Resource, ResourceTemplate, Tool};
 use rv_core::App;
 use serde_json::{Map, Value, json};
 
-use crate::{Catalog, Server, Servers, inside, names, offer};
+use crate::{Catalog, InBoxes, Server, Servers, in_boxes, inside, names, offer};
 
 /// Apps that put every tool in front of the model get two tools instead of
 /// more than this.
@@ -70,15 +70,11 @@ impl Boxed<'_> {
     /// Where a server is for the agents of this box, if they get it. Of one
     /// that rv knows nothing about, it cannot say what it reaches.
     fn place(self, server: &Server, known: Option<&Catalog>) -> Option<At> {
-        let reach = crate::reach(server, &known?.tools());
-        if self.browser.is_some()
-            && server.boxes.get(self.project) != Some(&false)
-            && let Some(words) = inside::words(server)
-        {
-            return Some(At::InBox(words));
+        match in_boxes(server, &known?.tools(), self.project, self.browser.is_some()) {
+            InBoxes::Inside => inside::words(server).map(At::InBox),
+            InBoxes::Through => Some(At::Here(Box::new(server.clone()))),
+            InBoxes::Not(_) => None,
         }
-        let is_in = server.is_in_boxes_of(self.project, reach);
-        is_in.then(|| At::Here(Box::new(server.clone())))
     }
 }
 
