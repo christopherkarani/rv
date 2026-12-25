@@ -19,7 +19,7 @@ public struct ScanPrettyRenderer: FrameRenderer {
                 Ink(palette).warn("warning \(warning.code): \(DisplayedText.field(warning.message))")
             )
         }
-        lines.append(summaryLine(model, palette: palette))
+        lines.append(Ink(palette).detail(model.summary))
         if model.setupNudgeRecommended {
             lines.append(
                 Ink(palette).detail("Some hosts are not wired. Run rv setup or rv doctor.")
@@ -33,12 +33,5 @@ public struct ScanPrettyRenderer: FrameRenderer {
         let command = Ink(palette).name(DisplayedText.field(row.commandDisplay))
         let countSuffix = row.count > 1 ? Ink(palette).detail(" ×\(row.count)") : ""
         return "\(rule)  \(command)\(countSuffix)"
-    }
-
-    private func summaryLine(_ model: ScanViewModel, palette: Palette) -> String {
-        let findingWord = model.rows.count == 1 ? "finding" : "findings"
-        let text =
-            "\(model.filesScanned) files scanned, \(model.eventsExtracted) events, \(model.rows.count) \(findingWord)"
-        return Ink(palette).detail(text)
     }
 }
