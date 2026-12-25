@@ -40,8 +40,17 @@ struct ParseFilesystemCreateReadTests {
     }
 
     @Test func chmod_rejectsUnknownAndIncomplete() {
-        #expect(parseChmod(["-Z", "755", "file"]) == nil)
-        #expect(parseChmod(["--unknown", "755", "file"]) == nil)
+        // An option rv does not know may change what it reaches: `/` joins it.
+        expectParsed(parseChmod(["-Z", "755", "file"]), "delete", paths: ["file", "/"])
+        expectParsed(parseChmod(["--unknown", "755", "file"]), "delete", paths: ["file", "/"])
+        expectParsed(parseChmod(["--unknown", "x", "755", "file"]), "delete", paths: ["file", "x", "/"])
+        for option in ["--no-preserve-root", "--preserve-root", "--no-pres"] {
+            expectParsed(parseChmod([option, "-R", "777", "/"]), "chmod", paths: ["/"], recursive: true, mode: "777")
+        }
+        expectParsed(parseChmod(["-x,g+w", "file"]), "chmod", paths: ["file"], mode: "-x,g+w")
+        expectParsed(parseChmod(["-x,g=r", "file"]), "chmod", paths: ["file"], mode: "-x,g=r")
+        expectParsed(parseChmod(["-RN", "dir"]), "chmod", paths: ["dir"], recursive: true)
+        #expect(parseChmod(["--help"]) == nil)
         #expect(parseChmod(["755"]) == nil)
         #expect(parseChmod(["file"]) == nil)
         #expect(parseChmod(["888", "file"]) == nil)
@@ -367,8 +376,8 @@ struct ParseFilesystemCreateReadTests {
             mode: "644"
         )
         // `--r` is ambiguous (`recursive`/`reference`): the tool errors.
-        #expect(parseChmod(["--r", "755", "f"]) == nil)
-        #expect(parseChmod(["--re", "755", "f"]) == nil)
+        expectParsed(parseChmod(["--r", "755", "f"]), "delete", paths: ["f", "/"])
+        expectParsed(parseChmod(["--re", "755", "f"]), "delete", paths: ["f", "/"])
         expectParsed(
             parseChmod(["--rec", "755", "f"]),
             "chmod",

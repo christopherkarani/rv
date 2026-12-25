@@ -40,7 +40,7 @@ struct SecretScrubber {
     /// One way a value byte, or a whole scalar for `\uXXXX`, may appear.
     struct Form {
         var bytes: [UInt8]
-        /// Hex digits in `%2f` and `é` may be either case.
+        /// Hex digits in `%2f` and `\u00e9` may be either case.
         var caseless: Bool
         /// Value bytes this form stands for.
         var consumes: Int

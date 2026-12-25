@@ -125,6 +125,26 @@ package struct LiveEvaluateWorld: Sendable {
         )
     }
 
+    /// Wire-path peek plus, under observe, the verdict enforce would
+    /// return (ServiceRuntime explain).
+    package func peekVerdict(
+        _ request: EvaluationRequest,
+        cwd: WorkingDirectory?,
+        host: LedgerHost = .tty
+    ) async -> GatedVerdict {
+        let now = clock()
+        let load = allowlist
+        return await gated.peekVerdict(
+            request,
+            cwd: cwd,
+            home: home,
+            grants: grants,
+            now: now,
+            allowlist: { load(cwd, now) },
+            host: host
+        )
+    }
+
     /// Wire-path apply for an already-built request.
     package func apply(
         _ request: EvaluationRequest,

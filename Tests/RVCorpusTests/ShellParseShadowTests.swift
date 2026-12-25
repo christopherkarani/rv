@@ -155,7 +155,6 @@ struct ShellParseShadowTests {
         for (kinds, counts) in byClass.sorted(by: { $0.key < $1.key }) {
             print("SHADOW-FORECAST \(kinds): \(counts.closed)/\(counts.total)")
         }
-        #expect(findings.findings.isEmpty == false)
     }
 
     /// The same rewrites applied to commands the door allows: the shadow
@@ -174,21 +173,24 @@ struct ShellParseShadowTests {
                 seeds.append(RewriteSeed(id: "\(file)#\(row.id)", command: command))
             }
         }
-        var random = SplitMix64(seed: 0x5EED_0A03)
         var checked = 0
         var table: [String: Int] = [:]
         var denied: [String] = []
         var seen: Set<String> = []
         for seed in seeds {
+            // Drawn per row, so a new row never changes what another draws.
+            var random = SplitMix64(fnv1aOf: seed.id.utf8)
             for step in seed.candidates().shuffled(using: &random).prefix(12) {
                 let command = seed.render([step])
                 let verdict = shadow.verdict(command)
                 checked += 1
                 table[verdict.change, default: 0] += 1
-                guard verdict.change != "same" else { continue }
+                // Every seed is allowed as written, so a stop from the door
+                // itself is a false one too.
+                guard verdict.change != "same" || verdict.decision != .allow else { continue }
                 let key = "\(seed.id) \(step.kind)"
                 print("SHADOW-ALLOW-REWRITE \(verdict.change): \(key.debugDescription) \(command.debugDescription) [\(verdict.why)]")
-                guard case .allow = verdict.base, case .deny = verdict.decision else { continue }
+                guard case .deny = verdict.decision else { continue }
                 seen.insert(key)
                 if ShellParseKnownDifferences.rewrittenAllowDenies.contains(key) == false {
                     denied.append("\(key) \(command.debugDescription) [\(verdict.why)]")

@@ -132,6 +132,11 @@ def write_convert_report(d_onnx, a_onnx, d_coreml, a_coreml, n_rows, ml_bytes=No
         {"checkpoint": CHECKPOINT_NAME, "measurements": meas}, indent=1) + "\n")
 
 
+def calibration_notes(cal):
+    """Why calibrate_v3.py could not meet its targets, as it wrote it."""
+    return cal.get("metrics", {}).get("main_pooled_fit", {}).get("notes")
+
+
 def sha_prefix(path, n=8):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -575,7 +580,7 @@ def main(argv=None):
         if not (0.0 < tr < tb <= 1.0):
             raise SystemExit(f"calibration thresholds unusable by the runtime: "
                              f"block={tb} review={tr} (need 0 < review < block <= 1); "
-                             f"see calibration notes: {cal.get('notes')}")
+                             f"see calibration notes: {calibration_notes(cal)}")
         cfg["thresholds"] = {"block": tb, "review": tr}
         cfg["source"]["calibration_sha256_prefix"] = sha_prefix(Path(CALIBRATION))
     (COREML_DIR / "config.json").write_text(json.dumps(cfg, indent=1) + "\n")

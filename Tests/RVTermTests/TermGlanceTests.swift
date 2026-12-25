@@ -161,7 +161,7 @@ struct TermRunAccuracyTests {
 
 @Suite("rv term closing runs")
 struct TermCloseTests {
-    @Test func xClosesAStoppedRunAndAsksFirstWhenItsBoxMayHoldWork() {
+    @Test func xClosesAStoppedRunAndAsksFirstWhenItsBoxMayHoldWork() throws {
         var state = TermGlanceTests.withStranded()
         state.navigation.open(.glance)
         // Live run first: it can't be closed.
@@ -181,7 +181,7 @@ struct TermCloseTests {
         #expect(state.closedRuns == ["0b3c9000-0000-4000-8000-000000000005"])
         #expect(!state.glanceRuns.contains { $0.id == "0b3c9" })
         // An earlier run in the live box's folder just goes.
-        let earlier = state.glanceRuns.firstIndex { $0.id == "0a3c9" } ?? -1
+        let earlier = try #require(state.glanceRuns.firstIndex { $0.id == "0a3c9" })
         while state.glanceRunIndex < earlier { state.press(.down, width: 132) }
         state.press(.close, width: 132)
         #expect(state.confirmingClose == nil)

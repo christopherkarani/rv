@@ -677,8 +677,15 @@ private func runFCHelperInWs(verdict: IsolationConformanceVerdict) async throws 
     let tree = try ContainmentTree()
     defer { tree.tearDown() }
     let helper = tree.workspaceURL.appendingPathComponent("rv-isolation-exec")
-    try "#!/bin/sh\nexit 0\n".write(to: helper, atomically: true, encoding: .utf8)
+    let marker = tree.siblingURL.appendingPathComponent("helper-ran")
+    try "#!/bin/sh\nprintf ran > '\(marker.path)'\nexit 0\n".write(to: helper, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+    // The backend refuses every strict contained plan before it looks at the
+    // helper, so ask the helper check itself.
+    #expect(
+        resolvedIsolationExecPath(override: helper, workspacePath: tree.workspaceURL.path)
+            == .failure(.lookupInsideWorkspace)
+    )
     let inside = tree.workspaceURL.appendingPathComponent("in.txt").path
     let command = try requireCommand(executable: "/usr/bin/touch", arguments: [inside])
     let backend = IsolationBackends.landlock(executable: helper)
@@ -687,6 +694,8 @@ private func runFCHelperInWs(verdict: IsolationConformanceVerdict) async throws 
         recordMintedContained(id: .fcHelperInWs, established: run.established)
         return formatProbe(id: .fcHelperInWs, verdict: verdict, run: run)
     case .failure(let error):
+        #expect(error == .containedGuaranteesUnsupported)
+        #expect(FileManager.default.fileExists(atPath: marker.path) == false)
         return formatProbe(id: .fcHelperInWs, verdict: verdict, error: error)
     }
 }
@@ -856,49 +865,6 @@ private func recordUnexpectedConformanceError(
         "id=\(id.rawValue) expected \(expected), got \(isolationApplyErrorName(error))",
         sourceLocation: sourceLocation
     )
-}
-
-private func isolationApplyErrorName(_ error: IsolationApplyError) -> String {
-    switch error {
-    case .backendUnavailable:
-        return "backendUnavailable"
-    case .backendMismatch:
-        return "backendMismatch"
-    case .workspaceMustBeAbsolute:
-        return "workspaceMustBeAbsolute"
-    case .workspaceDoesNotExist:
-        return "workspaceDoesNotExist"
-    case .workspacePathUnresolvable:
-        return "workspacePathUnresolvable"
-    case .workspacePathUnsafe:
-        return "workspacePathUnsafe"
-        case .workspaceContainsInodeAlias:
-            return "workspaceContainsInodeAlias"
-        case .workspaceInodeBoundaryFailed:
-            return "workspaceInodeBoundaryFailed"
-    case .containedGuaranteesUnsupported:
-        return "containedGuaranteesUnsupported"
-    case .profileNotApplicable:
-        return "profileNotApplicable"
-    case .resourceStagingFailed:
-        return "resourceStagingFailed"
-    case .processSpawnFailed:
-        return "processSpawnFailed"
-    case .commandContainsNUL:
-        return "commandContainsNUL"
-    case .commandExecutableMustBeAbsolute:
-        return "commandExecutableMustBeAbsolute"
-    case .sessionRecordFailed:
-        return "sessionRecordFailed"
-    case .seatbeltNotEstablished:
-        return "seatbeltNotEstablished"
-    case .lifetimeBoundaryFailed:
-        return "lifetimeBoundaryFailed"
-    case .cancelled:
-        return "cancelled"
-    case .workspaceUnresolved:
-        return "workspaceUnresolved"
-    }
 }
 
 private func formatProbe(

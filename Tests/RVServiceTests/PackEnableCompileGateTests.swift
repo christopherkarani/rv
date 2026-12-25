@@ -13,8 +13,17 @@ private struct RejectingEngine: PatternEngine {
     func firstMatch(_ compiled: String, in text: String) -> Range<String.Index>? { nil }
 }
 
-private struct AcceptingEngine: PatternEngine {
-    func compile(_ pattern: String) throws(PatternCompileError) -> String { pattern }
+/// Refuses the broken pattern and takes every other one.
+private struct RejectingOneEngine: PatternEngine {
+    let broken: String
+
+    func compile(_ pattern: String) throws(PatternCompileError) -> String {
+        guard pattern != broken else {
+            throw PatternCompileError.invalidPattern(name: pattern, message: "reject")
+        }
+        return pattern
+    }
+
     func matches(_ compiled: String, in text: String) -> Bool { false }
     func firstMatch(_ compiled: String, in text: String) -> Range<String.Index>? { nil }
 }
@@ -69,7 +78,7 @@ private struct AcceptingEngine: PatternEngine {
     )
     let ruleID = PackEnableCompileGate.firstUncompilableBlockingRule(
         in: [pack],
-        using: AcceptingEngine()
+        using: RejectingOneEngine(broken: "(?P<bad>")
     )
     #expect(ruleID == nil)
 }

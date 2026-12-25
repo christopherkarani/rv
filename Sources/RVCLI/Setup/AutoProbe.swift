@@ -4,10 +4,12 @@ import RVPolicy
 import RVIPC
 import RVService
 
-/// `rv auto on`'s proof that the judge answers: one harmless command sent
-/// to rvd, as a hook's would be, until the judge scores it or the time is
-/// up. Never in process: the point is rvd's judge, which is what agents
-/// meet.
+/// `rv auto on`'s proof that the judge answers: one harmless command rvd is
+/// asked to explain, until the judge scores it or the time is up. `explain`
+/// runs the same rules and judge as a hook call but only peeks: it logs no
+/// decision, spends no grant, and any caller may ask it (rvd refuses
+/// `evaluate` over XPC). Never in process: the point is rvd's judge, which
+/// is what agents meet.
 enum AutoProbe {
     /// Pack-allowed and outside the safe lane (`SafeCommandLane`), so the
     /// judge scores it rather than waving it through.
@@ -24,29 +26,37 @@ enum AutoProbe {
         case answered(stopped: Bool)
         /// rvd answered for the judge: it is loading, busy or unreachable.
         case judgeNotAnswering(String)
+        /// Something else decided the command before the judge saw it (a
+        /// rule of the owner's, or rv could not finish the check). Asking
+        /// again gives the same answer.
+        case judgeNotAsked(String)
         /// rvd itself did not answer.
         case rvdDown
     }
 
-    /// How rvd's answer reads. A `core.judge` review whose reason is not a
+    /// How rvd's answer reads. A `core.judge` stop whose reason is not a
     /// score is the judge failing closed (`JudgeRuntime.failClosed`).
     static func read(_ result: EvaluationResult) -> Reading {
         switch result.decision {
         case .allow:
             return .answered(stopped: false)
         case .deny(let deny):
-            guard let judge = JudgeRule(deny.ruleID) else { return .answered(stopped: true) }
-            if judge == .review, deny.reason.hasPrefix(scoredPrefix) == false {
-                return .judgeNotAnswering(deny.reason)
-            }
-            return .answered(stopped: true)
+            guard JudgeRule(deny.ruleID) != nil else { return .judgeNotAsked(stoppedByRule) }
+            return isScore(deny.reason) ? .answered(stopped: true) : .judgeNotAnswering(deny.reason)
         case .indeterminate:
-            return .answered(stopped: true)
+            return .judgeNotAsked(undecided)
         }
     }
 
-    /// `JudgeRuntime.raise`'s reason for a scored verdict.
-    static let scoredPrefix = "Laya judge: "
+    static let stoppedByRule = "a rule of yours stops \(command)"
+    static let undecided = "rv couldn't finish checking \(command)"
+
+    /// `JudgeRuntime.raise`'s reason for a scored verdict, `Laya judge:
+    /// block (risk 0.97)`. A model that could not load starts the same way
+    /// and has no score.
+    static func isScore(_ reason: String) -> Bool {
+        reason.hasPrefix("Laya judge: ") && reason.contains(" (risk ") && reason.hasSuffix(")")
+    }
 
     /// Asks rvd until the judge answers or `budget` runs out. `ask` is one
     /// evaluation through rvd (nil when rvd did not answer).
@@ -60,34 +70,35 @@ enum AutoProbe {
         repeat {
             guard let result = await ask() else { return .rvdDown }
             last = read(result)
-            if case .answered = last { return last }
+            switch last {
+            case .answered, .judgeNotAsked, .rvdDown: return last
+            case .judgeNotAnswering: break
+            }
             try? await Task.sleep(for: retryDelay)
         } while clock.now < deadline
         return last
     }
 
-    /// The live ask: rvd over the CLI's own transport, never in process.
+    /// The live ask: the rvd hooks use, never in process.
     static func live(home: HomeDirectory?) -> @Sendable () async -> EvaluationResult? {
-        { await ServiceClient(home: home).evaluateThroughRvd(
+        { await ServiceClient.probing(home: home).peekThroughRvd(
             command: ShellCommand(rawValue: command), home: home, timeoutMs: callTimeoutMs) }
     }
 }
 
 extension ServiceClient {
-    /// One evaluation through rvd only, nil when rvd does not answer or
-    /// cannot prove it speaks this protocol. No in-process fallback.
-    func evaluateThroughRvd(command: ShellCommand, home: HomeDirectory?, timeoutMs: Int) async -> EvaluationResult? {
+    /// What rvd would answer for `command` when it guards: `explain` over
+    /// the consult session hooks use (rvd's identity checked as hooks check
+    /// it), and under observe the verdict guarding would give. Nil when rvd
+    /// does not answer. No in-process fallback.
+    func peekThroughRvd(command: ShellCommand, home: HomeDirectory?, timeoutMs: Int) async -> EvaluationResult? {
         guard let transport else { return nil }
         do {
             let reply = try await send(
-                EvaluateCall(params: EvaluateParams(
-                    request: GatedEvaluate.makeRequest(command: command, home: home),
-                    cwd: nil, clientSemver: ProtocolVersion.serviceSemver)),
-                using: transport, timeoutMs: timeoutMs)
-            let route = EvaluationRoute.path(for: .reply(
-                clientSemver: ProtocolVersion.serviceSemver, advertisedServiceSemver: reply.serviceSemver))
-            guard case .service = route else { return nil }
-            return reply.result
+                ExplainCall(params: ExplainParams(
+                    request: GatedEvaluate.makeRequest(command: command, home: home))),
+                using: transport, timeoutMs: timeoutMs, hookConsult: true)
+            return reply.wouldBe ?? reply.result
         } catch {
             return nil
         }

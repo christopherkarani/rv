@@ -155,9 +155,9 @@ struct WiringFileDoorTests {
         }
     }
 
+    #if canImport(Darwin)
     @Test("Write to a case variant of a not-yet-existing secret file denies")
     func caseVariantSecretWrite() throws {
-        #if canImport(Darwin)
         try Self.withHome { root, home in
             try FileManager.default.createDirectory(
                 at: root.appendingPathComponent(".ssh"), withIntermediateDirectories: true)
@@ -169,8 +169,8 @@ struct WiringFileDoorTests {
             #expect(deny.ruleID.pack == .coreSecrets)
             #expect(Self.decide(.write, "~/.SSH/authorized_keys", home: home).decision != .allow)
         }
-        #endif
     }
+    #endif
 
     @Test("Write through a symlinked dir to a missing secret leaf denies")
     func symlinkedMissingLeafDenies() throws {

@@ -43,7 +43,7 @@ enum AutoRun {
         var supported: Bool
         var health: @Sendable (GuardConfig) -> JudgeRuntime.BundleHealth
         var fetch: JudgeModelFetch
-        /// One evaluation through rvd (`AutoProbe.live`).
+        /// rvd's answer for the test command (`AutoProbe.live`).
         var ask: @Sendable () async -> EvaluationResult?
         var probeBudget: Duration = AutoProbe.budget
         /// `rv observe on` holds: auto stops log as would-stops.
@@ -138,7 +138,7 @@ enum AutoRun {
 
     /// `rv auto on`: the model (fetched when missing), the switch, then one
     /// harmless command through rvd to prove the judge answers. If it does
-    /// not, the switch goes back and auto stays off. Returns the exit code.
+    /// not, the switch goes back to what it was. Returns the exit code.
     static func on(
         _ world: World, steps: inout InkSteps, json: Bool, write: (SetupOutcome) -> Void = CeremonyCLI.write
     ) async -> Int32 {
@@ -169,14 +169,14 @@ enum AutoRun {
             }
         case .missing(.ft, _), .invalid(.ft, _, _):
             guard await fetch(world, steps: &steps, json: json) else {
-                if json { return emit(document(StatusDocument(state: .off)), exit: EX_UNAVAILABLE) }
-                steps.detail("Auto stays off. rv's rules still guard.")
+                if json { return emit(document(StatusDocument(state: state(config))), exit: EX_UNAVAILABLE) }
+                steps.detail(unchanged(config))
                 return EX_UNAVAILABLE
             }
         case .missing, .invalid, .off:
-            if json { return emit(document(StatusDocument(state: .off)), exit: EX_UNAVAILABLE) }
+            if json { return emit(document(StatusDocument(state: state(config))), exit: EX_UNAVAILABLE) }
             steps.finish { _ in .stopped("The model isn't on this Mac") }
-            steps.detail("Auto stays off. rv's rules still guard. Get it by installing rv again.")
+            steps.detail(unchanged(config) + " Get it by installing rv again.")
             return EX_UNAVAILABLE
         }
         // The switch, then the proof.
@@ -196,10 +196,11 @@ enum AutoRun {
             let why: String = switch reading {
             case .rvdDown: "rvd didn't answer"
             case .judgeNotAnswering(let reason): judgeWhy(reason)
+            case .judgeNotAsked(let reason): reason
             case .answered: ""
             }
             steps.finish { _ in .stopped("Judge didn't answer  \(ink.detail(why))\(ink.timingIfWorthIt(waited).map { " " + $0 } ?? "")") }
-            steps.detail("Auto stays off. rv's rules still guard.")
+            steps.detail(unchanged(config))
             steps.line(ink.hint("Find and fix it:", command: "rv doctor"))
             return EX_UNAVAILABLE
         }
@@ -359,6 +360,15 @@ enum AutoRun {
         var live = config
         live.judgeMode = .live
         return live
+    }
+
+    /// What a failed `rv auto on` left: the mode it started from.
+    static func unchanged(_ config: GuardConfig) -> String {
+        switch state(config) {
+        case .watching: "Auto is still watching only. rv's rules still guard."
+        case .off: "Auto stays off. rv's rules still guard."
+        case .on: "Auto stays on. rv's rules still guard."
+        }
     }
 
     static func unsupported(_ ink: Ink) -> String {

@@ -40,36 +40,7 @@ if [[ "$ORACLE_REAL" == "$LOGIN_REAL" ]]; then
   fail "temp HOME resolved to login HOME"
 fi
 
-"$PYTHON3" - "$LOGIN_HOME" "$ORACLE_ROOT/login-snapshot.json" <<'PY'
-import hashlib
-import json
-import os
-import sys
-
-login, dest = sys.argv[1], sys.argv[2]
-rels = [".claude", ".pi", ".grok", os.path.join(".config", "rv", "config.json")]
-
-
-def digest(path):
-    hasher = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
-
-
-snap = {}
-for rel in rels:
-    path = os.path.join(login, rel)
-    if os.path.lexists(path):
-        entry = {"exists": True, "is_file": os.path.isfile(path)}
-        if os.path.isfile(path) and not os.path.islink(path):
-            entry["sha256"] = digest(path)
-        snap[rel] = entry
-    else:
-        snap[rel] = {"exists": False}
-json.dump(snap, open(dest, "w", encoding="utf-8"), sort_keys=True)
-PY
+"$PYTHON3" "$ROOT/Scripts/login-home-snapshot.py" save "$LOGIN_HOME" "$ORACLE_ROOT/login-snapshot.json"
 
 # Build with the login HOME so Scripts/swift-6.4 can find the pinned
 # toolchain. Fixture processes use ORACLE_HOME later.
@@ -193,34 +164,7 @@ run_robot git_status_nope 'git status'
 expect_robot git_status_nope allow
 printf 'invalid-safety-level git-status allow ok\n'
 
-"$PYTHON3" - "$LOGIN_HOME" "$ORACLE_ROOT/login-snapshot.json" <<'PY' || fail "login HOME was written"
-import hashlib
-import json
-import os
-import sys
-
-login, snap_path = sys.argv[1], sys.argv[2]
-snap = json.load(open(snap_path, encoding="utf-8"))
-rels = [".claude", ".pi", ".grok", os.path.join(".config", "rv", "config.json")]
-
-
-def digest(path):
-    hasher = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
-
-
-for rel in rels:
-    path = os.path.join(login, rel)
-    before = snap[rel]
-    exists = os.path.lexists(path)
-    if not before["exists"] and exists:
-        raise SystemExit("created %s" % path)
-    if rel.endswith("config.json") and before["exists"] and exists:
-        if digest(path) != before.get("sha256"):
-            raise SystemExit("rewrote %s" % path)
-PY
+"$PYTHON3" "$ROOT/Scripts/login-home-snapshot.py" check "$LOGIN_HOME" "$ORACLE_ROOT/login-snapshot.json" \
+  || fail "login HOME was written"
 
 printf 'host-oracle: ok home=%s rv=%s\n' "$ORACLE_HOME" "$RV"

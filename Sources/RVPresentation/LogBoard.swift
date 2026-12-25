@@ -378,15 +378,50 @@ public struct LogBoard: Equatable, Sendable {
         return LogViewModel.dayLabel(time, calendar: calendar)
     }
 
+    /// The commands that run another one, and their options whose value is
+    /// the next word: letters for `-u www`, names for `--user www`.
+    private static let prefixOptionsWithValue: [String: (letters: String, names: Set<String>)] = [
+        "sudo": ("ughpCTRDrtU", [
+            "--user", "--group", "--host", "--prompt", "--close-from", "--command-timeout", "--chroot", "--chdir",
+            "--role", "--type", "--other-user",
+        ]),
+        "env": ("uCP", ["--unset", "--chdir"]),
+        "time": ("fo", ["--format", "--output"]),
+        "nice": ("n", ["--adjustment"]),
+    ]
+
+    /// Whether `option` leaves its value to the next word: `-u` and `-nu`
+    /// do, `-uwww`, `--user=www` and `-i` don't.
+    private static func prefixOptionTakesNext(_ option: Substring, of prefix: Substring) -> Bool {
+        guard let known = prefixOptionsWithValue[String(prefix)] else { return false }
+        if option.hasPrefix("--") { return known.names.contains(String(option)) }
+        let letters = option.dropFirst()
+        guard let first = letters.firstIndex(where: { known.letters.contains($0) }) else { return false }
+        return letters.index(after: first) == letters.endIndex
+    }
+
     /// The first word of a shell command, without a path or env prefix:
     /// `git`, `npm`. Nil for file tools and empty commands.
     public static func program(_ command: String?) -> String? {
         guard let command else { return nil }
         let segments = command.split(whereSeparator: { ";&|\n".contains($0) })
         for segment in segments {
+            var prefix: Substring?
+            var skipValue = false
             for word in segment.split(separator: " ") {
+                if skipValue {
+                    skipValue = false
+                    continue
+                }
+                if let prefix, word.hasPrefix("-") {
+                    skipValue = prefixOptionTakesNext(word, of: prefix)
+                    continue
+                }
                 if word.contains("=") { continue }
-                if word == "sudo" || word == "env" || word == "time" || word == "nice" { continue }
+                if prefixOptionsWithValue[String(word)] != nil {
+                    prefix = word
+                    continue
+                }
                 if word == "cd" || word == "export" { break }
                 let name = word.split(separator: "/").last.map(String.init) ?? String(word)
                 guard name.isEmpty == false, name.allSatisfy({ $0.isLetter || $0.isNumber || "-_.+".contains($0) }) else { return nil }

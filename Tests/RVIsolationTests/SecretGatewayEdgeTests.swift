@@ -226,7 +226,20 @@ struct SecretGatewayEdgeTests {
             originHead: "ref: refs/remotes/origin/trunk\n")
         #expect(scope.repository?.description == "chris/rv")
         #expect(scope.protectedBranches == ["main", "master", "trunk"])
-        #expect(GitHubEdgeScope.parse(config: "", originHead: nil).repository == nil)
+        // Spellings git reads the same way.
+        for url in [
+            "url = https://github.com/chris/rv\r", "url = \"https://github.com/chris/rv\"\r",
+            "url = git@github.com:chris/rv.git  ; mine", "URL=\"https://github.com/chris/rv\" # mine",
+        ] {
+            let config = "[core]\r\n\tbare = false\r\n[Remote  \"origin\"]\r\n\t\(url)\n[branch \"main\"]\r\n"
+            #expect(GitHubEdgeScope.parse(config: config, originHead: nil).repository?.description == "chris/rv", "\(url)")
+        }
+        for config in [
+            "", "[remote \"origin\"]\n\turl = \"https://github.com/chris/rv\n", "[remote \"Origin\"]\n\turl = https://github.com/chris/rv\n",
+            "[remote \"origin\"]\n\tpushurl = https://github.com/chris/rv\n",
+        ] {
+            #expect(GitHubEdgeScope.parse(config: config, originHead: nil).repository == nil, "\(config)")
+        }
     }
 
     @Test func tablesFollowTheUpstream() throws {

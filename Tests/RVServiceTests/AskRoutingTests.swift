@@ -67,6 +67,17 @@ struct AskRoutingTests {
         #expect(NestedAgentLaunch.launchesUnprompted(#"claude -p "fix it" --dangerously-skip-permissions"#))
         #expect(NestedAgentLaunch.launchesUnprompted(#"cd x && codex --yolo"#))
         #expect(NestedAgentLaunch.launchesUnprompted(#"bash -c 'codex -a never'"#))
+        let launch = "bash -c 'claude --dangerously-skip-permissions'"
+        for command in [
+            "bash --rcfile /dev/null -c 'codex --yolo'", "bash --norc --init-file /dev/null -c 'codex --yolo'",
+            "# note\r\n\(launch)", "# it's\r\n\(launch)", "echo a \\\r\n\(launch)", "echo 'a\u{301}'\u{301}; \(launch)",
+            "# it's\ncodex --yolo", "echo $'it\\'s'; codex --yolo", "echo it\\'s; codex --yolo",
+        ] {
+            #expect(NestedAgentLaunch.launchesUnprompted(command), "\(command)")
+        }
+        for command in ["bash --rcfile /dev/null -c 'ls'", "bash --norc run.sh", "# codex\r\nls", "echo 'it # codex; codex'"] {
+            #expect(NestedAgentLaunch.launchesUnprompted(command) == false, "\(command)")
+        }
         #expect(NestedAgentLaunch.launchesUnprompted(#"git commit -m "document codex --yolo""#) == false)
         #expect(NestedAgentLaunch.launchesUnprompted(#"echo 'claude --dangerously-skip-permissions' > notes.md"#) == false)
     }

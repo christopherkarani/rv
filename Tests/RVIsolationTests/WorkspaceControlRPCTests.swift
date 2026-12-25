@@ -590,3 +590,42 @@ private enum ControlRPCFixtures {
         #expect(WorkspaceControlCodec.decodeResponse(data) == .invalid, "\(frame.prefix(80))")
     }
 }
+
+/// The close notices other clients get: `closing` first, then the outcome.
+/// Only `closed` says the workspace is gone.
+@Test func closeNoticesAreReadFromTheWire() {
+    let cases: [(String, WorkspaceControlResponseFrame.CloseNotice?)] = [
+        (#"{"ok":true,"op":"workspaceClosed","phase":"closing","v":1}"#, .closing),
+        (#"{"ok":true,"op":"workspaceClosed","phase":"closed","v":1}"#, .closed),
+        (#"{"ok":false,"op":"workspaceClosed","phase":"closing","v":1}"#, .failed),
+        (#"{"ok":true,"op":"detach","v":1}"#, nil),
+    ]
+    for (wire, expected) in cases {
+        guard case .frame(let frame) = WorkspaceControlCodec.decodeResponse(Data(wire.utf8)) else {
+            Issue.record("undecodable: \(wire)")
+            continue
+        }
+        #expect(frame.closeNotice == expected, "\(wire)")
+    }
+}
+
+@Test func redemptionAuditKeepsOneLinePerOutcome() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rv-redemptions-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = WorkspaceHostRedemptionAudit.file(in: directory)
+    let kinds: [WorkspaceHostRedemptionAuditEvent.Kind] = [
+        .commitRefused, .duplicateCommit, .redemptionLaunched, .redemptionFailed,
+    ]
+    let events = kinds.map { kind in
+        WorkspaceHostRedemptionAuditEvent(
+            kind: kind, authorizationID: UUID(), preparedID: UUID(), workspace: UUID(), host: UUID(),
+            generation: UUID(), intentDigestHex: "", operationKind: "launchAgent", runtime: nil, instance: nil,
+            wall: Date(timeIntervalSince1970: 1_000), outcome: "x")
+    }
+    for event in events { #expect(WorkspaceHostRedemptionAudit.append(event, to: file)) }
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .secondsSince1970
+    let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+    let read = try lines.map { try decoder.decode(WorkspaceHostRedemptionAuditEvent.self, from: Data($0.utf8)) }
+    #expect(read == events)
+}

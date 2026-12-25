@@ -65,6 +65,12 @@ struct RVDHealthTests {
             [start, RVDHealthEvent(event: .hangExit, pid: 1, ms: 30000)], currentPID: 9) == .clean)
         #expect(RVDHealthSummary.previousRun(
             [start, serving, RVDHealthEvent(event: .ownerRestart, pid: 77)], currentPID: 9) == .clean)
+        // The stall guard's tick can land while rvd stops.
+        let stop = RVDHealthEvent(event: .stop, pid: 1, reason: "replaced")
+        let calls = RVDHealthEvent(event: .calls, pid: 1, count: 3)
+        #expect(RVDHealthSummary.previousRun([start, serving, stop, calls], currentPID: 9) == .clean)
+        #expect(RVDHealthSummary.previousRun([start, serving, calls], currentPID: 9) == .unclean)
+        #expect(RVDHealthSummary.previousRun([start, stop, start, calls], currentPID: 9) == .unclean)
     }
 
     @Test func summaryCountsOutagesInTheWindowOnly() {

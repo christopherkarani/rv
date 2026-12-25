@@ -77,7 +77,8 @@ package enum AgentWithoutRV {
         splitSegments(text).flatMap { segment -> [String] in
             let words = ShellPipeline.tokenize(segment).filter { $0.isNewline == false }.map(\.lexeme)
             let exports = words.first.map(["export", "declare", "typeset", "readonly", "local"].contains) ?? false
-            return exports || words.allSatisfy(isAssignmentWord) ? words.filter(isAssignmentWord) : []
+            return exports || words.allSatisfy(isAssignmentWord)
+                ? words.filter(isAssignmentWord).map(withoutAppend) : []
         }
     }
 }
