@@ -2,6 +2,7 @@
 import Darwin
 import Foundation
 import RVDomain
+import RVIsolationCore
 import Synchronization
 
 /// Tears a workspace disk down without asking DiskArbitration to unmount.
@@ -212,22 +213,11 @@ private func workspaceImageDevice(
     return .device(device)
 }
 
-enum RetainedImage {
-    case retained(String)
-    /// The cancel clock stopped the move. The image is where it was.
-    case stopped
-    /// No unused retained name could be taken. The image is where it was.
-    case left
-    /// The path is not the recorded image: a different inode, a symlink, a
-    /// non-regular file, or a hard-linked one. Nothing was moved.
-    case notOurs
-}
-
 /// Moves the detached image of a rejected workspace to a name nothing
 /// sweeps: `rv-rejected-<token>-<UTC>.sparseimage` beside it. The
 /// `rv-inode-` prefix is what `rv workspace leftovers` lists for deletion,
 /// and recovery unlinks only the recorded path, so the new name is neither.
-/// `RENAME_EXCL` never replaces a file. The image sits in a directory the
+/// `renameToNewName` never replaces a file. The image sits in a directory the
 /// cage can write, so the path is untrusted: it is `lstat`ed and must be the
 /// recorded regular file with one link before the move (`.notOurs`
 /// otherwise), and the mode is narrowed to 0600 through a descriptor opened
@@ -295,12 +285,7 @@ private func moveRecordedImage(
     else {
         return .notOurs
     }
-    let renamed = source.withCString { from in
-        destination.withCString { to in
-            renamex_np(from, to, UInt32(RENAME_EXCL)) == 0
-        }
-    }
-    guard renamed else { return .nameTaken }
+    guard renameToNewName(source, to: destination) == 0 else { return .nameTaken }
     let fd = destination.withCString { open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC) }
     guard fd >= 0 else { return .moved }
     defer { close(fd) }

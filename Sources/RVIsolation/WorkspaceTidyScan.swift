@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
 import Foundation
 
 extension WorkspaceHosts {
@@ -56,11 +56,16 @@ extension WorkspaceHosts {
     /// nil when `hdiutil info` cannot be read. `rv box tidy` asks this
     /// right before each rename and before emptying each trash entry.
     public static func attachedImageNames() -> Set<String>? {
+        #if os(Linux)
+        // Linux attaches no disk images.
+        return []
+        #else
         guard let data = hdiutilInfo(),
             let root = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
             let images = root["images"] as? [[String: Any]]
         else { return nil }
         return Set(images.compactMap { $0["image-path"] as? String }.map { ($0 as NSString).lastPathComponent })
+        #endif
     }
 
     /// Image paths each unclosed workspace's records name.

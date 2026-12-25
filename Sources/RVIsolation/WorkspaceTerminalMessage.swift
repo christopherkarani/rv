@@ -1,4 +1,3 @@
-#if os(macOS)
 import Foundation
 
 func workspaceTerminalMessage(
@@ -65,4 +64,3 @@ func workspaceTerminalMessage(
         )
     }
 }
-#endif

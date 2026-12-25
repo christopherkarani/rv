@@ -1,6 +1,22 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import RVIsolationCore
+
+/// `WNOWAIT` observes the leader without reaping it. The session loop still
+/// owns that `waitpid`. A zombie is enough: `kill(pid, 0)` stays true until
+/// the leader is reaped, which cannot happen while this wait is running.
+func sessionLeaderHasExited(_ pid: pid_t) -> Bool {
+    guard pid > 1 else { return false }
+    var info = siginfo_t()
+    memset(&info, 0, MemoryLayout<siginfo_t>.size)
+    let result = waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT)
+    if result != 0 { return false }
+    return info.si_pid == pid
+}
 
 /// Every process a Seatbelt run's watch can see: the leader's descendants,
 /// followed into sessions of their own, and the leader's group. The watch
@@ -12,15 +28,25 @@ func visibleSessionPIDs(root: pid_t) -> Set<pid_t> {
     while let pid = pending.popLast() {
         guard pid > 1, seen.insert(pid).inserted else { continue }
         found.insert(pid)
-        for child in listedPIDs(proc_listchildpids, pid) {
-            pending.append(child)
-        }
+        pending.append(contentsOf: childPIDs(of: pid))
     }
-    for member in listedPIDs(proc_listpgrppids, root) {
-        found.insert(member)
-    }
+    found.formUnion(groupMembers(of: root))
     return found
 }
+
+#if os(macOS)
+private func childPIDs(of pid: pid_t) -> [pid_t] { listedPIDs(proc_listchildpids, pid) }
+private func groupMembers(of group: pid_t) -> [pid_t] { listedPIDs(proc_listpgrppids, group) }
+#else
+private func childPIDs(of pid: pid_t) -> [pid_t] { HostProcessTable.make().children(of: pid) ?? [] }
+
+private func groupMembers(of group: pid_t) -> [pid_t] {
+    let table = HostProcessTable.make()
+    return (table.userProcesses() ?? []).filter { pid in
+        if case .found(let process) = table.lookup(pid) { process.group == UInt32(group) } else { false }
+    }
+}
+#endif
 #endif
 
 #if os(macOS)

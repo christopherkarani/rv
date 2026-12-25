@@ -1,6 +1,7 @@
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
+import CRVLinux
 import Glibc
 #endif
 import Dispatch
@@ -1707,15 +1708,8 @@ private final class ProposalAnswer: Sendable {
 #if os(Linux)
 private let egressSocketCloexec = Int32(SOCK_CLOEXEC.rawValue)
 
-/// glibc's `accept4`, which the Glibc module does not export (it is
-/// declared only under `_GNU_SOURCE`).
-@_silgen_name("accept4")
-private func systemAccept4(
-    _ fd: Int32, _ address: UnsafeMutablePointer<sockaddr>?, _ length: UnsafeMutablePointer<socklen_t>?, _ flags: Int32
-) -> Int32
-
 private func egressAccept(_ fd: Int32, _ address: UnsafeMutablePointer<sockaddr>, _ length: UnsafeMutablePointer<socklen_t>) -> Int32 {
-    systemAccept4(fd, address, length, egressSocketCloexec)
+    rv_linux_accept(fd, address, length)
 }
 #else
 private let egressSocketCloexec: Int32 = 0

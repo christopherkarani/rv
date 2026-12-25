@@ -1,5 +1,9 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import RVIsolationCore
 
@@ -69,10 +73,7 @@ enum WorkspaceControlSocket {
     }
 
     static func peerUID(_ fd: Int32) -> uid_t? {
-        var uid: uid_t = 0
-        var gid: gid_t = 0
-        guard getpeereid(fd, &uid, &gid) == 0 else { return nil }
-        return uid
+        PlatformCalls.peerUser(fd)
     }
 
     static func openListener(path: String) -> Result<(Int32, WorkspaceSocketIdentity), WorkspaceSocketError> {
@@ -82,7 +83,7 @@ enum WorkspaceControlSocket {
         if FileManager.default.fileExists(atPath: path) {
             guard unlinkOwnedSocket(path) else { return .failure(.permission) }
         }
-        guard let made = OwnedDescriptor(socket(AF_UNIX, SOCK_STREAM, 0)) else { return .failure(.socket) }
+        guard let made = OwnedDescriptor(PlatformCalls.streamSocket(AF_UNIX)) else { return .failure(.socket) }
         let fd = made.raw
         guard fcntl(fd, F_SETFD, FD_CLOEXEC) >= 0 else {
             return .failure(.socket)
@@ -110,7 +111,7 @@ enum WorkspaceControlSocket {
             unlink(path)
             return .failure(.listen)
         }
-        ignorePipe(fd)
+        PlatformCalls.ignoreBrokenPipe(fd)
         var named = stat()
         // macOS fstat on a bound Unix socket does not report the filesystem
         // inode clients see with lstat. Publish the lstat identity.
@@ -130,7 +131,7 @@ enum WorkspaceControlSocket {
 
     static func connect(path: String, timeout: TimeInterval) -> Result<Int32, WorkspaceSocketError> {
         guard fits(path) else { return .failure(.pathTooLong) }
-        guard let made = OwnedDescriptor(socket(AF_UNIX, SOCK_STREAM, 0)) else { return .failure(.socket) }
+        guard let made = OwnedDescriptor(PlatformCalls.streamSocket(AF_UNIX)) else { return .failure(.socket) }
         let fd = made.raw
         guard fcntl(fd, F_SETFD, FD_CLOEXEC) >= 0 else {
             return .failure(.socket)
@@ -146,7 +147,7 @@ enum WorkspaceControlSocket {
         }
         let started = withUnsafePointer(to: &addr) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                Foundation.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
         if started != 0 && errno != EINPROGRESS {
@@ -174,7 +175,7 @@ enum WorkspaceControlSocket {
         guard setNonblocking(fd, false) else {
             return .failure(.connect)
         }
-        ignorePipe(fd)
+        PlatformCalls.ignoreBrokenPipe(fd)
         return .success(made.release())
     }
 
@@ -244,11 +245,6 @@ enum WorkspaceControlSocket {
         return addr
     }
 
-    private static func ignorePipe(_ fd: Int32) {
-        var one: Int32 = 1
-        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-    }
-
     private static func setNonblocking(_ fd: Int32, _ enabled: Bool) -> Bool {
         let flags = fcntl(fd, F_GETFL)
         guard flags >= 0 else { return false }
@@ -275,7 +271,7 @@ enum WorkspaceControlSocket {
             // its peer was gone, so the flag is what keeps SIGPIPE out.
             let count = bytes.withUnsafeBytes { buffer -> Int in
                 guard let base = buffer.baseAddress else { return -1 }
-                return Darwin.send(fd, base.advanced(by: offset), bytes.count - offset, Int32(MSG_NOSIGNAL))
+                return Foundation.send(fd, base.advanced(by: offset), bytes.count - offset, Int32(MSG_NOSIGNAL))
             }
             if count > 0 {
                 offset += count
@@ -310,7 +306,7 @@ enum WorkspaceControlSocket {
             }
             let n = data.withUnsafeMutableBytes { buffer -> Int in
                 guard let base = buffer.baseAddress else { return -1 }
-                return Darwin.read(fd, base.advanced(by: offset), count - offset)
+                return Foundation.read(fd, base.advanced(by: offset), count - offset)
             }
             if n > 0 {
                 offset += n

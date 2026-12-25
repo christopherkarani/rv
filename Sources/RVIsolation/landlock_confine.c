@@ -6,6 +6,7 @@
  *   rv-isolation-exec --confine FLOOR [--read PATH]... [--write PATH]...
  *                     [--temp PATH]... [--device PATH]... [--tcp PORT]
  *                     [--listen loopback] [--signals connector]
+ *                     [--vsock SOCKET --parent PID]
  *                     -- EXECUTABLE ARGV0 [ARG...]
  *
  * --device, --listen and --signals are the agent cage's (Sources/RVIsolation/
@@ -24,8 +25,26 @@
  *                     (proxy_connector.c). Needs --tcp.
  *   --signals connector  the connector judges every signal the cage
  *                     sends, as it always does below ABI 6, where
- *                     Landlock does not scope signals. Needs --listen.
+ *                     Landlock does not scope signals. Needs --listen
+ *                     or --vsock.
  *                     For tests on newer kernels.
+ *
+ * --vsock and --parent are the Linux box's (Sources/RVFirecracker/
+ * FirecrackerLimits.swift), always together and never with --tcp:
+ *
+ *   --vsock SOCKET    the program is Firecracker, and SOCKET the Unix
+ *                     socket of its VM's vsock device. It may make Unix
+ *                     stream sockets and no other kind. The connector
+ *                     binds one to SOCKET, and connects them to
+ *                     SOCKET_<port> while PID listens there; every other
+ *                     bind and connect is refused, on every kernel. So
+ *                     SOCKET's folder is no --write path. Signals are
+ *                     judged as in the agent cage below ABI 6. It may
+ *                     start threads and no process. No core dump: this
+ *                     process holds the VM's memory.
+ *   --parent PID      the pid that starts this. The program ends when
+ *                     the thread that started it does (PR_SET_PDEATHSIG),
+ *                     and never starts when PID is not the parent.
  *
  * In this process, before exec: NO_NEW_PRIVS, then one ruleset that
  * handles every file, network and scope right this file knows (through
@@ -58,8 +77,11 @@
 #ifdef __linux__
 
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 
 #ifndef LANDLOCK_ACCESS_FS_IOCTL_DEV
 #define LANDLOCK_ACCESS_FS_IOCTL_DEV (1ULL << 15)
@@ -112,8 +134,23 @@ struct rv_ruleset_attr {
 #define RV_FS_READ_RIGHTS \
     (LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR)
 
+/* Whose confinement this is, for the lines it prints. */
+static const char *rv_confine_subject = "rv mcp: the server was not started";
+
+/* From the request's options, before anything can fail. */
+static void rv_confine_name_subject(int argc, char **argv) {
+    int index;
+    for (index = 3; index + 1 < argc && strcmp(argv[index], "--") != 0; index += 2) {
+        if (strcmp(argv[index], "--vsock") == 0) {
+            rv_confine_subject = "rv box: the VM was not started";
+        } else if (strcmp(argv[index], "--listen") == 0) {
+            rv_confine_subject = "rv: the agent was not started";
+        }
+    }
+}
+
 static int rv_confine_fail(const char *what, const char *detail) {
-    dprintf(STDERR_FILENO, "rv mcp: the server was not started: %s%s%s\n", what,
+    dprintf(STDERR_FILENO, "%s: %s%s%s\n", rv_confine_subject, what,
         detail != NULL ? ": " : "", detail != NULL ? detail : "");
     return -1;
 }
@@ -224,9 +261,8 @@ int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_port) {
         return -1;
     }
     if ((unsigned long)abi < floor) {
-        dprintf(STDERR_FILENO,
-            "rv mcp: the server was not started: this kernel's Landlock is ABI %d and its sandbox needs ABI %lu\n", abi,
-            floor);
+        dprintf(STDERR_FILENO, "%s: this kernel's Landlock is ABI %d and its sandbox needs ABI %lu\n",
+            rv_confine_subject, abi, floor);
         return -1;
     }
 
@@ -292,6 +328,8 @@ int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_port) {
                 rv_confine_fail("the confined listener is not loopback", argv[index + 1]);
                 return -1;
             }
+        } else if (strcmp(argv[index], "--vsock") == 0 || strcmp(argv[index], "--parent") == 0) {
+            /* No Landlock rule; read by rv_landlock_confine_vsock. */
         } else if (strcmp(argv[index], "--tcp") == 0) {
             /* No Landlock rule: a port rule would allow the port on every
              * host. The connector makes these connections (proxy_connector.c). */
@@ -367,8 +405,10 @@ int rv_landlock_confine_listens(int argc, char **argv) {
 
 /* Whether the request asks the connector to judge signals on every
  * kernel (--signals connector): 1 or 0, or -1 when it asks without
- * --listen loopback. */
+ * --listen loopback or --vsock. */
 int rv_landlock_confine_signals(int argc, char **argv) {
+    const char *socket;
+    int parent;
     int index;
     int asked = 0;
 
@@ -377,10 +417,49 @@ int rv_landlock_confine_signals(int argc, char **argv) {
             asked = 1;
         }
     }
-    if (asked && rv_landlock_confine_listens(argc, argv) != 1) {
+    if (asked && rv_landlock_confine_listens(argc, argv) != 1
+        && rv_landlock_confine_vsock(argc, argv, &socket, &parent) != 1) {
         return -1;
     }
     return asked;
+}
+
+/* Room for "_", a 32-bit port and the NUL after SOCKET. */
+#define RV_VSOCK_SOCKET_MAX (sizeof(((struct sockaddr_un *)0)->sun_path) - 12)
+
+/* The VM's vsock socket (--vsock SOCKET --parent PID): 1 with both read,
+ * 0 when the request has neither, or -1 when it has one without the
+ * other, one twice, a port too, or a SOCKET that is no absolute path
+ * with room for a port. */
+int rv_landlock_confine_vsock(int argc, char **argv, const char **socket, int *parent) {
+    unsigned long pid = 0;
+    int index;
+
+    *socket = NULL;
+    *parent = 0;
+    for (index = 3; index + 1 < argc && strcmp(argv[index], "--") != 0; index += 2) {
+        const char *value = argv[index + 1];
+        if (strcmp(argv[index], "--vsock") == 0) {
+            if (*socket != NULL || value[0] != '/' || strlen(value) > RV_VSOCK_SOCKET_MAX) {
+                return -1;
+            }
+            *socket = value;
+        } else if (strcmp(argv[index], "--parent") == 0) {
+            if (pid != 0 || rv_confine_number(value, INT_MAX, &pid) != 0 || pid == 0) {
+                return -1;
+            }
+        } else if (strcmp(argv[index], "--tcp") == 0 || strcmp(argv[index], "--listen") == 0) {
+            *parent = -1;
+        }
+    }
+    if (*socket == NULL && pid == 0) {
+        return 0;
+    }
+    if (*socket == NULL || pid == 0 || *parent != 0) {
+        return -1;
+    }
+    *parent = (int)pid;
+    return 1;
 }
 
 /* The running kernel's Landlock ABI; 0 when it has none. */
@@ -414,6 +493,14 @@ int rv_landlock_confine_listens(int argc, char **argv) {
 int rv_landlock_confine_signals(int argc, char **argv) {
     (void)argc;
     (void)argv;
+    return -1;
+}
+
+int rv_landlock_confine_vsock(int argc, char **argv, const char **socket, int *parent) {
+    (void)argc;
+    (void)argv;
+    (void)socket;
+    (void)parent;
     return -1;
 }
 

@@ -1,6 +1,14 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import RVDomain
 
@@ -219,7 +227,7 @@ enum WorkspaceEndpointStore {
         while offset < bytes.count {
             let count = bytes.withUnsafeBytes { buffer -> Int in
                 guard let base = buffer.baseAddress else { return -1 }
-                return Darwin.write(fd, base.advanced(by: offset), bytes.count - offset)
+                return Foundation.write(fd, base.advanced(by: offset), bytes.count - offset)
             }
             if count > 0 {
                 offset += count

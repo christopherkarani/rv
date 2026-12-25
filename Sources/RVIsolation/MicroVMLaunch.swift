@@ -131,6 +131,10 @@ public enum MicroVMHelper {
         }
     }
 
+    /// An empty system folder no rv helper is installed under: the
+    /// workspace to name where none is open.
+    package static let noWorkspace = "/var/empty"
+
     /// Same rules as `rv-pty-claim`: next to the running binary or in a
     /// build tree, never an environment override, never in the workspace.
     /// Always nil off macOS: the VM backends need a macOS host.
@@ -307,7 +311,7 @@ func microVMBoxSeat(
 /// Must match `GuestEnvironment.forwardedPrefix` in `Packages/rv-microvm`.
 let microVMForwardedPrefix = "RV_GUEST_"
 
-#if os(macOS)
+#if os(macOS) || os(Linux)
 struct MicroVMRuntimeEnvironment: Equatable {
     /// envp of the `rv-microvm` process.
     let environment: [String]
