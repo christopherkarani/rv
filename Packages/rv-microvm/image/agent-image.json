@@ -85,5 +85,31 @@
       "memoryMiB": 4096,
       "marker": "Package.swift"
     }
-  ]
+  ],
+  "linux": {
+    "x86_64": {
+      "root": {
+        "url": "https://github.com/christopherkarani/rv/releases/download/agent-image-2026.12.2/rv-agent-2026.12.2-x86_64.erofs",
+        "sha256": "110a3cc16667d03f7a0a51259c026759bd5b1c3937cf0bf156049d87d26d599f",
+        "bytes": 1577472000
+      },
+      "kernel": {
+        "url": "https://github.com/christopherkarani/rv/releases/download/agent-image-2026.12.2/rv-guest-kernel-6.18.35-197-x86_64",
+        "sha256": "43701715ae2885f936bbe5c66a2de7c14dc51de7d19412d04833e4bbcf205bd0",
+        "bytes": 40855000
+      }
+    },
+    "aarch64": {
+      "root": {
+        "url": "https://github.com/christopherkarani/rv/releases/download/agent-image-2026.12.2/rv-agent-2026.12.2-aarch64.erofs",
+        "sha256": "6d5de9b0b6b92c38d092326696d0d084a575c26b3785a4564fc183bd369cf97d",
+        "bytes": 1251872768
+      },
+      "kernel": {
+        "url": "https://github.com/christopherkarani/rv/releases/download/agent-image-2026.12.2/rv-guest-kernel-6.18.35-197-debug-aarch64",
+        "sha256": "fb2cfb79eb1ae19447a85d75682d7fa5cfec97e24beb2609a492b806e8072c8d",
+        "bytes": 30423552
+      }
+    }
+  }
 }
