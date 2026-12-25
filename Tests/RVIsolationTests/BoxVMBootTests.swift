@@ -125,6 +125,21 @@ struct BoxVMBootTests {
         #expect(plan.planText.contains("mount\t/dev/vde\t/rv/build\n"))
     }
 
+    @Test("on Firecracker the same disks have other names, and the login's folder is not one of them")
+    func firecrackerDisks() throws {
+        let plan = try BoxVMBoot.plan(
+            request: Self.request(), layout: Self.layout, home: "/home/rv", user: "rv", seeded: true,
+            treeBytes: 0, servicePorts: [], grants: BoxPortGrants(), devices: .firecracker
+        ).get()
+        #expect(plan.disks.map(\.role) == [.project, .home, .build])
+        #expect(plan.disks.map(\.guestDevice) == ["/dev/vdb", "/dev/vdc", "/dev/vdd"])
+        // One folder for every project, outside each project's own.
+        #expect(plan.claudeLoginShare.hasPrefix(Self.layout.directory) == false)
+        #expect(plan.planText.contains(BoxClaudeLogin.guestDirectory) == false)
+        // The scratch disk is rv-guest-init's alone.
+        #expect(plan.planText.contains("/dev/vde") == false)
+    }
+
     @Test func firecrackerKeepsItsDeviceNames() throws {
         let steps = try BoxGuestPlan.steps(projectPath: "/p", home: "/home/rv", seeded: true).get()
         #expect(steps.contains(.mountDisk(device: "/dev/vdb", at: "/rv/project")))
@@ -417,5 +432,11 @@ struct BoxVMBootTests {
             terminal: true, terminalEnvironment: ["TERM=xterm-256color"], relayPorts: [41000], publishPorts: [])
         let decoded = try JSONDecoder().decode(BoxAttachRequest.self, from: JSONEncoder().encode(request))
         #expect(decoded == request)
+        // rv's copy of the project, on Linux; a Mac's runs never name one.
+        #expect(decoded.source == nil)
+        var linux = request
+        linux.source = "/home/me/.config/rv/box/copy"
+        let sent = try JSONDecoder().decode(BoxAttachRequest.self, from: JSONEncoder().encode(linux))
+        #expect(sent == linux && sent != request)
     }
 }

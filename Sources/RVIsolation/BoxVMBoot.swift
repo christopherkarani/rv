@@ -161,7 +161,7 @@ package struct BoxVMBootPlan: Equatable, Sendable {
     package let homeStageShare: String
     /// ``BoxClaudeLogin/hostFolder(stateRoot:)``, shared read-write at
     /// ``BoxClaudeLogin/guestDirectory``: where Claude Code keeps its own
-    /// login, one for every box on this Mac.
+    /// login, one for every box on this machine.
     package let claudeLoginShare: String
     /// The guest init run as root before any agent.
     package let initArguments: [String]
@@ -265,45 +265,6 @@ package enum BoxVMBoot {
             home: home,
             user: user
         ))
-    }
-}
-
-// MARK: - Claude's own login
-
-/// Where Claude Code keeps its subscription login in a box. Claude signs
-/// itself in inside the box (`/login`, Anthropic's own flow) and writes
-/// its login file to this folder; rv never reads, keeps or swaps it.
-/// Anthropic's terms bar developers from collecting, storing or
-/// intermediating Claude.ai credentials, and allow an end user signing in
-/// to the unmodified Claude Code binary where a platform hosts it.
-///
-/// One folder for every box on the Mac, so a second project starts signed
-/// in. `CLAUDE_SECURESTORAGE_CONFIG_DIR` moves only Claude's login file
-/// there; its settings, history and memory stay in each box's own home.
-/// Should Claude stop reading that variable, it keeps the login in the
-/// box's home disk instead: one sign-in per project, nothing worse.
-package enum BoxClaudeLogin {
-    /// Read by Claude Code: the folder for its login file alone.
-    package static let storageVariable = "CLAUDE_SECURESTORAGE_CONFIG_DIR"
-    /// Under `/rv`, which ``BoxGuestPlan`` reserves.
-    package static let guestDirectory = "/rv/claude-login"
-    /// The file Claude writes there. rv only checks that it exists and
-    /// deletes it on sign-out, never opening it.
-    package static let fileName = ".credentials.json"
-
-    /// The owner-only host folder under the micro-VM state root.
-    package static func hostFolder(stateRoot: String) -> String {
-        var root = stateRoot
-        while root.count > 1, root.hasSuffix("/") { root.removeLast() }
-        return "\(root)/claude-login"
-    }
-
-    /// Set on every session of a box booted with the share.
-    package static var environment: [String] { ["\(storageVariable)=\(guestDirectory)"] }
-
-    /// `entries` with rv's value for ``storageVariable`` in place of any other.
-    package static func applied(to entries: [String]) -> [String] {
-        entries.filter { $0.hasPrefix(storageVariable + "=") == false } + environment
     }
 }
 
@@ -651,11 +612,14 @@ package struct BoxAttachRequest: Codable, Equatable, Sendable {
     /// With ``turn`` only: the words of a ``BoxTurnCall`` after its verb
     /// (a span, a turn number, a path). Nil when the verb takes none.
     package var turnWords: [String]?
+    /// Linux: rv's masked copy of the project, sent into the box when this
+    /// run boots it. A Mac shares it with the VM at the project's own path.
+    package var source: String?
 
     package init(
         project: String, image: String, agent: String, command: [String], environment: [String], terminal: Bool,
         terminalEnvironment: [String] = [], relayPorts: [Int], publishPorts: [Int], homeStage: String? = nil,
-        gatewayPort: Int? = nil
+        gatewayPort: Int? = nil, source: String? = nil
     ) {
         self.project = project
         self.image = image
@@ -668,6 +632,7 @@ package struct BoxAttachRequest: Codable, Equatable, Sendable {
         self.publishPorts = publishPorts
         self.homeStage = homeStage
         self.gatewayPort = gatewayPort
+        self.source = source
     }
 }
 

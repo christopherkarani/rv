@@ -17,7 +17,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
-- On Linux, a command or a file path with `//` before a last name of one non-ASCII character (`ls //é`) no longer stops `rvd`. Every command after it was stopped until `rvd` was back.
+- On Linux, `rv undo` no longer crashes after it puts back a file with a one-letter name (`x`) that the agent had written over. The file was back, but rv died before it said so.
 - `eval` nested many times (`eval $(eval $(…))`) is read several times faster: ten levels took rv 14 seconds in a debug build and now take 2 to 3.
 - A lost or damaged policy history no longer leaves you unable to save a rule. `rv rule`, `rv protect` and `rv policy apply` say that the history is the problem and name `rv policy reset-log`, which shows the rules in use now and, with `--save` and your approval, starts the history over from them. The rules stay as they are; earlier revisions can't be restored after that. An intact history, or one save that was cut short, is left alone. `rv policy list` says the same instead of "invalid policy file".
 - On Linux, `rv proposals` lists what your agents asked for, so you can approve or decline it from a terminal. It said "rvd is not reachable" while `rvd` was running, because it asked before it had said hello. `rv proposals`, and a command that files a proposal, now say "not reachable" only when `rvd` can't be reached. If its answer to an approval gets lost, rv no longer says "nothing changed": it says the proposal may be approved and how to check. A mistyped password while declining is called that.
@@ -37,6 +37,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - A database client's heredoc no longer hides the client's own shell escapes. `mysql <<EOF` holding `system rm -rf ~` (also `\!`, `pager`; psql `\!`, `\g |cmd` and backticks; sqlite and duckdb `.shell`, `.system`, `.output |cmd`, short names included; sqlcmd `!!`) is judged as the command it runs. Plain SQL in a heredoc still runs without a stop. Escapes rv cannot read (`.load`, `COPY … PROGRAM`, mongo program runners, an escape with an open quote) stop.
 - A command that lists your secret files stops again when its output is piped on over a line break (`ls ~/.ssh |` with `xargs cat` on the next line), and a shell function called by a quoted name is read before it runs.
 - `rv undo` keeps the landed files it replaces, and box work that did not reach your Mac is never recorded as landed: the receipt says when some edits, or the uncommitted files of a git worktree the agent made, are still in the box.
+- A box whose VM takes longer than about six seconds to start is no longer ended while it starts. rv read an agent that was still starting as one whose window had closed.
 - A box rests only when nothing in it is working, rv never boots a second VM on a box that is still booting, and `rv box close --all` leaves a box another window is starting.
 - Raising the daily `rv usage` line asks you again even when an earlier raise is still in force, and an agent can't close a box, turn `rv review` off or run an upgrade.
 - A box can't land a file that sends git on your Mac to other hooks: `.git/commondir`, a worktree's own config, and hook scripts your config names with `~` or through an included file are held for your yes, as `.git/hooks` already was.
@@ -70,6 +71,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - `rv doctor history` finds every `rvd` hang of the last week and when each one ended. It read only the end of the log, and two hangs could read as one.
 - `rv doctor` shows why the background run that guards new agents could not act.
 - `rv doctor` gives a repair that fits when the judge's cache is exposed: it no longer changes folders that are fine, nor follows a link to someone else's.
+- On Linux, a command or a file path with `//` before a last name of one non-ASCII character (`ls //é`) no longer stops `rvd`. Every command after it was stopped until `rvd` was back.
 - `rv doctor` finds Homebrew's own line (`eval "$(/opt/homebrew/bin/brew shellenv)"`) when another `rv` comes first on your PATH.
 - `rv doctor` says "Removed the stale socket" only when it did.
 - The commit check no longer offers to rewrite a leaked key where the new line would not run: inside another string, a template, an object key or a JSX attribute. In Python it counts only an `import os` at the top level.

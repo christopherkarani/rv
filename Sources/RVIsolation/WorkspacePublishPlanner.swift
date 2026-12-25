@@ -1,6 +1,11 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
+import RVDomain
 
 /// One planned mutation of the saved tree. Steps run in this order:
 /// case-only renames of captured names (shallowest first), new
@@ -295,7 +300,7 @@ enum WorkspacePublishPlanner {
     }
 
     private static func parentRelative(_ relative: String) -> String {
-        (relative as NSString).deletingLastPathComponent
+        relative.folderOfRelativePath
     }
 
     /// Whether a new file's staging name is free: no snapshot name and no
