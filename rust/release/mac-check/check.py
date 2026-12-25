@@ -117,15 +117,16 @@ class Rv:
 
     def end(self, seconds=180):
         """Its status, once it ended. Its one question is answered with no."""
-        asked = False
+        asked, until = False, time.monotonic() + seconds
         while self.process.poll() is None:
             self.read(0.05)
             if not asked and re.search(r"Let (it|them) in\?", self.text()):
                 asked = True
                 self.type(b"n")
-            if self.took() > seconds:
+            if time.monotonic() > until:
                 self.process.kill()
                 self.process.wait()
+                self.ended = self.took()
                 return "it did not end"
         self.ended = self.took()
         while self.read(0.1):
@@ -297,9 +298,8 @@ def first_starts(world):
         return told(start.end() == 0, "first start", start.took()) or print(start.last_lines())
     doctor = Rv(world, "doctor")
     doctor.end()
-    boxes = re.search(r"Boxes +(.*)", doctor.text())
-    told(bool(boxes) and "ready" in boxes[1], "rv doctor: this computer can run a box",
-         doctor.took(), boxes[1].strip() if boxes else "")
+    told(re.search(r"Working: .*\bboxes\b", doctor.text()) is not None,
+         "rv doctor: this computer can run a box", doctor.took())
 
     first = Rv(world, "claude", "--version")
     status = first.end(45 * 60)

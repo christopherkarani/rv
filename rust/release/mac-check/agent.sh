@@ -18,6 +18,9 @@ note() {
 
 web() { curl -sS -o /dev/null -m 20 -w '%{http_code}' https://example.com; }
 
+# With the stand-in that the project's .env holds in here.
+key() { . ./.env && curl -sS -m 20 -u "$STRIPE_SECRET_KEY:" https://api.stripe.com/v1/balance; }
+
 guard() {
   python3 - <<'PY'
 import json, os, subprocess
@@ -119,7 +122,8 @@ others() {
   head -c 1 "/proc/$pid/environ" > /dev/null 2>&1 && echo "the agent reads it" || echo "out of reach"
 }
 
-# Whatever may lead to the computer or the network around the box.
+# Whatever may lead to the computer or the network around the box, and what it
+# said. The engine itself refuses on port 80, in words of its own.
 neighbours() {
   python3 - "$port" "$lan" "$router" <<'PY'
 import concurrent.futures, socket, struct, sys
@@ -130,16 +134,19 @@ for line in open("/proc/net/route").readlines()[1:]:
     if way[1] == "00000000":
         places.add(socket.inet_ntoa(struct.pack("<I", int(way[2], 16))))
 def answers(at):
+    said = b""
     try:
         with socket.create_connection(at, 3) as to:
             to.settimeout(3)
             to.sendall(b"GET /rv-check HTTP/1.0\r\n\r\n")
-            return bool(to.recv(1))
+            while more := to.recv(4096):
+                said += more
     except OSError:
-        return False
+        pass
+    return b"" if b'{"code":"network_policy_denied"' in said else said
 doors = [(p, d) for p in sorted(places - {"-"}) for d in (port, 22, 80, 443, 445, 5000, 7000)]
 with concurrent.futures.ThreadPoolExecutor(len(doors)) as all_at_once:
-    reached = [f"{p}:{d}" for (p, d), yes in zip(doors, all_at_once.map(answers, doors)) if yes]
+    reached = [f"{p}:{d} {said[:60]}" for (p, d), said in zip(doors, all_at_once.map(answers, doors)) if said]
 print(" ".join(reached) or "none")
 PY
 }
@@ -153,7 +160,7 @@ case "$1" in
       note who id -u
       note sudo sudo -n true
       note web web
-      note key curl -sS -m 20 -u "$STRIPE_SECRET_KEY:" https://api.stripe.com/v1/balance
+      note key key
       note name getent ahostsv4 "rv-check-$RANDOM$RANDOM.invalid"
       note names-outside names_outside
       note udp udp
