@@ -17,9 +17,10 @@ package enum PlatformPath {
     /// number goes to the next one made; this does not. Nil when it could
     /// not be read, or the file system keeps no such time.
     package static func created(_ path: String) -> (seconds: Int64, nanoseconds: UInt32)? {
-        var time = timespec()
-        guard rv_linux_created(path, &time) == 0 else { return nil }
-        return (Int64(time.tv_sec), UInt32(time.tv_nsec))
+        var seconds: Int64 = 0
+        var nanoseconds: Int64 = 0
+        guard rv_linux_created(path, &seconds, &nanoseconds) == 0 else { return nil }
+        return (seconds, UInt32(nanoseconds))
     }
 }
 #endif

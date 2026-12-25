@@ -20,7 +20,7 @@ final class SessionWatchWaiter {
     /// The shortest pass.
     static let floor: Double = 0.01
 
-    private let events = OwnedDescriptor(epoll_create1(Int32(EPOLL_CLOEXEC)))
+    private let events = OwnedDescriptor(rv_linux_watch_open())
     /// `events` on loan; below 0 when it could not be made.
     private let queue: Int32
     private var watched: Set<pid_t> = []
@@ -58,14 +58,11 @@ final class SessionWatchWaiter {
     /// Stops waking on `fd` (before it is closed or handed on).
     func forgetRead(_ fd: Int32) {
         guard readers.remove(fd) != nil else { return }
-        _ = epoll_ctl(queue, EPOLL_CTL_DEL, fd, nil)
+        _ = rv_linux_watch_drop(queue, fd)
     }
 
     private func add(_ descriptor: Int32) {
-        var event = epoll_event()
-        event.events = EPOLLIN.rawValue | EPOLLET.rawValue
-        event.data.fd = descriptor
-        _ = epoll_ctl(queue, EPOLL_CTL_ADD, descriptor, &event)
+        _ = rv_linux_watch_add(queue, descriptor)
     }
 
     /// Sleeps until an event or `limit` seconds (``cap`` at most), but
@@ -76,10 +73,11 @@ final class SessionWatchWaiter {
         let bound = max(0, min(limit, Self.cap))
         var woken = false
         if queue >= 0 {
-            var events = [epoll_event](repeating: epoll_event(), count: 16)
-            let count = Int(epoll_wait(queue, &events, Int32(events.count), Int32((bound * 1000).rounded(.up))))
+            var changed = [Int32](repeating: -1, count: 16)
+            let count = Int(rv_linux_watch_wait(
+                queue, &changed, Int32(changed.count), Int32((bound * 1000).rounded(.up))))
             woken = count > 0
-            if count > 0, events.prefix(count).contains(where: { readers.contains($0.data.fd) == false }) {
+            if count > 0, changed.prefix(count).contains(where: { readers.contains($0) == false }) {
                 processEvent = true
             }
         } else {
