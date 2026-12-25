@@ -99,5 +99,9 @@ strip = "symbols"
 # Unwinding is kept on purpose: the hook turns a panic into a stop card.
 panic = "unwind"
 
+# macOS does not load a macro's library after `strip` was at it.
+[profile.release.build-override]
+strip = "none"
+
 [profile.dev.package."*"]
 opt-level = 1

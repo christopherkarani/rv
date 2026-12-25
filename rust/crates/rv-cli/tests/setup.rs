@@ -134,6 +134,45 @@ fn doctor_finds_what_is_wrong() {
     assert!(text.contains("✓ Cursor") && text.contains("✓ Pi"), "{text}");
 }
 
+/// Agents, and nobody typed `rv setup` yet. A project can still have rv in its
+/// own settings.
+#[test]
+fn doctor_before_setup() {
+    let rv = Installed::with(&[".claude", ".cursor", ".pi"]);
+    let (code, text) = rv.rv(&["doctor"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("✕ One thing doesn't work"), "{text}");
+    assert!(text.contains("rv guards no agent yet\n    Run rv2 setup"), "{text}");
+
+    // The hook that setup writes, in a project's settings alone.
+    rv.rv(&["setup"]);
+    let hook = fs::read_to_string(rv.at(".claude/settings.json")).unwrap();
+    for file in [".claude/settings.json", ".cursor/hooks.json", ".pi/agent/extensions/rv.js"] {
+        fs::remove_file(rv.at(file)).unwrap();
+    }
+    let within = rv.at("app/src");
+    fs::create_dir_all(&within).unwrap();
+    fs::create_dir_all(rv.at("app/.claude")).unwrap();
+    let asks = |word: &[&str]| {
+        said(&rv.command(&rv.at(".rv2/bin/rv")).args(word).current_dir(&within).output().unwrap())
+    };
+    for file in ["settings.json", "settings.local.json"] {
+        let file = rv.at("app/.claude").join(file);
+        fs::write(&file, &hook).unwrap();
+        let (code, text) = asks(&["doctor"]);
+        assert_eq!(code, Some(0), "{text}");
+        assert!(text.contains("Working: Claude in this folder (answers in "), "{text}");
+        assert!(text.contains("rv guards only this folder\n    Run rv2 setup"), "{text}");
+        let (_, text) = asks(&[]);
+        assert!(text.contains("Claude in this folder only  not Cursor and Pi"), "{text}");
+        fs::remove_file(file).unwrap();
+    }
+    fs::write(rv.at("app/.claude/settings.json"), hook.replace("onFailure", "on")).unwrap();
+    let (code, text) = asks(&["doctor"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("Claude is not guarded in this folder\n    Its hook in this"), "{text}");
+}
+
 #[test]
 fn protect_turns_packs_on_and_only_a_person_turns_them_off() {
     let rv = Installed::with(&[]);

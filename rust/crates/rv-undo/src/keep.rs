@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{DirBuilder, File, Metadata};
 use std::io::{self, BufWriter, Write as _};
-use std::os::fd::{AsFd as _, OwnedFd};
+use std::os::fd::{AsFd as _, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt as _, FileTypeExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -27,6 +27,13 @@ const LEAVE_FREE: u64 = 1024 * 1024 * 1024;
 const REBUILT_ENTRIES: usize = 12_500;
 const REBUILT_BYTES: u64 = 128 * 1024 * 1024;
 
+/// How many files are copied at once. More gain nothing on a Mac.
+const AT_ONCE: usize = 4;
+/// How many files wait until they are copied at once, and how many are not
+/// worth it.
+const BATCH: usize = 1024;
+const FEW: usize = 32;
+
 /// What the command does to a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fate {
@@ -40,6 +47,31 @@ struct Later {
     at: PathBuf,
     path: PathBuf,
     meta: Metadata,
+}
+
+/// A file whose copying waits for others like it.
+struct Waiting {
+    of: usize,
+    at: PathBuf,
+    path: PathBuf,
+    meta: Metadata,
+    /// Whether its disk makes clones.
+    clones: bool,
+}
+
+/// What became of a [`Waiting`] file.
+enum Copied {
+    Yes {
+        looks: Looks,
+        /// Its size on the disk.
+        taken: u64,
+        /// It was written to meanwhile.
+        changed: bool,
+    },
+    /// Nothing was made. Copying it by itself will say why.
+    No,
+    /// There was no time left.
+    Late,
 }
 
 /// One copy while it is made.
@@ -73,6 +105,8 @@ pub(crate) struct Keeping {
     /// rv's own folders, which are never copied.
     own: Vec<(u64, u64)>,
     later: Vec<Later>,
+    /// Plain files of a folder, on their way to be copied several at once.
+    batch: Vec<Waiting>,
     /// What the command gives another name, and whether that took the place of
     /// anything.
     moved: Vec<PathBuf>,
@@ -115,6 +149,7 @@ impl Keeping {
             clones: HashMap::new(),
             own: own.into_iter().filter_map(number).collect(),
             later: Vec::new(),
+            batch: Vec::new(),
             moved: Vec::new(),
             moved_onto: false,
             stays: HashSet::new(),
@@ -503,7 +538,13 @@ impl Keeping {
         clones || bytes <= REBUILT_BYTES.max(self.budget.bytes / 8).min(self.bytes_left)
     }
 
+    /// Keeps a folder and all it holds.
     fn folder(&mut self, of: usize, at: PathBuf, path: PathBuf, meta: Metadata) -> Result<()> {
+        let walked = self.walk(of, at, path, meta);
+        self.copy_batch().and(walked)
+    }
+
+    fn walk(&mut self, of: usize, at: PathBuf, path: PathBuf, meta: Metadata) -> Result<()> {
         let mut waiting = vec![(at, path, meta)];
         while let Some((at, path, meta)) = waiting.pop() {
             if self.own.contains(&(meta.dev(), meta.ino()))
@@ -538,7 +579,12 @@ impl Keeping {
                 }
                 let at = at.join(name);
                 if !meta.is_dir() {
-                    if !self.one(of, at, &path, &meta)? {
+                    let goes_on = if self.is_everyday(&meta) {
+                        self.beside_others(of, at, path, meta)?
+                    } else {
+                        self.one(of, at, &path, &meta)?
+                    };
+                    if !goes_on {
                         return Ok(());
                     }
                 } else if find::is_rebuilt(&path) {
@@ -560,7 +606,8 @@ impl Keeping {
         let why = if self.limits.names == 0 { Why::TooMany } else { Why::TooSlow };
         let why = *self.over.get_or_insert(why);
         if let Some(file) = self.files.get(of) {
-            self.missing.add_rest(&file.was_at, why, file.entries > 0);
+            let partly = file.entries > 0 || self.batch.iter().any(|one| one.of == of);
+            self.missing.add_rest(&file.was_at, why, partly);
         }
         false
     }
@@ -569,6 +616,85 @@ impl Keeping {
         if let Some(file) = self.files.get_mut(of) {
             file.entries += 1;
         }
+    }
+
+    /// Whether a file can be copied beside others: it has one name, and is not
+    /// large or on a disk that makes clones.
+    fn is_everyday(&self, meta: &Metadata) -> bool {
+        // What a disk can do shows with the first of its files.
+        let (clones, failed) = self.clones.get(&meta.dev()).copied().unwrap_or_default();
+        let is_small = meta.len() <= files::SMALL && files::taken(meta) <= self.bytes_left;
+        meta.is_file()
+            && meta.nlink() == 1
+            && meta.len() > 0
+            && (clones || (failed > 1 && is_small))
+    }
+
+    /// Puts an everyday file into the batch, and copies the batch when it is
+    /// full. `false` when nothing more can be kept.
+    fn beside_others(
+        &mut self,
+        of: usize,
+        at: PathBuf,
+        path: PathBuf,
+        meta: Metadata,
+    ) -> Result<bool> {
+        if !self.goes_on(of) {
+            return Ok(false);
+        }
+        let clones = self.clones.get(&meta.dev()).is_some_and(|(works, _)| *works);
+        if !clones {
+            self.bytes_left -= files::taken(&meta);
+        }
+        self.batch.push(Waiting { of, at, path, meta, clones });
+        if self.batch.len() == BATCH {
+            self.copy_batch()?;
+        }
+        Ok(self.over.is_none())
+    }
+
+    /// Copies the files of the batch, several at once.
+    fn copy_batch(&mut self) -> Result<()> {
+        let batch = std::mem::take(&mut self.batch);
+        if batch.is_empty() {
+            return Ok(());
+        }
+        self.open_folder()?;
+        let first = self.numbered + 1;
+        self.numbered += u32::try_from(batch.len()).unwrap_or(u32::MAX - self.numbered);
+        let done = match &self.open {
+            Some((_, folder)) => copy_all(&batch, first, folder.as_fd(), self.limits.deadline),
+            None => Vec::new(),
+        };
+        let mut done = done.into_iter();
+        for (number, one) in (first..).zip(batch) {
+            let Waiting { of, at, path, meta, clones } = one;
+            match done.next().unwrap_or(Copied::No) {
+                Copied::Yes { looks, taken, changed } => {
+                    self.bytes += taken;
+                    if changed {
+                        self.missing.add(&path, Why::ChangedMeanwhile, 0);
+                    }
+                    let is = Is::File { looks, kept: Some(number), inode: None };
+                    self.write(&Item { of, at, is })?;
+                    self.count(of);
+                    continue;
+                }
+                Copied::Late => _ = self.over.get_or_insert(Why::TooSlow),
+                Copied::No => {}
+            }
+            if !clones {
+                self.bytes_left += files::taken(&meta);
+            }
+            if let Some(why @ (Why::TooSlow | Why::DiskFull)) = self.over {
+                if let Some(file) = self.files.get(of) {
+                    self.missing.add_rest(&file.was_at, why, file.entries > 0);
+                }
+            } else {
+                self.file(of, at, &path, &meta)?;
+            }
+        }
+        Ok(())
     }
 
     /// Copies one file or link. `false` when nothing more can be kept.
@@ -588,6 +714,10 @@ impl Keeping {
             self.missing.add(path, Why::NotAFile, 0);
             return Ok(true);
         }
+        self.file(of, at, path, meta)
+    }
+
+    fn file(&mut self, of: usize, at: PathBuf, path: &Path, meta: &Metadata) -> Result<bool> {
         let number = (meta.dev(), meta.ino());
         let kept = match self.several_names.get(&number) {
             Some(kept) => *kept,
@@ -667,7 +797,7 @@ impl Keeping {
             return false;
         }
         let Some((_, folder)) = &self.open else { return false };
-        let cloned = files::clone(from, folder.as_fd(), name).is_ok();
+        let cloned = files::clone_inside(from, meta, folder.as_fd(), name).is_ok();
         let state = if cloned { (true, 0) } else { (works, failed.saturating_add(1)) };
         self.clones.insert(meta.dev(), state);
         cloned
@@ -724,6 +854,71 @@ impl Keeping {
     pub(crate) fn aside(&mut self, path: &Path) -> Result<Option<u32>> {
         let Ok(meta) = path.metadata() else { return Ok(None) };
         Ok(self.copy(path, &meta)?.unwrap_or(None))
+    }
+}
+
+/// Copies files into `folder` under the numbers from `first` on, and says for
+/// each what became of it, in their order.
+fn copy_all(
+    batch: &[Waiting],
+    first: u32,
+    folder: BorrowedFd<'_>,
+    deadline: Instant,
+) -> Vec<Copied> {
+    let part = |(first, part): (u32, &[Waiting])| -> Vec<Copied> {
+        (first..).zip(part).map(|(number, one)| copy_one(one, number, folder, deadline)).collect()
+    };
+    if batch.len() < FEW {
+        return part((first, batch));
+    }
+    let size = batch.len().div_ceil(AT_ONCE);
+    let numbers = (first..).step_by(size);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = numbers
+            .zip(batch.chunks(size))
+            .map(|(first, files)| {
+                let worker =
+                    std::thread::Builder::new().spawn_scoped(scope, move || part((first, files)));
+                (worker, first, files)
+            })
+            .collect();
+        let hands = workers.into_iter().flat_map(|(worker, first, files)| match worker {
+            Ok(worker) => {
+                worker.join().unwrap_or_else(|_| files.iter().map(|_| Copied::No).collect())
+            }
+            // No thread to be had.
+            Err(_) => part((first, files)),
+        });
+        hands.collect()
+    })
+}
+
+fn copy_one(one: &Waiting, number: u32, folder: BorrowedFd<'_>, deadline: Instant) -> Copied {
+    if Instant::now() > deadline {
+        return Copied::Late;
+    }
+    let Ok(from) = files::open(&one.path) else { return Copied::No };
+    let Ok(meta) = from.metadata() else { return Copied::No };
+    let is_as_listed = meta.is_file() && meta.ino() == one.meta.ino() && meta.len() > 0;
+    if !is_as_listed || (!one.clones && meta.len() > one.meta.len()) {
+        return Copied::No;
+    }
+    let name = OsString::from(number.to_string());
+    if one.clones {
+        if files::clone_inside(&from, &meta, folder, &name).is_err() {
+            return Copied::No;
+        }
+    } else {
+        let Ok(made) = files::create(folder, &name) else { return Copied::No };
+        if files::copy(&from, &meta, &made, deadline).is_err() {
+            let _ = rustix::fs::unlinkat(folder, &name, AtFlags::empty());
+            return Copied::No;
+        }
+    }
+    Copied::Yes {
+        looks: Looks::of(&one.path, &one.meta),
+        taken: files::taken(&meta),
+        changed: !from.metadata().is_ok_and(|after| is_unchanged(&after, &meta)),
     }
 }
 

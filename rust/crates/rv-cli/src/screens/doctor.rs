@@ -56,8 +56,13 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     let mut found = Found::default();
     let stage = Stage::new();
     let mut any = false;
-    for host in Host::ALL {
-        any |= check(host, paths, &stage, &mut found);
+    if is_not_set_up(paths) {
+        any = true;
+        not_set_up(paths, &stage, &mut found);
+    } else {
+        for host in Host::ALL {
+            any |= check(host, paths, &stage, &mut found);
+        }
     }
     if !any {
         found.look(
@@ -122,6 +127,41 @@ fn report(found: &Found) -> ExitCode {
         look::next("Check again", "rv doctor");
     }
     if failed.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// Whether there are agents, and rv was never set up for any of them.
+fn is_not_set_up(paths: &Paths) -> bool {
+    let all = Host::ALL.map(|host| wiring::check(host, paths));
+    let is_open = |one: &Result<Wired>| matches!(one, Ok(Wired::No));
+    all.iter().any(is_open)
+        && all.iter().all(|one| is_open(one) || matches!(one, Ok(Wired::NoAgent)))
+}
+
+/// One thing to say instead of one for each agent. A project may still guard
+/// Claude by itself.
+fn not_set_up(paths: &Paths, stage: &Stage, found: &mut Found) {
+    let here = std::env::current_dir().unwrap_or_default();
+    let name = agent(Host::Claude);
+    let step = stage.step("", &format!("Asking {name}'s hook"));
+    let proved = match wiring::check_project(&here, paths) {
+        Ok(Wired::Yes) => wiring::prove(Host::Claude, paths).map(Some),
+        Ok(Wired::Broken(why)) => Err(why),
+        Ok(_) => Ok(None),
+        Err(error) => Err(look::plainly(&error, paths.home())),
+    };
+    step.shown();
+    let then = format!("Run {COMMAND_NAME} setup to guard every agent, in every folder");
+    match proved {
+        Ok(Some(took)) => {
+            found.works(format!("{name} in this folder (answers in {took:.0?})"));
+            found.look("rv guards only this folder", &then);
+        }
+        Ok(None) => found.failed("rv guards no agent yet", &then),
+        Err(why) => {
+            found.failed(format!("{name} is not guarded in this folder"), &why);
+            found.look("rv guards no agent outside it", &then);
+        }
+    }
 }
 
 /// One agent. `false` when it is not on this computer.
