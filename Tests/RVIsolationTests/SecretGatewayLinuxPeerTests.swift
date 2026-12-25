@@ -324,6 +324,18 @@ struct SecretGatewayLinuxPeerTests {
             == .mismatch)
     }
 
+    @Test func aConnectionTheRuntimeDoesNotHoldIsAnOutsider() throws {
+        let scratch = try Scratch()
+        let connection = try Connection()
+        let leader = try Leader(#"/bin/sleep 300 & read -r _ < "$1""#, arguments: [try scratch.fifo("hold")])
+        let group = try #require(ProcessGroupRecovery.capture(pid: leader.pid))
+        _ = try children(of: leader.pid)
+        #expect(GatewayPeerScan.verdict(connection.peer, group: group, in: ProcFSProcessTable()) == .outsider)
+        var stale = group
+        stale.startMicroseconds += 1
+        #expect(GatewayPeerScan.verdict(connection.peer, group: stale, in: ProcFSProcessTable()) == .unverifiable)
+    }
+
     /// Listed by the scan, then gone before its descriptors were read: it
     /// could have been the holder. A fresh scan no longer lists it.
     @Test func aChildThatExitsMidScanIsUnverifiableNotOutsider() throws {
