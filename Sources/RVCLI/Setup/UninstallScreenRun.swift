@@ -83,18 +83,31 @@ extension SetupRun {
         }
         let homing = parked.filter { $0.kind != .unknown }
         if homing.isEmpty == false {
+            #if os(macOS)
             screen.parkedStarting(homing.count)
+            #else
+            screen.boxesStarting(homing.count)
+            #endif
             for folder in homing {
                 if let why = bringHome(folder, home: env.home, configDirectory: config) {
+                    #if os(macOS)
                     screen.parkedStuck(folder.folder, why: why, home: home)
+                    #else
+                    screen.boxStuck(folder.folder, why: why, home: home)
+                    #endif
                     return SetupOutcome(stdout: shown(), exitCode: ExitStatus.stopped.rawValue, emitted: streams)
                 }
             }
+            #if os(macOS)
             screen.parkedHome(homing.map { folder in
                 if case .saved(let original) = folder.kind { return original }
                 return folder.folder
             }, home: home)
+            #else
+            screen.boxesClosed(homing.map(\.folder), home: home)
+            #endif
         }
+        screen.boxWorkLeft(ProjectCopiesLeft.find(configurationDirectory: config), home: home)
         screen.parkedUnknown(parked.filter { $0.kind == .unknown }.map(\.folder), home: home)
 
         // 2. MCP servers `rv mcp add` adopted go back to their apps, so no
@@ -309,7 +322,8 @@ extension SetupRun {
             return nil
         }
 #else
-        return nil
+        guard folder.kind == .box else { return nil }
+        return UninstallBoxes.settle(folder.folder)
 #endif
     }
 

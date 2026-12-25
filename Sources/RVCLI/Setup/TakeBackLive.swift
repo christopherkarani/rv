@@ -94,7 +94,8 @@ struct UninstallParked: Equatable, Sendable {
         }
         return found
 #else
-        []
+        // A Linux box moves no folder, so there are only the boxes.
+        WorkspaceHosts.unclosedWorkspaces().map { UninstallParked(folder: $0.project, kind: .box) }
 #endif
     }
 }

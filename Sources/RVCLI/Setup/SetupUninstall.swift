@@ -206,6 +206,7 @@ extension SetupRun {
         phases.pathLinesStarting()
         let pathLines = InstallerPathLine.remove(home: env.home.rawValue, environment: env.shellEnvironment, files: files)
         phases.pathLinesEnded(removed: pathLines.removed, kept: pathLines.kept, home: home)
+        var keptWork: [ProjectCopyLeft] = []
         if purge {
             if configRefusal == nil {
                 // secrets.json stays while it names a value still stored.
@@ -214,6 +215,9 @@ extension SetupRun {
                 if storedOAuthServers.isEmpty == false {
                     keep.insert(MCPOAuthTokenStore.directoryName)
                 }
+                // Work a box did, and only there. Nobody has seen it.
+                keptWork = ProjectCopiesLeft.find(configurationDirectory: configDir)
+                if keptWork.isEmpty == false { keep.insert(CageImagePlan.folderName) }
                 purgeConfigDirectory(layout.configDirectory, keeping: keep, files: files)
             }
             for directory in dataDirectories where directory.refusal == nil {
@@ -253,6 +257,7 @@ extension SetupRun {
             secretDeletesAttempted: deletesSecrets,
             secretsUnreadable: secretsUnreadable,
             refusedPaths: refusedPaths,
+            keptWork: keptWork,
             custodianSystemPaths: env.custodianSystemPaths.filter { ownedPathPresent($0, files: files) },
             purged: purge
         )
