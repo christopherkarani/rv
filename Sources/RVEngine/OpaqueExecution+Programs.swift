@@ -10,36 +10,22 @@ extension OpaqueExecution {
 
     /// `awk` whose program runs a command: it can build that command from
     /// any text it reads or concatenates, so it is floored whatever feeds
-    /// it. A dynamic program is floored too, and so is a program file that
-    /// is dynamic, stdin or a descriptor (`-f -`, `-f /dev/fd/3`).
+    /// it. A dynamic program is floored too, and so is a program file or
+    /// library that is dynamic, stdin or a descriptor (`-f -`, `-f
+    /// /dev/fd/3`), and an option rv does not know.
     static func awkRunsOpaque(_ rawArguments: [ShellPipeline.Token]) -> Bool {
         let arguments = droppingRedirects(rawArguments)
-        var programFiles: [ShellPipeline.Token] = []
-        var index = 0
-        while index < arguments.count {
-            let token = arguments[index]
-            let text = token.lexeme
-            if text == "--" { index += 1; break }
-            // Quoting is the shell's: awk sees `-F'|'` as `-F|` all the same.
-            guard text.hasPrefix("-"), text.count > 1 else { break }
-            if let file = programFileOption(text, next: arguments.dropFirst(index + 1).first) {
-                if let value = file.value { programFiles.append(value) }
-                index += file.consumed
-                continue
-            }
-            index += awkValueOptions.contains(text) ? 2 : 1
+        let sources = awkSources(["awk"] + arguments.map(\.lexeme))
+        if sources.hasUnknownOption { return true }
+        if (sources.files + sources.libraries).contains(where: { isDynamic(arguments[$0.word - 1]) || readsStdin($0.text) }) {
+            return true
         }
-        if programFiles.isEmpty == false {
-            return programFiles.contains { isDynamic($0) || readsStdin($0.lexeme) }
+        return sources.programs.contains { program in
+            let token = arguments[program.word - 1]
+            return token.wasAnsiC || carriesSubstitution(program.text)
+                || (token.wasQuoted == false && program.text.contains("$")) || awkRunsCommand(program.text)
         }
-        guard index < arguments.count else { return false }
-        let program = arguments[index]
-        if program.wasAnsiC || carriesSubstitution(program.lexeme) { return true }
-        if program.wasQuoted == false, program.lexeme.contains("$") { return true }
-        return awkRunsCommand(program.lexeme)
     }
-
-    private static let awkValueOptions: Set<String> = ["-F", "-v", "-W", "--field-separator", "--assign"]
 
     /// A program-file option (`-f F`, `-fF`, `--file F`, `--file=F`): its
     /// value (nil when missing) and how many words it takes.
@@ -282,29 +268,32 @@ extension OpaqueExecution {
     static func sshRunsOpaque(_ rawArguments: [ShellPipeline.Token], depth: Int, inherited: @escaping () -> Feed, state: inout ScanState) -> Bool {
         let arguments = droppingRedirects(rawArguments)
         var index = 0
-        while index < arguments.count {
-            let token = arguments[index]
-            let text = token.lexeme
-            if text == "--" { index += 1; break }
-            guard text.hasPrefix("-"), text.count > 1, token.wasQuoted == false else { break }
-            if text == "-o" || text.hasPrefix("-o") {
-                let value = text == "-o" ? arguments.dropFirst(index + 1).first : ShellPipeline.Token(lexeme: String(text.dropFirst(2)), wasQuoted: true)
-                if let value, sshOptionRunsOpaque(value, depth: depth, state: &state) { return true }
-                index += text == "-o" ? 2 : 1
-                continue
+        var sawHost = false
+        // ssh reads options after the host too (`ssh host -v CMD`).
+        while true {
+            while index < arguments.count {
+                let token = arguments[index]
+                let text = token.lexeme
+                guard text.hasPrefix("-"), text.count > 1, text != "--" else { break }
+                index += 1
+                if text.hasPrefix("--") { continue }
+                guard let option = sshOptionWord(text) else { return true }
+                let value = option.takesNext
+                    ? arguments.dropFirst(index).first
+                    : option.attached.map { ShellPipeline.Token(lexeme: $0, wasQuoted: true, wasAnsiC: token.wasAnsiC) }
+                if option.takesNext { index += 1 }
+                if option.letter == "o", let value, sshOptionRunsOpaque(value, depth: depth, state: &state) { return true }
             }
-            index += sshValueOptions.contains(text) ? 2 : 1
+            if index < arguments.count, arguments[index].lexeme == "--" { index += 1 }
+            if sawHost { break }
+            index += 1
+            sawHost = true
         }
-        let remote = arguments.dropFirst(index + 1)
+        let remote = arguments.dropFirst(index)
         guard remote.isEmpty == false else { return false }
         if remote.contains(where: { isDynamic($0) || $0.wasAnsiC }) { return true }
         return scan(remote.map(\.lexeme).joined(separator: " "), depth: depth + 1, inherited: inherited, state: &state)
     }
-
-    private static let sshValueOptions: Set<String> = [
-        "-b", "-B", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-P", "-p",
-        "-Q", "-R", "-S", "-W", "-w",
-    ]
 
     private static let sshCommandOptions: Set<String> = [
         "proxycommand", "localcommand", "knownhostscommand", "remotecommand",

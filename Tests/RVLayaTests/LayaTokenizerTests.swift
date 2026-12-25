@@ -78,6 +78,7 @@ struct LayaTokenizerTests {
     }
 }
 
+#if canImport(CoreML)
 @Suite(
     "Laya judge (CoreML, bundle-gated)",
     .enabled(if: layaBundleURL() != nil)
@@ -86,13 +87,27 @@ struct LayaJudgeTests {
     @Test("probabilities match the Python/CoreML oracle within drift")
     func oracleParity() throws {
         let bundle = try #require(LayaTokenizerTests.bundle)
-        #if canImport(CoreML)
         let judge = try LayaCoreMLJudge(bundleDir: bundle)
         // Oracle (laya-coreml Python, multilingual bundle): ls -la ->
         // allow 0.1075, review 0.0156, block 0.8769. Gate: <= 0.02 drift.
         let verdict = try judge.judge("ls -la")
         #expect(abs((verdict.probabilities[.block] ?? 0) - 0.8769) <= 0.02)
         #expect(abs((verdict.probabilities[.allow] ?? 0) - 0.1075) <= 0.02)
-        #endif
+    }
+}
+#endif
+
+@Suite("Laya sequence scrub")
+struct LayaSequenceScrubTests {
+    @Test("no mask token is left, whatever follows it", arguments: [
+        ("echo <mask>", "echo  "),
+        ("echo <mask>\u{301}", "echo  \u{301}"),
+        ("<mask><mask>\u{200D}x", "  \u{200D}x"),
+        ("<ma<mask>sk>", "<ma sk>"),
+        ("echo <mas k> é", "echo <mas k> é"),
+    ])
+    func scrubsBytes(text: String, expected: String) {
+        let scrubbed = LayaSequence.unmasked(text, token: "<mask>")
+        #expect(Array(scrubbed.utf8) == Array(expected.utf8))
     }
 }

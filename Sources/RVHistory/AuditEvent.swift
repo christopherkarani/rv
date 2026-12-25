@@ -58,6 +58,9 @@ public enum AuditEventKind: RawRepresentable, Sendable, Hashable, Codable {
         case configChanged = "config.changed"
         /// An owner-authentication attempt (`OwnerPresence`), passed or not.
         case ownerAction = "owner.action"
+        /// One step of a launch or action approval (asked, shown, answered,
+        /// spent). `detail` has ids, digests and the outcome.
+        case approvalStep = "approval.step"
         /// Rows that should be in the chain and are not: `detail.lost` audit
         /// rows the hook-local evaluator could not write or spool.
         case auditGap = "audit.gap"
@@ -111,6 +114,7 @@ public enum AuditEventKind: RawRepresentable, Sendable, Hashable, Codable {
     public static let policyManaged: AuditEventKind = .fixed(.policyManaged)
     public static let configChanged: AuditEventKind = .fixed(.configChanged)
     public static let ownerAction: AuditEventKind = .fixed(.ownerAction)
+    public static let approvalStep: AuditEventKind = .fixed(.approvalStep)
     public static let auditGap: AuditEventKind = .fixed(.auditGap)
 
     public static func == (lhs: AuditEventKind, rhs: AuditEventKind) -> Bool {

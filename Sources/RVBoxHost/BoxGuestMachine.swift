@@ -46,6 +46,17 @@ package struct BoxGuestCommand: Sendable {
     }
 }
 
+/// A relay lane a session took, and the guest relay listening for it.
+package struct BoxOpenLane: Sendable {
+    package let lease: BoxLaneTargets.Lease
+    package let relay: any BoxGuestProcess
+
+    package init(lease: BoxLaneTargets.Lease, relay: any BoxGuestProcess) {
+        self.lease = lease
+        self.relay = relay
+    }
+}
+
 /// One booted box VM, whatever runs it: Virtualization.framework on macOS,
 /// Firecracker on Linux. The holder and everything it does in the guest
 /// (seats, exports, turns) are written on this, once.
@@ -65,8 +76,8 @@ package protocol BoxGuestMachine: AnyObject, Sendable {
     /// lanes open or shut together.
     func setRelays(openPorts ports: Set<Int>, lanesOpen: Bool)
     /// Nil, with the lane closed, when its guest relay did not come up.
-    func openLane(_ lane: Int, ports: [Int]) async -> (any BoxGuestProcess)?
-    func closeLane(_ lane: Int, relay: (any BoxGuestProcess)?) async
+    func openLane(_ lane: Int, ports: [Int]) async -> BoxOpenLane?
+    func closeLane(_ lane: BoxOpenLane) async
     /// Puts launch `token`'s staged files in the guest home. False when
     /// that did not finish.
     func stageHome(token: String, home: String?) async -> Bool

@@ -108,6 +108,21 @@ struct PolicyExemptionsSurfacingTests {
         }
     }
 
+    /// The literals are the repo's own text: they never reach the terminal raw.
+    @Test func controlCharactersAreShownAsText() throws {
+        let raw = "x\u{1B}[2Jclear"
+        let shown = PolicyShowRun.prettyExemptions(
+            SecretExemptionsView(effective: [raw], droppedRepoLiterals: [raw], blessPaths: [raw]))
+        #expect(shown.contains("\u{1B}") == false)
+        #expect(shown.contains("[2Jclear"))
+        try withTempExemptionsContext { home, workspace in
+            try writeRepoPolicy(workspace: workspace, allowPaths: [raw])
+            let notes = PolicyValidateRun.exemptionNotes(.machine(home), workspace: workspace)
+            #expect(notes.count == 1)
+            #expect(notes.joined().contains("\u{1B}") == false)
+        }
+    }
+
     @Test func validateMachine_silentWhenNothingDropped() throws {
         try withTempExemptionsContext { home, workspace in
             try writeMachineExemptions(

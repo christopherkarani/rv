@@ -47,6 +47,21 @@ struct JudgeBundleThresholdsTests {
         }
     }
 
+    @Test("an allow on a command the judge saw only part of says so")
+    func partialAllow() throws {
+        func reason(risk: Double, truncated: Bool) throws -> String? {
+            let data = String(decoding: calibratedVerdict(risk: risk), as: UTF8.self)
+                .replacingOccurrences(of: #""truncated":false"#, with: #""truncated":\#(truncated)"#)
+            let reading = JudgeRuntime.read(.verdict(try decoded(Data(data.utf8))), over: Self.allow, provenance: .unknown)
+            guard case .deny(let deny) = reading.outcome.decision else { return nil }
+            return deny.reason
+        }
+        #expect(try reason(risk: 0.05, truncated: false) == nil)
+        #expect(try reason(risk: 0.05, truncated: true) == JudgeRuntime.truncatedReason)
+        #expect(JudgeRuntime.truncatedReason.hasPrefix("Laya judge: "))
+        #expect(try reason(risk: 0.95, truncated: true)?.contains("risk 0.95") == true)
+    }
+
     @Test("v3 trusted provenance reads at the bundle's thresholds", arguments: trustedProvenance)
     func v3Trusted(provenance: ActionProvenance) throws {
         let bundle = try LayaThresholds(block: 0.9, review: 0.5)

@@ -45,7 +45,7 @@ struct AuditEventKindTests {
 
     @Test func allCasesIsEveryFixedKind() {
         #expect(AuditEventKind.allCases == AuditEventKind.Fixed.allCases.map(AuditEventKind.fixed))
-        #expect(AuditEventKind.allCases.count == 22)
+        #expect(AuditEventKind.allCases.count == 23)
     }
 
     /// The ledger's encoding (`AuditLog.append`): a kind is its raw string.

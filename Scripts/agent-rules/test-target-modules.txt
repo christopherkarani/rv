@@ -1,0 +1,7 @@
+# Test targets with three or more dependencies, and exactly which. Only
+# RVCorpusTests may have that many; these did when the check first saw them.
+# A list may lose a module, never gain one. RVTestLaws is not counted.
+RVCLITests RVCLI RVService RVIsolationCore RVSecrets RVEgress rv-mcp-custodian
+RVFirecrackerTests RVFirecracker RVBoxHost RVMicroVMCore rv-isolation-exec
+RVIsolationTests RVIsolation RVIsolationCore RVSecrets RVEgress rv-isolation-exec rv-pty-claim
+RVMCPTests RVMCP RVIsolation RVSecrets RVEgress rv-mcp-probe rv-mcp-signal-probe rv-isolation-exec

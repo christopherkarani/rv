@@ -39,7 +39,7 @@ struct UndoRoundTripTests {
         Case(command: "shred -u notes.txt", tool: "shred"), Case(command: "shred notes.txt", tool: "shred"),
         Case(command: "python3 -c \"import os; os.truncate('notes.txt', 0)\"", tool: "python3"),
         Case(command: "rsync -a --delete other/ src/", tool: "rsync"),
-        Case(command: "rsync -a other/ src/", tool: "rsync"), Case(command: "unzip -o -q src.zip", tool: "unzip"),
+        Case(command: "rsync -a other/ src/", tool: "rsync"), Case(command: "unzip -o -q src.zip", tool: "zip and unzip"),
         Case(command: "tar --remove-files -cf a.tar src", tool: "gnu-tar"),
     ]
 
@@ -133,6 +133,8 @@ struct UndoRoundTripTests {
     private static func has(_ tool: String) -> Bool {
         let probe = switch tool {
         case "gsed-style": "sed --version | grep -q GNU"
+        // `place` packs src.zip with zip.
+        case "zip and unzip": "command -v zip && command -v unzip"
         case "gnu-tar": "tar --version | grep -q GNU"
         default: "command -v \(tool)"
         }

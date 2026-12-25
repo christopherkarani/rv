@@ -13,63 +13,25 @@ func peelSudo(_ tokens: [ShellPipeline.Token], workingDirectory: WorkingDirector
             index += 1
             break
         }
-        if token.hasPrefix("--") {
-            if let value = attachedOptionValue(token, long: "--chdir") {
-                cwd = resolveWorkingDirectory(value, current: cwd)
-                index += 1
-                continue
-            }
-            if sudoLongArgFlags.contains(token) {
-                guard index + 1 < tokens.count else { return .limited(.sudo) }
-                if token == "--chdir" {
-                    cwd = resolveWorkingDirectory(tokens[index + 1].lexeme, current: cwd)
-                }
-                index += 2
-                continue
-            }
-            if sudoLongFlags.contains(token) {
-                index += 1
-                continue
-            }
+        guard token.hasPrefix("-") else { break }
+        guard let option = launcherOptions("sudo").flatMap({ readOption($0, token) }),
+              index + (option.takesNext ? 1 : 0) < tokens.count
+        else { return .limited(.sudo) }
+        switch option.name {
+        case "D", "chdir":
+            cwd = resolveWorkingDirectory(option.attached ?? tokens[index + 1].lexeme, current: cwd)
+        case "R", "chroot":
+            // It changes what every path means.
             return .limited(.sudo)
+        default:
+            break
         }
-        if token.hasPrefix("-") {
-            if token == "-D" {
-                guard index + 1 < tokens.count else { return .limited(.sudo) }
-                cwd = resolveWorkingDirectory(tokens[index + 1].lexeme, current: cwd)
-                index += 2
-                continue
-            }
-            // A chroot (`-R`) or a cluster ending in a directory changes
-            // what every path means.
-            if shortClusterConsumesValue(token, valueLetters: ["D", "R"]) {
-                return .limited(.sudo)
-            }
-            if shortClusterConsumesValue(token, valueLetters: sudoShortArgLetters) {
-                guard index + 1 < tokens.count else { return .limited(.sudo) }
-                index += 2
-                continue
-            }
-            index += 1
-            continue
-        }
-        break
+        index += option.takesNext ? 2 : 1
     }
     let rest = Array(tokens.dropFirst(index))
     if rest.isEmpty { return .notWrapper }
     return .next(renderCommand(rest), .sudo, cwd)
 }
-
-private let sudoShortArgLetters: Set<Character> = ["u", "g", "h", "p", "C", "U", "T", "r", "t", "c", "a"]
-private let sudoLongArgFlags: Set<String> = [
-    "--user", "--group", "--host", "--prompt", "--close-from", "--chdir",
-    "--other-user", "--command-timeout",
-]
-private let sudoLongFlags: Set<String> = [
-    "--preserve-env", "--login", "--shell", "--non-interactive", "--set-home",
-    "--reset-timestamp", "--askpass", "--background", "--preserve-groups",
-    "--stdin", "--help", "--version",
-]
 
 func peelEnv(_ tokens: [ShellPipeline.Token], workingDirectory: WorkingDirectory?) -> Peel {
     var index = 1
@@ -126,10 +88,12 @@ func peelCommandWrapper(
     return .next(renderCommand(rest), .command, workingDirectory)
 }
 
-private func resolveWorkingDirectory(
+func resolveWorkingDirectory(
     _ apparent: String,
     current: WorkingDirectory?
 ) -> WorkingDirectory? {
+    // Home is not known here: the readers expand it.
+    if apparent.hasPrefix("~") { return WorkingDirectory(validating: apparent) }
     let path = lexicalFilesystemPath(
         apparent,
         workingDirectory: current,
@@ -146,25 +110,10 @@ func peelTimeout(_ tokens: [ShellPipeline.Token], workingDirectory: WorkingDirec
             index += 1
             break
         }
-        if timeoutFlags.contains(token) {
-            index += 1
-            continue
-        }
-        if timeoutArgFlags.contains(token) {
-            guard index + 1 < tokens.count else { return .limited(.timeout) }
-            index += 2
-            continue
-        }
-        if attachedOptionValue(token, long: "--kill-after") != nil
-            || attachedOptionValue(token, long: "--signal") != nil
-        {
-            index += 1
-            continue
-        }
-        if token.hasPrefix("-") {
-            return .limited(.timeout)
-        }
-        break
+        guard token.hasPrefix("-") else { break }
+        guard let values = launcherOptionValues("timeout", token), index + values < tokens.count
+        else { return .limited(.timeout) }
+        index += 1 + values
     }
     guard index < tokens.count else { return .limited(.timeout) }
     guard looksLikeTimeoutDuration(tokens[index].lexeme) else {
@@ -185,31 +134,14 @@ func peelNice(_ tokens: [ShellPipeline.Token], workingDirectory: WorkingDirector
             index += 1
             break
         }
-        if token == "-n" || token == "--adjustment" {
-            guard index + 1 < tokens.count else { return .limited(.nice) }
-            index += 2
-            sawOption = true
-            continue
-        }
-        if attachedOptionValue(token, long: "--adjustment") != nil {
-            index += 1
-            sawOption = true
-            continue
-        }
-        if token.hasPrefix("-n"), token.hasPrefix("--") == false, token != "-n" {
-            index += 1
-            sawOption = true
-            continue
-        }
-        if looksLikeNiceAdjustment(token) {
-            index += 1
-            sawOption = true
-            continue
-        }
+        guard token.hasPrefix("-") || looksLikeNiceAdjustment(token) else { break }
         if token.hasPrefix("-") {
-            return .limited(.nice)
+            guard let values = launcherOptionValues("nice", token), index + values < tokens.count
+            else { return .limited(.nice) }
+            index += values
         }
-        break
+        index += 1
+        sawOption = true
     }
     let rest = Array(tokens.dropFirst(index))
     if rest.isEmpty {
@@ -246,13 +178,6 @@ func peelMise(_ tokens: [ShellPipeline.Token], workingDirectory: WorkingDirector
     return .limited(.mise)
 }
 
-private let timeoutFlags: Set<String> = [
-    "--foreground", "--preserve-status", "--verbose", "-v",
-]
-private let timeoutArgFlags: Set<String> = [
-    "--kill-after", "-k", "--signal", "-s",
-]
-
 private func looksLikeTimeoutDuration(_ token: String) -> Bool {
     guard token.isEmpty == false else { return false }
     var sawDigit = false
@@ -288,24 +213,25 @@ private func looksLikeNiceAdjustment(_ token: String) -> Bool {
 
 func peelSSH(_ tokens: [ShellPipeline.Token], workingDirectory: WorkingDirectory?) -> Peel {
     var index = 1
-    while index < tokens.count {
-        let token = tokens[index].lexeme
-        if token == "--" {
-            index += 1
-            break
+    var sawHost = false
+    // ssh reads options after the host too (`ssh host -v CMD`).
+    while true {
+        while index < tokens.count, tokens[index].lexeme.hasPrefix("-"), tokens[index].lexeme != "-",
+              tokens[index].lexeme != "--"
+        {
+            switch consumeSSHOption(tokens, at: index) {
+            case .unknown, .missingArgument:
+                return .notWrapper
+            case .consumed(let next):
+                index = next
+            }
         }
-        if token.hasPrefix("-") == false || token == "-" {
-            break
-        }
-        switch consumeSSHOption(tokens, at: index) {
-        case .unknown, .missingArgument:
-            return .notWrapper
-        case .consumed(let next):
-            index = next
-        }
+        if index < tokens.count, tokens[index].lexeme == "--" { index += 1 }
+        if sawHost { break }
+        guard index < tokens.count else { return .notWrapper }
+        index += 1
+        sawHost = true
     }
-    guard index < tokens.count else { return .notWrapper }
-    index += 1
     let rest = Array(tokens.dropFirst(index))
     if rest.isEmpty { return .notWrapper }
     for token in rest {
@@ -337,35 +263,39 @@ private func consumeSSHOption(_ tokens: [ShellPipeline.Token], at index: Int) ->
         guard index + 1 < tokens.count else { return .missingArgument }
         return .consumed(index + 2)
     }
-    let body = token.dropFirst()
-    guard body.isEmpty == false else { return .unknown }
-    let characters = Array(body)
-    var offset = 0
-    while offset < characters.count {
-        let flag = characters[offset]
-        if sshArgShort.contains(flag) {
-            if offset + 1 < characters.count {
-                return .consumed(index + 1)
-            }
-            guard index + 1 < tokens.count else { return .missingArgument }
-            return .consumed(index + 2)
-        }
-        if sshFlagShort.contains(flag) {
-            offset += 1
-            continue
-        }
-        return .unknown
-    }
-    return .consumed(index + 1)
+    guard let option = sshOptionWord(token) else { return .unknown }
+    guard option.takesNext else { return .consumed(index + 1) }
+    return index + 1 < tokens.count ? .consumed(index + 2) : .missingArgument
 }
 
-private let sshFlagShort: Set<Character> = [
-    "4", "6", "A", "a", "C", "f", "G", "g", "K", "k", "M", "N", "n",
+/// One short option word of `ssh` (`-vp`, `-p22`): the letter that takes a
+/// value, if one does, and the value when it is in the word itself.
+struct SSHOptionWord {
+    var letter: Character?
+    var attached: String?
+    var takesNext: Bool { letter != nil && attached == nil }
+}
+
+/// Nil when a letter is none ssh has.
+func sshOptionWord(_ word: String) -> SSHOptionWord? {
+    var rest = word.dropFirst()
+    guard word.hasPrefix("-"), rest.isEmpty == false else { return nil }
+    while let letter = rest.popFirst() {
+        if sshValueLetters.contains(letter) {
+            return SSHOptionWord(letter: letter, attached: rest.isEmpty ? nil : String(rest))
+        }
+        guard sshFlagLetters.contains(letter) else { return nil }
+    }
+    return SSHOptionWord()
+}
+
+private let sshFlagLetters: Set<Character> = [
+    "1", "2", "4", "6", "A", "a", "C", "f", "G", "g", "K", "k", "M", "N", "n",
     "q", "s", "T", "t", "V", "v", "X", "x", "Y", "y",
 ]
-private let sshArgShort: Set<Character> = [
-    "b", "c", "D", "E", "e", "F", "I", "i", "J", "L", "l", "m",
-    "O", "o", "p", "Q", "R", "S", "W", "w",
+private let sshValueLetters: Set<Character> = [
+    "B", "b", "c", "D", "E", "e", "F", "I", "i", "J", "L", "l", "m",
+    "O", "o", "P", "p", "Q", "R", "S", "W", "w",
 ]
 private let sshLongArgNames: Set<String> = [
     "b", "c", "D", "E", "e", "F", "I", "i", "J", "L", "l", "m",

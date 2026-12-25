@@ -309,7 +309,10 @@ package enum HookLocalSpool {
     private static func consume(
         _ url: URL, now: Date, rows: inout Int, into drained: inout Drained, append: (AuditEvent) -> Bool
     ) -> Bool {
-        guard let (data, size) = readOwned(url, limit: maxBytes + readSlack, into: &drained) else { return true }
+        // Still there when it could not be opened: nothing may be renamed onto it.
+        guard let (data, size) = readOwned(url, limit: maxBytes + readSlack, into: &drained) else {
+            return lstatSize(url) == nil
+        }
         if size > data.count {
             drained.truncatedBytes += size - data.count
             drained.atLeast = true
@@ -436,7 +439,9 @@ package enum HookLocalSpool {
 
     /// The bytes (at most `limit`) and size of this user's single-link
     /// regular file at `url`; nil when it is absent, or anything else,
-    /// which is then removed unread and counted.
+    /// which is then removed unread and counted. The user's own file that
+    /// cannot be opened just now (rvd is out of file handles) stays for the
+    /// next drain.
     private static func readOwned(_ url: URL, limit: Int, into drained: inout Drained) -> (Data, Int)? {
         var status = stat()
         // unsafe: file syscalls get String paths as C strings that live for the call; `&` passes pointers to
@@ -445,6 +450,7 @@ package enum HookLocalSpool {
         guard unsafe lstat(url.path, &status) == 0 else { return nil }
         let fd = url.path.withCString { unsafe open($0, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) }
         var info = stat()
+        if fd < 0, isOwnedRegular(status) { return nil }
         guard fd >= 0, unsafe fstat(fd, &info) == 0, isOwnedRegular(info) else {
             if fd >= 0 { close(fd) }
             unsafe unlink(url.path)

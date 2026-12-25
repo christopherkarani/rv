@@ -46,13 +46,20 @@ enum BoxMCPToolTrust {
             approval = try await environment.ownerApprovesSigning(reason: reason, sheet: sheet)
         } catch {
             return .failure(CommandFailure(
-                "\(CommandVocabulary.Glyph.stopped.rawValue) not confirmed: \(error.reason); nothing changed"))
+                "\(CommandVocabulary.Glyph.stopped.rawValue) not confirmed: \(error.reason); nothing changed",
+                ownerDeclined: error.declined))
         }
         let updated = allowing(names, in: base.configuration)
-        if case .failure(let error) = updated.write(
-            configDirectory: environment.configDirectory, signing: environment.approvalSigning)
-        {
-            return .failure(CommandFailure(approval.asked.signingFailure(error.message)))
+        let signature: String
+        switch updated.signature(signing: environment.approvalSigning) {
+        case .success(let mac): signature = mac
+        case .failure(let error):
+            return .failure(CommandFailure(
+                approval.asked.signingFailure(error.message),
+                ownerDeclined: approval.asked.declined(error, signing: environment.approvalSigning)))
+        }
+        if case .failure(let error) = updated.write(configDirectory: environment.configDirectory, signature: signature) {
+            return .failure(CommandFailure(error.message))
         }
         guard MCPRun.fileMatches(updated, configDirectory: environment.configDirectory) else {
             return .failure(CommandFailure("mcp.json changed while it was being signed"))

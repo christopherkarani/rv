@@ -56,7 +56,7 @@ extension ShellSyntax.Parser {
             } else if byte == Self.singleQuote, context != .quotedOperand {
                 parts.append(scanSingleQuoted())
             } else if byte == Self.doubleQuote {
-                parts.append(scanDoubleQuoted())
+                parts.append(scanDoubleQuoted(inOperand: context == .operand || context == .quotedOperand))
             } else if byte == Self.dollar, context.expands {
                 parts.append(scanDollar(quoted: false))
             } else if byte == Self.backtick, context.expands {
@@ -128,6 +128,9 @@ extension ShellSyntax.Parser {
             index += 2
             return .lineContinuation
         }
+        if quoteDepth == 0, bytes[index + 1] == Self.doubleQuote || bytes[index + 1] == Self.singleQuote {
+            markRespelled(index, index + 2, as: bytes[index + 1] == Self.doubleQuote ? "'\"'" : "\"'\"")
+        }
         let width = scalarWidth(at: index + 1)
         let character = text(index + 1, index + 1 + width).first ?? "\u{FFFD}"
         index += 1 + width
@@ -149,14 +152,20 @@ extension ShellSyntax.Parser {
         return .singleQuoted(text(open + 1, close))
     }
 
-    mutating func scanDoubleQuoted() -> ShellSyntax.WordPart {
+    /// `inOperand`: in the operand of a `${…}`, not a word of its own.
+    mutating func scanDoubleQuoted(inOperand: Bool = false) -> ShellSyntax.WordPart {
         let open = index
         index += 1
         guard enter() else {
             leave()
             return .doubleQuoted([])
         }
-        defer { leave() }
+        quoteDepth += 1
+        defer {
+            leave()
+            quoteDepth -= 1
+            markDoubleQuoted(open, index, inOperand: inOperand)
+        }
         var parts: [ShellSyntax.WordPart] = []
         while index < end, exhausted == false {
             let byte = bytes[index]
@@ -165,6 +174,7 @@ extension ShellSyntax.Parser {
                 return .doubleQuoted(ShellSyntax.coalesced(parts))
             }
             if byte == Self.backslash {
+                if quoteDepth == 1, peek(index + 1) == Self.doubleQuote { markRespelled(index, index + 2, as: "\"'\"'\"") }
                 parts.append(quotedBackslash(escapable: [Self.dollar, Self.backtick, Self.doubleQuote, Self.backslash]))
             } else if byte == Self.dollar {
                 parts.append(scanDollar(quoted: true))
@@ -251,7 +261,9 @@ extension ShellSyntax.Parser {
                 return .arithmetic(text(second + 1, close), expansions: expansions(from: second + 1, to: close))
             }
             index = after + 1
-            return .commandSubstitution(parseNestedScript(open: open), backtick: false)
+            let script = parseNestedScript(open: open)
+            if quoted == false { markSubstitution(open, index) }
+            return .commandSubstitution(script, backtick: false)
         }
         if byte == Self.openBrace {
             index = after + 1
@@ -293,6 +305,9 @@ extension ShellSyntax.Parser {
             index = close + 1
         }
         let raw = Array(bytes[min(quote + 1, rawEnd)..<rawEnd])
+        if quoteDepth == 0, raw.contains(Self.singleQuote), let decoded = ShellSyntax.decodeANSIC(raw) {
+            markRespelled(open, index, as: ShellSyntax.quoted(decoded).replacingOccurrences(of: "'\\''", with: "'\"'\"'"))
+        }
         return .ansiC(raw: String(decoding: raw, as: UTF8.self), decoded: ShellSyntax.decodeANSIC(raw))
     }
 
@@ -452,6 +467,7 @@ extension ShellSyntax.Parser {
         var sub = child(body, offset: unescaped ? nil : open + 1, clamp: span(open, index))
         let script = sub.parseAll()
         absorb(sub)
+        if quoted == false { markSubstitution(open, index) }
         return .commandSubstitution(script, backtick: true)
     }
 
@@ -463,6 +479,7 @@ extension ShellSyntax.Parser {
         sub.depth = depth
         sub.nodes = nodes
         sub.nextHeredoc = nextHeredoc
+        sub.quoteDepth = quoteDepth
         if spanClamp == nil, let offset {
             sub.spanBase = spanBase + offset
         } else {
@@ -475,6 +492,7 @@ extension ShellSyntax.Parser {
         nodes = sub.nodes
         nextHeredoc = sub.nextHeredoc
         sites += sub.sites
+        quotes.append(sub.quotes)
         ambiguous = ambiguous || sub.ambiguous
         // Ordinals are shared, so bodies a child read slot in unambiguously;
         // the final fill reaches them through the child's parts.
@@ -500,9 +518,14 @@ extension ShellSyntax.Parser {
         // Snapshot without the memo, so the memo is never copied: it only
         // grows, and keeping what nested attempts learned keeps this linear.
         var memo: Set<Int> = []
+        // The quotes found so far are left out the same way, and cut back.
+        var found = ShellSyntax.QuoteMap()
         swap(&memo, &failedBraces)
+        swap(&found, &quotes)
         let saved = self
         swap(&memo, &failedBraces)
+        swap(&found, &quotes)
+        let mark = quotes.counts
         guard enter() else { return nil }
         index += 1
         var alternatives: [[ShellSyntax.WordPart]] = []
@@ -521,8 +544,11 @@ extension ShellSyntax.Parser {
         if exhausted { return nil }
         guard closed, alternatives.count >= 2 else {
             swap(&memo, &failedBraces)
+            swap(&found, &quotes)
             self = saved
             swap(&memo, &failedBraces)
+            swap(&found, &quotes)
+            quotes.cut(to: mark)
             failedBraces.insert(open)
             return nil
         }

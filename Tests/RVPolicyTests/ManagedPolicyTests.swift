@@ -386,4 +386,14 @@ struct ManagedSerialRecordTests {
         #expect(header?.contains("audit.forward.headers.") == true)
         #expect(header?.split(whereSeparator: { $0 == "\n" || $0 == "\u{2028}" }).map(String.init).contains(sentence) == false)
     }
+
+    private static let globs: [(pattern: String, text: String, matches: Bool)] = [
+        ("SELECT *secrets*", "SELECT * FROM secrets", true), ("*DROP*", "*/ DROP TABLE x", true), ("*DROP*", "DROP* TABLE x", true),
+        ("a*b", "a**b", true), ("*", "*", true), ("a?c", "a*c", true), ("ab", "a*", false), ("a*b", "a*c", false), ("*DROP*", "* D*P", false),
+    ]
+
+    @Test(arguments: globs)
+    func aStarInTheTextIsOnlyText(_ pattern: String, _ text: String, _ matches: Bool) {
+        #expect(ManagedPolicy.glob(pattern, text) == matches)
+    }
 }

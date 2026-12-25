@@ -168,6 +168,12 @@ enum BoxDoneRender {
         "\(ink.watched) Kept in the box.\n" + ink.hint("Bring it home later:", command: "rv box done") + "\n"
     }
 
+    /// The box host could not be told to wait for you.
+    static func notHeld(_ ink: Ink = Ink(colorOffPalette)) -> String {
+        "\(ink.watched) rv couldn't save that this box waits for you, so it may still land on its own in a few seconds.\n"
+            + ink.hint("Take it back if it does:", command: "rv undo") + "\n"
+    }
+
     static func notAsked(_ ink: Ink = Ink(colorOffPalette)) -> String {
         "\n" + ink.hint("Bring it home at your terminal:", command: "rv box done") + "\n"
     }

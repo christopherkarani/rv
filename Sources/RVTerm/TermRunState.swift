@@ -226,7 +226,6 @@ extension TermState {
             if let run = shownRun { redo(run) }
         case .keys:
             sheet = .keys
-            openRun = nil
         default:
             break
         }

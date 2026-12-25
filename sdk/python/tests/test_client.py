@@ -154,6 +154,8 @@ def test_connect_protocol_mismatch_and_bad_versions():
 
 def test_connect_enforces_product_floor(monkeypatch):
     monkeypatch.setattr(client_module, "_probe_product", lambda rvd=None: None)
+    monkeypatch.setattr(client_module.shutil, "which", lambda name: None)
+    monkeypatch.delenv("RV_RVD", raising=False)
     client, _ = _client(ACK_OK)
     with pytest.raises(RuntimeNotFound) as info:
         client.connect()
@@ -163,6 +165,19 @@ def test_connect_enforces_product_floor(monkeypatch):
     with pytest.raises(RuntimeTooOld) as info:
         client.connect()
     assert info.value.found == "0.1.4"
+
+
+def test_connect_names_an_rvd_that_reports_no_version(monkeypatch):
+    # A bad path or a failing rvd is not "not found on PATH".
+    monkeypatch.setattr(client_module, "_probe_product", lambda rvd=None: None)
+    monkeypatch.setenv("RV_RVD", "/wrong/path")
+    client, _ = _client(ACK_OK)
+    with pytest.raises(RuntimeNotFound) as info:
+        client.connect()
+    assert "/wrong/path (from RV_RVD) did not report a version" in str(info.value)
+    assert info.value.path == "/wrong/path"
+    assert "PATH" not in str(info.value)
+    assert "/wrong/path --version" in (info.value.remediation or "")
 
 
 def test_call_without_connect_fails():
@@ -386,6 +401,26 @@ def test_watch_approvals_timeout_and_validation():
         next(client.watch_approvals(poll_interval=0))
     with pytest.raises(ValueError):
         next(client.watch_approvals(timeout=-1))
+
+
+def test_watch_approvals_never_sleeps_past_its_deadline(monkeypatch):
+    now = [100.0]
+    naps = []
+
+    def nap(seconds):
+        naps.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(approvals.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(approvals.time, "sleep", nap)
+
+    class _Quiet:
+        def _pending_watch(self, cursor):
+            return models.PendingBatch(generation=cursor, items=())
+
+    with pytest.raises(Timeout):
+        next(approvals.poll_batches(_Quiet(), poll_interval=4.0, timeout=0.5))  # type: ignore[arg-type]
+    assert naps == [0.5]
 
 
 def test_pending_resolve_echoes_item():
@@ -653,6 +688,13 @@ def test_analysis_wrapper_derivation_and_opaque_future_case():
     assert analysis.wrappers == ("bash",)
     assert analysis.innermost_kind == "git"
     assert analysis.raw == wrapped["wrapper"]
+    # A layer of a shape this SDK does not know ends the peeling.
+    for unknown in (1, {"_0": 1}, {"inner": {"git": {}}}):
+        analysis = models.Analysis.from_wire({"wrapper": unknown})
+        assert (analysis.wrappers, analysis.innermost_kind) == ((), "unknown")
+        nested = {"wrapper": {"_0": "env", "inner": {"wrapper": unknown}}}
+        analysis = models.Analysis.from_wire(nested)
+        assert (analysis.wrappers, analysis.innermost_kind) == (("env",), "unknown")
     future = {"network": {"egress": True}}
     analysis = models.Analysis.from_wire(future)
     assert analysis.kind == "network"

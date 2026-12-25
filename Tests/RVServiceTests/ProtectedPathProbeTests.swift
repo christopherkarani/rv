@@ -83,6 +83,31 @@ struct ProtectedPathProbeTests {
         #expect(result.analysis.filesystemAction?.explainCatalogRule == "core.secrets/home-ssh")
     }
 
+    /// A write through a link creates the file the link names, there or not.
+    @Test func linkWhoseTargetIsNotThereYet_resolvesToTheTarget() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rv-link-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = root.appendingPathComponent("home/project")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let home = try #require(HomeDirectory(validating: root.path + "/home"))
+        let cwd = try #require(WorkingDirectory(validating: project.path))
+        func link(_ name: String, to target: String) throws {
+            try FileManager.default.createSymbolicLink(atPath: project.path + "/" + name, withDestinationPath: target)
+        }
+        func resolved(_ name: String) -> String? {
+            SecretPathCandidateResolver.expanded(name, home: home, cwd: cwd)
+        }
+        try link("notes", to: home.rawValue + "/.ssh/authorized_keys")
+        try link("up", to: "../.ssh")
+        try link("twice", to: "notes")
+        try link("loop", to: "loop")
+        for name in ["notes", "twice", "up/authorized_keys"] {
+            #expect(resolved(name) == "~/.ssh/authorized_keys", "\(name)")
+        }
+        #expect(resolved("new.txt") == "~/project/new.txt")
+        #expect(resolved("loop") != nil)
+    }
+
     @Test func readSymlinkToSSH_escalatesFromAllowToSecretDeny() async throws {
         // F-2: reads have no filesystem action for the probe to resolve, so
         // the first pass lets `cat` through; the alias-resolution seam must

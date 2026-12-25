@@ -281,7 +281,7 @@ struct LiveEventsDispatchTests {
             let took = clock.now - started
             timing.elapsed += took
             timing.slowest = max(timing.slowest, took)
-            if reply.stdout.contains("timed out") { timing.timedOut += 1 }
+            if reply.stdout.contains(HookDoor.timeoutReason) { timing.timedOut += 1 }
         }
         return timing
     }

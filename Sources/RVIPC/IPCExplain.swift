@@ -61,12 +61,16 @@ public struct ExplainReply: Sendable, Equatable, Codable {
     public var packID: PackID?
     public var suggestion: String?
     public var stages: [ExplainStage]
+    /// Additive `rv.ipc.v1` field, as `EvaluateReply.wouldBe`: under observe,
+    /// what enforce would have answered, only when it differs from `result`.
+    public var wouldBe: EvaluationResult?
 
     public init(
         result: EvaluationResult,
         normalized: String,
         suggestion: String? = nil,
-        stages: [ExplainStage]
+        stages: [ExplainStage],
+        wouldBe: EvaluationResult? = nil
     ) {
         self.result = result
         self.normalized = normalized
@@ -74,6 +78,7 @@ public struct ExplainReply: Sendable, Equatable, Codable {
         self.packID = result.outcome.explainPackID
         self.suggestion = suggestion
         self.stages = stages
+        self.wouldBe = wouldBe
     }
 
     enum CodingKeys: String, CodingKey {
@@ -83,6 +88,7 @@ public struct ExplainReply: Sendable, Equatable, Codable {
         case packID
         case suggestion
         case stages
+        case wouldBe
     }
 
     public init(from decoder: Decoder) throws {
@@ -91,6 +97,7 @@ public struct ExplainReply: Sendable, Equatable, Codable {
         normalized = try container.decode(String.self, forKey: .normalized)
         suggestion = try container.decodeIfPresent(String.self, forKey: .suggestion)
         stages = try container.decode([ExplainStage].self, forKey: .stages)
+        wouldBe = try container.decodeIfPresent(EvaluationResult.self, forKey: .wouldBe)
         ruleID = result.outcome.explainRuleID
         packID = result.outcome.explainPackID
     }
@@ -103,5 +110,6 @@ public struct ExplainReply: Sendable, Equatable, Codable {
         try container.encodeIfPresent(packID, forKey: .packID)
         try container.encodeIfPresent(suggestion, forKey: .suggestion)
         try container.encode(stages, forKey: .stages)
+        try container.encodeIfPresent(wouldBe, forKey: .wouldBe)
     }
 }

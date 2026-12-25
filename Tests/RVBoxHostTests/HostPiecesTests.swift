@@ -82,12 +82,12 @@ struct HostPiecesTests {
             return exchange(fd, "hi")
         }
         #expect(try answer().isEmpty)
-        lanes.open(lane: 0, ports: [server.port])
+        let lease = lanes.open(lane: 0, ports: [server.port])
         #expect(try answer() == "hi")
         lanes.setOpen(false)
         #expect(try answer().isEmpty)
         lanes.setOpen(true)
-        #expect(lanes.close(lane: 0) == [server.port])
+        #expect(lanes.close(lease) == [server.port])
         #expect(try answer().isEmpty)
     }
 
