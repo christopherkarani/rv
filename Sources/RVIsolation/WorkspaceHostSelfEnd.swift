@@ -77,6 +77,13 @@ enum WorkspaceHostSelfEnd {
         return now - since >= landGrace ? .land : .wait
     }
 
+    /// The runtimes nobody is at. One that is still starting is not among
+    /// them: whoever started it attaches once it runs, and its VM can take
+    /// longer to come up than ``leftGrace``.
+    static func left(among facts: [WorkspaceRuntimeFact]) -> [UUID] {
+        facts.filter { $0.running && $0.backend == .microvm && $0.established && $0.subscribed == false }.map(\.id)
+    }
+
     static func watch(_ server: WorkspaceHostServer) {
         guard let configDirectory = server.supervisor.boxConfigDirectory else { return }
         let thread = Thread { run(server, configDirectory: configDirectory) }
@@ -96,7 +103,7 @@ enum WorkspaceHostSelfEnd {
             let look = Look(
                 everRan: facts.isEmpty == false,
                 running: facts.filter(\.running).count,
-                left: facts.filter { $0.running && $0.backend == .microvm && $0.subscribed == false }.map(\.id),
+                left: left(among: facts),
                 detachedSeats: seats.filter(\.detached).count,
                 connections: server.registry.withLock { $0.connections.count },
                 accepting: supervisor.snapshot.phase.acceptsRuntime,

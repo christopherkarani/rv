@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVHooks
 #if canImport(Glibc)
+import CRVLinux
 import Glibc
 #elseif canImport(Darwin)
 import Darwin
@@ -329,7 +330,7 @@ enum HookProofProcess {
         #if canImport(Glibc)
         // In one step: a program something else in rvd starts in between
         // would keep the pipe open, and the answer would never end.
-        return unsafe systemPipe2(&fds, Int32(O_CLOEXEC)) == 0
+        return unsafe rv_linux_pipe(&fds) == 0
         #else
         guard unsafe pipe(&fds) == 0 else { return false }
         _ = fcntl(fds[0], F_SETFD, FD_CLOEXEC)
@@ -342,10 +343,3 @@ enum HookProofProcess {
         for fd in fds where fd >= 0 { close(fd) }
     }
 }
-
-#if canImport(Glibc)
-/// glibc's `pipe2`, which the Glibc module does not export (it is declared
-/// only under `_GNU_SOURCE`).
-@_silgen_name("pipe2")
-private func systemPipe2(_ fds: UnsafeMutablePointer<Int32>, _ flags: Int32) -> Int32
-#endif

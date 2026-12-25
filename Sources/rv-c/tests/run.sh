@@ -1032,7 +1032,9 @@ fi
 
 printf 'rv-c hook fallback boundary: %s host denial cases, no-daemon causes, and oversized input passed\n' "$host_count"
 
-# The Linux agent cage on this machine's kernel (skips below Landlock ABI 4).
+# The Linux agent cage and Firecracker's on this machine's kernel (they skip
+# below Landlock ABI 4).
 if [[ "$OS" == "Linux" ]]; then
   CC=clang "$SRC/tests/agent_cage_test.sh" "$OUT"
+  CC=clang "$SRC/tests/vmm_cage_test.sh" "$OUT"
 fi

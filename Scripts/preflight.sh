@@ -109,6 +109,7 @@ Available checks:
   ignored-params        No RVIsolation function throws a parameter away with _ = name
   bool-params           isolation functions and inits with 3+ Bool parameters only go down (ratchet)
   result-returns        RVIsolation functions returning Result only go down; throw a typed error (ratchet)
+  linux-header          CRVLinux's header names no type of the system's (it breaks release builds)
   cli-style             rv: prefixes, → marks, raw escapes and palette slots on rv's screens only go down (docs/cli-style.md)
   rules-wired           Every check in Scripts/agent-rules.py is run here
 EOF
@@ -185,6 +186,11 @@ check_value_types() {
   #            an AnyObject protocol, as SecretPlaceholderGroup is.
   #   rv-mcp-probe GatewaySink — the secrets gateway's `SecretResponseSink`
   #            is an `AnyObject` protocol, so the probe's sink is a class.
+  #   RVBoxHost — the box VM's holder: every class is one live thing (a
+  #            connection, a relay's listeners, a guest process), as in
+  #            RVIsolation.
+  #   RVFirecracker — one command in a Firecracker VM: its connection, the
+  #            thread that reads it and the queue that writes it.
   #   RVDomain/SharedState.swift Locked and OneShot — the two shared-state
   #            primitives (a Mutex, and a Mutex plus a semaphore) that
   #            escaping callbacks and worker threads share by reference;
@@ -200,6 +206,7 @@ check_value_types() {
   local pat='^\s*(@[A-Za-z][A-Za-z0-9_ ]*\s)?(public |package |internal |private |fileprivate |open |final )*(class|actor) '
   local matches
   matches=$(grep -rnE "$pat" "$SOURCES" --include='*.swift' \
+    | grep -vE 'Sources/(RVBoxHost|RVFirecracker)/' \
     | grep -v 'Sources/RVService/' | grep -v 'Sources/RVXPC/' | grep -v 'Sources/RVPolicy/' | grep -v 'Sources/RVAnalytics/' \
     | grep -vE 'Sources/(RVIsolation[A-Za-z]*|RVSecrets|RVEgress)/' | grep -v 'Sources/RVWorkspaceTUI/' | grep -v 'Sources/RVLaya/' \
     | grep -v 'Sources/RVOperatorUI/' | grep -v 'Sources/RVGlanceUI/' | grep -v 'Sources/RVMCPCustodianCore/' | grep -v 'Sources/RVJudgePool/' \
@@ -506,7 +513,7 @@ check_no_main_in_library() {
     | grep -v 'Sources/rv/' | grep -v 'Sources/rvd/' \
     | grep -v 'Sources/rv-workspace-host/' | grep -v 'Sources/rv-terminal-probe/' | grep -v 'Sources/rv-run-probe/' | grep -v 'Sources/rv-mcp-probe/' | grep -v 'Sources/rv-mcp-signal-probe/' \
     | grep -v 'Sources/rv-operator-ui/' | grep -v 'Sources/rv-menu/' | grep -v 'Sources/rv-judge/' | grep -v 'Sources/rv-hook-local/' \
-    | grep -v 'Sources/rv-mcp-custodian/' | grep -v 'Sources/rv-mcp-custodian-linux/' || true)
+    | grep -v 'Sources/rv-microvm/' | grep -v 'Sources/rv-mcp-custodian/' | grep -v 'Sources/rv-mcp-custodian-linux/' || true)
   local count
   count=$(echo "$matches" | grep -c . || true)
   if [ "$count" -gt 0 ]; then
@@ -522,7 +529,7 @@ check_no_main_in_library() {
     | grep -v 'Sources/rv/' | grep -v 'Sources/rvd/' \
     | grep -v 'Sources/rv-workspace-host/' | grep -v 'Sources/rv-terminal-probe/' | grep -v 'Sources/rv-run-probe/' | grep -v 'Sources/rv-mcp-probe/' | grep -v 'Sources/rv-mcp-signal-probe/' \
     | grep -v 'Sources/rv-operator-ui/' | grep -v 'Sources/rv-menu/' | grep -v 'Sources/rv-judge/' | grep -v 'Sources/rv-hook-local/' \
-    | grep -v 'Sources/rv-mcp-custodian/' | grep -v 'Sources/rv-mcp-custodian-linux/' || true)
+    | grep -v 'Sources/rv-microvm/' | grep -v 'Sources/rv-mcp-custodian/' | grep -v 'Sources/rv-mcp-custodian-linux/' || true)
   local acount
   acount=$(echo "$amatches" | grep -c . || true)
   if [ "$acount" -gt 0 ]; then
@@ -790,6 +797,7 @@ ALL_CHECKS=(
   ignored-params
   bool-params
   result-returns
+  linux-header
   cli-style
   rules-wired
 )
@@ -861,6 +869,7 @@ run_check() {
     ignored-params) check_agent_rule ignored-params ;;
     bool-params) check_agent_rule bool-params ;;
     result-returns) check_agent_rule result-returns ;;
+    linux-header) check_agent_rule linux-header ;;
     cli-style) check_agent_rule cli-style ;;
     rules-wired) check_agent_rule rules-wired ;;
     *) echo "Unknown check: $1"; return 1 ;;
