@@ -67,32 +67,6 @@ private func wirePiAdapter(homeURL: URL) throws {
     try body.write(toFile: owned.destination, atomically: true, encoding: .utf8)
 }
 
-private func prettyProbe() -> ThemeProbe {
-    ThemeProbe(
-        terminal: TTYPair(stdinIsTTY: false, stdoutIsTTY: false),
-        forbid: OutputForbid(
-            json: false,
-            robot: false,
-            plain: true,
-            ci: false,
-            noColor: .init(flag: false, env: false, termDumb: false)
-        )
-    )
-}
-
-private func robotProbe() -> ThemeProbe {
-    ThemeProbe(
-        terminal: TTYPair(stdinIsTTY: false, stdoutIsTTY: false),
-        forbid: OutputForbid(
-            json: false,
-            robot: true,
-            plain: false,
-            ci: false,
-            noColor: .init(flag: false, env: false, termDumb: false)
-        )
-    )
-}
-
 private func runPiScan(home: ScanHome) throws -> SessionScanResult {
     try SessionScan().run(
         SessionScanRequest(
@@ -114,8 +88,7 @@ private func runPiScan(home: ScanHome) throws -> SessionScanResult {
             report: result.report,
             showCommand: false,
             failOnFindings: false,
-            appearance: .pretty(colorOffPalette),
-            probe: prettyProbe()
+            appearance: .pretty(colorOffPalette)
         )
         #expect(outcome.exitCode == 0)
     }
@@ -131,8 +104,7 @@ private func runPiScan(home: ScanHome) throws -> SessionScanResult {
             report: result.report,
             showCommand: false,
             failOnFindings: true,
-            appearance: .robot,
-            probe: robotProbe()
+            appearance: .robot
         )
         #expect(outcome.exitCode == 2)
     }
@@ -154,8 +126,7 @@ private func runPiScan(home: ScanHome) throws -> SessionScanResult {
             report: result.report,
             showCommand: false,
             failOnFindings: true,
-            appearance: .robot,
-            probe: robotProbe()
+            appearance: .robot
         )
         #expect(outcome.exitCode == 0)
     }
@@ -180,8 +151,7 @@ private func runPiScan(home: ScanHome) throws -> SessionScanResult {
             report: result.report,
             showCommand: false,
             setupNudgeRecommended: nudge,
-            appearance: .pretty(colorOffPalette),
-            probe: prettyProbe()
+            appearance: .pretty(colorOffPalette)
         )
         let nudgeLines = outcome.stdout.split(separator: "\n").filter {
             $0.contains("rv setup") || $0.contains("rv doctor")
@@ -217,8 +187,7 @@ private func runPiScan(home: ScanHome) throws -> SessionScanResult {
             report: result.report,
             showCommand: false,
             setupNudgeRecommended: nudge,
-            appearance: .pretty(colorOffPalette),
-            probe: prettyProbe()
+            appearance: .pretty(colorOffPalette)
         )
         #expect(outcome.stdout.contains("rv setup") == false)
         #expect(outcome.stdout.contains("Some hosts are not wired") == false)
