@@ -1,6 +1,6 @@
 /// The segments of a text, with where another shell runs some of them: a
 /// `cd` there ends with it (`cd /etc && (cd ~/p) && rm x` deletes `/etc/x`).
-enum SegmentStep: Equatable {
+enum SegmentStep: Equatable, Sendable {
     case command(String)
     case enters(SegmentScope)
     case leaves
@@ -28,7 +28,9 @@ func splitSegments(_ text: String) -> [String] {
 
 /// `splitSegments`, with the scopes around the segments.
 func segmentSteps(_ text: String) -> [SegmentStep] {
-    expandSegment(text, depth: 0, numbers: numericShellNames(text))
+    DerivationMemo.remember(\.segments, ExactText(text)) {
+        expandSegment(text, depth: 0, numbers: numericShellNames(text))
+    }
 }
 
 extension [SegmentStep] {

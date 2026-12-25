@@ -403,6 +403,39 @@ struct DecisionLogStoreTests {
         #expect(next.cursor.day == "2026-11-23")
     }
 
+    /// A reader that has enough leaves the older files alone, and reads on
+    /// from the same place as one that read them all.
+    @Test func aReaderWithEnoughLeavesOlderDaysUnread() throws {
+        let log = temporaryLog()
+        let day: TimeInterval = 86_400
+        for back in 0..<5 {
+            // Two rows at one time keep the order they were written in.
+            log.append(row(at: noon - Double(back) * day, command: "first \(back)"), now: noon)
+            log.append(row(at: noon - Double(back) * day, command: "second \(back)"), now: noon)
+        }
+        // The newest file has only a line still being written, and another
+        // has a line that is not a row.
+        try Data(#"{"host":"claude","#.utf8).write(to: log.fileURL(day: "2026-11-23"))
+        chmod(log.fileURL(day: "2026-11-23").path, 0o600)
+        let damaged = try FileHandle(forWritingTo: log.fileURL(day: "2026-11-21"))
+        try damaged.seekToEnd()
+        try damaged.write(contentsOf: Data("\nnot a row\n\n".utf8))
+        try damaged.close()
+
+        let all = log.read(after: nil, now: noon)
+        #expect(all.records.map(\.command) == (0..<5).reversed().flatMap { ["first \($0)", "second \($0)"] })
+        #expect(all.cursor == DecisionLogCursor(day: "2026-11-23", offset: 0))
+
+        var asked: [String] = []
+        let some = log.read(after: nil, now: noon) { read, olderDay in
+            asked.append(olderDay)
+            return read.count >= 3
+        }
+        #expect(asked == ["2026-11-23", "2026-11-22", "2026-11-21", "2026-11-20"])
+        #expect(some.records == Array(all.records.suffix(4)))
+        #expect(some.cursor == all.cursor)
+    }
+
     @Test func pruneDropsDaysPastTheWeek() {
         let log = temporaryLog()
         let old = noon.addingTimeInterval(-8 * 86_400)

@@ -275,9 +275,16 @@ public struct DecisionLog: Sendable {
     }
 
     /// Rows written after `cursor` (from the start of the kept days when
-    /// nil), oldest file first, and where to read from next. Only whole
+    /// nil), oldest first, and where to read from next. Only whole
     /// lines are consumed, so a row still being written is read next time.
-    public func read(after cursor: DecisionLogCursor?, now: Date) -> (records: [DecisionRecord], cursor: DecisionLogCursor) {
+    ///
+    /// Files are read newest first. Before each one, `isEnough` gets the
+    /// rows read so far (in no set order) and that file's day; true leaves
+    /// it and every older file unread.
+    public func read(
+        after cursor: DecisionLogCursor?, now: Date,
+        isEnough: (_ read: [DecisionRecord], _ olderDay: String) -> Bool = { _, _ in false }
+    ) -> (records: [DecisionRecord], cursor: DecisionLogCursor) {
         let oldestKept = Self.day(of: now.addingTimeInterval(-Self.maxAge))
         let days = dayFiles().filter { day in
             guard day >= oldestKept else { return false }
@@ -286,8 +293,10 @@ public struct DecisionLog: Sendable {
         }
         let decoder = Self.decoder
         var records: [DecisionRecord] = []
-        var next = cursor ?? DecisionLogCursor(day: Self.day(of: now), offset: 0)
-        for day in days {
+        // Set by the newest file that could be read.
+        var next: DecisionLogCursor?
+        for day in days.reversed() {
+            if isEnough(records, day) { break }
             let start = (cursor?.day == day) ? cursor?.offset ?? 0 : 0
             guard case .success(let data?) = OwnerOnlyFile.read(
                 fileURL(day: day), maximumBytes: Self.maxFileBytes, confidential: true
@@ -295,18 +304,17 @@ public struct DecisionLog: Sendable {
             guard start <= data.count, let lastNewline = data.lastIndex(of: UInt8(ascii: "\n")),
                   lastNewline >= start
             else {
-                next = DecisionLogCursor(day: day, offset: min(start, data.count))
+                next = next ?? DecisionLogCursor(day: day, offset: min(start, data.count))
                 continue
             }
-            for line in data[start...lastNewline].split(separator: UInt8(ascii: "\n")) {
-                if let record = try? decoder.decode(DecisionRecord.self, from: Data(line)) {
-                    records.append(record)
-                }
-            }
-            next = DecisionLogCursor(day: day, offset: lastNewline + 1)
+            // Older rows go in front, so rows with one time keep file order.
+            records = data[start...lastNewline].split(separator: UInt8(ascii: "\n")).compactMap { line in
+                try? decoder.decode(DecisionRecord.self, from: Data(line))
+            } + records
+            next = next ?? DecisionLogCursor(day: day, offset: lastNewline + 1)
         }
         records.sort { $0.time < $1.time }
-        return (records, next)
+        return (records, next ?? cursor ?? DecisionLogCursor(day: Self.day(of: now), offset: 0))
     }
 
     /// When each of `hosts` last asked rv about a call of its own, over the

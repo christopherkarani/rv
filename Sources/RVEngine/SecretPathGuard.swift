@@ -120,7 +120,7 @@ enum SecretPathGuard {
     /// `test`) runs blanked to spaces, when metadata reads are not
     /// guarded. A segment not found in `view` as written, or piped on to
     /// another command, stays.
-    private static func blankingMetadataSegments(
+    static func blankingMetadataSegments(
         _ segments: [String], in view: String, includeMetadata: Bool
     ) -> String {
         guard includeMetadata == false else { return view }
@@ -128,12 +128,12 @@ enum SecretPathGuard {
         for segment in segments {
             let words = droppingListingWrapper(ShellPipeline.tokenize(segment))
             guard let head = words.first, head.wasQuoted == false,
+                  headKind(basename(head.lexeme)) == .metadata,
                   let range = boundedRange(of: segment, in: blanked),
                   // Its names piped on (`ls ~/.config/rv/* | xargs cat`) may be
                   // opened, unless a text filter only prints them (`| head`).
                   pipesOnlyToTextFilter(blanked[range.upperBound...])
             else { continue }
-            guard headKind(basename(head.lexeme)) == .metadata else { continue }
             blanked.replaceSubrange(range, with: String(repeating: " ", count: blanked[range].count))
         }
         return blanked

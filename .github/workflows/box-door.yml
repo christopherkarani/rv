@@ -1,0 +1,127 @@
+name: box door
+
+# BOX-01 (verify/ledger.json): the real `rv box` through the installed,
+# pinned CLI and the workspace host. Start a box, try the escapes every wall
+# must refuse from inside it, time the start, bring the work home.
+#
+# Its own workflow, on a GitHub Mac, on purpose. The proof installs peer
+# trust with sudo and writes /Library/Application Support/RV, so it can
+# never run on a developer's own Mac. It used to be the last steps of pr.yml's
+# `macos essentials`; when that job moved to a self-hosted Mac (2026-12-12)
+# the steps were skipped there and the job stayed green.
+# `Scripts/verify.py check` now refuses a ledger row whose CI job can skip
+# its proof, and keeps the paths below in step with the row's paths.
+#
+# Runs on every push to a PR that touches the box, nightly on main, and by
+# hand. Micro-VM walls need nested virtualization, which hosted runners
+# lack: this proves the cage (BOX-02 is the micro-VM).
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "Sources/RVIsolation/**"
+      - "Sources/RVIsolationCore/**"
+      - "Sources/RVSecrets/**"
+      - "Sources/RVEgress/**"
+      - "Sources/rv-workspace-host/**"
+      - "Sources/rv-isolation-exec/**"
+      - "Sources/rv-pty-claim/**"
+      - "Sources/RVCLI/Commands/Box*"
+      - "Sources/RVCLI/Commands/Workspace*"
+      - "Scripts/box-door-proof.py"
+      - "Scripts/phase2a-development-trust.sh"
+      - ".github/workflows/box-door.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: box-door-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  box-door:
+    name: rv box on a Mac
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Swift toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Developer/Toolchains/swift-6.4-RELEASE.xctoolchain
+            ~/Library/Developer/Toolchains/swift-6.4.0-RELEASE.xctoolchain
+          key: swift-6.4-RELEASE-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install Swift 6.4
+        run: Scripts/install-official-swift-macos.sh
+
+      # Packages only, not compiled artifacts: see macos-full.yml.
+      - name: Cache SwiftPM packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build/checkouts
+            ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-pkgs-hook-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            swiftpm-pkgs-hook-${{ runner.os }}-${{ runner.arch }}-
+
+      # The programs, not the tests.
+      - name: Build rv
+        run: Scripts/swift-6.4 build
+
+      - name: Install development peer trust
+        run: |
+          set -euo pipefail
+          bin="$(Scripts/swift-6.4 build --show-bin-path)"
+          sudo Scripts/phase2a-development-trust.sh install \
+            --host "$bin/rv-workspace-host" --service "$bin/rvd" --cli "$bin/rv"
+
+      - name: Box door, breakout suite and start time
+        timeout-minutes: 10
+        run: |
+          python3 Scripts/box-door-proof.py \
+            --cli "/Library/Application Support/RV/phase2a-development/rv" \
+            --warm 3 --report "$RUNNER_TEMP/box-door.jsonl" --summary "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: box-door-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/box-door.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # Refuses if anything the box ran changed the installed files.
+      - name: Remove development peer trust
+        if: always()
+        run: |
+          if [ -e "/Library/Application Support/RV/peer-trust.json" ]; then
+            sudo Scripts/phase2a-development-trust.sh uninstall
+          fi
+
+      - name: Collect crash reports
+        if: failure()
+        run: |
+          sleep 15
+          dest="$RUNNER_TEMP/crash-reports"
+          mkdir -p "$dest"
+          find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -type f \
+            \( -name '*.ips' -o -name '*.crash' \) -mmin -180 \
+            -exec cp {} "$dest/" \; 2>/dev/null || true
+          ls -l "$dest"
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: crash-reports-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/crash-reports/
+          if-no-files-found: ignore
+          retention-days: 14

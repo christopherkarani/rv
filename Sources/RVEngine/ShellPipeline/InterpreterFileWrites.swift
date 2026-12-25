@@ -359,7 +359,7 @@ private func nodeFsResidue(_ code: String) -> String {
     ]
     for (pattern, template) in steps {
         // Kept text stays in the residue, which reads as an unmodeled fs use.
-        text = EngineRegex(pattern).replacingOrKeeping(in: text, with: template)
+        text = EngineRegex.fixed(pattern).replacingOrKeeping(in: text, with: template)
     }
     return text
 }
@@ -396,7 +396,7 @@ private func withoutPlainImports(_ code: String) -> String {
     let clause = #"(?:[\w$]+\s*,?\s*)?(?:\{[^{}]*\}|\*\s*as\s+[\w$]+)?"#
     let pattern = #"(?<![\w$.])import\s*"# + clause + #"\s*(?:from\s*)?"# + specifier + #"\s*;?"#
     // An import left in place reads as unmodeled.
-    return EngineRegex(pattern).replacingOrKeeping(in: code, with: " ")
+    return EngineRegex.fixed(pattern).replacingOrKeeping(in: code, with: " ")
 }
 
 func nodeFileWrites(_ code: String) -> InterpreterWrites {
