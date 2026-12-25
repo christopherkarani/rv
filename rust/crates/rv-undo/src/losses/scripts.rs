@@ -60,8 +60,7 @@ fn look(
             continue;
         }
         let Some(dir) = known.folder(run.dir.as_deref()) else { continue };
-        let earlier = reading.runs.get(..at).unwrap_or(&[]);
-        let Some(script) = script(run, &dir, known, earlier) else { continue };
+        let Some(script) = script((at, reading), run, &dir, known) else { continue };
         *left -= 1;
         let inside = Folders { start: &dir, ..*known };
         let mut found = if script.language.is_none() {
@@ -95,7 +94,9 @@ fn look(
             // `os.system("rm -rf src")`, `subprocess.run(["sh", "clean.sh"])`
             let inner = read(&in_a_command(&script));
             let started: Vec<Run> = inner.runs.into_iter().filter(|run| run.depth > 0).collect();
-            let started = Reading { runs: started, ..Reading::default() };
+            let mut within = Reading::default();
+            within.runs = started;
+            let started = within;
             if deeper > 1 {
                 look(&started, &inside, read, deeper - 1, left, all);
             }
@@ -128,7 +129,7 @@ fn in_a_command(script: &Script) -> String {
         "php" => "-r",
         _ => "-e",
     };
-    format!("{language} {option} '{}'", script.text.replace('\'', r"'\''"))
+    format!("{language} {option} {}", quoted(&script.text))
 }
 
 /// The language a script is in, by its first line, the program that reads it or
@@ -152,7 +153,12 @@ fn language(program: &str, first: &str, name: &str) -> Option<&'static str> {
 }
 
 /// The script a command starts, when it is one that rv can read.
-fn script(run: &Run, dir: &Path, known: &Folders<'_>, earlier: &[Run]) -> Option<Script> {
+fn script(
+    (nth, reading): (usize, &Reading),
+    run: &Run,
+    dir: &Path,
+    known: &Folders<'_>,
+) -> Option<Script> {
     let program = run.program();
     let word = run.words.first()?;
     let here = Here { dir: Some(dir.to_owned()), known };
@@ -174,7 +180,11 @@ fn script(run: &Run, dir: &Path, known: &Folders<'_>, earlier: &[Run]) -> Option
         let valued = if is_python { "WXm" } else { "rI" };
         let args = parse(run.args(), valued, &["--require", "--import", "--loader"]);
         if let Some(module) = args.values('m', "").first() {
-            rv_shell::Word::plain(&module_at(&module.text, run, &here)?)
+            // Set for this command, or by one before it.
+            let own = run.assigns.iter().find(|(name, _)| name == "PYTHONPATH");
+            let folders = own.map(|(_, value)| value).or(reading.given(nth, "PYTHONPATH"));
+            let folders = folders.map_or("", |word| &word.text);
+            rv_shell::Word::plain(&module_at(&module.text, folders, &here)?)
         } else if args.has('e', "--eval") {
             return None;
         } else {
@@ -187,21 +197,35 @@ fn script(run: &Run, dir: &Path, known: &Folders<'_>, earlier: &[Run]) -> Option
         return None;
     };
     let at = here.place(&named)?;
-    let text = written_before(&at, earlier, known).or_else(|| read_script(&at))?;
+    let earlier = reading.runs.get(..nth).unwrap_or(&[]);
+    let mut text = written_before(&at, earlier, known).or_else(|| read_script(&at))?;
     let name = at.file_name()?.to_str()?;
     let first = text.lines().next().unwrap_or("");
     let language = if SHELLS.contains(&program) { None } else { language(program, first, name) };
     // `./x` without either is the shell's.
     let cleans = is_cleaning(name);
+    if language.is_none() {
+        // `$1` and `"$@"` in it
+        let after = run.words.iter().position(|word| *word == named).map_or(0, |own| own + 1);
+        let given = run.words.get(after..).unwrap_or(&[]);
+        if !given.is_empty() && given.iter().all(|word| word.exact) {
+            let given: Vec<String> = given.iter().map(|word| quoted(&word.text)).collect();
+            text.insert_str(0, &format!("set -- {}\n", given.join(" ")));
+        }
+    }
     Some(Script { language, cleans, at, text })
+}
+
+/// One word of a shell's text that means just this.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 /// `python3 -m tools.clean`: the file of that module here, or where
 /// `PYTHONPATH` says. None for one that Python has itself.
-fn module_at(module: &str, run: &Run, here: &Here<'_>) -> Option<String> {
+fn module_at(module: &str, folders: &str, here: &Here<'_>) -> Option<String> {
     let path = module.replace('.', "/");
-    let set = run.assigns.iter().find(|(name, _)| name == "PYTHONPATH");
-    let more = set.map_or("", |(_, value)| value.text.as_str()).split(':');
+    let more = folders.split(':');
     let mut names = std::iter::once(".")
         .chain(more.filter(|folder| !folder.is_empty()))
         .flat_map(|folder| [format!("{folder}/{path}.py"), format!("{folder}/{path}/__main__.py")]);
@@ -244,7 +268,7 @@ fn of_makefile(run: &Run, dir: &Path) -> Option<Script> {
     let words: Vec<&str> = args.plain.iter().map(|word| word.text.as_str()).collect();
     let (text, targets) = recipes::of(&given.or_else(|| read_script(&at))?, &words);
     let cleans = targets.iter().any(|target| is_cleaning(target));
-    let text = format!("cd '{}'\n{text}", folder.display().to_string().replace('\'', r"'\''"));
+    let text = format!("cd {}\n{text}", quoted(&folder.display().to_string()));
     Some(Script { at, text, language: None, cleans })
 }
 

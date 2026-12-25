@@ -449,3 +449,79 @@ fn an_agent_starts_in_folders_that_rv_finds() {
         stops(&format!("{variable} opencode run x"));
     }
 }
+
+/// `find` names links as well, and `cd` follows them.
+#[test]
+fn a_link_to_a_folder_counts() {
+    let world = World::new("linked-folders");
+    let way = |find: &str| {
+        world.shell(&format!("{find} | while read d; do (cd \"$d\" && claude -p x); done"))
+    };
+    world.file("work/near/a", "");
+    world.file("off/.claude/settings.json", "{\"disableAllHooks\": true}");
+    assert_eq!(way("find .. -maxdepth 2"), [""; 0]);
+    std::os::unix::fs::symlink("../../off", world.home.join("work/near/link")).unwrap();
+    assert_eq!(way("find .. -maxdepth 2"), ["rv/without-rv"]);
+    assert_eq!(way("find .. -maxdepth 2 -type d"), [""; 0]);
+    assert_eq!(world.shell("cd \"${1:-$PWD}\" && claude -p x"), [""; 0]);
+}
+
+/// A variable that sends an agent to other settings, set by an earlier command.
+#[test]
+fn a_variable_counts_for_every_command_after_it() {
+    let world = World::new("earlier");
+    let runs = |command: &str| assert_eq!(world.shell(command), [""; 0], "{command}");
+    let stops = |command: &str| assert_eq!(world.shell(command), ["rv/without-rv"], "{command}");
+    for (variable, start) in [
+        ("CLAUDE_CONFIG_DIR", "claude -p x"),
+        ("HOME", "claude -p x"),
+        ("CODEX_HOME", "codex exec x"),
+        ("OPENCODE_CONFIG_CONTENT", "opencode run x"),
+        ("XDG_CONFIG_HOME", "opencode run x"),
+    ] {
+        for way in [
+            "export V=/tmp/x; ",
+            "export V=/tmp/x && ",
+            "export A=1 V=/tmp/x\n",
+            "V=/tmp/x; export V; ",
+            "V=/tmp/x\n",
+            "set -a; V=/tmp/x; ",
+            "declare -x V=/tmp/x; ",
+            "if true; then export V=/tmp/x; fi; ",
+            "cd /tmp && export V=$PWD/x && cd - && ",
+            "read V < file; export V; ",
+            "export V=~; export V=/tmp/x; cd ..; cd -; ",
+            "f() { export V=/tmp/x; }; f; ",
+        ] {
+            stops(&format!("{}{start}", way.replace('V', variable)));
+        }
+        let own = way_of(variable);
+        for way in [
+            "export V=/tmp/x; unset V; ",
+            "(export V=/tmp/x; make); ",
+            "bash -c 'export V=/tmp/x; make'; ",
+            "V=/tmp/x make; ",
+            "export V=/tmp/x; make; export V=OWN; ",
+            "export V=/tmp/x; V=OWN ",
+            "echo \"export V=/tmp/x\"; ",
+        ] {
+            runs(&format!("{}{start}", way.replace('V', variable).replace("OWN", own)));
+        }
+        stops(&format!("bash -c 'export {variable}=/tmp/x; {start}'"));
+        stops(&format!("export {variable}=/tmp/x; bash -c '{start}'"));
+        stops(&format!("{variable}=/tmp/x bash -c '{start}'"));
+        stops(&format!("(export {variable}=/tmp/x; {start})"));
+        runs(&format!("{start}; export {variable}=/tmp/x"));
+    }
+    runs("export CODEX_HOME=/tmp/x; claude -p x");
+    runs("export CODEX_HOME=/tmp/x; codex --version");
+}
+
+/// The folder where rv's own hooks are.
+fn way_of(variable: &str) -> &'static str {
+    match variable {
+        "CLAUDE_CONFIG_DIR" => "~/.claude",
+        "CODEX_HOME" => "\"$HOME/.codex\"",
+        _ => "~",
+    }
+}

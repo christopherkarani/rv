@@ -88,21 +88,21 @@ that sit there. The Swift rv is 340,000 lines.
 | Crate | Its one job | Stands on | Lines |
 |---|---|---|---|
 | `rv-core` | The shared words: call, verdict, stop card, paths, config, errors, hiding credentials in text | serde, thiserror | 2,110 |
-| `rv-shell` | Shell text in, a list of commands out | brush-parser | 4,570 |
+| `rv-shell` | Shell text in, a list of commands out | brush-parser | 4,670 |
 | `rv-packs` | The commands to stop, one file per tool, from the tool's manual | rv-shell | 4,130 |
-| `rv-guard` | A call in, run or stop out | rv-packs | 5,640 |
+| `rv-guard` | A call in, run or stop out | rv-packs | 5,660 |
 | `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 3,810 |
-| `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 7,280 |
-| `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 4,720 |
+| `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 7,310 |
+| `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 4,730 |
 | `rv-known` | Finds the keys of known services in a text | the rules of MongoDB's Kingfisher, regex, aho-corasick | 210, and a table of 515 rules |
-| `rv-box` | Project copy, box, bringing work home | rv-known, microsandbox (`msb`), your own `git` | 10,580 |
+| `rv-box` | Project copy, box, bringing work home | rv-known, microsandbox (`msb`), your own `git` | 10,730 |
 | `rv-browser` | The browser of a box: its tools, website sign-ins, the window to watch it | Chromium in the box, hyper, age | 2,110, and 1,540 of Python and page |
 | `rv-log` | One JSON line per decision | serde_json, jiff | 410 |
 | `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 5,770 |
 | `rv-cli` | The `rv` command and its screens | clap, anstream | 12,260 |
 | `rv-testkit` | Reads the Swift rv's corpora for the tests. Not shipped | serde_json | 270 |
 
-About 62,000 lines, and 13,000 more of tests.
+About 62,000 lines, and 14,000 more of tests.
 
 Who may use whom: `rv-core` uses nobody. `rv-shell` uses `rv-core`. `rv-packs`
 uses `rv-shell`. `rv-undo` uses `rv-core` and `rv-shell`, and `rv-guard` uses all

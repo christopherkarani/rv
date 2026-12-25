@@ -20,14 +20,14 @@ use crate::Around;
 
 /// Every rule for one of these commands. The first stop is the one that a
 /// person reads.
-pub(crate) fn on_run(at: usize, runs: &[Run], call: &ToolCall, around: &Around) -> Vec<Stop> {
-    let Some((run, before)) = runs.get(..=at).and_then(<[Run]>::split_last) else {
+pub(crate) fn on_run(at: usize, reading: &Reading, call: &ToolCall, around: &Around) -> Vec<Stop> {
+    let Some((run, before)) = reading.runs.get(..=at).and_then(<[Run]>::split_last) else {
         return Vec::new();
     };
     let seen = rv_itself::touch::look(run, call, around);
     let mut stops = rv_itself::on_run(run, &seen, around);
     stops.extend(key_files::on_run(&seen, call, around));
-    stops.extend(agent_settings::on_run(at, runs, &seen, call, around));
+    stops.extend(agent_settings::on_run(at, reading, &seen, call, around));
     let hits = rv_packs::hits(run, &|pack| around.config.packs.contains(pack));
     stops.extend(hits.iter().map(|hit| of_pack(hit, run)));
     stops.extend(folders::on_run(run, before, call, around));

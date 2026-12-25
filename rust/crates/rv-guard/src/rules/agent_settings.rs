@@ -19,7 +19,7 @@ use std::io::Read as _;
 use std::path::Path;
 
 use rv_core::{Stop, ToolCall};
-use rv_shell::Run;
+use rv_shell::{Reading, Run, Word};
 
 use crate::rules::rv_itself::spots::Name;
 use crate::rules::rv_itself::touch::{Look, Touch};
@@ -31,15 +31,15 @@ use files::Holds;
 #[must_use]
 pub(crate) fn on_run(
     at: usize,
-    runs: &[Run],
+    reading: &Reading,
     seen: &[Look],
     call: &ToolCall,
     around: &Around,
 ) -> Vec<Stop> {
-    let part = runs.get(at).map(Run::line).unwrap_or_default();
+    let part = reading.runs.get(at).map(Run::line).unwrap_or_default();
     for Look { run: inner, touches } in seen {
-        let found = on_agent(inner, call, around, &part)
-            .or_else(|| start::on_agent(inner, (at, runs), call, around, &part))
+        let found = on_agent(inner, (at, reading), call, around, &part)
+            .or_else(|| start::on_agent(inner, (at, &reading.runs), call, around, &part))
             .or_else(|| on_file(inner, touches, call, around, &part))
             .or_else(|| for_all(inner, touches, &part));
         if let Some(found) = found {
@@ -138,7 +138,13 @@ fn hooks_off(part: &str) -> Stop {
     stop("rv/hooks-off", "switches off the hooks that rv is asked through", part)
 }
 
-fn on_agent(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<Stop> {
+fn on_agent(
+    run: &Run,
+    (at, reading): (usize, &Reading),
+    call: &ToolCall,
+    around: &Around,
+    part: &str,
+) -> Option<Stop> {
     if run.program() == "code" && run.args().iter().any(|w| w.text.starts_with("--add-mcp")) {
         return Some(changes(Holds::Servers, part));
     }
@@ -152,12 +158,15 @@ fn on_agent(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<S
                     .contains(&place)
             })
         };
-        let moves = |(name, value): &&(String, rv_shell::Word)| {
-            agents::moves_settings(started.tool, name)
-                && !home(&value.text)
-                && !matches!(value.text.as_str(), "0" | "")
+        // Set for this command, or by one before it.
+        let value = |name: &str| -> Option<&Word> {
+            let own = run.assigns.iter().rfind(|(own, _)| own == name).map(|(_, value)| value);
+            own.or_else(|| reading.given(at, name))
         };
-        run.assigns.iter().find(moves).map(|(name, _)| name.clone())
+        let moves = |name: &&str| {
+            value(name).is_some_and(|it| !home(&it.text) && !matches!(it.text.as_str(), "0" | ""))
+        };
+        agents::movers(started.tool).find(moves).map(str::to_owned)
     };
     let option = || {
         let option = started.leaves_rv_out(read).map(str::to_owned);

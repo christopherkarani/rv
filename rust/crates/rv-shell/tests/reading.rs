@@ -103,6 +103,35 @@ fn what_xargs_hands_over_is_shown_as_unknown() {
     assert!(args("xargs -I{} sh -c 'rm {}' < list")[0].is_unknown());
     assert_eq!(args("find build -name '*.o' | xargs rm")[0].text, "build/…");
     assert_eq!(args("echo a | xargs rm")[0].text, "a");
+    let all = |text: &str| args(text).into_iter().map(|word| word.text).collect::<Vec<_>>();
+    assert_eq!(all("printf 'a\\0b c\\0' | xargs -0 rm"), ["a", "b c"]);
+    assert_eq!(all("printf '%s\\0' a 'b c' | xargs -0 rm"), ["a", "b c"]);
+    assert_eq!(all("printf '%s\\n' a b | xargs rm"), ["a", "b"]);
+}
+
+/// A variable holds for the commands after it, as far as its shell goes.
+#[test]
+fn what_a_variable_was_given_is_known_later() {
+    let at = |text: &str| {
+        let known = |name: &str| matches!(name, "ls" | "make");
+        let reading = read(text, &Limits { known, ..Limits::default() });
+        let at = reading.runs.iter().rposition(|run| run.program() == "make").unwrap();
+        reading.given(at, "X").map(|word| (word.text.clone(), word.exact))
+    };
+    let is = |text: &str| Some((text.to_owned(), true));
+    assert_eq!(at("X=1; make"), is("1"));
+    assert_eq!(at("export X=1; X=2; make"), is("2"));
+    assert_eq!(at("export X=1; unset X; make"), is(""));
+    assert_eq!(at("X=1 sh -c 'cd a; make'"), is("1"));
+    assert_eq!(at("X=1; (X=2; make)"), is("2"));
+    assert_eq!(at("X=1; (X=2; ls); make"), is("1"));
+    assert_eq!(at("X=1; (X=2); make"), is("1"));
+    assert_eq!(at("X=1; echo $(X=2; ls) | cat; make"), is("1"));
+    assert_eq!(at("X=1 ls; make"), None);
+    assert_eq!(at("make; X=1; ls"), None);
+    assert_eq!(at("export X=$Y; make"), Some(("$…".to_owned(), false)));
+    // Words of a program that rv does not know may be commands, or not.
+    assert_eq!(at("foo 'X=1; some words; ls'; X=3; foo 'ls; X=4; make'"), is("4"));
 }
 
 #[test]

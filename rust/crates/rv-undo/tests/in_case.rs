@@ -118,6 +118,41 @@ fn what_nobody_else_has_goes_before_a_large_folder() {
     }
 }
 
+/// Several folders of a large project come back exactly, whatever Git lacks of
+/// them and however their names overlap.
+#[test]
+fn folders_of_a_large_project_come_back_exactly() {
+    for command in [
+        "rm -rf lib/1 lib/2",
+        "rm -rf lib/1 src lib/2 lib/3",
+        "rm -rf node_modules src lib/2",
+        "rm -rf lib lib/1 lib/3",
+        "rm -rf lib/1 lib/3 lib",
+        "rm -rf lib/3 lib/3/new lib/2",
+        "rm -rf lib/empty lib/1",
+        "rm -rf lib/1 lib/empty lib/2 a.txt",
+        "find lib/1 lib/2 -delete",
+        "cd lib && rm -rf 1 2 ../notes",
+        "rm -rf lib/1; rm -rf lib/2 out",
+        "rm -rf lib/1 lib/none lib/2",
+    ] {
+        let world = World::new();
+        world.run("mkdir -p lib/{1,2,3}; for i in {1..90}; do echo $i > lib/1/$i; done");
+        world.run("cp lib/1/* lib/2; cp lib/1/1 lib/3; git add lib; git commit -qm lib");
+        world.run("mkdir -p lib/empty lib/3/new/deep node_modules/x; echo x > node_modules/x/x");
+        world.run("echo n > lib/3/new/n; ln -s n lib/3/new/link; echo changed >> lib/3/1");
+        // More than half of what a copy may hold is in the project, and it fits.
+        let budget = Budget { entries: 340, ..Budget::default() };
+        let before = world.tree();
+        let copy = world.keep_in(&world.project, command, budget).unwrap();
+        assert_eq!(copy.missing, [""; 0], "{command}");
+        world.run(command);
+        assert_ne!(world.tree(), before, "{command}");
+        assert_eq!(world.undo(&copy).left, [""; 0], "{command}");
+        common::same(&world.tree(), &before, command);
+    }
+}
+
 #[test]
 fn a_home_folder_is_never_kept_whole() {
     let world = World::new();
@@ -163,6 +198,8 @@ fn scripts_are_read_for_what_they_delete() {
     world.write("tools/chain.sh", "python3 tools/moves.py\n");
     world.write("tools/log.sh", "rm -f \"$LOG\"\necho hi\n");
     world.write("tools/outer.sh", "./clean.sh\n");
+    world.write("tools/given.sh", "for f in \"$@\"; do\n  rm -r \"$f\"\ndone\n");
+    world.write("tools/first.sh", "rm -rf \"$1\"\n");
     world.write("tools/clean.js", "require('x').go()\n");
     world.write("tools/each.py", "for p in Path('src').iterdir():\n    p.unlink()\n");
     world.write(
@@ -205,6 +242,9 @@ fn scripts_are_read_for_what_they_delete() {
         ("python3 -m tools.one", &["src"], Doubt::None),
         ("python3 -m tools.pack", &["a.txt"], Doubt::None),
         ("PYTHONPATH=x:tools python3 -m one -v", &["src"], Doubt::None),
+        ("export PYTHONPATH=x:tools; python3 -m one -v", &["src"], Doubt::None),
+        ("bash tools/given.sh src notes", &["src", "notes"], Doubt::None),
+        ("bash -e tools/first.sh 'src' notes", &["src"], Doubt::None),
         ("make clean", &["src", "out"], Doubt::Perhaps),
         ("make -C sub clean", &["src"], Doubt::None),
         ("make clean OUT=notes", &["src", "notes"], Doubt::Perhaps),

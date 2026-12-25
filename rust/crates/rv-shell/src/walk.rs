@@ -8,7 +8,7 @@ use brush_parser::{ParserOptions, Token, TokenizerOptions};
 use crate::scope::Scope;
 use crate::words::{self, Expanded, UNKNOWN};
 use crate::{
-    Joint, Limits, Reading, Redirect, RedirectKind, Run, Unread, Word, inline, peel, pieces,
+    Joint, Limits, Reading, Redirect, RedirectKind, Run, Set, Unread, Word, inline, peel, pieces,
     programs,
 };
 
@@ -147,17 +147,27 @@ impl Reader {
     /// It may just as well be a sentence, so what it does not say is no loss.
     /// `asked` is an option in front that speaks for a command.
     fn guess(&mut self, text: &str, asked: bool) {
-        let count = self.reading.runs.len();
+        self.note_sets();
+        let (count, first) = (self.reading.runs.len(), self.reading.sets.len());
         let unread = std::mem::take(&mut self.reading.unread);
         self.inside(text);
         let sense = !self.reading.gave_up && self.reading.unread.is_empty();
         self.reading.gave_up &= asked;
         let known = self.limits.known;
         let mut at = 0;
+        let mut gone = Vec::new();
         self.reading.runs.retain(|run| {
             at += 1;
-            at <= count || sense && (asked || programs::makes_sense(run, known))
+            let stays = at <= count || sense && (asked || programs::makes_sense(run, known));
+            if !stays {
+                gone.push(at - 1);
+            }
+            stays
         });
+        let now = |old: usize| old - gone.partition_point(|gone| *gone < old);
+        for set in self.reading.sets.iter_mut().skip(first) {
+            (set.from, set.until) = (now(set.from), set.until.map(now));
+        }
         self.reading.unread = unread;
     }
 
@@ -174,9 +184,28 @@ impl Reader {
 
     /// Reads a part that cannot change this shell: `( … )`, `… | …`.
     fn alone(&mut self, read: impl FnOnce(&mut Self)) {
+        self.note_sets();
+        let first = self.reading.sets.len();
         let scope = self.scope.clone();
         read(self);
         self.scope = scope;
+        self.end_sets(first);
+    }
+
+    /// Writes down which variables were set, for the commands that follow.
+    fn note_sets(&mut self) {
+        let from = self.reading.runs.len();
+        let news = self.scope.news.drain(..);
+        self.reading.sets.extend(news.map(|(name, value)| Set { name, value, from, until: None }));
+    }
+
+    /// What a part that cannot change this shell set, from `first` on, ends
+    /// with it.
+    fn end_sets(&mut self, first: usize) {
+        let now = self.reading.runs.len();
+        for set in self.reading.sets.iter_mut().skip(first) {
+            set.until.get_or_insert(now);
+        }
     }
 
     /// Reads a part that may not run at all.
@@ -538,7 +567,10 @@ impl Reader {
         // What it runs besides itself. All of that hangs under the same
         // wrappers, and the folder a wrapper sets holds for it too.
         let around = std::mem::replace(&mut self.under, under);
+        self.note_sets();
+        let first = self.reading.sets.len();
         let scope = self.scope.clone();
+        self.scope.news.clone_from(&peeled.assigns);
         if let Some(dir) = &peeled.dir {
             self.scope.dir = dir.exact.then(|| self.scope.moved(&dir.text)).flatten();
         }
@@ -591,6 +623,7 @@ impl Reader {
         self.in_arguments = in_arguments;
         let under = std::mem::replace(&mut self.under, around);
         let dir = std::mem::replace(&mut self.scope, scope).dir;
+        self.end_sets(first);
 
         for script in std::mem::take(&mut peeled.evals) {
             self.here(&script);
@@ -609,6 +642,7 @@ impl Reader {
             joint,
             depth: self.depth,
         };
+        self.note_sets();
         self.scope.follow(&run);
         for (file, text) in written(&run) {
             self.scope.files.insert(file, text);
@@ -680,8 +714,28 @@ fn output_of(runs: &[Run]) -> Option<String> {
                 .map(|w| w.text.as_str())
                 .skip_while(|t| matches!(*t, "-n" | "-e" | "-ne" | "-en" | "--"))
                 .collect();
-            let text = words.join(" ");
-            Some(text.replace("\\n", "\n").replace("%s", ""))
+            let text = match words.as_slice() {
+                // The format is said again for each word.
+                [format, said @ ..]
+                    if !said.is_empty()
+                        && run.program() == "printf"
+                        && format.matches('%').count() == 1
+                        && format.contains("%s") =>
+                {
+                    said.iter().map(|word| format.replace("%s", word)).collect()
+                }
+                _ => words.join(" "),
+            };
+            let text = text.replace("\\n", "\n").replace("%s", "");
+            // `\0` ends a name for `xargs -0`, and `\033` is a color.
+            let mut parts = text.split("\\0");
+            let mut all = parts.next().unwrap_or("").to_owned();
+            for part in parts {
+                let is_number = part.starts_with(|c: char| c.is_ascii_digit());
+                all.push_str(if is_number { "\\0" } else { "\0" });
+                all.push_str(part);
+            }
+            Some(all)
         }
         "tee" => run.fed.clone(),
         "cat" if run.args().iter().all(|w| w.text.starts_with('-')) => run.fed.clone(),

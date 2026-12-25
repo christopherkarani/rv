@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::peel::{alias, alias_name, git_command};
-use crate::words::{START, TOP};
+use crate::words::{START, TOP, UNKNOWN};
 use crate::{Run, Word};
 
 #[derive(Clone)]
@@ -23,6 +23,8 @@ pub(crate) struct Scope {
     pub(crate) args: Option<Vec<Word>>,
     pub(crate) dir: Option<PathBuf>,
     last_dir: Option<PathBuf>,
+    /// What was set since the walker last took it.
+    pub(crate) news: Vec<(String, Word)>,
 }
 
 impl Scope {
@@ -35,6 +37,7 @@ impl Scope {
             args: None,
             dir: Some(PathBuf::new()),
             last_dir: None,
+            news: Vec::new(),
         }
     }
 
@@ -73,6 +76,9 @@ impl Scope {
     }
 
     pub(crate) fn set(&mut self, name: &str, value: Option<String>) {
+        let unknown = || Word { source: format!("${name}"), exact: false, ..Word::plain(UNKNOWN) };
+        let word = value.as_deref().map_or_else(unknown, Word::plain);
+        self.news.push((name.to_owned(), word));
         self.vars.insert(name.to_owned(), value);
     }
 
@@ -160,6 +166,9 @@ impl Scope {
             "read" | "mapfile" | "readarray" | "unset" | "getopts" | "compgen" | "wait" => {
                 for word in run.args() {
                     self.forget(&word.text);
+                    if run.program() == "unset" {
+                        self.news.push((word.text.clone(), Word::plain("")));
+                    }
                 }
             }
             "printf" | "print" => {

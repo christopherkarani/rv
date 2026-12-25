@@ -41,6 +41,34 @@ pub struct Reading {
     /// The text went past [`Limits`]. The guard stops such a command, because
     /// running it would let padding hide what it does.
     pub gave_up: bool,
+    /// The variables that commands set for those after them.
+    sets: Vec<Set>,
+}
+
+/// `export NAME=value` or `NAME=value`, and the commands that find it so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Set {
+    name: String,
+    value: Word,
+    from: usize,
+    /// `None` for all that follow, if nothing sets it anew.
+    until: Option<usize>,
+}
+
+impl Reading {
+    /// What the commands before `runs[at]` left in a variable, or a wrapper
+    /// around it set: `export X=1; make`, `X=1 sh -c make`. `None` when the
+    /// text says nothing about it, and an empty word after `unset X`.
+    ///
+    /// Exported or not makes no difference here: a variable that the shell
+    /// itself was given goes on to every program.
+    #[must_use]
+    pub fn given(&self, at: usize, name: &str) -> Option<&Word> {
+        let holds = |set: &&Set| {
+            set.name == name && set.from <= at && set.until.is_none_or(|until| at < until)
+        };
+        self.sets.iter().rfind(holds).map(|set| &set.value)
+    }
 }
 
 /// One command.

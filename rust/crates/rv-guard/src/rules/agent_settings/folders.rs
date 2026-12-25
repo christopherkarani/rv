@@ -60,7 +60,8 @@ pub(super) fn of_unknown(runs: &[Run], call: &ToolCall, around: &Around) -> Opti
     })?;
     let to = &run.args().iter().find(|word| !word.exact)?.text;
     let place = |word: &str, run: &Run| places::of_word(word, run, call, around);
-    // `cd ${REPO:-.}`: rv takes what the command itself says.
+    // `cd ${REPO:-.}`, `cd "${1:-$PWD}"`: rv takes what the command itself says.
+    let to = if matches!(&**to, "$PWD" | "${PWD}" | "$(pwd)") { "." } else { to };
     if !to.contains(['$', '`', '…']) {
         let folder = place(to, run)?;
         return folder.is_dir().then(|| vec![folder]);
@@ -93,22 +94,33 @@ pub(super) fn of_unknown(runs: &[Run], call: &ToolCall, around: &Around) -> Opti
     }
     // The names are read from the folder that `cd` starts in.
     named.push(place(".", lists)?);
-    below(named, is_deep)
+    // `find -type d` names no links.
+    let mut words = lists.args().windows(2);
+    let has_links = !words.any(|pair| pair.iter().map(|word| &*word.text).eq(["-type", "d"]));
+    below(named, is_deep, has_links)
 }
 
-/// These folders and those in them, `deep` or only one step.
-fn below(named: Vec<PathBuf>, deep: bool) -> Option<Vec<PathBuf>> {
+/// These folders and those in them, `deep` or only one step. Links to folders
+/// count too, and nothing below them.
+fn below(named: Vec<PathBuf>, deep: bool, has_links: bool) -> Option<Vec<PathBuf>> {
     let first = named.len();
     let mut all = named;
+    let mut links = Vec::new();
     let mut at = 0;
     while let Some(folder) = all.get(at).filter(|_| deep || at < first).cloned() {
-        let inside = in_folder(&folder)?.into_iter().map(|(_, folder)| folder);
-        all.extend(inside.filter(|folder| !folder.is_symlink() || !deep));
-        if all.len() > MOST_FOLDERS {
+        for (_, folder) in in_folder(&folder)? {
+            if folder.is_symlink() {
+                links.push(folder);
+            } else {
+                all.push(folder);
+            }
+        }
+        if all.len() + links.len() > MOST_FOLDERS {
             return None;
         }
         at += 1;
     }
+    all.extend(links.into_iter().filter(|link| (has_links || !deep) && link.is_dir()));
     Some(all)
 }
 

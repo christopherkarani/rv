@@ -394,6 +394,10 @@ fn hand_over(words: &mut Vec<Word>, options: &[Word], fed: &Fed<'_>) {
     let mark = options.iter().enumerate().find_map(replaces).filter(|mark| !mark.is_empty());
     let given: Vec<Word> = match (fed, &mark) {
         (Fed::Words(words), _) => words.to_vec(),
+        // `printf 'src\0' | xargs -0 rm`
+        (Fed::Text(text), _) if text.contains('\0') => {
+            handed(text.split('\0').filter(|item| !item.trim().is_empty()))
+        }
         (Fed::Text(text), Some(_)) => handed(text.lines()),
         (Fed::Text(text), None) => handed(text.split_whitespace()),
     };

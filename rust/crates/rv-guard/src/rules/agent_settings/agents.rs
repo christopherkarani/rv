@@ -398,9 +398,11 @@ const MOVERS: [(Tool, &str); 20] = [
     (Tool::Cursor, "SHELLOPTS"),
 ];
 
-pub(super) fn moves_settings(tool: Tool, name: &str) -> bool {
+/// The variables that do that for one agent.
+pub(super) fn movers(tool: Tool) -> impl Iterator<Item = &'static str> {
     let is_agent = !matches!(tool, Tool::Installer | Tool::InstallsAlways | Tool::Other);
-    is_agent && (name == "HOME" || MOVERS.contains(&(tool, name)))
+    let own = MOVERS.into_iter().filter(move |(of, _)| *of == tool).map(|(_, name)| name);
+    std::iter::once("HOME").chain(own).filter(move |_| is_agent)
 }
 
 /// A variable of these that the text sets for every agent started later:

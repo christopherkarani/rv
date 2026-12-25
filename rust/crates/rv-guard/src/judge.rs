@@ -52,7 +52,7 @@ fn shell(text: &str, call: &ToolCall, around: &Around) -> Judgement {
     // 3. Each command on its own, and 4. how they hang together.
     let mut stops = Vec::new();
     for at in 0..reading.runs.len() {
-        stops.extend(rules::on_run(at, &reading.runs, call, around));
+        stops.extend(rules::on_run(at, &reading, call, around));
     }
     stops.extend(rules::on_reading(&reading, text));
     settle(stops, reading.unread)
