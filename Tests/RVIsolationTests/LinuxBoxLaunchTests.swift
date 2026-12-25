@@ -261,10 +261,18 @@ struct StandInHelper {
 extension OpenLinuxBox {
     var sessions: RuntimeSessionStore { .file(WorkspaceHostLocation.runtimeLog(in: fixture.config)) }
 
+    /// Until every run has ended and its work is in the copy. A terminal's
+    /// run reads as ended before that.
     func waitForEnd() throws {
+        func isOver() -> Bool {
+            let records = records
+            return records.filter { $0.kind == .runtimeStarted }.allSatisfy { started in
+                records.contains { $0.kind == .runtimeEnded && $0.runtime == started.runtime }
+            }
+        }
         let deadline = Date().addingTimeInterval(30)
-        while supervisor.runtimeFacts().contains(where: \.running), Date() < deadline { usleep(20_000) }
-        try #require(supervisor.runtimeFacts().contains(where: \.running) == false, "the agent never ended")
+        while isOver() == false, Date() < deadline { usleep(20_000) }
+        try #require(isOver(), "the agent never ended")
     }
 }
 #endif

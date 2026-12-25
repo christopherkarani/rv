@@ -385,8 +385,8 @@ enum BoxVMHomecoming {
     /// Brings the archive the holder left (if any) into `boxRoot`. Nil when
     /// there was none; else the line for the owner. The archive is claimed
     /// first (renamed), so a newer one the holder writes meanwhile waits for
-    /// the next homecoming. One at a time: a landing waits for it
-    /// (``finish(configDirectory:project:boxRoot:)``).
+    /// the next homecoming, and one whose rv died is done again. One at a
+    /// time: a landing waits for it (``finish(configDirectory:project:boxRoot:)``).
     static func bringHome(layout: BoxProjectVMLayout, boxRoot: String) -> String? {
         guard access(layout.homecoming, F_OK) == 0 else { return nil }
         guard let lock = homeLock(layout) else {
@@ -418,9 +418,10 @@ enum BoxVMHomecoming {
 
     private static func bringHomeLocked(layout: BoxProjectVMLayout, boxRoot: String) -> String? {
         let covered = BoxHomeProof.claimExported(layout: layout)
-        let claimed = layout.homecoming + "/tree.\(UUID().uuidString).claimed"
-        guard rename(layout.homecomingArchive, claimed) == 0 else { return nil }
-        defer { unlink(claimed) }
+        defer { BoxHomeProof.dropClaim(layout: layout) }
+        let claimed = layout.homecomingClaimed
+        // None waits: one may be left from an rv that died before it was all in.
+        guard rename(layout.homecomingArchive, claimed) == 0 || access(claimed, F_OK) == 0 else { return nil }
         guard let archive = OwnedDescriptor(open(claimed, O_RDONLY | O_NOFOLLOW | O_CLOEXEC))
         else { return "rv could not bring the box's changes home (" + Failure.unreadable.message + "); they stay in the box" }
         switch apply(archive: archive.raw, boxRoot: boxRoot, baseline: readBaseline(layout.homecomingBaseline)) {
