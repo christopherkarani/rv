@@ -272,6 +272,7 @@ enum HostLifecycle {
         var removedHosts: Set<HookHost> = []
         var occupiedHosts: Set<HookHost> = []
         var removedPaths: [String] = []
+        var hostOfPath: [String: HookHost] = [:]
         var stripOpenCodeAsk = false
         var emptyDirectories: [String] = []
 
@@ -287,6 +288,7 @@ enum HostLifecycle {
             case .remove:
                 let enacted = try enact(write.remove, files: files)
                 removedPaths.append(contentsOf: enacted.removedPaths)
+                for path in enacted.removedPaths { hostOfPath[path] = owned.host }
                 emptyDirectories.append(contentsOf: enacted.emptyDirectories)
                 stripOpenCodeAsk = stripOpenCodeAsk || enacted.stripOpenCodeAsk
                 if write.removedOnlyWhenChanged == false || enacted.changed {
@@ -295,6 +297,7 @@ enum HostLifecycle {
             case .leaveOccupied:
                 let enacted = try enact(write.leaveOccupied, files: files)
                 removedPaths.append(contentsOf: enacted.removedPaths)
+                for path in enacted.removedPaths { hostOfPath[path] = owned.host }
                 emptyDirectories.append(contentsOf: enacted.emptyDirectories)
                 stripOpenCodeAsk = stripOpenCodeAsk || enacted.stripOpenCodeAsk
                 if write.removedOnlyWhenChanged {
@@ -311,12 +314,15 @@ enum HostLifecycle {
                 // wiring may still be there.
                 let enacted = try enact(write.remove.filter(\.runsWithoutAHook), files: files)
                 removedPaths.append(contentsOf: enacted.removedPaths)
+                for path in enacted.removedPaths { hostOfPath[path] = owned.host }
                 emptyDirectories.append(contentsOf: enacted.emptyDirectories)
             }
         }
 
+        // One left behind stops an uninstall here, with rv still whole.
         for path in removedPaths {
-            files.removeFile(atPath: path)
+            guard let host = hostOfPath[path] else { continue }
+            try SetupRun.removeHookFile(path, of: host, files: files)
         }
         // Lost-hook memory: an agent rv unwired, or every agent at
         // uninstall, is no longer one rv set up.

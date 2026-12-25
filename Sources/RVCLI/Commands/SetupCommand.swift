@@ -79,14 +79,16 @@ struct Setup: AsyncParsableCommand {
         if dryRun {
             // The same read-only inspection setup plans from; nothing is
             // written and nothing is started.
-            guard let env = SetupEnvironment.live() else {
+            guard var env = SetupEnvironment.live() else {
                 try CommandContext.failHomeMissing(command: "setup")
             }
             let paths = OwnedPaths(home: env.home)
-            let snapshot = try SetupRun.inspectInstallations(layout: paths, env: env)
+            let (snapshot, plan) = try SetupRun.workPlan(
+                env: &env, layout: paths, files: FileOps(fileManager: env.fileManager), force: force)
             let palette = CeremonyCLI.appearance(json: false, robot: false, plain: plain, noColor: noColor).appearance.palette
             CommandContext.writeStdout(SetupDryRun.text(
-                snapshot: snapshot, paths: paths, force: force, observe: observe,
+                snapshot: snapshot, plan: plan, paths: paths, rvdPath: env.rvdPath,
+                managesService: env.managesService, force: force, observe: observe,
                 ink: Ink(palette), width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
             return
         }

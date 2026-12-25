@@ -136,10 +136,31 @@ public enum SecretGitHook {
         return .success(text)
     }
 
+    /// The `pre-commit` file git runs in `workTree`, nil outside a repository.
+    public static func hookFile(workTree: URL) -> URL? {
+        hooksDirectory(workTree)?.appendingPathComponent("pre-commit")
+    }
+
+    /// `hook` is a `pre-commit` file, no link, that rv's block or rv's own
+    /// older hook is in.
+    public static func hasBlock(hookFile hook: URL) -> Bool {
+        guard hook.lastPathComponent == "pre-commit", isSymlink(hook) == false,
+            let text = try? String(contentsOf: hook, encoding: .utf8)
+        else { return false }
+        return isLegacy(text) || removingBlock(from: text) != nil
+    }
+
     public static func uninstall(workTree: URL) -> Result<String, SecretGitHookError> {
-        guard let hooks = hooksDirectory(workTree) else { return .failure(SecretGitHookError("\(workTree.path) is not a git repository")) }
-        let hook = hooks.appendingPathComponent("pre-commit")
-        let saved = hooks.appendingPathComponent(legacySavedName)
+        guard let hook = hookFile(workTree: workTree) else {
+            return .failure(SecretGitHookError("\(workTree.path) is not a git repository"))
+        }
+        return uninstall(hookFile: hook)
+    }
+
+    /// Takes rv's block out of `hook` (`rv uninstall` knows the file, and
+    /// the repository's git settings may have changed since).
+    public static func uninstall(hookFile hook: URL) -> Result<String, SecretGitHookError> {
+        let saved = hook.deletingLastPathComponent().appendingPathComponent(legacySavedName)
         let existing = (try? String(contentsOf: hook, encoding: .utf8)) ?? ""
         if isLegacy(existing) {
             guard unlink(hook.path) == 0 else { return .failure(SecretGitHookError("could not remove \(hook.path)")) }
