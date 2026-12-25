@@ -686,7 +686,6 @@ func isAssignmentWord(_ word: String) -> Bool {
 /// bound, so the caller fails closed.
 func braceExpanded(_ word: String) -> [String]? {
     var results = [word]
-    var rounds = 0
     // No word before `target` holds a group, so none is read again.
     var target = 0
     while target < results.count {
@@ -694,12 +693,11 @@ func braceExpanded(_ word: String) -> [String]? {
             target += 1
             continue
         }
-        rounds += 1
-        guard rounds <= maxBraceExpansions else { return nil }
         let text = Array(results[target])
         let prefix = String(text[..<group.open])
         let suffix = String(text[(group.close + 1)...])
         results.replaceSubrange(target...target, with: group.alternatives.map { prefix + $0 + suffix })
+        // A group has two alternatives or more, so this ends the loop too.
         if results.count > maxBraceExpansions { return nil }
     }
     return results
