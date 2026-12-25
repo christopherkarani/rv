@@ -141,6 +141,22 @@ impl Run {
         Talk::at(self.folder.join("talk"))
     }
 
+    /// The rv for inside, under a name in this box's own folder. A mounted file
+    /// is looked up by its name each time, so an update of rv while the box is
+    /// open would put another rv inside than the one that waits outside.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::File`] when the folder does not take it.
+    pub fn guard(&self, paths: &Paths) -> Result<PathBuf> {
+        let (from, own) = (paths.helpers().join("rv-linux"), self.folder.join("rv-linux"));
+        // Another name for the same file takes no space.
+        std::fs::hard_link(&from, &own)
+            .or_else(|_| std::fs::copy(&from, &own).map(|_| ()))
+            .map_err(Error::file("Making", &own))?;
+        Ok(own)
+    }
+
     /// Writes down what a crash must not lose.
     ///
     /// # Errors
@@ -431,6 +447,21 @@ mod tests {
         run.done().unwrap();
         assert!(Run::take_over(&paths, &id).is_none());
         assert_eq!(Run::others(&paths).unwrap().left.len(), 1);
+    }
+
+    #[test]
+    fn an_update_leaves_an_open_box_as_it_is() {
+        let (_home, paths) = world();
+        let installed = paths.helpers().join("rv-linux");
+        std::fs::create_dir_all(paths.helpers()).unwrap();
+        std::fs::write(&installed, "old").unwrap();
+        let run = Run::begin(&paths).unwrap();
+        let guard = run.guard(&paths).unwrap();
+        std::fs::write(paths.helpers().join("new"), "new").unwrap();
+        std::fs::rename(paths.helpers().join("new"), &installed).unwrap();
+        assert_eq!(std::fs::read(guard).unwrap(), b"old");
+        run.done().unwrap();
+        assert_eq!(std::fs::read(installed).unwrap(), b"new");
     }
 
     #[test]

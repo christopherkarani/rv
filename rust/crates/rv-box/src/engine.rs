@@ -63,9 +63,9 @@ pub struct Boot<'a> {
     pub environment: Vec<(String, OsString)>,
     /// The certificates file on this computer.
     pub trusted_file: &'a Path,
-    /// The static Linux rv, `Paths::helpers()/rv-linux`. It starts the agent
-    /// and judges what it runs, because a lent key can do harm that the box
-    /// does not contain.
+    /// The static Linux rv, from `Run::guard`. It starts the agent and judges
+    /// what it runs, because a lent key can do harm that the box does not
+    /// contain.
     pub guard: &'a Path,
     /// Settings that the agent puts above those of a project: the file on this
     /// computer, and where the agent looks for it.

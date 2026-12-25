@@ -63,3 +63,26 @@ is mine "$(cat "$work/home/.local/bin/rv2")"
 mkdir -p out/macos-arm64/bin && touch out/macos-arm64/bin/rv
 is 'codesign --force --options runtime --timestamp' "$(./sign-macos.sh --dry-run)"
 echo "release scripts: all checks passed"
+
+# A build that was made here takes the place of the one before it.
+put_in() { env -i HOME="$work/home" PATH=/usr/bin:/bin sh "$1/put-in.sh" 2>&1; }
+build=$(ls -d "$PWD"/out/*/bin | head -1) && build=${build%/bin}
+is 'There is no build in' "$(put_in "$PWD" || :)"
+cp put-in.sh "$build"
+printf '#!/bin/sh\n[ "$1" = --version ] && echo "rv 10" || echo "asked: $*"\n' > "$build/bin/rv"
+echo newer > "$build/lib/rv-linux"
+said=$(put_in "$build")
+is '✓ rv           rv 10' "$said"
+is 'asked: setup' "$said"
+is 'rv 9 for' "$("$work/home/.rv2/bin/rv.before" --version)"
+is guard "$(cat "$work/home/.rv2/lib/rv-linux.before")"
+is newer "$(cat "$work/home/.rv2/lib/rv-linux")"
+
+# Not while a box is open that shares rv's file with it.
+printf '#!/bin/sh\nsleep 30\n' > "$work/home/.rv2/lib/msb" && chmod +x "$work/home/.rv2/lib/msb"
+"$work/home/.rv2/lib/msb" & box=$!
+sleep 0.2
+is 'A box is open.' "$(put_in "$build" || :)"
+mkdir -p "$work/home/.rv2/boxes/copies/1" && touch "$work/home/.rv2/boxes/copies/1/rv-linux"
+is 'asked: setup' "$(put_in "$build")"
+kill "$box"

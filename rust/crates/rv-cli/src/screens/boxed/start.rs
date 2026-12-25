@@ -491,7 +491,7 @@ impl Start<'_> {
             talk: &run.folder().join("talk"),
             environment,
             trusted_file: &trusted,
-            guard: &self.paths.helpers().join("rv-linux"),
+            guard: &run.guard(self.paths)?,
             above_projects: above.as_ref().map(|(at, _)| (&*settings, *at)),
             browser: &browser,
             size,

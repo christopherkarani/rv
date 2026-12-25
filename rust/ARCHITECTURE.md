@@ -418,7 +418,7 @@ a variable works in a box, where rv controls the certificates, and not under
    Claude looks (full screen, colours) is taken from this computer, until the
    person chooses something else in a box.
 7. **The guard also runs inside**, as the static Linux build of rv, mounted
-   read-only. A box protects your computer, but a lent GitHub key can still
+   read-only. An update of rv leaves the one in an open box as it was. A box protects your computer, but a lent GitHub key can still
    delete a repository, so the stop list still matters there. What it stopped is
    written down by the box, so rv judges each such command again outside before
    it says so. A project's own settings cannot leave rv out in a box: its hook
