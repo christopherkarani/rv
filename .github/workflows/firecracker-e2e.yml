@@ -14,6 +14,7 @@ on:
     paths: &paths
       - Sources/rv-guest-init/**
       - Sources/RVFirecracker/**
+      - Sources/CRVLinux/**
       - Sources/RVBoxHost/**
       - Sources/rv-microvm/**
       - Sources/rv-guest-relay/**
@@ -25,6 +26,8 @@ on:
       - Sources/RVIsolation/BoxPortForward.swift
       - Sources/RVIsolation/BoxRest.swift
       - Sources/RVIsolation/BoxClaudeLogin.swift
+      - Sources/RVIsolation/BoxClaudeSignIn.swift
+      - Sources/RVIsolation/BoxVMEnding.swift
       - Sources/RVIsolation/BoxVMHome*.swift
       - Sources/RVIsolation/HostNotice.swift
       - Sources/RVIsolation/MicroVMLaunch.swift

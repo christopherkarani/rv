@@ -53,6 +53,7 @@ public struct ScanViewModel: Equatable, Sendable {
     public var rows: [ScanFindingRow]
     public var warnings: [ScanWarningRow]
     public var filesScanned: Int
+    public var olderFilesSkipped: Int
     public var eventsExtracted: Int
     public var setupNudgeRecommended: Bool
     public var showsCommand: Bool
@@ -61,6 +62,7 @@ public struct ScanViewModel: Equatable, Sendable {
         rows: [ScanFindingRow],
         warnings: [ScanWarningRow] = [],
         filesScanned: Int = 0,
+        olderFilesSkipped: Int = 0,
         eventsExtracted: Int = 0,
         setupNudgeRecommended: Bool = false,
         showsCommand: Bool = false
@@ -68,9 +70,23 @@ public struct ScanViewModel: Equatable, Sendable {
         self.rows = rows
         self.warnings = warnings
         self.filesScanned = filesScanned
+        self.olderFilesSkipped = olderFilesSkipped
         self.eventsExtracted = eventsExtracted
         self.setupNudgeRecommended = setupNudgeRecommended
         self.showsCommand = showsCommand
+    }
+
+    /// The closing line: what was read, what it held, and what was too old to read.
+    public var summary: String {
+        let files = Self.counted(filesScanned, "file")
+        let events = Self.counted(eventsExtracted, "event")
+        let counts = "\(files) scanned, \(events), \(Self.counted(rows.count, "finding"))"
+        guard olderFilesSkipped > 0 else { return counts }
+        return counts + ", \(Self.counted(olderFilesSkipped, "older file")) skipped"
+    }
+
+    private static func counted(_ count: Int, _ noun: String) -> String {
+        "\(count) \(noun)\(count == 1 ? "" : "s")"
     }
 }
 

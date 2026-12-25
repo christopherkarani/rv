@@ -220,6 +220,7 @@ private func scanCommandViewModel(
         rows: report.findings.map { scanFindingRow(from: $0, showCommand: showCommand) },
         warnings: report.warnings.map { ScanWarningRow(code: $0.code, message: $0.message) },
         filesScanned: report.filesScanned,
+        olderFilesSkipped: report.olderFilesSkipped,
         eventsExtracted: report.eventsExtracted,
         setupNudgeRecommended: setupNudgeRecommended,
         showsCommand: showCommand

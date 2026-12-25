@@ -334,6 +334,12 @@ public struct TermState: Equatable, Sendable {
         return record.command == "echo rv-doctor-speed-check"
     }
 
+    /// Whether `records` alone fill Stream, so rows older than all of them
+    /// would only be cut again.
+    public static func fillsStream(_ records: [DecisionRecord]) -> Bool {
+        records.count { !isRvsOwnCheck($0) } >= rowLimit
+    }
+
     public mutating func absorb(decisions records: [DecisionRecord], now: Date, calendar: Calendar = .current) {
         tick(now, calendar: calendar)
         let dayEnd = calendar.date(byAdding: .day, value: 1, to: countedDay) ?? countedDay.addingTimeInterval(86_400)
@@ -345,10 +351,7 @@ public struct TermState: Equatable, Sendable {
                 time: record.time, event: event, agent: Self.agentName(record.host),
                 text: Self.text(of: record), cwd: record.cwd, rule: record.rule)
             // An audit row that arrived first and stood in for this command.
-            if let index = rows.firstIndex(where: {
-                !$0.isLogged && abs($0.time.timeIntervalSince(record.time)) <= Self.pairingWindow
-                    && ($0.event == .wouldStop && event == .ran || $0.event == .stopped && event == .stopped)
-            }) {
+            if let index = standIn(for: event, at: record.time) {
                 row.event = rows[index].event
                 row.rule = rows[index].rule ?? row.rule
                 if selectedRowID == rows[index].id { selectedRowID = nil }
@@ -523,11 +526,36 @@ public struct TermState: Equatable, Sendable {
     // MARK: - Rows
 
     private func pairableRow(for mark: TermMark, event: TermEvent) -> Int? {
-        rows.lastIndex(where: {
-            $0.event == event && $0.isLogged
-                && abs($0.time.timeIntervalSince(mark.time)) <= Self.pairingWindow
-                && (event != .stopped || $0.rule == mark.rule)
+        rows[rowsNear(mark.time)].lastIndex(where: {
+            $0.event == event && $0.isLogged && (event != .stopped || $0.rule == mark.rule)
         })
+    }
+
+    /// The oldest row only the audit log knew about that a decision row at
+    /// `time` can be.
+    private func standIn(for event: TermEvent, at time: Date) -> Int? {
+        rows[rowsNear(time)].firstIndex(where: {
+            !$0.isLogged && ($0.event == .wouldStop && event == .ran || $0.event == .stopped && event == .stopped)
+        })
+    }
+
+    /// The rows within `pairingWindow` of `time`. A first read folds in a
+    /// week of records before `trim`, so pairing must not search every row.
+    func rowsNear(_ time: Date) -> Range<Int> {
+        let start = firstRow { $0.timeIntervalSince(time) >= -Self.pairingWindow }
+        return start..<firstRow { $0.timeIntervalSince(time) > Self.pairingWindow }
+    }
+
+    /// The first row whose time passes `isPast`, by halving: rows are sorted
+    /// by time, so once one passes every later one does.
+    private func firstRow(where isPast: (Date) -> Bool) -> Int {
+        var low = 0
+        var high = rows.count
+        while low < high {
+            let middle = low + (high - low) / 2
+            if isPast(rows[middle].time) { high = middle } else { low = middle + 1 }
+        }
+        return low
     }
 
     mutating func insertRow(_ row: TermRow) {
@@ -540,12 +568,7 @@ public struct TermState: Equatable, Sendable {
         if now.timeIntervalSince(row.time) < 10 { row.arrived = now }
         row.id = nextRowID
         nextRowID += 1
-        if let last = rows.last, last.time > row.time {
-            let index = rows.lastIndex(where: { $0.time <= row.time }).map { $0 + 1 } ?? 0
-            rows.insert(row, at: index)
-        } else {
-            rows.append(row)
-        }
+        rows.insert(row, at: firstRow { $0 > row.time })
     }
 
     private mutating func trim() {
