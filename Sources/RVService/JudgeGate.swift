@@ -480,8 +480,7 @@ public enum JudgeRuntime {
     /// User-visible reason when the judge could not score this request.
     static let unavailableReason = "Laya judge unavailable; failing closed. Run `rv doctor`."
 
-    /// The model found nothing wrong in the part it could see. Starts like
-    /// a score (`AutoProbe.scoredPrefix`): the judge did answer.
+    /// The model found nothing wrong in the part it could see.
     static let truncatedReason = "Laya judge: the command is too long, so the judge saw only part of it."
 
     /// RVServiceTests seam: the warming outcome over `result`.

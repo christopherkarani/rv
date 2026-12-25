@@ -95,6 +95,7 @@ struct PackageScriptGateFormsTests {
         "node --run test",
         "node --env-file .env2 --run test",
         "node -r ./setup.js --run test",
+        "nodejs --run test",
         "node --import ./setup.js --run=test",
         "node --watch --import ./setup.js --env-file .env2 --run test",
     ])
@@ -156,7 +157,7 @@ struct PackageScriptGateFormsTests {
     }
 
     @Test("node --run behind a launcher rv does not follow is unresolved", arguments: [
-        "xargs node -r ./setup.js --run test", "xargs node --run test",
+        "xargs node -r ./setup.js --run test", "xargs node --run test", "xargs nodejs --run test",
     ])
     func wrappedNodeRunUnresolved(command: String) throws {
         let dir = try Self.makeDir(["test": "node ok.js"])
@@ -541,6 +542,29 @@ struct PackageScriptGateFormsTests {
         }
     }
 
+    /// Each line writes package.json in bash and dash.
+    @Test("a quote the shell reads otherwise hides no redirect", arguments: [
+        #"echo $$'\' > package.json && npm test #'"#,
+        #"echo "`echo "it's"`" > package.json && npm test"#,
+        #"echo "`echo \"it's\"`" > package.json && npm test"#,
+        "echo `# it's` ; echo x > package.json && npm test",
+        #"echo "${x:-"it's"}" > package.json && npm test"#,
+        #"echo "${x#'"'}" > package.json && npm test #'"#,
+        #"echo "$(case a in a) echo '"';; esac)" > package.json && npm test #'"#,
+        "echo \"$(cat <<'EOF'\nit's\nEOF\n)\" > package.json && npm test",
+        "echo \"$(cat <<'EOF'\nit's\nEOF\n)\"; echo x > package.json; npm test",
+        "echo $(cat <<EOF\nit's\nEOF\n) > package.json && npm test",
+        "echo $(cat <<EOF\nit's\nEOF) > package.json && npm test",
+        "echo $(date)#'\n' > package.json && npm test #'",
+        "cat <<A\nx\nA\ncat <<B\nit's\nB\necho x > package.json && npm test",
+        "cat <<A\nx\nA\ncat <<B\nx\\\nB\n'\nB\necho x > package.json && npm test",
+    ])
+    func quoteHidesNoRedirect(command: String) throws {
+        let dir = try Self.makeDir(["test": "node ok.js"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(Self.isUnresolved(Self.evaluate(command, cwd: dir)), "\(command)")
+    }
+
     @Test("a quote that opens nothing hides no cd", arguments: [
         #"echo it\'s; cd sub; echo that\'s; npm test"#,
         "# it's\ncd sub\n# that's\nnpm test",
@@ -598,6 +622,10 @@ struct PackageScriptGateFormsTests {
         #"echo 'a > b' && npm test"#,
         #"echo a \> b && npm test"#,
         #"echo "$(grep '>' notes)" && npm test"#,
+        "echo `grep '>' notes` && npm test",
+        #"echo "${x:-"y"}" $((1<<2)) && npm test"#,
+        "echo $((1<<2))\necho 'a > b'\nnpm test",
+        "echo \"$(cat <<'EOF'\nit's\nEOF\n)\" && npm test",
     ])
     func readOnlyEarlierUnitsClear(command: String) throws {
         let dir = try Self.makeDir(["test": "node ok.js", "build": "node ok.js"])

@@ -231,6 +231,7 @@ struct ChainPlaces {
             let scalar = scalars[index]
             let following: Unicode.Scalar? = index + 1 < scalars.count ? scalars[index + 1] : nil
             let previous: Unicode.Scalar? = index > 0 ? scalars[index - 1] : nil
+            if readings[index] == .unsure { grouped = true }
             if readings[index] == .syntax || readings[index] == .doubleQuoted {
                 if scalar == "`" || (scalar == "$" && following == "(") { grouped = true }
                 if readings[index] == .syntax {

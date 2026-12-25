@@ -58,7 +58,6 @@ struct JudgeBundleThresholdsTests {
         }
         #expect(try reason(risk: 0.05, truncated: false) == nil)
         #expect(try reason(risk: 0.05, truncated: true) == JudgeRuntime.truncatedReason)
-        // `rv auto` reads this as an answer.
         #expect(JudgeRuntime.truncatedReason.hasPrefix("Laya judge: "))
         #expect(try reason(risk: 0.95, truncated: true)?.contains("risk 0.95") == true)
     }
