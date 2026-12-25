@@ -816,7 +816,9 @@ def _string_body(quote: str, hashes: str) -> re.Pattern[str]:
     close = quote + hashes
     if close not in _STRING_BODIES:
         # In a raw string an escape is `\#`, and a bare backslash is itself.
-        _STRING_BODIES[close] = re.compile(rf'(?:[^"\\]|\\{hashes}.|(?!{close}|\\{hashes}).)*{close}')
+        # Each character fits one branch only, or a string left open on its
+        # line takes exponential time.
+        _STRING_BODIES[close] = re.compile(rf'(?:[^"\\]|\\{hashes}.|(?!{close}|\\{hashes})["\\])*{close}')
     return _STRING_BODIES[close]
 
 
