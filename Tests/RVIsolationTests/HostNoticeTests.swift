@@ -37,7 +37,7 @@ struct HostNoticeTests {
     /// A host that writes more than a pipe holds is never stuck on it, and
     /// what it wrote first is kept.
     @Test func aTalkativeHostIsNotHeldUp() throws {
-        let heard = try hear("echo 'rv: first' >&2; head -c 300000 /dev/zero | tr '\\0' x >&2") { ear in
+        let heard = try hear("echo 'rv-host: first' >&2; head -c 300000 /dev/zero | tr '\\0' x >&2") { ear in
             for _ in 0..<100 {
                 ear.listen()
                 usleep(20_000)
