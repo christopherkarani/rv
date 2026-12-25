@@ -217,8 +217,9 @@ never confer authority (§7 of `sdk/README.md`, identity model).
   reply never carries it.
 - `ExplainParams` / `ClassifyParams`: `request` + optional `cwd`, same rules.
 - `ExplainReply`: `result`, `normalized`, `ruleID?`, `packID?`, `suggestion?`,
-  `stages[]`. Decoders **derive** `ruleID`/`packID` from `result.outcome` and
-  ignore the siblings; encoders emit them.
+  `stages[]`, `wouldBe?` (additive, as on `EvaluateReply`). Decoders **derive**
+  `ruleID`/`packID` from `result.outcome` and ignore the siblings; encoders emit
+  them.
 - `ClassifyReply`: `decision`, `risk`, `ruleID?`, `packID?`, `reasons[]`
   (default `[]`), `suggestions[]` (default `[]`). Decode adopts sibling ids only
   for `allow` (`packID` must equal `ruleID.pack` or the frame is corrupt);
