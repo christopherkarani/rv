@@ -274,7 +274,15 @@ fn a_process_killed_while_it_keeps_offers_nothing() {
             std::fs::File::open(folder.path()).unwrap().set_modified(old).unwrap();
         }
     }
-    assert_eq!(world.keeper.sweep().unwrap(), killed);
+    // A program that another test starts just now holds the lock for a moment.
+    let mut swept = world.keeper.sweep().unwrap();
+    for _ in 0..50 {
+        if swept == 0 {
+            std::thread::sleep(Duration::from_millis(20));
+            swept = world.keeper.sweep().unwrap();
+        }
+    }
+    assert_eq!(swept, killed);
 }
 
 #[test]

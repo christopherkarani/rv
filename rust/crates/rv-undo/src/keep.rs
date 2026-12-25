@@ -398,7 +398,9 @@ impl Keeping {
         }
         // Nothing of it could be kept, which `missing` says.
         let waits = self.later.iter().any(|later| later.of == of);
-        if self.files.last().is_some_and(|f| f.entries == 0) && !waits {
+        let is_empty = self.files.get(of).is_some_and(|file| file.entries == 0);
+        // Folders that were begun may stand behind it.
+        if is_empty && !waits && of + 1 == self.files.len() {
             self.files.pop();
         }
         Ok(())

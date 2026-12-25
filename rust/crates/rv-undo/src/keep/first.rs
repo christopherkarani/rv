@@ -52,6 +52,10 @@ impl Keeping {
             return Ok(());
         }
         let Some(top) = git::find(&path).and_then(|place| place.top) else { return Ok(()) };
+        let lacking = self.lacking(&top, &path);
+        if lacking.is_empty() {
+            return Ok(());
+        }
         let of = self.files.len();
         self.files.push(KeptFile {
             was_at: path.clone(),
@@ -62,7 +66,7 @@ impl Keeping {
             only: None,
         });
         self.begun.insert(path.clone(), of);
-        for (at, one, there) in self.lacking(&top, &path) {
+        for (at, one, there) in lacking {
             let waits = there.is_dir() && find::is_rebuilt(&one);
             if self.over.is_some() || waits || self.is_kept(&one) || self.stays.contains(&one) {
                 continue;
