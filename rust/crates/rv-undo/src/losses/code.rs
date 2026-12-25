@@ -157,11 +157,14 @@ pub(super) fn losses(text: &str, place: &dyn Fn(&str) -> Option<PathBuf>) -> Tak
                     .flatten();
                 add(does, first, second, place, &mut taken.named);
             }
-            // `unlink <src/*.txt>`
+            // `unlink glob("src/*.txt")`, `unlink <src/*.txt>`
             [Token::Name(call), Token::Sign('<' | '$' | '@') | Token::Name(_), ..]
                 if matches!(call.as_str(), "unlink" | "rmtree" | "remove_tree") =>
             {
-                taken.doubt = taken.doubt.max(Doubt::Files);
+                match written(after.get(1..).unwrap_or(&[])) {
+                    Some(name) => add(Does::Deletes, place(name), None, place, &mut taken.named),
+                    None => taken.doubt = taken.doubt.max(Doubt::Files),
+                }
             }
             _ => {}
         }
@@ -208,10 +211,14 @@ fn is_temporary(call: &str) -> bool {
 /// Whether what goes is a temporary folder that the program made itself.
 fn is_known_temporary(call: &str, arguments: &[Token], known: &HashMap<&str, Known<'_>>) -> bool {
     let own = call.rsplit_once('.').map(|(name, _)| name);
-    let first = arguments.first().and_then(|token| match token {
-        Token::Name(name) => Some(name.as_str()),
+    let first = match arguments {
+        // `path.join(os.tmpdir(), "x")`
+        [Token::Name(join), Token::Sign('('), Token::Name(name), ..] if ends_with(join, "join") => {
+            Some(name.as_str())
+        }
+        [Token::Name(name), ..] => Some(name.as_str()),
         _ => None,
-    });
+    };
     let is = |name: &str| matches!(known.get(name), Some(Known::Temporary)) || is_temporary(name);
     own.into_iter().chain(first).any(is)
 }

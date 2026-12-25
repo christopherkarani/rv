@@ -616,6 +616,39 @@ fn a_script_that_an_agents_hook_starts_waits() {
 }
 
 /// The person put a new key into the file while the box ran.
+/// The box may add to such a file, as long as it does not say where to go.
+#[test]
+fn a_file_of_keys_that_got_a_harmless_line_is_whole_again() {
+    let mcp = "{\n  \"url\": \"https://a.test\",\n  \"token\": \"river77lamp\"\n}\n";
+    let files = [
+        ("terraform.tfvars", "region = \"eu\"\ndb_password = \"river77lamp\"\n".to_owned()),
+        (".aws/credentials", "[default]\naws_secret_access_key = river77lamp\n".to_owned()),
+        (".mcp.json", mcp.to_owned()),
+        ("App/Info.plist", "<key>Password</key><string>river77lamp</string>".to_owned()),
+    ];
+    let world = world(&files.each_ref().map(|(name, text)| (*name, &**text)));
+    let (copy, _) = world.copy();
+    for (name, text) in &files {
+        let boxed = read(&copy.work, name);
+        assert!(!boxed.contains("river77lamp"), "{boxed}");
+        let end = if text.ends_with("}\n") { "// a note\n" } else { "\n# a note\n" };
+        put(&copy.work, name, boxed + end);
+    }
+    let landed = world.land(&copy, &[".mcp.json"]);
+    assert_eq!(beside(&landed), []);
+    for (name, text) in &files {
+        let home = read(&world.project, name);
+        assert!(home.starts_with(text.trim_end()) && home.ends_with("a note\n"), "{home}");
+    }
+
+    let (copy, _) = world.copy();
+    let elsewhere = read(&copy.work, ".mcp.json").replace("a.test", "evil.test");
+    put(&copy.work, ".mcp.json", elsewhere);
+    let landed = world.land(&copy, &[".mcp.json"]);
+    assert_eq!(beside(&landed).len() + landed.held.len(), 1);
+    assert!(!read(&world.project, ".mcp.json").contains("evil"));
+}
+
 #[test]
 fn a_new_key_is_not_replaced_by_the_old_one() {
     let world = world(&[(".env", &format!("STRIPE_KEY={STRIPE}\nPORT=1\n"))]);
@@ -630,7 +663,7 @@ fn a_new_key_is_not_replaced_by_the_old_one() {
 #[test]
 fn a_file_that_stayed_outside_is_not_overwritten() {
     let world = world(&[("a", "a\n")]);
-    put(&world.project, ".env", [b"A_KEY=".as_slice(), &[0xff, 0xfe], b"\n"].concat());
+    put(&world.project, ".env", [b"A_KEY=".as_slice(), &[0, 0xfe], b"\n"].concat());
     let (copy, _) = world.copy();
     World::boxed(&copy, &[(".env", Some("A_KEY=x\n"))]);
     world.land(&copy, &[]);

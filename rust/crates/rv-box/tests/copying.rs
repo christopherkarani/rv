@@ -47,11 +47,15 @@ fn both_copies_are_the_project_without_its_keys() {
 #[test]
 fn a_file_with_keys_that_rv_cannot_read_stays_outside() {
     let world = World::new();
-    put(&world.project, ".env", [b"A_KEY=".as_slice(), &[0xff, 0xfe], b"\n"].concat());
+    put(&world.project, ".env", [b"A_KEY=".as_slice(), &[0, 0xfe], b"\n"].concat());
+    // UTF-16, which rv reads and does not write.
+    let windows = "\u{feff}password=river77lamp\n".encode_utf16().flat_map(u16::to_le_bytes);
+    put(&world.project, "setup.ini", windows.collect::<Vec<_>>());
     put(&world.project, "big.env", "X_KEY=abc\n".repeat(200_000));
     put(&world.project, "deploy/id_ed25519", "-----BEGIN OPENSSH PRIVATE KEY-----\n");
     let (copy, _) = world.copy();
-    assert_eq!(copy.left_out, [".env", "big.env", "deploy/id_ed25519"].map(Path::new));
+    let left_out = [".env", "big.env", "deploy/id_ed25519", "setup.ini"];
+    assert_eq!(copy.left_out, left_out.map(Path::new));
     assert!(!names(&copy.work).iter().any(|name| copy.left_out.contains(&name.into())));
 }
 
@@ -65,7 +69,9 @@ fn a_key_stays_outside_in_any_file_that_git_does_not_track() {
         ("config/database.yml", "production:\n  password: hunter2\n".to_owned(), "hunter2"),
         ("docker-compose.yml", "  POSTGRES_PASSWORD: hunter2\n".to_owned(), "hunter2"),
         ("src/client.ts", format!("const apiKey: string = \"{long}\";\n"), long),
-        ("todo.md", format!("- the token is {STRIPE}\n"), STRIPE),
+        ("todo.md", format!("- the token is {long}\n- admin / MapleStone59#\n"), "MapleStone"),
+        ("notes.txt", format!("xai-{long}\n"), long),
+        ("local_settings.py", "DB_PASSWORD = 'river77lamp'\n".to_owned(), "river77lamp"),
         ("firebase.json", format!("{{\"private_key\": \"{pem}\"}}\n"), long),
     ];
     let world = World::new();
@@ -80,10 +86,9 @@ fn a_key_stays_outside_in_any_file_that_git_does_not_track() {
             assert!(!read(side, name).contains(key), "{name}");
         }
     }
-    for name in ["src/words.ts", "big.json"] {
-        assert_eq!(read(&copy.work, name), read(&world.project, name));
-    }
-    assert_eq!(copy.left_out, [] as [&Path; 0]);
+    assert_eq!(read(&copy.work, "src/words.ts"), read(&world.project, "src/words.ts"));
+    // More than rv can put back.
+    assert_eq!(copy.left_out, ["big.json"].map(Path::new));
 
     git(&world.project, &["add", "-A"]);
     git(&world.project, &["commit", "-qm", "all of it"]);
@@ -91,6 +96,18 @@ fn a_key_stays_outside_in_any_file_that_git_does_not_track() {
     for (name, text, _) in &files {
         assert_eq!(&read(&copy.work, name), text);
     }
+}
+
+/// An old program writes one byte for each letter, and gets the same back.
+#[test]
+fn a_key_is_taken_out_of_a_file_that_is_no_utf8() {
+    let world = World::new();
+    let own = b"; gr\xfc\xdfe\ndb.password=gr\xfcn77lamp\nport=1\n";
+    put(&world.project, "old.properties", own);
+    let (copy, _) = world.copy();
+    let shown = std::fs::read(copy.work.join("old.properties")).unwrap();
+    assert!(shown.starts_with(b"; gr\xfc\xdfe\ndb.password=") && shown.ends_with(b"\nport=1\n"));
+    assert!(!String::from_utf8_lossy(&shown).contains("77lamp"));
 }
 
 /// The history has them, and a box without them could only commit that they

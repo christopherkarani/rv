@@ -87,21 +87,21 @@ that sit there. The Swift rv is 340,000 lines.
 
 | Crate | Its one job | Stands on | Lines |
 |---|---|---|---|
-| `rv-core` | The shared words: call, verdict, stop card, paths, config, errors, hiding credentials in text | serde, thiserror | 2,060 |
+| `rv-core` | The shared words: call, verdict, stop card, paths, config, errors, hiding credentials in text | serde, thiserror | 2,090 |
 | `rv-shell` | Shell text in, a list of commands out | brush-parser | 4,560 |
 | `rv-packs` | The commands to stop, one file per tool, from the tool's manual | rv-shell | 4,130 |
-| `rv-guard` | A call in, run or stop out | rv-packs | 5,250 |
-| `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 3,120 |
-| `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 5,730 |
-| `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 4,570 |
-| `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`), your own `git` | 7,180 |
+| `rv-guard` | A call in, run or stop out | rv-packs | 5,330 |
+| `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 3,810 |
+| `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 6,860 |
+| `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 4,720 |
+| `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`), your own `git` | 9,310 |
 | `rv-browser` | The browser of a box: its tools, website sign-ins, the window to watch it | Chromium in the box, hyper, age | 2,110, and 1,540 of Python and page |
-| `rv-log` | One JSON line per decision | serde_json, jiff | 400 |
+| `rv-log` | One JSON line per decision | serde_json, jiff | 410 |
 | `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 5,700 |
-| `rv-cli` | The `rv` command and its screens | clap, anstream | 11,760 |
+| `rv-cli` | The `rv` command and its screens | clap, anstream | 12,190 |
 | `rv-testkit` | Reads the Swift rv's corpora for the tests. Not shipped | serde_json | 270 |
 
-About 57,000 lines, and 12,000 more of tests.
+About 61,000 lines, and 13,000 more of tests.
 
 Who may use whom: `rv-core` uses nobody. `rv-shell` uses `rv-core`. `rv-packs`
 uses `rv-shell`. `rv-undo` uses `rv-core` and `rv-shell`, and `rv-guard` uses all
@@ -368,17 +368,31 @@ a variable works in a box, where rv controls the certificates, and not under
 4. **Keys come out of the copy.** Their values become stand-ins in `.env` files,
    sign-in files (`.npmrc`, `.netrc`, `.yarnrc.yml`), settings that people keep
    keys in (`terraform.tfvars`, `secrets.toml`, `.docker/config.json`,
-   `.mcp.json`), and in every file that repeats one. In a file that Git does not
-   track, whatever its name, rv also takes out what is clearly a key: a word that
-   begins as a known service's keys do, a random one after a name such as
-   `apiKey`, the inside of a private key, a password in an address
-   (`mask/loose.rs`). In one that Git tracks, the history has it anyway, and the
-   box must be able to commit what it changes there. A stand-in works only where
-   rv knows the key's service. A file that is a key itself stays out. The
-   history goes along whole, with whatever was committed in it, so a private key
-   that Git tracks, as many tests use, is not left out either; and the copy's Git
-   is told not to look at files that rv changed, so that no stand-in is
-   committed. The key swap from section 7 starts.
+   `.mcp.json`), and in every file that repeats one. A file that is a key itself
+   stays out.
+
+   In a file that Git does not track, whatever its name, rv also takes out what
+   is clearly a key (`mask/`): a word that begins as a known service's keys do,
+   a random one after a name such as `apiKey`, a password after a name such as
+   `dbpass` or one that follows the rules of a sign-up form, the inside of a
+   private key, a password in an address or a command, the values of a
+   Kubernetes secret, the key columns of a database dump or a table, a wallet
+   and its words. An example (`password123`, `…EXAMPLE`, `0123456789`) stays, and
+   in tests and handbooks a password only counts when it follows the rules. A
+   file with more than 1,000 keys, or with a key and letters that rv cannot
+   write, stays out.
+
+   In a file that Git tracks, the history has the key anyway, and the box must be
+   able to commit what it changes there. The history goes along whole, with
+   whatever was committed in it, so a private key that Git tracks, as many tests
+   use, is not left out either; and the copy's Git is told not to look at files
+   that rv changed, so that no stand-in is committed.
+
+   A stand-in works only where rv knows the key's service. The key swap from
+   section 7 starts. At homecoming, a value goes back into every line that did
+   not change. In a file of keys the setting around it must be the same too,
+   except for what does not say where a key goes, such as a note
+   (`mask/parts.rs`).
 5. **The box starts** with `msb run`: the project copy at `/work`, the agent's
    own home, and one way out. `msb` holds the rules outside the virtual machine,
    so root inside could not change them, and the agent is not root. Only TCP
@@ -552,8 +566,10 @@ the API allows.
 **The box** is a real virtual machine, so it holds against an agent that
 attacks. Its limits: it can use the internet, so it can send your source code
 out. A key that was once committed is in the project's history, and the history
-is in the copy. rv knows a value in a file by its name or its shape; one that has
-neither goes in as it is. And what comes home is code you will run.
+is in the copy. So is one in any other file that Git tracks. rv knows a value in a
+file by its name or its shape; one that has neither goes in as it is, and so does
+one in a file that is no text, such as a database, or is larger than 16 MB. And
+what comes home is code you will run.
 
 **The log** can be edited by anyone who can write your files. It is a record,
 not evidence.

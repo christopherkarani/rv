@@ -6,10 +6,20 @@
 //! inside addresses (`postgres://user:pw@host/db`), also in `.git/config`. In a
 //! file that Git does not track, rv looks closer: see [`untracked`].
 
+mod data;
+mod looks;
 mod loose;
+mod names;
+mod parts;
+mod passwords;
 mod settings;
 
 use std::path::Path;
+
+use looks::starts_like_a_key;
+pub(crate) use looks::{is_like_a_key, is_random};
+use names::{in_words, is_key_name, is_open, words};
+pub(crate) use parts::{mean_the_same, parts};
 
 /// How to read a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,8 +34,23 @@ pub(crate) enum Kind {
     Settings,
     /// Passwords inside addresses, and Git's `extraheader`.
     Addresses,
+    /// Settings by their looks. What is no key for sure stays.
+    Guessed,
+    /// `.htpasswd` and `.pgpass`: a password at the end of each line.
+    Passwords,
+    /// A file that is called like a key, and may be nothing else.
+    OneKey,
     /// Any other text, where only what is clearly a key counts.
     Loose,
+    /// A test, an example or a handbook, where passwords are made up.
+    Shown,
+}
+
+impl Kind {
+    /// Whether rv only came upon a key in a file, which may hold none at all.
+    pub(crate) fn is_by_chance(self) -> bool {
+        matches!(self, Self::Guessed | Self::OneKey | Self::Loose | Self::Shown)
+    }
 }
 
 /// How a file's keys are written, when it is one that holds keys.
@@ -45,6 +70,7 @@ pub(crate) fn kind(path: &Path) -> Option<Kind> {
         ".netrc" | "_netrc" => Some(Kind::Netrc),
         ".pypirc" => Some(Kind::Pypirc),
         ".git-credentials" => Some(Kind::Addresses),
+        ".htpasswd" => Some(Kind::Passwords),
         "config" | "config.worktree" if path.iter().any(|part| part == ".git") => {
             Some(Kind::Addresses)
         }
@@ -88,11 +114,53 @@ pub(crate) fn untracked(path: &Path) -> Kind {
         || WORDS.iter().any(|word| name.contains(word))
         || FOLDERS.contains(&&*folder)
         || end == "sentryclirc";
-    if ENDS.contains(&end) && is_called && !is_example(&name) {
-        Kind::Settings
+    let is_for_show = is_for_show(path, &name);
+    if is_for_show || is_example(&name) {
+        Kind::Shown
+    } else if ENDS.contains(&end) && is_called {
+        Kind::Guessed
+    } else if is_one_key(&name) {
+        Kind::OneKey
     } else {
         Kind::Loose
     }
+}
+
+/// `.vault_pass`, `api-key.txt`
+fn is_one_key(name: &str) -> bool {
+    let (stem, end) = name.trim_start_matches('.').rsplit_once('.').unwrap_or((name, ""));
+    ["", "txt", "key", "token", "pass", "secret"].contains(&end) && names::is_key_name(stem)
+}
+
+/// Tests, examples and handbooks.
+fn is_for_show(path: &Path, name: &str) -> bool {
+    const FOLDERS: [&str; 18] = [
+        "test",
+        "tests",
+        "testing",
+        "testdata",
+        "spec",
+        "specs",
+        "__tests__",
+        "fixture",
+        "fixtures",
+        "mock",
+        "mocks",
+        "__mocks__",
+        "example",
+        "examples",
+        "sample",
+        "samples",
+        "doc",
+        "docs",
+    ];
+    let is_one = |folder: &str| FOLDERS.contains(&folder) || folder.ends_with("tests");
+    let stem = name.split('.').next().unwrap_or("");
+    let folders = path.parent().into_iter().flatten();
+    ["readme", "changelog", "test_"].iter().any(|start| name.starts_with(start))
+        || [".test.", ".spec."].iter().any(|part| name.contains(part))
+        || ["_test", "_spec", "tests"].iter().any(|end| stem.ends_with(end))
+        || folders.map(|folder| folder.to_string_lossy().to_lowercase()).any(|f| is_one(&f))
 }
 
 fn is_example(name: &str) -> bool {
@@ -135,28 +203,6 @@ fn holds_settings_with_keys(name: &str, folder: &str) -> bool {
                         .any(|word| stem.contains(word)))))
 }
 
-/// The parts of a text in which rv puts a key back when nobody changed them.
-/// Where a sign-in goes can stand on another line than the key, so a file of
-/// sign-ins is one part.
-pub(crate) fn parts(text: &str, kind: Option<Kind>) -> Vec<&str> {
-    match kind {
-        Some(Kind::Dotenv) => {
-            let (mut parts, mut rest) = (Vec::new(), text);
-            while !rest.is_empty() {
-                let (part, after) = entry(rest);
-                parts.push(part);
-                rest = after;
-            }
-            parts
-        }
-        Some(Kind::Settings) => settings::chunks(text),
-        Some(Kind::Yarnrc | Kind::Netrc | Kind::Pypirc) => vec![text],
-        Some(Kind::Npmrc | Kind::Addresses | Kind::Loose) | None => {
-            text.split_inclusive('\n').collect()
-        }
-    }
-}
-
 /// Goes through the keys in a text and gives the text back with some of them
 /// replaced. `replace` gets each key's name and value; `None` keeps it.
 pub(crate) fn rewrite(
@@ -165,9 +211,22 @@ pub(crate) fn rewrite(
     replace: &mut dyn FnMut(&str, &str) -> Option<String>,
 ) -> String {
     match kind {
-        Kind::Settings | Kind::Yarnrc | Kind::Pypirc => return settings::rewrite(text, replace),
+        Kind::Settings | Kind::Guessed | Kind::Yarnrc | Kind::Pypirc => {
+            let mut keys = settings::keys(text, kind == Kind::Guessed);
+            let others = loose::keys(text, false).into_iter();
+            keys.extend(others.map(|(name, place)| (name.to_owned(), place)));
+            return loose::rewrite(text, keys, replace);
+        }
         Kind::Netrc => return settings::netrc(text, replace),
-        Kind::Loose => return loose::rewrite(text, replace),
+        Kind::Passwords => return loose::rewrite(text, data::after_colons(text), replace),
+        Kind::OneKey | Kind::Loose | Kind::Shown => {
+            let word = data::only_word(text).filter(|_| kind == Kind::OneKey);
+            let keys = match word {
+                Some(place) => vec![("KEY", place)],
+                None => loose::keys(text, kind == Kind::Shown),
+            };
+            return loose::rewrite(text, keys, replace);
+        }
         Kind::Dotenv | Kind::Npmrc | Kind::Addresses => {}
     }
     let mut out = String::with_capacity(text.len());
@@ -291,145 +350,6 @@ fn in_assignment(entry: &str) -> Option<Found<'_>> {
         || starts_like_a_key(value)
         || (is_random(value) && !is_open(&words(&in_words(name))));
     (is_key && !is_address && is_secret).then_some(Found { name, value })
-}
-
-/// Words in a name that say its value is a key.
-fn is_key_name(name: &str) -> bool {
-    const SECRET: [&str; 25] = [
-        "KEY",
-        "TOKEN",
-        "SECRET",
-        "PASSWORD",
-        "PASSWD",
-        "PASS",
-        "PWD",
-        "CREDENTIAL",
-        "CREDENTIALS",
-        "AUTH",
-        "AUTHORIZATION",
-        "PRIVATE",
-        "DSN",
-        "COOKIE",
-        "SESSION",
-        "SALT",
-        "SIGNING",
-        "WEBHOOK",
-        "PAT",
-        "JWT",
-        "PW",
-        "SK",
-        "PASSPHRASE",
-        "SEED",
-        "MNEMONIC",
-    ];
-    /// `APIKEY`, `accessToken`
-    const ENDS: [&str; 4] = ["KEY", "TOKEN", "SECRET", "PASSWORD"];
-    let upper = in_words(name);
-    let words = words(&upper);
-    let is_secret =
-        |word: &&str| SECRET.contains(word) || ENDS.iter().any(|end| word.ends_with(end));
-    // An AWS key's id signs requests together with its secret.
-    upper == "AWS_ACCESS_KEY_ID"
-        || (!is_open(&words) && !is_about_one(&words) && words.iter().any(is_secret))
-}
-
-/// `JWT_ALGORITHM` and `--auth-host` say something about a key.
-fn is_about_one(words: &[&str]) -> bool {
-    const ENDS: [&str; 22] = [
-        "ALG",
-        "ALGORITHM",
-        "AUDIENCE",
-        "DOMAIN",
-        "ENABLED",
-        "ENDPOINT",
-        "ENV",
-        "EXPIRES",
-        "EXPIRY",
-        "HOST",
-        "ISSUER",
-        "LENGTH",
-        "METHOD",
-        "MODE",
-        "NAME",
-        "PORT",
-        "PREFIX",
-        "PROVIDER",
-        "SIZE",
-        "TTL",
-        "TYPE",
-        "VERSION",
-    ];
-    words.last().is_some_and(|last| ENDS.contains(last))
-}
-
-/// `clientSecret` as `CLIENT_SECRET`.
-fn in_words(name: &str) -> String {
-    let mut upper = String::with_capacity(name.len() + 4);
-    let mut was_small = false;
-    for c in name.chars() {
-        if was_small && c.is_uppercase() {
-            upper.push('_');
-        }
-        was_small = c.is_lowercase();
-        upper.extend(c.to_uppercase());
-    }
-    upper
-}
-
-fn words(name: &str) -> Vec<&str> {
-    name.split(['_', '-', '.']).collect()
-}
-
-/// Words in a name that say its value is none.
-fn is_open(words: &[&str]) -> bool {
-    words.contains(&"PUBLIC")
-        || words.last().is_some_and(|last| ["PATH", "FILE", "URL", "ID"].contains(last))
-}
-
-/// How keys of known services start.
-const BEGINNINGS: [&str; 23] = [
-    "eyJ",
-    "sk-",
-    "sk_live_",
-    "sk_test_",
-    "rk_live_",
-    "rk_test_",
-    "whsec_",
-    "glpat-",
-    "xoxb-",
-    "xoxp-",
-    "xoxa-",
-    "xapp-",
-    "ghp_",
-    "gho_",
-    "ghu_",
-    "ghs_",
-    "ghr_",
-    "github_pat_",
-    "npm_",
-    "pypi-",
-    "hf_",
-    "AKIA",
-    "AIza",
-];
-
-fn starts_like_a_key(value: &str) -> bool {
-    value.len() >= 20 && BEGINNINGS.iter().any(|start| value.starts_with(start))
-}
-
-/// Whether a value is a key by its looks, whatever its name.
-pub(crate) fn is_like_a_key(value: &str) -> bool {
-    starts_like_a_key(value) || is_random(value)
-}
-
-/// Letters and digits mixed as nobody writes them by hand.
-pub(crate) fn is_random(value: &str) -> bool {
-    let is_code = |c: char| c.is_ascii_alphanumeric() || "+/=".contains(c);
-    !value.starts_with('/')
-        && value.split(|c| !is_code(c)).any(|part| {
-            let digits = part.chars().filter(char::is_ascii_digit).count();
-            part.len() >= 20 && digits >= 3 && part.len() - digits >= 3
-        })
 }
 
 /// `word = value` or `word: value`.

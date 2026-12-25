@@ -18,6 +18,7 @@ pub mod engine;
 pub mod fetch;
 mod hide;
 pub mod home;
+mod letters;
 mod mask;
 mod private_key;
 mod ready;

@@ -8,6 +8,8 @@
 
 use std::ops::Range;
 
+use super::looks::{is_example, is_mixed};
+use super::names::is_password_name;
 use super::{
     ends_word, in_addresses, is_key_name, is_like_a_key, is_random, key_in_address, password_in,
     starts_like_a_key,
@@ -15,7 +17,20 @@ use super::{
 
 type Replace<'a> = &'a mut dyn FnMut(&str, &str) -> Option<String>;
 
-pub(super) fn rewrite(text: &str, replace: Replace<'_>) -> String {
+/// Each key's name, and where the key stands. Where a file is only `guessed` to
+/// hold keys, a value that is a text for people, another name or an example is
+/// none.
+pub(super) fn keys(text: &str, guessed: bool) -> Vec<(String, Range<usize>)> {
+    let mut found = Vec::new();
+    rewrite(text, guessed, &mut |name, value| {
+        let start = value.as_ptr() as usize - text.as_ptr() as usize;
+        found.push((name.to_owned(), start..start + value.len()));
+        None
+    });
+    found
+}
+
+fn rewrite(text: &str, guessed: bool, replace: Replace<'_>) -> String {
     let mut out = String::with_capacity(text.len());
     let (mut done, mut from) = (0, 0);
     while let Some(at) = after(text, from).find(['=', ':']).map(|at| from + at) {
@@ -25,7 +40,11 @@ pub(super) fn rewrite(text: &str, replace: Replace<'_>) -> String {
         let Some(name) = name_at_the_end(before) else { continue };
         let line = text.get(line..at).unwrap_or("");
         let Some(value) = value(text, from, line) else { continue };
-        let Some(key) = key_in(name, text.get(value.clone()).unwrap_or("")) else { continue };
+        let found = text.get(value.clone()).unwrap_or("");
+        let Some(key) = key_in(name, found) else { continue };
+        if guessed && is_plain(name, found.get(key.clone()).unwrap_or("")) {
+            continue;
+        }
         let key = value.start + key.start..value.start + key.end;
         out.push_str(&between(text.get(done..key.start).unwrap_or(""), replace));
         let shown = text.get(key.clone()).unwrap_or("");
@@ -62,27 +81,6 @@ pub(super) fn netrc(text: &str, replace: Replace<'_>) -> String {
         }
     }
     out
-}
-
-/// Parts that mean the same as long as nobody changes them: a section, or a
-/// setting with all that is below it.
-pub(super) fn chunks(text: &str) -> Vec<&str> {
-    let has_sections = text.lines().any(|line| line.starts_with('['));
-    let begins = |line: &str| match line.chars().next() {
-        Some('[') => true,
-        Some(first) => !has_sections && !first.is_whitespace() && !"}])".contains(first),
-        None => false,
-    };
-    let (mut chunks, mut start, mut at) = (Vec::new(), 0, 0);
-    for line in text.split_inclusive('\n') {
-        if begins(line) && at > start {
-            chunks.extend(text.get(start..at));
-            start = at;
-        }
-        at += line.len();
-    }
-    chunks.extend(text.get(start..));
-    chunks
 }
 
 fn after(text: &str, at: usize) -> &str {
@@ -175,8 +173,18 @@ fn key_in(name: &str, value: &str) -> Option<Range<usize>> {
         ["bearer", "basic", "token"].iter().any(|scheme| first.eq_ignore_ascii_case(scheme))
     });
     let key = words.map_or(value, |(_, key)| key.trim());
-    let is_key = starts_like_a_key(key) || (is_key_name(name) && !stands_for_another(name, key));
+    let is_key = starts_like_a_key(key)
+        || (is_key_name(name) && !stands_for_another(name, key))
+        // Google's name for one of its keys, beside the key.
+        || (name == "private_key_id" && is_random(key));
     is_key.then(|| part(key))
+}
+
+/// `"input_token": "NextToken"`, `"secret": "Where you keep it"`
+fn is_plain(name: &str, value: &str) -> bool {
+    let is_a_text = !value.contains("-----") && value.contains(char::is_whitespace);
+    let is_a_word = value.chars().all(|c| c.is_alphabetic() || "_-. ".contains(c));
+    is_a_text || is_example(value) || (is_a_word && !is_password_name(name) && !is_mixed(value))
 }
 
 /// A switch, a number, a file, a name for something else, or what is sealed
@@ -242,7 +250,6 @@ fn is_after_a_flag(flag: &str, word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::{Kind, kind, rewrite};
-    use super::*;
 
     fn hidden(text: &str) -> String {
         rewrite(text, Kind::Settings, &mut |_, _| Some("X".to_owned()))
@@ -390,17 +397,6 @@ mod tests {
         let text = "npmScopes:\n  me:\n    npmAuthToken: >-\n      abc\n    npmAuthIdent: a:b\n";
         let (new, _) = shown(text, Kind::Yarnrc);
         assert_eq!(new, text.replace("abc", "X").replace("a:b", "X"));
-    }
-
-    #[test]
-    fn a_chunk_is_a_section_or_a_setting_with_what_is_below_it() {
-        assert_eq!(chunks("a: 1\nb:\n  c: 2\nd: 3\n"), ["a: 1\n", "b:\n  c: 2\n", "d: 3\n"]);
-        assert_eq!(
-            chunks("x = 1\n[a]\nb = 2\nc = 3\n[d]\n"),
-            ["x = 1\n", "[a]\nb = 2\nc = 3\n", "[d]\n"]
-        );
-        assert_eq!(chunks("{\n  \"a\": 1\n}\n").len(), 1);
-        assert_eq!(chunks(""), [""]);
     }
 
     #[test]

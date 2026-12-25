@@ -15,7 +15,7 @@ use rv_keys::Loan;
 use serde::{Deserialize, Serialize};
 
 use crate::hide::{self, Hidden, Hiding};
-use crate::mask::{self, Kind};
+use crate::mask;
 use crate::private_key;
 use crate::tree::{self, Seen, Take, Time, Tree, What};
 
@@ -57,7 +57,7 @@ struct Coming {
     from: PathBuf,
     seen: Seen,
     /// What to write in its place, for a file that holds keys.
-    text: Option<String>,
+    text: Option<Vec<u8>>,
 }
 
 impl ProjectCopy {
@@ -138,7 +138,9 @@ impl ProjectCopy {
         for (from, to) in with_keys(&plain) {
             let kind = mask::untracked(to);
             let text = hiding.hide(from, to, kind);
-            if text.is_none() && kind != Kind::Loose {
+            // Without a text it has a key that rv cannot take out, or was
+            // no text to begin with.
+            if text.is_none() && (!kind.is_by_chance() || hide::text(from).is_some()) {
                 files.remove(to);
                 left_out.push(to.clone());
             } else if let Some(file) = files.get_mut(to) {
@@ -482,10 +484,10 @@ fn one(
         std::fs::set_permissions(before, Permissions::from_mode(file.seen.mode | 0o600))?;
     } else {
         copy(&file.from, before, clones)?;
-        // Git's objects are packed, so no value can be read in them as it is.
-        if let Some((hiding, is_tracked)) = hiding {
-            is_swept = hiding.sweep(before, is_tracked)?;
-        }
+    }
+    // Git's objects are packed, so no value can be read in them as it is.
+    if let Some((hiding, is_tracked)) = hiding {
+        is_swept = hiding.sweep(before, is_tracked)?;
     }
     let (seconds, nanos) = file.seen.written;
     let written = std::time::Duration::new(

@@ -20,10 +20,15 @@ use rv_core::Result;
 use rv_keys::{Key, KeyKind, Loan, Value, known};
 use serde::{Deserialize, Serialize};
 
+use crate::letters::{self, BEGINNING, Text};
 use crate::mask::{self, Kind};
 
-/// The largest file rv reads for its keys. A larger one is left out.
-const LARGEST: u64 = 1024 * 1024;
+/// The largest file rv reads for its keys. A larger one that is known to hold
+/// some is left out.
+const LARGEST: u64 = 16 * 1024 * 1024;
+
+/// The most keys rv takes out of one file. One with more is left out.
+const MOST: usize = 1000;
 
 /// How a private key begins, in any file that holds one.
 pub(crate) const PRIVATE_KEY: &str = "PRIVATE KEY-----";
@@ -62,15 +67,17 @@ pub(crate) struct Hiding {
 
 impl Hiding {
     /// Finds the keys in a file, which is called `file` in the project, and
-    /// gives the text the box may see. `None` when rv cannot read it, or when a
-    /// key is still in it; the box must not get it then.
-    pub(crate) fn hide(&mut self, from: &Path, file: &Path, kind: Kind) -> Option<String> {
-        let text = text(from)?;
+    /// gives what the box may see of it. `None` when rv cannot read it, or when
+    /// a key is still in it; the box must not get it then.
+    pub(crate) fn hide(&mut self, from: &Path, file: &Path, kind: Kind) -> Option<Vec<u8>> {
+        let Text { text, letters } = read(from)?;
         let mut count: HashMap<String, usize> = HashMap::new();
-        let mut failed = false;
+        let (mut failed, mut taken) = (false, 0);
         let new = mask::rewrite(&text, kind, &mut |name, value| {
             let nth = count.entry(name.to_owned()).or_default();
-            let Some(stand_in) = self.stand_in(kind, name, value) else {
+            taken += 1;
+            let stand_in = if taken > MOST { None } else { self.stand_in(kind, name, value) };
+            let Some(stand_in) = stand_in else {
                 failed = true;
                 return None;
             };
@@ -79,15 +86,16 @@ impl Hiding {
             *nth += 1;
             Some(stand_in)
         });
-        let is_left = !matches!(kind, Kind::Addresses | Kind::Loose) && new.contains(PRIVATE_KEY);
-        (!failed && !is_left).then_some(new)
+        let may_name_one = kind == Kind::Addresses || kind.is_by_chance();
+        let is_left = !may_name_one && new.contains(PRIVATE_KEY);
+        letters.write(&new).filter(|_| !failed && !is_left)
     }
 
     /// One value has one stand-in, wherever it stands.
     fn stand_in(&mut self, kind: Kind, name: &str, value: &str) -> Option<String> {
         let known = self.values.iter_mut().find(|(_, known)| known.value.expose() == value);
         let sites = sites(kind, name);
-        let is_known = kind != Kind::Loose;
+        let is_known = is_known(kind, value);
         if let Some((stand_in, real)) = known {
             real.is_known |= is_known;
             let stand_in = stand_in.clone();
@@ -128,7 +136,7 @@ impl Hiding {
                     value: Value::new(value.to_owned()),
                     is_known: false,
                 });
-                real.is_known |= kind != Kind::Loose;
+                real.is_known |= is_known(kind, value);
                 None
             });
         }
@@ -179,12 +187,12 @@ impl Hiding {
     pub(crate) fn as_copied(&self, file: &Path, text: &[u8], is_tracked: bool) -> Vec<u8> {
         let mut text = text.to_vec();
         let is_read = mask::kind(file).is_some() || self.files().any(|hidden| hidden == file);
-        if let (true, Ok(plain)) = (is_read, std::str::from_utf8(&text)) {
-            text = named(plain, kind_of(file), &mut |name, nth, _| {
+        if let Some(plain) = Text::of(text.clone()).filter(|_| is_read) {
+            let new = named(&plain.text, kind_of(file), &mut |name, nth, _| {
                 let is = |h: &&Hidden| (&*h.file, &*h.name, h.nth) == (file, name, nth);
                 self.hidden.iter().find(is).map(|h| h.stand_in.clone())
-            })
-            .into_bytes();
+            });
+            text = plain.letters.write(&new).unwrap_or(text);
         }
         for (value, stand_in) in self.to_sweep(is_tracked) {
             text = replaced(&text, value, stand_in);
@@ -193,25 +201,35 @@ impl Hiding {
     }
 
     /// The box's version of a file with the real values back where they were
-    /// before: in the parts that did not change, and in a `.env` or an address
-    /// under the same names. A box could otherwise move a stand-in to a place
+    /// before: in the parts that did not change, or not in a way that says where
+    /// a key goes, and in a `.env` or an address under the same names. A box could otherwise move a stand-in to a place
     /// where rv would then write the key, as a sign-in for another registry.
     pub(crate) fn at_home(&self, file: &Path, boxed: &[u8], before: &[u8]) -> Vec<u8> {
         let kind = mask::kind(file);
-        let texts = std::str::from_utf8(boxed).ok().zip(std::str::from_utf8(before).ok());
-        let Some((text, before)) = texts else {
+        let texts = Text::of(boxed.to_vec()).zip(Text::of(before.to_vec()));
+        let texts = texts.filter(|(text, before)| text.letters == before.letters);
+        let home = texts.and_then(|(text, before)| {
+            text.letters.write(&self.text_at_home(file, kind, &text.text, &before.text))
+        });
+        home.unwrap_or_else(|| {
             let is_end = |b: &u8| *b == b'\n';
             let old: HashSet<&[u8]> = before.split_inclusive(is_end).collect();
             let home = |line: &[u8]| {
                 if old.contains(line) { self.with_values(line) } else { line.to_vec() }
             };
-            return boxed.split_inclusive(is_end).flat_map(home).collect();
-        };
-        let old: HashSet<&str> = mask::parts(before, kind).into_iter().collect();
-        let mut home = Vec::with_capacity(boxed.len());
+            boxed.split_inclusive(is_end).flat_map(home).collect()
+        })
+    }
+
+    fn text_at_home(&self, file: &Path, kind: Option<Kind>, text: &str, before: &str) -> String {
+        let old_parts = mask::parts(before, kind);
+        let old: HashSet<&str> = old_parts.iter().copied().collect();
+        let mut home = String::with_capacity(text.len());
+        // The last line of a file gets its end when another one follows it.
+        let is_old = |part: &str| old.contains(part) || old.contains(part.trim_end_matches('\n'));
         for part in mask::parts(text, kind) {
-            home.extend(match kind {
-                _ if old.contains(part) => self.with_values(part.as_bytes()),
+            home.push_str(&match kind {
+                _ if is_old(part) => self.text_with_values(part),
                 Some(kind @ (Kind::Dotenv | Kind::Addresses)) => {
                     let value = |name: &str, stand_in: &str| {
                         let is = |h: &Hidden| {
@@ -221,18 +239,42 @@ impl Hiding {
                         let real = value.filter(|_| self.hidden.iter().any(is));
                         real.map(|real| real.value.expose().to_owned())
                     };
-                    mask::rewrite(part, kind, &mut { value }).into_bytes()
+                    mask::rewrite(part, kind, &mut { value })
                 }
-                _ => part.as_bytes().to_vec(),
+                Some(Kind::Settings | Kind::Yarnrc | Kind::Netrc | Kind::Pypirc) => {
+                    match old_parts.iter().find_map(|old| mask::mean_the_same(old, part)) {
+                        Some((start, end)) => {
+                            let new = part.get(start.len()..part.len() - end.len()).unwrap_or("");
+                            self.text_with_values(start) + new + &self.text_with_values(end)
+                        }
+                        None => part.to_owned(),
+                    }
+                }
+                _ => part.to_owned(),
             });
         }
         home
     }
 
+    fn text_with_values(&self, text: &str) -> String {
+        let mut text = text.to_owned();
+        for (stand_in, real) in &self.values {
+            if text.contains(&**stand_in) {
+                text = text.replace(&**stand_in, real.value.expose());
+            }
+        }
+        text
+    }
+
+    /// The same for a file whose letters rv cannot write. A value goes back
+    /// only when its own are the same however they are written.
     fn with_values(&self, text: &[u8]) -> Vec<u8> {
         let mut text = text.to_vec();
         for (stand_in, real) in &self.values {
-            text = replaced(&text, stand_in.as_bytes(), real.value.expose().as_bytes());
+            let value = real.value.expose();
+            if value.is_ascii() {
+                text = replaced(&text, stand_in.as_bytes(), value.as_bytes());
+            }
         }
         text
     }
@@ -257,6 +299,11 @@ impl Hiding {
     }
 }
 
+/// Whether to look for a key of such a file in every other file as well.
+fn is_known(kind: Kind, value: &str) -> bool {
+    !kind.is_by_chance() || (kind == Kind::Guessed && mask::is_like_a_key(value))
+}
+
 /// Goes through the keys of a text by name and number.
 fn named(
     text: &str,
@@ -275,7 +322,12 @@ fn named(
 fn sites(kind: Kind, name: &str) -> Vec<rv_keys::Site> {
     let service = match kind {
         Kind::Dotenv => known::service(name),
-        Kind::Settings | Kind::Loose => known::service(&name.to_uppercase()),
+        Kind::Settings
+        | Kind::Passwords
+        | Kind::Guessed
+        | Kind::OneKey
+        | Kind::Loose
+        | Kind::Shown => known::service(&name.to_uppercase()),
         Kind::Npmrc | Kind::Yarnrc => known::service("NPM_TOKEN"),
         Kind::Pypirc => known::service("PYPI_TOKEN"),
         // `ann@github.com`: a sign-in goes to its own host.
@@ -298,10 +350,19 @@ fn place_of(project: &Path, file: &Path) -> std::path::PathBuf {
 }
 
 pub(crate) fn text(path: &Path) -> Option<String> {
+    read(path).map(|text| text.text)
+}
+
+fn read(path: &Path) -> Option<Text> {
     let file = File::open(path).ok()?;
-    let mut text = String::new();
-    file.take(LARGEST + 1).read_to_string(&mut text).ok()?;
-    (text.len() as u64 <= LARGEST).then_some(text)
+    let mut bytes = Vec::new();
+    // Most large files are no texts, which their beginning tells.
+    (&file).take(BEGINNING as u64).read_to_end(&mut bytes).ok()?;
+    if !letters::may_be_text(&bytes) {
+        return None;
+    }
+    (&file).take(LARGEST).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= LARGEST).then(|| Text::of(bytes))?
 }
 
 fn replaced(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
@@ -370,7 +431,7 @@ mod tests {
         let mut hiding = Hiding::default();
         let env = folder.path().join(".env");
         let shown = hiding.hide(&env, Path::new(".env"), Kind::Dotenv).unwrap();
-        (folder, hiding, shown)
+        (folder, hiding, String::from_utf8(shown).unwrap())
     }
 
     #[test]
