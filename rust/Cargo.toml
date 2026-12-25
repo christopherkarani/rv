@@ -23,10 +23,14 @@ rv-box = { path = "crates/rv-box" }
 rv-log = { path = "crates/rv-log" }
 rv-mcp = { path = "crates/rv-mcp" }
 rv-browser = { path = "crates/rv-browser" }
+rv-known = { path = "crates/rv-known" }
 rv-testkit = { path = "crates/rv-testkit" }
 
 brush-parser = { version = "=0.5.0", default-features = false }
 memchr = "2.8"
+# For the patterns of known keys, which are plain ASCII.
+aho-corasick = { version = "1.1", default-features = false, features = ["std", "perf-literal"] }
+regex = { version = "1.13", default-features = false, features = ["std", "perf"] }
 
 # The key-swap proxy. One TLS stack, one crypto library (aws-lc).
 tokio = { version = "1.55", default-features = false }

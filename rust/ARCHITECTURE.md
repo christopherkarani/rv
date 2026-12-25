@@ -82,30 +82,31 @@ Three rules hold it together.
 
 ## 3. The crates
 
-Thirteen small crates. The lines are those in `src`, with comments and with the tests
+Fourteen small crates. The lines are those in `src`, with comments and with the tests
 that sit there. The Swift rv is 340,000 lines.
 
 | Crate | Its one job | Stands on | Lines |
 |---|---|---|---|
 | `rv-core` | The shared words: call, verdict, stop card, paths, config, errors, hiding credentials in text | serde, thiserror | 2,110 |
-| `rv-shell` | Shell text in, a list of commands out | brush-parser | 4,560 |
+| `rv-shell` | Shell text in, a list of commands out | brush-parser | 4,570 |
 | `rv-packs` | The commands to stop, one file per tool, from the tool's manual | rv-shell | 4,130 |
-| `rv-guard` | A call in, run or stop out | rv-packs | 5,460 |
+| `rv-guard` | A call in, run or stop out | rv-packs | 5,640 |
 | `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 3,810 |
-| `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 7,080 |
+| `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 7,280 |
 | `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 4,720 |
-| `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`), your own `git` | 10,010 |
+| `rv-known` | Finds the keys of known services in a text | the rules of MongoDB's Kingfisher, regex, aho-corasick | 210, and a table of 515 rules |
+| `rv-box` | Project copy, box, bringing work home | rv-known, microsandbox (`msb`), your own `git` | 10,580 |
 | `rv-browser` | The browser of a box: its tools, website sign-ins, the window to watch it | Chromium in the box, hyper, age | 2,110, and 1,540 of Python and page |
 | `rv-log` | One JSON line per decision | serde_json, jiff | 410 |
 | `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 5,770 |
 | `rv-cli` | The `rv` command and its screens | clap, anstream | 12,260 |
 | `rv-testkit` | Reads the Swift rv's corpora for the tests. Not shipped | serde_json | 270 |
 
-About 61,000 lines, and 13,000 more of tests.
+About 62,000 lines, and 13,000 more of tests.
 
 Who may use whom: `rv-core` uses nobody. `rv-shell` uses `rv-core`. `rv-packs`
 uses `rv-shell`. `rv-undo` uses `rv-core` and `rv-shell`, and `rv-guard` uses all
-three. `rv-box` uses `rv-keys` and `rv-undo`. `rv-browser` uses `rv-keys`, and
+three. `rv-known` uses nobody. `rv-box` uses it, `rv-keys` and `rv-undo`. `rv-browser` uses `rv-keys`, and
 `rv-mcp` uses `rv-browser`, `rv-keys` and `rv-log`. `rv-cli` uses everything. No crate reaches upward, and the guard cannot see keys or boxes.
 
 The calls that matter:
@@ -290,7 +291,8 @@ process end with the log written, took 1.7 ms.
    XFS this is a clone, which takes no space and almost no time. Elsewhere it is
    a real copy.
 3. It may spend 2 seconds, 50,000 files or 512 MB. After that it stops copying,
-   records what is missing, and the command runs.
+   records what is missing, and the command runs. So single files come first, and
+   in a large project then what Git does not have of the folders that go.
 4. For Git it copies the changed files and remembers where branches pointed. It
    asks your own `git` what changed. It never writes into the project's Git
    data.
@@ -375,7 +377,8 @@ a variable works in a box, where rv controls the certificates, and not under
    stays out.
 
    In a file that Git does not track, whatever its name, rv also takes out what
-   is a key (`mask/`): a word that begins as a known service's keys do, a
+   is a key (`mask/`): what MongoDB's Kingfisher knows as the key of a service
+   (`rv-known`, section 13), a word that begins as one, a
    password after a name such as `dbpass` or one that follows the rules of a
    sign-up form, the inside of a private key, a password in an address or a
    command, the values of a Kubernetes secret, the key columns of a database
@@ -590,8 +593,8 @@ not evidence.
 
 ## 13. The open source we stand on
 
-Everything linked into rv has a permissive licence. I checked all 318 crates
-behind the Mac program and all 336 behind the Linux one.
+Everything linked into rv has a permissive licence. I checked all 322 crates
+behind the Mac program and all 340 behind the Linux one.
 
 | For | Pick | Version, last release | Licence | Why | Runner-up | We switch when |
 |---|---|---|---|---|---|---|
@@ -607,6 +610,7 @@ behind the Mac program and all 336 behind the Linux one.
 | Terminal, files, signals | rustix, and tokio's signals | 1.1, 2026 | MIT/Apache | System calls without `unsafe` in rv | nix | |
 | Free copies | reflink-copy | 0.1.34, Dec 2026 | MIT/Apache | Clones on APFS, Btrfs, XFS | plain copies | |
 | Git | your own `git` | | not linked | Same answers you get | gix 0.91.0 (large, still incomplete for this) | |
+| What a service's key looks like | the rules of Kingfisher, without its engine | 5.0.1, Dec 2026 | Apache-2.0, and MIT for those from Betterleaks | 603 rules that MongoDB keeps up, each with an example | our own list | |
 | Command line | clap | 4.6.10, 2026 | MIT/Apache | Help, suggestions, completions | lexopt (tiny) | |
 | Colour | anstream | 1.0.1 | MIT/Apache | Respects pipes and NO_COLOR | | |
 | Pickers | cliclack | 0.5.8 | MIT | The look of the Vercel CLI, can be themed | inquire 0.9.5 | |
@@ -614,6 +618,15 @@ behind the Mac program and all 336 behind the Linux one.
 | MCP | rmcp | 3.17.0, Dec 2026 | Apache-2.0 | The official Rust library, both sides of the protocol, sign-in included | writing it ourselves | |
 | Codex's settings | toml_edit | 0.25 | MIT/Apache | Changes one entry and leaves a person's comments and order alone | | |
 | Release | this repo's scripts, with cargo-zigbuild 0.25.1 | Linux builds from any machine | MIT | Signing and notarising already work here | cargo-dist 0.34.0 | The scripts get in the way |
+
+**Kingfisher's engine stays out.** It makes one automaton out of all rules. That
+takes 12 to 15 s at the first start, and later half a second with a trusted
+file of 5 MB on the disk. It also needs a native library, and a newer Rust than
+ours. `rv-known` has 515 of the rules in a table (`update.py` writes it, and
+says which it leaves out), makes a rule ready when a text has one of its words,
+and is there in 2 ms. On five sets of made-up keys it found what the engine
+finds, but for one file that is not UTF-8. rv never uses Kingfisher's way to ask
+a service whether a key works: that would send the key there.
 
 **Looked at and turned down.** hudsucker, a ready-made proxy library: it makes
 its certificate for the address it was asked to connect to, and a box connects

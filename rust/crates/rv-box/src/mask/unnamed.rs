@@ -7,7 +7,11 @@
 
 use std::ops::Range;
 
-use super::looks::{is_hash, is_uuid};
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE};
+
+use super::ends_word;
+use super::looks::{is_hash, is_mixed, is_random, is_uuid};
 use super::names::{in_words, is_key_name, words};
 
 /// Longer ones are pictures and other data.
@@ -78,13 +82,38 @@ fn is_a_place(word: &str) -> bool {
 
 /// The beginnings of pictures, public keys and certificates in base64.
 fn is_data(word: &str) -> bool {
-    ["iVBOR", "R0lGOD", "/9j/", "UklGR", "PHN2Zy", "AAAA", "MII", "AGFzbQ", "d09G", "eyJ"]
-        .iter()
-        .any(|start| word.starts_with(start))
+    let is_json = word.starts_with("eyJ") && !word.contains('.') && !has_a_key_inside(word);
+    is_json
+        || ["iVBOR", "R0lGOD", "/9j/", "UklGR", "PHN2Zy", "AAAA", "MII", "AGFzbQ", "d09G"]
+            .iter()
+            .any(|start| word.starts_with(start))
+}
+
+/// Some keys are a piece of JSON in base64, with the random part in it.
+fn has_a_key_inside(word: &str) -> bool {
+    let whole = word.get(..word.len() / 4 * 4).unwrap_or("");
+    let json = STANDARD.decode(whole).or_else(|_| URL_SAFE.decode(whole)).unwrap_or_default();
+    let json = String::from_utf8_lossy(&json);
+    json.split(ends_word).any(|word| is_mixed(word) || is_random(word))
+}
+
+/// Whether a word in code is one of its names: no quote and no note is
+/// around it, and it does not stand alone on its line.
+pub(super) fn is_a_name(text: &str, place: &Range<usize>) -> bool {
+    let word = text.get(place.clone()).unwrap_or("");
+    let is_name = !word.starts_with(|c: char| c.is_ascii_digit())
+        && word.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.".contains(&b));
+    let before = text.get(..place.start).and_then(|text| text.rsplit('\n').next()).unwrap_or("");
+    let after = text.get(place.end..).and_then(|text| text.split('\n').next()).unwrap_or("");
+    let is_alone = before.trim().is_empty() && after.trim().is_empty();
+    let is_in_quotes = ["\"", "'", "`"].iter().any(|quote| before.matches(quote).count() % 2 == 1);
+    let is_in_a_note = ["//", "#", "/*", "--"].iter().any(|start| before.contains(start))
+        || before.trim_start().starts_with('*');
+    is_name && !is_alone && !is_in_quotes && !is_in_a_note
 }
 
 /// `"integrity": "…"`, `commit …`, `userId: …`
-fn is_said_to_be_open(name: &str) -> bool {
+pub(super) fn is_said_to_be_open(name: &str) -> bool {
     const WORDS: [&str; 38] = [
         "BASE64",
         "BLOB",

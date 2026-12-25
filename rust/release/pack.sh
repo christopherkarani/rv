@@ -28,7 +28,7 @@ for folder in out/macos-* out/linux-*; do
       { echo "pack: $folder/bin/rv is not signed; run sign-macos.sh first" >&2; exit 1; }
   fi
   # Else a Mac's tar adds a second file for the attributes of each.
-  COPYFILE_DISABLE=1 tar -czf "$assets/rv-${folder#out/}.tar.gz" -C "$folder" bin lib
+  COPYFILE_DISABLE=1 tar -czf "$assets/rv-${folder#out/}.tar.gz" -C "$folder" LICENSE NOTICE bin lib
 done
 sed "s|^from=.*|from=$address|" install.sh > "$assets/install.sh"
 cd "$assets"

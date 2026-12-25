@@ -57,6 +57,10 @@ fn refuse(why: &str) -> Error {
 /// `sk_live_`, `ghp_`, `sk-ant-`: the words an issuer puts before the random
 /// part. Anything that does not read as such a word is already the secret.
 fn beginning(value: &str) -> &str {
+    // `abcd-efgh-ijkl-mnop`: four parts of one password, and no word.
+    if value.contains('-') && value.split('-').all(|part| part.len() == 4) {
+        return "";
+    }
     let mut end = 0;
     for (at, _) in value.match_indices(['_', '-']) {
         let word = value.get(end..at).unwrap_or("");
@@ -109,9 +113,12 @@ mod tests {
     /// Random characters may hold `_` and `-` themselves. They are the secret.
     #[test]
     fn a_random_key_gives_nothing_away() {
-        for value in
-            ["Zx_8Q-Kp3_9aBcDeFgHiJ", "123e4567-e89b-12d3-a456-426614174000", "a1B2-c3D4e5F6g7H8"]
-        {
+        for value in [
+            "Zx_8Q-Kp3_9aBcDeFgHiJ",
+            "123e4567-e89b-12d3-a456-426614174000",
+            "a1B2-c3D4e5F6g7H8",
+            "wjtk-vqrk-wvlj-dxle",
+        ] {
             assert_eq!(beginning(value), "", "{value}");
         }
     }

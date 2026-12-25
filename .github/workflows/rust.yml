@@ -41,7 +41,7 @@ jobs:
           release/build.sh macos-arm64
           codesign --verify --strict release/out/macos-arm64/bin/rv
           git rev-parse HEAD > release/out/macos-arm64/commit
-          tar -czf release/out/rv-macos-arm64.tar.gz -C release/out/macos-arm64 bin lib commit
+          tar -czf release/out/rv-macos-arm64.tar.gz -C release/out/macos-arm64 LICENSE NOTICE bin lib commit
           shasum -a 256 release/out/rv-macos-arm64.tar.gz release/out/macos-arm64/bin/rv
       - uses: actions/upload-artifact@v4
         with:

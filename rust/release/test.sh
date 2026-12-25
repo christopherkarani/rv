@@ -16,6 +16,7 @@ for name in linux-arm64 linux-x86_64 macos-arm64; do
   mkdir -p "out/$name/bin" "out/$name/lib"
   printf '#!/bin/sh\n[ "$1" = --version ] && echo "rv 9 for %s" || echo "asked: $*"\n' $name > "out/$name/bin/rv"
   echo guard > "out/$name/lib/rv-linux"
+  touch "out/$name/LICENSE" "out/$name/NOTICE"
   chmod +x "out/$name/bin/rv"
 done
 [ "$(uname -s)" != Darwin ] || rm -r out/macos-arm64 # It would have to be signed.

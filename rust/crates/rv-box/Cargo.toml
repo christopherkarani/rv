@@ -11,11 +11,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+base64.workspace = true
 jiff.workspace = true
 memchr.workspace = true
 reflink-copy.workspace = true
 rv-core.workspace = true
 rv-keys.workspace = true
+rv-known.workspace = true
 rv-undo.workspace = true
 rustix = { workspace = true, features = ["termios"] }
 serde.workspace = true

@@ -92,17 +92,18 @@ pub(super) fn is_known_key(word: &str) -> bool {
         return word.len() == 20
             && word.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
     }
-    is_random(word) || is_mixed(word)
+    // A `-` now and then is chance, too.
+    is_random(word) || is_mixed(word) || is_mixed(&word.replace(['-', '_'], ""))
 }
+
+const EXAMPLE_TOKEN: &str = "eyJzdWIiOiIxMjM0NTY3ODkw";
 
 /// `eyJ….eyJ….…`. Other data in base64 begins the same way, and the examples
 /// in the handbooks say next to nothing.
 fn is_web_token(word: &str) -> bool {
-    /// `{"sub":"1234567890`
-    const EXAMPLE: &str = "eyJzdWIiOiIxMjM0NTY3ODkw";
     let mut parts = word.split('.');
     let (_, about, signed) = (parts.next(), parts.next(), parts.next());
-    about.is_some_and(|about| about.len() >= 32 && !about.starts_with(EXAMPLE))
+    about.is_some_and(|about| about.len() >= 32 && !about.starts_with(EXAMPLE_TOKEN))
         && signed.is_some_and(|signed| signed.len() >= 20)
 }
 
@@ -133,6 +134,9 @@ pub(super) fn is_mixed(word: &str) -> bool {
             (true, true) if has_digit => part.len() >= 16 && share >= 40,
             (true, true) => part.len() >= 20 && share >= 48,
             (false, false) => false,
+            _ if part.len() >= 32 && bytes.iter().all(u8::is_ascii_hexdigit) => {
+                has_digit && share >= 10
+            }
             _ => has_digit && part.len() >= 20 && share >= 25,
         }
     })
@@ -169,6 +173,8 @@ pub(super) fn is_example(word: &str) -> bool {
     });
     is_made_up
         || upper.contains("EXAMPLE")
+        // The web token of every handbook: `{"sub":"1234567890`.
+        || word.contains(EXAMPLE_TOKEN)
         || upper.split(['_', '-', '.']).any(|part| {
             ["FAKE", "DUMMY", "PLACEHOLDER", "CHANGEME", "REDACTED", "XXXX"]
                 .iter()
@@ -186,6 +192,7 @@ mod tests {
             "wC8aReHogAxGzPJ7Kj4m9AFzCXN5",
             "MtxHsEPrJ7sQTVsbaXpLcOkAWRyd5uVz",
             "9f86d081884c7d659a2feaa0c55ad015",
+            "74560123196e9778dbebfb3018d31eeb",
             "re_8Qv2LmZx4TnRk7Ws9YbH3c",
             "GXEgJVkXlUmawkPwyLzHrY",
         ] {

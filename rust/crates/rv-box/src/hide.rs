@@ -329,6 +329,7 @@ fn sites(kind: Kind, name: &str) -> Vec<rv_keys::Site> {
         | Kind::OneKey
         | Kind::Notes
         | Kind::Loose
+        | Kind::Code
         | Kind::Shown => known::service(&name.to_uppercase()),
         Kind::Npmrc | Kind::Yarnrc => known::service("NPM_TOKEN"),
         Kind::Pypirc => known::service("PYPI_TOKEN"),

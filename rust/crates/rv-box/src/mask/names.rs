@@ -79,7 +79,7 @@ pub(super) fn is_password_name(name: &str) -> bool {
 }
 
 /// Whether a name has a part, in small or large letters.
-fn has(name: &str, part: &str) -> bool {
+pub(super) fn has(name: &str, part: &str) -> bool {
     let mut windows = name.as_bytes().windows(part.len());
     windows.any(|bytes| bytes.eq_ignore_ascii_case(part.as_bytes()))
 }

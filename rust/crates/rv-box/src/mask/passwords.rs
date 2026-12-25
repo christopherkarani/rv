@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use super::looks::{is_example, is_hash};
-use super::names::{in_words, is_password_name, words};
+use super::names::{has, in_words, is_key_name, is_password_name, words};
 use super::{closing, ends_word};
 
 /// The passwords in a text, each with its name. Where a text is `for_show`, as
@@ -46,6 +46,11 @@ pub(super) fn passwords(text: &str, for_show: bool) -> Vec<(&str, Range<usize>)>
                 label = ("", 0);
             } else if word == "auth"
                 && let Some(value) = after_a_user(text, &place).filter(is_one)
+            {
+                found.push((word, value));
+            } else if is_name_of_a_salt(word)
+                && let Some(value) = after_a_name(text, &place)
+                && text.get(value.clone()).is_some_and(is_a_salt)
             {
                 found.push((word, value));
             } else if let Some(value) = in_quotes(text, place.start)
@@ -128,6 +133,13 @@ fn after_a_name(text: &str, name: &Range<usize>) -> Option<Range<usize>> {
     if mark == "," || (mark.is_empty() && !is_flag) {
         return None;
     }
+    // `spring.mail.password=abcd efgh ijkl mnop`
+    let app = value.get(..APP_PASSWORD).filter(|value| is_an_app_password(value));
+    if let Some(app) =
+        app.filter(|app| value.get(app.len()..).is_none_or(|rest| rest.trim().is_empty()))
+    {
+        return place(app);
+    }
     let ends = |c: char| c.is_whitespace() || ";,\"'&<".contains(c);
     let (value, after) = value.split_at(value.find(ends).unwrap_or(value.len()));
     let is_close = is_close && mark == "=";
@@ -202,7 +214,7 @@ fn in_quotes(text: &str, start: usize) -> Option<Range<usize>> {
 
 /// `curl -u ann:…`, `sshpass -p …`, `mysql -p…`, `IDENTIFIED BY '…'`
 fn in_a_command(line: &str, start: usize) -> Option<(&str, Range<usize>)> {
-    let ends = |c: char| c.is_whitespace() || "\"'`".contains(c);
+    let ends = |c: char| matches!(c, '"' | '\'' | '`') || c.is_whitespace();
     let is_sign_in = line.contains("sshpass ") || line.contains(" login ");
     let is_sql = line.contains("mysql") || line.contains("mariadb");
     let (mut before, mut before_that) = ("", "");
@@ -214,14 +226,61 @@ fn in_a_command(line: &str, start: usize) -> Option<(&str, Range<usize>)> {
             }
             "-p" if is_sign_in => Some(word),
             "-a" if line.contains("redis-cli") => Some(word),
+            "-P" if line.contains("zip ") => Some(word),
+            "-k" | "-pass" if line.contains("openssl ") => Some(word.trim_start_matches("pass:")),
             "by" | "BY" if before_that.eq_ignore_ascii_case("identified") => Some(word),
             _ => word.strip_prefix("-p").filter(|_| is_sql),
         };
         (before_that, before) = (before, word);
         let value =
-            value.map(|value| value.trim_end_matches(';')).filter(|value| is_password(value))?;
+            value.map(|value| value.trim_end_matches(';')).filter(|value| is_given(value))?;
         let at = start + (value.as_ptr() as usize - line.as_ptr() as usize);
         Some(("password", at..at + value.len()))
+    })
+}
+
+/// A password that a command gets. Nothing else stands there, so large and small
+/// letters are enough, and so is any mix with signs.
+fn is_given(value: &str) -> bool {
+    let has = |is: fn(&u8) -> bool| usize::from(value.bytes().any(|b| is(&b)));
+    let letters = has(u8::is_ascii_lowercase) + has(u8::is_ascii_uppercase);
+    let kinds = letters + has(u8::is_ascii_digit) + has(u8::is_ascii_punctuation);
+    let is_filled =
+        value.starts_with(['$', '%', '<']) || value.contains("${") || value.contains("$(");
+    is_password(value)
+        || (value.len() >= 8
+            && (kinds >= 3 || (letters == 2 && kinds == 2))
+            && !is_filled
+            && !has_a_slot(value)
+            && !is_example(value)
+            && !is_made_of_examples(value))
+}
+
+/// How long an app password is.
+const APP_PASSWORD: usize = 19;
+
+/// `abcd-efgh-ijkl-mnop` from Apple and `abcd efgh ijkl mnop` from Google, for
+/// programs that cannot sign in as a person does.
+fn is_an_app_password(value: &str) -> bool {
+    let between = value.as_bytes().get(4).copied().filter(|b| b"- ".contains(b));
+    value.len() == APP_PASSWORD
+        && value.bytes().enumerate().all(|(at, byte)| match at % 5 {
+            4 => Some(byte) == between,
+            _ => byte.is_ascii_lowercase(),
+        })
+}
+
+/// The same in a sentence, where four words of four letters are nothing much.
+fn app_password_in(line: &str) -> Option<&str> {
+    let ends = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    let ends_a_part = |(at, byte): (usize, u8)| b"- ".contains(&byte).then_some(at);
+    line.bytes().enumerate().filter_map(ends_a_part).find_map(|end| {
+        let at = end.checked_sub(4)?;
+        let word = line.get(at..at + APP_PASSWORD).filter(|word| is_an_app_password(word))?;
+        let is_whole = ends(line.get(..at)?.chars().next_back())
+            && ends(line.get(at + APP_PASSWORD..)?.chars().next());
+        let is_a_word = |part: &str| part.contains(['a', 'e', 'i', 'o', 'u', 'y']);
+        (is_whole && !word.split(['-', ' ']).all(is_a_word)).then_some(word)
     })
 }
 
@@ -229,9 +288,12 @@ fn in_a_command(line: &str, start: usize) -> Option<(&str, Range<usize>)> {
 fn in_a_note(line: &str, start: usize) -> Option<(&str, Range<usize>)> {
     const SIGNS: [&str; 8] =
         ["login", "log in", "sign in", "sign-in", "password", "user", "admin", "credential"];
-    let words = line.split(|c: char| c.is_whitespace() || "\"'`()|/".contains(c));
-    let word =
-        words.map(|word| word.trim_end_matches(['.', ','])).find(|word| is_by_the_rules(word))?;
+    let ends = |c: char| matches!(c, '"' | '\'' | '`' | '(' | ')' | '|' | '/') || c.is_whitespace();
+    let words = line.split(ends);
+    let word = words
+        .map(|word| word.trim_end_matches(['.', ',']))
+        .find(|word| is_by_the_rules(word))
+        .or_else(|| app_password_in(line))?;
     let lower = line.to_lowercase();
     let at = start + (word.as_ptr() as usize - line.as_ptr() as usize);
     SIGNS.iter().any(|sign| lower.contains(sign)).then_some(("password", at..at + word.len()))
@@ -252,14 +314,90 @@ pub(super) fn is_password(value: &str) -> bool {
     let is_pattern = ["\\", "^", ".*", "[0-9", "[a-z", "[A-Z", "(?", "%s", "%d", "://", "::", "->"]
         .iter()
         .any(|part| value.contains(part));
+    if is_an_app_password(value) {
+        return true;
+    }
     (6..=128).contains(&value.len())
-        && value.contains(|c: char| c.is_ascii_digit())
+        && (value.contains(|c: char| c.is_ascii_digit()) || is_shuffled(value))
         && value.contains(char::is_alphabetic)
         && !value.contains(|c: char| c.is_whitespace() || c.is_control())
         && !(is_variable || is_constant || is_place || is_pattern)
         && !has_a_slot(value)
         && !is_example(value)
         && !is_made_of_examples(value)
+}
+
+/// Large and small letters as chance puts them, for a password that has no digit.
+pub(super) fn is_shuffled(value: &str) -> bool {
+    value.len() >= 10 && changes(value) * 100 / value.len() >= 38 && has_no_word(value, 5)
+}
+
+/// The same in a line about a sign-in, where chance may have changed less.
+pub(super) fn is_loosely_shuffled(value: &str) -> bool {
+    value.len() >= 10 && changes(value) >= 4 && large_pairs(value) >= 1 && has_no_word(value, 8)
+}
+
+/// How often a large letter follows another. In a name such as
+/// `getUserByIdAndName` none does.
+fn large_pairs(value: &str) -> usize {
+    let next = value.bytes().skip(1);
+    let both = value.bytes().zip(next);
+    both.filter(|(one, next)| one.is_ascii_uppercase() && next.is_ascii_uppercase()).count()
+}
+
+/// How often large letters follow small ones, and small ones large ones.
+fn changes(value: &str) -> usize {
+    let next = value.bytes().skip(1);
+    let both = value.bytes().zip(next);
+    both.filter(|(one, next)| one.is_ascii_uppercase() != next.is_ascii_uppercase()).count()
+}
+
+/// Whether a value is all letters, with no more than so many small ones in a row.
+fn has_no_word(value: &str, most: usize) -> bool {
+    let longest = value.split(|c: char| !c.is_ascii_lowercase()).map(str::len).max();
+    value.bytes().all(|b| b.is_ascii_alphabetic()) && longest.is_some_and(|longest| longest <= most)
+}
+
+/// The same in a key, where it is longer: `hvs.` and 24 such letters.
+pub(super) fn has_shuffled(key: &str) -> bool {
+    key.split(['.', '-', '_']).any(|part| {
+        part.len() >= 20
+            && large_pairs(part) >= 2
+            && changes(part) * 100 / part.len() >= 33
+            && has_no_word(part, 8)
+    })
+}
+
+/// `AUTH_KEY`, `NONCE_SALT`
+fn is_name_of_a_salt(name: &str) -> bool {
+    if !has(name, "salt") && !has(name, "key") {
+        return false;
+    }
+    let upper = in_words(name);
+    let is_one = words(&upper).last().is_some_and(|word| ["KEY", "SALT"].contains(word));
+    is_one && is_key_name(name)
+}
+
+/// What a site mixes into its passwords and cookies: `X}4;%dQ|…`. Long, with
+/// digits and signs all through it.
+fn is_a_salt(value: &str) -> bool {
+    let kind = |b: u8| match b {
+        b'0'..=b'9' => 0,
+        b'A'..=b'Z' => 1,
+        b'a'..=b'z' => 2,
+        _ => 3,
+    };
+    let count = |wanted: u8| value.bytes().filter(|b| kind(*b) == wanted).count();
+    let changes =
+        value.bytes().zip(value.bytes().skip(1)).filter(|(one, next)| kind(*one) != kind(*next));
+    (32..=128).contains(&value.len())
+        && value.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+        && count(0) >= 3
+        && count(2) >= 3
+        && count(3) >= 3
+        && value.matches(' ').count() * 8 <= value.len()
+        && changes.count() * 100 / value.len() >= 50
+        && !is_example(value)
 }
 
 /// `{password1}`, `<your-password-1>`, `hash2(x)`
@@ -445,6 +583,8 @@ mod tests {
             "sshpass -p % ssh ann@host",
             "mysqldump -uroot -p% shop",
             "redis-cli -h db -a % ping",
+            "zip -P % x.zip d.sql",
+            "openssl enc -aes-256-cbc -k % -in d.sql",
             "ds.setPassword(\"%\");",
             "Db.builder().password('%').build()",
             "variable \"db_password\" {\n  type = string\n  default = \"%\"\n}",
@@ -459,6 +599,34 @@ mod tests {
         {
             let shown = line.replace('%', "MapleStone59#");
             assert_eq!(hidden(&shown, true), line.replace('%', "X"));
+        }
+    }
+
+    #[test]
+    fn a_password_without_a_digit_is_found() {
+        for (line, value) in [
+            ("APPLE_APP_SPECIFIC_PASSWORD = \"%\"", "wjtk-vqrk-wvlj-dxle"),
+            ("spring.mail.password=%\nx=1", "wjtk vqrk wvlj dxle"),
+            ("the app password for mail is %, for now", "wjtk vqrk wvlj dxle"),
+            ("db_password: '%'", "KtZwRqoPmXbVLs"),
+            ("mysqldump -uroot -p% shop", "ifNvyauDrwetvvbg"),
+            ("sshpass -p '%' ssh ann@host", "hwS2^*hT?0-z-2"),
+            ("sshpass -p '%' ssh ann@host", "PB=_LtadLnZ&BA"),
+            ("define('NONCE_SALT', '%');", "Bx+yx&VS36EB0v y9Ku*ypkP=Ve-6aJ#G_HP0Hs?k%I&q@YV"),
+            ("SECRET_KEY = \"%\"", "django-k3$w&9x@q!7m^z2=p#5v+u8*t(r4)e6-j1_y0hbn"),
+        ] {
+            assert_eq!(hidden(&line.replace('%', value), false), line.replace('%', "X"));
+        }
+        for line in [
+            "password: 'this-word is not one'",
+            "the password must have four more letters than that",
+            "password: 'DisplayString'",
+            "sshpass -p \"${PW_One-x}\" ssh ann@host",
+            "mysql -uroot -p\"$(cat ~/.Pw-1)\" shop",
+            "curl -u ann:$Api_Key1 https://a.test",
+            "ROUTE_KEY = '/api/v1/orders/{id}/items/{item}?expand=1&page=2'",
+        ] {
+            assert_eq!(hidden(line, false), line);
         }
     }
 

@@ -7,6 +7,7 @@
 //! file that Git does not track, rv looks closer: see [`untracked`].
 
 mod data;
+mod der;
 mod looks;
 mod loose;
 mod names;
@@ -46,6 +47,8 @@ pub(crate) enum Kind {
     Notes,
     /// Any other text, where only what is clearly a key counts.
     Loose,
+    /// Code: a random word counts when it is in quotes or in a note.
+    Code,
     /// A test, an example or a handbook, where passwords are made up.
     Shown,
 }
@@ -53,7 +56,10 @@ pub(crate) enum Kind {
 impl Kind {
     /// Whether rv only came upon a key in a file, which may hold none at all.
     pub(crate) fn is_by_chance(self) -> bool {
-        matches!(self, Self::Guessed | Self::OneKey | Self::Notes | Self::Loose | Self::Shown)
+        matches!(
+            self,
+            Self::Guessed | Self::OneKey | Self::Notes | Self::Loose | Self::Code | Self::Shown
+        )
     }
 }
 
@@ -127,10 +133,19 @@ pub(crate) fn untracked(path: &Path) -> Kind {
         Kind::OneKey
     } else if ["txt", "md", "markdown", "org", "text"].contains(&end) {
         Kind::Notes
+    } else if CODE.contains(&end) {
+        Kind::Code
     } else {
         Kind::Loose
     }
 }
+
+/// How files of code end.
+const CODE: [&str; 40] = [
+    "c", "cc", "cjs", "cpp", "cs", "cts", "cxx", "dart", "erl", "ex", "exs", "fs", "go", "groovy",
+    "h", "hpp", "hs", "java", "jl", "js", "jsx", "kt", "kts", "lua", "m", "mjs", "ml", "mm", "mts",
+    "php", "py", "rb", "rs", "scala", "sol", "svelte", "swift", "ts", "tsx", "vue",
+];
 
 /// `.vault_pass`, `api-key.txt`
 fn is_one_key(name: &str) -> bool {
@@ -228,7 +243,7 @@ pub(crate) fn random_in_data(text: &str) -> (bool, bool) {
             && unnamed::is_a_key(text, &(at..at + word.len()), "", "");
         at += piece.len();
     }
-    (is_known, is_random)
+    (is_known || !rv_known::keys(text).is_empty(), is_random)
 }
 
 /// Settings that people keep keys in.
@@ -264,33 +279,37 @@ pub(crate) fn rewrite(
     kind: Kind,
     replace: &mut dyn FnMut(&str, &str) -> Option<String>,
 ) -> String {
+    let look = loose::Look {
+        for_show: kind == Kind::Shown,
+        is_code: kind == Kind::Code,
+        unnamed: match kind {
+            Kind::Shown => 0,
+            Kind::OneKey => usize::MAX,
+            _ => loose::MANY,
+        },
+    };
     match kind {
         Kind::Settings | Kind::Guessed | Kind::Yarnrc | Kind::Pypirc => {
             let mut keys = settings::keys(text, kind == Kind::Guessed);
-            let others = loose::keys(text, false, loose::MANY).into_iter();
+            let others = loose::keys(text, look).into_iter();
             keys.extend(others.map(|(name, place)| (name.to_owned(), place)));
             return loose::rewrite(text, keys, replace);
         }
         Kind::Netrc => return settings::netrc(text, replace),
         Kind::Passwords => return loose::rewrite(text, data::after_colons(text), replace),
         Kind::Notes => {
-            let mut keys = loose::keys(text, false, loose::MANY);
+            let mut keys = loose::keys(text, look);
             keys.extend(notes::passwords(text, false));
             if keys.iter().any(|(name, _)| names::is_password_name(name)) {
                 keys.extend(notes::passwords(text, true));
             }
             return loose::rewrite(text, keys, replace);
         }
-        Kind::OneKey | Kind::Loose | Kind::Shown => {
+        Kind::OneKey | Kind::Loose | Kind::Code | Kind::Shown => {
             let word = data::only_word(text).filter(|_| kind == Kind::OneKey);
-            let unnamed = match kind {
-                Kind::Shown => 0,
-                Kind::OneKey => usize::MAX,
-                _ => loose::MANY,
-            };
             let keys = match word {
                 Some(place) => vec![("KEY", place)],
-                None => loose::keys(text, kind == Kind::Shown, unnamed),
+                None => loose::keys(text, look),
             };
             return loose::rewrite(text, keys, replace);
         }
@@ -391,7 +410,8 @@ fn by_its_beginning(text: &str) -> Option<Found<'_>> {
 }
 
 fn ends_word(c: char) -> bool {
-    c.is_whitespace() || "\"'`=:,;&?#<>()[]{}".contains(c)
+    let is_sign = matches!(c, '"' | '\'' | '`' | '=' | ':' | ',' | ';' | '&' | '?' | '#');
+    is_sign || matches!(c, '<' | '>' | '(' | ')' | '[' | ']' | '{' | '}') || c.is_whitespace()
 }
 
 fn in_assignment(entry: &str) -> Option<Found<'_>> {
