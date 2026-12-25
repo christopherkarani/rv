@@ -158,7 +158,7 @@ impl Loan {
 
 /// Keeps other programs of the same person from reading rv's memory, and the
 /// system from writing it to a core file. Called before a value is there.
-pub(crate) fn keep_memory_private() {
+pub fn keep_memory_private() {
     #[cfg(target_os = "linux")]
     {
         use rustix::process::{DumpableBehavior, set_dumpable_behavior};

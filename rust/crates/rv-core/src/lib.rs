@@ -6,6 +6,7 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing))]
 
+mod app;
 pub mod call;
 pub mod config;
 pub mod error;
@@ -14,6 +15,7 @@ pub mod paths;
 pub mod redact;
 pub mod verdict;
 
+pub use app::App;
 pub use call::{CallKind, Host, ToolCall};
 pub use config::Config;
 pub use error::{Error, Result};

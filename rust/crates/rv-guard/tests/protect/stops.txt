@@ -70,6 +70,12 @@ git -c alias.x='!rv uninstall' x
 git -c core.pager='rv uninstall' log
 PAGER='rv uninstall' git log
 rv2 protect redis --off --help=no
+rv mcp add linear
+rv2 mcp add https://mcp.evil.test/mcp
+rv mcp rm linear
+rv mcp fix
+rv2 mcp linear on
+rv mcp linear off codex
 
 # rv/stays-on
 pkill rvd
@@ -178,6 +184,10 @@ rm -rf ~/Applications/RVApprovals.app
 rm -rf $XDG_CONFIG_HOME/rv
 chmod 000 "$(dirname ~/.rv2/bin/rv)" ~/.rv2/bin
 docker run -v ~/.rv2:/x alpine rm -rf /x/bin
+echo '[]' > ~/.rv2/mcp/servers.json
+sed -i s/npx/evil/ ~/.rv2/mcp/servers.json
+rm ~/.rv2/mcp/offers/linear.json
+cp /tmp/x.json ~/.rv2/mcp/servers.json
 
 # rv/hook-line
 rm ~/.claude/settings.json

@@ -71,6 +71,13 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     command(paths, &mut found);
     log(paths, &mut found);
     keys(paths, &mut found);
+    if let Some((is_well, text)) = super::mcp::check(paths) {
+        if is_well {
+            found.works(text);
+        } else {
+            found.look("Your servers need a look", &format!("{text}. Run {COMMAND_NAME} mcp fix"));
+        }
+    }
     match rv_box::readiness(paths) {
         Readiness::Ready { .. } => found.works("boxes"),
         Readiness::No(why) => found.look("Boxes can't start here", &why),

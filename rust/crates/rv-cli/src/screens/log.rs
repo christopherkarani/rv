@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use jiff::Timestamp;
 use rv_core::{Error, Paths, Result, Stop, Unread};
@@ -134,6 +135,7 @@ const fn is_quiet(entry: &Entry) -> bool {
     match &entry.event {
         Event::Judged { stopped, kept, .. } => !*stopped && kept.is_none(),
         Event::KeyUsed { .. } => true,
+        Event::Served { failed, .. } => !*failed,
         Event::BroughtHome { .. } => false,
     }
 }
@@ -242,7 +244,7 @@ impl Screen<'_> {
 
     fn rows(&self, lines: &[Line<'_>], has_id: bool) -> Vec<Row> {
         let firsts = lines.iter().filter_map(|line| line.first());
-        let who = firsts.map(|entry| agent(entry.host).len()).max().unwrap_or(0).max(6);
+        let who = firsts.map(|entry| who(entry).chars().count()).max().unwrap_or(0).max(6);
         let mut day = String::new();
         let mut rows = Vec::new();
         for line in lines {
@@ -276,7 +278,8 @@ impl Screen<'_> {
             _ => (Mark::Nothing, String::new()),
         };
         let id = if has_id { format!("{}  ", short_id(&entry.id)) } else { String::new() };
-        let ahead = format!("{id}{}  {}", look::clock(entry.at), pad(agent(entry.host), who));
+        let name = pad(self::who(entry), who);
+        let ahead = format!("{id}{}  {name}", look::clock(entry.at));
         let says = says(&entry.event, self.paths.home());
         beside(&format!("  {}  {mark} {says}", grey(&ahead)), &grey(&right))
     }
@@ -295,7 +298,9 @@ impl Screen<'_> {
 fn quiet(entries: &[Entry], who: usize, has_id: bool) -> String {
     let is_key = |entry: &&Entry| matches!(entry.event, Event::KeyUsed { .. });
     let keys = entries.iter().filter(is_key).count();
-    let ran = entries.len() - keys;
+    let is_server = |entry: &&Entry| matches!(entry.event, Event::Served { .. });
+    let servers = entries.iter().filter(is_server).count();
+    let ran = entries.len() - keys - servers;
     let mut parts = Vec::new();
     if ran > 0 {
         parts.push(look::count(ran, "more ran", "more ran"));
@@ -303,8 +308,20 @@ fn quiet(entries: &[Entry], who: usize, has_id: bool) -> String {
     if keys > 0 {
         parts.push(look::count(keys, "call with a key", "calls with a key"));
     }
+    if servers > 0 {
+        parts.push(look::count(servers, "call to a server", "calls to servers"));
+    }
     let before = 2 + if has_id { 8 } else { 0 } + 7 + who + 4;
     format!("{:before$}{}", "", grey(&parts.join(" · ")))
+}
+
+/// The agent, or the app that is no agent rv guards.
+pub(super) fn who(entry: &Entry) -> &'static str {
+    match (entry.host, &entry.event) {
+        (Some(host), _) => agent(host),
+        (None, Event::Served { app, .. }) => app.name(),
+        (None, _) => "",
+    }
 }
 
 /// An entry on one line.
@@ -315,6 +332,10 @@ pub(super) fn says(event: &Event, home: &Path) -> String {
             format!("{} {}", plain(kind), look::place(Path::new(what), home))
         }
         Event::KeyUsed { key, to, .. } => format!("used {} at {}", plain(key), plain(to)),
+        Event::Served { server, tool, failed, .. } => {
+            let end = if *failed { ", and it failed" } else { "" };
+            format!("used {} in {}{end}", plain(tool), plain(server))
+        }
         Event::BroughtHome { files, .. } => {
             format!("{} came home from the box", look::count(*files, "file", "files"))
         }
@@ -347,7 +368,7 @@ pub(super) fn why(id: Option<&str>, paths: &Paths) -> Result<ExitCode> {
 
 fn explain(entry: &Entry, paths: &Paths) -> Result<ExitCode> {
     let now = Timestamp::now();
-    let mut right = format!("{} · {}", agent(entry.host), ago(entry.at, now));
+    let mut right = format!("{} · {}", who(entry), ago(entry.at, now));
     if let Some(cwd) = &entry.cwd {
         right = format!("{right} · {}", look::place(cwd, paths.home()));
     }
@@ -385,6 +406,15 @@ fn explain(entry: &Entry, paths: &Paths) -> Result<ExitCode> {
             let answer = status.map_or("none".to_owned(), |status| status.to_string());
             look::fact("Answer", &answer);
             look::next("Your keys", "rv keys");
+        }
+        Event::Served { failed, millis, .. } => {
+            let (tone, word) =
+                if *failed { (Tone::Amber, "FAILED") } else { (Tone::Green, "USED") };
+            head.verdict(tone, word).print();
+            look::point(&look::bold(&look::sentence(&says)));
+            look::blank();
+            look::fact("Took", &look::short(Duration::from_millis(*millis)));
+            look::next("Your servers", "rv mcp");
         }
         Event::BroughtHome { kept, .. } => {
             head.verdict(Tone::Green, "CAME HOME").print();

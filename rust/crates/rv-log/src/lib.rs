@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 pub use rv_core::new_id;
-use rv_core::{Error, Host, Result, Stop, Unread};
+use rv_core::{App, Error, Host, Result, Stop, Unread};
 use serde::{Deserialize, Serialize};
 
 /// One line of the log.
@@ -24,8 +24,9 @@ pub struct Entry {
     pub id: String,
     /// When.
     pub at: Timestamp,
-    /// Which agent.
-    pub host: Host,
+    /// Which agent. `None` when an app did it that rv does not guard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<Host>,
     /// The agent's session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
@@ -71,6 +72,19 @@ pub enum Event {
         request: String,
         /// What the API answered.
         status: Option<u16>,
+    },
+    /// An agent used an MCP server.
+    Served {
+        /// Which app asked.
+        app: App,
+        /// Which server.
+        server: String,
+        /// Which of its tools. Never what was asked: that can hold anything.
+        tool: String,
+        /// Whether the answer was an error.
+        failed: bool,
+        /// How long it took.
+        millis: u64,
     },
     /// Work came home from a box.
     BroughtHome {
@@ -219,7 +233,7 @@ mod tests {
         Entry {
             id: new_id(at),
             at,
-            host: Host::Claude,
+            host: Some(Host::Claude),
             session: None,
             cwd: None,
             event: Event::Judged {

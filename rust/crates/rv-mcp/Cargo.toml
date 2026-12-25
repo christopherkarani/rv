@@ -1,0 +1,30 @@
+[package]
+name = "rv-mcp"
+description = "One set of MCP servers for every agent on this computer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+jiff.workspace = true
+reqwest.workspace = true
+rmcp.workspace = true
+rustls.workspace = true
+rustix = { workspace = true, features = ["fs", "process"] }
+rv-core.workspace = true
+rv-keys.workspace = true
+rv-log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+
+[dev-dependencies]
+tempfile.workspace = true

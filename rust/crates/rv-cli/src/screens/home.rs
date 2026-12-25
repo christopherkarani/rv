@@ -47,7 +47,7 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
         ("Check it", "rv doctor")
     } else if let Some(last) = &today.last_stop {
         look::blank();
-        let right = format!("{} · {}", agent(last.host), ago(last.at, now));
+        let right = format!("{} · {}", log::who(last), ago(last.at, now));
         let why = match &last.event {
             Event::Judged { stop: Some(stop), .. } => log::reason(stop),
             _ => String::new(),

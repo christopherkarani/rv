@@ -51,7 +51,7 @@ const EVERY_DAY: [Page; 3] = [
     },
 ];
 
-const LOOK_AND_SET_UP: [Page; 7] = [
+const LOOK_AND_SET_UP: [Page; 8] = [
     Page {
         word: "log",
         says: "what agents did",
@@ -91,6 +91,19 @@ const LOOK_AND_SET_UP: [Page; 7] = [
             ("rv protect --off terraform", "turn one off, which asks you"),
         ],
         notes: &["Folders, Git work, disks, your keys and rv itself are always on."],
+    },
+    Page {
+        word: "mcp",
+        says: "servers every agent shares",
+        ways: &[
+            ("rv mcp", "what each one did last"),
+            ("rv mcp add linear", "every agent gets it, and rv signs in once"),
+            ("rv mcp add https://mcp.acme.com/mcp", "one that rv does not know"),
+            ("rv mcp linear off", "turn it off, for all or for one agent"),
+            ("rv mcp fix linear", "sign in again, or repair it"),
+            ("rv mcp remove linear", "every agent loses it"),
+        ],
+        notes: &["No agent sees a server's key or sign-in."],
     },
     Page {
         word: "doctor",

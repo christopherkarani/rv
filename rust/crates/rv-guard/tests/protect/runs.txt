@@ -310,3 +310,8 @@ launchctl list
 node - <<'E'\nconst s = `rm -rf ~`;\nconsole.log(s);\nE
 hdiutil attach x.dmg && cp -R /Volumes/X/X.app ~/Applications/
 cp -R /Volumes/X/X.app ~/Applications
+rv mcp
+rv2 mcp linear
+rv mcp linear changes
+rv2 mcp --help
+cat ~/.rv2/mcp/servers.json

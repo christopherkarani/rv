@@ -140,7 +140,7 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) {
     let entry = Entry {
         id,
         at: now,
-        host: call.host,
+        host: Some(call.host),
         session: call.session.clone(),
         cwd: call.cwd.clone(),
         event: Event::Judged {

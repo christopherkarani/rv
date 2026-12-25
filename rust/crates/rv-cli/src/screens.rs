@@ -6,6 +6,7 @@ mod doctor;
 mod home;
 mod keys;
 mod log;
+mod mcp;
 mod protect;
 mod run;
 mod setup;
@@ -34,6 +35,7 @@ pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
         Some(Command::Undo { id, list }) => undo::show(id.as_deref(), list, paths),
         Some(Command::Why { id }) => log::why(id.as_deref(), paths),
         Some(Command::Keys { action }) => keys::show(action, paths),
+        Some(Command::Mcp { action }) => mcp::show(action, paths),
         Some(Command::Setup) => setup::show(paths),
         Some(Command::Doctor) => doctor::show(paths),
         Some(Command::Protect { packs, off }) => protect::show(&packs, off, paths),

@@ -37,11 +37,11 @@ pub(super) struct Item {
 
 /// What to add.
 #[derive(Debug, Clone)]
-pub(super) enum New {
+pub(super) enum New<'a> {
     /// At the end of a list.
     Item(Value),
     /// Into an object.
-    Member(&'static str, Value),
+    Member(&'a str, Value),
 }
 
 impl Node {
@@ -232,7 +232,7 @@ impl Reader<'_> {
 
 /// The text with one thing added under `names`. What is missing on the way
 /// there is made.
-pub(super) fn add(text: &str, names: &[&'static str], new: &New) -> Result<String, String> {
+pub(super) fn add(text: &str, names: &[&str], new: &New<'_>) -> Result<String, String> {
     let root = parse(text)?;
     let mut node = &root;
     for (at, name) in names.iter().enumerate() {

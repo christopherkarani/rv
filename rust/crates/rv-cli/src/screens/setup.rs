@@ -84,6 +84,15 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
             }
         }
     }
+    let step = stage.step("Servers", "Giving every agent your servers");
+    match super::mcp::put_back(paths) {
+        None => drop(step),
+        Some((true, text)) => step.done(&text),
+        Some((false, why)) => {
+            step.became(Mark::Stopped, &look::plain(&why));
+            failed = true;
+        }
+    }
     drop(stage);
     look::blank();
     if !proved.is_empty() {
@@ -133,6 +142,12 @@ pub(super) fn uninstall(paths: &Paths) -> Result<ExitCode> {
     if !hooked.is_empty() {
         look::fact("Goes", &format!("rv's hook in {}", look::and(&hooked)));
     }
+    let apps: Vec<String> =
+        super::mcp::with_rv(paths).iter().map(|app| app.name().to_owned()).collect();
+    if !apps.is_empty() {
+        let label = if hooked.is_empty() { "Goes" } else { "" };
+        look::fact(label, &format!("rv's servers in {}. Their own come back", look::and(&apps)));
+    }
     let root = look::place(paths.root(), paths.home());
     let kept = if copies.is_empty() {
         root
@@ -143,7 +158,7 @@ pub(super) fn uninstall(paths: &Paths) -> Result<ExitCode> {
         let copies = look::count(copies.len(), "copy", "copies");
         format!("{root}, with {copies} for undo  {size}")
     };
-    look::fact(if hooked.is_empty() { "Goes" } else { "" }, &kept);
+    look::fact(if hooked.is_empty() && apps.is_empty() { "Goes" } else { "" }, &kept);
     look::fact("Stays", &stays(paths));
     look::blank();
     let this = if cfg!(target_os = "macos") {
@@ -155,7 +170,7 @@ pub(super) fn uninstall(paths: &Paths) -> Result<ExitCode> {
         look::detail("Nothing changed. rv is still guarding.");
         return Ok(ExitCode::SUCCESS);
     }
-    take_off(paths)
+    take_off(paths, &rv_mcp::Vault::new(paths))
 }
 
 /// `31 stops and 4 things brought back since 24 December`
@@ -197,11 +212,24 @@ fn stays(paths: &Paths) -> String {
 }
 
 /// What `rv uninstall` does once the person has answered.
-fn take_off(paths: &Paths) -> Result<ExitCode> {
+fn take_off(paths: &Paths, vault: &rv_mcp::Vault) -> Result<ExitCode> {
     let stage = Stage::new();
+    // An app that starts an rv that is gone only misses its servers, but they
+    // are in rv's folder, and so is what it takes to give them back.
+    let step = stage.step("Servers", "Giving your apps their own servers back");
+    let gave_back = super::mcp::give_back(paths, vault)?;
+    let names: Vec<String> = gave_back.already.iter().map(|app| app.name().to_owned()).collect();
+    match &*names {
+        [] => drop(step),
+        [one] => step.done(&format!("{one} starts its own again")),
+        all => step.done(&format!("{} start their own again", look::and(all))),
+    }
+    let mut stuck: Vec<String> = Vec::new();
+    for (app, why) in gave_back.failed {
+        stuck.push(line(Mark::Stopped, app.name(), &look::plain(&why), ""));
+    }
     let step = stage.step("Hooks", "Taking the hooks out");
     let mut out = Vec::new();
-    let mut stuck = Vec::new();
     for host in Host::ALL {
         let was = wiring::check(host, paths);
         match (was, wiring::remove(host, paths)) {
@@ -305,7 +333,7 @@ mod tests {
     #[test]
     fn rv_goes_and_the_agents_stay() {
         let (home, paths) = wired();
-        take_off(&paths).unwrap();
+        take_off(&paths, &rv_mcp::Vault::quiet(&paths)).unwrap();
         assert!(!paths.root().exists());
         assert!(!home.path().join(".local/bin/rv2").is_symlink());
         assert!(!home.path().join(".pi/agent").exists());
@@ -320,7 +348,7 @@ mod tests {
         let settings = home.path().join(".claude/settings.json");
         let broken = fs::read_to_string(&settings).unwrap() + "}";
         fs::write(&settings, &broken).unwrap();
-        take_off(&paths).unwrap();
+        take_off(&paths, &rv_mcp::Vault::quiet(&paths)).unwrap();
         assert!(paths.binary().exists());
         assert_eq!(fs::read_to_string(&settings).unwrap(), broken);
     }

@@ -174,7 +174,7 @@ pub(super) fn land(paths: &Paths, record: &Record, work: Homecoming) -> Result<L
         let entry = Entry {
             id: landed.kept.clone().unwrap_or_else(|| new_id(at)),
             at,
-            host: record.host,
+            host: Some(record.host),
             session: None,
             cwd: Some(record.copy.project.clone()),
             event: Event::BroughtHome { files: landed.files, kept: landed.kept.clone() },
@@ -198,7 +198,7 @@ pub(super) fn log_stops(paths: &Paths, run: &Run, record: &Record) -> Vec<Entry>
         let entry = Entry {
             id: one.id.clone(),
             at: one.at.clamp(record.started_at, Timestamp::now()),
-            host: record.host,
+            host: Some(record.host),
             session: None,
             cwd: Some(record.copy.project.clone()),
             event: judged_again(one, record.host, &config, until),

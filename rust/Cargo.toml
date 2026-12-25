@@ -21,6 +21,7 @@ rv-undo = { path = "crates/rv-undo" }
 rv-keys = { path = "crates/rv-keys" }
 rv-box = { path = "crates/rv-box" }
 rv-log = { path = "crates/rv-log" }
+rv-mcp = { path = "crates/rv-mcp" }
 rv-testkit = { path = "crates/rv-testkit" }
 
 brush-parser = { version = "=0.5.0", default-features = false }
@@ -38,6 +39,11 @@ rcgen = { version = "0.14.12", default-features = false, features = ["pem", "aws
 base64 = "0.23.1"
 getrandom = "0.4.4"
 zeroize = "1.9.2"
+# The official MCP library: both sides of the gateway, and signing in to servers.
+rmcp = { version = "=3.17.0", default-features = false, features = ["client", "server", "auth", "elicitation", "transport-io", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider"] }
+# The HTTP client inside `rmcp`, for rv's own rule on redirects.
+reqwest = { version = "0.13.5", default-features = false }
+async-trait = "0.1"
 # Where keys are kept: the Keychain, the Secret Service, or a sealed file.
 keyring-core = "1.1"
 apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
@@ -49,10 +55,16 @@ aws-credential-types = "1.2"
 serde = { version = "1.0", features = ["derive"] }
 # `preserve_order`: an agent's settings file keeps its order when rv edits it.
 serde_json = { version = "1.0", features = ["preserve_order"] }
+# Reads the MCP servers out of Codex's settings. Those are never written with it.
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+# Edits a settings file and leaves the person's own lines as they are.
+toml_edit = "0.25"
 thiserror = "2.0"
 # Codex's own mark of a hook the person said yes to.
 sha2 = "0.11.3"
 rustix = { version = "1.1", features = ["fs", "process"] }
+# Finds the name that a person nearly typed.
+strsim = "0.11"
 clap = { version = "4.6", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "suggestions"] }
 anstream = "1.0"
 anstyle = "1.0"

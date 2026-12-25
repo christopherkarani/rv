@@ -102,6 +102,13 @@ impl Paths {
         self.root.join("keys")
     }
 
+    /// The MCP servers every agent shares: which they are, and what each one
+    /// offers. Never a key or a sign-in.
+    #[must_use]
+    pub fn servers(&self) -> PathBuf {
+        self.root.join("mcp")
+    }
+
     /// The boxes' image, the agents' homes and the copies of projects.
     #[must_use]
     pub fn boxes(&self) -> PathBuf {

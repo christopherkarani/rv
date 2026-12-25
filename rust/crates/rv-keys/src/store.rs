@@ -112,6 +112,24 @@ pub fn open(folder: &Path) -> Result<Box<dyn Store>> {
     Ok(Box::new(SealedFile::open(folder)?))
 }
 
+/// The same for a program that an app started, where nobody can type a
+/// password: only a store that is open already.
+///
+/// # Errors
+///
+/// When the keys are in the sealed file, or there is no system store.
+pub fn open_quietly(folder: &Path) -> Result<Box<dyn Store>> {
+    let sealed = || {
+        let why = "This computer has no keyring, so rv needs your password to open your keys, and \
+                   an app cannot ask for it.";
+        Error::NotHere(why.to_owned())
+    };
+    if SealedFile::exists(folder) {
+        return Err(sealed());
+    }
+    System::open().map(|store| Box::new(store) as Box<dyn Store>).map_err(|_| sealed())
+}
+
 /// The sealed file, for whoever has its password at hand: a test.
 ///
 /// # Errors

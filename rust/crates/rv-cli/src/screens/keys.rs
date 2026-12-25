@@ -101,12 +101,16 @@ impl Called {
     }
 }
 
+/// By whom and when. No name for an app that is no agent.
+type Used = (Option<Host>, Timestamp);
+
 /// When each key was last used, and by whom.
-fn last_uses(paths: &Paths) -> HashMap<String, (Host, Timestamp)> {
+fn last_uses(paths: &Paths) -> HashMap<String, Used> {
     let mut uses = HashMap::new();
     for entry in Log::at(paths.log()).entries().into_iter().flatten().flatten() {
         if let Event::KeyUsed { key, .. } = entry.event {
-            uses.insert(key, (entry.host, entry.at));
+            // The newest entry comes first.
+            uses.entry(key).or_insert((entry.host, entry.at));
         }
     }
     uses
@@ -180,7 +184,7 @@ fn use_them(all: &[Kept], work_here: usize) {
 }
 
 /// `  ● Stripe    STRIPE_SECRET_KEY                       claude · 2m ago`
-fn rows(all: &[Kept], work_here: usize, uses: &HashMap<String, (Host, Timestamp)>) -> Vec<Row> {
+fn rows(all: &[Kept], work_here: usize, uses: &HashMap<String, Used>) -> Vec<Row> {
     const WIDEST: usize = 24;
     let called: Vec<Called> = all.iter().map(|kept| Called::of(&kept.key)).collect();
     let wide = called.iter().map(|one| one.name.chars().count()).max().unwrap_or(0);
@@ -200,14 +204,15 @@ fn rows(all: &[Kept], work_here: usize, uses: &HashMap<String, (Host, Timestamp)
     rows.collect()
 }
 
-fn last_use(used: Option<&(Host, Timestamp)>) -> String {
+fn last_use(used: Option<&Used>) -> String {
     match used {
-        Some((host, at)) => format!("{} · {}", host.word(), ago(*at, Timestamp::now())),
+        Some((Some(host), at)) => format!("{} · {}", host.word(), ago(*at, Timestamp::now())),
+        Some((None, at)) => ago(*at, Timestamp::now()),
         None => "not used yet".to_owned(),
     }
 }
 
-fn page(kept: &Kept, uses: &HashMap<String, (Host, Timestamp)>, paths: &Paths) {
+fn page(kept: &Kept, uses: &HashMap<String, Used>, paths: &Paths) {
     look::say(&Called::of(&kept.key).line());
     look::blank();
     look::fact("Goes to", &goes_to(&kept.key.sites));

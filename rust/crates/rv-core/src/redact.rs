@@ -16,6 +16,13 @@ use names::{is_secret_flag, is_secret_name, mentions_secret};
 /// What a hidden value reads as.
 pub const PLACEHOLDER: &str = "[redacted]";
 
+/// Whether the value of a variable, a header or a setting is a credential,
+/// by its name or by its looks.
+#[must_use]
+pub fn is_secret(name: &str, value: &str) -> bool {
+    mentions_secret(name, value) || command(value) != value
+}
+
 /// The command with every credential replaced by [`PLACEHOLDER`].
 #[must_use]
 pub fn command(text: &str) -> String {

@@ -134,6 +134,14 @@ impl Session {
         &self.removed
     }
 
+    /// The variables a program needs to use the lent keys. For a program that
+    /// something other than [`Session::run`] starts, which must also take
+    /// [`Session::removed`] away.
+    #[must_use]
+    pub fn environment(&self) -> &[(String, OsString)] {
+        &self.environment
+    }
+
     /// Runs the program in the foreground with the terminal, passes signals
     /// on, and returns how it ended.
     ///
