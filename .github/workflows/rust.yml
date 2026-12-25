@@ -1,0 +1,52 @@
+name: rust
+
+# The rv written in Rust (rust/), until the switch on the branch it is
+# developed on. One Mac job: it builds what `rust/release/build.sh` builds, so
+# that a test computer can take a finished build, and then runs the tests,
+# some of which only mean something on a Mac's disk. The build carries no
+# analytics key and only the linker's own signature. It is no release.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-2i2dux]
+    paths: ["rust/**", ".github/workflows/rust.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: rust on a Mac
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-mac-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: rust-mac-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}-
+      - name: Build
+        run: |
+          release/build.sh macos-arm64
+          codesign --verify --strict release/out/macos-arm64/bin/rv
+          git rev-parse HEAD > release/out/macos-arm64/commit
+          tar -czf release/out/rv-macos-arm64.tar.gz -C release/out/macos-arm64 bin lib commit
+          shasum -a 256 release/out/rv-macos-arm64.tar.gz release/out/macos-arm64/bin/rv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rv2-macos-arm64
+          path: rust/release/out/rv-macos-arm64.tar.gz
+          retention-days: 7
+      - name: Test
+        run: cargo test --locked --workspace --no-fail-fast
