@@ -210,15 +210,14 @@ struct ChainPlaces {
 
     private func changesDirectory(_ text: String) -> Bool { Self.changesDirectory(text) }
 
-    /// Splits on `&&`, `||`, `;`, `|`, `&` and newlines outside quotes;
-    /// `>&`, `<&`, `&>` and `|&` stay redirects or pipes.
+    /// Splits on `&&`, `||`, `;`, `|`, `&` and newlines outside quotes and
+    /// comments; `>&`, `<&`, `&>` and `|&` stay redirects or pipes.
     static func split(_ raw: String) -> [Part] {
         var parts: [Part] = []
         var current = String.UnicodeScalarView()
         var grouped = false
-        var inSingle = false
-        var inDouble = false
         let scalars = Array(raw.unicodeScalars)
+        let readings = ShellReading.each(of: scalars)
         var index = 0
         func cut(_ next: String) {
             let text = String(current).trimmingCharacters(in: .whitespaces)
@@ -232,13 +231,10 @@ struct ChainPlaces {
             let scalar = scalars[index]
             let following: Unicode.Scalar? = index + 1 < scalars.count ? scalars[index + 1] : nil
             let previous: Unicode.Scalar? = index > 0 ? scalars[index - 1] : nil
-            if scalar == "'", inDouble == false {
-                inSingle.toggle()
-            } else if scalar == "\"", inSingle == false {
-                inDouble.toggle()
-            } else if inSingle == false {
+            if readings[index] == .unsure { grouped = true }
+            if readings[index] == .syntax || readings[index] == .doubleQuoted {
                 if scalar == "`" || (scalar == "$" && following == "(") { grouped = true }
-                if inDouble == false {
+                if readings[index] == .syntax {
                     if "(){}".unicodeScalars.contains(scalar) { grouped = true }
                     if scalar == ";" || scalar == "\n" {
                         cut(scalar == ";" ? ";" : "\n")

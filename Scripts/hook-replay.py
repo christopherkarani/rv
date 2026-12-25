@@ -27,10 +27,13 @@ catalog packs or the door), while a live rvd runs the default config.
 Wire facts this relies on (see sdk/WIRE.md, Sources/RVHooks):
   allow          -> empty stdout, exit 0
   deny / ask     -> {"hookSpecificOutput": {"permissionDecision": "deny", ...}}
-  rvd unreachable-> permissionDecision "ask" under RV_HOOK_WHEN_DOWN=ask, which
-                    this harness sets for every hook call and counts as a
+  rvd down, slow -> with RV_HOOK_WHEN_DOWN=ask, which this harness sets for
+  or not trusted    every call, a prompt or a stop card told apart by its
+                    reason (Sources/rv-c/hook_fallback.c). It counts as a
                     failure, never a verdict (the default would run the call
-                    with empty stdout, indistinguishable from an allow).
+                    with empty stdout, indistinguishable from an allow). A
+                    hook that answers through its local evaluator is not
+                    seen here.
 """
 from __future__ import annotations
 
@@ -41,6 +44,7 @@ import glob
 import json
 import os
 import random
+import re
 import shutil
 import signal
 import statistics
@@ -229,8 +233,22 @@ def stop_shape_ok(reason: object) -> bool:
         word in line for line in lines for word in ("allow-once", "rv unlock", "--always", "rv.hook/", "rv.indeterminate/"))
 
 
+def fallback_reasons() -> tuple[str, ...]:
+    """Why the hook stops a call by itself, with no verdict from rvd: the
+    C hook's table, which rv's Swift hook repeats (HookDaemonFallbackTests)."""
+    with open(os.path.join(ROOT, "Sources", "rv-c", "hook_fallback.c"), encoding="utf-8") as fh:
+        reasons = re.findall(r'"rv\.hook/[a-z]+",\s*"([^"]+)"', fh.read())
+    if len(reasons) < 7:
+        raise SystemExit("hook-replay: could not read the hook's fallback reasons from hook_fallback.c")
+    return tuple(reasons)
+
+
+FALLBACK_HEADLINES = tuple(f"\u2715 Stopped \u00b7 {why}" for why in fallback_reasons())
+
+
 def classify(stdout: str, exit_code: int) -> str:
-    """allow | deny | down (rvd unreachable/timed out) | badshape (a deny
+    """allow | deny | down (the hook got no verdict from rvd: unreachable,
+    slow, dropped, not trusted) | badshape (a deny
     whose text is not the one stop shape) | error."""
     if exit_code != 0:
         return "error"
@@ -244,6 +262,9 @@ def classify(stdout: str, exit_code: int) -> str:
         return "error"
     if decision == "deny":
         reason = parsed["hookSpecificOutput"].get("permissionDecisionReason")
+        if any(isinstance(text, str) and text.startswith(FALLBACK_HEADLINES)
+               for text in (reason, parsed.get("systemMessage"))):
+            return "down"
         if isinstance(reason, str) and reason.startswith("rv stopped this"):
             # Two voices (Claude): the agent reads the reason, the person
             # reads the card in systemMessage.

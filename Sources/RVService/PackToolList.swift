@@ -74,7 +74,7 @@ public struct PackToolList: Equatable, Sendable {
             .compactMap { PackID(rawValue: $0.pack).map(PackFamilies.lead(of:)) })
         let tools = snapshot.packs.filter { PackFamilies.lead(of: $0.id) == $0.id }.map { row in
             let packs = PackFamilies.packs(of: row.id).filter { rows[$0] != nil }
-            let on = packs.filter { rows[$0]?.enabled == true }.count
+            let on = packs.count { rows[$0]?.enabled == true }
             let stops = PackStops.of(packs.compactMap { byID[$0] }).map(\.shown)
             let first = PackListText.first[row.id.rawValue] ?? []
             let allowed = byID[row.id]?.guidance.flatMap(\.examples.allow) ?? []
@@ -110,7 +110,7 @@ public struct PackToolList: Equatable, Sendable {
         return out
     }
 
-    public var onCount: Int { tools.filter { $0.state == .on }.count }
+    public var onCount: Int { tools.count { $0.state == .on } }
 
     // MARK: Search
 
@@ -203,7 +203,7 @@ public struct PackToolList: Equatable, Sendable {
             guard words.count > 1, let first = words.first, names.contains(first) else { return nil }
             var best: (count: Int, shown: String)?
             for entry in commands {
-                let count = words.filter(entry.words.contains).count
+                let count = words.count(where: entry.words.contains)
                 if count > max(1, best?.count ?? 1) { best = (count, entry.shown) }
             }
             return (.someWords, best?.shown)

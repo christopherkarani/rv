@@ -56,6 +56,16 @@ struct HookReviewCeremonyTests {
         #expect(resumed.challengeID == challenge.challengeID)
     }
 
+    @Test func aChallengeLastsNoLongerThanItsWait() async throws {
+        let env = try HookCeremonyEnv(now: now)
+        defer { env.tearDown() }
+        let created = try await env.seed(command: "git reset --hard", id: "hook-late")
+        env.advance(by: created.expiresAt.timeIntervalSince(now) - 60)
+        let (challenge, _) = try await env.ceremonies.bindHookReview(
+            approvalID: "hook-late", uiConnection: AuthenticatedOperatorUIConnectionID())
+        #expect(challenge.advisoryLifetimeSeconds == 60)
+    }
+
     @Test func bindFromSecondConnectionIsNotReviewable() async throws {
         let env = try HookCeremonyEnv(now: now)
         defer { env.tearDown() }

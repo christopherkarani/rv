@@ -35,7 +35,8 @@ public struct FuzzBudget: Sendable {
     /// is `Test.current?.id` rendered as a string.
     public func attachment(_ found: [String], testID: String?) -> (name: String, body: String) {
         // "Module.Suite/function()/File.swift:1:2" without the source location.
-        let id = (testID ?? "fuzz").split(separator: "/").dropLast().joined(separator: "-")
+        let parts = testID?.split(separator: "/") ?? []
+        let id = parts.isEmpty ? "fuzz" : (parts.count > 1 ? parts.dropLast() : parts).joined(separator: "-")
         let test = String(id.map { $0.isLetter || $0.isNumber || $0 == "-" ? $0 : "_" })
         return ("\(test)-seed-\(seed).txt", found.joined(separator: "\n") + "\n")
     }

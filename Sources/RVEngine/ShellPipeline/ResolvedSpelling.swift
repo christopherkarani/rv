@@ -9,7 +9,8 @@ import RVDomain
 /// `{push,}`) is matched there as written and misses the rule its plain
 /// spelling hits. `spellingResolution(of:)` gives the same command with each
 /// such static word replaced by its bash reading, re-quoted as the writer
-/// quoted it, each `\` + newline between words replaced by a space, and
+/// quoted it, each `\` + newline between words replaced by a space, quotes
+/// and separators other readers lose written plainly (`PlainQuotes`), and
 /// each plain `eval` replaced by the code it runs (`{ payload` newline `}`).
 /// Every other byte stays as written, so the door sees the same text apart
 /// from the resolved spellings. The door judges this text too, and a
@@ -31,6 +32,8 @@ extension ShellPipeline {
     static let maxReadings = 256
     /// Eval payloads resolved inside eval payloads.
     static let maxEvalDepth = 4
+    /// Spellings of a spelling; each settles what the one before it showed.
+    static let maxSpellings = 16
 
     /// The command with its indirectly spelled static words resolved:
     /// `.none` when there is nothing to resolve (the common case: no second
@@ -43,13 +46,19 @@ extension ShellPipeline {
         let utf8 = Array(command.utf8)
         // Cheap gate: every indirect spelling needs one of these bytes, and
         // an eval needs its name.
-        guard utf8.contains(where: { $0 == UInt8(ascii: "\\") || $0 == UInt8(ascii: "$") || $0 == UInt8(ascii: "{") })
-            || command.contains("eval")
+        // Quotes only hide something inside an expansion, and a separator
+        // only in a view that says so.
+        let hidesSeparator = viewHidesSeparator(command, utf8)
+        guard utf8.contains(where: {
+            $0 == UInt8(ascii: "\\") || $0 == UInt8(ascii: "$") || $0 == UInt8(ascii: "{") || $0 == UInt8(ascii: "`")
+        })
+            || hidesSeparator || command.contains("eval")
         else { return .none }
-        let result = ShellSyntax.parse(command)
+        let (result, quotes) = ShellSyntax.parseWithQuotes(command)
         // A command that already holds the mark can't use it.
         let marksTildes = command.contains(tildeMark) == false
-        var edits: [(range: Range<Int>, text: String)] = []
+        var edits = plainQuoteEdits(utf8, quotes)
+        if hidesSeparator { edits += separatorEdits(utf8, result.script) }
         func slice(_ range: Range<Int>) -> String? {
             guard range.lowerBound >= 0, range.upperBound <= utf8.count else { return nil }
             return String(decoding: utf8[range], as: UTF8.self)
@@ -103,6 +112,7 @@ extension ShellPipeline {
         out += utf8[cursor...]
         let text = String(decoding: out, as: UTF8.self)
         guard text != command else { return .none }
+        guard depth < maxSpellings else { return .unreadable }
         // An eval payload is code of its own: resolve what it spells too
         // (`eval 'r\m -rf ~'`, `eval eval …`).
         switch spellingResolution(of: text, depth: depth + 1) {
@@ -176,7 +186,7 @@ extension ShellPipeline {
             default:
                 guard let value = ShellSyntax.Word(parts: [part], span: word.span).readings(.bash, max: 1)?.first
                 else { return nil }
-                text += ShellSyntax.quoted(value)
+                text += plainlyQuoted(value)
             }
         }
         return text
@@ -237,7 +247,7 @@ extension ShellPipeline {
     /// A reading quoted as the word was quoted, so the door sees `"…"`
     /// where the writer used double quotes.
     static func requote(_ reading: String, like word: ShellSyntax.Word) -> String {
-        let quoted = ShellSyntax.quoted(reading)
+        let quoted = plainlyQuoted(reading)
         guard quoted != reading else { return reading }
         let doubleQuoted = word.parts.contains { if case .doubleQuoted = $0 { true } else { false } }
         if doubleQuoted, reading.contains(where: { "\"$`\\!".contains($0) }) == false {

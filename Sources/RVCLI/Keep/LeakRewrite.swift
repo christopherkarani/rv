@@ -44,12 +44,14 @@ enum LeakRewrite {
     static func rewrite(line: String, token: String, name: String, language: LeakLanguage, file: String)
         -> Rewritten?
     {
-        guard token.isEmpty == false, occurrences(of: token, in: line) == 1 else { return nil }
+        guard token.isEmpty == false, occurrences(of: token, in: line) == 1,
+              insideLongString(line, language: language, file: file) == false else { return nil }
         switch language {
         case .dotenv: return dotenv(line, token)
         case .json: return literal(line, token, quotes: ["\""], with: "\"${\(name)}\"").map { Rewritten(line: $0, name: name) }
         case .yaml: return yaml(line, token, name).map { Rewritten(line: $0, name: name) }
         case .javascript:
+            guard takesExpression(line, token, file: file) else { return nil }
             return literal(line, token, quotes: ["\"", "'", "`"], with: "process.env.\(name)")
                 .map { Rewritten(line: $0, name: name) }
         case .python:
@@ -126,20 +128,85 @@ enum LeakRewrite {
         // Inside an interpolation (`"\(…)"`, `` `${…}` ``) the quotes nest: leave it.
         let before = line[..<open]
         if before.contains("\\(") || before.contains("${") { return nil }
+        // Inside another string (`'curl -H "…"'`) the code would be text.
+        if endsInsideQuote(before, quotes: quotes) { return nil }
         let close = line.index(after: range.upperBound)
         if close < line.endIndex, line[close] == quote { return nil }
         return String(line[..<open]) + code + String(line[close...])
+    }
+
+    /// `text` leaves one of `quotes` open. An apostrophe in a comment counts
+    /// too: when in doubt the line gets no offer.
+    static func endsInsideQuote(_ text: Substring, quotes: [Character]) -> Bool {
+        var open: Character?
+        var escaped = false
+        for character in text {
+            if escaped {
+                escaped = false
+            } else if character == "\\" {
+                escaped = true
+            } else if let quote = open {
+                if character == quote { open = nil }
+            } else if quotes.contains(character) {
+                open = character
+            }
+        }
+        return open != nil
+    }
+
+    /// `line` sits in a string opened on an earlier line: a JavaScript
+    /// template, or `"""` in Python and Swift.
+    static func insideLongString(_ line: String, language: LeakLanguage, file: String) -> Bool {
+        let marks: [String]
+        switch language {
+        case .dotenv, .json, .yaml: return false
+        case .javascript: marks = ["`"]
+        case .python: marks = ["\"\"\"", "'''"]
+        case .swift: marks = ["\"\"\""]
+        }
+        var rest = file[...]
+        while line.isEmpty == false, let found = rest.range(of: line) {
+            let before = file[..<found.lowerBound]
+            let escaped = before.replacing("\\\\", with: "").replacing("\\`", with: "")
+            if marks.contains(where: { occurrences(of: $0, in: String(escaped)).isMultiple(of: 2) == false }) {
+                return true
+            }
+            rest = rest[found.upperBound...]
+        }
+        return false
+    }
+
+    /// JavaScript only: false where a string may stand but an expression may
+    /// not, so the new line would not parse or would mean something else: an
+    /// object key, and in a file with JSX an attribute or text between tags.
+    static func takesExpression(_ line: String, _ token: String, file: String) -> Bool {
+        guard let range = line.range(of: token) else { return false }
+        let before = line[..<range.lowerBound].dropLast()
+        let head = before.trimmingCharacters(in: .whitespaces)
+        let tail = line[range.upperBound...].dropFirst().trimmingCharacters(in: .whitespaces)
+        if tail.hasPrefix(":"), head.isEmpty || head.hasSuffix("{") || head.hasSuffix(",") { return false }
+        guard file.contains("</") || file.contains("/>") else { return true }
+        if head.hasSuffix(">") { return head.hasSuffix("=>") }
+        guard head.hasSuffix("="), head.hasSuffix("==") == false else { return true }
+        // `apiKey="…"`, or `apiKey = "…"` with nothing to say it is code.
+        let left = head.dropLast().trimmingCharacters(in: .whitespaces)
+        let spaced = before.last?.isWhitespace == true
+        let bare = left.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
+        return spaced && bare == false && left.contains("<") == false
     }
 
     /// Python: `import os` at the start of a line. Swift: Foundation or a
     /// framework that re-exports it.
     static func importsModule(_ file: String, python: Bool) -> Bool {
         KeyScan.lines(file).contains { raw in
-            let line = raw.trimmingCharacters(in: .whitespaces)
             if python {
-                return line == "import os" || line.hasPrefix("import os ") || line.hasPrefix("import os,")
+                // Indented, it runs only inside that block, if at all.
+                let line = raw.trimmingCharacters(in: .newlines)
+                guard line.first?.isWhitespace != true else { return false }
+                return line.trimmingCharacters(in: .whitespaces) == "import os" || line.hasPrefix("import os ") || line.hasPrefix("import os,")
                     || line.hasPrefix("import os#")
             }
+            let line = raw.trimmingCharacters(in: .whitespaces)
             return ["Foundation", "SwiftUI", "AppKit", "UIKit"].contains { module in
                 line == "import \(module)" || line.hasPrefix("@preconcurrency import \(module)")
             }

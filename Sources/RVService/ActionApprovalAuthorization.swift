@@ -305,7 +305,7 @@ enum ActionApprovalError: Error, Sendable, Equatable {
     case principalInvalid
 }
 
-// MARK: - Audit events (sink wiring deferred; event type ready)
+// MARK: - Audit events (`ApprovalStepAudit` writes them)
 
 /// Structured audit event. Carries identities, digests and outcomes only —
 /// never passwords, biometric data, secret environment, capabilities, raw

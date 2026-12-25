@@ -526,7 +526,8 @@ static void test_notes_miss(void) {
     size_t h;
     for (h = 0; h < HOST_COUNT; h++) {
         const char *host = kHosts[h];
-        int ask_host = strcmp(host, "claude") == 0 || strcmp(host, "cursor") == 0;
+        int ask_host = strcmp(host, "claude") == 0 || strcmp(host, "cursor") == 0
+            || strcmp(host, "pi") == 0 || strcmp(host, "opencode") == 0;
         size_t m;
         size_t f;
         if (rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_INPUT, RV_WHEN_DOWN_ALLOW)) {

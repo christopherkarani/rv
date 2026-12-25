@@ -43,9 +43,13 @@ struct UndoLossFinder {
         do throws(UndoSkip) {
             try look(for: losses)
         } catch .tooManyFiles(let count) {
-            // Too many names to go through one by one.
+            // Too many names to go through one by one. git copies the
+            // project's own files; nothing copies the ones outside it.
             needsWholeProject = true
             looked = 0
+            if (losses.deleted + losses.landings.map(\.target)).contains(where: { reachesOutside($0.canonical) }) {
+                notes.append(UndoSkip.tooManyFiles(count: count).note)
+            }
             if ContinuousClock.now >= deadline { throw .tooManyFiles(count: count) }
         }
     }
@@ -159,7 +163,9 @@ struct UndoLossFinder {
         } else if temporary.contains(where: { full.hasPrefix($0 + "/") }) == false {
             switch info.st_mode & S_IFMT {
             case S_IFREG: outside.append(UndoPath(path: full))
-            case S_IFDIR where try names(in: full).isEmpty == false: notes.append(UndoSkip.outsideRepository(full).note)
+            // One rv cannot list may hold anything.
+            case S_IFDIR where try names(in: full).isEmpty == false || access(full, R_OK | X_OK) != 0:
+                notes.append(UndoSkip.outsideRepository(full).note)
             default: return
             }
         }
@@ -178,6 +184,15 @@ struct UndoLossFinder {
         }
         guard let real, name.isEmpty == false, name != "/" else { return nil }
         return real == "/" ? "/" + name : real + "/" + name
+    }
+
+    /// Whether `written`, up to its first glob, is outside the project, in
+    /// a place rv keeps copies of.
+    private func reachesOutside(_ written: String) -> Bool {
+        let fixed = "/" + written.split(separator: "/").prefix { Self.isGlob(String($0)) == false }.joined(separator: "/")
+        let place = (UndoKeeper.realPath(fixed) ?? fixed) + "/"
+        return place.hasPrefix(root == "/" ? root : root + "/") == false
+            && temporary.contains { place.hasPrefix($0 + "/") } == false
     }
 
     // MARK: Globs
@@ -199,7 +214,7 @@ struct UndoLossFinder {
                 } else if part == "**", index < parts.count - 1 {
                     try addFolders(below: place, to: &next)
                 } else {
-                    next += try names(in: place.isEmpty ? "/" : place)
+                    next += try names(in: place.isEmpty ? "/" : UndoKeeper.realPath(place) ?? place)
                         .filter { fnmatch(part, $0, flags) == 0 }.map { place + "/" + $0 }
                 }
             }

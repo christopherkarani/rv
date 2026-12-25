@@ -195,6 +195,9 @@ enum ProtectRuleFlow {
         } catch let unrecorded as ConfigChangeUnrecorded {
             steps.abandon()
             try ConfigChangeRefusal.fail(command: command, unrecorded)
+        } catch TypedRuleStoreError.invalidFile where session.documentFailures().isEmpty == false {
+            steps.abandon()
+            try CommandContext.fail(PolicyFileErrorText.layers(session.documentFailures()) + "  Nothing changed.\n")
         } catch {
             steps.abandon()
             try PolicyLogRefusal.stop(on: error)

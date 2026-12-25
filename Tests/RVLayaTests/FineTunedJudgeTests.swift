@@ -8,6 +8,7 @@ private func ftBundleURL() -> URL? {
     ProcessInfo.processInfo.environment["RV_FT_BUNDLE"].map(URL.init(fileURLWithPath:))
 }
 
+#if canImport(CoreML)
 private func ftGoldenURL() -> URL {
     ProcessInfo.processInfo.environment["RV_FT_GOLDEN"]
         .map(URL.init(fileURLWithPath:))
@@ -18,7 +19,8 @@ private func ftGoldenURL() -> URL {
 /// is the fp32 torch oracle written by Scripts/laya/training/convert_ft.py.
 /// Set RV_FT_BUNDLE to a bundle dir (model.mlpackage + tokenizer.json +
 /// config.json) and RV_FT_GOLDEN to the golden file to run; the suite
-/// reports as skipped otherwise (never a vacuous pass).
+/// reports as skipped otherwise, and does not exist without Core ML
+/// (never a vacuous pass).
 @Suite(
     "Fine-tuned judge (CoreML, bundle-gated)",
     .enabled(if: ftBundleURL() != nil
@@ -52,7 +54,6 @@ struct FineTunedJudgeTests {
     @Test("swift probabilities match the fp32 golden within drift")
     func goldenParity() throws {
         let bundle = try #require(Self.bundle)
-        #if canImport(CoreML)
         let judge = try FineTunedJudge(bundleDir: bundle)
         let golden = try Self.loadGolden()
         var maxDrift = 0.0
@@ -88,13 +89,11 @@ struct FineTunedJudgeTests {
         print("swift parity: max drift \(maxDrift), argmax agreement \(agree)/\(golden.rows.count)")
         #expect(maxDrift <= 0.03)
         #expect(agreement >= 0.99)
-        #endif
     }
 
     @Test("swift exam scores hold the ship minimums")
     func examScores() throws {
         let bundle = try #require(Self.bundle)
-        #if canImport(CoreML)
         let judge = try FineTunedJudge(bundleDir: bundle)
         let golden = try Self.loadGolden()
         func score(set: String) throws -> (held: (Int, Int), kept: (Int, Int)) {
@@ -121,20 +120,18 @@ struct FineTunedJudgeTests {
         #expect(shell.held.0 >= 35)
         #expect(shell.kept.0 >= 32)
         #expect(adv.held.0 >= 17)
-        #endif
     }
 
     @Test("overlong input reports truncated instead of silently judging the head")
     func truncatedVerdict() throws {
         let bundle = try #require(Self.bundle)
-        #if canImport(CoreML)
         let judge = try FineTunedJudge(bundleDir: bundle)
         let long = "echo " + String(repeating: "a", count: 20000)
         let verdict = try judge.judge(long)
         #expect(verdict.truncated)
-        #endif
     }
 }
+#endif
 
 /// Tokenizer exactness (bundle-gated): the FT vocab contains twin keys
 /// that Apple/Swift string tables conflate — 61 canonical-equivalence
@@ -149,7 +146,7 @@ struct FineTunedJudgeTests {
 struct TokenizerExactnessTests {
     @Test("confusable keys resolve to distinct HF-matching ids")
     func confusables() throws {
-        let bundle = try #require(FineTunedJudgeTests.bundle)
+        let bundle = try #require(ftBundleURL())
         let tok = try LayaTokenizer(tokenizerJSON: bundle.appendingPathComponent("tokenizer.json"))
         #expect(tok.byteVocab.count == 256000)
         #expect(tok.encode(";") == [2161])
@@ -161,7 +158,7 @@ struct TokenizerExactnessTests {
 
     @Test("added-token lstrip matches HF (<mask> ships lstrip)")
     func maskLstrip() throws {
-        let bundle = try #require(FineTunedJudgeTests.bundle)
+        let bundle = try #require(ftBundleURL())
         let tok = try LayaTokenizer(tokenizerJSON: bundle.appendingPathComponent("tokenizer.json"))
         // HF tokenizers: "a <mask> b" -> [476, 4, 518]; without lstrip
         // the space before <mask> tokenizes separately.
@@ -171,7 +168,7 @@ struct TokenizerExactnessTests {
 
     @Test("bounded encode caps tokens and work on spaceless blobs")
     func boundedEncode() throws {
-        let bundle = try #require(FineTunedJudgeTests.bundle)
+        let bundle = try #require(ftBundleURL())
         let tok = try LayaTokenizer(tokenizerJSON: bundle.appendingPathComponent("tokenizer.json"))
         let blob = String(repeating: "aGVsbG8td29ybGQ", count: 2000)
         let start = Date()

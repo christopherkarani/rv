@@ -826,7 +826,6 @@ struct DiskImageCancellationTests {
             return true
         } == nil)
         #expect(releaseStat.value == 0)
-        #expect(Date().timeIntervalSince(clipped) < 0.2)
         #expect(Date().timeIntervalSince(clipped) < DiskImageCancelBudget.returnBound)
         releaseStat.release()
         #expect(diskImageInterruptedReadMayRetry(errnoValue: EINTR, clockAllowsAnotherCall: false) == false)
@@ -909,7 +908,6 @@ struct DiskImageCancellationTests {
         #expect(stopped == nil)
         #expect(onCaller.value == 0)
         #expect(release.value == 0)
-        #expect(Date().timeIntervalSince(started) < 0.2)
         #expect(Date().timeIntervalSince(started) < DiskImageCancelBudget.returnBound)
         release.release()
         let flag = CooperativeLaunchStop.Flag()
@@ -1104,6 +1102,42 @@ struct DiskImageCancellationTests {
         #expect(DiskImageCancelBudget.detachCap == 5)
     }
 
+    /// When the restore fails too, the backup is the last good copy: it is
+    /// kept and named, never deleted.
+    @Test func aBackupThatCouldNotBePutBackIsKept() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rv-kept-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let originalURL = root.appendingPathComponent("saved")
+        let sourceURL = root.appendingPathComponent("volume")
+        let originalBytes = Data(repeating: 0x41, count: 200_000)
+        try originalBytes.write(to: originalURL)
+        try Data(repeating: 0x42, count: 64).write(to: sourceURL)
+        let original = try FileHandle(forUpdating: originalURL)
+        let source = try FileHandle(forReadingFrom: sourceURL)
+        defer {
+            try? original.close()
+            try? source.close()
+        }
+        let outcome = replaceOriginalOnlyAfterStagedCopy(
+            source: source.fileDescriptor,
+            original: original.fileDescriptor,
+            // No such folder: the renames that would put the backup there fail.
+            originalPath: root.appendingPathComponent("gone/saved").path,
+            mayContinue: { point in
+                point == .xattr || descriptorSize(original.fileDescriptor) != 0
+            },
+            copyXattr: { _, _ in true }
+        )
+        #expect(outcome.originalIntact == false)
+        #expect(outcome.mayRenameOntoWorkspace == false)
+        #expect(outcome.reportsUnrestored(nil))
+        let kept = try #require(outcome.retainedBackup)
+        defer { try? FileManager.default.removeItem(atPath: kept) }
+        #expect(try Data(contentsOf: URL(fileURLWithPath: kept)) == originalBytes)
+    }
+
     /// The backup lives on `temporaryDirectory`. The saved inode does not.
     /// `rename` across those volumes is `EXDEV`. A short restore must not
     /// leave the truncated file where the saved tree is.
@@ -1194,6 +1228,9 @@ struct DiskImageCancellationTests {
         try #require(writeXattr(source.fileDescriptor, name, value))
         // A stale destination-only attribute must not survive the copy.
         try #require(writeXattr(destination.fileDescriptor, "user.rv-stale", [1]))
+        // An empty value is a value: the old one must not stay either.
+        try #require(writeXattr(source.fileDescriptor, "user.rv-empty", []))
+        try #require(writeXattr(destination.fileDescriptor, "user.rv-empty", Array("old".utf8)))
         let copied = copyXattrsObservingClock(
             from: source.fileDescriptor,
             to: destination.fileDescriptor,
@@ -1201,6 +1238,7 @@ struct DiskImageCancellationTests {
         ) { true }
         #expect(copied)
         #expect(readXattr(destination.fileDescriptor, name) == value)
+        #expect(readXattr(destination.fileDescriptor, "user.rv-empty") == [])
         #expect(readXattr(destination.fileDescriptor, "user.rv-stale") == nil)
     }
 

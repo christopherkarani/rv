@@ -182,11 +182,15 @@ enum BoxMCPPickup {
                 say("  ✓ \(names.joined(separator: ", ")) ready for boxes\n")
                 await allowListedTools(listed, source: source, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, say: say)
             case .failure(let failure):
-                writeDeclined(declined.union(names), to: declinedURL)
+                // Only the owner's no is remembered; anything else is tried
+                // again at the next start.
+                if failure.ownerDeclined { writeDeclined(declined.union(names), to: declinedURL) }
+                let later = failure.ownerDeclined
+                    ? "add \(names.count == 1 ? "it" : "them") later" : "rv tries again at the next start"
                 leftOut(BoxLeftOut(
                     name: BoxLeftOut.listed(names.map { DisplayedText.field($0) }),
-                    why: "\(names.count == 1 ? "stays" : "stay") on your Mac (\(failure.message)) · add \(names.count == 1 ? "it" : "them") later",
-                    command: "rv mcp import --host \(source.host.rawValue)"))
+                    why: "\(names.count == 1 ? "stays" : "stay") on your Mac (\(failure.message)) · \(later)",
+                    command: failure.ownerDeclined ? "rv mcp import --host \(source.host.rawValue)" : nil))
                 return names
             }
         }
@@ -211,7 +215,7 @@ enum BoxMCPPickup {
         case .success:
             say("  ✓ \(shown) tools ready for boxes\n")
         case .failure(let failure):
-            writeDeclined(declined.union(names), to: declinedURL)
+            if failure.ownerDeclined { writeDeclined(declined.union(names), to: declinedURL) }
             say(dim(palette, "  \(shown) tools still ask (\(failure.message)) · rv mcp trust allows them later") + "\n")
         }
     }

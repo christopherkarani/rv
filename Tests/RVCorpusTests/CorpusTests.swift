@@ -250,8 +250,8 @@ private func assertPinAndDoor(
 @Test func corpus_stopList() throws {
     let harness = try DayOneHarness.load()
     let rows = try loadCases("stop-list.json")
-    #expect(rows.filter { $0.expected == "deny" }.count >= 20)
-    #expect(rows.filter { $0.expected == "allow" }.count >= 20)
+    #expect(rows.count { $0.expected == "deny" } >= 20)
+    #expect(rows.count { $0.expected == "allow" } >= 20)
     for row in rows {
         try assertPinAndDoor(row, using: harness)
     }
@@ -288,8 +288,8 @@ private func assertPinAndDoor(
 @Test func corpus_everyPatternCompilesOnICU() throws {
     let packs = try PackRegistry.loadDayOne()
     let compiled = try CompiledPacks.compile(packs: packs, using: ICUPatternEngine())
-    #expect(!compiled.quarantined.contains { $0.pattern == "reset-hard" })
-    #expect(!compiled.quarantined.contains { $0.pattern == "fork-bomb" })
+    let all = try CompiledPacks.compile(packs: try PackRegistry.loadAll(), using: ICUPatternEngine())
+    #expect(all.quarantined.isEmpty, "\(all.quarantined)")
     let git = try #require(compiled.packs.first { $0.snapshot.id == .coreGit })
     #expect(git.destructive.contains { $0.rule.name == "reset-hard" })
     let filesystem = try #require(compiled.packs.first { $0.snapshot.id == .coreFilesystem })
@@ -311,10 +311,20 @@ private func assertPinAndDoor(
             }
         }
     }
-    for row in try loadDiskCoverage() where row.ruleID != nil {
-        if let ruleID = row.ruleID, let parsed = RuleID(rawValue: ruleID) {
-            covered.insert(parsed.pattern)
+    // A disk rule counts only when its row's command, or for a row that names
+    // no command the rule's own stop example, is stopped by that rule.
+    let harness = try DayOneHarness.load()
+    let guidance = RuleGuidanceCatalog(documents: try PackRegistry.loadAllDocuments())
+    for row in try loadDiskCoverage() {
+        let id = try #require(row.ruleID.flatMap(RuleID.init(rawValue:)), "\(row.id)")
+        let expected = RuleGuidanceTests.shadowedRules[id.rawValue] ?? id.rawValue
+        let commands = row.command.map { [$0] } ?? guidance[id]?.examples.stop ?? []
+        let stopped = commands.contains { command in
+            guard case .deny(let deny) = harness.pin(command).decision else { return false }
+            return deny.ruleID.rawValue == expected
         }
+        #expect(stopped, "\(row.id): no command of \(commands) is stopped by \(expected)")
+        if stopped { covered.insert(id.pattern) }
     }
     for pack in packs {
         for rule in pack.destructive where !semantic.contains(rule.name) {

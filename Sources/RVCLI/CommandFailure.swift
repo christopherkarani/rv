@@ -4,10 +4,13 @@ struct CommandFailure: Error, Equatable, ExpressibleByStringInterpolation {
     var exitCode: Int32 = 1
     /// A browser sign-in that failed, for the screen that says what to do.
     var signIn: MCPSignInText.Stop?
+    /// The owner was asked and said no; false for every other failure.
+    var ownerDeclined = false
 
-    init(_ message: String, exitCode: Int32 = 1) {
+    init(_ message: String, exitCode: Int32 = 1, ownerDeclined: Bool = false) {
         self.message = message
         self.exitCode = exitCode
+        self.ownerDeclined = ownerDeclined
     }
 
     init(stringLiteral value: String) {

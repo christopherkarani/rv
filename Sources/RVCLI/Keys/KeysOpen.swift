@@ -161,7 +161,7 @@ enum KeysOpen {
                         open.erase()
                         let answer = choice.ask()
                         // The answered question gives its line back to the page.
-                        CommandContext.writeStdout("\u{1B}[1A\r\u{1B}[2K")
+                        CommandContext.writeStdout(InkCursor.up(1) + InkCursor.clearLine)
                         return answer
                     })
                 continue
@@ -200,6 +200,6 @@ enum KeysOpen {
         InkRaw.hold(.untilAKey) {
             while [.enter, .back, .quit].contains(InkScreen.key(InkRaw.read())) == false {}
         }
-        CommandContext.writeStdout("\r\u{1B}[2K\u{1B}[1A")
+        CommandContext.writeStdout(InkCursor.clearLine + InkCursor.up(1))
     }
 }

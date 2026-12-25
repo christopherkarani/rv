@@ -4,7 +4,7 @@ import RVDomain
 /// pattern nor a file (`grep -C 2 "id_rsa" docs` searches `docs` for
 /// `id_rsa`), except `fileSecond`, whose second word names a file it reads
 /// (`jq --rawfile v .env`).
-private enum OptionArity: Equatable {
+enum OptionArity: Equatable {
     case one
     case two
     case fileSecond
@@ -13,8 +13,10 @@ private enum OptionArity: Equatable {
 /// One grep-family head's argument grammar, as data: the options that take
 /// separate value words. The pattern/file roles of `-e`, `-f`, `-g` and
 /// their long forms are shared by every head (`operandFlag`).
-private struct GrepArgvSpec {
+struct GrepArgvSpec {
     var options: [String: OptionArity] = [:]
+    /// `-e` is a switch, not a pattern (jq).
+    var bareE = false
 
     init(one: [String] = [], two: [String] = [], fileSecond: [String] = []) {
         for option in one { options[option] = .one }
@@ -49,7 +51,10 @@ private struct GrepArgvSpec {
                 "--ignore-dir", "--ignore-file", "--output", "--pager",
             ])
         case "jq":
-            return GrepArgvSpec(one: ["--indent"], two: ["--arg", "--argjson"], fileSecond: ["--slurpfile", "--rawfile"])
+            var spec = GrepArgvSpec(
+                one: ["--indent"], two: ["--arg", "--argjson"], fileSecond: ["--slurpfile", "--rawfile"])
+            spec.bareE = true
+            return spec
         case "awk", "gawk", "mawk", "nawk":
             return GrepArgvSpec(one: ["-v", "-F", "--assign", "--field-separator"])
         default:
@@ -103,11 +108,9 @@ private struct GrepArgvScan {
             positional(word, into: &scan)
             return
         }
-        switch spec.options[word] {
-        case .one: pending = .skip(count: 1, thenFile: false); return
-        case .two: pending = .skip(count: 2, thenFile: false); return
-        case .fileSecond: pending = .skip(count: 1, thenFile: true); return
-        case nil: break
+        if let arity = spec.options[word] {
+            skipValue(arity)
+            return
         }
         // Classified lazily so the token work stops at the loop boundary
         // once every remaining word is a non-candidate.
@@ -116,7 +119,7 @@ private struct GrepArgvScan {
             afterDoubleDash = true
             return
         }
-        guard let flag = operandFlag(for: token) else {
+        guard let flag = operandFlag(for: token, spec: spec) else {
             positional(word, into: &scan)
             return
         }
@@ -131,10 +134,21 @@ private struct GrepArgvScan {
             patternIsPositional = false
         case .glob(let attached, let fold):
             if let attached { addGlob(attached, fold: fold, into: &scan) } else { pending = .glob(fold: fold) }
-        case .equalsValue(let value):
+        case .equalsValue(let value, let givesPattern):
+            if givesPattern { patternIsPositional = false }
             scan.add(value, expands: false)
+        case .takes(let arity):
+            skipValue(arity)
         case .ignore:
             break
+        }
+    }
+
+    private mutating func skipValue(_ arity: OptionArity) {
+        switch arity {
+        case .one: pending = .skip(count: 1, thenFile: false)
+        case .two: pending = .skip(count: 2, thenFile: false)
+        case .fileSecond: pending = .skip(count: 1, thenFile: true)
         }
     }
 

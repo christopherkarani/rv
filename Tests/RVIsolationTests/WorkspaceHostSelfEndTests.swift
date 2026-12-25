@@ -70,6 +70,15 @@ struct WorkspaceHostSelfEndTests {
         }
     }
 
+    @Test("a box whose owner said no stays open until they bring it home")
+    func ownerSaidNo() {
+        var kept = Self.look()
+        kept.held = true
+        var clock = End.Clock()
+        #expect(End.next(kept, clock: &clock, now: 0) == .wait)
+        #expect(End.next(kept, clock: &clock, now: 1000) == .wait)
+    }
+
     @Test("a box that never ran an agent, or that rv gave up on, is left alone")
     func leftAlone() {
         var clock = End.Clock()

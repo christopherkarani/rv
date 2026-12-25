@@ -237,6 +237,19 @@ struct TermRunTests {
         #expect(lines.allSatisfy { $0.count <= 44 })
     }
 
+    @Test func theSidePaneCountsOnlyThisRunsTurns() {
+        var state = Self.busyRun()
+        state.runLedger.setTurns(runtime: Self.runtime, turns: [
+            TermTurn(number: 1, ended: Self.now.addingTimeInterval(-9_000), files: 3, names: []),
+            TermTurn(number: 2, ended: Self.now.addingTimeInterval(-7_800), files: 1, names: []),
+            TermTurn(number: 3, ended: Self.now.addingTimeInterval(-600), files: 2, names: []),
+        ], current: nil)
+        let lines = Self.text(state, width: 50)
+        #expect(lines.contains { $0.contains("2 turns from earlier runs") })
+        #expect(lines.contains { $0.contains("✓ 1  2 files") && $0.contains("[2m 04s]") })
+        #expect(!lines.contains { $0.contains("✓ 2") || $0.contains("✓ 3") })
+    }
+
     @Test func streamTagsBoxLinesAndBFiltersThem() {
         var state = Self.busyRun()
         state.absorb(decisions: [TermScreenTests.decision(-60, "swift build")], now: Self.now, calendar: Self.calendar)

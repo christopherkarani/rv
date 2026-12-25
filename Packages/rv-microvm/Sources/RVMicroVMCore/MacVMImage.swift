@@ -46,6 +46,13 @@ public struct MacVMLayout: Sendable, Equatable {
         images.appendingPathComponent(name.value, isDirectory: true)
     }
 
+    /// The unfinished download of the restore image kept at `target`.
+    public static func partialDownload(of target: URL) -> URL { target.appendingPathExtension("partial") }
+
+    /// Free space still needed to download `total` bytes when `partial` of
+    /// them are on disk already: those are resumed, or deleted first.
+    public static func downloadSpace(total: Int64, partial: Int64) -> Int64 { max(0, total - max(0, partial)) }
+
     public static let diskName = "disk.img"
     public static let auxiliaryStorageName = "aux.img"
     public static let recordName = "image.json"

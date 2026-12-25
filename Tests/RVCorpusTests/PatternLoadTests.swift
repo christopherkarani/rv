@@ -65,7 +65,7 @@ struct PatternLoadTests {
 
     @Test func longOrdinaryShapesAllowOnAnyCore() throws {
         #expect((2_100...2_400).contains(Self.longPipeline.utf8.count), "\(Self.longPipeline.utf8.count)")
-        #expect(Self.longPipeline.filter { $0 == "|" }.count == 19)
+        #expect(Self.longPipeline.count { $0 == "|" } == 19)
         #expect((1_400...1_700).contains(Self.heredocScript.utf8.count), "\(Self.heredocScript.utf8.count)")
         let harness = try StressHarness.dayOne()
         for command in [Self.longPipeline, Self.heredocScript] {

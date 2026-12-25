@@ -33,7 +33,7 @@ public enum PolicyMatch: Sendable {
         }
         // Two readings per flag: more flags than any command has is a
         // command built to be slow, so it counts as a match.
-        guard rest.filter({ $0.hasPrefix("-") }).count <= maximumFlags else { return true }
+        guard rest.count(where: { $0.hasPrefix("-") }) <= maximumFlags else { return true }
         return follows(0, 0)
     }
 

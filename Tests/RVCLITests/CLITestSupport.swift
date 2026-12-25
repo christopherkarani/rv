@@ -232,6 +232,15 @@ private func posixError(_ code: Int32, path: String) -> NSError {
     NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: path])
 }
 
+/// An executable file. `isExecutableFile` alone also says yes to a folder, such
+/// as a checkout named `rv`.
+func isExecutableProgram(_ url: URL) -> Bool {
+    var isDirectory: ObjCBool = false
+    return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+        && isDirectory.boolValue == false
+        && FileManager.default.isExecutableFile(atPath: url.path)
+}
+
 func fakeProcessTool(exit status: Int32) throws -> URL {
     let url = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-fake-tool-\(UUID().uuidString)", isDirectory: false)

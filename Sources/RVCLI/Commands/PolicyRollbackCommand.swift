@@ -4,6 +4,7 @@ import RVDomain
 import RVHistory
 import RVPolicy
 import RVPresentation
+import RVService
 
 /// `rv policy rollback <revision> [--repo] [--save]`: re-submits an earlier
 /// revision from the sealed log as a new head. Without `--save` it is a
@@ -113,7 +114,8 @@ enum PolicyRollbackRun {
         let repo = layer == .repo
         let preview: PolicyWorkspace.RollbackPreview
         do {
-            preview = try session.previewRollback(layer: layer, to: revision, now: Date())
+            preview = try session.previewRollback(
+                layer: layer, to: revision, organization: ManagedGate.requiredShellRules(home: session.home), now: Date())
         } catch {
             try CommandContext.fail(failure(error, revision: revision, repo: repo))
         }

@@ -2,6 +2,10 @@ import { pathToFileURL } from "node:url";
 
 const adapterPath = process.argv[2];
 const event = JSON.parse(process.argv[3] ?? "{}");
+if (process.env.RV_COMMAND_LENGTH) {
+  // Longer than one argument of a process may be.
+  event.params.command = "x".repeat(Number(process.env.RV_COMMAND_LENGTH));
+}
 
 const def = (await import(pathToFileURL(adapterPath).href)).default;
 if (!def || typeof def.register !== "function") {

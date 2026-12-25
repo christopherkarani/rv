@@ -34,7 +34,43 @@ func runsWrittenFile(header: String, after: String) -> Bool {
             if words[(index + 1)...].contains(where: same) { return true }
         }
     }
-    return false
+    return launchesWrittenFile(after, same: same)
+}
+
+/// The same behind a launcher's own words (`timeout 30 bash run.sh`, `nice
+/// -n 10 ./run.sh`), in a shell's text (`bash -c './run.sh'`) or behind
+/// `xargs -n 1`.
+private func launchesWrittenFile(_ text: String, same: (String) -> Bool) -> Bool {
+    var launched = launchedCommandHeads(text)
+    for _ in 0...maxNestedXargs {
+        var fed: [LaunchedCommand] = []
+        for command in launched {
+            // Past what rv follows, it may run any file.
+            if command.truncated || same(command.head) { return true }
+            let operands = Array(command.guardArgv.dropFirst())
+            let head = commandName(command.head)
+            if runnerWords.contains(head) || head.hasPrefix("python"), operands.contains(where: same) { return true }
+            if isXargsName(head) { fed += launchedCommandHeads(argv: xargsCommandWords(operands), depth: 1) }
+        }
+        if fed.isEmpty { return false }
+        launched = fed
+    }
+    return true
+}
+
+/// The command in the words after `xargs`; all of them from an option rv
+/// does not know on.
+private func xargsCommandWords(_ words: [String]) -> [String] {
+    var index = 0
+    while index < words.count, words[index].hasPrefix("-"), words[index] != "-" {
+        let word = words[index]
+        if word == "--" { return Array(words[(index + 1)...]) }
+        let next = index + 1 < words.count ? words[index + 1] : nil
+        guard let step = word.hasPrefix("--") ? xargsLongOption(word, next: next) : xargsShortCluster(word, next: next)
+        else { break }
+        index += step.width
+    }
+    return Array(words[min(index, words.count)...])
 }
 
 /// Whether python is the only thing that runs the file the header writes

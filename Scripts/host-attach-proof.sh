@@ -36,6 +36,11 @@ DOMAIN="gui/${UID_NUM}"
 LIVE_PLIST="$LOGIN_HOME/Library/LaunchAgents/dev.rv.evaluate.plist"
 ASIDE_PLIST="${LIVE_PLIST}.rv-host-attach-aside"
 HAD_LIVE=0
+# Cleanup undoes only what this run did: the lock it took, the plist it copied
+# aside, the rvd it stopped.
+HAVE_LOCK=0
+PARKED=0
+STOPPED_RVD=0
 LOCKDIR="/tmp/swift-arch-host-attach.lockdir"
 
 # launchd on a hosted runner can leave a `launchctl` call waiting for good.
@@ -73,28 +78,35 @@ cleanup() {
   if [[ -n "$RVD_PROOF_DIR" ]]; then
     rm -rf "$RVD_PROOF_DIR"
   fi
-  if [[ "$(uname -s)" == "Darwin" ]]; then
+  if [[ "$STOPPED_RVD" -eq 1 ]]; then
     bootout_label
     wait_unloaded
-    if [[ "$HAD_LIVE" -eq 1 ]]; then
-      if [[ ! -f "$LIVE_PLIST" && -f "$ASIDE_PLIST" ]]; then
-        mv "$ASIDE_PLIST" "$LIVE_PLIST" || true
-      fi
-      if [[ -f "$LIVE_PLIST" ]]; then
-        bounded_launchctl bootstrap "$DOMAIN" "$LIVE_PLIST" >/dev/null 2>&1 || true
-      fi
+  fi
+  if [[ "$PARKED" -eq 1 ]]; then
+    if [[ ! -f "$LIVE_PLIST" ]] && ! mv "$ASIDE_PLIST" "$LIVE_PLIST"; then
+      printf 'host-attach-proof: could not put your LaunchAgent back; the copy is %s\n' "$ASIDE_PLIST" >&2
+    else
+      rm -f "$ASIDE_PLIST"
     fi
-    rm -f "$ASIDE_PLIST"
+  fi
+  if [[ "$STOPPED_RVD" -eq 1 && "$HAD_LIVE" -eq 1 && -f "$LIVE_PLIST" ]]; then
+    bounded_launchctl bootstrap "$DOMAIN" "$LIVE_PLIST" >/dev/null 2>&1 || true
+  fi
+  if [[ "$HAVE_LOCK" -eq 1 ]]; then
     rmdir "$LOCKDIR" >/dev/null 2>&1 || true
   fi
   rm -rf "$PROOF_ROOT"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+# A bare `trap cleanup INT` would carry on with the proof after cleaning up.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
   mkdir -p /tmp/swift-arch-host-attach
   for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     if mkdir "$LOCKDIR" 2>/dev/null; then
+      HAVE_LOCK=1
       break
     fi
     sleep 1
@@ -107,48 +119,15 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   fi
   if [[ -f "$LIVE_PLIST" ]]; then
     cp "$LIVE_PLIST" "$ASIDE_PLIST" || fail "could not park live LaunchAgent"
+    PARKED=1
   fi
+  STOPPED_RVD=1
   bootout_label
   wait_unloaded
 fi
 
 LOGIN_REAL="$("$PYTHON3" -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$LOGIN_HOME")"
-"$PYTHON3" - "$LOGIN_HOME" "$PROOF_ROOT/login-snapshot.json" <<'PY'
-import hashlib
-import json
-import os
-import sys
-
-login, dest = sys.argv[1], sys.argv[2]
-rels = [
-    ".grok",
-    ".openclaw",
-    ".codex",
-    ".claude",
-    os.path.join(".config", "rv", "config.json"),
-]
-
-
-def digest(path):
-    hasher = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
-
-
-snap = {}
-for rel in rels:
-    path = os.path.join(login, rel)
-    if os.path.lexists(path):
-        entry = {"exists": True, "is_file": os.path.isfile(path)}
-        if os.path.isfile(path) and not os.path.islink(path):
-            entry["sha256"] = digest(path)
-        snap[rel] = entry
-    else:
-        snap[rel] = {"exists": False}
-json.dump(snap, open(dest, "w", encoding="utf-8"), sort_keys=True)
-PY
+"$PYTHON3" "$ROOT/Scripts/login-home-snapshot.py" save "$LOGIN_HOME" "$PROOF_ROOT/login-snapshot.json"
 
 stage_ok() {
   [[ -x "$STAGE/rv" && -x "$STAGE/rv-cli" && -x "$STAGE/rvd" ]] || return 1
@@ -661,43 +640,7 @@ if isinstance(result, dict) and result.get("block") is True:
 PY
 printf 'AC-ATTACH-OPENCLAW-ALLOW ok\n'
 
-"$PYTHON3" - "$LOGIN_HOME" "$PROOF_ROOT/login-snapshot.json" <<'PY' || fail "login HOME was written"
-import hashlib
-import json
-import os
-import sys
-
-login, snap_path = sys.argv[1], sys.argv[2]
-snap = json.load(open(snap_path, encoding="utf-8"))
-rels = [
-    ".grok",
-    ".openclaw",
-    ".codex",
-    ".claude",
-    os.path.join(".config", "rv", "config.json"),
-]
-
-
-def digest(path):
-    hasher = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
-
-
-for rel in rels:
-    path = os.path.join(login, rel)
-    old = snap[rel]
-    if os.path.lexists(path):
-        if not old.get("exists"):
-            raise SystemExit("created %s" % rel)
-        if os.path.isfile(path) and not os.path.islink(path):
-            if old.get("sha256") != digest(path):
-                raise SystemExit("mutated %s" % rel)
-    else:
-        if old.get("exists"):
-            raise SystemExit("deleted %s" % rel)
-PY
+"$PYTHON3" "$ROOT/Scripts/login-home-snapshot.py" check "$LOGIN_HOME" "$PROOF_ROOT/login-snapshot.json" \
+  || fail "login HOME was written"
 
 printf 'host-attach-proof: ok home=%s\n' "$PROOF_HOME"

@@ -55,6 +55,9 @@ struct RealShapesRound5Tests {
             // Read outside the project, written inside it (PR 806 review).
             "python3 - <<'E'\nimport json\nd=json.load(open('/Users/me/Downloads/a.json'))\nfor k in d: print(k)\nopen('out.json','w').write(json.dumps(d))\nE",
             "python3 - <<'E'\nimport subprocess\nr=subprocess.run(['git','log','--oneline'],capture_output=True,text=True)\nprint(len(r.stdout.splitlines()))\nE",
+            // Its lines are Python behind a launcher too.
+            "uv run --with requests python3 - <<'E'\nimport subprocess\nr=subprocess.run(['git','log'],capture_output=True)\nprint(len(r.stdout.splitlines()))\nE",
+            "cd src\npoetry run python3 - <<'E'\nimport numpy\nprint(numpy.sum([1]))\nE",
         ]
     )
     func falseStopsRun(command: String) async throws {
@@ -122,6 +125,8 @@ struct RealShapesRound5Tests {
             "T=$(mktemp -d); cd HOME; rm -rf work",
             "T=$(cd HOME; pwd); rm -rf \"$T\"",
             "python3 - <<'E'\nimport os\nos.system('rm -rf ~/Documents')\nE",
+            "poetry run python3 - <<'E'\nimport subprocess, os\nos.system('rm -rf ~/Documents')\nE",
+            "uv run bash -s x <<'E'\nrm -rf ~/Documents\nE",
             // Code spelled to dodge a word scan: the program is not proven tame (review, 19 Dec).
             "f(){ mv ~/Documents /tmp/gone; }; f",
             // A grep pattern that also stands as a path still names it.

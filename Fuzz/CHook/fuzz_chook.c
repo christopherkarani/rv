@@ -39,8 +39,11 @@ static void fuzz_escape(const uint8_t *data, size_t n) {
     size_t got = 0;
     CHECK(rv_json_escape(data, n, buf, want + 1, &got) == 0);
     CHECK(got == want);
-    /* Escaped text holds no raw control byte, quote or lone backslash run. */
-    for (size_t i = 0; i < got; i++) CHECK((unsigned char)buf[i] >= 0x20);
+    /* Escaped text holds no raw control byte, bare quote or lone backslash. */
+    for (size_t i = 0; i < got; i++) {
+        CHECK((unsigned char)buf[i] >= 0x20 && buf[i] != '"');
+        if (buf[i] == '\\') CHECK(++i < got && (unsigned char)buf[i] >= 0x20);
+    }
     /* A destination one byte short is refused, never truncated. */
     if (want > 0) {
         size_t short_len = 0;

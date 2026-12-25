@@ -1,4 +1,6 @@
 import Foundation
+import RVDomain
+import RVTheme
 import RVIsolation
 import RVMCP
 import Testing
@@ -110,6 +112,26 @@ struct BoxMCPPickupTests {
         #expect(lines.joined().contains("\u{1B}") == false)
         #expect(lines.joined().contains("sk-live") == false, "\(lines)")
         #expect(BoxMCPPickup.importLines(plan).allSatisfy { $0.hasSuffix("tools still ask") })
+    }
+
+    /// Only the owner's no is remembered: any other failure is tried again.
+    @Test(arguments: [("secrets", []), ("no one to ask", []), ("no", ["wax"])] as [(String, Set<String>)])
+    func onlyANoIsRemembered(why: String, remembered: Set<String>) async throws {
+        let fixture = MCPCommandTests.Fixture()
+        try fixture.write(".claude.json", #"{"mcpServers": {"wax": {"command": "/Users/me/.local/bin/wax-mcp"}}}"#)
+        try FileManager.default.createDirectory(at: fixture.config, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if why == "secrets" {
+            let secrets = try fixture.write(".config/rv/secrets.json", "{bad")
+            chmod(secrets.path, 0o600)
+        }
+        let refusal = why == "no" ? "authentication was cancelled or failed" : UserPresence.deviceOwnerRefusal
+        let said = Locked("")
+        let off = await BoxMCPPickup.run(
+            environment: fixture.environment(presence: UserPresence { _, _ in .refused(refusal) }), palette: colorOffPalette,
+            say: { _ in }, leftOut: { note in said.withLock { $0 += "\(note.name) \(note.why)" } })
+        #expect(off == ["wax"])
+        #expect(said.value.contains("wax stays on your Mac"), "\(said.value)")
+        #expect(BoxMCPPickup.readDeclined(fixture.config.appendingPathComponent(BoxMCPPickup.declinedFileName)) == remembered)
     }
 
     @Test("declined names are remembered in an owner-only file")

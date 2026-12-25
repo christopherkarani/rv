@@ -19,6 +19,23 @@ actor RecordingAnalyticsSink: AnalyticsSink {
     }
 }
 
+/// Runs `during` inside each send, while the coordinator waits for it.
+actor SlowAnalyticsSink: AnalyticsSink {
+    private(set) var events: [AnalyticsPayload] = []
+    private var during: (@Sendable () async -> Void)?
+
+    func whileSending(_ during: @escaping @Sendable () async -> Void) { self.during = during }
+
+    func capture(_ payload: AnalyticsPayload) async -> AnalyticsDelivery {
+        events.append(payload)
+        // Once: a nested send must not nest again.
+        let run = during
+        during = nil
+        await run?()
+        return .accepted
+    }
+}
+
 actor FailingAnalyticsSink: AnalyticsSink {
     func capture(_ payload: AnalyticsPayload) async -> AnalyticsDelivery {
         _ = payload
@@ -151,6 +168,8 @@ final class LoopbackHTTPServer: Sendable {
     }
 
     func stop() {
+        // `close` alone leaves a blocked `accept` serving one more client on Linux.
+        shutdown(listenFD, Int32(SHUT_RDWR))
         close(listenFD)
     }
 

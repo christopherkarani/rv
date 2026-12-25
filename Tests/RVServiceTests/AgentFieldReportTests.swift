@@ -228,6 +228,10 @@ struct AgentFieldReportTests {
     private static func clean(_ place: (observe: HomeDirectory, enforce: HomeDirectory, cwd: WorkingDirectory)) {
         remove(place.observe)
         remove(place.enforce)
+        // cwd is <rv-report-…>/rv/.claude/worktrees/w.
+        let report = (0..<4).reduce(URL(fileURLWithPath: place.cwd.rawValue)) { url, _ in url.deletingLastPathComponent() }
+        guard report.lastPathComponent.hasPrefix("rv-report-") else { return }
+        try? FileManager.default.removeItem(at: report)
     }
 
     private static func verdict(_ command: String, home: HomeDirectory, cwd: WorkingDirectory) async -> GatedVerdict {

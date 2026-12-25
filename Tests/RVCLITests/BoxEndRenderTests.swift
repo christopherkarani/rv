@@ -32,6 +32,19 @@ struct BoxEndRenderTests {
             """)
     }
 
+    @Test("a landing that stopped partway says where it put what it held")
+    func setAside() {
+        let trash = BoxTrashEntry(path: "/config/box-trash/1", trashedAt: Self.start)
+        let line = "What rv set aside is in /config/box-trash/1."
+        for outcome: BoxLanding.Outcome in [
+            .stillRunning(1, trash: trash), .replaced(["a"], trash: trash), .unreadable("/p", trash: trash),
+        ] {
+            #expect(BoxEndRender.failure(outcome, project: "/p")?.contains(line) == true, "\(outcome)")
+        }
+        #expect(BoxEndRender.failure(.stillRunning(1, trash: nil), project: "/p") == nil)
+        #expect(BoxEndRender.failure(.replaced(["a"], trash: nil), project: "/p")?.contains("set aside is in") == false)
+    }
+
     @Test("nothing changed is one line")
     func nothingChanged() {
         let text = BoxEndRender.receipt(.init(
@@ -130,6 +143,13 @@ struct BoxEndRenderTests {
     func endNowQuestion() {
         let text = BoxEndRender.endNowQuestion([.init(agent: "claude", place: "ttys004", seconds: 41 * 60)], ink: Self.ink)
         #expect(text == "◆ claude is still working in this box · ttys004 · 41 min\n  Stop it and bring everything home? [Y/n] ")
+    }
+
+    @Test("--all ends with a tick only when every box ended")
+    func allEnded() {
+        #expect(BoxEndRender.allEnded(2, files: 1, memoryMiB: 0, stillOpen: 0, ink: Self.ink) == "✓ 2 boxes ended · 1 file landed\n")
+        #expect(BoxEndRender.allEnded(0, files: 0, memoryMiB: 0, stillOpen: 1, ink: Self.ink)
+            == "✕ 0 boxes ended · 1 still open · 0 files landed\n")
     }
 
     @Test("bare rv: what's running, and what rv ended while you were away")

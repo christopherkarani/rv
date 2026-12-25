@@ -218,6 +218,35 @@ if find "$work" -maxdepth 0 -printf '' >/dev/null 2>&1 && command -v sha256sum >
     PATH="$stubs:$PATH" "$init" "$work/live-refresh" > "$work/live-out" 2>&1
     check "without a state, a missing file comes in" grep -q new2 "$box/new.txt"
     check "without a state, a differing file stays the box's" sh -c "grep -q stale '$box/.env' && grep -q '.env' '$work/live-out'"
+    # A copy that fails leaves the old file whole, stops the box, and the
+    # next refresh tries it again; names that did come in are recorded.
+    fmac="$live/fmac"; fbox="$live/f/tree"; mkdir -p "$fmac" "$live/f" "$work/failing"
+    echo old > "$fmac/a.txt"; echo old > "$fmac/b.txt"; echo old > "$fmac/gone.txt"
+    printf 'seed\t%s\t%s\t%s\n' "$fmac" "$fbox" "$live/f/.seeded" > "$work/fail-seed"
+    printf 'refresh\t%s\t%s\t%s\n' "$fmac" "$fbox" "$live/f/.rv-synced" > "$work/fail-refresh"
+    PATH="$stubs:$PATH" "$init" "$work/fail-seed" >/dev/null 2>&1
+    printf '#!/bin/sh\nfor last; do :; done\ncase "$*" in */a.txt*|*/c.txt*) printf abc > "$last"; exit 1 ;; esac\nexec "%s" "$@"\n' \
+        "$(command -v cp)" > "$work/failing/cp"
+    printf '#!/bin/sh\ncase "$*" in */gone.txt*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v rm)" > "$work/failing/rm"
+    chmod +x "$work/failing"/*
+    echo newer > "$fmac/a.txt"; echo newer > "$fmac/b.txt"; echo newer > "$fmac/c.txt"; rm "$fmac/gone.txt"
+    check "a copy that fails stops the box and names the files" sh -c \
+        "! PATH='$work/failing:$stubs:$PATH' '$init' '$work/fail-refresh' > '$work/live-out' 2>&1 && grep -q 'could not bring .* a.txt, c.txt, gone.txt into the box' '$work/live-out'"
+    check "a copy that fails leaves no cut-off file" sh -c \
+        "grep -qx old '$fbox/a.txt' && grep -qx newer '$fbox/b.txt' && [ ! -e '$fbox/c.txt' ] && [ ! -e '$live/f/.rv-incoming' ]"
+    echo newest > "$fmac/b.txt"
+    PATH="$stubs:$PATH" "$init" "$work/fail-refresh" > "$work/live-out" 2>&1
+    check "the next refresh brings what failed" sh -c \
+        "grep -qx newer '$fbox/a.txt' && grep -qx newest '$fbox/b.txt' && grep -qx newer '$fbox/c.txt' && [ ! -e '$fbox/gone.txt' ] && ! grep -q 'kept the box' '$work/live-out'"
+    rm -r "$fbox"
+    check "a tree the disk lost is not left half copied" sh -c \
+        "! PATH='$work/failing:$stubs:$PATH' '$init' '$work/fail-refresh' >/dev/null 2>&1 && [ ! -e '$fbox' ] && PATH='$stubs:$PATH' '$init' '$work/fail-refresh' >/dev/null 2>&1 && grep -qx newer '$fbox/a.txt' && grep -q '^a.txt' '$live/f/.rv-synced'"
+    # A folder the Mac made a file gives way only when it is empty.
+    mkdir "$fmac/dir" "$fmac/full"; PATH="$stubs:$PATH" "$init" "$work/fail-refresh" >/dev/null 2>&1
+    echo mine > "$fbox/full/mine"; rmdir "$fmac/dir" "$fmac/full"; echo file > "$fmac/dir"; echo file > "$fmac/full"
+    PATH="$stubs:$PATH" "$init" "$work/fail-refresh" > "$work/live-out" 2>&1
+    check "a folder the Mac made a file gives way only when empty" sh -c \
+        "grep -qx file '$fbox/dir' && grep -qx mine '$fbox/full/mine' && grep -q 'own version of full,' '$work/live-out'"
     check "a refresh refuses a linked state file" sh -c "ln -s '$outside/x' '$live/linked-state' && printf 'refresh\t%s\t%s\t%s\n' '$mac' '$box' '$live/linked-state' > '$work/live-bad' && ! PATH='$stubs:$PATH' '$init' '$work/live-bad' >/dev/null 2>&1 && [ ! -e '$outside/x' ]"
     # A new file in a folder the box deleted: the folder is made again,
     # the guest user's (not root's).

@@ -212,10 +212,10 @@ enum BoxRows {
     /// `2 working · 1 resting · 1 needs you · 3.1 GB`.
     static func summary(_ rows: [BoxRow], now: Date, memory: Bool, separator: String = " · ") -> String {
         let kinds = rows.map { kind($0, now: now) }
-        let working = kinds.filter { $0 == .working }.count
-        let resting = kinds.filter { $0 == .resting }.count
-        let starting = kinds.filter { $0 == .starting }.count
-        let needs = kinds.filter(\.needsYou).count
+        let working = kinds.count { $0 == .working }
+        let resting = kinds.count { $0 == .resting }
+        let starting = kinds.count { $0 == .starting }
+        let needs = kinds.count(where: \.needsYou)
         var parts: [String] = []
         if working > 0 { parts.append("\(working) working") }
         if starting > 0 { parts.append("\(starting) starting") }

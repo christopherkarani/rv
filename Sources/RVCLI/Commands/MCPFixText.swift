@@ -74,7 +74,7 @@ enum MCPFixText {
 
     /// `6 of 7 servers answer`, and in grey the names that became one.
     static func answered(_ answers: [String: MCPAnswer], merged: [(server: String, name: String)], ink: Ink) -> String {
-        let good = answers.values.filter(\.isAnswering).count
+        let good = answers.values.count(where: \.isAnswering)
         let noun = answers.count == 1 ? "server" : "servers"
         let words = good == answers.count
             ? (answers.count == 1 ? "It answers" + toolCount(answers.values.first, ink: ink) : "All \(answers.count) \(noun) answer")

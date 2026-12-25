@@ -448,7 +448,7 @@ public enum WorkspaceHosts {
             if progress.child > 0, let status = seams.reap(progress.child) {
                 let child = progress.child
                 progress.child = -1
-                let code = exitedCode(status)
+                let code = SecretRunExit.code(waitStatus: status)
                 if code == WorkspaceHostExit.recoveryBlocked {
                     continue
                 }
@@ -466,9 +466,8 @@ public enum WorkspaceHosts {
                     hardStop = deadline.addingTimeInterval(readinessTimeout)
                     continue
                 }
-                if code != nil {
-                    return .failure(.hostExited(code ?? 1, said: seams.said(child)))
-                }
+                // A host a signal ended (128 plus it) never becomes ready either.
+                return .failure(.hostExited(code, said: seams.said(child)))
             }
             seams.pause()
         }
@@ -527,11 +526,6 @@ public enum WorkspaceHosts {
             }
         }
         return false
-    }
-
-    private static func exitedCode(_ status: Int32) -> Int32? {
-        guard status & 0x7f == 0 else { return nil }
-        return (status >> 8) & 0xff
     }
 }
 #endif

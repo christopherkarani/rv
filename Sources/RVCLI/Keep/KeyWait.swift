@@ -39,7 +39,7 @@ struct KeyTyping: Equatable, Sendable {
         if read == [27] || read == [4] { return .left }
         if read == [3] { return .quit }
         var read = read
-        for marker in [Array("\u{1B}[200~".utf8), Array("\u{1B}[201~".utf8)] {
+        for marker in InkCursor.pasteMarkers {
             while let at = read.firstRange(of: marker) { read.removeSubrange(at) }
         }
         if read.first == 27 { return .keepGoing }

@@ -246,7 +246,7 @@ extension SecretPathGuard {
             if ["grep", "egrep", "fgrep"].contains(name), operands.contains(where: isRecursiveGrepFlag) { return .other }
             // `sort -o x` and `uniq in out` write a file.
             if name == "sort", operands.contains(where: { $0.hasPrefix("-o") || $0.hasPrefix("--o") }) { return .other }
-            if name == "uniq", operands.filter({ $0.hasPrefix("-") == false }).count > 1 { return .other }
+            if name == "uniq", operands.count(where: { $0.hasPrefix("-") == false }) > 1 { return .other }
             if name == "xxd", xxdOnlyPrints(operands) == false { return .other }
             let shaped = plainReaderFiles(name, operands) ?? grepFiles(name, operands)
             if shaped == nil, ["sed", "file", "dumpe2fs", "debugfs"].contains(name) { return .other }
@@ -310,7 +310,7 @@ extension SecretPathGuard {
         case let name where olderContentReaders.contains(name):
             if ["grep", "egrep", "fgrep"].contains(name), operands.contains(where: isRecursiveGrepFlag) { return .other }
             if name == "sort", operands.contains(where: { $0.hasPrefix("-o") || $0.hasPrefix("--o") }) { return .other }
-            if name == "uniq", operands.filter({ $0.hasPrefix("-") == false }).count > 1 { return .other }
+            if name == "uniq", operands.count(where: { $0.hasPrefix("-") == false }) > 1 { return .other }
             for operand in operands where operand.hasPrefix("-") == false {
                 // A name spelled from home or `/` is the scan's own.
                 if operand.hasPrefix("/") || operand.hasPrefix("~") { continue }

@@ -20,7 +20,8 @@ import RVPolicy
 /// policy, egress review, workspace abandon) and Linux allow-once.
 @Suite("Owner presence", .timeLimit(.minutes(3)))
 struct OwnerPresenceTests {
-    /// Accepts exactly one password; counts calls; can block until released.
+    /// Accepts exactly one password; counts calls; can block the
+    /// first until released (a second one that gets through must not hang).
     final class FakeChecker: OwnerPasswordChecking, @unchecked Sendable {
         let accepted: String?
         let calls = Mutex(0)
@@ -30,8 +31,8 @@ struct OwnerPresenceTests {
             self.gate = gate
         }
         func check(_ password: String) async -> Bool? {
-            calls.withLock { $0 += 1 }
-            if let gate {
+            let call = calls.withLock { $0 += 1; return $0 }
+            if let gate, call == 1 {
                 // Blocks a thread of its own, as the real helper does, never
                 // a cooperative-pool thread.
                 await withCheckedContinuation { continuation in
@@ -165,11 +166,12 @@ struct OwnerPresenceTests {
 
     @Test func aSecondCheckWhileOneIsRunningIsRefused() async throws {
         let gate = DispatchSemaphore(value: 0)
-        let presence = OwnerPresence(checker: FakeChecker(accepted: "secret", gate: gate))
+        let checker = FakeChecker(accepted: "secret", gate: gate)
+        let presence = OwnerPresence(checker: checker)
         let context = Self.socketContext()
         let first = Task { await presence.verify(OwnerProof(password: "secret"), context: context) }
         // Let the first check reach the helper before the second arrives.
-        try await Task.sleep(for: .milliseconds(200))
+        while checker.calls.withLock({ $0 }) == 0 { try await Task.sleep(for: .milliseconds(5)) }
         let second = await presence.verify(OwnerProof(password: "secret"), context: context)
         gate.signal()
         #expect(second == .denied(.init(outcome: .busy)))
@@ -299,11 +301,12 @@ struct OwnerPresenceTests {
 
     @Test func aSecondPromptWhileOneIsOpenIsRefused() async throws {
         let prompt = FakeAuthenticator(approve: false, hangs: true)
-        let presence = OwnerPresence(
-            checker: FakeChecker(accepted: "secret"), authenticator: prompt, promptTimeout: .seconds(5))
+        // The default 60 s timeout: the first prompt must still be open when
+        // the second arrives, however slow the pool. The cancel below ends it.
+        let presence = OwnerPresence(checker: FakeChecker(accepted: "secret"), authenticator: prompt)
         let context = Self.unroledXPCContext()
         let first = Task { await presence.confirm("first", proof: nil, context: context) }
-        try await Task.sleep(for: .milliseconds(200))
+        while prompt.promptCount == 0 { try await Task.sleep(for: .milliseconds(5)) }
         #expect(await presence.confirm("second", proof: nil, context: context) == .denied(.init(outcome: .busy)))
         first.cancel()
         _ = await first.value

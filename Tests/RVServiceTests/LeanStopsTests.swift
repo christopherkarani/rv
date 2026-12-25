@@ -451,6 +451,12 @@ struct LeanStopsTests {
         #expect(LeanStops.isPlainPush("git push -d origin x") == false)
         #expect(LeanStops.isPlainPush("git -c push.default=matching push") == false)
         #expect(LeanStops.isPlainPush("GIT_CONFIG_COUNT=1 git push") == false)
+        #expect(LeanStops.isPlainPush("git -c push.default=matching -C git push") == false)
+        // A launcher's own `-c` is not git's.
+        #expect(LeanStops.isPlainPush("nix develop -c git push origin feature"))
+        #expect(LeanStops.isPlainPush("flock f -c 'git push origin feature'"))
+        #expect(LeanStops.isPlainPush("flock f -c 'git -c a=b push'") == false)
+        #expect(LeanStops.isPlainPush("env GIT_CONFIG_COUNT=1 git push") == false)
     }
 
     @Test("the config key: unset and junk are lean, only full lengthens it")

@@ -708,12 +708,13 @@ public actor ServiceRuntime {
         let owner = ChangeAuthority.owner(OwnerApproval(checked: AlwaysAllowRedeem.authorization))
         let saved = always.map { AlwaysAllowRedeem.save($0, directory: allowOnce.baseDirectory, now: now, by: owner) }
         if case .some(nil) = saved { return alwaysRefusal(.notSaved) }
+        let notPlanted = IPCResult.attestTTYRedemption(AttestTTYRedemptionReply(
+            planted: false, epoch: grants.epoch.uuidString, alwaysRepo: always?.repo, alwaysSeconds: saved ?? nil, alwaysCommand: always?.shownCommand
+        ))
         switch await grants.plant(
-            fingerprint: params.fingerprint,
-            cwd: params.cwd,
+            fingerprint: params.fingerprint, cwd: params.cwd,
             codeHash: CodeHash(rawValue: "tty:\(params.codeHash.rawValue)"),
-            now: now,
-            payloadContentDigest: params.payloadDigest
+            now: now, payloadContentDigest: params.payloadDigest
         ) {
         case .planted:
             await allowOnce.markIssuedRedeemed(codeHash: params.codeHash.rawValue)
@@ -727,11 +728,10 @@ public actor ServiceRuntime {
             ))
         case .alreadyRedeemed:
             await allowOnce.markIssuedRedeemed(codeHash: params.codeHash.rawValue)
-            return .attestTTYRedemption(AttestTTYRedemptionReply(
-                planted: false, epoch: grants.epoch.uuidString, alwaysRepo: always?.repo, alwaysSeconds: saved ?? nil, alwaysCommand: always?.shownCommand
-            ))
+            return notPlanted
         case .refused:
-            return denied()
+            // No room for the grant. A saved exception still lets the retry run.
+            return always == nil ? denied() : notPlanted
         }
     }
 
@@ -1006,13 +1006,11 @@ public actor ServiceRuntime {
         // a door compiled before the request's packs were enabled.
         let request = ownerScoped(params.request)
         let world = readyWorld(wanted: WalkedPackIDs(ids: request.enabledPacks))
-        let result = await JudgeOffload.$judgeBudget.withValue(JudgeOffload.nonHookBudget) {
-            await world.peek(request, cwd: cwd)
+        let verdict = await JudgeOffload.$judgeBudget.withValue(JudgeOffload.nonHookBudget) {
+            await world.peekVerdict(request, cwd: cwd)
         }
-        let normalized = result.matchingView.rawValue
-        let stages = explainSteps(from: result).map {
-            ExplainStage(name: $0.id, elapsedMs: 0)
-        }
+        let result = verdict.result
+        let stages = explainSteps(from: result).map { ExplainStage(name: $0.id, elapsedMs: 0) }
         let suggestion: String?
         switch result.decision {
         case .deny:
@@ -1024,9 +1022,10 @@ public actor ServiceRuntime {
         }
         return ExplainReply(
             result: result,
-            normalized: normalized,
+            normalized: result.matchingView.rawValue,
             suggestion: suggestion,
-            stages: stages
+            stages: stages,
+            wouldBe: verdict.observeOverrode ? verdict.wouldBe?.result : nil
         )
     }
 

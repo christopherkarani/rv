@@ -57,7 +57,8 @@ fallback stricter:
   the default above (allow + miss note for `unreachable` and `stopped`,
   deny for `timeout` and `connection`).
 - `ask` (opt-in): for `unreachable` only, Claude, Cursor, Pi and OpenCode
-  get their native ask wire (exit 0) so the human decides in the host;
+  get their native ask wire (exit 0) so the human decides in the host
+  (Pi with no screen and OpenCode 1 block on it);
   every other class and hosts without an ask primitive get their deny
   shape. The owner's observe mode may step aside here (table above).
 - `deny` (opt-in): the host's deny shape and deny exit code (Codex:

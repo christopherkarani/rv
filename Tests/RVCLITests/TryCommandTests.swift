@@ -339,11 +339,5 @@ private func builtRV() throws -> URL {
         if parent.path == directory.path { break }
         directory = parent
     }
-    let found = candidates.first { url in
-        var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
-            && !isDirectory.boolValue
-            && FileManager.default.isExecutableFile(atPath: url.path)
-    }
-    return try #require(found, "missing built product rv")
+    return try #require(candidates.first(where: isExecutableProgram), "missing built product rv")
 }

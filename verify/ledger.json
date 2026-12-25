@@ -220,7 +220,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / linux root e2e",
+        "ci": "pr / swift test",
         "timeout": 600
       }
     },
@@ -262,6 +262,7 @@
       "paths": [
         "Sources/RVEngine/SelfProtection*.swift",
         "Sources/RVEngine/LaunchedCommands.swift",
+        "Sources/RVEngine/LauncherGrammar.swift",
         "Sources/RVHooks/SelfProtectionStop.swift",
         "Sources/RVDomain/CommandVocabulary.swift",
         "Sources/RVCLI/Commands/Login*",
@@ -506,7 +507,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / linux root e2e"
+        "ci": "pr / swift test"
       }
     },
     {
@@ -571,7 +572,7 @@
           "linux",
           "macos"
         ],
-        "ci": "pr / linux root e2e"
+        "ci": "pr / swift test"
       }
     },
     {
@@ -598,7 +599,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / linux root e2e"
+        "ci": "pr / swift test"
       }
     },
     {
@@ -628,7 +629,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / linux root e2e"
+        "ci": "pr / swift test"
       },
       "allowed_gaps": [
         {

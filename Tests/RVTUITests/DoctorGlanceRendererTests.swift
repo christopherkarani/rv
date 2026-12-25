@@ -21,6 +21,17 @@ struct DoctorGlanceRendererTests {
         DoctorHostView(host: .pi, state: .missing),
     ])
 
+    /// The fix is a command to copy, painted like every other one.
+    @Test func unreadableSettingsShowACommandAndRulesThatDidntLoadAreNamed() {
+        var model = Self.healthy
+        model.config = .unreadable
+        model.service.fallback = .unavailable
+        let palette = Palette(for: ColorCapability(colorsEnabled: true))
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: palette)
+        #expect(lines.contains("    " + Ink(palette).command("chmod u+rwx ~/.config/rv")))
+        #expect(lines.contains { $0.contains("rv's rules didn't load") })
+    }
+
     @Test func healthyIsOneVerdictAndThreeRows() {
         let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(Self.healthy, palette: colorOffPalette)
         #expect(lines == [

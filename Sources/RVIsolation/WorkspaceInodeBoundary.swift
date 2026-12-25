@@ -1068,9 +1068,7 @@ final class WorkspaceInodeBoundary: Sendable {
             mayContinue: publishCopyMayContinue,
             copyXattr: copyExtendedAttributes
         )
-        if outcome.reachedTruncate && outcome.mayRenameOntoWorkspace == false {
-            mutable.withLock { $0.blockWorkspaceRename = true }
-        }
+        noteUnrestored(relative, outcome)
         guard outcome.committed, let backup = outcome.retainedBackup else { return (false, []) }
         let undo: [PublishUndo] = [.restoreFile(relative, backup: backup, mode: oldMode, stamp: live)]
         return (savedMutation(fchmodWithinCopyClock(dest.raw, mode)), undo)
@@ -1123,12 +1121,15 @@ final class WorkspaceInodeBoundary: Sendable {
             mayContinue: publishCopyMayContinue,
             copyXattr: copyExtendedAttributes
         )
-        if outcome.reachedTruncate && outcome.mayRenameOntoWorkspace == false {
-            mutable.withLock { $0.blockWorkspaceRename = true }
-        }
+        noteUnrestored(relative, outcome)
         guard outcome.committed, let backup = outcome.retainedBackup else { return (false, restoreMode) }
         let undo: [PublishUndo] = [.restoreFile(relative, backup: backup, mode: oldMode, stamp: live)]
         return (savedMutation(fchmodWithinCopyClock(dest.raw, mode)), undo)
+    }
+
+    /// Fences the workspace rename over a saved file that is not known to be whole.
+    private func noteUnrestored(_ relative: String?, _ outcome: SavedReplaceOutcome) {
+        if outcome.reportsUnrestored(relative) { mutable.withLock { $0.blockWorkspaceRename = true } }
     }
 
     private func undoStep(_ undo: PublishUndo) -> Bool {
@@ -1214,9 +1215,8 @@ final class WorkspaceInodeBoundary: Sendable {
             mayContinue: publishCopyMayContinue,
             copyXattr: { _, _ in true }
         )
-        if outcome.reachedTruncate && outcome.mayRenameOntoWorkspace == false {
-            mutable.withLock { $0.blockWorkspaceRename = true }
-        }
+        // The rollback's own backup holds the good copy, and stays when this fails.
+        noteUnrestored(nil, outcome)
         guard outcome.committed else { return false }
         return savedMutation(fchmodWithinCopyClock(dest.raw, mode))
     }

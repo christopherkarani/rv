@@ -14,6 +14,24 @@ import Testing
 /// host's close.
 @Suite("A box's work lands when it ends")
 struct BoxLandingTests {
+    /// Bound to one box, there until released, and a record rv can't look at
+    /// counts as held.
+    @Test func aHoldKeepsOneBoxUntilReleased() throws {
+        let config = FileManager.default.temporaryDirectory.appendingPathComponent("rv-hold-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: config) }
+        let hold = BoxLandingHold(configDirectory: config, workspace: UUID())
+        #expect(hold.isHeld == false)
+        #expect(hold.hold())
+        #expect(hold.isHeld)
+        #expect(BoxLandingHold(configDirectory: config, workspace: UUID()).isHeld == false)
+        hold.release()
+        #expect(hold.isHeld == false)
+        // A name too long to look up stands in for any other failure.
+        let odd = config.appendingPathComponent(String(repeating: "x", count: 300), isDirectory: true)
+        #expect(BoxLandingHold(configDirectory: odd, workspace: UUID()).isHeld)
+        #expect(BoxLandingHold(configDirectory: odd, workspace: UUID()).hold() == false)
+    }
+
     final class World: Sendable {
         let root: URL
         let start: Date
@@ -67,7 +85,7 @@ struct BoxLandingTests {
         var log: BoxLandingLog { BoxLandingLog(configDirectory: config) }
         var trash: BoxTrash { BoxTrash(configDirectory: config) }
 
-        func machine(running: Int = 0, letIn: Set<String> = []) -> BoxLandingMachine {
+        func machine(running: Int = 0, late: Int = 0, letIn: Set<String> = []) -> BoxLandingMachine {
             var savedInfo = stat()
             var boxInfo = stat()
             lstat(saved, &savedInfo)
@@ -76,9 +94,10 @@ struct BoxLandingTests {
                 project: box, savedRoot: saved, startedAt: start,
                 saved: (UInt64(savedInfo.st_dev), UInt64(savedInfo.st_ino)),
                 volumeDevice: UInt64(boxInfo.st_dev), snapshot: snapshot)
+            let looks = Mutex(0)
             return BoxLandingMachine(
                 source: source, boxRoot: box, trash: trash, log: log, agent: "codex", by: .you, now: Date.init,
-                stillRunning: { running }, letIn: { holds in Set(holds.map(\.relative)).intersection(letIn) },
+                stillRunning: { looks.withLock { $0 += 1; return $0 > 1 ? late : running } }, letIn: { holds in Set(holds.map(\.relative)).intersection(letIn) },
                 close: { [self] in
                     closes.withLock { $0 += 1 }
                     return nil
@@ -107,9 +126,21 @@ struct BoxLandingTests {
     @Test("nothing lands while another agent still works in the box")
     func stillRunning() throws {
         let world = try World(original: ["a.txt": "one\n"], agent: ["a.txt": "two\n"])
-        #expect(BoxLanding.run(world.machine(running: 1)) == .stillRunning(1))
+        #expect(BoxLanding.run(world.machine(running: 1)) == .stillRunning(1, trash: nil))
         #expect(world.closed == 0)
         #expect(world.log.records().isEmpty)
+    }
+
+    @Test("an agent that starts while a box lands: the outcome says where the held files went")
+    func startedLate() throws {
+        let world = try World(original: ["a.txt": "one\n", ".envrc": "old\n"], agent: [".envrc": "export X=1\n"])
+        guard case .stillRunning(1, let trash?) = BoxLanding.run(world.machine(late: 1)) else {
+            Issue.record("expected the late agent and the trash entry")
+            return
+        }
+        #expect(world.closed == 0)
+        #expect(world.read(".envrc") == "old\n")
+        #expect(try String(contentsOfFile: trash.path + "/" + BoxTrash.copiesFolder + "/.envrc", encoding: .utf8) == "export X=1\n")
     }
 
     @Test("a file that would run on the Mac is held unless let in")

@@ -16,7 +16,8 @@ func peelExecutingSink(_ text: String, workingDirectory: WorkingDirectory?) -> P
     guard let sinkIndex = lastExecutingSinkIndex(pipes) else {
         return nil
     }
-    let consumer = pipes[sinkIndex]
+    // `bash` in `uv run bash`.
+    let (consumer, workingDirectory) = withoutLaunchers(pipes[sinkIndex], workingDirectory: workingDirectory)
     let hasPipe = sinkIndex >= 1
     let producer: String? = hasPipe ? pipes[..<sinkIndex].joined(separator: " | ") : nil
     // A heredoc fed to a producer other than `cat` (`python3 - <<EOF | sh`)
@@ -71,56 +72,12 @@ private func peelPayloadWrapper(_ consumer: String, cwd: WorkingDirectory?) -> P
 
     switch kind {
     case .bash, .sh, .zsh:
-        return peelShellDashC(tokens, kind: kind, cwd: cwd)
+        return peelShellCommandText(tokens, kind: kind, cwd: cwd)
     case .python, .node, .ruby:
         return peelInterpreterProgramFlag(tokens, kind: kind, cwd: cwd)
     default:
         return nil
     }
-}
-
-private func peelShellDashC(
-    _ tokens: [ShellPipeline.Token],
-    kind: WrapperKind,
-    cwd: WorkingDirectory?
-) -> Peel? {
-    var index = 1
-    while index < tokens.count {
-        let token = tokens[index].lexeme
-        if token == "--" {
-            return nil
-        }
-        if token == "-c" || token == "--command" {
-            guard index + 1 < tokens.count else { return .limited(kind) }
-            return peelShellPayload(tokens[index + 1], kind: kind, cwd: cwd)
-        }
-        if let value = attachedOptionValue(token, long: "--command") {
-            return peelShellPayload(
-                ShellPipeline.Token(lexeme: value, wasQuoted: tokens[index].wasQuoted),
-                kind: kind,
-                cwd: cwd
-            )
-        }
-        if token == "-o" || token == "-O" {
-            guard index + 1 < tokens.count else { return .limited(kind) }
-            index += 2
-            continue
-        }
-        if token.hasPrefix("--") {
-            index += 1
-            continue
-        }
-        if token.hasPrefix("-"), token.contains("c") {
-            guard index + 1 < tokens.count else { return .limited(kind) }
-            return peelShellPayload(tokens[index + 1], kind: kind, cwd: cwd)
-        }
-        if token.hasPrefix("-") {
-            index += 1
-            continue
-        }
-        return nil
-    }
-    return nil
 }
 
 /// `producer | python3 -c 'PROG'` (or `node -e`, `ruby -e`): stdin is
@@ -419,19 +376,11 @@ private func isDataConsumer(_ consumer: String) -> Bool {
 }
 
 private func sinkKind(_ head: String) -> WrapperKind? {
-    switch head {
-    case "bash":
-        return .bash
-    case "sh":
-        return .sh
-    case "zsh":
-        return .zsh
-    default:
-        if isPythonExecutable(head) { return .python }
-        if isNodeExecutable(head) { return .node }
-        if isRubyExecutable(head) { return .ruby }
-        return nil
-    }
+    if let shell = shellKind(head) { return shell }
+    if isPythonExecutable(head) { return .python }
+    if isNodeExecutable(head) { return .node }
+    if isRubyExecutable(head) { return .ruby }
+    return nil
 }
 
 private let shellLongFlags: Set<String> = [

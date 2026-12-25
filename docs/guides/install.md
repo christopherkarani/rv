@@ -78,7 +78,8 @@ Installer settings, all environment variables:
 | --- | --- |
 | `RV_INSTALL_MODE` | Only for old scripts. `observe` and `enforce` are both accepted and both install rv guarding; `observe` prints that watch mode is gone. Any other value is refused before anything is downloaded. |
 | `RV_INSTALL_VERSION` | Pin a release tag instead of the latest. |
-| `RV_INSTALL_NO_MODELS=1` | macOS: skip the on-device judge weights (about 649 MB). |
+| `RV_INSTALL_MODELS=1` | macOS: also download the on-device judge's weights (about 649 MB). Without it they are not downloaded; `rv auto` gets them when you turn the judge on. |
+| `RV_INSTALL_NO_MODELS=1` | Cancels `RV_INSTALL_MODELS=1`. |
 | `RV_INSTALL_SKIP_LINUX_CHECKS=1` | Skip the glibc and library probes. Use only if you know the machine qualifies. |
 | `RV_INSTALL_SKIP_CHECKSUMS=1` | Skip the `SHA256SUMS` check. Do not use this. |
 | `RV_INSTALL_ALLOW_UNSIGNED=1` | Install files that fail the signature rules once those are switched on. |
@@ -98,12 +99,12 @@ What it does, in order:
    plus on Linux `rv-isolation-exec`, the Swift runtime libraries and,
    when the release has it, `rv-mcp-custodian`; on macOS
    `~/Applications/RVApprovals.app` when the release has it, and the judge
-   weights. Files are staged first, so a failed copy leaves the previous
-   install intact.
+   weights if you set `RV_INSTALL_MODELS=1`. Files are staged first, so a
+   failed copy leaves the previous install intact.
 5. Runs `rv setup`.
 
-The judge is off by default. Its weights are installed, but nothing loads
-or scores them until you opt in with `"judge": {"mode": "shadow"}` (log
+The judge is off by default. Nothing loads or scores its weights until you
+opt in with `"judge": {"mode": "shadow"}` (log
 only) or `"live"` in `~/.config/rv/config.json`.
 
 On macOS the installer also checks that rv's executables, the Swift
@@ -421,14 +422,15 @@ rv uninstall
 It asks for owner authentication, removes rv's hooks from every host,
 stops and removes the `rvd` service, and deletes the files `install.sh`
 put in `~/.local/bin` and `~/Applications/RVApprovals.app`, plus
-`config.json` and the policy, allowlist, analytics and denial files in
-`~/.config/rv`. If `rvd` is not running you confirm at the terminal
+`config.json` and the policy (the policy ceiling too), allowlist, analytics
+and denial files in `~/.config/rv`. If `rvd` is not running you confirm at the terminal
 instead.
 
 It keeps your own data, so a reinstall picks it up: secret definitions
 (`secrets.json`) and the values rv stored in the Keychain or the Secret
 Service keyring under the service `rv.secrets`, `mcp.json` and its trust,
-pin, review and approval files, on macOS the OAuth tokens `rv mcp connect`
+pin, review and approval files, `managed-state.json` (so an organization
+policy older than the last one you had is still refused), on macOS the OAuth tokens `rv mcp connect`
 stored in the Keychain (service `rv.mcp.oauth`, one item per server), the
 audit log and `audit.key`, the judge weights, rvd's log (`~/.local/state/rv`, or `~/Library/Logs/rv` on macOS)
 and the MCP server caches. It prints each kept path, the number of stored

@@ -290,19 +290,19 @@ struct PacksBrowser {
         guard tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0 else { return .left }
         defer { _ = tcsetattr(STDIN_FILENO, TCSANOW, &original) }
         let write: (String) -> Void = { FileHandle.standardOutput.write(Data($0.utf8)) }
-        write("\u{1B}[?25l")
-        defer { write("\u{1B}[?25h") }
+        write(InkCursor.hideCursor)
+        defer { write(InkCursor.showCursor) }
         var state = State(typed: typed)
         state.marked = marked
         var drawn = 0
         while true {
             let frame = render(state, columns: terminalColumns(isTerminal: true), rows: terminalRows(isTerminal: true))
-            let erase = drawn > 0 ? "\r\u{1B}[\(drawn)A\u{1B}[J" : ""
+            let erase = drawn > 0 ? InkCursor.erase(rows: drawn) : ""
             write(erase + frame.joined(separator: "\n") + "\n")
             drawn = frame.count
             for key in Self.readKeys() {
                 if let outcome = apply(key, to: &state) {
-                    write("\r\u{1B}[\(drawn)A\u{1B}[J")
+                    write(InkCursor.erase(rows: drawn))
                     return outcome
                 }
             }

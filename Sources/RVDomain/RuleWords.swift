@@ -38,10 +38,19 @@ public enum RuleWords {
         case "laya-block", "laya-review": return "the judge called it risky"
         case "not-read": return "the judge didn't read it"
         case "reset-hard": return "rewriting git history"
+        case "clean-force": return "deleting untracked files"
+        case "branch-force-delete": return "deleting or resetting a branch"
         default: break
         }
-        if pattern.contains("force") && pack.contains("git") { return "force-pushing" }
+        if RuleEffect.of(RuleID(pack: PackID(unchecked: pack), pattern: pattern)).contains(.forcePush) {
+            return "force-pushing"
+        }
         if pack.contains("secret") { return "touching a secret" }
+        if pack.hasPrefix("containers.") {
+            if pattern == "rm-force" { return "removing containers" }
+            if pattern == "rmi-force" { return "removing images" }
+            if pattern == "rm-volumes" { return "removing containers and their data" }
+        }
         if pattern.hasPrefix("rm") { return "deleting files" }
         if pattern.isEmpty { return "a risky command" }
         return plain(pattern)

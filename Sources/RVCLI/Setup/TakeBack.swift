@@ -98,6 +98,8 @@ extension TakeBackPlan {
 /// whose target is gone by uninstall time just counts down.
 enum InstallRecord {
     static let fileName = "install-record.json"
+    /// A git `pre-commit` file with rv's block in it.
+    static let gitHookKind = "git-hook"
 
     struct Entry: Codable, Equatable, Sendable {
         /// `file`, `keychain`, `git-hook`: how uninstall takes it back.

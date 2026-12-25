@@ -13,7 +13,11 @@ extension HomeDirectory {
     /// Inside a test process, the account's own home reads as a scratch
     /// home (``TestProcessHome``), so no test writes the owner's rv state.
     public static func process() -> HomeDirectory? {
-        HomeDirectory(validating: TestProcessHome.home(for: ProcessInfo.processInfo.environment["HOME"] ?? ""))
+        process(environment: ProcessInfo.processInfo.environment)
+    }
+
+    static func process(environment: [String: String]) -> HomeDirectory? {
+        HomeDirectory(validating: TestProcessHome.home(for: environment["HOME"] ?? ""))
     }
 
     /// This process's environment with HOME as ``process()`` reads it: the

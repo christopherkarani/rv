@@ -261,12 +261,6 @@ enum HostModeRun {
                 try store.save(mode, for: host, by: authority) {
                     if mode == .off { try applyWiring(from: wiredFrom, to: mode, host: host, env: env) }
                 }
-                if clearsAgentBlock {
-                    try store.clearTemporaryBlock(for: host, direction: .tightening, by: authority)
-                }
-                if let endsAgentBlock {
-                    try store.endTemporaryBlock(for: host, window: endsAgentBlock, at: now, by: authority)
-                }
             } catch let error as SetupError {
                 return failure(error, command: .hostMode)
             } catch OwnerConfigWriteError.unreadable {
@@ -282,8 +276,27 @@ enum HostModeRun {
                     stdout: "", stderr: CLIErrorLine.text("could not write config.json; the mode is unchanged"),
                     exitCode: EX_CANTCREAT)
             }
+            // The mode is stored from here on: a second write that fails is
+            // told apart from "the mode is unchanged", after the wiring.
+            var blockError: (any Error)?
+            do {
+                if clearsAgentBlock {
+                    try store.clearTemporaryBlock(for: host, direction: .tightening, by: authority)
+                }
+                if let endsAgentBlock {
+                    try store.endTemporaryBlock(for: host, window: endsAgentBlock, at: now, by: authority)
+                }
+            } catch {
+                blockError = error
+            }
             if mode != .off {
                 try applyWiring(from: wiredFrom, to: mode, host: host, env: env)
+            }
+            if let blockError {
+                return SetupOutcome(
+                    stdout: "",
+                    stderr: blockLeft(host: host, mode: mode, ends: endsAgentBlock, error: blockError, timeZone: timeZone),
+                    exitCode: EX_CANTCREAT)
             }
             let wiring = try SetupRun.inspectInstallations(layout: OwnedPaths(home: env.home), env: env)
                 .state(for: host)
@@ -314,6 +327,23 @@ enum HostModeRun {
         } catch {
             return SetupOutcome(stdout: "", stderr: CLIErrorLine.text("could not change the mode", detail: ["\(error)"]), exitCode: EX_SOFTWARE)
         }
+    }
+
+    /// The owner's mode was saved and the agent's block could not be taken
+    /// out after it. `ends`: the block still open, nil when the mode is the
+    /// owner's own block and only the agent's old record is left.
+    static func blockLeft(
+        host: HookHost, mode: HostMode, ends: GuardWindow?, error: any Error, timeZone: TimeZone = .current
+    ) -> String {
+        let why = (error as? ConfigChangeUnrecorded).map { ConfigChangeRefusal.why($0.reason) }
+            ?? "rv could not write config.json"
+        guard let ends else {
+            return CLIErrorLine.text(
+                "\(host.rawValue) is now \(mode.rawValue), but the agent's own block of it is still on record: \(why)")
+        }
+        return CLIErrorLine.text(
+            "\(host.rawValue) is now \(mode.rawValue), but the agent's block of it could not be ended: \(why)",
+            detail: ["the block ends on its own at \(ClockText.hourMinute(ends.until, timeZone: timeZone))"])
     }
 
     /// An agent's block that ends on its own: the row, when it ends and

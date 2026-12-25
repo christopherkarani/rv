@@ -133,13 +133,14 @@ public struct ManagedPolicy: Sendable, Equatable {
         let p = Array(pattern), t = Array(text)
         var pi = 0, ti = 0, star = -1, mark = 0
         while ti < t.count {
-            if pi < p.count, p[pi] == "?" || p[pi] == t[ti] {
-                pi += 1
-                ti += 1
-            } else if pi < p.count, p[pi] == "*" {
+            // First: a `*` in the text must not use up a `*` of the pattern.
+            if pi < p.count, p[pi] == "*" {
                 star = pi
                 mark = ti
                 pi += 1
+            } else if pi < p.count, p[pi] == "?" || p[pi] == t[ti] {
+                pi += 1
+                ti += 1
             } else if star >= 0 {
                 pi = star + 1
                 mark += 1
@@ -457,7 +458,7 @@ public struct ManagedPolicyLocation: Sendable {
     }
 
     func readFile(_ url: URL) -> ReadOutcome {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else {
             if errno == ENOENT { return .missing }
             return .unsafe

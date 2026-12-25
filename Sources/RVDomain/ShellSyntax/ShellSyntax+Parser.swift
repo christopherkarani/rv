@@ -40,6 +40,9 @@ extension ShellSyntax {
         var spanClamp: Span?
         /// `{` positions already known not to start a brace expansion.
         var failedBraces: Set<Int> = []
+        /// Open `"…"` around `index`, those outside a substitution included.
+        var quoteDepth = 0
+        var quotes = QuoteMap()
 
         init(_ bytes: [UInt8], budget: ParseBudget) {
             self.bytes = bytes

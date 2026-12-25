@@ -28,15 +28,22 @@ jobs:
       # Every name on the non-blocking timing list must still exist, or a
       # renamed test would silently drop back into the blocking run.
       - run: Scripts/ci-timing-tests.sh check
+      # The Linux test shards below must be the ones Package.swift defines.
+      - run: Scripts/ci-test-shards.py --self-test && Scripts/ci-test-shards.py check
       # The feature ledger must parse, every proof script must exist, and
       # every unproved row must say why (VERIFY.md).
       - run: python3 Scripts/verify.py check
       # The JSON reporter agents read from Scripts/gate.sh --json.
       - run: python3 Scripts/gate-report.py --self-test
+      - run: Scripts/build-slot.py --self-test
       # A changed file must never be passed off as already built.
       - run: Scripts/ci-source-mtimes.py --self-test
+      # It deletes build output, so it must only pick stale output.
+      - run: Scripts/stale-builds.py --self-test
       # rv's code review script for boxes (python3 + git, no Swift).
       - run: Scripts/test-rv-review.sh
+      # The program that sets up a box inside its VM (sh, no Swift).
+      - run: Packages/rv-microvm/image/guest-init/test.sh
       # Every tracked shell script, install.sh included, clean at warning
       # level. Pinned through PyPI so the runner image can't move the rules.
       - name: shellcheck
@@ -85,12 +92,23 @@ jobs:
   # Gate: official Swift 6.4 Linux tarball, then unfiltered `swift test`.
   # Not apt swift. Not Scripts/gate.sh --filter. Not swift test --filter
   # (SPM --filter still typechecks everything unless --target is used).
-  test:
-    name: swift test
+  #
+  # A pull request runs it as four shards side by side: each builds and runs
+  # only its own test bundles (`RV_TEST_SHARD`, Package.swift), and `rest`
+  # takes every bundle no other shard names. A merge to main runs the whole
+  # suite in one job, from sources compiled again, and saves the build the
+  # shards start from. The `swift test` job below is the one check to read.
+  test-shard:
+    name: swift test (${{ matrix.shard }})
     runs-on: ubuntu-24.04
     timeout-minutes: 55
-    # Package.swift: the modules a verdict runs through, optimized.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '["service","cli","isolation","rest"]' || '["all"]') }}
     env:
+      RV_TEST_SHARD: ${{ matrix.shard }}
+      # Package.swift: the modules a verdict runs through, optimized.
       RV_OPTIMIZE_DECISIONS: "1"
     steps:
       - uses: actions/checkout@v4
@@ -280,7 +298,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: test-attachments-linux-${{ github.run_attempt }}
+          name: test-attachments-linux-${{ matrix.shard }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/attachments
           if-no-files-found: ignore
           retention-days: 30
@@ -293,13 +311,18 @@ jobs:
             exit 1
           fi
 
+      # From here to the SDK: checks of the built programs. Every shard has
+      # them; one shard runs these.
+      #
       # A normal debug build must not carry the test owner presence
       # (docs/security/test-owner-presence.md); release.sh checks its stage.
       # `linux root e2e` proves the guard itself catches one that does.
       - name: No test owner presence in the debug products
+        if: ${{ matrix.shard == 'cli' || matrix.shard == 'all' }}
         run: Scripts/check-no-test-owner-presence.sh .build/debug/rv .build/debug/rvd .build/debug/rv-workspace-host
 
       - name: Isolated-HOME host attach
+        if: ${{ matrix.shard == 'cli' || matrix.shard == 'all' }}
         run: Scripts/host-attach-proof.sh
 
       # Real-binary proofs (VERIFY.md): everyday commands through the real
@@ -308,22 +331,55 @@ jobs:
       # proposals over rvd's socket (PROP-01, 2 seconds) and MCP approvals
       # (MCP-02). Under a minute.
       - name: Proofs (NEVER-01, KEYS-01, GATE-01, PROP-01, MCP-02)
+        if: ${{ matrix.shard == 'cli' || matrix.shard == 'all' }}
         run: python3 Scripts/verify.py run NEVER-01 KEYS-01 GATE-01 PROP-01 MCP-02 --bin .build/debug --out "$RUNNER_TEMP/verify" --summary "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (matrix.shard == 'cli' || matrix.shard == 'all') }}
         with:
           name: proofs-linux-${{ github.run_attempt }}
           path: ${{ runner.temp }}/verify
           if-no-files-found: ignore
           retention-days: 30
 
+      # On a shard, not in `c hook sanitizers`: that check does not block a merge.
+      - name: C hook units
+        if: ${{ !cancelled() && (matrix.shard == 'isolation' || matrix.shard == 'all') }}
+        run: Sources/rv-c/tests/run.sh
+
+      # The longer real-binary proofs (VERIFY.md), on the shard with the most
+      # time to spare. Six real agents against the rv built here, with a stand-in
+      # for the model (AGENT-01), then rv undo, rv doctor and the audit export.
+      # OpenClaw needs Node 24. Before the SDK's Python 3.10 replaces python3.
+      - uses: actions/setup-node@v4
+        if: ${{ !cancelled() && (matrix.shard == 'isolation' || matrix.shard == 'all') }}
+        with:
+          node-version: "24"
+
+      - name: Install the real agents
+        if: ${{ !cancelled() && (matrix.shard == 'isolation' || matrix.shard == 'all') }}
+        run: python3 Scripts/real-agents-proof.py install
+
+      - name: Proofs (AGENT-01, UNDO-01, DOCTOR-02, DOCTOR-05, AUDIT-01)
+        if: ${{ !cancelled() && (matrix.shard == 'isolation' || matrix.shard == 'all') }}
+        run: python3 Scripts/verify.py run AGENT-01 UNDO-01 DOCTOR-02 DOCTOR-05 AUDIT-01 --bin .build/debug --out "$RUNNER_TEMP/verify-agents" --summary "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && (matrix.shard == 'isolation' || matrix.shard == 'all') }}
+        with:
+          name: proofs-linux-agents-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verify-agents
+          if-no-files-found: ignore
+          retention-days: 30
+
       # Live SDK integration against the debug rvd built above (Python floor).
       - uses: actions/setup-python@v5
+        if: ${{ matrix.shard == 'cli' || matrix.shard == 'all' }}
         with:
           python-version: "3.10"
 
       - name: Python SDK integration (Linux)
+        if: ${{ matrix.shard == 'cli' || matrix.shard == 'all' }}
         env:
           RV_RVD: ${{ github.workspace }}/.build/debug/rvd
         run: |
@@ -352,6 +408,22 @@ jobs:
             .build
             ~/.cache/org.swift.swiftpm
           key: ${{ steps.swiftpm-build.outputs.cache-primary-key }}
+
+  # Green only when every shard is: a failed, cancelled or skipped shard is
+  # not a pass. Its name is the required check, whatever the shards are.
+  test:
+    name: swift test
+    needs: test-shard
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        env:
+          RESULT: ${{ needs.test-shard.result }}
+        run: |
+          echo "swift test shards: $RESULT"
+          [ "$RESULT" = success ]
 
   # Linux checks that need root on a real VM (the hosted container images
   # cannot remount /proc, load an AppArmor profile or change Yama). Each
@@ -492,41 +564,11 @@ jobs:
           Scripts/ci-apt.sh patchelf
           sudo env "PATH=$PATH" RV_E2E_PROOFS=1 Scripts/linux-custodian-e2e.sh
 
-      # Real-binary proofs that take longer than the few seconds the
-      # `swift test` job can spare (VERIFY.md): this job ends minutes before
-      # that one. Six real agents against the rv built here, with a stand-in
-      # for the model (AGENT-01), then rv undo, rv doctor and the audit export.
-      # OpenClaw needs Node 24.
-      - uses: actions/setup-node@v4
-        if: ${{ !cancelled() }}
-        with:
-          node-version: "24"
-
-      - name: Install the real agents
-        if: ${{ !cancelled() }}
-        run: python3 Scripts/real-agents-proof.py install
-
-      - name: Proofs (AGENT-01, UNDO-01, DOCTOR-02, DOCTOR-05, AUDIT-01)
-        if: ${{ !cancelled() }}
-        run: python3 Scripts/verify.py run AGENT-01 UNDO-01 DOCTOR-02 DOCTOR-05 AUDIT-01 --bin .build/debug --out "$RUNNER_TEMP/verify" --summary "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: proofs-linux-agents-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/verify
-          if-no-files-found: ignore
-          retention-days: 30
-
-      - name: C hook units
-        if: ${{ !cancelled() }}
-        run: Sources/rv-c/tests/run.sh
-
       # check-no-test-owner-presence.sh must catch what it guards against: a
       # debug rvd built with RV_TEST_OWNER_PRESENCE=1, in a scratch path of
       # its own so it never replaces the binaries above. Only rvd: the markers
-      # are in RVService, which rvd links. In this job because it ends minutes
-      # before `swift test`, which runs the guard on the normal binaries.
+      # are in RVService, which rvd links. In this job because its cache keeps
+      # that build; `swift test` runs the guard on the normal binaries.
       - name: Guard refuses a test-owner-presence rvd
         if: ${{ !cancelled() }}
         run: |

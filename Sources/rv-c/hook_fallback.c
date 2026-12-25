@@ -262,10 +262,19 @@ static int render_deny(const char *host, const char *msg, const char *plain, str
     return fits(n, sizeof out->out) ? 0 : -1;
 }
 
+/* Hosts with a native ask (HostCodec.encodeNativeAsk). */
+static int host_has_ask(const char *host) {
+    return strcmp(host, "claude") == 0 || strcmp(host, "cursor") == 0
+        || strcmp(host, "pi") == 0 || strcmp(host, "opencode") == 0;
+}
+
 /* Native ask for hosts that have one; 1 when rendered, 0 when the host has
  * no ask primitive, -1 on overflow. */
 static int render_ask(const char *host, const char *msg, struct RvHookFallback *out) {
     int n;
+    if (!host_has_ask(host)) {
+        return 0;
+    }
     if (strcmp(host, "claude") == 0) {
         n = snprintf(out->out, sizeof out->out,
                      "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\","
@@ -276,14 +285,12 @@ static int render_ask(const char *host, const char *msg, struct RvHookFallback *
         n = snprintf(out->out, sizeof out->out,
                      "{\"permission\":\"ask\",\"user_message\":\"%s\",\"agent_message\":\"%s\"}\n",
                      msg, msg);
-    } else if (strcmp(host, "pi") == 0 || strcmp(host, "opencode") == 0) {
+    } else {
         /* rv's Pi package asks inline when it has a screen, and rv's
          * OpenCode 2 plugin in OpenCode's own prompt; with none, and in
          * OpenCode 1, it blocks (PiHostCodec / OpenCodeHostCodec
          * encodeNativeAsk). */
         n = snprintf(out->out, sizeof out->out, "{\"decision\":\"ask\",\"reason\":\"%s\"}\n", msg);
-    } else {
-        return 0;
     }
     return fits(n, sizeof out->out) ? 1 : -1;
 }
@@ -363,7 +370,7 @@ int rv_hook_fallback_notes_miss(const char *host, enum RvHookFailure failure, en
         return 0;
     }
     if ((failure == RV_HOOK_FAIL_UNREACHABLE || failure == RV_HOOK_FAIL_STOPPED)
-        && mode == RV_WHEN_DOWN_ASK && (strcmp(host, "claude") == 0 || strcmp(host, "cursor") == 0)) {
+        && mode == RV_WHEN_DOWN_ASK && host_has_ask(host)) {
         return 0;
     }
     return 1;

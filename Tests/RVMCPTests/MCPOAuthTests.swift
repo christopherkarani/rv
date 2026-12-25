@@ -79,6 +79,13 @@ struct MCPOAuthTests {
         #expect(tokens.expiresAt == now.addingTimeInterval(30))
         #expect(tokens.expiresSoon(now))
         #expect(tokens.expiresSoon(now.addingTimeInterval(-10)))
+        // A lifetime no clock can hold is kept as a far date, and still saves.
+        for lifetime in ["9223372036854775807", "-9223372036854775808"] {
+            let absurd = try parse(200, #"{"access_token":"at-1","token_type":"bearer","expires_in":\#(lifetime)}"#).get()
+            let stored = try #require(MCPOAuthTokens.decode(absurd.encoded()))
+            #expect(stored.accessToken == "at-1")
+            #expect(stored.expiresSoon(now) == lifetime.hasPrefix("-"))
+        }
         let rotated = try parse(200, #"{"access_token":"at-2","token_type":"Bearer"}"#, previous: tokens).get()
         #expect(rotated.refreshToken == "rt-1")
         #expect(rotated.expiresSoon(now) == false)
