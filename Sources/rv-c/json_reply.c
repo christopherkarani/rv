@@ -817,7 +817,8 @@ static int read_guard_observe(struct Cur *c, int depth, int *all) {
  * overlong forms, no surrogates), no raw control characters, every escape
  * well formed and no lone surrogate escape, numbers without leading zeros,
  * nesting at most RV_JSON_MAX_DEPTH, no byte order mark, and no key repeated
- * in any object (compared after unescaping; a key holding U+FEFF fails).
+ * in any object (compared after unescaping). A key that is not ASCII fails:
+ * Swift takes two spellings of one text for the same key, and this can't.
  */
 struct StrictKey {
     char *bytes;
@@ -974,7 +975,7 @@ static int strict_string(struct Cur *c, struct StrictKey *key) {
             p += n;
         }
         if (buf != NULL) {
-            if (cp == 0xFEFF) {
+            if (cp > 0x7F) {
                 goto fail;
             }
             len = strict_put_utf8(buf, len, cp);
