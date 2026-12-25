@@ -1,4 +1,5 @@
 import Dispatch
+import RVEngine
 
 /// Runs synchronous judge work (model load wait, CoreML inference, the
 /// script check's file reads) on a Dispatch queue instead of the caller's
@@ -43,6 +44,12 @@ enum JudgeOffload {
     /// The `HookDeadline` itself, for `HookDeadline.serving` on the
     /// Dispatch thread: checks there stop once the hook stopped waiting.
     @TaskLocal static var hookCall: HookDeadline?
+
+    /// `run` for a body that judges one command: every check in it shares the
+    /// parses the others made (`DerivationMemo`), and they go when it returns.
+    static func runEvaluation<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+        await run { DerivationMemo.forOneEvaluation(body) }
+    }
 
     static func run<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
         let serving = HookDeadline.current

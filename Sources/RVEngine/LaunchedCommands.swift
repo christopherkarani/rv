@@ -647,43 +647,50 @@ func isAssignmentWord(_ word: String) -> Bool {
 /// bound, so the caller fails closed.
 func braceExpanded(_ word: String) -> [String]? {
     var results = [word]
-    var rounds = 0
-    while let target = results.firstIndex(where: { expandableGroup($0) != nil }) {
-        rounds += 1
-        guard rounds <= maxBraceExpansions, let group = expandableGroup(results[target]) else { return nil }
+    // No word before `target` holds a group, so none is read again.
+    var target = 0
+    while target < results.count {
+        guard let group = expandableGroup(results[target]) else {
+            target += 1
+            continue
+        }
         let text = Array(results[target])
         let prefix = String(text[..<group.open])
         let suffix = String(text[(group.close + 1)...])
-        results.remove(at: target)
-        results.insert(contentsOf: group.alternatives.map { prefix + $0 + suffix }, at: target)
+        results.replaceSubrange(target...target, with: group.alternatives.map { prefix + $0 + suffix })
+        // A group has two alternatives or more, so this ends the loop too.
         if results.count > maxBraceExpansions { return nil }
     }
     return results
 }
 
+/// The first `{` (not of a `${`) that closes with a comma at its own depth.
+/// One pass: `open` holds the braces still open, each with its commas.
 private func expandableGroup(_ word: String) -> (open: Int, close: Int, alternatives: [String])? {
+    guard word.utf8.contains(UInt8(ascii: "{")) else { return nil }
     let chars = Array(word)
-    var i = 0
-    while i < chars.count {
-        defer { i += 1 }
-        guard chars[i] == "{", i == 0 || chars[i - 1] != "$" else { continue }
-        var depth = 1
-        var j = i + 1
-        var commas: [Int] = []
-        while j < chars.count, depth > 0 {
-            if chars[j] == "{" { depth += 1 }
-            else if chars[j] == "}" { depth -= 1 }
-            else if chars[j] == ",", depth == 1 { commas.append(j) }
-            j += 1
+    var open: [(at: Int, commas: [Int])] = []
+    var found: (at: Int, commas: [Int], close: Int)?
+    for (index, char) in chars.enumerated() {
+        if char == "{" {
+            open.append((index, []))
+        } else if char == ",", open.isEmpty == false {
+            open[open.count - 1].commas.append(index)
+        } else if char == "}", let group = open.popLast() {
+            if group.commas.isEmpty == false, group.at == 0 || chars[group.at - 1] != "$",
+                found.map({ group.at < $0.at }) ?? true
+            {
+                found = (group.at, group.commas, index)
+            }
+            if open.isEmpty, found != nil { break }
         }
-        guard depth == 0, commas.isEmpty == false else { continue }
-        var alternatives: [String] = []
-        var start = i + 1
-        for comma in commas + [j - 1] {
-            alternatives.append(String(chars[start..<comma]))
-            start = comma + 1
-        }
-        return (i, j - 1, alternatives)
     }
-    return nil
+    guard let found else { return nil }
+    var alternatives: [String] = []
+    var start = found.at + 1
+    for comma in found.commas + [found.close] {
+        alternatives.append(String(chars[start..<comma]))
+        start = comma + 1
+    }
+    return (found.at, found.close, alternatives)
 }

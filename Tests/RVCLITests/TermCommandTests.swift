@@ -119,6 +119,36 @@ struct TermCommandTests {
         #expect(state.tally.stoppedToday == 1)
     }
 
+    /// Days that can reach neither Stream nor today's count are not read,
+    /// and what is shown is what reading all of them shows.
+    @Test func aBusyWeekShowsWhatReadingAllOfItShows() throws {
+        let now = Self.noon()
+        let home = try isolatedHome()
+        let log = DecisionLog(configDirectory: RVPolicyPaths.configDirectory(home: home))
+        for back in 0..<5 {
+            for index in 0..<240 {
+                let time = now.addingTimeInterval(-Double(back) * 86_400 - Double(index / 3))
+                log.append(DecisionRecord(
+                    time: time, verdict: index % 40 == 0 ? .denied : .allowed, host: .hook(.claude), tool: .bash,
+                    command: index % 6 == 0 ? "echo rv-doctor-speed-check" : "c\(back).\(index)"), now: now)
+            }
+        }
+        var sources = TermSources(home: home)
+        var state = TermState(now: now)
+        sources.refresh(&state, now: now)
+        var whole = TermState(now: now)
+        whole.absorb(decisions: log.read(after: nil, now: now).records, now: now)
+        #expect(state.checkedToday == 200)
+        #expect(state.checkedToday == whole.checkedToday)
+        #expect(state.rows.count == TermState.rowLimit)
+        #expect(state.rows.map(\.text) == whole.rows.map(\.text))
+        #expect(state.rows.map(\.time) == whole.rows.map(\.time))
+
+        let quiet = state.rows
+        sources.refresh(&state, now: now)
+        #expect(state.rows == quiet)
+    }
+
     /// Seven minutes past midnight, three of the five rows are yesterday's.
     @Test func rowsFromBeforeMidnightAreNotToday() throws {
         let now = Calendar.current.startOfDay(for: Date()).addingTimeInterval(420)

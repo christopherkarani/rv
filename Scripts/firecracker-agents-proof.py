@@ -5,7 +5,7 @@ Usage: Scripts/firecracker-agents-proof.py --bin DIR --built DIR [--only WORDS]
 
 Takes what firecracker-start-proof.py takes and goes on from it: that one
 proves what a box does with any command, and this one what rv does for an
-agent. The account needs no rv, no ~/.claude.json and no keyring of its own;
+agent. The account needs no rv, no ~/.claude.json and no keyring that keeps anything;
 the host needs dbus-daemon, dbus-send, gnome-keyring-daemon and secret-tool.
 
 The agents are the image's own. Nobody is signed in, and none of them is
@@ -17,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -96,7 +97,9 @@ class Keyring:
             address = bus.stdout.readline().strip()
         environment["DBUS_SESSION_BUS_ADDRESS"] = address
         self.address = address
-        expect(self.answers(), False, "this account has a keyring already: run this from another one")
+        kept = list((self.proof.home / ".local/share/keyrings").glob("*.keyring"))
+        expect(kept, [], "this account has a keyring already: run this from another one")
+        self.end_empty_one()
         keyring = subprocess.Popen(
             ["gnome-keyring-daemon", "--foreground", "--unlock", "--components=secrets"], env=environment,
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
@@ -110,11 +113,31 @@ class Keyring:
         self.proof.environment["DBUS_SESSION_BUS_ADDRESS"] = address
         return self
 
+    def end_empty_one(self):
+        """Ends the keyring that the bus started when an rv before this one
+        looked for a key. It keeps nothing, and nobody has its password."""
+        if not self.answers():
+            return
+        said = self.ask("GetConnectionUnixProcessID", "string:org.freedesktop.secrets")
+        process = int(said.split("uint32")[1])
+        # Any other keyring, KeePassXC for one, is somebody's.
+        expect(Path("/proc/%d/comm" % process).read_text().strip(), "gnome-keyring-d",
+               "this account has a keyring already: run this from another one")
+        os.kill(process, signal.SIGTERM)
+        deadline = time.monotonic() + 10
+        while self.answers():
+            expect(time.monotonic() < deadline, True, "the empty keyring did not end")
+            time.sleep(0.05)
+
     def answers(self):
         """Whether a keyring is on the bus. Asking starts none."""
-        return "boolean true" in subprocess.run(
+        return "boolean true" in self.ask("NameHasOwner", "string:org.freedesktop.secrets")
+
+    def ask(self, method, *arguments):
+        """What the bus itself says."""
+        return subprocess.run(
             ["dbus-send", "--bus=" + self.address, "--dest=org.freedesktop.DBus", "--print-reply",
-             "/org/freedesktop/DBus", "org.freedesktop.DBus.NameHasOwner", "string:org.freedesktop.secrets"],
+             "/org/freedesktop/DBus", "org.freedesktop.DBus." + method, *arguments],
             capture_output=True, text=True, check=True, timeout=10).stdout
 
     def __exit__(self, *_):
@@ -134,7 +157,8 @@ def versions(proof):
         right = shown and agent["version"] in (shown[0], "recorded")
         expect((ended.code, bool(right), "box stopped" in ended.out), (0, True, True),
                "%s %s: %s%s" % (agent["command"], agent["version"], ended.out, ended.err))
-        expect("ready for boxes" in ended.err, True, ended.err)
+        # A start that takes two seconds shows its steps, a quicker one does not.
+        expect("✓ Ready " in ended.err or "ready for boxes" in ended.err, True, ended.err)
     proof.expect_no_box()
 
 

@@ -161,7 +161,12 @@ struct TermSources: Sendable {
             if events.isEmpty { break }
         }
         let log = DecisionLog(configDirectory: configDirectory)
-        let read = log.read(after: decisionCursor, now: now)
+        // Only today's count and Stream's newest rows are shown, so days
+        // before both are not read. A row is in the file of its own UTC day.
+        let countedFrom = DecisionLog.day(of: Calendar.current.startOfDay(for: now))
+        let read = log.read(after: decisionCursor, now: now) { records, olderDay in
+            olderDay < countedFrom && TermState.fillsStream(records)
+        }
         decisionCursor = read.cursor
         if !read.records.isEmpty || FileManager.default.fileExists(atPath: log.directory.path) {
             sawDecisionLog = true

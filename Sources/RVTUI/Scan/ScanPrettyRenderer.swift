@@ -20,7 +20,7 @@ public struct ScanPrettyRenderer: FrameRenderer {
                 Ink(palette).warn("warning \(warning.code): \(DisplayedText.field(warning.message))")
             )
         }
-        lines.append(summaryLine(model, palette: palette))
+        lines.append(Ink(palette).detail(model.summary))
         if model.setupNudgeRecommended {
             lines.append(
                 Ink(palette).detail("Some hosts are not wired. Run rv setup or rv doctor.")
@@ -41,17 +41,5 @@ public struct ScanPrettyRenderer: FrameRenderer {
         let parts = [row.host.rawValue, DisplayedText.field(row.sourcePath)]
             + (row.sessionID.map { ["session \(DisplayedText.field($0))"] } ?? [])
         return "  " + Ink(palette).detail(parts.joined(separator: " · "))
-    }
-
-    /// "1 file scanned, 1 event, 2 findings".
-    func summaryLine(_ model: ScanViewModel, palette: Palette) -> String {
-        let files = Self.counted(model.filesScanned, "file")
-        let events = Self.counted(model.eventsExtracted, "event")
-        let findings = Self.counted(model.rows.count, "finding")
-        return Ink(palette).detail("\(files) scanned, \(events), \(findings)")
-    }
-
-    private static func counted(_ count: Int, _ noun: String) -> String {
-        "\(count) \(noun)\(count == 1 ? "" : "s")"
     }
 }

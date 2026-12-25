@@ -97,17 +97,19 @@ struct BoxAgentImageTests {
         let kernels = try String(contentsOf: table, encoding: .utf8).split(separator: "\n")
             .map { $0.split(separator: "\t").map(String.init) }.filter { $0.count == 5 && $0[1] == "kernel" }
         #expect(Set(kernels.map { $0[0] }) == ["x86_64", "aarch64"])
+        #expect(image.linux.isEmpty || image.linux.count == kernels.count)
         for (architecture, files) in image.linux {
             #expect(kernels.contains { $0[0] == architecture && $0[2] == files.kernel.sha256 }, "\(architecture)")
+            #expect(files.root.url.hasSuffix("/rv-agent-\(image.version)-\(architecture).erofs"))
         }
     }
 
     @Test func linuxFilesAreReadFromTheManifestTheReleaseMakes() throws {
-        let manifest = try String(contentsOf: Self.manifestURL, encoding: .utf8)
-        let end = try #require(manifest.lastIndex(of: "}"))
-        let file = #"{"url": "https://example.com/f", "sha256": "ab", "bytes": 7}"#
-        let published = manifest[..<end] + #", "linux": {"x86_64": {"root": \#(file), "kernel": \#(file)}}}"#
-        let decoded = try JSONDecoder().decode(BoxAgentImage.self, from: Data(published.utf8))
+        let data = try Data(contentsOf: Self.manifestURL)
+        var manifest = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let file: [String: Any] = ["url": "https://example.com/f", "sha256": "ab", "bytes": 7]
+        manifest["linux"] = ["x86_64": ["root": file, "kernel": file]]
+        let decoded = try JSONDecoder().decode(BoxAgentImage.self, from: JSONSerialization.data(withJSONObject: manifest))
         let pinned = BoxAgentImage.Download(url: "https://example.com/f", sha256: "ab", bytes: 7)
         #expect(decoded.linux == ["x86_64": .init(root: pinned, kernel: pinned)])
     }

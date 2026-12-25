@@ -32,8 +32,8 @@
         "platforms": [
           "macos"
         ],
-        "needs": "development peer trust installed: sudo Scripts/phase2a-development-trust.sh install (see pr.yml)",
-        "ci": "pr / macos essentials"
+        "needs": "development peer trust installed: sudo Scripts/phase2a-development-trust.sh install (see box-door.yml)",
+        "ci": "box-door / rv box on a Mac"
       }
     },
     {
@@ -108,7 +108,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "last_run": "2026-12-08 linux: PROVED, no known gaps after the lean list allows named /tmp deletes"
     },
@@ -131,7 +131,7 @@
           "linux",
           "macos"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "last_run": "2026-12-08 linux container: needs node to play OpenClaw (CI has it)"
     },
@@ -170,7 +170,7 @@
         "platforms": [
           "macos"
         ],
-        "ci": "macos-full / release"
+        "ci": "macos-full / macos hook grade"
       }
     },
     {
@@ -220,7 +220,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test",
+        "ci": "pr / swift test (isolation)",
         "timeout": 600
       }
     },
@@ -250,7 +250,7 @@
           "linux",
           "macos"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "last_run": "2026-12-08 linux: PROVED 14/14 after the proof was brought up to the current hook and provider rules (c1f0fbd2)"
     },
@@ -282,7 +282,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       }
     },
     {
@@ -305,7 +305,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "allowed_gaps": [
         {
@@ -345,7 +345,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "allowed_gaps": [
         {
@@ -385,7 +385,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "allowed_gaps": [
         {
@@ -466,7 +466,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (cli)"
       },
       "last_run": "2026-12-08 linux: PROVED 16/16 (1273c1ad)"
     },
@@ -508,7 +508,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (isolation)"
       }
     },
     {
@@ -624,7 +624,8 @@
           "linux"
         ],
         "needs": "a usable /dev/kvm, Swift 6.4 and docker",
-        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)",
+        "ci_script": "Scripts/firecracker-commands-e2e.sh"
       }
     },
     {
@@ -813,7 +814,7 @@
           "linux",
           "macos"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (isolation)"
       }
     },
     {
@@ -840,7 +841,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (isolation)"
       }
     },
     {
@@ -870,7 +871,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / swift test"
+        "ci": "pr / swift test (isolation)"
       },
       "allowed_gaps": [
         {
