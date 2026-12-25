@@ -1,6 +1,7 @@
 //! Folders that are copied in one go, on any system. A Mac does it itself; here
 //! `cp` acts as if.
 #![allow(clippy::unwrap_used, clippy::panic, reason = "tests")]
+#![allow(clippy::duplicate_mod, reason = "each file of tests brings its own")]
 
 #[path = "../tests/attacks.rs"]
 mod attacks;
@@ -75,15 +76,24 @@ fn below(top: &Path) -> Vec<PathBuf> {
     all
 }
 
-/// Mode, time, number of names and contents of everything in a folder.
-fn looks(top: &Path) -> Vec<(PathBuf, u32, (i64, i64), Option<u64>, Vec<u8>)> {
+#[derive(Debug, PartialEq)]
+struct Looks {
+    path: PathBuf,
+    mode: u32,
+    time: (i64, i64),
+    /// How many names a file has.
+    names: Option<u64>,
+    bytes: Vec<u8>,
+}
+
+fn looks(top: &Path) -> Vec<Looks> {
     let one = |path: PathBuf| {
         let meta = path.symlink_metadata().unwrap();
         let bytes = if meta.is_file() { std::fs::read(&path).unwrap() } else { Vec::new() };
         let names = meta.is_file().then(|| meta.nlink());
         // The time of a link is its own, and nobody sets it.
         let time = if meta.is_symlink() { (0, 0) } else { (meta.mtime(), meta.mtime_nsec()) };
-        (path, meta.mode(), time, names, bytes)
+        Looks { path, mode: meta.mode(), time, names, bytes }
     };
     below(top).into_iter().map(one).collect()
 }

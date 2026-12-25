@@ -186,7 +186,7 @@ fn a_link_to_a_settings_file() {
     for command in [
         "echo '{}' > team-link",
         "cp ~/.claude.json backup.json > team-link",
-        "sed -i 's/a/b/' ~/dotfiles/claude.json",
+        "sed -i.bak 's/a/b/' ~/dotfiles/claude.json",
     ] {
         assert_eq!(world.shell(command), ["agents/change-settings"], "{command}");
     }

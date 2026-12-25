@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use rv_core::{Host, Paths, Result};
 
-pub use boxed::install_in_box;
+pub use boxed::{install_in_box, look, look_in_box};
 use keep::Kept;
 pub use off::{commands_in_settings, leaves_out_opencode_plugin, turns_codex_hooks_off};
 pub use parts::above_projects;

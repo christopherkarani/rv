@@ -66,6 +66,7 @@ const NOTE: &str = "note";
 const GO: &str = "go";
 /// The person's rule packs.
 const CONFIG: &str = "config.json";
+const LOOK: &str = "look.json";
 
 impl Talk {
     /// The notes in a folder.
@@ -121,6 +122,21 @@ impl Talk {
     #[must_use]
     pub fn config(&self) -> Option<Vec<u8>> {
         self.get(CONFIG)
+    }
+
+    /// rv's side, before the box starts: how the agent looks outside.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written.
+    pub fn give_look(&self, text: &[u8]) -> Result<()> {
+        self.put(LOOK, text)
+    }
+
+    /// The box's side: how the agent looks outside, when the person chose it.
+    #[must_use]
+    pub fn look(&self) -> Option<Vec<u8>> {
+        self.get(LOOK)
     }
 
     fn put(&self, name: &str, bytes: &[u8]) -> Result<()> {

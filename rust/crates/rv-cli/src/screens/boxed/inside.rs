@@ -13,7 +13,7 @@ use rv_box::talk::{Note, Stopped, Talk};
 use rv_box::terminal::Interrupt;
 use rv_box::{Agent, Installer, agent};
 use rv_core::{App, Error, Host, Paths, Result};
-use rv_hooks::wiring::{install_in_box, servers};
+use rv_hooks::wiring::{install_in_box, look_in_box, servers};
 use rv_log::{Entry, Event, Log};
 
 use super::super::log::was_stopped;
@@ -120,6 +120,7 @@ fn prepare(host: Host, agent: &Agent, talk: &Talk) -> Result<Paths> {
     for project in [Path::new("/work"), &here] {
         install_in_box(host, &paths, &project.to_string_lossy())?;
     }
+    look_in_box(host, &paths, talk.look().as_deref())?;
     if let Some(app) = App::of(host) {
         let mark = paths.root().join(IN_A_BOX);
         std::fs::write(&mark, "").map_err(Error::file("Writing", &mark))?;

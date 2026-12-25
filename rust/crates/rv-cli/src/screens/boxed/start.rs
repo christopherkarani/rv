@@ -18,7 +18,7 @@ use rv_box::terminal::Interrupt;
 use rv_box::{Agent, IMAGE_SIZE, ProjectCopy, Readiness, fetch, readiness};
 use rv_browser::Browser;
 use rv_core::{App, Error, Host, Paths, Result, new_id};
-use rv_hooks::wiring::above_projects;
+use rv_hooks::wiring::{self, above_projects};
 use rv_keys::proxy::{OnUse, Outside, Proxy, Use};
 use rv_keys::{Loan, session_environment, store};
 use rv_log::{Entry, Event, Log};
@@ -33,6 +33,17 @@ use crate::screens::mcp;
 
 /// How often rv looks for the box's next note.
 const LOOK: Duration = Duration::from_millis(30);
+
+/// What an agent is told of the terminal. The last two are how a person turns
+/// Claude's full screen on or off outside.
+const FOR_ITS_SCREEN: [&str; 6] = [
+    "COLORTERM",
+    "TERM_PROGRAM",
+    "TERM_PROGRAM_VERSION",
+    "NO_COLOR",
+    "CLAUDE_CODE_NO_FLICKER",
+    "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN",
+];
 
 /// What a start needs to know.
 pub(super) struct Start<'a> {
@@ -151,6 +162,8 @@ impl Start<'_> {
         let ready = line(Mark::Done, "Ready", &facts.join(" · "), &short(clock.elapsed()));
         let mut lines = vec![ready];
         lines.extend(started.wrong.iter().cloned());
+        // Some agents draw right below.
+        lines.push(String::new());
         self.stage.fold(&lines);
         // Until the agent names its window itself.
         let place = look::place(&self.project.join(self.start_in), self.paths.home());
@@ -448,6 +461,9 @@ impl Start<'_> {
         if let Ok(config) = std::fs::read(self.paths.config()) {
             run.talk().give_config(&config)?;
         }
+        if let Some(look) = wiring::look(self.host, self.paths) {
+            run.talk().give_look(&look)?;
+        }
         let mut environment = session_environment(&packed.kept, &proxy.url(), &trusted);
         environment = engine::trust_inside(environment, &trusted);
         environment.extend(self.environment());
@@ -585,7 +601,7 @@ impl Start<'_> {
         let is_known = ["xterm", "xterm-256color", "screen-256color", "tmux-256color"];
         let term = if is_known.contains(&&*term) { &term } else { "xterm-256color" };
         all.push(("TERM".to_owned(), term.into()));
-        for name in ["COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "NO_COLOR"] {
+        for name in FOR_ITS_SCREEN {
             all.extend(std::env::var_os(name).map(|value| (name.to_owned(), value)));
         }
         all.extend(time_zone().map(|zone| ("TZ".to_owned(), zone.into())));
