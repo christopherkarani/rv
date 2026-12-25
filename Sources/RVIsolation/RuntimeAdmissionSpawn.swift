@@ -418,7 +418,7 @@ private func waitForAdmittedPayload(
             var waited = Int32(0)
             let result = waitpid(root, &waited, WNOHANG)
             if result == root {
-                status = admittedExitStatus(waited)
+                status = SecretRunExit.code(waitStatus: waited)
             }
         }
         let rootGone = status != nil || (kill(root, 0) == -1 && errno == ESRCH)
@@ -479,13 +479,6 @@ private func waitAdmittedDead(_ pid: pid_t) -> Bool {
         usleep(10_000)
     }
     return kill(pid, 0) == -1 && errno == ESRCH && kill(-pid, 0) == -1 && errno == ESRCH
-}
-
-private func admittedExitStatus(_ status: Int32) -> Int32 {
-    let waited = status & 0o177
-    if waited == 0 { return (status >> 8) & 0xff }
-    if waited != 0o177 { return waited }
-    return status
 }
 
 #endif

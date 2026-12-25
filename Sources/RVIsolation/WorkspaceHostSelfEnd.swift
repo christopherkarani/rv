@@ -138,8 +138,7 @@ enum WorkspaceHostSelfEnd {
             },
             letIn: { _ in [] },
             close: {
-                server.announceClosed(excluding: nil)
-                switch supervisor.close() {
+                switch server.closeAnnounced(excluding: nil) {
                 case .success where supervisor.snapshot.phase == .closed:
                     return nil
                 case .success:
