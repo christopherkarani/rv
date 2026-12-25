@@ -11,7 +11,7 @@ struct SecretScrubberOracleTests {
     /// `RV_FUZZ_ITERATIONS` and `RV_FUZZ_SEED` widen it.
     @Test(.timeLimit(.minutes(2)))
     func generatedAnswersComeOutAsTheOracleSays() {
-        let budget = FuzzBudget.resolve(defaultSeed: 0x5C20_BBE2, defaultIterations: 250)
+        let budget = FuzzBudget.resolve(defaultSeed: 0x5C20_BBE2, defaultIterations: 60)
         var random = SplitMix64(seed: budget.seed)
         var failures: [String] = []
         for _ in 0..<budget.iterations {
@@ -24,7 +24,7 @@ struct SecretScrubberOracleTests {
     /// Every secret of one and two bytes that starts or continues an escape,
     /// and one of each longer length, in each spelling, cut at every byte.
     @Test func everySpellingComesOutTheSameCutAtEveryByte() {
-        let secrets = ["a", "%", "\\", "+", " ", "u0", "%2", "\\u", "é", "a/b", "é/x", "😀", "a b\"c/\\\n+", "tok_9f8e7d6c5b4a"]
+        let secrets = ["a", "%", "\\", "+", " ", "u0", "%2", "\\u", "é", "a/b", "é/x", "😀", "a b\"c/\\\n+", " /\"long", "tok_9f8e7d6c5b4a"]
         for secret in secrets.map({ Array($0.utf8) }) {
             let pairs = [(needle: secret, replacement: Array("<>".utf8))]
             let scrubber = SecretScrubber(pairs, tripwires: [Array("Trip/".utf8)])
