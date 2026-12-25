@@ -231,9 +231,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         runtimeLog: URL? = nil,
         instanceJournal: AgentInstanceJournalStore = .production,
         secretBroker: SecretLaunchBroker? = nil,
-        reviewConfigDirectory: URL? = HomeDirectory.process().map {
-            RVPolicyPaths.configDirectory(home: $0)
-        },
+        reviewConfigDirectory: URL?,
         denialRecorder: (@Sendable (EgressProxyDenial) -> Void)? = nil
     ) -> Result<WorkspaceSessionSupervisor, WorkspaceSessionError> {
         let resolved: String
