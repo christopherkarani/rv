@@ -147,7 +147,8 @@ struct ParkHarness {
     let session: RuntimeAdmissionSession
 
     init(backend: FakeAskBackend? = nil, parkPollInterval: TimeInterval = 0.005,
-        parkTimeout: TimeInterval = 5, responseWrite: Int32 = -1
+        parkTimeout: TimeInterval = 5, responseWrite: Int32 = -1,
+        onNormalize: (@Sendable (RuntimeRequestedAction) -> Void)? = nil
     ) throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("rv-park-\(UUID().uuidString)", isDirectory: true)
@@ -168,7 +169,10 @@ struct ParkHarness {
         let evidence = RuntimeAdmissionEvidence()
         let backend = backend ?? FakeAskBackend()
         let configuration = RuntimeAdmissionConfiguration(
-            normalize: ParkHarness.normalize,
+            normalize: { subject, action in
+                onNormalize?(action)
+                return ParkHarness.normalize(subject: subject, action: action)
+            },
             executor: .effect(effect.run),
             approval: { _, _ in nil },
             policy: { _ in .empty },
@@ -484,6 +488,65 @@ struct ActionApprovalParkTests {
         #expect(harness.effect.runs == 0)
         let events = harness.evidence.snapshot()
         #expect(events.last?.authorization == .approvalUnavailable)
+    }
+
+    /// A request still being checked holds an older copy of what is spent.
+    /// Writing it back must not make the first approval's action runnable
+    /// again.
+    @Test func approvalDuringAnotherCheckStaysSpent() async throws {
+        let checking = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let harness = try ParkHarness(onNormalize: { action in
+            guard case .shell(let command) = action, command.rawValue == "echo slow" else { return }
+            checking.signal()
+            release.wait()
+        })
+        defer { harness.cleanup() }
+        _ = harness.session.submitLegacy(.success(harness.frame("echo hello")))
+        _ = harness.session.submitLegacy(.success(harness.frame("echo hello")))
+        let parked = harness.backend.snapshot.created.map(\.approvalID)
+        try #require(parked.count == 2)
+        let slow = Mutex(false)
+        Thread.detachNewThread {
+            _ = harness.session.submitLegacy(.success(harness.frame("echo slow")))
+            slow.withLock { $0 = true }
+        }
+        await waitFor("the slow check") { checking.wait(timeout: .now()) == .success }
+        harness.backend.setConsumable(parked[0])
+        harness.backend.setStatusScript([.authorized], for: parked[0])
+        await waitFor("first execution") { harness.session.queuedCompletionCountForTesting == 1 }
+        #expect(harness.effect.runs == 1)
+        release.signal()
+        await waitFor("the slow answer") { slow.withLock { $0 } }
+        harness.backend.setConsumable(parked[1])
+        harness.backend.setStatusScript([.authorized], for: parked[1])
+        await waitFor("replay rejection") { harness.session.queuedCompletionCountForTesting == 2 }
+        #expect(harness.effect.runs == 1)
+        #expect(harness.evidence.snapshot().filter { $0.result.wire == "replay" }.count == 1)
+    }
+
+    /// Two requests for one action, both checked before either is spent.
+    @Test func sameActionCheckedTwiceAtOnceRunsOnce() async throws {
+        let arrived = Mutex(0)
+        let harness = try ParkHarness(onNormalize: { _ in
+            arrived.withLock { $0 += 1 }
+            let deadline = Date().addingTimeInterval(60)
+            while arrived.withLock({ $0 }) < 2, Date() < deadline { usleep(1_000) }
+        })
+        defer { harness.cleanup() }
+        let answers = Mutex<[RuntimeAdmissionResponse?]>([])
+        for _ in 0..<2 {
+            Thread.detachNewThread {
+                let decision = harness.session.submitLegacy(.success(harness.frame("touch marker")))
+                answers.withLock { $0.append(decision.response) }
+            }
+        }
+        await waitFor("both answers") { answers.withLock { $0.count } == 2 }
+        #expect(harness.effect.runs == 1)
+        let given = answers.withLock { $0 }
+        #expect(given.contains(.executed(exitStatus: 0)))
+        #expect(given.contains(.rejected(.replay)))
+        #expect(harness.evidence.snapshot().count == 2)
     }
 
     @Test func sameActionNewRequestCannotDoubleExecute() async throws {

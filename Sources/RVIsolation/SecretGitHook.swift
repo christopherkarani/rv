@@ -372,15 +372,18 @@ public enum SecretGitHook {
     }
 
     /// The hooks directory git will actually run from: core.hooksPath when
-    /// configured (relative resolves against the work tree), else the
-    /// common git dir's hooks — which is also where linked worktrees look.
+    /// configured (`~` expanded by git; relative resolves against the top of
+    /// the work tree, where git runs hooks), else the common git dir's hooks
+    /// — which is also where linked worktrees look.
     static func hooksDirectory(_ workTree: URL) -> URL? {
-        if let configured = gitOutput(workTree, ["config", "--get", "core.hooksPath"]),
+        // `--path` rather than `--type=path`, which git before 2.18 lacks.
+        if let configured = gitOutput(workTree, ["config", "--path", "--get", "core.hooksPath"]),
             configured.isEmpty == false
         {
+            let top = gitOutput(workTree, ["rev-parse", "--show-toplevel"]).map { URL(fileURLWithPath: $0, isDirectory: true) }
             let url = configured.hasPrefix("/")
                 ? URL(fileURLWithPath: configured, isDirectory: true)
-                : workTree.appendingPathComponent(configured, isDirectory: true)
+                : (top ?? workTree).appendingPathComponent(configured, isDirectory: true)
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
             return url
         }

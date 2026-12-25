@@ -20,7 +20,7 @@ Sources/RVIsolation/RuntimeTerminal.swift 945
 Sources/RVIsolation/SeatbeltProfile.swift 1348
 Sources/RVIsolation/SessionSupervisor.swift 1941
 Sources/RVIsolation/WorkspaceHostClient.swift 1594
-Sources/RVIsolation/WorkspaceHostServer.swift 1266
+Sources/RVIsolation/WorkspaceHostServer.swift 1214
 Sources/RVIsolation/WorkspaceInodeBoundary.swift 1515
 Sources/RVIsolation/WorkspaceRecovery.swift 1292
 Sources/RVIsolation/WorkspaceSessionSupervisor.swift 2415
