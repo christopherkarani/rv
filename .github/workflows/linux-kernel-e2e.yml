@@ -14,6 +14,7 @@ on:
       - Sources/RVIsolation/proxy_connector.c
       - Sources/RVIsolation/include/rv_landlock_apply.h
       - Sources/rv-isolation-exec/**
+      - Sources/rv-c/tests/vmm_cage_probe.c
       - Scripts/linux-kernel-e2e.sh
       - Scripts/linux-kernel-e2e/**
       - .github/workflows/linux-kernel-e2e.yml
@@ -26,6 +27,7 @@ on:
       - Sources/RVIsolation/proxy_connector.c
       - Sources/RVIsolation/include/rv_landlock_apply.h
       - Sources/rv-isolation-exec/**
+      - Sources/rv-c/tests/vmm_cage_probe.c
       - Scripts/linux-kernel-e2e.sh
       - Scripts/linux-kernel-e2e/**
       - .github/workflows/linux-kernel-e2e.yml

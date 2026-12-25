@@ -186,8 +186,14 @@ infer_filters() {
       Package.swift)
         package_touched=1
         ;;
+      # That package needs macOS. On Linux its core is built and tested here.
       Packages/rv-microvm/*)
-        RUN_MICROVM_PACKAGE=1
+        if [[ "$(uname -s)" == Darwin ]]; then
+          RUN_MICROVM_PACKAGE=1
+        else
+          add_filter "RVBoxHostTests"
+          add_filter "RVFirecrackerTests"
+        fi
         ;;
       Sources/*|Tests/*)
         case "$f" in
@@ -196,7 +202,7 @@ infer_filters() {
         esac
         # Compiled into Packages/rv-microvm too, through a symlink. That
         # package imports Darwin, so it only builds on macOS.
-        if [[ "$f" == Sources/RVIsolation/ProtectedWorkspacePaths.swift ]]; then
+        if [[ "$f" == Sources/RVIsolation/ProtectedWorkspacePaths.swift || "$f" == Sources/RVBoxHost/* || "$f" == Tests/RVBoxHostTests/* ]]; then
           if [[ "$(uname -s)" == Darwin ]]; then
             RUN_MICROVM_PACKAGE=1
           elif [[ "$QUIET" -eq 0 ]]; then
@@ -215,6 +221,15 @@ infer_filters() {
             RUN_C_UNITS=1
             ;;
           rv-guest-relay) RUN_GUEST_RELAY_UNITS=1 ;;
+          # The box helper's command line, which the Mac's package builds too,
+          # and what its VM starts with on Linux.
+          rv-microvm|rv-guest-init)
+            if [[ "$(uname -s)" == Linux ]]; then
+              add_filter "RVFirecrackerTests"
+            elif [[ "$m" == rv-microvm ]]; then
+              RUN_MICROVM_PACKAGE=1
+            fi
+            ;;
           # Shared test laws: run every test target that depends on it.
           RVTestLaws) changed_modules="${changed_modules:+$changed_modules }RVTestLaws" ;;
           # Modules split out of RVIsolation keep their tests in RVIsolationTests.

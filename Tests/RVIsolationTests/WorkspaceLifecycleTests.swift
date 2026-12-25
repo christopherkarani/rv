@@ -1,5 +1,7 @@
 #if canImport(Darwin)
 import Darwin
+#else
+import Glibc
 #endif
 import Foundation
 import RVDomain
@@ -7,7 +9,7 @@ import Synchronization
 import Testing
 @testable import RVIsolation
 
-#if os(macOS)
+#if os(macOS) || os(Linux)
 /// Lifecycle decisions through the supervisor, the one surviving decider.
 ///
 /// These tests drive `WorkspaceSessionSupervisor`'s real close/recovery
@@ -29,7 +31,7 @@ struct WorkspaceLifecycleTests {
         #expect(closedRecordCount(in: opened.lifeLog) == 1)
     }
 
-    @Test func concurrentClosesElectOneLeader() throws {
+    @Test(.runsInSeatbelt) func concurrentClosesElectOneLeader() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let opened = try openLifecycleWorkspace(tree)
@@ -225,7 +227,7 @@ struct WorkspaceLifecycleTests {
         #expect(answered == unknown)
     }
 
-    @Test func launchAfterCloseIsRefused() throws {
+    @Test(.runsInSeatbelt) func launchAfterCloseIsRefused() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let opened = try openLifecycleWorkspace(tree)

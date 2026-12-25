@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
 import Foundation
 
 extension WorkspaceHosts {
@@ -52,15 +52,36 @@ extension WorkspaceHosts {
                            alsoKept: everyNamed)
     }
 
+    /// Whether rv's box lifecycle log reads whole: missing (no history)
+    /// or decoded with no torn or corrupt line. Any damage may hide a run
+    /// that never finished.
+    public static func lifecycleLogReadable() -> Bool {
+        guard let directory = WorkspaceHostLocation.configurationDirectory() else { return false }
+        return lifecycleLogWhole(WorkspaceLifecycleLog.load(at: WorkspaceHostLocation.lifecycleLog(in: directory)))
+    }
+
+    static func lifecycleLogWhole(_ load: WorkspaceLogLoad) -> Bool {
+        switch load {
+        case .missing: return true
+        case .unreadable: return false
+        case .decoded(let read): return read.tornTrailing == false && read.interiorCorruption == false
+        }
+    }
+
     /// File names of every disk image attached right now, rv's or not;
     /// nil when `hdiutil info` cannot be read. `rv box tidy` asks this
     /// right before each rename and before emptying each trash entry.
     public static func attachedImageNames() -> Set<String>? {
+        #if os(Linux)
+        // Linux attaches no disk images.
+        return []
+        #else
         guard let data = hdiutilInfo(),
             let root = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
             let images = root["images"] as? [[String: Any]]
         else { return nil }
         return Set(images.compactMap { $0["image-path"] as? String }.map { ($0 as NSString).lastPathComponent })
+        #endif
     }
 
     /// Image paths each unclosed workspace's records name.

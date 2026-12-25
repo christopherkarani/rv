@@ -1,0 +1,395 @@
+# The Linux box under Firecracker
+
+On a Linux machine with KVM, a box is a Firecracker micro-VM. This page says
+how one boots and what has been proved. `rv-microvm`, the program rv will call,
+starts one. **No released rv does yet**: `rv box` on Linux still refuses. See
+[the switch](#the-switch).
+
+## How a box boots
+
+`FirecrackerMachine` (RVFirecracker) writes the configuration file Firecracker
+reads with `--no-api --config-file`. It has no network card and no API
+socket. The only way in or out of the VM is vsock.
+
+| Part | What it is |
+|---|---|
+| Firecracker 1.16.1 | the upstream release, pinned by SHA-256 |
+| Guest kernel 6.18.35 | the one the Mac's box uses, from Kata Containers 3.32.0, pinned by SHA-256 |
+| Initramfs | two static programs: `rv-guest-init`, and `rv-guest-relay`, which it puts at `/.rv/rv-guest-relay` for root to change and everyone to run |
+| Root disk | the pinned `rv-agent` image as one read-only EROFS file |
+
+Firecracker's own tests cover guest kernels 5.10 and 6.1. rv uses 6.18 so
+that one agent image has one kernel on both systems.
+
+`rv-guest-init` is the VM's first process. It refuses to go on when it sees
+any network interface but loopback, then puts a blank scratch disk over the
+root image, so what a box changes in the image is gone when the VM ends. After
+that it runs the commands the host sends over vsock. The wire is described at
+the top of its source.
+
+| Device | Holds | Writable | Kept |
+|---|---|---|---|
+| `vda` | the agent image | no | shared by every box |
+| `vdb` | the project's copy | yes | yes |
+| `vdc` | the home folder | yes | yes |
+| `vdd` | build folders | yes | yes |
+| `vde` | scratch | yes | one boot |
+| `vdf` | the agent's sign-in | yes | yes |
+| `vdg` on | add-ons, such as Swift | no | shared by every box |
+
+## How a project gets in, and what is kept
+
+`rv-microvm run --box-id` boots a project's box, or joins the one that runs.
+One holder process owns the VM, the same code as on the Mac (`RVBoxHost`).
+
+Firecracker shares no folders, so files are copied:
+
+- **The project.** rv keeps a private copy with secrets masked and names it
+  with `--source`. `TreeArchive` sends it as one tar stream over vsock into a
+  folder only root can enter. Then `rv-box-init`, the image's own setup
+  program, copies it in on a first start and merges your later changes after
+  that, as on the Mac. Links arrive as links and none is followed. Sockets,
+  pipes, devices and build folders stay behind. A file that changes while it
+  is read, or a folder that cannot be read whole, stops the start.
+- **Home files** for one agent arrive the same way, readable in the box and
+  removed once they are in the agent's home.
+- **What the agent changed** leaves as a tar archive that rv reads. The
+  project's folder on the host is never written from here.
+
+Three disks are kept per project under `~/.config/rv/microvm/projects/<id>`:
+the project, the home and build folders. They are sparse files only the user
+can read. The box formats them, and rv never mounts or parses one on the
+host. A flush in the box reaches the host's disk (`cache_type` `Writeback`).
+
+Two VMs on one disk would destroy it. A lock on `disks.lock` is handed to
+Firecracker's own process, so it lasts as long as anything can still write,
+even when rv's holder was killed.
+
+A box that is asked to end stops its programs, writes its disks out and
+restarts the VM, which ends Firecracker. After 20 seconds rv kills it.
+
+## How a box reaches rv's services, and rv the box
+
+The same relays as on a Mac (`BoxRelays`), one unix socket each in a folder
+only the user can enter: rv's proxy, gateway and MCP bridge, spare lanes for
+agents that join, and gh's way to GitHub's API. They decide what a connection
+may reach. Between a socket and the box is vsock (`VsockDoors`):
+
+| Vsock port | Direction | Leads to |
+|---|---|---|
+| 1 to 65535 | from the box | rv's service with that number, when this run relays it |
+| 65537 | from the box | gh's relay, when this run has a gateway |
+| 65792 to 65800 | from the box | the lanes of joining agents |
+| 65536 | into the box | the ports a box opened, for `BoxPortForwarder` |
+| 131072 + a port | into the box | that published port |
+
+A connection to any other port of the host is refused, because no socket has
+its name. In the box `rv-guest-relay` runs as root and gives each service its
+usual address on loopback. It answers the host and nobody else in the VM.
+
+Firecracker cannot say over vsock that one side stopped sending, and it drops
+what the host has not read two seconds after the guest closes. So relayed
+bytes travel in frames, an empty one marks an end, and the host closes first
+(`RelayFrames`, and the top of `rv_guest_relay.c`). A connection that breaks
+off without the mark is closed on both sides.
+
+On Linux nothing asks yet whether a port that a box opened may be reached from
+the host. Only a published port, or one the owner allowed before, is opened.
+
+## Rest, stepping away, undo and crashes
+
+These are the Mac's own code in `RVBoxHost`; only the machine under it differs.
+
+- **Rest.** A box nobody typed in for five minutes, and that uses under three
+  percent of a processor, is stopped with `SIGSTOP`: no processor time, its
+  memory kept. The first key wakes it with `SIGCONT`, and rv then sets its
+  clock from the host's.
+- **Stepping away.** Ctrl-] then d leaves an agent running, and the next run in
+  that project comes back to it.
+- **Undo.** The box keeps a snapshot before each turn of the agent, inside the
+  VM. `rv-microvm turn` lists them and takes the last one back.
+- **A crash.** When the VM dies, every terminal in it ends with a failure.
+  When the holder is killed, the VM goes with it. Either way the disks keep
+  what was written, and the next start repairs their journals in the VM and
+  brings home what the crash left behind.
+
+## Claude's sign-in
+
+Claude Code signs itself in inside the box and keeps its login in one folder
+of this host, `~/.config/rv/microvm/claude-login`, which every project's box
+has at `/rv/claude-login`. One sign-in serves them all, as on a Mac. rv
+shares the folder. It never opens the login, and never copies one from box to
+box.
+
+A Mac shares the folder with virtiofs. Firecracker has no such device, so rv
+serves it itself, over vsock:
+
+- The guest's kernel mounts it as FUSE. `rv-guest-relay --share` hands the
+  kernel's messages to the host as they are, and the answers back.
+- `FolderShare` answers them from the folder: `FuseWire` reads and writes the
+  messages, `SharedFolder` does the file work. Nothing is cached on either
+  side, so a login that one box renewed or rv removed is so for all of them
+  at the next look.
+
+The guest may be hostile, root included. What it can do is what a box can do
+to that folder on a Mac: read, replace or delete the login that is there.
+Beyond that:
+
+- A name is one name. A slash, `..` or a zero byte is refused, every call on
+  the host is relative to the open folder, and a link is never followed.
+- The host makes files and empty folders for it, all of them the user's alone
+  (0600 and 0700). Links, devices and pipes are refused, and those that are
+  there already are not shown.
+- One box makes at most 64 entries of at most 1 MiB, has 64 files open and 256
+  known, one connection, and one message of at most 16,464 bytes at a time.
+  A message that is not FUSE ends the share.
+- rv serves only a folder that is this user's, closed to everyone else and no
+  link. In the guest it is mounted `nosuid,nodev,noexec`.
+
+`FolderShareTests` and the fuzz harness in `Fuzz/FolderShare` hold rv to
+this, and `Scripts/firecracker-box-proof.py` tries it from inside a box.
+
+`rv auth claude logout` deletes the file (`BoxClaudeSignIn`, the one place on
+the host that touches a login), for running boxes too. A Claude that is
+running keeps what it has already read until it ends.
+
+## Limits on Firecracker itself
+
+Firecracker runs as the user, without root and without its jailer. A guest
+that broke out of the VM would be that user, so rv puts the process in a cage
+of its own first. `FirecrackerLimits` writes the request and
+`rv-isolation-exec --confine --vsock` applies it. The cage needs Landlock ABI
+4 (Linux 6.7). Below it nothing starts.
+
+| Firecracker may | How the rest is refused |
+|---|---|
+| read its binary, its configuration, the kernel, the initramfs, the image and add-ons | Landlock: no other file or folder |
+| write this box's own disks | Landlock |
+| use `/dev/kvm` | Landlock; from ABI 5 also `ioctl` on any other device |
+| bind the VM's vsock socket | the connector binds that one path and refuses every other |
+| connect to `<socket>_<port>` while rv listens there | the connector makes the connection itself, and only the port is taken from what was asked |
+| start threads | the seccomp filter refuses `fork`, `vfork` and any `clone` that is not a thread |
+| signal its own threads | Landlock from ABI 6, the connector below it |
+
+It gets no internet, netlink, vsock or datagram socket, no io_uring, no
+descriptor of rv's, no environment and no core dump. It ends when the rv
+process that started it does. Firecracker's own seccomp filters stay on top.
+
+The connector is the helper process itself, Firecracker's parent. It works
+the same on every kernel from ABI 4. Landlock alone would confine Unix sockets
+only from ABI 9, and until then an escaped Firecracker could have reached the
+user's container daemon or SSH agent.
+
+What the cage does not cover:
+
+- the kernel. A guest that takes over the host kernel through KVM is outside
+  every limit here;
+- the machine's resources. Nothing caps the VM's CPU or disk use beyond its
+  own size;
+- a host where the helper may not copy a child's sockets
+  (`kernel.yama.ptrace_scope` 2 or 3, or a container without
+  `CAP_SYS_PTRACE`). The box does not start there, and says why.
+
+`Sources/rv-c/tests/vmm_cage_test.sh` runs the full list with a probe in
+Firecracker's place. `Scripts/linux-kernel-e2e.sh` runs a shorter one on each
+pinned kernel.
+
+## Where the files come from
+
+`rv-microvm prepare` gets three files into `~/.config/rv/microvm/images`, each
+named by its SHA-256. It is the only part that uses the network.
+
+| File | From | Checked |
+|---|---|---|
+| Firecracker | its own release, pinned in `FirecrackerPins` | hashed at download and before every boot |
+| guest kernel | an rv release, the pin from `FirecrackerPins` | the same |
+| agent image (and add-ons) | an rv release, pinned in `agent-image.json` | hashed at download; before a boot its inode, size and times must be what they were then |
+
+rv never runs a `firecracker` from `PATH`. The VM's startup program is not
+downloaded: it is installed beside `rv-microvm`. A Linux release carries both,
+as `rv-microvm-<target>` and `rv-guest-init-<target>.cpio`
+(`Scripts/release.sh`). The release workflow checks that they are for the
+right processor, that the startup programs need no libraries, and that
+`rv-microvm` runs on the oldest glibc rv supports.
+
+The `agent-image` workflow makes the kernel and image files with
+`Packages/rv-microvm/image/build-linux.sh`, from the image digest already
+pinned, and publishes them as the GitHub release `agent-image-<version>`. It
+is started by hand and never replaces a release. Until one is pinned, an image
+built here can be installed with `rv-microvm prepare --image <reference>
+--load <folder>`. Once it is pinned, `--load` takes only the same bytes.
+
+## `rv workspace` on Linux
+
+`rv workspace` works on Linux with [the switch](#the-switch) on, and it is
+what `rv box` and the agents are built on. What differs from the Mac:
+
+- **Every command runs in the project's box**, from rv's own image. There is
+  no cage, no image of your own and no macOS guest, so `--microvm` takes only
+  rv's image and `--macvm` is refused. A command that is no agent has the seat
+  `shell`: the same VM, without an agent's settings or login.
+- **Commands share the VM.** It ends with the last one, and the next command
+  waits for that and starts it again. In a git project, a command that starts
+  beside another works in a git worktree of its own, and its work comes back to
+  your repository as the branch `rv/shell-<n>`, with a last commit for what it
+  had not committed.
+- **The project stays in use.** Nothing is mounted over it. What a command
+  changed arrives when the workspace closes, deletions too.
+- **A close that can't land keeps the work.** When you and the box changed the
+  same file, nothing is written, the box's files stay in
+  `~/.config/rv/boxes/<id>/kept-<token>`, and rv prints that path. The host
+  ends either way, so the project can be opened again at once. `rv workspace
+  leftovers` lists every such folder with its project.
+- **A close waits for the VM.** What a command wrote is in the VM until it
+  ends. A close ends whatever still runs there as a closed terminal would,
+  takes its work into the copy, and lands that once the VM is off. The next
+  box is a new copy of the project, so it opens only without the last one's
+  VM: rv ends one that outlived its host, puts its work into the copy that is
+  kept, and refuses to open after 20 seconds with it still there. Either way
+  the next VM starts from the project for every name, whatever was kept.
+- **What the host has to say reaches you.** A host has no terminal. While it
+  opens a project, the `rv` that started it reads its stderr through a pipe and
+  shows the lines that are meant for a person: a key rv masked, a file it left
+  out, work it kept from a box that died. Once the project is open the host
+  writes to nobody.
+- **`rv workspace run --timeout` is refused** until a box has a time limit.
+
+`rv workspace upload`, `download` and the `rv workspace` screen are still
+refused on Linux. `rv box` needs none of them.
+
+## Ending a box on Linux
+
+`rv box list`, `rv box done`, `rv box close`, `rv box tidy` and `rv undo` after
+a box work on Linux with [the switch](#the-switch) on, and bare `rv` and `rv
+status` name the open boxes. They find boxes in the home of your account, as
+on the Mac, and not in `HOME`.
+
+The project stays in use while a box is open, so ending one compares three
+versions of each file: as the box started, as the box left it, and as it is in
+your project now.
+
+- **Changed only in the box:** it lands.
+- **Changed in both:** with `rv box done` and `rv box close` yours stays, and the
+  box's version is put beside it as `<name>.from-box`. (`rv workspace close`
+  writes nothing at all.)
+- **Commits land as commits.** `.git` is compared like every other folder. Git
+  also changes files there when it only looks, so two kinds are judged by what
+  they mean. An index counts as changed when what is staged in it changed
+  (`GitIndex`), not when `git status` has noted new times. A note that git only
+  keeps for itself, such as `COMMIT_EDITMSG`, a reflog or `FETCH_HEAD`
+  (`GitNotes`), stays yours when both sides have a new one.
+- **When both sides committed on one branch**, that branch is a file both
+  changed: yours stays, and the box's commits are on `<branch>.from-box`.
+- **A box whose host died** lands nothing, because nobody was there to say its
+  work was finished. `rv box close` ends it and names the folder under
+  `~/.config/rv/boxes` that keeps the work. `rv box tidy` and `rv uninstall`
+  never delete such a folder.
+
+`rv undo` puts back every file a landing changed, after it asks.
+
+## Installing, updating and removing
+
+`install.sh` takes the two files with the guard, checks both against the
+release's SHA256SUMS and places them together or not at all: an older release
+that has only one of them leaves the box out, and a file that is not the
+released one stops the installation. An update that fails puts the old pair
+back.
+
+**An update waits for open boxes.** A box's host and `rv` check each other by
+the installed file itself, so a host from before an update can no longer be
+reached by the new `rv`, and its box could not land. While a host that belongs
+to this installation is running, `install.sh` stops before it downloads or
+replaces anything, names the project, and says `rv box close --all`. A repair
+is not held up: it replaces nothing a box uses.
+
+**`rv uninstall` lands boxes first.** Every project whose box is not closed is
+settled the way `rv box close` does it. For one whose host has died, rv starts
+a host, which recovers it and never lands the copy by itself. If a copy of the
+work is kept, `rv uninstall --purge` leaves `~/.config/rv/boxes` in place and
+prints each copy's path with its project (`ProjectCopiesLeft`). A folder rv
+can't read counts as work.
+
+## The switch
+
+`LinuxBoxSupport` (RVDomain) lists the parts of `rv box` that work on Linux:
+opening a workspace, the box itself, its agents, landing, terminals, dev
+servers, and what rv does on a machine that can't run one. Every place that
+refuses a part asks it. The list is empty, and a part joins it when its proof
+runs in CI.
+
+To work on them, build with the switch on:
+
+    RV_LINUX_BOX=1 swift build
+
+That opens all of them, in a debug build only. A release build ignores it, and
+nothing opens a part once rv is built. `rv --version` ends in
+`(rv-linux-box-switch build)` there, `Scripts/release.sh` refuses to run with
+the variable set, and `Scripts/check-no-test-owner-presence.sh` refuses a
+release that has that text in it.
+
+## The root image and mkfs.erofs
+
+`Scripts/build-erofs-utils.sh` builds a pinned mkfs.erofs 1.9.1. Ubuntu
+24.04's 1.7.1 must not be used. From the agent image's tar archive it wrote
+some small files that neither `fsck.erofs` nor the kernel could read back,
+with every compression setting tried. The 1.9.1 image was compared with the
+archive file by file: all 31,528 files matched.
+
+## What is proved, and where
+
+`Scripts/firecracker-e2e.sh` boots the box and checks it from the host.
+`.github/workflows/firecracker-e2e.yml` runs it on a hosted x86-64 runner
+(ledger row BOX-05). The checks are in `Scripts/firecracker-e2e/checks.py`:
+commands and a terminal, exit statuses, the user, disk order, the read-only
+image, no network, the one host port rv serves, and clean disks after the VM
+ends. Firecracker runs under the limits above, and a probe under the same
+limits must get at nothing outside the box. A second boot with a network card
+must be refused; it runs without the limits, which would refuse the tap device
+first.
+
+`Scripts/firecracker-box-e2e.sh` starts boxes the way rv will, through
+`rv-microvm`, from an empty home (ledger row BOX-06, the same workflow). The
+checks are in `Scripts/firecracker-box-proof.py`: what arrives and with which
+modes, a real terminal, two agents at once, later starts, the paths an agent
+must not be able to change, the archive for rv, a changed kernel file, and
+clean disks with no process or folder left behind. Stand-ins for rv's services
+check the relays: megabytes both ways, forty requests at once, a joining
+agent's lane, `gh` itself, ports into the box, and that nothing else of the
+host answers. Two projects run beside each other and share nothing, a person
+steps away and comes back, a turn is undone while the agent runs, the VM and
+the holder are each killed, and a quiet box rests and wakes. A file in the
+place of Claude's login is written in one project's box, read and changed in
+another's at the same time, and gone for both once rv deletes it; a hostile
+box gets no further than that folder. Nobody has signed in to Claude for real
+in a box on Linux yet.
+
+`LinuxBoxLaunchTests` takes a box from the launch of its agent to its work in
+the project, with a script in the place of `rv-microvm`. `ProjectCopyReviewTests`
+checks that what the review shows is what lands, over random edits on both
+sides.
+
+`Scripts/firecracker-workspace-e2e.sh` is the two together (ledger row BOX-07,
+the same workflow): `rv`, its workspace host and `rv-microvm` from a
+debug build with the switch on, used as a person uses them. The checks are in
+`Scripts/firecracker-workspace-proof.py`: what a command prints and returns, a
+terminal, that the project is untouched until the close and has every change
+after it, a close while a command runs, a second command beside the first, a
+close that is refused, and a host that is killed.
+
+`Scripts/firecracker-commands-e2e.sh` runs the same and then ends boxes with
+`rv box done`, `rv box close` and `rv undo` (ledger row BOX-08, the same
+workflow). The checks are in `Scripts/firecracker-commands-proof.py`: files and
+commits made in the box, on your side and on both, taking a landing back, and a
+box whose host died. These commands work in the home of the account, so it
+refuses to run from an account that has an rv.
+
+Not proved:
+
+- **Opening a box with `rv box`, and the agents.** A plain command in a box,
+  and the ways to end one, are tried with a real VM.
+- **arm64.** The parts are pinned, and the kernel and init boot under QEMU,
+  but hosted arm64 runners have no KVM. Nothing has run under Firecracker on
+  arm64.
+- **An independent look at the limits, the relays and the sign-in.** They were
+  tested by the author, the limits with a probe that asks for what an escaped
+  guest would. Nobody else has reviewed them yet.

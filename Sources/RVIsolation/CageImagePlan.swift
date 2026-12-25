@@ -62,15 +62,16 @@ public enum CageImagePlan {
     }
 }
 
-#if os(macOS)
+#if os(macOS) || os(Linux)
 extension CageImagePlan {
     /// Creates the folder owner-only (0700), refuses a folder that is a
     /// symlink, owned by someone else or open to others, and keeps it out
     /// of Time Machine (a sparse image of a build is not worth a backup).
+    /// On Linux it holds the copies themselves (`ProjectCopyBoundary`).
     /// Nil when the folder can't be made safe: the launch then fails rather
     /// than fall back to the shared temp folder.
     public static func prepareFolder(configurationDirectory: URL) -> URL? {
-        var url = folder(configurationDirectory: configurationDirectory)
+        let url = folder(configurationDirectory: configurationDirectory)
         let path = url.path
         // rv's configuration folder normally exists already; make it
         // owner-only if this is the first thing rv writes there. A home
@@ -88,9 +89,12 @@ extension CageImagePlan {
             return nil
         }
         if status.st_mode & 0o077 != 0, chmod(path, 0o700) != 0 { return nil }
+        #if os(macOS)
+        var excluded = url
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
-        try? url.setResourceValues(values)
+        try? excluded.setResourceValues(values)
+        #endif
         return url
     }
 }

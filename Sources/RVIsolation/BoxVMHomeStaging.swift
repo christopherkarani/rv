@@ -41,24 +41,14 @@ extension BoxAgentLaunchStaging {
 }
 
 extension BoxAgentLaunchStaging {
-    /// The box seat's launch of `agent`: records the VM's first copy of
-    /// the box volume, starts the project's Mac-only MCP bridge when one is
-    /// needed, and stages the guest home. The stage token (nil when nothing
-    /// was staged) and the bridge, whose port the VM must relay.
+    /// The box seat's launch of `agent`, after ``recordCopy``: starts the
+    /// project's Mac-only MCP bridge when one is needed, and stages the
+    /// guest home. The stage token (nil when nothing was staged) and the
+    /// bridge, whose port the VM must relay.
     static func stageBoxSeat(
         agent: BoxAgentLogin, lease: [(name: String, value: String)], layout: BoxProjectVMLayout,
         workspace: String, hostHome: String, egressPort: Int? = nil, gatewayPort: Int? = nil
     ) -> (homeStage: String?, mcpBridge: BoxMCPBridge.Endpoint?) {
-        // The VM copies this box volume on its first boot: what it copies
-        // is the baseline its edits come home against. Every later boot
-        // refreshes the guest tree from it, so a launch that boots makes
-        // the box volume as found here the baseline again (the holder
-        // promotes this record when it boots).
-        if BoxVMHomecoming.isSeeded(layout: layout) == false {
-            BoxVMHomecoming.recordFirstCopy(layout: layout, boxRoot: workspace)
-        } else {
-            BoxVMHomecoming.recordNextBaseline(layout: layout, boxRoot: workspace)
-        }
         // Every agent's Mac-only servers: their stand-ins go into the
         // staged home (Claude's in a file its command line names).
         let bridge = BoxMCPBridge.ensure(
@@ -71,6 +61,23 @@ extension BoxAgentLaunchStaging {
         // still reach rv and the holder can hand it over (``BoxWarmPorts``).
         BoxWarmPorts.write(BoxWarmPorts(egress: egressPort, gateway: gatewayPort, mcp: bridge?.port), layout: layout)
         return (staged == nil ? nil : token, bridge)
+    }
+}
+
+extension BoxVMHomecoming {
+    /// Before every launch in the project's VM, an agent's or a plain
+    /// command's: what the VM's copy of the project is compared with when
+    /// it comes home. The VM copies this box volume on its first boot, so
+    /// that is the baseline. Every later boot refreshes the guest tree
+    /// from it, so a launch that boots makes the box volume as found here
+    /// the baseline again (the holder promotes this record when it boots).
+    /// Without it a file deleted in the box would stay in the project.
+    static func recordCopy(layout: BoxProjectVMLayout, boxRoot: String) {
+        if isSeeded(layout: layout) == false {
+            recordFirstCopy(layout: layout, boxRoot: boxRoot)
+        } else {
+            recordNextBaseline(layout: layout, boxRoot: boxRoot)
+        }
     }
 }
 

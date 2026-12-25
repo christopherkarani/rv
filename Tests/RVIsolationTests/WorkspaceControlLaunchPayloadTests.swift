@@ -431,7 +431,7 @@ struct LaunchPayloadParseTests {
     }
 }
 
-#if os(macOS)
+#if os(macOS) || os(Linux)
 private func launchRequest(_ fields: LaunchFields) -> WorkspaceControlRequestFrame {
     WorkspaceControlRequestFrame(payload: .launchRuntime(fields))
 }
@@ -567,7 +567,7 @@ struct LaunchParityHandlerTests {
         #expect(host.supervisor.runtimeFacts().isEmpty)
     }
 
-    @Test func ensureCreatesThenReusesTerminal() throws {
+    @Test(.runsInSeatbelt) func ensureCreatesThenReusesTerminal() throws {
         let host = try LaunchParityHost()
         defer { host.close() }
         let created = host.server.ensureTerminalRuntime(ensureRequest(.init(
@@ -610,7 +610,7 @@ struct LaunchParityHandlerTests {
         #expect(host.supervisor.runtimeFacts().count == before)
     }
 
-    @Test func ensureShortcutIgnoresProfileButCreationAdjudicates() throws {
+    @Test(.runsInSeatbelt) func ensureShortcutIgnoresProfileButCreationAdjudicates() throws {
         let host = try LaunchParityHost()
         defer { host.close() }
         // No existing terminal: creation adjudicates the unknown profile.
@@ -647,7 +647,7 @@ struct LaunchParityHandlerTests {
         #expect(launchReply(reused)?.runtime == launchReply(created)?.runtime)
     }
 
-    @Test func cancelLaunchedRuntime() throws {
+    @Test(.runsInSeatbelt) func cancelLaunchedRuntime() throws {
         let host = try LaunchParityHost()
         defer { host.close() }
         let launched = host.server.launch(launchRequest(.init(
@@ -724,7 +724,7 @@ struct LaunchParityHandlerTests {
         #expect(ensureInvalid.code == .workspaceClosed)
     }
 
-    @Test func dispatchEnsureReuseRechecksPhaseUnderLock() throws {
+    @Test(.runsInSeatbelt) func dispatchEnsureReuseRechecksPhaseUnderLock() throws {
         // The pre-parse gate has already passed. Close then moves the
         // phase to `.closing` while this request is blocked on
         // `terminalEnsureLock` and the terminal is still running. Reuse

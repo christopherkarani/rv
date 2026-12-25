@@ -405,6 +405,7 @@
         "Sources/RVSecrets/**",
         "Sources/RVEgress/**",
         "Sources/rv-run-probe/**",
+        "Sources/CRVLinux/**",
         "Scripts/linux-rv-run-e2e.*"
       ],
       "proof": {
@@ -518,11 +519,143 @@
       "paths": [
         "Sources/RVSecrets/BoxGitHubAPI.swift",
         "Sources/RVSecrets/BoxGitHubRelay.swift",
-        "Packages/rv-microvm/Sources/rv-microvm/HostRelay.swift",
+        "Sources/RVBoxHost/HostRelay.swift",
         "Packages/rv-microvm/Sources/rv-microvm/BoxMachine.swift"
       ],
       "proof": null,
       "unproved_because": "needs `rv claude` in the micro-VM on a real Apple silicon Mac (gh api user, gh pr list, a write to another repo); unit proof: BoxGitHubAPITests and BoxGitHubRelayTests"
+    },
+    {
+      "id": "BOX-05",
+      "tier": "T2",
+      "promise": "On Linux with KVM a box boots the pinned agent image under Firecracker with no network card, and refuses to start with one; Firecracker itself runs under limits that keep it from the user's files, sockets and processes",
+      "artifact": "Linux port plan, steps A2 and B3; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/rv-guest-init/**",
+        "Sources/RVFirecracker/FirecrackerMachine.swift",
+        "Sources/RVFirecracker/FirecrackerLimits.swift",
+        "Sources/rv-isolation-exec/**",
+        "Sources/RVIsolation/landlock_confine.c",
+        "Sources/RVIsolation/socket_filter.c",
+        "Sources/RVIsolation/proxy_connector.c",
+        "Sources/rv-c/tests/vmm_cage_probe.c",
+        "Packages/rv-microvm/image/agent-image.json",
+        "Packages/rv-microvm/image/build-linux.sh",
+        "Packages/rv-microvm/image/linux-assets.tsv",
+        "Scripts/build-guest-init.sh",
+        "Scripts/build-erofs-utils.sh",
+        "Scripts/firecracker-e2e.sh",
+        "Scripts/firecracker-e2e/**"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-e2e.sh",
+          "--tap",
+          "rvtap0"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm and a tap device: sudo ip tuntap add rvtap0 mode tap user \"$USER\"",
+        "ci": "firecracker-e2e / boot the box under Firecracker (x86_64)"
+      }
+    },
+    {
+      "id": "BOX-06",
+      "tier": "T2",
+      "promise": "On Linux with KVM rv-microvm starts a project's box from an empty home: the project comes in whole and later changes to it too, a terminal and exit statuses work, the agent cannot change rv's files, it reaches rv's services and gh's gateway and nothing else of this host, this host reaches only the ports it was given of the box, its edits are left for rv to bring home, a person can step away from an agent and undo its last turn, a killed VM or holder loses nothing that was written, a quiet box uses no processor time, one sign-in to Claude serves every project's box and signing out ends it in all of them, the folder it is in leads nowhere else, and nothing keeps running when the last agent ends",
+      "artifact": "Linux port plan, steps B4 to B8; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/rv-microvm/**",
+        "Sources/RVBoxHost/**",
+        "Sources/RVFirecracker/**",
+        "Sources/CRVLinux/**",
+        "Sources/RVIsolation/BoxProjectVM.swift",
+        "Sources/RVIsolation/BoxVMBoot.swift",
+        "Sources/RVIsolation/BoxLandedSettle.swift",
+        "Sources/RVIsolation/BoxSharedSeat.swift",
+        "Sources/RVIsolation/BoxPortForward.swift",
+        "Sources/RVIsolation/BoxRest.swift",
+        "Sources/RVIsolation/BoxClaudeLogin.swift",
+        "Sources/RVIsolation/BoxClaudeSignIn.swift",
+        "Sources/RVSecrets/BoxGitHubRelay.swift",
+        "Packages/rv-microvm/Sources/RVMicroVMCore/**",
+        "Sources/rv-guest-init/**",
+        "Sources/rv-guest-relay/**",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-box-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-box-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4 and docker",
+        "ci": "firecracker-e2e / start boxes with rv-microvm (x86_64)"
+      }
+    },
+    {
+      "id": "BOX-07",
+      "tier": "T2",
+      "promise": "On Linux with KVM rv workspace, in a build made with RV_LINUX_BOX=1, runs a command in a VM of the project's own: its output, exit status and terminal are its own, keys are masked and rv says what it left out, the project does not change until the workspace closes and then has every edit and deletion, a close ends what still runs and brings home what it wrote, a second command beside the first goes on when that one ends and its work comes home as a git branch, a file changed on both sides stops the close and rv names the folder that keeps the work, a killed host loses nothing and lands nothing, and nothing of the box is left running",
+      "artifact": "Linux port plan, step D1; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVCLI/Commands/Workspace*.swift",
+        "Sources/rv-workspace-host/**",
+        "Sources/RVIsolation/BoxHolderSpare.swift",
+        "Sources/RVIsolation/BoxVMEnding.swift",
+        "Sources/RVIsolation/BoxVMHome*.swift",
+        "Sources/RVIsolation/HostNotice.swift",
+        "Sources/RVIsolation/MicroVMLaunch.swift",
+        "Sources/RVIsolation/ProjectCopy*.swift",
+        "Sources/RVIsolation/SessionSupervisor.swift",
+        "Sources/RVIsolation/Workspace*.swift",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-workspace-e2e.sh",
+        "Scripts/firecracker-workspace-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-workspace-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4 and docker",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+      }
+    },
+    {
+      "id": "BOX-08",
+      "tier": "T2",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv box list, rv and rv status name an open box; rv box done and rv box close land its files and its commits in a project that stayed in use, keep your version of a file or branch both sides changed with the box's beside it, and leave nothing of the box running; rv undo asks and then puts every file back; and closing a box whose host died lands nothing and names the folder that keeps its work, which rv box tidy leaves alone",
+      "artifact": "Linux port plan, step D4; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVCLI/Commands/Box*.swift",
+        "Sources/RVIsolation/BoxHelperProbe*.swift",
+        "Sources/RVIsolation/BoxLanding*.swift",
+        "Sources/RVIsolation/BoxVMHold.swift",
+        "Sources/RVIsolation/BoxVMMemory.swift",
+        "Sources/RVIsolation/GitIndex.swift",
+        "Sources/RVIsolation/ProjectCopy*.swift",
+        "Sources/RVIsolation/WorkspaceHostSelfEnd.swift",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-commands-e2e.sh",
+        "Scripts/firecracker-commands-proof.py",
+        "Scripts/firecracker-workspace-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-commands-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4, docker, and an account without an rv of its own",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+      }
     },
     {
       "id": "HELP-01",

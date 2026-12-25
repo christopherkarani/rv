@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -41,7 +41,7 @@ struct ExecutableCommitVerificationTests {
     @Test func hugeSparseSwapRefusesWithoutFullRead() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("rv-execsparse-\(UUID().uuidString)")
-        FileManager.default.createFile(atPath: url.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: url.path, contents: nil)
         let handle = try FileHandle(forWritingTo: url)
         try handle.truncate(atOffset: 2 * 1024 * 1024 * 1024)
         try handle.close()

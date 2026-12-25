@@ -1,5 +1,7 @@
 #if canImport(Darwin)
 import Darwin
+#else
+import Glibc
 #endif
 import Foundation
 import RVDomain
@@ -45,7 +47,7 @@ import Testing
     var header = UInt32(WorkspaceControlLimits.maxBodyBytes + 1).bigEndian
     let declared = Data(bytes: &header, count: 4)
     #expect(WorkspaceControlCodec.headerCount(declared).isFailure)
-    #if os(macOS)
+    #if os(macOS) || os(Linux)
     #expect(WorkspaceAcceptLoop.action(for: ECONNABORTED, retired: false) == .retryImmediately)
     #expect(WorkspaceAcceptLoop.action(for: EINTR, retired: false) == .retryImmediately)
     #expect(WorkspaceAcceptLoop.action(for: EBADF, retired: false) == .stop)
@@ -66,7 +68,7 @@ import Testing
     #endif
 }
 
-#if os(macOS)
+#if os(macOS) || os(Linux)
 @Suite("Workspace host", .serialized)
 struct WorkspaceHostTests {
     @Test func workspaceRootPolicyRejectsOnlyTheHomeDirectory() throws {
@@ -493,7 +495,7 @@ struct WorkspaceHostTests {
         #expect(try client.closeWorkspace().get().phase == .closed)
     }
 
-    @Test func runningLimitRefusesASecondLaunch() throws {
+    @Test(.runsInSeatbelt) func runningLimitRefusesASecondLaunch() throws {
         let opened = try TestHost()
         defer { opened.close() }
         let command = try #require(IsolatedCommand(
@@ -959,7 +961,7 @@ struct WorkspaceHostTests {
     /// exactly is accepted but stages nothing filtered; a HookHost value
     /// likewise stages nothing; the unfiltered operator-policy entry
     /// stages identically on both.
-    @Test func launchHandlerIgnoresWireTagForStaging() throws {
+    @Test(.runsInSeatbelt) func launchHandlerIgnoresWireTagForStaging() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let config = tree.rootURL.appendingPathComponent("config", isDirectory: true)

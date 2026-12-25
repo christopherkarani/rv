@@ -1,13 +1,20 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 
 /// Bidirectional byte bridge between two connected stream sockets.
 public enum SocketBridge {
     /// A peer that vanishes must surface as `EPIPE` from `write`, never as a
-    /// process-killing SIGPIPE.
+    /// process-killing SIGPIPE. Linux has no such socket option: there
+    /// every process that bridges ignores SIGPIPE from its start.
     public static func suppressSigpipe(_ descriptor: Int32) {
+        #if canImport(Darwin)
         var one: Int32 = 1
         _ = setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        #endif
     }
 
     /// Copies both directions until each side ends, then closes both
@@ -45,12 +52,12 @@ public enum SocketBridge {
                 if written <= 0 {
                     // Destination is gone (EPIPE/ECONNRESET): stop reading
                     // the source too, so its writer sees the close.
-                    shutdown(source, SHUT_RD)
+                    shutdown(source, Int32(SHUT_RD))
                     break outer
                 }
                 offset += written
             }
         }
-        shutdown(destination, SHUT_WR)
+        shutdown(destination, Int32(SHUT_WR))
     }
 }

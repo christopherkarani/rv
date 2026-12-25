@@ -14,7 +14,8 @@ Usage: Scripts/release-assets.sh <stage-dir> <out-dir> <target>
   Copies rv, rv-cli, rvd, rv-workspace-host (plus rv-hook-local, rv-pty-claim, rv-judge,
   rv-isolation-exec, rv-mcp-custodian, rv-microvm, rv-guest-relay, rv-macvm and
   rv-macvm-agent when staged) to
-  <out-dir>/<name>-<target>, copies
+  <out-dir>/<name>-<target>, copies rv-guest-init.cpio as
+  rv-guest-init-<target>.cpio when staged, copies
   libswiftCompatibilitySpan.dylib under its plain name when staged, tars
   the staged *_RVPacks bundle/resources directory as
   rv_RVPacks-<target>.tar.gz, and (Linux targets only) tars the staged
@@ -62,6 +63,13 @@ for name in rv-hook-local rv-pty-claim rv-judge rv-isolation-exec rv-mcp-custodi
     chmod 755 "$OUT/$name-$TARGET"
   fi
 done
+
+# What a box's VM starts with (Linux). No program of this machine's: rv-microvm
+# hands it to the VM.
+if [[ -f "$STAGE/rv-guest-init.cpio" ]]; then
+  cp "$STAGE/rv-guest-init.cpio" "$OUT/rv-guest-init-$TARGET.cpio"
+  chmod 644 "$OUT/rv-guest-init-$TARGET.cpio"
+fi
 
 if [[ -f "$STAGE/libswiftCompatibilitySpan.dylib" ]]; then
   cp "$STAGE/libswiftCompatibilitySpan.dylib" "$OUT/libswiftCompatibilitySpan.dylib"

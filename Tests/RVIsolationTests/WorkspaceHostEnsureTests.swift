@@ -1,5 +1,10 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import CRVLinux
+import Glibc
+#endif
 import Foundation
 import RVDomain
 import Testing
@@ -381,6 +386,7 @@ import Testing
 
     private final class Kernel {
         var alive = true
+        var boot: String?
         var startSeconds: UInt64 = 50
         var executable: String? = WorkspaceHostLaunchStopTests.host
         var signals: [Int32] = []
@@ -393,6 +399,7 @@ import Testing
 
         func seams() -> WorkspaceHostLaunchRecord.StopSeams {
             WorkspaceHostLaunchRecord.StopSeams(
+                boot: self.boot,
                 lookup: { pid in
                     if self.now >= self.unreadableAfter { return .unavailable }
                     return self.alive
@@ -432,6 +439,24 @@ import Testing
         #expect(newer.signals.isEmpty)
     }
 
+    /// Linux counts a start time from boot, so after a restart another
+    /// process can have the recorded pid and start time.
+    @Test func aHostFromAnotherBootIsNotRunning() {
+        var launch = Self.launch
+        launch.boot = "before"
+        let now = Kernel()
+        now.boot = "after"
+        #expect(Self.stop(now, launch) == .notRunning)
+        now.boot = nil
+        guard case .leftAlone = Self.stop(now, launch) else {
+            Issue.record("a record rv can't compare must be left alone")
+            return
+        }
+        #expect(now.signals.isEmpty)
+        now.boot = "before"
+        #expect(Self.stop(now, launch) == .stopped(777))
+    }
+
     /// An older host does not name its pid in the endpoint: nothing proves
     /// the record is its own, so close leaves it alone.
     @Test func endpointWithoutAPidIsLeftAlone() {
@@ -449,7 +474,13 @@ import Testing
     @Test func liveIdentityChecksReadTheKernel() throws {
         let seams = WorkspaceHostLaunchRecord.StopSeams()
         #expect(seams.isOwnUser(getpid()))
+        #if os(Linux)
+        // Pid 1 of a container can be this user's.
+        let first = try FileManager.default.attributesOfItem(atPath: "/proc/1")[.ownerAccountID] as? NSNumber
+        #expect(seams.isOwnUser(1) == (first?.uint32Value == getuid()))
+        #else
         #expect(seams.isOwnUser(1) == false)
+        #endif
         let leader = try Self.spawnSleeper(setsid: true)
         defer { Self.reap(leader) }
         #expect(seams.isSessionLeader(leader))
@@ -459,11 +490,17 @@ import Testing
     }
 
     private static func spawnSleeper(setsid: Bool) throws -> pid_t {
+        #if canImport(Darwin)
         var attributes: posix_spawnattr_t?
+        let newSession = Int16(POSIX_SPAWN_SETSID)
+        #else
+        var attributes = posix_spawnattr_t()
+        let newSession = rv_linux_spawn_new_session()
+        #endif
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
         if setsid {
-            posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID))
+            posix_spawnattr_setflags(&attributes, newSession)
         }
         var pid: pid_t = 0
         let arguments: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("30"), nil]

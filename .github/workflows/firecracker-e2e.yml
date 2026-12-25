@@ -1,0 +1,181 @@
+name: firecracker-e2e
+
+# The rv box on Linux under real Firecracker: the VM and its limits by
+# themselves (ledger row BOX-05), boxes started through rv-microvm (BOX-06),
+# and rv's own commands with such a box (BOX-07). See
+# docs/security/linux-firecracker.md.
+#
+# Hosted x86-64 runners have KVM, though GitHub promises it nowhere; without
+# it this fails, because an emulated boot would prove something else. Hosted
+# arm64 runners have none, so arm64 is not proved here.
+
+on:
+  pull_request:
+    paths: &paths
+      - Sources/rv-guest-init/**
+      - Sources/RVFirecracker/**
+      - Sources/RVBoxHost/**
+      - Sources/rv-microvm/**
+      - Sources/rv-guest-relay/**
+      - Packages/rv-microvm/Sources/RVMicroVMCore/**
+      - Sources/RVIsolation/BoxProjectVM.swift
+      - Sources/RVIsolation/BoxVMBoot.swift
+      - Sources/RVIsolation/BoxLandedSettle.swift
+      - Sources/RVIsolation/BoxSharedSeat.swift
+      - Sources/RVIsolation/BoxPortForward.swift
+      - Sources/RVIsolation/BoxRest.swift
+      - Sources/RVIsolation/BoxClaudeLogin.swift
+      - Sources/RVIsolation/BoxVMHome*.swift
+      - Sources/RVIsolation/HostNotice.swift
+      - Sources/RVIsolation/MicroVMLaunch.swift
+      - Sources/RVIsolation/ProjectCopy*.swift
+      - Sources/RVIsolation/SessionSupervisor.swift
+      - Sources/RVIsolation/Workspace*.swift
+      - Sources/RVIsolation/BoxHelperProbe*.swift
+      - Sources/RVIsolation/BoxHolderSpare.swift
+      - Sources/RVIsolation/BoxLanding*.swift
+      - Sources/RVIsolation/BoxVMHold.swift
+      - Sources/RVIsolation/BoxVMMemory.swift
+      - Sources/RVIsolation/GitIndex.swift
+      - Sources/RVCLI/Commands/Box*.swift
+      - Sources/RVCLI/Commands/Workspace*.swift
+      - Sources/rv-workspace-host/**
+      - Sources/RVSecrets/BoxGitHubRelay.swift
+      - Sources/rv-isolation-exec/**
+      - Sources/RVIsolation/landlock_confine.c
+      - Sources/RVIsolation/socket_filter.c
+      - Sources/RVIsolation/proxy_connector.c
+      - Sources/RVIsolation/include/rv_landlock_apply.h
+      - Sources/rv-c/tests/vmm_cage_probe.c
+      - Packages/rv-microvm/image/agent-image.json
+      - Packages/rv-microvm/image/build-linux.sh
+      - Packages/rv-microvm/image/linux-assets.tsv
+      - Scripts/build-guest-init.sh
+      - Scripts/build-erofs-utils.sh
+      - Scripts/firecracker-e2e.sh
+      - Scripts/firecracker-e2e/**
+      - Scripts/firecracker-box-e2e.sh
+      - Scripts/firecracker-box-proof.py
+      - Scripts/firecracker-workspace-e2e.sh
+      - Scripts/firecracker-workspace-proof.py
+      - Scripts/firecracker-commands-e2e.sh
+      - Scripts/firecracker-commands-proof.py
+      - .github/workflows/firecracker-e2e.yml
+  push:
+    branches: [main]
+    paths: *paths
+  # Weekly, so a runner that loses KVM shows up without a PR touching this.
+  schedule:
+    - cron: "43 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firecracker-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  boot:
+    name: boot the box under Firecracker (x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            echo "::error::this runner has no usable /dev/kvm, so nothing here can be proved"
+            exit 1
+          fi
+          uname -r
+          grep -m1 'model name' /proc/cpuinfo
+          df -h / | tail -n 1
+
+      - name: Install build tools
+        run: |
+          Scripts/ci-apt.sh autoconf automake libtool pkg-config make gcc liblz4-dev uuid-dev \
+            musl-tools cpio e2fsprogs zstd
+
+      # By itself first: it needs no VM, and says more when it fails.
+      - name: Test the guest relay
+        run: Sources/rv-guest-relay/tests/run.sh
+
+      # Keyed on the pins; the script checks each SHA-256 again on every use.
+      - name: Cache Firecracker and the guest kernel
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/rv-firecracker-e2e
+          key: rv-firecracker-e2e-${{ runner.arch }}-${{ hashFiles('Packages/rv-microvm/image/linux-assets.tsv') }}
+
+      # For the boot that must be refused: a VM with a network card.
+      - name: Make a tap device
+        run: sudo ip tuntap add rvtap0 mode tap user "$USER"
+
+      - name: Boot the box and check it
+        run: Scripts/firecracker-e2e.sh --tap rvtap0
+
+  box:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: start boxes with rv-microvm (x86_64)
+            script: Scripts/firecracker-box-e2e.sh
+          - name: use rv's commands with a box (x86_64)
+            script: Scripts/firecracker-commands-e2e.sh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            echo "::error::this runner has no usable /dev/kvm, so nothing here can be proved"
+            exit 1
+          fi
+          uname -r
+          grep -m1 'model name' /proc/cpuinfo
+          df -h / | tail -n 1
+
+      - name: Cache official Swift Linux tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/swift
+          key: official-swift-${{ hashFiles('.swift-version') }}-ubuntu24.04-${{ runner.arch }}
+
+      - name: Install build tools (not apt swift)
+        run: |
+          Scripts/ci-apt.sh \
+            autoconf automake libtool pkg-config make gcc liblz4-dev uuid-dev musl-tools cpio e2fsprogs zstd \
+            binutils git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev \
+            libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev tzdata unzip zlib1g-dev
+
+      - name: Install official Swift 6.4 Linux tarball
+        run: |
+          bin="$(Scripts/install-official-swift-linux.sh --print-bin)"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      # Keyed on the pins; the script checks each SHA-256 again on every use.
+      - name: Cache Firecracker and the guest kernel
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/rv-firecracker-e2e
+          key: rv-firecracker-e2e-${{ runner.arch }}-${{ hashFiles('Packages/rv-microvm/image/linux-assets.tsv') }}
+
+      - name: Start boxes and check them
+        run: ${{ matrix.script }}

@@ -1,12 +1,17 @@
-#if os(macOS)
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import RVDomain
 import RVIPC
+import RVIsolationCore
 import RVPolicy
 import Synchronization
 
-private struct Reply {
+struct Reply {
     var message: WorkspaceControlResponseFrame
     var endConnection = false
     var retire = false
@@ -75,13 +80,13 @@ final class WorkspaceControlConnection: Sendable {
         guard let body = WorkspaceControlCodec.encodeResponse(message) else { return false }
         let fd = flags.withLock { flags -> Int32 in
             guard flags.closed == false, flags.fd >= 0 else { return -1 }
-            return Darwin.dup(flags.fd)
+            return Foundation.dup(flags.fd)
         }
         guard fd >= 0 else { return false }
         let ok = sendLock.withLock { _ in
             WorkspaceControlSocket.writeFrame(fd: fd, body: body)
         }
-        Darwin.close(fd)
+        Foundation.close(fd)
         return ok
     }
 
@@ -95,7 +100,7 @@ final class WorkspaceControlConnection: Sendable {
     func interrupt() {
         flags.withLock { flags in
             guard flags.closed == false, flags.fd >= 0 else { return }
-            _ = Darwin.shutdown(flags.fd, SHUT_RDWR)
+            _ = Foundation.shutdown(flags.fd, Int32(SHUT_RDWR))
         }
     }
 
@@ -110,8 +115,8 @@ final class WorkspaceControlConnection: Sendable {
             return fd
         }
         guard fd >= 0 else { return }
-        _ = Darwin.shutdown(fd, SHUT_RDWR)
-        Darwin.close(fd)
+        _ = Foundation.shutdown(fd, Int32(SHUT_RDWR))
+        Foundation.close(fd)
     }
 }
 
@@ -249,7 +254,7 @@ final class WorkspaceHostServer: Sendable {
         let wrote = WorkspaceEndpointStore.write(record, to: endpointFile)
         let recorded = wrote && supervisor.recordHostStarted(hostID.rawValue)
         guard recorded else {
-            Darwin.close(listened.0)
+            Foundation.close(listened.0)
             _ = WorkspaceControlSocket.unlinkOwnedSocket(prepared.path)
             if prepared.removeDirectory {
                 _ = prepared.directory.withCString { rmdir($0) }
@@ -334,27 +339,17 @@ final class WorkspaceHostServer: Sendable {
                 }
             }
             if registry.withLock({ $0.retired }) {
-                Darwin.close(client)
+                Foundation.close(client)
                 return
             }
             _ = fcntl(client, F_SETFD, FD_CLOEXEC)
-            var one: Int32 = 1
-            _ = setsockopt(
-                client,
-                SOL_SOCKET,
-                SO_NOSIGPIPE,
-                &one,
-                socklen_t(MemoryLayout<Int32>.size)
-            )
+            PlatformCalls.ignoreBrokenPipe(client)
             adopt(client)
         }
     }
 
     private func adopt(_ fd: Int32) {
-        let trust = (try? ProtectedPeerTrustConfiguration.installed()) ?? .denyAll
-        guard let peer = try? WorkspacePeerAuthenticator.capture(fd: fd, trust: trust),
-            peer.effectiveUserID == getuid(), peer.componentRole != nil
-        else {
+        guard let peer = WorkspaceHostPeer.evidence(fd), peer.componentRole != nil else {
             let refusal = WorkspaceControlResponseFrame.failure(
                 id: nil,
                 operation: .hello,
@@ -363,7 +358,7 @@ final class WorkspaceHostServer: Sendable {
             if let body = WorkspaceControlCodec.encodeResponse(refusal) {
                 _ = WorkspaceControlSocket.writeFrame(fd: fd, body: body)
             }
-            Darwin.close(fd)
+            Foundation.close(fd)
             return
         }
         let connection = WorkspaceControlConnection(fd: fd, peer: peer)
@@ -547,7 +542,7 @@ final class WorkspaceHostServer: Sendable {
             .ensureTerminalRuntime, .cancelRuntime:
             return launchFamily(message)
         case .closeWorkspace:
-            return close(message, connection: connection)
+            return close(message, asking: connection.id)
         case .detach:
             return Reply(
                 message: WorkspaceControlResponseFrame(
@@ -1071,11 +1066,10 @@ final class WorkspaceHostServer: Sendable {
         }
     }
 
-    private func close(
-        _ message: WorkspaceControlRequestFrame,
-        connection: WorkspaceControlConnection
-    ) -> Reply {
-        let result = closeAnnounced(excluding: connection.id)
+    /// Internal, without a connection to spare, for tests: they have no peer
+    /// the host would let in.
+    func close(_ message: WorkspaceControlRequestFrame, asking: UUID? = nil) -> Reply {
+        let result = closeAnnounced(excluding: asking)
         let closed = supervisor.snapshot.phase == .closed
         let response: WorkspaceControlResponseFrame
         switch result {
@@ -1096,7 +1090,7 @@ final class WorkspaceHostServer: Sendable {
         case .success:
             response = failure(message, .workspaceClosed)
         }
-        return Reply(message: response, retire: closed)
+        return Reply(message: response, retire: supervisor.isOver)
     }
 
     private func failure(
@@ -1148,8 +1142,8 @@ final class WorkspaceHostServer: Sendable {
         guard snapshot.first else { return }
         // Stop accept before client descriptors are closed so a new connection
         // cannot reuse a number this host still reads.
-        _ = Darwin.shutdown(listenFD, SHUT_RDWR)
-        Darwin.close(listenFD)
+        _ = Foundation.shutdown(listenFD, Int32(SHUT_RDWR))
+        Foundation.close(listenFD)
         if notify {
             announce(.closed, excluding: excluding)
         }

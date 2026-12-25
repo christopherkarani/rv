@@ -33,6 +33,15 @@ let policyTargetDependencies: [Target.Dependency] = [
 let scanLinkerSettings: [LinkerSetting] = []
 #endif
 
+// Linux calls that Swift's Glibc module leaves out on some systems.
+#if os(Linux)
+let linuxSystemTargets: [Target] = [.target(name: "CRVLinux")]
+let linuxSystem: [Target.Dependency] = ["CRVLinux"]
+#else
+let linuxSystemTargets: [Target] = []
+let linuxSystem: [Target.Dependency] = []
+#endif
+
 // Landlock trampoline: restrict_self + exec in a fresh process. Never
 // Landlock the Swift caller (tests / later rvd). Linux-only.
 #if os(Linux)
@@ -48,6 +57,7 @@ let isolationExecTargets: [Target] = [
     ),
 ]
 let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "RVIsolationCore", "RVSecrets", "RVEgress", "rv-isolation-exec", "RVTestLaws"]
+    + linuxSystem
 // The products these suites run: the cage's helper, the custodian binary.
 let mcpTestHelperDependencies: [Target.Dependency] = ["rv-isolation-exec"]
 let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVIsolationCore", "RVSecrets", "RVEgress", "rv-mcp-custodian", "RVTestLaws"]
@@ -86,9 +96,15 @@ let mcpTestDependencies: [Target.Dependency] =
     ["RVMCP", "RVIsolation", "RVSecrets", "RVEgress", "rv-mcp-probe", "rv-mcp-signal-probe", "RVTestLaws"] + mcpTestHelperDependencies
 #else
 let terminalProbeProducts: [Product] = [
+    .executable(name: "rv-terminal-probe", targets: ["RVTerminalProbe"]),
     .executable(name: "rv-mcp-signal-probe", targets: ["rv-mcp-signal-probe"]),
 ]
 let terminalProbeTargets: [Target] = [
+    .executableTarget(
+        name: "RVTerminalProbe",
+        dependencies: ["RVIsolation"],
+        path: "Sources/rv-terminal-probe"
+    ),
     // RVMCPTests' child for serve's real signals, on macOS and Linux.
     .executableTarget(name: "rv-mcp-signal-probe", dependencies: ["RVMCP"]),
 ]
@@ -106,6 +122,13 @@ let testOwnerPresence: [SwiftSetting] = Context.environment["RV_TEST_OWNER_PRESE
     ? [.define("RV_TEST_OWNER_PRESENCE", .when(configuration: .debug))]
     : []
 
+// The parts of `rv box` that Linux does not have yet (`LinuxBoxSupport`,
+// docs/security/linux-firecracker.md): open in a debug build made with
+// RV_LINUX_BOX=1 in the build's environment, never in a release build.
+let linuxBox: [SwiftSetting] = Context.environment["RV_LINUX_BOX"] == "1"
+    ? [.define("RV_LINUX_BOX", .when(configuration: .debug))]
+    : []
+
 // Strict memory safety (SE-0458): every use of an unsafe API is marked
 // `unsafe` under an `// unsafe:` comment saying why it holds, and an unmarked
 // one fails the build. Modules join this list as they reach zero unmarked
@@ -117,7 +140,7 @@ let memorySafe: [SwiftSetting] = [
 ]
 
 let coreLibraryTargets: [Target] = [
-    .target(name: "RVDomain", resources: [.embedInCode("Resources/pi")], swiftSettings: memorySafe),
+    .target(name: "RVDomain", resources: [.embedInCode("Resources/pi")], swiftSettings: linuxBox + memorySafe),
     .target(name: "RVFileStore"),
     // `rv undo`'s copies (workstream H3): the plan from an analysis, the
     // owner-only store, the bounded copier and the hardened git runner.
@@ -125,7 +148,7 @@ let coreLibraryTargets: [Target] = [
     // The host-process primitives under every isolation module: process
     // tables, spawn and socket helpers, the approval-ask port. Nothing here
     // imports another RVIsolation* module.
-    .target(name: "RVIsolationCore", dependencies: ["RVDomain", "RVIPC"]),
+    .target(name: "RVIsolationCore", dependencies: ["RVDomain", "RVIPC"] + linuxSystem),
     // Secrets: the store and its providers, the leases a launch gets, and
     // the loopback gateway that swaps a placeholder for the real value. It
     // knows nothing about cages, boxes or workspaces.
@@ -139,11 +162,13 @@ let coreLibraryTargets: [Target] = [
     .target(
         name: "RVEgress",
         dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVIsolationCore", "RVSecrets"]
+            + linuxSystem
     ),
     .target(
         name: "RVIsolation",
         // RVHooks: the OpenCode plugin a box of OpenCode gets (`BoxOpenCodeHome`).
-        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVHooks", "RVIsolationCore", "RVSecrets", "RVEgress"],
+        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVHooks", "RVIsolationCore", "RVSecrets", "RVEgress"]
+            + linuxSystem,
         // SwiftPM rejects mixed-language targets. The C shim is compiled
         // only into Linux `rv-isolation-exec`.
         exclude: [
@@ -198,7 +223,8 @@ let coreLibraryTargets: [Target] = [
     .target(name: "RVAnalytics", dependencies: ["RVDomain"]),
     .target(
         name: "RVMCP",
-        dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVIsolationCore", "RVPolicy", "RVSecrets", "RVEgress"],
+        dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVIsolationCore", "RVPolicy", "RVSecrets", "RVEgress"]
+            + linuxSystem,
         swiftSettings: memorySafe
     ),
     // The Laya judge worker pool (docs/architecture/judge-pool.md): wire,
@@ -251,7 +277,7 @@ let coreTestTargets: [Target] = [
     // Shared test laws (Comparable, …). No dependencies, no `import Testing`;
     // preflight test-target-isolation does not count it.
     .target(name: "RVTestLaws", path: "Tests/RVTestLaws"),
-    .testTarget(name: "RVDomainTests", dependencies: ["RVDomain", "RVTestLaws"]),
+    .testTarget(name: "RVDomainTests", dependencies: ["RVDomain", "RVTestLaws"], swiftSettings: linuxBox),
     .testTarget(name: "RVFileStoreTests", dependencies: ["RVFileStore"]),
     .testTarget(name: "RVUndoTests", dependencies: ["RVUndo"]),
     .testTarget(name: "RVIsolationTests", dependencies: isolationTestDependencies),
@@ -362,7 +388,7 @@ let serviceLibraryAndDaemon: [Target] = [
             // K2: rvd words the unlock sheet's plain line (PlainTemplate)
             // from its own raw copy of the command. Display only.
             "RVGlance",
-        ],
+        ] + linuxSystem,
         swiftSettings: testOwnerPresence + memorySafe
     ),
     .executableTarget(
@@ -501,7 +527,62 @@ let linuxCustodianTargets: [Target] = [
 let linuxCustodianProducts: [Product] = [
     .executable(name: "rv-mcp-custodian", targets: ["rv-mcp-custodian"])
 ]
+// The box VM's holder. On macOS Packages/rv-microvm compiles the same
+// sources with Containerization behind them; that package needs macOS, so
+// on Linux they build here, and Firecracker will stand behind them.
+let boxHostTargets: [Target] = [
+    .target(
+        name: "RVMicroVMCore",
+        path: "Packages/rv-microvm/Sources/RVMicroVMCore",
+        exclude: [
+            "MacVMChannel.swift", "MacVMHost.swift", "MacVMImage.swift", "MacVMProtocol.swift", "MacVMRuns.swift",
+            "MacVMSession.swift",
+        ]
+    ),
+    // Never RVIsolation too: RVMicroVMCore holds the same types under its
+    // own module.
+    .target(name: "RVBoxHost", dependencies: ["RVMicroVMCore", "CRVLinux"]),
+    // Firecracker behind the holder.
+    .target(
+        name: "RVFirecracker",
+        dependencies: ["RVBoxHost", "RVMicroVMCore", .product(name: "Crypto", package: "swift-crypto")],
+        swiftSettings: memorySafe
+    ),
+    // The same command line as the Mac's (Packages/rv-microvm).
+    .executableTarget(
+        name: "rv-microvm",
+        dependencies: [
+            "RVFirecracker", "RVBoxHost", "RVMicroVMCore",
+            .product(name: "ArgumentParser", package: "swift-argument-parser"),
+        ]
+    ),
+]
+let boxHostProducts: [Product] = [
+    .executable(name: "rv-microvm", targets: ["rv-microvm"])
+]
+// The channel is tested against the holder's sockets, the machine against the
+// guest plan's device names, and the limits through the real helper.
+let firecrackerTestDependencies: [Target.Dependency] = [
+    "RVFirecracker", "RVBoxHost", "RVMicroVMCore", "RVTestLaws", "rv-isolation-exec",
+    .product(name: "Crypto", package: "swift-crypto"),
+]
+let boxHostTestTargets: [Target] = [
+    .testTarget(name: "RVBoxHostTests", dependencies: ["RVBoxHost", "RVMicroVMCore"]),
+    .testTarget(name: "RVFirecrackerTests", dependencies: firecrackerTestDependencies),
+]
+let boxHostFuzzTargets: [Target] = Context.environment["RV_FUZZ"] == "1" ? [
+    .executableTarget(
+        name: "rv-fuzz-guest-frames", dependencies: ["RVFirecracker"], path: "Fuzz/GuestFrames",
+        exclude: ["seeds"], swiftSettings: fuzzHarness),
+    .executableTarget(
+        name: "rv-fuzz-folder-share", dependencies: ["RVFirecracker"], path: "Fuzz/FolderShare",
+        exclude: ["seeds"], swiftSettings: fuzzHarness),
+] : []
 #else
+let boxHostTargets: [Target] = []
+let boxHostProducts: [Product] = []
+let boxHostTestTargets: [Target] = []
+let boxHostFuzzTargets: [Target] = []
 let linuxCustodianTargets: [Target] = []
 let linuxCustodianProducts: [Product] = []
 #endif
@@ -512,7 +593,7 @@ let package = Package(
         .macOS(.v15),
     ],
     products: coreProducts + isolationExecProducts + terminalProbeProducts + serviceProducts + cliProducts
-        + linuxCustodianProducts + macOSMenuProducts,
+        + linuxCustodianProducts + boxHostProducts + macOSMenuProducts,
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.7.0"),
         // Fork of 0.14.0 with RV's small public bracketed-paste hook (View.onPaste).
@@ -522,9 +603,9 @@ let package = Package(
         // runtime calls unavailable on the macOS 26 release runner.
         .package(url: "https://github.com/apple/swift-collections.git", exact: "1.6.0"),
     ] + extraPackageDependencies,
-    targets: coreLibraryTargets + isolationExecTargets + terminalProbeTargets + serviceLibraryAndDaemon + cliTargets
-        + linuxCustodianTargets + coreTestTargets + serviceTestTargets + cliTestTargets + fuzzTargets
-        + macOSMenuTargets + macOSMenuTestTargets,
+    targets: linuxSystemTargets + coreLibraryTargets + isolationExecTargets + terminalProbeTargets + serviceLibraryAndDaemon + cliTargets
+        + linuxCustodianTargets + boxHostTargets + boxHostTestTargets + coreTestTargets + serviceTestTargets + cliTestTargets + fuzzTargets
+        + boxHostFuzzTargets + macOSMenuTargets + macOSMenuTestTargets,
     swiftLanguageModes: [.v6]
 )
 

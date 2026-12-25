@@ -5,101 +5,6 @@ import RVDomain
 import Synchronization
 import RVIsolationCore
 
-/// Identity of one workspace name, captured before the contained process runs.
-struct WorkspaceInodeStamp: Equatable, Sendable {
-    var device: UInt64
-    var inode: UInt64
-    var linkCount: UInt64
-    var kind: Kind
-
-    enum Kind: Equatable, Sendable {
-        case directory
-        case regular
-        case symlink
-    }
-}
-
-enum WorkspacePublishDecision: Equatable, Sendable {
-    /// The saved inode is still the one captured before launch. Write it.
-    case update
-    /// The agent created a name. Create a new inode. Never attach an existing one.
-    case create
-    /// The agent removed a name whose inode is still the captured one.
-    case remove
-    /// A name the snapshot does not own. Do not unlink it.
-    case leave
-    /// The saved name is a different inode, or a file's link count changed.
-    case reject
-}
-
-/// Whether copy-back may treat `live` as the captured inode.
-///
-/// A directory's link count is the number of names inside it. On APFS that
-/// includes files and symlinks, not only subdirectories. Publish adds and
-/// removes those names, so the count is not directory identity. A regular
-/// file or symlink whose link count changed has another name, and writing
-/// or unlinking it would touch that other name.
-func workspaceInodeAcceptableForPublish(
-    captured: WorkspaceInodeStamp,
-    live: WorkspaceInodeStamp
-) -> Bool {
-    guard captured.device == live.device,
-        captured.inode == live.inode,
-        captured.kind == live.kind
-    else {
-        return false
-    }
-    switch captured.kind {
-    case .directory:
-        return true
-    case .regular, .symlink:
-        return captured.linkCount == live.linkCount
-    }
-}
-
-/// Publishing rule for one relative path.
-///
-/// `workspaceInodeAcceptableForPublish` is the authority check. A hard link
-/// planted on the hidden original tree fails it and must not be written or
-/// unlinked.
-///
-/// Publish is resumable after a clock-stopped partial pass. A name an
-/// earlier pass already removed stays removed (`.leave` off-volume, and
-/// a saved-missing name on-volume is created fresh, touching no existing
-/// inode). A name an earlier pass already created (no snapshot stamp,
-/// saved inode present with no alias) is updated in place; `updateSaved`
-/// re-verifies that live stamp at write time. An aliased saved inode
-/// (link count above one for a file or symlink) still rejects.
-func workspacePublishDecision(
-    snapshot: WorkspaceInodeStamp?,
-    saved: WorkspaceInodeStamp?,
-    onVolume: Bool
-) -> WorkspacePublishDecision {
-    if onVolume {
-        switch (snapshot, saved) {
-        case (let captured?, let live?)
-            where workspaceInodeAcceptableForPublish(captured: captured, live: live):
-            return .update
-        case (_, nil):
-            return .create
-        case (nil, let live?)
-            where live.kind == .directory || live.linkCount == 1:
-            return .update
-        default:
-            return .reject
-        }
-    }
-    switch (snapshot, saved) {
-    case (let captured?, let live?)
-        where workspaceInodeAcceptableForPublish(captured: captured, live: live):
-        return .remove
-    case (_, nil), (nil, .some):
-        return .leave
-    default:
-        return .reject
-    }
-}
-
 /// Mutable boundary state. The supervisor calls into the boundary from
 /// multiple client-connection threads, so every field lives behind one
 /// lock. Methods snapshot what they need under short locks and never call
@@ -564,94 +469,6 @@ final class WorkspaceInodeBoundary: Sendable {
         return .success(())
     }
 
-    @discardableResult
-    private func detachVolume() -> Bool {
-        // The session reap and the death poll already consumed this clock
-        // when cancel armed it. Adopting it here does not start 7.75s over.
-        let clock = CooperativeLaunchStop.adoptCancelClock(DiskImageCancelClock())
-        if blockingWorkIsCancelled() || clock.deadline != nil {
-            return detachCancelledVolume(clock: clock)
-        }
-        // Unmount directly first: arbitration-mediated unmounts wedge when
-        // the daemon is unresponsive, and then every detach below fails
-        // "Resource busy" while the mount leaks.
-        unmountDirect(workspacePath, onlySource: disk, clock: clock)
-        if clock.deadline != nil || blockingWorkIsCancelled() {
-            return finishCancelledDetach(clock: clock)
-        }
-        for _ in 0..<8 {
-            if blockingWorkIsCancelled() {
-                return finishCancelledDetach(clock: clock)
-            }
-            let result = runTool(
-                ["/usr/bin/hdiutil", "detach", "-force", "-quiet", disk],
-                honorCancellation: false,
-                deadline: 8,
-                clock: clock
-            )
-            // A deadline means diskimagesd is wedged. Further detaches wait
-            // out the same wedge and hold the isolation shard until the job
-            // cap. A fast nonzero exit is the transient failure the retry is
-            // for. Cancellation shares `clock` with the umounts; another
-            // full sequence would spend the return bound twice. An in-flight
-            // cancel arms that same clock inside the helper, so this return
-            // does not start a second 7.75s.
-            if clock.deadline != nil || blockingWorkIsCancelled() {
-                return DiskImageCancelBudget.preemptCleanupSucceeded(
-                    status: result.status,
-                    timedOut: result.timedOut
-                )
-            }
-            if result.status == 0 {
-                return true
-            }
-            if result.timedOut {
-                return false
-            }
-            usleep(40_000)
-        }
-        return false
-    }
-
-    /// Cancelled teardown. One clock covers both umounts, the detach, and
-    /// every mutex wait. The 45-second default is not used. Force unmount
-    /// is the 0.5s slice `cancelledSequenceBudget` already counts, so a
-    /// protected holder cannot run out the other teardown's clock.
-    /// Returns whether `hdiutil detach` exited 0. A skipped detach is not
-    /// success: the caller must not unlink the image.
-    private func detachCancelledVolume(clock: DiskImageCancelClock) -> Bool {
-        if clock.deadline == nil {
-            clock.arm(spentSinceCancel: CooperativeLaunchStop.spentSinceCancel())
-        }
-        let plainCap = DiskImageCancelBudget.cancelledDetachHelpers().plainUnmount
-        unmountDirect(
-            workspacePath,
-            onlySource: disk,
-            plainDeadline: min(plainCap, clock.remaining),
-            forceDeadline: DiskImageCancelBudget.cancelledForceSlice(remaining: clock.remaining),
-            clock: clock
-        )
-        return finishCancelledDetach(clock: clock)
-    }
-
-    private func finishCancelledDetach(clock: DiskImageCancelClock) -> Bool {
-        if clock.deadline == nil {
-            clock.arm(spentSinceCancel: CooperativeLaunchStop.spentSinceCancel())
-        }
-        let detachLeft = min(DiskImageCancelBudget.detachCap, clock.remaining)
-        guard detachLeft > 0 else { return false }
-        let result = runTool(
-            ["/usr/bin/hdiutil", "detach", "-force", "-quiet", disk],
-            honorCancellation: false,
-            deadline: detachLeft,
-            clock: clock
-        )
-        return DiskImageCancelBudget.preemptCleanupSucceeded(
-            status: result.status,
-            timedOut: result.timedOut
-        )
-    }
-
     /// A clock-stopped saved-tree mutation can still land from its parked
     /// worker after this tree is renamed onto the workspace. Nil fences
     /// that rename; Recovery reattaches with a fresh boundary and resumes.
@@ -974,7 +791,7 @@ final class WorkspaceInodeBoundary: Sendable {
         return (savedMutation(fchmodWithinCopyClock(dest.raw, mode)), undo)
     }
 
-    /// Rename a finished stage onto its name. `RENAME_EXCL` never replaces
+    /// Rename a finished stage onto its name. `renameToNewName` never replaces
     /// an inode that appeared at that name.
     private func installStagedFile(_ relative: String) -> StepResult {
         guard let parent = savedParent(relative) else { return (false, []) }
@@ -984,9 +801,7 @@ final class WorkspaceInodeBoundary: Sendable {
         }
         let name = parent.name
         let renamed = renameatWithinCopyClock(parent.fd) { fd in
-            stage.withCString { from in
-                name.withCString { to in renameatx_np(fd, from, fd, to, UInt32(RENAME_EXCL)) }
-            }
+            renameToNewName(stage, in: fd, to: name, under: fd)
         }
         guard savedMutation(renamed) else { return (false, []) }
         return (true, [.removeCreated(relative, stamp)])
@@ -1010,11 +825,7 @@ final class WorkspaceInodeBoundary: Sendable {
         let destination = (rollbackPath as NSString).appendingPathComponent(retired)
         let name = parent.name
         let renamed = renameatWithinCopyClock(parent.fd) { fd in
-            name.withCString { from in
-                destination.withCString { to in
-                    renameatx_np(fd, from, AT_FDCWD, to, UInt32(RENAME_EXCL))
-                }
-            }
+            renameToNewName(name, in: fd, to: destination)
         }
         guard savedMutation(renamed) else { return (false, []) }
         return (true, [.unretire(relative, retired: retired)])
@@ -1183,11 +994,7 @@ final class WorkspaceInodeBoundary: Sendable {
             let source = (rollbackPath as NSString).appendingPathComponent(retired)
             let name = parent.name
             let renamed = renameatWithinCopyClock(parent.fd) { fd in
-                source.withCString { from in
-                    name.withCString { to in
-                        renameatx_np(AT_FDCWD, from, fd, to, UInt32(RENAME_EXCL))
-                    }
-                }
+                renameToNewName(source, to: name, under: fd)
             }
             return savedMutation(renamed)
         }
@@ -1462,54 +1269,4 @@ final class WorkspaceInodeBoundary: Sendable {
         }
     }
 }
-
-/// Device and inode of one stamp, the identity case handling compares.
-struct WorkspaceInodeKey: Hashable, Sendable {
-    var device: UInt64
-    var inode: UInt64
-
-    init(_ stamp: WorkspaceInodeStamp) {
-        device = stamp.device
-        inode = stamp.inode
-    }
-}
-
-/// Snapshot name for every inode exactly one name owns. An inode two names
-/// share is left out, so it can never be taken for a case-only rename.
-func workspaceUniqueInodeOwners(_ stamps: [String: WorkspaceInodeStamp]) -> [WorkspaceInodeKey: String] {
-    var owners: [WorkspaceInodeKey: String] = [:]
-    var shared = Set<WorkspaceInodeKey>()
-    for (relative, stamp) in stamps {
-        let key = WorkspaceInodeKey(stamp)
-        if owners.updateValue(relative, forKey: key) != nil { shared.insert(key) }
-    }
-    for key in shared { owners[key] = nil }
-    return owners
-}
-
-/// Move the stamp at `origin`, and every stamp under it when it is a
-/// directory, to the spelling `relative`. `owners` follows the move.
-func workspaceRespellStamps(
-    from origin: String,
-    to relative: String,
-    stamps: inout [String: WorkspaceInodeStamp],
-    owners: inout [WorkspaceInodeKey: String]
-) {
-    var moves: [(old: String, new: String)] = [(origin, relative)]
-    if stamps[origin]?.kind == .directory {
-        let originParts = origin.split(separator: "/")
-        for key in stamps.keys {
-            let parts = key.split(separator: "/")
-            guard parts.count > originParts.count, parts.starts(with: originParts) else { continue }
-            moves.append((key, relative + "/" + parts.dropFirst(originParts.count).joined(separator: "/")))
-        }
-    }
-    for move in moves {
-        guard let stamp = stamps.removeValue(forKey: move.old) else { continue }
-        stamps[move.new] = stamp
-        let key = WorkspaceInodeKey(stamp)
-        if owners[key] == move.old { owners[key] = move.new }
-    }
-}
-
 #endif

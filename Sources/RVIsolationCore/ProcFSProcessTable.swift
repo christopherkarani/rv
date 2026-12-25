@@ -227,6 +227,15 @@ package final class ProcFSProcessTable: ProcessTable {
         return mine
     }
 
+    /// Whether `pid` runs as this user alone: its real, effective and saved
+    /// users are all this one. False when that could not be read.
+    package func isOwnUser(_ pid: pid_t) -> Bool {
+        guard case .found = lookup(pid), case .value(let bytes) = file("\(root)/\(pid)/status"),
+            let uids = ProcFSParse.uids(status: bytes)
+        else { return false }
+        return uids.prefix(3).allSatisfy { $0 == uid }
+    }
+
     package func holdsSocket(_ pid: pid_t, _ peer: GatewayPeer) -> Bool? {
         guard let inode = socketInode(peer) else { return nil }
         let (lookup, mainThreadExited) = state(pid)
