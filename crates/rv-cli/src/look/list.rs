@@ -155,12 +155,12 @@ impl List {
         if self.rows.len() > room {
             foot = format!("{foot}   {}", grey(&format!("{} of {}", self.at + 1, self.rows.len())));
         }
-        below.push(foot);
+        below.push(finish(&foot, on(), width));
         let lines = self.lines(Some(self.at), &below, room, width, on());
         self.write(&lines);
     }
 
-    /// Each line as it goes to the terminal.
+    /// Each line as it goes to the terminal. `below` is finished already.
     fn lines(
         &self,
         at: Option<usize>,
@@ -184,11 +184,12 @@ impl List {
             let text = finish(&row.text, on, columns).replace(SPINNER, turns);
             lines.push(if at == Some(number) { picked(&text, on, columns) } else { text });
         }
-        lines.extend(below.iter().map(|line| finish(line, on, columns)));
+        lines.extend(below.iter().cloned());
         if !self.header.is_empty() {
             lines.splice(0..0, [finish(&self.header, on, columns), String::new()]);
         }
-        lines.iter().map(|line| truncate_str(line, columns, "…").into_owned()).collect()
+        let width = columns + paint::margin(on).len();
+        lines.iter().map(|line| truncate_str(line, width, "…").into_owned()).collect()
     }
 
     fn write(&mut self, lines: &[String]) {
@@ -288,7 +289,7 @@ pub(crate) fn success(text: &str, note: &str) {
             let mark = if step < 2 { grey("✓") } else { super::green("✓") };
             let words =
                 format!("{}{}{}", super::bold(&before), super::green(&lit), super::bold(&after));
-            write(&format!("\r\x1b[K{}", line(&mark, &words)));
+            write(&format!("\r\x1b[K{}{}", paint::MARGIN, line(&mark, &words)));
             std::thread::sleep(BETWEEN_FRAMES / 2);
         }
         write("\r\x1b[K");
@@ -310,28 +311,28 @@ mod tests {
         let row = |n: usize| Row::new(beside(&format!("  row {n}"), "now"));
         let mut list = List::new((0..9).map(row).collect(), "↑↓ move   esc");
         list.rows[0].top = "Here".to_owned();
-        let below = [String::new(), format!("  {}", grey(&list.foot))];
+        let below = [String::new(), finish(&format!("  {}", grey(&list.foot)), Surface::Plain, 20)];
         let lines = list.lines(Some(1), &below, 3, 20, Surface::Plain);
         assert_eq!(
             lines,
             [
-                "  Here",
-                "  row 0          now",
-                "> row 1          now",
-                "  row 2          now",
+                "   Here",
+                "   row 0          now",
+                " > row 1          now",
+                "   row 2          now",
                 "",
-                "  ↑↓ move   esc"
+                "   ↑↓ move   esc"
             ]
         );
         list.rows[2].top = "There".to_owned();
         list.rows[2].is_apart = true;
         let lines = list.lines(Some(1), &below, 3, 20, Surface::Plain);
-        assert_eq!(lines[2..6], ["> row 1          now", "", "  There", "  row 2          now"]);
+        assert_eq!(lines[2..6], [" > row 1          now", "", "   There", "   row 2          now"]);
         list.first = 6;
         let lines = list.lines(None, &[], usize::MAX, 20, Surface::Plain);
         assert_eq!(lines.len(), 12);
         list.head(&Header::new("mcp", "2 on"));
         let lines = list.lines(Some(1), &below, 3, 20, Surface::Plain);
-        assert_eq!(lines[..3], ["◆ rv mcp        2 on", "", "  row 6          now"]);
+        assert_eq!(lines[..3], [" ◆ rv mcp        2 on", "", "   row 6          now"]);
     }
 }

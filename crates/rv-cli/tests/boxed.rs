@@ -542,6 +542,7 @@ fn why_nothing_started_is_said_to_the_end() {
     let (said, status) = in_a_terminal(&world, 50);
     assert_eq!(status, Some(1));
     let said = console::strip_ansi_codes(&said).replace('\r', "");
-    let why = "missing.\n            Install rv again; it comes with it.\n";
+    // Behind the margin, as far in as the text after the label.
+    let why = "missing.\n             Install rv again; it comes with it.\n";
     assert!(said.contains(why), "{said}");
 }

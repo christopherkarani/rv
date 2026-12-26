@@ -29,6 +29,18 @@ pub(super) const fn is_sign(c: char) -> bool {
 /// A screen is this wide, or as wide as a narrower window.
 const WIDTH: usize = 80;
 
+/// On a terminal every line of rv starts one column in, away from the edge
+/// of the window. A pipe gets no margin.
+pub(super) const MARGIN: &str = " ";
+
+/// The margin as this reader gets it.
+pub(super) const fn margin(on: Surface) -> &'static str {
+    match on {
+        Surface::Pipe => "",
+        Surface::Colour | Surface::Plain => MARGIN,
+    }
+}
+
 /// A colour, by what it says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tone {
@@ -268,9 +280,11 @@ pub(super) fn surface<S: anstream::stream::RawStream>(stream: &S) -> Surface {
     }
 }
 
-/// How many columns a screen has in this window.
+/// How many columns a screen has for its text in this window: the margin is
+/// not in them.
 pub(super) fn columns(term: &Term) -> usize {
-    term.size_checked().map_or(WIDTH, |(_, width)| usize::from(width)).clamp(24, WIDTH)
+    let width = term.size_checked().map_or(WIDTH, |(_, width)| usize::from(width));
+    width.clamp(24, WIDTH) - MARGIN.len()
 }
 
 /// The same line, or more than one in a window that is too narrow for it: a
@@ -282,7 +296,7 @@ pub(super) fn finish_all(line: &str, on: Surface, term: &Term) -> Vec<String> {
 
 /// The same where nothing may be wider than a screen.
 pub(super) fn finish_within(line: &str, on: Surface, columns: usize) -> Vec<String> {
-    fold(line, on, columns, columns)
+    fold(line, on, columns, columns + margin(on).len())
 }
 
 fn fold(line: &str, on: Surface, columns: usize, width: usize) -> Vec<String> {
@@ -300,7 +314,7 @@ fn fold(line: &str, on: Surface, columns: usize, width: usize) -> Vec<String> {
         _ => format!("{before}▌ "),
     });
     let under = match line.split_once(TEXT) {
-        Some((label, _)) => measure_text_width(label),
+        Some((label, _)) => margin(on).len() + measure_text_width(label),
         None if first.starts_with(|c| "✓✕↶◐●○▌>?".contains(c)) => indent + 2,
         None => indent,
     };
@@ -346,8 +360,14 @@ fn broken(line: &str, under: usize, width: usize) -> Option<(String, String)> {
     Some((format!("{}{end}", line.trim_end()), format!("{style}{}", more.trim_start())))
 }
 
-/// The line as its reader gets it.
+/// The line as its reader gets it: its text in so many columns, behind the
+/// margin.
 pub(super) fn finish(line: &str, on: Surface, columns: usize) -> String {
+    let done = finished(line, on, columns);
+    if done.is_empty() { done } else { format!("{}{done}", margin(on)) }
+}
+
+fn finished(line: &str, on: Surface, columns: usize) -> String {
     // A pill's ends are as wide as what they become.
     let line = line.replace(TEXT, "");
     let line = match on {
@@ -402,16 +422,19 @@ fn at_right(left: &str, right: &str, columns: usize) -> String {
 }
 
 /// The row under the cursor: a ground of its own, or a `>` without colours.
+/// The ground starts behind the margin.
 pub(super) fn picked(line: &str, on: Surface, columns: usize) -> String {
+    let ahead = margin(on);
+    let line = line.strip_prefix(ahead).unwrap_or(line);
     if on != Surface::Colour {
-        return format!(">{}", line.strip_prefix(' ').unwrap_or(line));
+        return format!("{ahead}>{}", line.strip_prefix(' ').unwrap_or(line));
     }
     let style = Palette::now().picked();
     let line = truncate_str(line, columns, "…");
     let rest = columns.saturating_sub(measure_text_width(&line));
     // Every colour in the row ends with a reset, which ends the ground too.
     let line = line.replace("\u{1b}[0m", &format!("\u{1b}[0m{style}"));
-    format!("{style}{line}{:rest$}{style:#}", "")
+    format!("{ahead}{style}{line}{:rest$}{style:#}", "")
 }
 
 #[cfg(test)]
@@ -424,53 +447,56 @@ mod tests {
         let line = beside(&format!("{head}  {}", pill(Tone::Red, "STOPPED")), &grey("4m ago"));
         assert_eq!(finish(&line, Surface::Pipe, 80), "rv why  STOPPED  4m ago");
         let plain = finish(&line, Surface::Plain, 40);
-        assert_eq!(plain, "◆ rv why  [ STOPPED ]             4m ago");
+        assert_eq!(plain, " ◆ rv why  [ STOPPED ]             4m ago");
         let colour = finish(&line, Surface::Colour, 40);
-        assert_eq!(strip_ansi_codes(&colour), "◆ rv why   STOPPED                4m ago");
+        assert_eq!(strip_ansi_codes(&colour), " ◆ rv why   STOPPED                4m ago");
         assert!(colour.contains("\u{1b}["), "{colour:?}");
-        assert_eq!(finish(&line, Surface::Plain, 28), "◆ rv why  [ STOPPED ]  4m a…");
+        assert_eq!(finish(&line, Surface::Plain, 28), " ◆ rv why  [ STOPPED ]  4m a…");
         let bar = format!("  {} git push", paint(Tone::Red, "▌"));
         assert_eq!(finish(&bar, Surface::Pipe, 80), "    git push");
-        assert_eq!(finish(&bar, Surface::Plain, 80), "  ▌ git push");
+        assert_eq!(finish(&bar, Surface::Plain, 80), "   ▌ git push");
     }
 
     #[test]
     fn a_long_line_goes_on_below_its_text() {
         let label = format!("  {}{TEXT}", grey("Safer     "));
         let line = format!("{label}{} and then some more", blue("git stash push"));
-        let shown = |on, width| fold(&line, on, width, width);
+        // The text has a column less than the window: the margin is in front.
+        let shown = |on, width| fold(&line, on, width - 1, width);
         assert_eq!(shown(Surface::Pipe, 30).len(), 1);
         assert_eq!(shown(Surface::Plain, 80).len(), 1);
         assert_eq!(
-            shown(Surface::Plain, 30),
-            ["  Safer     git stash push and", "            then some more"]
+            shown(Surface::Plain, 31),
+            ["   Safer     git stash push and", "             then some more"]
         );
         // A colour that goes on below ends with the line and starts again.
         let line = format!("{label}{}", blue("one two three four five six"));
-        let lines = fold(&line, Surface::Colour, 28, 28);
+        let lines = fold(&line, Surface::Colour, 28, 29);
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines.iter().all(|line| line.ends_with("\u{1b}[0m")), "{lines:?}");
-        assert!(strip_ansi_codes(&lines[1]) == "            four five six", "{lines:?}");
+        assert!(strip_ansi_codes(&lines[1]) == "             four five six", "{lines:?}");
         let bar = format!("  {} one two three four", paint(Tone::Red, "▌"));
-        assert_eq!(fold(&bar, Surface::Plain, 24, 18), ["  ▌ one two three", "  ▌ four"]);
+        assert_eq!(fold(&bar, Surface::Plain, 23, 18), ["   ▌ one two three", "   ▌ four"]);
         // Nothing to break at.
         let word = "a-single-word-that-is-too-long";
-        assert_eq!(fold(word, Surface::Plain, 24, 24), [word]);
+        assert_eq!(fold(word, Surface::Plain, 23, 24), [format!(" {word}")]);
     }
 
     #[test]
     fn the_left_side_gives_way() {
         let line = beside("a very long command that goes on and on", "kept");
-        assert_eq!(finish(&line, Surface::Plain, 30), "a very long command tha…  kept");
-        assert_eq!(finish(&line, Surface::Plain, 16), "a very long com…");
+        assert_eq!(finish(&line, Surface::Plain, 30), " a very long command tha…  kept");
+        assert_eq!(finish(&line, Surface::Plain, 16), " a very long com…");
         assert!(finish(&line, Surface::Pipe, 30).ends_with("on and on  kept"));
     }
 
     #[test]
     fn the_picked_row_is_told_without_colour_too() {
-        assert_eq!(picked("  one", Surface::Plain, 20), "> one");
-        let row = picked(&format!("  {}", grey("one")), Surface::Colour, 20);
-        assert_eq!(measure_text_width(&row), 20);
+        assert_eq!(picked("   one", Surface::Plain, 20), " > one");
+        let row = picked(&format!("   {}", grey("one")), Surface::Colour, 20);
+        // The ground starts behind the margin.
+        assert!(row.starts_with(' '), "{row:?}");
+        assert_eq!(measure_text_width(&row), 21);
         // The ground goes on after the grey ends.
         assert_eq!(row.matches("48;").count() + row.matches("\u{1b}[7m").count(), 2, "{row:?}");
     }

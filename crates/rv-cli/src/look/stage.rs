@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use console::{Term, truncate_str};
 
-use super::paint::{Surface, TEXT, beside, columns, finish_within, surface};
+use super::paint::{Surface, TEXT, beside, columns, finish_within, margin, surface};
 use super::{LABEL, Mark, blue, bold, grey, pad};
 
 const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -373,7 +373,7 @@ impl State {
         let (lines, live) = (all(lines), all(&live));
         for line in lines.iter().chain(&live) {
             text.push_str(&if self.is_live {
-                truncate_str(line, columns, "…")
+                truncate_str(line, columns + margin(on).len(), "…")
             } else {
                 line.into()
             });

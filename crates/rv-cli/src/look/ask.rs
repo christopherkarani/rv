@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use console::{Term, measure_text_width};
 
-use super::paint::{Surface, columns, finish, surface};
+use super::paint::{MARGIN, Surface, columns, finish, surface};
 use super::tty::{Key, Keys};
 use super::{blue, bold, grey};
 
@@ -51,7 +51,8 @@ impl<'a> Question<'a> {
         keys.mark_pastes();
         let mut at = self.usual;
         let mut ask = format!("{} {}  ", blue("?"), self.ask);
-        if measure_text_width(&ask) + measure_text_width(&self.choice(at)) >= width() {
+        let room = width().saturating_sub(MARGIN.len());
+        if measure_text_width(&ask) + measure_text_width(&self.choice(at)) >= room {
             // The answers get a line of their own, so that they can be seen.
             super::say(ask.trim_end());
             ask = "  ".to_owned();
