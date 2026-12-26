@@ -52,7 +52,7 @@ pub(crate) fn start(mut words: impl Iterator<Item = OsString>) -> ExitCode {
     let started = Timestamp::now();
     let ended = prepare(host, &agent, &talk).and_then(|(paths, word)| {
         if let Some(word) = word {
-            println!("{}", look::bar_line(Tone::Amber, &word));
+            look::say(&look::bar_line(Tone::Amber, &word));
         }
         let mut program = Command::new(program(&paths, &agent));
         program.args(&words);
