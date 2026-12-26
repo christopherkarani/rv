@@ -23,8 +23,10 @@ pub(super) struct InFile {
     pub(super) name: String,
     /// The last line it stands on.
     pub(super) line: usize,
-    /// Every line that sets it.
+    /// Every line that sets it to this value.
     lines: Vec<usize>,
+    /// Lines before it that set another one, which rv does not keep.
+    older: Vec<usize>,
     value: Value,
     /// Where it goes, when rv can tell.
     service: Option<&'static Service>,
@@ -136,14 +138,20 @@ fn contents(path: &Path, text: String) -> Contents {
             name: name.to_owned(),
             line: at + 1,
             lines: vec![at + 1],
+            older: Vec::new(),
             value: Value::new(value.to_owned()),
             service,
         };
         match keys.iter_mut().find(|other| other.name == name) {
             // The last one counts.
             Some(other) => {
-                let lines = other.lines.iter().copied().chain([at + 1]).collect();
-                *other = InFile { lines, ..one };
+                let mut older = std::mem::take(&mut other.older);
+                let mut lines = std::mem::take(&mut other.lines);
+                if other.value.expose() != one.value.expose() {
+                    older.append(&mut lines);
+                }
+                lines.push(at + 1);
+                *other = InFile { lines, older, ..one };
             }
             None => keys.push(one),
         }
@@ -307,6 +315,17 @@ pub(super) fn add(desk: &Desk<'_>, file: &Path, first: Option<&str>) -> Result<(
         desk.next(&format!("Start an agent with {them}"), "rv claude");
         return Ok(());
     }
+    // The file may have the only copy.
+    store.again()?;
+    for (key, value) in &new {
+        let mine = Named::read(desk, &key.name)?.mine;
+        if !mine.is_some_and(|kept| is_value(&*store, &kept, value)) {
+            return Err(Error::NotHere(format!(
+                "rv could not read {} back {there}, so it left {name} as it is.",
+                key.name
+            )));
+        }
+    }
     take_out(&path, &text, &picked)?;
     let loans: Vec<Loan> =
         new.into_iter().filter_map(|(key, value)| Loan::new(key, value).ok()).collect();
@@ -330,6 +349,16 @@ pub(super) fn add(desk: &Desk<'_>, file: &Path, first: Option<&str>) -> Result<(
         look::say(&format!("  {} {}", red("−"), grey(&format!("{}=••••••••{end}", one.name))));
     }
     look::say(&format!("  {} {}", green("+"), grey(&note(&picked))));
+    for one in picked.iter().filter(|one| !one.older.is_empty()) {
+        let line = one.older.iter().max().copied().unwrap_or_default();
+        look::blank();
+        look::point(&format!(
+            "{} {name} has another {} on line {}. rv left it there.",
+            Mark::Partly,
+            one.name,
+            line_now(line, &picked)
+        ));
+    }
     if let Some((file, key, _)) = left.iter().find(|(file, ..)| *file != name) {
         look::blank();
         look::point(&format!("{} {file} has {key} too.", Mark::Partly));
@@ -376,6 +405,12 @@ fn keep(desk: &Desk<'_>, store: &dyn store::Store, key: &Key, value: &Value) -> 
 fn note(picked: &[&InFile]) -> String {
     let names: Vec<String> = picked.iter().map(|one| one.name.clone()).collect();
     format!("# {} {} in rv", names.join(", "), if names.len() == 1 { "is" } else { "are" })
+}
+
+/// Where a line stands when the picked ones are out and the note is in.
+fn line_now(line: usize, picked: &[&InFile]) -> usize {
+    let gone = || picked.iter().flat_map(|one| one.lines.iter()).filter(|at| **at < line);
+    line - gone().count() + usize::from(gone().next().is_some())
 }
 
 /// Writes the file without these lines. A note stands where the first was.
@@ -453,11 +488,11 @@ mod tests {
     }
 
     #[test]
-    fn a_name_that_is_set_twice_leaves_both_lines() {
+    fn a_name_that_is_set_twice_leaves_with_each_line_of_the_kept_value() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join(".env");
         let (old, new) = ("51H8abcdefGHIJKLmnop", "61H8abcdefGHIJKLmnop");
-        let text = format!("A=1\nA_KEY={old}\nB=2\nA_KEY={new}\nC=3");
+        let text = format!("A=1\nA_KEY={new}\nB=2\nA_KEY={new}\nC=3");
         std::fs::write(&path, &text).unwrap();
         let all = contents(&path, text.clone());
         assert_eq!((all.keys.len(), all.keys[0].value.expose()), (1, new));
@@ -465,6 +500,17 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "A=1\n# A_KEY is in rv\nB=2\nC=3");
         // Somebody wrote to it meanwhile.
         assert!(take_out(&path, &text, &[&all.keys[0]]).is_err());
+
+        // rv does not keep the first of two others, so that one stays.
+        let text = format!("A=1\nA_KEY={new}\nA_KEY={old}\nB=2\nA_KEY={old}\n");
+        std::fs::write(&path, &text).unwrap();
+        let all = contents(&path, text.clone());
+        let one = &all.keys[0];
+        assert_eq!((one.value.expose(), &*one.lines, &*one.older), (old, &[3, 5][..], &[2][..]));
+        take_out(&path, &text, &[one]).unwrap();
+        let left = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(left, format!("A=1\nA_KEY={new}\n# A_KEY is in rv\nB=2\n"));
+        assert_eq!(line_now(2, &[one]), 2);
     }
 
     #[test]
