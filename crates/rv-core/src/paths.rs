@@ -121,6 +121,12 @@ impl Paths {
         self.root.join("analytics")
     }
 
+    /// What `rv term` remembers from one look to the next.
+    #[must_use]
+    pub fn term(&self) -> PathBuf {
+        self.root.join("term.json")
+    }
+
     /// The boxes' image, the agents' homes and the copies of projects.
     #[must_use]
     pub fn boxes(&self) -> PathBuf {

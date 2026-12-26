@@ -75,6 +75,7 @@ fn end_alone(paths: &Paths, run: Run) -> Option<(String, Away)> {
     let id = run.id.clone();
     let landed = bring_home(paths, &run, &record);
     if landed.is_ok() {
+        end::log_end(paths, &run.id, &record);
         let _ = run.done();
     }
     let (host, project) = (record.host, record.copy.project);
@@ -87,7 +88,7 @@ fn bring_home(paths: &Paths, run: &Run, record: &Record) -> Result<Landed> {
     let _turn = run::turn(paths, "landing")?;
     let work = Homecoming::look(&record.copy)?;
     end::log_stops(paths, run, record);
-    end::land(paths, record, work)
+    end::land(paths, &run.id, record, work)
 }
 
 /// What crashes left behind, brought in order at the next start.

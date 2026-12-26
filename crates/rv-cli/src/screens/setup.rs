@@ -122,6 +122,11 @@ pub(super) fn show(installed: bool, paths: &Paths) -> Result<ExitCode> {
         if let Some((what, then)) = doctor::too_old(Host::Claude, paths) {
             look::detail(&format!("{what}. {then}."));
         }
+        // rv's new hooks for the log. The guard has its yes already.
+        let is_guarded = matches!(wiring::check(Host::Codex, paths), Ok(Wired::Yes));
+        if is_guarded && matches!(wiring::hears(Host::Codex, paths), Ok(Wired::Waiting(_))) {
+            look::detail("Codex has new hooks of rv. Open it, type /hooks and say yes to them.");
+        }
     }
     if failed {
         look::next("See what is wrong", "rv doctor");
@@ -350,7 +355,9 @@ fn take_off(paths: &Paths, vault: &rv_mcp::Vault) -> Result<ExitCode> {
     look::blank();
     let this = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
     look::result(Mark::Done, &format!("rv is off {this}"), "");
-    look::detail("Restart the agents that are open now, or they will miss rv.");
+    look::detail(
+        "Restart the agents that are open now. Until then rv's old hook can stop all their commands.",
+    );
     Ok(ExitCode::SUCCESS)
 }
 

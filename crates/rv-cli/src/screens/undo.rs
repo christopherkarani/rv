@@ -1,15 +1,18 @@
 //! `rv undo`.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use rv_core::{Paths, Result};
 use rv_log::{Entry, Event, Log, NotKept};
-use rv_undo::{Copy, Keeper, KeptFile, KeptReference, Kind, PutBack};
+use rv_undo::{Changed, Copy, Keeper, KeptFile, KeptReference, Kind, PutBack, Since};
+use serde_json::json;
 
-use super::log;
+use super::{boxed, log};
 use crate::hook::project;
 use crate::look::{
     self, Key, List, Mark, Row, Stage, Tone, agent, ago, beside, count, green, grey, pad, plain,
@@ -28,15 +31,22 @@ const IN_CASE: &str = "The command did not say what it deletes, so rv kept the p
 /// How long the spinner shows at least.
 const LEAST: Duration = Duration::from_millis(450);
 
-/// How long `rv undo` alone also undoes an undo.
-const JUST_MADE: SignedDuration = SignedDuration::from_mins(10);
-
 /// Puts one copy back. Without an id a person picks one from a list that
 /// opens on the newest. For anybody else it is that of the newest command
-/// from this folder; typed again, that of the one before. When there is none
-/// left, an undo that just replaced something is undone.
-pub(super) fn show(id: Option<&str>, list: bool, paths: &Paths) -> Result<ExitCode> {
+/// from this folder. Typed again, it only says what is next: an agent that
+/// tries twice would change files that nobody asked about.
+pub(super) fn show(id: Option<&str>, list: bool, json: bool, paths: &Paths) -> Result<ExitCode> {
     let keeper = Keeper::at(paths.undo()).with_home(paths.home());
+    if json {
+        let copies = match id {
+            Some(id) => vec![by_now(&keeper, keeper.find(id)?)],
+            None => copies(&keeper)?,
+        };
+        for copy in copies.iter().filter(|copy| id.is_some() || copy.brings_back()) {
+            look::data(&log::escaped(&as_json(copy, &keeper, paths)));
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Some(id) = id {
         let copy = keeper.find(id)?;
         if !list {
@@ -50,13 +60,55 @@ pub(super) fn show(id: Option<&str>, list: bool, paths: &Paths) -> Result<ExitCo
     if list || person::is_here() {
         return choose(&keeper, &copies, list, paths);
     }
-    match waiting_here(&copies).next().or_else(|| last_undo(&copies)) {
-        Some(copy) => match Lost::newest(&copies, false, paths) {
-            Some(lost) => Ok(lost.is_newer_than(copy, paths)),
-            None => put_back(&keeper, copy, paths),
-        },
-        None => nothing_here(&copies, false, paths),
+    let Some(copy) = waiting_here(&copies).next() else {
+        return nothing_here(&copies, false, paths);
+    };
+    if let Some(lost) = Lost::newest(&copies, false, paths) {
+        return Ok(lost.is_newer_than(copy, paths));
     }
+    if was_undone_since(copy, &copies) {
+        return Ok(next_would_be(&keeper, copy, paths));
+    }
+    put_back(&keeper, copy, paths)
+}
+
+/// Whether the last thing that happened here is an undo, and not a command.
+fn was_undone_since(copy: &Copy, copies: &[Copy]) -> bool {
+    let mut here = copies.iter().filter(|other| is_from_here(other));
+    here.any(|other| other.put_back.is_some_and(|at| at > copy.at))
+}
+
+/// Nothing changes. What an undo of the next one would do, and its id.
+fn next_would_be(keeper: &Keeper, copy: &Copy, paths: &Paths) -> ExitCode {
+    look::result(Mark::Off, "Nothing was undone this time", "");
+    let ran = ago(copy.at, Timestamp::now());
+    let next = format!("The last undo is done already. Next would be: {}, {ran}", title(copy));
+    look::detail(&next);
+    view(copy, &keeper.changed_since(copy), false, paths).iter().for_each(|line| look::say(line));
+    look::next("Undo that too", &format!("rv undo {}", short_id(&copy.id)));
+    ExitCode::FAILURE
+}
+
+/// One copy for a script. Nothing changes.
+fn as_json(copy: &Copy, keeper: &Keeper, paths: &Paths) -> serde_json::Value {
+    let path = |path: &Path| path.display().to_string();
+    let changed = || keeper.changed_since(copy).later.iter().map(|one| path(&one.path)).collect();
+    // What was put back already has nothing left to warn about.
+    let changed: Vec<String> = if copy.put_back.is_some() { Vec::new() } else { changed() };
+    json!({
+        "id": copy.id,
+        "at": copy.at,
+        "host": copy.host,
+        "command": copy.command,
+        "project": copy.project.as_deref().map(path),
+        "holds": holds(copy, paths.home()),
+        "files": files(copy),
+        "new_files": copy.new_files(),
+        "changed_since": changed,
+        "missing": copy.missing,
+        "undoes": copy.undoes,
+        "put_back": copy.put_back,
+    })
 }
 
 /// Every copy, newest first, with what it would bring back by now.
@@ -149,18 +201,6 @@ pub(super) fn is_waiting(copy: &Copy) -> bool {
     copy.put_back.is_none() && copy.brings_back()
 }
 
-/// The undo that was just made here, when undoing it only brings something
-/// back. One that would delete or write over what just came back needs its id:
-/// whoever types `rv undo` twice wants no damage again.
-fn last_undo(copies: &[Copy]) -> Option<&Copy> {
-    let last = copies.first().filter(|copy| copy.undoes.is_some() && copy.put_back.is_none())?;
-    let is_new =
-        |file: &KeptFile| file.kind != Kind::Nothing && file.was_at.symlink_metadata().is_err();
-    let only_brings = last.brings_back() && last.git.is_empty() && last.files.iter().all(is_new);
-    let is_fresh = Timestamp::now().duration_since(last.at) < JUST_MADE;
-    (only_brings && is_fresh && is_from_here(last)).then_some(last)
-}
-
 /// The folder this runs in. It may be what was deleted; the shell still knows
 /// its name.
 fn here() -> Option<PathBuf> {
@@ -176,6 +216,11 @@ fn is_from(project: Option<&Path>, here: Option<&Path>) -> bool {
         (Some(here), Some(project)) => here.starts_with(project) || project.starts_with(here),
         _ => false,
     }
+}
+
+/// The newest thing, when it is an undo that still stands.
+fn last_undo<'a>(mut copies: impl Iterator<Item = &'a Copy>) -> Option<&'a Copy> {
+    copies.next().filter(|copy| copy.undoes.is_some() && copy.put_back.is_none())
 }
 
 fn nothing_here(copies: &[Copy], all: bool, paths: &Paths) -> Result<ExitCode> {
@@ -197,15 +242,15 @@ fn nothing_here(copies: &[Copy], all: bool, paths: &Paths) -> Result<ExitCode> {
         ));
         copy.missing.iter().for_each(|sentence| look::point(&plain(sentence)));
         look::next("Why", &format!("rv why {}", short_id(&copy.id)));
+    } else if let Some(last) = last_undo(copies.iter().filter(|copy| all || is_from_here(copy))) {
+        look::detail("Every command that rv kept a copy for is undone.");
+        look::next("Undo the last undo", &format!("rv undo {}", short_id(&last.id)));
     } else if let Some(other) = waiting(copies).next() {
         let from = other.project.as_deref().map(|p| look::place(p, paths.home()));
         let from = from.map(|from| format!(" from {from}")).unwrap_or_default();
         let ran = ago(other.at, Timestamp::now());
         look::detail(&format!("The newest copy is{from}: {}, {ran}", title(other)));
         look::next("Put that back", &format!("rv undo {}", short_id(&other.id)));
-    } else if let Some(last) = copies.first().filter(|c| c.undoes.is_some()) {
-        look::detail("Every command that rv kept a copy for is undone.");
-        look::next("Undo the last undo", &format!("rv undo {}", short_id(&last.id)));
     } else {
         look::detail("rv keeps a copy when a command of an agent deletes or overwrites something.");
         look::next("See what agents did", "rv log");
@@ -250,7 +295,14 @@ fn choose(keeper: &Keeper, copies: &[Copy], all: bool, paths: &Paths) -> Result<
     }
     let rows = offered.iter().map(|copy| Row::new(row(copy, false))).collect();
     let mut list = List::new(rows, "↑↓ move   ⏎ put it back   esc");
-    let view = |at: usize| offered.get(at).map(|copy| view(copy, all, paths)).unwrap_or_default();
+    // Looking at the disk for each moment once is enough: the arrows are quick.
+    let seen: RefCell<HashMap<usize, Vec<String>>> = RefCell::default();
+    let view = |at: usize| {
+        let Some(copy) = offered.get(at) else { return Vec::new() };
+        let mut seen = seen.borrow_mut();
+        let lines = || view(copy, &keeper.changed_since(copy), all, paths);
+        seen.entry(at).or_insert_with(lines).clone()
+    };
     match list.wait(&[Key::Enter], &view) {
         (at, Key::Enter) => {
             list.clear();
@@ -284,7 +336,7 @@ const WHAT: usize = 34;
 /// `  ↶ 4m ago     Claude       rm -rf src/legacy                12 files`
 fn row(copy: &Copy, has_id: bool) -> String {
     let when = pad(&ago(copy.at, Timestamp::now()), 10);
-    let ahead = format!("{when} {}", pad(agent(copy.host), 8));
+    let ahead = format!("{when} {}", pad(who(copy), 8));
     let id = if has_id { format!("{}  ", short_id(&copy.id)) } else { String::new() };
     let title = title(copy);
     let left = format!("  {} {} {title}", mark(copy), grey(&format!("{id}{ahead}")));
@@ -292,11 +344,18 @@ fn row(copy: &Copy, has_id: bool) -> String {
 }
 
 /// What would come back, and what would go.
-fn view(copy: &Copy, all: bool, paths: &Paths) -> Vec<String> {
+fn view(copy: &Copy, since: &Since, all: bool, paths: &Paths) -> Vec<String> {
     let mut lines = Vec::new();
     let names = parts(copy, paths.home());
     let from = copy.project.as_deref().filter(|_| all);
     let from = from.map(|p| format!(", in {}", look::place(p, paths.home()))).unwrap_or_default();
+    let is_gain = files(copy) > 0 || !copy.git.is_empty() || names_of_git(copy).next().is_some();
+    if let Some(what) = takes(copy, paths.home()).filter(|_| !is_gain) {
+        // `Takes away src/legacy again, 12 files`
+        lines.push(format!("  {} {what}{}", grey("Takes away"), grey(&from)));
+        lines.extend(newer(copy, &since.later, paths.home()).map(warning));
+        return lines;
+    }
     lines.push(format!("  {}", grey(&format!("Brings back{from}"))));
     if !names.is_empty() {
         let names: Vec<String> = few(names.into_iter().map(|part| part.name).collect());
@@ -305,7 +364,12 @@ fn view(copy: &Copy, all: bool, paths: &Paths) -> Vec<String> {
     let files = files(copy);
     let mut changes = Vec::new();
     if files > 0 {
-        let come = if files == 1 { "file comes back" } else { "files come back" };
+        let come = match (files, is_all_there(copy)) {
+            (1, true) => "file goes back to how it was",
+            (_, true) => "files go back to how they were",
+            (1, false) => "file comes back",
+            (_, false) => "files come back",
+        };
         changes.push(green(&format!("+ {} {come}", count(files, "", ""))));
     }
     let named = names_of_git(copy).count();
@@ -314,26 +378,111 @@ fn view(copy: &Copy, all: bool, paths: &Paths) -> Vec<String> {
     }
     match copy.new_files() {
         0 => {}
-        1 => changes.push(red("− 1 new file goes again")),
-        new => changes.push(red(&format!("− {} new files go again", count(new, "", "")))),
+        1 => changes.push(red("− 1 new file goes")),
+        new => changes.push(red(&format!("− {} new files go", count(new, "", "")))),
     }
     if changes.is_empty() && !copy.git.is_empty() {
         changes.push(green("+ the commit and the staged files as they were"));
     }
-    if copy.new_files() == 0 {
-        changes.push(grey("nothing else changes"));
+    if copy.new_files() == 0 && since.later.is_empty() {
+        // Whether the command or a person wrote it, nobody can tell this soon.
+        let is_safe = since.in_doubt.is_empty();
+        let rest = if is_safe { "nothing else changes" } else { "what is there now is kept too" };
+        changes.push(grey(rest));
     }
     lines.push(format!("    {}", changes.join("   ")));
+    lines.extend(newer(copy, &since.later, paths.home()).map(warning));
     if !copy.missing.is_empty() {
         lines.push(beside(&format!("    {}", grey(&plain(&copy.missing.join(" ")))), ""));
     }
     lines
 }
 
+/// `a.txt was changed after Claude's command. That goes too, and rv keeps it.`
+/// Who did it, nobody can tell from the file.
+fn newer(copy: &Copy, changed: &[Changed], home: &Path) -> Option<String> {
+    Some(format!("{} That goes too, and rv keeps it.", was_changed(copy, changed, home)?))
+}
+
+fn was_changed(copy: &Copy, changed: &[Changed], home: &Path) -> Option<String> {
+    changed_after(copy, changed, home).map(|(says, what)| format!("{says} {what}."))
+}
+
+/// `a.txt was changed after` and `Claude's command`.
+pub(super) fn changed_after(
+    copy: &Copy,
+    changed: &[Changed],
+    home: &Path,
+) -> Option<(String, String)> {
+    if changed.is_empty() {
+        return None;
+    }
+    let names = few(changed.iter().map(|one| name_of(&one.path, copy, home)).collect());
+    let were = if changed.len() == 1 { "was" } else { "were" };
+    let what = match copy.undoes {
+        Some(_) => "the undo".to_owned(),
+        None if is_of_box(copy) => "the box ended".to_owned(),
+        None if is_yours(copy) => "your command".to_owned(),
+        None => format!("{}'s command", agent(copy.host)),
+    };
+    Some((format!("{} {were} changed after", look::and(&names)), what))
+}
+
+fn warning(text: String) -> String {
+    look::bar_line(Tone::Amber, &text)
+}
+
+/// `src/legacy again, 12 files`: what is there now and would not be.
+pub(super) fn takes(copy: &Copy, home: &Path) -> Option<String> {
+    let names = few(new_names(copy, home));
+    if names.is_empty() {
+        return None;
+    }
+    let again = if copy.undoes.is_some() { " again" } else { "" };
+    let many = copy.new_files();
+    let files = if many > names.len() {
+        format!(", {}", count(many, "file", "files"))
+    } else {
+        String::new()
+    };
+    Some(format!("{}{again}{files}", look::and(&names)))
+}
+
+/// The outermost files and folders that were not there.
+fn new_names(copy: &Copy, home: &Path) -> Vec<String> {
+    let new = || copy.files.iter().filter(|f| f.kind == Kind::Nothing && f.of_git.is_none());
+    let outer = new().filter(|file| {
+        let is_above = |o: &KeptFile| o.was_at != file.was_at && file.was_at.starts_with(&o.was_at);
+        !new().any(is_above)
+    });
+    outer.map(|file| name_of(&file.was_at, copy, home)).collect()
+}
+
+/// A path as it is in the project, or from the home folder.
+fn name_of(path: &Path, copy: &Copy, home: &Path) -> String {
+    let inside = copy.project.as_deref().and_then(|project| path.strip_prefix(project).ok());
+    match inside.filter(|inside| !inside.as_os_str().is_empty()) {
+        Some(inside) => plain(&inside.display().to_string()),
+        None => look::place(path, home),
+    }
+}
+
+/// Whether it holds what a box brought home.
+pub(super) fn is_of_box(copy: &Copy) -> bool {
+    copy.command == boxed::command(copy.host)
+}
+
+/// How many files that are. `None` when there is only something of git in it.
+pub(super) fn how_many(copy: &Copy) -> Option<usize> {
+    // The new files of a box came home with the others, and are counted there
+    // too.
+    let new = if is_of_box(copy) || copy.undoes.is_some() { copy.new_files() } else { 0 };
+    Some(files(copy) + new).filter(|files| *files > 0)
+}
+
 /// `12 files`, `a branch`: what fits at the end of a row.
 pub(super) fn how_much(copy: &Copy) -> String {
-    let files = files(copy);
-    if files > 0 {
+    if let Some(files) = how_many(copy) {
         return count(files, "file", "files");
     }
     let mut git = copy.references.iter().filter(|r| r.commit.is_some());
@@ -357,8 +506,14 @@ pub(super) fn how_much(copy: &Copy) -> String {
 /// How many files and links are in a copy.
 fn files(copy: &Copy) -> usize {
     let own = copy.files.iter().filter(|f| f.of_git.is_none() && f.kind != Kind::Nothing);
-    let files: u64 = own.map(|file| file.entries.saturating_sub(file.folders)).sum();
+    let files: u64 = own.map(KeptFile::in_it).sum();
     usize::try_from(files).unwrap_or(usize::MAX)
+}
+
+/// Whether the command only wrote to files, and none of them is gone.
+fn is_all_there(copy: &Copy) -> bool {
+    let mut own = copy.files.iter().filter(|f| f.of_git.is_none() && f.kind != Kind::Nothing);
+    own.all(|file| file.kind == Kind::File && file.was_at.is_file())
 }
 
 pub(super) const fn mark(copy: &Copy) -> Mark {
@@ -367,6 +522,15 @@ pub(super) const fn mark(copy: &Copy) -> Mark {
         None if copy.missing.is_empty() => Mark::Kept,
         None => Mark::Partly,
     }
+}
+
+/// A held file is let in by a person, also when an agent's box brought it.
+pub(super) fn is_yours(copy: &Copy) -> bool {
+    copy.command == super::held::COMMAND
+}
+
+fn who(copy: &Copy) -> &'static str {
+    if is_yours(copy) { "You" } else { agent(copy.host) }
 }
 
 /// The command, on one line.
@@ -378,11 +542,15 @@ fn title(copy: &Copy) -> String {
 /// What is in a copy: `dist (3 files), notes.txt and the branch feature`.
 pub(super) fn holds(copy: &Copy, home: &Path) -> String {
     let parts = parts(copy, home);
+    let new = copy.new_files();
+    let new = (new > 0).then(|| count(new, "new file", "new files"));
     if !parts.is_empty() {
-        return look::and(&few(parts.iter().map(Part::whole).collect()));
+        let mut all = few(parts.iter().map(Part::whole).collect());
+        all.extend(new.filter(|_| is_of_box(copy)));
+        return look::and(&all);
     }
-    if copy.new_files() > 0 {
-        return count(copy.new_files(), "new file", "new files");
+    if let Some(new) = new {
+        return new;
     }
     if let Some(git) = copy.git.first() {
         let branch = git.branch.as_deref().and_then(|name| name.strip_prefix("refs/heads/"));
@@ -424,20 +592,21 @@ fn parts(copy: &Copy, home: &Path) -> Vec<Part> {
     };
     let own = there.iter().filter(|file| !there.iter().any(|folder| is_in(file, folder)));
     let shown = own.map(|file| {
-        let inside = copy.project.as_deref().and_then(|p| file.was_at.strip_prefix(p).ok());
-        let name = match inside.filter(|p| !p.as_os_str().is_empty()) {
-            Some(inside) => plain(&inside.display().to_string()),
-            None => look::place(&file.was_at, home),
-        };
+        let name = name_of(&file.was_at, copy, home);
         if file.kind != Kind::Folder {
             return Part { name, files: None };
         }
         let held = there.iter().filter(|other| other.was_at == file.was_at || is_in(other, file));
-        let files: u64 = held.map(|f| f.entries.saturating_sub(f.folders)).sum();
+        let files: u64 = held.map(|file| file.in_it()).sum();
         let files = usize::try_from(files).unwrap_or(usize::MAX);
         Part { name, files: Some(count(files, "file", "files")) }
     });
     shown.chain(names_of_git(copy).map(|name| Part { name, files: None })).collect()
+}
+
+/// The names of the things in a copy, without how many files each has.
+pub(super) fn names(copy: &Copy, home: &Path) -> Vec<String> {
+    parts(copy, home).into_iter().map(|part| part.name).collect()
 }
 
 /// The branches, tags and stash entries in a copy.
@@ -478,6 +647,7 @@ fn put_back(keeper: &Keeper, copy: &Copy, paths: &Paths) -> Result<ExitCode> {
         look::detail(IN_CASE);
         return Ok(ExitCode::SUCCESS);
     }
+    let changed = was_changed(copy, &keeper.changed_since(copy).later, paths.home());
     let stage = Stage::new();
     let step = stage.act("", "Putting it back");
     let began = Instant::now();
@@ -504,7 +674,7 @@ fn put_back(keeper: &Keeper, copy: &Copy, paths: &Paths) -> Result<ExitCode> {
         (None, false) => look::result(Mark::Stopped, "Nothing was put back", ""),
     }
     let place = copy.project.as_deref().map(|p| format!(", in {}", look::place(p, paths.home())));
-    let who = format!("{} ran it{}", agent(copy.host), place.unwrap_or_default());
+    let who = format!("{} ran it{}", who(copy), place.unwrap_or_default());
     look::say(&beside(&format!("  {}", grey(&format!("Undid: {} · {who}", title(copy)))), ""));
     if done.removed > 0 && done.files + done.folders + done.references > 0 {
         look::detail(&format!("{}.", gone_again(done.removed)));
@@ -519,7 +689,9 @@ fn put_back(keeper: &Keeper, copy: &Copy, paths: &Paths) -> Result<ExitCode> {
         look::point(&plain(sentence));
     }
     if let Some(replaced) = &done.replaced {
-        if person::is_here() {
+        if let Some(changed) = changed {
+            look::detail(&format!("{changed} rv kept that too."));
+        } else if person::is_here() {
             look::detail("What was there just now is kept too.");
         }
         look::next("Undo this undo", &format!("rv undo {}", short_id(replaced)));
@@ -530,7 +702,12 @@ fn put_back(keeper: &Keeper, copy: &Copy, paths: &Paths) -> Result<ExitCode> {
 
 /// `dist and the branch feature are back`, and how many files that is when
 /// there is one folder. `None` when nothing changed.
-fn back(done: &PutBack, copy: &Copy, whole: bool, home: &Path) -> Option<(String, Option<String>)> {
+pub(super) fn back(
+    done: &PutBack,
+    copy: &Copy,
+    whole: bool,
+    home: &Path,
+) -> Option<(String, Option<String>)> {
     if !done.did_something() {
         return None;
     }
@@ -539,7 +716,13 @@ fn back(done: &PutBack, copy: &Copy, whole: bool, home: &Path) -> Option<(String
     if came == 0 {
         return Some(match done.removed {
             0 => ("Git is back where it was".to_owned(), None),
-            removed => (gone_again(removed), None),
+            removed => match &*new_names(copy, home) {
+                [one] => {
+                    let files = (removed > 1).then(|| count(removed, "file", "files"));
+                    (format!("{one} is gone again"), files)
+                }
+                _ => (gone_again(removed), None),
+            },
         });
     }
     // Only some of it is back: its names would say too much.

@@ -11,13 +11,15 @@ use std::time::{Duration, Instant};
 
 use console::{Term, truncate_str};
 
-use super::paint::{Surface, beside, columns, finish, surface};
+use super::paint::{Surface, TEXT, beside, columns, finish_within, margin, surface};
 use super::{LABEL, Mark, blue, bold, grey, pad};
 
 const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 pub(super) const BETWEEN_FRAMES: Duration = Duration::from_millis(80);
 /// How long a step stays on the screen at least, so that it can be read.
 const LEAST: Duration = Duration::from_millis(450);
+/// How far apart the moments are that a download's speed is told from.
+const BETWEEN_MARKS: Duration = Duration::from_secs(8);
 /// How long the finished rows stay before they fold.
 const BEFORE_FOLD: Duration = Duration::from_millis(500);
 /// Nobody waited for less.
@@ -85,6 +87,13 @@ impl Stage {
     pub(crate) fn new() -> Self {
         let out = std::io::stdout();
         Self::with(false, out.is_terminal(), surface(&out))
+    }
+
+    /// No step shows itself: a program reads the answer.
+    pub(crate) fn silent() -> Self {
+        let stage = Self::with(false, false, Surface::Pipe);
+        stage.be_brief();
+        stage
     }
 
     /// The steps around an agent, which has the output.
@@ -291,8 +300,8 @@ impl Step {
         let time = if took < WORTH_A_TIME { String::new() } else { short(took) };
         let label =
             if state.label > LABEL { pad(self.label, state.label) } else { self.label.to_owned() };
-        state.print(&[line(mark, &label, found, &time)]);
-        state.foldable += 1;
+        let lines = state.print(&[line(mark, &label, found, &time)]);
+        state.foldable += lines;
     }
 
     /// The step is done and has nothing to tell by itself. It goes away once
@@ -340,12 +349,13 @@ impl State {
         }
     }
 
-    fn print(&mut self, lines: &[String]) {
-        self.paint(lines);
+    fn print(&mut self, lines: &[String]) -> usize {
+        self.paint(lines)
     }
 
     /// Writes the lines in the place of the live rows, and those below again.
-    fn paint(&mut self, lines: &[String]) {
+    /// How many lines stay.
+    fn paint(&mut self, lines: &[String]) -> usize {
         let columns = columns(&self.term());
         let on = self.surface.unwrap_or(Surface::Pipe);
         let mut text = String::new();
@@ -356,12 +366,16 @@ impl State {
         // break alone does not go back to the left.
         let end = if self.is_live { "\r\n" } else { "\n" };
         let live = self.live();
+        let all = |lines: &[String]| {
+            let lines = lines.iter().flat_map(|line| finish_within(line, on, columns));
+            lines.collect::<Vec<_>>()
+        };
+        let (lines, live) = (all(lines), all(&live));
         for line in lines.iter().chain(&live) {
-            let line = finish(line, on, columns);
             text.push_str(&if self.is_live {
-                truncate_str(&line, columns, "…")
+                truncate_str(line, columns + margin(on).len(), "…")
             } else {
-                (&line).into()
+                line.into()
             });
             text.push_str(end);
         }
@@ -369,6 +383,7 @@ impl State {
         if !text.is_empty() {
             self.write(&text);
         }
+        lines.len()
     }
 
     fn live(&self) -> Vec<String> {
@@ -421,7 +436,8 @@ fn labelled(label: &str) -> String {
 
 /// `✓ Folder    shop · 412 files                                   1.2s`
 pub(crate) fn line(mark: Mark, label: &str, text: &str, right: &str) -> String {
-    beside(&format!("{mark} {}{}", bold(&labelled(label)), grey(text)), &grey(right))
+    let left = format!("{mark} {}{TEXT}{}", bold(&labelled(label)), grey(text));
+    if right.is_empty() { left } else { beside(&left, &grey(right)) }
 }
 
 /// The same for a sentence that must be read to its end. It goes on below
@@ -457,18 +473,27 @@ pub(crate) struct Arrived {
     since: Instant,
     /// What an earlier start got already.
     before: Option<u64>,
+    /// Up to two moments, some seconds apart. A download starts slowly, so
+    /// how fast it is now says more than how fast it was since the start.
+    marks: Vec<(Instant, u64)>,
     now: u64,
     all: u64,
 }
 
 impl Arrived {
     pub(crate) fn new() -> Self {
-        Self { since: Instant::now(), before: None, now: 0, all: 0 }
+        Self { since: Instant::now(), before: None, marks: Vec::new(), now: 0, all: 0 }
     }
 
     pub(crate) fn now(&mut self, now: u64, all: u64) {
         self.before.get_or_insert(now);
         (self.now, self.all) = (now, all);
+        if self.marks.last().is_none_or(|(at, _)| at.elapsed() >= BETWEEN_MARKS) {
+            self.marks.push((Instant::now(), now));
+        }
+        if self.marks.len() > 2 {
+            self.marks.remove(0);
+        }
     }
 
     pub(crate) fn percent(&self) -> u64 {
@@ -488,8 +513,13 @@ impl Arrived {
     /// Bytes a second, once that can be told.
     #[allow(clippy::cast_precision_loss)]
     fn rate(&self) -> Option<f64> {
-        let took = self.since.elapsed().as_secs_f64();
-        let new = self.now.saturating_sub(self.before.unwrap_or(0));
+        let start = (self.since, self.before.unwrap_or(0));
+        let (at, had) = match self.marks.as_slice() {
+            [older, _newer] => *older,
+            _ => start,
+        };
+        let took = at.elapsed().as_secs_f64();
+        let new = self.now.saturating_sub(had);
         (took > 1.0 && new > 0).then_some(new as f64 / took)
     }
 
@@ -499,6 +529,10 @@ impl Arrived {
 
     #[allow(clippy::cast_precision_loss)]
     fn left(&self) -> String {
+        // The first seconds are the slowest, and would promise far too long.
+        if self.since.elapsed() < BETWEEN_MARKS {
+            return String::new();
+        }
         let Some(rate) = self.rate() else { return String::new() };
         let minutes = self.all.saturating_sub(self.now) as f64 / rate / 60.0;
         match minutes {
@@ -534,6 +568,7 @@ pub(crate) fn long(took: Duration) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use super::super::paint::finish;
     use super::*;
 
     #[test]
@@ -558,6 +593,20 @@ mod tests {
         assert_eq!(arrived.speed(), "1.2 MB/s");
         assert_eq!(arrived.left(), "about 8 min left");
         assert_eq!(console::strip_ansi_codes(&bar(0.5, 4)), "━━──");
+    }
+
+    #[test]
+    fn a_download_that_got_faster_says_so() {
+        let ago = |seconds| Instant::now().checked_sub(Duration::from_secs(seconds)).unwrap();
+        let mut arrived = Arrived::new();
+        arrived.now(0, 1_000_000_000);
+        arrived.now(5_000_000, 1_000_000_000);
+        assert_eq!(arrived.left(), "", "it is too early to tell");
+        arrived.since = ago(20);
+        arrived.marks = vec![(ago(10), 5_000_000), (ago(1), 90_000_000)];
+        arrived.now(105_000_000, 1_000_000_000);
+        assert_eq!(arrived.speed(), "10.0 MB/s");
+        assert_eq!(arrived.left(), "about 1 min left");
     }
 
     #[test]

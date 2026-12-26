@@ -18,6 +18,17 @@ pub(super) fn run(host: Host) -> Reply {
     Reply { stdout: stdout.to_owned(), ..Reply::default() }
 }
 
+/// The answer that lets a call run and shows the person a line.
+pub(super) fn run_and_tell(host: Host, line: &str) -> Reply {
+    match host {
+        Host::Claude | Host::Codex => say(&json!({ "systemMessage": line }), 0),
+        // On standard output, rv's scripts take every word for a stop, and
+        // older ones close standard error.
+        Host::Opencode | Host::Pi => Reply { stderr: line.to_owned(), ..run(host) },
+        _ => run(host),
+    }
+}
+
 /// The answer that stops a call.
 pub(super) fn stop(host: Host, stop: &Stop, person: Option<&str>) -> Reply {
     let text = card::for_agent(stop, person);

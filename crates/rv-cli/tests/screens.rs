@@ -210,21 +210,38 @@ fn undo_brings_back_and_can_be_undone() {
     assert!(screen.contains("✓ Everything is already as it was"), "{screen}");
 }
 
+/// An agent that types it twice must not take back what nobody asked about.
 #[test]
-fn undo_goes_back_one_command_at_a_time() {
+fn undo_typed_again_only_says_what_is_next() {
     let rv = Installed::with_project();
     let here = rv.project();
     let before = rv.read("a.txt");
     assert!(rv.agent_runs("echo second > a.txt"));
-    assert!(rv.agent_runs("echo third > a.txt"));
     assert!(rv.agent_runs("rm -r dist"));
     rv.screen(&here, "undo");
-    assert_eq!((rv.read("dist/1.js").as_str(), rv.read("a.txt").as_str()), ("js\n", "third\n"));
-    rv.screen(&here, "undo");
-    assert_eq!(rv.read("a.txt"), "second\n");
+    assert_eq!((rv.read("dist/1.js").as_str(), rv.read("a.txt").as_str()), ("js\n", "second\n"));
     // From a folder inside the project, too.
-    rv.screen(&here.join("dist"), "undo");
-    assert_eq!((rv.read("dist/1.js").as_str(), rv.read("a.txt")), ("js\n", before));
+    for from in [&here, &here.join("dist")] {
+        let (screen, code) = rv.screen(from, "undo");
+        assert_eq!((code, rv.read("a.txt").as_str()), (1, "second\n"), "{screen}");
+        assert_eq!(
+            screen.replace(&last_word(&screen), "ID0000"),
+            "○ Nothing was undone this time\n\
+             \u{20} The last undo is done already. Next would be: echo second > a.txt, just now\n\
+             \u{20} Brings back\n\
+             \u{20}   a.txt\n\
+             \u{20}   + 1 file goes back to how it was   what is there now is kept too\n\
+             \n\
+             > Undo that too: rv2 undo ID0000\n"
+        );
+    }
+    let (screen, _) = rv.screen(&here, "undo");
+    let (screen, code) = rv.screen(&here, &format!("undo {}", last_word(&screen)));
+    assert_eq!((code, rv.read("a.txt")), (0, before), "{screen}");
+    // A new command is undone at once again.
+    assert!(rv.agent_runs("rm -r dist"));
+    let (screen, code) = rv.screen(&here, "undo");
+    assert_eq!((code, rv.read("dist/1.js").as_str()), (0, "js\n"), "{screen}");
 }
 
 #[test]
@@ -240,7 +257,7 @@ fn undo_alone_never_deletes_what_just_came_back() {
     assert_eq!(last_word(&first), last_word(&screen));
     let (screen, code) = rv.screen(&here, &format!("undo {}", last_word(&first)));
     assert!(code == 0 && !here.join("dist").exists(), "{screen}");
-    assert!(screen.contains("✓ 2 files that were not there are gone again"), "{screen}");
+    assert!(screen.contains("✓ dist is gone again  2 files"), "{screen}");
 }
 
 #[test]
@@ -277,7 +294,8 @@ fn a_delete_without_a_name_comes_back() {
     assert!(screen.contains("  The command did not say what it deletes"), "{screen}");
     assert_eq!((rv.read("dist/1.js").as_str(), rv.read("a.txt").as_str()), ("js\n", "third\n"));
     assert_eq!(rv.read("new.txt"), "new\n");
-    let (screen, code) = rv.screen(&here, "undo");
+    let (next, _) = rv.screen(&here, "undo");
+    let (screen, code) = rv.screen(&here, &format!("undo {}", last_word(&next)));
     assert!(code == 0 && screen.contains("✓ a.txt is back"), "{screen}");
 }
 
@@ -388,7 +406,7 @@ fn the_list_shows_every_copy() {
                 \n\
                 > Put one back: rv2 undo ID0000\n";
     assert!(steady.ends_with(rows), "{screen}");
-    rv.screen(&here, "undo");
+    rv.screen(&here, &format!("undo {}", last_word(&screen)));
     let (screen, _) = rv.screen(&here, "undo --list");
     assert!(screen.ends_with("> See what agents did: rv2 log\n"), "{screen}");
 }
@@ -420,12 +438,120 @@ fn a_typo_says_what_was_meant() {
         ("frobnicate", "There is no command called frobnicate."),
         ("keys ad X", "rv2 keys has no ad."),
         ("undo --lsit", "rv2 undo has no option --lsit."),
+        ("packs", "There is no command called packs."),
+        ("observe", "There is no command called observe."),
         ("help frobnicate", "There is no command called frobnicate."),
     ] {
         let (screen, code) = rv.screen(&here, line);
         let said: serde_json::Value = serde_json::from_str(&screen).unwrap();
         assert_eq!((code, &said["message"]), (64, &message.into()), "{line}");
     }
+}
+
+/// What other tools and the Swift rv call things.
+#[test]
+fn a_word_from_elsewhere_leads_somewhere() {
+    let rv = Installed::with_project();
+    let here = rv.project();
+    let home = rv.screen(&here, "");
+    assert_eq!(rv.screen(&here, "status"), home);
+    assert!(home.0.contains("Today"), "{}", home.0);
+    assert_eq!(rv.screen(&here, "version"), rv.screen(&here, "--version"));
+    assert_eq!(rv.screen(&here, "keys list"), rv.screen(&here, "keys"));
+    assert_eq!(rv.screen(&here, "mcp list"), rv.screen(&here, "mcp"));
+    for (word, command) in [
+        ("packs", "rv2 protect"),
+        ("secrets", "rv2 keys"),
+        ("box", "rv2 claude"),
+        // A guess that is far from what was typed is worse than none.
+        ("observe", "rv2 --help"),
+        ("unlock", "rv2 --help"),
+        ("satus", "rv2"),
+        // The nearest word, not the first that is a little like it.
+        ("undoo", "rv2 undo"),
+        ("docter", "rv2 doctor"),
+        ("hlp", "rv2 --help"),
+        ("keys ad", "rv2 keys add"),
+    ] {
+        let (screen, code) = rv.screen(&here, word);
+        let said: serde_json::Value = serde_json::from_str(&screen).unwrap();
+        assert_eq!((code, &said["next"][0]["command"]), (64, &command.into()), "{word}");
+    }
+}
+
+#[test]
+fn a_script_gets_the_answers_as_data() {
+    let rv = Installed::with_project();
+    let here = rv.project();
+    assert!(rv.agent_runs("rm -r dist"));
+    assert!(!rv.agent_runs("git push --force origin main"));
+    let json = |line: &str| -> Vec<serde_json::Value> {
+        let (screen, _) = rv.screen(&here, line);
+        screen.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+    };
+    let why = json("why --json");
+    assert_eq!((why.len(), &why[0]["stopped"]), (1, &true.into()));
+    let copies = json("undo --list --json");
+    assert_eq!((copies.len(), &copies[0]["files"]), (1, &2.into()), "{copies:?}");
+    // `--json` alone puts nothing back either.
+    assert_eq!(json("undo --json"), copies);
+    assert!(!here.join("dist").exists());
+    assert_eq!(json("keys --json"), Vec::<serde_json::Value>::new());
+    assert_eq!(json("keys list --json"), Vec::<serde_json::Value>::new());
+    let doctor = json("doctor --json");
+    assert!(doctor.len() == 1 && doctor[0]["issues"].is_array(), "{doctor:?}");
+}
+
+/// Somebody changed a file after the command: undo says that it goes too.
+#[test]
+fn undo_tells_of_a_change_that_goes_with_it() {
+    let rv = Installed::with_project();
+    let here = rv.project();
+    assert!(rv.agent_runs("echo gone > a.txt"));
+    std::fs::write(here.join("a.txt"), "mine\n").unwrap();
+    let soon = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    let file = std::fs::File::options().write(true).open(here.join("a.txt")).unwrap();
+    file.set_modified(soon).unwrap();
+    let (list, _) = rv.screen(&here, "undo --list --json");
+    assert!(list.contains("\"changed_since\":[\"") && list.contains("a.txt\"]"), "{list}");
+    let (screen, code) = rv.screen(&here, "undo");
+    assert_eq!((code, rv.read("a.txt").as_str()), (0, "one\nwork\n"), "{screen}");
+    let told = "a.txt was changed after Claude's command. rv kept that too.";
+    assert!(screen.contains(told), "{screen}");
+    rv.screen(&here, &format!("undo {}", last_word(&screen)));
+    assert_eq!(rv.read("a.txt"), "mine\n");
+}
+
+/// What a box stopped is written down when the box ends, after what ran later.
+#[test]
+fn the_log_goes_by_the_time_of_each_command() {
+    let rv = Installed::with_project();
+    let here = rv.project();
+    assert!(!rv.agent_runs("git push --force origin main"));
+    assert!(rv.agent_runs("rm a.txt"));
+    assert!(!rv.agent_runs("git reset --hard"));
+    let screens = || ["log", "log --stopped", ""].map(|line| rv.screen(&here, line).0);
+    let before = screens();
+    let folder = rv.home.path().join(".rv2/log");
+    let file = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let (first, rest) = text.split_once('\n').unwrap();
+    std::fs::write(&file, format!("{rest}{first}\n")).unwrap();
+    assert_eq!(screens(), before);
+}
+
+#[test]
+fn the_log_names_the_project_when_there_is_more_than_one() {
+    let rv = Installed::with_project();
+    let here = rv.project();
+    assert!(rv.agent_runs("rm a.txt"));
+    assert!(!rv.screen(&here, "log").0.contains("shop"));
+    rv.sh("mkdir ../blog && git init -q ../blog");
+    let blog = here.with_file_name("blog");
+    rv.rv(&["hook", "claude"], &Installed::call(&blog, "git push --force origin main"));
+    let (screen, _) = rv.screen(&here, "log");
+    assert!(screen.contains("Claude  blog  ✕ git push"), "{screen}");
+    assert!(screen.contains("Claude  shop  ↶ rm a.txt"), "{screen}");
 }
 
 #[test]

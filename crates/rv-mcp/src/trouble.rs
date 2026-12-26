@@ -47,10 +47,10 @@ impl fmt::Display for Trouble {
                 write!(f, "needs {program}, which is not on this computer.")
             }
             Self::Stopped(None) => f.write_str("stopped without a word."),
-            Self::Stopped(Some(said)) => write!(f, "stopped. It said: {said}"),
+            Self::Stopped(Some(said)) => write!(f, "stopped. It said: {}", sentence(said)),
             Self::Slow => f.write_str("does not answer."),
             Self::SignIn => f.write_str("wants you to sign in."),
-            Self::KeyRefused => f.write_str("does not take its key."),
+            Self::KeyRefused => f.write_str("turned its key away."),
             Self::NoKey(why) => write!(f, "has no key. {why}"),
             Self::Unreachable(host) => write!(f, "cannot be reached at {host}."),
             Self::Coming { percent } => write!(
@@ -58,12 +58,19 @@ impl fmt::Display for Trouble {
                 "is on its way: rv gets it once for this computer, and {percent}% of it is here. \
                  Go on with something else, and call this again in half a minute."
             ),
-            Self::Other(why) => write!(f, "does not work: {why}"),
+            Self::Other(why) => write!(f, "does not work: {}", sentence(why)),
         }
     }
 }
 
 impl StdError for Trouble {}
+
+/// Programs often leave out the full stop, and more words follow.
+fn sentence(said: &str) -> String {
+    let said = said.trim_end();
+    let is_open = said.ends_with(|c: char| c.is_alphanumeric() || ")]'\"`".contains(c));
+    if is_open { format!("{said}.") } else { said.to_owned() }
+}
 
 impl Trouble {
     /// Whether it stays until somebody does something about it.

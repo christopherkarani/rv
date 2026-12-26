@@ -12,7 +12,7 @@ pub mod rv_itself;
 
 use std::path::Path;
 
-use rv_core::{RuleId, Stop, ToolCall};
+use rv_core::{Deed, RuleId, Stop, ToolCall};
 use rv_packs::Hit;
 use rv_shell::{Reading, Run};
 
@@ -30,7 +30,13 @@ pub(crate) fn on_run(at: usize, reading: &Reading, call: &ToolCall, around: &Aro
     stops.extend(agent_settings::on_run(at, reading, &seen, call, around));
     let hits = rv_packs::hits(run, &|pack| around.config.packs.contains(pack));
     stops.extend(hits.iter().map(|hit| of_pack(hit, run)));
-    stops.extend(folders::on_run(run, before, call, around));
+    let places = folders::on_run(run, before, call, around);
+    if run.is_elsewhere() {
+        // The first one is shown. `ssh host 'rm -rf ~'` is about the home
+        // folder there, and not about rv's files here.
+        return places.into_iter().chain(stops).collect();
+    }
+    stops.extend(places);
     stops
 }
 
@@ -76,6 +82,8 @@ pub(crate) fn stop(rule: &'static str, harm: &str, part: &str) -> Stop {
         instead_note: None,
         yours_to_run: true,
         excerpt: rv_core::redact::command(&one_line(part)),
+        deed: Deed::Run,
+        names: Vec::new(),
     }
 }
 

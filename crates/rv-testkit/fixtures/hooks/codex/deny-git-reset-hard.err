@@ -1,3 +1,4 @@
-✕ Stopped · throws away changes you haven't committed
+✕ rv stopped this · throws away changes you haven't committed
   git reset --hard
 Don't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal.
+rv2 why explains it.

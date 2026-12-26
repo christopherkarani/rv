@@ -14,6 +14,9 @@ version=
 # The key that sign-sums.sh signs with.
 release_ssh_allowed_signers="rv-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEMFYUW10a2NhO/jbObXtkUBeEVIEtZr41KYMiXExr8D"
 
+# In a terminal every line stands one column away from the window's edge.
+margin=''
+[ ! -t 1 ] || margin=' '
 bold='' grey='' green='' red='' amber='' plain=''
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
   esc=$(printf '\033')
@@ -24,12 +27,12 @@ fi
 # The same rows as rv's own: a mark, a word, and what there is to say.
 say() {
   case "$1" in ✓) tone=$green ;; ✕) tone=$red ;; *) tone=$amber ;; esac
-  printf '%s%s%s %s%-9s%s %s%s%s\n' "$tone" "$1" "$plain" "$bold" "$2" "$plain" "$grey" "$3" "$plain"
+  printf '%s%s%s%s %s%-9s%s %s%s%s\n' "$margin" "$tone" "$1" "$plain" "$bold" "$2" "$plain" "$grey" "$3" "$plain"
 }
 fail() {
   still
   say ✕ "$1" "$2" >&2
-  echo "  Nothing on this computer changed." >&2
+  echo "$margin  Nothing on this computer changed." >&2
   exit 1
 }
 
@@ -41,10 +44,10 @@ header() {
     case "$wide" in "" | *[!0-9]*) wide=80 ;; esac
     [ "$wide" -le 80 ] || wide=80
     long=$(printf '%s' "$1" | sed 's/·/x/g' | wc -c)
-    gap=$((wide - 12 - long))
+    gap=$((wide - ${#margin} - 12 - long))
     [ "$gap" -ge 2 ] || gap=2
   fi
-  printf '%s◆ rv install%s%*s%s%s%s\n\n' "$bold" "$plain" "$gap" '' "$grey" "$1" "$plain"
+  printf '%s%s◆ rv install%s%*s%s%s%s\n\n' "$margin" "$bold" "$plain" "$gap" '' "$grey" "$1" "$plain"
 }
 
 # A spinner while something takes time, for a person only.
@@ -55,7 +58,7 @@ spin() {
     trap 'exit 0' TERM
     while :; do
       for frame in ⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏; do
-        printf '\r%s %s%s%s' "$frame" "$grey" "$1" "$plain"
+        printf '\r%s%s %s%s%s' "$margin" "$frame" "$grey" "$1" "$plain"
         sleep 0.08
       done
     done

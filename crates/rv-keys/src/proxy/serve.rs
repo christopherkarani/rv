@@ -90,7 +90,7 @@ async fn front(mut request: Request<Incoming>, shared: Arc<Shared>, last: &Last)
         let Some((site, rest)) = shared.behind_the_door(request.uri()) else {
             return say(StatusCode::NOT_FOUND, "This address serves one rv run.\n");
         };
-        if !shared.loans.iter().any(|loan| loan.belongs_to(&site.0, site.1)) {
+        if !shared.lent.last().iter().any(|loan| loan.belongs_to(&site.0, site.1)) {
             let text = format!("rv: no key of this run belongs to {}.\n", site.0);
             return say(StatusCode::NOT_FOUND, &text);
         }
@@ -237,7 +237,7 @@ async fn tunnel<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    if !shared.loans.iter().flat_map(|l| &l.key.sites).any(|s| s.port == port) {
+    if !shared.lent.last().iter().flat_map(|l| &l.key.sites).any(|s| s.port == port) {
         return pass(inside, outside, &[]).await;
     }
 
@@ -253,7 +253,7 @@ where
         return pass(io.inside, outside, &io.heard).await;
     };
     let host = greeting.client_hello().server_name().unwrap_or(&named).to_ascii_lowercase();
-    if !shared.loans.iter().any(|loan| loan.belongs_to(&host, port)) {
+    if !shared.lent.last().iter().any(|loan| loan.belongs_to(&host, port)) {
         let io = greeting.io;
         return pass(io.inside, outside, &io.heard).await;
     }
@@ -291,7 +291,8 @@ impl Shared {
         if !matches!(said_so, Some(rustls::Error::AlertReceived(_))) {
             return;
         }
-        let loans = self.loans.iter().filter(|loan| loan.belongs_to(host, port));
+        let lent = self.lent.last();
+        let loans = lent.iter().filter(|loan| loan.belongs_to(host, port));
         (self.on_use)(Use {
             keys: loans.map(|loan| loan.key.name.clone()).collect(),
             host: host.to_owned(),

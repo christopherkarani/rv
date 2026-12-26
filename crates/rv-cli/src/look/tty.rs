@@ -17,8 +17,14 @@ pub(crate) enum Key {
     Left,
     Right,
     Enter,
+    /// Takes the last letter away.
+    Back,
     /// Esc, Ctrl-C, or a terminal that is gone: leave, and change nothing.
     Leave,
+    /// These two only come to a screen that asks for [`Keys::every`]. For
+    /// the others, Esc is [`Self::Leave`].
+    Escape,
+    Tab,
     Letter(char),
 }
 
@@ -27,6 +33,11 @@ pub(super) struct Keys {
     device: File,
     before: Termios,
     waiting: Vec<Key>,
+    typed: Typed,
+    /// The terminal puts marks around a paste.
+    is_marked: bool,
+    /// Tells Esc from Ctrl-C, and gives the keys that only few need.
+    is_every: bool,
     /// How often in a row a read ended at once with nothing.
     empty: u8,
 }
@@ -46,7 +57,33 @@ impl Keys {
         modes.special_codes[SpecialCodeIndex::VMIN] = 0;
         modes.special_codes[SpecialCodeIndex::VTIME] = 1;
         tcsetattr(&device, OptionalActions::Now, &modes).ok()?;
-        Some(Self { device, before, waiting: Vec::new(), empty: 0 })
+        Some(Self {
+            device,
+            before,
+            waiting: Vec::new(),
+            typed: Typed::default(),
+            is_marked: false,
+            is_every: false,
+            empty: 0,
+        })
+    }
+
+    /// With the keys that only a full window has a use for.
+    pub(super) const fn every(mut self) -> Self {
+        self.is_every = true;
+        self
+    }
+
+    /// Asks the terminal to mark what is pasted. A pasted text is no answer,
+    /// and what is left of it must not reach the shell.
+    pub(super) fn mark_pastes(&mut self) {
+        self.is_marked = self.device.write_all(b"\x1b[?2004h").is_ok();
+    }
+
+    /// The same where a pasted text is an answer.
+    pub(super) fn take_pastes(&mut self) {
+        self.mark_pastes();
+        self.typed.takes_pastes = true;
     }
 
     /// Forgets what was typed before there was a question.
@@ -61,6 +98,7 @@ impl Keys {
             let start = Instant::now();
             match self.device.read(&mut bytes) {
                 Ok(0) if start.elapsed() < Duration::from_millis(5) => {
+                    self.typed.rests();
                     self.empty += 1;
                     if self.empty > 20 {
                         return Some(Key::Leave);
@@ -68,7 +106,16 @@ impl Keys {
                 }
                 Ok(read) => {
                     self.empty = 0;
-                    self.waiting = keys(bytes.get(..read).unwrap_or(&[]));
+                    if read == 0 {
+                        self.typed.rests();
+                    }
+                    self.waiting = self.typed.keys(bytes.get(..read).unwrap_or(&[]));
+                    if !self.is_every {
+                        self.waiting.retain(|key| *key != Key::Tab);
+                        for key in &mut self.waiting {
+                            *key = if *key == Key::Escape { Key::Leave } else { *key };
+                        }
+                    }
                     self.waiting.reverse();
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
@@ -81,7 +128,67 @@ impl Keys {
 
 impl Drop for Keys {
     fn drop(&mut self) {
+        if self.is_marked {
+            let _ = self.device.write_all(b"\x1b[?2004l");
+        }
         let _ = tcsetattr(&self.device, OptionalActions::Now, &self.before);
+    }
+}
+
+/// What a person types, without what they paste.
+#[derive(Debug, Default)]
+struct Typed {
+    /// Between the terminal's marks for a paste.
+    is_paste: bool,
+    /// The terminal did not mark it, and nobody types so fast.
+    is_flood: bool,
+    /// The start of a mark whose end is still to come.
+    cut: Vec<u8>,
+    /// A pasted text counts as typed.
+    takes_pastes: bool,
+}
+
+impl Typed {
+    /// Nothing came for a moment.
+    const fn rests(&mut self) {
+        self.is_flood = false;
+    }
+
+    fn keys(&mut self, bytes: &[u8]) -> Vec<Key> {
+        const BEGINS: &[u8] = b"\x1b[200~";
+        const ENDS: &[u8] = b"\x1b[201~";
+        let mut all = std::mem::take(&mut self.cut);
+        all.extend(bytes);
+        let mut rest = all.as_slice();
+        let mut own = Vec::new();
+        loop {
+            let mark = if self.is_paste { ENDS } else { BEGINS };
+            let Some(at) = rest.windows(mark.len()).position(|part| part == mark) else { break };
+            if !self.is_paste || self.takes_pastes {
+                own.extend(rest.get(..at).unwrap_or(&[]));
+            }
+            self.is_paste = !self.is_paste;
+            rest = rest.get(at + mark.len()..).unwrap_or(&[]);
+        }
+        let mark = if self.is_paste { ENDS } else { BEGINS };
+        // A lone Esc is a key. More than that is the start of something.
+        let cut = (2..mark.len())
+            .rev()
+            .find(|length| mark.get(..*length).is_some_and(|start| rest.ends_with(start)));
+        let (whole, cut) = rest.split_at(rest.len() - cut.unwrap_or(0));
+        self.cut = cut.to_vec();
+        if !self.is_paste || self.takes_pastes {
+            own.extend(whole);
+        }
+        let keys = keys(&own);
+        if self.takes_pastes {
+            return keys;
+        }
+        let mut letters = keys.iter().filter(|key| matches!(key, Key::Letter(_)));
+        // One key that is held down comes many times too.
+        let first = letters.next();
+        self.is_flood |= letters.clone().count() >= 2 && letters.any(|key| Some(key) != first);
+        if self.is_flood { Vec::new() } else { keys }
     }
 }
 
@@ -92,7 +199,7 @@ fn keys(bytes: &[u8]) -> Vec<Key> {
     while let Some(c) = letters.next() {
         match c {
             '\u{1b}' => match letters.next_if(|c| matches!(c, '[' | 'O')) {
-                None => keys.push(Key::Leave),
+                None => keys.push(Key::Escape),
                 Some(_) => {
                     let end = letters.find(|c| c.is_ascii_alphabetic() || *c == '~');
                     keys.extend(match end {
@@ -105,8 +212,10 @@ fn keys(bytes: &[u8]) -> Vec<Key> {
                 }
             },
             '\r' | '\n' => keys.push(Key::Enter),
+            '\u{7f}' | '\u{8}' => keys.push(Key::Back),
             // Ctrl-C and Ctrl-D.
             '\u{3}' | '\u{4}' => keys.push(Key::Leave),
+            '\t' => keys.push(Key::Tab),
             c if !c.is_control() => keys.push(Key::Letter(c)),
             _ => {}
         }
@@ -175,9 +284,30 @@ mod tests {
     fn keys_are_read() {
         let up_down = keys(b"\x1b[A\x1bOB\r");
         assert_eq!(up_down, [Key::Up, Key::Down, Key::Enter]);
-        assert_eq!(keys(b"\x1b"), [Key::Leave]);
+        assert_eq!(keys(b"\x1b"), [Key::Escape]);
         assert_eq!(keys(b"\x03"), [Key::Leave]);
         assert_eq!(keys(b"u \x1b[5~x"), ["u", " ", "x"].map(|k| Key::Letter(k.parse().unwrap())));
+    }
+
+    #[test]
+    fn a_paste_is_no_key() {
+        let read = |parts: &[&[u8]]| {
+            let mut typed = Typed::default();
+            parts.iter().flat_map(|part| typed.keys(part)).collect::<Vec<_>>()
+        };
+        let n = Key::Letter('n');
+        assert_eq!(read(&[b"\x1b[200~sk_live_non\r\x1b[201~n"]), [n]);
+        assert_eq!(read(&[b"\x1b[200~sk_li", b"ve_n", b"on\x1b[20", b"1~", b"n"]), [n]);
+        assert_eq!(read(&[b"\x1b[2", b"00~n\x1b[201~\x1b[A"]), [Key::Up]);
+        // A terminal without marks: the rest of it comes at once.
+        let mut typed = Typed::default();
+        assert_eq!(typed.keys(b"sk_live_non"), []);
+        assert_eq!(typed.keys(b"n"), []);
+        typed.rests();
+        assert_eq!(typed.keys(b"n"), [n]);
+        assert_eq!(read(&[b"jjjj"]).len(), 4);
+        assert_eq!(read(&[b"\x1b[A\x1b[A\x1b[B\r"]).len(), 4);
+        assert_eq!(read(&[b"\x1b"]), [Key::Escape]);
     }
 
     #[test]

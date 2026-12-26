@@ -22,6 +22,13 @@ pub(super) struct KeyFile {
     pub(super) kind: Kind,
 }
 
+impl KeyFile {
+    /// Whether it is lines of `NAME=value`.
+    pub(super) fn is_dotenv(&self) -> bool {
+        self.path == ".env" || self.kind == Kind::EnvVariant
+    }
+}
+
 const fn row(id: &'static str, path: &'static str, kind: Kind) -> KeyFile {
     KeyFile { id, path, kind }
 }

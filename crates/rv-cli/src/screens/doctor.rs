@@ -8,8 +8,10 @@ use rv_box::Readiness;
 use rv_core::paths::COMMAND_NAME;
 use rv_core::{Config, Host, Paths, Result};
 use rv_hooks::wiring::{self, Wired};
+use serde_json::json;
 
-use super::off;
+use super::boxed::host_command;
+use super::{log, off};
 use crate::look::{self, Mark, Stage, Tone, agent, sentence};
 
 /// Something that is not right.
@@ -37,7 +39,24 @@ struct Found {
     setup_helps: bool,
 }
 
+/// Claude knows two kinds of hooks, and rv is only in one.
+const NOT_IN_SKILLS: &str = "Claude is guarded, but not inside skills";
+/// What that means, and what to do.
+pub(super) const SKILLS: &str =
+    "A command inside a skill runs without asking rv. Setup adds the part that is missing.";
+
 impl Found {
+    fn as_json(&self) -> serde_json::Value {
+        let issue = |issue: &Issue| json!({"failed": issue.failed, "what": issue.what, "then": look::plain(&issue.then)});
+        let agents = |(name, took): &(String, Duration)| json!({"agent": name, "micros": u64::try_from(took.as_micros()).unwrap_or(u64::MAX)});
+        json!({
+            "works": self.issues.is_empty(),
+            "issues": self.issues.iter().map(issue).collect::<Vec<_>>(),
+            "answering": self.answering.iter().map(agents).collect::<Vec<_>>(),
+            "working": self.working,
+        })
+    }
+
     fn working(&self) -> Vec<String> {
         let each = |(name, took): &(String, Duration)| format!("{name} (answers in {took:.0?})");
         let mut all: Vec<String> = self.answering.iter().map(each).collect();
@@ -71,10 +90,12 @@ impl Found {
 
 /// Each agent's hook, a real call through it, the log folder, the key store
 /// and whether boxes can run, with the one command that fixes each problem.
-pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
-    look::header("doctor", "");
+pub(super) fn show(json: bool, paths: &Paths) -> Result<ExitCode> {
+    if !json {
+        look::header("doctor", "");
+    }
     let mut found = Found::default();
-    let stage = Stage::new();
+    let stage = if json { Stage::silent() } else { Stage::new() };
     let mut any = false;
     if is_not_set_up(paths) {
         any = true;
@@ -105,12 +126,43 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     }
     match rv_box::readiness(paths) {
         Readiness::Ready { .. } => found.works("boxes"),
-        Readiness::No(why) => found.look("Boxes can't start here", &why),
+        Readiness::No(why) => {
+            // The start of a box said the same. New is what still works.
+            let is_plain = |(name, _): &&(String, Duration)| name == agent(Host::Claude);
+            let plain = found.answering.iter().find(is_plain).or(found.answering.first());
+            let host =
+                plain.and_then(|(name, _)| Host::ALL.into_iter().find(|host| agent(*host) == name));
+            let end = if why.ends_with(['.', '!', '?']) { "" } else { "." };
+            let still = host.map(|host| {
+                format!("{end} Plain {} is still guarded, without a box", host_command(host))
+            });
+            found.look("Boxes can't start here", &format!("{why}{}", still.unwrap_or_default()));
+        }
     }
     tools(paths, &mut found);
     step.shown();
     drop(stage);
+    if json {
+        look::data(&log::escaped(&found.as_json()));
+        let has_failed = found.issues.iter().any(|issue| issue.failed);
+        return Ok(if has_failed { ExitCode::FAILURE } else { ExitCode::SUCCESS });
+    }
     Ok(report(&found))
+}
+
+/// Above the problems, how many there are of each kind.
+fn verdict(failed: usize, looks: usize) -> String {
+    let things = |many| if many == 1 { "thing" } else { "things" };
+    let not = match failed {
+        1 => "One thing doesn't work".to_owned(),
+        many => format!("{} things don't work", look::number(many)),
+    };
+    let needs = if looks == 1 { "needs" } else { "need" };
+    match (failed, looks) {
+        (0, _) => format!("{} {} {needs} you", look::number(looks), things(looks)),
+        (_, 0) => not,
+        _ => format!("{not}, and {} {needs} you", look::lower(&look::number(looks))),
+    }
 }
 
 fn report(found: &Found) -> ExitCode {
@@ -121,15 +173,8 @@ fn report(found: &Found) -> ExitCode {
         format!("{} checks", found.answering.len() + found.working.len() + found.issues.len());
     match (failed.len(), looks.len()) {
         (0, 0) => look::success("Everything works", &checks),
-        (0, 1) => look::result(Mark::Partly, "One thing needs you", &checks),
-        (0, many) => {
-            look::result(Mark::Partly, &format!("{} things need you", look::number(many)), &checks);
-        }
-        (1, _) => look::result(Mark::Stopped, "One thing doesn't work", &checks),
-        (many, _) => {
-            let text = format!("{} things don't work", look::number(many));
-            look::result(Mark::Stopped, &text, &checks);
-        }
+        (0, looks) => look::result(Mark::Partly, &verdict(0, looks), &checks),
+        (failed, looks) => look::result(Mark::Stopped, &verdict(failed, looks), &checks),
     }
     for issue in failed.iter().chain(&looks) {
         look::blank();
@@ -141,7 +186,9 @@ fn report(found: &Found) -> ExitCode {
         look::blank();
         look::detail(&format!("Working: {}", working.join(" · ")));
     }
-    if found.setup_helps {
+    if found.setup_helps && found.issues.iter().all(|issue| issue.what == NOT_IN_SKILLS) {
+        look::next("Guard them too", "rv setup");
+    } else if found.setup_helps {
         look::next("Repair the agents", "rv setup");
     } else if found.issues.is_empty() {
         look::next("See what agents did", "rv log");
@@ -190,7 +237,16 @@ fn not_set_up(paths: &Paths, stage: &Stage, found: &mut Found) {
 fn check(host: Host, paths: &Paths, stage: &Stage, found: &mut Found) -> bool {
     let name = agent(host);
     let not_guarded = format!("{name} is not guarded");
+    let is_partly = host == Host::Claude && wiring::misses_only_skills(paths).unwrap_or(false);
     let wired = match wiring::check(host, paths) {
+        Ok(Wired::Broken(_)) if is_partly => {
+            found.setup_helps = true;
+            found.look(NOT_IN_SKILLS, SKILLS);
+            Ok(Wired::Yes)
+        }
+        wired => wired,
+    };
+    let wired = match wired {
         Ok(wired) => wired,
         Err(error) => {
             found.failed(not_guarded, &look::plainly(&error, paths.home()));

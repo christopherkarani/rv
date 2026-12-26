@@ -19,7 +19,7 @@ use crate::{KeyKind, Loan};
 /// of the keys used.
 pub(crate) fn request(request: &mut Parts, host: &str, loans: &[Loan]) -> Vec<String> {
     let mut used = Vec::new();
-    for loan in loans.iter().filter(|loan| loan.key.kind == KeyKind::Sent) {
+    for loan in loans.iter().filter(|loan| loan.key.kind == KeyKind::Sent && !loan.is_taken) {
         let in_headers = headers(&mut request.headers, loan);
         let in_address = address(request, host, loan);
         if in_headers || in_address {
@@ -193,7 +193,12 @@ mod tests {
     }
 
     fn swapped_for(site: &str, build: impl Fn(&str) -> Request<()>) -> (Parts, Vec<String>, Loan) {
-        let key = Key { name: "K".into(), sites: vec![Site::new(site)], kind: KeyKind::Sent };
+        let key = Key {
+            name: "K".into(),
+            sites: vec![Site::new(site)],
+            kind: KeyKind::Sent,
+            which: None,
+        };
         let loan = Loan::new(key, Value::new(REAL.into())).unwrap();
         let mut parts = build(&loan.stand_in).into_parts().0;
         let used = request(&mut parts, site, std::slice::from_ref(&loan));

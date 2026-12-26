@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use rv_box::run::Run;
 use rv_core::{Error, Host, Paths, Result};
 use rv_hooks::wiring::{self, Wired};
-use rv_log::Event;
+use rv_log::{Entry, Event};
 
 use super::log::{self, Today};
 use super::off::{self, Off};
@@ -21,12 +21,7 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     let now = Timestamp::now();
     let today = Today::read(paths, now)?;
     let here = keys::here().ok();
-    let mut guard = Guard::of(|host| wiring::check(host, paths));
-    guard.elsewhere(off::elsewhere(paths));
-    if let Some(here) = &here {
-        guard.only_here(wiring::check_project(here, paths));
-        guard.off_here(&off::here(here, paths));
-    }
+    let guard = Guard::read(paths, here.as_deref());
 
     let place = here.as_deref().map(|here| look::place(here, paths.home())).unwrap_or_default();
     Header::new("", &place).tone(guard.tone()).print();
@@ -46,26 +41,35 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
         look::fact("New", &format!("rv {version} is out {} {command}", grey("·")));
     }
 
-    // One bar at most: what is broken comes before what was stopped.
+    // What is broken comes before what was stopped.
     let (say, command) = if let Some((name, why)) = guard.broken.first() {
         look::blank();
         look::bar(Tone::Red, &format!("{name} is not guarded"), "", &look::sentence(why));
         ("Repair it", "rv doctor")
+    } else if guard.skills {
+        look::blank();
+        let what = format!("{} is guarded, but not inside skills", agent(Host::Claude));
+        look::bar(Tone::Amber, &what, "", doctor::SKILLS);
+        if let Some(last) = &today.last_stop {
+            look::blank();
+            last_stop(last, now, paths);
+        }
+        ("Guard them too", "rv setup")
     } else if guard.guarded.is_empty() && guard.waiting.is_empty() && !guard.has_here {
         ("Set rv up for your agents", "rv setup")
     } else if let Some((name, why)) = guard.waiting.first() {
         look::blank();
         let why = format!("{}.", look::sentence(why));
         look::bar(Tone::Amber, &format!("{name} waits for your yes"), "", &why);
+        // That can take days, and what was stopped is news now.
+        if let Some(last) = &today.last_stop {
+            look::blank();
+            last_stop(last, now, paths);
+        }
         ("Check it", "rv doctor")
     } else if let Some(last) = &today.last_stop {
         look::blank();
-        let right = format!("{} · {}", log::who(last), ago(last.at, now));
-        let why = match &last.event {
-            Event::Judged { stop: Some(stop), .. } => log::reason(stop),
-            _ => String::new(),
-        };
-        look::bar(Tone::Red, &log::says(&last.event, paths.home()), &right, &why);
+        last_stop(last, now, paths);
         ("See why", "rv why")
     } else if today.back > 0 {
         ("Put something back", "rv undo")
@@ -74,6 +78,15 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     };
     look::next(say, command);
     Ok(ExitCode::SUCCESS)
+}
+
+fn last_stop(last: &Entry, now: Timestamp, paths: &Paths) {
+    let right = format!("{} · {}", log::who(last), ago(last.at, now));
+    let why = match &last.event {
+        Event::Judged { stop: Some(stop), .. } => log::reason(stop),
+        _ => String::new(),
+    };
+    look::bar(Tone::Red, &log::says(&last.event, paths.home()), &right, &why);
 }
 
 /// `214 commands ran · 3 stopped · 5 can come back`
@@ -119,19 +132,35 @@ fn keys_here(paths: &Paths, here: &Path) {
 
 /// Which agents call rv.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Guard {
+pub(super) struct Guard {
     guarded: Vec<String>,
     open: Vec<String>,
     /// The agent and why.
-    broken: Vec<(String, String)>,
-    waiting: Vec<(String, String)>,
+    pub(super) broken: Vec<(String, String)>,
+    pub(super) waiting: Vec<(String, String)>,
     /// Not guarded in this folder, by the project's own settings.
     off: Vec<String>,
     /// Claude calls rv from the settings of this project, and only there.
     has_here: bool,
+    /// Claude asks rv about everything but the commands inside its skills.
+    skills: bool,
 }
 
 impl Guard {
+    /// As it is now, and in this folder.
+    pub(super) fn read(paths: &Paths, here: Option<&Path>) -> Self {
+        let mut guard = Self::of(|host| wiring::check(host, paths));
+        if wiring::misses_only_skills(paths).unwrap_or(false) {
+            guard.not_in_skills();
+        }
+        guard.elsewhere(off::elsewhere(paths));
+        if let Some(here) = here {
+            guard.only_here(wiring::check_project(here, paths));
+            guard.off_here(&off::here(here, paths));
+        }
+        guard
+    }
+
     fn of(check: impl Fn(Host) -> Result<Wired>) -> Self {
         let mut guard = Self::default();
         for host in Host::ALL {
@@ -152,6 +181,17 @@ impl Guard {
             }
         }
         guard
+    }
+
+    /// Claude is guarded after all: only a part that it learned later misses.
+    fn not_in_skills(&mut self) {
+        let claude = agent(Host::Claude);
+        let broken = self.broken.len();
+        self.broken.retain(|(name, _)| name != claude);
+        if self.broken.len() < broken {
+            self.guarded.insert(0, claude.to_owned());
+            self.skills = true;
+        }
     }
 
     /// Adds what this project's own settings say about Claude.
@@ -199,7 +239,10 @@ impl Guard {
     const fn tone(&self) -> Tone {
         if !self.broken.is_empty() {
             Tone::Red
-        } else if !self.waiting.is_empty() || (self.guarded.is_empty() && !self.has_here) {
+        } else if self.skills
+            || !self.waiting.is_empty()
+            || (self.guarded.is_empty() && !self.has_here)
+        {
             Tone::Amber
         } else {
             Tone::Green
@@ -262,6 +305,21 @@ mod tests {
         assert_eq!(found.tone(), Tone::Amber);
         assert_eq!(guard(&[]).tone(), Tone::Amber);
         assert_eq!(guard(&[(Host::Claude, Wired::Yes)]).tone(), Tone::Green);
+    }
+
+    #[test]
+    fn a_claude_that_misses_only_the_skills_is_guarded() {
+        let missing = Wired::Broken("a part of rv's hook is missing".to_owned());
+        let mut found = guard(&[(Host::Claude, missing.clone()), (Host::Pi, Wired::Yes)]);
+        found.not_in_skills();
+        assert_eq!(
+            (&*found.guarded, found.tone()),
+            (&["Claude".into(), "Pi".into()][..], Tone::Amber)
+        );
+        assert!(found.broken.is_empty() && found.skills);
+        // What a project switches off is said all the same.
+        found.off_here(&[Off { host: Host::Claude, then: String::new() }]);
+        assert_eq!(found.tone(), Tone::Red);
     }
 
     #[test]

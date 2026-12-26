@@ -129,6 +129,9 @@ pub struct Server {
     /// [`reach`](crate::reach) decides.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub boxes: BTreeMap<PathBuf, bool>,
+    /// Their word on it for every other box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_boxes: Option<bool>,
     /// Keys from `rv keys` that it uses, by their variable. A program gets a
     /// stand-in, and a header the key itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -140,6 +143,9 @@ pub struct Server {
     /// Whether a person signs in to it in the browser.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signs_in: bool,
+    /// When they did so last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_in: Option<Timestamp>,
     /// Where programs were found when it was added. An app started from the
     /// Dock knows fewer places than a terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -165,9 +171,11 @@ impl Server {
             on: true,
             not_in: Vec::new(),
             boxes: BTreeMap::new(),
+            other_boxes: None,
             keys: Vec::new(),
             own: Vec::new(),
             signs_in: false,
+            signed_in: None,
             path: None,
             before: Vec::new(),
             added: Timestamp::now(),
@@ -183,7 +191,13 @@ impl Server {
     /// Whether the boxes of a project have it, when it is on.
     #[must_use]
     pub fn is_in_boxes_of(&self, project: &Path, reach: Reach) -> bool {
-        self.boxes.get(project).copied().unwrap_or(reach == Reach::Itself)
+        self.said_for(project).unwrap_or(reach == Reach::Itself)
+    }
+
+    /// What the person said about the boxes of a project, if they did.
+    #[must_use]
+    pub fn said_for(&self, project: &Path) -> Option<bool> {
+        self.boxes.get(project).copied().or(self.other_boxes)
     }
 }
 

@@ -2,11 +2,13 @@
 //! because a script holds much that never runs, and a stop for that would be
 //! wrong. A copy that nobody needs costs little.
 //!
-//! Only what they delete is read, not what they write over: a build writes the
-//! same files each time.
+//! What they write over is read only in a script that was itself written a
+//! moment ago, as agents do for one task. An older one is a build or a tool,
+//! and writes the same files each time.
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use rv_shell::{Reading, RedirectKind, Run};
 
@@ -21,6 +23,8 @@ const MOST_BYTES: u64 = 64 * 1024;
 /// How many scripts are read for one command, and how deep they start others.
 const MOST: usize = 16;
 const DEEPEST: u8 = 3;
+/// A script that changed longer ago than this belongs to the project.
+const JUST_NOW: Duration = Duration::from_secs(60 * 60);
 
 struct Script {
     /// The file it stands in.
@@ -30,6 +34,8 @@ struct Script {
     language: Option<&'static str>,
     /// Its name says that it cleans up.
     cleans: bool,
+    /// Somebody wrote it a moment ago.
+    is_new: bool,
 }
 
 /// What the scripts that a command starts delete: `./clean.sh`,
@@ -102,9 +108,11 @@ fn look(
             }
             own.and(in_words(&started, &inside))
         };
-        found
-            .named
-            .retain(|loss| !matches!(loss, Loss::Onto { .. } | Loss::Listed { .. } | Loss::New(_)));
+        found.named.retain(|loss| match loss {
+            Loss::Onto { .. } => script.is_new,
+            Loss::Listed { .. } | Loss::New(_) => false,
+            _ => true,
+        });
         // Nobody knows whether that line runs. A single file without a name is
         // mostly a script's own.
         found.doubt = match found.doubt {
@@ -198,7 +206,9 @@ fn script(
     };
     let at = here.place(&named)?;
     let earlier = reading.runs.get(..nth).unwrap_or(&[]);
-    let mut text = written_before(&at, earlier, known).or_else(|| read_script(&at))?;
+    let typed = written_before(&at, earlier, known);
+    let is_new = typed.is_some() || is_new(&at);
+    let mut text = typed.or_else(|| read_script(&at))?;
     let name = at.file_name()?.to_str()?;
     let first = text.lines().next().unwrap_or("");
     let language = if SHELLS.contains(&program) { None } else { language(program, first, name) };
@@ -213,7 +223,7 @@ fn script(
             text.insert_str(0, &format!("set -- {}\n", given.join(" ")));
         }
     }
-    Some(Script { language, cleans, at, text })
+    Some(Script { language, cleans, is_new, at, text })
 }
 
 /// One word of a shell's text that means just this.
@@ -250,7 +260,7 @@ fn of_package(run: &Run, dir: &Path) -> Option<Script> {
     let own = line(name.to_owned())?;
     let lines = [line(format!("pre{name}")), Some(own), line(format!("post{name}"))];
     let text = lines.into_iter().flatten().collect::<Vec<_>>().join("\n");
-    Some(Script { at, text, language: None, cleans: is_cleaning(name) })
+    Some(Script { at, text, language: None, cleans: is_cleaning(name), is_new: false })
 }
 
 /// `make clean`: the recipes of the targets it names, and of those they need.
@@ -269,7 +279,7 @@ fn of_makefile(run: &Run, dir: &Path) -> Option<Script> {
     let (text, targets) = recipes::of(&given.or_else(|| read_script(&at))?, &words);
     let cleans = targets.iter().any(|target| is_cleaning(target));
     let text = format!("cd {}\n{text}", quoted(&folder.display().to_string()));
-    Some(Script { at, text, language: None, cleans })
+    Some(Script { at, text, language: None, cleans, is_new: false })
 }
 
 /// The text that this very command writes into the script:
@@ -290,6 +300,13 @@ fn written_before(at: &Path, earlier: &[Run], known: &Folders<'_>) -> Option<Str
         }
         _ => None,
     }
+}
+
+/// Whether a file changed a moment ago. One from the future counts too: its
+/// clock was wrong, and a copy too many costs less than a file.
+fn is_new(at: &Path) -> bool {
+    let changed = at.metadata().and_then(|meta| meta.modified());
+    changed.is_ok_and(|at| SystemTime::now().duration_since(at).map_or(true, |age| age < JUST_NOW))
 }
 
 fn read_script(at: &Path) -> Option<String> {

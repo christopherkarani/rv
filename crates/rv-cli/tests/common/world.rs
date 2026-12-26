@@ -16,10 +16,17 @@ pub fn sh(folder: &Path, line: &str) {
     assert!(output.status.success(), "{line}: {output:?}");
 }
 
+/// A script that can be started. Another process writes it: a program that
+/// another test starts at this moment would hold a file that this one has open,
+/// and Linux starts no file that somebody still writes.
 pub fn program(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-    std::fs::set_permissions(path, PermissionsExt::from_mode(0o755)).unwrap();
+    let written = path.with_extension("text");
+    std::fs::write(&written, text).unwrap();
+    let mut install = Command::new("install");
+    let made = install.args(["-m", "755"]).args([&written, path]).status().unwrap();
+    assert!(made.success());
+    std::fs::remove_file(written).unwrap();
 }
 
 impl World {
@@ -93,7 +100,7 @@ impl World {
     pub fn rv(&self, folder: &Path, line: &str) -> Command {
         let mut rv = Command::new(self.home.path().join(".rv2/bin/rv"));
         rv.args(line.split_whitespace()).current_dir(folder);
-        rv.env("RV_TEST_MSB", "1").env("GIT_CONFIG_GLOBAL", "/dev/null");
+        rv.env("RV_TEST_MSB", "1").env("GIT_CONFIG_GLOBAL", "/dev/null").env("NO_COLOR", "1");
         let path = std::env::var("PATH").unwrap();
         rv.env("PATH", format!("{}/bin:{path}", self.home.path().display()));
         // Never the keyring of whoever runs these tests.

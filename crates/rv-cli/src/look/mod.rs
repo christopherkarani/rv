@@ -18,6 +18,7 @@
 
 mod ask;
 mod error;
+mod full;
 mod list;
 mod paint;
 mod stage;
@@ -32,14 +33,17 @@ use jiff::tz::TimeZone;
 use rv_core::Host;
 use rv_core::paths::COMMAND_NAME;
 
-pub(crate) use ask::{Question, asking, instead, words};
-pub(crate) use error::{error, is_for_a_person, unknown, wrong};
-pub(crate) use list::{List, Row, success};
+pub(crate) use ask::{Question, asking, count_down, instead, meanwhile, paste, text};
+pub(crate) use error::{error, is_for_a_person, unknown, wrong, wrong_but};
+#[cfg(test)]
+pub(crate) use full::still;
+pub(crate) use full::{Line, Window, copy};
+pub(crate) use list::{List, Row, apart, success, view};
 pub(crate) use paint::{SPINNER, Tone, beside, blue, bold, green, grey, paint, red};
 pub(crate) use stage::{Arrived, Stage, Step, line, lines, long, megabytes, short};
 pub(crate) use tty::Key;
 
-use paint::{Surface, columns, finish, pill, surface};
+use paint::{Surface, TEXT, columns, finish_all, pill, surface};
 
 /// Where the text starts behind a label.
 const LABEL: usize = 10;
@@ -63,33 +67,53 @@ pub(crate) enum Mark {
     Nothing,
 }
 
-impl std::fmt::Display for Mark {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (tone, mark) = match self {
+impl Mark {
+    const fn parts(self) -> Option<(Tone, &'static str)> {
+        Some(match self {
             Self::Done => (Tone::Green, "✓"),
             Self::Stopped => (Tone::Red, "✕"),
             Self::Kept => (Tone::Blue, "↶"),
             Self::Partly => (Tone::Amber, "◐"),
             Self::On => (Tone::Green, "●"),
             Self::Off => (Tone::Grey, "○"),
-            Self::Nothing => return f.write_str(" "),
-        };
-        f.write_str(&paint(tone, mark))
+            Self::Nothing => return None,
+        })
+    }
+
+    /// The sign alone, for a word that has its own colour.
+    pub(crate) fn sign(self) -> &'static str {
+        self.parts().map_or(" ", |(_, sign)| sign)
+    }
+}
+
+impl std::fmt::Display for Mark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.parts() {
+            Some((tone, mark)) => f.write_str(&paint(tone, mark)),
+            None => f.write_str(" "),
+        }
     }
 }
 
 /// Prints a line of a screen.
 pub(crate) fn say(line: &str) {
     let out = std::io::stdout();
-    let line = finish(line, surface(&out), columns(&Term::stdout()));
-    let _ = writeln!(out.lock(), "{line}");
+    for line in finish_all(line, surface(&out), &Term::stdout()) {
+        let _ = writeln!(out.lock(), "{line}");
+    }
 }
 
 /// The same on standard error, beside a program that has the output.
 pub(crate) fn note(line: &str) {
     let out = std::io::stderr();
-    let line = finish(line, surface(&out), columns(&Term::stderr()));
-    let _ = writeln!(out.lock(), "{line}");
+    for line in finish_all(line, surface(&out), &Term::stderr()) {
+        let _ = writeln!(out.lock(), "{line}");
+    }
+}
+
+/// Data for a program on standard error.
+fn note_data(text: &str) {
+    let _ = writeln!(std::io::stderr().lock(), "{text}");
 }
 
 /// Prints data for a program: no colour, no width.
@@ -179,13 +203,24 @@ pub(crate) fn fact(label: &str, text: &str) {
 
 /// The line that [`fact`] prints.
 pub(crate) fn fact_line(label: &str, text: &str) -> String {
-    format!("  {}{text}", grey(&format!("{label:<LABEL$}")))
+    two_columns(&grey(&format!("{label:<LABEL$}")), text)
+}
+
+/// Two columns: a label or what can be typed, and what it is. In a narrow
+/// window the right one goes on below itself.
+pub(crate) fn two_columns(left: &str, right: &str) -> String {
+    format!("  {left}{TEXT}{right}")
 }
 
 /// `◆ rv  npm test gets a stand-in for STRIPE_SECRET_KEY`: what rv says
 /// beside a program that has the screen.
 pub(crate) fn aside(tone: Tone, text: &str) {
     note(&format!("{} {}  {}", paint(tone, "◆"), bold("rv"), grey(text)));
+}
+
+/// The same for what a person must not miss.
+pub(crate) fn aside_plain(tone: Tone, text: &str) {
+    note(&format!("{} {}  {text}", paint(tone, "◆"), bold("rv")));
 }
 
 /// The same for a sentence, which goes on below itself when it is long.
@@ -236,7 +271,27 @@ pub(crate) fn wrapped(text: &str, before: usize) -> Vec<String> {
     fold(text, room)
 }
 
-/// The same for standard error.
+/// The text in pieces that fit when `before` columns come first. Unlike
+/// [`wrapped`] it keeps every space: for what must be read to the letter.
+pub(crate) fn pieces(text: &str, before: usize) -> Vec<String> {
+    let room = columns(&Term::stdout()).saturating_sub(before).max(16);
+    let mut lines = vec![String::new()];
+    let mut taken = 0;
+    for letter in text.chars() {
+        let wide = measure_text_width(letter.encode_utf8(&mut [0; 4]));
+        if taken + wide > room {
+            lines.push(String::new());
+            taken = 0;
+        }
+        taken += wide;
+        if let Some(line) = lines.last_mut() {
+            line.push(letter);
+        }
+    }
+    lines
+}
+
+/// The same as [`wrapped`] for standard error.
 fn wrapped_beside(text: &str, before: usize) -> Vec<String> {
     let room = match surface(&std::io::stderr()) {
         Surface::Pipe => usize::MAX,
@@ -291,12 +346,19 @@ pub(crate) fn next(say: &str, command: &str) {
 
 /// The line that [`next`] prints.
 pub(crate) fn way(say: &str, command: &str) -> String {
-    format!("{} {say}: {}", grey(">"), blue(&typed(command)))
+    // `Did you mean log?` ends by itself.
+    let colon = if say.ends_with('?') { "" } else { ":" };
+    format!("{} {say}{colon} {}", grey(">"), blue(&typed(command)))
 }
 
 /// The text, cut to so many columns.
 pub(crate) fn cut(text: &str, columns: usize) -> String {
     console::truncate_str(text, columns, "…").into_owned()
+}
+
+/// How many columns a text takes.
+pub(crate) fn width(text: &str) -> usize {
+    measure_text_width(text)
 }
 
 /// The text, with spaces up to so many columns.
@@ -345,6 +407,11 @@ pub(crate) fn plainly(error: &rv_core::Error, home: &Path) -> String {
 /// `24 December`
 pub(crate) fn date(at: Timestamp) -> String {
     at.to_zoned_datetime(TimeZone::system()).strftime("%-d %B").to_string()
+}
+
+/// `24 Dec`
+pub(crate) fn short_date(at: Timestamp) -> String {
+    at.to_zoned_datetime(TimeZone::system()).strftime("%-d %b").to_string()
 }
 
 /// `4m ago`. After a month, the date.

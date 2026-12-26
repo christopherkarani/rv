@@ -8,7 +8,7 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
-use rv_core::{Error, Result};
+use rv_core::{Error, Host, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::tree;
@@ -22,8 +22,8 @@ const MOST: u64 = 256 * 1024;
 pub enum Note {
     /// It runs.
     Booted,
-    /// The agent's makers' installer runs.
-    Installing,
+    /// The installer of this agent's makers runs.
+    Installing(Host),
     /// The agent can start.
     Ready {
         /// Whether it keeps a sign-in already.

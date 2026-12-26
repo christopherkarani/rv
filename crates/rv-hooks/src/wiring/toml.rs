@@ -1,7 +1,7 @@
-//! Edits a list of servers in a TOML file, and leaves all other lines.
+//! Edits a TOML file, and leaves all other lines.
 
 use serde_json::Value;
-use toml_edit::{Array, DocumentMut, InlineTable, Item, Table};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike};
 
 fn read(text: &str) -> Result<DocumentMut, String> {
     text.parse().map_err(|why: toml_edit::TomlError| {
@@ -53,6 +53,37 @@ pub(super) fn cut(text: &str, table: &str, name: &str) -> Result<String, String>
     };
     // Bytes that nothing was taken out of stay as they are.
     Ok(if list.remove(name).is_some() { all.to_string() } else { text.to_owned() })
+}
+
+/// Everything in the file, as JSON says it.
+pub(super) fn whole(text: &str) -> Result<Value, String> {
+    read(text)?;
+    let all: toml::Table = text.parse().map_err(|_| "it is not TOML".to_owned())?;
+    serde_json::to_value(all).map_err(|why| why.to_string())
+}
+
+/// The text with a value under a name, or under a name in a table.
+pub(super) fn set(text: &str, names: &[&str], value: &Value) -> Result<String, String> {
+    let mut all = read(text)?;
+    let (Some((name, tables)), Some(value)) = (names.split_last(), plain(value)) else {
+        return Ok(text.to_owned());
+    };
+    let mut at: &mut dyn TableLike = all.as_table_mut();
+    for table in tables {
+        let there = at.entry(table).or_insert_with(|| Item::Table(Table::new()));
+        at = there.as_table_like_mut().ok_or_else(|| format!("{table} is not a table"))?;
+    }
+    match at.get_mut(name).and_then(Item::as_value_mut) {
+        Some(there) => {
+            let around = there.decor().clone();
+            *there = value;
+            *there.decor_mut() = around;
+        }
+        None => {
+            at.insert(name, Item::Value(value));
+        }
+    }
+    Ok(all.to_string())
 }
 
 fn plain(value: &Value) -> Option<toml_edit::Value> {

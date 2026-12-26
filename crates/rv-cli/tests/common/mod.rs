@@ -47,12 +47,26 @@ impl Installed {
 
     /// Starts rv in `folder`.
     pub fn start(&self, folder: &Path, args: &[&str]) -> std::process::Child {
+        self.start_with(folder, args, &[])
+    }
+
+    /// The same, with these variables.
+    pub fn start_with(
+        &self,
+        folder: &Path,
+        args: &[&str],
+        variables: &[(&str, &str)],
+    ) -> std::process::Child {
         Command::new(self.home.path().join(".rv2/bin/rv"))
             .args(args)
+            .envs(variables.iter().copied())
             .current_dir(folder)
             // Neither of these may move rv's folder.
             .env("HOME", "/tmp/elsewhere")
             .env("RV_HOME", "/tmp/elsewhere")
+            // An agent may be the one who runs these tests.
+            .env_remove("CLAUDECODE")
+            .env_remove("CLAUDE_CODE_ENTRYPOINT")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -94,7 +108,7 @@ impl Installed {
     pub fn agent_runs(&self, command: &str) -> bool {
         let answer = self.rv(&["hook", "claude"], &Self::call(&self.project(), command));
         assert_eq!(answer.status.code(), Some(0), "{answer:?}");
-        let runs = answer.stdout.is_empty();
+        let runs = !String::from_utf8_lossy(&answer.stdout).contains("\"deny\"");
         if runs {
             self.sh(command);
         }

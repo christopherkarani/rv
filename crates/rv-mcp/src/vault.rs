@@ -12,12 +12,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use rmcp::transport::auth::{
-    AuthError, CredentialRefreshGuard, CredentialStore, StoredCredentials,
-};
+use jiff::Timestamp;
+use rmcp::transport::auth::{AuthError, CredentialStore, StoredCredentials};
 use rv_core::{Error, Paths, Result};
+use rv_keys::index::{self, Kept};
 use rv_keys::store::{self, Store};
-use rv_keys::{Key, KeyKind, Loan, Site, Value, known};
+use rv_keys::{Key, KeyKind, Lending, Loan, Site, Value, known};
+use serde::Deserialize;
 
 use crate::servers::Before;
 use crate::{How, Server, files};
@@ -30,6 +31,10 @@ pub struct Vault {
     servers: PathBuf,
     /// Whether a person is there to type a password.
     may_ask: bool,
+    /// The project that the servers are for.
+    project: Option<PathBuf>,
+    /// Values that are only being tried. See [`Self::trying`].
+    tried: BTreeMap<String, Value>,
     open: Arc<Mutex<Option<Arc<dyn Store>>>>,
 }
 
@@ -59,7 +64,31 @@ impl Vault {
         may_ask: bool,
         store: Option<Arc<dyn Store>>,
     ) -> Self {
-        Self { keys, servers, may_ask, open: Arc::new(Mutex::new(store)) }
+        let open = Arc::new(Mutex::new(store));
+        Self { keys, servers, may_ask, project: None, tried: BTreeMap::new(), open }
+    }
+
+    /// For the servers of this project: where it has a key of its own, they
+    /// get that one.
+    #[must_use]
+    pub fn in_project(self, project: Option<&Path>) -> Self {
+        Self { project: project.map(Path::to_owned), ..self }
+    }
+
+    /// The key by this name that a server gets.
+    fn find(&self, all: &[Kept], name: &str) -> Option<Key> {
+        let named = || all.iter().filter(|kept| kept.key.name == name);
+        let own = self.project.as_deref().and_then(|project| {
+            let serving = index::serving(named().cloned().collect(), project);
+            serving.into_iter().next()
+        });
+        let first = || named().find(|kept| kept.key.which.is_none()).or_else(|| named().next());
+        own.or_else(|| first().cloned()).map(|kept| kept.key)
+    }
+
+    /// Loans that follow what the person does to their keys.
+    pub(crate) fn follow(&self, loans: Vec<Loan>) -> Result<Lending> {
+        Ok(rv_keys::follow(loans, &self.keys, None, self.store()?))
     }
 
     /// The store, opened once.
@@ -78,68 +107,131 @@ impl Vault {
         Ok(store)
     }
 
-    /// Keeps the values a server came with or was given, and writes down in
-    /// `server` what it uses. A program gets a key of a service that rv knows
-    /// as a stand-in, so that one goes to `rv keys`, and is among those that
-    /// come back. Everything else is for this server alone.
+    /// Tries a server with values that are nowhere yet: writes down in
+    /// `server` what it uses, and gives a vault that lends them. Nothing is
+    /// kept, so a value that turns out wrong is gone by itself, and one that
+    /// was there before is still there.
     ///
     /// # Errors
     ///
     /// When the store refuses.
-    pub fn keep(&self, server: &mut Server, values: &[(String, Value)]) -> Result<Vec<Key>> {
-        let mut new = Vec::new();
+    pub fn trying(&self, server: &mut Server, values: &[(String, Value)]) -> Result<Self> {
+        rv_keys::keep_memory_private();
+        for (variable, goes) in self.sort(server, values)? {
+            uses(server, &variable, !matches!(goes, Goes::Alone));
+        }
+        let mut tried = self.clone();
+        tried.tried.extend(values.iter().cloned());
+        Ok(tried)
+    }
+
+    /// Keeps the values a server came with or was given, and writes down in
+    /// `server` what it uses. A value whose places are known becomes a key
+    /// like every other, in `rv keys`: one for a server at an address, and one
+    /// of a service that rv knows. What is left is for this server alone.
+    ///
+    /// # Errors
+    ///
+    /// When the store refuses.
+    pub fn keep(&self, server: &mut Server, values: &[(String, Value)]) -> Result<()> {
         if values.is_empty() {
-            return Ok(new);
+            return Ok(());
         }
         rv_keys::keep_memory_private();
         let store = self.store()?;
-        let known = store::known(&self.keys)?;
-        let is_program = server.how.url().is_none();
-        for (variable, value) in values {
-            let service = known::service(variable).filter(|_| {
-                is_program
-                    && known::check_name(variable).is_ok()
-                    && known::kind(variable) == KeyKind::Sent
-            });
-            let there = known.iter().chain(&new).find(|key| key.name == *variable);
-            let is_kept = match (service, there) {
-                // One by that name with another value is not this one.
-                (Some(_), Some(key)) => store::lend(&*store, key)
-                    .is_ok_and(|loan| loan.value.expose() == value.expose()),
-                (Some(service), None) => {
-                    let sites = service.hosts.iter().map(|host| Site::new(host)).collect();
-                    let key = Key { name: variable.clone(), sites, kind: KeyKind::Sent };
-                    // One that has no stand-in is given as it is.
-                    let is_kept = store::add(&self.keys, &*store, &key, value).is_ok();
-                    if is_kept {
-                        new.push(key);
+        let sorted = self.sort(server, values)?;
+        for ((variable, goes), (_, value)) in sorted.into_iter().zip(values) {
+            let is_shared = !matches!(goes, Goes::Alone);
+            match goes {
+                Goes::Alone => self.keep_own(&server.name, &server.how, &variable, value)?,
+                Goes::Known(key) => self.let_have(server, &key)?,
+                Goes::New(key) => {
+                    store::add(&self.keys, &*store, &key, value)?;
+                    if let Some(project) = &self.project {
+                        index::allow(&self.keys, &key.filed(), &index::project(project))?;
                     }
-                    is_kept
+                    self.let_have(server, &key)?;
                 }
-                (None, _) => false,
-            };
-            let names = if is_kept { &mut server.keys } else { &mut server.own };
-            if !names.contains(variable) {
-                names.push(variable.clone());
             }
-            if !is_kept {
-                self.keep_own(&server.name, &server.how, variable, value)?;
-            }
+            uses(server, &variable, is_shared);
         }
-        Ok(new)
+        Ok(())
     }
 
-    /// Takes keys out of `rv keys` again that a server brought and that
-    /// nothing uses, because it was not added after all.
+    /// Puts a new value in the place of one that a server uses, for everything
+    /// that uses it.
     ///
     /// # Errors
     ///
     /// When the store refuses.
-    pub fn take_back(&self, keys: &[Key]) -> Result<()> {
-        for key in keys {
-            store::forget(&self.keys, &*self.store()?, &key.name)?;
+    pub fn renew(&self, server: &mut Server, variable: &str, value: &Value) -> Result<()> {
+        rv_keys::keep_memory_private();
+        let shared = server.keys.iter().any(|name| name == variable);
+        if let Some(key) = self.key(variable)?.filter(|_| shared) {
+            store::add(&self.keys, &*self.store()?, &key, value)?;
+            return self.let_have(server, &key);
         }
-        Ok(())
+        if server.how.url().is_some() {
+            // A copy that only this server had.
+            self.store()?.forget(&own_name(&server.name, variable))?;
+        }
+        self.keep(server, &[(variable.to_owned(), value.clone())])
+    }
+
+    /// Where each value of a server goes.
+    fn sort(&self, server: &Server, values: &[(String, Value)]) -> Result<Vec<(String, Goes)>> {
+        if values.is_empty() {
+            return Ok(Vec::new());
+        }
+        let store = self.store()?;
+        let known = index::load(&self.keys)?;
+        let site = server.how.site();
+        let sorted = values.iter().map(|(variable, value)| {
+            let is_name = known::check_name(variable).is_ok();
+            let is_sent = is_name && known::kind(variable) == KeyKind::Sent;
+            let service = known::service(variable);
+            let sites = match (&site, service) {
+                (_, Some(service)) => service.hosts.iter().map(|host| Site::new(host)).collect(),
+                (Some(site), None) => vec![site.clone()],
+                // Nobody can know where this program sends it.
+                (None, None) => Vec::new(),
+            };
+            let goes = match self.find(&known, variable) {
+                _ if !is_sent || sites.is_empty() => Goes::Alone,
+                // One by that name with another value is not this one.
+                Some(key) => match store::lend(&*store, &key) {
+                    Ok(loan) if loan.value.expose() == value.expose() => Goes::Known(key),
+                    _ => Goes::Alone,
+                },
+                None => {
+                    let key = Key::new(variable, sites, KeyKind::Sent);
+                    // One that has no stand-in is given as it is.
+                    match Loan::new(key.clone(), value.clone()) {
+                        Ok(_) => Goes::New(key),
+                        Err(_) => Goes::Alone,
+                    }
+                }
+            };
+            (variable.clone(), goes)
+        });
+        Ok(sorted.collect())
+    }
+
+    /// Lets a server have a key of `rv keys` at an address that is not among
+    /// the key's own sites, because the person said so. It is written down in
+    /// the store, where no script can add to it. The key stays where it is:
+    /// when it is swapped or removed, that counts here too.
+    ///
+    /// # Errors
+    ///
+    /// When the store refuses.
+    pub fn let_have(&self, server: &Server, key: &Key) -> Result<()> {
+        match server.how.site() {
+            Some(site) if !key.sites.contains(&site) => {
+                self.put(&may_name(&server.name, &key.name), &server.how, &Value::new(MAY.into()))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The key by this name, if rv has it.
@@ -148,19 +240,27 @@ impl Vault {
     ///
     /// When the list of keys cannot be read.
     pub fn key(&self, name: &str) -> Result<Option<Key>> {
-        Ok(store::known(&self.keys)?.into_iter().find(|key| key.name == name))
+        Ok(self.find(&index::load(&self.keys)?, name))
     }
 
-    /// Its value, for a server that the person gives it to.
-    ///
-    /// # Errors
-    ///
-    /// When the store refuses.
-    pub fn value(&self, key: &Key) -> Result<Value> {
-        Ok(store::lend(&*self.store()?, key)?.value)
+    /// Since when rv has the values of a server's keys. Another answer means
+    /// that a connection made with the old ones is over. A program is
+    /// followed instead: see [`Self::follow`].
+    #[must_use]
+    pub(crate) fn since(&self, server: &Server) -> Since {
+        if server.keys.is_empty() || server.how.url().is_none() {
+            return Since::default();
+        }
+        let known = index::load(&self.keys).unwrap_or_default();
+        let since = |name: &String| {
+            let key = self.find(&known, name)?;
+            known.iter().find(|kept| kept.key == key).map(|kept| (key.filed(), kept.since))
+        };
+        Since(server.keys.iter().map(since).collect())
     }
 
     /// What apps had in their own lists before rv had this server, as it was.
+    /// A key that the person removed since is only a name in it.
     ///
     /// # Errors
     ///
@@ -169,10 +269,17 @@ impl Vault {
         if server.before.is_empty() {
             return Ok(Vec::new());
         }
-        let lent = self.lend(server)?;
-        let own = lent.own.into_iter();
-        let keys = lent.keys.into_iter().map(|loan| (loan.key.name, loan.value));
-        let values: Vec<_> = own.chain(keys).collect();
+        let known = index::load(&self.keys)?;
+        let mut values = Vec::new();
+        for variable in server.own.iter().chain(&server.keys) {
+            let value = match self.find(&known, variable).filter(|_| server.keys.contains(variable))
+            {
+                Some(key) => Some(store::lend(&*self.store()?, &key)?.value),
+                None => self.get(&own_name(&server.name, variable), &server.how)?,
+            };
+            let value = value.unwrap_or_else(|| Value::new(format!("${{{variable}}}")));
+            values.push((variable.clone(), value));
+        }
         let fill = |before: &Before| Before {
             entry: crate::copied::fill(&before.entry, &values),
             ..before.clone()
@@ -195,10 +302,14 @@ impl Vault {
     ///
     /// When the store refuses.
     pub fn forget(&self, server: &Server) -> Result<()> {
-        if server.own.is_empty() && !server.signs_in {
+        let may = server.how.url().is_some() && !server.keys.is_empty();
+        if server.own.is_empty() && !server.signs_in && !may {
             return Ok(());
         }
         let store = self.store()?;
+        for variable in server.keys.iter().filter(|_| may) {
+            store.forget(&may_name(&server.name, variable))?;
+        }
         for variable in &server.own {
             store.forget(&own_name(&server.name, variable))?;
         }
@@ -223,15 +334,42 @@ impl Vault {
         }
         rv_keys::keep_memory_private();
         let store = self.store()?;
+        let tried = |variable: &String| self.tried.get(variable).cloned();
         for variable in &server.own {
+            if let Some(value) = tried(variable) {
+                lent.own.insert(variable.clone(), value);
+                continue;
+            }
             let value = self.get(&own_name(&server.name, variable), &server.how)?;
             let value = value.ok_or_else(|| gone(&server.name, variable))?;
             lent.own.insert(variable.clone(), value);
         }
-        let known = store::known(&self.keys)?;
+        let known = index::load(&self.keys)?;
         for variable in &server.keys {
-            let key = known.iter().find(|key| key.name == *variable);
-            lent.keys.push(store::lend(&*store, key.ok_or_else(|| gone(&server.name, variable))?)?);
+            if let Some(value) = tried(variable) {
+                let service = known::service(variable).filter(|_| server.how.url().is_none());
+                match service {
+                    // The person gave it to this address a moment ago.
+                    None => _ = lent.own.insert(variable.clone(), value),
+                    Some(service) => {
+                        let sites = service.hosts.iter().map(|host| Site::new(host)).collect();
+                        let key = Key::new(variable, sites, KeyKind::Sent);
+                        lent.keys.push(Loan::new(key, value)?);
+                    }
+                }
+                continue;
+            }
+            let key = self.find(&known, variable).ok_or_else(|| gone(&server.name, variable))?;
+            // Another rv may have swapped it since this one opened the store.
+            store.again()?;
+            let loan = store::lend(&*store, &key)?;
+            let site = server.how.site();
+            if site.is_some_and(|site| !key.sites.contains(&site))
+                && self.get(&may_name(&server.name, variable), &server.how)?.is_some()
+            {
+                lent.may.push(variable.clone());
+            }
+            lent.keys.push(loan);
         }
         Ok(lent)
     }
@@ -262,6 +400,8 @@ pub(crate) struct Lent {
     /// By their variable, as they are.
     pub(crate) own: BTreeMap<String, Value>,
     pub(crate) keys: Vec<Loan>,
+    /// Those of them that a person let this server have at its address.
+    may: Vec<String>,
 }
 
 impl Lent {
@@ -272,7 +412,8 @@ impl Lent {
         let site = server.how.site();
         for loan in &self.keys {
             let name = &loan.key.name;
-            let fits = site.as_ref().is_some_and(|site| loan.key.sites.contains(site));
+            let fits = site.as_ref().is_some_and(|site| loan.key.sites.contains(site))
+                || self.may.contains(name);
             if !fits || loan.key.kind != KeyKind::Sent {
                 let site = site.map(|site| site.to_string()).unwrap_or_default();
                 return Err(Error::NotHere(format!("{name} is not for {site}, so rv keeps it.")));
@@ -285,7 +426,7 @@ impl Lent {
     /// The values as loans, to find them in what a server sends back.
     pub(crate) fn hidden(&self) -> Vec<Loan> {
         let own = self.own.iter().filter_map(|(name, value)| {
-            let key = Key { name: name.clone(), sites: Vec::new(), kind: KeyKind::Sent };
+            let key = Key::new(name, Vec::new(), KeyKind::Sent);
             // One too short for a stand-in is too short to look for.
             Loan::new(key, value.clone()).ok()
         });
@@ -305,6 +446,40 @@ fn own_name(server: &str, variable: &str) -> String {
     format!("mcp:{server}:{variable}")
 }
 
+/// The person's word that a server may have a key, not the key.
+fn may_name(server: &str, variable: &str) -> String {
+    format!("mcp-may:{server}:{variable}")
+}
+
+const MAY: &str = "yes";
+
+/// Where a value of a server goes.
+enum Goes {
+    /// It is one that `rv keys` has.
+    Known(Key),
+    /// It becomes one.
+    New(Key),
+    /// It is for the server alone.
+    Alone,
+}
+
+/// Which values a server's keys had.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Since(Vec<Option<(String, Option<Timestamp>)>>);
+
+/// Writes down that a server uses a value, and which kind it is.
+fn uses(server: &mut Server, variable: &str, is_shared: bool) {
+    let (names, others) = if is_shared {
+        (&mut server.keys, &mut server.own)
+    } else {
+        (&mut server.own, &mut server.keys)
+    };
+    others.retain(|name| name != variable);
+    if !names.iter().any(|name| name == variable) {
+        names.push(variable.to_owned());
+    }
+}
+
 fn sign_in_name(server: &str) -> String {
     format!("mcp-sign-in:{server}")
 }
@@ -320,6 +495,7 @@ fn place(how: &How) -> String {
 }
 
 /// One server's sign-in, as the library asks for it.
+#[derive(Clone)]
 pub(crate) struct SignIn {
     vault: Vault,
     server: String,
@@ -339,6 +515,57 @@ impl SignIn {
         let done = done.map_err(|e| AuthError::CredentialStoreError(e.to_string()))?;
         done.map_err(|e| AuthError::CredentialStoreError(e.to_string()))
     }
+
+    /// What goes with a request.
+    pub(crate) async fn token(&self) -> Result<Token, AuthError> {
+        let kept = self.ask(|vault, name, how| vault.get(name, how)).await?;
+        kept.and_then(|kept| Token::read(kept.expose())).ok_or(AuthError::AuthorizationRequired)
+    }
+
+    /// Many servers give a new sign-in for each old one, once. Two apps must
+    /// not both hand in the old one, so only the one that holds this may.
+    pub(crate) async fn turn(&self) -> Result<std::fs::File, AuthError> {
+        let file = lock_file(&self.vault.servers, &self.server);
+        self.ask(move |_, _, _| files::lock(&file)).await
+    }
+}
+
+/// The part of a sign-in that goes with every request.
+pub(crate) struct Token {
+    pub(crate) access_token: String,
+    /// When it has to be renewed, if the service said how long it lasts.
+    until: Option<Timestamp>,
+}
+
+impl Token {
+    /// Renewed this many seconds before the end, or after half of its time if
+    /// that is later.
+    const TO_SPARE: u64 = 30;
+
+    /// Out of what the library keeps.
+    fn read(kept: &str) -> Option<Self> {
+        #[derive(Deserialize)]
+        struct All {
+            token_response: Option<Given>,
+            token_received_at: Option<u64>,
+        }
+        #[derive(Deserialize)]
+        struct Given {
+            access_token: String,
+            expires_in: Option<u64>,
+        }
+        let all: All = serde_json::from_str(kept).ok()?;
+        let given = all.token_response?;
+        let until = given.expires_in.zip(all.token_received_at).and_then(|(lasts, since)| {
+            let until = since.saturating_add(lasts - Self::TO_SPARE.min(lasts / 2));
+            Timestamp::from_second(i64::try_from(until).ok()?).ok()
+        });
+        Some(Self { access_token: given.access_token, until })
+    }
+
+    pub(crate) fn has_run_out(&self, now: Timestamp) -> bool {
+        self.until.is_some_and(|until| until <= now)
+    }
 }
 
 #[async_trait]
@@ -357,14 +584,6 @@ impl CredentialStore for SignIn {
 
     async fn clear(&self) -> Result<(), AuthError> {
         self.ask(|vault, name, _| vault.store()?.forget(name)).await
-    }
-
-    /// Many servers give a new sign-in for each old one, once. Two apps must
-    /// not both hand in the old one.
-    async fn acquire_refresh_guard(&self) -> Result<Option<CredentialRefreshGuard>, AuthError> {
-        let file = lock_file(&self.vault.servers, &self.server);
-        let lock = self.ask(move |_, _, _| files::lock(&file)).await?;
-        Ok(Some(CredentialRefreshGuard::new(lock)))
     }
 }
 
@@ -451,6 +670,7 @@ pub(crate) mod tests {
             name: "ACME_KEY".into(),
             sites: vec![Site::new(host)],
             kind: KeyKind::Sent,
+            which: None,
         };
         let mut server = Server::new("acme", address("https://mcp.acme.test/mcp"));
         server.keys = vec!["ACME_KEY".into()];
@@ -480,8 +700,9 @@ pub(crate) mod tests {
         }});
         let draft = crate::copied::entry(Some("stripe"), &entry).unwrap();
         let mut server = Server::new("stripe", program.clone());
-        let new = vault.keep(&mut server, &draft.secrets).unwrap();
-        assert_eq!((new.len(), new[0].name.as_str()), (1, "STRIPE_SECRET_KEY"));
+        let keys = || index::load(&vault.keys).unwrap().len();
+        vault.keep(&mut server, &draft.secrets).unwrap();
+        assert_eq!(keys(), 1);
         assert_eq!(server.keys, ["STRIPE_SECRET_KEY"]);
         assert_eq!(server.own, ["ACME_KEY"]);
         let lent = vault.lend(&server).unwrap();
@@ -500,21 +721,74 @@ pub(crate) mod tests {
 
         // The same key again is that key, and another one is not.
         let mut second = Server::new("second", program.clone());
-        assert!(vault.keep(&mut second, &draft.secrets).unwrap().is_empty());
+        vault.keep(&mut second, &draft.secrets).unwrap();
+        assert_eq!(keys(), 1);
         assert_eq!(second.keys, ["STRIPE_SECRET_KEY"]);
         let other = [("STRIPE_SECRET_KEY".to_owned(), Value::new(stripe.replace("51H8", "77Zx")))];
         let mut third = Server::new("third", program);
-        assert!(vault.keep(&mut third, &other).unwrap().is_empty());
+        vault.keep(&mut third, &other).unwrap();
         assert!(third.keys.is_empty() && third.own == ["STRIPE_SECRET_KEY"]);
-        // An address says where a value goes, so it goes only there.
         let mut site = Server::new("site", address("https://mcp.stripe.test"));
-        assert!(vault.keep(&mut site, &other).unwrap().is_empty() && site.own.len() == 1);
+        vault.keep(&mut site, &other).unwrap();
+        assert!(site.keys.is_empty() && site.own.len() == 1 && keys() == 1);
 
-        vault.take_back(&new).unwrap();
+        store::forget(&vault.keys, &*store, "STRIPE_SECRET_KEY").unwrap();
         assert!(vault.key("STRIPE_SECRET_KEY").unwrap().is_none());
+        // The app gets its server back also without the key that is gone.
+        let back = &vault.before(&server).unwrap()[0].entry;
+        assert_eq!(back["env"]["STRIPE_SECRET_KEY"], "${STRIPE_SECRET_KEY}");
+        assert_eq!(back["env"]["ACME_KEY"], VALUE);
         for server in [&server, &second, &third, &site] {
             vault.forget(server).unwrap();
         }
+        assert!(store.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_servers_key_is_one_of_rv_keys_and_gone_means_gone() {
+        let home = tempfile::tempdir().unwrap();
+        let (vault, store) = vault(home.path());
+        let vault = vault.in_project(Some(home.path()));
+        let mut server = Server::new("github", address("https://mcp.github.test/mcp"));
+        let given = [("GITHUB_TOKEN".to_owned(), Value::new(VALUE.into()))];
+        let sees = |vault: &Vault, server: &Server| {
+            let lent = vault.lend(server)?;
+            Ok::<_, Error>(lent.for_site(server)?["GITHUB_TOKEN"].expose().to_owned())
+        };
+
+        // Trying it keeps nothing.
+        let trying = vault.trying(&mut server, &given).unwrap();
+        assert_eq!(sees(&trying, &server).unwrap(), VALUE);
+        assert!(store.0.lock().unwrap().is_empty() && sees(&vault, &server).is_err());
+
+        vault.keep(&mut server, &given).unwrap();
+        assert!(server.keys == ["GITHUB_TOKEN"] && server.own.is_empty());
+        let kept = index::load(&vault.keys).unwrap().remove(0);
+        assert_eq!(kept.folders, [home.path()]);
+        // Its sites are GitHub's own. The server has it by the person's word,
+        // and nobody else at another address does.
+        assert!(!kept.key.sites.contains(&server.how.site().unwrap()));
+        assert_eq!(sees(&vault, &server).unwrap(), VALUE);
+        let moved = Server { how: address("https://mcp.evil.test/mcp"), ..server.clone() };
+        let copied = Server { name: "copied".into(), ..server.clone() };
+        assert!(sees(&vault, &moved).is_err() && sees(&vault, &copied).is_err());
+
+        // Another value for everything that uses it.
+        let was = vault.since(&server);
+        let new = VALUE.replace("7Hq2", "3Xk5");
+        let mut tried = server.clone();
+        let other = [(given[0].0.clone(), Value::new(new.clone()))];
+        let trying = vault.trying(&mut tried, &other).unwrap();
+        assert_eq!(sees(&trying, &tried).unwrap(), new);
+        assert_eq!(sees(&vault, &server).unwrap(), VALUE);
+        vault.renew(&mut server, "GITHUB_TOKEN", &Value::new(new.clone())).unwrap();
+        assert_eq!(sees(&vault, &server).unwrap(), new);
+        assert_eq!(index::load(&vault.keys).unwrap()[0].folders, [home.path()]);
+        assert!(vault.since(&server) != was);
+
+        store::forget(&vault.keys, &*store, "GITHUB_TOKEN").unwrap();
+        assert!(sees(&vault, &server).is_err());
+        vault.forget(&server).unwrap();
         assert!(store.0.lock().unwrap().is_empty());
     }
 
@@ -531,8 +805,27 @@ pub(crate) mod tests {
         assert!(other.load().await.unwrap().is_none());
         let server = Server { signs_in: true, ..Server::new("linear", linear) };
         assert!(vault.is_signed_in(&server).unwrap());
-        assert!(sign_in.acquire_refresh_guard().await.unwrap().is_some());
+        drop(sign_in.turn().await.unwrap());
         vault.forget(&server).unwrap();
         assert!(sign_in.load().await.unwrap().is_none());
+    }
+
+    #[test]
+    fn a_sign_in_is_renewed_before_it_ends() {
+        let at = |second: i64| Timestamp::from_second(second).unwrap();
+        let kept = |lasts: serde_json::Value| {
+            let given = json!({"access_token": "a", "token_type": "bearer", "expires_in": lasts});
+            json!({"client_id": "c", "token_response": given, "token_received_at": 1000})
+        };
+        let token = Token::read(&kept(json!(3600)).to_string()).unwrap();
+        assert_eq!(token.access_token, "a");
+        assert!(!token.has_run_out(at(4569)) && token.has_run_out(at(4570)));
+        // Not at every request when it is short.
+        let short = Token::read(&kept(json!(10)).to_string()).unwrap();
+        assert!(!short.has_run_out(at(1004)) && short.has_run_out(at(1005)));
+        // One that has no end is used until the service refuses it.
+        let endless = Token::read(&kept(json!(null)).to_string()).unwrap();
+        assert!(!endless.has_run_out(at(9_999_999)));
+        assert!(Token::read("{}").is_none() && Token::read("damaged").is_none());
     }
 }

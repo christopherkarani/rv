@@ -14,11 +14,14 @@
 
 mod support;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use rv_keys::proxy::{Outside, Proxy};
-use rv_keys::{Key, Loan, Site};
+use rv_keys::store::{self, Store};
+use rv_keys::{Key, Loan, Site, Value};
 use support::setup::{REAL, setup};
 use support::{HOST, api};
 
@@ -109,6 +112,62 @@ fn an_impostor_does_not_get_the_key() {
     let shown = setup.curl(&["--connect-to", &to, "-H", &header, &address("/x")]);
     assert!(shown.contains("502"), "{shown}");
     assert!(impostor.heard.lock().unwrap().is_empty());
+}
+
+/// Breaks off when it is asked for a key, once it is told to.
+struct Broken(Mutex<Option<Value>>, AtomicBool);
+
+impl Store for Broken {
+    fn put(&self, _: &str, value: &Value) -> rv_core::Result<()> {
+        *self.0.lock().unwrap() = Some(value.clone());
+        Ok(())
+    }
+    fn get(&self, _: &str) -> rv_core::Result<Option<Value>> {
+        assert!(!self.1.load(Ordering::SeqCst), "this test breaks it off");
+        Ok(self.0.lock().unwrap().clone())
+    }
+    fn forget(&self, _: &str) -> rv_core::Result<()> {
+        Ok(())
+    }
+    fn called(&self) -> &'static str {
+        "This test"
+    }
+}
+
+/// The key may be swapped or gone, so the one from before is not sent.
+#[test]
+fn nothing_is_sent_when_rv_cannot_see_the_keys() {
+    let mut setup = setup();
+    let home = tempfile::tempdir().unwrap();
+    let store = Arc::new(Broken(Mutex::default(), AtomicBool::new(false)));
+    let add = || {
+        let value = Value::new(REAL.to_owned());
+        store::add(home.path(), &*store, &setup.loan.key, &value).unwrap();
+    };
+    add();
+    let followed = Arc::clone(&store) as Arc<dyn Store>;
+    let lending = rv_keys::follow(vec![setup.loan.clone()], home.path(), None, followed);
+    let api = setup.api.as_ref().unwrap();
+    let world = Outside {
+        more_roots: vec![api.root.clone()],
+        addresses: HashMap::from([(format!("{HOST}:443"), api.address)]),
+    };
+    let proxy = Proxy::start(lending, Arc::new(|_| {}), world).unwrap();
+    let header = format!("Authorization: Bearer {}", setup.loan.stand_in);
+    add();
+    setup.use_proxy(proxy);
+    let shown = setup.curl(&["-H", &header, &address("/before")]);
+    assert!(shown.contains("200 OK"), "{shown}");
+
+    store.1.store(true, Ordering::SeqCst);
+    let value = Value::new(format!("{REAL}2"));
+    store::add(home.path(), &*store, &setup.loan.key, &value).unwrap();
+    // The second one too: the look that broke off left it unclear.
+    for _ in 0..2 {
+        let shown = setup.curl(&["-H", &header, &address("/after")]);
+        assert!(shown.contains("502") && shown.contains("which keys you have now"), "{shown}");
+    }
+    assert!(!setup.heard().contains("/after"), "{}", setup.heard());
 }
 
 #[test]

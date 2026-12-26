@@ -12,7 +12,12 @@ use rv_keys::scrub::Scrubber;
 use rv_keys::{Key, KeyKind, Loan, Site, Value};
 
 fn loan(value: &str) -> Loan {
-    let key = Key { name: "K".into(), sites: vec![Site::new("api.key.test")], kind: KeyKind::Sent };
+    let key = Key {
+        name: "K".into(),
+        sites: vec![Site::new("api.key.test")],
+        kind: KeyKind::Sent,
+        which: None,
+    };
     Loan::new(key, Value::new(value.into())).unwrap()
 }
 
@@ -84,7 +89,7 @@ fn a_key_is_one_word_of_plain_characters() {
     for value in
         ["pässwörd-0123456789", "key-😀-0123456789", "line\nbreak-0123456789", "a b-0123456789"]
     {
-        let key = Key { name: "K".into(), sites: Vec::new(), kind: KeyKind::Sent };
+        let key = Key { name: "K".into(), sites: Vec::new(), kind: KeyKind::Sent, which: None };
         let refused = Loan::new(key, Value::new(value.into())).unwrap_err().to_string();
         assert!(!refused.contains(value), "{refused}");
     }

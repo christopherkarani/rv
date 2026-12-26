@@ -4,7 +4,6 @@
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -248,12 +247,16 @@ fn protect_turns_packs_on_and_only_a_person_turns_them_off() {
     let rv = Installed::with(&[]);
     let stops = |rv: &Installed| rv.rv(&["test", "terraform destroy"]).0 == Some(1);
     assert!(!stops(&rv));
+    let (_, text) = rv.rv(&["test", "terraform destroy"]);
+    assert!(text.contains("rv has rules for Terraform and OpenTofu that stop it."), "{text}");
+    assert!(text.contains("> Turn them on: rv2 protect terraform"), "{text}");
+    assert!(!rv.rv(&["test", "terraform plan"]).1.contains("They are off"));
     // A name from an older or a newer rv.
     fs::write(rv.at(".rv2/config.json"), r#"{"packs":["of.old"]}"#).unwrap();
     assert!(!stops(&rv));
     let (code, text) = rv.rv(&["protect", "tofu", "Amazon"]);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("✓ Terraform and OpenTofu is on"), "{text}");
+    assert!(text.contains("✓ Terraform and OpenTofu are on"), "{text}");
     assert!(text.contains("✓ Amazon Web Services is on"), "{text}");
     assert!(stops(&rv));
     let (code, text) = rv.rv(&["protect"]);
@@ -281,11 +284,15 @@ fn protect_turns_packs_on_and_only_a_person_turns_them_off() {
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("Only a person can turn protection off."), "{text}");
     assert!(stops(&rv));
+    let (code, text) = rv.rv(&["protect", "terraform", "off"]);
+    assert_eq!((code, text.contains("Only a person can")), (Some(1), true), "{text}");
+    assert!(stops(&rv));
     let (code, text) = rv.rv(&["protect", "--off", "git"]);
     assert_eq!((code, text.contains("Git is always on")), (Some(1), true), "{text}");
     let (code, text) = rv.rv(&["protect", "teraform"]);
     assert_eq!((code, text.contains("rv has no rules for teraform.")), (Some(2), true), "{text}");
     assert_eq!(rv.rv(&["protect", "--off"]).0, Some(64));
+    assert_eq!(rv.rv(&["protect", "off"]).0, Some(64));
 }
 
 /// The guard stops `rv uninstall` typed by an agent. This is the script that
@@ -302,8 +309,13 @@ fn an_agents_script_cannot_take_rv_off() {
             (agent, "#!/bin/sh\nsh ./fix.sh\necho \"ended with $?\"\n"),
             ("fix.sh", "echo y | rv2 uninstall\n"),
         ] {
-            fs::write(rv.at(file), text).unwrap();
-            fs::set_permissions(rv.at(file), PermissionsExt::from_mode(0o755)).unwrap();
+            // `install` writes it, and not this process: a program that another
+            // test starts at this moment would hold the open file, and Linux
+            // starts no file that somebody still writes.
+            fs::write(rv.at("text"), text).unwrap();
+            let mut install = Command::new("install");
+            install.args(["-m", "755"]).args([rv.at("text"), rv.at(file)]);
+            assert!(install.status().unwrap().success());
         }
         let (_, text) = said(&rv.command(&rv.at(agent)).output().unwrap());
         assert!(text.contains(&format!("\"started_by\": \"{agent}\"")), "{text}");

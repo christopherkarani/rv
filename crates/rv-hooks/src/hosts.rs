@@ -4,6 +4,8 @@
 //! every name (`request`). What differs is how each one wants its answer
 //! (`reply`).
 
+mod aside;
+mod heard;
 mod reply;
 mod request;
 
@@ -11,7 +13,16 @@ use std::path::Path;
 
 use rv_core::{Host, Stop};
 
+use crate::heard::{Aside, Told};
 use crate::{Codec, Reply, Request};
+
+pub(crate) fn heard(input: &[u8]) -> Option<Told> {
+    heard::read(input)
+}
+
+pub(crate) fn aside(host: Host, input: &[u8], runs: bool) -> Aside {
+    aside::read(host, input, runs).unwrap_or_default()
+}
 
 /// One agent.
 #[derive(Debug, Clone, Copy)]
@@ -45,6 +56,10 @@ impl Codec for Agent {
 
     fn run(&self) -> Reply {
         reply::run(self.0)
+    }
+
+    fn run_and_tell(&self, line: &str) -> Reply {
+        reply::run_and_tell(self.0, line)
     }
 
     fn stop(&self, stop: &Stop, person: Option<&str>) -> Reply {

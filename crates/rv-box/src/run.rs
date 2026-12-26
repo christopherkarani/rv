@@ -41,6 +41,25 @@ pub struct Record {
     pub started_at: Timestamp,
     /// The two copies.
     pub copy: ProjectCopy,
+    /// The variables of the keys it can use now. Never a value.
+    #[serde(default)]
+    pub keys: Vec<String>,
+}
+
+impl Record {
+    /// Writes down which keys a box can use from now on. `folder` is
+    /// [`Run::folder`]. Nothing when the box is over.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written.
+    pub fn lends(folder: &Path, keys: Vec<String>) -> Result<()> {
+        let path = folder.join(RECORD);
+        match read::<Self>(&path) {
+            Some(record) if record.keys != keys => write(&path, &Self { keys, ..record }),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// A box that somebody else looks after now.
@@ -63,6 +82,14 @@ pub struct Others {
     pub count: usize,
     /// Those of them that run: a box that just starts is not among them.
     pub at_work: Vec<AtWork>,
+}
+
+impl AtWork {
+    /// The box's id, as the log names it.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        self.folder.file_name().and_then(std::ffi::OsStr::to_str).unwrap_or_default()
+    }
 }
 
 impl Run {
@@ -303,13 +330,19 @@ fn all(paths: &Paths) -> PathBuf {
     paths.boxes().join("copies")
 }
 
+/// Where the home of an agent's boxes is, whether or not it is there.
+#[must_use]
+pub fn home_of(paths: &Paths, host: Host) -> PathBuf {
+    paths.boxes().join("home").join(host.word())
+}
+
 /// The agent's home on this computer: one for every box it gets.
 ///
 /// # Errors
 ///
 /// When it cannot be made.
 pub fn home(paths: &Paths, host: Host) -> Result<PathBuf> {
-    let home = paths.boxes().join("home").join(host.word());
+    let home = home_of(paths, host);
     if !home.exists() {
         // Made whole before any box can put a link in it.
         let new = home.with_file_name(format!(".{}-{}", host.word(), std::process::id()));
@@ -387,7 +420,7 @@ fn open_lock(folder: &Path, name: &str) -> Result<File> {
     file.map_err(Error::file("Locking", &path))
 }
 
-fn write(path: &Path, what: &impl Serialize) -> Result<()> {
+pub(crate) fn write(path: &Path, what: &impl Serialize) -> Result<()> {
     let damaged =
         |why: serde_json::Error| Error::Damaged { path: path.to_owned(), why: why.to_string() };
     let text = serde_json::to_vec(what).map_err(damaged)?;
@@ -400,7 +433,7 @@ fn write(path: &Path, what: &impl Serialize) -> Result<()> {
     written.map_err(Error::file("Writing", path))
 }
 
-fn read<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
+pub(crate) fn read<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
@@ -417,7 +450,7 @@ mod tests {
     fn record(run: &Run, project: &Path) -> Record {
         std::fs::create_dir_all(project).unwrap();
         let (copy, _) = ProjectCopy::make(project, run.folder()).unwrap();
-        Record { host: Host::Claude, started_at: Timestamp::now(), copy }
+        Record { host: Host::Claude, started_at: Timestamp::now(), copy, keys: Vec::new() }
     }
 
     #[test]

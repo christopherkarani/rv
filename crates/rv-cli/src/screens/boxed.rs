@@ -20,13 +20,16 @@ use rv_box::run::{self, Away, Run};
 use rv_box::terminal::{Interrupt, Terminal};
 use rv_core::{Error, Host, Paths, Result};
 
+pub(super) use end::judged_again;
 pub(super) use inside::servers as servers_outside;
-pub(crate) use inside::{is_inside, make_scratch, start as start_inside};
+pub(super) use inside::{MOST_STOPS, is_id};
+pub(crate) use inside::{is_inside, make_scratch, name_of_this, start as start_inside};
 pub(crate) use watch::watch;
 
 use super::keys::here;
 use crate::analytics::{self, What};
 use crate::look::{self, Header, Mark, Stage, Tone, bold, grey, line, plain, typed};
+use crate::person;
 use start::{NotStarted, Start};
 
 /// What rv calls itself with inside a box, and to wait next to one. Nobody
@@ -148,7 +151,7 @@ pub(super) const fn host_command(host: Host) -> &'static str {
 }
 
 /// `rv claude`
-fn command(host: Host) -> String {
+pub(super) fn command(host: Host) -> String {
     format!("rv {}", host_command(host))
 }
 
@@ -206,15 +209,29 @@ fn landed_files(landed: &rv_box::home::Landed) -> String {
     }
 }
 
-/// What bare `rv` says once about boxes that ended with nobody there.
+/// What bare `rv` says once about boxes that ended with nobody there. It waits
+/// for a person: an agent that types `rv` must not use it up.
 pub(super) fn while_away(paths: &Paths) -> Vec<String> {
-    let away = Away::read(paths);
+    if person::check("").is_err() {
+        return Vec::new();
+    }
+    // A box that changed nothing is no news to who closed its window.
+    let has_news = |one: &Away| match &one.landed {
+        Ok(landed) => {
+            !landed.is_nothing()
+                || !landed.held.is_empty()
+                || !end::news(one.host, landed).is_empty()
+        }
+        Err(_) => true,
+    };
+    let mut away = Away::read(paths);
+    away.retain(has_news);
     if away.is_empty() {
         return Vec::new();
     }
     let mut lines = vec![format!("  {}", bold("While you were away"))];
     for one in away {
-        let (name, place) = (host_command(one.host), look::place(&one.project, paths.home()));
+        let (name, place) = (look::agent(one.host), look::place(&one.project, paths.home()));
         let at = look::ago(one.at, jiff::Timestamp::now());
         let head = format!("{name} in {place} ended when its window closed");
         let mark = if one.landed.is_ok() { Mark::Done } else { Mark::Partly };
@@ -233,7 +250,13 @@ pub(super) fn while_away(paths: &Paths) -> Vec<String> {
                 }
                 under(&said);
                 if let Some(held) = end::held_and_why(landed, paths.home()) {
-                    under(&format!("Held {held}."));
+                    let lets_in = landed.held.iter().any(|one| one.runs.is_some());
+                    let then = if lets_in {
+                        format!(" {} shows it, and can let it in.", typed("rv held"))
+                    } else {
+                        String::new()
+                    };
+                    under(&format!("Held {held}.{then}"));
                 }
                 lines.extend(end::news(one.host, landed).iter().map(|line| format!("  {line}")));
             }

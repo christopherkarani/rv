@@ -265,3 +265,29 @@ fn what_a_person_types_is_meant() {
     assert_eq!((draft.called().unwrap().as_str(), draft.secrets.len()), ("acme", 1));
     assert_eq!(typed("https://mcp.acme.test/mcp?a=1&b=2").how.url().unwrap().len(), 33);
 }
+
+/// A name may come first, as in `claude mcp add`.
+#[test]
+fn a_name_in_front_is_no_program() {
+    let words = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
+    let typed = |line: &str| super::typed(&words(line)).unwrap();
+    for (line, starts) in [
+        ("acme-notes python3 /srv/mcp.py", "python3 /srv/mcp.py"),
+        ("acme-notes npx -y acme-mcp --fast", "npx -y acme-mcp --fast"),
+        ("acme-notes -- serve-notes --port 3", "serve-notes --port 3"),
+        ("Acme-Notes ./bin/serve", "./bin/serve"),
+    ] {
+        let draft = typed(line);
+        assert_eq!(draft.called().as_deref(), Some("acme-notes"), "{line}");
+        let How::Program { program, arguments, .. } = draft.how else { panic!("{line}") };
+        assert_eq!(format!("{program} {}", arguments.join(" ")).trim(), starts, "{line}");
+    }
+    let draft = typed("acme-notes https://mcp.acme.test/mcp");
+    assert_eq!(draft.how.url(), Some("https://mcp.acme.test/mcp"));
+    assert_eq!(draft.called().as_deref(), Some("acme-notes"));
+    // The program itself: these words are its own, or it is one that is here.
+    for line in ["acme-notes serve", "acme-notes --port 3", "sh ./serve", "python3 /srv/mcp.py"] {
+        let How::Program { program, .. } = typed(line).how else { panic!("{line}") };
+        assert_eq!(Some(program.as_str()), line.split(' ').next(), "{line}");
+    }
+}

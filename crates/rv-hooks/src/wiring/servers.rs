@@ -5,7 +5,7 @@
 //! else is in the app's file is the person's: it stays as it is, but for a
 //! server that the person gives to rv, which would otherwise be there twice.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rv_core::paths::COMMAND_NAME;
 use rv_core::{App, Error, Paths, Result};
@@ -217,6 +217,20 @@ pub fn theirs(app: App, paths: &Paths) -> Result<Vec<Theirs>> {
         }
     }
     Ok(all)
+}
+
+/// The servers that came with a project, in its `.mcp.json`. Everybody who
+/// works there shares the file, so rv only reads it.
+///
+/// # Errors
+///
+/// When the file cannot be read or understood.
+pub fn of_project(project: &Path) -> Result<Vec<Theirs>> {
+    let file = project.join(".mcp.json");
+    let list = List { file, under: "mcpServers", is_toml: false };
+    let all = list.entries(keep::read(&list.file)?.as_deref())?.into_iter();
+    let theirs = all.filter(|(name, entry)| name != COMMAND_NAME && !is_an_rv(entry));
+    Ok(theirs.map(|(name, entry)| Theirs { file: list.file.clone(), name, entry }).collect())
 }
 
 /// Puts rv's entry into an app, and takes those servers out that rv has now.

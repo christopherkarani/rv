@@ -179,6 +179,55 @@ fn a_home_folder_is_never_kept_whole() {
     assert_eq!(gone(&world, &copy), ["notes/n.md"]);
 }
 
+const TWO_HOURS: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
+
+fn date(at: &Path, then: std::time::SystemTime) {
+    std::fs::File::options().write(true).open(at).unwrap().set_modified(then).unwrap();
+}
+
+/// Makes a file as old as a project's own.
+fn age(at: &Path) {
+    date(at, std::time::SystemTime::now() - TWO_HOURS);
+}
+
+/// What a script writes over is kept when the script itself is new.
+#[test]
+fn a_new_script_is_read_for_what_it_writes_over() {
+    let shell = "echo gone > notes/n.md\ncp a.txt src/main.rs\necho x > fresh.log\n";
+    let python = "open('notes/n.md', 'w').write('gone')\n";
+    for (name, text, command) in [
+        ("one.sh", shell, "bash one.sh"),
+        ("one.py", python, "python3 one.py"),
+        ("outer.sh", "echo gone > notes/n.md\n", "sh outer.sh"),
+    ] {
+        let world = World::new();
+        world.write(name, text);
+        let before = world.tree();
+        let read = |text: &str| rv_shell::read(text, &rv_shell::Limits::default());
+        let losses = |world: &World| {
+            let known =
+                Folders { start: &world.project, home: &world.home, project: Some(&world.project) };
+            losses_in_scripts(&read(command), &known, &read)
+        };
+        let found = losses(&world);
+        assert_eq!(found.doubt, Doubt::None, "{command}");
+        let kept =
+            world.keeper.keep("1", rv_core::Host::Claude, command, &found, Budget::default());
+        world.run(command);
+        assert_ne!(world.tree()[Path::new("notes/n.md")], before[Path::new("notes/n.md")]);
+        world.undo(&kept.unwrap().unwrap());
+        for file in ["notes/n.md", "src/main.rs"] {
+            assert_eq!(world.tree()[Path::new(file)], before[Path::new(file)], "{command}: {file}");
+        }
+        // One that has been there for a while writes what it writes each time.
+        age(&world.project.join(name));
+        assert!(losses(&world).named.is_empty(), "{command}");
+        // A clock that was wrong says nothing about its age.
+        date(&world.project.join(name), std::time::SystemTime::now() + TWO_HOURS);
+        assert!(!losses(&world).named.is_empty(), "{command}");
+    }
+}
+
 /// The scripts a command starts, and what they delete.
 #[test]
 fn scripts_are_read_for_what_they_delete() {
@@ -208,6 +257,9 @@ fn scripts_are_read_for_what_they_delete() {
     world.write("sub/Makefile", "clean:\n\trm -rf ../src\n");
     let scripts = "{\"clean\": \"rm -rf src\", \"prebuild\": \"rimraf out\", \"build\": \"tsc\"}";
     world.write("package.json", format!("{{\"scripts\": {scripts}}}"));
+    for script in ["clean.sh", "tools/one.py"] {
+        age(&world.project.join(script));
+    }
     std::process::Command::new("mkfifo").arg(world.project.join("pipe.sh")).status().unwrap();
 
     let read = |text: &str| rv_shell::read(text, &rv_shell::Limits::default());
