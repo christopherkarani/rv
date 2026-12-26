@@ -26,7 +26,8 @@ extension GatedEvaluate {
         // A command rv cannot read through runs on the same terms, once the
         // project's unsaved work is kept (`LeanStops.cantCheckCopies`).
         func floorContext(unread: Bool) -> ObserveFloor.Context {
-            var context = ObserveFloor.Context(home: home, cwd: cwd, segmentVerdict: segments)
+            var context = ObserveFloor.Context(
+                home: home, cwd: cwd, segmentVerdict: segments, rulesVerdict: rulesVerdict(door, home: home))
             context.runsUnread = unread
             return context
         }
@@ -84,7 +85,8 @@ extension GatedEvaluate {
         else { return nil }
         let door = Door.shell(request, inputs: inputs, isPeek: false)
         var context = ObserveFloor.Context(
-            home: home, cwd: cwd, segmentVerdict: segmentVerdict(door, cwd: cwd, home: home, now: now))
+            home: home, cwd: cwd, segmentVerdict: segmentVerdict(door, cwd: cwd, home: home, now: now),
+            rulesVerdict: rulesVerdict(door, home: home))
         context.runsUnread = true
         guard case .observed = ObserveFloor.rule(result, door: door.observeFloor, context: context),
               UndoHookPoint.keepFirst(

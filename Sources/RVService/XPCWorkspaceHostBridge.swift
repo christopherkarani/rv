@@ -9,18 +9,6 @@ import RVXPC
 // use from any thread, which is all the preconcurrency import assumes.
 @unsafe @preconcurrency import XPC
 
-struct HostBridgeRegistration: Codable, Sendable {
-    let workspace: UUID
-    let host: UUID
-    let generation: UUID
-}
-
-struct HostBridgeEvaluation: Codable, Sendable {
-    let id: UUID
-    let reference: AgentPrincipalReference
-    let params: EvaluateParams
-}
-
 enum HostBridgeWire {
     static let registrationKey = "rv.host-registration"
     static let registrationOKKey = "rv.host-registered"

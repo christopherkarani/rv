@@ -224,7 +224,7 @@ public enum SecretGitHook {
     static func isShellShebang(_ line: String) -> Bool {
         guard line.hasPrefix("#!") else { return false }
         let words = line.dropFirst(2).split(separator: " ").map(String.init)
-        guard let interpreter = words.first.map({ ($0 as NSString).lastPathComponent }) else { return false }
+        guard let interpreter = words.first.map({ PathName.last($0) }) else { return false }
         if interpreter == "env" { return words.dropFirst().first.map(shells.contains) ?? false }
         return shells.contains(interpreter)
     }

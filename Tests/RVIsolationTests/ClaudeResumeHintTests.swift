@@ -72,4 +72,11 @@ struct ClaudeResumeHintTests {
         let shown = String(decoding: filter.pass(Data(long.utf8)), as: UTF8.self)
         #expect(shown == "Resume this session with:\r\n" + long)
     }
+
+    @Test("a word that ends in a double slash and one character is only a word")
+    func readsAWordAfterADoubleSlash() {
+        #expect(ClaudeResumeHint.codexSession(Data("//é resume \(Self.id)".utf8)) == nil)
+        #expect(ClaudeResumeHint.resumedSession(Data("//é --resume \(Self.id)".utf8)) == nil)
+        #expect(ClaudeResumeHint.resumedSession(Data("/bin//claude --resume \(Self.id) //é".utf8)) == Self.id)
+    }
 }

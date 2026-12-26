@@ -1,0 +1,91 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+import Dispatch
+import Foundation
+import Synchronization
+
+/// The hard cap on connections one proxy holds. Each costs up to two
+/// descriptors and two threads (three while a name resolves).
+final class EgressConnectionSlots: Sendable {
+    static let maximumConnections = 256
+    static let maximumRefusals = 16
+
+    /// Starts each connection's threads. Tests pass one that fails.
+    let startThread: EgressThread.Starter
+    private let held: Mutex<EgressSlotCount>
+
+    init(
+        limit: Int = EgressConnectionSlots.limit(openFiles: openFileLimit()), refusalLimit: Int = maximumRefusals,
+        startThread: @escaping EgressThread.Starter = EgressThread.start
+    ) {
+        self.startThread = startThread
+        held = Mutex(EgressSlotCount(limit: limit, refusalLimit: refusalLimit))
+    }
+
+    /// One proxy takes at most half the process's descriptors, two per
+    /// connection: the supervisor that runs it needs others. macOS starts a
+    /// process with 256.
+    static func limit(openFiles: Int) -> Int {
+        min(maximumConnections, max(1, openFiles / 4))
+    }
+
+    private static func openFileLimit() -> Int {
+        var limits = rlimit()
+        #if canImport(Darwin)
+        let read = getrlimit(RLIMIT_NOFILE, &limits)
+        #else
+        let read = getrlimit(__rlimit_resource_t(RLIMIT_NOFILE.rawValue), &limits)
+        #endif
+        return read == 0 ? Int(clamping: limits.rlim_cur) : 256
+    }
+
+    func take() -> EgressSlot { held.withLock { $0.take() } }
+
+    func give(_ slot: EgressSlot) { held.withLock { $0.give(slot) } }
+
+    /// Connections being served or refused right now.
+    var inUse: Int { held.withLock { $0.service + $0.refusal } }
+}
+
+/// What one accepted connection may have.
+enum EgressSlot: Sendable, Equatable {
+    /// Served in full.
+    case service
+    /// Past the cap: its request is read and answered, never dialed.
+    case refusal
+    /// Past the refusals too: answered unread and closed at once. Holds nothing.
+    case none
+}
+
+struct EgressSlotCount: Sendable, Equatable {
+    let limit: Int
+    let refusalLimit: Int
+    private(set) var service = 0
+    private(set) var refusal = 0
+
+    init(limit: Int, refusalLimit: Int) {
+        self.limit = limit
+        self.refusalLimit = refusalLimit
+    }
+
+    mutating func take() -> EgressSlot {
+        if service < limit {
+            service += 1
+            return .service
+        }
+        guard refusal < refusalLimit else { return .none }
+        refusal += 1
+        return .refusal
+    }
+
+    mutating func give(_ slot: EgressSlot) {
+        switch slot {
+        case .service: service -= 1
+        case .refusal: refusal -= 1
+        case .none: break
+        }
+    }
+}

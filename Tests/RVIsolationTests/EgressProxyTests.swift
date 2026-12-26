@@ -722,6 +722,7 @@ func egressDenialCrossProcessWritersLoseNoLines() throws {
             "header-too-large",
             "malformed",
             "sni-mismatch",
+            "too-many-connections",
             "unattributed-peer",
         ]
     )

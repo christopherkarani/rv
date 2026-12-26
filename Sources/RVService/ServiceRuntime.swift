@@ -334,11 +334,13 @@ public actor ServiceRuntime {
             return params.clientSemver
         case .explain, .classify, .listPacks, .setPackEnabled, .doctorSnapshot, .policyStatus,
             .pendingList, .pendingWatch, .pendingResolve, .rulePreview, .ruleSave,
-            .proposeWorkspaceLaunch, .launchProposalStatus, .events, .listProposals:
+            .proposeWorkspaceLaunch, .launchProposalStatus, .events, .listProposals, .listBoxAsks:
             return nil
         case .proposeLoosen(let params):
             return params.clientSemver
         case .decideProposal(let params):
+            return params.clientSemver
+        case .decideBoxAsk(let params):
             return params.clientSemver
         case .attestTTYRedemption(let params):
             return params.clientSemver
@@ -466,6 +468,13 @@ public actor ServiceRuntime {
             } else {
                 result = .error(.authorizationDenied)
             }
+        case .listBoxAsks:
+            result = .listBoxAsks(await BoxAskDesk(approvals: actionCeremonies).list())
+        case .decideBoxAsk(let params):
+            let desk = BoxAskDesk(approvals: actionCeremonies)
+            result = .decideBoxAsk(await desk.decide(params) { [self] prompt in
+                await confirmed(prompt, proof: params.proof, context: context)
+            })
         }
         logIfNeeded(request: request, result: result, started: started)
         return IPCResponse(id: request.id, result: result)
@@ -481,7 +490,7 @@ public actor ServiceRuntime {
         guard enabled else { return false }
         switch ServiceMethodAuthorization.requirement(for: method) {
         // `ownerEvents` checks the uid: `socketSessionReadsEvents`.
-        case .ttyAttestation, .launchProposal, .ownerMutation, .ownerConfirm, .ownerEvents, .proposals:
+        case .ttyAttestation, .launchProposal, .ownerMutation, .ownerConfirm, .ownerEvents, .proposals, .boxAsks:
             return false
         case .diagnostic, .agent, .hookConsult, .controlRead:
             return true
@@ -547,27 +556,34 @@ public actor ServiceRuntime {
         _ params: DecideProposalParams, context: AuthenticatedRequestContext
     ) async -> DecideProposalReply {
         let presence = ownerPresence
-        let home = configHome
         return await proposals.decide(
             params, now: clock, declineNeedsOwner: presence.promptsItself == false,
             limitsPrompts: presence.promptsItself
-        ) { prompt in
-            let reply: ConfirmOwnerActionReply
-            switch await presence.confirm(prompt, proof: params.proof, context: context) {
-            case .approved:
-                reply = ConfirmOwnerActionReply(
-                    outcome: .approved, presence: presence.promptsItself ? .daemonPrompt : .password)
-            case .denied(let denied):
-                reply = denied
-            }
-            let recorded = await OwnerPresence.audit(
-                summary: prompt, approved: reply.outcome == .approved, outcome: reply.outcome.rawValue,
-                context: context, home: home)
-            if reply.outcome == .approved, recorded == false {
-                return (false, ConfirmOwnerActionReply(outcome: .auditUnwritable))
-            }
-            return (reply.outcome == .approved, reply)
+        ) { [self] prompt in
+            await confirmed(prompt, proof: params.proof, context: context)
         }
+    }
+
+    /// rvd's owner check on `prompt`, with its outcome on record. A yes that
+    /// could not be recorded is not given.
+    private func confirmed(
+        _ prompt: String, proof: OwnerProof?, context: AuthenticatedRequestContext
+    ) async -> (approved: Bool, reply: ConfirmOwnerActionReply) {
+        let reply: ConfirmOwnerActionReply
+        switch await ownerPresence.confirm(prompt, proof: proof, context: context) {
+        case .approved:
+            reply = ConfirmOwnerActionReply(
+                outcome: .approved, presence: ownerPresence.promptsItself ? .daemonPrompt : .password)
+        case .denied(let denied):
+            reply = denied
+        }
+        let recorded = await OwnerPresence.audit(
+            summary: prompt, approved: reply.outcome == .approved, outcome: reply.outcome.rawValue,
+            context: context, home: configHome)
+        if reply.outcome == .approved, recorded == false {
+            return (false, ConfirmOwnerActionReply(outcome: .auditUnwritable))
+        }
+        return (reply.outcome == .approved, reply)
     }
 
     /// The device owner approves `params.summary`: rvd verifies presence
@@ -1105,55 +1121,8 @@ public actor ServiceRuntime {
     }
 
     private func logIfNeeded(request: IPCRequest, result: IPCResult, started: DispatchTime) {
-        let method: String
         var decision: String?
         var ruleID: String?
-        switch request.method {
-        case .evaluate:
-            method = "evaluate"
-        case .hookEvaluate:
-            method = "hookEvaluate"
-        case .explain:
-            method = "explain"
-        case .classify:
-            method = "classify"
-        case .listPacks:
-            method = "listPacks"
-        case .setPackEnabled:
-            method = "setPackEnabled"
-        case .doctorSnapshot:
-            method = "doctorSnapshot"
-        case .policyStatus:
-            method = "policyStatus"
-        case .pendingList:
-            method = "pendingList"
-        case .pendingWatch:
-            method = "pendingWatch"
-        case .pendingResolve:
-            method = "pendingResolve"
-        case .rulePreview:
-            method = "rulePreview"
-        case .ruleSave:
-            method = "ruleSave"
-        case .proposeWorkspaceLaunch:
-            method = "proposeWorkspaceLaunch"
-        case .launchProposalStatus:
-            method = "launchProposalStatus"
-        case .attestTTYRedemption:
-            method = "attestTTYRedemption"
-        case .confirmOwnerAction:
-            method = "confirmOwnerAction"
-        case .mintAllowOnce:
-            method = "mintAllowOnce"
-        case .events:
-            method = "events"
-        case .proposeLoosen:
-            method = "proposeLoosen"
-        case .listProposals:
-            method = "listProposals"
-        case .decideProposal:
-            method = "decideProposal"
-        }
         if case .evaluate(let reply) = result {
             switch reply.result.decision {
             case .allow:
@@ -1168,7 +1137,7 @@ public actor ServiceRuntime {
         }
         log?.record(
             ServiceLogEvent(
-                method: method,
+                method: request.method.name,
                 decision: decision,
                 ruleID: ruleID,
                 elapsedMs: elapsedMs(since: started),

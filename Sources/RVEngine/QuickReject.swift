@@ -110,7 +110,7 @@ func utf8SpanBeforeMacOS26<Result>(
     return copy.withUTF8 { buffer in unsafe body(Swift.Span(_unsafeElements: buffer)) }
 }
 
-private func isASCIIWordByte(_ byte: UInt8?) -> Bool {
+func isASCIIWordByte(_ byte: UInt8?) -> Bool {
     guard let byte else { return false }
     return (48...57).contains(byte)
         || (65...90).contains(byte)

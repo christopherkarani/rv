@@ -62,7 +62,7 @@ struct ProposalsApprove: AsyncParsableCommand {
         CommandContext.writeStdout(
             (["\(CommandVocabulary.Glyph.rv.rawValue) rv  approve this?"] + ProposalText.block(item, now: now, fingerprint: true))
                 .joined(separator: "\n") + "\n")
-        let proof = try ProposalsRun.ownerProof(for: item)
+        let proof = try OwnerPasswordProof.read("approve \(item.id)", fingerprint: String(item.contentHash.prefix(12)))
         #if canImport(LocalAuthentication)
         CommandContext.writeStderr(
             "Approve only the Touch ID or password prompt that names \(item.id) [\(item.contentHash.prefix(12))]; decline any other.\n")
@@ -76,7 +76,7 @@ struct ProposalsApprove: AsyncParsableCommand {
             CommandContext.writeStdout(
                 "\(CommandVocabulary.Glyph.done.rawValue) Approved \(item.id): \(DisplayedText.field(item.change.looser))\n")
         case .ownerRefused:
-            try ProposalsRun.failOwnerCheck(reply, summary: "approving \(item.id)")
+            try OwnerPasswordProof.fail(reply.owner, summary: "approving \(item.id)")
         case .applyFailed:
             try CommandContext.failError(
                 "You approved \(item.id), but rv could not apply it: "
@@ -109,13 +109,13 @@ struct ProposalsReject: AsyncParsableCommand {
         try ProposalsRun.requireOwnerTerminal(command: command, format: format)
         let item = try await ProposalsRun.pendingItem(proposal, command: command)
         // Where rvd checks a password, a decline needs it too.
-        let proof = try ProposalsRun.ownerProof(for: item, verb: "decline")
+        let proof = try OwnerPasswordProof.read("decline \(item.id)", fingerprint: String(item.contentHash.prefix(12)))
         let answer = await LoosenRoute.service().decideProposal(DecideProposalParams(
             id: item.id, contentHash: item.contentHash, decision: .reject, reason: reason, proof: proof,
             clientSemver: ProtocolVersion.serviceSemver))
         let reply = try ProposalsRun.reply(answer, id: item.id, answered: "declined")
         if reply.outcome == .ownerRefused {
-            try ProposalsRun.failOwnerCheck(reply, summary: "declining \(item.id)")
+            try OwnerPasswordProof.fail(reply.owner, summary: "declining \(item.id)")
         }
         guard reply.outcome == .rejected else {
             try ProposalsRun.failDecision(reply, id: item.id, command: command)
@@ -189,29 +189,6 @@ enum ProposalsRun {
         return item
     }
 
-    /// Linux: the owner's login password, read from the terminal for rvd
-    /// to check. macOS: none (rvd shows its own prompt). A test context
-    /// reads no terminal and sends none; rvd's check still decides.
-    static func ownerProof(for item: ProposalItem, verb: String = "approve") throws -> OwnerProof? {
-        #if canImport(LocalAuthentication)
-        return nil
-        #else
-        if CLIProcess.context != nil { return nil }
-        if let locked = OwnerConfirmation.refusalIfAccountLocked() {
-            try CommandContext.failError(
-                "\(verb) \(item.id) was not done: \(locked)", exitCode: OwnerConfirmation.refusalExitCode)
-        }
-        guard let password = OwnerConfirmation.ownerPasswordForRvd(
-            prompt: "\(CLIErrorLine.sentence(verb).dropLast()) \(item.id) [\(item.contentHash.prefix(12))]\nPassword for \(UserName.current ?? "your account"): ")
-        else {
-            try CommandContext.failError(
-                "\(verb) \(item.id) needs your login password, typed in your own terminal",
-                exitCode: OwnerConfirmation.refusalExitCode)
-        }
-        return OwnerProof(password: password)
-        #endif
-    }
-
     static func reply(
         _ answer: Result<DecideProposalReply, ServiceClient.ServiceCommandError>, id: ProposalID, answered: String
     ) throws -> DecideProposalReply {
@@ -236,17 +213,6 @@ enum ProposalsRun {
             try CommandContext.failError(
                 "rvd is not reachable; nothing changed", label: "Find out why:", commands: ["rv doctor"])
         }
-    }
-
-    /// rvd's owner check said no (a wrong password, a cancelled prompt).
-    static func failOwnerCheck(_ reply: DecideProposalReply, summary: String) throws -> Never {
-        do {
-            try OwnerConfirmation.accept(
-                .success(reply.owner ?? ConfirmOwnerActionReply(outcome: .declined)), summary: summary)
-        } catch let refused as OwnerConfirmation.Refused {
-            try CommandContext.fail(refused.text, exitCode: OwnerConfirmation.refusalExitCode)
-        }
-        try CommandContext.failError("\(summary) was not approved", exitCode: OwnerConfirmation.refusalExitCode)
     }
 
     static func failDecision(_ reply: DecideProposalReply, id: ProposalID, command: String) throws -> Never {

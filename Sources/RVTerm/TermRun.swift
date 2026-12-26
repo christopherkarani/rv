@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 import RVHistory
 
 /// One agent session in the box, as rv term shows it: a run, laid out the
@@ -140,7 +141,7 @@ public struct TermTurn: Equatable, Sendable {
     }
 
     static func lastName(_ path: String) -> String {
-        let name = (path as NSString).lastPathComponent
+        let name = PathName.last(path)
         return name.isEmpty ? path : name
     }
 }

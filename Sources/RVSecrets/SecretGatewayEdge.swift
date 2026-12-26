@@ -125,7 +125,7 @@ extension SecretGateway {
             switch edgeApproval(ask, admitted, body: body) {
             case nil: return .proceed(held: true, log: "edge ask approved: \(ask.summary)")
             case .approvalPending?:
-                return refuse(.approvalPending, line: "waiting for your OK: \(ask.summary). Approve it in rv, then run the same command again.")
+                return refuse(.approvalPending, line: "waiting for your OK: \(ask.summary). \(HeldRequestWords.answer), then run the same command again.")
             case let refusal?:
                 return refuse(refusal, line: "\(refusal.reason): \(ask.summary)")
             }
@@ -154,7 +154,7 @@ extension SecretGateway {
         guard let approver = entry.approver, let subject = approver.subject(), subject.agent?.isUsable == true else {
             return .approvalUnavailable
         }
-        let shown = SecretRequestAction.Header(name: "x-rv-edge", value: String(ask.summary.prefix(Self.shownHeaderBytes * 2)))
+        let shown = SecretRequestAction.Header(name: SecretRequestAction.edgeHeader, value: String(ask.summary.prefix(Self.shownHeaderBytes * 2)))
         let host = admitted.url.host ?? ""
         let path = admitted.spend.basePath + SecretPlaceholder.redactedPath(call.route.remainder)
         let action: SecretRequestAction
@@ -184,7 +184,7 @@ extension SecretGateway {
     ) {
         let reason: String
         switch refusal {
-        case .approvalPending: reason = "waiting for your OK in rv; approve it there, then git push again"
+        case .approvalPending: reason = HeldRequestWords.push
         case .edgeStopped: reason = "stopped by rv; no approval can allow this"
         default: reason = "refused by rv: \(refusal.reason)"
         }

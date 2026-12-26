@@ -4,8 +4,8 @@ import RVIPC
 import RVService
 #endif
 
-/// Loosen proposals (F2) over the hook-consult session, which verifies
-/// rvd the way owner calls do.
+/// Loosen proposals (F2) and a box's asks over the hook-consult session,
+/// which verifies rvd the way owner calls do.
 extension ServiceClient {
     public func proposeLoosen(_ params: ProposeLoosenParams) async -> Result<
         ProposeLoosenReply, ServiceCommandError
@@ -24,6 +24,15 @@ extension ServiceClient {
         DecideProposalReply, ServiceCommandError
     > {
         await proposalCall(DecideProposalCall(params: params), timeoutMs: Self.confirmOwnerActionTimeoutMs)
+    }
+
+    public func listBoxAsks() async -> Result<ListBoxAsksReply, ServiceCommandError> {
+        await proposalCall(ListBoxAsksCall(), timeoutMs: nil)
+    }
+
+    /// Answering waits for rvd's check of the owner's password.
+    public func decideBoxAsk(_ params: DecideBoxAskParams) async -> Result<DecideBoxAskReply, ServiceCommandError> {
+        await proposalCall(DecideBoxAskCall(params: params), timeoutMs: Self.confirmOwnerActionTimeoutMs)
     }
 
     private func proposalCall<C: IPCCall>(_ call: C, timeoutMs: Int?) async -> Result<C.Reply, ServiceCommandError> {

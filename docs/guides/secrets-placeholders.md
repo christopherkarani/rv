@@ -307,7 +307,7 @@ Not protected:
   provider for the value itself** (the macOS cage allows Mach and XPC
   lookups). rv does not give it the value; it does not prevent every
   other way of getting it.
-- `approve` rules (a human's yes per request) are refused outside a
+- `approve` rules (a human's yes per request) are refused outside a box or
   workspace: `rv run` refuses matching requests, and MCP placeholder
   servers with such rules are refused.
 

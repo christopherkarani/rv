@@ -91,6 +91,27 @@ public struct EvaluateSession: Sendable {
         )
     }
 
+    /// `evaluate` with `rules` as the only rules of their packs, and those as
+    /// the only packs: what they say of a command that another rule stops first.
+    func evaluate(
+        _ request: EvaluationRequest, onlyRules rules: Set<RuleID>, secretPaths: SecretPathDecider,
+        patternBudget: PatternBudget
+    ) -> EvaluationResult {
+        let ids = Set(rules.map(\.pack))
+        var request = request
+        request.enabledPacks = request.enabledPacks.filter(ids.contains)
+        let only = compiled.packs.map { pack in
+            var pack = pack
+            if ids.contains(pack.snapshot.id) {
+                pack.destructive.removeAll { rules.contains(RuleID(pack: pack.snapshot.id, pattern: $0.rule.name)) == false }
+            }
+            return pack
+        }
+        return engineEvaluate(
+            request, packs: snapshots, secretPaths: secretPaths, engine: engine,
+            compiled: CompiledPacks(packs: only, quarantined: compiled.quarantined), patternBudget: patternBudget)
+    }
+
     /// The evaluation door on this session's compiled packs: pack evaluate,
     /// then unwrap, analyze, and apply semantic policy. Path / cwd / repo I/O
     /// stays with the caller via `filesystemProbe`. Git facts stay with the
@@ -161,14 +182,16 @@ private func engineEvaluate(
     packs: [PackSnapshot],
     secretPaths: SecretPathDecider,
     engine: ICUPatternEngine,
-    compiled: CompiledPacks<ICUCompiledPattern>
+    compiled: CompiledPacks<ICUCompiledPattern>,
+    patternBudget: PatternBudget = PatternBudget()
 ) -> EvaluationResult {
     evaluate(
         request,
         packs: packs,
         secretPaths: secretPaths,
         engine: engine,
-        compiled: compiled
+        compiled: compiled,
+        patternBudget: patternBudget
     )
 }
 
