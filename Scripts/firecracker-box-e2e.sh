@@ -17,9 +17,10 @@
 # ends boxes with `rv box` and `rv undo`, firecracker-start-proof.py, which
 # starts them with `rv box`, firecracker-agents-proof.py, which starts the
 # agents with `rv claude` and the other names, firecracker-turns-proof.py,
-# which rewinds one with `rv undo` and `rv term`, and firecracker-ports-proof.py,
-# which opens a box's dev server. These five work in the home of the account
-# that runs them, so that account can't have an rv or a keyring: run them as
+# which rewinds one with `rv undo` and `rv term`, firecracker-ports-proof.py,
+# which opens a box's dev server, and firecracker-asks-e2e.sh, which answers a
+# box with `rv box approve`. These six work in the home of the account that
+# runs them, so that account can't have an rv or a keyring: run them as
 # another one.
 #
 # Scripts/firecracker-e2e.sh is the other half: the VM and Firecracker's
@@ -28,7 +29,7 @@
 # Needs a Linux host with a usable /dev/kvm and Landlock ABI 4, Swift, docker,
 # curl, zstd, git, python3, e2fsprogs, cpio, zig or musl-gcc, and what
 # build-erofs-utils.sh names, and for --box-commands dbus, gnome-keyring,
-# secret-tool and xdg-open; about 6 GB under ${TMPDIR:-/tmp}, beside
+# secret-tool, xdg-open, openssl, and root through sudo; about 6 GB under ${TMPDIR:-/tmp}, beside
 # docker's copy of the image. Every download is checked against a pinned
 # SHA-256.
 #
@@ -39,12 +40,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="$ROOT/Packages/rv-microvm/image"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/rv-firecracker-e2e"
-CONFIGURATION=release PROOFS=(firecracker-box-proof.py)
+CONFIGURATION=release PROOFS=(firecracker-box-proof.py) ASKS=""
 PRODUCTS=(rv-microvm rv-isolation-exec)
 TOOLS=(swift docker curl zstd git python3 e2fsck dumpe2fs cpio autoconf unshare)
 
 die() { printf 'firecracker-box-e2e: %s\n' "$1" >&2; exit "${2:-1}"; }
-usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -53,7 +54,11 @@ while [[ $# -gt 0 ]]; do
       PRODUCTS+=(rv rv-workspace-host)
       if [[ "$1" == --box-commands ]]; then
         PROOFS+=(firecracker-commands-proof.py firecracker-start-proof.py firecracker-agents-proof.py firecracker-turns-proof.py firecracker-ports-proof.py)
-        TOOLS+=(dbus-daemon dbus-send gnome-keyring-daemon secret-tool xdg-open)
+        TOOLS+=(dbus-daemon dbus-send gnome-keyring-daemon secret-tool xdg-open openssl setpriv)
+        # rv and rvd take the proof's own password, and only when they are given one
+        # (docs/security/test-owner-presence.md).
+        ASKS=1
+        export RV_TEST_OWNER_PRESENCE=1
         account="$(getent passwd "$(id -u)" | cut -d: -f6)"
         [[ ! -e "$account/.config/rv" ]] || die "$account/.config/rv exists: run this from an account that has no rv" 2
       fi
@@ -100,4 +105,10 @@ failed=0
 for proof in "${PROOFS[@]}"; do
   python3 "$ROOT/Scripts/$proof" --bin "$RUN/bin" --built "$RUN/image" || failed=1
 done
+if [[ -n "$ASKS" ]]; then
+  # Only now: the proofs above are of an account without rv's service.
+  swift build --product rvd >&2 || die "cannot build rvd"
+  cp -R "$(swift build --show-bin-path)"/{rvd,rv_*.bundle} "$RUN/bin/"
+  "$ROOT/Scripts/firecracker-asks-e2e.sh" --bin "$RUN/bin" --built "$RUN/image" || failed=1
+fi
 exit "$failed"

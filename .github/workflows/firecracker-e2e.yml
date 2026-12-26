@@ -53,6 +53,16 @@ on:
       - Sources/RVIsolation/HostOnlyPlaces.swift
       - Sources/RVIsolation/BoxTurn*.swift
       - Sources/RVCLI/Commands/Box*.swift
+      - Sources/RVCLI/OwnerPasswordProof.swift
+      - Sources/RVIPC/HostBridgeMessages.swift
+      - Sources/RVIPC/IPCBoxAsks.swift
+      - Sources/RVIsolation/LinuxPeerIdentity.swift
+      - Sources/RVSecrets/HeldRequestWords.swift
+      - Sources/RVSecrets/SecretGatewayApproval.swift
+      - Sources/RVService/ActionApprovalCeremony.swift
+      - Sources/RVService/BoxAskDesk.swift
+      - Sources/RVService/HostLine*.swift
+      - Sources/rv-c/daemon_trust.c
       - Sources/RVCLI/Commands/Workspace*.swift
       - Sources/RVCLI/Commands/Agent*.swift
       - Sources/RVCLI/Commands/OpenCodeCommand.swift
@@ -88,6 +98,8 @@ on:
       - Scripts/firecracker-agents-proof.py
       - Scripts/firecracker-turns-proof.py
       - Scripts/firecracker-ports-proof.py
+      - Scripts/firecracker-asks-proof.py
+      - Scripts/firecracker-asks-e2e.sh
       - .github/workflows/firecracker-e2e.yml
   push:
     branches: [main]

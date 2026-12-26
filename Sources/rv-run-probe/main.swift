@@ -78,7 +78,9 @@ enum RunProbe {
         let outcome = SecretRunContext.production(
             environment: ProcessInfo.processInfo.environment, directory: directory,
             notice: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
-        ).flatMap { SecretRun.execute(request, context: $0) }
+        ).flatMap { context in
+            Result { () throws(SecretRunRefusal) in try SecretRun.execute(request, context: context) }
+        }
         var failures: [String] = []
         let after = watched.map(disposition)
         if after != before { failures.append("run: dispositions \(after) after, \(before) before") }

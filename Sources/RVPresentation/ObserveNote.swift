@@ -105,7 +105,7 @@ package func observeDecisionWords(for outcome: ObserveOutcome, decisionLine: Boo
 }
 
 /// Exactly what observe always stops (`ObserveCatastrophe`, `ObserveFloor`).
-private let stoppedTail = "Watch mode always stops a disk wipe, rm -rf ~ or /, and rv's own files."
+private let stoppedTail = "Watch mode always stops a disk or volume wipe, rm -rf ~ or /, and rv's own files."
 /// A stop watch mode makes and guard mode does not (guard mode fails
 /// closed without rvd).
 private let observeOnlyTail = "rv keeps itself running while it watches."

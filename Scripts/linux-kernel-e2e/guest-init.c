@@ -1052,8 +1052,13 @@ static void confine_cases(long abi) {
         check(status == EPERM && uncaged("namespace", "user") == 0, "box-namespace-refused", "abi %ld exit %d", abi,
             status);
     }
-    status = confined_with("4", port_a, "--tcp", port_b, "write", SCRATCH "/two-ports-ran");
-    check(status == ESTABLISH_FAILED && !exists(SCRATCH "/two-ports-ran"), "confine-second-port-refused", "exit %d",
+    /* An MCP server with placeholders: rv's proxy and its secrets gateway. */
+    status = confined_with("4", port_a, "--tcp", port_b, "tcp", port_a);
+    check(status == 0, "confine-first-of-two-ports-allowed", "abi %ld exit %d", abi, status);
+    status = confined_with("4", port_a, "--tcp", port_b, "tcp", port_b);
+    check(status == 0, "confine-second-port-allowed", "abi %ld exit %d", abi, status);
+    status = confined_with("4", port_a, "--tcp", port_a, "write", SCRATCH "/port-twice-ran");
+    check(status == ESTABLISH_FAILED && !exists(SCRATCH "/port-twice-ran"), "confine-port-twice-refused", "exit %d",
         status);
     status = confined_with("4", NULL, "--listen", "loopback", "write", SCRATCH "/listen-without-port");
     check(status == ESTABLISH_FAILED && !exists(SCRATCH "/listen-without-port"), "agent-listen-needs-a-port",

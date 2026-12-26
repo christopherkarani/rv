@@ -350,6 +350,11 @@ actor ActionApprovalCeremonyService {
         return UIActionReviewListDTO(items: items)
     }
 
+    /// The exact action a review holds, while it holds one (`BoxAskDesk`).
+    func heldAction(_ approvalID: UUID) -> ProposedAction? {
+        reviews[ActionApprovalID(rawValue: approvalID)]?.action
+    }
+
     /// Binds one review to one authenticated UI connection: issues the
     /// challenge and returns it with the review item. Re-binding from the
     /// owning connection resumes the live retained challenge instead of

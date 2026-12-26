@@ -68,6 +68,22 @@ public struct SecretRequestAction: Sendable, Equatable, Codable {
         "\(method) \(host)\(path) (\(secret), \(bodyBytes) bytes)" + (headerSummary.map { " [\($0)]" } ?? "")
     }
 
+    /// The header rv adds for the approver, never sent: what a box's
+    /// request comes to, in the words of the rule that holds it.
+    public static let edgeHeader = "x-rv-edge"
+
+    /// How the secret of an upload question reads: no key is spent.
+    public static let noKey = "no rv key"
+
+    /// Not one request, but whether a box may keep sending to a site rv
+    /// hasn't seen (`ProjectUploadMeter`).
+    public var isUploadQuestion: Bool { secret.hasPrefix(Self.noKey) }
+
+    /// `push to main`, or nil when the owner's own `approve` rule holds it.
+    public var edgeSummary: String? {
+        operationHeaders.first { $0.name == Self.edgeHeader }?.value
+    }
+
     /// `x-amz-target: SecretsManager.GetSecretValue, content-type: application/json`, or nil.
     public var headerSummary: String? {
         operationHeaders.isEmpty ? nil : operationHeaders.map { "\($0.name): \($0.value)" }.joined(separator: ", ")

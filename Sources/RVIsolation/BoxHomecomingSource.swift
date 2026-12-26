@@ -131,34 +131,35 @@ extension BoxHomecomingSource {
     public typealias Failure = BoxHomecomingScan.Failure
 
     /// Everything the box would bring home.
-    public func review(boxRoot: String) -> Result<BoxReview, Failure> {
+    public func review(boxRoot: String) throws(Failure) -> BoxReview {
         #if os(Linux)
-        if let copy { return ProjectCopyReview.review(recovery(copy), startedAt: startedAt) }
+        if let copy { return try ProjectCopyReview.review(recovery(copy), startedAt: startedAt) }
         #endif
-        return BoxHomecomingScan.review(
+        return try BoxHomecomingScan.review(
             savedRoot: savedRoot, boxRoot: boxRoot, startedAt: startedAt, snapshot: snapshot)
     }
 
     /// The names publish would refuse because they are another file now.
     /// None where the project stays in use: many programs save that way.
-    public func replaced() -> Result<[String], Failure> {
-        guard copy == nil, let snapshot else { return .success([]) }
-        return BoxHomecomingScan.replaced(savedRoot: savedRoot, snapshot: snapshot)
+    public func replaced() throws(Failure) -> [String] {
+        guard copy == nil, let snapshot else { return [] }
+        return try BoxHomecomingScan.replaced(savedRoot: savedRoot, snapshot: snapshot)
     }
 
     /// The project's side before a landing, for `edited(since:boxRoot:)`.
     /// Nil where it stays in use.
-    public func state() -> Result<BoxTreeState?, Failure> {
-        copy == nil ? BoxHomecomingScan.state(savedRoot).map(Optional.some) : .success(nil)
+    public func state() throws(Failure) -> BoxTreeState? {
+        copy == nil ? try BoxHomecomingScan.state(savedRoot) : nil
     }
 
     /// The names you edited while the box landed, so that publishing would
     /// write over them or refuse. The box is ready to publish otherwise.
-    public func edited(since earlier: BoxTreeState?, boxRoot: String) -> Result<[String], Failure> {
+    public func edited(since earlier: BoxTreeState?, boxRoot: String) throws(Failure) -> [String] {
         guard let earlier else {
-            return review(boxRoot: boxRoot).map { ($0.yours.map(\.relative) + $0.blocked).sorted() }
+            let review = try review(boxRoot: boxRoot)
+            return (review.yours.map(\.relative) + review.blocked).sorted()
         }
-        return BoxHomecomingScan.state(savedRoot).map { $0.changed(since: earlier) }
+        return try BoxHomecomingScan.state(savedRoot).changed(since: earlier)
     }
 
     #if os(Linux)

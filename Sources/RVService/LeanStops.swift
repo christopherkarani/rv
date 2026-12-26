@@ -33,7 +33,7 @@ import RVEngine
 ///   `UndoHookPoint.keepFirst`); a copy rv cannot keep whole stops it;
 /// - a move inside the home folder that deletes nothing
 ///   (`movesWithinHomeRules`);
-/// - the disk-admin rules named in `benignDiskRules` (`umount -f`,
+/// - the disk-admin rules `DiskRuleClass` calls `harmless` (`umount -f`,
 ///   `losetup`, `btrfs balance`, `dmsetup create`, `nbd-client`, ...);
 ///   every other `system.disk` rule (`zfs destroy`, `lvremove`, `btrfs
 ///   subvolume delete`, `mdadm --create`, ...) still stops.
@@ -41,7 +41,7 @@ import RVEngine
 /// Kept, on every agent: discarding work, force pushes, `stash clear`,
 /// deletes outside the project (other than in the temp folders) or of
 /// `/`, `~` and `.git`, disk wipes
-/// (`ObserveCatastrophe.diskRules`), secrets, rv's own files, and anything
+/// (`DiskRuleClass.catastrophe`), secrets, rv's own files, and anything
 /// rv cannot read.
 enum LeanStops {
     /// In-repository cleanup rules: each is cut only when its targets are.
@@ -62,15 +62,6 @@ enum LeanStops {
     static let movesWithinHomeRules: Set<RuleID> = [
         RuleID(pack: .coreFilesystem, pattern: "mv-sensitive-source-root-home"),
     ]
-
-    /// The `system.disk` rules lean cuts: each mounts, attaches, stops,
-    /// rebalances or (re)creates a mapping and loses no data. Every other
-    /// disk rule (destroys, removes, shrinks, repairs, array creates) stops.
-    static let benignDiskRules: Set<RuleID> = Set([
-        "umount-force", "losetup-device", "mdadm-stop", "btrfs-balance", "btrfs-device-add",
-        "btrfs-filesystem-resize", "dmsetup-create", "dmsetup-load", "dmsetup-clear",
-        "nbd-client-connect", "nbd-client-disconnect",
-    ].map { RuleID(pack: .systemDisk, pattern: $0) })
 
     /// Whether `result`, the verdict for `command`, alone is on the cut
     /// list. `cwd` bounds in-repo cleanup: a target at or above it is never
@@ -94,7 +85,7 @@ enum LeanStops {
             return movesWithinHome(sources: sources, destination: destination, home: home, cwd: cwd)
         }
         if deny.ruleID.pack == .systemDisk {
-            return benignDiskRules.contains(deny.ruleID)
+            return DiskRuleClass.of(deny.ruleID) == .harmless
         }
         if deny.ruleID == homeRedirectRule {
             return result.analysis.gitAction == nil && cutsHomeRedirect(command, cwd: cwd, home: home)
@@ -201,6 +192,13 @@ enum LeanStops {
             // first; when rv can't list them, the cut doesn't hold.
             guard let kept = homeRedirectCut(command.rawValue, cwd: cwd, home: home, verdict: nil) else { return nil }
             copies += kept
+            // A command alone is not among the segments read below: `zpool
+            // destroy tank > ~/logs/a.log` stops as it does without its log.
+            let isAlone = shellChainSegments(command.rawValue, keepingGroups: true).count < 2
+            if isAlone, let bare = withoutOutputRedirects(command.rawValue)?.trimmingCharacters(in: .whitespaces),
+               let read = segmentVerdict?(ShellCommand(rawValue: bare)), case .deny(let hidden) = read.decision,
+               hidden.ruleID != homeRedirectRule, onlyNamesDiskProgram(hidden.ruleID, in: bare) == false,
+               isCut(read, command: bare, cwd: cwd, home: home) == false { return nil }
         }
         if let target = copyFirstTarget(result, segment: command.rawValue) {
             guard let cwd else { return nil }
@@ -300,6 +298,14 @@ enum LeanStops {
         var unique: [CopyFirst] = []
         for copy in copies where unique.contains(copy) == false { unique.append(copy) }
         return unique
+    }
+
+    /// Whether a disk rule stops `command`, one that writes no file, for a word
+    /// in it alone: `grep -rn wipefs .`, `node lvremove.js`.
+    static func onlyNamesDiskProgram(_ ruleID: RuleID, in command: String) -> Bool {
+        guard ruleID.pack == .systemDisk else { return false }
+        let commands = ObserveShellPayloads.simpleCommands(command)
+        return (commands.count == 1 && commands.allSatisfy(readsItsWords)) || ObserveVolumes.onlyNames(ruleID, in: command)
     }
 
     /// The wrappers that only start commands, each judged on its own.
@@ -453,7 +459,7 @@ enum LeanStops {
 
     /// The rule alone is one lean can cut (its targets still decide).
     private static func isCuttableRule(_ ruleID: RuleID) -> Bool {
-        if ruleID.pack == .systemDisk { return benignDiskRules.contains(ruleID) }
+        if ruleID.pack == .systemDisk { return DiskRuleClass.of(ruleID) == .harmless }
         if inRepoCleanupRules.contains(ruleID) || copyFirstRules.contains(ruleID)
             || movesWithinHomeRules.contains(ruleID) || ruleID == homeRedirectRule { return true }
         return BuiltinRule(ruleID) == .remoteBranchMutation || isWriteRule(ruleID)

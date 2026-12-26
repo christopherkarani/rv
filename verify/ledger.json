@@ -155,6 +155,39 @@
       }
     },
     {
+      "id": "OBSERVE-01",
+      "tier": "T2",
+      "promise": "While rv only watches (observe on one agent, on every agent, or paused) it still stops what destroys a disk, a pool, a volume or an array, rm -rf of ~ and /, and rv's own files, and lets the rest run; rv observe on stops nothing",
+      "artifact": "Maintainability review, fix 2 (Chris chose it, 2026-12-24)",
+      "paths": [
+        "Sources/RVService/DiskRuleClass.swift",
+        "Sources/RVService/ObserveCatastrophe.swift",
+        "Sources/RVService/ObserveFloor.swift",
+        "Sources/RVService/ObserveVolumes.swift",
+        "Sources/RVEngine/ProgramMention.swift",
+        "Sources/RVPacks/Resources/packs/system.disk.json",
+        "Scripts/observe-proof.py",
+        "Scripts/proof_home.py"
+      ],
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/observe-proof.py",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "ci": "pr / swift test (cli)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "the owner's own commands that turn it on",
+          "why": "rv host mode, rv pause and rv observe on ask for the login password, which a test user has not, so the proof writes the setting they write. RVCLITests cover the commands"
+        }
+      ]
+    },
+    {
       "id": "HOOK-01",
       "tier": "T2",
       "promise": "The C hook pipe answers every host with the right wire shape and the default fallback posture",
@@ -406,7 +439,8 @@
         "Sources/RVEgress/**",
         "Sources/rv-run-probe/**",
         "Sources/CRVLinux/**",
-        "Scripts/linux-rv-run-e2e.*"
+        "Scripts/linux-rv-run-e2e.*",
+        "Scripts/throwaway-localhost-ca.sh"
       ],
       "proof": {
         "run": [
@@ -470,6 +504,40 @@
         "ci": "pr / swift test (cli)"
       },
       "last_run": "2026-12-08 linux: PROVED 16/16 (1273c1ad)"
+    },
+    {
+      "id": "MCP-03",
+      "tier": "T2",
+      "promise": "On Linux a caged local MCP server that lists a secret under placeholders holds only a stand-in: its requests reach the key's own API with the real key, while the server's variables, arguments and answers never have it, it cannot read serve's or the helper's environment, ask the desktop keyring or reach the API without rv, another program of the same account is refused the stand-in, and the server and what it leaves behind end with serve",
+      "artifact": "rv Linux port, step G1; docs/security/secrets-gateway-policy.md (Placeholders on Linux). On arm64 the same script runs in lighter-box-e2e",
+      "paths": [
+        "Sources/RVMCP/MCPPlaceholder*.swift",
+        "Sources/RVMCP/MCPLinuxCage.swift",
+        "Sources/RVMCP/MCPSandbox*.swift",
+        "Sources/RVIsolation/SecretPlaceholderLaunch.swift",
+        "Sources/RVIsolation/SecretRunLauncher.swift",
+        "Sources/RVIsolation/landlock_confine.c",
+        "Sources/RVIsolation/proxy_connector.c",
+        "Sources/rv-isolation-exec/**",
+        "Scripts/linux-custodian-e2e.*",
+        "Scripts/mcp-phase7-proof.py",
+        "Scripts/throwaway-localhost-ca.sh"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/linux-custodian-e2e.sh",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "root": true,
+        "ci": "pr / linux root e2e",
+        "env": {
+          "RV_E2E_PROOFS": "1",
+          "RV_E2E_KEYRING": "1"
+        }
+      }
     },
     {
       "id": "INST-01",
@@ -861,6 +929,50 @@
         {
           "check": "a signed-in agent at work in the lighter box",
           "why": "no agent is signed in on GitHub's machines, so a stand-in runs in the agent's place. Claude Code, Codex, OpenCode and Pi were started there by hand, signed out"
+        }
+      ]
+    },
+    {
+      "id": "BOX-15",
+      "tier": "T2",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, a request of a box that the owner's approve rule holds waits in rv's service and reaches no provider; rv box asks shows its method, host, path, key name and project; rv box approve, at a terminal and with the right password, lets that request through once, and the same request then needs a new yes; rv box decline refuses it; a wrong password, no terminal and no service let nothing through",
+      "artifact": "Linux port plan, step G0; docs/security/linux-firecracker.md",
+      "paths": [
+        "Sources/RVCLI/Commands/BoxAsks*.swift",
+        "Sources/RVCLI/OwnerPasswordProof.swift",
+        "Sources/RVIPC/HostBridgeMessages.swift",
+        "Sources/RVIPC/IPCBoxAsks.swift",
+        "Sources/RVIsolation/LinuxPeerIdentity.swift",
+        "Sources/RVSecrets/HeldRequestWords.swift",
+        "Sources/RVSecrets/SecretGatewayApproval.swift",
+        "Sources/RVService/ActionApprovalCeremony.swift",
+        "Sources/RVService/BoxAskDesk.swift",
+        "Sources/RVService/HostLine*.swift",
+        "Sources/rv-c/daemon_trust.c",
+        "Sources/rv-workspace-host/**",
+        "Scripts/firecracker-asks-e2e.sh",
+        "Scripts/firecracker-asks-proof.py",
+        "Scripts/firecracker-box-e2e.sh",
+        "Scripts/firecracker-commands-e2e.sh"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/firecracker-commands-e2e.sh"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "needs": "a usable /dev/kvm, Swift 6.4, docker, dbus, gnome-keyring, secret-tool, xdg-open, openssl, root through sudo, and an account without an rv or a keyring of its own",
+        "ci": "firecracker-e2e / use rv's commands with a box (x86_64)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "the account's own login password",
+          "why": "nobody can type one on GitHub's machines, so rv and rvd are test-owner-presence builds (docs/security/test-owner-presence.md). TestOwnerPresenceTests and OwnerPresence's tests cover the checker a release uses"
+        },
+        {
+          "check": "a real provider",
+          "why": "the requests go to a server on localhost, so that no made-up key reaches anyone"
         }
       ]
     },

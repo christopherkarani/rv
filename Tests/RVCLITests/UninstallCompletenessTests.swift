@@ -264,7 +264,7 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             try touch(own, "#!/bin/sh\nmake lint\n")
             for tree in trees {
                 _ = try SecretsHookInstall.install(
-                    workTree: tree, rvPath: layout.localRv, configDirectory: layout.configDirectory).get()
+                    workTree: tree, rvPath: layout.localRv, configDirectory: layout.configDirectory)
             }
             try FileManager.default.removeItem(at: trees[2])
             #expect(InstallRecord.read(configDirectory: layout.configDirectory).entries.count == 3)
@@ -286,9 +286,9 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             try git.run()
             git.waitUntilExit()
             _ = try SecretsHookInstall.install(
-                workTree: home, rvPath: layout.localRv, configDirectory: layout.configDirectory).get()
+                workTree: home, rvPath: layout.localRv, configDirectory: layout.configDirectory)
             #expect(InstallRecord.read(configDirectory: layout.configDirectory).entries.map(\.kind) == ["git-hook"])
-            _ = try SecretsHookUninstall.uninstall(workTree: home, configDirectory: layout.configDirectory).get()
+            _ = try SecretsHookUninstall.uninstall(workTree: home, configDirectory: layout.configDirectory)
             #expect(InstallRecord.read(configDirectory: layout.configDirectory).entries.isEmpty)
         }
     }

@@ -19,6 +19,10 @@ enum BoxHelp {
         let flags = linux ? "[--lighter] [--profile <id>]" : "[--linux | --mac] [--profile <id>]"
         let setup = HelpRow(name: "rv box setup mac", description: "Build the Mac box image now, in the foreground (about 26 GB)")
         let ask = HelpRow(name: "rv box default [on | off]", description: "Whether rv opencode --workspace or --executable asks before its changes land in your project. A boxed agent's changes otherwise land when it exits; rv undo takes them back. Off until you turn it on; on or off needs you at your terminal and Touch ID or your password")
+        let answers = [
+            HelpRow(name: "rv box asks [--json]", description: "What boxes ask you for now: a push to main, a large upload to a new site, a request your profile holds. Each waits 15 minutes; --json writes schema rv.box.asks.v1"),
+            HelpRow(name: "rv box approve [<id>]", description: "Let exactly that request through, once, within a minute; rv box decline refuses it. Needs you at your terminal and your password"),
+        ]
         return [
             HelpRow(
                 name: "rv box \(flags) [<agent> [args...]]",
@@ -29,7 +33,7 @@ enum BoxHelp {
             HelpRow(name: "rv box list [--json]", description: "Every box: what runs in it, for how long, its memory, and the ones that didn't end; --json writes schema rv.boxes.v1"),
             HelpRow(name: "rv box close [<folder> | --all]", description: "End boxes now: their work lands (rv undo in the folder takes it back) and they stop. With no folder, pick at your terminal; the ones that didn't end are ticked"),
             HelpRow(name: "rv box sent [--all] [--json]", description: "What the agent sent out, from rv's audit trail: uploads to new sites with bytes, API calls by service with refusals, pushes by repo and branch, and what rv blocked. Last session by default; --all for 30 days; --json writes schema rv.box.sent.v1. Never a secret value"),
-        ] + (linux ? [] : [setup]) + [
+        ] + (linux ? answers : [setup]) + [
             HelpRow(name: "rv box tidy [--yes]", description: "Move old box images to a 7-day trash; boxes with unsaved work are never touched. --yes answers the one question, so a script or an agent may run it"),
             HelpRow(name: "rv box done [--all]", description: "End this folder's box now: its work lands and it stops. A box ends by itself when its last agent exits; --all ends every box"),
         ] + (linux ? [] : [ask])

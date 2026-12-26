@@ -1005,30 +1005,30 @@ func compileResolvedWorkspacePath(
 
 func existingResolvedWorkspacePath(
     _ workspace: WorkingDirectory
-) -> Result<String, IsolationApplyError> {
+) throws(IsolationApplyError) -> String {
     switch posixRealpathRead(workspace.rawValue) {
     case .stopped:
-        return .failure(.workspacePathUnresolvable)
+        throw .workspacePathUnresolvable
     case .path(let resolved):
         switch diskImageDirectoryPresence(resolved) {
         case .directory:
             if isUnsafeResolvedWorkspace(resolved) {
-                return .failure(.workspacePathUnsafe)
+                throw .workspacePathUnsafe
             }
-            return .success(resolved)
+            return resolved
         case .stopped:
-            return .failure(.workspacePathUnresolvable)
+            throw .workspacePathUnresolvable
         case .missing, .notDirectory:
-            return .failure(.workspaceDoesNotExist)
+            throw .workspaceDoesNotExist
         }
     case .unresolved:
         switch diskImageDirectoryPresence(workspace.rawValue) {
         case .directory:
-            return .failure(.workspacePathUnresolvable)
+            throw .workspacePathUnresolvable
         case .stopped:
-            return .failure(.workspacePathUnresolvable)
+            throw .workspacePathUnresolvable
         case .missing, .notDirectory:
-            return .failure(.workspaceDoesNotExist)
+            throw .workspaceDoesNotExist
         }
     }
 }

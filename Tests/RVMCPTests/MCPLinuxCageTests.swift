@@ -247,14 +247,18 @@ struct MCPLinuxCageTests {
     @Test func thePlanIsTheHelpersArguments() {
         let plan = MCPLinuxCage.Plan(
             readable: ["/usr", "/home/me/code"], writable: ["/home/me/.cache/rv-mcp/fs"], shared: ["/tmp", "/dev"],
-            proxyPort: 40123)
+            ports: [40123])
         #expect(plan.arguments(executable: "/usr/bin/env", argv: ["/usr/bin/env", "npx", "--confine", "--"]) == [
             "--confine", "4", "--read", "/usr", "--read", "/home/me/code", "--write", "/home/me/.cache/rv-mcp/fs",
             "--temp", "/tmp", "--temp", "/dev", "--tcp", "40123", "--", "/usr/bin/env", "/usr/bin/env", "npx",
             "--confine", "--",
         ])
-        let closed = MCPLinuxCage.Plan(readable: [], writable: [], shared: [], proxyPort: nil)
+        let closed = MCPLinuxCage.Plan(readable: [], writable: [], shared: [], ports: [])
         #expect(closed.arguments(executable: "/bin/true", argv: ["true"]) == ["--confine", "4", "--", "/bin/true", "true"])
+        let both = MCPLinuxCage.Plan(readable: [], writable: [], shared: [], ports: [40123, 40124])
+        #expect(both.arguments(executable: "/bin/true", argv: ["true"]) == [
+            "--confine", "4", "--tcp", "40123", "--tcp", "40124", "--", "/bin/true", "true",
+        ])
     }
 
     @Test func theNoticeNamesWhatAnOlderKernelLeavesOpen() throws {

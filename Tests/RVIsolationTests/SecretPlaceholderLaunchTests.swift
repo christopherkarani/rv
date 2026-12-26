@@ -40,6 +40,8 @@ private let realOpenAI = "sk-live-REAL-0123456789"
 
 /// Whether the real suspended spawn and kernel peer check work here.
 private let hostBindsPlaceholders = SecretRunCapability.check(.runtime) == nil
+/// macOS always has it; a Linux image may not.
+private let hostHasCurl = FileManager.default.isExecutableFile(atPath: "/usr/bin/curl")
 
 private func scratch() throws -> URL {
     let directory = FileManager.default.temporaryDirectory
@@ -196,7 +198,7 @@ struct SecretPlaceholderLaunchTests {
         #expect(broker.broker.liveCount == 0)
     }
 
-    #if os(macOS)
+    #if os(macOS) || os(Linux)
     /// If the group cannot be read after the spawn, the stopped child is
     /// killed and reaped before it ran, and the lease is gone.
     @Test(.enabled(if: SecretRunProcess.isAvailable), .timeLimit(.minutes(1)))
@@ -262,7 +264,7 @@ struct SecretPlaceholderLaunchTests {
     /// group, holds only the placeholder, spends it through the gateway, a
     /// process outside its group cannot, and once it exits its grandchild is
     /// killed, it is reaped and its lease is gone.
-    @Test(.enabled(if: hostBindsPlaceholders), .timeLimit(.minutes(1)))
+    @Test(.enabled(if: hostBindsPlaceholders && hostHasCurl), .timeLimit(.minutes(1)))
     func aBoundProcessSpendsItsPlaceholderAndEndsWithItsGroup() throws {
         let fixture = try SecretsFixture(placeholderSecrets)
         defer { fixture.tearDown() }

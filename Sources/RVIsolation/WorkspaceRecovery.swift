@@ -764,15 +764,9 @@ extension WorkspaceRecovery {
     }
 
     private static func canonicalProject(_ workspace: WorkingDirectory) -> String? {
-        switch existingResolvedWorkspacePath(workspace) {
-        case .success(let path):
-            return path
-        case .failure:
-            guard workspace.rawValue.hasPrefix("/"), workspace.rawValue.contains("\0") == false else {
-                return nil
-            }
-            return workspace.rawValue
-        }
+        if let path = try? existingResolvedWorkspacePath(workspace) { return path }
+        guard workspace.rawValue.hasPrefix("/"), workspace.rawValue.contains("\0") == false else { return nil }
+        return workspace.rawValue
     }
 
     private enum History {

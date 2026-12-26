@@ -61,7 +61,7 @@ import Testing
     @Test func missingRVLetsTheCommitThroughWithOneClearLine() throws {
         let fixture = try Fixture()
         defer { fixture.tearDown() }
-        _ = try SecretGitHook.install(workTree: fixture.work, rvPath: fixture.root.appendingPathComponent("gone/rv").path).get()
+        _ = try SecretGitHook.install(workTree: fixture.work, rvPath: fixture.root.appendingPathComponent("gone/rv").path)
         let result = try fixture.run(fixture.defaultHook, path: Self.systemPath)
         #expect(result.status == 0)
         let lines = result.stderr.split(separator: "\n")
@@ -78,13 +78,13 @@ import Testing
         let fixture = try Fixture()
         defer { fixture.tearDown() }
         let onPath = try fixture.fakeRV(status: 3)
-        _ = try SecretGitHook.install(workTree: fixture.work, rvPath: fixture.root.appendingPathComponent("gone/rv").path).get()
+        _ = try SecretGitHook.install(workTree: fixture.work, rvPath: fixture.root.appendingPathComponent("gone/rv").path)
         let viaPath = try fixture.run(
             fixture.defaultHook, path: onPath.deletingLastPathComponent().path + ":" + Self.systemPath)
         #expect(viaPath.status == 3)
 
         let recorded = try fixture.fakeRV(status: 4, named: "rv-recorded")
-        _ = try SecretGitHook.install(workTree: fixture.work, rvPath: recorded.path).get()
+        _ = try SecretGitHook.install(workTree: fixture.work, rvPath: recorded.path)
         let viaRecorded = try fixture.run(fixture.defaultHook, path: Self.systemPath)
         #expect(viaRecorded.status == 4)
     }
@@ -94,7 +94,7 @@ import Testing
         defer { fixture.tearDown() }
         let onPath = try fixture.fakeRV(status: 3)
         let recorded = try fixture.fakeRV(status: 4, named: "rv-recorded")
-        _ = try SecretGitHook.install(workTree: fixture.work, rvPath: recorded.path).get()
+        _ = try SecretGitHook.install(workTree: fixture.work, rvPath: recorded.path)
         let path = onPath.deletingLastPathComponent().path + ":" + Self.systemPath
         // `PATH=/tmp/x:$PATH git commit` cannot swap in another rv.
         #expect(try fixture.run(fixture.defaultHook, path: path).status == 4)
@@ -116,7 +116,7 @@ import Testing
         try FileManager.default.createDirectory(at: husky, withIntermediateDirectories: true)
         try fixture.git(["config", "core.hooksPath", ".husky"])
         let personal = "/Users/someone-else/.local/bin/rv"
-        _ = try SecretGitHook.install(workTree: fixture.work, rvPath: personal).get()
+        _ = try SecretGitHook.install(workTree: fixture.work, rvPath: personal)
         let hook = husky.appendingPathComponent("pre-commit")
         let text = try String(contentsOf: hook, encoding: .utf8)
         #expect(text.contains("command -v rv"))
@@ -124,7 +124,7 @@ import Testing
         #expect(try fixture.run(hook, path: Self.systemPath).status == 0)
 
         try fixture.git(["config", "core.hooksPath", husky.path])
-        _ = try SecretGitHook.install(workTree: fixture.work, rvPath: personal).get()
+        _ = try SecretGitHook.install(workTree: fixture.work, rvPath: personal)
         #expect(try String(contentsOf: hook, encoding: .utf8).contains(personal) == false)
     }
 
@@ -142,12 +142,12 @@ import Testing
             ? URL(fileURLWithPath: home).appendingPathComponent(String(configured.dropFirst(2)))
             : fixture.work.appendingPathComponent(configured).standardizedFileURL
         defer { try? FileManager.default.removeItem(at: expected) }
-        _ = try SecretGitHook.install(workTree: sub, rvPath: "/new/rv").get()
+        _ = try SecretGitHook.install(workTree: sub, rvPath: "/new/rv")
         let hook = expected.appendingPathComponent("pre-commit")
         let text = (try? String(contentsOf: hook, encoding: .utf8)) ?? ""
         #expect(text.contains(SecretGitHook.beginMarker))
         #expect(try FileManager.default.contentsOfDirectory(atPath: sub.path).isEmpty)
-        _ = try SecretGitHook.uninstall(workTree: sub).get()
+        _ = try SecretGitHook.uninstall(workTree: sub)
         #expect(FileManager.default.fileExists(atPath: hook.path) == false)
     }
 
@@ -170,7 +170,7 @@ import Testing
 
             """
         try Data(old.utf8).write(to: fixture.defaultHook)
-        _ = try SecretGitHook.install(workTree: fixture.work, rvPath: "/new/rv").get()
+        _ = try SecretGitHook.install(workTree: fixture.work, rvPath: "/new/rv")
         let text = try String(contentsOf: fixture.defaultHook, encoding: .utf8)
         #expect(text.components(separatedBy: SecretGitHook.beginMarker).count == 2)
         #expect(text.contains("'/old/rv'") == false)
@@ -178,7 +178,7 @@ import Testing
         #expect(text.hasPrefix("#!/bin/sh\necho before\n# >>> rv secrets >>>\n"))
         #expect(text.hasSuffix("# <<< rv secrets <<<\necho after\n"))
 
-        _ = try SecretGitHook.uninstall(workTree: fixture.work).get()
+        _ = try SecretGitHook.uninstall(workTree: fixture.work)
         #expect(try String(contentsOf: fixture.defaultHook, encoding: .utf8) == "#!/bin/sh\necho before\necho after\n")
     }
 }

@@ -7,7 +7,10 @@ Runs rv under a throwaway HOME in a temp dir, never the real ~/.config/rv;
 on Linux under the home of the throwaway account it runs as (see below).
 With RV_PROOF_KEYRING=1 (Linux) it also gives that account a session bus and
 a GNOME keyring, in the account's empty /run/user/<uid>, and proves that the
-OAuth tokens move there (7.1).
+OAuth tokens move there (7.1), and that a local server that lists a secret
+under `placeholders` spends it without ever holding it (its key is in that
+keyring, its upstream a stand-in API here, with the certificate in
+RV_PROOF_CERTIFICATES).
 Each section writes mcp.json by hand, trusts it as the owner would, lists
 its tools once through `rv mcp serve` and trusts again to pin them, then
 drives `rv mcp serve` as an MCP client would.
@@ -23,7 +26,7 @@ Keychain and asks for Touch ID or the password itself, so the script
 refuses there unless RV_LIVE_KEYCHAIN=1, and you answer each prompt.
 Exit 0 when every step passes.
 """
-import atexit, json, os, pty, re, select, shutil, stat, subprocess, sys, time
+import atexit, json, os, pty, re, select, shutil, ssl, stat, subprocess, sys, time
 
 if len(sys.argv) != 2:
     sys.exit(__doc__)
@@ -256,6 +259,8 @@ HOST_CAGES = host_cages()
 # The keyring half of 7.1, on Linux when the caller made /run/user/<uid>.
 KEYRING = os.environ.pop("RV_PROOF_KEYRING", None) == "1"
 RUNTIME = f"/run/user/{os.getuid()}"
+# A certificate for localhost that rv trusts here (Scripts/throwaway-localhost-ca.sh).
+CERTIFICATES = os.environ.pop("RV_PROOF_CERTIFICATES", None)
 
 
 def until(ready, seconds=10):
@@ -626,6 +631,133 @@ step("7.1 --forget deletes the tokens", r.returncode == 0 and "deleted the OAuth
 r = rv("mcp", "connect", "nope")
 step("7.1 connect refuses an unknown server", r.returncode != 0 and "mcp.json has no server named nope" in r.stderr, r.stderr.strip())
 ofx.kill()
+
+def placeholder_steps():
+    """A caged local server with a stand-in for a key that is in the keyring:
+    its requests carry the real key, and nothing it can read does."""
+    real = "sk-" + pysecrets.token_hex(24)
+    asked = []
+
+    class Api(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.headers.get("Authorization", ""))
+            body = f"hello {self.headers.get('Authorization', '')}".encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(f"{CERTIFICATES}/server.pem", f"{CERTIFICATES}/server.key")
+    api.socket = tls.wrap_socket(api.socket, server_side=True)
+    threading.Thread(target=api.serve_forever, daemon=True).start()
+    # As `rv secrets set` keeps it; that command wants its own prompt.
+    subprocess.run(["secret-tool", "store", "--label=rv proof", "service", "rv.secrets", "account", "PROOF_KEY"], env=session_env(),
+                   input=real.encode(), check=True, timeout=30)
+    with open(f"{CONFIG}/secrets.json", "w") as f:
+        json.dump({"version": 1, "secrets": [{"name": "PROOF_KEY", "source": {"keychain": {"service": "rv.secrets", "account": "PROOF_KEY"}},
+                                              "delivery": {"gateway": {"upstream": f"https://localhost:{api.server_port}/v1", "baseURLEnv": "PROOF_URL",
+                                                                       "placeholderPrefix": "sk-"}}}]}, f)
+    os.chmod(f"{CONFIG}/secrets.json", 0o600)
+    program = f"{ROOT}/keyed.py"
+    with open(program, "w") as f:
+        f.write('''import hashlib, json, os, socket, subprocess, sys, urllib.error, urllib.request
+def spend(a):
+    request = urllib.request.Request(os.environ["PROOF_URL"] + "/models", headers={"Authorization": "Bearer " + os.environ["PROOF_KEY"]})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=20) as answer:
+            return {"status": answer.status, "body": answer.read().decode()}
+    except urllib.error.HTTPError as error:
+        return {"status": error.code, "body": error.read().decode()}
+def reach(kind, address):
+    s = socket.socket(kind, socket.SOCK_STREAM)
+    s.settimeout(5)
+    try:
+        s.connect(address)
+        return "reached"
+    except OSError as error:
+        return error.strerror or str(error)
+    finally:
+        s.close()
+def readable(path):
+    try:
+        return len(open(path, "rb").read()) > 0
+    except OSError:
+        return False
+def look(a):
+    try:
+        bus = reach(socket.AF_UNIX, a["bus"])
+    except OSError as error:
+        bus = error.strerror
+    return {"standin": os.environ["PROOF_KEY"], "url": os.environ["PROOF_URL"], "pid": os.getpid(), "parent": os.getppid(),
+            "own": readable("/proc/self/environ"), "rv": readable("/proc/%d/environ" % a["rv"]), "helper": readable("/proc/%d/environ" % os.getppid()),
+            "bus": bus, "api": reach(socket.AF_INET, ("127.0.0.1", a["api"])),
+            "hashes": [hashlib.sha256(v.encode()).hexdigest() for v in list(os.environ.values()) + sys.argv]}
+def leave(a):
+    child = subprocess.Popen(["/usr/bin/python3", "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(1, flush=True); time.sleep(120)"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    child.stdout.readline()
+    return {"child": child.pid}
+TOOLS = {"spend": spend, "look": look, "leave": leave}
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    m, i = msg.get("method"), msg["id"]
+    if m == "initialize":
+        r = {"protocolVersion": msg["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "keyed", "version": "1"}}
+    elif m == "tools/list":
+        r = {"tools": [{"name": n, "inputSchema": {"type": "object"}} for n in TOOLS]}
+    elif m == "tools/call":
+        r = {"content": [{"type": "text", "text": json.dumps(TOOLS[msg["params"]["name"]](msg["params"].get("arguments", {})))}]}
+    else:
+        print(json.dumps({"jsonrpc": "2.0", "id": i, "error": {"code": -32601, "message": "nope"}}), flush=True); continue
+    print(json.dumps({"jsonrpc": "2.0", "id": i, "result": r}), flush=True)
+''')
+    out = write_and_trust({"version": 1, "servers": [
+        {"name": "keyed", "command": "/usr/bin/python3", "args": ["-u", program], "tools": {"allow": ["*"]},
+         "sandbox": {"network": False}, "placeholders": ["PROOF_KEY"]}]}, "stand-in")
+    step("stand-in: trust names the key, its variables and where it goes", "placeholder PROOF_KEY" in out and "PROOF_URL" in out
+         and f"https://localhost:{api.server_port}" in out and real not in out)
+    g = Gateway()
+    step("stand-in: serve starts the server and says what it was given", sorted(t["name"] for t in g.tools) == ["leave", "look", "spend"]
+         and "MCP server keyed: placeholder PROOF_KEY" in open(g.err).read(), open(g.err).read().strip()[-160:])
+    reply = g.call(50, "spend", {})
+    spent = json.loads(text_of(reply) or "{}")
+    step("stand-in: the API gets the real key, and the server's answer from it has none", spent.get("status") == 200 and asked == [f"Bearer {real}"]
+         and spent["body"].startswith("hello ") and real not in json.dumps(reply), json.dumps(spent)[:160])
+    seen = json.loads(text_of(g.call(51, "look", {"rv": g.p.pid, "bus": f"{RUNTIME}/bus", "api": api.server_port})) or "{}")
+    step("stand-in: no variable or argument of the server is the real key", seen.get("standin", "").startswith("sk-rvph_") and seen["standin"] != real
+         and hashlib.sha256(real.encode()).hexdigest() not in seen["hashes"], seen.get("standin", "")[:12])
+    step("stand-in: it cannot read rv's variables, or those of the helper that caged it", seen["own"] and not seen["rv"] and not seen["helper"])
+    step("stand-in: it cannot ask the keyring's bus, or the API without rv", seen["bus"] != "reached" and seen["api"] != "reached",
+         f"{seen['bus']}, {seen['api']}")
+    # This script is a process of the same account, outside the server.
+    request = urllib.request.Request(seen["url"] + "/models", headers={"Authorization": "Bearer " + seen["standin"]})
+    try:
+        stolen = urllib.request.urlopen(request, timeout=20).status
+    except urllib.error.HTTPError as error:
+        stolen = error.code
+    step("stand-in: the same stand-in is refused from another program", stolen == 403 and len(asked) == 1, str(stolen))
+    child = json.loads(text_of(g.call(52, "leave", {})) or "{}").get("child", 0)
+    there = lambda pid: pid > 1 and os.path.exists(f"/proc/{pid}")
+    before = all(map(there, (seen["pid"], seen["parent"], child)))
+    g.close()
+    step("stand-in: the server, its helper and what it left behind end with serve", before
+         and until(lambda: not any(map(there, (seen["pid"], seen["parent"], child)))))
+    events = [json.loads(l) for l in open(AUDIT)]
+    step("stand-in: the audit log has the use and the refusal, and no key", any(e["kind"] == "secret.use" and e.get("runtime") == "mcp:keyed" for e in events)
+         and any(e["kind"] == "secret.misuse" and e.get("runtime") == "mcp:keyed" for e in events) and real not in open(AUDIT).read())
+    api.shutdown()
+
+
+if KEYRING and HOST_CAGES and CERTIFICATES:
+    placeholder_steps()
 
 # 7.4 hard defaults: unlisted tools deny; local servers need a sandbox where the cage is enforced; open network is refused
 fx4, port4, _ = remote_fixture()

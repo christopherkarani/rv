@@ -268,7 +268,7 @@ struct ProjectCopyPublishTests {
         try fixture.write(".env", "ANTHROPIC_API_KEY=\(Self.key)\nA=1\n")
         try fixture.write("sub/.env", "ANTHROPIC_API_KEY=\(Self.key)\nA=1\n")
         let boundary = try fixture.open()
-        #expect(try boundary.maskSecrets(mint: BoxMaskMint.standard).get().swaps.count == 2)
+        #expect(try boundary.maskSecrets(mint: BoxMaskMint.standard).swaps.count == 2)
         let masked = try #require(ProjectCopyFixture.text(boundary.boxRoot + "/.env"))
         #expect(masked.contains(Self.key) == false)
         // The box writes in one; you write in the other.

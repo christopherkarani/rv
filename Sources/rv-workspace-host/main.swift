@@ -12,6 +12,7 @@ import RVService
 #elseif os(Linux)
 import Glibc
 import RVIsolation
+import RVService
 #endif
 
 @main
@@ -35,9 +36,16 @@ enum WorkspaceHostMain {
         }
         #elseif os(Linux)
         guard LinuxBoxSupport.isOpen(.workspaceRun) else { refuse() }
-        // rvd has no bridge to a host here yet, so nobody can be asked: what a
-        // runtime asks for is refused, and so is a secret whose rule asks.
-        run { WorkspaceHostProcess.run(workspace: $0, admission: .failClosed) }
+        run { workspace in
+            // What a program in the box asks rv to run is refused. What rv
+            // holds on its way out (a key, a push, an upload) waits for the
+            // owner at rvd.
+            let line = HostLineClient()
+            var admission = RuntimeAdmissionConfiguration.failClosed
+            admission.askBackend = line
+            return WorkspaceHostProcess.run(
+                workspace: workspace, admission: admission, principalBridge: { line.serve($0) })
+        }
         #else
         refuse()
         #endif

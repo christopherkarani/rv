@@ -32,7 +32,7 @@ final class FakeMachine: BoxGuestMachine {
             publishPorts: request.publishPorts).get())
         plan = try BoxVMBoot.plan(
             request: box, layout: options.boxLayout, home: "/home/rv", user: "rv", seeded: true, treeBytes: 0,
-            servicePorts: request.relayPorts, grants: BoxPortGrants()).get()
+            servicePorts: request.relayPorts, grants: BoxPortGrants())
         // By default nothing listens there: the forwarder finds no ports and asks nothing.
         ports = BoxPortForwarder.start(
             hostSocket: guestPorts ?? "\(options.layout.root.path)/no-such.sock", project: project,

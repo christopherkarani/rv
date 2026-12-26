@@ -136,7 +136,8 @@ public enum BoxLanding {
             ? .keepAll : .keep(Set(split.review.items.map(\.id)).subtracting(held))
         let landing = BoxLandingManifest.of(split.review, choice: choice)
         machine.step(.bringingHome(files: landing.files, added: landing.lines.added, removed: landing.lines.removed))
-        guard case .success(let yoursBefore) = machine.source.state() else {
+        let yoursBefore: BoxTreeState?
+        do { yoursBefore = try machine.source.state() } catch {
             return .unreadable(machine.source.savedRoot, trash: nil)
         }
         let now = machine.now()
@@ -159,10 +160,10 @@ public enum BoxLanding {
         // replaced or edited outside the box, keeps it open.
         let late = machine.stillRunning()
         if late > 0 { return .stillRunning(late, trash: trash) }
-        if case .success(let names) = machine.source.replaced(), names.isEmpty == false {
+        if let names = try? machine.source.replaced(), names.isEmpty == false {
             return .replaced(names, trash: trash)
         }
-        guard case .success(let edited) = machine.source.edited(since: yoursBefore, boxRoot: machine.boxRoot) else {
+        guard let edited = try? machine.source.edited(since: yoursBefore, boxRoot: machine.boxRoot) else {
             return .unreadable(machine.source.savedRoot, trash: trash)
         }
         if edited.isEmpty == false { return .editedWhileLanding(edited, trash: trash) }
@@ -193,10 +194,13 @@ public enum BoxLanding {
     }
 
     private static func scan(_ machine: BoxLandingMachine) -> Scanned {
-        switch machine.source.review(boxRoot: machine.boxRoot) {
-        case .failure(.unreadable(let path)): return .stop(.unreadable(path, trash: nil))
-        case .failure(.tooLarge): return .stop(.tooLarge)
-        case .success(let review): return .review(review)
+        do {
+            return .review(try machine.source.review(boxRoot: machine.boxRoot))
+        } catch {
+            switch error {
+            case .unreadable(let path): return .stop(.unreadable(path, trash: nil))
+            case .tooLarge: return .stop(.tooLarge)
+            }
         }
     }
 

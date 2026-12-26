@@ -31,7 +31,9 @@ struct Run: ParsableCommand {
             environment: ProcessInfo.processInfo.environment,
             directory: FileManager.default.currentDirectoryPath,
             notice: { RunCommandRun.writeStderr($0) }
-        ).flatMap { SecretRun.execute(request, context: $0) }
+        ).flatMap { context in
+            Result { () throws(SecretRunRefusal) in try SecretRun.execute(request, context: context) }
+        }
         switch outcome {
         case .success(let code):
             throw ExitCode(code)

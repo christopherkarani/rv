@@ -51,8 +51,9 @@ final class CountingResolver: Sendable {
 struct PlaceholderSecretsFixture {
     let directory: URL
 
-    init(_ json: String = placeholderSecretsJSON) throws {
-        directory = FileManager.default.temporaryDirectory
+    /// In `place`, or a new directory of its own.
+    init(_ json: String = placeholderSecretsJSON, at place: URL? = nil) throws {
+        directory = place ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("rv-mcp-placeholders-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = SecretsConfiguration.fileURL(configDirectory: directory)
@@ -73,14 +74,21 @@ struct PlaceholderSecretsFixture {
     }
 }
 
-/// Stands in for `MCPSandbox.apply`: runs the launch under sandbox-exec
-/// with a placeholder profile. The profile text itself is tested elsewhere.
+/// Stands in for `MCPSandbox.apply`: runs the launch under this host's
+/// cage, which it leaves empty. The cage itself is tested elsewhere.
 func cagingHook(
     _ definition: MCPServerDefinition, _ launch: MCPUpstreamLaunch, _ reach: MCPCageReach
 ) -> Result<MCPUpstreamLaunch, MCPLaunchError> {
     var caged = launch
+    #if os(Linux)
+    guard let helper = MCPSandbox.linuxHelper else { return .failure(.sandbox("no helper beside the tests")) }
+    caged.executable = helper
+    caged.arguments = MCPLinuxCage.Plan(readable: [], writable: [], shared: [], ports: [])
+        .arguments(executable: launch.executable, argv: [launch.executable] + launch.arguments)
+    #else
     caged.executable = MCPSandbox.sandboxExec
     caged.arguments = ["-p", "(version 1)", launch.executable] + launch.arguments
+    #endif
     return .success(caged)
 }
 
@@ -332,7 +340,7 @@ struct MCPPlaceholderPlannerTests {
             Issue.record("not bound: \(String(describing: planned.first?.1))")
             return
         }
-        #expect(launch.executable == MCPSandbox.sandboxExec)
+        #expect(MCPSandbox.cages(launch))
         // Only the placeholder server's cage may dial the gateway.
         #expect(reaches.withLock { $0 } == ["bound": .secretsGateway(port: binding.lease.gatewayPort), "plain": .standard])
         #expect(launch.environment["OPENAI_API_KEY"]?.hasPrefix("sk-rvph_") == true)
@@ -517,6 +525,6 @@ struct MCPPlaceholderPlannerTests {
             .capabilityUnavailable("x"), .leaseFailed("x"), .uncaged,
         ]
         #expect(Set(refusals.map(\.message)).count == refusals.count)
-        #expect(MCPPlaceholderRefusal.unsupportedPlatform.message.contains("only macOS"))
+        #expect(MCPPlaceholderRefusal.unsupportedPlatform.message.contains("its own process group"))
     }
 }

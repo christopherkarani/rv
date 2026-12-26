@@ -96,6 +96,12 @@ public enum ServiceMethodAuthorization {
         /// checks a password, the owner's password is the authority for
         /// approve and decline alike.
         case proposals
+        /// A box's asks, on Linux: list and answer. A kernel-attested peer
+        /// running as rvd's own user (the owner). An answer counts only with
+        /// the owner's password, which rvd checks in the handler. On macOS
+        /// rv's approval window answers over its own channel, and nobody
+        /// gets in here.
+        case boxAsks
     }
 
     public static func requirement(for method: IPCMethod) -> Requirement {
@@ -120,6 +126,8 @@ public enum ServiceMethodAuthorization {
             return .ownerConfirm
         case .proposeLoosen, .listProposals, .decideProposal:
             return .proposals
+        case .listBoxAsks, .decideBoxAsk:
+            return .boxAsks
         }
     }
 
@@ -186,6 +194,13 @@ public enum ServiceMethodAuthorization {
         case .proposals:
             guard let peer = context.peer else { return false }
             return peer.evidence.effectiveUserID == ownerUserID
+        case .boxAsks:
+            #if os(Linux)
+            guard let peer = context.peer else { return false }
+            return peer.evidence.effectiveUserID == ownerUserID
+            #else
+            return false
+            #endif
         case .ownerEvents:
             // The same peer credential the transports capture (XPC audit
             // token euid, SO_PEERCRED uid), compared with rvd's own.

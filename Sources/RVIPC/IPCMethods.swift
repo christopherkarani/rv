@@ -26,6 +26,9 @@ public enum IPCMethod: Sendable, Equatable {
     case proposeLoosen(ProposeLoosenParams)
     case listProposals(ListProposalsParams)
     case decideProposal(DecideProposalParams)
+    /// A box's asks (`IPCBoxAsks.swift`).
+    case listBoxAsks
+    case decideBoxAsk(DecideBoxAskParams)
 }
 
 public enum IPCResult: Sendable, Equatable {
@@ -51,6 +54,8 @@ public enum IPCResult: Sendable, Equatable {
     case proposeLoosen(ProposeLoosenReply)
     case listProposals(ListProposalsReply)
     case decideProposal(DecideProposalReply)
+    case listBoxAsks(ListBoxAsksReply)
+    case decideBoxAsk(DecideBoxAskReply)
     case uiRegistered(UIRegisteredDTO)
     case uiReviewList(UIReviewListDTO)
     case uiChallengeBundle(UIChallengeBundleDTO)
@@ -102,6 +107,8 @@ extension IPCMethod: Codable {
         case proposeLoosen
         case listProposals
         case decideProposal
+        case listBoxAsks
+        case decideBoxAsk
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -151,6 +158,10 @@ extension IPCMethod: Codable {
             try container.encode(params, forKey: .listProposals)
         case .decideProposal(let params):
             try container.encode(params, forKey: .decideProposal)
+        case .listBoxAsks:
+            try container.encode(EmptyPayload(), forKey: .listBoxAsks)
+        case .decideBoxAsk(let params):
+            try container.encode(params, forKey: .decideBoxAsk)
         }
     }
 
@@ -205,6 +216,10 @@ extension IPCMethod: Codable {
             self = .listProposals(params)
         } else if let params = try container.decodeIfPresent(DecideProposalParams.self, forKey: .decideProposal) {
             self = .decideProposal(params)
+        } else if container.contains(.listBoxAsks) {
+            self = .listBoxAsks
+        } else if let params = try container.decodeIfPresent(DecideBoxAskParams.self, forKey: .decideBoxAsk) {
+            self = .decideBoxAsk(params)
         } else {
             throw DecodingError.dataCorrupted(
                 .init(codingPath: decoder.codingPath, debugDescription: "unknown IPCMethod")
@@ -237,6 +252,8 @@ extension IPCResult: Codable {
         case proposeLoosen
         case listProposals
         case decideProposal
+        case listBoxAsks
+        case decideBoxAsk
         case uiRegistered
         case uiReviewList
         case uiChallengeBundle
@@ -306,6 +323,10 @@ extension IPCResult: Codable {
             try container.encode(reply, forKey: .listProposals)
         case .decideProposal(let reply):
             try container.encode(reply, forKey: .decideProposal)
+        case .listBoxAsks(let reply):
+            try container.encode(reply, forKey: .listBoxAsks)
+        case .decideBoxAsk(let reply):
+            try container.encode(reply, forKey: .decideBoxAsk)
         case .uiRegistered(let reply):
             try container.encode(reply, forKey: .uiRegistered)
         case .uiReviewList(let reply):
@@ -400,6 +421,10 @@ extension IPCResult: Codable {
             self = .listProposals(reply)
         } else if let reply = try container.decodeIfPresent(DecideProposalReply.self, forKey: .decideProposal) {
             self = .decideProposal(reply)
+        } else if let reply = try container.decodeIfPresent(ListBoxAsksReply.self, forKey: .listBoxAsks) {
+            self = .listBoxAsks(reply)
+        } else if let reply = try container.decodeIfPresent(DecideBoxAskReply.self, forKey: .decideBoxAsk) {
+            self = .decideBoxAsk(reply)
         } else if let reply = try container.decodeIfPresent(
             UIRegisteredDTO.self, forKey: .uiRegistered) {
             self = .uiRegistered(reply)

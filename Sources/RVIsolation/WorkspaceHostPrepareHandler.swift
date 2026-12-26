@@ -61,12 +61,12 @@ enum WorkspaceHostPrepareHandler {
         let io: IsolatedIO
         switch request.io {
         case .discard:
-            guard case .success(let mapped) = workspaceLaunchIO(io: nil, rows: nil, columns: nil) else {
+            guard let mapped = try? workspaceLaunchIO(io: nil, rows: nil, columns: nil) else {
                 return refuse(.invalidRequest)
             }
             io = mapped
         case .pseudoTerminal(let rows, let columns):
-            guard case .success(let mapped) = workspaceLaunchIO(
+            guard let mapped = try? workspaceLaunchIO(
                 io: "terminal", rows: rows, columns: columns
             ) else {
                 return refuse(.invalidRequest)

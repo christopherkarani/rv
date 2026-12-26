@@ -46,12 +46,13 @@ enum BoxClaudeLoginHost {
     /// earlier rv kept. One line for stdout.
     static func logout(environment: SecretsEnvironment) -> Result<String, CommandFailure> {
         forgetHeldToken(environment: environment).flatMap { forgot in
-            signIn(configDirectory: environment.configDirectory).signOut().map { signedOut in
-                (signedOut ? ClaudeSignInWords.signedOut : ClaudeSignInWords.nothingThere) + "\n"
-                    + (forgot ? "Removed the Claude token an earlier rv kept.\n" : "")
-            }.mapError { failure in
-                CommandFailure(
-                    "could not remove Claude's login from \(DisplayedText.field(failure.path)): \(failure.reason)")
+            do throws(BoxClaudeSignIn.Failure) {
+                let signedOut = try signIn(configDirectory: environment.configDirectory).signOut()
+                return .success((signedOut ? ClaudeSignInWords.signedOut : ClaudeSignInWords.nothingThere) + "\n"
+                    + (forgot ? "Removed the Claude token an earlier rv kept.\n" : ""))
+            } catch {
+                return .failure(CommandFailure(
+                    "could not remove Claude's login from \(DisplayedText.field(error.path)): \(error.reason)"))
             }
         }
     }

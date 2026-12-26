@@ -32,14 +32,14 @@ func prepareAgentCage(
             "resource profile \(resourceProfile.id), which shares files of this computer,"))
     }
     guard let home else { return .failure(.resourceStagingFailed("the folder for the agent's own home")) }
-    return existingResolvedWorkspacePath(workspace).flatMap { resolved in
-        let profile = resourceProfile ?? RuntimeResourceProfile(id: "box", projects: [resolved])
-        guard let request = IsolatedLaunchRequest(
-            plan: plan, command: command, launch: .agentCage(AgentCageProfile(workspacePath: resolved)),
-            resources: RuntimeResourceManifest(profile, home: home), legacyAgentIntegration: false)
-        else { return .failure(.backendMismatch) }
-        return .success(request)
-    }
+    let resolved: String
+    do { resolved = try existingResolvedWorkspacePath(workspace) } catch { return .failure(error) }
+    let profile = resourceProfile ?? RuntimeResourceProfile(id: "box", projects: [resolved])
+    guard let request = IsolatedLaunchRequest(
+        plan: plan, command: command, launch: .agentCage(AgentCageProfile(workspacePath: resolved)),
+        resources: RuntimeResourceManifest(profile, home: home), legacyAgentIntegration: false)
+    else { return .failure(.backendMismatch) }
+    return .success(request)
 }
 
 /// One start of `rv-isolation-exec`, as `SupervisedStart` takes it.

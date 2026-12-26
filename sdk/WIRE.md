@@ -199,6 +199,8 @@ never confer authority (§7 of `sdk/README.md`, identity model).
 | 15 | `proposeLoosen` | `ProposeLoosenParams` | `ProposeLoosenReply` | Files one loosen as a proposal; never applies. A kernel-attested peer running as rvd's user. Implicit-hello eligible. See §4.8. |
 | 16 | `listProposals` | `ListProposalsParams` | `ListProposalsReply` | Read-only. A kernel-attested peer running as rvd's user. See §4.8. |
 | 17 | `decideProposal` | `DecideProposalParams` | `DecideProposalReply` | A peer running as rvd's user; where rvd shows its own prompt (macOS) only the genuine rv CLI (the manifest's `.cli`, or with no manifest rvd's own sibling `rv-cli`), else the owner's password for `approve` and `reject` alike. `approve` is applied only after rvd's own owner check on rvd's text for the stored row, bound by `contentHash`. Implicit-hello eligible. See §4.8. |
+| 18 | `listBoxAsks` | none | `ListBoxAsksReply` | **Linux only**, elsewhere `authorizationDenied`. Read-only. A kernel-attested peer running as rvd's user. See §4.9. |
+| 19 | `decideBoxAsk` | `DecideBoxAskParams` | `DecideBoxAskReply` | **Linux only**, elsewhere `authorizationDenied`. A peer running as rvd's user, with the owner's password for `approve` and `decline` alike. Implicit-hello eligible. See §4.9. |
 
 ### 4.1 Evaluate family
 
@@ -399,6 +401,31 @@ approves that exact proposal.
   admits.
 - Skew: an rvd from before these methods answers `decodeFailed`; the CLI then
   refuses the loosen (nothing changes).
+
+### 4.9 A box's asks (Linux)
+
+`Sources/RVIPC/IPCBoxAsks.swift`. What a box may only send once its owner says
+so. On macOS rv's approval window answers these over its own channel.
+
+- `listBoxAsks` -> `{asks: [BoxAsk]}`, the ones that end first in front.
+  `BoxAsk{id, workspace, isUpload, summary?, secret, method, host, path,
+  bodyBytes, headers: [{name, value}], digest, expiresAtMs}`. `secret` is a
+  name, never a value; `summary` is rv's own words (`push to main in acme/api`)
+  and absent when the owner's `approve` rule holds the request; `isUpload` is
+  the question whether a box may keep sending to a new site. `path`, `headers`
+  and `host` came out of the box: escape them before showing them.
+- `decideBoxAsk{id, digest, decision: approve|decline, proof?, clientSemver}`
+  -> `{outcome: approved|declined|changed|notWaiting|ownerRefused, owner?}`.
+  rvd compares `digest` with the ask it holds before it checks
+  `proof.password`, and records the check. `approved` lets exactly the request
+  behind `digest` through, once, within 60 seconds. `ownerRefused` leaves the
+  ask waiting; `notWaiting` is one that was answered, ran out (15 minutes) or
+  whose box has ended.
+
+A box's host does not use these methods. After its hello it sends
+`HostLineOpening` (`Sources/RVIPC/HostBridgeMessages.swift`), and the
+connection becomes a line between that host and rvd. rvd opens one only for the
+`rv-workspace-host` installed beside it.
 
 ## 5. Domain value shapes
 

@@ -190,19 +190,13 @@ enum WorkspaceControlSocket {
         return writeAll(fd: fd, data: frame)
     }
 
-    static func readFrame(fd: Int32, timeout: TimeInterval?) -> Result<Data, WorkspaceSocketError> {
-        let header: Data
-        switch readExact(fd: fd, count: 4, timeout: timeout) {
-        case .failure(let error):
-            return .failure(error)
-        case .success(let data):
-            header = data
-        }
+    static func readFrame(fd: Int32, timeout: TimeInterval?) throws(WorkspaceSocketError) -> Data {
+        let header = try readExact(fd: fd, count: 4, timeout: timeout)
         switch WorkspaceControlCodec.headerCount(header) {
         case .failure:
-            return .failure(.disconnected)
+            throw .disconnected
         case .success(let count):
-            return readExact(fd: fd, count: count, timeout: timeout)
+            return try readExact(fd: fd, count: count, timeout: timeout)
         }
     }
 
@@ -288,21 +282,21 @@ enum WorkspaceControlSocket {
         fd: Int32,
         count: Int,
         timeout: TimeInterval?
-    ) -> Result<Data, WorkspaceSocketError> {
+    ) throws(WorkspaceSocketError) -> Data {
         var data = Data(count: count)
         var offset = 0
         let deadline = timeout.map { Date().addingTimeInterval($0) }
         while offset < count {
             if let deadline {
                 let remain = deadline.timeIntervalSinceNow
-                if remain <= 0 { return .failure(.timedOut) }
+                if remain <= 0 { throw .timedOut }
                 var state = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
                 let milliseconds = Int32(max(1, min(remain * 1_000, Double(Int32.max))))
                 let waited = poll(&state, 1, milliseconds)
-                if waited == 0 { return .failure(.timedOut) }
+                if waited == 0 { throw .timedOut }
                 if waited < 0 {
                     if errno == EINTR { continue }
-                    return .failure(.disconnected)
+                    throw .disconnected
                 }
             }
             let n = data.withUnsafeMutableBytes { buffer -> Int in
@@ -314,9 +308,9 @@ enum WorkspaceControlSocket {
                 continue
             }
             if n < 0, errno == EINTR { continue }
-            return .failure(.disconnected)
+            throw .disconnected
         }
-        return .success(data)
+        return data
     }
 }
 #endif
