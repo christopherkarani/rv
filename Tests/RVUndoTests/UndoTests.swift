@@ -555,6 +555,22 @@ struct UndoStoreTests {
         #expect(FileManager.default.fileExists(atPath: scratch.path("store/\(old.id)")) == false)
     }
 
+    @Test("of two copies kept in one second the later is listed first")
+    func newestWithinASecond() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.makePlainRepo()
+        let now = Date()
+        for round in 0..<8 {
+            try scratch.write("repo/x.txt", "x\(round)")
+            let kept = UndoKeeper.keep(
+                request(.paths([UndoPath(path: scratch.path("repo/x.txt"))]), cwd: scratch.path("repo")),
+                in: scratch.store, now: now, clones: false)
+            #expect(scratch.store.list().first?.id == kept.id)
+            usleep(20_000)
+        }
+    }
+
     static func manifest(_ id: String, _ kind: UndoManifest.Kind, daysAgo: Double, bytes: UInt64 = 0, now: Date)
         -> UndoManifest {
         var tally = UndoTally()

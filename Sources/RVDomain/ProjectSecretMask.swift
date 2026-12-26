@@ -116,7 +116,8 @@ public enum ProjectSecretMask {
 
     /// Name words that mark a value as a secret.
     static let secretWords = ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASS", "PWD", "CREDENTIAL", "AUTH",
-        "PRIVATE", "DSN", "COOKIE", "SESSION", "SALT", "SIGNING", "WEBHOOK"]
+        "PRIVATE", "DSN", "COOKIE", "SESSION", "SALT", "SIGNING", "WEBHOOK", "APIKEY", "PRIVATEKEY", "SECRETKEY",
+        "KEYPAIR", "MNEMONIC"]
 
     static func isSecretName(_ name: String) -> Bool {
         let words = name.uppercased().split(whereSeparator: { $0 == "_" || $0 == "-" || $0 == "." }).map(String.init)
@@ -138,6 +139,48 @@ public enum ProjectSecretMask {
 
     static func looksLikeKey(_ value: String) -> Bool {
         issuerPrefix(of: value).isEmpty == false && value.count >= 20
+    }
+
+    /// Whether the entry is a secret, by its name or its value. A value that
+    /// is already a placeholder counts, whatever its name, so homecoming
+    /// finds a value that was masked for a shape the placeholder lacks.
+    static func isSecret(name: String, value: String) -> Bool {
+        isSecretName(name) || looksLikeKey(value) || isSeedPhrase(value) || isStellarSecret(value)
+            || isWalletName(name) && isRawPrivateKey(value) || value.contains("rvph_")
+    }
+
+    /// Name words of a wallet's key. They also name addresses, numbers and
+    /// flags (`WALLET_ADDRESS`, `DB_SEED=true`), so the value must be key-shaped too.
+    static let walletWords = ["PK", "SK", "SEED", "WALLET", "DEPLOYER", "SIGNER", "OWNER", "MINTER", "RELAYER", "ACCOUNT"]
+
+    /// Name words of public 32-byte values (`DEPLOYER_TX_HASH`).
+    static let publicHexWords = ["TX", "TXN", "HASH", "TXHASH", "DIGEST", "ROOT", "PUBLIC", "ID"]
+
+    static func isWalletName(_ name: String) -> Bool {
+        let words = name.uppercased().split(whereSeparator: { $0 == "_" || $0 == "-" || $0 == "." }).map(String.init)
+        return words.contains(where: walletWords.contains) && words.contains(where: publicHexWords.contains) == false
+    }
+
+    /// 32 bytes in hex, with or without `0x`: an EVM or ed25519 private key,
+    /// or any hash, which is why the name has to agree.
+    static func isRawPrivateKey(_ value: String) -> Bool {
+        let digits = value.hasPrefix("0x") ? value.dropFirst(2) : Substring(value)
+        return digits.utf8.count == 64 && digits.allSatisfy { $0.isASCII && $0.isHexDigit }
+    }
+
+    /// A Stellar secret key: `S` and 55 base32 characters. Public keys start with `G`.
+    static func isStellarSecret(_ value: String) -> Bool {
+        value.utf8.count == 56 && value.hasPrefix("S")
+            && value.utf8.allSatisfy { (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains($0) || (UInt8(ascii: "2")...UInt8(ascii: "7")).contains($0) }
+    }
+
+    /// The shape of a BIP-39 seed phrase: 12, 15, 18, 21 or 24 lowercase
+    /// words of 3 to 8 letters, as in every English word list.
+    static func isSeedPhrase(_ value: String) -> Bool {
+        let words = value.split(whereSeparator: \.isWhitespace)
+        return [12, 15, 18, 21, 24].contains(words.count) && words.allSatisfy { word in
+            (3...8).contains(word.utf8.count) && word.utf8.allSatisfy { (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) }
+        }
     }
 
     /// One `.env` entry starting at `lines[index]`: the replacement line and
@@ -175,7 +218,7 @@ public enum ProjectSecretMask {
                     let tail = String(current[current.index(after: close)...])
                     let after = tail.first(where: { $0 != " " && $0 != "\t" })
                     guard after == nil || after == "#" else { break }
-                    guard isSecretName(name) || looksLikeKey(value), value.isEmpty == false,
+                    guard isSecret(name: name, value: value), value.isEmpty == false,
                         let placeholder = mint(name, value, issuerPrefix(of: value))
                     else { return (line, 1) }
                     names.append(name)
@@ -189,7 +232,7 @@ public enum ProjectSecretMask {
             // The quote never closes, or closes in the middle of something
             // (`"C:\dir\"`, `"a"b"`): the rest of this line is the value.
             let open = String(rest.reversed().drop(while: { $0 == " " || $0 == "\t" }).reversed())
-            guard open.isEmpty == false, isSecretName(name) || looksLikeKey(open),
+            guard open.isEmpty == false, isSecret(name: name, value: open),
                 let placeholder = mint(name, open, issuerPrefix(of: open))
             else { return (line, 1) }
             names.append(name)
@@ -204,7 +247,7 @@ public enum ProjectSecretMask {
         }
         let core = value.trimmingCharacters(in: [" ", "\t"])
         let trailing = String(value.dropFirst(core.count))
-        guard core.isEmpty == false, isSecretName(name) || looksLikeKey(core),
+        guard core.isEmpty == false, isSecret(name: name, value: core),
             // A URL whose only secret is its password is left to `urlCredentials`.
             core.contains("://") == false || isSecretName(name) && userInfoPassword(core) == nil,
             let placeholder = mint(name, core, issuerPrefix(of: core))

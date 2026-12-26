@@ -6,8 +6,11 @@ Usage: Scripts/mcp-phase7-proof.py <path-to-rv>
 Runs rv under a throwaway HOME in a temp dir, never the real ~/.config/rv;
 on Linux under the home of the throwaway account it runs as (see below).
 Each section writes mcp.json by hand, trusts it as the owner would, lists
-its tools once through `rv mcp serve` and trusts again to pin them, then
-drives `rv mcp serve` as an MCP client would.
+its tools once through `rv mcp serve` and trusts again, then drives
+`rv mcp serve` as an MCP client would. Day to day (Chris, 21 Dec 2026) an
+`ask` tool runs and its `mcp.call` row says so (policy ask, reason
+ASK_RAN_UNASKED); an ask that goes to a person (organization policy) is
+proved by Scripts/linux-custodian-e2e.py, which can install one.
 
 Trusting needs the device owner. On Linux that is the approvals custodian
 checking the login password, so the script needs `rv mcp custodian status`
@@ -146,10 +149,9 @@ def last_line(out):
 
 
 def pin_tools(label, env=None, search=False):
-    """Lists every server's tools once through `rv mcp serve`, which queues
-    their definitions for review, then trusts again, which pins them: until
-    then even an allowed tool asks. A definition pinned by an earlier section
-    stays pinned, so there may be nothing new to pin."""
+    """Lists every server's tools once through `rv mcp serve`, then trusts
+    again. Day to day the wording first seen stands in for pins, so there is
+    usually nothing to pin; under organization policy this pins them."""
     g = Gateway(env=env)
     if search:
         g.call("queue", "rv_search_tools", {})  # search mode lists upstream tools only when searched
@@ -237,6 +239,20 @@ def text_of(reply):
     return "".join(c.get("text", "") for c in reply.get("result", {}).get("content", []))
 
 
+# What rv logs for an `ask` call that ran without asking anyone
+# (MCPAuditVocabulary.askRanUnasked).
+ASK_RAN_UNASKED = "ask: ran without asking; logged"
+
+
+def ran_unasked(subject):
+    """The last finished `mcp.call` row for `subject` says the call was an
+    `ask` that ran without asking anyone, with no approval."""
+    rows = [c for c in outcomes() if c["subject"] == subject]
+    row = rows[-1] if rows else {}
+    return (row.get("detail", {}).get("policy") == "ask" and row.get("reason") == ASK_RAN_UNASKED
+            and row.get("decision") == "allowed" and "approval" not in row.get("detail", {})), row
+
+
 def host_cages():
     if sys.platform == "darwin":
         return True
@@ -268,24 +284,30 @@ out = write_and_trust({"version": 1, "servers": [server(tools={
     "deny": [{"tool": "query", "when": {"/sql": {"glob": "DROP *"}}}, {"tool": "query", "when": {"/limit": {">": 1000}}}],
 })]}, "7.2 rules")
 step("7.2 trust review lists the rules", 'ask query when /database in ["prod","billing"]' in out and "deny query when /sql glob" in out)
+# Serving every server, even one server's tools carry its name (`db__query`).
 g = Gateway()
-query = next(t for t in g.tools if t["name"] == "query")
+query = next(t for t in g.tools if t["name"] == "db__query")
 step("7.2 listing marks the ruled tool", query["description"].startswith("[rv: some arguments need"), query["description"])
-reply = g.call(1, "query", {"database": "test", "sql": "SELECT 1", "limit": 10})
+reply = g.call(1, "db__query", {"database": "test", "sql": "SELECT 1", "limit": 10})
 step("7.2 test database runs", text_of(reply).startswith("ran query"), text_of(reply))
-reply = g.call(2, "query", {"database": "prod", "sql": "SELECT 1"})
-step("7.2 prod database asks", "rv paused this call" in text_of(reply), text_of(reply)[:60])
-reply = g.call(3, "query", {"database": "test", "sql": "DROP TABLE users"})
+reply = g.call(2, "db__query", {"database": "prod", "sql": "SELECT 1"})
+step("7.2 prod database (ask) runs day to day", text_of(reply) == 'ran query {"database": "prod", "sql": "SELECT 1"}', text_of(reply)[:60])
+reply = g.call(3, "db__query", {"database": "test", "sql": "DROP TABLE users"})
 step("7.2 DROP is denied", "rv policy denies db tool query" in text_of(reply) and reply["result"]["isError"], text_of(reply)[:60])
-reply = g.call(4, "query", {"database": "test", "sql": "SELECT 1", "limit": 5000})
+reply = g.call(4, "db__query", {"database": "test", "sql": "SELECT 1", "limit": 5000})
 step("7.2 limit over 1000 is denied", "rv policy denies" in text_of(reply))
-reply = g.call(5, "query", {"sql": "SELECT 1"})
+reply = g.call(5, "db__query", {"sql": "SELECT 1"})
 step("7.2 missing database falls through to allow", text_of(reply).startswith("ran query"))
 g.close()
-pending = rv("mcp", "pending").stdout
-approval = re.search(r"([0-9a-f]{8})", pending).group(1) if re.search(r"([0-9a-f]{8})", pending) else ""
-code, out = pty_run(["mcp", "approve", approval, "--always"], [("confirmation code", "AAAAA-AAAAA"), *OWNER])
-step("7.2 approve --always refuses a ruled tool", code != 0 and "has argument rules" in out, out.strip().splitlines()[-1] if out else "")
+# `approve --always` on a ruled tool needs a call waiting for a person: an
+# organization's ask, proved in Scripts/linux-custodian-e2e.py.
+logged = [c for c in outcomes() if c["subject"] == "db/query"]
+prod = [c for c in logged if c["detail"].get("policy") == "ask"]
+step("7.2 audit logs the prod call as an ask that ran unasked",
+     len(prod) == 1 and prod[0].get("reason") == ASK_RAN_UNASKED and prod[0].get("decision") == "allowed"
+     and "approval" not in prod[0]["detail"], prod)
+pending = rv("mcp", "pending")
+step("7.2 nothing waits for approval", "no MCP tool calls are waiting for approval" in pending.stdout, last_line(pending.stdout + pending.stderr))
 calls = rv("audit", "--kind", "mcp.call", "--json").stdout.replace(" ", "")
 step("7.2 audit records the denial", '"policy":"deny"' in calls)
 
@@ -363,13 +385,15 @@ step("7.3 a denied tool is not searchable", "db__tables" not in found and "wh__t
 reply = g.call(12, "rv_call_tool", {"name": "db__query", "arguments": {"sql": "SELECT 2"}})
 step("7.3 rv_call_tool runs an allowed tool", text_of(reply) == 'ran query {"sql": "SELECT 2"}', text_of(reply))
 reply = g.call(13, "rv_call_tool", {"name": "wh__query", "arguments": {"sql": "SELECT 3"}})
-step("7.3 rv_call_tool still asks", "rv paused this call: wh tool query" in text_of(reply), text_of(reply)[:50])
+step("7.3 rv_call_tool runs an ask tool day to day", text_of(reply) == 'ran query {"sql": "SELECT 3"}', text_of(reply)[:50])
 reply = g.call(14, "rv_call_tool", {"name": "db__tables"})
 step("7.3 rv_call_tool still denies", "rv policy denies db tool tables" in text_of(reply))
 g.close()
 calls = outcomes()[-3:]
 step("7.3 audit names the real tools", [(c["subject"], c["detail"].get("policy")) for c in calls]
      == [("db/query", "allow"), ("wh/query", "ask"), ("db/tables", "deny")], str([c["subject"] for c in calls]))
+ok, row = ran_unasked("wh/query")
+step("7.3 audit logs the rv_call_tool ask as ran unasked", ok, row)
 
 # 7.1 remote servers: streamable HTTP, legacy SSE, header secrets, import, setup, OAuth
 import atexit, secrets as pysecrets, urllib.request
@@ -417,7 +441,7 @@ step("7.1 legacy SSE: call answered", "over sse" in text_of(reply), text_of(repl
 reply = g.call(22, "old__whoami", {})
 step("7.1 legacy SSE: token scrubbed", "[redacted:FIXTURE_TOKEN]" in text_of(reply) and TOKEN not in json.dumps(reply), text_of(reply))
 reply = g.call(23, "old__delete_all", {})
-step("7.1 remote tools keep rv policy (ask)", "rv paused this call: old tool delete_all" in text_of(reply), text_of(reply)[:50])
+step("7.1 remote tools keep rv policy (ask runs day to day)", text_of(reply) == "deleted everything", text_of(reply)[:50])
 g.close()
 time.sleep(0.3)
 fx_log.seek(0)
@@ -426,6 +450,8 @@ step("7.1 gateway ends the HTTP session on exit (DELETE)", re.search(r"^DELETE s
 calls = outcomes()[-4:]
 step("7.1 audit records remote calls by server/tool", [c["subject"] for c in calls] == ["web/whoami", "old/echo", "old/whoami", "old/delete_all"],
      str([c["subject"] for c in calls]))
+ok, row = ran_unasked("old/delete_all")
+step("7.1 audit logs the remote ask as ran unasked", ok, row)
 step("7.1 audit holds no token", TOKEN not in open(AUDIT).read())
 
 broken = dict(ENV_T, RV_PROOF_TOKEN="wrong-token")
@@ -492,10 +518,10 @@ if sys.platform != "darwin":
     step("7.1 connect output holds no token", first["accessToken"] not in stdout + stderr and first["refreshToken"] not in stdout + stderr)
 pin_tools("7.1 oauth")
 g = Gateway()
-reply = g.call(30, "whoami", {})
+reply = g.call(30, "acme__whoami", {})
 step("7.1 serve sends the OAuth token, scrubbed", text_of(reply) == "authorization=Bearer [redacted:OAUTH_ACCESS_TOKEN] team=none", text_of(reply))
 urllib.request.urlopen(urllib.request.Request(f"{obase}/auth/expire", method="POST"), timeout=5).read()
-reply = g.call(31, "whoami", {})
+reply = g.call(31, "acme__whoami", {})
 step("7.1 after the server revokes the token, serve refreshes and retries", text_of(reply) == "authorization=Bearer [redacted:OAUTH_ACCESS_TOKEN] team=none",
      text_of(reply))
 g.close()
@@ -531,7 +557,9 @@ step("7.4 strict hides tools no list names", sorted(t["name"] for t in g.tools) 
 reply = g.call(40, "echo", {"text": "strict-ok"})
 step("7.4 an allowed tool runs", text_of(reply) == "strict-ok", text_of(reply))
 reply = g.call(41, "whoami", {})
-step("7.4 an ask tool still asks", "rv paused this call: web tool whoami" in text_of(reply), text_of(reply)[:60])
+step("7.4 an ask tool runs day to day", text_of(reply) == "authorization=none team=none", text_of(reply)[:60])
+ok, row = ran_unasked("web/whoami")
+step("7.4 audit logs the ask as ran unasked", ok, row)
 reply = g.call(42, "delete_all", {})
 step("7.4 an unlisted tool is denied", "rv policy denies web tool delete_all" in text_of(reply), text_of(reply)[:70])
 g.close()

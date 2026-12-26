@@ -496,7 +496,7 @@ public struct ManagedPolicyLocation: Sendable {
                 (info.st_mode & S_IFMT) == (first && isFile ? S_IFREG : S_IFDIR), Self.hasNoAllowACL(path: current)
             else { return false }
             if current == top || current == "/" { return true }
-            current = (current as NSString).deletingLastPathComponent
+            current = PathText.deletingLastComponent(current)
             first = false
         }
     }

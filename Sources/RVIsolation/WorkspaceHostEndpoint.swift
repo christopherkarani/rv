@@ -146,7 +146,7 @@ enum WorkspaceEndpointStore {
             identity.inode == record.socketInode
         {
             _ = WorkspaceControlSocket.unlinkOwnedSocket(record.socketPath)
-            let parent = (record.socketPath as NSString).deletingLastPathComponent
+            let parent = PathText.deletingLastComponent(record.socketPath)
             if parent.hasPrefix("/tmp/rvh") {
                 _ = parent.withCString { rmdir($0) }
             }
@@ -175,7 +175,7 @@ enum WorkspaceEndpointStore {
         else {
             return nil
         }
-        let parent = (record.socketPath as NSString).deletingLastPathComponent
+        let parent = PathText.deletingLastComponent(record.socketPath)
         guard WorkspaceSocketMode.isOwnerDirectory(parent) else { return nil }
         guard let identity = WorkspaceControlSocket.identity(record.socketPath),
             identity.device == record.socketDevice,

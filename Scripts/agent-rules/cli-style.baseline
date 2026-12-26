@@ -29,6 +29,7 @@ escapes Sources/RVIsolation/LocalTerminalMode.swift 12
 next-mark Sources/RVCLI/Commands/BoxDoneRender.swift 1
 next-mark Sources/RVCLI/Commands/MCPRun+Import.swift 1
 next-mark Sources/RVCLI/Keys/SecretsEdit.swift 1
+next-mark Sources/RVCLI/Setup/SetupScreenRun.swift 1
 next-mark Sources/RVCLI/Upgrade/UpgradeSwitch.swift 1
 next-mark Sources/RVMCP/MCPReview+Trust.swift 6
 next-mark Sources/RVPresentation/LogBoard.swift 2

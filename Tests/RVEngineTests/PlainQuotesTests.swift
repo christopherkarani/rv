@@ -24,6 +24,7 @@ struct PlainQuotesTests {
         ("python3 -c 'print(1)'&&rm -r a", "python3 -c 'print(1)' && rm -r a"),
         ("python3 -c 'print(1)'>>a", "python3 -c 'print(1)' >>a"),
         ("git log --grep=x; rm -r a", "git log --grep=x ; rm -r a"),
+        (#"echo "x">a; rm -r b"#, #"echo "x" >a ; rm -r b"#),
         ("echo hi & rm -r 'a'", "echo hi &\n rm -r 'a'"),
     ])
     func spelledForEveryReader(command: String, plain: String) {

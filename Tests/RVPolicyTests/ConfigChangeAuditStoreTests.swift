@@ -58,17 +58,16 @@ struct ConfigChangeAuditStoreTests {
         try store.save(.observe, for: .claude)
         try store.save(.block, for: .claude)
         try store.save(.observe, for: .cursor)
-        // Watch mode is gone (0.4.0): setup removes the observe entries,
-        // each recorded; a second pass finds nothing to record.
-        #expect(try store.retireObserve())
+        // Per-agent watch is the owner's again (`rv hooks <agent> watch`,
+        // 2026-12-21): setup keeps a host's observe entry, so nothing is
+        // retired or recorded.
         #expect(try store.retireObserve() == false)
         let events = changes(directory)
         #expect(events.map(\.subject)
-            == ["guard.hosts.claude", "guard.hosts.claude", "guard.hosts.cursor", "guard.hosts.cursor"])
-        #expect(events.map { $0.detail["prior"] ?? "" } == ["unset", "observe", "unset", "observe"])
-        #expect(events.map { $0.detail["new"] ?? "" } == ["observe", "block", "observe", "unset"])
-        #expect(events.map { $0.detail["authorized_by"] ?? "" }
-            == ["owner (test)", "owner (test)", "owner (test)", "none"])
+            == ["guard.hosts.claude", "guard.hosts.claude", "guard.hosts.cursor"])
+        #expect(events.map { $0.detail["prior"] ?? "" } == ["unset", "observe", "unset"])
+        #expect(events.map { $0.detail["new"] ?? "" } == ["observe", "block", "observe"])
+        #expect(events.map { $0.detail["authorized_by"] ?? "" } == ["owner (test)", "owner (test)", "owner (test)"])
     }
 
     /// audit.jsonl as a directory: every append fails.

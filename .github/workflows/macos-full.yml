@@ -312,7 +312,7 @@ jobs:
     runs-on: macos-26
     # Release staging and the test build alone took 57 of the old 60 minutes
     # on a slow hosted Mac, and the job was cut off in the middle of its tests.
-    timeout-minutes: 80
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v4
 
@@ -382,6 +382,8 @@ jobs:
       # Mac's three cores each `await` then queues behind some 1,700 tests,
       # so tests with a deadline waited two minutes for a thread and failed.
       # Eight at a time takes as long in total and keeps the queue short.
+      # RVServiceTests takes 300 to 400 seconds on most hosted Macs; on a slow
+      # one all its tests passed in 611, after a 600-second watchdog cut in.
       - name: Darwin Swift (XPC / CLI)
         env:
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "8"
@@ -398,7 +400,7 @@ jobs:
             printf '== %s (filter %s)\n' "$product" "$filter"
             # One more run alone for failed tests (Scripts/ci-retry-failed.py).
             if ! Scripts/ci-retry-failed.py "$product" "$RUNNER_TEMP/xunit-$product" -- \
-              Scripts/ci-watchdog.sh 600 Scripts/swift-6.4 test --skip-build \
+              Scripts/ci-watchdog.sh 900 Scripts/swift-6.4 test --skip-build \
               --test-product "$product" --filter "$filter" --skip "$skip" 2>&1 \
               | tee "$RUNNER_TEMP/darwin-swift-$product.log"; then
               failed="$failed $product"

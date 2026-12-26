@@ -63,19 +63,25 @@ enum UndoHookPoint {
         if isPeek { return true }
         guard case .hook(let hookHost) = host, let budget = budget(before: deadline, now: now) else { return false }
         let until = now + budget
-        let requests = copies.compactMap { copy -> UndoRequest? in
+        let store = UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: home))
+        // Every copy is tried, each in the time left: one that fails does
+        // not keep the others from being kept (best effort on lean).
+        var keptAll = true
+        for copy in copies {
             // Files a write replaces are kept wherever they are; a git
             // copy needs a repository.
             if case .outsidePaths = copy.target {} else if UndoRepository.isOutsideEveryRepository(copy.cwd) {
-                return nil
+                continue
             }
-            return UndoRequest(
+            guard until - .now >= smallestUseful else { return false }
+            let request = UndoRequest(
                 target: copy.target, cwd: copy.cwd,
                 command: LiveEventRedaction.command(command.rawValue, home: nil), host: hookHost.rawValue,
                 reason: .watched, budget: until - .now, deadline: until, unread: copy.unread,
                 call: DecisionCall.current?.id)
+            if UndoKeeper.keptWholly(UndoKeeper.keep(request, in: store)) == false { keptAll = false }
         }
-        return keepWholly(requests, home: home)
+        return keptAll
     }
 
     /// Keeps the copy in the owner's store. Never fails the decision.

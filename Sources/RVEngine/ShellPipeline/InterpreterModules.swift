@@ -49,7 +49,7 @@ private func pythonImportedModules(_ program: String) -> [String]? {
     var modules: [String] = []
     let statements = program
         .split(whereSeparator: { $0 == "\n" || $0 == ";" })
-        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .map { $0.trimmed(.whitespaces) }
     for statement in statements where matches(statement, pattern: #"\bimport\b"#) {
         if EngineRegex.pythonFromImport.isMatched(in: statement, whenBroken: false) {
             let words = statement.split(whereSeparator: \.isWhitespace)

@@ -104,7 +104,8 @@ extension HookEvaluateWorld {
             voice: world.voice,
             saferAllowed: world.saferAllowed,
             houseRules: world.houseRules,
-            countStop: world.countStop
+            countStop: world.countStop,
+            askOwnerForKey: world.askOwnerForKey
         )
     }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # macOS proof: in observe mode, booting out rvd's launchd job makes the C
-# hook fail closed once the rvd state marker says rvd ran, while an
-# announced restart still steps aside and an expired one fails closed again.
+# hook ask (the native prompt) once the rvd state marker says rvd ran, while an
+# announced restart still steps aside and an expired one asks again.
 #
 # Never touches the installed rv: the hook is compiled against a throwaway
 # Mach service label (dev.rv.proof.observe-stop.<pid>), a fixture
@@ -10,7 +10,10 @@
 # and /Library/Application Support/RV are never read or written.
 # Compatible with macOS /bin/bash 3.2.
 set -euo pipefail
-unset RV_HOOK_WHEN_DOWN
+# The observe step-aside and the stopped fallback exist only under the
+# owner's opt-in ask; by default (unset) a down rvd runs every call, noted
+# (SPEC build 29, Sources/rv-c/README.md).
+export RV_HOOK_WHEN_DOWN=ask
 
 [[ "$(uname -s)" == "Darwin" ]] || { printf 'observe-stop-proof: macOS only\n' >&2; exit 1; }
 
@@ -116,4 +119,4 @@ expect_stopped booted-out-expired
 rm -f "$MARKER"
 expect_step_aside booted-out-never-ran
 
-printf 'observe-stop-proof: bootout fails closed once rvd ran; fresh install and announced restart step aside\n'
+printf 'observe-stop-proof: bootout asks once rvd ran; fresh install and announced restart step aside\n'

@@ -145,6 +145,7 @@ final class BoxMachine: BoxGuestMachine {
         note: @Sendable (String) -> Void
     ) async throws -> BoxMachine {
         let layout = options.layout
+        let began = ContinuousClock.now
         sweepStaleBoxContainers(layout)
         let relayDirectory = try makeRelayDirectory()
         teardown.add { try? FileManager.default.removeItem(atPath: relayDirectory) }
@@ -203,6 +204,9 @@ final class BoxMachine: BoxGuestMachine {
             networking: false,
             vm: VMResources(cpus: options.cpus, memoryInBytes: UInt64(options.memoryMiB).mib())
         ) { config in
+            // The guest programs get the VM, not Containerization's 1 GiB.
+            config.cpus = options.cpus
+            config.memoryInBytes = RunOptions.guestMemoryBytes(vmMiB: options.memoryMiB)
             config.process.arguments = guestArguments
             config.process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)"]
             config.process.workingDirectory = "/"
@@ -282,7 +286,21 @@ final class BoxMachine: BoxGuestMachine {
         // After a landing the Mac is the truth: the box's tree is first
         // recorded as what the Mac gave (BoxLandedSettle).
         let settles = BoxLandedSettle.claim(layout: options.boxLayout)
+        // The box's own answer for two sites (python and three openssl runs)
+        // needs nothing rv-box-init sets up, so it comes up beside it.
+        let guestReady = ContinuousClock.now
+        async let sites = answerSites(container: container)
         for line in try await runGuestInit(container: container, plan: plan, settles: settles) { note(line) }
+        await clearImageScratch(container: container)
+        let initDone = ContinuousClock.now
+        let sitesAnswer = await sites
+        // One line per boot in the holder's log: where a start's time went.
+        FileHandle.standardError.write(Data(BoxBootTimes(
+            machine: guestReady - began, folder: initDone - guestReady, sites: ContinuousClock.now - initDone
+        ).line.utf8))
+        if sitesAnswer == false {
+            note("this box can't answer for \(BoxLocalCertificate.sites.joined(separator: " and ")); their own libraries fail here")
+        }
         if settles { BoxLandedSettle.finish(layout: options.boxLayout) }
         if !record.seeded || record.image != options.image {
             var updated = record
@@ -294,7 +312,7 @@ final class BoxMachine: BoxGuestMachine {
         teardown.add { publish.stop() }
         let ports = BoxPortForwarder.start(
             hostSocket: forwardSocket, project: options.project, layout: options.boxLayout,
-            reserved: Set(plan.relayPorts + plan.publishPorts), activity: activity)
+            reserved: Set(plan.relayPorts + plan.publishPorts + [BoxLocalCertificate.port]), activity: activity)
         teardown.add { ports.stop() }
         return BoxMachine(
             container: container, imageConfig: imageConfig, plan: plan, project: options.project,
@@ -328,6 +346,43 @@ final class BoxMachine: BoxGuestMachine {
             throw SetupError("box setup failed (exit \(status.exitCode))\(detail.isEmpty ? "" : ": \(detail)")")
         }
         return BoxGuestInitOutput.ownerLines(output.text)
+    }
+
+    /// The image build's root-owned scratch folders go before any agent
+    /// runs (``BoxHomeStage/scratchArguments``). Best effort.
+    private static func clearImageScratch(container: LinuxContainer) async {
+        var process = LinuxProcessConfiguration()
+        process.arguments = BoxHomeStage.scratchArguments
+        process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)"]
+        process.workingDirectory = "/"
+        process.user = User()
+        process.terminal = false
+        process.stdout = SinkWriter(sink: CapturedOutput())
+        process.stderr = SinkWriter(sink: CapturedOutput())
+        guard let run = try? await container.exec("rv-scratch-\(UInt32.random(in: 0...UInt32.max))", configuration: process)
+        else { return }
+        if (try? await run.start()) != nil { _ = try? await run.wait() }
+        try? await run.delete()
+    }
+
+    /// ``BoxLocalCertificate``'s process, as root, for the VM's whole life:
+    /// no launch waits for its end. False when it did not come up; the box
+    /// then runs without it.
+    private static func answerSites(container: LinuxContainer) async -> Bool {
+        let ready = ReadyLatch()
+        var process = LinuxProcessConfiguration()
+        process.arguments = BoxLocalCertificate.arguments(stages: BoxHomeStage.guestDirectory)
+        process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)"]
+        process.workingDirectory = "/"
+        process.user = User()
+        process.capabilities = .allCapabilities
+        process.terminal = false
+        process.stdout = SinkWriter(sink: ready)
+        process.stderr = SinkWriter(sink: CapturedOutput())
+        guard let sites = try? await container.exec("rv-box-sites", configuration: process),
+            (try? await sites.start()) != nil
+        else { return false }
+        return await ready.waitWithinLimit()
     }
 
     var imageEnvironment: [String] { imageConfig?.env ?? [] }

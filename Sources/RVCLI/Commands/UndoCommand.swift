@@ -75,6 +75,16 @@ struct Undo: AsyncParsableCommand {
             return
         }
         let screen = UndoScreen(palette: palette, home: home.rawValue)
+        // Keys taken out of files, when that is newer than any copy here.
+        if id == nil, list == false, self.copies == false, InkPicker.available(environment: CLIProcess.environment()) {
+            let secrets = SecretsEnvironment.live(home: home)
+            if let clean = KeyFindRun.latestClean(secrets.configDirectory, newerThan: moments.first?.first.createdAt) {
+                let (lines, code) = KeyFindRun.undo(clean, secrets: secrets, home: home.rawValue, ink: screen.ink, ask: { $0.ask() })
+                lines.forEach { print($0) }
+                if code != 0 { throw ExitCode(code) }
+                return
+            }
+        }
         if list {
             screen.list(moments).forEach { print($0) }
             return
@@ -254,8 +264,8 @@ struct UndoScreen {
                 isBack ? "Back, \(files). Nothing was overwritten." : "Every file is as it was. Nothing to put back.",
                 seconds: seconds)]
             let theirs = swapped.compactMap { put in
-                put.beside.map { (put.path as NSString).deletingLastPathComponent.isEmpty
-                    ? $0 : (put.path as NSString).deletingLastPathComponent + "/" + $0 }
+                put.beside.map { PathText.deletingLastComponent(put.path).isEmpty
+                    ? $0 : PathText.deletingLastComponent(put.path) + "/" + $0 }
             }
             if theirs.isEmpty == false {
                 let versions = theirs.count == 1 ? "The agent's version is" : "The agent's versions are"
@@ -313,7 +323,7 @@ struct UndoScreen {
         ]
     }
 
-    /// ` rv  undo  pick a moment            ↑↓ move  ⏎ rewind  esc`.
+    /// `◆ rv undo  pick a moment            ↑↓ move  ⏎ rewind  esc`.
     func pickerHeader(width: Int) -> String {
         ink.header(CommandVocabulary.Command.undo.rawValue, note: "pick a moment", right: "↑↓ move  ⏎ rewind  esc", width: width)
     }

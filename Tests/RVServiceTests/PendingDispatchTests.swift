@@ -879,7 +879,7 @@ struct PendingDispatchTests {
         let object = try JSONSerialization.jsonObject(with: Data(reply.stdout.utf8))
         let json = try #require(object as? [String: Any])
         #expect(json["decision"] as? String == "deny")
-        #expect(reply.stdout.contains("✕ Stopped · "), "\(reply.stdout)")
+        #expect(reply.stdout.contains("✕ rv stopped this · "), "\(reply.stdout)")
         #expect(await approvals.createCalls.isEmpty, "reply: \(reply.stdout)")
         let listed = try requireList(await runtime.dispatch(IPCRequest(method: .pendingList), context: peerServiceContext()))
         #expect(listed.items.isEmpty)

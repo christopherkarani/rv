@@ -215,6 +215,7 @@ extension MCPReview {
         for host in server.sandbox?.hosts ?? [] {
             lines.append("    host \(visible(host))")
         }
+        if server.sandbox?.enforcement == .audit { lines.append("    sandbox enforcement audit") }
         if let sandbox = server.sandbox { lines += allowedIPLines(sandbox) }
         for name in server.placeholders {
             lines.append("    placeholder \(visible(name))")

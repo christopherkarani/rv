@@ -36,6 +36,21 @@ struct BoxMCPPickupTests {
         #expect(picked == ["notes", "wax"])
     }
 
+    /// 22 Dec 2026: OpenCode's own `rv` entry (`rv mcp serve`, which
+    /// `rv mcp add` writes) was offered as a server for boxes, and went
+    /// into mcp.json, where rv's gateway would start itself without end.
+    @Test("rv's own gateway entry is never picked up as a server, by any name or path")
+    func neverPicksUpRvItself() {
+        let entries = [
+            entry("rv", "/Users/me/.local/bin/rv", host: .opencode, args: ["mcp", "serve"]),
+            entry("guard", "/Users/me/.local/bin/rv-cli", host: .opencode, args: ["mcp", "serve", "--except", "x"]),
+            entry("plain", "rv", host: .opencode, args: ["mcp", "serve"]),
+            entry("wax", "/Users/me/.local/bin/wax-mcp", host: .opencode),
+        ]
+        let opencode = BoxMCPPickup.Source.of(.opencode)!
+        #expect(BoxMCPPickup.candidates(entries: entries, configured: [], declined: [], source: opencode) == ["wax"])
+    }
+
     /// rv's inventory does not read Pi's mcp.json, so Pi was never offered
     /// its own Mac-only servers (Chris's wax at a localhost URL).
     @Test("Pi's own mcp.json is read for Pi's pickup, and only for Pi's")
@@ -111,7 +126,7 @@ struct BoxMCPPickupTests {
         let said = Locked("")
         let off = await BoxMCPPickup.run(
             environment: fixture.environment(presence: UserPresence { _, _ in .refused(refusal) }), palette: colorOffPalette,
-            say: { line in said.withLock { $0 += line } })
+            say: { _ in }, leftOut: { note in said.withLock { $0 += "\(note.name) \(note.why)" } })
         #expect(off == ["wax"])
         #expect(said.value.contains("wax stays on your Mac"), "\(said.value)")
         #expect(BoxMCPPickup.readDeclined(fixture.config.appendingPathComponent(BoxMCPPickup.declinedFileName)) == remembered)

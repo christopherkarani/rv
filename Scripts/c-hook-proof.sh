@@ -5,7 +5,9 @@
 # proof). Fixture processes do not use the login HOME.
 # Compatible with macOS /bin/bash 3.2.
 set -euo pipefail
-# Proofs pin the default fallback posture (ask; Grok has no ask, so deny).
+# Proofs pin the fallback posture: unset (the default: rvd down or hung
+# runs, noted) unless a case sets RV_HOOK_WHEN_DOWN=deny itself to prove
+# the stop's shape. An untrusted daemon denies either way.
 unset RV_HOOK_WHEN_DOWN
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -81,7 +83,7 @@ linux_c_hook_proof() {
   file "$out/rv" || true
 
   set +e
-  HOME="$home" PATH="/usr/bin:/bin" XDG_RUNTIME_DIR="$out/xdg" "$out/rv" hook --host grok \
+  HOME="$home" PATH="/usr/bin:/bin" XDG_RUNTIME_DIR="$out/xdg" RV_HOOK_WHEN_DOWN=deny "$out/rv" hook --host grok \
     <"$FIXTURES/deny-git-reset-hard.json" \
     >"$out/deny.out" 2>"$out/deny.err"
   st=$?
@@ -99,6 +101,20 @@ linux_c_hook_proof() {
     fail "no-daemon deny echoes the command"
   fi
   printf 'linux-no-daemon-deny ok exit=%s\n' "$st"
+
+  # The default setting stops here too: under an explicit XDG_RUNTIME_DIR the
+  # miss is connection-failed, never proof that rvd is absent (the build 29
+  # review), and only an absent or stopped rvd lets the call run.
+  set +e
+  HOME="$home" PATH="/usr/bin:/bin" XDG_RUNTIME_DIR="$out/xdg" "$out/rv" hook --host grok \
+    <"$FIXTURES/deny-git-reset-hard.json" \
+    >"$out/default.out" 2>"$out/default.err"
+  st=$?
+  set -e
+  if [[ "$st" -ne 0 ]] || ! grep -q '"decision":"deny"' "$out/default.out"; then
+    fail "no-daemon default under a set XDG_RUNTIME_DIR must deny (exit $st)"
+  fi
+  printf 'linux-no-daemon-default-deny ok exit=%s\n' "$st"
 
   cp "$out/rv" "$bin/rv"
   chmod 755 "$bin/rv"
@@ -194,13 +210,20 @@ STOPPED_RVD=0
 RESTORE_PLIST=""
 CLEANED=0
 
+# launchd on a hosted runner can leave a `launchctl` call waiting for good.
+# After 30 s it is ended, and the check after it says what is wrong. The first
+# look for the owner's live LaunchAgent waits: a missed one is never put back.
+bounded_launchctl() {
+  /usr/bin/perl -e 'alarm shift; exec @ARGV or exit 127' 30 /bin/launchctl "$@"
+}
+
 bootout_label() {
-  /bin/launchctl bootout "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || true
+  bounded_launchctl bootout "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || true
 }
 
 wait_unloaded() {
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
-    if ! /bin/launchctl print "${DOMAIN}/${LABEL}" >/dev/null 2>&1; then
+    if ! bounded_launchctl print "${DOMAIN}/${LABEL}" >/dev/null 2>&1; then
       return 0
     fi
     bootout_label
@@ -257,7 +280,7 @@ cleanup() {
       exit 1
     fi
     if [[ "$HAD_LIVE" -eq 1 ]]; then
-      if ! /bin/launchctl bootstrap "$DOMAIN" "$LIVE_PLIST"; then
+      if ! bounded_launchctl bootstrap "$DOMAIN" "$LIVE_PLIST"; then
         printf 'c-hook-proof: failed to restore LaunchAgent from %s\n' "$LIVE_PLIST" >&2
         remove_scratch
         exit 1
@@ -454,7 +477,7 @@ reason = obj.get("reason") or ""
 # Stop card (shared text): harm headline, the command, then one
 # sentence for the agent. No unlock code, no ask, no --always.
 lines = reason.split("\n")
-if not lines[0].startswith("\u2715 Stopped \u00b7 ") or "changes you haven't committed" not in lines[0]:
+if not lines[0].startswith("\u2715 rv stopped this \u00b7 ") or "changes you haven't committed" not in lines[0]:
     raise SystemExit("headline=%r" % (lines[0],))
 if not lines[-1].startswith("Don't retry it"):
     raise SystemExit("last line=%r" % (lines[-1],))
@@ -482,7 +505,7 @@ obj = json.loads(text)
 if obj.get("decision") != "deny":
     raise SystemExit("decision=%r" % (obj.get("decision"),))
 reason = obj.get("reason") or ""
-if not reason.startswith("\u2715 Stopped \u00b7 "):
+if not reason.startswith("\u2715 rv stopped this \u00b7 "):
     raise SystemExit("reason=%r" % (reason,))
 if "git reset --hard" in reason:
     raise SystemExit("reason echoes command")
@@ -574,8 +597,8 @@ bootstrap_plist() {
   local plist="$1"
   bootout_label
   wait_unloaded
-  /bin/launchctl bootstrap "$DOMAIN" "$plist" || fail "launchctl bootstrap failed for $plist"
-  /bin/launchctl kickstart -k "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || true
+  bounded_launchctl bootstrap "$DOMAIN" "$plist" || fail "launchctl bootstrap failed for $plist"
+  bounded_launchctl kickstart -k "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || true
 }
 
 if [[ ! -f "$LIVE_PLIST" && -f "$ASIDE_PLIST" ]]; then
@@ -608,7 +631,7 @@ STOPPED_RVD=1
 bootout_label
 wait_unloaded
 set +e
-"$STAGE/rv" hook --host grok \
+RV_HOOK_WHEN_DOWN=deny "$STAGE/rv" hook --host grok \
   <"$FIXTURES/deny-git-reset-hard.json" \
   >"$PROOF_ROOT/staged-deny.out" 2>"$PROOF_ROOT/staged-deny.err"
 st=$?
@@ -821,12 +844,28 @@ if cli_invoked; then
 fi
 printf 'AC-012 ok\n'
 
-# AC-003 / AC-004: rvd down → boundary deny, never replayed, never allowed.
+# AC-003 / AC-004: rvd down. The default (SPEC build 29) runs the call with
+# the down notice; under RV_HOOK_WHEN_DOWN=deny it is a boundary deny. Either
+# way nothing replays to rv-cli.
 bootout_label
 sleep 0.2
 clear_cli
 set +e
-run_hook "$FIXTURES/deny-git-reset-hard.json" >"$PROOF_ROOT/ac003.out" 2>"$PROOF_ROOT/ac003.err"
+run_hook "$FIXTURES/deny-git-reset-hard.json" >"$PROOF_ROOT/ac003-default.out" 2>"$PROOF_ROOT/ac003-default.err"
+ac003d=$?
+set -e
+[[ "$ac003d" -eq 0 ]] || fail "AC-003 down default exit $ac003d"
+if [[ -s "$PROOF_ROOT/ac003-default.out" ]] || ! grep -q 'rv did not check this' "$PROOF_ROOT/ac003-default.err"; then
+  fail "AC-003 down default must run the call with the down notice: $(cat "$PROOF_ROOT/ac003-default.out" "$PROOF_ROOT/ac003-default.err" 2>/dev/null || true)"
+fi
+if cli_invoked; then
+  fail "AC-003 down default replayed to rv-cli: $(cat "$CLI_LOG" 2>/dev/null || true)"
+fi
+printf 'AC-003-down-default ok\n'
+
+clear_cli
+set +e
+RV_HOOK_WHEN_DOWN=deny run_hook "$FIXTURES/deny-git-reset-hard.json" >"$PROOF_ROOT/ac003.out" 2>"$PROOF_ROOT/ac003.err"
 ac003=$?
 set -e
 [[ "$ac003" -eq 0 ]] || fail "AC-003 down exit $ac003"
@@ -834,12 +873,12 @@ failclosed_deny_ok "$PROOF_ROOT/ac003.out" || fail "AC-003 down was not boundary
 if cli_invoked; then
   fail "AC-003 down replayed to rv-cli: $(cat "$CLI_LOG" 2>/dev/null || true)"
 fi
-printf 'AC-003-down ok\n'
+printf 'AC-003-down-deny ok\n'
 
 # AC-011 miss: skip-shaped envs change nothing; still boundary deny.
 clear_cli
 set +e
-RV_BYPASS=1 RV_ALLOW=1 RV_SKIP=1 RV_DISABLE=1 RV_NO_EVAL=1 \
+RV_HOOK_WHEN_DOWN=deny RV_BYPASS=1 RV_ALLOW=1 RV_SKIP=1 RV_DISABLE=1 RV_NO_EVAL=1 \
   run_hook "$FIXTURES/deny-git-reset-hard.json" \
   >"$PROOF_ROOT/ac011-miss.out" 2>"$PROOF_ROOT/ac011-miss.err"
 ac011m=$?
@@ -853,7 +892,7 @@ printf 'AC-011-miss ok\n'
 
 clear_cli
 set +e
-run_hook "$FIXTURES/deny-empty-command.json" >"$PROOF_ROOT/ac004.out" 2>"$PROOF_ROOT/ac004.err"
+RV_HOOK_WHEN_DOWN=deny run_hook "$FIXTURES/deny-empty-command.json" >"$PROOF_ROOT/ac004.out" 2>"$PROOF_ROOT/ac004.err"
 ac004=$?
 set -e
 [[ "$ac004" -eq 0 ]] || fail "AC-004 empty-command exit $ac004"
@@ -864,7 +903,7 @@ fi
 
 clear_cli
 set +e
-run_hook "$FIXTURES/allow-non-shell-read.json" >"$PROOF_ROOT/ac004b.out" 2>"$PROOF_ROOT/ac004b.err"
+RV_HOOK_WHEN_DOWN=deny run_hook "$FIXTURES/allow-non-shell-read.json" >"$PROOF_ROOT/ac004b.out" 2>"$PROOF_ROOT/ac004b.err"
 ac004b=$?
 set -e
 [[ "$ac004b" -eq 0 ]] || fail "AC-004 non-shell exit $ac004b"

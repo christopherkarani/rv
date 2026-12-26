@@ -25,6 +25,8 @@ struct DoctorEnvironment {
     /// Running box helpers (`BoxHelperFix`). Nil where doctor does not probe.
     var boxHelpers: DoctorBoxHelpersView? = nil
     var vmsOn: [DoctorVMOn] = []
+    /// Boxes running an agent whose window is gone.
+    var windowless: [DoctorWindowlessBox] = []
     /// Proves each wired agent through its own hook (`DoctorHookEntrypoints`).
     /// Nil skips proofs; `proofs` holds what it found once `collect` ran it.
     var prove: (@Sendable (HostAdapterInstallationSnapshot, OwnedPaths) async -> [HookProofResult])? = nil
@@ -79,8 +81,12 @@ struct DoctorEnvironment {
         let uptime = RVDUptime.make(events: health, misses: missNotes, now: Date())
         let observing = observingAll(home: home)
         let liveProve: @Sendable (HostAdapterInstallationSnapshot, OwnedPaths) async -> [HookProofResult] = { snapshot, paths in
-            await DoctorHookEntrypoints.prove(snapshot, paths: paths, fileManager: .default)
+            let results = await DoctorHookEntrypoints.prove(snapshot, paths: paths, fileManager: .default)
+            HookProofTimes(configDirectory: URL(fileURLWithPath: paths.configDirectory, isDirectory: true)).record(results)
+            return results
         }
+        let helperView = BoxHelperFix.view(BoxHelperFix.scan(), home: home.rawValue, now: Date())
+        let vmsOn = BoxHelperFix.vmsOn(home: home.rawValue)
         let agents = AgentHookUse.live(home: home, environment: environment)
         let config = URL(fileURLWithPath: paths.configDirectory, isDirectory: true)
         let current = FileManager.default.currentDirectoryPath
@@ -93,8 +99,10 @@ struct DoctorEnvironment {
             leftovers: leftovers,
             install: install,
             box: liveBox(),
-            boxHelpers: BoxHelperFix.view(BoxHelperFix.scan(), home: home.rawValue, now: Date()),
-            vmsOn: BoxHelperFix.vmsOn(home: home.rawValue),
+            boxHelpers: helperView,
+            vmsOn: vmsOn,
+            windowless: BoxHelperFix.windowless(
+                home: home, projects: (helperView.helpers.compactMap(\.facts.workspace)) + vmsOn.map(\.workspace)),
             // The proof call keeps guarding under `rv observe on` (rvd, the
             // C hook and the wrappers check `rv_proof`), so it runs while
             // observing too; its stop stays out of the records.
@@ -332,7 +340,8 @@ enum DoctorRun {
                 ? DoctorRenderer().render(model, palette: palette)
                 : DoctorGlanceRenderer(
                     machine: Self.machine, seconds: palette.colorsEnabled ? seconds : nil,
-                    version: "\(CommandVocabulary.program) \(ProductVersion.semver)"
+                    version: "\(CommandVocabulary.program) \(ProductVersion.semver)",
+                    width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())
                 ).render(model, palette: palette)
             stdout = PrettyWriter.join(lines)
         }
@@ -436,6 +445,7 @@ enum DoctorRun {
         model.box = environment.box
         model.boxHelpers = environment.boxHelpers
         model.vmsOn = environment.vmsOn
+        model.windowless = environment.windowless
         model.proofs = environment.proofs.map { proofs in
             proofs.map { proof in
                 // The hook works and the agent never calls it.

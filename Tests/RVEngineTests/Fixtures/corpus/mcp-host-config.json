@@ -291,6 +291,21 @@
     {"id": "mcp.allow.review4.git-log", "command": "git log --oneline -- .mcp.json", "expected": "allow"},
     {"id": "mcp.allow.review8.cp-stderr-discard", "command": "cp ~/.claude.json backup.json 2>/dev/null", "expected": "allow"},
     {"id": "mcp.allow.review5.claude-config-list", "command": "claude config list", "expected": "allow"},
-    {"id": "mcp.allow.review5.claude-config-get", "command": "claude config get theme", "expected": "allow"}
+    {"id": "mcp.allow.review5.claude-config-get", "command": "claude config get theme", "expected": "allow"},
+    {
+      "id": "mcp.allow.stoplist.ls-claude-vm-bundles",
+      "command": "ls ~/Library/Application\\ Support/Claude/vm_bundles",
+      "expected": "allow"
+    },
+    {
+      "id": "mcp.allow.stoplist.jq-cursor-home",
+      "command": "jq . ~/.cursor/mcp.json",
+      "expected": "allow"
+    },
+    {
+      "id": "mcp.allow.stoplist.tail-claude-json",
+      "command": "tail -5 ~/.claude.json",
+      "expected": "allow"
+    }
   ]
 }

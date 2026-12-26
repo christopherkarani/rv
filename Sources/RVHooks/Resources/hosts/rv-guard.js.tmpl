@@ -22,8 +22,8 @@ import { fileURLToPath } from "node:url";
 const RV_BINARY = "__RV_BINARY__";
 const RV_HOOK_TIMEOUT_MS = 15000;
 const RV_TOAST_TIMEOUT_MS = 1500;
-const RV_TOAST_TITLE = "\u2715 Stopped";
-const RV_STOP_PREFIX = "\u2715 Stopped";
+const RV_TOAST_TITLE = "\u2715 rv stopped this";
+const RV_STOP_PREFIX = "\u2715 rv stopped this";
 const RV_CMD_PREVIEW = 96;
 const RV_MISSING_COMMAND =
   "rv received a shell hook with no command text and blocked the command. Run it in Terminal.";
@@ -621,7 +621,7 @@ function formatToastMessage(mapped, command) {
 }
 
 // rv's stop text, one line per entry, when `reason` is one stop (the plain
-// card: "\u2715 Stopped \u00b7 <why>", the command, any fact and Safer
+// card: "\u2715 rv stopped this \u00b7 <why>", the command, any fact and Safer
 // lines, then one sentence for the agent). Line breaks are kept; controls
 // are dropped from each line.
 function stopLines(reason) {

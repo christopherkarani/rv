@@ -250,7 +250,10 @@ enum LoginRun {
         )
             .map { "Disconnected \(provider.displayName).\n" + $0 }
             .flatMap { text in
-                // Git and gh in boxes share the GitHub login's item: they go too.
+                // Git and gh in boxes read the GitHub login's item: they go
+                // with it, even when that item is not rv's own (which
+                // `remove` leaves in place, and with it these names). One
+                // already gone with the login is not reported twice.
                 guard provider.id == "github", case .success(let configuration) = SecretsRun.configuration(environment)
                 else { return .success(text) }
                 var result: Result<String, CommandFailure> = .success(text)
@@ -559,6 +562,19 @@ struct LoginConnect: AsyncParsableCommand {
         let acquired: (value: Data, origin: String)?
         if let agent = known.agent {
             let atTerminal = isatty(STDIN_FILENO) == 1 && isatty(STDERR_FILENO) == 1
+            let variables = ProcessInfo.processInfo.environment
+            if atTerminal, readStdin == false, let ask = KeyFirstRun.Ask(agent),
+                LoginAgentSignIn.step(agent.recipe, readStdin: false, atTerminal: true, variables: variables) == .prompt
+            {
+                // The same wait `rv agy`'s first run has.
+                guard let secret = KeyFirstRun.live(ask, environment: environment, launching: false) else { throw ExitCode(1) }
+                if let profile, case .failure(let failure) = InitRun.attachSecret(
+                    secret, profileID: profile, configDirectory: environment.configDirectory)
+                {
+                    ctx.writeStderr("warning: stored but not wired into profile \(DisplayedText.field(profile)): \(failure.message)\n")
+                }
+                return
+            }
             switch LoginAgentSignIn.acquire(
                 agent.recipe, readStdin: readStdin, atTerminal: atTerminal,
                 variables: ProcessInfo.processInfo.environment,

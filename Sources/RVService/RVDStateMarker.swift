@@ -161,7 +161,7 @@ public enum RVDStateMarker {
     /// also replaces a planted symlink or foreign file instead of writing
     /// through it). Creates `~/.config/rv` (0700) if needed.
     private static func write(_ text: String, to path: String) -> Bool {
-        let directory = (path as NSString).deletingLastPathComponent
+        let directory = PathText.deletingLastComponent(path)
         // unsafe: paths pass as C strings that live for the call; mkstemp edits `template`, a mutable
         // NUL-terminated array ending in XXXXXX, in place inside its closure; write uses the bytes' own count.
         if unsafe mkdir(directory, 0o700) != 0, errno != EEXIST {

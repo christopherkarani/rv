@@ -190,7 +190,8 @@ public enum SecretDelivery: Sendable, Equatable {
     case gateway(SecretGatewayBinding)
     /// Real value in the cage environment. Explicit opt-in; weaker.
     case environment
-    /// AWS SigV4 re-signing by the gateway. Requires an `awsProfile` source.
+    /// AWS SigV4 re-signing by the gateway. Requires an `awsProfile` source or
+    /// both halves of a key in rv's own store.
     case awsSigV4(AWSSigningBinding)
 }
 
@@ -361,7 +362,7 @@ extension SecretDefinition {
     }
 }
 
-enum SecretsDecoding {
+package enum SecretsDecoding {
     struct Failure: Error {
         let reason: String
         init(_ reason: String) { self.reason = reason }
@@ -705,7 +706,7 @@ enum SecretsDecoding {
         }
     }
 
-    static func variable(_ value: String) -> Bool {
+    package static func variable(_ value: String) -> Bool {
         guard let first = value.utf8.first, value.utf8.count <= 64,
             (first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first == 95
         else { return false }

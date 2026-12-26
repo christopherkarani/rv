@@ -122,6 +122,44 @@ public struct AllowlistStore: Sendable {
         return accepted
     }
 
+    /// `rv protect <tool> allow "…"`: leaves `new` allowed. A row for the
+    /// same rule or command in the same place is replaced, never doubled.
+    /// A loosening, so it takes the owner's word.
+    package func allow(
+        _ new: [AllowlistEntry], by authority: borrowing ChangeAuthority
+    ) throws(ProtectionWriteError) {
+        do {
+            try mutate(by: authority) { entries in
+                entries.removeAll { old in new.contains { $0.selector == old.selector && $0.repo == old.repo } }
+                entries += new
+            }
+        } catch let refusal as ConfigChangeUnrecorded {
+            throw .unrecorded(refusal)
+        } catch {
+            throw .unwritable
+        }
+    }
+
+    /// `rv protect <tool> stop "…"`: takes back the exceptions `isGone`
+    /// names, and says how many. It only tightens, so it needs no owner.
+    package func withdraw(
+        by authority: borrowing ChangeAuthority, where isGone: (AllowlistEntry) -> Bool
+    ) throws(ProtectionWriteError) -> Int {
+        var removed = 0
+        do {
+            try mutate(by: authority) { entries in
+                let before = entries.count
+                entries.removeAll(where: isGone)
+                removed = before - entries.count
+            }
+        } catch let refusal as ConfigChangeUnrecorded {
+            throw .unrecorded(refusal)
+        } catch {
+            throw .unwritable
+        }
+        return removed
+    }
+
     public func remove(
         matching ruleOrCommand: String,
         tty: TTYCapability,

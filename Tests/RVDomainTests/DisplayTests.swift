@@ -12,7 +12,25 @@ struct DisplayTests {
         #expect(indeterminateSentence(.budgetExhausted) == budgetExhaustedSentence)
         #expect(budgetExhaustedSentence.contains("ran out of time"))
         #expect(budgetExhaustedSentence.contains(":") == false)
-        #expect(indeterminateSentence(.commandTooLarge) == incompleteEvalSentence)
+        #expect(indeterminateSentence(.commandTooLarge) == commandTooLargeSentence)
+    }
+
+    /// Every unfinished check says which one it is: none falls back to the
+    /// bare "could not finish" sentence (22 Dec 2026: a package script rv
+    /// could not follow read as an unexplained "could not finish").
+    @Test func everyIndeterminateReasonHasItsOwnSentence() {
+        let reasons: [IndeterminateReason] = [
+            .budgetExhausted, .commandTooLarge, .corePacksUnavailable, .inlineProgramNeedsJudge,
+            .selfProtection, .packageScriptUnresolved, .unresolvedInvocation, .observeUnanalyzable,
+            .secretSearchUnfinished,
+        ]
+        let sentences = reasons.map(indeterminateSentence)
+        #expect(Set(sentences).count == reasons.count)
+        for (reason, sentence) in zip(reasons, sentences) {
+            #expect(sentence != incompleteEvalSentence, "\(reason)")
+            #expect(sentence.hasSuffix("."), "\(reason)")
+        }
+        #expect(indeterminateSentence(.packageScriptUnresolved).contains("package scripts"))
     }
 
     @Test func fieldEscapesUnenumeratedBidiFormatAndControlScalars() {

@@ -6,7 +6,16 @@ import RVDomain
 /// binding of which is a literal, a list of literals or one literal glob.
 /// Anything else that writes, starts a program or loads code rv does not
 /// know reads as `anywhere`, so a miss here costs a copy or a stop.
-struct UnreadWriteScan {
+public struct UnreadWriteScan {
+    /// What `text` may change in the project, for the copy kept before a
+    /// program rv cannot read runs. Read for the copy only: on the host's
+    /// lean route what rv cannot read runs (`HostStopList`), so nothing
+    /// here stops a command.
+    public static func writes(in text: String, project: UnreadProject?) -> UnreadWrites {
+        UnreadWriteScan(text, project: project).writes
+    }
+
+
     let writes: UnreadWrites
     /// A write that names a file the project's copy does not hold: outside
     /// the repository and the temp folders, or inside its `.git`.
@@ -276,8 +285,8 @@ private struct Reader {
         }
     }
 
-    /// A path from the root, outside the system's folders, which
-    /// `HardStopScan` checks beside a write.
+    /// A path from the root, outside the system's folders, checked beside
+    /// a write.
     private static let rooted =
         #"/(?!(?:usr|bin|sbin|lib\w*|etc|dev|proc|sys|nix|System|Library)\b)[^\s"'`;|&<>(){},\\:]++"#
 

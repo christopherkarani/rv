@@ -413,22 +413,27 @@ public struct ServiceClient: Sendable {
     static let confirmOwnerActionTimeoutMs = 75_000
 
     /// `hookEvaluate` with the daemon-miss posture read from `RV_HOOK_WHEN_DOWN`
-    /// and the owner's observe choice from their config file.
+    /// and the owner's observe choice from their config file. rv doctor's
+    /// proof call keeps guarding with rvd down (it proves the hook stops),
+    /// as under `rv observe on`: the default `.allow` becomes `.deny` for it.
     public func hookEvaluate(host: HookHost, stdin: String) async -> HookWire {
-        await hookEvaluate(
+        let proof = HookProofWire.marker(in: stdin) != nil
+        let whenDown = HookWhenDown(environmentValue: CLIProcess.environment()[HookWhenDown.environmentKey])
+        return await hookEvaluate(
             host: host,
             stdin: stdin,
-            whenDown: HookWhenDown(environmentValue: CLIProcess.environment()[HookWhenDown.environmentKey]),
+            whenDown: whenDown == .allow && proof ? .deny : whenDown,
             ownerObserves: HookObserveFallback.live,
             rvdStateAllowsObserve: HookObserveFallback.rvdStateAllowsObserve,
-            observesAll: HookObserveAll.live() && HookProofWire.marker(in: stdin) == nil
+            observesAll: HookObserveAll.live() && !proof
         )
     }
 
     /// Authority-bearing hooks never retry through the local evaluation door,
     /// and the request is never resent. A daemon miss is classified and
-    /// rendered per `whenDown` (`HookDaemonFallback`); `ownerObserves` is
-    /// consulted only on an unreachable daemon, and never in `.deny` mode; then
+    /// rendered per `whenDown` (`HookDaemonFallback`; `.allow`, the default,
+    /// runs the call and notes it); `ownerObserves` is consulted only on an
+    /// unreachable daemon under the opt-in `.ask`; then
     /// `rvdStateAllowsObserve` (live: the rvd state marker) decides between
     /// stepping aside and `.stopped`. Its test default (`true`) keeps the
     /// pre-marker behaviour; production always passes the live reader.
@@ -461,8 +466,10 @@ public struct ServiceClient: Sendable {
                 note(HookDaemonFallback.rule(for: failure))
                 return HookObserveAll.allow(host: host, rvdAnswered: false)
             }
-            // Only an absent daemon; an explicit RV_HOOK_WHEN_DOWN=deny wins.
-            guard whenDown != .deny, failure == .unreachable, ownerObserves(host) else {
+            // Only an absent daemon, and only under the opt-in ask: the
+            // default already runs an absent daemon's call (a slow or
+            // dropped one stops), and an explicit deny wins.
+            guard whenDown == .ask, failure == .unreachable, ownerObserves(host) else {
                 return noted(failure, observes: false)
             }
             // ... and only when rvd never ran here or announced its restart:
@@ -484,6 +491,7 @@ public struct ServiceClient: Sendable {
             return HookDaemonFallback.wire(
                 host: host, failure: failure, mode: whenDown, ownerObserves: observes, owner: stopOwner)
         }
+        // No transport proves nothing about rvd: `.connection`, a stop.
         guard let transport else {
             return unavailable(.connection)
         }

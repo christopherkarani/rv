@@ -23,7 +23,6 @@ public enum AskTier: Sendable, Equatable {
     static let askRules: Set<RuleID> = [
         RuleID(pack: .coreGit, pattern: "branch-force-delete"),
         RuleID(pack: .coreFilesystem, pattern: "mv-dynamic-path"),
-        RuleID(pack: .coreFilesystem, pattern: "redirect-truncate-dynamic-path"),
     ]
 
     public static func of(_ result: EvaluationResult) -> AskTier {

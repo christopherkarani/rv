@@ -13,7 +13,7 @@ func splitTopLevelPipes(_ text: String) -> [String] {
     var index = text.startIndex
 
     func flush() {
-        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = current.trimmed(.whitespacesAndNewlines)
         if trimmed.isEmpty == false {
             segments.append(trimmed)
         }
@@ -468,5 +468,5 @@ private func heredocBody(_ rest: String, delimiter: String, stripTabs: Bool) -> 
         }
         lines.append(String(line))
     }
-    return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    return lines.joined(separator: "\n").trimmed(.whitespacesAndNewlines)
 }

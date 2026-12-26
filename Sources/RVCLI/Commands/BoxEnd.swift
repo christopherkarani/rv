@@ -92,19 +92,19 @@ enum BoxEnd {
             configDirectory: configDirectory, memoryMiB: session.memoryMiB, tokens: session.resume?.tokens,
             askAtTerminal: atTerminal)
         show(outcome.outcome, session: session, folded: outcome.folded, configDirectory: configDirectory,
-             resume: resume, ink: ink, elapsed: elapsed, client: client)
+             resume: resume, ink: ink, elapsed: elapsed, client: client, ports: roster?.openPorts ?? [])
     }
 
     private static func show(
         _ outcome: BoxLanding.Outcome, session: Session, folded: Bool, configDirectory: URL, resume: String?, ink: Ink,
-        elapsed: Double, client: WorkspaceClient
+        elapsed: Double, client: WorkspaceClient, ports: [Int] = []
     ) {
         switch outcome {
         case .landed(let record, _):
             write(BoxEndRender.receipt(.init(
                 agent: session.agent, record: record, place: place(session.project, home: session.home),
                 tokens: session.resume?.tokens, memoryMiB: session.memoryMiB, resume: resume,
-                exitStatus: session.exitStatus, spend: spend(session, record)), ink: ink))
+                exitStatus: session.exitStatus, spend: spend(session, record), ports: ports), ink: ink))
         case .stillRunning:
             let roster = BoxSharedBox.roster(configDirectory: configDirectory, project: session.project)
             write(BoxEndRender.stillHere(
@@ -172,6 +172,7 @@ enum BoxEnd {
         var roster = BoxSharedBox.roster(configDirectory: configDirectory, project: project)
         // Read now: once the VM stops there is nothing left to read.
         let memory = BoxVMMemory.inUse(project: project)
+        let ports = roster?.openPorts ?? []
         var stoppedOthers: [BoxEndRender.Other] = []
         if running(client, roster: roster, project: project) > 0 {
             let found = others(project, client: client, configDirectory: configDirectory, roster: roster)
@@ -219,7 +220,7 @@ enum BoxEnd {
             record.startedAt = min(record.startedAt, started)
             var receipt = BoxEndRender.Receipt(
                 agent: nil, record: record, place: place(project, home: home), tokens: nil, memoryMiB: memory,
-                resume: nil)
+                resume: nil, ports: ports)
             receipt.stoppedAgents = stoppedOthers.count
             write(BoxEndRender.receipt(receipt, ink: ink))
         case .stillRunning:

@@ -326,6 +326,10 @@ struct ShellSyntaxReadingTests {
         ("'f'() { :; }", [.syntax]),
         ("function $'a b' { :; }", [.syntax]),
         ("ls )", [.syntax]),
+        // A case item needs a pattern: `()` and a trailing `|` are bash
+        // syntax errors (found by libfuzzer shell-parse).
+        ("case x in () reset --hard;; esac", [.syntax]),
+        ("case x in a|) echo;; esac", [.syntax]),
         ("cSe((1))", [.syntax]),
         // A braced parameter needs a name: bash says "bad substitution".
         ("echo ${}", [.syntax]),

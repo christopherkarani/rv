@@ -45,7 +45,7 @@ extension GatedEvaluate {
     /// `core.hooksPath` puts it (`.husky/pre-commit`): an edit could cut
     /// the block out. Only a path named `pre-commit` is probed.
     static func writesRVHook(_ typed: String, home: HomeDirectory?, cwd: WorkingDirectory?) -> Bool {
-        guard (typed as NSString).lastPathComponent.lowercased() == "pre-commit",
+        guard PathText.lastComponent(typed).lowercased() == "pre-commit",
               let hook = SecretsScanHookProbe.installedHook(cwd: cwd, home: home)
         else { return false }
         let homePath = home?.rawValue ?? FileManager.default.homeDirectoryForCurrentUser.path
@@ -216,7 +216,13 @@ extension GatedEvaluate {
                 // The ledger is rule-oriented (`rv blocks`; the review queue
                 // offers allow-once): an indeterminate refusal is neither,
                 // except the observe floor's own stop (`ledgerRow`).
-                if let ledgerRow = row.ledgerRow { recordLedgerRow(ledgerRow, home: home) }
+                // A would-stop the host's stop list let run (what rv could
+                // not read) is logged whatever it is, as the hook-local
+                // evaluator logs it (`performBounded`): rv logs every
+                // command it lets run (`keptLedgerRow`).
+                if let ledgerRow = row.keptLedgerRow {
+                    recordLedgerRow(ledgerRow, home: home)
+                }
             case .keepCopy(let request):
                 UndoHookPoint.keep(request, home: home)
             case .overrideAudit(let row):
@@ -300,7 +306,10 @@ extension GatedEvaluate {
                     record.drops.append(.judgeLog)
                 }
             case .denialRow(let row):
-                if recordDenial(row, home: home, wait: wait) == false { record.drops.append(.denialLedger) }
+                // The rows rvd's `perform` keeps, no others: an observed
+                // refusal rv could not finish deciding stays off the ledger.
+                guard let kept = row.keptLedgerRow else { continue }
+                if recordDenial(kept, home: home, wait: wait) == false { record.drops.append(.denialLedger) }
             case .overrideAudit:
                 record.drops.append(.audit)
             case .keepCopy:

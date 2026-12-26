@@ -24,7 +24,7 @@ const RV_BLOCK_WIDGET = "rv-block";
 const RV_DISPLAY_BRAND = "RV";
 const RV_STOP_GLYPH = "✕";
 const RV_STOPPED_TITLE = "✕ Stopped";
-const RV_STOP_PREFIX = "✕ Stopped";
+const RV_STOP_PREFIX = "✕ rv stopped this";
 // What a stop line starts with: its indent, and the label of a Safer or You line.
 const RV_STOP_LABEL = /^ *(?:(?:Safer|You) {2,})?/;
 const RV_CMD_PREVIEW = 96;
@@ -725,7 +725,7 @@ function cardFromReason(reason, preview) {
 }
 
 // rv's stop text, one line per entry, when `reason` is one stop (the plain
-// card: "\u2715 Stopped \u00b7 <why>", the command, any fact and Safer
+// card: "\u2715 rv stopped this \u00b7 <why>", the command, any fact and Safer
 // lines, then one sentence for the agent). Line breaks are kept; controls
 // are dropped from each line.
 function stopLines(reason) {

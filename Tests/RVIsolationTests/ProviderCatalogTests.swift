@@ -48,7 +48,7 @@ struct ProviderCatalogTests {
             "stripe", "npm", "pypi", "groq", "together", "cerebras", "fireworks", "perplexity", "cohere",
             "replicate", "huggingface", "cloudflare", "resend", "exa", "firecrawl", "langsmith",
             "xai", "deepseek", "mistral", "moonshot", "kimi-coding", "zai", "minimax", "opencode",
-            "vercel-ai-gateway",
+            "vercel-ai-gateway", "linear", "notion", "sentry", "slack", "twilio", "sendgrid", "elevenlabs", "supabase",
         ])
         for profile in catalog.profiles {
             #expect(profile.endpoints.isEmpty == false, "\(profile.id)")
@@ -252,6 +252,34 @@ struct ProviderCatalogTests {
         #expect(permits(upload, "POST", "/../manage") == false)
         #expect(permits(upload, "POST", "/x") == false)
         #expect(permits(upload, "DELETE", "/") == false)
+    }
+
+    /// The services `rv keys add` had nowhere to send (22 Dec 2026): each
+    /// reads, and none of it writes, sends or answers with another key.
+    @Test func serviceProfilesReadAndNeverWrite() throws {
+        let cases: [(id: String, reads: [(String, String)], refused: [(String, String)])] = [
+            ("linear", [("POST", "/graphql")], [("GET", "/graphql"), ("POST", "/oauth/token")]),
+            ("notion", [("GET", "/v1/users/me"), ("POST", "/v1/search"), ("POST", "/v1/databases/x/query")],
+             [("POST", "/v1/pages"), ("PATCH", "/v1/pages/x"), ("DELETE", "/v1/blocks/x")]),
+            ("sentry", [("GET", "/api/0/organizations/"), ("GET", "/api/0/issues/1/events/")],
+             [("PUT", "/api/0/issues/1/"), ("DELETE", "/api/0/projects/a/b/"), ("GET", "/api/0/api-tokens/")]),
+            // Its address already ends in /api.
+            ("slack", [("GET", "/conversations.list"), ("POST", "/users.info")],
+             [("GET", "/chat.postMessage"), ("GET", "/conversations.archive"), ("POST", "/files.delete")]),
+            ("twilio", [("GET", "/2010-04-01/Accounts/AC1/Messages.json")],
+             [("POST", "/2010-04-01/Accounts/AC1/Messages.json"), ("GET", "/2010-04-01/Accounts.json"),
+              ("GET", "/2010-04-01/Accounts/AC1.json")]),
+            ("sendgrid", [("GET", "/v3/scopes")], [("POST", "/v3/mail/send"), ("DELETE", "/v3/templates/x")]),
+            ("elevenlabs", [("GET", "/v1/models"), ("GET", "/v2/voices")], [("POST", "/v1/text-to-speech/x")]),
+            ("supabase", [("GET", "/v1/projects"), ("GET", "/v1/projects/abc")],
+             [("GET", "/v1/projects/abc/api-keys"), ("GET", "/v1/projects/abc/config/auth"), ("DELETE", "/v1/projects/abc"),
+              ("POST", "/v1/projects/abc/database/query")]),
+        ]
+        for item in cases {
+            let api = try endpoint(item.id, "api")
+            for (method, path) in item.reads { #expect(permits(api, method, path), "\(item.id) \(method) \(path)") }
+            for (method, path) in item.refused { #expect(permits(api, method, path) == false, "\(item.id) \(method) \(path)") }
+        }
     }
 
     @Test func inferenceAndPaymentProfilesKeepTheirOpenScope() throws {

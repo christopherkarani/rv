@@ -237,6 +237,9 @@ struct WiringWritesTests {
         "npx prettier --check ~/.claude/settings.json", "xxd -l 64 ~/.claude/settings.json", "codesign -dvvv ~/.local/bin/rvd",
         "cp ~/.claude/settings.json ./backup.json", "rsync -a ~/.claude/ ./backup/", "tar -czf ./claude.tgz ~/.claude",
         "ln -s ~/.claude/settings.json s.json && jq . s.json", "plutil -lint ~/Library/LaunchAgents/dev.rv.evaluate.plist",
+        // Looks up rv's service, then lists the folder (24 Dec 2026).
+        "launchctl print gui/$(id -u)/dev.rv.rvd; ls -l ~/Library/LaunchAgents",
+        "launchctl list | grep $(whoami); ls ~/Library/LaunchAgents/*.plist",
         "[[ -f ~/.claude/settings.json ]] && echo yes", "for f in ~/.claude/settings.json; do echo $f; cat $f; done",
         "find ~/.claude -type f | xargs grep foo", "ls -t ~/.claude/projects | head -5 | xargs -I{} du -sh ~/.claude/projects/{}",
         "ssh host 'cat ~/.claude/settings.json'", #"osascript -e 'do shell script "cat ~/.claude/settings.json"'"#,

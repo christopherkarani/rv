@@ -50,8 +50,10 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case blocks
     case log
     case host
+    case hooks
     case pause
     case observe
+    case analytics
     case auto
     case usage
     case audit
@@ -254,8 +256,10 @@ extension HelpTopic {
         case .blocks: [Blocks.self]
         case .log: [Log.self]
         case .host: [HostCommand.self]
+        case .hooks: [HooksCommand.self]
         case .pause: [PauseCommand.self]
         case .observe: [ObserveCommand.self]
+        case .analytics: [AnalyticsCommand.self]
         case .auto: [AutoCommand.self]
         case .usage: [BudgetCommand.self]
         case .audit: [Audit.self]

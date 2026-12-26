@@ -10,12 +10,24 @@ extension HomeDirectory {
     /// Any other non-empty value passes unchanged (`HomePath` is a wire type);
     /// callers that build filesystem paths use `processValidatedHome()` or
     /// `processConfigDirectory()`, which also require an absolute, NUL-free HOME.
+    /// Inside a test process, the account's own home reads as a scratch
+    /// home (``TestProcessHome``), so no test writes the owner's rv state.
     public static func process() -> HomeDirectory? {
         process(environment: ProcessInfo.processInfo.environment)
     }
 
     static func process(environment: [String: String]) -> HomeDirectory? {
-        HomeDirectory(validating: environment["HOME"] ?? "")
+        HomeDirectory(validating: TestProcessHome.home(for: environment["HOME"] ?? ""))
+    }
+
+    /// This process's environment with HOME as ``process()`` reads it: the
+    /// same everywhere but in a test process, where the account's home is
+    /// the scratch home (22 Dec 2026: a cage's developer home under
+    /// `~/.config/rv/workspaces` came from the raw environment's HOME).
+    public static func processEnvironment() -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        if let home = environment["HOME"] { environment["HOME"] = TestProcessHome.home(for: home) }
+        return environment
     }
 
     /// `process()` narrowed to an absolute, NUL-free path, as a raw string for

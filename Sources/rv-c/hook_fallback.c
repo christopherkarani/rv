@@ -6,12 +6,14 @@
 
 /* One shape for every stop (North Star B1), as the Swift hook prints it:
  *
- *     ✕ Stopped · rv wasn't running, so nothing ran
+ *     ✕ rv stopped this · rv wasn't running, so nothing ran
  *     rv is restarting itself. Run the same command again in about 5 seconds. If it stops again, ask Chris to run  rv doctor.
  *
  * The rule id is never printed (it rides in the host JSON's `rule` field
- * only). Only a down or slow rvd gets the retry sentence: it is still a
- * stop (fail closed), but the agent learns the stop is temporary and retries, while
+ * only). An rvd that is not running only stops under the owner's opt-in
+ * RV_HOOK_WHEN_DOWN=ask|deny; a running rvd that did not answer (timeout,
+ * dropped connection) always stops. A down or slow rvd gets the retry
+ * sentence, so the agent learns the stop is temporary and retries, while
  * rvd's supervisor (launchd KeepAlive, systemd Restart=) brings it back.
  * The rule, why and fix constants hold no quote, backslash or control byte
  * (pinned by hook_fallback_test); the composed text is JSON-escaped before
@@ -54,12 +56,17 @@ static const char kObserveAllUnchecked[] =
 static const char kObserveAllRan[] =
     "rv is observing: rv would have stopped this; it ran. rv log shows why.";
 
+/* rvd not running (unreachable or stopped) under the default
+ * RV_HOOK_WHEN_DOWN: the call runs and rv.c leaves a miss note. Same sentence as HookDaemonFallback.downAllowMessage. */
+static const char kDownAllowMessage[] =
+    "rv did not check this: rvd is not running, so it ran unchecked. rv doctor shows why.";
+
 static const char kObserveMessage[] =
     "RV observe mode: daemon unavailable, so this call was allowed without being checked or logged. Run `rv doctor`.";
 
 enum RvWhenDown rv_when_down_parse(const char *value) {
     if (value == NULL) {
-        return RV_WHEN_DOWN_STOP;
+        return RV_WHEN_DOWN_ALLOW;
     }
     if (strcmp(value, "deny") == 0) {
         return RV_WHEN_DOWN_DENY;
@@ -67,7 +74,7 @@ enum RvWhenDown rv_when_down_parse(const char *value) {
     if (strcmp(value, "ask") == 0) {
         return RV_WHEN_DOWN_ASK;
     }
-    return RV_WHEN_DOWN_STOP;
+    return RV_WHEN_DOWN_ALLOW;
 }
 
 static const struct RvFailureText *failure_text(enum RvHookFailure failure) {
@@ -200,10 +207,10 @@ int rv_hook_stop_text(enum RvHookFailure failure, const char *owner, char *out, 
         snprintf(name, sizeof name, "%s", kOwnerFallback);
     }
     if (rv_hook_failure_again(failure) != NULL) {
-        n = snprintf(out, cap, "\xE2\x9C\x95 Stopped \xC2\xB7 %s\n%s If it stops again, ask %s to run  %s.",
+        n = snprintf(out, cap, "\xE2\x9C\x95 rv stopped this \xC2\xB7 %s\n%s If it stops again, ask %s to run  %s.",
                      text->why, rv_hook_failure_again(failure), name, text->fix);
     } else {
-        n = snprintf(out, cap, "\xE2\x9C\x95 Stopped \xC2\xB7 %s\nDon't retry it yet. Ask %s to run  %s.",
+        n = snprintf(out, cap, "\xE2\x9C\x95 rv stopped this \xC2\xB7 %s\nDon't retry it yet. Ask %s to run  %s.",
                      text->why, name, text->fix);
     }
     return n >= 0 && (size_t)n < cap ? 0 : -1;
@@ -359,9 +366,11 @@ int rv_hook_fallback_notes_miss(const char *host, enum RvHookFailure failure, en
         return 0;
     }
     /* Same branches as rv_hook_fallback_render_for. */
-    if (failure == RV_HOOK_FAIL_UNREACHABLE
-        && (mode == RV_WHEN_DOWN_OBSERVE
-            || (mode == RV_WHEN_DOWN_ASK && host_has_ask(host)))) {
+    if (failure == RV_HOOK_FAIL_UNREACHABLE && mode == RV_WHEN_DOWN_OBSERVE) {
+        return 0;
+    }
+    if ((failure == RV_HOOK_FAIL_UNREACHABLE || failure == RV_HOOK_FAIL_STOPPED)
+        && mode == RV_WHEN_DOWN_ASK && host_has_ask(host)) {
         return 0;
     }
     return 1;
@@ -396,12 +405,24 @@ int rv_hook_fallback_render_for(
         || rv_json_escape((const unsigned char *)plain, strlen(plain), msg, sizeof msg, &msg_len) != 0) {
         return -1;
     }
-    /* Only an absent, slow or dropped daemon is configurable. Malformed
-     * input, a daemon that fails identity verification (possible
-     * impersonation) and a malformed reply always deny. */
+    /* Only a down or hung daemon (absent, slow, dropped, stopped) is
+     * configurable. Malformed input, a daemon that fails identity
+     * verification (possible impersonation) and a malformed reply always
+     * deny: none of them is "rvd down". */
     if (failure != RV_HOOK_FAIL_UNREACHABLE && failure != RV_HOOK_FAIL_TIMEOUT
         && failure != RV_HOOK_FAIL_CONNECTION && failure != RV_HOOK_FAIL_STOPPED) {
         return render_deny(host, msg, plain, out);
+    }
+    /* The default: rvd proven absent (UNREACHABLE: the connect failed
+     * before any request byte left) or known stopped (STOPPED) runs, noted
+     * (rv.c). An rvd that is running but did not answer (TIMEOUT, or a
+     * CONNECTION failure that does not prove it absent) stops: a command
+     * rv takes too long to read must not run because it was slow (padding
+     * attack, review of build 29). Only this exact value allows; an
+     * out-of-range mode falls through to the deny. */
+    if (mode == RV_WHEN_DOWN_ALLOW
+        && (failure == RV_HOOK_FAIL_UNREACHABLE || failure == RV_HOOK_FAIL_STOPPED)) {
+        return render_allow(host, kDownAllowMessage, out);
     }
     /* Observe steps aside only for a daemon positively absent before the
      * request was sent: a slow or dropped one may be live and would have
@@ -410,10 +431,13 @@ int rv_hook_fallback_render_for(
         return render_observe(host, out);
     }
     /* The agent's own prompt only when the owner asked for it and rvd is
-     * positively absent. A slow, dropped or stopped rvd may be holding a
-     * decision: falling back to a prompt the requester answers would
-     * launder it, so those stop. */
-    if (mode == RV_WHEN_DOWN_ASK && failure == RV_HOOK_FAIL_UNREACHABLE) {
+     * not running: positively absent (UNREACHABLE) or known stopped
+     * (STOPPED), the two the default lets run, so `ask` is never looser
+     * than the default. A slow or dropped rvd may be holding a decision:
+     * falling back to a prompt the requester answers would launder it, so
+     * those stop. */
+    if (mode == RV_WHEN_DOWN_ASK
+        && (failure == RV_HOOK_FAIL_UNREACHABLE || failure == RV_HOOK_FAIL_STOPPED)) {
         int asked = render_ask(host, msg, out);
         if (asked != 0) {
             return asked > 0 ? 0 : -1;

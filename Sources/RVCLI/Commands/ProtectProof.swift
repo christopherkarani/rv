@@ -25,6 +25,15 @@ enum ProtectProof {
     static let pollInterval: TimeInterval = 0.15
     static let callTimeout: TimeInterval = 2
 
+    /// Commands tried per pack before giving up on seeing its own rule.
+    static let triesPerPack = 12
+
+    /// One pack and the commands that can show it at work, best first.
+    struct PackTest: Equatable {
+        let pack: PackID
+        let commands: [String]
+    }
+
     enum Waited: Equatable {
         case using
         /// rvd answered, but not with a stop from the pack.
@@ -32,21 +41,102 @@ enum ProtectProof {
         case noAnswer
     }
 
-    /// Asks until the pack (nil: any rule, for a sentence rule) stops
-    /// `command`, or `waitLimit` passes.
-    static func waitForRvd(_ command: String, pack: PackID?, home: HomeDirectory?) -> Waited {
-        let deadline = Date().addingTimeInterval(waitLimit)
+    /// How testing a tool ended. Only `stopped` is proof.
+    enum Outcome: Equatable {
+        /// Every pack stopped a command with its own rule; the first one.
+        case stopped(String)
+        /// rvd let this one run.
+        case ran(String)
+        /// Every command was stopped, but always by another pack first.
+        case hidden(String)
+        case noAnswer
+    }
+
+    /// Asks until any rule stops `command` (a sentence rule's proof), or
+    /// `waitLimit` passes.
+    static func waitForRvd(_ command: String, home: HomeDirectory?) -> Waited {
         var answered = false
-        while true {
+        let stopped = poll {
             switch probe(command, home: home) {
-            case .stopped(let rule) where pack == nil || rule.pack == pack:
-                return .using
-            case .stopped, .runs:
-                answered = true
-            case .noAnswer:
-                break
+            case .stopped: return true
+            case .runs: answered = true
+            case .noAnswer: break
             }
-            guard Date() < deadline else { return answered ? .notUsing : .noAnswer }
+            return false
+        }
+        return stopped ? .using : answered ? .notUsing : .noAnswer
+    }
+
+    /// Asks until every pack stops a command with its own rule, or
+    /// `waitLimit` passes: rvd may still be loading the new set, so the
+    /// last answer counts, not the first.
+    static func waitForRvd(_ tests: [PackTest], home: HomeDirectory?) -> Outcome {
+        var last = Outcome.noAnswer
+        _ = poll {
+            last = probe(tests, home: home)
+            if case .stopped = last { return true }
+            return false
+        }
+        return last
+    }
+
+    /// Each pack's commands in turn until its own rule stops one.
+    static func probe(_ tests: [PackTest], home: HomeDirectory?) -> Outcome {
+        var first: String?
+        // A tool's packs overlap (GitHub's secrets and its Actions secrets):
+        // one of them stopping the other's test is the tool at work.
+        let tool = Set(tests.map(\.pack))
+        for test in tests {
+            var own: String?
+            var shared: String?
+            for command in test.commands where own == nil {
+                switch probe(command, home: home) {
+                case .stopped(let rule):
+                    if rule.pack == test.pack { own = command } else if shared == nil, tool.contains(rule.pack) { shared = command }
+                case .runs: return .ran(command)
+                case .noAnswer: return .noAnswer
+                }
+            }
+            guard let own = own ?? shared else { return .hidden(test.commands.first ?? "") }
+            if first == nil { first = own }
+        }
+        return first.map(Outcome.stopped) ?? .noAnswer
+    }
+
+    /// Whether the rvd that would answer reads `home`. XPC finds the login
+    /// user's rvd whatever `HOME` says, so under another `HOME` its answer
+    /// is about other settings: a tool just turned on here would read as
+    /// "rvd let a test through". A socket is found through `home` itself.
+    static func reachesRvd(of home: HomeDirectory) -> Bool {
+#if canImport(XPC)
+        guard let login = BoxRun.passwdHome() else { return true }
+        func real(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+        return real(login.rawValue) == real(home.rawValue)
+#else
+        return true
+#endif
+    }
+
+    /// No rvd to ask because `HOME` isn't the login home: nothing is wrong
+    /// with rvd, so `rv doctor` is no help.
+    static func isElsewhere(_ home: HomeDirectory) -> Bool {
+        CLIProcess.context == nil && reachesRvd(of: home) == false
+    }
+
+    /// What helps when `isElsewhere`.
+    static let elsewhereNext = "Run it from your own home to test a stop."
+
+    /// Why nothing was proven, after "◐".
+    static func unanswered(_ home: HomeDirectory) -> String {
+        isElsewhere(home) == false ? "rvd isn't answering, so nothing is checked yet"
+            : "rvd uses your own home, so nothing is tested here"
+    }
+
+    private static func poll(_ proven: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(waitLimit)
+        while true {
+            if proven() { return true }
+            guard Date() < deadline else { return false }
             Thread.sleep(forTimeInterval: pollInterval)
         }
     }
@@ -57,7 +147,7 @@ enum ProtectProof {
         if let context = CLIProcess.context {
             return context.protectProbe?(command) ?? .noAnswer
         }
-        guard let home else { return .noAnswer }
+        guard let home, reachesRvd(of: home) else { return .noAnswer }
         let client = ServiceClient.probing(home: home)
         let answer = Mutex(ProtectProbeAnswer.noAnswer)
         let done = DispatchSemaphore(value: 0)

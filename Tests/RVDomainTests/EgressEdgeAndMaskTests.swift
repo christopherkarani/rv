@@ -91,6 +91,39 @@ struct EgressEdgeAndMaskTests {
         #expect(masked.names == ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "STRIPE_SECRET", "SESSION_SECRET"])
     }
 
+    // The phrase and key every local Ethereum chain ships with, and a made-up Stellar secret.
+    static let phrase = "test test test test test test test test test test test junk"
+    static let walletKey = "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+    static let stellarSecret = "S" + String(repeating: "ABCDEFGHIJK", count: 5)
+
+    @Test(arguments: [
+        ("MNEMONIC", phrase), ("SEED_PHRASE", phrase), ("WALLET_SEED", phrase), ("DEPLOYER", phrase),
+        ("MNEMONIC", "short one"), ("DEPLOYER_PK", "0x" + walletKey), ("DEPLOYER", walletKey),
+        ("PRIVATEKEY", walletKey), ("SECRETKEY", "abc123"), ("WALLET_SEED", walletKey),
+        ("STELLAR_SEED", stellarSecret), ("STELLAR_ACCOUNT", stellarSecret), ("SOLANA_KEYPAIR", "[12,34,56]"),
+    ])
+    func walletKeysAndSeedPhrasesAreMasked(name: String, value: String) {
+        for quote in ["", "\""] {
+            let line = "\(name)=\(quote)\(value)\(quote)"
+            let masked = ProjectSecretMask.mask(line, kind: .dotenv, mint: Self.mint)
+            #expect(masked.text == "\(name)=\(quote)\(Self.placeholder)\(quote)", "\(name)")
+            #expect(masked.names == [name])
+        }
+    }
+
+    @Test(arguments: [
+        "DB_SEED=true", "RANDOM_SEED=42", "SEED=1234567890", "WALLET_ADDRESS=0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+        "STELLAR_NETWORK_PASSPHRASE=Test SDF Network ; September 2015",
+        "STELLAR_ACCOUNT=GABCDEFGHIJKABCDEFGHIJKABCDEFGHIJKABCDEFGHIJKABCDEFGHIJK",
+        "DEPLOY_TX_HASH=0x\(walletKey)", "DEPLOYER_TX_HASH=0x\(walletKey)", "IMAGE_DIGEST=\(walletKey)",
+        "TAGLINE=The box your agent works in, with nothing of yours at risk today",
+    ])
+    func publicChainValuesStay(line: String) {
+        let masked = ProjectSecretMask.mask(line, kind: .dotenv, mint: Self.mint)
+        #expect(masked.text == line)
+        #expect(masked.names.isEmpty)
+    }
+
     @Test func aMultilineQuotedKeyIsOnePlaceholder() {
         let text = "PRIVATE_KEY=\"-----BEGIN KEY-----\nabc\n-----END KEY-----\"\nNEXT=1"
         let masked = ProjectSecretMask.mask(text, kind: .dotenv, mint: Self.mint)

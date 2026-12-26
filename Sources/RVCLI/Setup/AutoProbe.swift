@@ -35,12 +35,15 @@ enum AutoProbe {
     }
 
     /// How rvd's answer reads. A `core.judge` stop whose reason is not a
-    /// score is the judge failing closed (`JudgeRuntime.failClosed`).
+    /// score is the judge failing closed (`JudgeRuntime.failClosed`); on the
+    /// lean stop list the call ran instead, its would-be the judge's
+    /// `not-read` rule.
     static func read(_ result: EvaluationResult) -> Reading {
         switch result.decision {
         case .allow:
             return .answered(stopped: false)
         case .deny(let deny):
+            if deny.ruleID == JudgeRule.notReadRuleID { return .judgeNotAnswering(deny.reason) }
             guard JudgeRule(deny.ruleID) != nil else { return .judgeNotAsked(stoppedByRule) }
             return isScore(deny.reason) ? .answered(stopped: true) : .judgeNotAnswering(deny.reason)
         case .indeterminate:

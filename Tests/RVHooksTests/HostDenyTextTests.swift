@@ -14,7 +14,7 @@ private let resetHardDeny = Deny(
 /// (`StopVoice.plain`), as a host that shows one text to both reads it
 /// (`StopCard.sharedText`, which is the agent's text).
 let resetHardHostDeny = """
-    ✕ Stopped · destroys uncommitted changes
+    ✕ rv stopped this · destroys uncommitted changes
       git reset --hard
     Don't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal.
     """
@@ -26,7 +26,7 @@ let resetHardAgentText = resetHardHostDeny
 /// The same stop, as the person's card (Claude `systemMessage`, Cursor
 /// `user_message`).
 let resetHardPersonText = """
-    ✕ Stopped · destroys uncommitted changes
+    ✕ rv stopped this · destroys uncommitted changes
       git reset --hard
 
       You    meant it? run it yourself, in your terminal
@@ -39,7 +39,7 @@ let resetHardNext = meantItLine
 /// drawing), and never offers a code, an ask or a way past rv.
 func assertHookDenyHasNoBypassOrEssay(_ text: String?) {
     let payload = text ?? ""
-    #expect(payload.contains("✕ Stopped"))
+    #expect(payload.contains("✕ rv stopped this"))
     #expect(payload.contains("RV · Blocked") == false)
     #expect(payload.contains("reset --soft") == false)
     #expect(payload.contains("RV_" + "BYPASS") == false)
@@ -75,12 +75,12 @@ private func words(_ text: String) -> Int {
         who: ownTerminalLine(owner: OwnerName(gecos: "Chris"))
     )
     #expect(notice.text == """
-        ✕ Stopped · rv couldn't tell what program this runs
+        ✕ rv stopped this · rv couldn't tell what program this runs
           $TOOL --apply
         Don't retry it or reword it. Only Chris can run it, in their own terminal.
         """)
     #expect(notice.personText == """
-        ✕ Stopped · rv couldn't tell what program this runs
+        ✕ rv stopped this · rv couldn't tell what program this runs
           $TOOL --apply
 
           You    meant it? run it yourself, in your terminal
@@ -90,7 +90,7 @@ private func words(_ text: String) -> Int {
     #expect(notice.personText.contains("rv.indeterminate") == false)
     var bare = notice
     bare.subject = nil
-    #expect(bare.text.hasPrefix("✕ Stopped · rv couldn't tell what program this runs\nDon't retry"))
+    #expect(bare.text.hasPrefix("✕ rv stopped this · rv couldn't tell what program this runs\nDon't retry"))
 }
 
 @Test func hostDenyText_nilOnAllowIncludingMedium() {
@@ -114,7 +114,7 @@ private func words(_ text: String) -> Int {
 /// A matcher timeout says rv ran out of time, as the card's headline.
 @Test func hostDenyText_budgetExhaustedSaysWhy() {
     let text = hostDenyText(from: EvaluationResult(outcome: .indeterminate(.budgetExhausted)), command: resetHard)
-    #expect(text?.hasPrefix("✕ Stopped · \(indeterminateStopWhy(.budgetExhausted))\n  git reset --hard\n") == true)
+    #expect(text?.hasPrefix("✕ rv stopped this · \(indeterminateStopWhy(.budgetExhausted))\n  git reset --hard\n") == true)
     #expect(text?.contains("core.git") == false)
     #expect(text?.contains("rv.indeterminate") == false)
 }
@@ -135,7 +135,7 @@ private func words(_ text: String) -> Int {
     let text = hostDenyLine(
         command: ShellCommand(rawValue: "git reset --hard origin/main"), deny: resetHardDeny, voice: voice)
     #expect(text == """
-        ✕ Stopped · destroys uncommitted changes
+        ✕ rv stopped this · destroys uncommitted changes
           git reset --hard origin/main
           Safer  git status
         Don't retry it or reword it. Run the safer command, or tell Christopher what you needed. \
@@ -154,7 +154,7 @@ private func words(_ text: String) -> Int {
     }
     let card = stopCard(command: ShellCommand(rawValue: "truncate -s 0 app.log"), deny: truncate, voice: voice)
     #expect(card.agentText == """
-        ✕ Stopped · truncates the file
+        ✕ rv stopped this · truncates the file
           truncate -s 0 app.log
         Don't retry it or reword it. Only Chris can run it, in their own terminal, after checking no one else reads it.
         """)
@@ -244,14 +244,14 @@ private func words(_ text: String) -> Int {
 @Test func hostDenyText_indeterminateNamesItsReason() {
     let reasons: [IndeterminateReason] = [
         .budgetExhausted, .commandTooLarge, .corePacksUnavailable, .inlineProgramNeedsJudge,
-        .packageScriptUnresolved, .unresolvedInvocation,
+        .packageScriptUnresolved, .unresolvedInvocation, .secretSearchUnfinished,
     ]
     // Self-protection has its own text (SelfProtectionStopTests).
     for reason in reasons {
         let text = hostDenyText(from: EvaluationResult(outcome: .indeterminate(reason)), command: resetHard)
         let lines = text?.split(separator: "\n").map(String.init) ?? []
         #expect(lines == [
-            "✕ Stopped · \(indeterminateStopWhy(reason))",
+            "✕ rv stopped this · \(indeterminateStopWhy(reason))",
             "  git reset --hard",
             "Don't retry it or reword it. Only your user can run it, in their own terminal.",
         ])
@@ -267,7 +267,7 @@ private func words(_ text: String) -> Int {
     let result = EvaluationResult(outcome: .indeterminate(.observeUnanalyzable))
     let command = ShellCommand(rawValue: "git st")
     let want = """
-        ✕ Stopped · rv couldn't see what this command runs
+        ✕ rv stopped this · rv couldn't see what this command runs
           git st
         Don't retry it or reword it. Only your user can run it, in their own terminal. Don't split it into steps either.
         """
@@ -280,19 +280,19 @@ private func words(_ text: String) -> Int {
 @Test func hookCallStops_sendTheOwnerToDoctor() {
     let doctor = "Don't retry it yet. Ask your user to run  rv doctor."
     #expect(malformedHookSentence(.unreadable) == """
-        ✕ Stopped · rv couldn't read this request, so nothing ran
+        ✕ rv stopped this · rv couldn't read this request, so nothing ran
         \(doctor)
         """)
     #expect(malformedHookSentence(.missingCommand) == """
-        ✕ Stopped · the request carried no command, so nothing ran
+        ✕ rv stopped this · the request carried no command, so nothing ran
         \(doctor)
         """)
     // The agent can put a patch without a file name right by itself.
     let noFile = hookCallStopNotice(.malformed(.missingFile))
-    #expect(noFile.text.hasPrefix("✕ Stopped · the request named no file, so nothing ran\nName the file and send it again."))
+    #expect(noFile.text.hasPrefix("✕ rv stopped this · the request named no file, so nothing ran\nName the file and send it again."))
     #expect(noFile.rule == "rv.hook/no-file")
     let timeout = hookCallStopNotice(.timedOut)
-    #expect(timeout.text.hasPrefix("✕ Stopped · rv didn't answer in time, so nothing ran\n"))
+    #expect(timeout.text.hasPrefix("✕ rv stopped this · rv didn't answer in time, so nothing ran\n"))
     #expect(timeout.rule == "rv.timeout")
     #expect(timeout.you == "rv doctor  finds and fixes it")
 }
@@ -316,14 +316,14 @@ private func words(_ text: String) -> Int {
         EOF
         """
     )
-    let rule = RuleID(pack: .coreFilesystem, pattern: "redirect-truncate-dynamic-path")
+    let rule = RuleID(pack: .coreFilesystem, pattern: "mv-dynamic-path")
     let result = EvaluationResult(outcome: .deny(Deny(ruleID: rule, reason: "dynamic"), matched: nil))
     let text = hostDenyText(from: result, command: command)
     let preview = hookDenyCommandPreview(command)
     #expect(preview.hasSuffix("…"))
     #expect(preview.contains("cat >>"))
     #expect(preview.contains("Observation 760") == false)
-    #expect(text?.hasPrefix("✕ Stopped · dynamic\n") == true)
+    #expect(text?.hasPrefix("✕ rv stopped this · dynamic\n") == true)
     #expect(text?.contains("Observation 760") == false)
     #expect(text?.contains("<base>") == false)
     #expect(text?.split(separator: "\n").count == 3)
@@ -352,11 +352,11 @@ private func words(_ text: String) -> Int {
 @Test func hostFileDenyLine_showsThePath() {
     let deny = Deny(ruleID: RuleID(pack: .coreSecrets, pattern: "ssh-key"), reason: "Access to a sensitive path is not allowed.")
     #expect(hostFileDenyLine(path: FileToolPath(rawValue: "~/.ssh/id_rsa"), deny: deny) == """
-        ✕ Stopped · access to a sensitive path is not allowed
+        ✕ rv stopped this · access to a sensitive path is not allowed
           ~/.ssh/id_rsa
         Don't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal.
         """)
-    #expect(hostFileDenyLine(deny: deny).hasPrefix("✕ Stopped · access to a sensitive path is not allowed\nDon't retry"))
+    #expect(hostFileDenyLine(deny: deny).hasPrefix("✕ rv stopped this · access to a sensitive path is not allowed\nDon't retry"))
 }
 
 @Test func allowOnceUnlockCode_isSixLowercaseHex() {

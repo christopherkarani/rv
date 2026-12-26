@@ -1,4 +1,5 @@
 import Foundation
+import enum RVDomain.PathText
 import RVIsolationCore
 
 /// A project folder rv renamed aside (`<parent>/.rv-saved-<token>`) while
@@ -71,11 +72,11 @@ public struct ParkedSavedFolder: Sendable, Equatable {
     /// an ordinary name: never another parent, never a saved name, never a
     /// path with `..`. The lifecycle log wins over the orphan marker.
     public static func original(saved: String, recorded: String?, marker: String?) -> String? {
-        let parent = (saved as NSString).deletingLastPathComponent
+        let parent = PathText.deletingLastComponent(saved)
         for candidate in [recorded, marker].compactMap({ $0?.trimmingCharacters(in: .whitespacesAndNewlines) }) {
             let standard = (candidate as NSString).standardizingPath
-            let name = (standard as NSString).lastPathComponent
-            guard (standard as NSString).deletingLastPathComponent == parent, name.isEmpty == false,
+            let name = PathText.lastComponent(standard)
+            guard PathText.deletingLastComponent(standard) == parent, name.isEmpty == false,
                   name != "." && name != "..", name.hasPrefix(savedPrefix) == false, candidate.contains("/../") == false
             else { continue }
             return standard
@@ -93,7 +94,7 @@ public struct ParkedSavedFolder: Sendable, Equatable {
     /// `ABC` from `rv-inode-ABC.sparseimage`, the token a box's image
     /// shares with the folder it set aside.
     public static func imageToken(_ imageName: String) -> String? {
-        let name = (imageName as NSString).lastPathComponent
+        let name = PathText.lastComponent(imageName)
         guard name.hasPrefix("rv-inode-"), name.hasSuffix(".sparseimage") else { return nil }
         let token = String(name.dropFirst("rv-inode-".count).dropLast(".sparseimage".count))
         return token.isEmpty ? nil : token
@@ -144,7 +145,7 @@ extension WorkspaceHosts {
         if let directory = WorkspaceHostLocation.configurationDirectory() {
             let log = WorkspaceHostLocation.lifecycleLog(in: directory)
             for record in WorkspaceLifecycleLog.records(at: log) {
-                parents.insert((record.originalPath as NSString).deletingLastPathComponent)
+                parents.insert(PathText.deletingLastComponent(record.originalPath))
                 if record.kind == .created, let saved = record.identity?.savedPath {
                     recorded[saved] = record.originalPath
                 }
@@ -180,7 +181,7 @@ extension WorkspaceHosts {
                     .flatMap(ParkedSavedFolder.packageName(manifest:))
                 guard let name = remote ?? package,
                       let guess = ParkedSavedFolder.original(
-                          saved: path, recorded: ((path as NSString).deletingLastPathComponent as NSString)
+                          saved: path, recorded: (PathText.deletingLastComponent(path) as NSString)
                               .appendingPathComponent(name), marker: nil)
                 else { return nil }
                 return (guess, true)
@@ -213,7 +214,7 @@ extension WorkspaceHosts {
         guard lstat(path, &node) == 0 else { return errno == ENOENT ? .nothing : nil }
         guard node.st_mode & S_IFMT == S_IFDIR else { return nil }
         var parent = stat()
-        guard lstat((path as NSString).deletingLastPathComponent, &parent) == 0, parent.st_dev == node.st_dev,
+        guard lstat(PathText.deletingLastComponent(path), &parent) == 0, parent.st_dev == node.st_dev,
               let names = try? FileManager.default.contentsOfDirectory(atPath: path)
         else { return nil }
         // Finder's .DS_Store alone still counts as empty.

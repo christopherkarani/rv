@@ -446,6 +446,11 @@ struct LogCommandTests {
         #expect(entries.count == 2)
         #expect(entries.map(\.command) == ["git reset --hard", "make"])
         #expect(entries.map(\.code) == ["a7c-835", "a7c-835"])
+        // `rv status` counts rows and shows no command, so none is redacted
+        // for it (a week of them took it many seconds, 22 Dec 2026).
+        let counted = LogSources.entries(ledger: ledger, decisions: decisions, home: nil, commands: false)
+        #expect(counted.map(\.command) == [nil, nil])
+        #expect(counted.map(\.rule) == entries.map(\.rule))
     }
 
     @Test("two would-stops a moment apart keep their own commands, whatever the ledger's times say")

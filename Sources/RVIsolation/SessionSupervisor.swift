@@ -567,12 +567,14 @@ func spawnSeatbeltProcessBody(
         guard let home = hostEnvironment["HOME"], home.hasPrefix("/") else {
             return .failure(.lifetimeBoundaryFailed)
         }
-        let guest = microVMRuntimeEnvironment(
+        var guest = microVMRuntimeEnvironment(
             hostEnvironment: hostEnvironment,
             resources: request.resources,
             egressProxyPort: bindings.egressPort,
             egressProxyCredential: bindings.egressCredential,
-            keychain: bindings.keychain
+            keychain: bindings.keychain,
+            answersSites: guestKind == .linux && microVMBoxSeat(profile: microVM, command: request.command) != nil,
+            timeZone: guestKind == .linux ? TimeZone.current.identifier : nil
         )
         // No placeholders for a macOS guest (Seatbelt inside) or a box seat
         // (a copy: stubs would fake a `.git`; the way home guards it).
@@ -598,7 +600,8 @@ func spawnSeatbeltProcessBody(
                 stateRoot: MicroVMHelper.stateRoot(home: home, guest: guestKind), project: seat.id)
             (homeStage, mcpBridge) = BoxAgentLaunchStaging.stageBoxSeat(
                 agent: agent, lease: bindings.keychain, layout: layout, workspace: workspace, hostHome: home,
-                egressPort: bindings.egressPort, gatewayPort: bindings.gatewayPort)
+                egressPort: bindings.egressPort, gatewayPort: bindings.gatewayPort, keys: bindings.boxKeys)
+            if bindings.boxKeys != nil, let homeStage { guest = guest.adding(BoxKeyDesk.shellEnvironment(token: homeStage)) }
         }
         let relayPorts = [bindings.egressPort, bindings.gatewayPort, mcpBridge?.port].compactMap { $0 }
         let command = microVMSpawnCommand(
@@ -837,6 +840,7 @@ private func seatbeltSpawnSetup(
     // credentials. `host` is routing/metadata and never falls back into
     // selection — a nil tag stages unfiltered entries only.
     let agentName = spec.stagingAgent?.rawValue
+    var shellStartup: [String] = []
     if let resources = request.resources {
         switch resources.stage(forAgent: agentName) {
         case .success:
@@ -849,9 +853,9 @@ private func seatbeltSpawnSetup(
         if let agent = BoxAgentLaunchStaging.agent(
             executable: request.command.executable, arguments: request.command.arguments)
         {
-            BoxAgentLaunchStaging.stage(
+            shellStartup = BoxAgentLaunchStaging.stageCage(
                 agent: agent, lease: bindings.keychain, boxHome: resources.privateHome, workspace: workspace,
-                projectPathInBox: workspace)
+                keys: bindings.boxKeys)
         }
     } else if case .pseudoTerminal = request.io {
         // Profile-less PTY shells point TMPDIR at the workspace-local cage
@@ -902,7 +906,7 @@ private func seatbeltSpawnSetup(
             keychain: bindings.keychain,
             productive: productive,
             credentialDelivery: request.credentialDelivery
-        )
+        ) + shellStartup
     }
     return .success(SeatbeltSpawnSetup(
         path: spawnPath,
@@ -1052,6 +1056,7 @@ func containedRuntimeEnvironment(
         // loopback absolute-URI requests for clients that do not.
         values.append(("NO_PROXY", "localhost,127.0.0.1,::1"))
         values.append(("no_proxy", "localhost,127.0.0.1,::1"))
+        if values.contains(where: { $0.0 == nodeProxySwitch.name }) == false { values.append(nodeProxySwitch) }
     }
     return addingKeychainEnvironment(
         addingResourceEnvironment(
@@ -1064,96 +1069,6 @@ func containedRuntimeEnvironment(
         keychain: keychain
     ).map { "\($0.0)=\($0.1)" }
 }
-
-/// Per-runtime proxy URL for one cage environment: the runtime's
-/// loopback port plus, when the supervisor minted one for this runtime,
-/// the credential as URL userinfo. Stock HTTP clients send `*_PROXY`
-/// userinfo as Basic `Proxy-Authorization`, which the credentialed proxy
-/// authenticates against that runtime's grant alone
-/// (`EgressProxy.proxyCredentialToken`); a sibling runtime holds a
-/// different token and is judged against its own grant. This is
-/// credential separation, not secrecy: the token rides the process
-/// environment, and the production (coarse sysctl-read) profile lets a
-/// same-uid sibling read it via KERN_PROCARGS2. Today every grant is
-/// the same `.publicHTTPS` policy, so harvesting a token grants no
-/// wider egress — but per-runtime policy differentiation must not ship
-/// until the per-MIB/pidinfo posture (or a dedicated uid) makes the
-/// token unreadable across cages. A missing or non-userinfo-safe
-/// credential stamps the port-only shape instead: open-mode proxies keep
-/// working unchanged, while credentialed proxies answer 407
-/// (`denied-credential`, fail closed) rather than admitting.
-func egressProxyURL(port: Int, credential: EgressProxyCredential?) -> String {
-    guard let raw = credential?.rawValue, isEmbeddableProxyCredential(raw) else {
-        return "http://127.0.0.1:\(port)"
-    }
-    return "http://\(raw):\(EgressProxyCredential.urlPassword)@127.0.0.1:\(port)"
-}
-
-/// Tokens safe to embed as proxy-URL userinfo verbatim: non-empty,
-/// short, RFC 3986 unreserved characters only. Minted credentials are
-/// lowercase hex and always pass. Anything else — notably `@`, `/`,
-/// `:`, `?`, `#`, `%`, whitespace, or non-ASCII — would rewrite the URL
-/// authority or smuggle a second field, so it falls back to the
-/// port-only shape instead of percent-encoding: there is no decode gap
-/// because the proxy compares the exact presented token.
-private func isEmbeddableProxyCredential(_ raw: String) -> Bool {
-    guard raw.isEmpty == false, raw.utf8.count <= 256 else { return false }
-    return raw.allSatisfy { character in
-        guard let ascii = character.asciiValue else { return false }
-        return ascii.isEmbeddableProxyCredentialByte
-    }
-}
-
-private extension UInt8 {
-    var isEmbeddableProxyCredentialByte: Bool {
-        switch self {
-        case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0x2D, 0x2E, 0x5F, 0x7E:
-            return true
-        default:
-            return false
-        }
-    }
-}
-
-/// GUD-2-6 re-stamp rule: substitute the live per-runtime proxy binding
-/// into a retained (frozen) environment at dispatch.
-///
-/// Preparation freezes with no proxy (`egressProxyPort: nil`: no
-/// runtime exists yet, so no proxy is minted), and dispatch executes
-/// what preparation froze — except the proxy binding, which belongs to
-/// the live runtime, not the frozen bytes. Rotation mid-preparation is
-/// safe by construction: frozen proxy entries (a stale port, a stale
-/// credential, a future prepare change) are stripped and the live
-/// values stamped. A nil or invalid port stamps nothing: without a
-/// proxy the cage has no route out at all (fail closed). Non-proxy
-/// entries pass through byte for byte, in order.
-func restampEgressProxyVariables(
-    _ frozen: [String],
-    port: Int?,
-    credential: EgressProxyCredential? = nil
-) -> [String] {
-    var kept = frozen.filter { entry in
-        guard let mark = entry.firstIndex(of: "=") else { return true }
-        return restampedProxyNames.contains(String(entry[..<mark]).uppercased()) == false
-    }
-    guard let port, (1...65535).contains(port) else { return kept }
-    let proxy = egressProxyURL(port: port, credential: credential)
-    kept.append("HTTPS_PROXY=\(proxy)")
-    kept.append("HTTP_PROXY=\(proxy)")
-    kept.append("https_proxy=\(proxy)")
-    kept.append("http_proxy=\(proxy)")
-    kept.append("NO_PROXY=localhost,127.0.0.1,::1")
-    kept.append("no_proxy=localhost,127.0.0.1,::1")
-    return kept
-}
-
-/// Proxy-variable names the re-stamp owns (uppercased for a
-/// case-insensitive match): the six the live path stamps, plus
-/// `ALL_PROXY`, which the live path never emits but a stale or foreign
-/// frozen entry must not smuggle past dispatch as a second route.
-private let restampedProxyNames: Set<String> = [
-    "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY",
-]
 
 private func addingResourceEnvironment(
     _ values: [(String, String)],
@@ -1469,23 +1384,6 @@ private func waitForSeatbeltSession(
     }
 }
 
-/// What the watch finds when a runtime's deadline arrives.
-enum SeatbeltDeadlineCheck: Equatable {
-    /// The leader had already exited, with this status; it was reaped here.
-    case exited(Int32)
-    /// The leader is still running: the deadline stops it.
-    case running
-}
-
-/// Reaps the leader if it exited before the deadline check, so a runtime
-/// that ended on its own at the deadline's edge keeps its status instead
-/// of being reported as stopped by the deadline.
-func seatbeltDeadlineCheck(root: pid_t) -> SeatbeltDeadlineCheck {
-    var status: Int32 = 0
-    guard waitpid(root, &status, WNOHANG) == root else { return .running }
-    return .exited(SecretRunExit.code(waitStatus: status))
-}
-
 /// Grants stdio and the handshake write end. Admission fds are added by the
 /// caller after this returns, so a `/dev/null` close cannot drop them.
 /// The handshake is installed first so a later `/dev/null` dup cannot overwrite
@@ -1710,15 +1608,21 @@ private enum ForegroundProof {
 
 /// Polls until the session leader is the foreground group, the leader has
 /// exited after the post-claim handshake, or the deadline passes.
-/// Two seconds is the claim itself, not a test timeout. A live mismatch
-/// is `.failed`.
+/// A live mismatch at the deadline is `.failed`. The wait ends as soon as
+/// the claim shows or the leader exits; the deadline only bounds a leader
+/// that has not run yet. It was two seconds, which a just-resumed
+/// `rv-pty-claim` missed on a Mac at load 43 with a fresh install's
+/// first launch (24 Dec 2026: `rv opencode` stopped as "the process group
+/// could not be owned", and the next start a minute later worked).
+private let foregroundClaimSeconds: TimeInterval = 15
+
 private func proveForegroundGroup(
     _ terminal: RuntimeTerminal,
     pid: pid_t,
     handshake: Int32,
     nonce: Data
 ) -> ForegroundProof {
-    let deadline = Date().addingTimeInterval(2)
+    let deadline = Date().addingTimeInterval(foregroundClaimSeconds)
     while true {
         if blockingWorkIsCancelled() {
             return .cancelled

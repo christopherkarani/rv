@@ -6,7 +6,7 @@ import Foundation
 // A command that would weaken rv (`rv uninstall`, `rv secrets set`, `rv
 // host mode claude observe`, ...) is rv protecting itself:
 //
-//     ✕ Stopped · agents can't change rv's settings
+//     ✕ rv stopped this · agents can't change rv's settings
 //       rv secrets set STRIPE_KEY
 //
 //       You    run it yourself:  rv secrets set STRIPE_KEY
@@ -23,6 +23,7 @@ public let selfProtectionWhy = "agents can't change rv's settings"
 public func selfProtectionStopNotice(
     command: ShellCommand?, cause: StopCause? = nil, voice: StopVoice = .plain
 ) -> StopNotice {
+    if let command, keyAskedFor(command) != nil { return keyAskStopNotice(command: command, voice: voice) }
     let pasteable = command.flatMap(plainRVInvocation).flatMap(ownerPasteable)
     let name = voice.owner.spoken
     let subject = command.map(hookDenyCommandPreview)
@@ -113,6 +114,17 @@ private func isHelpWord(_ word: String) -> Bool {
 public func builtinStopAdvice(_ rule: RuleID) -> StopAdvice? {
     if rule.rawValue == "core.secrets:home-rv-config" {
         return StopAdvice(saferCommand: CommandVocabulary.Command.secrets.invocation + " list")
+    }
+    if rule.rawValue == "core.secrets:secret-store-read" {
+        return StopAdvice(
+            saferCommand: CommandVocabulary.program + " run <command>",
+            harm: "shows the agent a key from your Keychain or password manager")
+    }
+    if rule.rawValue == "core.secrets:rvd-stop" {
+        return StopAdvice(whoActs: "you, in your own terminal", harm: "stops rv's service, so nothing checks the agent")
+    }
+    if rule.rawValue == "core.secrets:program-reads-secret" {
+        return StopAdvice(whoActs: "you, in your own terminal", harm: "reads your keys or logins")
     }
     if rule == RVWiringPaths.ruleID { return StopAdvice(harm: builtinHarm(.protectedPathMutation)) }
     guard let builtin = BuiltinRule(rule), let harm = builtinHarm(builtin) else { return nil }

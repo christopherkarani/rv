@@ -28,11 +28,25 @@ struct Keep: AsyncParsableCommand {
         let environment = CLIProcess.environment()
         let palette = BoxInk.palette(isTerminal: CLIProcess.stdoutIsTTY(), environment: environment)
         let stdinIsTTY = CLIProcess.context?.stdinIsTTY ?? (isatty(STDIN_FILENO) == 1)
+        if CLIProcess.context == nil, stdinIsTTY, KeysTerminal.current().isInteractive(),
+            AgentHostMarkers.callingHosts(in: environment).isEmpty
+        {
+            let code = await KeyAddRun.live(KeyAddRun.Request(word: name), home: home)
+            if code != 0 { throw ExitCode(code) }
+            return
+        }
         let outcome = await KeepRun.run(
             name: name, secrets: .live(home: home), environment: environment,
             interactive: CLIProcess.context.map { $0.stdoutIsTTY == true } ?? KeysTerminal.current().isInteractive(),
             input: stdinIsTTY ? .clipboard(.current(environment: environment)) : .stdin(KeepRun.readStdin),
-            checker: .live, owner: .live, palette: palette)
+            checker: .live, owner: .live, palette: palette,
+            tellOwner: { word, agent in
+                BoxKeyNotice.asked(
+                    word, agent: agent,
+                    directory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true),
+                    home: URL(fileURLWithPath: home.rawValue, isDirectory: true),
+                    configDirectory: SecretsEnvironment.live(home: home).configDirectory)
+            })
         let text = BoxInk.paint(outcome.text, palette: palette)
         if outcome.code == 0 { CommandContext.writeStdout(text) } else { CommandContext.writeStderr(text) }
         if outcome.code != 0 { throw ExitCode(outcome.code) }
@@ -84,8 +98,11 @@ enum KeepCore {
     }
 
     static func upstreamHost(_ definition: SecretsRun.Definition) -> String? {
-        guard case .gateway(let upstream, _, _, _, _, _) = definition else { return nil }
-        return URL(string: upstream)?.host
+        switch definition {
+        case .gateway(let upstream, _, _, _, _, _): return URL(string: upstream)?.host
+        case .aws(let binding): return binding.upstream.host
+        case .environment: return nil
+        }
     }
 }
 
@@ -136,9 +153,13 @@ enum KeepRun {
 
     static func run(
         name: String?, secrets: SecretsEnvironment, environment: [String: String], interactive: Bool,
-        input: Input, checker: KeyChecker, owner: KeepOwnerCheck, palette: Palette = colorOffPalette
+        input: Input, checker: KeyChecker, owner: KeepOwnerCheck, palette: Palette = colorOffPalette,
+        tellOwner: (_ word: String, _ agent: String) -> String? = { _, _ in nil }
     ) async -> Outcome {
         let gate = KeysGate.decide(interactive: interactive, agents: AgentHostMarkers.callingHosts(in: environment))
+        if case .agent(let host) = gate, let name, let title = tellOwner(name, host.rawValue) {
+            return Outcome(text: KeepScreen.asked(title), code: OwnerConfirmation.refusalExitCode)
+        }
         if let refusal = KeepScreen.gate(gate) { return Outcome(text: refusal, code: OwnerConfirmation.refusalExitCode) }
 
         let source: KeepSource

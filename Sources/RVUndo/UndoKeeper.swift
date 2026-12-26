@@ -297,6 +297,8 @@ public enum UndoKeeper {
         // Count first: a listing past the entry limit is refused before
         // anything is split, placed or opened.
         let count = listed.reduce(0) { $1 == 0 ? $0 + 1 : $0 }
+        // A clean tree: nothing untracked to lose.
+        if count == 0 { return true }
         guard count <= budget.maxEntries else {
             notes.append(UndoSkip.tooManyFiles(count: budget.maxEntries).note)
             return false
@@ -467,8 +469,8 @@ public enum UndoKeeper {
         if path.isSecret { return .failure(.secret(path.path)) }
         let normalized = UndoPlan.lexicallyNormalized(path.path)
         guard let realRoot = realPath(root) else { return .failure(.notInRepository) }
-        let parentPath = (normalized as NSString).deletingLastPathComponent
-        let name = (normalized as NSString).lastPathComponent
+        let parentPath = PathText.deletingLastComponent(normalized)
+        let name = PathText.lastComponent(normalized)
         guard name.isEmpty == false, name != "/", let realParent = realPath(parentPath) else {
             return .failure(.missing(path.path))
         }

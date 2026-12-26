@@ -36,8 +36,15 @@ struct GatewayHarness {
         recordForward: @escaping @Sendable (MCPCallRecord) -> Bool = { _ in true },
         clock: @escaping () -> Date = { Date() },
         deadlineClock: (() -> Date)? = nil,
-        deadlines: MCPGatewayDeadlines = MCPGatewayDeadlines()
+        deadlines: MCPGatewayDeadlines = MCPGatewayDeadlines(),
+        askRoute: MCPAskRoute = .person
     ) {
+        // These suites prove the approval machinery, which `ask` still uses
+        // for a person (Teams, an untrusted file, organization policy, an
+        // unpinned tool). The free product's run-and-log default is proved
+        // in `MCPAskRunsAndLogsTests`.
+        var configuration = configuration
+        configuration.askRoute = askRoute
         let upstreams = configuration.servers.map {
             MCPGatewayCore.Upstream(definition: $0, secretValues: secrets[$0.name] ?? [])
         }

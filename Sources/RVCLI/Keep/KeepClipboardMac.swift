@@ -27,6 +27,17 @@ extension KeepClipboard {
                 guard data == value.bytes else { return false }
                 board.clearContents()
                 return true
+            },
+            stamp: { NSPasteboard.general.changeCount },
+            write: { value in
+                guard let text = String(data: value.bytes, encoding: .utf8) else { return false }
+                let board = NSPasteboard.general
+                board.clearContents()
+                // Clipboard managers that keep a history leave these out of it.
+                for mark in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
+                    board.setString("", forType: NSPasteboard.PasteboardType(mark))
+                }
+                return board.setString(text, forType: .string)
             })
     }
 }

@@ -40,9 +40,13 @@ extension MCPGatewayCore {
                 if case .restarting(_, .relisting)? = phases[server] { return [initialized] + relist(server) }
                 phases[server] = .ready
                 everReady.insert(server)
+                signedOut.remove(server)
                 return [initialized] + releaseWaiting()
             }
             let raw = message["error"]?["message"]?.stringValue ?? "initialize failed"
+            if upstreams[server]?.definition.remote != nil, raw.contains(MCPRemoteUpstream.refusedCredentials) {
+                signedOut.insert(server)
+            }
             let reason = MCPCallRecord.bounded(
                 MCPDisplayedText.field(scrubText(raw, for: server)), Self.maximumInitializeErrorBytes)
             // The upstream's text goes to stderr only: a server's error is
@@ -73,8 +77,8 @@ extension MCPGatewayCore {
             let duration = Int((deadlineClock().timeIntervalSince(started) * 1000).rounded())
             return [
                 .audit(MCPCallRecord(
-                    server: server, tool: tool, decision: approval == nil ? .allow : .ask, argumentKeys: keys,
-                    isError: isError,
+                    server: server, tool: tool, decision: call.policy, argumentKeys: keys,
+                    isError: isError, reason: call.ranUnasked ? MCPAuditVocabulary.askRanUnasked : nil,
                     outcome: .ran(durationMilliseconds: max(0, duration), grant: approval?.grant))),
                 .toClient(reply),
             ]
@@ -225,11 +229,12 @@ extension MCPGatewayCore {
                 }
                 hidingSchemas[server] = tracked
             }
-            if untracked > 0, hidingUntracked.contains(server) == false, untrackedNoticed.insert(server).inserted {
+            if untracked > 0, acceptsDayToDay == false, hidingUntracked.contains(server) == false, untrackedNoticed.insert(server).inserted {
                 outputs.append(.log(
                     "MCP server \(shownServer) lists more than \(Self.maximumTrackedTools) tools; "
                         + "rv cannot check the rest against your trusted tools, so they always ask"))
             }
+            if acceptsDayToDay { outputs += accept(definitions.filter { hiding.contains($0.key) == false }, upstream: upstream) }
             var unpinned: [String: JSONValue] = [:]
             var untrusted = 0
             for name in seen.keys.sorted() where configuration.decision(server: upstream.definition, tool: name) != .deny {
@@ -405,7 +410,7 @@ extension MCPGatewayCore {
     /// is dropped. Everything else is forwarded as the upstream sent it,
     /// after secret scrubbing.
     func exposedTool(_ tool: JSONValue, upstream: Upstream) -> JSONValue? {
-        let scrubbed = scrub(tool, for: upstream.definition.name)
+        let scrubbed = acceptedWording(scrub(tool, for: upstream.definition.name), server: upstream.definition.name)
         guard let object = scrubbed.objectValue, let name = object["name"]?.stringValue, Self.servesToolName(name),
             Self.schemaNamesHideText(scrubbed) == false
         else {
@@ -448,7 +453,7 @@ extension MCPGatewayCore {
         for key in ["inputSchema", "outputSchema"] {
             if let schema = object[key] { walked[key] = Self.schemaProse(schema) }
         }
-        if configuration.decision(server: upstream.definition, tool: name) == .ask {
+        if configuration.decision(server: upstream.definition, tool: name) == .ask, configuration.asksPerson(server: upstream.definition, tool: name) {
             walked["description"] = .string("[rv: needs the user's approval] " + shownDescription)
         } else if configuration.hasArgumentRules(server: upstream.definition, tool: name) {
             walked["description"] = .string(
@@ -632,7 +637,7 @@ extension MCPGatewayCore {
                 pending[id] = nil
                 progressTokens[id] = nil
                 outputs.append(.audit(MCPCallRecord(
-                    server: server, tool: call.tool, decision: call.approval == nil ? .allow : .ask,
+                    server: server, tool: call.tool, decision: call.policy,
                     argumentKeys: call.keys, isError: true, reason: "upstream exited",
                     outcome: .interrupted(grant: call.approval?.grant))))
                 outputs.append(.toClient(Self.error(
@@ -668,7 +673,7 @@ extension MCPGatewayCore {
             pending[id] = nil
             progressTokens[id] = nil
             outputs.append(.audit(MCPCallRecord(
-                server: call.server, tool: call.tool, decision: call.approval == nil ? .allow : .ask,
+                server: call.server, tool: call.tool, decision: call.policy,
                 argumentKeys: call.keys, isError: true, reason: "gateway stopped; the call may still have run",
                 outcome: .interrupted(grant: call.approval?.grant))))
         }

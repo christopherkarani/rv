@@ -129,7 +129,7 @@ struct HostSpendRemovedTests {
         // a boundary deny without evaluating — nothing reaches the
         // ledger. (Hook-host ledger recording is pinned through the
         // gated door by DenialLedgerRecordTests.)
-        let wire = await client.hookEvaluate(host: .pi, stdin: stdin)
+        let wire = await client.hookEvaluate(host: .pi, stdin: stdin, whenDown: .deny)
         #expect(wire.stdout.contains("\"decision\":\"deny\""))
         let rows = DenialLedger(configDirectory: RVPolicyPaths.configDirectory(home: home))
             .records(asOf: now)
@@ -165,7 +165,7 @@ struct HostSpendRemovedTests {
         {"toolName":"bash","cwd":"/tmp/ws","input":{"command":"git reset --hard"}}
         """
         // No transport: boundary deny before any evaluation or mint.
-        let wire = await client.hookEvaluate(host: .pi, stdin: stdin)
+        let wire = await client.hookEvaluate(host: .pi, stdin: stdin, whenDown: .deny)
         let json = try #require(
             JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any]
         )
@@ -189,7 +189,7 @@ struct HostSpendRemovedTests {
         let stdin = """
         {"hookEventName":"pre_tool_use","cwd":"/tmp/ws","toolName":"run_terminal_command","toolInput":{"command":"git reset --hard"}}
         """
-        let wire = await client.hookEvaluate(host: .grok, stdin: stdin)
+        let wire = await client.hookEvaluate(host: .grok, stdin: stdin, whenDown: .deny)
         let json = try #require(
             JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any]
         )

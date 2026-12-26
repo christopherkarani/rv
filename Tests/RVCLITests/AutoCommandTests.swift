@@ -3,6 +3,7 @@ import Foundation
 import Synchronization
 import Testing
 import RVDomain
+import RVHistory
 import RVPolicy
 import RVPresentation
 import RVService
@@ -68,7 +69,7 @@ struct AutoCommandTests {
             let out = AutoRun.status(world(home), ink: Self.ink, json: false)
             #expect(out.exitCode == 0)
             #expect(out.stdout == """
-                rv auto · off
+                ◆ rv auto · off
 
                   Auto is off: rv's rules decide alone. With auto on, rv's on-device model also
                   checks what the rules let through, and stops risky ones.
@@ -96,7 +97,7 @@ struct AutoCommandTests {
         try withHome { home in
             try writeConfig(home, #"{"judge": {"mode": "shadow"}}"#)
             let out = AutoRun.status(world(home), ink: Self.ink, json: false)
-            #expect(out.stdout.hasPrefix("rv auto · watching\n\n  Auto is watching only. It scores and logs; it stops nothing.\n"))
+            #expect(out.stdout.hasPrefix("◆ rv auto · watching\n\n  Auto is watching only. It scores and logs; it stops nothing.\n"))
             #expect(out.stdout.hasSuffix("> Let it stop risky commands: rv auto on\n"))
         }
     }
@@ -106,7 +107,7 @@ struct AutoCommandTests {
             try writeConfig(home, #"{"judge": {"mode": "live", "since": "2026-12-18T18:10:00Z"}}"#)
             let out = AutoRun.status(world(home), ink: Self.ink, json: false)
             #expect(out.stdout == """
-                rv auto · on · since 18:10 · 0 checked · 0 stopped
+                ◆ rv auto · on · since 18:10 · 0 checked · 0 stopped
 
                   Nothing stopped yet. rv's model checks what the rules let through.
 
@@ -119,7 +120,7 @@ struct AutoCommandTests {
     @Test func status_unsupported_saysMacOSOnly() throws {
         try withHome { home in
             let out = AutoRun.status(world(home, supported: false), ink: Self.ink, json: false)
-            #expect(out.stdout == "rv auto · off\n\n○ Auto isn't on this system yet: rv's model runs on macOS only. rv's rules still guard everything.\n")
+            #expect(out.stdout == "◆ rv auto · off\n\n○ Auto isn't on this system yet: rv's model runs on macOS only. rv's rules still guard everything.\n")
             #expect(out.exitCode == 0)
         }
     }
@@ -334,6 +335,15 @@ struct AutoCommandTests {
         let loading = "Laya judge is still loading on this device; retry in a few seconds."
         #expect(AutoProbe.read(deny(.review, loading)) == .judgeNotAnswering(loading))
         #expect(AutoRun.judgeWhy(loading) == "the model is still loading")
+        // On the lean stop list the call ran; rvd's would-be names the judge's `not-read`.
+        let notRead = "Laya judge did not read this command (the judge is still loading); rv let it run and logged it."
+        let ran = EvaluationResult(
+            outcome: .deny(Deny(ruleID: JudgeRule.notReadRuleID, reason: notRead), matched: nil), matchingView: view)
+        #expect(AutoProbe.read(ran) == .judgeNotAnswering(notRead))
+        #expect(AutoRun.judgeWhy(notRead) == "the model is still loading")
+        #expect(AutoRun.isJudgeStop(DecisionRecord(
+            time: Self.t0, verdict: .allowed, host: .hook(.claude), tool: .bash,
+            wouldBe: DecisionWouldBe(verdict: .denied, rule: JudgeRule.notReadRuleID.rawValue, lean: true))) == false)
         // A model that can't load starts like a score and has none.
         let broken = "Laya judge: compiled model not verified (weights changed); run rv doctor."
         #expect(AutoProbe.read(deny(.review, broken)) == .judgeNotAnswering(broken))

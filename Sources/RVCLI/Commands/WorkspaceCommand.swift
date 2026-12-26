@@ -915,7 +915,7 @@ enum WorkspaceCommandRun {
                 + " its disk image can still hold unpublished work: run 'rv workspace abandon' to restore the saved tree and keep that image"
                 + " (it prints the image path and the hdiutil command to copy files out), or 'rv workspace status' for state"
         case .tornLog, .corrupt, .ambiguousOwnership, .ambiguousSavedTree, .unprovenProcess, .unrelatedMount:
-            return "recovery blocked: \(reason.rawValue): abandon will refuse;"
+            return reason == .ambiguousOwnership ? WorkspaceLostOwnerText.blocked : "recovery blocked: \(reason.rawValue): abandon will refuse;"
                 + " run 'rv workspace status' and 'rv doctor' for state"
         }
     }
@@ -980,8 +980,8 @@ enum WorkspaceCommandRun {
             "the workspace host is still mounting or recovering"
         case .timedOutAndStopped:
             "workspace host did not become ready and was stopped"
-        case .hostExited:
-            "workspace host failed"
+        case .hostExited(_, let said):
+            "workspace host failed" + (said.map { ": " + $0 } ?? "")
         case .control(let failure):
             text(failure)
         case .strandedMount(let image):

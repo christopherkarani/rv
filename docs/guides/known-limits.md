@@ -52,6 +52,23 @@ measurements; they were not run for these guides.
   approver for `rv run` or an MCP server, so requests an `approve` rule
   matches are refused under `rv run`, and an MCP placeholder server with
   such a secret is refused.
+- **Some libraries can't use a placeholder in a box.** Stripe's Python
+  library ships its own list of certificate authorities, so it refuses the
+  box's certificate (its Ruby and PHP libraries most likely do the same;
+  not run). Twilio's Node library sends everything to the proxy whatever
+  `NO_PROXY` says. Their calls fail with a certificate or proxy error; the
+  key is not exposed.
+- **In the Mac cage no Stripe or Twilio library can use a placeholder.**
+  The VM answers for those two sites itself; the cage shares your Mac's
+  network and can't.
+- **rv stops the command that reads a key store, not every way to read
+  one.** `security`, `op` and `varlock` asked for a value stop, and so does
+  a one-line or piped program (`python3 -c`, `node -e`, a heredoc) that
+  names a file rv knows holds keys, `.env` included. A script file that
+  reads one, a program that builds the path from pieces, and `printenv`
+  run. In a box there is no real key to find.
+- **Database passwords have no placeholder.** An agent's `rv run` and a box
+  go without a key like `DATABASE_URL`, and rv says so.
 - **`secrets.json` is not signed.** The `mcp.json` signature does not
   cover it, so a later change to a secret's upstream changes what an MCP
   server's placeholder is spent on without a new review. Serve writes the
@@ -265,7 +282,9 @@ characters where it may run, such as a long JSON body given to `curl
   | xargs cat` or an agent's own search tool can print a `.env` without
   saying `.env`. rv looks through the folders such a command prints from and
   stops it when a line it would print holds a secret of a known secret file.
-  It does not see:
+  When the folders are too big to look through in about 4 seconds (all your
+  projects at once), the search runs and is logged; with `guard.stops` set
+  to `full` it stops. It does not see:
   - an archive written to the screen or into another program (`tar czf - .
     | base64`, `zip -r - . | curl -T - …`);
   - a program or a script rv doesn't know that opens files by itself, and

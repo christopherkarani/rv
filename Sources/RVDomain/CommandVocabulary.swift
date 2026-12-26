@@ -65,10 +65,15 @@ public enum CommandVocabulary {
         /// `rv log`: the same ledger as `blocks`, in fixed columns.
         case log
         case host
+        /// `rv hooks`: each agent's hook, and stops on, watching or off for
+        /// one. The face of `host mode`, `observe` and `pause`.
+        case hooks
         /// `rv pause 10m` (H4).
         case pause
         /// `rv observe on|off`: every command runs; would-stops are logged.
         case observe
+        /// `rv analytics on|off`: rv's anonymized usage counts (opt-out).
+        case analytics
         /// `rv auto on|off`: the on-device judge (Laya) also stops risky commands.
         case auto
         /// `rv usage`: today's spend across agents, and a daily line.
@@ -112,6 +117,11 @@ public enum CommandVocabulary {
         /// `rv test` result for a deny.
         public static let blocked = "blocked"
     }
+
+    /// The verdict on a stop an agent's own screen shows: `✕ rv stopped
+    /// this · <why>`. There the person did not type rv, so the card says
+    /// who is talking (Chris, 22 Dec 2026). rv's own screens say `Stopped`.
+    public static let stopCardVerdict = "rv stopped this"
 
     /// The six glyphs every rv screen is built from (North Star v2,
     /// "The language", with the v5c rv term cut's event words that Q1
@@ -187,6 +197,8 @@ public enum CommandVocabulary {
         case authStatus = "auth status"
         /// Bare `rv auth` (and `rv auth list`) is `rv login`.
         case auth
+        /// `rv agents` is `rv hooks` (Chris, 2026-12-21).
+        case agents
 
         /// The words a person types after `rv`: `["secrets", "add"]`.
         public var words: [String] {
@@ -210,6 +222,7 @@ public enum CommandVocabulary {
             case .authLogout: [Command.login.rawValue, "logout"]
             case .authStatus: [Command.login.rawValue, "check"]
             case .auth: [Command.login.rawValue]
+            case .agents: [Command.hooks.rawValue]
             }
         }
 
@@ -281,8 +294,21 @@ public enum CommandVocabulary {
     /// then the verb, is the spelling rv shows (Chris, 2026-12-20); the
     /// verb-first order stays a quiet alias. Only a plain app word before
     /// `login`, `logout` or `status` moves; anything else is left as typed.
+    ///
+    /// `rv codex auth login` and `rv codex login` (the agent's own words)
+    /// are the same sign-in: rv would otherwise start a box and pass `auth login` to
+    /// the agent inside it. Only the box agents rv signs in, and only
+    /// with nothing between the agent and `auth`.
     public static func appFirst(_ arguments: [String]) -> [String] {
         let verbs: Set<String> = ["login", "logout", "status"]
+        let agents: Set<String> = [Command.claude.rawValue, Command.codex.rawValue, Command.agy.rawValue]
+        if arguments.count >= 3, agents.contains(arguments[0]), arguments[1] == "auth", verbs.contains(arguments[2]) {
+            return ["auth", arguments[2], arguments[0]] + arguments.dropFirst(3)
+        }
+        // `rv codex login`: the agent's own sign-in verb, which rv holds.
+        if arguments.count >= 2, agents.contains(arguments[0]), ["login", "logout"].contains(arguments[1]) {
+            return ["auth", arguments[1], arguments[0]] + arguments.dropFirst(2)
+        }
         guard arguments.count >= 3, arguments[0] == "auth", verbs.contains(arguments[2]),
             arguments[1].hasPrefix("-") == false, verbs.contains(arguments[1]) == false, arguments[1] != "list"
         else { return arguments }
@@ -328,7 +354,6 @@ public enum CommandVocabulary {
         // `rv protect <tool>` (Chris, 2026-11-22) shipped in G6: it is
         // `Command.protect` now, not a planned name.
         PlannedName(spelling: "rv rules forget <n>", today: nil, status: .recommended),
-        PlannedName(spelling: "rv mcp forget <server>", today: nil, status: .recommended),
     ]
 
     /// Host mode words from the v5c rv term cut that Q1 chose. Not

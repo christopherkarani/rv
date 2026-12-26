@@ -115,7 +115,7 @@ const boxState = {
     { step: 2, at: 2, kind: "turn", files: 1, names: "session.ts", cost: 0.06, tools: {} },
     { step: 1, at: 1, kind: "turn", files: 0, names: "", tools: {} },
   ],
-  stops: [{ subject: "cat ~/.npmrc", reason: "✕ Stopped   cat ~/.npmrc (core.secrets:npmrc)\nwhy     a known secret file", at: NOW - 120_000 }],
+  stops: [{ subject: "cat ~/.npmrc", reason: "✕ rv stopped this   cat ~/.npmrc (core.secrets:npmrc)\nwhy     a known secret file", at: NOW - 120_000 }],
   asks: [{ subject: "git push", reason: "rv: push to GitHub", outcome: "once", at: NOW - 60_000 }],
 };
 
@@ -210,7 +210,7 @@ test("/rv why, log, keys and cost read the run state", async () => {
   const tui = await loadTui();
   const why = tui.commandText("why", boxState, NOW);
   assert.match(why.message, /^◐ Asked git push\nrv: push to GitHub/);
-  assert.match(tui.commandText("why", { ...boxState, asks: [] }, NOW).message, /^✕ Stopped cat ~\/\.npmrc\n✕ Stopped/);
+  assert.match(tui.commandText("why", { ...boxState, asks: [] }, NOW).message, /^✕ Stopped cat ~\/\.npmrc\n✕ rv stopped this/);
   assert.match(tui.commandText("log", boxState, NOW).message, /✕ cat ~\/\.npmrc · 2m ago/);
   assert.match(tui.commandText("keys", boxState, NOW).message, /ANTHROPIC_API_KEY {2}Anthropic/);
   assert.match(tui.commandText("keys", boxState, NOW).message, /stand-ins only/);

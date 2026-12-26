@@ -77,6 +77,27 @@ extension MCPRun {
         case .failure(let error): return .failure(CommandFailure(error.message))
         case .success(let loaded): secrets = loaded
         }
+        let tokens: MCPOAuthTokens
+        switch signIn(
+            to: name, clientID: clientID, scope: scope, configuration: configuration, secrets: secrets, resolver: resolver, flow: flow)
+        {
+        case .failure(let failure): return .failure(failure)
+        case .success(let issued): tokens = issued
+        }
+        if let failure = keep(tokens, for: name, environment: environment) { return .failure(failure) }
+        audit("OAuth connected", ["resource": tokens.resource, "scope": tokens.scope ?? "", "client": tokens.clientID])
+        var lines = ["connected \(name); tokens stored in \(oauthStoreLabel(name, environment))"]
+        if let granted = tokens.scope { lines.append("scope: \(granted)") }
+        lines.append("`rv mcp serve` sends the token and refreshes it; `rv mcp connect \(name) --forget` deletes it")
+        return .success(lines.joined(separator: "\n") + "\n")
+    }
+
+    /// The browser sign-in on its own: nothing is stored, so `rv mcp add`
+    /// can sign in before the one confirmation that adds the server.
+    static func signIn(
+        to name: String, clientID: String? = nil, scope: String? = nil, configuration: MCPConfiguration,
+        secrets: SecretsConfiguration, resolver: SecretResolver, flow: MCPOAuthFlow
+    ) -> Result<MCPOAuthTokens, CommandFailure> {
         let launch: MCPRemoteLaunch
         switch MCPLaunchPlanner.plan(
             servers: [name], configuration: configuration, secrets: secrets, resolver: resolver, baseEnvironment: [:])
@@ -86,23 +107,22 @@ extension MCPRun {
             guard let found = planned.first?.1.remote else { return .failure(CommandFailure("\(name) is not a remote server")) }
             launch = found
         }
-        let tokens: MCPOAuthTokens
-        switch flow.connect(server: name, launch: launch, clientID: clientID, scope: scope) {
-        case .failure(let error): return .failure(CommandFailure("\(name): \(error.message)"))
-        case .success(let issued): tokens = issued
-        }
+        return flow.connect(server: name, launch: launch, clientID: clientID, scope: scope)
+            .mapError { error in
+                var failure = CommandFailure("\(name): \(error.message)")
+                failure.signIn = MCPSignInText.stop(name, error)
+                return failure
+            }
+    }
+
+    /// Stores a sign-in, under the lock a running serve refreshes with.
+    static func keep(_ tokens: MCPOAuthTokens, for name: String, environment: MCPEnvironment) -> CommandFailure? {
         let saved = Mutex(false)
         _ = environment.oauthTokens.withExclusiveLock(name) {
             saved.withLock { $0 = environment.oauthTokens.save(name, tokens) }
         }
-        guard saved.withLock({ $0 }) else {
-            return .failure(CommandFailure("could not store the OAuth tokens for \(name) (\(oauthStoreLabel(name, environment)))"))
-        }
-        audit("OAuth connected", ["resource": tokens.resource, "scope": tokens.scope ?? "", "client": tokens.clientID])
-        var lines = ["connected \(name); tokens stored in \(oauthStoreLabel(name, environment))"]
-        if let granted = tokens.scope { lines.append("scope: \(granted)") }
-        lines.append("`rv mcp serve` sends the token and refreshes it; `rv mcp connect \(name) --forget` deletes it")
-        return .success(lines.joined(separator: "\n") + "\n")
+        return saved.withLock { $0 }
+            ? nil : CommandFailure("could not store the OAuth tokens for \(name) (\(oauthStoreLabel(name, environment)))")
     }
 
     static func oauthStoreLabel(_ server: String, _ environment: MCPEnvironment) -> String {
@@ -175,7 +195,8 @@ extension MCPRun {
         sandbox: @escaping (MCPServerDefinition, MCPUpstreamLaunch, MCPCageReach) -> Result<MCPUpstreamLaunch, MCPLaunchError> = { _, launch, _ in
             .success(launch)
         },
-        placeholders: MCPPlaceholderLeasing = .unavailable
+        placeholders: MCPPlaceholderLeasing = .unavailable,
+        leavingOut: ((String, MCPServeRefusal) -> Void)? = nil
     ) -> Result<MCPServePlan, MCPServeRefusal> {
         func refusal(_ cause: MCPServeRefusal.Cause, _ log: String) -> MCPServeRefusal {
             MCPServeRefusal(servers: names, cause: cause, log: log)
@@ -204,12 +225,14 @@ extension MCPRun {
             }
             verified = bound.configuration
         }
-        switch MCPLaunchPlanner.plan(
-            servers: names, configuration: verified, secrets: secrets, resolver: resolver,
-            baseEnvironment: environment.processEnvironment, oauthTokens: environment.oauthTokens.load, sandbox: sandbox,
-            placeholders: placeholders)
-        {
-        case .failure(let error):
+        func planned(_ servers: [String]) -> Result<[(MCPGatewayCore.Upstream, MCPUpstreamConnection)], MCPServeRefusal> {
+            MCPLaunchPlanner.plan(
+                servers: servers, configuration: verified, secrets: secrets, resolver: resolver,
+                baseEnvironment: environment.processEnvironment, oauthTokens: environment.oauthTokens.load, sandbox: sandbox,
+                placeholders: placeholders
+            ).mapError(refused)
+        }
+        func refused(_ error: MCPLaunchError) -> MCPServeRefusal {
             if case .secretUnavailable(let server, let secret, _) = error {
                 // Only the names: the reason may carry resolver detail.
                 auditOrLog(
@@ -219,24 +242,43 @@ extension MCPRun {
                         detail: ["server": server, "secret": secret]),
                     configDirectory: environment.configDirectory)
             }
-            return .failure(refusal(MCPServeRefusal.cause(of: error), error.message))
-        case .success(let planned): return .success(MCPServePlan(configuration: verified, launches: planned))
+            return refusal(MCPServeRefusal.cause(of: error), error.message)
         }
+        guard let leavingOut else {
+            return planned(names).map { MCPServePlan(configuration: verified, launches: $0) }
+        }
+        // rv's one entry serves every server: one that cannot start (a key
+        // it needs is missing) is left out, and the others still run.
+        var launches: [(MCPGatewayCore.Upstream, MCPUpstreamConnection)] = []
+        var first: MCPServeRefusal?
+        for name in names {
+            switch planned([name]) {
+            case .success(let one): launches += one
+            case .failure(let refusal):
+                first = first ?? refusal
+                leavingOut(name, refusal)
+            }
+        }
+        if launches.isEmpty, let first { return .failure(first) }
+        return .success(MCPServePlan(configuration: verified, launches: launches))
     }
 
     /// How serve starts a server again after it went away: planned alone,
     /// as at serve start, from the configuration `plan` was made from (the
-    /// one serve verified and started with; mcp.json is not read again).
+    /// one serve verified and started with; mcp.json is not read again), or
+    /// from `latest`, a newer one it verified the same way since.
     /// Its secrets are resolved again, a placeholder server gets a new
     /// lease, and a caged one a new cage and proxy (the old proxy is
     /// stopped), as a first launch gets them.
     static func relaunch(
         plan: MCPServePlan, environment: MCPEnvironment, secrets: SecretsConfiguration,
         resolver: SecretResolver, placeholders: MCPPlaceholderLeasing,
+        latest: (@Sendable () -> MCPServeNews.Current)? = nil,
         sandbox: @escaping @Sendable () -> (MCPServerDefinition, MCPUpstreamLaunch, MCPCageReach) -> Result<MCPUpstreamLaunch, MCPLaunchError>
     ) -> MCPGatewayRuntime.Relaunch {
-        let configuration = plan.configuration
+        let served = MCPServeNews.Current(configuration: plan.configuration, secrets: secrets)
         return { server in
+            let (configuration, secrets) = { ($0.configuration, $0.secrets) }(latest?() ?? served)
             switch MCPLaunchPlanner.plan(
                 servers: [server], configuration: configuration, secrets: secrets, resolver: resolver,
                 baseEnvironment: environment.processEnvironment, oauthTokens: environment.oauthTokens.load,

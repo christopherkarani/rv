@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// Words that introduce a command without being one: control-flow keywords
 /// (`then rm -r ~`, `! rm -r ~`) and prefix builtins that run their operand

@@ -1,8 +1,9 @@
 import RVDomain
 
-/// rv 0.4.0 has one posture (launch defaults, item 2). `rv watch <agent>`,
-/// bare `rv watch` and bare `rv guard` still parse, so old scripts run,
-/// but no help page lists them: each prints one line and changes nothing.
+/// Machine-wide watch mode is gone (launch defaults, item 2). Watching one
+/// agent came back as `rv hooks <agent> watch` (Chris, 2026-12-21), so
+/// `rv watch <agent>` runs its alias again. Bare `rv watch` and bare
+/// `rv guard` print one line and change nothing.
 /// `rv guard <agent>` keeps its alias (`rv host mode <agent> block`): it
 /// only ever tightens, and wires an agent set off. `rv guard --help` still
 /// shows `rv host`'s page.
@@ -13,16 +14,19 @@ import RVDomain
 public enum WatchModeGone {
     /// `rv watch …`: no watch mode to set.
     public static let watchLine =
-        "Watch mode is gone, so nothing changed.\n> Loosen rv for a while: rv pause 10m, 30m or 1h\n"
+        "Nothing changed: name the agent to watch.\n> For a while: rv hooks codex watch 30m\n"
     /// Bare `rv guard`: every agent rv wired is guarded.
     public static let guardLine =
-        "Every agent rv wired is already guarded.\n> See them: rv host\n"
+        "Every agent rv wired is already guarded.\n> See them: rv hooks\n"
 
     /// The line and exit code for the words typed after `rv`, or nil when
     /// they are not a retired spelling.
     public static func answer(_ typed: [String]) -> (text: String, code: Int32)? {
         guard let first = typed.first else { return nil }
-        if first == CommandVocabulary.Alias.watch.rawValue { return (watchLine, 0) }
+        if first == CommandVocabulary.Alias.watch.rawValue,
+           typed.dropFirst().allSatisfy({ $0.hasPrefix("-") && $0 != "-h" && $0 != "--help" }) {
+            return (watchLine, 0)
+        }
         if first == CommandVocabulary.Alias.guard.rawValue,
            typed.dropFirst().allSatisfy({ $0.hasPrefix("-") && $0 != "-h" && $0 != "--help" }) {
             return (guardLine, 0)

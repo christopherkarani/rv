@@ -3,8 +3,8 @@ import RVDomain
 
 /// The words `rv protect` shows for a pack (mockup
 /// https://claude.ai/artifact/SWuCunYJVTBKNGmwj42E8V, approved 18 Dec
-/// 2026): a name a person says (`Files`, `AWS`, `GitHub`), the kind it is
-/// listed under in `rv protect --all`, a short grey line of what it stops,
+/// 2026, and N6jDhJVBEWzJvKYcPjGEQx, 22 Dec): a name a person says (`Files`, `AWS`, `GitHub`), the kind it is
+/// listed under in `rv packs`, a short grey line of what it stops,
 /// and the commands that show the tool is on this Mac. Data only; a pack
 /// missing here falls back to its own display name and description.
 public enum PackDisplay {
@@ -14,6 +14,7 @@ public enum PackDisplay {
         "core.git": "Git",
         "system.disk": "Disks",
         "cloud.aws": "AWS",
+        "remote.ssh": "SSH",
         "cloud.gcp": "Google Cloud",
         "cloud.azure": "Azure",
         "platform.github": "GitHub",
@@ -26,6 +27,7 @@ public enum PackDisplay {
         "storage.gcs": "Cloud Storage",
         "storage.azure_blob": "Azure Blob",
         "containers.compose": "Compose",
+        "kubernetes.kubectl": "Kubernetes",
         "secrets.onepassword": "1Password",
         "secrets.doppler": "Doppler",
         "secrets.vault": "Vault",
@@ -46,7 +48,7 @@ public enum PackDisplay {
         "package_managers": "npm, pip and more",
     ]
 
-    /// `rv protect --all`'s groups, in the order shown. A category not
+    /// `rv packs`'s groups, in the order shown. A category not
     /// listed goes last under its own name.
     public static let kinds: [(name: String, categories: [String])] = [
         ("Your Mac", ["core", "system", "strict_git"]),
@@ -71,11 +73,11 @@ public enum PackDisplay {
     /// commands, short. Packs not listed use their description's
     /// "like …" part.
     public static let stops: [String: String] = [
-        "core.filesystem": "rm -rf, find -delete, unlink, truncate",
-        "core.git": "reset --hard, push --force, clean -f",
-        "system.disk": "dd, mkfs, diskutil erase, wipefs",
+        "core.filesystem": "rm -rf outside a project",
+        "core.git": "reset --hard, push --force",
+        "system.disk": "erase, format, dd",
         "strict_git": "rebase, amend, any force push",
-        "database.redis": "FLUSHALL, FLUSHDB, DEBUG, SHUTDOWN",
+        "database.redis": "FLUSHALL, FLUSHDB",
         "database.postgresql": "DROP DATABASE, DROP TABLE, TRUNCATE",
         "database.mysql": "DROP DATABASE, DROP TABLE, TRUNCATE",
         "database.mongodb": "dropDatabase, drop, deleteMany",
@@ -83,11 +85,11 @@ public enum PackDisplay {
         "database.supabase": "db reset, projects delete",
         "infrastructure.terraform": "destroy, apply -auto-approve, state rm",
         "infrastructure.pulumi": "destroy, up --yes, stack rm",
-        "kubernetes.kubectl": "delete namespace, delete --all, drain",
+        "kubernetes.kubectl": "delete namespace, delete --all",
         "kubernetes.helm": "uninstall, rollback",
-        "containers.docker": "system prune, volume rm, rm -f",
+        "containers.docker": "volume rm, system prune",
         "containers.compose": "down -v, rm -f",
-        "platform.github": "repo delete, release delete, secret delete",
+        "platform.github": "repo delete, release delete",
         "platform.gitlab": "project delete, branch delete",
         "cloud.aws": "terminate-instances, s3 rb, delete-stack",
         "cloud.gcp": "instances delete, projects delete",
@@ -143,7 +145,11 @@ public enum PackDisplay {
         "infrastructure.terraform": "covers OpenTofu (tofu) too",
         "database.redis": "covers Valkey too",
         "database.mysql": "covers MariaDB too",
-        "containers.docker": "covers docker compose's commands through Compose",
+        "containers.docker": "covers docker compose too",
+        "kubernetes.kubectl": "covers kubectl, Helm and Kustomize",
+        "cloud.aws": "covers S3, Route53, CloudFront, load balancers, queues, SES, secrets and API Gateway",
+        "cloud.gcp": "covers Cloud Storage, BigQuery and Apigee too",
+        "dns.cloudflare": "covers DNS and Workers",
     ]
 
     /// The name shown for `id`, else `fallback` (the pack's own name).
@@ -151,7 +157,7 @@ public enum PackDisplay {
         names[id.rawValue] ?? fallback
     }
 
-    /// The kind `category` is listed under in `rv protect --all`.
+    /// The kind `category` is listed under in `rv packs`.
     public static func kind(of category: String) -> String? {
         kinds.first { $0.categories.contains(category) }?.name
     }

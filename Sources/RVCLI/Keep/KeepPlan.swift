@@ -153,6 +153,12 @@ enum KeepScreen {
         "✕ rv can't read the clipboard: \(why) · nothing kept\n> Read it from a file: rv keys add < key.txt\n"
     }
 
+    /// An agent asked for a key only its person can add, and they were told.
+    static func asked(_ title: String) -> String {
+        "▲ Only your user can add a key. rv has asked them for \(title).\n"
+            + "  Carry on; once it's added, your next `rv run <command>` has it.\n"
+    }
+
     static func gate(_ gate: KeysGate) -> String? {
         switch gate {
         case .open, .automation: nil

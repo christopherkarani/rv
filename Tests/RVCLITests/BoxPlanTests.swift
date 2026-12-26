@@ -609,11 +609,11 @@ struct BoxPlanTests {
         #expect(BoxPlan.hostRefusal(trustText).text
             == "✕ Boxes can't open on this Mac: the box helper's trust pin doesn't match this rv.\n  > see the fix (it needs an administrator): rv doctor\n")
         #expect(BoxPlan.hostRefusal(WorkspaceCommandRun.hostNotReachableText).text
-            == "✕ The box helper started but rv can't reach it.\n  > check on it: rv workspace status\n")
+            == "✕ The box helper started but rv can't reach it.\n  > check on it: rv box list\n")
         #expect(BoxPlan.hostRefusal(timedOutText).text
-            == "✕ The box is taking longer than usual to start.\n  > check on it: rv workspace status\n")
+            == "✕ The box is taking longer than usual to start.\n  > check on it: rv box list\n")
         #expect(BoxPlan.hostRefusal(startingText).text
-            == "◐ The box is still starting in the background.\n  > run rv box again once it is ready: rv workspace status\n")
+            == "◐ The box is still starting in the background.\n  > run rv box again once it is ready: rv box list\n")
         #expect(BoxPlan.hostRefusal("runtime resource profile 'main' is unavailable for this project").text
             == "✕ The settings rv keeps for this folder's box are out of date.\n  > run rv box again; if it repeats: rv doctor\n")
     }
@@ -628,74 +628,8 @@ struct BoxPlanTests {
     }
 }
 
-@Suite("rv box list")
+@Suite("rv box list as data")
 struct BoxListTests {
-    static let utc = TimeZone(identifier: "UTC")!
-
-    @Test("no boxes points at rv box")
-    func empty() {
-        #expect(BoxListRender.text([], home: "/Users/chris", timeZone: Self.utc)
-            == "rv box list · no boxes\n\n> Nothing here yet. Start one: rv box claude\n")
-        #expect(BoxListRender.text([], home: nil, platformNote: "boxes run on macOS only today", timeZone: Self.utc)
-            == "rv box list · no boxes · boxes run on macOS only today\n")
-    }
-
-    @Test("working boxes first, then the ones that didn't end, then rv doctor's; one way to close")
-    func rows() {
-        let app = UUID(), site = UUID(), stuck = UUID()
-        let boxes = [
-            BoxListing(project: "/Users/chris/code/site", workspace: site, state: .unfinished,
-                       lastActive: Date(timeIntervalSince1970: 1_763_510_400), walls: ["cage"]),
-            BoxListing(project: "/Users/chris/code/app", workspace: app, state: .open,
-                       lastActive: Date(timeIntervalSince1970: 1_763_769_600), walls: ["cage", "vm"],
-                       memoryInUseMiB: 1024),
-            BoxListing(project: "/tmp/try", workspace: stuck, state: .blocked,
-                       lastActive: Date(timeIntervalSince1970: 1_763_337_600)),
-        ]
-        #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: Self.utc) == """
-            rv box list · 3 boxes · 1 running · 1 didn't end · 1.0 GB in use
-
-                ~/code/app    an agent rv can't name   1.0 GB
-              ◐ ~/code/site   didn't end · Nov 19 · work waiting
-              ✕ /tmp/try      blocked · Nov 17 · rv doctor
-
-            > Close boxes: rv box close · one: rv box close ~/code/site · all: rv box close --all
-
-            """)
-    }
-
-    @Test("an open box nothing runs in, a stuck start, and test boxes folded into one line (Chris, 19 Dec)")
-    func leftovers() {
-        let now = Date(timeIntervalSince1970: 1_766_145_600)
-        let boxes = [
-            BoxListing(project: "/Users/chris/rv_test", workspace: UUID(), state: .open,
-                       lastActive: now.addingTimeInterval(-60), walls: ["vm"],
-                       running: [.init(agent: "claude", place: "ttys004", seconds: 41 * 60)], runningNow: 1,
-                       memoryInUseMiB: 1024),
-            BoxListing(project: "/Users/chris/qa-pi-4", workspace: UUID(), state: .open,
-                       lastActive: now.addingTimeInterval(-3_600), walls: ["vm"],
-                       agents: [.init(agent: "pi", ordinal: 0, branch: nil, detached: false)], runningNow: 0,
-                       memoryInUseMiB: 1229),
-            BoxListing(project: "/Users/chris/qa-pi-3", workspace: UUID(), state: .unfinished,
-                       lastActive: now.addingTimeInterval(-7_200), walls: ["vm"]),
-            BoxListing(project: "/private/tmp/rv-containment-0F2D/repo/ws", workspace: UUID(), state: .starting,
-                       lastActive: now.addingTimeInterval(-9_000)),
-        ]
-        #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: Self.utc, now: now) == """
-            rv box list · 3 boxes · 1 running · 2 didn't end · 1 VM on · 2.2 GB in use
-
-                ~/rv_test   claude · ttys004 · 41 min   1.0 GB
-              ◐ ~/qa-pi-4   pi · its window closed · Dec 19   1.2 GB
-              ◐ ~/qa-pi-3   didn't end · Dec 19 · work waiting
-              + 1 test box in a temp folder
-
-            > Close boxes: rv box close · one: rv box close ~/qa-pi-4 · all: rv box close --all
-
-            """)
-        #expect(BoxListRender.kind(boxes[3], now: now) == .stuck)
-        #expect(BoxListRender.kind(boxes[3], now: boxes[3].lastActive.addingTimeInterval(5)) == .starting)
-    }
-
     @Test("walls come from the runtimes started in that workspace")
     func walls() {
         let mine = UUID(), other = UUID()
@@ -779,8 +713,8 @@ struct BoxInkTests {
     @Test("rv's ◆ and the ✓ lines")
     func headerAndList() {
         let ink = Ink(Self.color)
-        #expect(BoxInk.paint(BoxListRender.text([], home: nil, ink: ink), palette: Self.color)
-            == ink.header("box list", right: "no boxes") + "\n\n" + ink.hint("Nothing here yet. Start one:", command: "rv box claude") + "\n")
+        #expect(BoxListView(rows: [], columns: 80, ink: ink).text()
+            .hasPrefix(ink.header("box list", right: "nothing running", width: 78) + "\n\n  " + ink.detail(BoxListView.none) + "\n"))
         #expect(BoxInk.paint("  ◆ rv box\n", palette: Self.color) == "  " + Self.color.fact + "◆" + Self.color.reset + " rv box\n")
         #expect(BoxInk.paint("  ✓ sealed    writes stay in the box\n", palette: Self.color)
             == "  " + Self.color.allow + "✓" + Self.color.reset + " sealed    writes stay in the box\n")

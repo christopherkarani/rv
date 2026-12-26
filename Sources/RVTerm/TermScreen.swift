@@ -84,7 +84,10 @@ public enum TermScreen {
     /// rv's health and the clock. The host name is gone: it said nothing.
     static func topBar(_ canvas: inout TermCanvas, _ state: TermState, calendar: Calendar, crumb: String? = nil) {
         let width = canvas.width
-        var x = canvas.put(1, 0, "◆ rv", .fg, bold: true) + 5
+        // The ◆ in the colour of the state named at the right.
+        let paused = state.pausedUntil.map { $0 > state.now } ?? false
+        canvas.put(1, 0, "◆", paused || state.mode == .watching ? .watch : .ok, bold: true)
+        var x = canvas.put(3, 0, "rv", .fg, bold: true) + 5
         var under: [(Int, Int)] = []
         for view in TermView.allCases {
             let on = crumb == nil && state.navigation.current == view
@@ -268,8 +271,8 @@ public enum TermScreen {
         let mark: TermSpan = row.trouble ? TermSpan("✕", .stop)
             : boxMark(row) ?? (row.copied ? TermSpan("↶", .back, bold: true) : glyph(row.event, ranMark: "✓"))
         let who = row.agent + (row.run.map { numbers[$0].map { " · \($0)" } ?? "" } ?? "")
-        let place = row.run == nil ? row.cwd.map { (TermRunScreen.home($0) as NSString).lastPathComponent } ?? ""
-            : row.cwd.map { (TermRunScreen.home($0) as NSString).lastPathComponent } ?? "box"
+        let place = row.run == nil ? row.cwd.map { PathText.lastComponent(TermRunScreen.home($0)) } ?? ""
+            : row.cwd.map { PathText.lastComponent(TermRunScreen.home($0)) } ?? "box"
         let why: (String, TermInk)? = if row.trouble {
             ("failed, not stopped", .mute)
         } else if row.failed {

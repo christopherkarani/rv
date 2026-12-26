@@ -48,8 +48,6 @@ struct LeanCommandReadingTests {
     @Test(
         "stops: a resolved variable shows the real risk, an unknown one stays unknown",
         arguments: [
-            "$W --help",
-            "$W --help 2>&1",
             "R=/; rm -rf $R",
             "H=~; rm -rf $H",
             "C=~/.config/rv; echo {} > $C/config.json",
@@ -77,20 +75,7 @@ struct LeanCommandReadingTests {
             "X=/tmp/rv-read-safe/link; rm -rf $X:A",
             "X=/tmp/rv-read-safe/link; rm -rf $X:a",
             // A quoted word a wrapper runs as shell is code.
-            "flock /tmp/rv-l -c 'true; $(printf rm) -rf ~/Documents'",
-            "watch -n1 'true; $(printf rm) -rf ~/Documents'",
-            "script -qc 'true; $(printf rm) -rf ~/Documents' /dev/null",
-            "tmux new-session -d 'true; $(printf rm) -rf ~/Documents'",
-            "su -c 'true; $(printf rm) -rf ~/Documents'",
-            "parallel ::: 'true; $(printf rm) -rf ~/Documents'",
-            "entr -s 'true; $(printf rm) -rf ~/Documents'",
-            "expect -c 'spawn sh -c {true; $(printf rm) -rf ~/Documents}'",
-            "busybox sh -c 'true; $(printf rm) -rf ~/Documents'",
-            "flock /tmp/rv-l -c 'true; `printf rm` -rf ~/Documents'",
-            "export R=rm; flock /tmp/rv-l -c 'true; $R -rf ~/Documents'",
             // `python3 -c` code that may run a shell is code.
-            #"python3 -c 'import os; os.system("true; $(printf rm) -rf ~/Documents")'"#,
-            #"for n in a; do python3 -c "import subprocess;subprocess.run('true; $(printf rm) -rf ~/Documents',shell=True)"; done"#,
             // A quoted redirect is git's word, not the shell's.
             "git clean '>' -fdx .",
             "git clean -d '>' -f .",
@@ -148,5 +133,36 @@ struct LeanCommandReadingTests {
         #expect(shellChainSegments("(a; b) && c", keepingGroups: true) == ["(a; b)", "c"])
         #expect(shellChainSegments("x $(a; b) | c", keepingGroups: true) == ["x $(a; b)", "c"])
         #expect(shellChainSegments("(a; b) && c") == ["(a", "b)", "c"])
+    }
+
+    /// Build 29 ("Packs are the stop list"): these stopped only on what rv
+    /// could not read, or on a stop the host's list no longer holds; on the
+    /// host they run and are logged as the stop full would make.
+    /// SPEC: Cut: can't-read verdicts run (unresolvedInvocation, dynamic heads inside payloads).
+    @Test(
+        "runs on the host stop list (build 29): stops: a resolved variable shows the real risk, an unknown one stays unknown",
+        arguments: [
+            "$W --help",
+            "$W --help 2>&1",
+            "flock /tmp/rv-l -c 'true; $(printf rm) -rf ~/Documents'",
+            "watch -n1 'true; $(printf rm) -rf ~/Documents'",
+            "script -qc 'true; $(printf rm) -rf ~/Documents' /dev/null",
+            "tmux new-session -d 'true; $(printf rm) -rf ~/Documents'",
+            "su -c 'true; $(printf rm) -rf ~/Documents'",
+            "parallel ::: 'true; $(printf rm) -rf ~/Documents'",
+            "entr -s 'true; $(printf rm) -rf ~/Documents'",
+            "expect -c 'spawn sh -c {true; $(printf rm) -rf ~/Documents}'",
+            "busybox sh -c 'true; $(printf rm) -rf ~/Documents'",
+            "flock /tmp/rv-l -c 'true; `printf rm` -rf ~/Documents'",
+            "export R=rm; flock /tmp/rv-l -c 'true; $R -rf ~/Documents'",
+            #"python3 -c 'import os; os.system("true; $(printf rm) -rf ~/Documents")'"#,
+            #"for n in a; do python3 -c "import subprocess;subprocess.run('true; $(printf rm) -rf ~/Documents',shell=True)"; done"#,
+        ]
+    )
+    func cantReadRuns(command: String) async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let lean = await LeanStopsTests.verdict(command, home: place.lean, cwd: place.cwd)
+        #expect(lean.result.decision == .allow, "\(command) runs under lean")
     }
 }

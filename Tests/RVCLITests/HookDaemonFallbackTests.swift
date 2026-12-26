@@ -5,6 +5,7 @@ import RVHooks
 import RVIPC
 import RVService
 import RVXPC
+import Synchronization
 @testable import RVCLI
 
 /// Swift twin of `Sources/rv-c/tests/hook_fallback_test.c`: a daemon miss
@@ -24,18 +25,58 @@ struct HookDaemonFallbackTests {
         try #require(JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any])
     }
 
-    @Test func whenDownParsesExactValuesAndDefaultsToStop() {
-        // Unset is a stop: a down daemon never hands the call to the
-        // requester's own prompt.
-        #expect(HookWhenDown(environmentValue: nil) == .stop)
-        #expect(HookWhenDown(environmentValue: "") == .stop)
+    @Test func whenDownParsesExactValuesAndDefaultsToAllow() {
+        // Unset is the default allow (SPEC build 29: rvd down or hung runs,
+        // noted). Only the exact stricter values opt in.
+        #expect(HookWhenDown(environmentValue: nil) == .allow)
+        #expect(HookWhenDown(environmentValue: "") == .allow)
         #expect(HookWhenDown(environmentValue: "ask") == .ask)
         #expect(HookWhenDown(environmentValue: "deny") == .deny)
-        // No bypass value: "allow" can come from agent-writable host config.
-        #expect(HookWhenDown(environmentValue: "allow") == .stop)
-        #expect(HookWhenDown(environmentValue: "ALLOW") == .stop)
-        #expect(HookWhenDown(environmentValue: "ASK") == .stop)
-        #expect(HookWhenDown(environmentValue: "1") == .stop)
+        // Anything else is the default, already the loosest rendering.
+        #expect(HookWhenDown(environmentValue: "allow") == .allow)
+        #expect(HookWhenDown(environmentValue: "ALLOW") == .allow)
+        #expect(HookWhenDown(environmentValue: "ASK") == .allow)
+        #expect(HookWhenDown(environmentValue: "DENY") == .allow)
+        #expect(HookWhenDown(environmentValue: "1") == .allow)
+    }
+
+    /// The default: rvd not running (unreachable, stopped) runs on the
+    /// host's allow wire with the down notice; a running rvd that did not
+    /// answer (timeout, connection) stops, as do input, identity and
+    /// protocol failures (review of build 29: a padded command made rvd
+    /// late on purpose).
+    @Test(arguments: HookHost.allCases)
+    func defaultAllowRunsDownClassesOnly(host: HookHost) {
+        let codecAllow = productionHostCodec(host).encodeAllow()
+        let runs = HookWire(
+            stdout: codecAllow.stdout, exitCode: codecAllow.exitCode,
+            stderr: HookDaemonFallback.downAllowMessage + "\n")
+        for failure in [HookDaemonFailure.unreachable, .stopped] {
+            #expect(HookDaemonFallback.wire(host: host, failure: failure, mode: .allow, owner: .unknown) == runs)
+            #expect(HookDaemonFallback.notesMiss(host: host, failure: failure, mode: .allow, ownerObserves: false))
+        }
+        for failure in [HookDaemonFailure.timeout, .connection] {
+            let message = HookDaemonFallback.message(for: failure, owner: .unknown)
+            #expect(HookDaemonFallback.wire(host: host, failure: failure, mode: .allow, owner: .unknown)
+                == productionHostCodec(host).encodeDeny(reason: message, rule: nil))
+            #expect(HookDaemonFallback.notesMiss(host: host, failure: failure, mode: .allow, ownerObserves: false))
+        }
+        for failure in [HookDaemonFailure.untrusted, .protocol] {
+            let message = HookDaemonFallback.message(for: failure, owner: .unknown)
+            #expect(HookDaemonFallback.wire(host: host, failure: failure, mode: .allow, owner: .unknown)
+                == productionHostCodec(host).encodeDeny(reason: message, rule: nil))
+        }
+    }
+
+    @Test func downAllowMessageMatchesTheCClient() throws {
+        let cSource = try String(
+            contentsOf: URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Sources/rv-c/hook_fallback.c"),
+            encoding: .utf8
+        )
+        #expect(cSource.contains("kDownAllowMessage[] =\n    \"\(HookDaemonFallback.downAllowMessage)\";"))
+        #expect(HookDaemonFallback.downAllowMessage.contains("rv doctor"))
     }
 
     @Test func messagesAreDistinctActionableAndMatchTheCClient() throws {
@@ -52,7 +93,7 @@ struct HookDaemonFallbackTests {
         #expect(cSource.contains("kDoctor[] = \"\(CommandVocabulary.Command.doctor.invocation)\""))
         #expect(cSource.contains("kRestart[] = \"rv service restart\""))
         // The C client formats the same shape the Swift notice prints.
-        #expect(cSource.contains(#""\xE2\x9C\x95 Stopped \xC2\xB7 %s\nDon't retry it yet. Ask %s to run  %s.""#))
+        #expect(cSource.contains(#""\xE2\x9C\x95 rv stopped this \xC2\xB7 %s\nDon't retry it yet. Ask %s to run  %s.""#))
         for failure in HookDaemonFailure.allCases {
             let rule = HookDaemonFallback.rule(for: failure)
             let why = HookDaemonFallback.why(for: failure)
@@ -64,7 +105,7 @@ struct HookDaemonFallbackTests {
             let step = HookDaemonFallback.again(for: failure).map {
                 "\($0) If it stops again, ask your user to run  \(fixCommand)."
             } ?? "Don't retry it yet. Ask your user to run  \(fixCommand)."
-            #expect(message == "✕ Stopped · \(why)\n\(step)")
+            #expect(message == "✕ rv stopped this · \(why)\n\(step)")
             // The rule id rides in JSON only, never the text.
             #expect(message.contains(rule) == false)
             #expect(message.contains("allow-once") == false)
@@ -81,21 +122,22 @@ struct HookDaemonFallbackTests {
     @Test func slowOrDownStopSaysItIsTemporary() throws {
         let slow = HookDaemonFallback.message(for: .timeout, owner: .unknown)
         #expect(slow == """
-            ✕ Stopped · rv was too slow to answer, so nothing ran
+            ✕ rv stopped this · rv was too slow to answer, so nothing ran
             rv is restarting itself. Run the same command again in about 5 seconds. \
             If it stops again, ask your user to run  rv doctor.
             """)
         let down = HookDaemonFallback.message(for: .unreachable, owner: .unknown)
-        #expect(down.hasPrefix("✕ Stopped · rv wasn't running, so nothing ran\n"))
+        #expect(down.hasPrefix("✕ rv stopped this · rv wasn't running, so nothing ran\n"))
         #expect(down.contains("\n\(HookDaemonFallback.retryAgain) "))
         for failure in [HookDaemonFailure.untrusted, .protocol, .connection, .stopped] {
             #expect(HookDaemonFallback.again(for: failure) == nil, "\(failure)")
             #expect(HookDaemonFallback.message(for: failure, owner: .unknown).contains("again") == false)
         }
-        // Still a stop on every host, in every mode but the unreachable ask.
+        // A stop on every host, in every mode: a running rvd that did not
+        // answer in time is never "rvd down" (review of build 29).
         for host in HookHost.allCases {
             let codecDeny = productionHostCodec(host).encodeDeny(reason: slow, rule: nil)
-            for mode in [HookWhenDown.ask, .deny, .stop] {
+            for mode in [HookWhenDown.ask, .deny, .allow] {
                 #expect(HookDaemonFallback.wire(host: host, failure: .timeout, mode: mode, owner: .unknown) == codecDeny)
             }
         }
@@ -106,7 +148,7 @@ struct HookDaemonFallbackTests {
             encoding: .utf8
         )
         #expect(cSource.contains("kRetryAgain[] =\n    \"\(HookDaemonFallback.retryAgain)\";"))
-        #expect(cSource.contains(#""\xE2\x9C\x95 Stopped \xC2\xB7 %s\n%s If it stops again, ask %s to run  %s.""#))
+        #expect(cSource.contains(#""\xE2\x9C\x95 rv stopped this \xC2\xB7 %s\n%s If it stops again, ask %s to run  %s.""#))
     }
 
     @Test func askModeUsesNativeAskOnClaudeAndCursor() throws {
@@ -130,12 +172,23 @@ struct HookDaemonFallbackTests {
         #expect(pi.exitCode == 0)
         #expect(pi.stdout == "{\"decision\":\"ask\",\"reason\":\"\(Self.inJSON(Self.unreachable))\"}\n")
 
-        // A slow, dropped or stopped rvd may be mid-decision: even in ask
-        // mode it stops, never the requester's prompt.
-        for failure in [HookDaemonFailure.timeout, .connection, .stopped] {
+        // A slow or dropped rvd may be mid-decision: even in ask mode it
+        // stops, never the requester's prompt.
+        for failure in [HookDaemonFailure.timeout, .connection] {
             let stopped = HookDaemonFallback.wire(host: .claude, failure: failure, mode: .ask, owner: .unknown)
             #expect(stopped.stdout.contains(#""permissionDecision":"deny""#), "\(failure)")
         }
+        // A known-stopped rvd is not running, like an absent one: ask
+        // prompts (the default runs it, so ask is never looser).
+        let stoppedMessage = HookDaemonFallback.message(for: .stopped, owner: .unknown)
+        let stoppedClaude = HookDaemonFallback.wire(host: .claude, failure: .stopped, mode: .ask, owner: .unknown)
+        #expect(stoppedClaude.exitCode == 0)
+        #expect(stoppedClaude.stdout.contains(#""permissionDecision":"ask""#))
+        #expect(stoppedClaude.stdout.contains(Self.inJSON(stoppedMessage)))
+        let stoppedCursor = try Self.json(HookDaemonFallback.wire(host: .cursor, failure: .stopped, mode: .ask, owner: .unknown))
+        #expect(stoppedCursor["permission"] as? String == "ask")
+        #expect(HookDaemonFallback.wire(host: .codex, failure: .stopped, mode: .ask, owner: .unknown)
+            == productionHostCodec(.codex).encodeDeny(reason: stoppedMessage, rule: nil))
     }
 
     @Test(arguments: HookHost.allCases)
@@ -145,11 +198,19 @@ struct HookDaemonFallbackTests {
             let codecDeny = productionHostCodec(host).encodeDeny(reason: message, rule: nil)
 
             #expect(HookDaemonFallback.wire(host: host, failure: failure, mode: .deny, owner: .unknown) == codecDeny)
-            // Unset: a stop on every host and class.
-            #expect(HookDaemonFallback.wire(host: host, failure: failure, mode: .stop, owner: .unknown) == codecDeny)
+            // Unset: rvd not running runs; a slow or dropped rvd,
+            // impersonation and a garbled reply still stop.
+            let unset = HookDaemonFallback.wire(host: host, failure: failure, mode: .allow, owner: .unknown)
+            if failure != .unreachable, failure != .stopped {
+                #expect(unset == codecDeny)
+            } else {
+                #expect(unset.stdout == productionHostCodec(host).encodeAllow().stdout)
+                #expect(unset.exitCode == productionHostCodec(host).encodeAllow().exitCode)
+                #expect(unset.stderr == HookDaemonFallback.downAllowMessage + "\n")
+            }
 
             let ask = HookDaemonFallback.wire(host: host, failure: failure, mode: .ask, owner: .unknown)
-            if failure != .unreachable {
+            if failure != .unreachable, failure != .stopped {
                 // Impersonation, malformed replies and a live-but-failed
                 // daemon never soften.
                 #expect(ask == codecDeny)
@@ -170,7 +231,7 @@ struct HookDaemonFallbackTests {
         let stepAside = HookWire(
             stdout: allow.stdout, exitCode: allow.exitCode, stderr: HookObserveFallback.message + "\n")
         for failure in HookDaemonFailure.allCases {
-            for mode in [HookWhenDown.ask, .deny, .stop] {
+            for mode in [HookWhenDown.ask, .deny, .allow] {
                 let wire = HookDaemonFallback.wire(host: host, failure: failure, mode: mode, ownerObserves: true, owner: .unknown)
                 if failure == .unreachable {
                     #expect(wire == stepAside)
@@ -372,7 +433,7 @@ struct HookDaemonFallbackTests {
         )
         let client = try isolatedClient(transport: transport)
         let cases: [([String: String], HookWhenDown)] = [
-            ([:], .stop),
+            ([:], .allow),
             ([HookWhenDown.environmentKey: "deny"], .deny),
             ([HookWhenDown.environmentKey: "ask"], .ask),
         ]
@@ -385,6 +446,21 @@ struct HookDaemonFallbackTests {
                 "\(environment)")
             #expect(wire.stdout.contains("\"permissionDecision\":\"ask\"") == (mode == .ask), "\(environment)")
         }
+        // rv doctor's proof call keeps guarding with rvd down, as under
+        // `rv observe on`: it proves the hook stops.
+        let proofStdin = #"{"rv_proof":"\#(String(repeating: "0", count: 64))","tool_name":"Bash"}"#
+        let proof = await CLIProcess.$context.withValue(CLIProcess.Context(environment: [:])) {
+            await client.hookEvaluate(host: .claude, stdin: proofStdin)
+        }
+        #expect(proof == HookDaemonFallback.wire(host: .claude, failure: .unreachable, mode: .deny, owner: .unknown))
+        // No transport proves nothing about rvd: `.connection`, a stop
+        // under the default too.
+        let unset = try await CLIProcess.$context.withValue(CLIProcess.Context(environment: [:])) {
+            try await isolatedClient().hookEvaluate(host: .claude, stdin: "{}")
+        }
+        #expect(unset == HookDaemonFallback.wire(host: .claude, failure: .connection, mode: .allow, owner: .unknown))
+        #expect(unset == HookDaemonFallback.wire(host: .claude, failure: .connection, mode: .deny, owner: .unknown))
+        #expect(unset.stdout.contains("\"deny\""))
     }
 
     @Test func transportTimeoutIsClassifiedAndUsesTheHookBudget() async throws {
@@ -397,6 +473,45 @@ struct HookDaemonFallbackTests {
         #expect(wire == HookDaemonFallback.wire(host: .claude, failure: .timeout, mode: .ask, owner: .unknown))
         #expect(transport.lastSendTimeoutMs == ServiceClient.hookEvaluateTimeoutMs)
         #expect(transport.sendCount == 1, "a hook request is never resent")
+    }
+
+    /// Under the default a garbled reply is not "rvd down": it still denies.
+    @Test func undecodableReplyDeniesUnderTheDefaultAllow() async throws {
+        let transport = ScriptedTransport(
+            ack: HelloAckView(protocolName: ProtocolVersion.name, serviceSemver: "1.0.0", status: .ok),
+            sendReply: Data("{not json".utf8)
+        )
+        let client = try isolatedClient(transport: transport)
+        let wire = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .allow)
+        #expect(wire == HookDaemonFallback.wire(host: .claude, failure: .protocol, mode: .deny, owner: .unknown))
+        #expect(wire.stdout.contains("\"deny\""))
+    }
+
+    /// Under the default an absent rvd runs the call and a slow or dropped
+    /// one stops, whatever the owner's observe choice; each is noted with
+    /// its own class.
+    @Test func absentDaemonRunsAndSlowOneStopsUnderTheDefault() async throws {
+        for (error, failure) in [(ServiceTransportError.connectFailed, HookDaemonFailure.unreachable),
+                                 (.timeout, .timeout), (.interrupted, .connection)] {
+            let notes = Mutex<[HookMissNote]>([])
+            var client = try isolatedClient(transport: ScriptedTransport(
+                ack: HelloAckView(protocolName: ProtocolVersion.name, serviceSemver: "1.0.0", status: .ok),
+                sendError: error))
+            client.missNotes = { note in notes.withLock { $0.append(note) } }
+            let wire = await client.hookEvaluate(
+                host: .codex, stdin: "{}", whenDown: .allow, ownerObserves: { _ in true },
+                rvdStateAllowsObserve: {
+                    Issue.record("marker read under the default")
+                    return false
+                })
+            #expect(wire == HookDaemonFallback.wire(host: .codex, failure: failure, mode: .allow, owner: .unknown))
+            if failure == .unreachable {
+                #expect(wire.exitCode == 0 && wire.stdout.isEmpty)
+            } else {
+                #expect(wire.exitCode == 2, "\(failure): a running rvd that did not answer stops")
+            }
+            #expect(notes.withLock { $0 }.map(\.reason) == [HookDaemonFallback.rule(for: failure)])
+        }
     }
 
     @Test func serviceErrorReplyIsProtocol() async throws {

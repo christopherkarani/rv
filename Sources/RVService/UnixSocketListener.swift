@@ -335,9 +335,11 @@ public final class UnixSocketListener: Sendable {
             } else {
                 let gate = DarwinReplyGate()
                 let accepted = handshakeOK
-                // Detached so a caller blocked on this reply cannot pin the
-                // cooperative pool that has to run the actor.
-                Task.detached(priority: Self.servePriority) {
+                // On the request's own lane, off the cooperative pool: a
+                // caller blocked on this reply cannot pin the pool that has
+                // to run the actor, and a busy pool cannot hold the reply
+                // past the hook's deadline (`HookLane`).
+                Task(executorPreference: HookLane("rv.serve"), priority: Self.servePriority) {
                     // acceptOne already dropped every peer whose uid is not ours.
                     let incoming = await runtime.handleIncoming(
                         body, handshakeOK: accepted, sameUIDSocket: true, receivedAt: receivedAt)

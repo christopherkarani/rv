@@ -14,6 +14,9 @@ struct AnalyticsCounterState: Sendable, Equatable, Codable {
     var lastFlushDay: String
     var enabledPackIDs: [String]
     var hosts: [String: String]
+    /// Command counts drained from the CLI's file, waiting for the next
+    /// daily send. Optional so a counters file from before it still loads.
+    var commands: [String: Int]?
 
     static let empty = AnalyticsCounterState(
         allowCount: 0,
@@ -21,7 +24,8 @@ struct AnalyticsCounterState: Sendable, Equatable, Codable {
         indeterminateCount: 0,
         lastFlushDay: "",
         enabledPackIDs: [],
-        hosts: [:]
+        hosts: [:],
+        commands: nil
     )
 }
 
@@ -34,6 +38,7 @@ public actor AnalyticsCoordinator {
     private let platform: PlatformSnapshot
     private var state: AnalyticsCounterState
     private var installSent: Bool
+    private var firstStopSent: Bool
     private let persistDelay: Duration
     /// The deferred counters write, while it is scheduled and has not run.
     private var pendingPersist: Task<Void, Never>?
@@ -65,6 +70,7 @@ public actor AnalyticsCoordinator {
         self.platform = platform
         self.state = Self.loadState(paths: paths)
         self.installSent = FileManager.default.fileExists(atPath: paths.installSentFile.path)
+        self.firstStopSent = FileManager.default.fileExists(atPath: paths.firstStopSentFile.path)
         if state.hosts.isEmpty {
             state.hosts = Self.loadHosts(paths: paths)
         }
@@ -73,6 +79,14 @@ public actor AnalyticsCoordinator {
     /// Read again each time: turning reports off in `config.json` takes
     /// effect at once, without restarting rvd.
     public var isEnabled: Bool { preferences.isEnabled && AnalyticsPreferences.load(from: paths).isEnabled }
+
+    /// Whether a send may go now: rvd's start-up choice (environment and
+    /// config) and the config file as it is now, so `rv analytics off`
+    /// takes effect without restarting rvd. Read only where an event
+    /// would go out, never per decision.
+    private var sendsNow: Bool {
+        preferences.isEnabled && AnalyticsPreferences.load(from: paths).isEnabled
+    }
 
     public func recordDecision(_ kind: AnalyticsDecisionKind) {
         guard isEnabled else { return }
@@ -119,7 +133,7 @@ public actor AnalyticsCoordinator {
     }
 
     public func captureInstall(hosts: [String: String]) async {
-        guard isEnabled else { return }
+        guard sendsNow else { return }
         guard installSent == false else {
             noteHosts(hosts)
             return
@@ -137,11 +151,42 @@ public actor AnalyticsCoordinator {
         try? Data("1".utf8).write(to: paths.installSentFile, options: .atomic)
     }
 
+    /// Sends one product event (`AnalyticsEvent`). False when analytics is
+    /// off or the send did not land.
+    @discardableResult
+    public func capture(_ event: AnalyticsEvent) async -> Bool {
+        guard sendsNow else { return false }
+        let delivery = await sink.capture(makePayload(event: event.name, extra: event.properties))
+        return delivery == .accepted
+    }
+
+    /// Sends `first_stop` once per install: the first deny that was not a
+    /// proof. `rule` is a built-in rule id or `custom`. Marked sent only when
+    /// the send lands, so a failed send tries again on the next stop.
+    public func captureFirstStopIfNeeded(rule: String, now: Date = Date()) async {
+        guard firstStopSent == false, sendsNow else { return }
+        firstStopSent = true
+        let minutes = installedAt.map { Int(now.timeIntervalSince($0) / 60) }
+        let landed = await capture(.firstStop(rule: rule, minutesSinceInstall: minutes))
+        guard landed else {
+            firstStopSent = false
+            return
+        }
+        try? Data("1".utf8).write(to: paths.firstStopSentFile, options: .atomic)
+    }
+
+    /// When `install` was first sent (the marker's date): the start of
+    /// "since install" counts. Nil before setup sent it.
+    public var installedAt: Date? {
+        (try? FileManager.default.attributesOfItem(atPath: paths.installSentFile.path))?[.creationDate] as? Date
+            ?? (try? FileManager.default.attributesOfItem(atPath: paths.installSentFile.path))?[.modificationDate] as? Date
+    }
+
     /// `rv uninstall`'s one-key reason (bold pass B7): the digit only,
     /// nothing else of the person's. False when analytics is off or the
     /// send did not land, so the screen never claims it was sent.
     public func captureLeaveReason(_ digit: Int) async -> Bool {
-        guard isEnabled, (1...4).contains(digit) else { return false }
+        guard (1...4).contains(digit), sendsNow else { return false }
         let delivery = await sink.capture(
             makePayload(event: AnalyticsPayload.leaveEvent, extra: ["reason": .int(digit)]))
         return delivery == .accepted
@@ -156,6 +201,18 @@ public actor AnalyticsCoordinator {
         guard isEnabled else { return }
         let day = Self.dayString(now)
         guard state.lastFlushDay != day else { return }
+        guard sendsNow else {
+            // Turned off since rvd started: today's counts are dropped,
+            // never kept to go out later.
+            _ = AnalyticsCommandCounts.drain(paths: paths)
+            state.allowCount = 0
+            state.denyCount = 0
+            state.indeterminateCount = 0
+            state.commands = nil
+            state.lastFlushDay = day
+            persistState()
+            return
+        }
         let sent = state
         state.lastFlushDay = day
         persistState()
@@ -168,6 +225,15 @@ public actor AnalyticsCoordinator {
         for (host, status) in sent.hosts {
             extra["host_\(host)"] = .string(status)
         }
+        // What the CLI counted since the last send joins what is waiting.
+        let drained = AnalyticsCommandCounts.drain(paths: paths)
+        if drained.isEmpty == false {
+            state.commands = AnalyticsCommandCounts.merged(state.commands ?? [:], drained)
+            persistState()
+        }
+        for (key, value) in AnalyticsCommandCounts.properties(state.commands ?? [:]) {
+            extra[key] = value
+        }
         let delivery = await sink.capture(
             makePayload(event: AnalyticsPayload.dailyActiveEvent, extra: extra)
         )
@@ -175,6 +241,7 @@ public actor AnalyticsCoordinator {
         state.allowCount -= sent.allowCount
         state.denyCount -= sent.denyCount
         state.indeterminateCount -= sent.indeterminateCount
+        state.commands = nil
         persistState()
     }
 
@@ -314,14 +381,14 @@ public enum AnalyticsBootstrap {
         guard let paths = AnalyticsPaths.makeFromEnvironment(environment: environment) else {
             return nil
         }
-        let preferences = AnalyticsPreferences.load(from: paths)
+        let preferences = AnalyticsPreferences.load(from: paths, environment: environment)
         guard preferences.isEnabled else {
             return nil
         }
         let identity: AnalyticsIdentity
         if createsIdentity {
             do {
-                identity = try AnalyticsIdentity.loadOrCreate(in: paths)
+                identity = try AnalyticsIdentity.loadOrCreate(in: paths, environment: environment)
             } catch {
                 return nil
             }

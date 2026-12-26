@@ -68,14 +68,25 @@ struct Upgrade: AsyncParsableCommand {
             margin: steps.margin
         )
         let configDirectory = URL(fileURLWithPath: home.rawValue).appendingPathComponent(".config/rv", isDirectory: true)
+        var changed = 0
         let status = await Self.rehearse(
             steps: &steps, screen: screen,
             rows: RehearsalLive.rows(configDirectory: configDirectory, now: Date()),
             ask: RehearsalLive.ask(home: home, now: Date()),
             askWithoutExceptions: RehearsalLive.ask(home: home, now: Date(), exceptions: false),
-            isCore: RehearsalLive.isCore()
+            isCore: RehearsalLive.isCore(),
+            reported: { changed = $0.nowRuns.count + $0.nowStops.count }
         )
+        Self.tellInstaller(environment, rows: steps.rowsWritten, changed: changed)
         if status != 0 { throw ExitCode(status) }
+    }
+
+    /// install.sh folds the rehearsal's rows into rv's verdict
+    /// (`RV_INSTALL_ROWS_FILE`): "ROWS CHANGED". Best effort: without it
+    /// install.sh leaves the lines above rv's alone.
+    static func tellInstaller(_ environment: [String: String], rows: Int, changed: Int) {
+        guard let path = environment["RV_INSTALL_ROWS_FILE"], path.hasPrefix("/") else { return }
+        try? Data("\(rows) \(changed)\n".utf8).write(to: URL(fileURLWithPath: path))
     }
 
     /// install.sh's lead (`RV_INSTALL_LEAD`, spaces only), else two spaces.
@@ -229,7 +240,8 @@ struct Upgrade: AsyncParsableCommand {
         ask: Rehearsal.Ask,
         askWithoutExceptions: Rehearsal.Ask? = nil,
         isCore: (String) -> Bool,
-        now: Date = Date()
+        now: Date = Date(),
+        reported: (Rehearsal.Report) -> Void = { _ in }
     ) async -> Int32 {
         let counter = Locked<(done: Int64, total: Int64)?>(nil)
         steps.beginProgress(
@@ -248,6 +260,7 @@ struct Upgrade: AsyncParsableCommand {
         steps.finish { _ in screen.result(report, seconds: seconds) }
         for line in screen.changes(report, now: now) { steps.line(line, pause: 350_000_000) }
         for line in screen.lost(report, now: now) { steps.line(line, pause: 160_000_000) }
+        reported(report)
         if report.safe == false {
             // A release can drop a stop on purpose (a false positive): the
             // owner may still take it, and nothing else says how.

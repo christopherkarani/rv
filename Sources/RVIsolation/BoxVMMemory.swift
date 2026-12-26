@@ -40,13 +40,13 @@ public enum BoxVMMemory {
 
     #if os(macOS)
     /// Each running box VM's real memory in MiB, by box id. Empty when
-    /// none could be read. Read-only, about a tenth of a millisecond a VM.
+    /// none could be read. Read-only.
     public static func inUse() -> [String: Int] {
         guard let pids = LibprocProcessTable().userProcesses() else { return [:] }
         var found: [String: Int] = [:]
         for pid in pids {
             guard let path = GatewayBinaryScan.executablePath(pid), path.hasSuffix("/" + vmProcessName),
-                  let id = openDisks(pid).lazy.compactMap(boxID(diskPath:)).first,
+                  let id = boxHeld(by: pid),
                   let bytes = footprint(pid)
             else { continue }
             found[id, default: 0] += mebibytes(bytes)
@@ -66,24 +66,37 @@ public enum BoxVMMemory {
         return pidRusage(pid, RUSAGE_INFO_V4, &info) == 0 ? info.ri_phys_footprint : nil
     }
 
-    private static func openDisks(_ pid: pid_t) -> [String] {
+    /// Every box disk is made far larger than this
+    /// (``BoxDiskSizing/minimumProjectDiskBytes``).
+    static let smallestDiskBytes: Int64 = 1 << 30
+
+    /// The box whose project disk `pid` holds open. Another app's VM that
+    /// shares a folder can hold ten thousand source files open, so only
+    /// a file as big as a disk is asked for its path, and the search ends at
+    /// the box's own.
+    static func boxHeld(by pid: pid_t) -> String? {
         let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
-        guard needed > 0 else { return [] }
+        guard needed > 0 else { return nil }
         let stride = MemoryLayout<proc_fdinfo>.stride
         var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(needed) / stride + 16)
         let filled = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count * stride))
-        guard filled > 0 else { return [] }
-        var paths: [String] = []
+        guard filled > 0 else { return nil }
         for fd in fds.prefix(Int(filled) / stride) where fd.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) {
-            var vnode = vnode_fdinfowithpath()
-            let size = Int32(MemoryLayout<vnode_fdinfowithpath>.stride)
-            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEPATHINFO, &vnode, size) == size else { continue }
-            let bytes = Mirror(reflecting: vnode.pvip.vip_path).children.lazy
+            var file = vnode_fdinfo()
+            let fileSize = Int32(MemoryLayout<vnode_fdinfo>.stride)
+            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEINFO, &file, fileSize) == fileSize,
+                  file.pvi.vi_stat.vst_mode & S_IFMT == S_IFREG, file.pvi.vi_stat.vst_size >= smallestDiskBytes
+            else { continue }
+            var named = vnode_fdinfowithpath()
+            let namedSize = Int32(MemoryLayout<vnode_fdinfowithpath>.stride)
+            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEPATHINFO, &named, namedSize) == namedSize
+            else { continue }
+            // Slow (about half a millisecond), fine for the few disks a VM has.
+            let bytes = Mirror(reflecting: named.pvip.vip_path).children.lazy
                 .compactMap { $0.value as? CChar }.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
-            let path = String(decoding: Array(bytes), as: UTF8.self)
-            if path.hasSuffix("/project.ext4") { paths.append(path) }
+            if let id = boxID(diskPath: String(decoding: Array(bytes), as: UTF8.self)) { return id }
         }
-        return paths
+        return nil
     }
 
     /// Reads a running box's VM every few seconds while its agent runs, so

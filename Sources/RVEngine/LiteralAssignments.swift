@@ -11,8 +11,8 @@ import RVDomain
 /// the use. Its assignment is a top-level command of its own (`NAME=v` or
 /// `export NAME=v`, never a prefix of another command, never inside a
 /// group, subshell, loop or conditional), the value is plain text (no
-/// substitution, expansion, glob or blank; a leading `~` or `$HOME` only with a known
-/// home), and the assignment runs before the use: it starts its `&&`/`||`
+/// substitution, expansion, glob or blank; a leading `~`, `$HOME` or
+/// `${HOME}` only with a known home), and the assignment runs before the use: it starts its `&&`/`||`
 /// list, or only `&&` joins them. The name appears nowhere else but in
 /// `$NAME` / `${NAME}` uses, so nothing reassigns it (`read`, `for`, a
 /// second assignment), and the command has no construct that can assign a
@@ -239,7 +239,7 @@ private func nameAppearsOnlyAsUses(_ name: String, in raw: String, assignments: 
         let matches = Array(chars[index..<index + target.count]) == target
         let before: Character? = index > 0 ? chars[index - 1] : nil
         let after: Character? = index + target.count < chars.count ? chars[index + target.count] : nil
-        if matches, after.map(isNameCharacter) != true {
+        if matches, after.map(isNameCharacter) != true, endsAnotherName(chars, before: index) == false {
             let plain = before == "$" && after.map { ":[(".contains($0) } != true
             let braced = before == "{" && index > 1 && chars[index - 2] == "$" && after == "}"
             if plain == false, braced == false { bare += 1 }
@@ -247,6 +247,17 @@ private func nameAppearsOnlyAsUses(_ name: String, in raw: String, assignments: 
         index += 1
     }
     return bare == assignments
+}
+
+/// Whether the text right before `index` is the start of a longer word the
+/// name only ends (`cd` for `d`, `$OUTD` for `D`): that word is not the
+/// name. Letters glued to an option (`printf -vX`, `wait -npX`) still
+/// count, as the option may assign it.
+private func endsAnotherName(_ chars: [Character], before index: Int) -> Bool {
+    var start = index
+    while start > 0, isNameCharacter(chars[start - 1]) { start -= 1 }
+    guard start < index else { return false }
+    return start == 0 || chars[start - 1] != "-"
 }
 
 private func isNameCharacter(_ character: Character) -> Bool {

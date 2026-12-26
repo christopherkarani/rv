@@ -737,7 +737,12 @@ extension ShellSyntax.Parser {
                     recordSyntax(at: index)
                     break
                 }
-                guard let word = parseWord(.command) else { break }
+                // No pattern (`()`, `a|)`) is a shell syntax error; the
+                // item would render as text that reads back differently.
+                guard let word = parseWord(.command) else {
+                    recordSyntax(at: index)
+                    break
+                }
                 pattern += word.parts
                 patternEnd = index
                 skipBlanks()

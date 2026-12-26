@@ -256,7 +256,7 @@ public enum CommandRun {
                 result: result, observed: authorization, command: command, cwd: cwd, elapsed: elapsed,
                 palette: palette,
                 word: kind.isExplain ? CommandVocabulary.Alias.why.rawValue : CommandVocabulary.Command.test.rawValue,
-                width: probe.stdoutIsTTY ? terminalColumns(isTerminal: true) : 80)
+                width: probe.stdoutIsTTY ? terminalColumns(isTerminal: true) : 80, offPacks: offPacks)
             return CLIResult(stdout: PrettyWriter.join(lines), exitCode: exitCode)
         }
         var explain = explainViewModel(

@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import enum RVDomain.PathText
 import RVSecrets
 
 /// The micro-VM half of box home staging (plan piece 3.5 in the VM): the
@@ -47,7 +48,8 @@ extension BoxAgentLaunchStaging {
     /// was staged) and the bridge, whose port the VM must relay.
     static func stageBoxSeat(
         agent: BoxAgentLogin, lease: [(name: String, value: String)], layout: BoxProjectVMLayout,
-        workspace: String, hostHome: String, egressPort: Int? = nil, gatewayPort: Int? = nil
+        workspace: String, hostHome: String, egressPort: Int? = nil, gatewayPort: Int? = nil,
+        keys: BoxKeyDesk? = nil
     ) -> (homeStage: String?, mcpBridge: BoxMCPBridge.Endpoint?) {
         // The VM copies this box volume on its first boot: what it copies
         // is the baseline its edits come home against. Every later boot
@@ -62,11 +64,13 @@ extension BoxAgentLaunchStaging {
         // Every agent's Mac-only servers: their stand-ins go into the
         // staged home (Claude's in a file its command line names).
         let bridge = BoxMCPBridge.ensure(
-            project: workspace, hostHome: hostHome, agent: agent, preferredPort: BoxWarmPorts.read(layout: layout)?.mcp)
+            project: workspace, hostHome: hostHome, agent: agent, preferredPort: BoxWarmPorts.read(layout: layout)?.mcp,
+            keys: keys)
         let token = BoxHomeStage.newToken()
         let staged = stageGuestHome(
             agent: agent, lease: lease, stageRoot: layout.homeStage, token: token, workspace: workspace,
             projectPathInBox: workspace, mcpBridge: bridge)
+        if staged != nil { keys?.staged(in: "\(layout.homeStage)/\(token)") }
         // The next run asks for these ports first, so the warm VM's relays
         // still reach rv and the holder can hand it over (``BoxWarmPorts``).
         BoxWarmPorts.write(BoxWarmPorts(egress: egressPort, gateway: gatewayPort, mcp: bridge?.port), layout: layout)
@@ -88,7 +92,7 @@ extension BoxHomeStaging {
     /// is followed or written through. False when anything failed; a
     /// folder this call made is then removed again.
     static func writeStage(_ plan: BoxHomeStagingPlan, stageRoot: String, folder: String) -> Bool {
-        let parent = (stageRoot as NSString).deletingLastPathComponent
+        let parent = PathText.deletingLastComponent(stageRoot)
         guard (try? FileManager.default.createDirectory(
             atPath: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil,
             isRealDirectory(parent),

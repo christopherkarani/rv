@@ -270,7 +270,7 @@ test("V2 host: an allowed shell call asks rv once with the V1 payload", async ()
 });
 
 test("V2 host: a denied shell call rejects with rv's reason", async () => {
-  const reason = "✕ Stopped   git reset --hard (core.git/reset-hard)\nwhy     destroys uncommitted changes";
+  const reason = "✕ rv stopped this   git reset --hard (core.git/reset-hard)\nwhy     destroys uncommitted changes";
   const { mod } = await load({ rv: deny(reason) });
   const { ctx, hooks } = fakeContext();
   await mod.default.setup(ctx);

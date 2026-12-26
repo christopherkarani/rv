@@ -82,6 +82,10 @@ actor BoxHolder {
     private var answers: [String: (at: Double, run: BoxTurnRun)] = [:]
     /// Turns running in the guest now: no rest pauses one midway.
     var turnsRunning = 0
+    /// Runs admitted whose agent has not started yet: the VM never rests
+    /// under them (a pause between admission and exec failed the start
+    /// with "container must be running", qa-b9-codex 22-23 Dec 2026).
+    var startsUnderway = 0
 
     init(options: BoxHoldOptions, done: OneShot, boot: @escaping BoxBoot) {
         self.options = options
@@ -151,6 +155,14 @@ actor BoxHolder {
             }
             let session = BoxSession(id: id, terminal: request.terminal, command: request.command, activity: activity)
             sessions[id] = session
+            // A start is activity: the quiet clock begins again, and no
+            // rest is decided until its agent runs.
+            activity.touch()
+            startsUnderway += 1
+            defer { startsUnderway -= 1 }
+            // Where a start's time goes, into holder.log: rv's host gives a
+            // start 45 s to say "started" (qa-b9-codex, 23 Dec 2026).
+            var steps = BoxStartSteps(agent: request.agent)
             owners[ObjectIdentifier(connection)] = id
             if action == .boot { bootsFor = id }
             // The seat is on the list from admission, before the VM boots:
@@ -174,6 +186,7 @@ actor BoxHolder {
                     throw SetupError("the box's last VM did not stop in time; run the command again")
                 }
                 let booted = try await ensureMachine(action, request: request, connection: connection)
+                steps.mark(action == .boot ? "boot" : "join")
                 booted.setRelays(openPorts: core.openRelayPorts, lanesOpen: core.relaysOpen)
                 if let line = BoxEgressCheck.refusal(
                     environment: request.environment, relayPorts: booted.plan.relayPorts + lanePorts)
@@ -200,10 +213,12 @@ actor BoxHolder {
                     seats[id, default: Seat()].lane = opened
                 }
                 let directory = await seat(id, ordinal: ordinal, agent: request.agent, machine: booted, connection: connection)
+                steps.mark("seat")
                 let home = seats[id]?.home
                 if let token = request.homeStage, await booted.stageHome(token: token, home: home) == false {
                     connection.note("rv's box home files (settings, login stand-in, git) did not reach the box; the agent starts without them")
                 }
+                steps.mark("home")
                 // Where `rv undo` stops: the tree as this session found it,
                 // in its own seat's record (found from its directory).
                 // Not awaited; the agent's first checkpoint waits its turn.
@@ -213,10 +228,22 @@ actor BoxHolder {
                 command.input = session.input
                 command.output = BoxSessionOutput(session: session, stderr: false)
                 if !request.terminal { command.errors = BoxSessionOutput(session: session, stderr: true) }
-                let process = try await booted.command(command)
+                // Joined to a VM that was resting: it runs again first.
+                await awake()
+                let process: any BoxGuestProcess
+                do {
+                    process = try await booted.command(command)
+                } catch {
+                    steps.mark("exec failed")
+                    report(steps.line)
+                    throw error
+                }
+                steps.mark("exec")
                 // The run writes its handshake on `started` and answers
                 // `proceed`: the handshake precedes any guest activity.
                 guard connection.send(.started), await connection.waitProceed(), sessions[id] != nil else {
+                    steps.mark("run gone")
+                    report(steps.line)
                     await process.close()
                     throw SetupError("the run went away before the guest command started")
                 }
@@ -231,7 +258,10 @@ actor BoxHolder {
                     await process.close()
                     throw SetupError("guest command \(executable) did not start: \(error)")
                 }
+                session.onSignInLink { [ports = booted.ports] in ports.signInLink($0) }
                 await session.started(process)
+                steps.mark("started")
+                report(steps.line)
                 Task { await self.watch(id, process) }
                 startStepsLoop()
                 // The run vanished while the command started: it ends too.
@@ -488,9 +518,9 @@ actor BoxHolder {
         return finished.withLock { $0 }
     }
 
-    /// A line for every attached session (box ports opened on the Mac).
+    /// A line for every session still starting (box ports opened on the Mac).
     private func noteAll(_ line: String) {
-        for session in sessions.values { session.note(line) }
+        for session in sessions.values { session.noteWhileStarting(line) }
     }
 
     // MARK: Internals
@@ -522,6 +552,7 @@ actor BoxHolder {
                 // it was made with; the VM's disk has all it holds.
                 unlink(layout.homecomingArchive)
                 booted.ports.onNote { [weak self] line in Task { await self?.noteAll(line) } }
+                booted.ports.onChange { [weak self] in Task { await self?.writeRoster() } }
                 core.ready(now: now)
                 bootedAt = activity.now
                 peakAnon = 0
@@ -591,7 +622,8 @@ actor BoxHolder {
         var since: Double?
         if case .resting(let at) = rest { since = at }
         let roster = BoxSeatRoster.of(
-            core, branches: seats.compactMapValues { $0.worktree?.branch }, holderPID: getpid(), restingSince: since)
+            core, branches: seats.compactMapValues { $0.worktree?.branch }, holderPID: getpid(), restingSince: since,
+            ports: machine?.ports.openPorts ?? [])
         guard let data = try? JSONEncoder().encode(roster) else { return }
         try? writeAtomically(String(decoding: data, as: UTF8.self), to: layout.seatRoster)
     }

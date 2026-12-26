@@ -594,7 +594,7 @@ struct UnlockReviewCeremonyTests {
             Issue.record("the hook must answer")
             return
         }
-        #expect(denied.stdout.contains("✕ Stopped · "), "\(denied.stdout)")
+        #expect(denied.stdout.contains("✕ rv stopped this · "), "\(denied.stdout)")
         #expect(denied.stdout.firstMatch(of: /rv (?:allow-once|unlock|wait)/) == nil)
         #expect(await rig.store.list(now: rig.clock.now).isEmpty)
         // The agent's words never reach the stop text.

@@ -57,6 +57,29 @@ struct PackageScriptGateFormsTests {
         return dir
     }
 
+    /// A program started with its keys is read like the program alone.
+    @Test("a key runner in front changes nothing", arguments: [
+        "rv run npm test", "rv run -- npm test", "rv run --secret STRIPE_SECRET_KEY -- npm test",
+        "op run -- npm test", "op run --env-file=.env.tpl -- npm test", "varlock run -- npm test",
+        "/opt/homebrew/bin/op run -- npm test",
+    ])
+    func keyRunnersAreSeenThrough(command: String) throws {
+        let poisoned = try Self.makeDir(["test": Self.poison]), plain = try Self.makeDir(["test": "vitest run"])
+        defer { for dir in [poisoned, plain] { try? FileManager.default.removeItem(at: dir) } }
+        #expect(Self.isDeny(Self.evaluate(command, cwd: poisoned)), "\(command)")
+        #expect(Self.isClear(Self.evaluate(command, cwd: plain)), "\(command)")
+    }
+
+    @Test("a key runner rv can't place the program behind stays unread", arguments: [
+        "rv run --secret npm test", "op run npm test", "varlock run -- env NODE_OPTIONS=--require=./x.js npm test",
+        "./op run -- npm test", "/tmp/varlock run -- npm test",
+    ])
+    func unclearKeyRunnersStayUnresolved(command: String) throws {
+        let plain = try Self.makeDir(["test": "vitest run"])
+        defer { try? FileManager.default.removeItem(at: plain) }
+        #expect(Self.isUnresolved(Self.evaluate(command, cwd: plain)), "\(command)")
+    }
+
     @Test("every script-running spelling reads the poisoned body", arguments: [
         "npm --loglevel silent run evil",
         "npm --silent run evil",

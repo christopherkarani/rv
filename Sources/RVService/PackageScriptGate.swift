@@ -303,9 +303,10 @@ enum PackageScriptGate {
 
     /// Recognize one launched argv (`argv[0]` already reduced to its
     /// folded command name) as a package-runner invocation
-    /// (`PackageRunnerGrammar`); nil when it is not a runner at all.
+    /// (`PackageRunnerGrammar`), behind a ``KeyRunner`` too; nil when it is
+    /// not a runner at all.
     static func scriptInvocation(in argv: [String]) -> Invocation? {
-        PackageRunnerGrammar.read(argv)
+        PackageRunnerGrammar.read(KeyRunner.program(in: argv) ?? argv)
     }
 
     /// Heads that only print or search text: a runner word in their

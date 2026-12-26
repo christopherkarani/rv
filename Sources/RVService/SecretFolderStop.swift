@@ -9,7 +9,9 @@ import RVEngine
 /// and stops it when a line it prints holds a secret.
 ///
 /// So the same search runs where no secret file is, and one that finds only
-/// `PORT=3000` in a `.env` runs too.
+/// `PORT=3000` in a `.env` runs too. One whose folders rv can't look through
+/// in time is `secretSearchUnfinished`, which the host's list runs and logs
+/// (`HostStopList`).
 enum SecretFolderStop {
     /// `result`, or the stop, when the command may still run.
     static func tighten(
@@ -20,11 +22,16 @@ enum SecretFolderStop {
         else { return result }
         let project = FilesystemLiveProbe.discoverRepositoryRoot(from: cwd.rawValue)?.rawValue
         var place = FolderReads.Place(folder: cwd.rawValue, home: home.rawValue, project: project)
-        var look = SecretFolderLook(secretPaths: secretPaths)
-        var found = FolderReads.prints(by: command, in: place).map { look.find(in: $0) }
+        let deadline = SecretFolderLook.deadline()
+        func look() -> SecretFolderLook.Found? {
+            FolderReads.prints(by: command, in: place).map {
+                SecretFolderLook.find(in: $0, secretPaths: secretPaths, deadline: deadline)
+            }
+        }
+        var found = look()
         if case .secret = found, inClaudeShell, ClaudeShell.hasOwnGrep(home: home) {
             place.hasOwnGrep = true
-            found = FolderReads.prints(by: command, in: place).map { look.find(in: $0) }
+            found = look()
         }
         let outcome: EvaluationOutcome
         var cause: StopCause?
@@ -40,7 +47,10 @@ enum SecretFolderStop {
                 ruleID: deny.ruleID, severity: .critical, reason: deny.reason, matchedText: shown,
                 searchText: result.matchingView.rawValue))
         case .unfinished(let folder)?:
-            outcome = .indeterminate(.budgetExhausted)
+            // A command that stops for another reason keeps that reason:
+            // this one, which the host's list runs, must not take its place.
+            guard result.decision == .allow else { return result }
+            outcome = .indeterminate(.secretSearchUnfinished)
             cause = .content("couldn't look through all of \(shown(folder, cwd: cwd, home: home)) for secret files")
         }
         return VerdictFloor.hold(result, EvaluationResult(
@@ -54,8 +64,10 @@ enum SecretFolderStop {
     private static func mayRun(_ result: EvaluationResult) -> Bool {
         switch result.decision {
         case .allow: true
-        case .deny(let deny): LeanStops.mayRun(deny.ruleID) || HookAuthorization.isPinned(result) == false
-        case .indeterminate(let reason): LeanStops.cantCheckReasons.contains(reason)
+        case .deny(let deny):
+            HostStopList.cantRead(result) || LeanStops.isCuttableRule(deny.ruleID)
+                || HookAuthorization.isPinned(result) == false
+        case .indeterminate: HostStopList.cantRead(result)
         }
     }
 

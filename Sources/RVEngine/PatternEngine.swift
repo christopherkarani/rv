@@ -25,11 +25,10 @@ extension PatternEngine {
         firstMatch(compiled, in: text) != nil
     }
 
-    /// Unbounded engines honor the budget between searches only.
+    /// Unbounded engines honor the budget between searches only: they
+    /// report no work, so only the wall ceiling ends them.
     public func search(_ compiled: Compiled, in text: String, budget: inout PatternBudget) -> PatternSearch {
         guard budget.isSpent == false else { return .exhausted }
-        let search = budget.beginSearch()
-        defer { budget.finish(search) }
         return firstMatch(compiled, in: text).map(PatternSearch.match) ?? .noMatch
     }
 }

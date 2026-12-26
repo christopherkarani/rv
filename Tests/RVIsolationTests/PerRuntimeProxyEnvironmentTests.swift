@@ -92,6 +92,10 @@ struct PerRuntimeProxyEnvironmentTests {
         #expect(live.contains("http_proxy=http://127.0.0.1:41111"))
         #expect(live.contains("NO_PROXY=localhost,127.0.0.1,::1"))
         #expect(live.contains("no_proxy=localhost,127.0.0.1,::1"))
+        #expect(live.contains("NODE_USE_ENV_PROXY=1"))
+        #expect(restampEgressProxyVariables(["NODE_USE_ENV_PROXY=0"], port: 41111).filter {
+            $0.hasPrefix("NODE_USE_ENV_PROXY=")
+        } == ["NODE_USE_ENV_PROXY=0"])
         // Everything else survives byte for byte.
         for entry in frozen {
             #expect(live.contains(entry))

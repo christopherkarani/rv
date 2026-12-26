@@ -189,7 +189,7 @@ struct AgentHookUse: Sendable {
         var next = folder
         while next.hasPrefix(home + "/") {
             folders.append(next)
-            next = (next as NSString).deletingLastPathComponent
+            next = PathText.deletingLastComponent(next)
         }
         return folders
     }

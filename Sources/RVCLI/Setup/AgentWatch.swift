@@ -54,7 +54,7 @@ enum AgentWatch {
         paths += [home + "/.config", home + "/.gemini"]
         for owned in layout.hostAdapters {
             paths.append(owned.detectionDirectory)
-            paths.append((owned.destination as NSString).deletingLastPathComponent)
+            paths.append(PathText.deletingLastComponent(owned.destination))
         }
         paths += [
             layout.claudeSettings, layout.codexHooksJSON, layout.cursorHooksJSON, layout.antigravityHooksJSON,

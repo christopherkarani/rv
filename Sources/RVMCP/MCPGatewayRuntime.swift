@@ -12,37 +12,6 @@ import RVPolicy
 import RVIsolationCore
 import RVSecrets
 
-/// Whether the leases for this plan's placeholder servers can be bound
-/// here, asked once and only when a server lists placeholders.
-enum MCPPlaceholderCapability {
-    case unprobed
-    case available
-    case unavailable(String)
-}
-
-public enum MCPLaunchError: Error, Sendable, Equatable {
-    case unknownServer(String)
-    case blocked(String)
-    case secretUndefined(server: String, secret: String)
-    case secretUnavailable(server: String, secret: String, reason: String)
-    case sandbox(String)
-    /// mcp.json was not written by rv. A remote entry would send stored
-    /// tokens and header secrets to whatever URL the file now names.
-    case untrustedRemote(String)
-
-    public var message: String {
-        switch self {
-        case .unknownServer(let name): "mcp.json has no server named \(MCPDisplayedText.field(name))"
-        case .blocked(let name): "\(MCPDisplayedText.field(name)) is blocked by mcp.json or organization policy"
-        case .secretUndefined(let server, let secret): "\(server) uses secret \(secret), which secrets.json does not define"
-        case .secretUnavailable(let server, let secret, let reason): "\(server) could not read secret \(secret): \(reason)"
-        case .sandbox(let reason): "sandbox: \(reason)"
-        case .untrustedRemote(let name):
-            "\(name) is in an untrusted mcp.json, so rv will not start it, resolve its secrets, or send its tokens"
-        }
-    }
-}
-
 /// Turns `mcp.json` definitions into processes the runtime can start.
 public enum MCPLaunchPlanner {
     /// `PATH` lookup happens in `/usr/bin/env` against the upstream's own environment.
@@ -116,6 +85,11 @@ public enum MCPLaunchPlanner {
                         startTimeoutSeconds: definition.startTimeoutSeconds))
                 let scrubbed = named(resolved) + (tokens.map(MCPGatewayCore.oauthSecrets) ?? [])
                 planned.append((MCPGatewayCore.Upstream(definition: definition, secretValues: scrubbed), .remote(launch)))
+                continue
+            }
+            // rv's own gateway as a server would start itself without end.
+            if MCPGatewaySelf.starts(definition) {
+                planned.append(refused(definition, .rvGateway))
                 continue
             }
             // Before anything is resolved: a secret named in `args` would
@@ -450,7 +424,11 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
     /// values to scrub) and connection, planned as at serve start.
     public typealias Relaunch = @Sendable (String) -> Result<(MCPGatewayCore.Upstream, MCPUpstreamConnection), MCPLaunchError>
 
-    private var core: MCPGatewayCore
+    var core: MCPGatewayCore
+    /// Looks for what changed; given how each server is. Called off
+    /// the gateway queue every `newsInterval`. Nil when serving a fixed set.
+    private let news: (@Sendable ([String: MCPServerHealth]) -> News)?
+    let newsInterval: TimeInterval
     private let connections: [MCPUpstreamConnection]
     private let relaunch: Relaunch?
     private let oauthStore: MCPOAuthTokenStore
@@ -458,7 +436,7 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
     private let output: Int32
     private let audit: @Sendable (MCPCallRecord) -> Void
     private let event: @Sendable (AuditEvent) -> Void
-    private let log: @Sendable (String) -> Void
+    let log: @Sendable (String) -> Void
     private let logRelay: MCPLogRelay
     /// Where a `.notice` goes besides stderr: the person's terminal.
     private let notice: (@Sendable (String) -> Void)?
@@ -483,13 +461,13 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
     private var clientNotReading = false
     /// A placeholder server is running bound: its name and what its lease staged.
     private let placeholdersBound: @Sendable (String, [SecretDefinition]) -> Void
-    private let queue = DispatchQueue(label: "rv.mcp.gateway")
+    let queue = DispatchQueue(label: "rv.mcp.gateway")
     /// Numbers each launch (a process, or a remote session), so what an old
     /// launch says after it was replaced or stopped reaches nobody.
     private var nextGeneration = 0
     /// The launch of each server the core counts as up: only its lines and
     /// its exit reach the core, and its exit only once.
-    private var live: [String: Int] = [:]
+    var live: [String: Int] = [:]
     /// Every stdio server's process group not yet reaped (and, for a
     /// placeholder server, its lease not yet revoked), by launch, with the
     /// end a restart waits for.
@@ -507,9 +485,9 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
     /// Servers whose restart waits for their last process or is being
     /// planned: a restart of one of them, or of a server that is live, is
     /// refused, so a server has at most one launch.
-    private var restarting: Set<String> = []
+    var restarting: Set<String> = []
     private let finished = DispatchSemaphore(value: 0)
-    private var stopping = false
+    var stopping = false
     /// `stopping`, for restarts off the gateway queue: once it is set, none
     /// plans a launch.
     private let stoppingRestarts = Atomic<Bool>(false)
@@ -534,6 +512,8 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
         restartWait: TimeInterval? = nil,
         shutdownGrace: TimeInterval? = nil,
         remoteRequestLimit: Int? = nil,
+        news: (@Sendable ([String: MCPServerHealth]) -> News)? = nil,
+        newsInterval: TimeInterval = 2,
         audit: @escaping @Sendable (MCPCallRecord) -> Void,
         event: @escaping @Sendable (AuditEvent) -> Void = { _ in },
         log: @escaping @Sendable (String) -> Void,
@@ -541,6 +521,8 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
         placeholdersBound: @escaping @Sendable (String, [SecretDefinition]) -> Void = { _, _ in }
     ) {
         self.notice = notice
+        self.news = news
+        self.newsInterval = newsInterval
         self.core = core
         self.connections = connections
         self.relaunch = relaunch
@@ -594,6 +576,7 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
             timer.resume()
             ticker = timer
         }
+        if let news { watch(news) }
         let clientInput = input
         Thread.detachNewThread { [self] in
             let backlog = MCPBacklog(limit: Self.readerBacklogBytes)
@@ -645,7 +628,7 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
 
     /// A plain server, as the leader of a process group of its own
     /// (`MCPProcessGroup`). Its exit reaches the core when it is reaped.
-    private func spawn(_ launch: MCPUpstreamLaunch) -> Bool {
+    func spawn(_ launch: MCPUpstreamLaunch) -> Bool {
         start(launch, bound: false) { descriptors, exited in
             MCPProcessGroup.spawn(launch, descriptors: descriptors, exited: exited).map { $0 as any MCPSupervisedGroup }
         }
@@ -655,7 +638,7 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
     /// bound, then resumed (`SecretPlaceholderLease.launch`); on any failure
     /// there it never ran and its lease is gone. Its exit reaches the core
     /// once its group is killed, it is reaped and its lease revoked.
-    private func spawnBound(_ launch: MCPUpstreamLaunch, _ binding: MCPPlaceholderBinding) -> Bool {
+    func spawnBound(_ launch: MCPUpstreamLaunch, _ binding: MCPPlaceholderBinding) -> Bool {
         let started = start(launch, bound: true) { descriptors, exited in
             do throws(SecretPlaceholderLaunchError) {
                 let group = try binding.lease.launch(
@@ -769,7 +752,7 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
         }
     }
 
-    private func connect(_ launch: MCPRemoteLaunch) {
+    func connect(_ launch: MCPRemoteLaunch) {
         let server = launch.server
         let generation = nextGeneration
         nextGeneration += 1
@@ -931,7 +914,7 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
 
     /// A launch planned while serve stopped: it never starts, so what its
     /// plan started ends now (a placeholder server's lease, a cage's proxy).
-    private static func abandon(_ connection: MCPUpstreamConnection) {
+    static func abandon(_ connection: MCPUpstreamConnection) {
         switch connection {
         case .process(let launch): abandonProxy(of: launch)
         case .placeholderBound(let launch, let binding):
@@ -1014,7 +997,7 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
     /// `charging`: the reader whose line produced `outputs`, held back until
     /// what they send the client is written. rv's own (deadlines, exits,
     /// restarts) is charged to no reader and always queued.
-    private func perform(_ outputs: [MCPGatewayOutput], charging backlog: MCPBacklog? = nil) {
+    func perform(_ outputs: [MCPGatewayOutput], charging backlog: MCPBacklog? = nil) {
         for item in outputs {
             switch item {
             case .toClient(let message):
@@ -1120,7 +1103,7 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
     /// unreaped. Its input is closed by its writer, and a remote's stop (and
     /// its DELETE) runs on its sender. The core hears it is gone now, once:
     /// its later exit, and anything it still writes, reach nobody.
-    private func stopUpstream(_ server: String) {
+    func stopUpstream(_ server: String) {
         for entry in groups.values where entry.server == server {
             let group = entry.group
             group.signal(SIGTERM)

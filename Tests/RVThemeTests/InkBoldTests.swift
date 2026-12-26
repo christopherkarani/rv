@@ -1,16 +1,14 @@
 import Testing
 import RVTheme
 
-/// The bold look (2026-12-20): badge, pill, header, bar, charts made of
+/// The bold look (2026-12-20): ◆ rv, pill, header, bar, charts made of
 /// text, links. Colour off each piece is plain words or nothing.
 struct InkBoldTests {
     let plain = Ink(colorOffPalette)
     let color = Ink(Palette(for: ColorCapability(colorsEnabled: true)))
     let reset = "\u{1B}[0m"
 
-    @Test func badgeAndPillTurnIntoWordsWithColourOff() {
-        #expect(color.badge == "\u{1B}[1;7m rv " + reset)
-        #expect(plain.badge == "rv")
+    @Test func pillTurnsIntoWordsWithColourOff() {
         #expect(color.pill(.stopped) == "\u{1B}[1;38;5;16;48;5;203m STOPPED " + reset)
         #expect(color.pill(.on) == "\u{1B}[1;38;5;16;48;5;78m ON " + reset)
         #expect(color.pill(.watching) == "\u{1B}[1;38;5;16;48;5;215m WATCHING " + reset)
@@ -20,22 +18,38 @@ struct InkBoldTests {
         }
     }
 
+    /// The ◆ takes the state's colour and rv keeps its bold; colour off the
+    /// same characters stay.
+    @Test func theMarkTakesTheStatesColour() {
+        #expect(color.title("why") == "\u{1B}[1m◆" + reset + " \u{1B}[1mrv why" + reset)
+        #expect(color.brand(.stopped) == color.bad("◆"))
+        #expect(color.brand(.on) == color.good("◆"))
+        #expect(color.brand(.watching) == color.warn("◆"))
+        #expect(color.brand(.observing) == color.warn("◆"))
+        #expect(color.brand(.off) == color.name("◆"))
+        #expect(plain.title("why", state: .stopped) == "◆ rv why")
+        #expect(plain.title() == "◆ rv")
+        // A pill colours it; without one, `state` does.
+        #expect(color.header("doctor", pill: .on).hasPrefix(color.good("◆")))
+        #expect(color.header("", state: .on) == color.title(state: .on))
+    }
+
     @Test func headerColourOffIsOneLineOfFacts() {
-        #expect(plain.header("why", pill: .stopped, right: "claude · 4m ago") == "rv why · stopped · claude · 4m ago")
-        #expect(plain.header("log", note: "", right: "") == "rv log")
-        #expect(plain.header("") == "rv")
-        #expect(plain.header("keys", note: "2 locked") == "rv keys · 2 locked")
+        #expect(plain.header("why", pill: .stopped, right: "claude · 4m ago") == "◆ rv why · stopped · claude · 4m ago")
+        #expect(plain.header("log", note: "", right: "") == "◆ rv log")
+        #expect(plain.header("") == "◆ rv")
+        #expect(plain.header("keys", note: "2 locked") == "◆ rv keys · 2 locked")
     }
 
     @Test func headerPushesItsContextToTheRightEdge() {
         let line = color.header("why", pill: .stopped, right: "claude · 4m ago", width: 80)
-        #expect(line.hasPrefix(color.badge + "  " + color.name("why") + "  " + color.pill(.stopped)))
+        #expect(line.hasPrefix(color.title("why", state: .stopped) + "  " + color.pill(.stopped)))
         #expect(line.hasSuffix(color.detail("claude · 4m ago")))
         #expect(Ink.visibleWidth(line) == 80)
         // Too narrow: two spaces still part the sides.
         let narrow = color.header("why", pill: .stopped, right: "claude · 4m ago", width: 10)
-        #expect(Ink.visibleWidth(narrow) == 20 + 2 + 15)
-        #expect(color.header("why") == color.badge + "  " + color.name("why"))
+        #expect(Ink.visibleWidth(narrow) == 8 + 2 + 9 + 2 + 15)
+        #expect(color.header("why") == color.title("why"))
     }
 
     @Test func aBarKeepsItsPlaceWithColourOff() {
@@ -141,7 +155,7 @@ struct ScreenRenderTests {
         ])
         let text = screen.render(Ink(colorOffPalette))
         #expect(text == """
-            rv why · stopped · claude · 4m ago
+            ◆ rv why · stopped · claude · 4m ago
 
             ✕ Stops  throws away changes
             ✓ Checked [1.2s]
@@ -170,7 +184,7 @@ struct ScreenRenderTests {
         let ink = Ink(Palette(for: ColorCapability(colorsEnabled: true)))
         let lines = screen.render(ink).split(separator: "\n").map(String.init)
         #expect(lines.count == 2)
-        #expect(lines[0].hasPrefix(ink.badge))
+        #expect(lines[0].hasPrefix(ink.title("why", state: .stopped)))
         #expect(lines[1] == "  " + ink.bar(.bad, ink.name("git reset --hard")))
         #expect(Screen().render(ink) == "")
     }

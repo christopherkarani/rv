@@ -351,7 +351,31 @@ private func launchdTargetMayBeRV(_ target: String) -> Bool {
     if let domain = parts.first, launchdDomains.contains(String(domain)) || domain == "system" {
         return parts.count > 3 || parts.last?.isEmpty == true
     }
+    if isOtherInstalledAgentPlist(target) { return false }
     return target.contains("/") || target.hasSuffix(".plist")
+}
+
+/// A plist written out by name in a LaunchAgents or LaunchDaemons folder
+/// (`~/Library/LaunchAgents/com.example.agent.plist`) whose name is not
+/// rv's: the agent cannot have put rv's label there under another name, as
+/// any write to those folders stops. Any other plist path is opaque
+/// (`/tmp/x.plist` may carry rv's `Label`). `target` is folded.
+private func isOtherInstalledAgentPlist(_ target: String) -> Bool {
+    guard target.hasSuffix(".plist"), target.contains("..") == false, target.contains("//") == false,
+          let slash = target.lastIndex(of: "/")
+    else { return false }
+    let folder = target[...slash]
+    let name = target[target.index(after: slash)...]
+    guard name.count > ".plist".count else { return false }
+    for agents in ["library/launchagents/", "library/launchdaemons/"] where folder.hasSuffix(agents) {
+        let above = folder.dropLast(agents.count)
+        if above == "/" || above == "~/" { return true }
+        // `/Users/NAME/` or `/home/NAME/`.
+        let parts = above.split(separator: "/", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts[0].isEmpty && ["users", "home"].contains(parts[1])
+            && parts[2].isEmpty == false && parts[3].isEmpty
+    }
+    return false
 }
 
 private func isDomainOnly(_ target: String) -> Bool {
@@ -721,4 +745,40 @@ private func rawSegments(_ raw: String) -> [[String]] {
     endWord()
     segments.append(words)
     return segments
+}
+
+// MARK: The stop-list rule
+
+extension RVDStopGuard {
+    /// Stopping rvd by hand is on the stop list (Chris, 21 Dec 2026, "Packs
+    /// are the stop list"): with rvd down nothing checks the agent. The deny
+    /// is rv's own, beside `home-rv-config` and `rv-wiring`.
+    public static let pattern = "rvd-stop"
+    public static let ruleID = RuleID(pack: .coreSecrets, pattern: pattern)
+    public static let reason = "Only you can stop rv's service (rvd), outside the agent: while it is down nothing checks the agent."
+
+    /// The engine's verdict for a command that stops or retunes rvd by hand
+    /// (`stopsRVD`, no process table: a literal-pid `kill` is not judged),
+    /// or nil. The quoted operand of `rv why|test|explain` is a command rv
+    /// only prints a verdict for, so a hit only there (`rv why 'pkill rvd'`)
+    /// does not count; the matching view masks that operand and keeps
+    /// everything else (`rv why x; pkill rvd`).
+    ///
+    /// Only a command rv reads: a program it cannot name (`$X bootout …`,
+    /// `$'\x63laude' $'\x6dcp' add`) is a can't-read verdict, and the
+    /// service's own floor (`HostStopList`) judges it with the full guard.
+    static func deny(_ command: ShellCommand, matchingView: MatchingView) -> EvaluationResult? {
+        let raw = command.rawValue
+        let launched = launchedCommandHeads(raw)
+        guard launched.contains(where: \.headIsDynamic) == false, stopsRVD(selfProtectionLaunchView(raw)) else {
+            return nil
+        }
+        let readsOnly = launched.contains { RVSelfInvocation.onlyReadsCommand($0.guardArgv, in: raw) }
+        if readsOnly, stopsRVD(matchingView.rawValue) == false { return nil }
+        let matched = RuleMatch(
+            ruleID: ruleID, severity: .high, reason: reason, regex: nil, matchedText: nil,
+            searchText: matchingView.rawValue)
+        return EvaluationResult(
+            outcome: .deny(Deny(ruleID: ruleID, reason: reason), matched: matched), matchingView: matchingView)
+    }
 }

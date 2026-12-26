@@ -54,6 +54,18 @@ public struct RunOptions: Sendable, Equatable {
     public static let minimumMemoryMiB = 256
     public static let defaultCPUs = 2
     public static let defaultMemoryMiB = 2048
+    /// What the guest kernel and its init keep for themselves: the guest
+    /// programs' cgroup gets the rest of the VM.
+    public static let guestReserveMiB = 256
+
+    /// The guest programs' memory cgroup limit for a VM of `vmMiB`.
+    /// Containerization defaults that limit to 1 GiB whatever the VM's
+    /// size: on 23 Dec 2026 an OpenCode box sat at 1023 of its 2048 MiB,
+    /// re-reading evicted files nonstop, and froze. Half the VM at least,
+    /// so a small VM still leaves its programs most of it.
+    public static func guestMemoryBytes(vmMiB: Int) -> UInt64 {
+        UInt64(max(vmMiB - guestReserveMiB, vmMiB / 2)) << 20
+    }
 
     public let layout: MicroVMLayout
     /// Fully qualified OCI reference (see `ImageReference.normalize`).

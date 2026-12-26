@@ -54,7 +54,7 @@ public struct BoxVMHold: Equatable, Sendable {
     /// A hold from its executable and argv, or nil for any other process
     /// (`rv-microvm prepare`, `run`, another program).
     public static func parse(pid: Int32, executable: String, arguments: [String]) -> BoxVMHold? {
-        guard (executable as NSString).lastPathComponent == executableName,
+        guard PathText.lastComponent(executable) == executableName,
               arguments.prefix(2).contains("hold")
         else { return nil }
         func value(_ flag: String) -> String? {

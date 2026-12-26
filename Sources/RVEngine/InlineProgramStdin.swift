@@ -8,15 +8,22 @@ import Foundation
 /// judge. An interpreter given a script operand or an inline program
 /// reads stdin as data and is not a stdin program.
 func stdinProgramRequiresJudge(_ raw: String, secrets: SecretPathCatalog) -> Bool {
+    stdinProgramMatches(raw, opaque: true) { text, kind in scriptIsRisky(text, kind: kind, secrets: secrets) }
+}
+
+/// Whether a program an interpreter in `raw` reads from stdin passes
+/// `test`, the walk `stdinProgramRequiresJudge` makes. A program this walk
+/// cannot see (a `<` file, a producer it cannot read) answers `opaque`.
+func stdinProgramMatches(_ raw: String, opaque: Bool, _ test: (String, ProgramKind) -> Bool) -> Bool {
     let heredoc = extractHeredoc(raw)
     let header = heredoc?.header ?? raw
     let body = heredoc.flatMap { $0.body.isEmpty ? nil : $0.body }
 
     for argv in launchedCommands(header) {
         guard let read = stdinRead(argv) else { continue }
-        if read.fileRedirect { return true }
-        if let text = read.hereString, scriptIsRisky(text, kind: read.kind, secrets: secrets) { return true }
-        if read.heredoc, let body, scriptIsRisky(body, kind: read.kind, secrets: secrets) { return true }
+        if read.fileRedirect, opaque { return true }
+        if let text = read.hereString, test(text, read.kind) { return true }
+        if read.heredoc, let body, test(body, read.kind) { return true }
     }
 
     // Any command the consumer segment launches may be the interpreter
@@ -32,12 +39,16 @@ func stdinProgramRequiresJudge(_ raw: String, secrets: SecretPathCatalog) -> Boo
         guard reads.isEmpty == false, producers.isEmpty == false else { continue }
         var programs: [String] = []
         for producer in producers {
-            guard let program = visibleProgram(from: producer, heredocBody: body) else { return true }
+            guard let program = visibleProgram(from: producer, heredocBody: body) else {
+                if opaque { return true }
+                continue
+            }
             programs.append(program)
         }
+        guard programs.isEmpty == false else { continue }
         let texts = programs.count == 1 ? programs : programs + [programs.joined(separator: "\n")]
         let risky = reads.contains { read in
-            texts.contains { scriptIsRisky($0, kind: read.kind, secrets: secrets) }
+            texts.contains { test($0, read.kind) }
         }
         if risky { return true }
     }
@@ -113,7 +124,7 @@ private func lastListElement(_ segment: String) -> String? {
             continue
         }
     }
-    let tail = String(chars[start...]).trimmingCharacters(in: .whitespacesAndNewlines)
+    let tail = String(chars[start...]).trimmed(.whitespacesAndNewlines)
     return tail.isEmpty ? nil : tail
 }
 

@@ -53,12 +53,16 @@ public enum MCPServerRefusal: Sendable, Equatable {
     /// `${secret:NAME}` is in its `args`. rv never puts a secret value in
     /// a process's arguments: `ps` shows them to every user.
     case secretInArguments(MCPArgumentSecret)
+    /// It runs rv's own gateway (``MCPGatewaySelf``), which would start
+    /// itself again and again.
+    case rvGateway
 
     public var message: String {
         switch self {
         case .placeholder(let refusal): refusal.message
         case .sandbox(let reason): MCPLaunchError.sandbox(reason).message
         case .secretInArguments(let found): MCPLaunchPlanner.argumentSecretMessage(found)
+        case .rvGateway: MCPGatewaySelfWords.reason
         }
     }
 }

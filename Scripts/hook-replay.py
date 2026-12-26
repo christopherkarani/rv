@@ -27,10 +27,13 @@ catalog packs or the door), while a live rvd runs the default config.
 Wire facts this relies on (see sdk/WIRE.md, Sources/RVHooks):
   allow          -> empty stdout, exit 0
   deny / ask     -> {"hookSpecificOutput": {"permissionDecision": "deny", ...}}
-  rvd down, slow -> a stop card too ("ask" with RV_HOOK_WHEN_DOWN=ask), told
-  or not trusted    apart by its reason (Sources/rv-c/hook_fallback.c). This
-                    harness counts it as a failure, never a verdict. A hook
-                    that answers through its local evaluator is not seen here.
+  rvd down, slow -> with RV_HOOK_WHEN_DOWN=ask, which this harness sets for
+  or not trusted    every call, a prompt or a stop card told apart by its
+                    reason (Sources/rv-c/hook_fallback.c). It counts as a
+                    failure, never a verdict (the default would run the call
+                    with empty stdout, indistinguishable from an allow). A
+                    hook that answers through its local evaluator is not
+                    seen here.
 """
 from __future__ import annotations
 
@@ -211,14 +214,14 @@ def payload(command: str, cwd: str, session: str) -> bytes:
 
 
 def stop_shape_ok(reason: object) -> bool:
-    """The plain stop card every surface prints: `✕ Stopped · <why>`, then
+    """The plain stop card every surface prints: `✕ rv stopped this · <why>`, then
     the command, fact, Safer and Again lines, then exactly one sentence
     for the agent ("Don't retry it ..."). Never a code, an ask or a rule
     id in the text."""
     if not isinstance(reason, str) or "\x1b" in reason:
         return False
     lines = reason.split("\n")
-    if len(lines) < 2 or not lines[0].startswith("\u2715 Stopped \u00b7 "):
+    if len(lines) < 2 or not lines[0].startswith("\u2715 rv stopped this \u00b7 "):
         return False
     last = lines[-1]
     if not (last.startswith("Don't retry it") or (
@@ -266,7 +269,7 @@ def classify(stdout: str, exit_code: int) -> str:
             # Two voices (Claude): the agent reads the reason, the person
             # reads the card in systemMessage.
             card = parsed.get("systemMessage")
-            ok = (isinstance(card, str) and card.startswith("\u2715 Stopped \u00b7 ")
+            ok = (isinstance(card, str) and card.startswith("\u2715 rv stopped this \u00b7 ")
                   and "\n  You    " in card and "allow-once" not in reason + card)
             return "deny" if ok else "badshape"
         return "deny" if stop_shape_ok(reason) else "badshape"
@@ -283,7 +286,7 @@ class RvClient:
         try:
             done = subprocess.run(
                 [self.rv, "hook", "--host", "claude"], input=body, capture_output=True,
-                env=self.daemon.env, cwd=self.daemon.cwd, timeout=self.timeout,
+                env=dict(self.daemon.env, RV_HOOK_WHEN_DOWN="ask"), cwd=self.daemon.cwd, timeout=self.timeout,
             )
         except subprocess.TimeoutExpired:
             return "timeout", ""

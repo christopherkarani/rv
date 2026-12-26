@@ -1,15 +1,17 @@
 import Foundation
 import RVDomain
 import RVHooks
+import RVPacks
 import RVPresentation
 import RVService
 import RVTheme
+import RVTUI
 
 /// `rv why '<command>'` and `rv test '<command>'`: one short screen in the
 /// one look (bolder, 2026-12-20), the same card a stop shows the agent and
 /// the person.
 ///
-///      rv   why   STOPPED
+///     ◆ rv why   STOPPED
 ///
 ///       ▌ git reset --hard origin/main
 ///       ▌ Throws away changes you haven't committed.
@@ -61,6 +63,7 @@ enum WhyCard {
         word: String = CommandVocabulary.Alias.why.rawValue,
         width: Int = 80,
         voice: StopVoice = .live,
+        offPacks: [ExplainOffPack] = [],
         protectTool: (PackID) -> String? = WhyCard.liveProtectTool
     ) -> [String] {
         let ink = Ink(palette)
@@ -72,6 +75,7 @@ enum WhyCard {
         let harm = [sentence(card.headline), card.fact.map(sentence)].compactMap { $0 }
         switch verdict {
         case .runs:
+            if let off = offPacks.first { return offLines(off, header: ink.header(word, right: time, width: width), ink: ink) }
             return [
                 ink.header(word, right: time, width: width),
                 "",
@@ -104,6 +108,25 @@ enum WhyCard {
             lines.append("  " + ink.detail(label("You")) + youLine(card.you, ink: ink))
             return lines + ruleLines(card: card, command: command, ink: ink, protectTool: protectTool)
         }
+    }
+
+    /// It runs only because the tool that would stop it is off:
+    ///
+    ///       ▲ Runs, because Terraform is off
+    ///         it would destroy everything Terraform manages
+    ///
+    ///       > rv protect terraform   turn it on
+    private static func offLines(_ off: ExplainOffPack, header: String, ink: Ink) -> [String] {
+        let document = (try? PackRegistry.loadAllDocuments())?.first { $0.id == off.packID }
+        let lead = PackFamilies.lead(of: off.packID)
+        let name = DisplayedText.field(PackDisplay.name(lead, fallback: document?.name ?? off.packID.rawValue))
+        var lines = [header, "", "  \(ink.warn("▲")) \(ink.name("Runs, because \(name) is off"))"]
+        if let document, let rule = document.destructive.first(where: { $0.name == off.ruleID.pattern }) {
+            let guidance = document.guidance.first { $0.ruleID == off.ruleID }
+            let harm = guidance?.harm ?? ProtectView.plainHarm(rule.reason, command: guidance?.examples.stop.first ?? "")
+            lines.append("    " + ink.detail("it \(DisplayedText.field(harm))"))
+        }
+        return lines + ["", ProtectRenderer.next(off.turnOn, "turn it on", ink)]
     }
 
     /// The widest the header stretches.

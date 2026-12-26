@@ -314,6 +314,8 @@ struct LinuxResidualCoverageTests {
             Issue.record("classify huge command must reply")
             return
         }
+        // An oversize command stops on the host's lean list too (review of
+        // build 29: padding attack), with the Terminal hand-off.
         #expect(classifyReply.suggestions == ["Run it in Terminal."])
 
         let explained = await runtime.dispatch(

@@ -84,6 +84,7 @@ public struct PlainEnglishRuleCompiler: ReasonedEnglishCompiler {
                 reason: "no never, ask or allow at the start; start with never, ask before, or allow, "
                     + "like \"never force-push to main\"")
         }
+        if let command = Self.command(rest, verdict: verdict, english: trimmed) { return command }
         return Self.action(rest, verdict: verdict, english: trimmed)
     }
 

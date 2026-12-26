@@ -128,20 +128,22 @@ struct LeanCopyFirstTests {
         if template.contains("&& cd %@ &&") { #expect(result.decision == .allow, "\(command): \(result.decision)") }
     }
 
-    @Test("kept: no whole copy, no run")
+    /// Build 29 ("Packs are the stop list", Cut: copy-or-stop): a copy is
+    /// best effort; a copy rv cannot keep whole never stops the command.
+    @Test("runs on the host stop list (build 29): no whole copy, still a run")
     func noCopyStops() async throws {
         let place = try Self.place()
         defer { LeanStopsTests.remove(place) }
-        // Not an agent's hook: rv keeps no copy, so it stops.
+        // Not an agent's hook: rv keeps no copy, and it runs.
         let tty = await Self.apply("git checkout -- README.md", place: place, host: .tty)
-        #expect(tty.decision != .allow)
+        #expect(tty.decision == .allow)
         // An untracked file `feature` would overwrite: the copy keeps tracked files only.
         try FileManager.default.createDirectory(
             at: place.repo.appendingPathComponent("Sources"), withIntermediateDirectories: true)
         try "agent's new file".write(
             to: place.repo.appendingPathComponent("Sources/x.swift"), atomically: true, encoding: .utf8)
         let untracked = await Self.apply("git checkout feature -- Sources", place: place)
-        #expect(untracked.decision != .allow)
+        #expect(untracked.decision == .allow)
         // A worktree (`.git` is a file): rv will not run git there.
         let worktree = FileManager.default.temporaryDirectory
             .appendingPathComponent("rv-lean-wt-\(UUID().uuidString)", isDirectory: true)
@@ -151,11 +153,14 @@ struct LeanCopyFirstTests {
         let worktreeCWD: WorkingDirectory = try #require(WorkingDirectory(validating: worktree.path))
         let inWorktree = await Self.apply(
             "git checkout -- README.md", place: place, cwd: worktreeCWD)
-        #expect(inWorktree.decision != .allow)
+        #expect(inWorktree.decision == .allow)
         #expect(Self.store(place).list().allSatisfy { $0.kind != .git || $0.repoRoot != worktree.path })
     }
 
-    @Test("kept: submodules, skip-worktree entries and a file in a folder's way stop under lean")
+    /// Build 29 (Cut: copy-or-stop): what the copy cannot cover no longer
+    /// stops a named-file checkout the list cuts; spellings no copy-first cut
+    /// reads (`--recurse-submodules`) keep the pack's stop.
+    @Test("kept: submodules and skip-worktree spellings stop; what the copy can't cover runs (build 29)")
     func uncoveredChangesStop() async throws {
         do {
             let place = try Self.place()
@@ -174,7 +179,7 @@ struct LeanCopyFirstTests {
             defer { LeanStopsTests.remove(place) }
             try GitFixture.git(["config", "submodule.recurse", "true"], in: place.repo)
             let lean = await Self.apply("git checkout -- README.md", place: place)
-            #expect(lean.decision != .allow, "submodule.recurse must stop it")
+            #expect(lean.decision == .allow, "submodule.recurse: runs, copy best effort")
         }
         do {
             let place = try Self.place()
@@ -183,14 +188,14 @@ struct LeanCopyFirstTests {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             try GitFixture.git(["update-index", "--add", "--cacheinfo", "160000,\(head),sub"], in: place.repo)
             let lean = await Self.apply("git checkout -- sub", place: place)
-            #expect(lean.decision != .allow, "a submodule must stop it")
+            #expect(lean.decision == .allow, "a submodule: runs, copy best effort")
         }
         do {
             let place = try Self.place()
             defer { LeanStopsTests.remove(place) }
             try GitFixture.git(["update-index", "--skip-worktree", "README.md"], in: place.repo)
             let lean = await Self.apply("git checkout -- README.md", place: place)
-            #expect(lean.decision != .allow, "a skip-worktree entry must stop it")
+            #expect(lean.decision == .allow, "a skip-worktree entry: runs, copy best effort")
             #expect(Self.readme(place) == "unsaved work")
         }
         do {
@@ -208,7 +213,7 @@ struct LeanCopyFirstTests {
             try GitFixture.git(["stash", "pop", "-q"], in: place.repo)
             try "the agent's own d".write(to: place.repo.appendingPathComponent("d"), atomically: true, encoding: .utf8)
             let lean = await Self.apply("git checkout feature -- d", place: place)
-            #expect(lean.decision != .allow, "an untracked file in d's way must stop it")
+            #expect(lean.decision == .allow, "an untracked file in d's way: runs, copy best effort")
         }
     }
 
@@ -336,7 +341,6 @@ struct LeanCopyFirstTests {
             "cd /tmp && rm -rf x",
             "cd \(dir) && rm -rf .",
             "cd \(dir) && rm -rf ..",
-            "cd \(dir) && rm -rf \(dir)",
             "cd \(dir) && rm -rf *",
             "cd \(dir) && rm -rf $X",
             "cd \(dir) && rm -rf clone",
@@ -357,6 +361,9 @@ struct LeanCopyFirstTests {
             let lean = await LeanStopsTests.verdict(command, home: place.lean, cwd: place.cwd)
             #expect(lean.result.decision != .allow, "\(command) must stop under lean")
         }
+        // Build 29 (stop list item 3): the temp folder itself is no kept place.
+        let whole = await LeanStopsTests.verdict("cd \(dir) && rm -rf \(dir)", home: place.lean, cwd: place.cwd)
+        #expect(whole.result.decision == .allow, "deleting the temp folder runs under lean")
     }
 
     @Test("a move inside the home folder that deletes nothing runs; the rest keeps the stop")

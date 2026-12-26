@@ -98,6 +98,11 @@ struct GraphQLOperationReaderTests {
         #expect(GraphQLRequestSummary.parse(query: "mutation {" + deep) == .failure(.tooComplex))
         #expect(GraphQLRequestSummary.parse(query: "{ a } fragment F on Q {" + deep) == .failure(.tooComplex))
         #expect(GraphQLRequestSummary.parse(query: "{ ...{ ...{ a } } }").map(\.first?.rootFields) == .success(["a"]))
+        func nested(_ levels: Int) -> String {
+            "{" + String(repeating: "...{", count: levels) + "a" + String(repeating: "}", count: levels + 1)
+        }
+        #expect(GraphQLRequestSummary.parse(query: nested(16)).map(\.first?.rootFields) == .success(["a"]))
+        #expect(GraphQLRequestSummary.parse(query: nested(17)) == .failure(.tooComplex))
     }
 
     @Test func everyOperationIsRead() throws {

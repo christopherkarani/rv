@@ -109,6 +109,19 @@ private func inProcessEvaluate(_ command: ShellCommand, cwd: WorkingDirectory?) 
     }
 }
 
+/// `inProcessEvaluate` over a home with `guard.stops: full` (build 29: the
+/// lean list runs what rv cannot read, such as an oversize command).
+private func fullListEvaluate(_ command: ShellCommand, cwd: WorkingDirectory?) async -> EvaluationResult {
+    do {
+        var client = ServiceClient(
+            transport: nil, allowOnceDirectory: try isolatedAllowOnceDirectory(), home: try isolatedHome(stops: "full"))
+        client.stopOwner = .unknown
+        return await client.evaluateResult(command: command, cwd: cwd)
+    } catch {
+        return EvaluationResult(outcome: .indeterminate(.corePacksUnavailable))
+    }
+}
+
 private func runHook(
     stdin: String,
     host: HookHost = .grok,
@@ -129,14 +142,18 @@ private func runHook(
 
 private func runHonorHook(
     stdin: String,
-    host: HookHost = .grok
+    host: HookHost = .grok,
+    whenDown: String? = "deny"
 ) async throws -> HookWire {
     let client = try isolatedClient(transport: nil)
     var hook = Hook()
     hook.host = host
-    // Pin the default RV_HOOK_WHEN_DOWN posture (stop) regardless of the
-    // developer's own environment.
-    let outcome = await CLIProcess.$context.withValue(CLIProcess.Context(environment: [:])) {
+    // Pin RV_HOOK_WHEN_DOWN regardless of the developer's own environment.
+    // These probes prove what a down rvd's stop looks like (no local
+    // evaluation, no file contents), so they pin the owner's opt-in `deny`;
+    // the default (nil: unset) runs the call, noted (SPEC build 29).
+    let environment = whenDown.map { [HookWhenDown.environmentKey: $0] } ?? [:]
+    let outcome = await CLIProcess.$context.withValue(CLIProcess.Context(environment: environment)) {
         await hook.run(stdin: stdin, client: client)
     }
     return HookWire(stdout: outcome.stdout, exitCode: outcome.exitCode, stderr: outcome.stderr)
@@ -169,11 +186,11 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(json["rule"] as? String == "core.git/reset-hard")
     #expect(json["next"] as? String == cardNext(resetHardAskCard()))
     #expect(wire.exitCode == expected.exit)
-    #expect(text == "✕ Stopped · destroys uncommitted changes\n  git reset --hard\n"
+    #expect(text == "✕ rv stopped this · destroys uncommitted changes\n  git reset --hard\n"
         + "Don't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal.")
     #expect(text.contains("Terminal") == false)
     #expect(text.contains("allow-once") == false)
-    #expect(text.components(separatedBy: "✕ Stopped").count == 2)
+    #expect(text.components(separatedBy: "✕ rv stopped this").count == 2)
 }
 
 @Test func hookRun_grokDenyThroughDaemonForwardsTheStop() async throws {
@@ -215,7 +232,7 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     let json = try denyJSON(outcome.stdout)
     #expect(json["decision"] as? String == "deny")
     let reason = try #require(json["reason"] as? String)
-    #expect(reason.hasPrefix("✕ Stopped · destroys uncommitted changes\n"))
+    #expect(reason.hasPrefix("✕ rv stopped this · destroys uncommitted changes\n"))
     #expect(reason.contains("rv unlock") == false)
     #expect(json["next"] as? String == meantItLine)
     #expect(outcome.exitCode == 0)
@@ -231,9 +248,11 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
 
 @Test func hookOversize_isIndeterminateDenyJSON() async throws {
     let expected = try grokExpected("deny-indeterminate-oversize")
-    let wire = try await runHook(stdin: grokOversizeHookStdin())
+    // Build 29: the lean list runs a command too large to read; the full
+    // list keeps the stop this wire renders.
+    let wire = try await runHook(stdin: grokOversizeHookStdin(), evaluate: fullListEvaluate)
     let reason = try #require(try denyJSON(wire.stdout)["reason"] as? String)
-    #expect(reason.hasPrefix("✕ Stopped · \(indeterminateStopWhy(.commandTooLarge))\n"))
+    #expect(reason.hasPrefix("✕ rv stopped this · \(indeterminateStopWhy(.commandTooLarge))\n"))
     #expect(reason.contains("rv.indeterminate") == false)
     #expect(wire.exitCode == expected.exit)
     #expect(wire.stdout.contains("core.git") == false)
@@ -250,6 +269,19 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
         json["reason"] as? String
             == indeterminateStopNotice(.corePacksUnavailable, command: ShellCommand(rawValue: "git reset --hard")).text)
     #expect(wire.exitCode == expected.exit)
+}
+
+/// With no service transport and RV_HOOK_WHEN_DOWN unset, the call stops:
+/// no transport does not prove rvd absent (`.connection`), and only an rvd
+/// proven absent or known stopped runs by default (review of build 29).
+/// Still no local evaluation and no file contents.
+@Test(arguments: [HookHost.grok, .claude, .cursor, .opencode])
+func hookWithoutServiceTransport_stopsByDefault(host: HookHost) async throws {
+    let wire = try await runHonorHook(
+        stdin: try hostFixture(host.rawValue, "deny-git-reset-hard.json"),
+        host: host, whenDown: nil)
+    #expect(wire == HookDaemonFallback.wire(host: host, failure: .connection, mode: .deny, owner: .unknown))
+    #expect(wire.stderr != HookDaemonFallback.downAllowMessage + "\n")
 }
 
 @Test func hookNonShellRead_deniesWithoutServiceTransport() async throws {
@@ -316,8 +348,8 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
 }
 
 @Test func hookClaudeFileEnv_stopsWithoutServiceTransport() async throws {
-    // Daemon down on an ask-capable host: stop by default (an agent can
-    // break rvd to reach a prompt); never an allow, never file contents.
+    // Daemon down on an ask-capable host under the owner's opt-in deny: a
+    // stop (an agent can break rvd to reach a prompt), never file contents.
     let wire = try await runHonorHook(
         stdin: try hostFixture("claude", "deny-file-env.json"),
         host: .claude
@@ -966,7 +998,7 @@ private func assertClaudeAskDenyWire(stdout: String, exitCode: Int32) throws {
     let output = try #require(json["hookSpecificOutput"] as? [String: Any])
     #expect(output["permissionDecision"] as? String == "deny")
     #expect((json["systemMessage"] as? String)?.contains("\n  You    ") == true)
-    #expect((output["permissionDecisionReason"] as? String)?.hasPrefix("✕ Stopped · ") == true)
+    #expect((output["permissionDecisionReason"] as? String)?.hasPrefix("✕ rv stopped this · ") == true)
     #expect(output["ruleId"] as? String == "core.git:reset-hard")
     #expect(exitCode == 0)
     #expect(stdout.contains("hostNative") == false)

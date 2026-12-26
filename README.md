@@ -118,8 +118,9 @@ Terraform, databases, CI, payments and more. Three are on from day one:
 Secret files such as `.env`, SSH keys and cloud credentials are guarded
 too, in shell commands and in the agent's own file tools.
 
-See what's on with `rv packs` (`rv packs --all` browses all 89) and
-protect another tool with `rv protect <tool>`. Packs read what a command *does*, not just its
+`rv packs` lists every tool rv knows: type a tool or a command you're
+worried about, and Enter turns it on. `rv protect` shows what's on, and
+`rv protect <tool>` protects one straight away. Packs read what a command *does*, not just its
 first word, so `npm test` can't hide a payload: rv checks the scripts in
 `package.json` that it would actually run.
 
@@ -205,8 +206,11 @@ agent ──▶ hook ──▶ rvd ──▶ rule packs ──▶ your policy �
 Every shell and file-tool call from every agent goes to one local daemon,
 `rvd`, and through one pipeline. A few rules hold everywhere:
 
-- **Fail closed.** If rv can't decide (the daemon is down, slow, or not
-  the one it should be), the call is stopped, not quietly allowed.
+- **Stops are the stop list.** A call stops when a stop-list rule
+  matches it. If the daemon is not running, the call runs and rv notes
+  the gap (`rv doctor` shows how long it wasn't checking). If it is
+  running but doesn't answer in time, the call stops; so does a daemon
+  that isn't the one it should be, or a reply rv can't read.
 - **A stop is a floor.** Nothing later in the pipeline can turn a pack's
   stop into a yes. Only you can, with your own Touch ID or password.
 - **Nothing leaves your machine.** Commands are decided locally. The audit
@@ -283,8 +287,7 @@ paths or secrets anywhere. It does send anonymous usage counts: one event
 at install, then at most one a day with the rv and OS version, how many
 calls were allowed and stopped, which packs are on, and which agents are
 wired. If you answer why you are leaving when you uninstall, it sends that
-one digit too. Turn them off with `"analytics": {"enabled": false}` in
-`~/.config/rv/config.json`.
+one digit too. Turn them off with `rv analytics off`.
 </details>
 
 ## Roadmap

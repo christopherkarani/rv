@@ -52,16 +52,54 @@ public struct SecretPathDecider: Sendable {
 
     /// `firstHit(in:)`, sharing the view's candidate scan through `memo`;
     /// resolution and exemptions are this decider's, every time.
-    func firstHit(in view: MatchingView, topLevel: [String]? = nil, memo: inout EvaluationMemo) -> RuleMatch? {
+    ///
+    /// `relaxation`: `none` when the command as given may run another
+    /// program under a reader's name, move `~` or carry a blanked name
+    /// back (`readsRVFolderPlainly`); then no read of rv's folder is let
+    /// through as a read. `older`: only build 35's relaxations apply.
+    ///
+    /// `readsListings`: a later word may read a listing's names back
+    /// (`ls x; cat $_`, `| while read`, `RVFolderReadGate.mayReadListingBack`);
+    /// then a listed name counts as read.
+    func firstHit(
+        in view: MatchingView, topLevel: [String]? = nil, relaxation: RVFolderReadRelaxation = .all,
+        readsListings: Bool = false, memo: inout EvaluationMemo
+    ) -> RuleMatch? {
         SecretPathGuard.firstHit(
             in: view,
             catalog: catalog,
-            includeMetadata: includeMetadata,
+            includeMetadata: includeMetadata || readsListings,
             resolution: resolution,
             exempts: { path, rule in allowPaths.exempts(path, rule: rule, home: home) },
             topLevel: topLevel,
+            relaxation: relaxation,
             memo: &memo
         )
+    }
+
+    /// Whether `command`, as given, runs its readers by their own names
+    /// with `~` where it was: every reader named by a path lies in a system
+    /// program folder (`namedProgramsAreSystemOnes`), and nothing moves
+    /// `HOME`, `PATH` or a name's meaning (`readersAreTrusted`).
+    /// Then its relaxation is the one `RVFolderReadGate.relaxation` gives:
+    /// none with a carrier, build 35's with no carrier, every one when the
+    /// gate passes too. Read on the shell's own text: a data heredoc's body
+    /// (`cat > x.sh <<'E'` holding `f() { …; }`, `xargs`, `source`) is the
+    /// file's content, which defines and runs nothing here
+    /// (`shellTextOutsideDataHeredocs`); a body the command runs, sources
+    /// or pipes to a shell stays and is read like the rest.
+    static func readsRVFolderPlainly(_ command: ShellCommand) -> RVFolderReadRelaxation {
+        let shell = shellTextOutsideDataHeredocs(command.rawValue)
+        guard SecretPathGuard.readersAreTrusted(shell), namedProgramsAreSystemOnes(shell) else {
+            return .none
+        }
+        return RVFolderReadGate.relaxation(shell)
+    }
+
+    /// `raw` with a heredoc body only written or printed blanked
+    /// (`maskNonExecutingHeredocBodies`), as the matching view reads it.
+    static func shellTextOutsideDataHeredocs(_ raw: String) -> String {
+        raw.contains("<<") ? maskNonExecutingHeredocBodies(raw) : raw
     }
 
     /// Tightens an allow outcome to a secret-path deny when the guard
@@ -74,12 +112,18 @@ public struct SecretPathDecider: Sendable {
 
     /// `topLevel`: the matching views of the command's top-level pieces
     /// (`topLevelViews`), when the caller has the command.
-    func fold(_ result: EvaluationResult, topLevel: [String]? = nil, memo: inout EvaluationMemo) -> EvaluationResult {
-        VerdictFloor.hold(result, proposedFold(result, topLevel: topLevel, memo: &memo))
+    func fold(
+        _ result: EvaluationResult, topLevel: [String]? = nil, relaxation: RVFolderReadRelaxation = .all,
+        readsListings: Bool = false, memo: inout EvaluationMemo
+    ) -> EvaluationResult {
+        VerdictFloor.hold(
+            result,
+            proposedFold(result, topLevel: topLevel, relaxation: relaxation, readsListings: readsListings, memo: &memo))
     }
 
     private func proposedFold(
-        _ result: EvaluationResult, topLevel: [String]?, memo: inout EvaluationMemo
+        _ result: EvaluationResult, topLevel: [String]?, relaxation: RVFolderReadRelaxation,
+        readsListings: Bool, memo: inout EvaluationMemo
     ) -> EvaluationResult {
         switch result.outcome {
         case .quickRejected, .plain, .safeOnly, .hit:
@@ -87,7 +131,10 @@ public struct SecretPathDecider: Sendable {
         case .deny, .indeterminate:
             return result
         }
-        guard let matched = firstHit(in: result.matchingView, topLevel: topLevel, memo: &memo) else {
+        guard let matched = firstHit(
+            in: result.matchingView, topLevel: topLevel, relaxation: relaxation, readsListings: readsListings,
+            memo: &memo)
+        else {
             return result
         }
         return EvaluationResult(
@@ -125,11 +172,21 @@ public struct SecretPathDecider: Sendable {
             return SecretsScanGuard.deny(searchText: result.matchingView.rawValue)
         }
         let topLevel = topLevelViews(command, memo: &memo)
-        let folded = fold(result, topLevel: topLevel, memo: &memo)
+        let plain = Self.readsRVFolderPlainly(command)
+        let listings = RVFolderReadGate.mayReadListingBack(Self.shellTextOutsideDataHeredocs(command.rawValue))
+        let folded = fold(result, topLevel: topLevel, relaxation: plain, readsListings: listings, memo: &memo)
         guard folded == result, escalatesToAliasPass(result) else { return folded }
         // The Linux secret store is a keyring reached over D-Bus, not a path.
         if catalog.rules.isEmpty == false, memo.touchesSecretService(command) {
             let matched = SecretServiceGuard.match(searchText: result.matchingView.rawValue)
+            return EvaluationResult(
+                outcome: .deny(Deny(ruleID: matched.ruleID, reason: matched.reason), matched: matched),
+                matchingView: result.matchingView
+            )
+        }
+        // The Mac's Keychain, 1Password and Varlock, asked for the value.
+        if catalog.rules.isEmpty == false, memo.readsSecretStore(command) {
+            let matched = SecretStoreReadGuard.match(searchText: result.matchingView.rawValue)
             return EvaluationResult(
                 outcome: .deny(Deny(ruleID: matched.ruleID, reason: matched.reason), matched: matched),
                 matchingView: result.matchingView
@@ -159,7 +216,9 @@ public struct SecretPathDecider: Sendable {
         }
         let revealed = memo.secretScanView(command)
         let revealedTop = topLevel + topLevelViews(command, revealing: true, memo: &memo)
-        guard revealed != result.matchingView, var matched = firstHit(in: revealed, topLevel: revealedTop, memo: &memo)
+        guard revealed != result.matchingView,
+              var matched = firstHit(
+                  in: revealed, topLevel: revealedTop, relaxation: plain, readsListings: listings, memo: &memo)
         else { return folded }
         matched.searchText = result.matchingView.rawValue
         return EvaluationResult(
@@ -260,7 +319,7 @@ extension SecretPathDecider {
         }
         return splitTopLevel(raw).map { piece in
             let view = revealing ? memo.secretScanView(ShellCommand(rawValue: piece)) : memo.matchingView(piece)
-            return view.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            return view.rawValue.trimmed(.whitespacesAndNewlines)
         }
     }
 }

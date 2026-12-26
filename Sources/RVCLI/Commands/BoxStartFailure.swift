@@ -22,7 +22,6 @@ enum BoxStartFailure {
 
     static let doctor = "rv doctor"
     private static let leftovers = "clear what it left: rv box tidy"
-    private static let status = "rv workspace status"
 
     /// The trust-pin refusal (v4 Contained). `rv repair` does not exist
     /// yet, so the fix is `rv doctor`, which names the root-owned step.
@@ -49,6 +48,12 @@ enum BoxStartFailure {
         "the workspace host was refused",
     ]
 
+    /// The host stopped a start whose processes it could not own as one
+    /// group (`IsolationApplyError.lifetimeBoundaryFailed`).
+    static let groupNotOwned = BoxRefusal(
+        why: "The box helper couldn't take charge of the agent's processes, so rv stopped this start before the agent ran.",
+        fix: "run rv box again; if it repeats: rv doctor")
+
     static func mayBeTrust(_ message: String) -> Bool {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         return trustSensitivePrefixes.contains { trimmed.hasPrefix($0) }
@@ -61,10 +66,10 @@ enum BoxStartFailure {
         Entry(prefix: "the workspace host was refused", refusal: trustPin),
         Entry(prefix: "the workspace host this start launched is still mounting or recovering", refusal: BoxRefusal(
             mark: .setup, why: "The box is still starting in the background.",
-            fix: "run rv box again once it is ready: rv workspace status")),
+            fix: "run rv box again once it is ready: rv box list")),
         Entry(prefix: "the workspace host is still mounting or recovering", refusal: BoxRefusal(
             mark: .setup, why: "The box is still starting in the background.",
-            fix: "run rv box again once it is ready: rv workspace status")),
+            fix: "run rv box again once it is ready: rv box list")),
         Entry(prefix: "the workspace host did not answer", refusal: BoxRefusal(
             why: "The box helper started but never answered, so rv stopped it.", fix: leftovers)),
         Entry(prefix: "workspace host did not become ready and was stopped", refusal: BoxRefusal(
@@ -72,7 +77,7 @@ enum BoxStartFailure {
         Entry(prefix: "workspace host did not become ready in time; the host this start launched was stopped",
               refusal: BoxRefusal(why: "The box took too long to start, so rv stopped it.", fix: leftovers)),
         Entry(prefix: "workspace host did not become ready", refusal: BoxRefusal(
-            why: "The box is taking longer than usual to start.", fix: "check on it: rv workspace status")),
+            why: "The box is taking longer than usual to start.", fix: "check on it: rv box list")),
         Entry(prefix: "workspace host executable is missing", refusal: BoxRefusal(
             why: "The box helper (rv-workspace-host) is missing from this install.", fix: "reinstall rv, then: rv doctor")),
         Entry(prefix: "workspace host failed to start", refusal: BoxRefusal(
@@ -86,23 +91,30 @@ enum BoxStartFailure {
         Entry(prefix: "home directory cannot be a workspace root", refusal: BoxRefusal(
             why: "Your home folder can't be a box: the box could read all of it.", fix: BoxPlan.elsewhere)),
         Entry(prefix: "workspace host is not reachable", refusal: BoxRefusal(
-            why: "The box helper started but rv can't reach it.", fix: "check on it: rv workspace status")),
+            why: "The box helper started but rv can't reach it.", fix: "check on it: rv box list")),
         Entry(prefix: "stale endpoint", refusal: BoxRefusal(
-            why: "The box helper's address is out of date.", fix: "check again: rv workspace status")),
+            why: "The box helper's address is out of date.", fix: "check again: rv box list")),
 
         // Recovery the box needs before it can open again.
         Entry(prefix: "recovery blocked: publicationConflict", refusal: BoxRefusal(
             why: "This box's last changes clash with the project and were kept apart.",
-            fix: "see both copies: rv workspace status")),
+            fix: "see it: rv box list")),
         Entry(prefix: "recovery blocked: missingVolume", refusal: BoxRefusal(
-            why: "This box's volume is gone after a logout or restart, but its last changes are kept in a disk image.",
-            fix: "restore the project and keep that image: rv workspace abandon")),
+            why: "This box lost its disk in a logout or restart. Its last changes are safe in a disk image.",
+            fix: "put the folder back and keep that image: rv box close")),
+        // rv lost track of which run owned the box (its host died without
+        // an end, 22 Dec 2026, ~/rv_test). Once no box helper serves the
+        // folder, closing it puts the person's files back and keeps the
+        // box's copy as a disk image (`WorkspaceRecovery.abandon`).
+        Entry(prefix: "recovery blocked: ambiguousOwnership", refusal: BoxRefusal(
+            why: "rv lost track of this box's last session. Your files are safe, and so is the box's copy.",
+            fix: "put your files back and keep the box's copy as a disk image: rv box close")),
         Entry(prefix: "recovery blocked", refusal: BoxRefusal(
             why: "This box's last session can't be recovered safely, so rv left both copies alone.",
-            fix: "see why: rv workspace status")),
+            fix: "see what rv found: rv doctor")),
         Entry(prefix: "workspace recovery is required", refusal: BoxRefusal(
             why: "This box's last session never finished and must be recovered first.",
-            fix: "see what it needs: rv workspace status")),
+            fix: "see it: rv box list")),
 
         // Launch (`WorkspaceCommandRun.text(WorkspaceClientFailure)`).
         // rv writes the box's profile on every start, so a profile that
@@ -115,24 +127,33 @@ enum BoxStartFailure {
             fix: "see your keys: rv keys")),
         Entry(prefix: "incompatible workspace protocol", refusal: BoxRefusal(
             why: "The running box helper is from another rv version.",
-            fix: "close it, then run rv box again: rv workspace close")),
+            fix: "close it, then run rv box again: rv box close")),
         Entry(prefix: "unauthorized workspace client", refusal: trustPin),
         Entry(prefix: "workspace is closing", refusal: BoxRefusal(
-            mark: .setup, why: "This box is closing.", fix: "run rv box again in a moment: rv workspace status")),
+            mark: .setup, why: "This box is closing.", fix: "run rv box again in a moment: rv box list")),
         Entry(prefix: "workspace is closed", refusal: BoxRefusal(
-            mark: .setup, why: "This box just closed.", fix: "run rv box again in a moment: rv workspace status")),
+            mark: .setup, why: "This box just closed.", fix: "run rv box again in a moment: rv box list")),
         Entry(prefix: "workspace runtime limit reached", refusal: BoxRefusal(
             why: "This box already runs as many agents as it can.", fix: "see what runs there: rv box list")),
         Entry(prefix: "workspace host client queue is overloaded", refusal: BoxRefusal(
-            why: "The box helper is too busy to take this start.", fix: "run rv box again in a moment: rv workspace status")),
+            why: "The box helper is too busy to take this start.", fix: "run rv box again in a moment: rv box list")),
         Entry(prefix: "workspace host timed out", refusal: BoxRefusal(
-            why: "The box helper did not answer in time.", fix: "check on it: rv workspace status")),
+            why: "The box helper did not answer in time.", fix: "check on it: rv box list")),
         Entry(prefix: "workspace host disconnected", refusal: BoxRefusal(
-            why: "The box helper hung up while the box was starting.", fix: "check on it: rv workspace status")),
+            why: "The box helper hung up while the box was starting.", fix: "check on it: rv box list")),
         Entry(prefix: "workspace host rejected the request", refusal: BoxRefusal(
             why: "The box helper did not understand this start.", fix: doctor)),
         Entry(prefix: "invalid workspace request", refusal: BoxRefusal(
             why: "The box helper did not understand this start.", fix: doctor)),
+        // The host could not hold the agent's processes as one group it
+        // owns, so it stopped the start before the agent ran (24 Dec 2026,
+        // ~/CodingProjects/rv: rv opencode on a busy Mac; rv claude a
+        // minute later started). Nothing is wrong with the install, so
+        // the fix is a fresh start, not `rv doctor`.
+        Entry(prefix: "invalid workspace request: apply(the process group could not be owned)",
+              refusal: groupNotOwned),
+        Entry(prefix: "invalid workspace request: apply(RVIsolation.IsolationApplyError.lifetimeBoundaryFailed)",
+              refusal: groupNotOwned),
         Entry(prefix: "command exceeds the workspace control limit", refusal: BoxRefusal(
             why: "That command line is too long for a box.", fix: "shorten it, or put it in a script: rv box -- ./script.sh",
             exitCode: 64)),
@@ -143,13 +164,13 @@ enum BoxStartFailure {
             why: "This box already runs an agent that was started with an owner review, and rv box can't attach to it.",
             fix: "see what runs there: rv box list")),
         Entry(prefix: "runtime teardown failed", refusal: BoxRefusal(
-            why: "An earlier agent in this box did not stop cleanly.", fix: "check on it: rv workspace status")),
+            why: "An earlier agent in this box did not stop cleanly.", fix: "check on it: rv box list")),
         Entry(prefix: "runtime not found", refusal: BoxRefusal(
             why: "The agent quit before its terminal opened.", fix: "run rv box again; if it repeats: rv doctor")),
         Entry(prefix: "runtime has no terminal", refusal: BoxRefusal(
             why: "The agent started without a terminal.", fix: "run rv box again; if it repeats: rv doctor")),
         Entry(prefix: "terminal input is owned by another client", refusal: BoxRefusal(
-            why: "Another window is already typing into this box.", fix: "use that window, or close it: rv workspace close")),
+            why: "Another window is already typing into this box.", fix: "use that window, or close it: rv box close")),
         Entry(prefix: "terminal subscriber limit reached", refusal: BoxRefusal(
             why: "Too many windows are watching this box.", fix: "close one, then run rv box again: rv box list")),
         Entry(prefix: "terminal input was partially written", refusal: BoxRefusal(
@@ -180,6 +201,19 @@ enum BoxStartFailure {
         return fallback
     }
 
+    /// A fixed code for `message`, for analytics (`box_start`'s
+    /// `failure`): which of rv's own known host words it starts with,
+    /// spelled with underscores, or `secret`, `not_ready_in_time`,
+    /// `other`. Never the message itself, which can name a key or a path.
+    static func code(_ message: String) -> String {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if secretRefusal(trimmed) != nil { return "secret" }
+        if neverCheckedIn(trimmed) { return "not_ready_in_time" }
+        guard let entry = entries.first(where: { trimmed.hasPrefix($0.prefix) }) else { return "other" }
+        return String(entry.prefix.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "_" })
+            .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+    }
+
     /// A box that stopped while starting and left its reason
     /// (``BoxStartFailureNote``): plain words on the first line, the box's
     /// own words on the next, and a fresh start as the fix.
@@ -187,6 +221,21 @@ enum BoxStartFailure {
         if reason.contains("did not answer on") { return (notReadyInTime, "") }
         return (BoxRefusal(why: "The box stopped while it was starting.", fix: "start it again: rv box"),
          "  box said: \(DisplayedText.field(reason))\n")
+    }
+
+    /// The box helper's own last words when it quit while the box was
+    /// starting (`workspace host failed: …`, ``WorkspaceHostSaid``), as a
+    /// detail line; nil for any other message.
+    static func helperSaid(_ message: String) -> String? {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A helper that refused this start (22 Dec 2026: Pantaa_Website
+        // showed only "did not understand this start") says what it could
+        // not do, too.
+        guard let prefix = ["workspace host failed: ", "invalid workspace request: "]
+            .first(where: { trimmed.hasPrefix($0) }) else { return nil }
+        let said = String(trimmed.dropFirst(prefix.count))
+        guard said.isEmpty == false else { return nil }
+        return "  box helper said: \(DisplayedText.field(said))\n"
     }
 
     /// Whether `message` is the host's word for a box that never checked
@@ -201,6 +250,35 @@ enum BoxStartFailure {
     /// holder never answered: on a Mac busy with other work the box can
     /// miss its moment, so the fix is to start again, not `rv doctor`.
     /// It does not claim the Mac was busy: on 21 Dec that guess was wrong.
+    /// A start into a box that already runs agents never checked in
+    /// (22 Dec 2026, Pantaa_Website: a Claude whose window was gone kept
+    /// both of the box's CPUs busy for an hour, and every new start for
+    /// the folder gave up after 45 s as "did not understand this start").
+    static func couldNotJoin(_ message: String) -> Bool {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return neverCheckedIn(trimmed)
+            || (trimmed.hasPrefix("invalid workspace request") && trimmed.hasSuffix("IsolationApplyError.cancelled)"))
+    }
+
+    /// Why a start couldn't join its folder's box: the agents already in
+    /// it, those whose window is gone first. Nil when there are none.
+    static func busyBox(windowless: [String], elsewhere: [(agent: String, tty: String?)]) -> BoxRefusal? {
+        func named(_ agents: [String]) -> String {
+            let unique = agents.reduce(into: [String]()) { if $0.contains($1) == false { $0.append($1) } }
+            return unique.map(DisplayedText.field).joined(separator: " and ")
+        }
+        if windowless.isEmpty == false {
+            return BoxRefusal(
+                why: "This folder's box still runs \(named(windowless)) from a window that's gone, so this start couldn't get in.",
+                fix: "end it, its work lands: rv box done")
+        }
+        guard let first = elsewhere.first else { return nil }
+        let place = first.tty.map { " in \(DisplayedText.field($0))" } ?? ""
+        return BoxRefusal(
+            why: "This folder's box is busy with \(named(elsewhere.map(\.agent)))\(place), so this start couldn't get in.",
+            fix: "start it again in a moment, or end that one: rv box done")
+    }
+
     static let notReadyInTime = BoxRefusal(
         why: "The box didn't get going in time.",
         fix: "start it again: rv box")

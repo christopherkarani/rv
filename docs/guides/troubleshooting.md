@@ -36,11 +36,12 @@ keystrokes) can answer it too. Choosing "Yes, don't ask again" writes a
 persistent Claude Code allow rule; rv's deny still wins once `rvd`
 answers again.
 
-Since the lean-defaults release this prompt is opt-in. By default a call
-rv cannot check is stopped, because an agent can cause the failure by
-stopping or overloading `rvd`. Set `RV_HOOK_WHEN_DOWN=ask` to get the
-prompt back, and then only when `rvd` is absent (a slow or dropped
-connection still stops).
+This prompt is opt-in. By default (build 29) a call rv cannot check
+because `rvd` is not running runs, and rv writes a miss note to
+`~/.config/rv/hook-misses.jsonl` so `rv doctor` can show how long it
+wasn't checking. Set `RV_HOOK_WHEN_DOWN=deny` to stop those calls
+instead, or `RV_HOOK_WHEN_DOWN=ask` to get this prompt, and then only
+when `rvd` is absent (a slow or dropped connection stops).
 
 To never get this prompt, add `"hookAskWhenDown": false` at the top level
 of `~/.config/rv/config.json`, or set `RV_HOOK_WHEN_DOWN=deny`. rv reads
@@ -77,10 +78,13 @@ holds:
 The host got a block with no reason; rv puts this text in when a reason
 is empty. Run `rv doctor` and look at the Problems section.
 
-**`✕ Stopped · rv wasn't running, so nothing ran`**
-`rvd` is not running. The stop's second line tells the agent to run the
+**`✕ rv stopped this · rv wasn't running, so nothing ran`**
+`rvd` is not running and you set `RV_HOOK_WHEN_DOWN=deny` (or `ask`, on
+a host without a prompt). Without that setting the call runs instead,
+with `rv did not check this: rvd is not running, so it ran unchecked.`
+on stderr. The stop's `again` line tells the agent to run the
 same command again in about 5 seconds, while rvd's supervisor brings it
-back. Each such stop is noted (time, agent, reason; never the command) in
+back. Each such stop or unchecked run is noted (time, agent, reason; never the command) in
 `~/.config/rv/hook-misses.jsonl`, and `rv doctor` counts them.
 
 ```bash
@@ -95,6 +99,12 @@ On Linux without a systemd user manager, `rvd` stops at logout or
 reboot; `rv setup` says so and names the line to add to your shell
 profile (`rv service start >/dev/null`).
 
+**`✕ rv stopped this · rv couldn't finish reading this in time, so nothing ran`**
+`rvd` was still reading the command when its 7 s hook budget ran out,
+so it answered with a stop rather than let the hook's own wait run out.
+A very long command (thousands of chained parts) can do this. Split it
+into shorter commands.
+
 **`rv is observing: rvd did not answer, so this ran unchecked. rv doctor shows why.`**
 **`RV observe mode: daemon unavailable, so this call was allowed without being checked or logged. Run `rv doctor`.`**
 The same `rvd` problem while you observe: the call ran instead of
@@ -102,10 +112,11 @@ stopping. The first is `rv observe on`, the second one agent set to
 observe. Fix `rvd` as above, or guard again with `rv observe off` or
 `rv guard <host>`.
 
-**`✕ Stopped · rv was too slow to answer, so nothing ran`**
+**`✕ rv stopped this · rv was too slow to answer, so nothing ran`**
 **`rv did not answer within 15s; the daemon may be busy or stopped. Run `rv doctor`.`**
-`rvd` is busy or hung. The command was stopped, and the agent is told to
-retry in about 5 seconds. If it keeps happening, `rv doctor` times rvd
+`rvd` is busy or hung. The command was stopped (whatever
+`RV_HOOK_WHEN_DOWN` says: a running `rvd` that does not answer is a
+stop), and the agent is told to retry in about 5 seconds. If it keeps happening, `rv doctor` times rvd
 (20 checks shaped like a hook call) and offers a restart; `rv doctor
 --report` writes a redacted bundle to send us. Or:
 
@@ -113,13 +124,13 @@ retry in about 5 seconds. If it keeps happening, `rv doctor` times rvd
 rv service restart
 ```
 
-**`✕ Stopped · rv's background service failed its identity check`**
-**`✕ Stopped · rv's background service sent a reply rv can't read`**
+**`✕ rv stopped this · rv's background service failed its identity check`**
+**`✕ rv stopped this · rv's background service sent a reply rv can't read`**
 An old `rvd` is still running after an upgrade. `rv service restart`;
 if that does not fix it, `rv setup`.
 
-**`✕ Stopped · rv's background service stopped or crashed`**
-**`✕ Stopped · rv lost its connection before it answered`**
+**`✕ rv stopped this · rv's background service stopped or crashed`**
+**`✕ rv stopped this · rv lost its connection before it answered`**
 `rvd` went away while it was being asked. `rv service restart`; if it
 happens again, `rv doctor`.
 
@@ -129,7 +140,7 @@ happens again, `rv doctor`.
 The hook points at a binary that is gone or broken. Reinstall, then
 `rv setup`.
 
-**Any other `✕ Stopped · …`**
+**Any other `✕ rv stopped this · …`**
 That is rv working. If you meant the command, run it yourself in your own
 terminal; rv doesn't use codes. `rv why '<command>'` shows which rule
 stopped it and a safer way. `rv unlock` and `rv allow-once` do nothing but

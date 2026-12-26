@@ -12,8 +12,10 @@ exhausting its memory. "build-slot: waiting" means a queue, not a hang. Use
 
 ## Judgment the checks can't make
 
-- Fail closed. Errors, timeouts and ambiguity end in deny or indeterminate,
-  never allow. A false-positive fix must not add a happy-path-only allow.
+- The engine reports honestly: errors, timeouts and what it can't read end
+  in deny or indeterminate, never allow, and a false-positive fix must not
+  add a happy-path-only allow there. On the host's lean route only
+  stop-list rules stop (`HostStopList`); the rest run and are logged.
 - An unknown command (scan finished, nothing hit) is allow. Oversize input,
   missing core packs or a spent budget is indeterminate, not deny.
 - Fix the matcher, never the expectation: do not rewrite a corpus

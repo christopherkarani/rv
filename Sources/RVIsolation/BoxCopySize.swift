@@ -135,7 +135,7 @@ package enum BoxLargeCopy {
     /// Best effort: a record that can't be written only means asking again.
     package static func recordAccepted(_ size: BoxCopySize, configDirectory: URL, project: String) {
         guard let path = recordPath(configDirectory: configDirectory, project: project) else { return }
-        let folder = (path as NSString).deletingLastPathComponent
+        let folder = PathText.deletingLastComponent(path)
         guard (try? FileManager.default.createDirectory(
             atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil
         else { return }

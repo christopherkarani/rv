@@ -156,8 +156,8 @@ public enum PacksConfigStore {
             .map { entry -> PolicyDocumentProblem in
                 let shown = DisplayedText.field(entry.value)
                 let fix = nearestSelection(to: entry.value, in: known).map {
-                    "did you mean \($0)? rv packs --all lists every pack"
-                } ?? "use a pack id, category or preset from rv packs --all"
+                    "did you mean \($0)? rv packs lists every pack"
+                } ?? "use a pack id, category or preset from rv packs"
                 return PolicyDocumentProblem(
                     line: entry.line, key: entry.key, problem: "no pack, category or preset is named \(shown)", fix: fix)
             }

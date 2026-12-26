@@ -500,8 +500,13 @@ import RVPresentation
             var environment = env(home: home, launchctl: launchctl)
             environment.resolveInterpreter = { _ in "/opt/py/bin/python3" }
             #expect(SetupRun.setup(environment).exitCode == 0)
+            let adapter = directory + "/hooks/rv-guard.py"
             let released = try String(contentsOfFile: file, encoding: .utf8)
                 .replacingOccurrences(of: AdapterCommand.envLauncher + " ", with: "")
+                .replacingOccurrences(
+                    of: "/tmp/rv-bin/rv hook --host claude --adapter /opt/py/bin/python3 \(adapter) || ", with: "")
+                .replacingOccurrences(of: " \\\"$?\\\"", with: "")
+            #expect(released.contains("--adapter") == false)
             #expect(released.contains(" /opt/py/bin/python3 -I -S "))
             try released.write(toFile: file, atomically: true, encoding: .utf8)
 

@@ -536,6 +536,8 @@ package final class MCPRemoteUpstream: NSObject, URLSessionDataDelegate, @unchec
         }
     }
 
+    static let refusedCredentials = "refused the credentials"
+
     /// True when a 401 retry took the completion over.
     private func completePost(_ message: JSONValue, exchange: Exchange, error: Error?, retried: Bool) -> Bool {
         var exchange = exchange
@@ -606,8 +608,8 @@ package final class MCPRemoteUpstream: NSObject, URLSessionDataDelegate, @unchec
                 fail("MCP server \(name) closed its reply without answering")
             }
         case 401, 403:
-            let hint = authorizer == nil ? "check its headers in mcp.json" : "run `rv mcp connect \(name)`"
-            fail("MCP server \(name) refused the credentials (HTTP \(status)); \(hint)")
+            let hint = authorizer == nil ? "check its headers in mcp.json" : "run `rv mcp fix \(name)`"
+            fail("MCP server \(name) \(Self.refusedCredentials) (HTTP \(status)); \(hint)")
         default:
             fail("MCP server \(name) returned HTTP \(status)")
         }

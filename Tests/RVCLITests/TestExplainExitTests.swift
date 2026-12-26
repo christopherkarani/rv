@@ -75,7 +75,7 @@ private func robotProbe() -> ThemeProbe {
     )
     #expect(result.exitCode == 1)
     #expect(untimedCard(result.stdout) == """
-        rv test · stopped
+        ◆ rv test · stopped
 
             git reset --hard
             Throws away changes you haven't committed.
@@ -97,7 +97,7 @@ private func robotProbe() -> ThemeProbe {
         requested: .automatic
     )
     #expect(result.exitCode == 0)
-    #expect(untimedCard(result.stdout) == "rv test\n\n✓ Runs · nothing rv stops matches")
+    #expect(untimedCard(result.stdout) == "◆ rv test\n\n✓ Runs · nothing rv stops matches")
     #expect(!result.stdout.localizedCaseInsensitiveContains("blocked"))
     #expect(!result.stdout.contains("denied"))
 }
@@ -171,14 +171,14 @@ private func robotProbe() -> ThemeProbe {
         requested: .pretty
     )
     #expect(pretty.exitCode == 0)
-    #expect(pretty.stdout == "rv test\n\n✓ Runs · nothing rv stops matches\n")
+    #expect(pretty.stdout == "◆ rv test\n\n✓ Runs · nothing rv stops matches\n")
 }
 
 @Test func hostDenyText_indeterminateNamesItsReasonNotAPackRule() {
     let result = EvaluationResult(outcome: .indeterminate(.commandTooLarge))
     let text = hostDenyText(from: result, command: ShellCommand(rawValue: "x"))
     #expect(text == """
-        ✕ Stopped · it's too large for rv to check
+        ✕ rv stopped this · it's too large for rv to check
           x
         Don't retry it or reword it. Only your user can run it, in their own terminal.
         """)
@@ -206,7 +206,7 @@ private func robotProbe() -> ThemeProbe {
         requested: .pretty
     )
     #expect(rendered.exitCode == 1)
-    #expect(rendered.stdout.hasPrefix("rv test · stopped"), "\(rendered.stdout)")
+    #expect(rendered.stdout.hasPrefix("◆ rv test · stopped"), "\(rendered.stdout)")
     #expect(!rendered.stdout.contains("Runs"))
 }
 
@@ -221,7 +221,11 @@ private func robotProbe() -> ThemeProbe {
     #expect(rendered.exitCode == 1)
     #expect(rendered.stdout.contains("Decision: INCOMPLETE"), "\(rendered.stdout)")
     #expect(rendered.stdout.contains("Input        git status"))
-    #expect(rendered.stdout.contains("rv could not finish evaluating this command."), "\(rendered.stdout)")
+    #expect(
+        rendered.stdout.contains(
+            "Reason       rv's core rules did not load, so it could not check this\n"
+                + "│                command. Run rv doctor to see why, or run it in Terminal.\n"),
+        "\(rendered.stdout)")
     let card = try CommandRun.render(
         kind: .test,
         result: EvaluationResult(outcome: .indeterminate(.corePacksUnavailable)),
@@ -230,7 +234,7 @@ private func robotProbe() -> ThemeProbe {
         requested: .pretty
     )
     #expect(card.exitCode == 1)
-    #expect(card.stdout.hasPrefix("rv test · stopped"), "\(card.stdout)")
+    #expect(card.stdout.hasPrefix("◆ rv test · stopped"), "\(card.stdout)")
 }
 
 /// A pipeline stops on its denying segment: the card names that rule and
@@ -239,7 +243,7 @@ private func robotProbe() -> ThemeProbe {
     let command = "rm -rf /tmp/foo && rm -rf ./src"
     let card = try await cliRun(kind: .test, command: command, probe: prettyProbe(plain: true), requested: .pretty)
     #expect(card.exitCode == 1)
-    #expect(card.stdout.hasPrefix("rv test · stopped"), "\(card.stdout)")
+    #expect(card.stdout.hasPrefix("◆ rv test · stopped"), "\(card.stdout)")
     #expect(card.stdout.contains("  Rule   core.filesystem/rm-rf-general"), "\(card.stdout)")
     let frame = try await cliRun(kind: .testExplain, command: command, probe: prettyProbe(plain: true), requested: .pretty)
     #expect(frame.exitCode == 1)

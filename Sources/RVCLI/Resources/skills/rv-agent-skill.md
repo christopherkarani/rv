@@ -1,21 +1,21 @@
 ---
 name: rv
-description: How to behave when rv blocks you. Use when a tool call or shell command is denied with "✕ Stopped", asks for human approval, or when a network request returns an rv.egress.denied.v1 body or a Proxy-Status header naming rv-egress. Also use when a command needs an API key or other secret: run it with rv run --secret.
+description: How to behave when rv blocks you. Use when a tool call or shell command is denied with "✕ rv stopped this", asks for human approval, or when a network request returns an rv.egress.denied.v1 body or a Proxy-Status header naming rv-egress. Also use when a command needs an API key or other secret: run it with rv run --secret.
 ---
 
 # Working under rv
 
 rv is a policy gate the human installed on this machine. It checks your shell
 commands, file edits, and network requests before they run, and blocks the
-ones its policy does not allow. A block is a decision by the human's policy,
-not an error to work around.
+ones its policy does not allow. A block is the human's policy, not an error to
+work around. `rv hooks` lists agents; turning one to `watch` or `off` is theirs.
 
 ## Reading a denial
 
 - **Hook deny.** A stop reads like this:
 
   ```
-  ✕ Stopped · throws away changes you haven't committed
+  ✕ rv stopped this · throws away changes you haven't committed
     git reset --hard
     Safer  git stash
   Don't retry it or reword it. Tell Chris what you needed. Only Chris can run it, in their own terminal.

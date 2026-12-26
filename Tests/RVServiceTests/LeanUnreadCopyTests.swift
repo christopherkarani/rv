@@ -67,12 +67,13 @@ struct LeanUnreadCopyTests {
         }
     }
 
-    @Test("an ignored secret is never copied: a program that may change it stops, any other runs")
+    @Test("an ignored secret is never copied: the program still runs, with what can be kept")
     func ignoredSecretsStop() async throws {
         let place = try Self.place()
         defer { LeanStopsTests.remove(place) }
         try Self.write(".env", "TOKEN=x", place)
-        #expect(await Self.runs(Self.anywhere, place) == false)
+        let anywhereRuns = await Self.runs(Self.anywhere, place)
+        #expect(anywhereRuns, "keeps what it can and runs (Chris, 22 Dec 2026)")
         #expect(await Self.runs(Self.databases, place))
         #expect(await Self.runs(Self.reader, place))
         #expect(Self.kept(place).contains(".env") == false)
@@ -84,10 +85,11 @@ struct LeanUnreadCopyTests {
         defer { LeanStopsTests.remove(place) }
         try Self.write("node_modules/a/.npmrc", "token", place)
         #expect(await Self.runs(Self.anywhere, place))
-        #expect(await Self.runs(Self.anywhere + "\necho node_modules", place) == false)
+        let namedRuns = await Self.runs(Self.anywhere + "\necho node_modules", place)
+        #expect(namedRuns, "keeps what it can and runs (Chris, 22 Dec 2026)")
     }
 
-    @Test("a file a link leads out of the project stops the program that writes it")
+    @Test("a file a link leads out of the project is not copied: the program still runs")
     func linkOutStops() async throws {
         let place = try Self.place()
         defer { LeanStopsTests.remove(place) }
@@ -96,7 +98,8 @@ struct LeanUnreadCopyTests {
         #expect(await Self.runs(command, place))
         try FileManager.default.createSymbolicLink(
             at: place.repo.appendingPathComponent("notes"), withDestinationURL: URL(fileURLWithPath: place.lean.rawValue))
-        #expect(await Self.runs(command, place) == false)
+        let linkedRuns = await Self.runs(command, place)
+        #expect(linkedRuns, "keeps what it can and runs (Chris, 22 Dec 2026)")
     }
 
     @Test("a day of unread programs never pushes out the copy kept before a checkout")

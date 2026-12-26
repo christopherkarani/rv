@@ -70,6 +70,8 @@ enum SecretsRun {
             surfaces: Set<GatewaySurface> = GatewaySurface.defaults, allow: [GatewayAllowance] = [],
             binaries: [String]? = nil)
         case environment
+        /// Both halves of an AWS key; the gateway signs with them.
+        case aws(AWSSigningBinding)
     }
 
     /// `--expires`: nil keeps what is on file, `none` clears it.
@@ -448,6 +450,7 @@ enum SecretsRun {
             }
         }
         guard let secret = updated.secret(named: name) else { return .failure("\(DisplayedText.field(name)) was not saved") }
+        KeyFacts.stored(name, value: value, environment.configDirectory, now: environment.now())
         var text = "✓ Stored \(DisplayedText.field(name)) in \(SecretKeychain.storeName) (\(SecretKeychain.service)).\n"
         text += "  \(deliveryLine(secret.delivery))\n"
         let users = profiles(environment).filter { $0.secrets.contains(name) }.map(\.id)
@@ -469,6 +472,8 @@ enum SecretsRun {
         switch definition {
         case .environment:
             delivery = .environment
+        case .aws(let binding):
+            delivery = .awsSigV4(binding)
         case .gateway(let upstream, let baseURLEnv, let prefix, let surfaces, let allow, let binaries):
             guard let url = URL(string: upstream) else { return .failure("--gateway must be an https URL") }
             delivery = .gateway(SecretGatewayBinding(
@@ -503,44 +508,6 @@ enum SecretsRun {
             case .success(let rerun) = SecretsConfiguration.decode(candidate.encoded())
         else { return false }
         return rerun == stored
-    }
-
-    static func remove(
-        name: String, environment: SecretsEnvironment, by authority: borrowing ChangeAuthority
-    ) -> Result<String, CommandFailure> {
-        let current: SecretsConfiguration
-        switch configuration(environment) {
-        case .failure(let failure): return .failure(failure)
-        case .success(let loaded): current = loaded
-        }
-        let ownSource = SecretSource.keychain(service: SecretKeychain.service, account: name)
-        let existing = current.secret(named: name)
-        var lines: [String] = []
-        // The definition goes first (and is recorded): a write the audit log
-        // refuses leaves the value in the keychain.
-        if existing != nil {
-            var updated = current
-            updated.secrets.removeAll { $0.name == name }
-            if case .failure(let error) = updated.write(configDirectory: environment.configDirectory, by: authority) {
-                return .failure(SecretsRun.failure(error))
-            }
-        }
-        if existing == nil || existing?.source == ownSource {
-            guard environment.keychain.delete(SecretKeychain.service, name) else {
-                return .failure(CommandFailure("could not delete \(DisplayedText.field(name)) from \(SecretKeychain.storeName)"))
-            }
-            lines.append("Deleted \(DisplayedText.field(name)) from \(SecretKeychain.storeName) (\(SecretKeychain.service)).")
-        } else if let existing {
-            lines.append("Left the value in place at \(existing.source.locator).")
-        }
-        if existing != nil {
-            lines.append("Removed \(DisplayedText.field(name)) from secrets.json.")
-        }
-        let users = profiles(environment).filter { $0.secrets.contains(name) }.map(\.id)
-        if users.isEmpty == false {
-            lines.append("warning: profiles \(users.joined(separator: ", ")) still list \(DisplayedText.field(name)); their launches will fail until you remove it.")
-        }
-        return .success(lines.joined(separator: "\n") + "\n")
     }
 
     /// Lifts the block rv keeps against an `oauth` secret's refresh token. Touches only the
@@ -998,8 +965,12 @@ struct SecretsList: AsyncParsableCommand {
 
     @OptionGroup var format: FormatFlags
 
-    func run() throws {
+    func run() async throws {
         let ctx = CommandContext.current(command: "secrets list", format: format)
+        // At a terminal this is `rv keys`; a pipe or --json keeps the list.
+        if MCPGlanceRun.showsGlance(tty: ctx.tty, explicitRobot: ctx.explicitRobot) {
+            return try await KeysWordsRun.run([], format: format)
+        }
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         switch SecretsRun.configuration(environment) {
         case .failure(let failure):

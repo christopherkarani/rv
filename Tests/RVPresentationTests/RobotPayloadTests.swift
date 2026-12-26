@@ -48,7 +48,9 @@ private let readyService = DoctorServiceView(
     )
     #expect(incomplete["schema"] as? String == "rv.test.v1")
     #expect(incomplete["decision"] as? String == "indeterminate")
-    #expect(incomplete["reason"] as? String == incompleteEvalSentence)
+    #expect(incomplete["reason"] as? String == commandTooLargeSentence)
+    #expect(incomplete["reason_code"] as? String == "commandTooLarge")
+    #expect(deny["reason_code"] == nil)
 
     #expect(Set(deny.keys) == ["schema", "decision", "pack_id", "rule_id", "reason"])
 }
@@ -108,6 +110,26 @@ private let readyService = DoctorServiceView(
         )
     )
     #expect(incomplete["decision"] as? String == "indeterminate")
+    #expect(incomplete["reason"] as? String == commandTooLargeSentence)
+    #expect(incomplete["reason_code"] as? String == "commandTooLarge")
+    #expect(allow["reason_code"] == nil)
+}
+
+/// `rv test --json` and `rv why --json` name which check rv could not
+/// finish, in words and as a code.
+@Test(arguments: [
+    IndeterminateReason.packageScriptUnresolved, .unresolvedInvocation, .inlineProgramNeedsJudge,
+    .corePacksUnavailable, .budgetExhausted, .selfProtection, .secretSearchUnfinished,
+])
+func robotPayloads_indeterminateCarryReasonCode(reason: IndeterminateReason) throws {
+    let result = EvaluationResult(outcome: .indeterminate(reason))
+    let test = try object(from: testRobotPayload(from: result))
+    let why = try object(from: explainRobotPayload(from: explainViewModel(from: result, command: resetHard)))
+    for json in [test, why] {
+        #expect(json["reason_code"] as? String == reason.rawValue)
+        #expect(json["reason"] as? String == indeterminateSentence(reason))
+        #expect(json["reason"] as? String != incompleteEvalSentence)
+    }
 }
 
 @Test func doctorRobotPayload_fieldSetUnchanged() throws {

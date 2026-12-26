@@ -6,8 +6,63 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-26
+
+The first published release since 0.3.0: it also carries everything listed under 0.3.2 and 0.3.1, which were tagged but never published.
+
+The box release. Your agents run in their own small Linux VM on your Mac with your logins, rv stops only what it can't take back, and everything else runs. `rv undo` puts back files an agent deleted or wrote over.
+
+### Added
+
+- Boxes. `rv claude`, `rv codex`, `rv pi` and `rv opencode` start the agent in a micro-VM with your folder, your sign-ins, your skills and your MCP servers, ready to work. The first start downloads the agent image once (it resumes if cut off) and shows its steps live, then folds them into one Ready line. Swift folders get a Swift add-on the first time. When the last agent leaves, the box ends by itself: the work lands in your real folder and you get a short receipt (what changed, time, memory, cost). `rv box list` shows boxes and VMs, `rv box close` ends one.
+- `rv observe on|off`: nothing stops, and every command rv would have stopped is logged. Every command means every command: rv's own files and your secret files are not protected while it is on, and when `rvd` is down or too slow the command runs unchecked. Turning it on takes Touch ID or your password in your own terminal, so an agent can't, and an organization policy refuses it. It stays on until `rv observe off`. To loosen rv for a while and keep your secret files, rv's own files and the worst deletes protected, use `rv pause 10m`.
+- `rv usage`: what your box agents spent today and this week, with an optional daily line. At 80% and at the line you get a Mac notice; past the line the next model call is refused until you raise it.
+- `rv review on`: when Claude finishes a task in a box, Opus 5.5 reviews the whole change and Claude fixes what it finds.
+- `rv log` is a day board of numbered runs; `rv log 3` is one run's receipt; `rv log other` shows activity outside runs.
+- `rv auto on|off` turns the on-device judge on and off.
+- `rv upgrade --list` and `rv upgrade --undo`: versions sit side by side, and an upgrade rehearses on your last 7 days of commands before it switches.
+- `rv auth codex login` signs Codex in with your ChatGPT account for boxes.
+- `rv keys` and `rv mcp` are one screen each: what every agent on this Mac has, what is broken, and the one command that fixes it. `rv keys stripe` and `rv mcp playwright` show one.
+- Copy it, then add it. `rv keys add` and `rv mcp add` read what you copied: a key, setup text from a README, or another app's install command.
+- `rv mcp fix` finds servers an app can't start and repairs them. rv watches for them and tells you once.
+- Project keys. `.env.schema` lists the keys a project needs; `rv run npm run dev` gives your app their real values and an agent's run placeholders. `rv keys find` finds keys lying around this Mac.
+- Boxes start with your keys and servers. An agent that needs a key says so and carries on; you get one notification, and a key or server you add reaches it without a restart. The Mac cage gets the same keys as the VM.
+- Analytics show where people drop off: an install that fails (and the step it stopped at), the first time rv stops an agent, each box start (Ready or what stopped it, and how long it took), uninstalls, and which rv commands get used, fail or aren't known. Names and counts only: never a command, path or project name. Setup says so once, in one line, and `rv analytics off` opts out (it takes effect at once; `rv analytics on` turns it back on). `DO_NOT_TRACK=1` or `RV_ANALYTICS=0` turns analytics off too. Events are sent as anonymous: no person profile and no place looked up from the address.
+- `rv hooks`: every agent on one board, with whether rv's hook is live there. `rv hooks codex` opens one agent, `rv hooks codex watch 30m` lets it run and logs what rv would have stopped, then turns itself back on. `rv hooks fix` puts a lost hook back. An agent can read the board and turn blocking on, never off.
+- `rv packs` is the full list of tools rv knows. Type a name (`k8s`, `tf`), a kind (`database`) or a command you're worried about (`drop table`), see what stops and what still runs, and press Enter to turn it on. Tab marks several. It only ever turns protection on.
+- `rv protect` leads with what each tool's rules stopped this week. A tool's page shows what stops, and apart from it what runs because `rv undo` brings it back.
+- Turning a tool on checks your agents' last seven days first and shows what it would have stopped.
+- `rv protect found` lists the tools on this Mac that rv could protect and turns them all on with one yes.
+- `rv protect git allow "git push --force"` lets one command run, in this project only unless you add `--everywhere`. `rv protect git stop "…"` takes it back.
+- Turning a tool off asks how long: an hour, today, or until you turn it on. `rv protect docker off 1h` says it up front, and rv turns the tool back on by itself.
+- A sentence works for any command: `rv protect "never run vercel remove"`.
+- `rv why` says when a command runs only because the tool that would stop it is off.
+
 ### Changed
 
+- What rv can't read runs instead of stopping. A script, inline program or shell arithmetic rv can't follow runs and is logged; only a rule on rv's stop list stops a command (deleting your home folder, rewriting main on the remote, wiping a disk and the like). On a replay of real agent commands, false stops fell again, round after round.
+- Deleting a folder in your home that is outside the project stops with or without `-f` (`rm -r ~/Documents`). Single files there still run.
+- One plain stop card everywhere: what would have happened and what to do instead. No asks and no unlock codes: if you meant a stopped command, run it yourself in your own terminal. `rv unlock`, `rv allow-once` and `rv wait` now only say so.
+- One look across the CLI: every screen opens with the rv header, next steps start with a grey `>`, errors drop the `rv:` prefix, and times show only for work of 100 ms or more.
+- Scripts and CI: pass `--json`. Piped output, and output under `CI`, is now the same text a person sees; without a flag it used to switch to JSON (`rv test`, `rv why`, `rv doctor` and the rest). `rv service status` piped prints `state running`, not `state=running`.
+- `rv term` was redesigned: Glance shows live agent cards with their last steps, Stream shows every step, and a run page tells one run's story, including what the agent did inside its box.
+- `rv doctor` was redesigned to match its mockup: it spins while it proves rv, plays its report line by line, and after a fix shows only what changed. An old box helper names the one folder it holds instead of "Boxes can't open on this Mac".
+- The install and uninstall screens take the bold look, and coming back says welcome back.
+- Touch ID sheets use plain words, one sheet per command.
+- `rv budget` is now `rv usage`.
+- Released builds now carry rv's analytics key, so the anonymous usage counts the README describes are really sent: one event at install, then at most one a day with the rv and OS version, how many calls were allowed and stopped, which packs are on and which agents are wired, and the one digit you press if you answer why you are leaving when you uninstall. Never a command, a path or a secret. Turn it off with `rv analytics off`. A build from source has no key and sends nothing.
+- `rv box list` stays open at your terminal: see what each agent is doing, open a box, tick some, close them in place. The count is right, a folder hidden behind a dead box comes first, and what rv's own tests left is one grey line that rv clears by itself.
+- `rv box close` works on boxes that broke: it puts back files hidden behind a dead box, and frees a folder whose box lost its disk, keeping that box's changes in a disk image.
+- One name is all of a tool: `rv protect aws` turns on its nine packs and tests each one, and `rv protect aws off` turns them all off. A pack id, `rv protect cloud.aws`, is still that pack alone.
+- Wiping your Mac, your home folder or a disk always stops, even with Files, Git and Disks turned off.
+- An allowlist entry for a rule lets that rule's command run and nothing chained to it: `git push --force && rm -rf ~` still stops.
+- `rv protect` lists only the commands that really stop, and says so when rv is only watching.
+- A busy Mac no longer stops ordinary long commands as "too slow to check". rv counts the work a check does instead of the time it takes, so a command gets the same answer during a release build as on a quiet machine. The allowance grows with the command, so a 2,000-character pipeline or a script in a heredoc runs on every Mac. Padded commands still stop.
+- Every app has one `rv` MCP entry instead of one per server, so adding or removing a server reaches agents that are already running.
+- A tool whose wording changed keeps running on the wording you accepted.
+- An agent's `rv run npm test` (and `op run -- …`, `varlock run -- …`) is judged by what the script runs, like `npm test` alone. It used to stop as a script rv can't follow.
+- Commands that rv lets run reach Claude much sooner: rv's own small program answers, and Python starts only when rv has something to say. `rv setup` moves an earlier hook over.
+- Long commands are checked faster.
 - A command whose name is not written out stops only when the program it could be would. A name the line gives (`$(which python3) -m pytest`, `"$(npm bin)/eslint" src`) is checked as that program. A name your own environment gives (`$EDITOR notes.md`, `${PAGER:-less} README.md`, `$SHELL -lc …`, on the line's first command and not set on the line; `$SHELL` as a shell) is checked as each program whose rules stop most (`rm`, `git`, `find`, `dd`, `xargs`, a wrapper, a shell, `eval`, `cd`), so `$EDITOR -rf ~` still stops and the everyday lines above now run. Any other dynamic name (`$X …`, `$(echo eval) …`, `$(which cd) …`, an unquoted `$D/tool`, more than three on one line) stops as before. The package-script and inline-program checks read the program too, so `$(which perl) -e …` is treated like `perl -e …`. `${IFS}` is read as the blank it splits on, and `x=value` earlier on the line is read into a later `$x`, so `rm${IFS}-rf${IFS}~` and `m=--hard; git reset $m` stop.
 - What runs inside `$( )`, backticks and `<( )`, and a script a shell reads from a heredoc (`bash <<'E'`), is checked as a command of its own. A stopped command hidden in a substitution (`echo "$( true; bash -c 'rm -r ~' )"`, `x=$(curl … | sh)`) now stops the line, with the same verdict it gets on its own. It only adds stops: `git commit -m "$(cat <<'EOF' … EOF)"`, `cd $(git rev-parse --show-toplevel)` and `diff <(sort a) <(sort b)` still run, and always-allow keys are unchanged.
 - `rv undo` covers every file an agent's command deletes or writes over, in the project and outside it, whatever let the command run. Before, `rm notes.txt`, `rm -r src`, `> file`, a `cp` or `mv` onto a file, `sed -i`, `truncate` or an archive unpacked over your files ran with no copy inside the project. When a command doesn't say which files it takes (`xargs rm`, a name in a variable), rv copies all of the project's unsaved work. One `rv undo` puts back everything one command took. A file it wrote over goes back in its place, with what stood there beside it as `notes.txt.from-agent`; where it deleted a file and there is a new one by that name, rv leaves the new one and says where the copy is. A file too big to copy is left out and named, and the others are still kept. Other unsaved work in the project no longer makes `rv undo` refuse. rv also makes these copies while `rvd` is down, in a git worktree, in the middle of a merge and before the first commit. `docs/guides/known-limits.md` lists what has no copy.
@@ -17,9 +72,16 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Seed phrases and wallet keys in a `.env` stay out of the box under any usual name (`MNEMONIC`, `SEED_PHRASE`, `DEPLOYER_PK`, `PRIVATEKEY`). rv used to hide only names with a word like `KEY` or `SECRET`.
+- A folder hidden behind a box that died before it copied anything in comes back by itself. rv took the empty disk for an empty folder and retried forever.
+- `rv mcp connect` signs in to servers whose sign-in page is on another host, such as RevenueCat. When a sign-in can't work, it says why and what to do next.
+- `rv setup` keeps an agent you set to watch.
+- `rv status` no longer takes many seconds after a busy week, or while another app's virtual machine has thousands of files open.
 - `eval` nested many times (`eval $(eval $(…))`) is read several times faster: ten levels took rv 14 seconds in a debug build and now take 2 to 3.
 - A lost or damaged policy history no longer leaves you unable to save a rule. `rv rule`, `rv protect` and `rv policy apply` say that the history is the problem and name `rv policy reset-log`, which shows the rules in use now and, with `--save` and your approval, starts the history over from them. The rules stay as they are; earlier revisions can't be restored after that. An intact history, or one save that was cut short, is left alone. `rv policy list` says the same instead of "invalid policy file".
 - On Linux, `rv proposals` lists what your agents asked for, so you can approve or decline it from a terminal. It said "rvd is not reachable" while `rvd` was running, because it asked before it had said hello. `rv proposals`, and a command that files a proposal, now say "not reachable" only when `rvd` can't be reached. If its answer to an approval gets lost, rv no longer says "nothing changed": it says the proposal may be approved and how to check. A mistyped password while declining is called that.
+- `sh -n file`, which only checks a script, no longer stops because the same line names an `rv` command.
+- A `jq` filter, or one given to `gh api --jq`, no longer stops as a change to your agents' MCP servers when it builds an object (`{name, steps: [.steps[]]}`). What it prints into a shell is still checked.
 - `rv run -- CMD` is judged as `CMD` typed alone. Before, rv saw only `rv run`, so `rv run -- git push origin +main` and `rv run -- cp x ~/.bashrc` ran although they stop on their own, and `rv run -- npm test` or `rv run -- git commit -m "undo git reset --hard"` stopped although they run on their own.
 - rv sees through every other launcher too. Before, `setsid git push origin +main` ran although `git push origin +main` stops, and so did the same push behind `stdbuf`, `flock`, `caffeinate`, `watch`, `script -c`, `xcrun`, `uv run`, `poetry run`, `bundle exec`, `direnv exec`, `op run`, `doppler run`, `conda run`, `nix develop -c` and about 30 more. A launcher that only starts its command (`timeout 60`, `nohup`, `nice`, `time`, `setsid`, `caffeinate`) also no longer causes a stop: `timeout 60 git commit -m "undo git reset --hard"` runs.
 - Leaving a secret file out is no longer read as opening it. `grep -rn KEY . --exclude=.env`, `rg KEY -g '!.env'`, `find . ! -name '.env*' -exec cat {} +`, `tar czf x.tgz --exclude=.env .` and `rsync -a --exclude .env src/ dst/` stopped because they name the file; they now run.
@@ -27,6 +89,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - `rv setup` turns rv's plugin on in Hermes and OpenClaw. Both keep a new plugin off until it is turned on, so rv guarded nothing there although setup and doctor said it did. rv runs the agent's own command for it and first keeps a copy of the settings file, because the command drops the comments in it; `rv uninstall` takes the plugin out of OpenClaw's settings again.
 - `rv doctor --json` says `"ok": false` and ends with exit code 1 after an agent's settings were rewritten without rv's hook. The screen already said so; the JSON named the agent nowhere under `problems` and called rv healthy.
 - `rv undo` brings back a branch the agent deleted while you have unsaved work, as `rv/restore-1403` beside the branch you are on. Before, it refused until the work was committed or stashed. And `git worktree remove --force` on a worktree inside the project now runs after a copy of its files.
+- `rv undo` takes back the later of two commands an agent ran within the same second. It could pick either.
 - `rv undo` puts back a file that `shred` wrote over, and every file a program rv couldn't read has changed since the copy, with the newer one renamed beside it (`notes.txt.from-agent`). Before, it left those in place and only said where their copy was.
 - `rm -f` or `sed -i` with files in nine or more folders no longer stops as "only the owner can switch off the commit check". rv now looks into each of those folders for its commit hook.
 - On Linux, `rv doctor` and `rv setup` no longer count an `rvd` that has ended as a second one that is running. In a container without an init such a process stays listed.
@@ -127,6 +190,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Python SDK: `watch_approvals` stops at its deadline instead of up to one poll later; a wrong `RV_RVD` or an `rvd` that reports no version is named instead of "not found on PATH"; an unknown wrapper shape in an analysis no longer ends in a `RecursionError`.
 - Docs: the install guide says the judge's weights are opt-in (`RV_INSTALL_MODELS=1`), and the security pages describe signed releases and the workspace files an agent in a box cannot write.
 - `rv term`'s steps list hides more secrets in an agent's command: JSON (`"password":"…"`), quoted values with spaces, `--password …`, `Authorization: Bearer …` and passwords in URLs.
+- Agent box: a script that downloads with Node's own `fetch` works. It ignored the box's proxy, the only way out, and failed.
+- Agent box: times the agent shows and the commits it makes are in your time zone, not UTC.
 - Agent box: a Codex config with Windows line endings no longer brings its secrets into the box.
 - Agent box: a line the agent adds to a `.env` file with Windows line endings is no longer lost when the box ends.
 - Agent box: a named pipe called `.git` in the project no longer makes ending the box hang.
@@ -239,13 +304,21 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - A command after an inline program or a masked value is judged again: `python3 -c 'print(1)'; rm -r ~/work`, and the same after `node -e`, `ruby -e`, `php -r`, `git log --grep=x;`, `git config user.name x;` or `echo hi &`. rv lost the separator next to the closing quote and let the delete run.
 - A quote inside `${…}` in a quoted word, such as `echo "${x#'"'}"; rm -rf ~/Documents; echo '"'`, no longer hides the commands after it. The same holds for quotes in `"$(…)"`, backticks and `$'…'`.
 
+### Removed
+
+- The Windows preset and Windows-only packs. rv doesn't support Windows. A config that names the preset keeps its 26 other packs.
+
 ### Security
 
+- rv hides more keys in the commands it keeps and shows (`rv log`, live events, stop text). It now knows 85 key prefixes from about 45 issuers (GitHub, Stripe, Slack, GitLab, AWS, Google, DigitalOcean, Vault, Fly, Supabase, Neon, PlanetScale, Netlify, Render, Tailscale, Docker, Pulumi, 1Password, Hugging Face, Groq, Replicate, Perplexity, xAI, LangSmith, SendGrid, Shopify, Linear, Notion, Postman, Databricks, Sentry, Grafana, PostHog personal keys, Figma, Square, Meta, Atlassian, Bitbucket, age, npm, PyPI, and JWTs). A long random-looking string with no known prefix is hidden too (mixed case with digits, 20+ characters, `RandomKeyShape`; hex of 32+ characters except a 40-character git commit or 64-character SHA-256 digest). Secret-named pairs in query strings, form bodies and connection strings are hidden (`?access_token=`, `-d 'a=1&password=x'`, `;AccountKey=`). On 1,179 real agent commands from a Mac, 2 changed (a hashed file name and two opaque ids).
+- `rv tune --export` leaves out any answer whose command `SecretResidue`, a second and harsher check written apart from the redactor, doubts: a row that may still hold a key never leaves as judge training data.
+- A command that writes beside a log redirect into your home folder (`cp a ~/Documents/x > ~/logs/a.log`) runs only after rv has kept a copy of every file it replaces. Before, under a busy Mac, the copy could time out and the command ran anyway.
+- An agent can't read a key straight from your Keychain, 1Password or Varlock. `security find-generic-password -w`, `op read`, `op item get --reveal` and `varlock printenv` stop (`core.secrets:secret-store-read`); `op run`, `varlock run` and lookups that show no value still run.
+- rv now stops a command that prints a secret file it doesn't name. `cat .env` stopped, and `grep -rn KEY .`, `find . -type f | xargs cat`, `ls -A | xargs cat`, `cat $(git ls-files -o)`, `for f in $(find .); do cat "$f"; done` or a one-line Python loop beside it printed the same key. rv now works out which folders such a command prints from, looks there, and stops it (`core.secrets`) when a line it would print holds a secret from a file rv guards. So the same search runs where there is no such file, one that finds only `PORT=3000` runs, and names alone (`ls -A`, `grep -rl`) are fine. The stop names the file and gives the same command without it: `grep --exclude='.env*' -rn KEY .`. The search tools of Claude Code, Cursor, OpenCode, Pi and Hermes are judged the same way. In a project of 200,000 files the look took about 0.3 seconds; an ordinary command is as fast as before. A search through folders too big to look through in time (a whole folder of projects) runs and is logged. What rv still can't see (an archive written to the screen, a program it doesn't know) is in `docs/guides/known-limits.md`.
 - `tar -xf x.tar -C ~/.claude --checkpoint` is stopped, as it is without `--checkpoint`. GNU tar takes that option without a number, and rv then lost track of what tar unpacks and where.
 - `tar xf x.tar -C /etc` stops as `tar -xf x.tar -C /etc` does, and `tar xfC x.tar ~/.claude` as `tar -xf x.tar -C ~/.claude` does. rv missed the spelling without a dash.
 - `tar --remove-files` is read as the delete it is. `tar -cf out.tar ../other --remove-files` ran although it deletes a folder outside the project, and so did one that takes `.git`, a name in a variable or a list of files. Packing and removing files inside the project still runs, after a copy, and so does a folder under `/tmp`, as `rm -rf /tmp/dir` does.
 - On observe, a backslash before a Windows line ending no longer hides the command on the next line. Bash ends the line there.
-- rv now stops a command that prints a secret file it doesn't name. `cat .env` stopped, and `grep -rn KEY .`, `find . -type f | xargs cat`, `ls -A | xargs cat`, `cat $(git ls-files -o)`, `for f in $(find .); do cat "$f"; done` or a one-line Python loop beside it printed the same key. rv now works out which folders such a command prints from, looks there, and stops it (`core.secrets`) when a line it would print holds a secret from a file rv guards. So the same search runs where there is no such file, one that finds only `PORT=3000` runs, and names alone (`ls -A`, `grep -rl`) are fine. The stop names the file and gives the same command without it: `grep --exclude='.env*' -rn KEY .`. The search tools of Claude Code, Cursor, OpenCode, Pi and Hermes are judged the same way. In a project of 200,000 files the look took about 0.3 seconds; an ordinary command is as fast as before. What rv still can't see (an archive written to the screen, a program it doesn't know) is in `docs/guides/known-limits.md`.
 - rv now checks the file tools of Codex, Hermes, OpenClaw, OpenCode 1 and Muse, not only their shell. Codex's `apply_patch`, Hermes' `read_file`, `write_file`, `patch` and `search_files`, OpenClaw's `read`, `write`, `edit` and `apply_patch`, and those of OpenCode 1 with its `grep` and `glob`, could read or change `.env`, your SSH keys or rv's own hook without rv being asked; they now get the same answer as `cat .env` or a write in the shell, and a patch is judged for every file it changes. The same patch typed in the shell (`cd src && apply_patch <<'X'`) is judged the same way, and `rv undo` keeps a copy of the files it changes. Hermes' `execute_code` is checked as the Python it is, and the environment OpenClaw gives a command as part of that command. A command OpenCode 1 starts in another folder (`workdir`) is judged in that folder. This was tried on the real Codex, Hermes, OpenClaw and OpenCode; nobody has tried it on Muse. Run `rv setup` once after upgrading. Codex then asks you to trust rv's new hook: type `/hooks`.
 - An agent that can type into a running program can no longer open a shell to do it. Codex, Hermes and OpenClaw have a tool for that, and it never asks rv, so `bash`, `ssh -t host bash` or `script` followed by any text ran unchecked. For those agents, and for the ones nobody has looked at (Cursor, Grok, Antigravity, Muse), a command that leaves a shell waiting now stops (built-in rule `waiting-shell`) and says to send each command on its own. `bash x.sh`, `bash -c '…'`, `ssh host 'ls'` and a shell fed by a pipe or a heredoc run as before, and so does everything in Claude Code, Pi and OpenCode, which have no such tool.
 - An agent can no longer turn rv's plugin off in the settings of OpenClaw (`~/.openclaw/openclaw.json`) or Hermes (`~/.hermes/config.yaml`), by writing the file or with `openclaw config set plugins…`, `openclaw reset` or `hermes config set plugins…`.
@@ -256,50 +329,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - The secret gateway refuses a request that carries two different placeholders of the same secret. Only one of them was checked for expiry and approval and scrubbed from the answer, so an expired value could go out, or a rotated one come back to the agent in clear.
 - An agent can no longer change the keys and sign-ins rv holds through `rv auth <app> login`, `rv auth <app> logout` (or their `rv login` spellings), `rv init --varlock` or `rv mcp connect --forget`. They make the same changes as `rv secrets set`, `remove` and `import`, which were already stopped. Run them yourself in your own terminal, as before; `rv auth`, `rv auth status` and a plain `rv init` stay open to agents.
 - An agent can no longer get a stopped rv command through by putting `rv run --` in front of it, or by ending it with a comment such as `# --dry-run` or `# --propose`.
-
 - Every change to rv's own rules is weighed where it is written: one that loosens them is refused there unless you approved it (or your organization signed it, or it is one of four named exceptions). Before, each command had to remember to ask, and one that forgot would have gone through with `none` in the log.
 - `rv audit` records when a key rv holds gets a new value (`secrets.value`, the name only), and says who approved it. Before, only new and removed keys were recorded.
 - An agent can no longer switch rv to another version by handing the command to a shell (`echo rv upgrade --undo | sh`). Typed out, it was already stopped. A script that moves your `rv usage` line and `rv mcp custodian install` or `uninstall` now stop before they run as well. Raising the line or turning it off already needed your Touch ID or password, and the custodian commands needed root; setting a first line or a lower one needed neither.
-
-## [0.3.3] - 2026-12-21
-
-The first published release since 0.3.0: it also carries everything listed under 0.3.2 and 0.3.1, which were tagged but never published.
-
-The box release. Your agents run in their own small Linux VM on your Mac with your logins, rv stops only what it can't take back, and everything else runs after a copy you can restore with `rv undo`.
-
-### Added
-
-- Boxes. `rv claude`, `rv codex`, `rv pi` and `rv opencode` start the agent in a micro-VM with your folder, your sign-ins, your skills and your MCP servers, ready to work. The first start downloads the agent image once (it resumes if cut off) and shows its steps live, then folds them into one Ready line. Swift folders get a Swift add-on the first time. When the last agent leaves, the box ends by itself: the work lands in your real folder and you get a short receipt (what changed, time, memory, cost). `rv box list` shows boxes and VMs, `rv box close` ends one.
-- `rv observe on|off`: nothing stops, and every command rv would have stopped is logged. Every command means every command: rv's own files and your secret files are not protected while it is on, and when `rvd` is down or too slow the command runs unchecked. Turning it on takes Touch ID or your password in your own terminal, so an agent can't, and an organization policy refuses it. It stays on until `rv observe off`. To loosen rv for a while and keep your secret files, rv's own files and the worst deletes protected, use `rv pause 10m`.
-- `rv usage`: what your box agents spent today and this week, with an optional daily line. At 80% and at the line you get a Mac notice; past the line the next model call is refused until you raise it.
-- `rv review on`: when Claude finishes a task in a box, Opus 5.5 reviews the whole change and Claude fixes what it finds.
-- `rv log` is a day board of numbered runs; `rv log 3` is one run's receipt; `rv log other` shows activity outside runs.
-- `rv auto on|off` turns the on-device judge on and off.
-- `rv upgrade --list` and `rv upgrade --undo`: versions sit side by side, and an upgrade rehearses on your last 7 days of commands before it switches.
-- `rv auth codex login` signs Codex in with your ChatGPT account for boxes.
-
-### Changed
-
-- What rv can't read runs after a copy instead of stopping. A script, inline program or shell arithmetic rv can't follow runs once rv has kept a copy of what it could change, and `rv undo` puts it back. Only what a copy can't take back still stops (deleting your home folder, writes outside the project, cloud and database deletes, ignored files rv can't copy, rewriting main on the remote, wiping a disk and the like). On a replay of real agent commands, false stops fell again, round after round.
-- One plain stop card everywhere: what would have happened and what to do instead. No asks and no unlock codes: if you meant a stopped command, run it yourself in your own terminal. `rv unlock`, `rv allow-once` and `rv wait` now only say so.
-- One look across the CLI: every screen opens with the rv header, next steps start with a grey `>`, errors drop the `rv:` prefix, and times show only for work of 100 ms or more.
-- Scripts and CI: pass `--json`. Piped output, and output under `CI`, is now the same text a person sees; without a flag it used to switch to JSON (`rv test`, `rv why`, `rv doctor` and the rest). `rv service status` piped prints `state running`, not `state=running`.
-- `rv term` was redesigned: Glance shows live agent cards with their last steps, Stream shows every step, and a run page tells one run's story, including what the agent did inside its box.
-- `rv doctor` was redesigned to match its mockup: it spins while it proves rv, plays its report line by line, and after a fix shows only what changed. An old box helper names the one folder it holds instead of "Boxes can't open on this Mac".
-- The install and uninstall screens take the bold look, and coming back says welcome back.
-- Touch ID sheets use plain words, one sheet per command.
-- `rv budget` is now `rv usage`.
-- Released builds now carry rv's analytics key, so the anonymous usage counts the README describes are really sent: one event at install, then at most one a day with the rv and OS version, how many calls were allowed and stopped, which packs are on and which agents are wired, and the one digit you press if you answer why you are leaving when you uninstall. Never a command, a path or a secret. Turn it off with `"analytics": {"enabled": false}` in `~/.config/rv/config.json`. A build from source has no key and sends nothing.
-
-### Removed
-
-- The Windows preset and Windows-only packs. rv doesn't support Windows. A config that names the preset keeps its 26 other packs.
-
-### Security
-
-- rv hides more keys in the commands it keeps and shows (`rv log`, live events, stop text). It now knows 85 key prefixes from about 45 issuers (GitHub, Stripe, Slack, GitLab, AWS, Google, DigitalOcean, Vault, Fly, Supabase, Neon, PlanetScale, Netlify, Render, Tailscale, Docker, Pulumi, 1Password, Hugging Face, Groq, Replicate, Perplexity, xAI, LangSmith, SendGrid, Shopify, Linear, Notion, Postman, Databricks, Sentry, Grafana, PostHog personal keys, Figma, Square, Meta, Atlassian, Bitbucket, age, npm, PyPI, and JWTs). A long random-looking string with no known prefix is hidden too (mixed case with digits, 20+ characters, `RandomKeyShape`; hex of 32+ characters except a 40-character git commit or 64-character SHA-256 digest). Secret-named pairs in query strings, form bodies and connection strings are hidden (`?access_token=`, `-d 'a=1&password=x'`, `;AccountKey=`). On 1,179 real agent commands from a Mac, 2 changed (a hashed file name and two opaque ids).
-- `rv tune --export` leaves out any answer whose command `SecretResidue`, a second and harsher check written apart from the redactor, doubts: a row that may still hold a key never leaves as judge training data.
-- A command that writes beside a log redirect into your home folder (`cp a ~/Documents/x > ~/logs/a.log`) runs only after rv has kept a copy of every file it replaces. Before, under a busy Mac, the copy could time out and the command ran anyway.
 
 ## [0.3.2] - 2026-12-13
 

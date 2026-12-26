@@ -31,11 +31,16 @@ struct OneShotEvaluateClientTests {
         #expect(transport.lastSendTimeoutMs == ServiceClient.hookEvaluateTimeoutMs)
     }
 
+    /// SPEC build 29 ("rvd down or hung"): pinned to the owner's opt-in
+    /// `RV_HOOK_WHEN_DOWN=deny`; the default runs the call, noted
+    /// (`HookCommandTests` covers the default).
     @Test func hookEvaluateNilTransport_bothDenyWithoutLocalFallback() async throws {
         let client = try isolatedClient(transport: nil)
         var hook = Hook()
         hook.host = .grok
-        let denyOutcome = await hook.run(stdin: try grokHookFixture("deny-git-reset-hard.json"), client: client)
+        let denyOutcome = try await whenDownDeny {
+            await hook.run(stdin: try grokHookFixture("deny-git-reset-hard.json"), client: client)
+        }
         let denyJSON = try #require(
             JSONSerialization.jsonObject(with: Data(denyOutcome.stdout.utf8)) as? [String: Any]
         )
@@ -44,10 +49,9 @@ struct OneShotEvaluateClientTests {
 
         // Step 8: authority-bearing hooks never retry through the local
         // evaluation door. No daemon means deny, even for benign commands.
-        let allowOutcome = await hook.run(
-            stdin: try grokHookFixture("allow-medium-stash-drop.json"),
-            client: client
-        )
+        let allowOutcome = try await whenDownDeny {
+            await hook.run(stdin: try grokHookFixture("allow-medium-stash-drop.json"), client: client)
+        }
         let allowJSON = try #require(
             JSONSerialization.jsonObject(with: Data(allowOutcome.stdout.utf8)) as? [String: Any]
         )
@@ -85,7 +89,7 @@ struct OneShotEvaluateClientTests {
     }
 
     @Test func hookEvaluateReplyStderr_isForwardedOnWire() async throws {
-        let reason = "✕ Stopped   git reset --hard (core.git/reset-hard)"
+        let reason = "✕ rv stopped this   git reset --hard (core.git/reset-hard)"
         let transport = ScriptedTransport(
             ack: HelloAckView(protocolName: "rv.ipc.v1", serviceSemver: "1.0.0", status: .ok),
             responseResult: .hookEvaluate(
@@ -186,6 +190,7 @@ struct OneShotEvaluateClientTests {
         #expect(transport.helloCount == 0)
     }
 
+    /// Pinned to `RV_HOOK_WHEN_DOWN=deny`, as above (SPEC build 29).
     @Test func hookEvaluateSendFailure_bothDenyWithoutLocalFallback() async throws {
         let transport = ScriptedTransport(
             ack: HelloAckView(protocolName: "rv.ipc.v1", serviceSemver: "1.0.0", status: .ok),
@@ -194,10 +199,9 @@ struct OneShotEvaluateClientTests {
         let client = try isolatedClient(transport: transport)
         var hook = Hook()
         hook.host = .grok
-        let denyOutcome = await hook.run(
-            stdin: try grokHookFixture("deny-git-reset-hard.json"),
-            client: client
-        )
+        let denyOutcome = try await whenDownDeny {
+            await hook.run(stdin: try grokHookFixture("deny-git-reset-hard.json"), client: client)
+        }
         let denyJSON = try #require(
             JSONSerialization.jsonObject(with: Data(denyOutcome.stdout.utf8)) as? [String: Any]
         )
@@ -205,10 +209,9 @@ struct OneShotEvaluateClientTests {
         #expect(transport.sendCount == 1)
         #expect(transport.helloCount == 0)
 
-        let allowOutcome = await hook.run(
-            stdin: try grokHookFixture("allow-medium-stash-drop.json"),
-            client: client
-        )
+        let allowOutcome = try await whenDownDeny {
+            await hook.run(stdin: try grokHookFixture("allow-medium-stash-drop.json"), client: client)
+        }
         let allowJSON = try #require(
             JSONSerialization.jsonObject(with: Data(allowOutcome.stdout.utf8)) as? [String: Any]
         )
@@ -266,7 +269,7 @@ struct OneShotEvaluateClientTests {
         #expect(outcome.stdout.contains("\"decision\":\"block\""))
         #expect(outcome.stdout == daemon.stdout)
         #expect(outcome.stderr == daemon.stderr)
-        #expect(outcome.stderr.contains("✕ Stopped · "))
+        #expect(outcome.stderr.contains("✕ rv stopped this · "))
         #expect(why.isEmpty == false)
     }
 
@@ -404,5 +407,13 @@ struct OneShotEvaluateClientTests {
         resultObject["hookEvaluate"] = hookEvaluate
         object["result"] = resultObject
         return try JSONSerialization.data(withJSONObject: object)
+    }
+}
+
+/// Runs `body` with `RV_HOOK_WHEN_DOWN=deny`, whatever the developer's own
+/// environment says (SPEC build 29: unset runs a call rvd never answered).
+private func whenDownDeny<T>(_ body: () async throws -> T) async rethrows -> T {
+    try await CLIProcess.$context.withValue(CLIProcess.Context(environment: [HookWhenDown.environmentKey: "deny"])) {
+        try await body()
     }
 }

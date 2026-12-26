@@ -16,6 +16,9 @@ struct FoundKeyValue: Sendable, Equatable, CustomStringConvertible, CustomDebugS
         self.bytes = bytes
     }
 
+    /// The value itself, for reading its shape. Never for showing.
+    var text: String { String(decoding: bytes, as: UTF8.self) }
+
     var description: String { "‹hidden›" }
     var debugDescription: String { "‹hidden›" }
     var customMirror: Mirror { Mirror(self, children: [:]) }
@@ -48,7 +51,7 @@ struct ShellStartupFile: Sendable, Equatable {
     /// Which shell reads the file, by its name: zsh's own, bash's own, or
     /// `.profile`, which both may read.
     var shell: StartupShell? {
-        switch (displayPath as NSString).lastPathComponent {
+        switch PathText.lastComponent(displayPath) {
         case ".zshenv", ".zprofile", ".zshrc", ".zlogin": .zsh
         case ".bashrc", ".bash_profile", ".bash_login": .bash
         default: nil
@@ -64,7 +67,7 @@ enum StartupShell: Sendable, Equatable {
     case bash
 
     init?(shellPath: String?) {
-        switch shellPath.map({ ($0 as NSString).lastPathComponent }) {
+        switch shellPath.map({ PathText.lastComponent($0) }) {
         case "zsh": self = .zsh
         case "bash": self = .bash
         default: return nil

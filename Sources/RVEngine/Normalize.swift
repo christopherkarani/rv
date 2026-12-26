@@ -5,7 +5,7 @@ public enum Normalize {
     public static let maxWrapperIterations = 32
 
     public static func matchingView(of command: String) -> MatchingView {
-        ShellPipeline.matchingView(of: command)
+        recentMatchingViews.remembered(command, ShellPipeline.matchingView(of:))
     }
 
     /// Returns the matching view of `command`.
@@ -90,13 +90,23 @@ func applyRoleAwareQuotesDetailed(
     // masks like a grep pattern; file operands stay visible for the parser.
     var sedScriptPending = false
     // `rv test|why|explain CMD`: rv only reads CMD, so its words are data
-    // like echo's (`rvReadsCommand`). Only a literal head counts: a dynamic
-    // one (`$B/rv`) may be any program.
+    // like echo's (`rvReadsCommand`). Only a head spelled out counts
+    // (`isRVNamedHead`): a dynamic one (`$B/rv`) may be any program.
     var rvSubcommandPending = false
     var rvReadsCommand = false
     let unquotedDataMaskSafe = tokens.contains { tokenHasShellMeta($0.lexeme) } == false
-    let rvHeadsTrusted = rvHeadIsTrusted(wholeCommand ?? "")
+    let rvHeadText = wholeCommand ?? tokens.map(\.lexeme).joined(separator: " ")
+    // Pack fix 4 applies only to a command with no carrier
+    // (`RVFolderReadGate.relaxation`): rv's verdict text then reaches no
+    // shell. A bare `rv` counts as in build 35; the heads added since
+    // (`isRVNamedHead`: rv-cli, a repo build, `$RV`) only where the gate
+    // passes as well.
+    let rvRelaxation = RVFolderReadGate.relaxation(rvHeadText)
+    let rvHeadsTrusted = rvRelaxation != .none && rvHeadIsTrusted(wholeCommand ?? "")
         && rvHeadIsTrusted(tokens.map(\.lexeme).joined(separator: " "))
+    let rvVerdictHead: (String) -> Bool = { head in
+        rvRelaxation == .all ? isRVNamedHead(head, in: rvHeadText) : isLiteralRVHead(head)
+    }
 
     // The tokenizer splits on blanks only, so a separator glued to a word
     // (`cd /x; grep 'a|b' f`, `ls|grep 'p'`) never reaches the separator
@@ -120,7 +130,9 @@ func applyRoleAwareQuotesDetailed(
     for index in tokens.indices {
         let maskedBefore = masked.count
         let isStructural = tokens[index].isRedirectStructural
-        defer { if isStructural || ranOn, masked.count > maskedBefore { hidesSeparator = true } }
+        // `"done";` masked down to its `;`: nothing after it is hidden.
+        var keptSeparator = false
+        defer { if (isStructural && keptSeparator == false) || ranOn, masked.count > maskedBefore { hidesSeparator = true } }
         // These end a command too, but the arms below read on past them.
         if tokens[index].wasQuoted == false, ["&", "|&", ";;"].contains(tokens[index].lexeme) { ranOn = true }
         // A lone `;` at the end of a quoted word is read below; any other
@@ -140,7 +152,7 @@ func applyRoleAwareQuotesDetailed(
             case nil: commandBase = basename(head)
             }
             sedScriptPending = (commandBase == "sed")
-            rvSubcommandPending = rvHeadsTrusted && isLiteralRVHead(head)
+            rvSubcommandPending = rvHeadsTrusted && rvVerdictHead(head)
             continue
         }
         if tokens[index].wasAnsiC,
@@ -202,13 +214,13 @@ func applyRoleAwareQuotesDetailed(
                 if let command = next {
                     commandBase = command
                     sedScriptPending = (command == "sed")
-                    rvSubcommandPending = rvHeadsTrusted && isLiteralRVHead(decoded)
+                    rvSubcommandPending = rvHeadsTrusted && rvVerdictHead(decoded)
                 }
                 continue
             }
             commandBase = basename(decoded)
             sedScriptPending = (commandBase == "sed")
-            rvSubcommandPending = rvHeadsTrusted && isLiteralRVHead(decoded)
+            rvSubcommandPending = rvHeadsTrusted && rvVerdictHead(decoded)
             continue
         }
 
@@ -333,17 +345,23 @@ func applyRoleAwareQuotesDetailed(
         let revealed = revealSearchOperands && revealsFileOperands(commandBase)
         // A revealed quoted word stays one word: `grep "load .env" docs` must
         // not read as a `.env` operand, and `grep "" .env` keeps its pattern.
-        if revealed, token.wasQuoted, token.containsInlineCode == false, token.isRedirectStructural == false {
+        // `grep -E "a|b"; done`: a revealed word with its `;` glued on stays
+        // one word too, and keeps the `;` that ends its command.
+        let revealedGlued = token.wasQuoted && endsWithGluedSeparator(token)
+        if revealed, token.wasQuoted, token.containsInlineCode == false,
+           token.isRedirectStructural == false || revealedGlued
+        {
+            let data = revealedGlued ? String(decoded.dropLast()) : decoded
             // A backslash inside the word is kept: `find -name '\.env'` and
             // `.en\v` mean `.env` once the guard unescapes them. A trailing one
             // would escape the following separator and merge words: flatten it.
-            let keepsBackslash = decoded.hasSuffix("\\") == false
-            tokens[index].lexeme = decoded.isEmpty
+            let keepsBackslash = data.hasSuffix("\\") == false
+            tokens[index].lexeme = (data.isEmpty
                 ? "\"\""
-                : String(decoded.map {
+                : String(data.map {
                     ($0 == "\\" && keepsBackslash) ? $0
                         : ($0.isWhitespace || ";|&<>()\"'\\".contains($0) ? "_" : $0)
-                })
+                })) + (revealedGlued ? ";" : "")
         }
 
         if unquotedDataMaskSafe,
@@ -359,9 +377,12 @@ func applyRoleAwareQuotesDetailed(
             continue
         }
 
+        // `rv why "x"; ls`: a quoted word with its separator glued on masks
+        // as the spaced form (`rv why "x" ; ls`) does, keeping the `;`.
+        let gluedSeparator = token.wasQuoted && endsWithGluedSeparator(token)
         if token.wasQuoted,
            revealed == false,
-           token.isRedirectStructural == false,
+           token.isRedirectStructural == false || gluedSeparator,
            shouldMaskQuotedData(
                command: commandBase,
                gitSubcommand: gitSubcommand,
@@ -374,11 +395,14 @@ func applyRoleAwareQuotesDetailed(
             // never do): they survive as `""` placeholders so the parser
             // still sees the script position. Spaces would collapse and
             // shift `sed -i "script" file` into `sed -i file` (no files).
-            masked.append(decoded)
+            let kept = gluedSeparator ? ";" : ""
+            let data = gluedSeparator ? String(decoded.dropLast()) : decoded
+            masked.append(data)
+            keptSeparator = gluedSeparator && data.contains(where: { ";|&<>".contains($0) }) == false
             if commandBase == "sed" {
-                tokens[index].lexeme = "\"\""
+                tokens[index].lexeme = "\"\"" + kept
             } else {
-                tokens[index].lexeme = String(repeating: " ", count: max(decoded.count, 1))
+                tokens[index].lexeme = String(repeating: " ", count: max(data.count, 1)) + kept
             }
             pendingDataFlag = false
             gitGrepPatternPending = false
@@ -677,12 +701,12 @@ private func decodeAnsiCEscapes(_ inner: String) -> String {
 }
 
 func firstWord(_ text: String) -> (word: String, rest: String) {
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = text.trimmed(.whitespacesAndNewlines)
     guard let split = trimmed.firstIndex(where: { $0.isWhitespace }) else {
         return (trimmed, "")
     }
     let word = String(trimmed[..<split])
-    let rest = trimmed[split...].trimmingCharacters(in: .whitespaces)
+    let rest = trimmed[split...].trimmed(.whitespaces)
     return (word, rest)
 }
 
@@ -745,3 +769,6 @@ private func joinTokenLexemes(_ tokens: [ShellPipeline.Token]) -> String {
     }
     return out
 }
+
+/// Matching views of the last few long texts (`RecentAnswers`).
+private let recentMatchingViews = Locked(RecentAnswers<MatchingView>())

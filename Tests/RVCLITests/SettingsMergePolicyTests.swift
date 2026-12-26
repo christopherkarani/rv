@@ -10,6 +10,16 @@ private enum SharedMergeHost: CaseIterable, Sendable {
     case claude
     case antigravity
 
+    /// This host's current command, as JSON holds it.
+    var currentCommand: String {
+        switch self {
+        case .claude:
+            claudeHookCommandText(rv: "/r", adapter: "/c/hooks/rv-guard.py").replacingOccurrences(of: "\"", with: "\\\"")
+        case .antigravity:
+            "RV_BINARY=/r \(adapterLauncher)/usr/bin/python3 -I -S /c/hooks/rv-guard.py"
+        }
+    }
+
     var descriptor: SettingsMergeDescriptor {
         switch self {
         case .claude:
@@ -42,7 +52,7 @@ private enum SharedMergeHost: CaseIterable, Sendable {
     func wiredDocument(_ entries: String) -> Data {
         switch self {
         case .claude:
-            let hook = "{\"hooks\":[{\"type\":\"command\",\"command\":\"RV_BINARY=/r \(adapterLauncher)/usr/bin/python3 -I -S /c/hooks/rv-guard.py\",\"timeout\":\(timeout)}]}"
+            let hook = "{\"hooks\":[{\"type\":\"command\",\"command\":\"\(currentCommand)\",\"timeout\":\(timeout)}]}"
             return Data("{\"hooks\":{\"PreToolUse\":[\(entries)],\"SessionStart\":[\(hook)]}}".utf8)
         case .antigravity:
             return document(entries)
@@ -59,8 +69,8 @@ private enum SharedMergeHost: CaseIterable, Sendable {
     }
 }
 
-private func currentEntry(matcher: String, timeout: Int) -> String {
-    "{\"matcher\":\"\(matcher)\",\"hooks\":[{\"type\":\"command\",\"command\":\"RV_BINARY=/r \(adapterLauncher)/usr/bin/python3 -I -S /c/hooks/rv-guard.py\",\"timeout\":\(timeout)}]}"
+private func currentEntry(_ host: SharedMergeHost, matcher: String, timeout: Int) -> String {
+    "{\"matcher\":\"\(matcher)\",\"hooks\":[{\"type\":\"command\",\"command\":\"\(host.currentCommand)\",\"timeout\":\(timeout)}]}"
 }
 
 private func foreignEntry(matcher: String) -> String {
@@ -74,7 +84,8 @@ private func tamperedEntry(matcher: String, timeout: Int) -> String {
 @Test func sharedMerge_hookCommandIsSingleSite() {
     let expected = "RV_BINARY=/r \(adapterLauncher)/usr/bin/python3 -I -S /c/hooks/rv-guard.py"
     #expect(SettingsMergePolicy.hookCommand(rvPath: "/r", interpreter: "/usr/bin/python3", adapterPath: "/c/hooks/rv-guard.py") == expected)
-    #expect(ClaudeSettingsMerge.hookCommand(rvPath: "/r", interpreter: "/usr/bin/python3", adapterPath: "/c/hooks/rv-guard.py") == expected)
+    #expect(ClaudeSettingsMerge.hookCommand(rvPath: "/r", interpreter: "/usr/bin/python3", adapterPath: "/c/hooks/rv-guard.py")
+        == claudeHookCommandText(rv: "/r", adapter: "/c/hooks/rv-guard.py"))
     #expect(AntigravityHooksMerge.hookCommand(rvPath: "/r", interpreter: "/usr/bin/python3", adapterPath: "/c/hooks/rv-guard.py") == expected)
 }
 
@@ -133,13 +144,13 @@ private func tamperedEntry(matcher: String, timeout: Int) -> String {
         )
         #expect(
             SettingsMergePolicy.inspectionState(
-                of: host.document(currentEntry(matcher: host.shellMatcher, timeout: host.timeout)),
+                of: host.document(currentEntry(host, matcher: host.shellMatcher, timeout: host.timeout)),
                 descriptor: descriptor
             ) == .outdated,
             "\(host) partial matchers"
         )
         let full = descriptor.matchers.map {
-            currentEntry(matcher: $0, timeout: host.timeout)
+            currentEntry(host, matcher: $0, timeout: host.timeout)
         }.joined(separator: ",")
         #expect(
             SettingsMergePolicy.inspectionState(of: host.wiredDocument(full), descriptor: descriptor)
@@ -248,7 +259,7 @@ private func tamperedEntry(matcher: String, timeout: Int) -> String {
 
     let antigravity = SharedMergeHost.antigravity
     let partial = antigravity.document(
-        currentEntry(matcher: antigravity.shellMatcher, timeout: antigravity.timeout)
+        currentEntry(antigravity, matcher: antigravity.shellMatcher, timeout: antigravity.timeout)
     )
     #expect(
         SettingsMergePolicy.inspectionState(of: partial, descriptor: antigravity.descriptor)

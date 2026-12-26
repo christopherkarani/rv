@@ -74,7 +74,7 @@ private func pythonProgramOnlyReads(_ body: String) -> Bool {
     // Every line that mentions `import` must be a plain import of a data
     // module: `__import__`, `importlib` or an import after `;` keeps it shell.
     for line in body.split(separator: "\n") where line.contains("import") {
-        let text = line.trimmingCharacters(in: .whitespaces)
+        let text = line.trimmed(.whitespaces)
         let names: [Substring]
         if text.hasPrefix("from "), let range = text.range(of: " import ") {
             names = [text[text.index(text.startIndex, offsetBy: 5)..<range.lowerBound]]
@@ -84,9 +84,9 @@ private func pythonProgramOnlyReads(_ body: String) -> Bool {
             return false
         }
         for name in names {
-            let module = name.trimmingCharacters(in: .whitespaces)
+            let module = name.trimmed(.whitespaces)
             let head = module.split(separator: " ").first.map(String.init) ?? ""
-            let rest = module.dropFirst(head.count).trimmingCharacters(in: .whitespaces)
+            let rest = module.dropFirst(head.count).trimmed(.whitespaces)
             guard writtenScriptReaderModules.contains(head), rest.isEmpty || rest.hasPrefix("as ") else { return false }
         }
     }
@@ -324,7 +324,7 @@ private func splitTopLevelEvents(_ text: String) -> (prefix: String, parts: [Top
         // Trim bounds must match `trimmingCharacters(in: .whitespaces)`
         // exactly (space/tab plus exotic unicode spaces, never newlines —
         // newlines always flush, quoted or trailing alike).
-        let trimmed = text[segmentStart..<end].trimmingCharacters(in: .whitespaces)
+        let trimmed = text[segmentStart..<end].trimmed(.whitespaces)
         guard !trimmed.isEmpty else { return }
         var contentStart = segmentStart
         while contentStart < end,
@@ -550,14 +550,14 @@ private func indexSkippingEscape(_ utf8: String.UTF8View, at index: String.Index
 }
 
 func startsWithGroupOpener(_ segment: String) -> Bool {
-    let first = segment.trimmingCharacters(in: .whitespaces).first
+    let first = segment.trimmed(.whitespaces).first
     return first == "(" || first == "{"
 }
 
 /// `( cmd ) > file` / `{ cmd; } 2>&1`: the group's inner text and the
 /// redirect tail, when only redirects follow the closing bracket.
 func groupingWithRedirectTail(_ segment: String) -> (inner: String, redirect: String)? {
-    let trimmed = segment.trimmingCharacters(in: .whitespaces)
+    let trimmed = segment.trimmed(.whitespaces)
     guard startsWithGroupOpener(trimmed) else { return nil }
     var depth = 0
     var quote: Character?
@@ -573,12 +573,12 @@ func groupingWithRedirectTail(_ segment: String) -> (inner: String, redirect: St
         } else if char == ")" || char == "}" {
             depth -= 1
             if depth == 0 {
-                let rest = trimmed[trimmed.index(after: index)...].trimmingCharacters(in: .whitespaces)
+                let rest = trimmed[trimmed.index(after: index)...].trimmed(.whitespaces)
                 guard let lead = rest.first, lead == ">" || lead == "<" || lead == "&" || lead.isNumber else {
                     return nil
                 }
                 let inner = trimmed[trimmed.index(after: trimmed.startIndex)..<index]
-                return (String(inner).trimmingCharacters(in: .whitespaces), rest)
+                return (String(inner).trimmed(.whitespaces), rest)
             }
         }
         trimmed.formIndex(after: &index)
@@ -591,7 +591,7 @@ func groupingWithRedirectTail(_ segment: String) -> (inner: String, redirect: St
 /// closers peel too — the shell errors on those, so evaluating the
 /// inner text can only fail closed or allow a broken command.
 func peelGrouping(_ segment: String) -> String? {
-    let trimmed = segment.trimmingCharacters(in: .whitespaces)
+    let trimmed = segment.trimmed(.whitespaces)
     guard let first = trimmed.first, first == "(" || first == "{" else {
         return nil
     }
@@ -611,9 +611,9 @@ func peelGrouping(_ segment: String) -> String? {
             if depth == 0 {
                 let inner = trimmed[trimmed.index(after: trimmed.startIndex)..<index]
                 let rest = trimmed[trimmed.index(after: index)...]
-                    .trimmingCharacters(in: .whitespaces)
+                    .trimmed(.whitespaces)
                 guard rest.isEmpty else { return nil }
-                return String(inner).trimmingCharacters(in: .whitespaces)
+                return String(inner).trimmed(.whitespaces)
             }
         }
         trimmed.formIndex(after: &index)

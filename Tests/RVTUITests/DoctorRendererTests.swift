@@ -33,14 +33,14 @@ private let doctorRendererFixture = DoctorViewModel(
     var model = doctorRendererFixture
     model.observingAll = true
     let header = DoctorRenderer().render(model, palette: colorOffPalette).first
-    #expect(header == "rv doctor · watching · --details", "\(header ?? "")")
+    #expect(header == "◆ rv doctor · watching · --details", "\(header ?? "")")
 }
 
 @Test func doctorRenderer_emitsSectionedPrettyFacts() {
     let lines = DoctorRenderer().render(doctorRendererFixture, palette: colorOffPalette)
 
     #expect(lines == [
-        "rv doctor · on · --details",
+        "◆ rv doctor · on · --details",
         "",
         "  Service",
         "  •  running        rv.ipc.v1 · api 1.0.0",

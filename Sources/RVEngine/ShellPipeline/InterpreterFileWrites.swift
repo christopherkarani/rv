@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// File-write markers for inline python, node and ruby programs: an `open`
 /// in a write/append/update mode, a node write call, a ruby `File` write
@@ -108,7 +109,7 @@ private func splitArguments(_ chars: [Character], from start: Int, parenless: Bo
         case ")", "]", "}":
             if depth == 0 {
                 arguments.append(current)
-                return arguments.filter { $0.trimmingCharacters(in: .whitespaces).isEmpty == false }
+                return arguments.filter { $0.trimmed(.whitespaces).isEmpty == false }
             }
             depth -= 1
             current.append(char)
@@ -135,7 +136,7 @@ private func splitParenlessArguments(_ chars: [Character], from start: Int) -> [
     var index = start
     func finish() -> [String] {
         arguments.append(current)
-        return arguments.filter { $0.trimmingCharacters(in: .whitespaces).isEmpty == false }
+        return arguments.filter { $0.trimmed(.whitespaces).isEmpty == false }
     }
     while index < chars.count {
         let char = chars[index]
@@ -196,7 +197,7 @@ private enum ModeLiteral {
 }
 
 private func classifyMode(_ expression: String) -> ModeLiteral {
-    let text = expression.trimmingCharacters(in: .whitespaces)
+    let text = expression.trimmed(.whitespaces)
     // A broken pattern proves nothing read-only.
     if EngineRegex.rubyReadOnlyMode.isMatched(in: text, whenBroken: false) {
         return .readOnly
@@ -210,7 +211,7 @@ private func classifyMode(_ expression: String) -> ModeLiteral {
 }
 
 private func keywordValue(_ argument: String, names: [String]) -> String? {
-    var text = argument.trimmingCharacters(in: .whitespaces)
+    var text = argument.trimmed(.whitespaces)
     if text.hasPrefix(":") { text.removeFirst() }
     for name in names where text.hasPrefix(name) {
         let rest = text.dropFirst(name.count).drop { $0 == " " }
@@ -229,7 +230,7 @@ private func callOpensForWrite(_ arguments: [String], unknownIsWrite: Bool, mode
     var positional = 0
     for argument in arguments {
         // `open(*args)` / `open(f, **kw)`: the mode is hidden in the splat.
-        if argument.trimmingCharacters(in: .whitespaces).hasPrefix("*") {
+        if argument.trimmed(.whitespaces).hasPrefix("*") {
             if unknownIsWrite { return true }
             continue
         }
@@ -259,7 +260,7 @@ private func callOpensForWrite(_ arguments: [String], unknownIsWrite: Bool, mode
 
 /// A string literal's text (no prefix, no interpolation), else nil.
 private func literalPath(_ expression: String) -> String? {
-    let text = expression.trimmingCharacters(in: .whitespaces)
+    let text = expression.trimmed(.whitespaces)
     guard text.count >= 2, let quote = text.first, quote == "\"" || quote == "'", text.last == quote else {
         return nil
     }
@@ -317,7 +318,7 @@ func pythonFileWrites(_ code: String) -> InterpreterWrites {
         if let modeKeyword {
             if classifyMode(modeKeyword) != .readOnly { writes.opaque = true }
         } else if let first {
-            if first.trimmingCharacters(in: .whitespaces).hasPrefix("*") {
+            if first.trimmed(.whitespaces).hasPrefix("*") {
                 writes.opaque = true
             } else if literalPath(first) == nil, matches(code, pattern: #"\b(Path|pathlib)\b"#) {
                 // `Path(x).open(m)`: the mode is a variable.

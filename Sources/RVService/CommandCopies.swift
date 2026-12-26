@@ -11,6 +11,7 @@ struct CommandCopies: Sendable {
     let losses: CommandLosses
     let command: ShellCommand
     let cwd: WorkingDirectory
+    let home: HomePath?
     let host: HookHost
 
     /// What is already copied, because only a whole copy let the command
@@ -32,6 +33,7 @@ struct CommandCopies: Sendable {
         self.losses = CommandLosses.of(spread ?? written, workingDirectory: cwd, home: home)
         self.command = command
         self.cwd = cwd
+        self.home = home
         self.host = hookHost
     }
 
@@ -74,7 +76,7 @@ struct CommandCopies: Sendable {
     /// the lean list (`isLean`) runs.
     func effects(running wouldBe: EvaluationResult, isLean: Bool) -> [GatedEffect] {
         guard isLean else { return effects(for: wouldBe, reason: wouldBe.decision == .allow ? .allowed : .watched) }
-        return effects(for: wouldBe, reason: .watched, kept: Self.keptFirst(wouldBe))
+        return effects(for: wouldBe, reason: .watched, kept: keptFirst(wouldBe))
     }
 
     /// Keeps every copy now, and says whether each holds all it should.
@@ -85,18 +87,20 @@ struct CommandCopies: Sendable {
         return UndoHookPoint.keepWholly(requests, home: home)
     }
 
-    /// What the lean list copied before it let `cut` run.
-    private static func keptFirst(_ cut: EvaluationResult) -> Kept {
-        if isUnread(cut) { return .project }
+    /// What the lean list copied before it let `cut` run
+    /// (`GatedEvaluate.leanPosture`): the project only where rv can tell
+    /// which one it is.
+    private func keptFirst(_ cut: EvaluationResult) -> Kept {
+        if HostStopList.cantRead(cut), LeanStops.unreadPlace(command.rawValue, cwd: cwd, home: home) != nil { return .project }
         if case .deny(let deny) = cut.decision, LeanStops.copyFirstRules.contains(deny.ruleID) { return .gitWork }
         return .nothing
     }
 
     private static func isUnread(_ result: EvaluationResult) -> Bool {
         switch result.decision {
-        case .allow: false
+        case .allow, .indeterminate(.secretSearchUnfinished): false
         case .indeterminate: true
-        case .deny(let deny): LeanStops.cantCheckRules.contains(deny.ruleID)
+        case .deny(let deny): BuiltinRule(deny.ruleID) == .unwrapLimited
         }
     }
 }

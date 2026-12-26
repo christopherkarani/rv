@@ -15,7 +15,7 @@ struct UnnamedSecretCardTests {
     @Test func aSearchIsOfferedWithoutTheFile() {
         let card = Self.card("grep -rn KEY .", file: "packages/api/.env")
         #expect(card.personText == """
-            ✕ Stopped · prints the secrets in packages/api/.env
+            ✕ rv stopped this · prints the secrets in packages/api/.env
               grep -rn KEY .
 
               Safer  grep --exclude='.env*' -rn KEY .
@@ -23,7 +23,7 @@ struct UnnamedSecretCardTests {
               You    meant it? run it yourself, in your terminal
             """)
         #expect(card.agentText == """
-            ✕ Stopped · prints the secrets in packages/api/.env
+            ✕ rv stopped this · prints the secrets in packages/api/.env
               grep -rn KEY .
               Safer  grep --exclude='.env*' -rn KEY .  (the same, without .env)
             Run it without .env, or name the files you need. \
@@ -34,7 +34,7 @@ struct UnnamedSecretCardTests {
     @Test func otherCommandsSayWhatToLeaveOut() {
         let card = Self.card("ls -A | xargs cat", file: ".npmrc")
         #expect(card.agentText == """
-            ✕ Stopped · prints the secrets in .npmrc
+            ✕ rv stopped this · prints the secrets in .npmrc
               ls -A | xargs cat
             Run it without .npmrc, or name the files you need. \
             Only Chris can run it as it is, in their own terminal.

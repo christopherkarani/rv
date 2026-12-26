@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 /// The shell structure the observe floor needs, read the way the shell
 /// reads it: quotes (`'…'`, `"…"`, `$'…'` with its escapes, backticks),
 /// `$(…)`/`<(…)`/`>(…)`/`=(…)`/`$((…))` nesting, `{ … }` and `( … )`
@@ -82,7 +83,7 @@ enum ShellLexer {
     /// cannot hide the commands after it. Empty for a single plain command.
     static func guardReadings(_ raw: String) -> [String] {
         let pieces = walk(raw, split: .list).pieces.map(\.text)
-        guard pieces.count > 1 || pieces.first.map({ $0 != raw.trimmingCharacters(in: .whitespacesAndNewlines) }) == true
+        guard pieces.count > 1 || pieces.first.map({ $0 != raw.trimmed(.whitespacesAndNewlines) }) == true
         else { return [] }
         return [pieces.joined(separator: "\n")] + (pieces.count > 1 ? pieces : [])
     }
@@ -135,7 +136,7 @@ enum ShellLexer {
         }
 
         private mutating func flush() {
-            let piece = String(String.UnicodeScalarView(current)).trimmingCharacters(in: .whitespaces)
+            let piece = String(String.UnicodeScalarView(current)).trimmed(.whitespaces)
             if piece.isEmpty == false || heredocs.isEmpty == false || groups.isEmpty == false {
                 result.pieces.append(
                     Piece(text: piece, heredocs: heredocs, substitutions: substitutions, groups: groups)

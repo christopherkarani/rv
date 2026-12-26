@@ -33,7 +33,9 @@ enum HelpShort {
         case .keys:
             Spec(word: "keys", blurb: "Keys your agents use but never see", jobs: [
                 ("Keep the key you just copied", "rv keys add"),
-                ("Stop agents using Stripe", "rv keys forget STRIPE_KEY"),
+                ("Get one from Stripe and keep it", "rv keys add stripe"),
+                ("See what agents can do with it", "rv keys stripe"),
+                ("Bring in the keys in your .env files", "rv keys find"),
                 ("Sign in to GitHub instead of a key", "rv auth github login"),
             ])
         case .log:
@@ -55,9 +57,11 @@ enum HelpShort {
             ])
         case .mcp:
             Spec(word: "mcp", blurb: "MCP servers, through rv", jobs: [
-                ("Bring in the servers your apps have", "rv mcp add"),
-                ("See every server", "rv mcp"),
-                ("Put an app back as it was", "rv mcp remove cursor"),
+                ("See what your agents use", "rv mcp"),
+                ("Add one by name, or copy it first", "rv mcp add linear"),
+                ("Take one away", "rv mcp remove linear"),
+                ("Turn one off for an app", "rv mcp playwright off codex"),
+                ("Sign in again, and fix what can't start", "rv mcp fix"),
             ])
         case .doctor:
             Spec(word: "doctor", blurb: "Check rv, and fix what it can", jobs: [
@@ -79,6 +83,18 @@ enum HelpShort {
                 ("Start observing", "rv observe on"),
                 ("See the would-stops", "rv observe"),
                 ("Guard again", "rv observe off"),
+            ])
+        case .analytics:
+            Spec(word: "analytics", blurb: "Turn rv's anonymized usage counts off or on", jobs: [
+                ("See if it's on", "rv analytics"),
+                ("Opt out", "rv analytics off"),
+                ("Turn it back on", "rv analytics on"),
+            ])
+        case .hooks:
+            Spec(word: "hooks", blurb: "See each agent's hook, and turn stopping on or off", jobs: [
+                ("Every agent", "rv hooks"),
+                ("Only watch one for a while", "rv hooks codex watch 30m"),
+                ("Stop again", "rv hooks codex on"),
             ])
         case .auto:
             Spec(word: "auto", blurb: "Let rv's on-device model also stop risky commands", jobs: [

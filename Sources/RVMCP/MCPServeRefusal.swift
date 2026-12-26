@@ -37,6 +37,8 @@ public struct MCPServeRefusal: Error, Sendable, Equatable, CustomStringConvertib
         /// `${secret:NAME}` is in this local server's args; rv never puts a
         /// secret value in a process's arguments.
         case secretInArguments(server: String, secret: MCPArgumentSecret)
+        /// This server runs rv's own gateway (``MCPGatewaySelf``).
+        case rvGateway(String)
         /// The cage is enforced here and this local server has no sandbox.
         case noSandbox(String)
         /// The cage is enforced here and its sandbox leaves the network open.
@@ -99,6 +101,7 @@ public struct MCPServeRefusal: Error, Sendable, Equatable, CustomStringConvertib
         case .secretUndefined(_, let secret): "secret \(MCPDisplayedText.field(secret)) is not set up"
         case .secretUnavailable(_, let secret): "rv could not read secret \(MCPDisplayedText.field(secret))"
         case .secretInArguments(_, let found): found.reason
+        case .rvGateway: MCPGatewaySelfWords.reason
         case .noSandbox: "not sealed: it has no sandbox"
         case .openNetwork: "not sealed: its sandbox network is open"
         case .cageUnavailable: "rv can't seal it on this host"
@@ -125,6 +128,7 @@ public struct MCPServeRefusal: Error, Sendable, Equatable, CustomStringConvertib
         case .secretUndefined(_, let secret): "\(CommandVocabulary.Alias.secretsAdd.invocation) \(MCPDisplayedText.field(secret))"
         case .secretUnavailable, .secretsUnusable: "rv secrets check"
         case .secretInArguments(_, let found): found.fix
+        case .rvGateway(let server): MCPGatewaySelfWords.fix(server)
         case .noSandbox(let server):
             "add \"sandbox\": {\"network\": false} to \(MCPDisplayedText.field(server)) in mcp.json, then rv mcp trust"
         case .openNetwork(let server):
@@ -187,6 +191,7 @@ public struct MCPServeRefusal: Error, Sendable, Equatable, CustomStringConvertib
             switch refusal {
             case .placeholder(let placeholder): first = cause(server: server, placeholders: placeholder)
             case .secretInArguments(let secret): first = .secretInArguments(server: server, secret: secret)
+            case .rvGateway: first = .rvGateway(server)
             case .sandbox:
                 // `MCPLaunchPlanner.sealRefusal` refuses one alone only for
                 // these two.

@@ -54,7 +54,10 @@ RUN install -d -m 0755 /etc/apt/keyrings \
 # by digest, so this only fails if someone moves the pin to an older node.
 RUN node -e 'const [a,b]=process.versions.node.split(".").map(Number); if (a<22||(a===22&&b<19)) { console.error("node "+process.versions.node+" is older than 22.19, which Pi needs"); process.exit(1) }'
 
-# Claude Code, Codex, OpenCode and Pi from npm, pinned. Each package pulls
+# Claude Code, Codex, OpenCode and Pi from npm, pinned. Their --version
+# runs leave /tmp/opencode and /tmp/node-compile-cache owned by root, where
+# the guest user can't write (24 Dec 2026), so both go after each check.
+# Each package pulls
 # its native linux-arm64 / linux-x64 binary as an optional dependency, so
 # the same line builds both architectures. Global prefix is /usr/local.
 RUN npm install -g --no-fund --no-audit \
@@ -64,7 +67,8 @@ RUN npm install -g --no-fund --no-audit \
       "@earendil-works/pi-coding-agent@${PI_VERSION}" \
  && npm cache clean --force \
  && claude --version && codex --version && opencode --version \
- && PI_OFFLINE=1 pi --version
+ && PI_OFFLINE=1 pi --version \
+ && rm -rf /tmp/opencode /tmp/node-compile-cache
 
 # Antigravity CLI: Google publishes only an install script, with no version
 # pin. It goes under /opt/agy (its own HOME) so it never lands in the guest
@@ -116,7 +120,8 @@ RUN mkdir -p /etc/rv \
       echo "node=$(node --version)"; \
       echo "python=$(python3 --version)"; \
     } > /etc/rv/agent-image \
- && cat /etc/rv/agent-image
+ && cat /etc/rv/agent-image \
+ && rm -rf /tmp/opencode /tmp/node-compile-cache
 
 USER rv
 ENV HOME=/home/rv \

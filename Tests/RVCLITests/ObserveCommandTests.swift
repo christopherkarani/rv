@@ -146,7 +146,7 @@ struct ObserveCommandTests {
 
             let status = ObserveRun.status(environment, json: false, now: Self.t0.addingTimeInterval(60), timeZone: Self.utc)
             #expect(status.stdout == """
-                rv observe · watching · since 18:40 · 0 would-stops
+                ◆ rv observe · watching · since 18:40 · 0 would-stops
 
                 ◐ Observing. rv stops nothing.
 
@@ -166,7 +166,7 @@ struct ObserveCommandTests {
             let after = try #require(store(home).readGuardConfig())
             #expect(after.observesAll == false)
             #expect(after.observeSince == nil)
-            #expect(ObserveRun.status(environment, json: false).stdout.hasPrefix("rv observe · off · rv is guarding\n"))
+            #expect(ObserveRun.status(environment, json: false).stdout.hasPrefix("◆ rv observe · off · rv is guarding\n"))
         }
     }
 
@@ -252,7 +252,7 @@ struct ObserveCommandTests {
                 authenticate: OwnerProbe(allow: true).check)
             try FileManager.default.setAttributes(
                 [.posixPermissions: 0o664], ofItemAtPath: store(home).configFile.path)
-            #expect(ObserveRun.status(environment, json: false).stdout.hasPrefix("rv observe · off · rv is guarding\n"))
+            #expect(ObserveRun.status(environment, json: false).stdout.hasPrefix("◆ rv observe · off · rv is guarding\n"))
         }
     }
 
@@ -304,13 +304,16 @@ struct ObserveCommandTests {
         #expect(claude.stderr == HookObserveAll.uncheckedMessage + "\n")
     }
 
-    @Test func noDaemon_runsUnderObserveAll_andStopsWithout() async {
-        let client = ServiceClient(transport: nil)
-        let observing = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .stop, observesAll: true)
+    @Test func noDaemon_runsUnderObserveAll_andStopsWithout() async throws {
+        let client = try isolatedClient()
+        let observing = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .deny, observesAll: true)
         #expect(observing.exitCode == 0)
         #expect(observing.stdout.isEmpty)
-        let guarding = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .stop)
+        let guarding = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .deny)
         #expect(guarding.stdout.contains(#""permissionDecision":"deny""#))
+        // The default stops it too: no transport does not prove rvd absent.
+        let unchecked = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .allow)
+        #expect(unchecked.stdout.contains(#""permissionDecision":"deny""#))
     }
 
     private func store(_ home: URL) -> HostModeStore {

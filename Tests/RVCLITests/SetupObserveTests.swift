@@ -50,7 +50,7 @@ struct SetupObserveTests {
         }
     }
 
-    @Test func storedWatchMode_movesToTheOnePosture_keepingOffAndEveryOtherKey() async throws {
+    @Test func storedWatchMode_movesToTheOnePosture_keepingEachAgentAndEveryOtherKey() async throws {
         try await withObserveHome { home, layout, environment in
             try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
             try writeConfig(home, #"{"analytics.enabled":false,"guard":{"mode":"observe","hosts":{"claude":"observe","cursor":"off","codex":"block"}}}"#)
@@ -60,12 +60,12 @@ struct SetupObserveTests {
             #expect(root["analytics.enabled"] as? Bool == false)
             let guardObject = try #require(root["guard"] as? [String: Any])
             #expect(guardObject["mode"] == nil)
-            #expect(guardObject["hosts"] as? [String: String] == ["cursor": "off", "codex": "block"])
+            #expect(guardObject["hosts"] as? [String: String] == ["claude": "observe", "cursor": "off", "codex": "block"])
             #expect(outcome.stderr.contains("Watch mode is gone."))
             // Each removal is on the audit trail as a tightening.
             let events = AuditLedger(configDirectory: configURL(home).deletingLastPathComponent())
                 .events(AuditFilter(kinds: ["config"]))
-            #expect(Set(events.map(\.subject)) == ["guard.mode", "guard.hosts.claude"])
+            #expect(Set(events.map(\.subject)) == ["guard.mode"])
             #expect(events.allSatisfy { $0.detail["direction"] == "tightening" && $0.detail["prior"] == "observe" })
             // Said once: the next setup finds nothing to move.
             let again = await plainSetup(environment)

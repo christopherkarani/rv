@@ -361,7 +361,7 @@ private func isDynamicToken(_ token: String) -> Bool {
 /// opener closing at the very end, or a single backtick pair. Affixed
 /// spans (`pre$(a)post`) and concatenations (`$(a)$(b)`) are not bare.
 private func isBareSubstitution(_ segment: String) -> Bool {
-    let text = segment.trimmingCharacters(in: .whitespaces)
+    let text = segment.trimmed(.whitespaces)
     if text.hasPrefix("$("), text.hasSuffix(")"), text.count >= 4 {
         var depth = 0
         var quote: Character?

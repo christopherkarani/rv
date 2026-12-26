@@ -146,6 +146,7 @@ package final class SecretLaunchBroker: @unchecked Sendable {
     }
 
     package var gatewayPort: Int? { gateway.port }
+    package var keyDirectory: URL { configDirectory }
 
     /// Resolves `names` for one launch. Secrets whose `agents` filter
     /// excludes `agent` are skipped, mirroring keychain entries. Any other
@@ -170,13 +171,15 @@ package final class SecretLaunchBroker: @unchecked Sendable {
     /// it out, and a placeholders-only lease that names it is refused.
     package func lease(
         names: [String], agent: String?, placeholdersOnly: Bool = false, runtime: String? = nil,
-        command: String? = nil, narrowing: [String: URL] = [:], gatewayPort: Int? = nil
+        command: String? = nil, narrowing: [String: URL] = [:], gatewayPort: Int? = nil, project: String? = nil
     ) -> Result<SecretLease, SecretLeaseError> {
         guard names.isEmpty == false else { return .success(.empty) }
         let configuration: SecretsConfiguration
         switch SecretsConfiguration.load(configDirectory: configDirectory) {
         case .failure(let error): return .failure(.configuration(error))
-        case .success(let loaded): configuration = loaded
+        // Live only where the owner said so, for this one project.
+        case .success(let loaded):
+            configuration = loaded.usingLive(project.map { KeyProjects.live(in: $0, configDirectory) } ?? [])
         }
         var definitions: [SecretDefinition] = []
         for name in names {
@@ -363,6 +366,13 @@ package final class SecretLaunchBroker: @unchecked Sendable {
 
     package func revoke(_ lease: SecretLease) {
         gateway.revoke(lease.placeholders)
+    }
+
+    /// The gateway's port, starting it when nothing is leased yet: a box
+    /// relays it from the start, for a key that arrives later.
+    package func startedGatewayPort(preferring port: Int? = nil) -> Int? {
+        guard case .success = gateway.start(preferring: port) else { return nil }
+        return gateway.port
     }
 
     /// The gateway's base URL for `secret`, starting the gateway if needed.

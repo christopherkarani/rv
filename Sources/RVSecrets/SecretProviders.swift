@@ -363,7 +363,7 @@ package enum SecretCommandProviders {
                 return false
             }
             if current == "/" { return true }
-            current = (current as NSString).deletingLastPathComponent
+            current = PathText.deletingLastComponent(current)
             if current.isEmpty { return false }
         }
     }

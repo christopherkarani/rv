@@ -3,7 +3,9 @@ import Darwin
 import Foundation
 import RVDomain
 import RVIPC
+import RVIsolationCore
 import RVPolicy
+import Synchronization
 
 /// `rvd` is the user-wide hook and policy service. It does not
 /// own a workspace volume, owner lock, or runtime process group. A workspace
@@ -20,7 +22,7 @@ public enum WorkspaceHostProcess {
             let directory = WorkingDirectory(validating: workspace),
             let configuration = WorkspaceHostLocation.configurationDirectory()
         else {
-            complain("workspace host failed")
+            complain("workspace host failed: the folder or rv's config folder can't be used")
             return WorkspaceHostExit.failed
         }
         let resourcePolicy: RuntimeResourcePolicy
@@ -68,9 +70,9 @@ public enum WorkspaceHostProcess {
             agentDefinitions: agentDefinitions,
             admission: admission
         ) {
-        case .failure:
+        case .failure(let error):
             _ = supervisor.close()
-            complain("workspace host failed")
+            complain("workspace host failed: could not serve the box: \(error)")
             return WorkspaceHostExit.failed
         case .success(let server):
             principalBridge(server.principalAuthority)
@@ -90,8 +92,10 @@ public enum WorkspaceHostProcess {
             complain("workspace recovery is blocked")
             return WorkspaceHostExit.recoveryBlocked
         default:
-            complain("workspace host failed")
-            return WorkspaceHostExit.failed
+            // The folder disk's step that failed, when that was the cause.
+            let fault = WorkspaceBoundaryFaults.lastOpen.withLock { $0 }
+            complain("workspace host failed: \(error)" + (fault.map { ": \($0)" } ?? ""))
+            return fault?.timedOut == true ? WorkspaceHostExit.diskTimedOut : WorkspaceHostExit.failed
         }
     }
 
@@ -134,13 +138,14 @@ public enum WorkspaceHostLauncher {
         var actions: posix_spawn_file_actions_t?
         guard posix_spawn_file_actions_init(&actions) == 0 else { return .failure(.spawnFailed) }
         defer { posix_spawn_file_actions_destroy(&actions) }
-        let null = open("/dev/null", O_RDWR | O_CLOEXEC)
-        guard null >= 0 else { return .failure(.spawnFailed) }
-        defer { close(null) }
-        guard posix_spawn_file_actions_adddup2(&actions, null, STDIN_FILENO) == 0,
-            posix_spawn_file_actions_adddup2(&actions, null, STDOUT_FILENO) == 0,
-            posix_spawn_file_actions_adddup2(&actions, null, STDERR_FILENO) == 0,
-            posix_spawn_file_actions_addclose(&actions, null) == 0
+        guard let null = OwnedDescriptor(open("/dev/null", O_RDWR | O_CLOEXEC)) else { return .failure(.spawnFailed) }
+        // What the host says if it quits before it is ready, read back by
+        // ``WorkspaceHostSaid``; /dev/null when no file can be made.
+        let said = WorkspaceHostSaid.open()
+        guard posix_spawn_file_actions_adddup2(&actions, null.raw, STDIN_FILENO) == 0,
+            posix_spawn_file_actions_adddup2(&actions, null.raw, STDOUT_FILENO) == 0,
+            posix_spawn_file_actions_adddup2(&actions, said?.descriptor.raw ?? null.raw, STDERR_FILENO) == 0,
+            posix_spawn_file_actions_addclose(&actions, null.raw) == 0
         else {
             return .failure(.spawnFailed)
         }
@@ -153,14 +158,33 @@ public enum WorkspaceHostLauncher {
         var copied: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) }
         copied.append(nil)
         defer { copied.forEach { free($0) } }
+        // The host keeps its state under HOME: a test process hands it
+        // the scratch home it uses itself (``TestProcessHome``), never the
+        // owner's. Everywhere else this is the environment unchanged.
+        let scratchHome = scratchHomeEnvironment()?.map { strdup($0) }
+        defer { scratchHome?.forEach { free($0) } }
         var pid: pid_t = 0
         let spawned = copied.withUnsafeMutableBufferPointer { buffer in
             executable.path.withCString { path in
-                posix_spawn(&pid, path, &actions, &attributes, buffer.baseAddress, environ)
+                if let scratchHome {
+                    posix_spawn(&pid, path, &actions, &attributes, buffer.baseAddress, scratchHome + [nil])
+                } else {
+                    posix_spawn(&pid, path, &actions, &attributes, buffer.baseAddress, environ)
+                }
             }
         }
         guard spawned == 0, pid > 0 else { return .failure(.spawnFailed) }
+        if let said { WorkspaceHostSaid.keep(said, for: pid) }
         return .success(pid)
+    }
+
+    /// This process's environment with HOME set to the home rv uses here
+    /// (``HomeDirectory/process()``), only when that differs from HOME (a
+    /// test process); nil means pass the environment as it is.
+    static func scratchHomeEnvironment() -> [String]? {
+        let current = ProcessInfo.processInfo.environment
+        guard let home = HomeDirectory.processValidatedHome(), current["HOME"] != home else { return nil }
+        return current.filter { $0.key != "HOME" }.map { "\($0.key)=\($0.value)" } + ["HOME=\(home)"]
     }
 }
 
@@ -184,8 +208,20 @@ public enum WorkspaceHosts {
         return WorkspaceRecovery.abandon(
             directory,
             lifecycleLog: WorkspaceHostLocation.lifecycleLog(in: configuration),
-            runtimeLog: WorkspaceHostLocation.runtimeLog(in: configuration)
+            runtimeLog: WorkspaceHostLocation.runtimeLog(in: configuration),
+            noHelperRuns: noHelperServes(project: directory.rawValue, scan: BoxHelperProbe.scan(expected: nil))
         )
+    }
+
+    /// Whether `scan` read every process and no box helper in it serves
+    /// `project`. A process it could not read might be one: false.
+    static func noHelperServes(project: String, scan: BoxHelperScan) -> Bool {
+        guard case .scanned(let helpers, let unreadable) = scan, unreadable == 0 else { return false }
+        let wanted = posixRealpath(project) ?? project
+        return helpers.allSatisfy { helper in
+            guard let workspace = helper.workspace else { return false }
+            return (posixRealpath(workspace) ?? workspace) != wanted
+        }
     }
 
     /// How long a host that published a live endpoint may leave it
@@ -194,6 +230,9 @@ public enum WorkspaceHosts {
     /// host that publishes always gets this whole window, even past a
     /// shorter overall timeout.
     public static let readinessTimeout: TimeInterval = 15
+    /// The time a start gets for its one more try after the folder's disk
+    /// timed out: hdiutil's own 45 s and the rest of the start.
+    static let diskRetrySeconds: TimeInterval = 75
 
     /// Writes a line for the user; the CLI default is stderr, the TUI's
     /// raw-mode reconnect passes a silent one.
@@ -233,6 +272,8 @@ public enum WorkspaceHosts {
         var spawn: (URL, String) -> Result<pid_t, WorkspaceHostFailure> = WorkspaceHostLauncher.spawn
         /// Nil while the child runs; its wait status once reaped.
         var reap: (pid_t) -> Int32? = WorkspaceHosts.reap
+        /// The last lines a spawned host wrote before it quit.
+        var said: (pid_t) -> String? = WorkspaceHostSaid.take
         /// False when the child outlived SIGKILL's grace.
         var terminate: (pid_t) -> Bool = { WorkspaceHosts.terminateChild($0) }
         var report: (String) -> Void = WorkspaceHosts.standardErrorReport
@@ -306,15 +347,16 @@ public enum WorkspaceHosts {
         seams: EnsureSeams,
         progress: inout EnsureProgress
     ) -> Result<WorkspaceEndpoint, WorkspaceHostFailure> {
-        let deadline = seams.now().addingTimeInterval(timeout)
+        var deadline = seams.now().addingTimeInterval(timeout)
         var spawned = false
+        var diskRetried = false
         // The readiness clock belongs to one endpoint seen continuously live
         // and unanswered; any other state or a new endpoint restarts it.
         // While it runs it outlasts the overall deadline: the failed-probe
         // branch ends the loop as `.notAnswering` once it passes. It never
         // runs past `hardStop`, so endpoints that change on every poll
         // cannot keep re-arming it.
-        let hardStop = deadline.addingTimeInterval(readinessTimeout)
+        var hardStop = deadline.addingTimeInterval(readinessTimeout)
         var answerDeadline: Date?
         var answerEndpoint: WorkspaceEndpoint?
         while seams.now() < deadline || answerDeadline != nil {
@@ -404,6 +446,7 @@ public enum WorkspaceHosts {
                 break
             }
             if progress.child > 0, let status = seams.reap(progress.child) {
+                let child = progress.child
                 progress.child = -1
                 let code = SecretRunExit.code(waitStatus: status)
                 if code == WorkspaceHostExit.recoveryBlocked {
@@ -412,8 +455,19 @@ public enum WorkspaceHosts {
                 if code == WorkspaceHostExit.liveOwner {
                     continue
                 }
+                // Making the folder's disk ran out of time on a very busy
+                // Mac (22 Dec 2026): one more host, with time of its own.
+                // The host that gave up put the folder back before exiting.
+                if code == WorkspaceHostExit.diskTimedOut, diskRetried == false {
+                    diskRetried = true
+                    _ = seams.said(child)
+                    spawned = false
+                    deadline = max(deadline, seams.now().addingTimeInterval(diskRetrySeconds))
+                    hardStop = deadline.addingTimeInterval(readinessTimeout)
+                    continue
+                }
                 // A host a signal ended (128 plus it) never becomes ready either.
-                return .failure(.hostExited(code))
+                return .failure(.hostExited(code, said: seams.said(child)))
             }
             seams.pause()
         }

@@ -1,5 +1,5 @@
 /// The program text a command hands a shell (`sh`/`bash`/`zsh`/`dash`/`ksh`
-/// `-c`) or `eval`, read with POSIX quoting: single quotes, double quotes
+/// `-c`, or `$SHELL -c`) or `eval`, read with POSIX quoting: single quotes, double quotes
 /// with their four escapes, a backslash outside quotes, and `$'…'`. So
 /// `sh -c 'sh -c '\''rm -rf /usr'\'''` (the `shlex.quote` form) yields
 /// `sh -c 'rm -rf /usr'`, then `rm -rf /usr`.
@@ -14,7 +14,7 @@ enum ObserveShellPayloads {
     /// `'\''` quoting multiplies its quotes by four.
     static let maxDepth = 16
 
-    private static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh"]
+    private static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "$SHELL", "${SHELL}"]
 
     /// Every payload in `text`, outermost first, each followed by its own.
     static func payloads(_ text: String) -> [String] {

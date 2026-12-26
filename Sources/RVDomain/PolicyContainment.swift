@@ -72,6 +72,8 @@ public enum PolicyContainmentResult: Sendable, Equatable {
 ///   candidate rule's pathspec is a witness whenever any set is.
 /// - `gitReset`: each mode. `gitClean`, `filesystemDelete`: each flag pair.
 ///   `filesystemMove`: one move.
+/// - `command`: never weaker when the candidate denies; anything else beside
+///   a ceiling's `command` rule is undecided.
 ///
 /// Every witness is checked with `PolicyMatch` before it is returned.
 /// Inputs past the bounds, or a branch no refspec can spell, are
@@ -153,6 +155,10 @@ public enum PolicyContainment {
                 actions += flagPairs.map { .filesystem(.delete(targets: [witnessTarget], recursive: $0.0, force: $0.1)) }
             case .move:
                 actions.append(.filesystem(.move(sources: [witnessTarget], destination: movedTarget)))
+            case .command:
+                guard candidate.allSatisfy({ Kind($0.predicate) != .command || $0.verdict == .deny }) else {
+                    return .failure(Undecidable(text: "a command rule that doesn't deny can't be compared"))
+                }
             }
         }
         guard actions.count <= maximumActions else {
@@ -162,7 +168,7 @@ public enum PolicyContainment {
     }
 
     enum Kind: CaseIterable {
-        case push, discard, reset, clean, delete, move
+        case push, discard, reset, clean, delete, move, command
 
         init(_ predicate: PolicyPredicate) {
             switch predicate {
@@ -172,6 +178,7 @@ public enum PolicyContainment {
             case .gitClean: self = .clean
             case .filesystemDelete: self = .delete
             case .filesystemMove: self = .move
+            case .command: self = .command
             }
         }
     }

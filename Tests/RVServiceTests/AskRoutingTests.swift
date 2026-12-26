@@ -196,7 +196,7 @@ struct AskRoutingTests {
             let wire = await hookWire(host: .claude, stdin: Self.claudeStdin(mode: mode), world: Self.world(Self.branchDelete()))
             #expect(wire.stdout.contains(#""permissionDecision":"deny""#), "\(mode): \(wire.stdout)")
             #expect(wire.stdout.contains(#""permissionDecision":"ask""#) == false, "\(mode)")
-            #expect(wire.stdout.contains(#""permissionDecisionReason":"✕ Stopped · "#), "\(mode)")
+            #expect(wire.stdout.contains(#""permissionDecisionReason":"✕ rv stopped this · "#), "\(mode)")
             #expect(wire.exitCode == 0)
         }
     }

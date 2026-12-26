@@ -196,7 +196,7 @@ private func extractedUnlessRemainder(
 }
 
 func extractPython(_ code: String) -> InterpreterExtract {
-    let folded = code.trimmingCharacters(in: .whitespacesAndNewlines)
+    let folded = code.trimmed(.whitespacesAndNewlines)
     if folded.isEmpty { return .limited }
     if let command = pythonShellCommand(folded) {
         // Only the first call is extracted; a second one is unknown.
@@ -253,7 +253,7 @@ private func subprocessCommand(_ code: String) -> String? {
 }
 
 func extractNode(_ code: String) -> InterpreterExtract {
-    let folded = code.trimmingCharacters(in: .whitespacesAndNewlines)
+    let folded = code.trimmed(.whitespacesAndNewlines)
     if folded.isEmpty { return .limited }
     if let command = nodeShellCommand(folded) {
         // Only the first call is extracted; a second one is unknown.
@@ -295,7 +295,7 @@ private func nodeShellCommand(_ code: String) -> String? {
 }
 
 func extractRuby(_ code: String) -> InterpreterExtract {
-    let folded = code.trimmingCharacters(in: .whitespacesAndNewlines)
+    let folded = code.trimmed(.whitespacesAndNewlines)
     if folded.isEmpty { return .limited }
     if let command = rubyShellCommand(folded) {
         // Only the first call is extracted; a second one is unknown.

@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// Marker predicates for inline interpreter programs whose exact inner
 /// command rv cannot extract. A hit means the program can spawn processes or
@@ -7,6 +8,50 @@ import Foundation
 
 /// True when `word` occurs in `code` delimited by non-identifier characters.
 func containsWord(_ code: String, _ word: String) -> Bool {
+    containsAnyWord(code, [word])
+}
+
+func containsAnyWord(_ code: String, _ words: [String]) -> Bool {
+    let bytes = Array(code.utf8)
+    // Plain ASCII, as most programs are: the same answer from the bytes.
+    guard bytes.allSatisfy({ $0 < 0x80 }) else { return words.contains { foundationContainsWord(code, $0) } }
+    return words.contains { word in
+        let word = Array(word.utf8)
+        return word.allSatisfy { $0 < 0x80 } && containsWord(ascii: bytes, word)
+    }
+}
+
+/// `foundationContainsWord` for ASCII text and an ASCII word.
+private func containsWord(ascii code: [UInt8], _ word: [UInt8]) -> Bool {
+    guard let first = word.first, code.count >= word.count else { return false }
+    var start = 0
+    let last = code.count - word.count
+    while start <= last {
+        guard code[start] == first, code[start..<(start + word.count)].elementsEqual(word) else {
+            start += 1
+            continue
+        }
+        let end = start + word.count
+        if start == 0 || isIdentifierByte(code[start - 1]) == false,
+           end == code.count || isIdentifierByte(code[end]) == false
+        {
+            return true
+        }
+        start = end
+    }
+    return false
+}
+
+private func isIdentifierByte(_ byte: UInt8) -> Bool {
+    switch byte {
+    case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+         UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "_"): true
+    default: false
+    }
+}
+
+/// The search by Foundation, for text outside ASCII.
+func foundationContainsWord(_ code: String, _ word: String) -> Bool {
     var searchStart = code.startIndex
     while let range = code.range(of: word, range: searchStart..<code.endIndex) {
         let before = range.lowerBound == code.startIndex
@@ -23,10 +68,6 @@ func containsWord(_ code: String, _ word: String) -> Bool {
 private func isIdentifierBoundary(_ character: Character?) -> Bool {
     guard let character else { return true }
     return character.isLetter == false && character.isNumber == false && character != "_"
-}
-
-func containsAnyWord(_ code: String, _ words: [String]) -> Bool {
-    words.contains { containsWord(code, $0) }
 }
 
 /// Whether `code` has a match for `pattern`. Every caller asks "is this

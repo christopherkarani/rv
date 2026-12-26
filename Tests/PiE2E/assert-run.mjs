@@ -57,9 +57,9 @@ switch (kind) {
   case "blocked":
     expect(asked.length === 1, "rv hook --host pi was asked once about the command");
     expect(end.isError === true, "the bash call ended as an error (blocked)");
-    expect(output.startsWith("✕ Stopped   " + command), "the tool result is rv's stop line");
+    expect(output.startsWith("✕ rv stopped this   " + command), "the tool result is rv's stop line");
     expect(output.includes("(core.rv/config-dir)"), "the tool result names rv's rule");
-    expect(finalText.includes("✕ Stopped"), "the model saw rv's reason");
+    expect(finalText.includes("✕ rv stopped this"), "the model saw rv's reason");
     expect(end.durationMs === undefined, "the bash tool never executed");
     break;
   case "allowed":

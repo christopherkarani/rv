@@ -324,7 +324,7 @@ struct BoxDoneFlowTests {
         #expect(outcome == .failed)
         #expect(run.output.hasSuffix("""
               ✕ Nothing came home: workspace host is not reachable
-              > see where the box stands: rv workspace status
+              > see where the box stands: rv box list
 
             """))
     }

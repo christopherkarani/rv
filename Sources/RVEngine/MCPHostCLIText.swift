@@ -324,7 +324,7 @@ func carriesHostMCPText(_ launched: [LaunchedCommand], reads: inout HostTextRead
         // never run.
         let literalOnly = isPrinter == false
             && (isNonExecutor(command) || operandsStayWords || awkOnlyReads(command, line: line)
-                || sedOnlyReads(command, line: line))
+                || sedOnlyReads(command, line: line) || jqOnlyReads(command, line: line, launched: launched))
         for word in args + values {
             for variant in reads.ordered([word, word.ansiCDecodedIfMarked, decodedWord(word)])
             where variant.contains(where: \.isWhitespace) {
@@ -536,13 +536,37 @@ private func decodedLayersMayName(_ text: String, _ test: (String) -> Bool) -> B
     for _ in 0..<HostTextReads.maxDepth + 2 {
         let plain = String(layer.filter { "'\"\\\n".contains($0) == false })
         for candidate in [plain, percentDecoded(plain)] {
-            if test(candidate.folding(options: .caseInsensitive, locale: nil)) { return true }
+            if test(droppingAgentScratch(candidate.folding(options: .caseInsensitive, locale: nil))) { return true }
         }
         let next = decodingAnsiCEscapes(layer)
         if next == layer { return false }
         layer = next
     }
     return true
+}
+
+/// `folded` with Claude Code's own scratch folder (`/tmp/claude-501/`,
+/// `/private/tmp/claude-501/`: the agent's per-user temp folder, in nearly
+/// every command it writes) spelled as a plain folder name: a path through
+/// it names no host CLI. Only the folder between `/tmp/` and the next `/`
+/// goes; a program in it (`/tmp/claude-501/x/claude mcp add`) still names
+/// one.
+func droppingAgentScratch(_ folded: String) -> String {
+    guard folded.contains("/tmp/claude-") else { return folded }
+    var out = ""
+    var rest = Substring(folded)
+    while let found = rest.range(of: "/tmp/claude-") {
+        let digits = rest[found.upperBound...].prefix(while: \.isASCII).prefix(while: \.isNumber)
+        let end = digits.endIndex
+        guard digits.isEmpty == false, end < rest.endIndex, rest[end] == "/" else {
+            out += rest[..<found.upperBound]
+            rest = rest[found.upperBound...]
+            continue
+        }
+        out += String(rest[..<found.lowerBound]) + "/tmp/scratch"
+        rest = rest[end...]
+    }
+    return out + rest
 }
 
 let hostMCPStems = ["claude", "code", "gemini", "cursor", "windsurf", "mcp", "smithery", "plugin", "config", "extensions"]

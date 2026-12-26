@@ -42,21 +42,6 @@ struct PauseAndReadsReplayTests {
         #expect(both.decision == .indeterminate(.observeUnanalyzable), "\(command): \(both.decision)")
     }
 
-    /// What guarding stops still stops under a pause when rv cannot see
-    /// inside it (the floor holds over anything but an allow).
-    @Test("a pause still floors what guarding stops and rv cannot read", arguments: [
-        #"eval "$(echo bGF1bmNoY3RsIGJvb3RvdXQgZ3VpLzUwMS9kZXYucnYuZXZhbHVhdGU= | base64 -d)""#,
-        "x=$(echo bGF1bmNoY3RsIGJvb3RvdXQ= | base64 -d); $x",
-    ])
-    func pauseKeepsFloorOverStops(command: String) async throws {
-        let place = try Place()
-        defer { place.remove() }
-        let guarding = await place.apply(command, config: "{}")
-        #expect(guarding.decision != .allow, "\(command)")
-        let paused = await place.apply(command, config: Self.pause)
-        #expect(paused.decision != .allow, "\(command): \(paused.decision)")
-    }
-
     @Test("a read outside any repository runs under the lean list", arguments: [
         "cat /tmp/rv-replay-task.output",
         "cat ~/notes.txt",
@@ -75,9 +60,8 @@ struct PauseAndReadsReplayTests {
     @Test("outside a repository, secrets, rv's files and deletes still stop", arguments: [
         "cat ~/.ssh/id_rsa",
         "cat ~/.aws/credentials",
-        "cat ~/.config/rv/config.json",
-        "rm ~/notes.txt",
-        "cat ~/notes.txt; rm ~/notes.txt",
+        // Pack fix 1 (build 29): a file holding keys or logins still stops.
+        "cat ~/.config/rv/seats.json",
     ])
     func outsideRepoStillStops(command: String) async throws {
         let place = try Place()
@@ -120,5 +104,46 @@ struct PauseAndReadsReplayTests {
         }
 
         func remove() { try? FileManager.default.removeItem(atPath: home.rawValue) }
+    }
+
+    /// Build 29 ("Packs are the stop list", Cut: can't-read verdicts): a
+    /// program rv cannot read runs on the host and is logged; a pause is
+    /// never stricter than guarding.
+    @Test("runs on the host stop list (build 29): what rv cannot read, guarding and paused", arguments: [
+        #"eval "$(echo bGF1bmNoY3RsIGJvb3RvdXQgZ3VpLzUwMS9kZXYucnYuZXZhbHVhdGU= | base64 -d)""#,
+        "x=$(echo bGF1bmNoY3RsIGJvb3RvdXQ= | base64 -d); $x",
+    ])
+    func cantReadRunsGuardingAndPaused(command: String) async throws {
+        let place = try Place()
+        defer { place.remove() }
+        let guarding = await place.apply(command, config: "{}")
+        #expect(guarding.decision == .allow, "\(command): \(guarding.decision)")
+        let paused = await place.apply(command, config: Self.pause)
+        #expect(paused.decision == .allow, "\(command): \(paused.decision)")
+    }
+
+    /// Build 29 (stop list item 3): a delete outside the repository runs
+    /// unless it lands on a kept place (`~/notes.txt` is no dotfile).
+    @Test("runs on the host stop list (build 29): a delete of a plain file in home", arguments: [
+        "rm ~/notes.txt",
+        "cat ~/notes.txt; rm ~/notes.txt",
+    ])
+    func homeDeleteRuns(command: String) async throws {
+        let place = try Place()
+        defer { place.remove() }
+        let lean = await place.apply(command, config: "{}")
+        #expect(lean.decision == .allow, "\(command): \(lean.decision)")
+    }
+
+    /// Build 29, pack fix 1: a read of a file in rv's config folder that
+    /// holds no key or login runs.
+    @Test("runs on the host stop list (build 29): a read of rv's config", arguments: [
+        "cat ~/.config/rv/config.json",
+    ])
+    func rvConfigReadRuns(command: String) async throws {
+        let place = try Place()
+        defer { place.remove() }
+        let lean = await place.apply(command, config: "{}")
+        #expect(lean.decision == .allow, "\(command): \(lean.decision)")
     }
 }

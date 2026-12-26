@@ -181,7 +181,7 @@ enum SecretsKindNo {
             }
             try ctx.emit(
                 stdout: "",
-                stderr: KeyNames.unknown(name, among: configuration.secrets.map(\.name), list: KeysForgetRun.listCommand),
+                stderr: KeyNames.unknown(name, among: configuration.secrets.map(\.name), list: KeysRemoveRun.listCommand),
                 exitCode: KeyNames.notFoundExitCode)
         }
         let row = try? SecretsRun.check(configuration, names: [name], environment: environment).get().first

@@ -197,10 +197,22 @@ class Service:
         self.server.server_close()
 
 
+DEV_PORTS = set()
+
+
 def free_port():
     with socket.socket() as taken:
         taken.bind(("127.0.0.1", 0))
         return taken.getsockname()[1]
+
+
+def dev_port():
+    """A free port below the ones the kernel picks, as a dev server's is."""
+    while True:
+        port = 20000 + secrets.randbelow(12768)
+        if port not in DEV_PORTS and not listens(port):
+            DEV_PORTS.add(port)
+            return port
 
 
 def fetch(port, path, seconds=60):
@@ -507,12 +519,15 @@ def github(proof):
 
 @check("this host reaches the ports it was given of the box, and no other")
 def published(proof):
-    given, granted, private = free_port(), free_port(), free_port()
+    given, granted, private = free_port(), dev_port(), dev_port()
+    # A port the kernel picked stays in the box even with its owner's yes:
+    # only a sign-in link opens one.
+    picked = free_port()
     # What `rv box` writes when its owner lets a port the box opens out.
     proof.box.wait_ended()
     record = proof.box.state / "vm.json"
-    record.write_text(json.dumps(dict(json.loads(record.read_text()), forwardAllowed=[granted])))
-    script = "mkdir -p /tmp/www; cd /tmp/www; seq 1 500000 > big; for p in %d %d %d; do" % (given, granted, private)
+    record.write_text(json.dumps(dict(json.loads(record.read_text()), forwardAllowed=sorted([granted, picked]))))
+    script = "mkdir -p /tmp/www; cd /tmp/www; seq 1 500000 > big; for p in %d %d %d %d; do" % (given, private, picked, granted)
     script += " python3 -m http.server $p --bind 127.0.0.1 >/dev/null 2>&1 & done; wait"
     run = subprocess.Popen(
         proof.box.arguments(["/bin/sh", "-c", script], options=["--publish-port", str(given)]), env=proof.environment,
@@ -522,6 +537,7 @@ def published(proof):
         for port in (given, granted):
             expect(fetch(port, "/big") == wanted, True, "port %d whole" % port)
         expect(listens(private), False, "a port nobody let out")
+        expect(listens(picked), False, "a port the kernel picked")
     finally:
         run.terminate()
         run.wait(30)

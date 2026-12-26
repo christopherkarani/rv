@@ -60,6 +60,14 @@ int main(int argc, char **argv) {
                id);
         return 0;
     }
+    /* A plain allow: nothing to print. */
+    if (strcmp(mode, "quiet") == 0) {
+        printf("rv-hook-local/1 final\n"
+               "{\"id\":\"%s\",\"protocol\":\"rv.ipc.v1\",\"result\":{\"hookEvaluate\":"
+               "{\"exitCode\":0,\"serviceSemver\":\"1.0.0\",\"stdout\":\"\",\"via\":\"xpc\"}}}",
+               id);
+        return 0;
+    }
     if (strcmp(mode, "escalate") == 0) {
         printf("rv-hook-local/1 escalate judge\n");
         return 0;

@@ -37,7 +37,10 @@ struct CommandLeafTreeTests {
                     + names(sub, path + [sub._commandName])
             }
         }
-        #expect(names(RV.self, []).sorted() == ["packs off", "packs on", "proposals decline"])
+        #expect(names(RV.self, []).sorted() == [
+            "keys delete", "keys forget", "keys rm", "mcp delete", "mcp forget", "mcp rm",
+            "packs off", "packs on", "proposals decline",
+        ])
     }
 
     @Test("every command has a help page", arguments: CommandLeaf.allCases)

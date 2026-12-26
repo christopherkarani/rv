@@ -94,7 +94,7 @@ struct BoxStartFailureTests {
         let refusal = BoxStartFailure.refusal(Self.hostMessages[4])
         #expect(refusal.text == """
             ◐ The box is still starting in the background.
-              > run rv box again once it is ready: rv workspace status
+              > run rv box again once it is ready: rv box list
 
             """)
     }
@@ -245,6 +245,68 @@ struct BoxStartFailureTests {
         let slow = BoxStartFailure.stoppedWhileStarting("the box holder for /p did not answer on /tmp/rvbox-501/x.sock")
         #expect(slow.refusal == BoxStartFailure.notReadyInTime && slow.detail.isEmpty)
         #expect(BoxStartFailure.notReadyInTime.why.contains("busy") == false)
+    }
+
+    /// 22 Dec 2026: `rv opencode` said only "The box helper quit while the
+    /// box was starting." Its own last words now follow on a line.
+    @Test func aHelperThatQuitSaysWhy() {
+        let message = "workspace host failed: workspace host failed: apply(cancelled)"
+        #if os(macOS)
+        #expect(WorkspaceCommandRun.text(WorkspaceHostFailure.hostExited(1, said: "workspace host failed: apply(cancelled)")) == message)
+        #expect(WorkspaceCommandRun.text(WorkspaceHostFailure.hostExited(1)) == "workspace host failed")
+        #endif
+        #expect(BoxStartFailure.refusal(message).why == "The box helper quit while the box was starting.")
+        #expect(BoxStartFailure.helperSaid(message) == "  box helper said: workspace host failed: apply(cancelled)\n")
+        #expect(BoxStartFailure.helperSaid("workspace host failed") == nil)
+        #expect(BoxStartFailure.helperSaid("workspace host failed to start") == nil)
+        let refused = "invalid workspace request: apply(runtimeLaunchFailed)"
+        #expect(BoxStartFailure.refusal(refused).why == "The box helper did not understand this start.")
+        #expect(BoxStartFailure.helperSaid(refused) == "  box helper said: apply(runtimeLaunchFailed)\n")
+        #expect(BoxStartFailure.helperSaid("invalid workspace request") == nil)
+    }
+
+    /// 24 Dec 2026, ~/rv_test: a box rv lost track of sent Chris to
+    /// `rv workspace status`, which pointed back at itself. Box words name
+    /// box commands, and this one names the one that settles it.
+    @Test func aBoxRvLostTrackOfNamesTheBoxCommandThatSettlesIt() {
+        let refusal = BoxStartFailure.refusal(
+            "recovery blocked: ambiguousOwnership: the workspace's owner lock is gone or was rewritten")
+        #expect(refusal.fix == "put your files back and keep the box's copy as a disk image: rv box close")
+        for entry in BoxStartFailure.entries {
+            #expect(entry.refusal.fix?.contains("rv workspace") != true, "\(entry.prefix)")
+        }
+    }
+
+    /// 24 Dec 2026, ~/CodingProjects/rv: an rv opencode start the host
+    /// stopped before the agent ran said "did not understand this start"
+    /// and sent Chris to rv doctor; a fresh start was all it needed.
+    @Test func aStartWhoseProcessesTheHostCouldNotOwnSaysStartAgain() {
+        for message in [
+            "invalid workspace request: apply(the process group could not be owned)",
+            "invalid workspace request: apply(RVIsolation.IsolationApplyError.lifetimeBoundaryFailed)",
+        ] {
+            let refusal = BoxStartFailure.refusal(message)
+            #expect(refusal.why == "The box helper couldn't take charge of the agent's processes, so rv stopped this start before the agent ran.")
+            #expect(refusal.fix == "run rv box again; if it repeats: rv doctor")
+            #expect(BoxStartFailure.code(message) != "other")
+        }
+        #expect(BoxStartFailure.refusal("invalid workspace request: apply(runtimeLaunchFailed)").why
+            == "The box helper did not understand this start.")
+    }
+
+    /// 22 Dec 2026, Pantaa_Website: a Claude whose window was gone kept the
+    /// box busy, and each new start gave up as "did not understand".
+    @Test func aStartThatCouldNotJoinSaysWhoHoldsTheBox() {
+        let cancelled = "invalid workspace request: apply(RVIsolation.IsolationApplyError.cancelled)"
+        #expect(BoxStartFailure.couldNotJoin(cancelled))
+        #expect(BoxStartFailure.couldNotJoin("invalid workspace request: apply(RVIsolation.IsolationApplyError.seatbeltNotEstablished)"))
+        #expect(BoxStartFailure.couldNotJoin("workspace host disconnected") == false)
+        let gone = BoxStartFailure.busyBox(windowless: ["claude"], elsewhere: [("pi", "ttys004")])
+        #expect(gone?.why == "This folder's box still runs claude from a window that's gone, so this start couldn't get in.")
+        #expect(gone?.fix == "end it, its work lands: rv box done")
+        let busy = BoxStartFailure.busyBox(windowless: [], elsewhere: [("claude", "ttys004"), ("claude", nil)])
+        #expect(busy?.why == "This folder's box is busy with claude in ttys004, so this start couldn't get in.")
+        #expect(BoxStartFailure.busyBox(windowless: [], elsewhere: []) == nil)
     }
 
     @Test func aStartFailureNoteKeepsItsLastLinesAndOnlyThisStartsOne() throws {

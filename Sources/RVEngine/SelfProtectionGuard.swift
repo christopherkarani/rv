@@ -69,11 +69,11 @@ public enum SelfProtectionGuard {
     }
 }
 
-private func launchedForSelfProtection(_ command: ShellCommand) -> [LaunchedCommand] {
+func launchedForSelfProtection(_ command: ShellCommand) -> [LaunchedCommand] {
     followingFindExec(launchedCommandHeads(selfProtectionLaunchView(namingQuotedValues(command.rawValue))))
 }
 
-private func launchWeakens(_ launched: LaunchedCommand, xargsDepth: Int) -> Bool {
+func launchWeakens(_ launched: LaunchedCommand, xargsDepth: Int) -> Bool {
     // Truncated input cannot be followed: unknown, so flagged. A dynamic
     // or glob head may resolve to rv: judged as rv (fail closed). A script
     // is judged as opaque text (`SelfProtectionScripts`). At the top level
@@ -290,6 +290,11 @@ private let weakeningWords: Set<String> = subcommandVerbs.union([
     "keep", "login", "logout", "--varlock",
 ])
 
+/// What only the owner says to `rv keys`: drop or swap a key, gather the
+/// ones lying around this Mac, widen what one may do, or hand a project
+/// the live one. The screens and `rv keys stripe test` stay open.
+private let keysOwnerWords: Set<String> = ["add", "remove", "forget", "rm", "delete", "rotate", "find", "allow", "live"]
+
 /// Past this many words or characters, the uncertain scan (quadratic in
 /// the worst case) is not attempted: fail closed.
 private let maxUncertainXargsWords = 256
@@ -454,7 +459,7 @@ func upgradeSwitches(_ rest: some Collection<String>) -> Bool {
 }
 
 let subcommandVerbs: Set<String> = [
-    "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host",
+    "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host", "hooks", CommandVocabulary.Alias.agents.rawValue,
     "workspace", "proposals", "protect", "pause", "observe", "auto", "review", "rule", "box",
 ]
 
@@ -493,28 +498,6 @@ private func isWeakeningInvocation(_ rawArgv: [String], headMayBeRV: Bool) -> Bo
     return verbIndexes.contains { isWeakeningVerb(args, at: $0, literalRV: literal) }
 }
 
-/// `rv <verb> --help`, `rv <verb> <sub> --help` or all the words of a
-/// command (`rv mcp custodian install --help`): rv prints the help page and
-/// runs nothing, so an agent may read how a guarded command works. Only
-/// plain lowercase command words come before the help flag: no option (whose
-/// value the flag could be), no `--`, no positional a passthrough command
-/// could capture (`rv allow-once mint rm x --help` mints), and nothing a
-/// shell expands. `rv auth <app> login --help` and `rv login connect <app>
-/// --help` have one word more, the app, and pass nothing on. Anything else
-/// stays judged.
-private func isHelpPageRequest(_ args: ArraySlice<String>) -> Bool {
-    guard let last = args.last, last == "--help" || last == "-h" else { return false }
-    let words = args.dropLast()
-    if CommandLeaf(rawValue: words.joined(separator: " ")) != nil { return true }
-    let namesApp = [CommandVocabulary.Alias.auth.rawValue, CommandVocabulary.Command.login.rawValue]
-    let most = words.first.map(namesApp.contains) == true ? 3 : 2
-    guard (1...most).contains(words.count) else { return false }
-    return words.allSatisfy { word in
-        word.utf8.first.map { (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) } == true
-            && word.utf8.allSatisfy { (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) || $0 == UInt8(ascii: "-") }
-    }
-}
-
 /// `literalRV`: the head is spelled `rv` / `rv-cli`, not a word that may
 /// resolve to rv.
 private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Bool) -> Bool {
@@ -543,11 +526,12 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
         let reads = rest.contains { tuneReadingFlags.contains($0) }
         return (reads && rest.allSatisfy { tuneReadOnlyWords.contains($0) }) == false
     }
-    // `keys forget NAME` removes a key from rv: owner only, like `secrets
-    // remove`. `forget` may sit after an option; a variable may carry it.
-    // `rv keys` and `rv keys --json` only read.
+    // `keys remove NAME` (`forget`, `rm`, `delete`) takes a key out of rv:
+    // owner only, like `secrets remove`. The word may sit after an option;
+    // a variable may carry it.
+    // `rv keys`, `rv keys stripe` and `rv keys --json` only read.
     if verb == "keys" {
-        return args[(verbIndex + 1)...].contains { $0 == "forget" || isUnmodelledWord($0) }
+        return args[(verbIndex + 1)...].contains { keysOwnerWords.contains($0) || isUnmodelledWord($0) }
     }
     // `rv term` answers proposals from the keyboard at the owner's
     // terminal: an agent holding a pseudo-terminal must not drive it.
@@ -590,8 +574,9 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     }
 }
 
-/// `rv term --once` (with `--view <name>` at most): one frame, no keys.
-/// No `--`, no other word, nothing a shell expands.
+/// `rv term --once` (with `--view <name>` and one box run's short id, or
+/// `box`, at most): one frame, no keys. No `--`, no other word, nothing a
+/// shell expands.
 private func printsOneFrame(_ tail: ArraySlice<String>) -> Bool {
     var words = Array(tail)
     guard words.contains("--once"), words.contains(where: isUnmodelledWord) == false else { return false }
@@ -600,7 +585,15 @@ private func printsOneFrame(_ tail: ArraySlice<String>) -> Bool {
         guard view + 1 < words.count, words[view + 1].hasPrefix("-") == false else { return false }
         words.removeSubrange(view...(view + 1))
     }
-    return words.allSatisfy { $0.hasPrefix("--view=") }
+    // The run to open (`rv term cc8a1 --once`): a letters-and-digits id.
+    let runs = words.filter { $0.hasPrefix("-") == false }
+    guard runs.count <= 1, runs.allSatisfy(isTermRunID) else { return false }
+    return words.allSatisfy { $0.hasPrefix("--view=") || runs.contains($0) }
+}
+
+/// A box run's short id as `rv term` takes it (`cc8a1`, `A1B2C3D4`), or `box`.
+private func isTermRunID(_ word: String) -> Bool {
+    (1...64).contains(word.count) && word.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
 }
 
 /// `rv audit forward` that picks where the audit trail and its header
@@ -660,7 +653,11 @@ private func isWeakeningSub(
         // `rv protect <tool> off` loosens; `off` may sit anywhere, and a
         // variable or glob may carry it. Adding protection only tightens.
         // The literal `--propose` form only files a proposal (F2).
-        return (sub == "off" || tail.contains { $0 == "off" || isUnmodelledWord($0) }) && onlyProposes(tail) == false
+        // `rv protect git allow "…"` lets one command run: the owner's too.
+        // A sentence ("never allow …") is a rule, and only ever stops.
+        let sentence = ["never", "don't", "dont", "do", "stop", "block"].contains(sub)
+        return (sub == "off" || tail.contains { $0 == "off" || ($0 == "allow" && sentence == false) || isUnmodelledWord($0) })
+            && onlyProposes(tail) == false
     case "safety":
         return sub != SafetyLevel.strict.rawValue && onlyProposes(tail) == false
     case "allowlist":
@@ -687,7 +684,8 @@ private func isWeakeningSub(
         // is also an agent host CLI's own spelling, which the MCP host
         // config guard denies outright, and rv's add and remove refuse a
         // process with no terminal before reading anything.
-        case "add", "remove": return literalRV && onlyReads(tail, flag: "--preview") == false
+        // `forget`, `rm` and `delete` are `remove`'s other names.
+        case "add", "remove", "forget", "rm", "delete", "fix": return literalRV && onlyReads(tail, flag: "--preview") == false
         // `setup` and `onboard` rewrite host configs too, and `--rv-path`
         // picks the binary every routed server launches: an agent's own
         // program would see each tool call and its keys. Only onboard's
@@ -697,7 +695,8 @@ private func isWeakeningSub(
                 return true
             }
             return literalRV && (sub == "setup" || onlyReads(tail, flag: "--dry-run") == false)
-        default: return false
+        // `rv mcp playwright on`: which servers an agent has is the person's.
+        default: return literalRV && tail.contains { $0 == "on" || $0 == "off" }
         }
     case "secrets":
         return changesSecrets(sub: sub, third: third, tail: tail)
@@ -718,11 +717,29 @@ private func isWeakeningSub(
         // `rv observe on` lets every command run. Off and the bare status
         // only tighten or read, but like pause every form stays the owner's.
         return true
-    case "auto", "review":
-        // `rv auto on` only adds the judge's stops, and `rv review on` a
-        // review of a box's finished code; bare, both read. `off`, or any
-        // other or unmodelled word, is the owner's.
+    case "auto":
+        // `rv auto on` only adds the judge's stops; bare `rv auto` reads,
+        // and so does `rv auto status` (the CLI refuses the word and
+        // changes nothing). `off`, or any other or unmodelled word, is the
+        // owner's.
+        return (sub != "on" && sub != "status") || tail.contains { $0.hasPrefix("-") == false || isUnmodelledWord($0) }
+    case "review":
+        // `rv review on` only adds a review of a box's finished code; bare,
+        // it reads. `off`, or any other or unmodelled word, is the owner's.
         return sub != "on" || tail.contains { $0.hasPrefix("-") == false || isUnmodelledWord($0) }
+    case "hooks", CommandVocabulary.Alias.agents.rawValue:
+        // `rv hooks` and `rv hooks <agent>` read, `fix` writes rv's own
+        // hook back, `<agent> on` tightens. Every other word (watch, off, a
+        // time) or an unmodelled one is the owner's, and so is all of `all`,
+        // as every form of `rv pause` and `rv observe` is.
+        if tail.contains(where: isUnmodelledWord) { return true }
+        let words = ([sub] + tail).filter { $0.hasPrefix("-") == false }.map { $0.lowercased() }
+        switch words.count {
+        case 0: return false
+        case 1: return ["watch", "off"].contains(words[0])
+        case 2: return words[0] == "all" || words[1] != "on"
+        default: return true
+        }
     case "host":
         // `mode <host> block` is the one tightening form; a missing, extra,
         // unknown or unmodelled word fails closed. `--json`/`--robot` take
@@ -750,39 +767,7 @@ private enum HostModeWord {
 /// guard does the same. Digit-only words of any length stay flagged as
 /// before: loosening them buys nothing.
 private func isUnlockCode(_ word: String) -> Bool {
-    let normalized = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let normalized = word.trimmed(.whitespacesAndNewlines).lowercased()
     if AllowOnceUnlockCode.isValid(normalized) { return true }
     return word.isEmpty == false && word.allSatisfy(\.isNumber)
-}
-
-// MARK: - Why
-
-extension SelfProtectionGuard {
-    /// What made `weakensPolicy` true, for the stop's `cause` line: always
-    /// content (a path rv protects is another guard's), naming the first
-    /// rv command that weakens rv, or where rv may run unseen. Read only
-    /// after `weakensPolicy` said yes.
-    public static func cause(_ command: ShellCommand) -> StopCause {
-        let launched = launchedForSelfProtection(command)
-        if let hit = launched.first(where: { launchWeakens($0, xargsDepth: 0) }) {
-            if hit.truncated { return .content("part of it rv could not follow may run rv") }
-            if hit.headIsDynamic { return .content("\(clipped(hit.head)) may be rv") }
-            if let program = hit.guardArgv.first, opaqueScriptText(hit) != nil,
-               program != CommandVocabulary.program {
-                return .content("the \(program) script runs rv")
-            }
-            return .content("runs \(clipped(hit.guardArgv.prefix(6).joined(separator: " ")))")
-        }
-        if launched.contains(where: runsBareRVOutOfReach) { return .content("runs rv without a terminal") }
-        if let reader = launched.first(where: readsProgramFromStdin), let program = reader.guardArgv.first,
-           reader.headIsDynamic == false {
-            return .content("the program \(clipped(program)) reads from stdin names rv")
-        }
-        return .content("text it feeds a shell or interpreter runs rv")
-    }
-
-    private static func clipped(_ text: String) -> String {
-        let line = text.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
-        return line.count > 48 ? String(line.prefix(47)) + "…" : line
-    }
 }

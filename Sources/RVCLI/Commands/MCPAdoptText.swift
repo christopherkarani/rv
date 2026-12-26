@@ -19,9 +19,10 @@ enum MCPAdoptText {
         "\(CommandVocabulary.Command.mcp.invocation) " + words(verb, typed: typed)
     }
 
-    /// `add cursor`: the words after `rv mcp`.
+    /// `add cursor`: the words after `rv mcp`. Every app put back at once
+    /// is said out loud: `remove --apps`.
     static func words(_ verb: String, typed: String?) -> String {
-        [verb, typed].compactMap { $0 }.joined(separator: " ")
+        [verb, typed ?? (verb == "remove" ? "--apps" : nil)].compactMap { $0 }.joined(separator: " ")
     }
 
     /// `Cursor`, `Cursor and Claude Code`, `3 apps`.

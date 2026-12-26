@@ -1,6 +1,7 @@
 #if os(macOS)
 import Darwin
 import Foundation
+import enum RVDomain.PathText
 import RVIsolationCore
 
 /// Which of this user's processes stand in a mounted volume: a working
@@ -13,7 +14,7 @@ enum WorkspaceMountUsers {
     static func mountedDevice(_ path: String) -> dev_t? {
         var own = stat()
         var parent = stat()
-        let above = (path as NSString).deletingLastPathComponent
+        let above = PathText.deletingLastComponent(path)
         guard stat(path, &own) == 0, stat(above.isEmpty ? "/" : above, &parent) == 0,
             own.st_dev != parent.st_dev
         else { return nil }

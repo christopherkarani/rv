@@ -370,8 +370,8 @@ struct ClaudeAdapterHookTests {
         }
         #expect(source.contains("kDoctor[] = \"rv doctor\";"))
         #expect(source.contains("kRestart[] = \"rv service restart\";"))
-        #expect(source.contains(#""\xE2\x9C\x95 Stopped \xC2\xB7 %s\nDon't retry it yet. Ask %s to run  %s.""#))
-        #expect(source.contains(#""\xE2\x9C\x95 Stopped \xC2\xB7 %s\n%s If it stops again, ask %s to run  %s.""#))
+        #expect(source.contains(#""\xE2\x9C\x95 rv stopped this \xC2\xB7 %s\nDon't retry it yet. Ask %s to run  %s.""#))
+        #expect(source.contains(#""\xE2\x9C\x95 rv stopped this \xC2\xB7 %s\n%s If it stops again, ask %s to run  %s.""#))
         #expect(source.contains("    \"\(cRetryAgain)\";"))
     }
 

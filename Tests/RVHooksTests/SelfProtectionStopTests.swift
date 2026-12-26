@@ -17,7 +17,7 @@ struct SelfProtectionStopTests {
 
     @Test func uninstall_saysRvProtectsItself() {
         #expect(Self.text("rv uninstall") == """
-            ✕ Stopped · agents can't change rv's settings
+            ✕ rv stopped this · agents can't change rv's settings
               rv uninstall
               Safer  rv uninstall --help
             Don't retry it or reword it. Only Chris can run it, in their own terminal. Don't split it into steps either.
@@ -62,7 +62,7 @@ struct SelfProtectionStopTests {
     /// agent read its help.
     @Test func secretsSet_namesTheHumansCommand() {
         #expect(Self.text("rv secrets set STRIPE_KEY --gateway https://api.stripe.com") == """
-            ✕ Stopped · agents can't change rv's settings
+            ✕ rv stopped this · agents can't change rv's settings
               rv secrets set STRIPE_KEY --gateway https://api.stripe.com
               Safer  rv secrets set --help
             Don't retry it or reword it. Only Chris can run it: ask them to run  \
@@ -71,6 +71,23 @@ struct SelfProtectionStopTests {
         let card = selfProtectionStopNotice(
             command: ShellCommand(rawValue: "rv secrets set STRIPE_KEY"), voice: Self.chris)
         #expect(card.you == "run it yourself:  rv secrets set STRIPE_KEY")
+    }
+
+    /// An agent that needs a key is told to carry on, once its person was
+    /// told; nobody told, it asks them itself. Still a stop either way.
+    @Test func addingAKey_isPassedOnToThePerson() async throws {
+        #expect(Self.text("rv keys add stripe") == """
+            ✕ rv stopped this · agents can't add keys
+              rv keys add stripe
+            Don't retry it or reword it. Only Chris can run it: ask them to run  rv keys add stripe.
+            """)
+        var told = Self.chris
+        told.ownerAskedFor = "Stripe"
+        let text = try #require(Self.text("rv keys add stripe", voice: told))
+        #expect(text.hasSuffix("\nOnly Chris can add a key. rv has asked them for Stripe. Carry on; once it's added, your next `rv run <command>` has it."), "\(text)")
+        // Anything but that one plain command keeps the usual stop.
+        #expect(Self.text("rv keys remove stripe", voice: told)?.contains("rv has asked") == false)
+        #expect(Self.text("rv keys add stripe; ls", voice: told)?.contains("rv has asked") == false)
     }
 
     /// A pipe, a script or anything that is not one plain rv invocation is
@@ -84,7 +101,7 @@ struct SelfProtectionStopTests {
     ])
     func notAPlainInvocation_asksForTheirOwnTerminal(_ command: String) throws {
         let text = try #require(Self.text(command))
-        #expect(text.hasPrefix("✕ Stopped · agents can't change rv's settings\n"))
+        #expect(text.hasPrefix("✕ rv stopped this · agents can't change rv's settings\n"))
         #expect(text.hasSuffix("\nDon't retry it or reword it. Only Chris can run it, in their own terminal. Don't split it into steps either."))
         #expect(text.contains("Safer") == false)
     }

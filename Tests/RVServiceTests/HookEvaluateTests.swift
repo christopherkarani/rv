@@ -60,7 +60,7 @@ struct HookEvaluateTests {
         let specific = json["hookSpecificOutput"] as? [String: Any]
         #expect(specific?["permissionDecision"] as? String == "deny")
         #expect((json["systemMessage"] as? String)?.contains("\n  You    ") == true)
-        #expect((specific?["permissionDecisionReason"] as? String)?.hasPrefix("✕ Stopped · ") == true)
+        #expect((specific?["permissionDecisionReason"] as? String)?.hasPrefix("✕ rv stopped this · ") == true)
         #expect(reply.stdout.contains("\"permissionDecision\":\"ask\"") == false)
         #expect(reply.stdout.contains("\"decision\":\"ask\"") == false)
         #expect(reply.stdout.contains("\"decision\":\"allow\"") == false)
@@ -495,7 +495,7 @@ private func assertGrokMintedResetHard(_ json: [String: Any]) throws {
     #expect(json["decision"] as? String == "deny")
     let reason = try #require(json["reason"] as? String)
     let lines = reason.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-    #expect(lines.first == "✕ Stopped · throws away changes you haven't committed")
+    #expect(lines.first == "✕ rv stopped this · throws away changes you haven't committed")
     #expect(lines.contains { $0.hasPrefix("  Safer  git stash") })
     #expect(lines.last?.hasPrefix(dontRetrySentence) == true)
     #expect(reason.contains("unlock") == false)

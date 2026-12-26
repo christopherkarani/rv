@@ -9,6 +9,14 @@ struct UnreadWriteScanTests {
 
     static func python(_ body: String) -> String { "python3 - <<'E'\n\(body)\nE" }
 
+    /// The scan's reading that a write lands, or may land, outside the
+    /// project. On the host's lean route nothing stops on it (packs are the
+    /// stop list, Chris 21 Dec 2026); the copy kept first reads the same scan.
+    static func reachesOutside(_ text: String) -> Bool {
+        let scan = UnreadWriteScan(text, project: project)
+        return scan.writesOutside || scan.mayReachOutside
+    }
+
     @Test(arguments: [
         python("import json\nprint(json.load(open('a.json')))"),
         python("import os\nfor f in os.listdir('data'): print(open(os.path.join('data',f)).read())"),
@@ -20,7 +28,7 @@ struct UnreadWriteScanTests {
         "c(){ sed -E 's/x/y/' | cut -c1-190; }; sed -n '200,345p' /tmp/s.txt | c",
     ])
     func readersWriteNothing(_ text: String) {
-        #expect(HardStopScan.writes(in: text, project: Self.project) == .nothing, "\(text)")
+        #expect(UnreadWriteScan.writes(in: text, project: Self.project) == .nothing, "\(text)")
     }
 
     @Test(arguments: [
@@ -35,7 +43,7 @@ struct UnreadWriteScanTests {
         ("node -e \"const fs=require('fs');fs.writeFileSync('a.js','x')\"", ["a.js"]),
     ])
     func namedWritesAreKnown(_ text: String, _ paths: [String]) {
-        #expect(HardStopScan.writes(in: text, project: Self.project) == .paths(paths), "\(text)")
+        #expect(UnreadWriteScan.writes(in: text, project: Self.project) == .paths(paths), "\(text)")
     }
 
     @Test(arguments: [
@@ -76,8 +84,8 @@ struct UnreadWriteScanTests {
         "echo x > $OUT/a; $(cat cmd)",
     ])
     func anythingElseMayWriteAnywhere(_ text: String) {
-        guard case .anywhere = HardStopScan.writes(in: text, project: Self.project) else {
-            Issue.record("\(text): \(HardStopScan.writes(in: text, project: Self.project))")
+        guard case .anywhere = UnreadWriteScan.writes(in: text, project: Self.project) else {
+            Issue.record("\(text): \(UnreadWriteScan.writes(in: text, project: Self.project))")
             return
         }
     }
@@ -93,7 +101,7 @@ struct UnreadWriteScanTests {
         "node -e \"require('tool').save(require('os').homedir()+'/x')\"",
     ])
     func homeIsOutside(_ text: String) {
-        #expect(HardStopScan.hit(in: text, project: Self.project) != nil, "\(text)")
+        #expect(Self.reachesOutside(text), "\(text)")
     }
 
     @Test("a path the shell hands the program in a name is outside under any root", arguments: [
@@ -101,10 +109,9 @@ struct UnreadWriteScanTests {
         "OUT=\"/data/x\" node -e 'require(\"fs\").writeFileSync(process.env.OUT,\"x\")'",
         "export OUT=/workspace2/x && python3 - <<'E'\nimport os\nopen(os.environ['OUT'],'w')\nE",
         "OUT=/data/x; python3 - \"$OUT\" <<'E'\nimport sys\nopen(sys.argv[1],'w')\nE",
-        "OUT=/etc/hosts python3 -c 'import os; open(os.environ[\"OUT\"],\"w\").write(\"x\")'",
     ])
     func aPathHandedOverIsOutside(_ text: String) {
-        #expect(HardStopScan.hit(in: text, project: Self.project) != nil, "\(text)")
+        #expect(Self.reachesOutside(text), "\(text)")
     }
 
     @Test("a file call, a command or a redirect names a path under any root", arguments: [
@@ -137,7 +144,7 @@ struct UnreadWriteScanTests {
         "f(){ echo x > /data/x; }; f a",
     ])
     func aFileCallNamesAnyRoot(_ text: String) {
-        #expect(HardStopScan.hit(in: text, project: Self.project) != nil, "\(text)")
+        #expect(Self.reachesOutside(text), "\(text)")
     }
 
     @Test("a keyword read is still a read", arguments: [
@@ -148,12 +155,12 @@ struct UnreadWriteScanTests {
         python("import sys\nurl='/api/a'\nopen(sys.argv[1],'w').write(url)"),
     ])
     func aReadOfAnyRootRuns(_ text: String) {
-        #expect(HardStopScan.hit(in: text, project: Self.project) == nil, "\(text)")
+        #expect(Self.reachesOutside(text) == false, "\(text)")
     }
 
     @Test func aModeAfterOtherKeywordsIsAWrite() {
         let text = Self.python("open('a.txt', encoding='utf8', mode='w').write('x')")
-        #expect(HardStopScan.writes(in: text, project: Self.project) == .paths(["a.txt"]))
+        #expect(UnreadWriteScan.writes(in: text, project: Self.project) == .paths(["a.txt"]))
     }
 
     @Test("project and temp paths, search lists and a program's own routes run", arguments: [
@@ -167,7 +174,7 @@ struct UnreadWriteScanTests {
         "node -e 'const re=/data/g; require(\"fs\").writeFileSync(process.argv[1],\"x\".replace(re,\"\"))' a",
     ])
     func aNamedPathThatIsNoOutsideWriteRuns(_ text: String) {
-        #expect(HardStopScan.hit(in: text, project: Self.project) == nil, "\(text)")
+        #expect(Self.reachesOutside(text) == false, "\(text)")
     }
 
     @Test("a program in home that only reads, or runs, changes nothing there", arguments: [
@@ -175,7 +182,7 @@ struct UnreadWriteScanTests {
         "$HOME/bin/tool --check",
     ])
     func readingHomeRuns(_ text: String) {
-        #expect(HardStopScan.hit(in: text, project: Self.project) == nil, "\(text)")
+        #expect(Self.reachesOutside(text) == false, "\(text)")
     }
 
     @Test func twoReadingsOfOneProgramCountTogether() {
@@ -186,7 +193,7 @@ struct UnreadWriteScanTests {
     }
 
     @Test func aRebuiltFolderCountsOnlyWhenNamed() {
-        #expect(HardStopScan.writes(in: "$CMD node_modules/x", project: nil) == .anywhere(named: ["node_modules"]))
-        #expect(HardStopScan.writes(in: "$CMD", project: nil) == .anywhere(named: []))
+        #expect(UnreadWriteScan.writes(in: "$CMD node_modules/x", project: nil) == .anywhere(named: ["node_modules"]))
+        #expect(UnreadWriteScan.writes(in: "$CMD", project: nil) == .anywhere(named: []))
     }
 }

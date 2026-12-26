@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import Synchronization
 import Testing
 @testable import RVBoxHost
 @testable import RVMicroVMCore
@@ -156,5 +157,66 @@ struct HostPiecesTests {
         #expect(options("copy") == .failure(.box("--source must be an absolute path: copy")))
         #expect(options("/copy\0/etc") == .failure(.containsNUL))
         #expect(options("/private/copy", boxed: false) == .failure(.box("--source is for boxed agent runs (--box-id)")))
+    }
+
+    @Test("a sign-in link split over two reads opens its port once")
+    func signInLinkOverTwoReads() {
+        let session = BoxSession(id: 1, terminal: true, command: ["/usr/local/bin/claude"])
+        let opened = Mutex<[Int]>([])
+        session.onSignInLink { port in opened.withLock { $0.append(port) } }
+        session.emit(Data("open https://example.com/?redirect_uri=http%3A%2F%2Flocal".utf8), stderr: false)
+        #expect(opened.withLock { $0 } == [])
+        session.emit(Data("host%3A46395%2Fcallback \n".utf8), stderr: false)
+        session.emit(Data("waiting for the browser\n".utf8), stderr: false)
+        #expect(opened.withLock { $0 } == [46395])
+    }
+    @Test("a note that comes while the agent runs waits for its end")
+    func lateNotesWait() async throws {
+        var ends: [Int32] = [-1, -1]
+        #if canImport(Darwin)
+        let type = SOCK_STREAM
+        #else
+        let type = Int32(SOCK_STREAM.rawValue)
+        #endif
+        try #require(socketpair(AF_UNIX, type, 0, &ends) == 0)
+        let client = BoxClientSession(fd: ends[0], terminal: false, handshake: nil)
+        func frame(_ line: String) -> BoxAttachFrame { .note(Array(line.utf8)) }
+        for sent in [frame("box port 5173 is open"), .started, frame("the box's edits stay in the box"), .exit(3)] {
+            #expect(writeAll(ends[1], sent.encoded))
+        }
+        #expect(await client.run() == 3)
+        #expect(client.lateNotes == ["the box's edits stay in the box"])
+        close(ends[1])
+    }
+
+    @Test("a box port's line reaches a run only until its agent runs")
+    func portNotesStopAtTheStart() async throws {
+        var ends: [Int32] = [-1, -1]
+        #if canImport(Darwin)
+        let type = SOCK_STREAM
+        #else
+        let type = Int32(SOCK_STREAM.rawValue)
+        #endif
+        try #require(socketpair(AF_UNIX, type, 0, &ends) == 0)
+        let session = BoxSession(id: 1, terminal: false, command: ["/usr/local/bin/claude"])
+        let connection = BoxConnection(fd: ends[1])
+        session.attach(connection)
+        session.noteWhileStarting("early")
+        let host = try FakeHost()
+        let machine = try FakeMachine(options: host.options, request: host.request("claude"))
+        await session.started(FakeProcess(BoxGuestCommand(name: "rv-claude-1", arguments: []), machine: machine))
+        session.noteWhileStarting("a port")
+        session.note("work left behind")
+        machine.ports.stop()
+        connection.shutdown()
+        var decoder = BoxAttachFrame.Decoder()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while case let count = readSome(ends[0], &buffer), count > 0 { decoder.feed(Array(buffer[0..<count])) }
+        var lines: [String] = []
+        while case .success(let frame?) = decoder.next() {
+            if case .note(let line) = frame { lines.append(String(decoding: line, as: UTF8.self)) }
+        }
+        #expect(lines == ["early", "work left behind"])
+        close(ends[0])
     }
 }

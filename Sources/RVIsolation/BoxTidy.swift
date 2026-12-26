@@ -1,4 +1,5 @@
 import Foundation
+import enum RVDomain.PathText
 
 // `rv box tidy` (workstream L, chunk L2): what may go to the 7-day trash
 // and what must stay. Pure: the macOS shell reads the machine into a
@@ -157,7 +158,7 @@ public enum BoxTidy {
     /// the same file can be spelled through different folders (`/var` and
     /// `/private/var`), so a name match keeps it whatever the spelling.
     static func fileName(_ path: String) -> String {
-        (path as NSString).lastPathComponent
+        PathText.lastComponent(path)
     }
 }
 

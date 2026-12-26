@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// What a sed script does beyond filtering: files it writes (`w`/`W`
 /// commands, `s///w` flag) and whether it executes a command (GNU `e`
@@ -223,7 +224,7 @@ private struct SedScanner {
     }
 
     private mutating func addWriteTarget(_ raw: String) {
-        let target = raw.trimmingCharacters(in: .whitespaces)
+        let target = raw.trimmed(.whitespaces)
         guard target.isEmpty == false, target != "/dev/stdout", target != "/dev/stderr" else { return }
         effects.writeTargets.append(target)
     }

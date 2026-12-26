@@ -17,9 +17,15 @@ public struct DoctorGlanceRenderer: Sendable {
 
     /// The header's right edge.
     public var width = 80
+    /// The terminal's columns the report fits in (at most
+    /// `DoctorGlanceFit.widest`).
+    public var columns = 80
 
     public init(machine: String, seconds: Double? = nil, version: String? = nil, width: Int = 80) {
-        self.width = min(width, 80)
+        self.columns = min(max(width, 40), DoctorGlanceFit.widest)
+        // The header's right edge is the report's (22 Dec: at 110 columns
+        // it stopped at 80 while rows ran to 100).
+        self.width = columns
         self.machine = machine
         self.seconds = seconds
         self.version = version
@@ -53,46 +59,59 @@ public struct DoctorGlanceRenderer: Sendable {
     public func render(_ model: DoctorViewModel, palette: Palette) -> [String] {
         let ink = Ink(palette)
         let findings = Self.findings(model)
-        // ` rv  doctor  ON                 rv 0.4.0 · this Mac`: the pill only
+        // `◆ rv doctor  ON                 rv 0.4.0 · this Mac`: the pill only
         // when it truly fits (healthy, or every agent observed).
         let pill: Verdict? = model.isHealthy ? (model.observingAll ? .watching : .on) : nil
         let right = ([version, machine].compactMap { $0 }).joined(separator: " · ")
         var lines = [ink.header(CommandVocabulary.Command.doctor.rawValue, pill: pill, right: right, width: width), ""]
         let time = ink.timingIfWorthIt(seconds).map { " " + $0 } ?? ""
-        lines.append(verdict(model, findings: findings, ink: ink) + time)
+        lines += fit(verdict(model, findings: findings, ink: ink) + time, hang: 2)
         lines.append("")
-        lines += rows(model, ink: ink)
+        lines += rows(model, ink: ink).flatMap { fit($0, hang: 12) }
         if let week = model.week {
             lines.append("")
-            lines.append(Self.weekLine(week, ink: ink))
+            lines += fit(Self.weekLine(week, ink: ink), hang: 12)
         }
-        lines += Self.findingLines(findings, ink: ink)
+        lines += Self.findingLines(findings, ink: ink, width: columns)
         lines.append("")
         if model.week != nil {
-            lines.append(ink.hint("What happened:", command: "\(CommandVocabulary.program) doctor history"))
+            lines += fit(ink.hint("What happened:", command: "\(CommandVocabulary.program) doctor history"), hang: 2)
         }
         if model.observingAll {
-            lines.append(ink.hint("Guard again:", command: "\(CommandVocabulary.program) observe off"))
+            lines += fit(ink.hint("Guard again:", command: "\(CommandVocabulary.program) observe off"), hang: 2)
         }
-        lines.append(ink.hint("Everything:", command: "\(CommandVocabulary.program) doctor --details"))
+        lines += fit(ink.hint("Everything:", command: "\(CommandVocabulary.program) doctor --details"), hang: 2)
         return lines
     }
 
     /// Each finding after a blank line: glyph and what, grey body, fixes.
-    static func findingLines(_ findings: [Finding], ink: Ink) -> [String] {
+    static func findingLines(_ findings: [Finding], ink: Ink, width: Int = 80) -> [String] {
+        func fit(_ line: String, hang: Int) -> [String] { DoctorGlanceFit.fit(line, width: width, hang: hang) }
         var lines: [String] = []
         for finding in findings {
             lines.append("")
             let glyph = finding.fail ? ink.stopped : ink.watched
-            lines.append("  \(glyph) \(finding.what)" + (finding.detail.map { "  " + ink.detail($0) } ?? ""))
-            lines += finding.body.map { "    " + ink.detail($0) }
+            lines += fit("  \(glyph) \(finding.what)" + (finding.detail.map { "  " + ink.detail($0) } ?? ""), hang: 4)
+            for body in finding.body {
+                // A list line (`  rv_test and site`) keeps its own indent.
+                let inner = body.prefix { $0 == " " }.count
+                lines += fit("    " + String(repeating: " ", count: inner) + ink.detail(String(body.dropFirst(inner))), hang: 4 + inner)
+            }
             if let fix = finding.fix {
-                lines.append(finding.fixIsCommand || fix.hasPrefix("\(CommandVocabulary.program) ")
+                lines += fit(finding.fixIsCommand || fix.hasPrefix("\(CommandVocabulary.program) ")
                     ? "    " + ink.command(fix)
-                    : "    " + ink.detail(fix))
+                    : "    " + ink.detail(fix), hang: 6)
             }
             for line in finding.commands {
-                lines.append("    " + ink.command(line.command) + (line.note.map { "  " + ink.detail($0) } ?? ""))
+                // A command too long for its note goes alone; the note
+                // follows on its own line, under it.
+                let whole = "    " + ink.command(line.command) + (line.note.map { "  " + ink.detail($0) } ?? "")
+                if Ink.visibleWidth(whole) <= width || line.note == nil {
+                    lines.append(whole)
+                } else {
+                    lines.append("    " + ink.command(line.command))
+                    lines += fit("      " + ink.detail(line.note ?? ""), hang: 6)
+                }
             }
         }
         return lines
@@ -110,7 +129,7 @@ public struct DoctorGlanceRenderer: Sendable {
         var lines: [String] = []
         if verdictShown == false {
             let time = ink.timingIfWorthIt(seconds).map { " " + $0 } ?? ""
-            lines.append(verdict(model, findings: findings, ink: ink) + time)
+            lines += fit(verdict(model, findings: findings, ink: ink) + time, hang: 2)
         }
         // Only what the fix changed prints in full; what was already on
         // screen above is one line (18 Dec: 25 lines of repeats).
@@ -128,12 +147,12 @@ public struct DoctorGlanceRenderer: Sendable {
         if new.isEmpty == false {
             lines.append(new.count == 1 ? "One is yours:" : "\(new.count) are yours:")
             // The heading stands in for the first blank line.
-            lines += Self.findingLines(new, ink: ink).dropFirst()
+            lines += Self.findingLines(new, ink: ink, width: columns).dropFirst()
         }
         if left.isEmpty == false {
             if new.isEmpty == false { lines.append("") }
             let what = left.count == 1 ? (left.first?.what ?? "") : "\(left.count) things from above"
-            lines.append(ink.detail("Still open: \(what)"))
+            lines += fit(ink.detail("Still open: \(what)"), hang: 2)
         }
         return lines
     }
@@ -245,10 +264,12 @@ public struct DoctorGlanceRenderer: Sendable {
             lines.append(String(repeating: " ", count: 12) + ink.detail("last day: " + health))
         }
         let wired = Self.ordered(model.hosts.filter { $0.state == .wired }.map(\.host))
+        // One line here; `rv hooks` has the row per agent.
+        let hooks = "  " + ink.detail(CommandVocabulary.Command.hooks.invocation)
         if let proofs = model.proofs, proofs.isEmpty == false, model.watchedHosts.isEmpty == false {
-            lines.append(row("Agents", Self.watchingRow(proofs, watched: model.watchedHosts)))
+            lines.append(row("Agents", Self.watchingRow(proofs, watched: model.watchedHosts) + hooks))
         } else if let proofs = model.proofs, proofs.isEmpty == false {
-            lines.append(row("Agents", Self.provedRow(proofs)))
+            lines.append(row("Agents", Self.provedRow(proofs) + hooks))
         } else if model.observingAll, wired.isEmpty == false {
             // Observing skips the live proof: the wired hooks are watching.
             let names = wired.prefix(3).map(\.displayName).joined(separator: ", ")
@@ -435,9 +456,41 @@ public struct DoctorGlanceRenderer: Sendable {
             out.append(Finding(fail: problem.severity == .fail, what: problem.summary, detail: nil, fix: problem.fix))
         }
         out += boxHelperFindings(model.boxHelpers)
+        out += windowlessFindings(model.windowless)
         out += speedFindings(model.speed)
         out += checkFindings(model.checks)
         return out + leftoverFindings(model)
+    }
+
+    /// 22 Dec, Pantaa_Website: a box still runs an agent whose window is
+    /// gone, so `rv claude` there gave up after 45 s. One finding a box;
+    /// rv box done in that folder ends it and its work lands.
+    static func windowlessFindings(_ boxes: [DoctorWindowlessBox]) -> [Finding] {
+        boxes.map { box in
+            var agents: [String] = []
+            for agent in box.agents where agents.contains(agent) == false { agents.append(agent) }
+            let names = BoxHelperWords.list(agents.map(DisplayedText.field))
+            let start = agents.count == 1 ? "a new \(CommandVocabulary.program) \(DisplayedText.field(agents[0]))" : "a new start"
+            return Finding(
+                fail: false, what: "\(box.place)'s box still runs \(names) with no window", detail: nil, fix: nil,
+                body: BoxHelperWords.wrap(
+                    "Its window is gone, so \(start) there can't get in. End it from that folder; its work lands:",
+                    width: bodyWidth),
+                commands: [FixLine(command: "cd \(shellPath(box.path)) && \(CommandVocabulary.program) box done", note: nil)])
+        }
+    }
+
+    /// `~/CodingProjects/Pantaa_Website` as is; a path with a space or a
+    /// quote is single-quoted after its `~/`, so the command pastes whole.
+    static func shellPath(_ path: String) -> String {
+        let plain = path.unicodeScalars.allSatisfy { scalar in
+            scalar.properties.isAlphabetic || ("0"..."9").contains(scalar) || "._-/~+@,:".unicodeScalars.contains(scalar)
+        }
+        guard plain == false else { return path }
+        func quoted(_ text: Substring) -> String {
+            "'" + text.map { $0 == "'" ? "'\\''" : String($0) }.joined() + "'"
+        }
+        return path.hasPrefix("~/") ? "~/" + quoted(path.dropFirst(2)) : quoted(Substring(path))
     }
 
     /// Each box run that never finished, by its folder, with what to do.

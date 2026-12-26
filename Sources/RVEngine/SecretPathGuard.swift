@@ -1,7 +1,7 @@
 import RVDomain
 import Foundation
 
-enum SecretPathGuard {
+package enum SecretPathGuard {
     /// Path candidates one segment scans in full. A perf bound, not a
     /// policy: an agent that reads, greps or copies a long file list (60,
     /// 200 notes) is scanned operand by operand; only past this many does
@@ -48,13 +48,14 @@ enum SecretPathGuard {
         resolution: SecretPathResolution? = nil,
         exempts: SecretPathExemption? = nil,
         topLevel: [String]? = nil,
+        relaxation: RVFolderReadRelaxation = .all,
         memo: inout EvaluationMemo
     ) -> RuleMatch? {
         guard !catalog.rules.isEmpty else { return nil }
         let view = matchingView.rawValue
         if let hit = firstHit(
             inView: view, catalog: catalog, includeMetadata: includeMetadata, resolution: resolution,
-            exempts: exempts, topLevel: topLevel, memo: &memo)
+            exempts: exempts, topLevel: topLevel, relaxation: relaxation, memo: &memo)
         {
             return hit
         }
@@ -67,7 +68,7 @@ enum SecretPathGuard {
         let dequoted = String(view.map { $0 == "'" || $0 == "\"" ? " " : $0 })
         return firstHit(
             inView: dequoted, catalog: catalog, includeMetadata: includeMetadata, resolution: resolution,
-            exempts: exempts, memo: &memo)
+            exempts: exempts, relaxation: relaxation, memo: &memo)
     }
 
     private static func firstHit(
@@ -77,13 +78,32 @@ enum SecretPathGuard {
         resolution: SecretPathResolution?,
         exempts: SecretPathExemption?,
         topLevel: [String]? = nil,
+        relaxation: RVFolderReadRelaxation = .all,
         memo: inout EvaluationMemo
     ) -> RuleMatch? {
         var view = matchingView
         if includeMetadata == false {
-            let atTop = TopLevelSegments(view: matchingView, pieces: topLevel ?? [])
-            view = blankingUnconsumedListings(memo.segments(of: view), in: view, atTop: atTop)
-            view = blankingReadableRVLogs(memo.segments(of: view), in: view, atTop: atTop)
+            // Read with each run-time date written as the digits it prints
+            // (`decisions/$(date +%F).jsonl`); only what the readers blank
+            // comes back, the rest stays as typed.
+            // Dates are written out only where every relaxation applies.
+            let allShapes = relaxation == .all
+            let dated = allShapes ? writingRunTimeDates(view) : view
+            let atTop = TopLevelSegments(
+                view: dated, pieces: allShapes ? (topLevel ?? []).map(writingRunTimeDates) : (topLevel ?? []))
+            var read = dated
+            // A command that moves `~` or a reader's name (`for HOME in
+            // …`, `PATH=…`, a function), or holds a carrier (`relaxation`,
+            // `RVFolderReadGate.carrier(in:)`), reads nothing as rv's
+            // folder and blanks no listing. One the gate refuses gets
+            // build 35's relaxations only (`allShapes` false).
+            if relaxation != .none, readersAreTrusted(dated) {
+                read = blankingUnconsumedListings(memo.segments(of: read), in: read, atTop: atTop)
+                read = blankingReadableRVLogs(memo.segments(of: read), in: read, atTop: atTop, allShapes: allShapes)
+                read = blankingRVConfigCD(memo.segments(of: read), in: read, atTop: atTop, allShapes: allShapes)
+                if allShapes { read = blankingRVConfigForLoops(memo.segments(of: read), in: read, atTop: atTop) }
+            }
+            view = dated == view ? read : keepingBlanks(of: read, from: dated, in: view)
         }
         let segments = memo.segments(of: view)
         func scan(_ haystack: String, treatOverflowAsDenial: Bool, memo: inout EvaluationMemo) -> RuleMatch? {
@@ -131,7 +151,7 @@ enum SecretPathGuard {
                   let range = boundedRange(of: segment, in: blanked),
                   // Its names piped on (`ls ~/.config/rv/* | xargs cat`) may be
                   // opened, unless a text filter only prints them (`| head`).
-                  pipesOnlyToTextFilter(blanked[range.upperBound...])
+                  pipesOnlyToTextFilter(blanked[range.upperBound...], before: blanked[..<range.lowerBound])
             else { continue }
             guard headKind(basename(head.lexeme)) == .metadata else { continue }
             blanked.replaceSubrange(range, with: String(repeating: " ", count: blanked[range].count))
@@ -144,16 +164,35 @@ enum SecretPathGuard {
     /// -1 | wc -l`). `| head | xargs cat` opens what the listing named, and
     /// so does `| head |` with `xargs cat` on the next line. `|&`, a pipe
     /// with nothing after it, and the end of a group or a loop (`{ du x; }
-    /// | xargs cat`), whose output may be read on, are no such pipeline.
-    static func pipesOnlyToTextFilter(_ rest: Substring) -> Bool {
+    /// | xargs cat`), whose output may be read on, are no such pipeline;
+    /// a close counts only past an opener (`before`, `opensNoGroup`).
+    static func pipesOnlyToTextFilter(_ rest: Substring, before: Substring? = nil) -> Bool {
         let (pipeline, after) = pipeline(rest)
-        guard closesGroup(after) == false else { return false }
+        guard before.map(opensNoGroup) == true || closesGroup(after) == false else { return false }
         guard let pipe = pipeline.firstIndex(of: "|") else { return true }
         let trimmed = pipeline[pipe...]
         return trimmed.dropFirst().split(separator: "|", omittingEmptySubsequences: false).allSatisfy { stage in
-            let head = stage.split(whereSeparator: { " \t\n)".contains($0) }).first.map(String.init) ?? ""
-            return textFilters.contains(head)
+            let words = stage.split(whereSeparator: { " \t\n)".contains($0) }).map(String.init)
+            let head = words.first ?? ""
+            return textFilters.contains(head) || filtersLikeText(head, words.dropFirst())
+                || (head == "xxd" && xxdOnlyPrints(Array(words.dropFirst())))
         }
+    }
+
+    /// A `grep` stage that only filters its input (`| grep -iE 'a|b'`): at
+    /// most one word that is no option (its pattern, often masked), and no
+    /// option that reads a file or folder (`-f`, `-r`, `-R`, `-d`,
+    /// `--file`, `--recursive`, `--include`, `--directories`).
+    private static func filtersLikeText(_ head: String, _ rest: ArraySlice<String>) -> Bool {
+        guard ["grep", "egrep", "fgrep"].contains(head) else { return false }
+        let options = rest.filter { $0.hasPrefix("-") && $0 != "-" }
+        guard options.allSatisfy({ option in
+            option.hasPrefix("--")
+                ? ["--file", "--recursive", "--dereference", "--include", "--exclude", "--directories", "--devices"]
+                    .allSatisfy({ option.hasPrefix($0) == false })
+                : option.dropFirst().allSatisfy { "rRdfDAB".contains($0) == false || $0.isNumber }
+        }) else { return false }
+        return rest.count - options.count <= 1
     }
 
     /// `text` up to the end of the pipeline it starts in, and the rest. A
@@ -226,7 +265,9 @@ enum SecretPathGuard {
         return ranges
     }
 
-    private static let textFilters: Set<String> = ["head", "tail", "wc", "sort", "uniq", "cut", "column", "tr"]
+    private static let textFilters: Set<String> = [
+        "head", "tail", "wc", "sort", "uniq", "cut", "column", "tr", "od", "hexdump",
+    ]
 
     /// The haystack's candidate operands, each expanded to the spellings it
     /// can open, flattened in scan order. Pure in (haystack, metadata, catalog).
@@ -450,7 +491,7 @@ enum SecretPathGuard {
     /// of that bound. Dropped operands are exactly what a padded
     /// `cat 1 … 64 ~/.ssh/id_rsa` relies on, so callers must treat overflow
     /// as denial, not as a skip.
-    fileprivate struct OperandScan: Sendable {
+    struct OperandScan: Sendable {
         var candidates: [String]
         var overflowed: Bool
         /// Per candidate: whether the shell expands it as a word, so a glob
@@ -507,7 +548,7 @@ private func headKind(_ argv0: String) -> HeadKind {
     }
 }
 
-private enum OperandFlag {
+enum OperandFlag {
     case regexp(attached: String?)
     case file(attached: String?)
     /// A file-selecting glob (`rg -g .env`, `grep --include .env`): its value
@@ -529,7 +570,7 @@ private enum OperandFlag {
 /// first, exactly as the legacy loop tested `decoded == "--"` before calling
 /// `parseFlag`. `classify` never emits `.dangling`, so that arm only exists
 /// for totality.
-private func operandFlag(for token: FlagToken, spec: GrepArgvSpec) -> OperandFlag? {
+func operandFlag(for token: FlagToken, spec: GrepArgvSpec) -> OperandFlag? {
     switch token {
     case .positional, .terminator, .dangling, .loneDash:
         return nil
@@ -604,188 +645,6 @@ private func operandCandidate(_ decoded: String) -> String? {
         return String(decoded[decoded.index(after: eq)...])
     }
     return decoded
-}
-
-/// How many words an option takes as its value. The value is neither the
-/// pattern nor a file (`grep -C 2 "id_rsa" docs` searches `docs` for
-/// `id_rsa`), except `fileSecond`, whose second word names a file it reads
-/// (`jq --rawfile v .env`).
-private enum OptionArity: Equatable {
-    case one
-    case two
-    case fileSecond
-}
-
-/// One grep-family head's argument grammar, as data: the options that take
-/// separate value words. The pattern/file roles of `-e`, `-f`, `-g` and
-/// their long forms are shared by every head (`operandFlag`).
-private struct GrepArgvSpec {
-    var options: [String: OptionArity] = [:]
-    /// `-e` is a switch, not a pattern (jq).
-    var bareE = false
-
-    init(one: [String] = [], two: [String] = [], fileSecond: [String] = []) {
-        for option in one { options[option] = .one }
-        for option in two { options[option] = .two }
-        for option in fileSecond { options[option] = .fileSecond }
-    }
-
-    static func of(_ head: String) -> GrepArgvSpec {
-        switch head {
-        case "grep", "egrep", "fgrep":
-            return GrepArgvSpec(one: [
-                "-A", "-B", "-C", "-m", "-d", "-D", "--context", "--after-context", "--before-context",
-                "--max-count", "--exclude", "--exclude-dir", "--exclude-from", "--binary-files", "--label",
-                "--devices", "--directories", "--group-separator",
-            ])
-        case "rg", "ripgrep":
-            return GrepArgvSpec(one: [
-                "-A", "-B", "-C", "-m", "-t", "-T", "-M", "-j", "-E", "-d", "--type", "--type-not", "--type-add",
-                "--type-clear", "--context", "--after-context", "--before-context", "--max-count", "--max-columns",
-                "--max-depth", "--max-filesize", "--threads", "--sort", "--sortr", "--encoding", "--pre", "--pre-glob",
-                "--colors", "--color", "--engine", "--replace", "--context-separator", "--field-match-separator",
-                "--path-separator", "--ignore-file", "--dfa-size-limit", "--regex-size-limit",
-            ])
-        case "ag":
-            return GrepArgvSpec(one: [
-                "-A", "-B", "-C", "-m", "-G", "-g", "--after", "--before", "--context", "--max-count", "--depth",
-                "--ignore", "--ignore-dir", "--file-search-regex", "--pager", "--path-to-ignore",
-            ])
-        case "ack":
-            return GrepArgvSpec(one: [
-                "-A", "-B", "-C", "-m", "--after-context", "--before-context", "--context", "--max-count", "--type",
-                "--ignore-dir", "--ignore-file", "--output", "--pager",
-            ])
-        case "jq":
-            var spec = GrepArgvSpec(
-                one: ["--indent"], two: ["--arg", "--argjson"], fileSecond: ["--slurpfile", "--rawfile"])
-            spec.bareE = true
-            return spec
-        case "awk", "gawk", "mawk", "nawk":
-            return GrepArgvSpec(one: ["-v", "-F", "--assign", "--field-separator"])
-        default:
-            return GrepArgvSpec()
-        }
-    }
-}
-
-/// What the previous word says the next one is. One case at a time: the
-/// old walker's separate flags (`expectRegexp`, `expectFile`, `expectGlob`,
-/// `skipValues`, `fileAfterSkip`) could not all be meaningful together.
-private enum GrepPending: Equatable {
-    case none
-    case pattern
-    case file
-    case glob(fold: Bool)
-    /// `count` value words still to skip; then a file word when `thenFile`.
-    case skip(count: Int, thenFile: Bool)
-}
-
-/// The walk's whole state, threaded through `step` as one value.
-private struct GrepArgvScan {
-    var pending = GrepPending.none
-    /// The first positional is still the pattern: no `-e`/`-f`/`--files`
-    /// gave one and no positional took the role yet.
-    var patternIsPositional = true
-    var afterDoubleDash = false
-
-    /// Reads one word. A pending value consumes it verbatim (even `--` or a
-    /// dash-led word); after `--` every word is positional.
-    mutating func step(_ word: String, spec: GrepArgvSpec, into scan: inout SecretPathGuard.OperandScan) {
-        switch pending {
-        case .skip(let count, let thenFile):
-            pending = count > 1 ? .skip(count: count - 1, thenFile: thenFile) : (thenFile ? .file : .none)
-            return
-        case .pattern:
-            pending = .none
-            return
-        case .file:
-            pending = .none
-            scan.add(word, expands: true)
-            return
-        case .glob(let fold):
-            pending = .none
-            addGlob(word, fold: fold, into: &scan)
-            return
-        case .none:
-            break
-        }
-        if afterDoubleDash {
-            positional(word, into: &scan)
-            return
-        }
-        if let arity = spec.options[word] {
-            skipValue(arity)
-            return
-        }
-        // Classified lazily so the token work stops at the loop boundary
-        // once every remaining word is a non-candidate.
-        let token = FlagToken.classify(word)
-        if case .terminator = token {
-            afterDoubleDash = true
-            return
-        }
-        guard let flag = operandFlag(for: token, spec: spec) else {
-            positional(word, into: &scan)
-            return
-        }
-        switch flag {
-        case .regexp(let attached):
-            patternIsPositional = false
-            if attached == nil { pending = .pattern }
-        case .file(let attached):
-            patternIsPositional = false
-            if let attached { scan.add(attached, expands: true) } else { pending = .file }
-        case .files:
-            patternIsPositional = false
-        case .glob(let attached, let fold):
-            if let attached { addGlob(attached, fold: fold, into: &scan) } else { pending = .glob(fold: fold) }
-        case .equalsValue(let value, let givesPattern):
-            if givesPattern { patternIsPositional = false }
-            scan.add(value, expands: false)
-        case .takes(let arity):
-            skipValue(arity)
-        case .ignore:
-            break
-        }
-    }
-
-    private mutating func skipValue(_ arity: OptionArity) {
-        switch arity {
-        case .one: pending = .skip(count: 1, thenFile: false)
-        case .two: pending = .skip(count: 2, thenFile: false)
-        case .fileSecond: pending = .skip(count: 1, thenFile: true)
-        }
-    }
-
-    private mutating func positional(_ word: String, into scan: inout SecretPathGuard.OperandScan) {
-        if patternIsPositional {
-            patternIsPositional = false
-        } else {
-            scan.add(word, expands: true)
-        }
-    }
-
-    /// `!` negates a glob: an exclusion names files the search skips. A
-    /// search glob matches names with no dotfile rule (`-g '*env'` reads
-    /// `.env`).
-    private func addGlob(_ glob: String, fold: Bool, into scan: inout SecretPathGuard.OperandScan) {
-        guard glob.hasPrefix("!") == false else { return }
-        scan.add(glob, expands: true, matching: fold ? .findNameFolded : .findName)
-    }
-}
-
-/// Grep-family candidate extraction: one fold of `GrepArgvScan.step` over
-/// the words, read against the head's `GrepArgvSpec`. Newline words count
-/// as positionals.
-private func grepCandidates(_ words: [String], head: String) -> SecretPathGuard.OperandScan {
-    let spec = GrepArgvSpec.of(head)
-    var scan = SecretPathGuard.OperandScan.empty
-    var walk = GrepArgvScan()
-    for word in words {
-        walk.step(word, spec: spec, into: &scan)
-    }
-    return scan
 }
 
 /// Find candidate extraction: path operands before the first predicate word.

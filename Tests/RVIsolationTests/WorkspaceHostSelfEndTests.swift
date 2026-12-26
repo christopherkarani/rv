@@ -24,21 +24,58 @@ struct WorkspaceHostSelfEndTests {
         #expect(End.next(Self.look(running: 1, left: [runtime]), clock: &clock, now: End.leftGrace + 2) == .wait)
     }
 
-    @Test("a command whose VM is still starting is not one nobody is at")
-    func aStartingRuntimeIsNotLeft() {
-        func fact(established: Bool, subscribed: Bool = false, running: Bool = true) -> WorkspaceRuntimeFact {
+    @Test("a hung-up runtime still nobody's is ended, then killed; one someone came back to is not")
+    func endsAnAgentThatIgnoresSIGHUP() {
+        // 22 Dec 2026: a Claude with no window sat in its box for an hour,
+        // and every new start for the folder failed behind it.
+        let runtime = UUID()
+        var clock = End.Clock()
+        let left = Self.look(running: 1, left: [runtime])
+        #expect(End.next(left, clock: &clock, now: 0) == .wait)
+        #expect(End.next(left, clock: &clock, now: End.leftGrace) == .hangUp([runtime]))
+        #expect(End.next(left, clock: &clock, now: End.leftGrace + End.endGrace - 1) == .wait)
+        #expect(End.next(left, clock: &clock, now: End.leftGrace + End.endGrace) == .end([runtime], force: false))
+        #expect(End.next(left, clock: &clock, now: End.leftGrace + End.endGrace + 2) == .wait)
+        #expect(End.next(left, clock: &clock, now: End.leftGrace + 2 * End.endGrace) == .end([runtime], force: true))
+        #expect(End.next(left, clock: &clock, now: End.leftGrace + 3 * End.endGrace) == .wait)
+        var back = End.Clock()
+        #expect(End.next(left, clock: &back, now: 0) == .wait)
+        #expect(End.next(left, clock: &back, now: End.leftGrace) == .hangUp([runtime]))
+        #expect(End.next(Self.look(running: 1), clock: &back, now: End.leftGrace + 2) == .wait)
+        #expect(End.next(Self.look(running: 1), clock: &back, now: End.leftGrace + 3 * End.endGrace) == .wait)
+    }
+
+    @Test("a runtime its rv has not attached to yet is still starting: hung up only after the long grace")
+    func waitsForItsRvToAttach() {
+        // 22 Dec 2026: a box that took over six seconds to boot and bring
+        // the folder in was hung up before Codex's rv attached.
+        let runtime = UUID()
+        var clock = End.Clock()
+        var look = Self.look(running: 1)
+        look.unattended = [runtime]
+        #expect(End.next(look, clock: &clock, now: 0) == .wait)
+        #expect(End.next(look, clock: &clock, now: End.leftGrace + 4) == .wait)
+        #expect(End.next(look, clock: &clock, now: End.unattendedGrace) == .hangUp([runtime]))
+        #expect(End.next(look, clock: &clock, now: End.unattendedGrace + 2) == .wait)
+    }
+
+    @Test("a command whose VM is still starting is not one its rv never came to")
+    func aStartingRuntimeIsNotUnattended() {
+        func fact(established: Bool, left: Bool = false, unattended: Bool = false, running: Bool = true) -> WorkspaceRuntimeFact {
             WorkspaceRuntimeFact(
                 id: UUID(), hookHost: nil, running: running, terminal: true, rows: 24, columns: 80, inputOwner: false,
-                backend: .microvm, established: established, subscribed: subscribed)
+                backend: .microvm, established: established, left: left, unattended: unattended)
         }
-        let nobody = fact(established: true)
+        let nobodys = fact(established: true, unattended: true)
+        let left = fact(established: true, left: true)
         let facts = [
-            fact(established: false), fact(established: true, subscribed: true), fact(established: true, running: false),
-            nobody,
+            fact(established: false, unattended: true), fact(established: true),
+            fact(established: true, unattended: true, running: false), nobodys, left,
         ]
-        #expect(End.left(among: facts) == [nobody.id])
+        #expect(End.unattended(among: facts) == [nobodys.id])
+        #expect(End.left(among: facts) == [left.id])
         // It still counts as running, so the box does not close under it.
-        #expect(facts.count(where: \.running) == 3)
+        #expect(facts.count(where: \.running) == 4)
     }
 
     @Test("an idle box lands after the grace; an agent, a stepped-away seat or a client holds it")

@@ -4,6 +4,7 @@ import Darwin
 import Foundation
 import RVIsolationCore
 import Synchronization
+import enum RVDomain.PathText
 
 /// In-process occupancy for one canonical project path.
 ///
@@ -106,7 +107,7 @@ final class WorkspaceOwnerLock: Sendable {
 
     /// `create` is false for recovery probes so a missing lock is not replaced.
     static func acquire(path: String, create: Bool) -> Acquisition {
-        let parent = (path as NSString).deletingLastPathComponent
+        let parent = PathText.deletingLastComponent(path)
         if create {
             do {
                 try FileManager.default.createDirectory(
@@ -207,7 +208,7 @@ final class WorkspaceOwnerLock: Sendable {
     }
 
     private func fsyncParent() -> Bool {
-        let parent = (path as NSString).deletingLastPathComponent
+        let parent = PathText.deletingLastComponent(path)
         guard let directory = OwnedDescriptor(parent.withCString { open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC) })
         else { return false }
         return fsync(directory.raw) == 0

@@ -129,7 +129,7 @@ package enum CommandLineRedaction {
             }
             let shown = Self.isFlag(quoted.body) ? flag(quoted, token: token) : token
             if Self.isFlag(quoted.body) == false {
-                words.insert((quoted.body as NSString).lastPathComponent)
+                words.insert(PathText.lastComponent(quoted.body))
             }
             if token.hasSuffix(";") || token.hasSuffix("&&") || token.hasSuffix("|") {
                 words = []

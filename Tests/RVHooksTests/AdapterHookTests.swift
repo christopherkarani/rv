@@ -95,7 +95,7 @@ private func runOpenCodePluginContract(_ source: String) async throws -> OpenCod
     #expect(source.contains("card.severity") == false)
     #expect(source.contains("card.pack") == false)
     #expect(source.contains("render(width)"))
-    #expect(source.contains("\\u2715 Stopped"))
+    #expect(source.contains("\\u2715 rv stopped this"))
     #expect(source.contains("function stopLines"))
     #expect(source.contains("· Blocked") == false)
     // Only the ✕ glyph is coloured on the stop card; every word is plain.
@@ -109,7 +109,7 @@ private func runOpenCodePluginContract(_ source: String) async throws -> OpenCod
     #expect(source.contains("\"shell.env\""))
     #expect(source.contains("session.shell"))
     #expect(source.contains("showToast"))
-    #expect(source.contains("\\u2715 Stopped"))
+    #expect(source.contains("\\u2715 rv stopped this"))
     #expect(source.contains("function stopLines"))
     #expect(source.contains("RV · Blocked") == false)
     #expect(source.contains("confirmAsk") == false)
@@ -1401,7 +1401,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     )
     #expect(result.threw == resetHardReason)
     #expect(result.toastCount == 1)
-    #expect(result.toastTitle == "✕ Stopped")
+    #expect(result.toastTitle == "✕ rv stopped this")
     #expect(result.toastVariant == "error")
     let message = result.toastMessage ?? ""
     #expect(message.contains("Why"))
@@ -1425,7 +1425,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
         stub: .stdout(stopShapeJSON, exit: 1)
     )
     #expect(result.threw == stopShapeReason)
-    #expect(result.toastTitle == "✕ Stopped   git reset --hard origin/main (core.git/reset-hard)")
+    #expect(result.toastTitle == "✕ rv stopped this   git reset --hard origin/main (core.git/reset-hard)")
     #expect(result.toastMessage == "why     destroys uncommitted changes\nsafer   git status\nwho     ask Chris to run  rv unlock a7c835")
 }
 
@@ -1453,7 +1453,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     )
     #expect(result.threw == resetHardReason)
     #expect(result.toastCount == 1)
-    #expect(result.toastTitle == "✕ Stopped")
+    #expect(result.toastTitle == "✕ rv stopped this")
     #expect(result.toastVariant == "error")
     let message = result.toastMessage ?? ""
     #expect(message.contains(resetHardReason))
@@ -1513,7 +1513,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
         stub: .missing
     )
     #expect(openCode.threw?.hasPrefix("rv is not installed at ") == true)
-    #expect(openCode.toastTitle == "✕ Stopped")
+    #expect(openCode.toastTitle == "✕ rv stopped this")
     let missingMessage = openCode.toastMessage ?? ""
     #expect(missingMessage.contains("Why"))
     #expect(missingMessage.contains("rv is not installed at"))
@@ -1619,7 +1619,7 @@ func adapters_mapRvHookResultMatrix(host: String, kind: String) async throws {
         #expect(result.toastCount == 0, Comment(rawValue: "\(host) \(kind)"))
     } else {
         #expect(result.threw == expectedFailure(kind), Comment(rawValue: "\(host) \(kind)"))
-        #expect(result.toastTitle == "✕ Stopped", Comment(rawValue: "\(host) \(kind)"))
+        #expect(result.toastTitle == "✕ rv stopped this", Comment(rawValue: "\(host) \(kind)"))
         let failedMessage = result.toastMessage ?? ""
         #expect(failedMessage.contains("Why"), Comment(rawValue: "\(host) \(kind)"))
         #expect(failedMessage.contains("`rv doctor`"), Comment(rawValue: "\(host) \(kind)"))
@@ -1656,10 +1656,10 @@ private let wrapperResetHardJSON =
     "{\"decision\":\"deny\",\"reason\":\"RV · Blocked. Destroys uncommitted changes. Use 'git stash' first.\",\"rule\":\"core.git/reset-hard\"}\n"
 /// rv's stop as the Pi / OpenCode codec writes it (the stop-shape golden).
 private let stopShapeReason =
-    "✕ Stopped   git reset --hard origin/main (core.git/reset-hard)\nwhy     destroys uncommitted changes\n"
+    "✕ rv stopped this   git reset --hard origin/main (core.git/reset-hard)\nwhy     destroys uncommitted changes\n"
     + "safer   git status\nwho     ask Chris to run  rv unlock a7c835"
 private let stopShapeJSON =
-    "{\"decision\":\"deny\",\"reason\":\"✕ Stopped   git reset --hard origin/main (core.git/reset-hard)\\nwhy     "
+    "{\"decision\":\"deny\",\"reason\":\"✕ rv stopped this   git reset --hard origin/main (core.git/reset-hard)\\nwhy     "
     + "destroys uncommitted changes\\nsafer   git status\\nwho     ask Chris to run  rv unlock a7c835\","
     + "\"rule\":\"core.git/reset-hard\",\"next\":\"ask Chris to run  rv unlock a7c835\"}\n"
 private let incompleteJSON =

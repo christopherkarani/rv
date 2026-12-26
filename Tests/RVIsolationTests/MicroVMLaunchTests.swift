@@ -188,11 +188,11 @@ struct MicroVMLaunchTests {
         #expect(Set(entries.keys) == [
             "PATH", "HOME", "RV_GUEST_HTTPS_PROXY", "RV_GUEST_HTTP_PROXY", "RV_GUEST_https_proxy",
             "RV_GUEST_http_proxy", "RV_GUEST_NO_PROXY", "RV_GUEST_no_proxy",
-            "RV_GUEST_MODE", "RV_GUEST_REGION", "RV_GUEST_API_TOKEN",
+            "RV_GUEST_MODE", "RV_GUEST_REGION", "RV_GUEST_API_TOKEN", "RV_GUEST_NODE_USE_ENV_PROXY",
         ])
         #expect(Set(built.forwardedNames) == [
             "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NO_PROXY", "no_proxy",
-            "MODE", "REGION", "API_TOKEN",
+            "MODE", "REGION", "API_TOKEN", "NODE_USE_ENV_PROXY",
         ])
         #expect(built.forwardedNames.contains("PATH") == false)
         #expect(built.forwardedNames.contains("HOME") == false)
@@ -233,6 +233,24 @@ struct MicroVMLaunchTests {
         #expect(built(["HOME": "/h"]).contains { $0.hasPrefix("COLORTERM=") } == false)
     }
 
+    @Test("the Mac's time zone reaches the box, unless the owner set one or the name is odd")
+    func timeZoneTravels() {
+        func zones(_ name: String?, profile: String? = nil) -> [String] {
+            let resources = profile.map {
+                RuntimeResourceManifest(RuntimeResourceProfile(
+                    id: "zone", projects: [], environment: [.init(name: "TZ", literalValue: $0)]))
+            }
+            return microVMRuntimeEnvironment(
+                hostEnvironment: ["HOME": "/h"], resources: resources, egressProxyPort: nil,
+                egressProxyCredential: nil, keychain: [], timeZone: name
+            ).environment.filter { $0.hasPrefix("RV_GUEST_TZ=") }
+        }
+        #expect(zones("Africa/Nairobi") == ["RV_GUEST_TZ=Africa/Nairobi"])
+        #expect(zones("Africa/Nairobi", profile: "UTC") == ["RV_GUEST_TZ=UTC"])
+        #expect(zones(nil).isEmpty)
+        for odd in ["", ":/etc/passwd", "/etc/localtime", "A B", "A\nB=1"] { #expect(zones(odd).isEmpty, "\(odd)") }
+    }
+
     @Test("no proxy port means no proxy variables (fail closed)")
     func noProxyWithoutPort() {
         let built = microVMRuntimeEnvironment(
@@ -241,6 +259,18 @@ struct MicroVMLaunchTests {
         )
         #expect(built.forwardedNames.isEmpty)
         #expect(built.environment.contains { $0.contains("PROXY=") } == false)
+    }
+
+    @Test("a box goes straight to the sites it answers for, trusts its own certificate and reads late keys")
+    func boxAnswersSites() {
+        let built = microVMRuntimeEnvironment(
+            hostEnvironment: ["HOME": "/h"], resources: nil, egressProxyPort: 41000,
+            egressProxyCredential: EgressProxyCredential(rawValue: "cafe01"), keychain: [], answersSites: true
+        ).adding(BoxKeyDesk.shellEnvironment(token: "ab"))
+        #expect(built.environment.contains("RV_GUEST_NO_PROXY=localhost,127.0.0.1,::1,api.stripe.com,api.twilio.com"))
+        #expect(built.environment.contains("RV_GUEST_NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt"))
+        #expect(built.environment.contains("RV_GUEST_BASH_ENV=/run/rv/home-stage/ab/keys.sh"))
+        #expect(built.forwardedNames.contains("BASH_ENV"))
     }
 
     #endif

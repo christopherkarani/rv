@@ -32,6 +32,15 @@ enum BoxEndRender {
         /// What the run cost (`≈ $0.42` on a plan sign-in), from the box's
         /// usage rows; nil when rv counted nothing.
         var spend: String? = nil
+        /// Box ports that were open on this Mac, named once on the end line
+        /// (Chris, 23 Dec 2026), never over the agent's screen.
+        var ports: [Int] = []
+    }
+
+    /// ` · served localhost:4173`: where the box was open on this Mac.
+    static func served(_ ports: [Int]) -> String {
+        guard ports.isEmpty == false else { return "" }
+        return " · served " + ports.map { "localhost:\($0)" }.joined(separator: ", ")
     }
 
     /// An agent that ends with an error, having changed nothing, gets ✕
@@ -43,7 +52,7 @@ enum BoxEndRender {
         let record = receipt.record
         let who = receipt.agent.map { "rv " + DisplayedText.field($0) } ?? "box done"
         let time = duration(record.landedAt.timeIntervalSince(record.startedAt))
-        let stopped = "box stopped" + (receipt.memoryMiB.map { ", \(memory($0)) back" } ?? "")
+        let stopped = "box stopped" + (receipt.memoryMiB.map { ", \(memory($0)) back" } ?? "") + served(receipt.ports)
         let picksUp = receipt.resume.map { ink.command($0) + ink.detail(" picks up the chat") }
         let stays = stayingLines(record, ink: ink).map { $0 + "\n" }.joined()
         guard record.files > 0 || record.held.isEmpty == false || record.yours.isEmpty == false else {
@@ -101,6 +110,8 @@ enum BoxEndRender {
         /// `ttys004`, `stepped away (Ctrl-] d)`, or nil when rv can't tell.
         var place: String?
         var seconds: Double?
+        /// The last thing it did (`npm test`), for a person's own list.
+        var step: String? = nil
     }
 
     /// This agent exited; another still works in the box, so it stays on.
@@ -183,7 +194,7 @@ enum BoxEndRender {
     /// `rv box done` where the box's helper is gone.
     static func unfinished(place: String, ink: Ink) -> String {
         "\(ink.watched) This box's run never finished, so there is no box to end here.\n"
-            + "  " + ink.detail("bring it back as it was: ") + ink.command("rv workspace start --workspace \(place)") + "\n"
+            + "  " + ink.detail("bring its work home: ") + ink.command("rv box close \(place)") + "\n"
     }
 
     static let busy = "\(Glyph.watched.rawValue) Another box is landing on this Mac right now; this one waits for it.\n"

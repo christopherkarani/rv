@@ -202,7 +202,7 @@ struct GuardEdgeTests {
             func compile(_ pattern: String) throws(PatternCompileError) -> String { pattern }
             func firstMatch(_ compiled: String, in text: String) -> Range<String.Index>? { text.range(of: compiled) }
         }
-        var fresh = PatternBudget(), spent = PatternBudget(totalCPU: .zero)
+        var fresh = PatternBudget(), spent = PatternBudget(totalWork: 0)
         #expect(Plain().search("rm", in: "ls", budget: &fresh) == .noMatch)
         #expect(Plain().search("rm", in: "ls", budget: &spent) == .exhausted)
         // No attempt left before the git pack's safe pattern: rv has judged nothing.

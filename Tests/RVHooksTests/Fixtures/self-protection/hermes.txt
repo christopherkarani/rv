@@ -1,7 +1,7 @@
 == rv secrets set STRIPE_KEY
 exit 1
-stdout {"decision":"deny","reason":"✕ Stopped · agents can't change rv's settings\n  rv secrets set STRIPE_KEY\n  Safer  rv secrets set --help\nDon't retry it or reword it. Only Chris can run it: ask them to run  rv secrets set STRIPE_KEY.","next":"run it yourself:  rv secrets set STRIPE_KEY"}
+stdout {"decision":"deny","reason":"✕ rv stopped this · agents can't change rv's settings\n  rv secrets set STRIPE_KEY\n  Safer  rv secrets set --help\nDon't retry it or reword it. Only Chris can run it: ask them to run  rv secrets set STRIPE_KEY.","next":"run it yourself:  rv secrets set STRIPE_KEY"}
 
 == echo uninstall | xargs rv
 exit 1
-stdout {"decision":"deny","reason":"✕ Stopped · agents can't change rv's settings\n  echo uninstall | xargs rv\nDon't retry it or reword it. Only Chris can run it, in their own terminal. Don't split it into steps either.","next":"meant it? run it yourself, in your terminal"}
+stdout {"decision":"deny","reason":"✕ rv stopped this · agents can't change rv's settings\n  echo uninstall | xargs rv\nDon't retry it or reword it. Only Chris can run it, in their own terminal. Don't split it into steps either.","next":"meant it? run it yourself, in your terminal"}

@@ -81,7 +81,7 @@ enum DoctorMoreProbes {
         guard let first else { return nil }
         let same = first == installed || (resolve(first) != nil && resolve(first) == resolve(installed))
         guard same == false else { return nil }
-        let folder = (first as NSString).deletingLastPathComponent
+        let folder = PathText.deletingLastComponent(first)
         let shown = home.count > 1 && folder.hasPrefix(home + "/") ? "~" + String(folder.dropFirst(home.count)) : folder
         var rcLine: String?
         for name in [".zshrc", ".zprofile", ".zshenv", ".bashrc", ".bash_profile", ".profile"] {
@@ -117,13 +117,13 @@ enum DoctorMoreProbes {
         let executable = pathEntries.lazy.filter { $0.hasPrefix("/") }.map { $0 + "/opencode" }
             .first { FileManager.default.isExecutableFile(atPath: $0) }
         guard let executable, let real = canonical(executable) else { return nil }
-        var folder = (real as NSString).deletingLastPathComponent
+        var folder = PathText.deletingLastComponent(real)
         for _ in 0..<4 {
             if let data = FileManager.default.contents(atPath: folder + "/package.json"),
                let version = openCodeVersion(packageJSON: data) {
                 return DoctorMoreFacts.OpenCode(version: version, pluginLoadsInV2: pluginLoadsInV2(plugin))
             }
-            folder = (folder as NSString).deletingLastPathComponent
+            folder = PathText.deletingLastComponent(folder)
         }
         return nil
     }

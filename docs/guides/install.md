@@ -393,18 +393,18 @@ call while `rvd` is absent.
 Residual (not caught): `kill` by a numeric pid, or a pid or path held in
 a variable or file; interpreter or script forms (a `python`/`node`
 subprocess, `bash -c "$(… | base64 -d)"`, a script file, a make/npm
-script); and a renamed or symlinked `launchctl`. When `rvd` is *absent*,
-that host's hooks let the call run unchecked and
-unlogged (with a notice on stderr) instead of prompting, but only if `rvd`
-never ran here or rv announced its restart: once an `rvd` that ran was
-killed or crashed, calls stop. A slow `rvd`, a
-daemon that fails its identity check, or a malformed reply still asks or
-denies (a stop by default; with `RV_HOOK_WHEN_DOWN=ask` an absent
-`rvd` gets Claude Code's own prompt in an attended session in a
-prompting permission mode, a block everywhere else). Only `RV_HOOK_WHEN_DOWN=deny` closes the step-aside
-and keeps denying an absent `rvd`; `"hookAskWhenDown": false` in
-`config.json` only turns Claude Code's prompt into a block and does not
-stop the observe step-aside. "Absent" is
+script); and a renamed or symlinked `launchctl`. When `rvd` is not
+running (absent, or stopped), hooks let the call run in every mode and
+write a miss note (`~/.config/rv/hook-misses.jsonl`) so `rv doctor` can
+show the gap. When `rvd` is running but does not answer (slow, or the
+connection drops), the call stops, as it does for a daemon that fails
+its identity check or a malformed reply. `RV_HOOK_WHEN_DOWN=deny` stops
+calls with `rvd` not running too; with `RV_HOOK_WHEN_DOWN=ask` an absent `rvd` gets Claude Code's
+own prompt in an attended session in a prompting permission mode (a
+block everywhere else), and under observe it runs unchecked and unlogged
+(with a notice on stderr) instead of prompting. `"hookAskWhenDown":
+false` in `config.json` only turns Claude Code's prompt into a block and
+does not stop the observe step-aside. "Absent" is
 platform-specific: on **macOS**, rv's launchd service is not registered
 (discovery XPC returns INVALID) — the job stays registered while launchd
 restarts `rvd`, so a restarting `rvd` is *not* absent; on **Linux**, the connect to

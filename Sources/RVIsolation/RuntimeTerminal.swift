@@ -71,6 +71,9 @@ final class RuntimeTerminal: @unchecked Sendable {
     private var replayTruncated = false
     private var nextSequence: Int64 = 1
     private var subscribers: [UUID: Subscriber] = [:]
+    /// Some client attached once. Until then the runtime is still being
+    /// started by the rv that launched it, never left.
+    private var everSubscribed = false
     /// Clients whose flush thread is inside `emit`. Detach waits for this set
     /// to drop the id, and subscribe rejects it until then.
     private var flushing: Set<UUID> = []
@@ -214,6 +217,25 @@ final class RuntimeTerminal: @unchecked Sendable {
     var hasSubscribers: Bool {
         condition.lock()
         let value = subscribers.isEmpty == false
+        condition.unlock()
+        return value
+    }
+
+    /// Attached once, and nobody is attached now: the window that showed
+    /// it closed, or its rv died. Not while its launch has yet to attach
+    /// (22 Dec 2026: a box that took over six seconds to boot was hung up
+    /// before its rv attached, so Codex and OpenCode never started).
+    var wasLeft: Bool {
+        condition.lock()
+        let value = everSubscribed && subscribers.isEmpty
+        condition.unlock()
+        return value
+    }
+
+    /// No client has attached yet.
+    var neverAttached: Bool {
+        condition.lock()
+        let value = everSubscribed == false
         condition.unlock()
         return value
     }
@@ -389,6 +411,7 @@ final class RuntimeTerminal: @unchecked Sendable {
             subscriber.chunks.append(.exited(status ?? -1, timedOutAfter: exitTimedOutAfter))
         }
         subscribers[client] = subscriber
+        everSubscribed = true
         condition.unlock()
         let terminal = self
         let thread = Thread {

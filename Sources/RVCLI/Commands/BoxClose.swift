@@ -3,8 +3,6 @@ import RVDomain
 import RVIsolation
 import RVTheme
 
-private typealias Glyph = CommandVocabulary.Glyph
-
 /// `rv box close [<folder> | --all]` (approved 19 Dec 2026, scene 11 of
 /// https://claude.ai/artifact/7NyppkMJERatHaotk7V9W5): end boxes now, by
 /// folder, all of them, or picked at the terminal. Each one's work lands
@@ -42,14 +40,14 @@ enum BoxCloseRequest: Equatable, Sendable {
     }
 }
 
-/// One row of the close picker: a box, or every test box in one row.
+/// One row of the close picker.
 struct BoxCloseChoice: Equatable, Sendable {
-    /// The boxes the row closes (several for the test-box row).
-    var boxes: [BoxListing]
+    var row: BoxRow
     var place: String
     var detail: String
     var working: Bool
-    /// Ticked when the picker opens: boxes that didn't end and test boxes.
+    /// Ticked when the picker opens: boxes that didn't end, hidden folders
+    /// and what rv's own tests left.
     var ticked: Bool
 }
 
@@ -63,8 +61,9 @@ struct BoxClosePick: Equatable, Sendable {
     var cursor = 0
     var picked: Set<Int>
 
-    /// The boxes that didn't end and the test boxes start ticked; a box an
-    /// agent works in, or one starting now, never does.
+    /// The boxes that didn't end, hidden folders and leftovers start
+    /// ticked; a box an agent works in, one starting now, or one whose disk
+    /// is gone (it needs its own yes) never does.
     init(choices: [BoxCloseChoice]) {
         self.choices = choices
         picked = Set(choices.indices.filter { choices[$0].ticked })
@@ -86,49 +85,29 @@ struct BoxClosePick: Equatable, Sendable {
         return .again
     }
 
-    var pickedBoxes: [BoxListing] {
-        picked.sorted().flatMap { choices[$0].boxes }
+    var pickedRows: [BoxRow] {
+        picked.sorted().map { choices[$0].row }
     }
 }
 
 enum BoxCloseRender {
-    /// The picker's rows, in the list's order; blocked and recovering
-    /// boxes are rv doctor's, not the picker's.
-    static func choices(_ boxes: [BoxListing], home: String?, now: Date) -> [BoxCloseChoice] {
-        let sorted = boxes.sorted { $0.lastActive > $1.lastActive }
-        let closable = sorted.filter {
-            let kind = BoxListRender.kind($0, now: now)
-            return kind != .blocked && kind != .recovering
-        }
-        let tests = closable.filter { BoxListRender.isTestBox($0, now: now) }
-        let rest = closable.filter { BoxListRender.isTestBox($0, now: now) == false }
-            .sorted { rank($0, now: now) < rank($1, now: now) }
-        let width = min(max(rest.map { place($0, home: home).count }.max() ?? 0, tests.isEmpty ? 0 : testPlace(tests.count).count), 40)
-        var choices = rest.map { box in
-            let kind = BoxListRender.kind(box, now: now)
+    /// The picker's rows: what is ticked first. A box being put back now,
+    /// or one rv can't tell the copies of, is not the picker's.
+    static func choices(_ rows: [BoxRow], home: String?, now: Date) -> [BoxCloseChoice] {
+        let closable = rows.filter { canClose($0, now: now) }
+        let width = min(closable.map { BoxCloseWords.place($0, home: home).count }.max() ?? 0, 40)
+        let choices = closable.map { row in
+            let kind = BoxRows.kind(row, now: now)
             return BoxCloseChoice(
-                boxes: [box], place: pad(place(box, home: home), width), detail: detail(box, now: now),
-                working: kind == .working, ticked: kind.didNotEnd)
+                row: row, place: pad(BoxCloseWords.place(row, home: home), width), detail: detail(row, now: now),
+                working: kind.isLive, ticked: kind == .leftovers || (kind.needsYou && kind != .lostDisk))
         }
-        if tests.isEmpty == false {
-            let stuck = tests.allSatisfy { BoxListRender.kind($0, now: now) == .stuck }
-            choices.append(BoxCloseChoice(
-                boxes: tests, place: pad(testPlace(tests.count), width),
-                detail: "temp folder" + (stuck ? " · stuck starting" : ""), working: false, ticked: true))
-        }
-        return choices
+        return choices.filter(\.ticked) + choices.filter { $0.ticked == false }
     }
 
-    private static func rank(_ box: BoxListing, now: Date) -> Int {
-        BoxListRender.kind(box, now: now) == .working ? 1 : 0
-    }
-
-    static func place(_ box: BoxListing, home: String?) -> String {
-        DisplayedText.field(BoxPlan.displayPath(box.project, home: home))
-    }
-
-    static func testPlace(_ count: Int) -> String {
-        count == 1 ? "test box" : "\(count) test boxes"
+    static func canClose(_ row: BoxRow, now: Date) -> Bool {
+        let kind = BoxRows.kind(row, now: now)
+        return kind != .unsure && kind != .recovering
     }
 
     static func pad(_ text: String, _ width: Int) -> String {
@@ -136,7 +115,11 @@ enum BoxCloseRender {
     }
 
     /// `pi · its window closed`, `didn't end · work waiting`, `claude working · 41 min`.
-    static func detail(_ box: BoxListing, now: Date) -> String {
+    static func detail(_ row: BoxRow, now: Date) -> String {
+        guard case .box(let box) = row else {
+            if case .hidden = row { return "your files are hidden behind a dead box" }
+            return "from rv's own tests"
+        }
         let named = (box.running.first?.agent ?? box.agents.first?.agent).map(DisplayedText.field)
         switch BoxListRender.kind(box, now: now) {
         case .working:
@@ -148,8 +131,8 @@ enum BoxCloseRender {
         case .vmOnly: return "ended · its VM is still on"
         case .starting: return "starting now"
         case .stuck: return "stuck starting"
-        case .recovering: return "recovering"
-        case .blocked: return "blocked"
+        case .recovering: return "being put back now"
+        case .blocked: return box.block == .lostDisk ? "lost its disk in a restart" : "rv can't tell which copy is yours"
         }
     }
 
@@ -176,8 +159,16 @@ enum BoxCloseRender {
         /// Its work landed (`files`, 0 for nothing changed) and it stopped;
         /// `stopped` names the agents rv ended first.
         case landed(files: Int, stopped: [String], memoryMiB: Int?)
-        /// A test box with nothing to land: its helper stopped.
+        /// Nothing to land: its helper stopped.
         case cleared
+        /// The dead box's disk is off and the person's files are back.
+        case putBack
+        /// The disk is off; no record says rv moved any files.
+        case uncovered
+        /// The folder is free; the box's changes are in this image.
+        case freed(image: String?)
+        /// This many folders of rv's own tests went to the trash.
+        case tidied(Int)
         /// It is still on; the words say why and what to do.
         case failed(String)
     }
@@ -190,6 +181,10 @@ enum BoxCloseRender {
             let who = stopped.map(DisplayedText.field)
             return who.isEmpty ? landed : (who.joined(separator: ", ") + " stopped · " + landed)
         case .cleared: return "cleared"
+        case .putBack: return "your files are back"
+        case .uncovered: return "its disk is off · nothing deleted"
+        case .freed: return "yours again · old changes kept in a disk image"
+        case .tidied: return "cleared · in the trash for 7 days"
         case .failed: return nil
         }
     }
@@ -201,6 +196,7 @@ enum BoxCloseRender {
     ) -> String {
         var closed = 0, files = 0, memory = 0
         var failures: [String] = []
+        var also: [String] = []
         for result in results {
             switch result.outcome {
             case .landed(let landed, _, let mebibytes):
@@ -209,6 +205,13 @@ enum BoxCloseRender {
                 memory += mebibytes ?? 0
             case .cleared:
                 closed += 1
+            case .putBack: also.append("\(ink.done) Your files are back in \(result.place)")
+            case .uncovered: also.append("\(ink.done) Took the dead box's disk off \(result.place)" + ink.detail(" · nothing deleted"))
+            case .freed(let image):
+                also.append("\(ink.done) \(result.place) is yours again"
+                    + ink.detail(" · old changes in \(image.map(DisplayedText.field) ?? "a disk image")"))
+            case .tidied(let count):
+                also.append("\(ink.done) \(BoxRows.leftoverName(count)) cleared" + ink.detail(" · in the trash for 7 days"))
             case .failed(let why):
                 failures.append("\(ink.stopped) \(result.place)  " + ink.detail(why))
             }
@@ -226,7 +229,7 @@ enum BoxCloseRender {
             }
             if under.isEmpty == false { lines.append("  " + ink.detail(under.joined(separator: " · "))) }
         }
-        lines += failures
+        lines += also + failures
         return lines.joined(separator: "\n") + (lines.isEmpty ? "" : "\n")
     }
 
@@ -241,9 +244,8 @@ enum BoxCloseRender {
             + ink.command("rv box list") + "\n"
     }
 
-    static func notClosable(_ place: String, kind: BoxListRender.Kind, ink: Ink) -> String {
-        let why = kind == .blocked ? "its recovery is blocked" : "it is recovering now"
-        return "\(ink.stopped) \(DisplayedText.field(place)) can't close: \(why)\n  " + ink.detail("next: ")
-            + ink.command("rv doctor") + "\n"
+    static func recoveringNow(_ place: String, ink: Ink) -> String {
+        "\(ink.watched) \(DisplayedText.field(place)) is being put back now\n  " + ink.detail("in a moment: ")
+            + ink.command("rv box list") + "\n"
     }
 }

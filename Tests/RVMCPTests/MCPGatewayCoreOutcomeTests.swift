@@ -14,7 +14,8 @@ struct MCPGatewayCoreOutcomeTests {
     @Test func unrecordableApprovalRequestIsDenied() {
         let approvals = MCPApprovalGate(
             consumeGrant: { _, _, _, _, _ in .none }, request: { _, _, _, _, _ in nil })
-        let configuration = MCPConfiguration(servers: [MCPGatewayCoreTests.github])
+        var configuration = MCPConfiguration(servers: [MCPGatewayCoreTests.github])
+        configuration.askRoute = .person  // the approval path a person answers
         var core = MCPGatewayCore(
             configuration: configuration,
             upstreams: [.init(definition: MCPGatewayCoreTests.github, secretValues: [])],
@@ -133,8 +134,10 @@ struct MCPGatewayCoreOutcomeTests {
     @Test func expiredPromptIsDenied() {
         var now = Date(timeIntervalSince1970: 1_000)
         let box = Box(now)
+        var configuration = MCPConfiguration(servers: [MCPGatewayCoreTests.github])
+        configuration.askRoute = .person  // the approval path a person answers
         var core = MCPGatewayCore(
-            configuration: MCPConfiguration(servers: [MCPGatewayCoreTests.github]),
+            configuration: configuration,
             upstreams: [.init(definition: MCPGatewayCoreTests.github, secretValues: [])],
             approvals: FakeApprovals().gate, pinning: .unenforced, recordForward: { _ in true }, clock: { box.value },
             deadlineClock: { box.value })

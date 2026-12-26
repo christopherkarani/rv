@@ -99,7 +99,7 @@ struct BudgetCommandTests {
     @Test func todayShowsEachAgentWithWhoPays() throws {
         let scratch = try Scratch()
         let out = BudgetRun.view(Self.world(scratch), ink: Self.ink, json: false, width: 100).stdout
-        #expect(out.contains("rv usage · Today · Sun 20 Dec · resets in 14h 0m"))
+        #expect(out.contains("◆ rv usage · Today · Sun 20 Dec · resets in 14h 0m"))
         #expect(out.contains("$7.50 today"))
         #expect(out.contains("rv-app"))
         #expect(out.contains("≈ $6.00  your Claude plan"))

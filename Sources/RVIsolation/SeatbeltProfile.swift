@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVPolicy
 import RVDomain
 
 /// Darwin syscalls that can leave the process group RV owns.
@@ -596,7 +597,7 @@ public func resolveProductiveWorkspace(
     gitIdentity: (@Sendable (String) -> (name: String?, email: String?))? = nil,
     credentialDelivery: ContainedCredentialDelivery = .closed
 ) -> ProductiveWorkspaceResolution {
-    let host = hostEnvironment ?? ProcessInfo.processInfo.environment
+    let host = hostEnvironment ?? HomeDirectory.processEnvironment()
     guard let hostHome = host["HOME"], isUsableAbsolutePath(hostHome) else {
         return ProductiveWorkspaceResolution()
     }
@@ -761,7 +762,7 @@ func stageAgentHomes(
     credentialDelivery: ContainedCredentialDelivery = .closed
 ) {
     let manager = FileManager.default
-    let hostHome = hostHome ?? ProcessInfo.processInfo.environment["HOME"] ?? ""
+    let hostHome = hostHome ?? HomeDirectory.processEnvironment()["HOME"] ?? ""
     for root in AgentHomeStaging.claudeScratchRoots() {
         try? manager.createDirectory(atPath: root, withIntermediateDirectories: true)
     }
@@ -779,7 +780,7 @@ func stageAgentHomes(
         guard manager.isReadableFile(atPath: source) else { continue }
         let destination = "\(cageHome)/\(link.relative)"
         if manager.fileExists(atPath: destination) { continue }
-        let parent = (destination as NSString).deletingLastPathComponent
+        let parent = PathText.deletingLastComponent(destination)
         try? manager.createDirectory(atPath: parent, withIntermediateDirectories: true)
         try? manager.createSymbolicLink(atPath: destination, withDestinationPath: source)
     }
@@ -805,7 +806,7 @@ public enum AgentBin {
     }
 
     public static func directory(executablePath: String) -> String {
-        (executablePath as NSString).deletingLastPathComponent
+        PathText.deletingLastComponent(executablePath)
             .appending("/" + directoryName)
     }
 
@@ -866,7 +867,7 @@ public enum AgentBin {
                 )
             case "codex":
                 // codex.js requires its package tree relatively.
-                let package = ((target as NSString).deletingLastPathComponent as NSString)
+                let package = (PathText.deletingLastComponent(target) as NSString)
                     .deletingLastPathComponent
                 resolution.trees.append(package)
                 let auth = "\(home)/.codex/auth.json"
@@ -881,7 +882,7 @@ public enum AgentBin {
                 // The launcher reads version metadata and the versioned
                 // binary next to itself. Enumerate (bounded) instead of
                 // parsing so renames stay admitted.
-                let install = (target as NSString).deletingLastPathComponent
+                let install = PathText.deletingLastComponent(target)
                 let entries = probe.listDirectory(install) ?? []
                 for entry in entries.prefix(32) {
                     guard entry.hasPrefix("muse-bin-") || entry == ".muse-version"
@@ -1033,38 +1034,13 @@ func existingResolvedWorkspacePath(
     }
 }
 
-/// `realpath` off the caller. `.stopped` is the copy clock, not a missing path.
-/// The worker frees the buffer after the call returns, including when the
-/// caller has already left.
-enum PosixRealpathRead {
-    case path(String)
-    case unresolved
-    case stopped
-}
-
-func posixRealpathRead(_ path: String) -> PosixRealpathRead {
-    let target = path
-    let resolved = diskImageValueWithinCopyClock { () -> String? in
-        guard let resolved = target.withCString({ realpath($0, nil) }) else { return nil }
-        defer { free(resolved) }
-        return String(cString: resolved)
-    }
-    guard let resolved else { return .stopped }
-    return resolved.map(PosixRealpathRead.path) ?? .unresolved
-}
-
-func posixRealpath(_ path: String) -> String? {
-    if case let .path(text) = posixRealpathRead(path) { return text }
-    return nil
-}
-
 /// Canonicalize one resource path for profile grants. The prepare
 /// `resolve` stage canonicalizes through this so facts and grants spell
 /// the same path.
 func canonicalResourcePath(_ path: String) -> String {
     if let resolved = posixRealpath(path) { return resolved }
-    let parent = (path as NSString).deletingLastPathComponent
-    let name = (path as NSString).lastPathComponent
+    let parent = PathText.deletingLastComponent(path)
+    let name = PathText.lastComponent(path)
     if let resolvedParent = posixRealpath(parent) {
         return "\(resolvedParent)/\(name)"
     }

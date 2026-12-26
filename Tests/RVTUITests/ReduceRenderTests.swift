@@ -88,6 +88,21 @@ private func isTreeSpacer(_ line: String) -> Bool {
         && !line.contains("└")
 }
 
+/// The Reason column of an explain frame with its wrap undone: the words
+/// after "Reason" on its row, then each continuation row's words.
+private func explainReasonText(_ lines: [String]) -> String {
+    guard let start = lines.firstIndex(where: { $0.contains("── Reason") }) else { return "" }
+    var words: [Substring] = []
+    for (offset, line) in lines[start...].enumerated() {
+        if offset > 0, line.contains("──") { break }
+        let body = offset == 0
+            ? line[line.range(of: "Reason")!.upperBound...]
+            : line.drop { $0 == "│" || $0.isWhitespace }
+        words += body.split(separator: " ")
+    }
+    return words.joined(separator: " ")
+}
+
 @Test func explainRenderer_indeterminateHasReasonWithoutMatch() {
     let vm = explainViewModel(
         from: EvaluationResult(outcome: .indeterminate(.commandTooLarge)),
@@ -98,8 +113,10 @@ private func isTreeSpacer(_ line: String) -> Bool {
     #expect(lines.first == "RV EXPLAIN")
     #expect(lines.contains { $0.contains("Decision: INCOMPLETE") })
     #expect(lines.contains { $0.contains("Reason") })
-    #expect(text.contains("rv could not finish evaluating this command"))
-    #expect(text.contains("Terminal."))
+    #expect(
+        explainReasonText(lines)
+            == "rv can't check a command this large, so it could not tell whether it is safe. Split it into smaller commands, or run it in Terminal.",
+        "\(text)")
     #expect(!text.contains("Match"))
 }
 

@@ -24,13 +24,26 @@ enum WorkspaceHostSelfEnd {
     static let tick: TimeInterval = 2
     static let leftGrace: TimeInterval = 6
     static let landGrace: TimeInterval = 12
+    /// How long a micro-VM runtime may run before its rv first attaches:
+    /// the box boots and brings the folder in first, which took over six
+    /// seconds on 22 Dec 2026 (``leftGrace`` then hung up Codex before it
+    /// started). Past this its rv is taken to have died while starting.
+    static let unattendedGrace: TimeInterval = 90
+    /// How long a hung-up runtime still nobody's may run before it is
+    /// ended, then this long again before it is killed: an agent may
+    /// ignore SIGHUP (22 Dec 2026: a Claude in Pantaa_Website sat in its
+    /// box for an hour with no window, and every new start for the folder
+    /// waited on it and failed).
+    static let endGrace: TimeInterval = 15
 
     /// What the watch saw on one tick.
     struct Look: Equatable, Sendable {
         var everRan: Bool
         var running: Int
-        /// Micro-VM runtimes running with nobody attached.
+        /// Micro-VM runtimes running whose rv attached once and let go.
         var left: [UUID]
+        /// Micro-VM runtimes running that no rv has attached to yet.
+        var unattended: [UUID] = []
         var detachedSeats: Int
         var connections: Int
         var accepting: Bool
@@ -41,13 +54,19 @@ enum WorkspaceHostSelfEnd {
     enum Act: Equatable, Sendable {
         case wait
         case hangUp([UUID])
+        /// Still running past ``endGrace``: SIGTERM, then (`force`) SIGKILL.
+        case end([UUID], force: Bool)
         case land
     }
 
     /// The watch's state between ticks.
     struct Clock: Equatable, Sendable {
         var leftSince: [UUID: Double] = [:]
+        var unattendedSince: [UUID: Double] = [:]
         var hungUp: Set<UUID> = []
+        /// When each hung-up runtime got its SIGHUP, and how far its end went.
+        var hungUpAt: [UUID: Double] = [:]
+        var ending: [UUID: Bool] = [:]
         var idleSince: Double?
         var gaveUp = false
     }
@@ -63,9 +82,32 @@ enum WorkspaceHostSelfEnd {
             if now - since >= leftGrace { due.append(runtime) }
         }
         clock.leftSince = still
+        var waiting: [UUID: Double] = [:]
+        for runtime in look.unattended where clock.hungUp.contains(runtime) == false {
+            let since = clock.unattendedSince[runtime] ?? now
+            waiting[runtime] = since
+            if now - since >= unattendedGrace { due.append(runtime) }
+        }
+        clock.unattendedSince = waiting
         if due.isEmpty == false {
             clock.hungUp.formUnion(due)
+            for runtime in due { clock.hungUpAt[runtime] = now }
             return .hangUp(due.sorted { $0.uuidString < $1.uuidString })
+        }
+        // Hung up and still nobody's: end it, then kill it. One that
+        // someone came back to, or that ended, drops out.
+        let nobodys = Set(look.left + look.unattended)
+        clock.hungUpAt = clock.hungUpAt.filter { nobodys.contains($0.key) }
+        clock.ending = clock.ending.filter { nobodys.contains($0.key) }
+        // `ending`: absent = hung up only, false = SIGTERM sent, true = SIGKILL sent.
+        for force in [false, true] {
+            let ripe = clock.hungUpAt.filter { runtime, at in
+                clock.ending[runtime] == (force ? false : nil) && now - at >= endGrace * (force ? 2 : 1)
+            }.keys.sorted { $0.uuidString < $1.uuidString }
+            if ripe.isEmpty == false {
+                for runtime in ripe { clock.ending[runtime] = force }
+                return .end(ripe, force: force)
+            }
         }
         let idle = look.held == false && look.everRan && look.running == 0 && look.detachedSeats == 0 && look.connections == 0
         guard idle else {
@@ -77,11 +119,16 @@ enum WorkspaceHostSelfEnd {
         return now - since >= landGrace ? .land : .wait
     }
 
-    /// The runtimes nobody is at. One that is still starting is not among
-    /// them: whoever started it attaches once it runs, and its VM can take
-    /// longer to come up than ``leftGrace``.
+    /// The runtimes whose rv attached and let go.
     static func left(among facts: [WorkspaceRuntimeFact]) -> [UUID] {
-        facts.filter { $0.running && $0.backend == .microvm && $0.established && $0.subscribed == false }.map(\.id)
+        facts.filter { $0.running && $0.backend == .microvm && $0.left }.map(\.id)
+    }
+
+    /// The runtimes no rv has attached to yet. One whose VM is still coming
+    /// up is not among them: whoever started it attaches once it runs, and
+    /// a boot can take longer than any grace here.
+    static func unattended(among facts: [WorkspaceRuntimeFact]) -> [UUID] {
+        facts.filter { $0.running && $0.backend == .microvm && $0.established && $0.unattended }.map(\.id)
     }
 
     static func watch(_ server: WorkspaceHostServer) {
@@ -103,7 +150,7 @@ enum WorkspaceHostSelfEnd {
             let look = Look(
                 everRan: facts.isEmpty == false,
                 running: facts.filter(\.running).count,
-                left: left(among: facts),
+                left: left(among: facts), unattended: unattended(among: facts),
                 detachedSeats: seats.filter(\.detached).count,
                 connections: server.registry.withLock { $0.connections.count },
                 accepting: supervisor.snapshot.phase.acceptsRuntime,
@@ -112,7 +159,9 @@ enum WorkspaceHostSelfEnd {
             case .wait:
                 continue
             case .hangUp(let runtimes):
-                runtimes.forEach(supervisor.hangUp)
+                runtimes.forEach { supervisor.hangUp($0) }
+            case .end(let runtimes, let force):
+                runtimes.forEach { supervisor.hangUp($0, signal: force ? SIGKILL : SIGTERM) }
             case .land:
                 switch land(server, configDirectory: configDirectory, project: project) {
                 case .closed: return

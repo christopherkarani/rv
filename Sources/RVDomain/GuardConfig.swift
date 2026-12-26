@@ -106,6 +106,16 @@ public struct GuardConfig: Sendable, Equatable {
     /// `guard.pause`: the owner's `rv pause`. While open every host is
     /// observed.
     public var pause: GuardWindow?
+    /// `guard.timed_watches.<host>`: the owner's `rv hooks <agent> watch 30m`.
+    /// While open that one host is observed; when it closes the stored
+    /// `hosts[host]` is back with nothing to restore. Never longer than
+    /// `GuardWindow.pauseLimit`.
+    public var timedWatches: [HookHost: GuardWindow] = [:]
+    /// `guard.packs_off.<pack id>`: the owner's `rv protect <tool> off 1h`.
+    /// While open that pack is off; when it closes the pack is back with
+    /// nothing to restore, because `[packs]` was never changed. Never longer
+    /// than `GuardWindow.packOffLimit`.
+    public var packsOff: [PackID: GuardWindow] = [:]
     /// `guard.observe` set to `all`: the owner's `rv observe on`. rvd
     /// decides every hook call as it would guarding, then lets it run and
     /// logs the stop as a would-stop (`ObserveAll`). Nothing is floored:
@@ -149,6 +159,19 @@ public struct GuardConfig: Sendable, Equatable {
               window.isOpen(at: now, limit: GuardWindow.temporaryBlockLimit)
         else { return nil }
         return window
+    }
+
+    /// The owner's timed watch of `host` in force at `now`, if any.
+    public func timedWatch(for host: HookHost, at now: Date) -> GuardWindow? {
+        guard let window = timedWatches[host],
+              window.isOpen(at: now, limit: GuardWindow.pauseLimit)
+        else { return nil }
+        return window
+    }
+
+    /// The packs the owner turned off for now, with when each comes back.
+    public func packsOff(at now: Date) -> [PackID: GuardWindow] {
+        packsOff.filter { $0.value.isOpen(at: now, limit: GuardWindow.packOffLimit) }
     }
 
     /// The owner's pause in force at `now`, if any.
@@ -197,6 +220,8 @@ public struct GuardConfig: Sendable, Equatable {
             stops: Self.chosenRaw(root, object: "guard", key: "stops").flatMap { StopList(rawValue: $0.lowercased()) },
             observesAll: root["guard"]?["observe"]?.string == Self.observeAllValue
         )
+        timedWatches = Self.windows(root, key: Self.timedWatchesKey)
+        packsOff = Self.packWindows(root)
         observeSince = root["guard"]?[Self.observeSinceKey]?.string.flatMap { ISO8601DateFormatter().date(from: $0) }
         judgeSince = root["judge"]?[Self.judgeSinceKey]?.string.flatMap { ISO8601DateFormatter().date(from: $0) }
     }
@@ -228,8 +253,28 @@ public struct GuardConfig: Sendable, Equatable {
         return nil
     }
 
+    /// The key under `guard` that holds the owner's timed watches.
+    public static let timedWatchesKey = "timed_watches"
+
+    /// The key under `guard` that holds the packs off for now.
+    public static let packsOffKey = "packs_off"
+
+    private static func packWindows(_ root: JSONValue) -> [PackID: GuardWindow] {
+        guard let entries = root["guard"]?[packsOffKey]?.asObject else { return [:] }
+        var windows: [PackID: GuardWindow] = [:]
+        for (key, value) in entries {
+            guard let pack = PackID(validating: key), let window = GuardWindow(json: value) else { continue }
+            windows[pack] = window
+        }
+        return windows
+    }
+
     private static func temporaryBlocks(_ root: JSONValue) -> [HookHost: GuardWindow] {
-        guard let entries = root["guard"]?["temporary_blocks"]?.asObject else { return [:] }
+        windows(root, key: "temporary_blocks")
+    }
+
+    private static func windows(_ root: JSONValue, key: String) -> [HookHost: GuardWindow] {
+        guard let entries = root["guard"]?[key]?.asObject else { return [:] }
         var windows: [HookHost: GuardWindow] = [:]
         for (key, value) in entries {
             guard let host = HookHost(rawValue: key), let window = GuardWindow(json: value) else { continue }
@@ -253,7 +298,8 @@ public struct GuardConfig: Sendable, Equatable {
 }
 
 /// The guard-mode ladder: `RV_GUARD_MODE=enforce` > an open `guard.pause` >
-/// an open `guard.temporary_blocks.<host>` > `guard.hosts.<host>` >
+/// an open `guard.temporary_blocks.<host>` > an open
+/// `guard.timed_watches.<host>` > `guard.hosts.<host>` >
 /// `guard.mode` > enforce. Callers apply the organization pin
 /// (`ManagedGate.guardMode`) afterwards.
 public enum GuardModeResolution {
@@ -271,6 +317,7 @@ public enum GuardModeResolution {
         }
         if config.activePause(at: now) != nil { return .observe }
         if let host, config.temporaryBlock(for: host, at: now) != nil { return .enforce }
+        if let host, config.timedWatch(for: host, at: now) != nil { return .observe }
         return resolveStored(config, host: host)
     }
 

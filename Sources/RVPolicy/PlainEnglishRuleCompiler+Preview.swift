@@ -46,6 +46,8 @@ extension PlainEnglishRuleCompiler {
             }
         case .filesystemMove:
             return "moving files"
+        case .command(let words):
+            return DisplayedText.field(words.joined(separator: " "))
         }
     }
 

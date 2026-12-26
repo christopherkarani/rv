@@ -320,6 +320,12 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             home.files.removeAll { $0.path == file.path }
             home.files.append(file)
         }
+        if input.wall == "cage", input.agent == .claude, let bridge = input.mcpBridge,
+            let file = BoxClaudeMCPConfig.state(over: home, bridge: bridge)
+        {
+            home.files.removeAll { $0.path == file.path }
+            home.files.append(file)
+        }
         // After the mode files and MCP stand-ins, over them: each turn is recorded for `rv undo`.
         for file in BoxTurnHooks.files(input.agent, over: home, review: input.review) {
             home.files.removeAll { $0.path == file.path }

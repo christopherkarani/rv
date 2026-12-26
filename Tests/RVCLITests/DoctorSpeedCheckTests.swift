@@ -283,10 +283,15 @@ struct DoctorSpeedCheckTests {
         var client = try isolatedClient(transport: nil)
         client.missNotes = { note in notes.withLock { $0.append(note) } }
         let stdin = #"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf ~/secret"}}"#
-        let wire = await client.hookEvaluate(host: .codex, stdin: stdin, whenDown: .stop)
+        let wire = await client.hookEvaluate(host: .codex, stdin: stdin, whenDown: .deny)
         #expect(wire.exitCode == 2)
+        // No transport proves nothing about rvd (`.connection`): the
+        // default stops it too, and notes it the same way.
+        let ran = await client.hookEvaluate(host: .codex, stdin: stdin, whenDown: .allow)
+        #expect(ran.exitCode == 2)
         let noted = notes.withLock { $0 }
-        #expect(noted.count == 1)
+        #expect(noted.count == 2)
+        #expect(noted.last?.reason == "rv.hook/connection")
         #expect(noted.first?.agent == "codex")
         #expect(noted.first?.reason == "rv.hook/connection")
         let line = try #require(noted.first.flatMap(HookMissNotes.line))
@@ -294,20 +299,19 @@ struct DoctorSpeedCheckTests {
     }
 
     @Test func observeAndTheNativeAskLeaveNoNote() {
-        #expect(HookDaemonFallback.notesMiss(host: .claude, failure: .unreachable, mode: .stop, ownerObserves: true) == false)
-        for host in [HookHost.claude, .cursor, .pi, .opencode] {
-            #expect(HookDaemonFallback.notesMiss(host: host, failure: .unreachable, mode: .ask, ownerObserves: false) == false)
-        }
-        #expect(HookDaemonFallback.notesMiss(host: .codex, failure: .unreachable, mode: .ask, ownerObserves: false))
+        #expect(HookDaemonFallback.notesMiss(host: .claude, failure: .unreachable, mode: .allow, ownerObserves: true) == false)
+        #expect(HookDaemonFallback.notesMiss(host: .claude, failure: .stopped, mode: .ask, ownerObserves: true) == false)
+        #expect(HookDaemonFallback.notesMiss(host: .codex, failure: .stopped, mode: .ask, ownerObserves: true))
         // Every host that got its own prompt, not only Claude and Cursor.
-        for host in HookHost.allCases {
-            let asks = HookDaemonFallback.wire(host: host, failure: .unreachable, mode: .ask, owner: .unknown)
-                != HookDaemonFallback.wire(host: host, failure: .unreachable, mode: .stop, owner: .unknown)
-            #expect(HookDaemonFallback.notesMiss(host: host, failure: .unreachable, mode: .ask, ownerObserves: false) == !asks, "\(host)")
+        for failure in [HookDaemonFailure.unreachable, .stopped] {
+            for host in HookHost.allCases {
+                let asks = HookDaemonFallback.wire(host: host, failure: failure, mode: .ask, owner: .unknown)
+                    != HookDaemonFallback.wire(host: host, failure: failure, mode: .deny, owner: .unknown)
+                #expect(asks == [.claude, .cursor, .pi, .opencode].contains(host), "\(host)")
+                #expect(HookDaemonFallback.notesMiss(host: host, failure: failure, mode: .ask, ownerObserves: false) == !asks, "\(host)")
+            }
         }
-        #expect(HookDaemonFallback.notesMiss(host: .pi, failure: .unreachable, mode: .ask, ownerObserves: false) == false)
-        #expect(HookDaemonFallback.notesMiss(host: .opencode, failure: .unreachable, mode: .ask, ownerObserves: false) == false)
-        for failure in HookDaemonFailure.allCases where failure != .unreachable {
+        for failure in HookDaemonFailure.allCases where failure != .unreachable && failure != .stopped {
             #expect(HookDaemonFallback.notesMiss(host: .claude, failure: failure, mode: .ask, ownerObserves: true))
         }
     }
@@ -317,8 +321,8 @@ struct DoctorSpeedCheckTests {
         noting.missNotes = { _ in }
         let quiet = try isolatedClient(transport: nil)
         for host in HookHost.allCases {
-            let a = await noting.hookEvaluate(host: host, stdin: "{}", whenDown: .stop)
-            let b = await quiet.hookEvaluate(host: host, stdin: "{}", whenDown: .stop)
+            let a = await noting.hookEvaluate(host: host, stdin: "{}", whenDown: .allow)
+            let b = await quiet.hookEvaluate(host: host, stdin: "{}", whenDown: .allow)
             #expect(a == b, "\(host)")
         }
     }

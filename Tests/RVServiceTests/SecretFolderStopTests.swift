@@ -17,6 +17,8 @@ import Testing
 @Suite("Secret folder stop", .timeLimit(.minutes(4)))
 struct SecretFolderStopTests {
     private static let key = "STRIPE_KEY=sk_fake_4eC39HqLyjWDarjtT1zdp7dc"
+    /// So little time that a look is over before it begins.
+    private static let none: Duration = .seconds(-10)
 
     /// A repository with `files` in it, all of them untracked, and a home.
     private final class Project {
@@ -75,7 +77,7 @@ struct SecretFolderStopTests {
         "rg -uu --passthru zzz", "rg --pre cat -uu STRIPE", "rg -uu --files-without-match zzz | xargs cat", "RIPGREP_CONFIG_PATH=rc rg STRIPE",
         "find . -maxdepth 1 -type f -exec dd if={} \\;",
         // The name comes out of another command.
-        "echo .env | xargs cat", "cat $(echo .env)", "test -s .env && cat $_", "printf '%s\\n' .env app.py | xargs head -5",
+        "echo .env | xargs cat", "cat $(echo .env)", "printf '%s\\n' .env app.py | xargs head -5",
         // The lean list lets the other half of these run.
         "grep -rn STRIPE . > /tmp/rv-secret-out.txt; cat /tmp/rv-secret-out.txt", "rm -rf build && grep -rn STRIPE .",
         "echo \"$(grep -rn STRIPE .)\"", "bash -c 'grep -rn STRIPE .'",
@@ -96,6 +98,16 @@ struct SecretFolderStopTests {
     func aCommandThatDoesNotRuns(_ command: String) async throws {
         let shop = try Self.shop()
         #expect(try await shop.secretPrinted(by: command) == nil, "\(command)")
+    }
+
+    /// `$_` carries the name on, so the file `test` names counts as read.
+    @Test func aNameCarriedToTheNextCommandStops() async throws {
+        let result = try await Self.shop().result("test -s .env && cat $_")
+        guard case .deny(let deny) = result.decision else {
+            Issue.record("ran")
+            return
+        }
+        #expect(deny.ruleID.pack == .coreSecrets)
     }
 
     @Test func theStopNamesTheFileFromWhereTheAgentIs() async throws {
@@ -326,10 +338,93 @@ struct SecretFolderStopTests {
         let prints = try #require(FolderReads.prints(
             by: ShellCommand(rawValue: "grep -rn TODO ."), in: .init(folder: shop.folder.path, home: shop.home.rawValue, project: nil)))
         var look = SecretFolderLook(
-            secretPaths: secrets, budget: CheckBudget(cpu: .seconds(1), wallDeadline: .now.advanced(by: .seconds(-1))))
+            secretPaths: secrets, cpu: .seconds(1), deadline: .now.advanced(by: .seconds(-1)))
         #expect(look.find(in: prints) == .unfinished(folder: shop.folder.path))
         var whole = SecretFolderLook(secretPaths: secrets)
         #expect(whole.find(in: prints) == .nothing)
+    }
+
+    /// A disk that is gone, or a macOS privacy question, holds one call to
+    /// it for minutes (24 Dec 2026, Chris's Mac: 299 s).
+    @Test func aDiskThatDoesNotAnswerHoldsNobodyUp() throws {
+        let shop = try Self.shop()
+        let secrets = SecretPathDecider(home: HomePath(validating: shop.home.rawValue))
+        let prints = try #require(FolderReads.prints(
+            by: ShellCommand(rawValue: "grep -rn TODO ."), in: .init(folder: shop.folder.path, home: shop.home.rawValue, project: nil)))
+        let answers = DispatchSemaphore(value: 0)
+        defer { answers.signal() }
+        let began = ContinuousClock.now
+        let found = SecretFolderLook.find(in: prints, secretPaths: secrets, deadline: .now + .milliseconds(200)) { _, _ in
+            _ = answers.wait(timeout: .now() + 60)
+            return .nothing
+        }
+        #expect(found == .unfinished(folder: shop.folder.path))
+        #expect(ContinuousClock.now - began < .seconds(30))
+        #expect(SecretFolderLook.find(in: prints, secretPaths: secrets, deadline: .now + .seconds(60)) == .nothing)
+    }
+
+    /// Chris, 24 Dec 2026 ("Run it and log it"): on the host's list a
+    /// search rv can't finish checking runs, and nothing else runs with it.
+    @Test(arguments: [
+        ("grep -rn STRIPE .", true), ("cd packages && grep -rn STRIPE .", true), ("grep -rn STRIPE . > /tmp/rv-x.txt", true),
+        ("grep -rn STRIPE . > ~/found.txt", true), ("rm -rf build && grep -rn STRIPE .", true), ("npm run find", true),
+        ("grep -rn STRIPE . && rm -rf ~/Documents", false), ("grep -rn STRIPE .; git push --force origin main", false),
+        ("grep -rn STRIPE . && cat .env", false), ("grep -rn STRIPE . > ~/.zshrc", false), ("grep -rn STRIPE . | sh", true),
+        ("npm run find-then-wipe", false), ("npm run wipe-after", false),
+    ])
+    func anUnfinishedSearchRunsOnTheHostsList(_ command: String, runs: Bool) async throws {
+        let shop = try Self.shop()
+        try shop.write(#"{"scripts":{"find":"grep -rn STRIPE .","find-then-wipe":"grep -rn STRIPE . && rm -rf ~/Documents","# + #"""
+            "prewipe-after":"grep -rn STRIPE .","wipe-after":"rm -rf ~/Documents"}}
+            """#, to: "package.json")
+        let cwd = try #require(WorkingDirectory(validating: shop.folder.path))
+        let lean = await SecretFolderLook.$allowance.withValue(Self.none) {
+            await LeanStopsTests.verdict(command, home: shop.home, cwd: cwd)
+        }
+        #expect((lean.result.decision == .allow) == runs, "\(lean.result.decision)")
+        if runs { #expect(lean.wouldBe != nil) }
+        #expect(lean.result.decision != .indeterminate(.secretSearchUnfinished))
+        // It goes as it does where there is no secret file to find.
+        if command.contains("cat .env") == false {
+            let bare = try Project(["packages/x.txt": "x", "build/x.txt": "x"])
+            try bare.write(String(contentsOf: shop.folder.appendingPathComponent("package.json"), encoding: .utf8), to: "package.json")
+            #expect((try await bare.result(command).decision == .allow) == runs)
+        }
+        try shop.write(#"{"guard":{"stops":"full"}}"#, to: "~/.config/rv/config.json")
+        let full = await SecretFolderLook.$allowance.withValue(Self.none) {
+            await LeanStopsTests.verdict(command, home: shop.home, cwd: cwd)
+        }
+        #expect(full.result.decision != .allow)
+    }
+
+    /// The agent's own search tool goes as the same `grep` does.
+    @Test func anUnfinishedSearchToolRunsOnTheHostsList() throws {
+        let shop = try Self.shop()
+        let cwd = try #require(WorkingDirectory(validating: shop.folder.path))
+        var action = try #require(FileToolAction.decoded(toolName: "Read", paths: "."))
+        action.search = ShellCommand(rawValue: "rg -n --hidden -e 'STRIPE' -- '.'")
+        func decided() -> (result: EvaluationResult, effects: [GatedEffect]) {
+            SecretFolderLook.$allowance.withValue(Self.none) {
+                GatedEvaluate().decideFile(action, home: shop.home, cwd: cwd, host: .hook(.claude), now: Date(), guardMode: .enforce)
+            }
+        }
+        let lean = decided()
+        #expect(lean.result.decision == .allow)
+        #expect(lean.effects.isEmpty == false)
+        try shop.write(#"{"guard":{"stops":"full"}}"#, to: "~/.config/rv/config.json")
+        #expect(decided().result.decision == .indeterminate(.secretSearchUnfinished))
+    }
+
+    /// `cat` may print rv's logs, so a search through home that meets them
+    /// may too; not rv's settings and keys.
+    @Test func rvsOwnLogsAreNoSecret() async throws {
+        let shop = try Self.shop()
+        let row = "{\"command\":\"\(Self.key)\"}"
+        try shop.write(row, to: "~/.config/rv/audit.jsonl")
+        try shop.write(row, to: "~/.config/rv/decisions/2026-12-24.jsonl")
+        #expect(try await shop.secretPrinted(by: "grep -rn STRIPE ~") == nil)
+        try shop.write(Self.key, to: "~/.config/rv/mcp.json")
+        #expect(try await shop.secretPrinted(by: "grep -rn STRIPE ~") == "~/.config/rv/mcp.json")
     }
 
     /// A command nobody can read to its end is not one that prints nothing.

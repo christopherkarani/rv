@@ -30,7 +30,7 @@ public enum AlwaysAllowScope {
                 return usable(path, home: home) ? path : nil
             }
             if path == "/" { return nil }
-            path = (path as NSString).deletingLastPathComponent
+            path = PathText.deletingLastComponent(path)
             if path.isEmpty { return nil }
         }
     }

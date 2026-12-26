@@ -165,14 +165,21 @@ public struct UndoStore: Sendable {
     private func manifests(_ ids: some Sequence<String>) -> [UndoManifest] {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return ids.compactMap { id in
+        let found: [(manifest: UndoManifest, written: Double)] = ids.compactMap { id in
             let url = root.appendingPathComponent(id).appendingPathComponent(Self.manifestName)
-            guard let data = try? Self.readOwnerOnly(url.path),
+            var written = stat()
+            guard let data = try? Self.readOwnerOnly(url.path), lstat(url.path, &written) == 0,
                 let manifest = try? decoder.decode(UndoManifest.self, from: data),
                 manifest.schema == UndoManifest.schema, manifest.id == id
             else { return nil }
-            return manifest
-        }.sorted { $0.createdAt > $1.createdAt }
+            let time = UndoStat.mtime(written)
+            return (manifest, Double(time.seconds) + Double(time.nanoseconds) / 1e9)
+        }
+        // `createdAt` is kept to the second: of two commands in one, the
+        // copy whose manifest was written last is the newer.
+        return found.sorted {
+            ($0.manifest.createdAt, $0.written) > ($1.manifest.createdAt, $1.written)
+        }.map(\.manifest)
     }
 
     /// Reads a small regular file that is ours and not a link.

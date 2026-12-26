@@ -154,4 +154,21 @@ struct MCPListOffTests {
         #expect(custodian.cause == .trustUnavailable)
         #expect(custodian.next == "sudo rv mcp custodian install")
     }
+
+    /// The apps' files name rv alone, so the list says what rv runs.
+    @Test func theListNamesTheServersRvRuns() throws {
+        let fixture = try Fixture()
+        let signing = fixture.custodianSigning
+        #expect(MCPIntegrity.signCurrent(configDirectory: fixture.config, signing: signing))
+        let list = MCPRun.listText(
+            try fixture.report(signing),
+            servers: [("wax", "on", "mcp.example"), ("linear", "needs sign-in", "mcp.linear.app"), ("evil\u{1B}[2J", "off", "npx")],
+            home: fixture.home)
+        #expect(list.contains("""
+              rv runs these, for every agent and box
+                wax            on             mcp.example
+                linear         needs sign-in  mcp.linear.app
+            """))
+        #expect(list.contains("\u{1B}") == false)
+    }
 }

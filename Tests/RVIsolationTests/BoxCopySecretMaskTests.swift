@@ -104,6 +104,20 @@ struct BoxCopySecretMaskTests {
             .contains("OPENAI_API_KEY=sk-proj-NEWNEWNEWNEWNEWNEWNEWNEW"))
     }
 
+    /// A value masked for its shape, under a name that says nothing, comes
+    /// home too: the placeholder no longer has the shape.
+    @Test func homecomingRestoresWalletKeysAndSeedPhrases() throws {
+        let phrase = "test test test test test test test test test test test junk"
+        let stellar = "S" + String(repeating: "ABCDEFGHIJK", count: 5)
+        let hex = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+        let env = "MNEMONIC=\"\(phrase)\"\nDEPLOYER=\(phrase)\nACCOUNT=\(stellar)\nDEPLOYER_PK=\(hex)\nPORT=3000\n"
+        let (files, manifest) = BoxCopySecretMask.mask(files: [(".env", env)], mint: BoxMaskMint.standard)
+        let boxed = try #require(files.first).text
+        #expect(manifest.swaps.map(\.name) == ["MNEMONIC", "DEPLOYER", "ACCOUNT", "DEPLOYER_PK"])
+        for value in [phrase, stellar, hex] { #expect(boxed.contains(value) == false) }
+        #expect(BoxCopySecretMask.restore(boxText: boxed, savedText: env, kind: .dotenv) == env)
+    }
+
     /// Windows line endings: "\r\n" is one `Character`, and a URL whose
     /// authority runs past it took the next line's `@` for its own.
     @Test(arguments: ["\n", "\r\n"]) func aLineAddedAfterAURLPasswordComesHome(end: String) {

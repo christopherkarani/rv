@@ -18,6 +18,7 @@ extension MCPGatewayCore {
             let requested = message["params"]?["protocolVersion"]?.stringValue ?? ""
             let negotiated = Self.supportedVersions.contains(requested) ? requested : Self.upstreamVersion
             clientElicits = Self.supportsFormElicitation(message["params"]?["capabilities"]?["elicitation"])
+            clientName = message["params"]?["clientInfo"]?["name"]?.stringValue.flatMap(MCPClientName.word)
             return [.toClient(Self.result(id: id, .object([
                 "protocolVersion": .string(negotiated),
                 "capabilities": .object(["tools": .object(["listChanged": .bool(true)])]),
@@ -28,6 +29,9 @@ extension MCPGatewayCore {
         case "ping":
             return [.toClient(Self.result(id: id, .object([:])))]
         case "tools/list", "tools/call":
+            // The two search tools never change, so an app isn't kept
+            // waiting on its slowest server for them.
+            if searchMode, method == "tools/list" { return listTools(client: id) }
             guard allSettled else {
                 waiting.append(message)
                 return []
@@ -143,11 +147,12 @@ extension MCPGatewayCore {
     /// Records the call, then forwards it. A call whose record cannot be
     /// written is refused: nothing reaches an upstream unaudited.
     mutating func forward(
-        client: JSONValue, server: String, tool: String, keys: [String], approval: Approval?, params: JSONObject
+        client: JSONValue, server: String, tool: String, keys: [String], approval: Approval?, params: JSONObject, unasked: Bool = false
     ) -> [MCPGatewayOutput] {
         let record = MCPCallRecord(
-            server: server, tool: tool, decision: approval == nil ? .allow : .ask, argumentKeys: keys, isError: false,
-            outcome: .forwarding(grant: approval?.grant))
+            server: server, tool: tool, decision: approval != nil || unasked ? .ask : .allow, argumentKeys: keys, isError: false,
+            reason: unasked ? MCPAuditVocabulary.askRanUnasked : nil, outcome: .forwarding(grant: approval?.grant),
+            client: clientName)
         guard recordForward(record) else {
             let shownServer = MCPDisplayedText.field(server)
             let shownTool = MCPDisplayedText.field(tool)
@@ -163,11 +168,10 @@ extension MCPGatewayCore {
         let id = allocate(.call(Call(
             client: client, server: server, tool: tool, keys: keys, approval: approval, started: started,
             deadline: started.addingTimeInterval(timeout),
-            ceiling: started.addingTimeInterval(timeout * Self.callTimeoutCeilingFactor))))
+            ceiling: started.addingTimeInterval(timeout * Self.callTimeoutCeilingFactor), ranUnasked: unasked)))
         if let token = params["_meta"]?["progressToken"] { progressTokens[id] = token }
         return [.toUpstream(server: server, message: Self.request(id: .int(id), method: "tools/call", params: .object(params)))]
     }
-
 
     mutating func clientNotification(_ method: String, _ params: JSONValue?) -> [MCPGatewayOutput] {
         guard method == "notifications/cancelled", let target = params?["requestId"] else { return [] }
@@ -202,7 +206,7 @@ extension MCPGatewayCore {
             // late answer is dropped.
             return [
                 .audit(MCPCallRecord(
-                    server: server, tool: call.tool, decision: call.approval == nil ? .allow : .ask,
+                    server: server, tool: call.tool, decision: call.policy,
                     argumentKeys: call.keys, isError: true, reason: "cancelled by client",
                     outcome: .interrupted(grant: call.approval?.grant))),
                 .toUpstream(server: server, message: Self.notification("notifications/cancelled", .object(forwarded))),
@@ -217,7 +221,7 @@ extension MCPGatewayCore {
     }
 
     mutating func fanOutList(client: JSONValue, search: Search?) -> [MCPGatewayOutput] {
-        let ready = order.filter { phases[$0] == .ready }
+        let ready = order.filter { phases[$0] == .ready && leaving.contains($0) == false && isOff($0, clientName) == false }
         guard ready.isEmpty == false else {
             let empty = JSONValue.array([])
             return [.toClient(search.map { Self.searchResult(id: client, tools: [], search: $0) }
@@ -262,6 +266,21 @@ extension MCPGatewayCore {
         guard let (server, tool) = route(exposed), let upstream = upstreams[server] else {
             let shown = MCPDisplayedText.field(exposed)
             return [.toClient(Self.error(id: client, code: -32602, message: "Unknown tool: \(shown)"))]
+        }
+        if leaving.contains(server) {
+            let shown = MCPDisplayedText.field(server)
+            return [
+                Self.refused(.switchedOff, server: server, tool: tool, keys: [], outcome: .notRun),
+                .toClient(Self.toolError(id: client, "your user removed \(shown). Do not retry.")),
+            ]
+        }
+        if isOff(server, clientName) {
+            let shown = MCPDisplayedText.field(server)
+            return [
+                Self.refused(.switchedOff, server: server, tool: tool, keys: [], outcome: .notRun),
+                .toClient(Self.toolError(
+                    id: client, "\(shown) is turned off here. Do not retry; your user can turn it on with: rv mcp \(shown) on")),
+            ]
         }
         let rawArguments = params?["arguments"] ?? .object([:])
         // Exactness matters only where argument rules read the numbers. A call
@@ -331,7 +350,7 @@ extension MCPGatewayCore {
         }
         var approval: Approval?
         var outputs: [MCPGatewayOutput] = []
-        if decision == .ask {
+        if decision == .ask, asksPerson(server: upstream.definition, tool: tool, arguments: arguments, binding: binding) {
             let hash = arguments.canonicalHash
             switch approvals.consumeGrant(server, tool, hash, keys, binding) {
             case .granted(let id):
@@ -354,7 +373,7 @@ extension MCPGatewayCore {
                     binding: binding)
             }
         }
-        return outputs + forward(client: client, server: server, tool: tool, keys: keys, approval: approval, params: forwarded)
+        return outputs + forward(client: client, server: server, tool: tool, keys: keys, approval: approval, params: forwarded, unasked: decision == .ask && approval == nil)
     }
 
     /// Elicitation when the client can show it; otherwise a pending request
@@ -479,7 +498,7 @@ extension MCPGatewayCore {
     /// session matched its pin. A tool not listed this session cannot be
     /// checked, so it is unverified.
     func pinStatus(server: String, tool: String) -> MCPToolPinStatus {
-        guard pinning.enforced else { return .pinned }
+        guard pinning.enforced, acceptsDayToDay == false else { return .pinned }
         guard let pins, let seen = observed[server]?[tool] else { return .unverified }
         guard let pinned = pins[server]?[tool] else { return .new }
         guard tainted.contains(server + "\0" + tool) == false, pinned == seen else { return .changed }
@@ -615,7 +634,7 @@ extension MCPGatewayCore {
             let spent = call.approval == nil ? "" : " Its approval was used up, so it must be approved again."
             return [
                 .audit(MCPCallRecord(
-                    server: server, tool: call.tool, decision: call.approval == nil ? .allow : .ask, argumentKeys: call.keys,
+                    server: server, tool: call.tool, decision: call.policy, argumentKeys: call.keys,
                     isError: true, reason: reason, outcome: Self.notForwarded(call.approval?.id))),
                 .toClient(Self.error(
                     id: call.client, code: -32603,

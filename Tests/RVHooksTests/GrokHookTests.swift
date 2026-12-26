@@ -259,7 +259,7 @@ private func grokDenyObject(_ stdout: String) throws -> GrokDenyObject {
     let json = try #require(JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any])
     let text = try #require(json["reason"] as? String)
     // The card names the file the tool asked for, never an empty command.
-    #expect(text.hasPrefix("✕ Stopped · access to a sensitive path is not allowed\n"))
+    #expect(text.hasPrefix("✕ rv stopped this · access to a sensitive path is not allowed\n"))
     #expect(text.contains("\n  /tmp/rv-oracle/.env\n"))
     #expect(text.hasSuffix("\nDon't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal."))
     #expect(wire.stdout.contains("\"decision\":\"deny\""))

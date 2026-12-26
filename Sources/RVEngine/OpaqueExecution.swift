@@ -404,7 +404,7 @@ enum OpaqueExecution {
             // Every reader of the text is charged for it, so thousands of
             // readers of one big feed run out of budget.
             guard state.charge(work: program.utf8.count) else { return true }
-            _ = state.record(program)
+            _ = state.recordInterpreterText(program)
             // Code read before was clean then, and is the same text now.
             guard state.firstCodeRead(program) else { return false }
             recordStrings(program, state: &state)
@@ -416,7 +416,7 @@ enum OpaqueExecution {
     /// each may be a command it runs, so each is recorded for the observe
     /// floor's detectors.
     private static func recordStrings(_ code: String, state: inout ScanState) {
-        for string in quotedStrings(code) { _ = state.record(string) }
+        for string in quotedStrings(code) { _ = state.recordInterpreterText(string) }
     }
 
     /// The text between quotes in `code`, any of the three marks.

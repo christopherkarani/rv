@@ -741,20 +741,18 @@ d=json.loads(t)["hookSpecificOutput"]
 # step wants it.
 print(d["permissionDecision"] + ("+code" if any(w in t for w in ("rv unlock", "allow-once", "--always")) else ""))'; }
 
-# rvd down first (it was stopped above). rv-hook-local answers what needs no
-# rvd memory; a stop does (policy-gate), so it takes the hook's fallback.
-got="$(hook 'git status' | decision)"; [[ "$got" == "allow" ]]
-check gate "rvd down: rv-hook-local still allows 'git status'" $? "$got"
-out="$(hook 'git reset --hard')"; [[ "$(printf '%s' "$out" | decision)" == "deny" && "$out" == *"rv wasn't running, so nothing ran"* ]]
-check gate "rvd down: the call is stopped, saying rv wasn't running (RV_HOOK_WHEN_DOWN default)" $? "$out"
-for when in deny:deny allow:deny ask:ask; do
-  got="$(hookjson Bash command 'git reset --hard' | as_owner env RV_HOOK_WHEN_DOWN="${when%:*}" rv hook --host claude | decision)"
-  [[ "$got" == "${when#*:}" ]]
-  check gate "rvd down, RV_HOOK_WHEN_DOWN=${when%:*}: ${when#*:}" $? "$got"
-done
-out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git reset --hard"},"cwd":"/"}' | as_owner rv hook --host codex 2>/dev/null)"; st=$?
+# rvd down first (it was stopped above)
+out="$(hook 'git status')"; [[ "$(printf '%s' "$out" | decision)" == "allow" ]]
+check gate "rvd down: the call runs, noted (RV_HOOK_WHEN_DOWN default, SPEC build 29)" $? "$out"
+out="$(hookjson Bash command 'git status' | as_owner env RV_HOOK_WHEN_DOWN=ask rv hook --host claude)"; [[ "$(printf '%s' "$out" | decision)" == "ask" ]]
+check gate "rvd down, RV_HOOK_WHEN_DOWN=ask: Claude's native ask" $? "$out"
+out="$(hookjson Bash command 'git status' | as_owner env RV_HOOK_WHEN_DOWN=deny rv hook --host claude)"; [[ "$(printf '%s' "$out" | decision)" == "deny" ]]
+check gate "rvd down, RV_HOOK_WHEN_DOWN=deny: deny" $? "$out"
+out="$(hookjson Bash command 'git status' | as_owner env RV_HOOK_WHEN_DOWN=allow rv hook --host claude)"; [[ "$(printf '%s' "$out" | decision)" == "allow" ]]
+check gate "rvd down, RV_HOOK_WHEN_DOWN=allow is just the default (runs)" $? "$out"
+out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"},"cwd":"/"}' | as_owner env RV_HOOK_WHEN_DOWN=deny rv hook --host codex 2>/dev/null)"; st=$?
 [[ "$st" == "2" && "$out" == *'"decision":"block"'* ]]
-check gate "rvd down, Codex host: block and exit 2" $? "exit $st $out"
+check gate "rvd down, RV_HOOK_WHEN_DOWN=deny, Codex host: block and exit 2" $? "exit $st $out"
 as_owner rv service start > "$WORK/svc-start.log" 2>&1
 out=$(as_owner rv service status); [[ $out == *"state running"* ]]
 check gate "rv service start brings rvd back" $?

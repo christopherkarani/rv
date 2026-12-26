@@ -39,9 +39,15 @@ struct ProtectScreen {
     /// The terminal's width, for the header's right edge.
     var width: Int { min(80, terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())) }
 
-    /// ` rv  protect`, the line every changing `rv protect` opens with.
+    /// `◆ rv protect`, the line every changing `rv protect` opens with.
     func header(right: String? = nil) -> String {
         ink.header(CommandVocabulary.Command.protect.rawValue, right: right, width: width)
+    }
+
+    /// `◆ rv protect · docker        on`, a page for one tool.
+    func page(_ word: String, state: Verdict, right: String) -> String {
+        ink.header("\(CommandVocabulary.Command.protect.rawValue) · \(DisplayedText.field(word))", state: state, right: right,
+                   width: min(width, 62))
     }
 
     /// Bare `rv protect`. `--json` keeps `rv packs --json`'s document.
@@ -52,30 +58,17 @@ struct ProtectScreen {
         }
         let model: ProtectOverview
         do {
-            model = try ProtectView.overview(home: home, onPath: ProtectScreen.onPath)
+            model = try ProtectView.overview(home: home, observing: ProtectScreen.observing(home: home), onPath: ProtectScreen.onPath)
         } catch {
             try CommandContext.fail(ink.error("rv can't read what's protected", commands: ["rv doctor"]))
         }
-        let screen = ProtectRenderer.overview(model, ink: ink, width: width)
         var steps = steps()
-        for line in screen.head { steps.row(line) }
-        if let heading = screen.macHeading {
-            steps.begin("Looking for tools on this Mac")
-            steps.finish { _ in .plain(heading) }
-            for line in screen.mac { steps.row(line) }
-        }
-        for line in screen.tail { steps.row(line) }
+        for line in ProtectRenderer.overview(model, ink: ink, width: width) { steps.row(line) }
     }
 
-    /// `rv protect --all`.
+    /// `rv protect --all`: the list `rv packs` opens.
     func catalog(home: HomeDirectory) async throws {
-        if ctx.explicitRobot {
-            try await Packs.List.parse(["--all", "--json"]).run()
-            return
-        }
-        let model = try ProtectView.catalog(home: home)
-        var steps = steps()
-        for line in ProtectRenderer.catalog(model, ink: ink, width: max(40, width - 8)) { steps.row(line) }
+        try await Packs.List.parse(ctx.explicitRobot ? ["--all", "--json"] : []).run()
     }
 
     /// What one tool stops: `limit` rows (already on), or every row.
@@ -84,11 +77,16 @@ struct ProtectScreen {
             try await Packs.Info.parse([target.packID.rawValue, "--json"]).run()
             return
         }
-        let model = try ProtectView.details(home: home, target: target)
+        let model = try ProtectView.details(home: home, target: target, observing: ProtectScreen.observing(home: home))
         var steps = steps()
-        steps.line(header())
-        steps.line()
-        for line in ProtectRenderer.details(model, ink: ink, limit: limit) { steps.row(line) }
+        for line in ProtectRenderer.details(model, ink: ink, limit: limit, width: width) { steps.row(line) }
+    }
+
+    /// Whether nothing stops now: `rv observe on` (`guard.observe`), or the
+    /// older whole-Mac watch mode, as every screen reads it
+    /// (`ObservingState`: off under a policy that enforces).
+    static func observing(home: HomeDirectory) -> Bool {
+        ObservingState.current(home: home).isMachineWide
     }
 
     /// Whether `command` is an executable file on PATH. Looked up, never run.
@@ -158,6 +156,12 @@ enum ProtectRuleFlow {
             steps.row("    \(glyph) \(DisplayedText.field(example.command))\(pad)\(ink.detail(example.shouldMatch ? "stops" : "runs"))")
         }
 
+        // A misspelt tool would be a rule that never stops anything.
+        if case .command(let words) = rule.predicate, let program = words.first, ProtectScreen.onPath(program) == false,
+           ProtectUnknown.isKnown(program, home: home) == false {
+            steps.line("\(ink.watched) rv found no \(DisplayedText.field(program)) on this Mac: check the spelling")
+        }
+
         // Q4: only the owner, confirmed at a terminal, saves a rule for
         // good. Anything else gets a rule that ends on its own in an hour.
         var authority = ChangeAuthority.unasked(.agentRule)
@@ -216,7 +220,7 @@ enum ProtectRuleFlow {
         }
         let test = proof.examples.first { $0.shouldMatch }?.command
         let observing = ObservingState.current(home: home)
-        let waited = test.map { ProtectProof.waitForRvd($0, pack: nil, home: home) } ?? .noAnswer
+        let waited = test.map { ProtectProof.waitForRvd($0, home: home) } ?? .noAnswer
         switch waited {
         case .using:
             steps.finish { .done("Saved, rvd is using it", detail: Ink.worthTiming($0)) }

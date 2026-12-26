@@ -1,4 +1,5 @@
 import Foundation
+import RVPolicy
 import RVDomain
 #if os(macOS)
 import Darwin
@@ -559,7 +560,7 @@ func resolveSeatbeltFacts(
     let agentBinDirectory = legacyAgentIntegration ? AgentBin.installedDirectory() : nil
     let agentBin: AgentBinResolution?
     if let directory = agentBinDirectory,
-        let home = ProcessInfo.processInfo.environment["HOME"]
+        let home = HomeDirectory.processEnvironment()["HOME"]
     {
         agentBin = AgentBin.resolve(
             binDirectory: directory, home: home, credentialDelivery: credentialDelivery

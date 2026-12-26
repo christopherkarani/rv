@@ -67,12 +67,6 @@ enum ObserveFloor {
         /// does) has nothing to guard: an allow stays an allow, and a
         /// pause is never stricter than guarding.
         let pauseOnly: Bool
-        /// The lean stop list's run of a command rv cannot read through
-        /// (`LeanStops.cantCheckCopies`): that rv could not read it is why
-        /// it runs after a copy and a clean text scan, so the floors over
-        /// what rv cannot read step aside. rvd, rv's install, own
-        /// protection, catastrophes and a spent reading budget still hold.
-        var runsUnread = false
 
         init(
             home: HomeDirectory?,
@@ -172,12 +166,7 @@ enum ObserveFloor {
         _ result: EvaluationResult, command: ShellCommand, store: PolicyStoreInputs, context: Context
     ) -> Ruling {
         let budget = checkBudget(context)
-        // On an unread run, a heredoc body only a non-shell reads is its
-        // program's text, not commands (`LeanStops.cantCheckCopies` reads
-        // the same split): what that program does is why it runs unread.
-        // rv's own protection still reads the command as written.
-        let programs = context.runsUnread ? ShellCommand(rawValue: LeanStops.segmentsView(command.rawValue)) : command
-        let set = programTexts(programs)
+        let set = programTexts(command)
         guard set.exhausted == false else { return .enforce(unanalyzable(result, .tooLong)) }
         // The process table is read at most once per command, however many
         // texts hold a literal-pid `kill`.
@@ -198,7 +187,7 @@ enum ObserveFloor {
         // (`sh -c 'git reset --hard; rm -rf /usr/*'`): each is read on its
         // own, and the first catastrophic one is enforced under its own rule.
         if case .deny = result.decision, let verdict = context.segmentVerdict {
-            guard let segments = catastropheSegments(programs, inTime: { budget.inTime }) else {
+            guard let segments = catastropheSegments(command, inTime: { budget.inTime }) else {
                 return .enforce(unanalyzable(result, .tooLong))
             }
             for segment in segments {
@@ -214,10 +203,6 @@ enum ObserveFloor {
             if protection.touched(by: text.raw) { return .enforce(floored(result, .feedsRV)) }
         }
         if context.pauseOnly, result.decision == .allow { return .observed }
-        // What rv cannot read through runs here once `HardStopScan` found
-        // nothing in its text (`LeanStops.cantCheck`): the reason it runs
-        // is that rv cannot read it, so being unreadable stops nothing.
-        if context.runsUnread { return .observed }
         if invocationIsOpaque(command) { return .enforce(unanalyzable(result, .unresolvedProgram)) }
         if set.opaque { return .enforce(unanalyzable(result, .unreadableCode)) }
         if isUnanalyzable(result) {
@@ -311,8 +296,7 @@ enum ObserveFloor {
                 && word.contains(where: { "<>".contains($0) })
             // A redirect glued to a plain target (`2>/dev/null`, `>out.log`)
             // is the shell's too, never a quoted word.
-            let gluedRedirect = word.range(
-                of: #"^[0-9]*(>>|>|<|&>>|&>)[^\s'";|&()<>`\\$]+$"#, options: .regularExpression) != nil
+            let gluedRedirect = word.hasMatch(ofPattern: #"^[0-9]*(>>|>|<|&>>|&>)[^\s'";|&()<>`\\$]+$"#)
             guard operatorLike == false, gluedRedirect == false, word.isEmpty || word.contains(where: { " \t\n'\";|&()<>`\\".contains($0) }) else {
                 return word
             }
@@ -330,7 +314,7 @@ enum ObserveFloor {
     /// stopped in every mode: watching it would hand the agent the value
     /// it exists to keep away.
     static let ruleIDs: Set<RuleID> = Set(SecretPathCatalog.dayOne.rules.map { SecretPathMatch($0).ruleID })
-        .union([RVWiringPaths.ruleID, SecretServiceGuard.ruleID, SecretsScanGuard.ruleID])
+        .union([RVWiringPaths.ruleID, SecretServiceGuard.ruleID, SecretStoreReadGuard.ruleID, SecretsScanGuard.ruleID])
 
     /// rv's config dir alone: any word naming it holds, read or not.
     private static let rvConfigCatalog = SecretPathCatalog(
@@ -360,14 +344,42 @@ enum ObserveFloor {
 
     // MARK: rvd and rv's install
 
-    /// Why `text` stops or rewrites rvd, or nil.
+    /// Why a text of `command` (`programTexts`: the command, program text
+    /// it feeds a shell, guard readings) stops or retunes rvd, or, when
+    /// `installs`, writes rv's install; nil when none does or the texts are
+    /// past their reading cap. The host's stop list reads it
+    /// (`HostStopList`).
+    static func stopsRVOnHost(
+        _ command: ShellCommand, home: HomeDirectory?, cwd: WorkingDirectory?, installs: Bool,
+        rvdPIDs: @escaping () -> Set<Int32>?
+    ) -> StopCause? {
+        let set = programTexts(command)
+        guard set.exhausted == false else { return nil }
+        let context = Context(home: home, cwd: cwd, rvdPIDs: rvdPIDs)
+        let pids = readingOnce(rvdPIDs)
+        // Stopping rvd counts only in shell commands that run: the
+        // command, its readings, and program text a shell is fed (`echo …
+        // | sh`, a heredoc a shell reads). An interpreter's program and its
+        // string literals (`print('pkill rvd')`) are no shell commands: a
+        // program rv cannot read that stops rvd runs, as any other.
+        for text in set.texts {
+            guard let cause = stopsOrInstalls(
+                text, rvdPIDs: pids, context: context, readsRVDStop: text.interpreterText == false)
+            else { continue }
+            if installs || cause.kind == .content { return cause }
+        }
+        return nil
+    }
+
+    /// Why `text` stops or rewrites rvd, or nil. `readsRVDStop`: false
+    /// reads only for a write to rv's install.
     private static func stopsOrInstalls(
-        _ text: ObserveTexts.Text, rvdPIDs: @escaping () -> Set<Int32>?, context: Context
+        _ text: ObserveTexts.Text, rvdPIDs: @escaping () -> Set<Int32>?, context: Context, readsRVDStop: Bool = true
     ) -> StopCause? {
         let fed = text.origin == .fed ? " in text it feeds a program" : ""
         // A heredoc body no shell reads is data, not commands.
         let raw = selfProtectionLaunchView(text.raw)
-        if RVDStopGuard.stopsRVD(raw, reading: text.origin == .reading, rvdPIDs: rvdPIDs) {
+        if readsRVDStop, RVDStopGuard.stopsRVD(raw, reading: text.origin == .reading, rvdPIDs: rvdPIDs) {
             return .content("stops or retunes rvd" + fed)
         }
         if RVInstallPathGuard.touchesInstall(ShellCommand(rawValue: raw), home: context.home, cwd: context.cwd) {
@@ -428,6 +440,7 @@ enum ObserveFloor {
         mutating func touched(by text: String, matchingView: String? = nil) -> Bool {
             let shell = ShellCommand(rawValue: text)
             if SelfProtectionGuard.weakensPolicy(shell) || SecretServiceGuard.touchesSecretService(shell)
+                || SecretStoreReadGuard.readsStore(shell)
                 || SecretsScanHookProbe.weakensScan(shell, cwd: cwd, home: home)
             {
                 return true
@@ -612,7 +625,7 @@ enum ObserveFloor {
     /// the indeterminate takes no allow-once, ask or allowlist entry.
     private static func unanalyzable(_ result: EvaluationResult, _ cause: StopCause) -> EvaluationResult {
         switch result.decision {
-        case .allow:
+        case .allow, .indeterminate(.secretSearchUnfinished):
             break
         case .indeterminate(let reason) where unanalyzableReasons.contains(reason):
             break

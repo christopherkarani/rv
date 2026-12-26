@@ -137,7 +137,8 @@ a `command.denied` row marked `detail.verdict: indeterminate`. Its `subject` is
 `rv.indeterminate:<reason>` and `reason` holds the reason class, never the
 command: `selfProtection` (an rv command that would weaken rv),
 `packageScriptUnresolved`, `unresolvedInvocation`,
-`inlineProgramNeedsJudge`, `commandTooLarge`, `budgetExhausted` or
+`inlineProgramNeedsJudge`, `commandTooLarge`, `budgetExhausted`,
+`secretSearchUnfinished` or
 `corePacksUnavailable`. `rv test` and `rv why` record nothing. The
 OCSF export codes these rows `rv.command.denied-indeterminate`; one that
 observe mode let run is `rv.command.observed-deny`.
@@ -287,6 +288,7 @@ writer) gets its area's `*-other` code rather than none.
 | `rv.mcp.hiding-schema` | `mcp.call` | The tool's schema property names hide text from a client |
 | `rv.mcp.hiding-untracked` | `mcp.call` | An untracked tool of a server that listed one with a hiding schema |
 | `rv.mcp.not-listed-since-restart` | `mcp.call` | The server has not listed the tool since rv restarted it |
+| `rv.mcp.server-off` | `mcp.call` | The person turned the server off, for everyone or for that app |
 | `rv.mcp.not-approved` | `mcp.call` | An `ask` call that was declined or not run |
 | `rv.mcp.call-denied-other` | `mcp.call` | Any other denied call |
 | `rv.mcp.approval-forged` | `mcp.approval` | A grant not signed by rv was rejected |

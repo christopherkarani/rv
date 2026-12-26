@@ -145,7 +145,7 @@ struct StopShapeGoldenTests {
             + notices.map { ($0.text, $0.rule, $0.why) }
         for (text, rule, why) in texts {
             let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-            #expect(lines.first?.hasPrefix("✕ Stopped · ") == true, "\(text)")
+            #expect(lines.first?.hasPrefix("✕ rv stopped this · ") == true, "\(text)")
             #expect(text.contains(rule) == false, "\(text)")
             #expect(why.split(separator: " ").count <= stopWhyWordLimit)
             #expect(lines.filter { $0.hasPrefix("  Safer  ") }.count <= 1)

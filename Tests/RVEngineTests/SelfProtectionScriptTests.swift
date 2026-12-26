@@ -185,6 +185,9 @@ struct SelfProtectionScriptTests {
         "find . -type f -delete",
         "echo 'ls -la' | sh",
         "bash Scripts/preflight.sh && rv policy show",
+        // `-n` checks a script's syntax and takes no value.
+        "sh -n install.sh && rv policy show",
+        #"B=/tmp/out; cp a.sh "$B/put-in.sh"; sh -n "$B/put-in.sh" && echo 'then run: rv policy apply'"#,
         "rv packs list | python3 -m json.tool",
         "rv packs list --json | python3 tool.py",
         "rv packs list | awk '{print $1}'",

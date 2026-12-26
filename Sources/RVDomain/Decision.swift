@@ -28,6 +28,10 @@ public enum IndeterminateReason: String, Sendable, Equatable, Codable {
     /// `eval`, a command after `source`, or an unknown git subcommand
     /// (an alias or extension defined outside the command line).
     case unresolvedInvocation
+    /// rv ran out of time looking through the folders a search prints from
+    /// for secret files. rv read the command itself, and nothing else in
+    /// it stops.
+    case secretSearchUnfinished
     /// Observe only: rv could not see what the command runs (a decoded or
     /// dynamic program, an unresolved alias), so an observe host sends it
     /// to Terminal instead of letting it run unchecked. Its own rule id, so

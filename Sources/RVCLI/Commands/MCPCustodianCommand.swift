@@ -6,6 +6,7 @@ import Glibc
 #endif
 import Foundation
 import RVMCP
+import enum RVDomain.PathText
 
 /// What `rv mcp custodian install` puts on a Linux host, and how
 /// `uninstall` takes it away again (docs/security/mcp-linux-custodian.md).
@@ -15,7 +16,7 @@ enum MCPCustodianSetup {
     static let account = MCPCustodianSocket.account
     /// Root's own copy of the custodian and the libraries it loads.
     static let binary = MCPCustodianSocket.installedBinary
-    static let directory = (MCPCustodianSocket.installedBinary as NSString).deletingLastPathComponent
+    static let directory = PathText.deletingLastComponent(MCPCustodianSocket.installedBinary)
     static let keyUnit = "/etc/systemd/system/rv-mcp-custodian.service"
     static let presenceUnit = "/etc/systemd/system/rv-mcp-presence.service"
     static let pamFile = "/etc/pam.d/\(MCPCustodianSocket.pamService)"
@@ -236,7 +237,7 @@ enum MCPCustodianSetup {
         // directory, which it can only be if the directory is there.
         steps.append(.run(["install", "-d", "-o", account, "-g", account, "-m", "0700", state]))
         steps += host.libraries.sorted().map {
-            .installFile(from: $0, to: directory + "/" + ($0 as NSString).lastPathComponent, mode: 0o755)
+            .installFile(from: $0, to: directory + "/" + PathText.lastComponent($0), mode: 0o755)
         }
         steps += [
             .installFile(from: source, to: binary, mode: 0o755),
@@ -277,7 +278,7 @@ enum MCPCustodianSetup {
     static func liveHost() -> Host {
         let files = FileManager.default
         let running = Bundle.main.executableURL?.resolvingSymlinksInPath().path
-        let home = running.map { ($0 as NSString).deletingLastPathComponent }
+        let home = running.map { PathText.deletingLastComponent($0) }
         let beside = home.map { $0 + "/rv-mcp-custodian" }
         let source = beside.flatMap { files.isExecutableFile(atPath: $0) ? $0 : nil }
         // rv itself where this is rv-cli, which a release's rv starts.
@@ -388,7 +389,7 @@ enum MCPCustodianSetup {
     /// A root-owned file, replaced whole: written beside its place and
     /// renamed over it, so a running daemon never executes half a binary.
     private static func replaceFile(_ data: Data, at path: String, mode: mode_t) -> String? {
-        let directory = (path as NSString).deletingLastPathComponent
+        let directory = PathText.deletingLastComponent(path)
         do {
             try FileManager.default.createDirectory(
                 atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])

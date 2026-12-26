@@ -20,7 +20,7 @@ struct MCP: AsyncParsableCommand {
         commandName: "mcp",
         abstract: "Find, review, and govern the MCP servers your agents use.",
         subcommands: [
-            MCPList.self, MCPCheck.self, MCPAdd.self, MCPRemove.self, MCPImportCommand.self, MCPSetupCommand.self,
+            MCPList.self, MCPCheck.self, MCPAdd.self, MCPFix.self, MCPRemove.self, MCPImportCommand.self, MCPSetupCommand.self,
             MCPOnboard.self, MCPServe.self,
             MCPPending.self, MCPApprove.self, MCPDeny.self, MCPTrust.self, MCPConnect.self, MCPCustodian.self,
         ],
@@ -32,13 +32,15 @@ struct MCPList: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "list", abstract: "List MCP servers from every host config, with rv's review status.")
 
+    @Argument(help: "One server: its own page, or `off [app]`, `on [app]`, `changes`.") var words: [String] = []
     @Option(help: "Project directory for project-scoped configs. Default: current directory.") var project: String?
     @OptionGroup var format: FormatFlags
 
-    func run() throws {
+    func run() async throws {
+        if words.isEmpty == false { return try MCPServerRun.run(words, format: format) }
         // Bare `rv mcp` (this is its default subcommand) on a person's
         // terminal is the glance; every other path is the list as before.
-        if try MCPGlanceRun.runIfBare(project: project, format: format) { return }
+        if try await MCPGlanceRun.runIfBare(project: project, format: format) { return }
         try Self.list(project: project, format: format)
     }
 
@@ -53,11 +55,18 @@ struct MCPList: AsyncParsableCommand {
             let report = MCPRun.report(
                 environment, project: MCPRun.projectURL(project), configuration: configuration,
                 rvExecutable: MCPExecutable.currentPath())
+            let switches = MCPSwitches.load(configDirectory: environment.configDirectory) ?? MCPSwitches()
+            let health = MCPHealthFile(configDirectory: environment.configDirectory).load()
+            let servers = configuration.servers.map { server in
+                let isOff = configuration.isBlocked(server.name) || switches.everyone.contains(server.name)
+                let state = isOff ? "off" : report.integrityProblem != nil ? "waits" : health[server.name] == .signedOut ? "needs sign-in" : health[server.name] == .down ? "no answer" : "on"
+                return (name: server.name, state: state, runs: server.remote.map { $0.url.host ?? "" } ?? MCPAdoption.shown(server))
+            }
             ctx.writeStdout(
                 ctx.explicitRobot
                     ? try RobotJSON.encode(report, options: .pretty)
                     : MCPRun.listText(
-                        report, home: environment.home, ink: Ink(ctx.appearance.palette),
+                        report, servers: servers, home: environment.home, ink: Ink(ctx.appearance.palette),
                         width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
         }
     }
@@ -181,7 +190,9 @@ struct MCPConnect: AsyncParsableCommand {
             server: server, clientID: clientID, scope: scope, forget: forget, resolver: .live(home: home.rawValue), flow: flow,
             environment: environment)
         {
-        case .failure(let failure): try ctx.failError("\(failure.message)")
+        case .failure(let failure):
+            guard let stop = failure.signIn else { try ctx.failError(failure.message) }
+            try ctx.failError(stop.what, label: stop.label, commands: stop.commands, detail: stop.detail)
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -203,76 +214,3 @@ struct MCPConnect: AsyncParsableCommand {
 }
 
 extension MCPHost: ExpressibleByArgument {}
-
-struct MCPImportCommand: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "import",
-        abstract: "Copy a host's MCP servers into mcp.json; literal credentials move into the Keychain (Linux: the Secret Service keyring).")
-
-    @Option(help: "Host to import from: \(MCPHost.allCases.map(\.rawValue).joined(separator: ", ")).") var host: MCPHost
-    @Option(name: .customLong("server"), help: "Only this server (repeatable).") var servers: [String] = []
-    @Option(help: "Project directory for project-scoped configs. Default: current directory.") var project: String?
-    @Flag(help: "Show what would change; write nothing.") var dryRun = false
-
-    func run() async throws {
-        let ctx = CommandContext.current(command: "mcp import", json: false, robot: false, plain: true, noColor: true)
-        let environment = MCPEnvironment.live(home: try ctx.requireHome())
-        switch await MCPRun.importServers(
-            host: host, names: servers, project: MCPRun.projectURL(project), dryRun: dryRun,
-            environment: environment, show: { ctx.writeStdout($0) })
-        {
-        case .failure(let failure): try ctx.failError("\(failure.message)")
-        case .success(let text): ctx.writeStdout(text)
-        }
-    }
-}
-
-struct MCPOnboard: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "onboard",
-        abstract: "Import a host's MCP servers and route the host through rv in one step.")
-
-    @Option(help: "Host to onboard: \(MCPHost.allCases.map(\.rawValue).joined(separator: ", ")).") var host: MCPHost
-    @Option(name: .customLong("server"), help: "Only this server (repeatable).") var servers: [String] = []
-    @Option(help: "Project directory for project-scoped configs. Default: current directory.") var project: String?
-    @Flag(help: "Show what would change; write nothing.") var dryRun = false
-    @Option(help: "rv path the host should launch. Default: this rv.") var rvPath: String?
-
-    func run() async throws {
-        let ctx = CommandContext.current(command: "mcp onboard", json: false, robot: false, plain: true, noColor: true)
-        let environment = MCPEnvironment.live(home: try ctx.requireHome())
-        let path = rvPath ?? MCPRun.rvExecutablePath(environment: environment.processEnvironment)
-        switch await MCPRun.onboard(
-            host: host, names: servers, project: MCPRun.projectURL(project),
-            dryRun: dryRun, rvPath: path, environment: environment, show: { ctx.writeStdout($0) })
-        {
-        case .failure(let failure): try ctx.failError("\(failure.message)")
-        case .success(let text): ctx.writeStdout(text)
-        }
-    }
-}
-
-struct MCPSetupCommand: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "setup",
-        abstract: "Point a host's MCP servers at `rv mcp serve`; --undo restores them.")
-
-    @Option(help: "Host to configure: \(MCPHost.allCases.map(\.rawValue).joined(separator: ", ")).") var host: MCPHost
-    @Option(name: .customLong("server"), help: "Only this server (repeatable).") var servers: [String] = []
-    @Option(help: "Project directory for project-scoped configs. Default: current directory.") var project: String?
-    @Option(help: "rv path the host should launch. Default: this rv.") var rvPath: String?
-    @Flag(help: "Restore the entries rv rewrote, when they are unchanged.") var undo = false
-
-    func run() throws {
-        let ctx = CommandContext.current(command: "mcp setup", json: false, robot: false, plain: true, noColor: true)
-        let environment = MCPEnvironment.live(home: try ctx.requireHome())
-        let path = rvPath ?? MCPRun.rvExecutablePath(environment: environment.processEnvironment)
-        switch MCPRun.setup(
-            host: host, names: servers, project: MCPRun.projectURL(project), undo: undo, rvPath: path,
-            environment: environment)
-        {
-        case .failure(let failure): try ctx.failError("\(failure.message)")
-        case .success(let text): ctx.writeStdout(text)
-        }
-    }
-}

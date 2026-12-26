@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import enum RVDomain.PathText
 import RVSecrets
 
 /// The I/O around `BoxAgentLaunchPlan` for a launch: which agent it runs,
@@ -16,9 +17,9 @@ public enum BoxAgentLaunchStaging {
     /// argument of `/usr/bin/env <name>` (how a VM box names a guest
     /// program). Nil for anything else.
     public static func agent(executable: String, arguments: [String]) -> BoxAgentLogin? {
-        let name = (executable as NSString).lastPathComponent
+        let name = PathText.lastComponent(executable)
         if name == "env", let first = arguments.first, first.hasPrefix("-") == false {
-            return BoxAgentLogin(agentName: (first as NSString).lastPathComponent)
+            return BoxAgentLogin(agentName: PathText.lastComponent(first))
         }
         return BoxAgentLogin(agentName: name)
     }
@@ -64,9 +65,18 @@ public enum BoxAgentLaunchStaging {
         agent: BoxAgentLogin, lease: [(name: String, value: String)], boxHome: String, workspace: String,
         projectPathInBox: String?, hostHome: String? = nil, now: Date = Date()
     ) -> BoxAgentLaunchPlan? {
+        stage(
+            agent: agent, lease: lease, boxHome: boxHome, workspace: workspace, projectPathInBox: projectPathInBox,
+            hostHome: hostHome, now: now, mcpBridge: nil)
+    }
+
+    static func stage(
+        agent: BoxAgentLogin, lease: [(name: String, value: String)], boxHome: String, workspace: String,
+        projectPathInBox: String?, hostHome: String?, now: Date, mcpBridge: BoxMCPBridge.Endpoint?
+    ) -> BoxAgentLaunchPlan? {
         guard let plan = launchPlan(
             agent: agent, lease: lease, workspace: workspace, projectPathInBox: projectPathInBox, hostHome: hostHome,
-            now: now)
+            now: now, mcpBridge: mcpBridge)
         else { return nil }
         BoxHomeStaging.write(plan.home, toHome: boxHome)
         return plan

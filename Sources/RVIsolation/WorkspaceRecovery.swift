@@ -230,15 +230,15 @@ extension WorkspaceRecovery {
     }
 
     /// Only `.publicationConflict` and `.missingVolume` are abandonable: both
-    /// leave the saved tree authoritative. Every other state refuses without
-    /// mutating anything. Unlike `recover`, this never copies the volume onto
-    /// the saved tree, so a tampered volume cannot pollute the restored
-    /// original. The report lists what the volume held so the caller can show
-    /// what was lost before this ran.
+    /// leave the saved tree authoritative; `noHelperRuns` adds a lost owner
+    /// (`abandonRefusal`). Every other state refuses without mutating
+    /// anything. Unlike `recover`, this never copies the volume onto the
+    /// saved tree, so a tampered volume cannot pollute the original. The
+    /// report lists what the volume held, for the caller to show.
     public static func abandon(
         _ workspace: WorkingDirectory,
         lifecycleLog: URL,
-        runtimeLog: URL
+        runtimeLog: URL, noHelperRuns: Bool = false
     ) -> WorkspaceAbandonOutcome {
         guard let canonical = canonicalProject(workspace) else {
             return .failed(nil)
@@ -257,7 +257,7 @@ extension WorkspaceRecovery {
         case .unreadable, .corrupt:
             return .refused(.unsafeReason(.corrupt))
         }
-        if let refusal = abandonPhaseRefusal(reconstruction.phase) {
+        if let refusal = abandonRefusal(reconstruction.phase, noHelperRuns: noHelperRuns) {
             return .refused(refusal)
         }
         guard let identity = reconstruction.identity,
@@ -271,14 +271,14 @@ extension WorkspaceRecovery {
             return .refused(.live)
         }
         defer { WorkspaceOwnerRegistry.cancelOpening(canonical) }
-        switch WorkspaceOwnerLock.acquire(path: identity.lockPath, create: false) {
+        switch abandonLock(path: identity.lockPath, lostOwner: reconstruction.phase == .blocked(.ambiguousOwnership)) {
         case .busy:
             return .refused(.live)
         case .missing, .mismatched, .unavailable:
             return .refused(.unprovenOwner)
         case .acquired(let lock):
             defer { lock.release() }
-            guard lock.matches(
+            guard reconstruction.phase == .blocked(.ambiguousOwnership) || lock.matches(
                 device: identity.lockDevice,
                 inode: identity.lockInode,
                 token: identity.ownerToken
@@ -1016,11 +1016,11 @@ extension WorkspaceRecovery {
         original: String,
         identity: WorkspaceDurableIdentity
     ) -> Bool {
-        let parent = (original as NSString).deletingLastPathComponent
-        let savedParent = (identity.savedPath as NSString).deletingLastPathComponent
-        let savedName = (identity.savedPath as NSString).lastPathComponent
-        let quarantineParent = (identity.quarantinePath as NSString).deletingLastPathComponent
-        let quarantineName = (identity.quarantinePath as NSString).lastPathComponent
+        let parent = PathText.deletingLastComponent(original)
+        let savedParent = PathText.deletingLastComponent(identity.savedPath)
+        let savedName = PathText.lastComponent(identity.savedPath)
+        let quarantineParent = PathText.deletingLastComponent(identity.quarantinePath)
+        let quarantineName = PathText.lastComponent(identity.quarantinePath)
         return parent == savedParent
             && parent == quarantineParent
             && savedName.hasPrefix(".rv-saved-")

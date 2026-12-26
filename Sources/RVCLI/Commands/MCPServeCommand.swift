@@ -21,6 +21,10 @@ struct MCPServe: AsyncParsableCommand {
 
     @Option(name: .customLong("server"), help: "Server from mcp.json to serve (repeatable). Default: all.")
     var servers: [String] = []
+    /// A box's last entry: every server the box has no entry of its own for,
+    /// which at its start may be none.
+    @Option(name: .customLong("except"), help: .hidden)
+    var except: [String] = []
 
     func run() throws {
         let ctx = CommandContext.current(command: "mcp serve", json: false, robot: false, plain: true, noColor: true)
@@ -45,8 +49,10 @@ struct MCPServe: AsyncParsableCommand {
         }
         let configuration = bound.configuration
         var seen = Set<String>()
-        names = (servers.isEmpty ? configuration.servers.map(\.name) : servers).filter { seen.insert($0).inserted }
-        guard names.isEmpty == false else { try fail(.noServers, "mcp.json defines no servers; see `rv mcp import`") }
+        let elsewhere = Set(servers.isEmpty ? except : [])
+        names = (servers.isEmpty ? configuration.servers.map(\.name).filter { elsewhere.contains($0) == false } : servers)
+            .filter { seen.insert($0).inserted }
+        guard names.isEmpty == false || elsewhere.isEmpty == false else { try fail(.noServers, "mcp.json defines no servers; see `rv mcp import`") }
         let secrets: SecretsConfiguration
         switch SecretsConfiguration.load(configDirectory: environment.configDirectory) {
         case .failure(let error): try fail(.secretsUnusable, error.message)
@@ -81,6 +87,7 @@ struct MCPServe: AsyncParsableCommand {
         let sandboxEnforcement = MCPRun.serveEnforcement(bound)
         let auditPasses = DenialAudit.observed(configDirectory: environment.configDirectory)
         let plan: MCPServePlan
+        let servesAll = servers.isEmpty
         let outcome = signals.plan {
             MCPRun.upstreamPlan(
                 names: names, configuration: configuration, environment: environment, secrets: secrets,
@@ -89,7 +96,11 @@ struct MCPServe: AsyncParsableCommand {
                     configDirectory: environment.configDirectory, home: environment.home,
                     denied: DenialAudit.forwarder(configDirectory: environment.configDirectory),
                     enforcement: sandboxEnforcement, audited: auditPasses),
-                placeholders: .broker(placeholderBroker))
+                placeholders: .broker(placeholderBroker),
+                leavingOut: servesAll ? { name, refusal in
+                    MCPGatewayRuntime.writeStderrLine(
+                        "[rv mcp] \(MCPReview.reviewField(name)) is off: \(MCPReview.reviewField(refusal.reason)); the other servers still run\n")
+                } : nil)
         }
         guard let outcome, signals.first == nil else {
             MCPSandbox.stopProxies()
@@ -100,7 +111,7 @@ struct MCPServe: AsyncParsableCommand {
         case .success(let result): plan = result
         }
         let planned = plan.launches
-        if let refusal = Self.nothingStarts(planned.map { $0.1 }, configuration: plan.configuration, servers: names) {
+        if elsewhere.isEmpty, let refusal = Self.nothingStarts(planned.map { $0.1 }, configuration: plan.configuration, servers: names) {
             MCPSandbox.stopProxies()
             throw refusal
         }
@@ -121,8 +132,15 @@ struct MCPServe: AsyncParsableCommand {
         // Each server in mcp.json gets an equal share of the review queue.
         var pinStore = MCPToolPinStore(configDirectory: configDirectory, signing: environment.approvalSigning)
         pinStore.configuredServers = configuration.servers.count
-        let (pinning, pinFailure) = pinStore.pinning()
-        if pinFailure == .unprotected {
+        var (pinning, pinFailure) = pinStore.pinning()
+        // The owner's own servers run on the wording first seen; pins alone
+        // decide only where calls go to a person.
+        if configuration.managed == nil, configuration.untrusted == false {
+            pinning.accepting = MCPAcceptedTools(configDirectory: configDirectory).acceptance()
+        }
+        if pinning.accepting != nil {
+            pinFailure = nil
+        } else if pinFailure == .unprotected {
             log("\(MCPToolPinStore.LoadFailure.unprotected.reason); every MCP tool asks")
         } else if let pinFailure {
             log("\(pinFailure.reason); every MCP tool asks until `rv mcp trust`")
@@ -137,8 +155,29 @@ struct MCPServe: AsyncParsableCommand {
         // and never stops serving.
         MCPRun.checkHostsBeforeServing(
             environment, configuration: configuration, project: MCPRun.projectURL(nil), log: log)
-        let core = MCPRun.serveCore(
+        var core = MCPRun.serveCore(
             configuration: configuration, upstreams: planned.map { $0.0 }, environment: environment, pinning: pinning)
+        let cage: @Sendable () -> (MCPServerDefinition, MCPUpstreamLaunch, MCPCageReach) -> Result<MCPUpstreamLaunch, MCPLaunchError> = {
+            MCPSandbox.apply(
+                configDirectory: environment.configDirectory, home: environment.home,
+                denied: DenialAudit.forwarder(configDirectory: environment.configDirectory),
+                enforcement: sandboxEnforcement, audited: auditPasses)
+        }
+        // Every entry follows the person's changes while it runs. One for
+        // named servers (an open box's stand-in, an app that keeps its own
+        // list) follows those alone.
+        let news = MCPServeNews(
+            current: .init(configuration: plan.configuration, secrets: secrets), serving: Set(planned.map { $0.1.server }).union(elsewhere),
+            only: servesAll ? nil : Set(names), environment: environment,
+            plan: { server, current in
+                MCPLaunchPlanner.plan(
+                    servers: [server], configuration: current.configuration, secrets: current.secrets,
+                    resolver: .live(home: home.rawValue), baseEnvironment: environment.processEnvironment,
+                    oauthTokens: environment.oauthTokens.load, sandbox: cage(), placeholders: .broker(placeholderBroker)
+                ).flatMap { $0.first.map(Result.success) ?? .failure(.unknownServer(server)) }
+            })
+        core.alwaysPrefixes = servesAll
+        core.isOff = { news.isOff($0, client: $1) }
         let runtime = MCPGatewayRuntime(
             core: core,
             connections: planned.map { $0.1 },
@@ -146,12 +185,8 @@ struct MCPServe: AsyncParsableCommand {
             relaunch: MCPRun.relaunch(
                 plan: plan, environment: environment, secrets: secrets,
                 resolver: .live(home: home.rawValue), placeholders: .broker(placeholderBroker),
-                sandbox: {
-                    MCPSandbox.apply(
-                        configDirectory: environment.configDirectory, home: environment.home,
-                        denied: DenialAudit.forwarder(configDirectory: environment.configDirectory),
-                        enforcement: sandboxEnforcement, audited: auditPasses)
-                }),
+                latest: { news.current }, sandbox: cage),
+            news: { news.look($0) },
             audit: { MCPRun.auditRecord($0, configDirectory: configDirectory) },
             event: { MCPRun.auditOrLog($0, configDirectory: configDirectory) },
             log: log,

@@ -767,3 +767,32 @@ public enum VarlockSchema {
         return quote == nil ? dollars : dollars.replacingOccurrences(of: "\\n", with: "\n")
     }
 }
+
+extension VarlockSchema {
+    /// Every key the file lists, in its order: the sensitive items, whether
+    /// or not they name a vault. It says which keys a project wants and
+    /// nothing about where one is sent.
+    public static func listed(_ text: String) -> Result<[VarlockListedKey], VarlockSchemaError> {
+        guard text.utf8.count <= maximumBytes else { return .failure(VarlockSchemaError("schema is larger than 1 MiB")) }
+        let document: Document
+        switch parse(text) {
+        case .failure(let error): return .failure(error)
+        case .success(let parsed): document = parsed
+        }
+        if case .yes = document.disable { return .success([]) }
+        var seen = Set<String>()
+        let keys = document.items.compactMap { item -> VarlockListedKey? in
+            guard SecretsConfiguration.isVariableName(item.name),
+                SecretsDecoding.reservedVariables.contains(item.name) == false,
+                isSensitive(item, defaultSensitive: document.defaultSensitive), seen.insert(item.name).inserted
+            else { return nil }
+            let optional = item.decorators.contains { decorator in
+                (decorator.name == "optional" && flag(decorator) != false)
+                    || (decorator.name == "required" && flag(decorator) == false)
+            }
+            return VarlockListedKey(
+                name: item.name, description: item.description.flatMap { clipped($0, max: 256) }, isOptional: optional)
+        }
+        return .success(keys)
+    }
+}

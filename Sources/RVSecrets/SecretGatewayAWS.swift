@@ -12,7 +12,8 @@ extension SecretDefinition {
     /// OAuth token only the gateway keeps fresh) is spent only by the
     /// gateway: MCP servers and `audit forward` headers refuse it.
     public var gatewayOnly: Bool {
-        switch source {
+        if case .awsSigV4 = delivery { return true }
+        return switch source {
         case .awsProfile, .oauth: true
         default: false
         }

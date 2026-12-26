@@ -29,32 +29,42 @@ enum BoxCloseRun {
     /// `◐ ~/app is starting now · it stays on · rv box close ~/app closes it`.
     static func startingKept(_ boxes: [BoxListing], home: String?, now: Date, ink: Ink) -> [String] {
         boxes.filter { BoxListRender.kind($0, now: now) == .starting }.map {
-            "\(ink.watched) \(BoxCloseRender.place($0, home: home)) is starting now" + ink.detail(" · it stays on · ")
+            "\(ink.watched) \(BoxCloseWords.place(.box($0), home: home)) is starting now" + ink.detail(" · it stays on · ")
                 + ink.command("rv box close " + BoxPlan.shellPath($0.project, home: home)) + ink.detail(" closes it")
         }
     }
 
     #if os(macOS)
-    static func run(_ request: BoxCloseRequest) throws {
+    static func run(_ request: BoxCloseRequest) async throws {
         guard let homeDirectory = BoxRun.passwdHome(), let configDirectory = BoxEnd.configDirectory() else {
             try BoxRun.refuse(BoxPlan.noHome)
         }
         let home = BoxRun.canonical(homeDirectory.rawValue)
         let ink = Ink(BoxEnd.palette)
         let now = Date()
-        let boxes = BoxRun.listings(home: homeDirectory)
-        let picked: [BoxListing]
+        let rows = BoxRows.rows(BoxRun.listings(home: homeDirectory), stranded: BoxRun.strandedNow(), now: now)
+        var picked: [BoxRow]
         switch request {
+        case .folder(let typed):
+            return try await closeFolder(
+                resolve(typed, home: homeDirectory.rawValue), rows: rows, home: home, now: now,
+                configDirectory: configDirectory, ink: ink)
         case .pick:
-            let choices = BoxCloseRender.choices(boxes, home: home, now: now)
-            guard choices.isEmpty == false else {
-                BoxEnd.write(BoxInk.paint(BoxListRender.text([], home: home, ink: ink), palette: BoxEnd.palette))
-                return
-            }
+            let choices = BoxCloseRender.choices(rows, home: home, now: now)
             guard BoxEnd.atTerminal else {
-                BoxEnd.write(BoxInk.paint(BoxListRender.text(boxes, home: home, now: now, ink: ink), palette: BoxEnd.palette))
+                BoxEnd.write(BoxListView(rows: rows, home: home, now: now).plain())
+                guard choices.isEmpty == false else { return }
                 BoxEnd.write(BoxCloseRender.sayWhich(ink: ink))
                 throw ExitCode(1)
+            }
+            guard choices.isEmpty == false else {
+                BoxEnd.write(BoxListView(rows: rows, home: home, now: now, columns: InkLiveLine.window().columns, ink: ink).text())
+                return
+            }
+            // Only what rv's own tests left: nothing of the person's to ask about.
+            if choices.count == 1, case .leftovers = choices[0].row {
+                BoxEnd.write("  \(ink.detail("◉")) \(choices[0].place)  " + ink.detail(choices[0].detail) + "\n\n")
+                return try finish(choices[0].row, freeing: false, home: home, now: now, configDirectory: configDirectory, ink: ink)
             }
             guard let chosen = pick(BoxClosePick(choices: choices), ink: ink) else {
                 BoxEnd.write("  " + ink.detail("nothing closed") + "\n")
@@ -62,42 +72,120 @@ enum BoxCloseRun {
             }
             picked = chosen
         case .all:
-            picked = closedByAll(boxes, now: now)
-            let starting = startingKept(boxes, home: home, now: now, ink: ink)
+            // Not one another window is starting: closing it kills that start.
+            picked = rows.filter { BoxCloseRender.canClose($0, now: now) && BoxRows.kind($0, now: now) != .starting }
+            let listed = rows.compactMap { row -> BoxListing? in
+                if case .box(let box) = row { return box }
+                return nil
+            }
+            let starting = startingKept(listed, home: home, now: now, ink: ink)
             starting.forEach { BoxEnd.write($0 + "\n") }
             guard picked.isEmpty == false else {
                 if starting.isEmpty { BoxEnd.write("\(ink.done) No box is on.\n") }
                 return
             }
-            guard try confirm(picked, now: now, configDirectory: configDirectory, ink: ink, again: "rv box close --all")
-            else { return }
-        case .folder(let typed):
-            let folder = resolve(typed, home: homeDirectory.rawValue)
-            guard let box = boxes.first(where: { same($0.project, folder) }) else {
-                BoxEnd.write(BoxCloseRender.noBoxAt(BoxPlan.displayPath(folder, home: home), ink: ink))
-                throw ExitCode(1)
-            }
-            let kind = BoxListRender.kind(box, now: now)
-            guard kind != .blocked, kind != .recovering else {
-                BoxEnd.write(BoxCloseRender.notClosable(BoxPlan.displayPath(box.project, home: home), kind: kind, ink: ink))
-                throw ExitCode(1)
-            }
-            guard try confirm([box], now: now, configDirectory: configDirectory, ink: ink,
-                              again: "rv box close " + BoxPlan.shellPath(box.project, home: home))
-            else { return }
-            picked = [box]
+            guard try confirm(picked, now: now, ink: ink, again: "rv box close --all") else { return }
         }
-        let kept = boxes.filter { box in
-            BoxListRender.kind(box, now: now) == .working && picked.contains { $0.project == box.project } == false
-        }.map { BoxCloseRender.place($0, home: home) }
-        let failed = closeAll(picked, home: home, now: now, keptRunning: kept, configDirectory: configDirectory, ink: ink)
+        var freeing = false
+        if let question = BoxCloseWords.freeQuestion(picked, home: home, now: now) {
+            // Freeing one is the person's yes and Touch ID; the rest closes without it.
+            freeing = BoxEnd.atTerminal && yes("  " + question, ink: ink)
+            if freeing {
+                try await OwnerConfirmation.require(BoxCloseWords.freeSummary(picked, home: home, now: now))
+            } else {
+                picked.removeAll { BoxRows.kind($0, now: now) == .lostDisk }
+                BoxEnd.write("  " + ink.detail("a box that lost its disk needs your yes: rv box close <folder>") + "\n")
+            }
+        }
+        guard picked.isEmpty == false else { return }
+        let kept = rows.filter { row in
+            BoxRows.kind(row, now: now).isLive && picked.contains { $0.id == row.id } == false
+        }.map { BoxCloseWords.place($0, home: home) }
+        let failed = closeAll(
+            picked, freeing: freeing, home: home, now: now, keptRunning: kept, configDirectory: configDirectory, ink: ink)
         if failed { throw ExitCode(1) }
+    }
+
+    /// `rv box close <folder>`, whatever state it is in.
+    private static func closeFolder(
+        _ folder: String, rows: [BoxRow], home: String?, now: Date, configDirectory: URL, ink: Ink
+    ) async throws {
+        let shown = BoxPlan.displayPath(folder, home: home)
+        guard let row = find(folder, in: rows) else {
+            BoxEnd.write(BoxCloseRender.noBoxAt(shown, ink: ink))
+            throw ExitCode(1)
+        }
+        let place = BoxCloseWords.place(row, home: home)
+        let again = "rv box close " + BoxPlan.shellPath(folder, home: home)
+        var freeing = false
+        switch BoxRows.kind(row, now: now) {
+        case .unsure:
+            BoxEnd.write(BoxCloseWords.leftAlone(place, ink: ink))
+            throw ExitCode(1)
+        case .recovering:
+            BoxEnd.write(BoxCloseRender.recoveringNow(place, ink: ink))
+            throw ExitCode(1)
+        case .working, .resting:
+            guard BoxEnd.atTerminal else {
+                BoxEnd.write(ink.detail("an agent is still working; close it from your terminal: ") + ink.command(again) + "\n")
+                throw ExitCode(1)
+            }
+            let who = BoxCloseWords.agents(row)
+            let one = if case .box(let box) = row { box.running.count < 2 } else { true }
+            BoxEnd.write("\n  \(who) \(one ? "is" : "are") still working in \(place).\n")
+            guard yes("End \(one ? "it and bring its" : "them and bring their") work home?", ink: ink) else {
+                BoxEnd.write("  " + ink.detail("Nothing closed.") + "\n")
+                return
+            }
+            BoxEnd.write("\n")
+        case .lostDisk:
+            guard BoxEnd.atTerminal else {
+                BoxEnd.write(ink.detail("\(place) lost its disk in a restart; freeing it needs a yes at your terminal: ")
+                    + ink.command(again) + "\n")
+                throw ExitCode(1)
+            }
+            let whose = if case .box(let box) = row, let agent = BoxRows.agent(box) { "\(agent)'s" } else { "Its" }
+            BoxEnd.write("\n  Its disk went away in a restart. \(place) is as it was\n"
+                + "  before that box. \(whose) changes are in a disk image.\n")
+            guard yes("Free the folder and keep the image?", ink: ink) else {
+                BoxEnd.write("  " + ink.detail("Nothing changed.") + "\n")
+                return
+            }
+            try await OwnerConfirmation.require(BoxCloseWords.freeSummary([row], home: home, now: now), announce: false)
+            BoxEnd.write("\n  \(ink.done) Touch ID\n")
+            freeing = true
+        case .hidden, .starting, .idle, .unfinished, .stuck, .vmOnly, .leftovers: break
+        }
+        try finish(row, freeing: freeing, home: home, now: now, configDirectory: configDirectory, ink: ink)
+    }
+
+    /// The row over `folder`; one folder of the leftovers alone when named.
+    static func find(_ folder: String, in rows: [BoxRow]) -> BoxRow? {
+        for row in rows {
+            if let own = row.folder, same(own, folder) { return row }
+            if case .leftovers(let boxes, let mounts) = row {
+                let boxes = boxes.filter { same($0.project, folder) }, mounts = mounts.filter { same($0.folder, folder) }
+                if boxes.isEmpty == false || mounts.isEmpty == false { return .leftovers(boxes: boxes, mounts: mounts) }
+            }
+        }
+        return nil
+    }
+
+    /// Closes one row behind a spinner and says how it came out.
+    private static func finish(
+        _ row: BoxRow, freeing: Bool, home: String?, now: Date, configDirectory: URL, ink: Ink
+    ) throws {
+        let spinner = InkSpinner.start(BoxCloseWords.doing(row, home: home, now: now), palette: BoxEnd.palette)
+        let outcome = close(row, freeing: freeing, now: now, configDirectory: configDirectory)
+        spinner.stop()
+        BoxEnd.write(BoxCloseWords.result(row, outcome, home: home, ink: ink))
+        if case .failed = outcome { throw ExitCode(1) }
     }
 
     // MARK: Asking
 
     /// The picker at the terminal; nil when nothing is to close.
-    static func pick(_ start: BoxClosePick, ink: Ink) -> [BoxListing]? {
+    static func pick(_ start: BoxClosePick, ink: Ink) -> [BoxRow]? {
         var pick = start
         let height = pick.choices.count + 1
         func draw(first: Bool) {
@@ -117,16 +205,15 @@ enum BoxCloseRun {
         // The picker stays as it was answered; the cursor's blue goes.
         pick.cursor = -1
         draw(first: false)
-        return step == .close ? pick.pickedBoxes : nil
+        return step == .close ? pick.pickedRows : nil
     }
 
     /// A box an agent works in ends only after one yes (Enter), and only
     /// at the terminal. True to go on.
-    static func confirm(
-        _ boxes: [BoxListing], now: Date, configDirectory: URL, ink: Ink, again: String
-    ) throws -> Bool {
-        let busy = boxes.filter { BoxListRender.kind($0, now: now) == .working }.flatMap { box in
-            box.running.isEmpty ? [BoxEndRender.Other(agent: "an agent", place: nil, seconds: nil)] : box.running
+    static func confirm(_ rows: [BoxRow], now: Date, ink: Ink, again: String) throws -> Bool {
+        let busy = rows.flatMap { row -> [BoxEndRender.Other] in
+            guard case .box(let box) = row, BoxRows.kind(row, now: now).isLive else { return [] }
+            return box.running.isEmpty ? [BoxEndRender.Other(agent: "an agent", place: nil, seconds: nil)] : box.running
         }
         guard busy.isEmpty == false else { return true }
         guard BoxEnd.atTerminal else {
@@ -141,6 +228,18 @@ enum BoxCloseRun {
             return false
         }
         return true
+    }
+
+    /// Yes or no on its own line, at the terminal only.
+    static func yes(_ question: String, ink: Ink) -> Bool {
+        _ = tcflush(STDIN_FILENO, TCIFLUSH)
+        let question = question.trimmingCharacters(in: .whitespaces)
+        if InkPicker.available(environment: CLIProcess.environment()) {
+            return InkChoice(ink: ink, question: question, answers: ["Yes", "no"]).ask() == 0
+        }
+        BoxEnd.write("  " + question + " " + ink.detail("[Y/n]") + " ")
+        let answer = (readLine() ?? "n").trimmingCharacters(in: .whitespaces).lowercased()
+        return answer.isEmpty || answer == "y" || answer == "yes"
     }
 
     static func readKey() -> BoxClosePick.Key {
@@ -170,43 +269,24 @@ enum BoxCloseRun {
 
     // MARK: Closing
 
-    /// Closes `boxes` side by side, a live row each, then folds the rows
+    /// Closes `rows` side by side, a live line each, then folds the lines
     /// into the summary. True when any is still on.
     static func closeAll(
-        _ boxes: [BoxListing], home: String?, now: Date, keptRunning: [String], configDirectory: URL, ink: Ink
+        _ rows: [BoxRow], freeing: Bool, home: String?, now: Date, keptRunning: [String], configDirectory: URL, ink: Ink
     ) -> Bool {
-        let tests = boxes.filter { BoxListRender.isTestBox($0, now: now) }
-        let named = boxes.filter { BoxListRender.isTestBox($0, now: now) == false }
-        let places = named.map { BoxCloseRender.place($0, home: home) }
-            + (tests.isEmpty ? [] : [BoxCloseRender.testPlace(tests.count)])
-        let width = min(places.map(\.count).max() ?? 0, 40)
-        // One row per named box, and one for all the test boxes.
-        let jobs: [(place: String, spinning: String, boxes: [BoxListing])] =
-            named.map { (BoxCloseRender.place($0, home: home), "Closing " + BoxCloseRender.place($0, home: home), [$0]) }
-            + (tests.isEmpty ? [] : [(BoxCloseRender.testPlace(tests.count), "Clearing " + BoxCloseRender.testPlace(tests.count), tests)])
+        let jobs = rows.map { row in
+            (place: BoxCloseWords.place(row, home: home), spinning: BoxCloseWords.doing(row, home: home, now: now), row: row)
+        }
+        let width = min(jobs.map(\.place.count).max() ?? 0, 40)
         let line = InkLiveLine.start(jobs[0].spinning, palette: BoxEnd.palette, isTerminal: isatty(STDERR_FILENO) == 1)
         line.mark()
-        let running = Locked(Array(jobs.map(\.spinning)))
+        let running = Locked(Array(jobs.indices))
         line.setRows(jobs.map { InkLiveRow($0.spinning) })
         let results = Locked([(place: String, outcome: BoxCloseRender.Outcome)?](repeating: nil, count: jobs.count))
         DispatchQueue.concurrentPerform(iterations: jobs.count) { index in
             let job = jobs[index]
             let began = DispatchTime.now().uptimeNanoseconds
-            var outcome = BoxCloseRender.Outcome.cleared
-            var files = 0, memory = 0, stopped: [String] = []
-            for box in job.boxes {
-                switch close(box, now: now, configDirectory: configDirectory) {
-                case .landed(let landed, let who, let mebibytes):
-                    files += landed
-                    memory += mebibytes ?? 0
-                    stopped += who
-                    if case .cleared = outcome { outcome = .landed(files: 0, stopped: [], memoryMiB: nil) }
-                case .cleared: break
-                case .failed(let why):
-                    outcome = .failed(why)
-                }
-            }
-            if case .landed = outcome { outcome = .landed(files: files, stopped: stopped, memoryMiB: memory == 0 ? nil : memory) }
+            let outcome = close(job.row, freeing: freeing, now: now, configDirectory: configDirectory)
             // A row spins long enough to be seen, never a flash.
             let shown = DispatchTime.now().uptimeNanoseconds - began
             if line.isLive, shown < InkMotion.minimumStepNs {
@@ -214,11 +294,11 @@ enum BoxCloseRun {
             }
             let seconds = Double(DispatchTime.now().uptimeNanoseconds - began) / 1_000_000_000
             results.withLock { $0[index] = (job.place, outcome) }
-            let left = running.withLock { rows -> [String] in
-                rows.removeAll { $0 == job.spinning }
-                return rows
+            let left = running.withLock { indexes -> [Int] in
+                indexes.removeAll { $0 == index }
+                return indexes
             }
-            line.setRows(left.map { InkLiveRow($0) })
+            line.setRows(left.map { InkLiveRow(jobs[$0].spinning) })
             let label = BoxCloseRender.pad(job.place, width) + " "
             switch outcome {
             case .failed(let why):
@@ -243,6 +323,76 @@ enum BoxCloseRun {
             line.fold(summary)
         }
         return failures
+    }
+
+    /// Closes whatever the row is about. `freeing` says the person said yes,
+    /// and the owner check passed, to give up on a lost disk.
+    static func close(_ row: BoxRow, freeing: Bool, now: Date, configDirectory: URL) -> BoxCloseRender.Outcome {
+        switch row {
+        case .hidden(let mount): return uncover(mount)
+        case .leftovers(let boxes, let mounts): return clear(boxes, mounts, now: now, configDirectory: configDirectory)
+        case .box(let box):
+            switch BoxRows.kind(row, now: now) {
+            case .unsure: return .failed(BoxCloseWords.unsure + " · rv doctor")
+            case .lostDisk: return freeing ? free(box.project) : .failed("it needs your yes at your terminal")
+            default: return close(box, now: now, configDirectory: configDirectory)
+            }
+        }
+    }
+
+    /// The person's files behind a dead box's disk: the disk comes off
+    /// only when nobody is inside it, and the files go back.
+    private static func uncover(_ mount: StrandedBoxMount) -> BoxCloseRender.Outcome {
+        let busy = "something is still open in it. Close that window, then try again"
+        switch WorkspaceHosts.putBack(project: mount.folder) {
+        case .putBack: return .putBack
+        case .inUse: return .failed(busy)
+        case .failed: return .failed("rv couldn't take the disk off · rv doctor")
+        case .unclaimed:
+            // No record says where files went, so none were moved: the
+            // folder under the disk is all there is.
+            guard WorkspaceHosts.isMountIdle(project: mount.folder) else { return .failed(busy) }
+            return BoxTidyRun.detach(mount.device) ? .uncovered : .failed(busy)
+        }
+    }
+
+    /// The box's disk is gone: its folder is the person's again.
+    private static func free(_ project: String) -> BoxCloseRender.Outcome {
+        switch WorkspaceHosts.abandon(project: project) {
+        case .abandoned(let report): .freed(image: report.retainedImage)
+        case .refused(.live): .failed("a box runs there now · rv box list")
+        case .refused, .failed: .failed("rv couldn't free it, nothing changed · rv doctor")
+        }
+    }
+
+    /// What rv's own tests left: helpers and VMs stop, then each folder and
+    /// its disk goes to rv's 7-day trash.
+    static func clear(
+        _ boxes: [BoxListing], _ mounts: [StrandedBoxMount], now: Date, configDirectory: URL
+    ) -> BoxCloseRender.Outcome {
+        let trash = BoxTrash(configDirectory: configDirectory)
+        let folders = Set(boxes.map(\.project) + mounts.map(\.folder)).sorted()
+        var cleared = 0, busy = 0
+        for folder in folders {
+            if let box = boxes.first(where: { $0.project == folder }) {
+                if BoxListRender.kind(box, now: now) == .stuck, stopHelpers(folder) != nil { busy += 1; continue }
+                let holds = (BoxHelperProbe.vmHolds() ?? []).filter { box.holds.contains($0.pid) }
+                let stopped = holds.allSatisfy { hold in
+                    guard let workspace = hold.workspace else { return false }
+                    return stopHold(hold, workspace: workspace)
+                }
+                if stopped == false { busy += 1; continue }
+            }
+            switch WorkspaceHosts.clearTestFolder(project: folder, trash: trash, now: now, detach: BoxTidyRun.detach) {
+            case .cleared: cleared += 1
+            case .inUse: busy += 1
+            case .failed: break
+            }
+        }
+        if cleared == folders.count { return .tidied(cleared) }
+        let why = busy > 0 ? "a test still uses the rest" : "rv couldn't move the rest · rv doctor"
+        return .failed(cleared == 0 ? (busy > 0 ? "a test still uses them" : "rv couldn't move them · rv doctor")
+            : "\(cleared) of \(folders.count) cleared · \(why)")
     }
 
     /// Closes one box, as its state allows.
@@ -405,20 +555,26 @@ enum BoxCloseRun {
     /// A helper that never finished starting: it stops (only if nothing
     /// is attached), then whatever it left lands.
     static func stopStuck(_ project: String, configDirectory: URL) -> BoxCloseRender.Outcome {
-        guard case .scanned(let helpers, _) = BoxHelperProbe.scan() else { return .failed("rv can't read its helpers · rv doctor") }
-        let canonical = BoxRun.canonical(project) ?? project
-        let mine = helpers.filter { helper in
-            guard let workspace = helper.workspace else { return false }
-            return workspace == project || (BoxRun.canonical(workspace) ?? workspace) == canonical
-        }
-        guard mine.isEmpty == false else { return .failed("nothing rv started holds it · rv doctor") }
-        let report = BoxHelperProbe.stopper().stop(mine, when: BoxHelperStopper.mayClose)
-        guard report.allGone else { return .failed("its helper is busy · rv doctor") }
+        if let why = stopHelpers(project) { return .failed(why) }
         switch WorkspaceHosts.inspect(project: project) {
         case .absent: return .cleared
         case .orphaned, .staleEndpoint: return recoverAndLand(project, configDirectory: configDirectory)
         default: return .failed("rv doctor")
         }
+    }
+
+    /// Stops the helpers over `project` when nothing is attached; why not,
+    /// when one stays.
+    private static func stopHelpers(_ project: String) -> String? {
+        guard case .scanned(let helpers, _) = BoxHelperProbe.scan() else { return "rv can't read its helpers · rv doctor" }
+        let canonical = BoxRun.canonical(project) ?? project
+        let mine = helpers.filter { helper in
+            guard let workspace = helper.workspace else { return false }
+            return workspace == project || (BoxRun.canonical(workspace) ?? workspace) == canonical
+        }
+        guard mine.isEmpty == false else { return "nothing rv started holds it · rv doctor" }
+        let report = BoxHelperProbe.stopper().stop(mine, when: BoxHelperStopper.mayClose)
+        return report.allGone ? nil : "its helper is busy · rv doctor"
     }
 
     // MARK: Folders
@@ -437,6 +593,6 @@ enum BoxCloseRun {
         project == folder || (BoxRun.canonical(project) ?? project) == folder
     }
     #else
-    static func run(_ request: BoxCloseRequest) throws { try BoxRun.refuse(BoxPlan.linuxHostRefusal) }
+    static func run(_ request: BoxCloseRequest) async throws { try BoxRun.refuse(BoxPlan.linuxHostRefusal) }
     #endif
 }

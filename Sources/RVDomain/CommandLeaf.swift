@@ -96,8 +96,10 @@ public enum CommandLeaf: String, CaseIterable, Sendable {
     case log
     case hostList = "host list"
     case hostMode = "host mode"
+    case hooks
     case pause
     case observe
+    case analytics
     case auto
     case usage
     case auditTail = "audit tail"
@@ -124,7 +126,10 @@ public enum CommandLeaf: String, CaseIterable, Sendable {
     case secretsShow = "secrets show"
     case secretsExport = "secrets export"
     case keysList = "keys list"
-    case keysForget = "keys forget"
+    case keysRotate = "keys rotate"
+    case keysFind = "keys find"
+    case keysRemove = "keys remove"
+    case keysWipeClipboard = "keys wipe-clipboard"
     case loginList = "login list"
     case loginCheck = "login check"
     case loginConnect = "login connect"
@@ -132,6 +137,7 @@ public enum CommandLeaf: String, CaseIterable, Sendable {
     case mcpList = "mcp list"
     case mcpCheck = "mcp check"
     case mcpAdd = "mcp add"
+    case mcpFix = "mcp fix"
     case mcpRemove = "mcp remove"
     case mcpImport = "mcp import"
     case mcpSetup = "mcp setup"
@@ -190,9 +196,9 @@ public enum CommandLeaf: String, CaseIterable, Sendable {
              .operatorProposalStatus, .help:
             .reads
         case .packsEnable, .ruleAdd, .serviceStart, .serviceRestart, .allowOnceClear, .allowlistRemove,
-             .egressDeny, .secretsHookInstall, .mcpDeny:
+             .egressDeny, .secretsHookInstall, .mcpDeny, .keysWipeClipboard:
             .tightens
-        case .undo, .workspaceAbandon, .mcpImport:
+        case .undo, .workspaceAbandon, .mcpImport, .analytics:
             .asksThere
         // Move files across a box's wall, or bring its work home unreviewed.
         case .workspaceClose, .workspaceUpload, .workspaceDownload,
@@ -204,15 +210,15 @@ public enum CommandLeaf: String, CaseIterable, Sendable {
              .mcpTrust,
              // Pick, replace or delete a key rv holds, or what checks for
              // them. `edit` widens a key's rules.
-             .keep, .keysForget, .setupKeys, .secretsSet, .secretsEdit, .secretsRemove, .secretsOauthReset,
-             .secretsHookUninstall, .mcpCustodianInstall, .mcpCustodianUninstall,
+             .keep, .keysRotate, .keysFind, .keysRemove, .setupKeys, .secretsSet, .secretsEdit, .secretsRemove,
+             .secretsOauthReset, .secretsHookUninstall, .mcpCustodianInstall, .mcpCustodianUninstall,
              // Pick where the audit trail goes, or take rv off.
              .connectLink, .uninstall:
             .loosens
         case .box, .term, .review, .tune, .packsDisable, .protect, .policyDraft, .policyRollback,
-             .policyResetLog, .setup, .`init`, .upgrade, .allowlistAdd, .allowlistAddCommand, .safety, .hostMode, .pause, .observe,
-             .auto, .usage, .auditForward, .secretsImport, .loginConnect, .loginLogout, .mcpAdd, .mcpRemove,
-             .mcpSetup, .mcpOnboard, .mcpConnect:
+             .policyResetLog, .setup, .`init`, .upgrade, .allowlistAdd, .allowlistAddCommand, .safety, .hostMode, .hooks,
+             .pause, .observe, .auto, .usage, .auditForward, .secretsImport, .loginConnect, .loginLogout, .mcpAdd, .mcpFix,
+             .mcpRemove, .mcpSetup, .mcpOnboard, .mcpConnect:
             .depends
         }
     }

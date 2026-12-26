@@ -75,7 +75,7 @@ struct SetupDryRunTests {
         let claude = paths.hostAdapter(for: .claude)
         let cursor = paths.hostAdapter(for: .cursor)
         let text = text(snapshot(paths, claude: .absentFile(claude), cursor: .occupied(cursor)), paths)
-        #expect(text.hasPrefix("rv setup · dry run · nothing was written\n"))
+        #expect(text.hasPrefix("◆ rv setup · dry run · nothing was written\n"))
         #expect(text.contains("  ● Claude        write    ~/"))
         #expect(text.contains("holds another hook; --force"))
         #expect(text.contains("  ○ Grok          skip     not installed"))

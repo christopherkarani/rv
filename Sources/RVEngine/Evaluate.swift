@@ -77,7 +77,7 @@ func evaluateGated<E: PatternEngine>(
     func judge(_ request: EvaluationRequest) -> EvaluationResult {
         evaluatePacks(
             request, packs: packs, secretPaths: secretPaths, engine: engine,
-            compiled: compiled, timeBudget: &patternBudget, memo: &memo
+            compiled: compiled, patternBudget: &patternBudget, memo: &memo
         )
     }
     return gateAliases(
@@ -97,7 +97,7 @@ private func evaluatePacks<E: PatternEngine>(
     secretPaths: SecretPathDecider,
     engine: E,
     compiled: CompiledPacks<E.Compiled>,
-    timeBudget: inout PatternBudget,
+    patternBudget: inout PatternBudget,
     memo: inout EvaluationMemo
 ) -> EvaluationResult {
     let key = PackScanKey(
@@ -107,7 +107,7 @@ private func evaluatePacks<E: PatternEngine>(
     if memo.isEnabled, let known = memo.packScans[key] {
         scan = known
     } else {
-        scan = scanPacks(request, packs: packs, engine: engine, compiled: compiled, timeBudget: &timeBudget, memo: &memo)
+        scan = scanPacks(request, packs: packs, engine: engine, compiled: compiled, patternBudget: &patternBudget, memo: &memo)
         if memo.isEnabled, scan.isPure { memo.packScans[key] = scan }
     }
     // The secret-path fold reads the decider (exemptions, resolution), so
@@ -139,11 +139,11 @@ private func scanPacks<E: PatternEngine>(
     packs: [PackSnapshot],
     engine: E,
     compiled: CompiledPacks<E.Compiled>,
-    timeBudget: inout PatternBudget,
+    patternBudget: inout PatternBudget,
     memo: inout EvaluationMemo
 ) -> PackScan {
     let raw = request.command.rawValue
-    if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+    if raw.trimmed(.whitespacesAndNewlines).isEmpty {
         return .settled(EvaluationResult(outcome: .plain, matchingView: MatchingView("")))
     }
     if raw.utf8.count > commandByteCap {
@@ -165,11 +165,11 @@ private func scanPacks<E: PatternEngine>(
         return .quickRejected(matchingView)
     }
 
-    // A search the time budget cut short never decides alone: every other
+    // A search the pattern budget cut short never decides alone: every other
     // rule still runs, any deny wins, and only an otherwise-allow verdict
     // becomes indeterminate.
-    var state = PackScanState(attemptCap: request.budget?.maxPatternAttempts, timeBudget: timeBudget)
-    defer { timeBudget = state.timeBudget }
+    var state = PackScanState(attemptCap: request.budget?.maxPatternAttempts, patternBudget: patternBudget)
+    defer { patternBudget = state.patternBudget }
 
     let segments = memo.segments(of: matchingView.rawValue)
     var judged: [JudgedSegment] = []
@@ -249,6 +249,11 @@ private func proposedPinBehindPackDeny(
         return EvaluationResult(outcome: .indeterminate(.selfProtection), matchingView: result.matchingView)
             .causedBy(SelfProtectionGuard.cause(command))
     }
+    // `git reset --hard; pkill rvd`: an allow-once for the reset must not
+    // stop rvd too. One segment keeps its pack rule (`systemctl reboot`).
+    if singleSegment == false, let stop = RVDStopGuard.deny(command, matchingView: result.matchingView) {
+        return stop
+    }
     return result
 }
 
@@ -256,7 +261,10 @@ private func proposedPinBehindPackDeny(
 /// command, over each top-level piece of the raw text on its own: the
 /// secret-scan view unmasks a search command's quoted operands only when
 /// it leads the command (`find ~ -name "id_*" -exec cat {} +` hits alone,
-/// not after `git reset --hard;`).
+/// not after `git reset --hard;`). A data heredoc's body is no piece: the
+/// text `cat > x.sh <<'E'` writes is the file's content, as the matching
+/// view reads it (`maskNonExecutingHeredocBodies`); a body the command
+/// runs (`sh <<E`, `bash x.sh` later) stays and is split like the rest.
 private func secretBehind(
     _ result: EvaluationResult, command: ShellCommand, singleSegment: Bool, secretPaths: SecretPathDecider,
     memo: inout EvaluationMemo
@@ -265,7 +273,8 @@ private func secretBehind(
         EvaluationResult(outcome: .plain, matchingView: result.matchingView), command: command, memo: &memo)
     if case .deny = whole.outcome { return whole }
     guard singleSegment == false else { return whole }
-    for piece in splitTopLevel(command.rawValue) where piece != command.rawValue {
+    let pieces = command.rawValue.contains("<<") ? maskNonExecutingHeredocBodies(command.rawValue) : command.rawValue
+    for piece in splitTopLevel(pieces) where piece != command.rawValue && piece != pieces {
         let pieceCommand = ShellCommand(rawValue: piece)
         let folded = secretPaths.fold(
             EvaluationResult(outcome: .plain, matchingView: memo.matchingView(pieceCommand)),
@@ -299,18 +308,20 @@ private let rvConfigSecretRule = RuleID(pack: .coreSecrets, pattern: "home-rv-co
 extension SecretPathDecider {
     /// Whether `ruleID` is the matching view's own first hit and nothing
     /// the matching view hides adds another: no pager assignment, no
-    /// secret-service or scan-switch hit, and the secret-scan view (which
+    /// secret-service, secret-store or scan-switch hit, and the secret-scan view (which
     /// unmasks quoted `grep`/`jq` operands) finds the same first hit.
     fileprivate func hitIsOnlyVisibleOperand(
         _ ruleID: RuleID, command: ShellCommand, matchingView: MatchingView, memo: inout EvaluationMemo
     ) -> Bool {
-        guard firstHit(in: matchingView, memo: &memo)?.ruleID == ruleID else { return false }
+        let plain = Self.readsRVFolderPlainly(command)
+        guard firstHit(in: matchingView, relaxation: plain, memo: &memo)?.ruleID == ruleID else { return false }
         guard pagerAssignmentHit(in: command, memo: &memo) == nil,
               memo.touchesSecretService(command) == false,
+              memo.readsSecretStore(command) == false,
               memo.weakensScan(command) == false
         else { return false }
         let revealed = memo.secretScanView(command)
-        return revealed == matchingView || firstHit(in: revealed, memo: &memo)?.ruleID == ruleID
+        return revealed == matchingView || firstHit(in: revealed, relaxation: plain, memo: &memo)?.ruleID == ruleID
     }
 
     /// A database tool's own query text (`mysql GRANT ALL PRIVILEGES ON
@@ -501,7 +512,7 @@ private func isShellAssignment(_ word: String) -> Bool {
     return word[..<equals].allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
 }
 
-/// A time-exhausted search leaves an allow unproven; a deny or another
+/// A search the pattern budget cut short leaves an allow unproven; a deny or another
 /// indeterminate already stands on its own.
 private func floorExhaustion(_ exhausted: Bool, _ result: EvaluationResult) -> EvaluationResult {
     guard exhausted, result.decision == .allow else { return result }
@@ -514,7 +525,13 @@ private func floorExhaustion(_ exhausted: Bool, _ result: EvaluationResult) -> E
 private func floorSelfProtection(
     _ command: ShellCommand, _ result: EvaluationResult, memo: inout EvaluationMemo
 ) -> EvaluationResult {
-    guard result.decision == .allow, memo.weakensPolicy(command) else { return result }
+    guard result.decision == .allow else { return result }
+    // An `rv` command that weakens rv keeps its floor (`$'env' rv
+    // uninstall` also reads as `pkill rv`); stopping rvd by hand is a deny.
+    guard memo.weakensPolicy(command) else {
+        return RVDStopGuard.deny(command, matchingView: result.matchingView).map { VerdictFloor.hold(result, $0) }
+            ?? result
+    }
     return VerdictFloor.hold(result, EvaluationResult(
         outcome: .indeterminate(.selfProtection),
         matchingView: result.matchingView
@@ -594,18 +611,18 @@ private struct JudgedSegment {
 }
 
 /// What one pack scan carries from view to view: attempts against the
-/// optional attempt cap, the CPU/wall budget, and whether any search ran
+/// optional attempt cap, the pattern work budget, and whether any search ran
 /// out of it. One value instead of four `inout` counters, so the segment
 /// pass and the full-view pass visibly share the same spend.
 private struct PackScanState {
     let attemptCap: Int?
-    var timeBudget: PatternBudget
+    var patternBudget: PatternBudget
     var attempts = 0
     var exhausted = false
 
-    init(attemptCap: Int?, timeBudget: PatternBudget) {
+    init(attemptCap: Int?, patternBudget: PatternBudget) {
         self.attemptCap = attemptCap
-        self.timeBudget = timeBudget
+        self.patternBudget = patternBudget
     }
 
     /// Spends one pattern attempt; false once the cap is passed.
@@ -616,7 +633,7 @@ private struct PackScanState {
     }
 
     mutating func search<E: PatternEngine>(_ engine: E, _ compiled: E.Compiled, in view: String) -> PatternSearch {
-        let found = engine.search(compiled, in: view, budget: &timeBudget)
+        let found = engine.search(compiled, in: view, budget: &patternBudget)
         if case .exhausted = found { exhausted = true }
         return found
     }

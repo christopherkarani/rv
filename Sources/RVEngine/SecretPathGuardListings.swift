@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// Listings the secret-path guard reads as metadata: a `du` of any folder,
 /// a `find` that only lists rv's own config folder, and the command a
@@ -26,7 +27,7 @@ extension SecretPathGuard {
                   segment.contains(">(") == false, segment.contains("`") == false,
                   let range = boundedRange(of: segment, in: blanked),
                   standsOutsideSubstitution(blanked[..<range.lowerBound]) || atTop.begins(segment),
-                  pipesOnlyToTextFilter(blanked[range.upperBound...]),
+                  pipesOnlyToTextFilter(blanked[range.upperBound...], before: blanked[..<range.lowerBound]),
                   writesNoOutput(blanked[range.lowerBound...])
             else { continue }
             let arguments = words.dropFirst().map(\.lexeme)
@@ -37,7 +38,8 @@ extension SecretPathGuard {
                 blanked.replaceSubrange(range, with: String(repeating: " ", count: blanked[range].count))
                 continue
             }
-            guard findOnlyLists(arguments) else { continue }
+            guard findOnlyLists(arguments, cutAtSemicolon: endsBeforeShellCommand(blanked[range.upperBound...]))
+            else { continue }
             var inSegment = String(blanked[range])
             for path in findPaths(arguments) where isRVConfigListing(path) {
                 guard let found = boundedRange(of: path, in: inSegment) else { continue }
@@ -69,7 +71,7 @@ extension SecretPathGuard {
         static let none = TopLevelSegments(view: "", pieces: [])
 
         func begins(_ segment: String) -> Bool {
-            let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = segment.trimmed(.whitespacesAndNewlines)
             guard trimmed.isEmpty == false,
                   pieces.contains(where: { piece in
                       piece == trimmed || (piece.hasPrefix(trimmed)
@@ -118,13 +120,51 @@ extension SecretPathGuard {
     /// Whether a `find` only lists names: no action that runs a command,
     /// deletes, or writes a file (`-exec`, `-delete`, `-fprint`, `-fls`),
     /// and no option that follows links out of the folders it is given
-    /// (`-L`, `-H`, `-follow`).
-    static func findOnlyLists(_ arguments: [String]) -> Bool {
+    /// (`-L`, `-H`, `-follow`). The one command it may run is a listing of
+    /// what it found (`-exec ls -l {} \;`, `-exec stat -f '%N %z' {} +`):
+    /// `ls` or `stat`, plainly named, with nothing else in the clause that
+    /// runs, writes or follows a link.
+    static func findOnlyLists(
+        _ arguments: [String], cutAtSemicolon: Bool = false, running programs: Set<String> = ["ls", "stat"]
+    ) -> Bool {
         let actions: Set<String> = [
             "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls",
             "-L", "-H", "-follow",
         ]
-        return arguments.allSatisfy { actions.contains($0) == false && $0.contains("exec") == false }
+        var rest = arguments[...]
+        while let word = rest.first {
+            rest = rest.dropFirst()
+            guard actions.contains(word) || word.contains("exec") else { continue }
+            guard word == "-exec" || word == "-execdir", let program = rest.first, programs.contains(program)
+            else { return false }
+            let clause = rest.prefix { [";", "\\;", "+"].contains($0) == false }
+            // A piece split at the `;` of `\;` ends in its backslash; the
+            // whole command, read first, still sees what follows it. A view
+            // that drops the backslash splits at a bare `;`: the caller says
+            // so only when nothing after it can be more of find's words.
+            let cut = clause.count == rest.count && (clause.last == "\\" || cutAtSemicolon)
+            guard clause.count < rest.count || cut, clause.dropFirst().allSatisfy({ argument in
+                actions.contains(argument) == false && argument.contains("exec") == false
+                    && argument.contains(where: { "$`<>|;&".contains($0) }) == false
+            })
+            else { return false }
+            rest = rest.dropFirst(cut ? clause.count : clause.count + 1)
+        }
+        return true
+    }
+
+    /// Whether the text after a segment is a `;` and then nothing, or a
+    /// command that cannot be more of a find's expression: no word after
+    /// the `;` that starts with `-`, `(`, `)`, `!`, `,`, a quote or `\`
+    /// (find refuses any other word there, so nothing runs). With the
+    /// backslash of `\;` dropped, `find X -exec ls {} ; -exec cat {} +`
+    /// splits there, and its second piece names no path.
+    static func endsBeforeShellCommand(_ rest: Substring) -> Bool {
+        let trimmed = rest.drop(while: { $0 == " " || $0 == "\t" })
+        guard trimmed.first == ";" else { return false }
+        let next = trimmed.dropFirst().drop(while: { $0 == " " || $0 == "\t" || $0 == ";" })
+        guard let first = next.first else { return true }
+        return "!-(),\\'\"{}+".contains(first) == false
     }
 
     /// The leading path operands of a find (before its first option or
@@ -185,6 +225,25 @@ extension SecretPathGuard {
             }
         }
         return true
+    }
+}
+
+extension SecretPathGuard {
+    /// Words that open a group, loop, `if` or `case` whose close may come
+    /// after a segment (`{ du x; } | xargs cat`), or a function body.
+    private static let groupOpeners: Set<Substring> = [
+        "{", "do", "then", "else", "elif", "if", "while", "until", "for", "select", "case", "function",
+        "coproc", "repeat", "foreach",
+    ]
+
+    /// Whether `before`, the text ahead of a segment, holds no word that
+    /// opens a group: then no `}`, `done`, `fi` or `esac` later on the line
+    /// closes one around the segment (`tail log && echo done >&2`, `tail
+    /// log && for f in a; do echo $f; done`). Read on the text as written,
+    /// quotes and all: a quoted `{` counts, which only keeps a stop.
+    static func opensNoGroup(_ before: Substring) -> Bool {
+        before.split(whereSeparator: { $0.isWhitespace || ";&|()`".contains($0) })
+            .allSatisfy { groupOpeners.contains($0) == false }
     }
 }
 

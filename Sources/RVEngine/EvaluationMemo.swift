@@ -14,7 +14,7 @@ import RVDomain
 ///
 /// A memo belongs to one set of packs: create it at the door and pass it
 /// down `inout`. Entries that hold per-call facts (filesystem or git probes,
-/// resolution I/O, exemptions, the time budget) are never memoized; the
+/// resolution I/O, exemptions, the pattern budget) are never memoized; the
 /// steps that read them run every time, so a memo may also be reused for a
 /// later call with the same packs (the service's `EvaluationMemoCache`).
 public struct EvaluationMemo: Sendable {
@@ -31,6 +31,7 @@ public struct EvaluationMemo: Sendable {
     var scanWeakened: [String: Bool] = [:]
     var policyWeakened: [String: Bool] = [:]
     var secretService: [String: Bool] = [:]
+    var secretStoreRead: [String: Bool] = [:]
     var pagerValues: [String: [String]] = [:]
     var packScans: [PackScanKey: PackScan] = [:]
     var secretSpellings: [SpellingKey: SecretSpellingScan] = [:]
@@ -98,6 +99,10 @@ public struct EvaluationMemo: Sendable {
         remember(\.secretService, command.rawValue) { SecretServiceGuard.touchesSecretService(command) }
     }
 
+    mutating func readsSecretStore(_ command: ShellCommand) -> Bool {
+        remember(\.secretStoreRead, command.rawValue) { SecretStoreReadGuard.readsStore(command) }
+    }
+
     mutating func analysis(
         unwrapped: UnwrapOutcome, gitWorld: GitAnalysisWorld, filesystemWorld: FilesystemAnalysisWorld
     ) -> SemanticAnalysis {
@@ -145,16 +150,17 @@ enum PackScan: Sendable {
     case settled(EvaluationResult)
     case quickRejected(MatchingView)
     /// A pack deny or indeterminate, with its matching view attached, and
-    /// whether the time budget cut an earlier search short (another rule
-    /// might have stopped it first with more time).
+    /// whether the pattern budget cut an earlier search short (another rule
+    /// might have stopped it first with more budget).
     case terminal(EvaluationResult, singleSegment: Bool, exhausted: Bool)
-    /// The full view's allow (hit, safe, plain), and whether the time budget
+    /// The full view's allow (hit, safe, plain), and whether the pattern budget
     /// cut a search short.
     case open(EvaluationResult, exhausted: Bool)
 
-    /// Whether the scan is a function of its key alone: a search the time
-    /// budget cut short, or any indeterminate, depends on this call's clock
-    /// and is never remembered.
+    /// Whether the scan is a function of its key alone: a search the
+    /// pattern budget cut short, or any indeterminate, depends on what this
+    /// call had left (work shared with earlier passes, the wall ceiling) and
+    /// is never remembered.
     var isPure: Bool {
         switch self {
         case .settled(let result):

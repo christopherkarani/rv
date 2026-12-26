@@ -55,4 +55,10 @@ public enum JudgeRule: String, CaseIterable, Sendable {
         guard id.pack == .coreJudge else { return nil }
         self.init(rawValue: id.pattern)
     }
+
+    /// Not a judge verdict, so not a case: the judge could not read a call
+    /// (it failed, was late, busy, loading, circuit-broken or refused), and
+    /// on the host's lean stop list the call ran (Chris, 21 Dec 2026). Its
+    /// log rows carry this as their would-be rule.
+    public static let notReadRuleID = RuleID(pack: .coreJudge, pattern: "not-read")
 }

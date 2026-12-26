@@ -176,7 +176,10 @@ struct LaunchBindings: Sendable {
     let egressPort: Int?
     /// Rides the proxy URL (PAT-2-5); without it the proxy answers 407.
     let egressCredential: EgressProxyCredential
-    /// Nil without placeholders: nothing is relayed into a VM.
+    /// Nil without placeholders or a box's keys: nothing is relayed into a VM.
     let gatewayPort: Int?
     let keychain: [(name: String, value: String)]
+    /// A box's keys desk (``BoxLaunchKeys``): the project's masked keys and
+    /// its user's, staged into the box home and its shell. Nil outside a box.
+    var boxKeys: BoxKeyDesk? = nil
 }

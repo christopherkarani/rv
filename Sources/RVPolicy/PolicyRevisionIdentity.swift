@@ -54,8 +54,8 @@ public enum PolicyRevisionIdentity {
             return "gitClean:\(flag(force)):\(flag(directories))"
         case .filesystemDelete(let recursive, let force):
             return "filesystemDelete:\(flag(recursive)):\(flag(force))"
-        case .filesystemMove:
-            return "filesystemMove"
+        case .filesystemMove: return "filesystemMove"
+        case .command(let words): return "command:\(words.joined(separator: "\u{1}"))"
         }
     }
 

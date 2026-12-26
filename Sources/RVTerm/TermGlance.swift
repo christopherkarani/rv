@@ -1,4 +1,5 @@
 import Foundation
+import enum RVDomain.PathText
 
 /// Glance, as agreed in "rv term direction" (20 Dec): what's happening
 /// now. One sentence, today's counts from the one tally (`TermCounts`), a
@@ -312,7 +313,7 @@ enum TermGlance {
     /// The run's folder, by its last name.
     static func place(_ run: TermRun) -> String {
         let home = TermRunScreen.home(run.facts.project)
-        let name = (home as NSString).lastPathComponent
+        let name = PathText.lastComponent(home)
         return name.isEmpty ? home : name
     }
 }

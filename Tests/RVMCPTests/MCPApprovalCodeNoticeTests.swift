@@ -33,7 +33,8 @@ struct MCPApprovalCodeNoticeTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rv-mcp-code-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = MCPApprovalStore(configDirectory: directory, signing: .file(configDirectory: directory))
-        let configuration = MCPConfiguration(servers: [MCPGatewayCoreTests.github])
+        var configuration = MCPConfiguration(servers: [MCPGatewayCoreTests.github])
+        configuration.askRoute = .person  // the approval path a person answers
         var core = MCPGatewayCore(
             configuration: configuration,
             upstreams: configuration.servers.map { MCPGatewayCore.Upstream(definition: $0, secretValues: []) },

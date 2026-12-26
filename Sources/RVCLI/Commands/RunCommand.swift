@@ -27,11 +27,22 @@ struct Run: ParsableCommand {
 
     func run() throws {
         let request = RunCommandRun.request(secrets: secrets, all: all, captured: command)
+        // No flags: the keys this project lists.
+        if all == false, secrets.isEmpty, request.command.isEmpty == false, let home = CLIProcess.home() {
+            return try RunCommandRun.finish(ProjectRun.live(request.command, home: home))
+        }
         let outcome = SecretRunContext.production(
             environment: ProcessInfo.processInfo.environment,
             directory: FileManager.default.currentDirectoryPath,
             notice: { RunCommandRun.writeStderr($0) }
         ).flatMap { SecretRun.execute(request, context: $0) }
+        try RunCommandRun.finish(outcome)
+    }
+}
+
+enum RunCommandRun {
+    /// The command's own exit code, or one line on why it never started.
+    static func finish(_ outcome: Result<Int32, SecretRunRefusal>) throws {
         switch outcome {
         case .success(let code):
             throw ExitCode(code)
@@ -40,9 +51,7 @@ struct Run: ParsableCommand {
             throw ExitCode(refusal.exitCode)
         }
     }
-}
 
-enum RunCommandRun {
     /// ArgumentParser keeps a leading `--` in a passthrough capture.
     static func request(secrets: [String], all: Bool, captured: [String]) -> SecretRunRequest {
         let command = captured.first == "--" ? Array(captured.dropFirst()) : captured

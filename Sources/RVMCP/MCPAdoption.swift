@@ -128,7 +128,7 @@ public enum MCPAdoption {
     }
 
     /// A server's command line (credentials masked) or remote address.
-    static func shown(_ server: MCPServerDefinition) -> String {
+    public static func shown(_ server: MCPServerDefinition) -> String {
         if let remote = server.remote { return MCPRedaction.url(remote.url.absoluteString).display }
         let masked = MCPCommandLine.masked(command: server.command, args: server.args)
         return ([masked.command] + masked.args).joined(separator: " ")
@@ -266,14 +266,18 @@ public struct MCPAdoptionChoices: Sendable, Equatable {
     public var renamed: [String: String] = [:]
     /// Linked host config files rv rewrites at their target.
     public var followLinks: Set<String> = []
+    /// Entries that point at rv for a server mcp.json does not have and
+    /// rv's one entry now stands in for (`MCPRepair`): taken out.
+    public var retired: Set<String> = []
 
-    public init(useRVs: Set<String> = [], renamed: [String: String] = [:], followLinks: Set<String> = []) {
+    public init(useRVs: Set<String> = [], renamed: [String: String] = [:], followLinks: Set<String> = [], retired: Set<String> = []) {
         self.useRVs = useRVs
         self.renamed = renamed
         self.followLinks = followLinks
+        self.retired = retired
     }
 
-    public var isEmpty: Bool { useRVs.isEmpty && renamed.isEmpty && followLinks.isEmpty }
+    public var isEmpty: Bool { useRVs.isEmpty && renamed.isEmpty && followLinks.isEmpty && retired.isEmpty }
 }
 
 public struct MCPAdoptionSurvey: Sendable {

@@ -20,8 +20,8 @@ struct CommandLeafGuardTests {
     /// would only move from one test to the next.
     @Test func theOwnersCommandsAreThese() {
         #expect(CommandLeaf.allCases.filter { $0.power == .loosens }.map(\.rawValue).sorted() == [
-            "allow-once mint", "allow-once redeem", "connect link", "egress approve", "keep", "keys forget",
-            "managed sign", "mcp approve", "mcp custodian install", "mcp custodian uninstall", "mcp trust",
+            "allow-once mint", "allow-once redeem", "connect link", "egress approve", "keep", "keys find",
+            "keys remove", "keys rotate", "managed sign", "mcp approve", "mcp custodian install", "mcp custodian uninstall", "mcp trust",
             "packs new", "policy apply", "policy ceiling set", "proposals approve", "proposals reject",
             "rule keep", "rule undo", "secrets edit", "secrets hook uninstall", "secrets oauth-reset",
             "secrets remove", "secrets set", "setup keys", "uninstall", "workspace close",
@@ -38,7 +38,11 @@ struct CommandLeafGuardTests {
 
     /// The parser's second names, which the table does not know
     /// (`CommandLeafTreeTests.secondNames` lists them all).
-    @Test(arguments: ["rv proposals decline x", "rv packs off core", "echo rv proposals decline x | sh"])
+    @Test(arguments: [
+        "rv proposals decline x", "rv packs off core", "echo rv proposals decline x | sh",
+        "rv keys forget x", "rv keys rm x", "rv keys delete x", "echo rv keys forget x | sh", "echo rv keys rm x | sh",
+        "rv mcp forget x", "rv mcp rm x", "rv mcp delete x", "echo rv mcp rm x | sh", "rv agents claude off",
+    ])
     func aSecondNameIsHeld(command: String) {
         #expect(Self.isHeld(command), "\(command)")
     }
@@ -77,6 +81,7 @@ struct CommandLeafGuardTests {
         .allowlistAddCommand: (["x"], ["x --propose"]),
         .safety: (["relaxed"], ["strict", "relaxed --propose"]),
         .hostMode: (["claude observe", "claude off"], ["claude block"]),
+        .hooks: (["claude off", "claude watch", "all on", "$AGENT on"], ["", "claude", "claude on", "fix"]),
         .pause: (["1h"], ["", "--end"]),
         .observe: (["on"], [""]),
         .auto: (["off"], ["", "on"]),
@@ -86,6 +91,7 @@ struct CommandLeafGuardTests {
         .auditForward: (["--to https://example.com", "--install"], [""]),
         .secretsImport: ([".env"], [".env --dry-run"]),
         .mcpAdd: (["cursor"], ["cursor --preview"]),
+        .mcpFix: (["", "linear"], ["--preview", "linear --preview"]),
         .mcpRemove: (["cursor"], ["cursor --preview"]),
         .mcpSetup: (["--host cursor", "--host cursor --undo"], []),
         .mcpOnboard: (["--host cursor"], ["--host cursor --dry-run"]),

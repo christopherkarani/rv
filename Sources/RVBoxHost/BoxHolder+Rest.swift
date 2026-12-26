@@ -72,7 +72,7 @@ extension BoxHolder {
         }
         guard rest == .awake, self.machine === machine else { return }
         let now = activity.now
-        if turnsRunning > 0 {
+        if turnsRunning > 0 || startsUnderway > 0 {
             scheduleReading()
             return
         }

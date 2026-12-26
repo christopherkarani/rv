@@ -196,7 +196,7 @@ public enum SafeCommandLane {
     ]
 
     private static func regexSearch(_ pattern: String, in text: String) -> Bool {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
+        guard let regex = CachedRegex.regex(pattern) else { return false }
         return regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 }

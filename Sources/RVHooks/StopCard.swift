@@ -5,7 +5,7 @@ import Foundation
 //
 // Every stop rv sends reads the same on every surface, like other command guards:
 //
-//     ✕ Stopped · throws away changes you haven't committed
+//     ✕ rv stopped this · throws away changes you haven't committed
 //       git reset --hard origin/main
 //
 //       Safer  git stash
@@ -16,7 +16,7 @@ import Foundation
 // one sentence after it: don't retry or reword it, run the safer command,
 // or tell the owner.
 //
-//     ✕ Stopped · throws away changes you haven't committed
+//     ✕ rv stopped this · throws away changes you haven't committed
 //       git reset --hard origin/main
 //       Safer  git stash  (sets them aside; git stash pop brings them back)
 //     Don't retry it or reword it. Run the safer command, or tell Chris
@@ -78,7 +78,7 @@ public struct StopCard: Sendable, Equatable {
     public var again: String?
     public var owner: OwnerName
 
-    /// `✕ Stopped · <harm>`.
+    /// `✕ rv stopped this · <harm>`.
     public var headlineLine: String {
         "\(CommandVocabulary.Glyph.stopped.rawValue) \(verdict) · \(headline)"
     }
@@ -206,7 +206,7 @@ public func stopCard(
     let safer = saferRaw.map(singleLine).flatMap { $0.isEmpty || namesAWayPast($0) ? nil : $0 }
     let saferNote = safer == nil ? nil : (facts.saferCommand != nil ? facts.saferNote : advice?.saferNote.map(singleLine))
     return StopCard(
-        verdict: CommandVocabulary.Glyph.stopped.word,
+        verdict: CommandVocabulary.stopCardVerdict,
         headline: harm ?? stopWhy(deny.reason, command: command),
         headlineIsHarm: harm != nil,
         subject: preview,

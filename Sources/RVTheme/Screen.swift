@@ -1,7 +1,7 @@
 /// One screen a command shows, as data (the one look's architecture,
 /// 2026-12-20). A command builds a `Screen` and hands it to the writer; it
 /// never picks a colour, a mark or a spacing itself. The same value renders
-/// for a terminal (colour, badge, bars) and for a pipe or an agent (the
+/// for a terminal (colour, pill, bars) and for a pipe or an agent (the
 /// same words, nothing else), because `render` takes the `Ink` the run
 /// chose once. JSON is the command's own payload, not a rendering of this.
 ///
@@ -18,8 +18,8 @@ public struct Screen: Equatable, Sendable {
     }
 
     public enum Block: Equatable, Sendable {
-        /// ` rv  word  PILL  note            right`.
-        case header(String, pill: Verdict? = nil, note: String? = nil, right: String? = nil)
+        /// `◆ rv word  PILL  note            right`; `state` colours the ◆ when no pill does.
+        case header(String, pill: Verdict? = nil, state: Verdict? = nil, note: String? = nil, right: String? = nil)
         /// `✓ words  detail [0.4s]`.
         case result(Mark, String, detail: String? = nil, seconds: Double? = nil)
         /// A label column and its values.
@@ -47,11 +47,14 @@ public struct Screen: Equatable, Sendable {
         public var label: String
         public var spans: [Span]
         public var mark: Mark?
+        /// A colour bar in the row's indent, for a row that needs a hand.
+        public var bar: Tone?
 
-        public init(_ label: String, _ spans: [Span], mark: Mark? = nil) {
+        public init(_ label: String, _ spans: [Span], mark: Mark? = nil, bar: Tone? = nil) {
             self.label = label
             self.spans = spans
             self.mark = mark
+            self.bar = bar
         }
 
         public init(_ label: String, _ value: String, tone: Tone = .plain, mark: Mark? = nil) {
@@ -78,8 +81,8 @@ public struct Screen: Equatable, Sendable {
         var lines: [String] = []
         for block in blocks {
             switch block {
-            case .header(let word, let pill, let note, let right):
-                lines.append(ink.header(word, pill: pill, note: note, right: right, width: width))
+            case .header(let word, let pill, let state, let note, let right):
+                lines.append(ink.header(word, pill: pill, state: state, note: note, right: right, width: width))
             case .result(let mark, let words, let detail, let seconds):
                 var line = ink.mark(mark) + " " + words
                 if let detail, detail.isEmpty == false { line += "  " + ink.detail(detail) }
@@ -91,7 +94,8 @@ public struct Screen: Equatable, Sendable {
                     let lead = row.mark.map { ink.mark($0) + " " } ?? ""
                     let label = row.label + String(repeating: " ", count: max(1, column - row.label.count))
                     let value = row.spans.map { ink.paint($0.text, $0.tone) }.joined()
-                    lines.append("  " + lead + label + value)
+                    let line = lead + label + value
+                    lines.append(row.bar.map { ink.bar($0, line) } ?? "  " + line)
                 }
             case .card(let tone, let texts):
                 for (index, text) in texts.enumerated() {

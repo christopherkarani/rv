@@ -22,6 +22,12 @@ public enum StoredHostModes: Sendable, Equatable {
     }
 }
 
+/// Why a timed watch was not stored. Nothing changed in either case.
+public enum TimedWatchWriteError: Error {
+    case file(OwnerConfigWriteError)
+    case unrecorded(ConfigChangeUnrecorded)
+}
+
 /// `guard.hosts` in `~/.config/rv/config.json`:
 /// `{"guard": {"hosts": {"claude": "observe", "cursor": "off"}}}`.
 /// Unknown host keys and unknown values read as no entry.
@@ -125,6 +131,39 @@ public struct HostModeStore: Sendable {
         try MachineConfigJSON.set(nil, for: setting, in: configFile, by: authority)
     }
 
+    /// Stores the owner's timed watch of `host` (`guard.timed_watches.<host>`,
+    /// `rv hooks <agent> watch 30m`): that host observes while `window` is
+    /// open, then its stored mode is back with nothing to restore. Recorded
+    /// as a loosening, on the owner's word.
+    public func saveTimedWatch(
+        for host: HookHost, window: GuardWindow, by authority: borrowing ChangeAuthority
+    ) throws(TimedWatchWriteError) {
+        try writeTimedWatch(window.json, for: host, direction: .loosening, by: authority)
+    }
+
+    /// Ends `host`'s timed watch now: a tightening, needing no owner.
+    public func clearTimedWatch(for host: HookHost) throws(TimedWatchWriteError) {
+        try writeTimedWatch(nil, for: host, direction: .tightening, by: .notAsked)
+    }
+
+    private func writeTimedWatch(
+        _ value: JSONValue?, for host: HookHost, direction: ConfigChangeAudit.Direction,
+        by authority: borrowing ChangeAuthority
+    ) throws(TimedWatchWriteError) {
+        let setting = MachineConfigJSON.Setting(
+            keyPath: ["guard", GuardConfig.timedWatchesKey, host.rawValue], describe: Self.describeTimedWatch,
+            direction: { _, _ in direction })
+        do {
+            try MachineConfigJSON.set(value, for: setting, in: configFile, by: authority)
+        } catch let error as OwnerConfigWriteError {
+            throw .file(error)
+        } catch let error as ConfigChangeUnrecorded {
+            throw .unrecorded(error)
+        } catch {
+            throw .file(.unwritable)
+        }
+    }
+
     /// Stores the owner's pause (`guard.pause`): every host observes while
     /// `window` is open. Recorded as a loosening.
     public func savePause(_ window: GuardWindow, by authority: borrowing ChangeAuthority) throws {
@@ -188,6 +227,34 @@ public struct HostModeStore: Sendable {
             by: authority)
     }
 
+    /// `rv analytics off|on`: `analytics.enabled` in config.json. On also
+    /// removes the flat `analytics.enabled: false` an owner may have
+    /// written by hand, since an off in either form wins. On is recorded as
+    /// a loosening, so it takes the owner's word; off needs none.
+    public func setAnalytics(
+        enabled: Bool, by authority: borrowing ChangeAuthority
+    ) throws(ObserveConfigWriteError) {
+        let describe: @Sendable (JSONValue?) -> String = { value in
+            value?.bool.map { $0 ? "on" : "off" } ?? ConfigChangeAudit.unset
+        }
+        let direction: ConfigChangeAudit.Direction = enabled ? .loosening : .tightening
+        var writes: [(keyPath: [String], value: JSONValue?)] = [(["analytics", "enabled"], .bool(enabled))]
+        if enabled { writes.append((["analytics.enabled"], nil)) }
+        for write in writes {
+            let setting = MachineConfigJSON.Setting(
+                keyPath: write.keyPath, describe: describe, direction: { _, _ in direction })
+            do {
+                try MachineConfigJSON.set(write.value, for: setting, in: configFile, by: authority)
+            } catch OwnerConfigWriteError.unreadable {
+                throw .unreadable
+            } catch let unrecorded as ConfigChangeUnrecorded {
+                throw .unrecorded(unrecorded)
+            } catch {
+                throw .unwritable
+            }
+        }
+    }
+
     private func write(
         _ writes: [(keyPath: [String], value: JSONValue?, direction: ConfigChangeAudit.Direction)],
         by authority: borrowing ChangeAuthority
@@ -220,6 +287,11 @@ public struct HostModeStore: Sendable {
 
     private static let pauseKeyPath = ["guard", "pause"]
 
+    private static func describeTimedWatch(_ value: JSONValue?) -> String {
+        guard let window = GuardWindow(json: value) else { return ConfigChangeAudit.unset }
+        return "watching until \(Self.stamp(window.until))"
+    }
+
     private static func describeTemporaryBlock(_ value: JSONValue?) -> String {
         guard let window = GuardWindow(json: value) else { return ConfigChangeAudit.unset }
         return "block until \(Self.stamp(window.until))"
@@ -234,9 +306,9 @@ public struct HostModeStore: Sendable {
         ISO8601DateFormatter().string(from: date)
     }
 
-    /// Drops every stored watch posture (0.4.0 has one posture): a
-    /// `guard.mode` of observe, nested or flat, and each `guard.hosts`
-    /// entry of observe. `off` entries, `guard.pause` and every other key
+    /// Drops the machine-wide stored watch posture: a `guard.mode` of
+    /// observe, nested or flat. `guard.hosts` entries (an agent the owner
+    /// set to watch with `rv hooks`), `off` entries, `guard.pause` and every other key
     /// are kept. Each removal records `config.changed` as a tightening.
     /// Returns true when something was removed. A file `readGuardConfig`
     /// cannot read is left alone (`OwnerConfigWriteError.unreadable`).
@@ -255,13 +327,9 @@ public struct HostModeStore: Sendable {
             guard let reread = readGuardConfig() else { throw OwnerConfigWriteError.unreadable }
             config = reread
         }
-        for host in HookHost.allCases where config.hosts[host] == .observe {
-            let setting = MachineConfigJSON.Setting(
-                keyPath: ["guard", "hosts", host.rawValue], describe: Self.describe,
-                direction: { _, _ in .tightening })
-            try MachineConfigJSON.set(nil, for: setting, in: configFile, by: .notAsked)
-            removed = true
-        }
+        // Per-agent watch came back as `rv hooks <agent> watch` (Chris,
+        // 2026-12-21): a `guard.hosts.<host>: observe` entry is the owner's
+        // choice now and is kept.
         return removed
     }
 

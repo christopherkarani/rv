@@ -11,7 +11,9 @@ rv records changes to the gate itself in the hash-chained `audit.jsonl`:
   edited file's.
 - `config.changed`: the safety level, `guard.hosts.<host>`, `guard.mode`,
   packs, the allowlist, `secrets.json` definitions, a new value for a key rv
-  already holds (`secrets.value`, by name), `rv egress approve|deny`, and the
+  already holds (`secrets.value`, by name), `rv egress approve|deny`,
+  `analytics.enabled` (`rv analytics on|off`), a project's live key
+  (`keys.live`, by key name and project, from `rv keys <service> live|test`), and the
   policy ceiling (`policy.ceiling`, from `rv policy
   ceiling set`). It carries the prior and new values; for the ceiling these
   are content hashes, plus its rule count and `egress_hosts` bound.
@@ -79,6 +81,8 @@ How each change is classified:
 | A held key's value | never |
 | Egress review | the decision is `deny` |
 | Policy ceiling | the new ceiling keeps every deny and ask rule of the current one (same predicate, no weaker verdict) and does not widen `egress.hosts`. A first ceiling tightens; an unreadable current one loosens. |
+| Analytics (`analytics.enabled`, `rv analytics on` and `off`) | the new value is off. On asks the owner (Touch ID, or the login password checked by rvd) and is refused without the yes |
+| A project's live key (`keys.live`, `rv keys <service> live` and `test`) | the project goes back to the test key. Live asks the owner and is refused without the yes |
 | Organization serial accepted | never |
 
 If the write fails after its event was appended, rv appends a copy with

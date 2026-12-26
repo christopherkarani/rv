@@ -20,10 +20,11 @@ public enum PolicyDocumentTOML {
     static let rootKeys = ["schema_version", "safety.level", "secret.allow_paths"]
     static let ruleKeys = [
         "id", "verdict", "predicate", "force", "branch", "pathspec", "mode", "recursive", "directories",
-        "flag_force", "english", "expires_at",
+        "flag_force", "words", "english", "expires_at",
     ]
     static let predicates = [
         "gitPush", "gitDiscardWorktree", "gitReset", "gitClean", "filesystemDelete", "filesystemMove",
+        "command",
     ]
 
     /// One physical line of the file, numbered from 1.
@@ -175,6 +176,9 @@ public enum PolicyDocumentTOML {
                 }
             case .filesystemMove:
                 lines.append("predicate = \"filesystemMove\"")
+            case .command(let words):
+                lines.append("predicate = \"command\"")
+                lines.append("words = \"\(escapeTOMLString(words.joined(separator: " ")))\"")
             }
             if let english = rule.english {
                 lines.append("english = \"\(escapeTOMLString(english))\"")
@@ -406,6 +410,15 @@ public enum PolicyDocumentTOML {
             predicate = .filesystemDelete(recursive: try flag("recursive"), force: try flag("flag_force"))
         case "filesystemMove":
             predicate = .filesystemMove
+        case "command":
+            guard let words = try nonEmpty("words")?.split(separator: " ").map(String.init) else {
+                throw problem(header, "words", "a command rule has no words", "add words = \"vercel remove\"")
+            }
+            guard verdict == .deny else {
+                throw problem(
+                    verdictEntry.line, "verdict", "a command rule can only stop a command", "use verdict = \"deny\"")
+            }
+            predicate = .command(words: words)
         default:
             throw problem(
                 predicateEntry.line, "predicate", "predicate \(shown(predicateEntry.value)) is not one rv knows",

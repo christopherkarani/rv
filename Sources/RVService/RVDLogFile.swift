@@ -126,7 +126,7 @@ public enum RVDLogFile {
     /// once it reaches `maxBytes`. Refuses symlinks and anything not owned
     /// by this user, so the log cannot be aimed at another file.
     static func open(path: String, maxBytes: Int) throws(RVDLogFileError) -> Int32 {
-        let directory = (path as NSString).deletingLastPathComponent
+        let directory = PathText.deletingLastComponent(path)
         try prepareDirectory(directory)
         var existing = stat()
         // unsafe: lstat, rename get String arguments as C strings that live for the call; `&` passes pointers

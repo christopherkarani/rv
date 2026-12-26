@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVPolicy
 import Testing
 @testable import RVIsolation
 
@@ -127,7 +128,9 @@ import Testing
     #expect(optedIn.credentialDelivery == .legacyOptIn)
     // The resolved denies follow the same flag: compat originals denied
     // by default, lifted only when opted in.
-    if let home = ProcessInfo.processInfo.environment["HOME"], isUsableAbsolutePath(home) {
+    // The home the cage is built for: a test process's scratch home
+    // (``HomeDirectory/processEnvironment()``), never the account's.
+    if let home = HomeDirectory.processEnvironment()["HOME"], isUsableAbsolutePath(home) {
         #expect(closed.productive?.sensitiveDenies.contains("\(home)/.codex/auth.json") == true)
         #expect(optedIn.productive?.sensitiveDenies.contains("\(home)/.codex/auth.json") == false)
     }

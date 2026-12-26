@@ -79,7 +79,7 @@ func numericShellNames(_ text: String) -> Set<String> {
 
 /// `NAME=$(( … ))` as a whole piece: the name and the arithmetic body.
 private func arithmeticStep(_ piece: String) -> (name: String, body: String)? {
-    let trimmed = piece.trimmingCharacters(in: .whitespaces)
+    let trimmed = piece.trimmed(.whitespaces)
     let match: NSTextCheckingResult?
     do {
         match = try EngineRegex.arithmeticStep.firstMatch(in: trimmed)
@@ -262,7 +262,7 @@ private func nameMentions(_ name: String, in chars: [Character]) -> [Int] {
 /// +1 for a piece that opens a loop, `if` or `case`, or a group; -1 for
 /// one that closes it.
 private func loopDepthChange(_ piece: String) -> Int {
-    let trimmed = piece.trimmingCharacters(in: .whitespaces)
+    let trimmed = piece.trimmed(.whitespaces)
     let head = String(trimmed.prefix(while: { $0.isWhitespace == false }))
     if ["for", "while", "until", "if", "case", "select", "{", "("].contains(head) || trimmed.hasPrefix("(") {
         return 1

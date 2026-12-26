@@ -1,5 +1,6 @@
 /// The bold look (Chris approved, 2026-12-20, "the one look, bolder"):
-/// a white ` rv ` badge that opens every screen a person reads, at most one
+/// `◆ rv` opens every screen a person reads (Chris, 2026-12-21, in place of
+/// the white badge), its ◆ in the state's colour; at most one
 /// verdict pill, a colour bar on the one thing that matters, and charts
 /// made of text. Colour off (a pipe, an agent, CI, `NO_COLOR`) each piece
 /// turns into plain words or nothing, so the same screen reads the same.
@@ -29,7 +30,7 @@ public enum Tone: Equatable, Sendable {
 /// rv's terminal marks, one meaning each. `CommandVocabulary.Glyph`
 /// (RVDomain) carries the same characters for the hooks and rv for Mac.
 public enum Mark: String, CaseIterable, Equatable, Sendable {
-    /// rv speaking (a header in a pipe).
+    /// rv speaking: every header opens with it.
     case rv = "◆"
     case done = "✓"
     case stopped = "✕"
@@ -74,9 +75,21 @@ extension Ink {
         colorsEnabled && code.isEmpty == false ? code + text + palette.reset : text
     }
 
-    /// The white ` rv ` badge. Colour off it is just `rv`.
-    public var badge: String {
-        colorsEnabled ? block(" rv ", palette.badge) : "rv"
+    /// The ◆ in the state's colour: red stopped, green on, amber watching
+    /// or observing, bold otherwise. The state's word always sits beside
+    /// it, so the colour alone never carries the meaning.
+    public func brand(_ state: Verdict? = nil) -> String {
+        switch state {
+        case .stopped: bad(Mark.rv.rawValue)
+        case .on: good(Mark.rv.rawValue)
+        case .watching, .observing: warn(Mark.rv.rawValue)
+        case .off, nil: name(Mark.rv.rawValue)
+        }
+    }
+
+    /// `◆ rv why`: the mark, then rv and the command's word in bold.
+    public func title(_ word: String = "", state: Verdict? = nil) -> String {
+        brand(state) + " " + name(CommandWord.program + (word.isEmpty ? "" : " " + word))
     }
 
     /// ` STOPPED ` on its colour. Colour off: `stopped`.
@@ -94,19 +107,22 @@ extension Ink {
 
     /// The header every screen a person reads opens with:
     ///
-    ///      rv   why   STOPPED                  claude · 4m ago
+    ///     ◆ rv why   STOPPED                   claude · 4m ago
     ///
-    /// The badge, the command's word in bold, an optional pill, and grey
-    /// context pushed to the right edge of `width`. Colour off the same
-    /// facts read as one line: `rv why · stopped · claude · 4m ago`.
-    public func header(_ word: String, pill verdict: Verdict? = nil, note: String? = nil, right: String? = nil, width: Int = 80) -> String {
+    /// The ◆ in the state's colour, the command's word in bold, an
+    /// optional pill, grey context after it (`note`) or pushed to the right
+    /// edge of `width` (`right`). `state` colours the ◆ when no pill says
+    /// it. Colour off the same facts read as one line:
+    /// `◆ rv why · stopped · claude · 4m ago`.
+    public func header(
+        _ word: String, pill verdict: Verdict? = nil, state: Verdict? = nil, note: String? = nil,
+        right: String? = nil, width: Int = 80
+    ) -> String {
         guard colorsEnabled else {
-            return ([CommandWord.program + (word.isEmpty ? "" : " " + word)]
-                + [verdict?.rawValue, note, right].compactMap { $0 }.filter { $0.isEmpty == false })
+            return ([title(word)] + [verdict?.rawValue, note, right].compactMap { $0 }.filter { $0.isEmpty == false })
                 .joined(separator: " · ")
         }
-        var left = badge
-        if word.isEmpty == false { left += "  " + name(word) }
+        var left = title(word, state: verdict ?? state)
         if let verdict { left += "  " + pill(verdict) }
         if let note, note.isEmpty == false { left += "  " + detail(note) }
         guard let right, right.isEmpty == false else { return left }
@@ -118,6 +134,14 @@ extension Ink {
     /// off the bar is two spaces, so the text keeps its place.
     public func bar(_ tone: Tone, _ text: String) -> String {
         colorsEnabled ? paint("▌", tone) + " " + text : "  " + text
+    }
+
+    /// The row a person is on: a faint ground across `width`, kept under
+    /// the row's own colours. Colour off: `❯` in the margin.
+    public func picked(_ text: String, width: Int) -> String {
+        guard colorsEnabled, palette.picked.isEmpty == false else { return text.hasPrefix(" ") ? "❯" + text.dropFirst() : text }
+        let gap = String(repeating: " ", count: max(0, width - Ink.visibleWidth(text)))
+        return palette.picked + text.replacing(palette.reset, with: palette.reset + palette.picked) + gap + palette.reset
     }
 
     /// Plain text in lines of at most `width` characters, broken at spaces

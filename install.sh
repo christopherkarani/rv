@@ -81,10 +81,9 @@ ink_set() {
     eval "$1_amber=\$(printf '\\033[1;33m')"
     eval "$1_red=\$(printf '\\033[1;31m')"
     eval "$1_bold=\$(printf '\\033[1m')"
-    eval "$1_badge=\$(printf '\\033[1;7m')"
     eval "$1_reset=\$(printf '\\033[0m')"
   else
-    eval "$1_grey= $1_blue= $1_green= $1_amber= $1_red= $1_bold= $1_badge= $1_reset="
+    eval "$1_grey= $1_blue= $1_green= $1_amber= $1_red= $1_bold= $1_reset="
   fi
 }
 
@@ -118,7 +117,7 @@ if [ "$colour_ok" = 1 ] && [ -t 2 ]; then
 fi
 ink_set o "$out_colour"
 ink_set e "$err_colour"
-o_grey=${o_grey-} o_blue=${o_blue-} o_green=${o_green-} o_amber=${o_amber-} o_red=${o_red-} o_bold=${o_bold-} o_badge=${o_badge-} o_reset=${o_reset-}
+o_grey=${o_grey-} o_blue=${o_blue-} o_green=${o_green-} o_amber=${o_amber-} o_red=${o_red-} o_bold=${o_bold-} o_reset=${o_reset-}
 e_grey=${e_grey-} e_blue=${e_blue-} e_green=${e_green-} e_amber=${e_amber-} e_red=${e_red-} e_bold=${e_bold-} e_reset=${e_reset-}
 
 # A pause from InkSteps (seconds), only with motion.
@@ -207,6 +206,10 @@ step_text=""
 # Lines held while a spinner owns the terminal, printed after its last line.
 held_out=""
 held_err=""
+# What the bold look painted below its header: rows and finished steps.
+# rv folds them into its verdict (RV_INSTALL_PAINTED).
+rows_painted=0
+steps_painted=0
 
 step_begin() {
   step_text="$1"
@@ -274,6 +277,7 @@ step_hold() {
 
 flush_held() {
   if [ -n "$held_out" ]; then
+    rows_painted=$((rows_painted + $(printf '%s' "$held_out" | wc -l)))
     printf '%s' "$held_out"
     held_out=""
     pause 0.11
@@ -303,6 +307,8 @@ step_done() {
     printf '\r\033[2K'
   fi
   printf '%s%s✓%s %s%s\n' "$lead" "$o_green" "$o_reset" "$done_words" "$done_tail"
+  rows_painted=$((rows_painted + 1))
+  steps_painted=$((steps_painted + 1))
   step_open=0
   flush_held
   pause 0.14
@@ -397,7 +403,95 @@ os="$(uname -s)"
 arch="$(uname -m)"
 ver=""
 
+# --- analytics -----------------------------------------------------------------
+# Where installs fail, before rv is on the machine: `install_started` once
+# the script runs, `install_failed` with the step it stopped at and its exit
+# code. Names and codes only, never a path, host or anything typed. The
+# random id goes to rv setup (RV_ANALYTICS_ID), so PostHog joins these to
+# the `install` event setup sends; an upgrade keeps the id rv already has.
+# Off with DO_NOT_TRACK=1, RV_ANALYTICS=0, CI, "analytics": {"enabled":
+# false} in ~/.config/rv/config.json, or no key (open trees: the release
+# workflow writes it into the line below, Scripts/bundle-posthog-key.sh).
+posthog_key=""
+posthog_url="${RV_POSTHOG_HOST:-https://us.i.posthog.com}/batch/"
+ana_on=0
+ana_id=""
+ana_step="start"
+ana_sent_fail=0
+
+ana_word() {
+  printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9._-' '_' | cut -c1-64
+}
+
+ana_init() {
+  [ -n "$posthog_key" ] || return 0
+  [ -z "${DO_NOT_TRACK:-}" ] || [ "${DO_NOT_TRACK:-}" = "0" ] || return 0
+  case "$(ana_word "${RV_ANALYTICS:-}")" in 0|false|off|no) return 0 ;; esac
+  [ -z "${CI:-}" ] || [ "${CI:-}" = "0" ] || [ "${CI:-}" = "false" ] || return 0
+  command -v curl >/dev/null 2>&1 || return 0
+  ana_config="${HOME:-/nonexistent}/.config/rv/config.json"
+  if [ -f "$ana_config" ] && tr -d ' \t\r\n' < "$ana_config" 2>/dev/null \
+    | grep -q -e '"analytics":{"enabled":false' -e '"analytics.enabled":false'; then
+    return 0
+  fi
+  ana_id_file="${HOME:-/nonexistent}/.config/rv/analytics-id"
+  if [ -f "$ana_id_file" ]; then
+    ana_id="$(ana_word "$(head -c 64 "$ana_id_file" 2>/dev/null)")"
+  fi
+  if [ -z "$ana_id" ]; then
+    if [ -r /proc/sys/kernel/random/uuid ]; then
+      ana_id="$(cat /proc/sys/kernel/random/uuid)"
+    elif command -v uuidgen >/dev/null 2>&1; then
+      ana_id="$(uuidgen)"
+    fi
+    ana_id="$(ana_word "$ana_id")"
+  fi
+  [ -n "$ana_id" ] || return 0
+  ana_on=1
+  export RV_ANALYTICS_ID="$ana_id"
+}
+
+# ana_send EVENT WAIT [KEY VALUE]...: one event; WAIT=1 waits up to 3 s.
+ana_send() {
+  [ "$ana_on" = 1 ] || return 0
+  ana_event="$1"
+  ana_wait="$2"
+  shift 2
+  ana_props="\"distinct_id\":\"$ana_id\",\"os\":\"$(ana_word "$os")\",\"arch\":\"$(ana_word "$arch")\""
+  ana_props="$ana_props,\"os_version\":\"$(ana_word "${ver:-$(uname -r)}")\",\"\$process_person_profile\":false,\"\$geoip_disable\":true"
+  ana_props="$ana_props,\"rv_version\":\"$(ana_word "${new_version:-unknown}")\",\"install_kind\":\"$(ana_word "${install_kind:-fresh}")\""
+  while [ $# -ge 2 ]; do
+    ana_props="$ana_props,\"$(ana_word "$1")\":\"$(ana_word "$2")\""
+    shift 2
+  done
+  ana_body="{\"api_key\":\"$posthog_key\",\"batch\":[{\"event\":\"$ana_event\",\"properties\":{$ana_props}}]}"
+  if [ "$ana_wait" = 1 ]; then
+    curl -fsS -m 3 -o /dev/null -H 'Content-Type: application/json' --data "$ana_body" "$posthog_url" \
+      >/dev/null 2>&1 || :
+  else
+    (curl -fsS -m 5 -o /dev/null -H 'Content-Type: application/json' --data "$ana_body" "$posthog_url" \
+      >/dev/null 2>&1 || :) &
+  fi
+}
+
+# Called on every exit with its status: a failed run says where it stopped.
+ana_exit() {
+  [ "$1" != 0 ] || return 0
+  [ "$ana_sent_fail" = 0 ] || return 0
+  ana_sent_fail=1
+  if [ "$1" = 130 ] || [ "$1" = 143 ]; then
+    ana_send install_failed 1 step "$ana_step" exit_code "$1" result cancelled
+  else
+    ana_send install_failed 1 step "$ana_step" exit_code "$1" result failed
+  fi
+}
+
+ana_init
+trap 'ana_exit $?' EXIT
+ana_send install_started 0
+
 refuse_machine() {
+  ana_step="unsupported_machine"
   case "$os" in
     Darwin)
       if [ "$arch" = "arm64" ]; then chip="Apple Silicon"; else chip="Intel"; fi
@@ -555,6 +649,7 @@ stop_tree() {
 }
 
 on_exit() {
+  ana_status=$?
   spin_stop || :
   [ -z "$cpid" ] || stop_tree "$cpid" || :
   if [ -n "${box_pid:-}" ]; then
@@ -577,6 +672,7 @@ on_exit() {
       hint "" "run the install line again"
     fi
   fi
+  ana_exit "$ana_status" || :
 }
 trap on_exit EXIT
 trap 'exit 130' INT
@@ -1626,21 +1722,32 @@ header_width() {
   fi
 }
 
-# The bold header (fresh install): ` rv   install  0.4.0` and the machine
-# pushed to the right, the look rv's own screens open with (Ink.header).
-# rv rewrites this line with its ON pill once the guard is proven.
+# The bold header: `◆ rv install  0.4.0` (an upgrade: `◆ rv upgrade
+# 0.3.0 → 0.4.0`) and the machine pushed to the right, the look rv's own
+# screens open with (Ink.header). The ◆ is plain bold: nothing is proven
+# yet. rv rewrites this line once the guard is, with a green ◆ and its ON
+# pill, every column where it was.
 print_bold_header() {
-  if [ -n "$o_badge" ]; then
-    head_left="$o_badge rv $o_reset  ${o_bold}install$o_reset${new_version:+  $o_grey$new_version$o_reset}"
-    head_seen=13
-    [ -z "$new_version" ] || head_seen=$((head_seen + 2 + ${#new_version}))
+  head_word=install
+  head_note="$new_version"
+  if [ "$install_kind" = "upgrade" ]; then
+    head_word=upgrade
+    head_note="$old_version → $new_version"
+  fi
+  if [ -n "$o_bold" ]; then
+    head_left="${o_bold}◆$o_reset ${o_bold}rv $head_word$o_reset${head_note:+  $o_grey$head_note$o_reset}"
+    # `◆ rv ` is five columns, ◆ counted as one whatever the locale.
+    head_seen=$((5 + ${#head_word}))
+    # Counted with "→" as one character, whatever the shell's locale.
+    head_note_plain="$(printf '%s' "$head_note" | sed 's/→/>/g')"
+    [ -z "$head_note" ] || head_seen=$((head_seen + 2 + ${#head_note_plain}))
     # Counted with "·" as one character, whatever the shell's locale.
     head_plain="$(printf '%s' "$platform" | sed 's/·/./g')"
     head_gap=$(($(header_width) - head_seen - ${#head_plain}))
     [ "$head_gap" -ge 2 ] || head_gap=2
     printf '%s%*s%s%s%s\n' "$head_left" "$head_gap" "" "$o_grey" "$platform" "$o_reset"
   else
-    printf 'rv install%s · %s\n' "${new_version:+ · $new_version}" "$platform"
+    printf '◆ rv %s%s · %s\n' "$head_word" "${head_note:+ · $head_note}" "$platform"
   fi
   pause 0.11
   say ""
@@ -2093,8 +2200,26 @@ rehearse_upgrade() {
   [ "$install_kind" = "upgrade" ] && [ "$os" = "Darwin" ] || return 0
   [ "${RV_INSTALL_REHEARSE:-1}" != "0" ] || return 0
   rehearse_status=0
-  RV_INSTALL_FROM_VERSION="$old_version" RV_INSTALL_LEAD="$lead" \
+  # rv says how many rows it painted and how many answers changed, so the
+  # bold look can fold them into the verdict: "ROWS CHANGED".
+  rehearse_said="$(mktemp "${TMPDIR:-/tmp}/rv-rehearse.XXXXXX" 2>/dev/null)" || rehearse_said=""
+  RV_INSTALL_FROM_VERSION="$old_version" RV_INSTALL_LEAD="$lead" RV_INSTALL_ROWS_FILE="$rehearse_said" \
     "$src/rv" upgrade --rehearse || rehearse_status=$?
+  rehearse_rows=""
+  if [ -n "$rehearse_said" ]; then
+    read -r rehearse_rows rehearse_changed < "$rehearse_said" 2>/dev/null || :
+    rm -f "$rehearse_said"
+  fi
+  case "$rehearse_rows" in
+    ''|*[!0-9]*) dirty=1 ;;
+    *)
+      rows_painted=$((rows_painted + rehearse_rows))
+      steps_painted=$((steps_painted + 1))
+      ;;
+  esac
+  case "$rehearse_changed" in
+    ''|*[!0-9]*) rehearse_changed=0 ;;
+  esac
   case "$rehearse_status" in
     0) ;;
     70) exit 70 ;;
@@ -2104,6 +2229,17 @@ rehearse_upgrade() {
 
 # Step 4.
 install_step() {
+  if [ "$bold" = 1 ] && [ "$install_kind" = "upgrade" ]; then
+    # The guard's step ended before the rehearsal; this one is the swap.
+    step_begin "Switching"
+    keep_aside || {
+      rm -rf "$aside" || :
+      refuse "Couldn't keep $old_version aside. Nothing was installed." "copying into $(tilde "$aside") failed"
+    }
+    install_binaries
+    step_done "Switched" "kept $old_version to go back to"
+    return 0
+  fi
   if [ "$bold" = 1 ]; then
     # One step from download to placed (bold pass B13): a local stage
     # starts it here, a download already did.
@@ -2542,6 +2678,7 @@ path_by_hand() {
 }
 
 add_to_path() {
+  ana_step="path"
   [ "${RV_INSTALL_NO_PATH:-}" != "1" ] || return 0
   case ":${PATH:-}:" in
     *":$bin:"*|*":$bin/:"*) return 0 ;;
@@ -2606,6 +2743,7 @@ put_back_previous() {
 # ended). It prints everything from "Starting rvd" on; nothing follows a
 # setup that worked. Exit 75 means rvd did not answer within 10 s.
 finish_install() {
+  ana_step="setup"
   # Everything is copied out of the download directory by now.
   # Best effort: with everything installed, a failed rm must not stop setup.
   cleanup || :
@@ -2618,8 +2756,19 @@ finish_install() {
   setup_status=0
   case "$install_kind" in
     upgrade)
-      RV_FROM_INSTALL=upgrade RV_INSTALL_FROM_VERSION="$old_version" RV_INSTALL_STARTED_AT="$install_started_at" \
-        "$bin/rv" "$@" || setup_status=$?
+      if [ "$bold" = 1 ]; then
+        # Header, blank line, then every row install.sh and the rehearsal
+        # painted: rv folds them into its verdict ("ROWS,ROWS,STEPS").
+        painted="$((rows_painted + 2)),$rows_painted,$steps_painted"
+        [ "$dirty" = 0 ] || painted="0,0"
+        RV_FROM_INSTALL=upgrade RV_INSTALL_FROM_VERSION="$old_version" RV_INSTALL_STARTED_AT="$install_started_at" \
+          RV_INSTALL_PAINTED="$painted" RV_INSTALL_NEW_VERSION="$new_version" RV_INSTALL_PLATFORM="$platform" \
+          RV_INSTALL_PATH_ADDED="$path_added" RV_INSTALL_CHANGED="${rehearse_changed:-0}" \
+          "$bin/rv" "$@" || setup_status=$?
+      else
+        RV_FROM_INSTALL=upgrade RV_INSTALL_FROM_VERSION="$old_version" RV_INSTALL_STARTED_AT="$install_started_at" \
+          "$bin/rv" "$@" || setup_status=$?
+      fi
       ;;
     repair)
       RV_FROM_INSTALL=repair RV_INSTALL_STARTED_AT="$install_started_at" "$bin/rv" "$@" || setup_status=$?
@@ -2666,9 +2815,19 @@ if [ -n "${RV_INSTALL_BIN:-}" ]; then
   }
   new_version="$(version_of "$src/rv")"
 else
+  ana_step="linux_runtime"
   check_linux_runtime
+  ana_step="find_release"
   tmp_fetch="$(mktemp -d "${TMPDIR:-/tmp}/rv-install.XXXXXX")"
+  # The first line shows at once: finding the release is a round trip,
+  # and nothing may sit lifeless before the header. Its spinner is wiped
+  # once the header can say what this run is.
+  [ "$motion" = 0 ] || step_begin "Finding the newest rv"
   resolve_release_tag
+  if [ "$step_open" = 1 ]; then
+    spin_stop
+    step_open=0
+  fi
   new_version="${release_tag#v}"
 fi
 
@@ -2685,11 +2844,12 @@ if [ -n "$old_version" ] && [ -n "$new_version" ]; then
   fi
 fi
 
-# Fresh installs get the bold look (RV_INSTALL_PLAIN=1 keeps the old one).
-if [ "$install_kind" = "fresh" ] && [ "${RV_INSTALL_PLAIN:-}" != "1" ]; then
+# Fresh installs and upgrades get the bold look (RV_INSTALL_PLAIN=1 keeps
+# the old one). Only a fresh install fetches the box parts after the verdict.
+if [ "$install_kind" != "repair" ] && [ "${RV_INSTALL_PLAIN:-}" != "1" ]; then
   bold=1
   lead="  "
-  [ "$os" != "Darwin" ] || box_later=1
+  [ "$os" != "Darwin" ] || [ "$install_kind" != "fresh" ] || box_later=1
 fi
 guard_bytes=0
 guard_words="local build"
@@ -2707,9 +2867,12 @@ if [ "$install_kind" = "repair" ]; then
 fi
 if [ "$install_kind" != "repair" ]; then
   if [ -z "${RV_INSTALL_BIN:-}" ]; then
+    ana_step="download"
     download_release
+    ana_step="verify"
     check_release
   else
+    ana_step="local_stage"
     [ "$bold" = 0 ] || step_begin "Getting the guard"
     check_stage
     for guard_part in "$src"/*; do
@@ -2721,10 +2884,16 @@ if [ "$install_kind" != "repair" ]; then
       [ ! -f "$guard_part" ] || guard_bytes=$((guard_bytes + $(bytes_of "$guard_part")))
     done
   fi
+  if [ "$bold" = 1 ] && [ "$install_kind" = "upgrade" ]; then
+    # The guard is here and checked: its step ends before the rehearsal.
+    step_done "Got the guard" "$(megabytes "$guard_bytes") MB · $guard_words"
+  fi
+  ana_step="rehearse"
   rehearse_upgrade
   if [ "$install_kind" = "upgrade" ] && [ "$os" = "Darwin" ]; then
     stop_idle_box_helpers
   fi
+  ana_step="stage"
   install_step
   box_parts_start
 fi

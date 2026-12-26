@@ -15,9 +15,12 @@ struct EngineRegex: Sendable {
     let pattern: String
     private let compiled: Result<ICUCompiledPattern, PatternCompileError>
 
+    /// Patterns built from a command's words are compiled once too
+    /// (`ICUPatternEngine.cachedCompile`): one command makes hundreds of
+    /// these calls with the same patterns.
     init(_ pattern: String) {
         self.pattern = pattern
-        compiled = Result { () throws(PatternCompileError) in try ICUPatternEngine().compile(pattern) }
+        compiled = Result { () throws(PatternCompileError) in try ICUPatternEngine.cachedCompile(pattern) }
     }
 
     /// The compiled regex, or why it did not compile.
@@ -36,8 +39,13 @@ struct EngineRegex: Sendable {
     }
 
     /// The range of the first match in `text`, or nil when there is none.
+    /// Not `Range(_:in:)`: that is nil for a match that ends inside a
+    /// character ("\r" of "\r\n", a letter before its accent), and a lost
+    /// match here is a lost stop.
     func firstRange(in text: String) throws(PatternCompileError) -> Range<String.Index>? {
-        try firstMatch(in: text).flatMap { Range($0.range, in: text) }
+        guard let found = try firstMatch(in: text)?.range else { return nil }
+        let start = text.utf16.index(text.startIndex, offsetBy: found.location)
+        return start..<text.utf16.index(start, offsetBy: found.length)
     }
 
     /// Whether `text` has a match; `whenBroken` when the pattern does not
@@ -110,15 +118,15 @@ extension EngineRegex {
             ("shellFunctionHead", shellFunctionHead),
             ("shellName", shellName),
             ("shiftWord", shiftWord),
-            ("spokenListComma", spokenListComma),
-            ("spokenMark", spokenMark),
             ("wideParameter", wideParameter),
             ("nodeCopies", CallPattern.nodeCopies.regex),
             ("nodeOpen", CallPattern.nodeOpen.regex),
             ("nodeWriters", CallPattern.nodeWriters.regex),
+            ("secretPaths", ProgramSecretRead.secretPaths),
+            ("rvConfigFolder", ProgramSecretRead.rvConfigFolder),
             ("pythonFunctions", CallPattern.pythonFunctions.regex),
             ("pythonMethods", CallPattern.pythonMethods.regex),
             ("rubyOpen", CallPattern.rubyOpen.regex),
-        ] + HardStopScan.catalog
+        ]
     }
 }

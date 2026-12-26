@@ -296,7 +296,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             return .failure(.apply(.cancelled))
         }
         let boundary: WorkspaceInodeBoundary
-        switch establishWorkspaceInodeBoundary(at: resolved) {
+        switch WorkspaceBoundaryFaults.recordingOpen({ establishWorkspaceInodeBoundary(at: resolved) }) {
         case .failure(let error):
             releaseAdmission(owner: nil)
             return .failure(.apply(error))
@@ -1628,14 +1628,14 @@ final class WorkspaceSessionSupervisor: Sendable {
                 keychain += leased.environment
             }
         }
-        // Plan 5.3: the cage and the box VM run on the masked box copy, so
-        // its masked keys are swapped back at the gateway (never over a
-        // variable already set). The VM's own copy keeps the placeholders
-        // of an earlier session; they are stable per project, so they match.
+        // A box's keys: the project's own, masked in its copy, and its
+        // user's (``BoxLaunchKeys``).
+        var boxKeys: BoxLaunchKeys?
         if keychainReader.allowsSecrets, let secretBroker {
-            let masked = secretBroker.leaseMasked(boxCopyMask.withLock { $0 }, taken: Set(keychain.map { $0.name }))
-            lease = lease.merging(masked)
-            keychain += masked.environment
+            boxKeys = secretBroker.boxKeys(
+                request, project: original.rawValue, held: lease, set: keychain, masked: boxCopyMask.withLock { $0 }, port: warm?.gateway)
+            lease = lease.merging(boxKeys?.lease ?? .empty)
+            keychain += boxKeys?.lease.environment ?? []
         }
         // Per-runtime egress, minted before the commit lock: the port must
         // be known to freeze into the child's environment, and a socket bind
@@ -1726,8 +1726,8 @@ final class WorkspaceSessionSupervisor: Sendable {
             let bindings = LaunchBindings(
                 egressPort: runtimeEgress.port,
                 egressCredential: runtimeEgress.credential,
-                gatewayPort: lease.placeholders.isEmpty ? nil : secretBroker?.gatewayPort,
-                keychain: keychain
+                gatewayPort: lease.placeholders.isEmpty ? boxKeys?.port : secretBroker?.gatewayPort,
+                keychain: keychain, boxKeys: boxKeys?.desk
             )
             switch spawnSeatbeltProcess(
                 spec, bindings: bindings, boundary: boundary, started: session, admission: context.admission
@@ -1749,6 +1749,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         }
         switch result {
         case .failure(let error):
+            boxKeys?.desk?.close()
             secretBroker?.revoke(lease)
             // Commit failed: the proxy never attached to a child, so stop it
             // here. Attached children retire through retireUnrecorded, which
@@ -1770,7 +1771,7 @@ final class WorkspaceSessionSupervisor: Sendable {
                     return .failure(.apply(.sessionRecordFailed))
                 }
             }
-            switch recordProcessGroup(child, lease: lease, request: request) {
+            switch recordProcessGroup(child, lease: lease, boxKeys: boxKeys, request: request) {
             case .failure(let error):
                 retireUnrecorded(child)
                 return .failure(error)
@@ -1832,7 +1833,7 @@ final class WorkspaceSessionSupervisor: Sendable {
 
     private func recordProcessGroup(
         _ child: WorkspaceChild,
-        lease: SecretLease,
+        lease: SecretLease, boxKeys: BoxLaunchKeys?,
         request: IsolatedLaunchRequest
     ) -> Result<Void, WorkspaceSessionError> {
         // Request-scoped: a global flag here would fail parallel sibling
@@ -1844,16 +1845,14 @@ final class WorkspaceSessionSupervisor: Sendable {
             return .failure(.apply(.lifetimeBoundaryFailed))
         }
         child.provenGroup = fact
-        // Before resume: only this runtime (or the box holder it joins) spends the lease.
-        secretBroker?.bind(lease, processGroup: fact, joining: request)
-        // `approve` rules ask through this runtime's admission channel.
-        if let approver = child.live.admission.secretRequestApprover() {
-            secretBroker?.bind(lease, approver: approver)
-            // Upload asks (4.5) go to the same surface.
-            child.egressProxy.bindUploadApprover(approver)
-        }
-        // Box edge rules (GitHub, publish, AWS) read what leaves on rv's keys.
-        secretBroker?.guardEdge(lease, projectRoot: original.rawValue)
+        // Before resume: only this runtime (or the box holder it joins)
+        // spends the lease; `approve` rules and upload asks (4.5) go through
+        // its admission channel.
+        let approver = child.live.admission.secretRequestApprover()
+        if let approver { child.egressProxy.bindUploadApprover(approver) }
+        secretBroker?.start(
+            lease, desk: boxKeys, project: original.rawValue, runtime: child.live.session.id.rawValue.uuidString,
+            processGroup: fact, joining: request, approver: approver)
         let recorded = lifecycleLog.append(
             WorkspaceLifecycleRecord(
                 kind: .runtimeStarted,
@@ -2158,14 +2157,15 @@ final class WorkspaceSessionSupervisor: Sendable {
                 terminal: terminal,
                 rows: terminal ? window?.rows : nil, columns: terminal ? window?.columns : nil,
                 inputOwner: child.live.pty?.hasInputOwner ?? false,
-                backend: child.live.session.backend, established: child.live.isEstablished,
-                subscribed: child.live.pty?.hasSubscribers ?? false
+                backend: child.live.session.backend, subscribed: child.live.pty?.hasSubscribers ?? false,
+                established: child.live.isEstablished, left: child.live.pty?.wasLeft ?? false,
+                unattended: child.live.pty?.neverAttached ?? false
             )
         }
         .sorted { $0.id.uuidString < $1.id.uuidString }
     }
     /// SIGHUP to a left runtime's leader, as a closed window would (WorkspaceHostSelfEnd).
-    func hangUp(_ runtime: UUID) { if let pid = state.withLock({ $0.children[RuntimeSessionID(rawValue: runtime)]?.live.pid }) { kill(pid, SIGHUP) } }
+    func hangUp(_ runtime: UUID, signal: Int32 = SIGHUP) { if let pid = state.withLock({ $0.children[RuntimeSessionID(rawValue: runtime)]?.live.pid }) { kill(pid, signal) } }
     func subscribeTerminal(
         runtime: UUID,
         client: UUID,

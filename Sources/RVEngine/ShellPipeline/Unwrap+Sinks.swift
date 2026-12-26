@@ -5,7 +5,7 @@ import RVDomain
 // recursion, budget, and `peel` dispatch.
 
 func peelExecutingSink(_ text: String, workingDirectory: WorkingDirectory?) -> Peel? {
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = text.trimmed(.whitespacesAndNewlines)
     if trimmed.isEmpty { return nil }
 
     let heredoc = locateHeredoc(trimmed)
@@ -309,7 +309,7 @@ private func peelProducerProgram(_ producer: String) -> String? {
 }
 
 private func programFromSource(_ source: String) -> String? {
-    peelEchoPrintf(source.trimmingCharacters(in: .whitespacesAndNewlines))
+    peelEchoPrintf(source.trimmed(.whitespacesAndNewlines))
 }
 
 private func peelEchoPrintf(_ text: String) -> String? {
@@ -549,7 +549,7 @@ private func extractProcessSub(_ text: String) -> String? {
         if character == ")" {
             depth -= 1
             if depth == 0, let start {
-                return String(text[start..<index]).trimmingCharacters(in: .whitespacesAndNewlines)
+                return String(text[start..<index]).trimmed(.whitespacesAndNewlines)
             }
             index = next
             continue

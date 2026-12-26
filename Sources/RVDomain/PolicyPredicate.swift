@@ -20,6 +20,15 @@ public enum PolicyPredicate: Sendable, Equatable, Codable {
     case filesystemDelete(recursive: Bool?, force: Bool?)
     /// Matches `FilesystemAction.move`.
     case filesystemMove
+    /// Matches any command by its words: the program, then its subcommands
+    /// in order (`vercel remove`), and any flag named. Only ever stops: a
+    /// rule of this kind is never an allow (`isRestrictOnly`).
+    case command(words: [String])
+
+    /// Whether a rule of this kind may only deny or ask.
+    public var isRestrictOnly: Bool {
+        if case .command = self { true } else { false }
+    }
 
     private enum CodingKeys: String, CodingKey {
         case gitPush
@@ -28,6 +37,11 @@ public enum PolicyPredicate: Sendable, Equatable, Codable {
         case gitClean
         case filesystemDelete
         case filesystemMove
+        case command
+    }
+
+    private enum CommandKeys: String, CodingKey {
+        case words
     }
 
     private enum GitPushKeys: String, CodingKey {
@@ -100,6 +114,11 @@ public enum PolicyPredicate: Sendable, Equatable, Codable {
             self = .filesystemMove
             return
         }
+        if container.contains(.command) {
+            let nested = try container.nestedContainer(keyedBy: CommandKeys.self, forKey: .command)
+            self = .command(words: try nested.decode([String].self, forKey: .words))
+            return
+        }
         throw DecodingError.dataCorrupted(
             .init(codingPath: decoder.codingPath, debugDescription: "unknown PolicyPredicate")
         )
@@ -133,6 +152,9 @@ public enum PolicyPredicate: Sendable, Equatable, Codable {
             try nested.encodeIfPresent(force, forKey: .force)
         case .filesystemMove:
             try container.encode(EmptyObject(), forKey: .filesystemMove)
+        case .command(let words):
+            var nested = container.nestedContainer(keyedBy: CommandKeys.self, forKey: .command)
+            try nested.encode(words, forKey: .words)
         }
     }
 }

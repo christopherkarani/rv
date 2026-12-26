@@ -379,7 +379,7 @@ let serviceLibraryAndDaemon: [Target] = [
     ),
     .executableTarget(
         name: "rvd",
-        dependencies: ["RVService"]
+        dependencies: ["RVMCP", "RVService"]
     ),
     .executableTarget(
         name: "rv-workspace-host",

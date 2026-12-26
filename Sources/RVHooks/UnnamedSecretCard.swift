@@ -4,7 +4,7 @@ import RVDomain
 /// it needs is nearly always the rest, so the card says how to leave that
 /// file out.
 ///
-///     ✕ Stopped · prints the secrets in .env
+///     ✕ rv stopped this · prints the secrets in .env
 ///       grep -rn KEY .
 ///       Safer  grep --exclude='.env*' -rn KEY .  (the same, without .env)
 extension StopFacts {

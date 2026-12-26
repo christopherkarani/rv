@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// True when a short sudo option (or cluster ending in one) takes the next
 /// word as its value. The letters are a superset of what any one sudo build
@@ -109,7 +110,7 @@ func stripCommandWrapper(_ text: String) -> String? {
 }
 
 func stripLeadingBackslash(_ text: String) -> String? {
-    let trimmed = text.trimmingCharacters(in: .whitespaces)
+    let trimmed = text.trimmed(.whitespaces)
     guard trimmed.hasPrefix("\\") else { return nil }
     let rest = String(trimmed.dropFirst())
     let (word, _) = firstWord(rest)

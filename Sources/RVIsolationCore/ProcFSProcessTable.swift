@@ -19,7 +19,7 @@ package enum ProcFSReader {
     /// `/proc/net/tcp` on a busy host is a few MB; past this the read fails.
     static let maximumFileBytes = 64 << 20
 
-    static func file(_ path: String) -> ProcFSRead<[UInt8]> {
+    package static func file(_ path: String) -> ProcFSRead<[UInt8]> {
         let fd = open(path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { return failure(errno) }
         defer { close(fd) }

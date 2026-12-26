@@ -62,6 +62,12 @@ public enum RuleExamples {
             }
         case .filesystemMove:
             return Set(covered: ["mv notes.txt old.txt"], untouched: ["cp notes.txt old.txt"])
+        case .command(let words):
+            let command = words.joined(separator: " ")
+            let program = words.first ?? ""
+            return Set(
+                covered: [command, "\(command) my-app"],
+                untouched: words.count > 1 ? ["\(program) --help", "echo '\(command)'"] : ["echo '\(command)'"])
         }
     }
 
@@ -93,6 +99,8 @@ public enum RuleExamples {
             return "rm" + (flags.isEmpty ? "" : " -\(flags)")
         case .filesystemMove:
             return "mv"
+        case .command(let words):
+            return words.joined(separator: " ")
         }
     }
 

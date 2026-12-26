@@ -220,12 +220,14 @@ public struct GatedEvaluate: Sendable {
             // became values: past the deadline the check trips it, so
             // `HookDoor` swaps in the timeout deny even for an allow.
             guard HookDeadline.permitsSideEffects() else { return (enforced, effects) }
+            // The agent's own search tool runs where the same `grep` does.
+            let runs = enforced.decision == .indeterminate(.secretSearchUnfinished) && GuardConfig.read(home: home).stopList == .lean
             if let row = Self.denialRow(
-                for: enforced, path: action.path.rawValue, host: host, tool: .file(action.kind), now: now
+                for: enforced, path: action.path.rawValue, host: host, tool: .file(action.kind), now: now, observed: runs, lean: runs
             ) {
                 effects.append(row)
             }
-            return (enforced, effects)
+            return (runs ? enforced.observedAllow : enforced, effects)
         }
     }
 
@@ -293,7 +295,8 @@ public struct GatedEvaluate: Sendable {
     }
 
     /// `peek(command:)` plus, under observe, the verdict enforce would show.
-    /// TTY `test` / `explain`.
+    /// TTY `test` / `explain`. `adding`: packs that are off, answered as if
+    /// they were on (`PackWeekCheck`).
     package func peekVerdict(
         command: ShellCommand,
         cwd: WorkingDirectory?,
@@ -302,11 +305,12 @@ public struct GatedEvaluate: Sendable {
         now: Date,
         allowlist: @escaping @Sendable () -> AllowlistSnapshot,
         host: LedgerHost = .tty,
-        tool: LedgerTool = .bash
+        tool: LedgerTool = .bash,
+        adding packs: [PackID] = []
     ) async -> GatedVerdict {
         await gatedVerdict(
             .peek,
-            Self.makeRequest(command: command, home: home),
+            Self.makeRequest(command: command, home: home, adding: packs),
             cwd: cwd,
             home: home,
             grants: grants,
@@ -345,11 +349,13 @@ public struct GatedEvaluate: Sendable {
     /// Walk set for peek/apply and the XPC wire request. Nil home is day-one walk.
     public static func makeRequest(
         command: ShellCommand,
-        home: HomeDirectory? = nil
+        home: HomeDirectory? = nil,
+        adding packs: [PackID] = []
     ) -> EvaluationRequest {
-        EvaluationRequest(
+        let walked = EvaluationWorld.walkedPackIDs(home: home).ids
+        return EvaluationRequest(
             command: command,
-            enabledPacks: EvaluationWorld.walkedPackIDs(home: home).ids
+            enabledPacks: walked + packs.filter { walked.contains($0) == false }
         )
     }
 
@@ -648,10 +654,11 @@ public struct GatedEvaluate: Sendable {
             let wouldBe = basis == .packsOnly && !verb.recordsDenial
                 ? JudgeRuntime.packsOnlyFloor(unfloored, command: request.command)
                 : floored
-            let previewed = await Self.policyFinish(
-                .peek, candidate: wouldBe, request: request, cwd: cwd, grants: grants,
-                now: now, allowlist: allowlist, safety: safety
-            )
+            let previewed = holdingTheRest(
+                await Self.policyFinish(
+                    .peek, candidate: wouldBe, request: request, cwd: cwd, grants: grants,
+                    now: now, allowlist: allowlist, safety: safety),
+                candidate: wouldBe, request: request, cwd: cwd, home: home, now: now, allowlist: allowlist, inputs: { inputs() })
             let authorization = HookAuthorization.project(result: previewed.result, cwd: cwd)
             if recordsDenial, let row = Self.denialRow(
                 for: previewed.result, path: nil, host: host, tool: tool, now: now, observed: true,
@@ -668,10 +675,11 @@ public struct GatedEvaluate: Sendable {
             floor = raised
         }
         let decision = await HookTiming.measure(.gate) {
-            await Self.policyFinish(
-                verb, candidate: candidate, request: request, cwd: cwd, grants: grants,
-                now: now, allowlist: allowlist, safety: safety
-            )
+            holdingTheRest(
+                await Self.policyFinish(
+                    verb, candidate: candidate, request: request, cwd: cwd, grants: grants,
+                    now: now, allowlist: allowlist, safety: safety),
+                candidate: candidate, request: request, cwd: cwd, home: home, now: now, allowlist: allowlist, inputs: { inputs() })
         }
         // The rebase exception runs only once what it throws away is kept.
         let isRecovery = verb == .apply && decision.override == .rebaseRecovery
@@ -925,18 +933,13 @@ public struct GatedEvaluate: Sendable {
             effects.append(.judgeLog(observed.log))
             let basis: WouldBeBasis = observed.floorsWouldBe ? .packsOnly : .judged
             return .observed(observed.result, wouldBe: observed.wouldBe, basis: basis)
-        case .shellLeanCandidate, .shellEnforce, .fileObserve, .fileEnforce:
-            // Lean stop list (the default): a cut deny runs and is logged as would-stop, with a copy kept
-            // first, exactly as watch mode logs it, and only when the observe floor would let it run too
-            // (rv's own files, catastrophes, programs rv cannot see). Unconfirmed (`leanWatched` nil; any
-            // judge log it wrote stays), it runs as enforce, as does a file tier, which a shell door never gets.
-            if route == .shellLeanCandidate,
-               let watched = leanWatched(
-                   result, request: request, inputs: inputs, cwd: cwd, home: home, now: now, isPeek: isPeek, host: host,
-                   effects: &effects)
-            {
-                return watched
-            }
+        case .shellLeanCandidate:
+            // The host's stop list (the default): only it stops; the rest runs and is logged.
+            return leanPosture(
+                result, request: request, inputs: inputs, cwd: cwd, home: home, now: now, isPeek: isPeek, host: host,
+                effects: &effects)
+        case .shellEnforce, .fileObserve, .fileEnforce:
+            // `guard.stops: full`, or a file tier, which a shell door never gets.
             let screened = scriptScreen(
                 result, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects)
             if screened.scriptDenied {
@@ -950,12 +953,6 @@ public struct GatedEvaluate: Sendable {
             if let log = judged.log {
                 effects.append(.judgeLog(log))
             }
-            if route == .shellLeanCandidate, let ran = leanUnreadProgram(
-                result, judged: judged.result, request: request, inputs: inputs, cwd: cwd, home: home, now: now,
-                isPeek: isPeek, host: host)
-            {
-                return ran
-            }
             return .enforced(judged.result, floor: floor)
         }
     }
@@ -964,7 +961,7 @@ public struct GatedEvaluate: Sendable {
     /// `result` is an ask-tier deny (`AskTier.ask`) of a command made of
     /// several parts (chained segments, launched commands, shell payloads,
     /// each read by `segmentVerdict`). A part counts when it allows, is ask
-    /// tier too, or is a stop the lean list cuts. Nil: the ask stands.
+    /// tier too, or is off the host's stop list. Nil: the ask stands.
     private func stopTierSegment(
         _ result: EvaluationResult, request: EvaluationRequest, inputs: EvaluationInputs,
         cwd: WorkingDirectory?, home: HomeDirectory?, now: Date
@@ -972,19 +969,19 @@ public struct GatedEvaluate: Sendable {
         guard case .deny = result.decision, AskTier.of(result) == .ask,
               let read = segmentVerdict(.shell(request, inputs: inputs, isPeek: false), cwd: cwd, home: home, now: now)
         else { return nil }
-        let segments = ObserveFloor.catastropheSegments(request.command, inTime: { true }) ?? []
+        guard let segments = ObserveFloor.catastropheSegments(request.command, inTime: { HookCutoff.passed == false })
+        else { return HookCutoff.result }
+        let lean = HostStopList.Reader(
+            cwd: cwd, home: home, segmentVerdict: read, command: request.command.rawValue,
+            typesIntoPrograms: request.agentTypesIntoPrograms)
         for segment in segments where segment != request.command.rawValue {
+            if HookCutoff.passed { return HookCutoff.result }
             let verdict = read(ShellCommand(rawValue: segment))
-            switch verdict.decision {
-            case .allow:
-                continue
-            case .indeterminate:
-                return verdict
-            case .deny:
-                if AskTier.of(verdict) == .ask { continue }
-                if inputs.stops == .lean, LeanStops.isCut(verdict, command: segment, cwd: cwd) { continue }
-                return verdict
-            }
+            if case .allow = verdict.decision { continue }
+            if case .deny = verdict.decision, AskTier.of(verdict) == .ask { continue }
+            // On the host's stop list only its own stops count.
+            if inputs.stops == .lean, HostStopList.stops(verdict, part: segment, reader: lean) == false { continue }
+            return verdict
         }
         return nil
     }
@@ -1235,7 +1232,7 @@ public struct GatedEvaluate: Sendable {
         let session = resolvedSession()
         var memo = EvaluationMemoCache.checkOut(request, cwd: cwd, packs: session.memoVersion)
         defer { EvaluationMemoCache.checkIn(memo, request, cwd: cwd, packs: session.memoVersion) }
-        func run(_ request: EvaluationRequest, _ secretPaths: SecretPathDecider) -> EvaluationResult {
+        func run(_ request: EvaluationRequest, _ secretPaths: SecretPathDecider, _ memo: inout EvaluationMemo) -> EvaluationResult {
             session.evaluateWithSemantics(
                 request,
                 secretPaths: secretPaths,
@@ -1271,16 +1268,21 @@ public struct GatedEvaluate: Sendable {
             // would allow does the alias-resolution seam run, escalating allows
             // whose candidates really land on secret paths (F-2: symlinks
             // disarming path rules must not buy an allow).
-            let stance = run(request, secretPaths)
+            let stance = run(request, secretPaths, &memo)
             let resolved = secretPaths.escalatesToAliasPass(stance)
-                ? run(request, secretPaths.withResolution(SecretPathCandidateResolver.resolution(home: home, cwd: cwd)))
+                ? run(request, secretPaths.withResolution(SecretPathCandidateResolver.resolution(home: home, cwd: cwd)), &memo)
                 : stance
             // `git commit --no-verify` or moving core.hooksPath skips rv's
             // commit check, but only in a repository that has it.
             let scanned = SecretsScanHookProbe.tighten(resolved, command: request.command, cwd: cwd, home: home)
-            let launched = NestedAgentLaunch.tighten(scanned, command: request.command, cwd: cwd, home: home)
-            let patched = Self.tightenPatches(launched, command: request.command, store: store, home: home, cwd: cwd)
-            return WaitingShellStop.tighten(patched, request: request)
+            let nested = NestedAgentLaunch.tighten(scanned, command: request.command, cwd: cwd, home: home)
+            let own = OwnCommandRules.tighten(nested, command: request.command, rules: policy.rules)
+            let patched = Self.tightenPatches(own, command: request.command, store: store, home: home, cwd: cwd)
+            let waiting = WaitingShellStop.tighten(patched, request: request)
+            return AlwaysStopped.tighten(waiting, request: request, home: home) { inner in
+                var fresh = EvaluationMemo()
+                return run(inner, secretPaths, &fresh)
+            }
         }
         // The commands it hides (`pu\sh`, `$( )` bodies) come after every pass
         // above, so a body's deny never displaces a stronger stop on the

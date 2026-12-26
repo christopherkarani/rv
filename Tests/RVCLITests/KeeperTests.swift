@@ -126,6 +126,15 @@ struct KeeperPlanTests {
         #expect(KeeperPlan.items(run, remembered: []).contains { $0.heal != nil } == false)
     }
 
+    @Test("what rv's own tests left goes to the trash by itself, in safe words")
+    func testLeftovers() {
+        let model = Self.model()
+        let items = KeeperPlan.items(model, remembered: [], testLeftovers: 2)
+        #expect(items.map(\.heal) == [.clearTestLeftovers(count: 2)])
+        #expect(items.allSatisfy { DoctorHistoryEvent.wordsAreSafe($0.words) && DoctorHistoryEvent.checkIsSafe($0.check) })
+        #expect(DoctorHistoryEvent.wordsAreSafe(KeeperHeal.clearTestLeftovers(count: 2).healedWords))
+    }
+
     @Test func aVolumeBoxRecoveryRestoresIsLeftToIt() {
         let items = KeeperPlan.items(Self.model(), remembered: [], stranded: [
             KeeperStrandedVolume(device: "/dev/disk9", restoresOnStart: true),

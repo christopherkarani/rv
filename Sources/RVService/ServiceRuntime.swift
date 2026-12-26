@@ -8,17 +8,6 @@ import RVIPC
 import RVPacks
 import RVPolicy
 
-/// One IPC frame plus whether this connection's handshake is now accepted.
-public struct IncomingReply: Sendable, Equatable {
-    public var frame: Data
-    public var handshakeAccepted: Bool
-
-    public init(frame: Data, handshakeAccepted: Bool) {
-        self.frame = frame
-        self.handshakeAccepted = handshakeAccepted
-    }
-}
-
 public actor ServiceRuntime {
     public let corePacksReady: Bool
     public let idleExitSeconds: Int
@@ -949,7 +938,7 @@ public actor ServiceRuntime {
         let packs = compileSet.analyticsEnabledPackIDs
         let spool = hookLocalSpool
         return { result in
-            Self.recordAnalytics(result, analytics: analytics, enabledPackIDs: packs, spool: spool)
+            Self.recordAnalytics(result, analytics: analytics, enabledPackIDs: packs, spool: spool, agentCall: true)
         }
     }
 
@@ -975,7 +964,8 @@ public actor ServiceRuntime {
         _ result: EvaluationResult,
         analytics: AnalyticsCoordinator?,
         enabledPackIDs: [String],
-        spool: HookLocalSpoolDrainer?
+        spool: HookLocalSpoolDrainer?,
+        agentCall: Bool = false
     ) {
         spool?.request()
         guard let analytics else { return }
@@ -988,11 +978,26 @@ public actor ServiceRuntime {
         case .indeterminate:
             kind = .indeterminate
         }
+        // Only an agent's hook call counts as a first stop: `rv test` and
+        // `rv check` at a terminal are a person trying rv (doctor's and
+        // setup's proofs never reach here: `HookProofGate`).
+        let firstStopRule = agentCall && kind == .deny ? analyticsRuleLabel(result.outcome.explainRuleID) : nil
         Task {
             await analytics.recordDecision(kind)
             await analytics.noteEnabledPacks(enabledPackIDs)
             await analytics.flushDailyIfNeeded()
+            if let firstStopRule { await analytics.captureFirstStopIfNeeded(rule: firstStopRule) }
         }
+    }
+
+    /// A stop's rule as analytics may name it: a rule of rv's bundled packs
+    /// by its id (`core.git:reset-hard`); any other (the owner's custom
+    /// packs and rules, whose names they chose) as `other`.
+    static func analyticsRuleLabel(_ rule: RuleID?) -> String {
+        guard let rule, let index = try? PackLibraries.builtInIndex(),
+              index.packIDs.contains(rule.pack)
+        else { return "other" }
+        return rule.rawValue
     }
 
     private func explain(_ params: ExplainParams) async -> ExplainReply {
@@ -1197,14 +1202,4 @@ public actor ServiceRuntime {
             return nil
         }
     }
-}
-
-private func uniqueEphemeralAllowOnceDirectory() -> URL {
-    FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-allow-once-\(UUID().uuidString)", isDirectory: true)
-}
-
-private func uniqueEphemeralPendingDirectory() -> URL {
-    FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-pending-\(UUID().uuidString)", isDirectory: true)
 }
