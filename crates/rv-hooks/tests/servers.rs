@@ -6,7 +6,7 @@ use std::fs;
 
 use rv_core::{App, Paths};
 use rv_hooks::wiring::Wired;
-use rv_hooks::wiring::servers::{Theirs, check, install, is_here, remove, theirs};
+use rv_hooks::wiring::servers::{Theirs, check, install, is_here, of_project, remove, theirs};
 use serde_json::{Value, json};
 
 struct Home {
@@ -206,4 +206,19 @@ fn a_broken_file_is_left_alone() {
         assert!(check(app, &home.paths).is_err() && theirs(app, &home.paths).is_err());
         assert_eq!(home.read(file(app).0).unwrap(), text);
     }
+}
+
+#[test]
+fn a_projects_own_file_is_read() {
+    let home = Home::new();
+    let project = home.paths.home().join("shop");
+    assert!(of_project(&project).unwrap().is_empty());
+    let entry = json!({"command": "npx", "args": ["-y", "acme-mcp"]});
+    let rv = json!({"command": "/x/.rv2/bin/rv", "args": ["mcp", "serve", "claude"]});
+    let all = json!({"mcpServers": {"acme": entry, "rv2": rv}});
+    home.put("shop/.mcp.json", &all.to_string());
+    let found = of_project(&project).unwrap();
+    assert_eq!((found.len(), found[0].name.as_str(), &found[0].entry), (1, "acme", &entry));
+    home.put("shop/.mcp.json", "{");
+    assert!(of_project(&project).is_err());
 }

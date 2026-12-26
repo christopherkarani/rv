@@ -22,6 +22,7 @@ pub mod known;
 mod link;
 pub mod names;
 pub mod offer;
+pub mod open;
 mod reach;
 mod relay;
 pub mod servers;
@@ -39,7 +40,7 @@ pub use link::{Around, look};
 pub use offer::{Catalog, Offer};
 pub use reach::{InBoxes, Reach, in_boxes, reach};
 pub use servers::{How, Server, Servers};
-pub use sign_in::{NoSignIn, sign_in};
+pub use sign_in::{NoSignIn, Stop, sign_in, sign_out};
 pub use trouble::Trouble;
 pub use vault::Vault;
 

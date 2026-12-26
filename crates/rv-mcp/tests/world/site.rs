@@ -21,6 +21,8 @@ pub struct Book {
     pub reused: usize,
     /// How long a sign-in says it lasts.
     pub lasts: u64,
+    /// What was handed back at the end.
+    pub ended: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -68,6 +70,7 @@ impl Site {
                 "issuer": base, "authorization_endpoint": format!("{base}/authorize"),
                 "token_endpoint": format!("{base}/token"),
                 "registration_endpoint": format!("{base}/register"),
+                "revocation_endpoint": format!("{base}/revoke"),
                 "response_types_supported": ["code"],
                 "code_challenge_methods_supported": ["S256"],
                 "token_endpoint_auth_methods_supported": ["none"],
@@ -76,6 +79,11 @@ impl Site {
                 let mut asked: Value = serde_json::from_slice(&body).unwrap();
                 asked["client_id"] = "rv-of-this-test".into();
                 (201, String::new(), asked.to_string())
+            }
+            ("POST", "/revoke") => {
+                let form = String::from_utf8(body).unwrap();
+                self.book.lock().unwrap().ended.push(form);
+                ok(json!({}))
             }
             ("POST", "/token") => self.token(&String::from_utf8(body).unwrap()),
             ("POST", "/mcp") => {

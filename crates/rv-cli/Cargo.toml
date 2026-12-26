@@ -35,7 +35,6 @@ rv-undo.workspace = true
 rustix = { workspace = true, features = ["termios"] }
 serde.workspace = true
 serde_json.workspace = true
-strsim.workspace = true
 
 [dev-dependencies]
 rustix = { workspace = true, features = ["pty", "termios"] }

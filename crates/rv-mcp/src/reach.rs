@@ -131,7 +131,7 @@ pub enum InBoxes {
 /// Where the boxes of `project` find a server.
 #[must_use]
 pub fn in_boxes(server: &Server, tools: &[Tool], project: &Path) -> InBoxes {
-    let is_kept_out = server.boxes.get(project) == Some(&false);
+    let is_kept_out = server.said_for(project) == Some(false);
     if !is_kept_out && inside::words(server).is_some() {
         return InBoxes::Inside;
     }
@@ -219,6 +219,22 @@ mod tests {
         ] {
             assert_eq!(reach(&server, &[tool(name, takes)]), expected, "{name}");
         }
+    }
+
+    /// The word on one project goes before the word on all the others.
+    #[test]
+    fn a_person_can_say_it_for_every_box() {
+        let mut server = program("node server.js");
+        let tools = [tool("write_file", "path")];
+        let have = |server: &Server, project: &str| in_boxes(server, &tools, Path::new(project));
+        assert_eq!(have(&server, "/shop"), InBoxes::Not(Reach::Computer));
+        server.other_boxes = Some(true);
+        assert_eq!(have(&server, "/shop"), InBoxes::Through);
+        server.boxes.insert("/shop".into(), false);
+        assert_eq!(have(&server, "/shop"), InBoxes::Not(Reach::Computer));
+        assert_eq!(have(&server, "/blog"), InBoxes::Through);
+        server.other_boxes = Some(false);
+        assert_eq!(in_boxes(&server, &[], Path::new("/blog")), InBoxes::Not(Reach::Itself));
     }
 
     /// Whatever a website's tools are called, they are not here.

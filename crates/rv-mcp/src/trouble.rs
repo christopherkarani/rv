@@ -50,7 +50,7 @@ impl fmt::Display for Trouble {
             Self::Stopped(Some(said)) => write!(f, "stopped. It said: {}", sentence(said)),
             Self::Slow => f.write_str("does not answer."),
             Self::SignIn => f.write_str("wants you to sign in."),
-            Self::KeyRefused => f.write_str("does not take its key."),
+            Self::KeyRefused => f.write_str("turned its key away."),
             Self::NoKey(why) => write!(f, "has no key. {why}"),
             Self::Unreachable(host) => write!(f, "cannot be reached at {host}."),
             Self::Coming { percent } => write!(

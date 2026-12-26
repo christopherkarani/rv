@@ -9,13 +9,15 @@ use console::{Term, truncate_str};
 use super::paint::{self, SPINNER, Surface, columns, finish, finish_within, picked, surface};
 use super::stage::{BETWEEN_FRAMES, frame};
 use super::tty::{Key, Keys};
-use super::{Tone, grey};
+use super::{Header, Tone, grey};
 
 /// One line of a list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Row {
     /// A grey line above it, such as `Elsewhere`.
     pub(crate) top: String,
+    /// Whether an empty line goes before that heading.
+    pub(crate) is_apart: bool,
     /// The line. A [`SPINNER`] in it turns.
     pub(crate) text: String,
     /// What the keys do here, when it is not the same on every line.
@@ -30,6 +32,8 @@ impl Row {
 
 /// The list on the screen.
 pub(crate) struct List {
+    /// The header, when it is the list's own and changes with it.
+    header: String,
     rows: Vec<Row>,
     /// `↑↓ move   ⏎ open   esc`
     foot: String,
@@ -44,12 +48,25 @@ pub(crate) type View<'a> = &'a dyn Fn(usize) -> Vec<String>;
 
 impl List {
     pub(crate) fn new(rows: Vec<Row>, foot: &str) -> Self {
-        Self { rows, foot: foot.to_owned(), at: 0, first: 0, painted: 0, began: Instant::now() }
+        Self {
+            header: String::new(),
+            rows,
+            foot: foot.to_owned(),
+            at: 0,
+            first: 0,
+            painted: 0,
+            began: Instant::now(),
+        }
     }
 
     pub(crate) fn change(&mut self, rows: Vec<Row>) {
         self.rows = rows;
         self.at = self.at.min(self.rows.len().saturating_sub(1));
+    }
+
+    /// Puts a header above the rows, which goes when the list does.
+    pub(crate) fn head(&mut self, header: &Header<'_>) {
+        self.header = header.line();
     }
 
     pub(crate) fn pick(&mut self, at: usize) {
@@ -129,7 +146,8 @@ impl List {
             below.push(String::new());
         }
         // The header, a blank line and the line the cursor is on.
-        let tops = self.rows.iter().filter(|row| !row.top.is_empty()).count();
+        let tops = self.rows.iter().filter(|row| !row.top.is_empty());
+        let tops: usize = tops.map(|row| 1 + usize::from(row.is_apart)).sum();
         let room = height.saturating_sub(below.len() + 5 + tops).max(3);
         self.first = self.first.min(self.at).max((self.at + 1).saturating_sub(room));
         let own = self.rows.get(self.at).map(|row| &row.foot).filter(|foot| !foot.is_empty());
@@ -157,6 +175,9 @@ impl List {
         let mut lines = Vec::new();
         for (number, row) in self.rows.iter().enumerate().skip(first).take(room) {
             if !row.top.is_empty() {
+                if row.is_apart && !lines.is_empty() {
+                    lines.push(String::new());
+                }
                 lines.push(finish(&format!("  {}", grey(&row.top)), on, columns));
             }
             let turns = if at.is_some() { &spinner } else { &resting };
@@ -164,6 +185,9 @@ impl List {
             lines.push(if at == Some(number) { picked(&text, on, columns) } else { text });
         }
         lines.extend(below.iter().map(|line| finish(line, on, columns)));
+        if !self.header.is_empty() {
+            lines.splice(0..0, [finish(&self.header, on, columns), String::new()]);
+        }
         lines.iter().map(|line| truncate_str(line, columns, "…").into_owned()).collect()
     }
 
@@ -299,8 +323,15 @@ mod tests {
                 "  ↑↓ move   esc"
             ]
         );
+        list.rows[2].top = "There".to_owned();
+        list.rows[2].is_apart = true;
+        let lines = list.lines(Some(1), &below, 3, 20, Surface::Plain);
+        assert_eq!(lines[2..6], ["> row 1          now", "", "  There", "  row 2          now"]);
         list.first = 6;
         let lines = list.lines(None, &[], usize::MAX, 20, Surface::Plain);
-        assert_eq!(lines.len(), 10);
+        assert_eq!(lines.len(), 12);
+        list.head(&Header::new("mcp", "2 on"));
+        let lines = list.lines(Some(1), &below, 3, 20, Surface::Plain);
+        assert_eq!(lines[..3], ["◆ rv mcp        2 on", "", "  row 6          now"]);
     }
 }

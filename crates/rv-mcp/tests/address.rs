@@ -8,10 +8,13 @@ use std::time::Duration;
 
 use rv_core::App;
 use rv_keys::Value;
-use rv_mcp::{How, NoSignIn, Server, Trouble};
+use rv_mcp::{How, NoSignIn, Server, Stop, Trouble};
 use serde_json::json;
 use world::World;
 use world::site::{KEY, Site, browser};
+
+/// Longer than anything here takes.
+const LONG: Duration = Duration::from_secs(10);
 
 /// A server that wants a key in a header.
 fn keyed(world: &World, site: &Site, path: &str) -> Server {
@@ -38,6 +41,37 @@ async fn a_key_travels_in_the_header_and_never_comes_back() {
     let app = world.open(App::Claude).await;
     let shown = app.call("acme__headers", json!({})).await.unwrap();
     assert!(shown.contains("x-api-key") && !shown.contains(KEY), "{shown}");
+    app.close().await;
+}
+
+/// The server has no copy: what a person does in `rv keys` counts at the next
+/// call of an agent that is open.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_was_swapped_or_removed_is_so_at_the_next_call() {
+    let world = World::new();
+    let site = Site::open("");
+    let mut server = Server { own: Vec::new(), ..keyed(&world, &site, "/keyed") };
+    let values = [("ACME_KEY".to_owned(), Value::new(KEY.into()))];
+    world.vault().keep(&mut server, &values).unwrap();
+    assert!(server.keys == ["ACME_KEY"] && server.own.is_empty());
+    world.add(&server);
+    let app = world.open(App::Claude).await;
+    let call = || app.call("acme__headers", json!({}));
+    assert!(call().await.unwrap().contains("x-api-key"));
+
+    let put = |value: &str| {
+        let key = world.vault().key("ACME_KEY").unwrap().unwrap();
+        let (folder, store) = (world.paths().keys(), world.vault().store().unwrap());
+        rv_keys::store::add(&folder, &*store, &key, &Value::new(value.into())).unwrap();
+    };
+    put("acme_live_wrongwrongwrong1234");
+    assert!(call().await.unwrap_err().contains("mcp fix acme"));
+    put(KEY);
+    assert!(call().await.unwrap().contains("x-api-key"));
+    let store = world.vault().store().unwrap();
+    rv_keys::store::forget(&world.paths().keys(), &*store, "ACME_KEY").unwrap();
+    let shown = call().await.unwrap_err();
+    assert!(shown.contains("ACME_KEY") && shown.contains("mcp fix acme"), "{shown}");
     app.close().await;
 }
 
@@ -69,7 +103,7 @@ fn signed_in(world: &World, site: &Site) -> Server {
     let issuer = site.base.replace(':', "%3A").replace('/', "%2F");
     let mut page = None;
     let done =
-        rv_mcp::sign_in("acme", &server.how, &world.vault(), Duration::from_secs(10), |url| {
+        rv_mcp::sign_in("acme", &server.how, &world.vault(), LONG, &Stop::default(), |url| {
             page = Some(browser(url, |state| format!("code=the-code&state={state}&iss={issuer}")));
         });
     assert_eq!(done.unwrap(), Ok(()));
@@ -89,8 +123,34 @@ fn signing_in_opens_the_server() {
     let server = signed_in(&world, &site);
     assert_eq!(rv_mcp::look(&server, &world.around()).unwrap().tools.len(), 1);
     assert!(world.vault().is_signed_in(&server).unwrap());
+    // The service hears of the end, and only the one that gave it out.
+    let other = Site::open("");
+    let moved = Server { how: world.address("acme", &format!("{}/mcp", other.base)).how, ..server };
+    assert!(!rv_mcp::sign_out(&moved, &world.vault()) && other.paths().is_empty());
+    let server = Server { how: world.address("acme", &format!("{}/mcp", site.base)).how, ..moved };
+    assert!(rv_mcp::sign_out(&server, &world.vault()));
+    let ended = site.book.lock().unwrap().ended.clone();
+    assert!(ended.len() == 2 && ended[0].contains("token=refresh-0-"), "{ended:?}");
     world.vault().forget(&server).unwrap();
+    assert!(!rv_mcp::sign_out(&server, &world.vault()));
     assert_eq!(rv_mcp::look(&server, &world.around()), Err(Trouble::SignIn));
+}
+
+#[test]
+fn a_person_can_stop_waiting() {
+    let world = World::new();
+    let site = Site::open("");
+    let how = world.address("acme", &format!("{}/mcp", site.base)).how;
+    let (stop, began) = (Stop::default(), std::time::Instant::now());
+    let done = rv_mcp::sign_in("acme", &how, &world.vault(), LONG, &stop, |_| {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            stop.now();
+        });
+    });
+    assert_eq!(done.unwrap(), Err(NoSignIn::Stopped));
+    assert!(began.elapsed() < Duration::from_secs(5));
 }
 
 /// The site takes each refresh token once. Two apps that both handed in the
@@ -123,7 +183,7 @@ fn a_closed_page_is_not_a_failure() {
     let site = Site::open("");
     let how = world.address("acme", &format!("{}/mcp", site.base)).how;
     let sign_in = |most: Duration, open: &dyn Fn(&str)| {
-        rv_mcp::sign_in("acme", &how, &world.vault(), most, open).unwrap()
+        rv_mcp::sign_in("acme", &how, &world.vault(), most, &Stop::default(), open).unwrap()
     };
     let no = |state: &str| format!("error=access_denied&state={state}");
     let closed = sign_in(Duration::from_secs(10), &|url| drop(browser(url, no)));
@@ -134,6 +194,6 @@ fn a_closed_page_is_not_a_failure() {
     assert!(matches!(forged, Err(NoSignIn::Other(_))), "{forged:?}");
     assert_eq!(sign_in(Duration::from_millis(100), &|_| ()), Err(NoSignIn::Waited));
     let plain = world.address("acme", &format!("{}/keyed", site.base)).how;
-    let none = rv_mcp::sign_in("x", &plain, &world.vault(), Duration::from_secs(1), |_| ());
+    let none = rv_mcp::sign_in("x", &plain, &world.vault(), LONG, &Stop::default(), |_| ());
     assert!(none.unwrap().is_err());
 }

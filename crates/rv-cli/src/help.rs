@@ -128,10 +128,13 @@ const LOOK_AND_SET_UP: [Page; 11] = [
         says: "servers every agent shares",
         ways: &[
             ("rv mcp", "what each one did last"),
-            ("rv mcp add linear", "every agent gets it, and rv signs in once"),
+            ("rv mcp add", "pick from a list, with those your apps have"),
+            ("rv mcp add linear notion", "every agent gets them, and rv signs in once"),
             ("rv mcp add https://mcp.acme.com/mcp", "one that rv does not know"),
             ("rv mcp add acme npx -y acme-mcp", "one that is a program, with its name first"),
             ("rv mcp linear", "what it can touch, and who has it"),
+            ("rv mcp linear tools", "what it can change, and what it only reads"),
+            ("rv mcp linear agents", "who has it, to switch with the space bar"),
             ("rv mcp linear off", "turn it off, for every agent"),
             ("rv mcp linear off codex", "only for one of them"),
             ("rv mcp linear off box", "only for the box in this folder"),
@@ -139,7 +142,7 @@ const LOOK_AND_SET_UP: [Page; 11] = [
             ("rv mcp remove linear", "every agent loses it"),
         ],
         notes: &[
-            "No agent sees a server's key or sign-in.",
+            "No agent sees a server's key or sign-in. Its key is in rv keys too.",
             "One that can use your files or screen stays out of boxes until you say so.",
         ],
     },

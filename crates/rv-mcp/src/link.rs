@@ -497,7 +497,7 @@ pub(crate) fn use_rvs_crypto() {
 }
 
 /// A client that takes headers, and the keys in them, to nobody else.
-fn client() -> Result<reqwest::Client, Trouble> {
+pub(crate) fn client() -> Result<reqwest::Client, Trouble> {
     use_rvs_crypto();
     let policy = Policy::custom(|to| {
         let from = to.previous().last();
