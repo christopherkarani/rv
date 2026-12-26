@@ -3,6 +3,7 @@
 mod analytics;
 pub(crate) mod boxed;
 mod browser;
+mod clipboard;
 mod doctor;
 mod held;
 mod home;

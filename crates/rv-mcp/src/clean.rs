@@ -33,7 +33,8 @@ mod tests {
     use super::*;
 
     fn scrubber(value: &str) -> Scrubber {
-        let key = Key { name: "ACME".to_owned(), sites: Vec::new(), kind: KeyKind::Sent };
+        let key =
+            Key { name: "ACME".to_owned(), sites: Vec::new(), kind: KeyKind::Sent, which: None };
         Scrubber::new(&[Loan::new(key, Value::new(value.to_owned())).unwrap()])
     }
 

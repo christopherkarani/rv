@@ -6,7 +6,6 @@
 mod add;
 mod apps;
 mod change;
-mod clipboard;
 mod fix;
 mod show;
 #[cfg(test)]
@@ -16,14 +15,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use jiff::Timestamp;
 use rv_core::{App, Error, Paths, Result};
 use rv_keys::Value;
 use rv_keys::proxy::{OnUse, Use};
-use rv_log::{Entry, Event, Log};
 use rv_mcp::{Around, How, InBoxes, Reach, Server, Servers, Vault, in_boxes, known, offer};
 
 use super::boxed::THIS_COMPUTER;
+use super::clipboard;
+use super::keys::uses::Recorder;
 use crate::args::Mcp;
 use crate::look::{Key, List, Question, Row};
 use crate::person;
@@ -161,26 +160,14 @@ fn serve(app: &str, paths: &Paths) -> Result<ExitCode> {
 /// app is in.
 pub(super) fn around(app: App, project: Option<&Path>, paths: &Paths) -> Around {
     let cwd = project.map(Path::to_owned).or_else(|| std::env::current_dir().ok());
-    Around::new(paths, Vault::quiet(paths), log_keys(app, cwd, paths))
+    let vault = Vault::quiet(paths).in_project(cwd.as_deref());
+    Around::new(paths, vault, log_keys(app, cwd, paths))
 }
 
 /// Writes down where a server's program used one of rv's keys.
 fn log_keys(app: App, cwd: Option<PathBuf>, paths: &Paths) -> OnUse {
-    let log = Log::at(paths.log());
-    Arc::new(move |one: Use| {
-        for key in &one.keys {
-            let at = Timestamp::now();
-            let event = Event::KeyUsed {
-                key: key.clone(),
-                to: one.host.clone(),
-                request: format!("{} {}", one.method, one.path),
-                status: one.status,
-            };
-            let id = rv_log::new_id(at);
-            let entry = Entry { id, at, host: app.host(), session: None, cwd: cwd.clone(), event };
-            let _ = log.add(&entry);
-        }
-    })
+    let recorder = Recorder::new(paths, app.host(), cwd);
+    Arc::new(move |one: Use| recorder.saw(&one))
 }
 
 fn servers(paths: &Paths) -> Servers {

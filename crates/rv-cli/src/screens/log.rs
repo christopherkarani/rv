@@ -392,11 +392,15 @@ const fn fold(all: bool) -> &'static str {
 
 /// `                   41 more ran`
 fn quiet(entries: &[Entry], who: usize, has_id: bool) -> String {
-    let is_key = |entry: &&Entry| matches!(entry.event, Event::KeyUsed { .. });
-    let keys = entries.iter().filter(is_key).count();
+    let calls = |entry: &Entry| match entry.event {
+        Event::KeyUsed { times, .. } => Some(usize::try_from(times).unwrap_or(usize::MAX)),
+        _ => None,
+    };
+    let keys: usize = entries.iter().filter_map(calls).sum();
+    let used = entries.iter().filter_map(calls).count();
     let is_server = |entry: &&Entry| matches!(entry.event, Event::Served { .. });
     let servers = entries.iter().filter(is_server).count();
-    let ran = entries.len() - keys - servers;
+    let ran = entries.len() - used - servers;
     let mut parts = Vec::new();
     if ran > 0 {
         parts.push(look::count(ran, "more ran", "more ran"));

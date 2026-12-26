@@ -398,7 +398,8 @@ fn program(
     if !lent.keys.is_empty() {
         let folder = around.folder.join("run");
         let started = crate::files::make(&folder)
-            .and_then(|()| Session::start(lent.keys, &folder, Arc::clone(&around.on_use)));
+            .and_then(|()| around.vault.follow(lent.keys))
+            .and_then(|keys| Session::start(keys, &folder, Arc::clone(&around.on_use)));
         let started = started.map_err(|why| Trouble::NoKey(why.to_string()))?;
         started.removed().iter().for_each(|name| _ = command.env_remove(name));
         command.envs(started.environment().iter().map(|(name, value)| (name, value)));

@@ -14,6 +14,15 @@ struct Service {
     name: String,
     endpoints: Vec<Endpoint>,
     keys: Vec<Key>,
+    /// How its keys start, when no other service's start so.
+    #[serde(default)]
+    starts: Vec<String>,
+    /// Where a person makes and deletes its keys.
+    #[serde(default)]
+    page: String,
+    /// Other keys with its name in theirs go somewhere else.
+    #[serde(default)]
+    exact: bool,
 }
 
 #[derive(Deserialize)]
@@ -62,8 +71,15 @@ fn main() {
             writeln!(
                 out,
                 "Service {{ id: {:?}, name: {:?}, variable: {:?}, hosts: &{hosts:?}, \
-                 base_variable: {:?}, base: {base:?} }},",
-                service.id, service.name, key.variable, key.base,
+                 base_variable: {:?}, base: {base:?}, starts: &{:?}, page: {:?}, \
+                 exact: {} }},",
+                service.id,
+                service.name,
+                key.variable,
+                key.base,
+                service.starts,
+                service.page,
+                service.exact,
             )
             .unwrap();
         }

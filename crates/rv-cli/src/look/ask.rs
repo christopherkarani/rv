@@ -1,6 +1,7 @@
 //! A question on one line: `? Let it in?  yes  No`.
 
 use std::io::Write as _;
+use std::time::{Duration, Instant};
 
 use console::{Term, measure_text_width};
 
@@ -69,6 +70,7 @@ impl<'a> Question<'a> {
                 Key::Left | Key::Up => at = at.checked_sub(1).unwrap_or(last),
                 Key::Enter => break at,
                 Key::Leave => break last,
+                Key::Back => {}
                 Key::Letter(letter) => {
                     let starts = |answer: &&str| {
                         answer.chars().next().is_some_and(|c| c.eq_ignore_ascii_case(&letter))
@@ -106,6 +108,60 @@ fn width() -> usize {
 fn write(text: &str) {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+}
+
+/// Asks for something that may show, such as a site. `hint` stands there until
+/// the first letter. `None` when the person gave up.
+pub(crate) fn text(ask: &str, hint: &str) -> Option<String> {
+    const LONGEST: usize = 500;
+    let mut keys = Keys::open()?;
+    keys.forget_typed();
+    keys.take_pastes();
+    let mut typed = String::new();
+    let line = |typed: &str| {
+        let end = if typed.is_empty() { grey(hint) } else { bold(&super::plain(typed)) };
+        format!("{} {ask}  {end}", blue("?"))
+    };
+    show(&line(""));
+    let is_done = loop {
+        match keys.next() {
+            None => continue,
+            Some(Key::Leave) => break false,
+            Some(Key::Enter) if !typed.trim().is_empty() => break true,
+            Some(Key::Letter(letter)) if typed.len() < LONGEST => typed.push(letter),
+            Some(Key::Back) => _ = typed.pop(),
+            Some(_) => {}
+        }
+        show(&line(&typed));
+    };
+    write("\r\n");
+    is_done.then(|| typed.trim().to_owned())
+}
+
+/// A grey line that changes each second until the time is over, or a person
+/// presses Esc. Then `after` happens, and what it says stands in its place.
+pub(crate) fn count_down(
+    seconds: u64,
+    says: impl Fn(u64) -> String,
+    after: impl FnOnce() -> String,
+) {
+    let mut keys = Keys::open();
+    if let Some(keys) = &mut keys {
+        keys.mark_pastes();
+    }
+    let began = Instant::now();
+    while let Some(left) = seconds.checked_sub(began.elapsed().as_secs()).filter(|left| *left > 0) {
+        show(&format!("  {}", grey(&says(left))));
+        let Some(keys) = &mut keys else {
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        };
+        if keys.next() == Some(Key::Leave) {
+            break;
+        }
+    }
+    show(&format!("  {}", grey(&after())));
+    write("\r\n");
 }
 
 /// Asks for a word or two. `None` when nothing was typed.

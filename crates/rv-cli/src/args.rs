@@ -141,11 +141,22 @@ pub(crate) struct Agent {
 pub(crate) enum Keys {
     /// Add a key. rv asks for the value; it is never typed on the command line
     Add {
-        /// The variable programs read it from, such as STRIPE_SECRET_KEY
-        name: String,
+        /// stripe, ACME_API_KEY or .env. rv asks when it is left out
+        name: Option<String>,
         /// Where it may go, such as api.stripe.com. Known names fill this in
         #[arg(long = "for")]
         site: Option<String>,
+    },
+    /// Put a new value in the place of a key
+    #[command(aliases = ["set", "update", "rotate", "replace"])]
+    Swap {
+        /// Its name
+        name: String,
+    },
+    /// Put a key on the clipboard for a minute
+    Copy {
+        /// Its name
+        name: String,
     },
     /// Remove a key
     #[command(aliases = ["forget", "rm", "delete"])]

@@ -106,7 +106,7 @@ impl Hiding {
             }
             return Some(stand_in);
         }
-        let key = Key { name: name.to_owned(), sites, kind: KeyKind::Sent };
+        let key = Key { name: name.to_owned(), sites, kind: KeyKind::Sent, which: None };
         // It must read as a key too, or rv would not find it again. Few do not.
         let lend = || Loan::new(key.clone(), Value::new(value.to_owned())).ok();
         let reads_alike = |loan: &Loan| !mask::is_random(value) || mask::is_random(&loan.stand_in);

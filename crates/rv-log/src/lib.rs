@@ -88,6 +88,10 @@ pub enum Event {
         request: String,
         /// What the API answered.
         status: Option<u16>,
+        /// How many calls this line stands for: this one, and those since the
+        /// last line about the key.
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        times: u32,
     },
     /// An agent used an MCP server.
     Served {
@@ -109,6 +113,15 @@ pub enum Event {
         /// The copy of what they replaced.
         kept: Option<String>,
     },
+}
+
+const fn one() -> u32 {
+    1
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_one(times: &u32) -> bool {
+    *times == 1
 }
 
 /// The log's folder.

@@ -66,7 +66,10 @@ fn not_a_key(command: Option<&Command>) -> Option<&str> {
 }
 
 /// What can stand behind `rv keys` besides a key.
-const KEYS: [&str; 3] = ["add", "remove", "list"];
+const KEYS: [&str; 5] = ["add", "swap", "copy", "remove", "list"];
+
+/// Vercel's word for them, and the others that people try.
+const LIKE_KEYS: [&str; 5] = ["env", "envs", "secret", "secrets", "key"];
 
 fn no_word_for_keys(words: &[OsString], wrong: &str) -> ExitCode {
     let message = format!("{} has no {}.", typed("rv keys"), look::cut(&plain(wrong), 40));
@@ -135,6 +138,9 @@ fn meant(words: &[OsString], error: &clap::Error) -> Result<Option<Command>, Exi
             return Err(ExitCode::from(USAGE));
         }
     }
+    if words.len() == 1 && LIKE_KEYS.contains(&&*wrong) {
+        return keys_are_meant(&message);
+    }
     let near = match error.get(ContextKind::SuggestedSubcommand) {
         Some(ContextValue::String(one)) => Some(one.clone()),
         Some(ContextValue::Strings(all)) => {
@@ -171,12 +177,36 @@ fn meant(words: &[OsString], error: &clap::Error) -> Result<Option<Command>, Exi
     Err(ExitCode::from(USAGE))
 }
 
+/// `rv env`, as in other tools. What follows it there has other names here,
+/// so only the word alone is taken for `rv keys`.
+fn keys_are_meant(message: &str) -> Result<Option<Command>, ExitCode> {
+    const THEY_ARE: &str = "rv calls them keys.";
+    let rv = parse(&["keys".into()]).ok().filter(|_| look::is_for_a_person() && person::is_here());
+    let Some(rv) = rv else {
+        look::unknown(
+            "unknown_command",
+            &format!("{message} {THEY_ARE}"),
+            Some(("See the keys", "rv keys")),
+        );
+        return Err(ExitCode::from(USAGE));
+    };
+    look::wrong_but(message, THEY_ARE);
+    if Question::yes(&format!("Run {}?", blue(&typed("rv keys")))).put() == 0 {
+        look::blank();
+        return Ok(rv.command);
+    }
+    look::next("Every command", "rv --help");
+    Err(ExitCode::from(USAGE))
+}
+
 /// What the Swift rv called something, and where that is now.
 fn called_now(word: &str) -> Option<(&'static str, &'static str)> {
     Some(match word {
         "box" | "boxes" => ("Start Claude in a box", "rv claude"),
         "pack" | "packs" | "rules" => ("Choose what else rv stops", "rv protect"),
-        "secret" | "secrets" => ("Keys your agents use and never see", "rv keys"),
+        "env" | "envs" | "key" | "secret" | "secrets" => {
+            ("Keys your agents use and never see", "rv keys")
+        }
         "explain" => ("See why a command was stopped", "rv why"),
         "history" | "audit" | "watch" => ("See what agents did", "rv log"),
         _ => return None,
@@ -202,7 +232,7 @@ const fn only_shows(command: &Command) -> bool {
 }
 
 /// How many letters are wrong, missing, too many or swapped.
-fn slips(typed: &str, meant: &str) -> usize {
+pub(crate) fn slips(typed: &str, meant: &str) -> usize {
     let (a, b): (Vec<char>, Vec<char>) = (typed.chars().collect(), meant.chars().collect());
     let mut before: Vec<usize> = Vec::new();
     let mut row: Vec<usize> = (0..=b.len()).collect();
@@ -294,7 +324,7 @@ mod tests {
             ("undo a b", "rv undo has no use for b."),
             ("test", "rv test needs a command, in quotes."),
             ("run", "rv run needs a program to run."),
-            ("keys add", "rv keys needs the name of a key."),
+            ("keys swap", "rv keys needs the name of a key."),
             ("log -n lots", "-n can't be lots."),
             ("log -n", "Something is missing after -n."),
             ("--lsit", "rv has no option --lsit."),

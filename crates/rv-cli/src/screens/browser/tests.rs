@@ -44,7 +44,8 @@ impl World {
         std::fs::create_dir_all(self.paths.root()).unwrap();
         let run = Run::begin(&self.paths).unwrap();
         let (copy, _) = ProjectCopy::make(&self.project, run.folder()).unwrap();
-        let record = Record { host: Host::Claude, started_at: Timestamp::now(), copy };
+        let record =
+            Record { host: Host::Claude, started_at: Timestamp::now(), copy, keys: Vec::new() };
         run.write(&record).unwrap();
         Work { run, browser: None }
     }

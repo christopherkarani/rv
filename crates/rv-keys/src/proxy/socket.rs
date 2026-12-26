@@ -135,8 +135,12 @@ mod tests {
     const REAL: &str = "sk_live_51H8abcdefGHIJKLmnop";
 
     fn loan() -> Loan {
-        let key =
-            Key { name: "K".into(), sites: vec![Site::new("api.example")], kind: KeyKind::Sent };
+        let key = Key {
+            name: "K".into(),
+            sites: vec![Site::new("api.example")],
+            kind: KeyKind::Sent,
+            which: None,
+        };
         Loan::new(key, Value::new(REAL.into())).unwrap()
     }
 

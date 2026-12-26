@@ -41,6 +41,25 @@ pub struct Record {
     pub started_at: Timestamp,
     /// The two copies.
     pub copy: ProjectCopy,
+    /// The variables of the keys it can use now. Never a value.
+    #[serde(default)]
+    pub keys: Vec<String>,
+}
+
+impl Record {
+    /// Writes down which keys a box can use from now on. `folder` is
+    /// [`Run::folder`]. Nothing when the box is over.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written.
+    pub fn lends(folder: &Path, keys: Vec<String>) -> Result<()> {
+        let path = folder.join(RECORD);
+        match read::<Self>(&path) {
+            Some(record) if record.keys != keys => write(&path, &Self { keys, ..record }),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// A box that somebody else looks after now.
@@ -417,7 +436,7 @@ mod tests {
     fn record(run: &Run, project: &Path) -> Record {
         std::fs::create_dir_all(project).unwrap();
         let (copy, _) = ProjectCopy::make(project, run.folder()).unwrap();
-        Record { host: Host::Claude, started_at: Timestamp::now(), copy }
+        Record { host: Host::Claude, started_at: Timestamp::now(), copy, keys: Vec::new() }
     }
 
     #[test]

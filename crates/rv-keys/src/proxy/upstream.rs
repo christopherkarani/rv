@@ -2,7 +2,7 @@
 //! comes out on the way back.
 
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::task::{Context, Poll, ready};
 
 use http_body_util::combinators::UnsyncBoxBody;
@@ -60,13 +60,30 @@ pub(super) struct Upstream {
     wanted: String,
     /// Whether the connection is encrypted. Without that no key goes along.
     secure: bool,
-    loans: Vec<Loan>,
-    scrubber: Scrubber,
+    mine: std::sync::Mutex<Mine>,
     shared: Arc<Shared>,
     /// A connection that is open already, not yet encrypted.
     ready: Mutex<Option<TcpStream>>,
     /// The connection the last request left open.
     open: Mutex<Option<SendRequest<Whatever>>>,
+}
+
+/// The keys that belong to a site.
+#[derive(Clone)]
+struct Mine {
+    /// All of the run's, to see when they are others.
+    all: Arc<Vec<Loan>>,
+    loans: Arc<Vec<Loan>>,
+    scrubber: Scrubber,
+}
+
+impl Mine {
+    fn of(all: Arc<Vec<Loan>>, host: &str, port: u16, secure: bool) -> Self {
+        let mine = all.iter().filter(|loan| secure && loan.belongs_to(host, port));
+        let loans: Arc<Vec<Loan>> = Arc::new(mine.cloned().collect());
+        let scrubber = Scrubber::new(&*loans);
+        Self { all, loans, scrubber }
+    }
 }
 
 impl Upstream {
@@ -77,11 +94,26 @@ impl Upstream {
         ready: Option<TcpStream>,
         shared: Arc<Shared>,
     ) -> Self {
-        let mine = shared.loans.iter().filter(|loan| secure && loan.belongs_to(&host, port));
-        let loans: Vec<Loan> = mine.cloned().collect();
-        let scrubber = Scrubber::new(&loans);
+        let mine = std::sync::Mutex::new(Mine::of(shared.lent.last(), &host, port, secure));
         let (ready, open) = (Mutex::new(ready), Mutex::default());
-        Self { host, port, wanted, secure, loans, scrubber, shared, ready, open }
+        Self { host, port, wanted, secure, mine, shared, ready, open }
+    }
+
+    /// The site's keys as they are now: a person may have changed them since
+    /// the last request.
+    async fn mine(&self) -> Mine {
+        let shared = Arc::clone(&self.shared);
+        let all = if shared.lent.can_change() && self.secure {
+            // The store may take its time.
+            tokio::task::spawn_blocking(move || shared.lent.now()).await.ok()
+        } else {
+            Some(shared.lent.last())
+        };
+        let mut mine = self.mine.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(all) = all.filter(|all| !Arc::ptr_eq(all, &mine.all)) {
+            *mine = Mine::of(all, &self.host, self.port, self.secure);
+        }
+        mine.clone()
     }
 
     /// Whether this is the same place.
@@ -103,11 +135,12 @@ impl Upstream {
         let socket = asks_for_socket(request.headers()).then(|| hyper::upgrade::on(&mut request));
         let (mut parts, body) = request.into_parts();
         let empty = body.size_hint().exact() == Some(0);
-        self.tidy(&mut parts, empty, socket.is_some());
+        let mine = self.mine().await;
+        self.tidy(&mut parts, empty, socket.is_some(), !mine.loans.is_empty());
 
         let mut used = self.used(&parts);
-        used.keys = swap::request(&mut parts, &self.host, &self.loans);
-        let body = match self.signed(&mut parts, body, &mut used).await {
+        used.keys = swap::request(&mut parts, &self.host, &mine.loans);
+        let body = match self.signed(&mut parts, body, &mut used, &mine.loans).await {
             Ok(body) => body,
             Err((status, why)) => return self.refuse(status, why, used),
         };
@@ -119,10 +152,13 @@ impl Upstream {
             }
         };
         used.status = Some(answer.status().as_u16());
-        if let Some(why) = self.unreadable(&answer, used.method == "HEAD", socket.is_some()) {
+        if let Some(why) = (!mine.loans.is_empty())
+            .then(|| self.unreadable(&answer, used.method == "HEAD", socket.is_some()))
+            .flatten()
+        {
             return self.refuse(StatusCode::BAD_GATEWAY, why, used);
         }
-        self.clean(answer, socket, used)
+        self.clean(answer, socket, used, mine)
     }
 
     /// What the log will hold. The path is as the program wrote it, with a
@@ -141,7 +177,7 @@ impl Upstream {
 
     /// Writes the request the way rv sends it: to this site, over a
     /// connection of its own, asking for an answer rv can read.
-    fn tidy(&self, parts: &mut Parts, empty: bool, socket: bool) {
+    fn tidy(&self, parts: &mut Parts, empty: bool, socket: bool, lends: bool) {
         // `GET https://other.site/ HTTP/1.1` would ask this site for another.
         let origin = parts.uri.path_and_query().cloned();
         parts.uri = origin.unwrap_or(PathAndQuery::from_static("/")).into();
@@ -162,7 +198,7 @@ impl Upstream {
         };
         headers.remove(header::HOST);
         headers.extend(host.ok().map(|host| (header::HOST, host)));
-        if !self.loans.is_empty() {
+        if lends {
             headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("identity"));
             headers.remove(header::SEC_WEBSOCKET_EXTENSIONS);
         }
@@ -178,9 +214,10 @@ impl Upstream {
         parts: &mut Parts,
         body: Incoming,
         used: &mut Use,
+        loans: &[Loan],
     ) -> Result<Whatever, (StatusCode, String)> {
         let no = |why: String| (StatusCode::FORBIDDEN, why);
-        let Some(order) = sign::order(parts, &self.host, &self.loans).map_err(no)? else {
+        let Some(order) = sign::order(parts, &self.host, loans).map_err(no)? else {
             return Ok(Untrailed(body).boxed_unsync());
         };
         used.keys.push(order.key().to_owned());
@@ -210,7 +247,7 @@ impl Upstream {
                 .then(|| format!("{} wants to go on in a way rv cannot read.", self.host));
         }
         let without = [StatusCode::NO_CONTENT, StatusCode::NOT_MODIFIED];
-        if self.loans.is_empty() || bodiless || without.contains(&answer.status()) {
+        if bodiless || without.contains(&answer.status()) {
             return None;
         }
         let plain = |name, word| {
@@ -233,10 +270,11 @@ impl Upstream {
         mut answer: Response<Incoming>,
         socket: Option<OnUpgrade>,
         mut used: Use,
+        mine: Mine,
     ) -> Answer {
         let switched = answer.status() == StatusCode::SWITCHING_PROTOCOLS;
         let api = switched.then(|| hyper::upgrade::on(&mut answer));
-        let mut scrubber = self.scrubber.clone();
+        let mut scrubber = mine.scrubber;
         let (mut parts, body) = answer.into_parts();
         // The words after the status number, which may hold anything.
         parts.extensions.clear();
@@ -260,7 +298,7 @@ impl Upstream {
             });
             return Response::from_parts(parts, nothing());
         }
-        if self.loans.is_empty() {
+        if mine.loans.is_empty() {
             return Response::from_parts(parts, Untrailed(body).boxed_unsync());
         }
         let done = Some((used, on_use));
@@ -320,9 +358,13 @@ impl Upstream {
         }
     }
 
+    fn lends(&self) -> bool {
+        !self.mine.lock().unwrap_or_else(PoisonError::into_inner).loans.is_empty()
+    }
+
     fn refuse(&self, status: StatusCode, why: String, mut used: Use) -> Answer {
         let answer = say(status, &format!("rv: {why}\n"));
-        if !used.keys.is_empty() || !self.loans.is_empty() {
+        if !used.keys.is_empty() || self.lends() {
             used.refused = Some(why);
             (self.shared.on_use)(used);
         }

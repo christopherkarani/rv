@@ -9,6 +9,7 @@
 
 mod ask;
 mod authority;
+mod follow;
 pub mod index;
 pub mod known;
 pub mod proxy;
@@ -25,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 pub use ask::{hidden, hidden_or_none};
+pub use follow::{Lending, follow};
 pub use run::{Session, session_environment};
 pub use stand_in::SHORTEST_VALUE;
 
@@ -38,6 +40,27 @@ pub struct Key {
     /// How it proves who is calling.
     #[serde(default)]
     pub kind: KeyKind,
+    /// Which one it is, when projects have different keys under one name. The
+    /// first has no such word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub which: Option<String>,
+}
+
+impl Key {
+    /// The first key by a name.
+    #[must_use]
+    pub fn new(name: &str, sites: Vec<Site>, kind: KeyKind) -> Self {
+        Self { name: name.to_owned(), sites, kind, which: None }
+    }
+
+    /// What its value is filed under: its name, and which one it is.
+    #[must_use]
+    pub fn filed(&self) -> String {
+        match &self.which {
+            None => self.name.clone(),
+            Some(which) => format!("{}@{which}", self.name),
+        }
+    }
 }
 
 /// One place a key may go.
@@ -119,6 +142,9 @@ pub struct Loan {
     pub stand_in: String,
     /// What the API sees.
     pub value: Value,
+    /// A person took it away while the program runs. The stand-in then goes
+    /// out as it is, and opens nothing.
+    pub is_taken: bool,
 }
 
 impl Loan {
@@ -134,7 +160,7 @@ impl Loan {
     /// short that a stand-in could be guessed or found by accident.
     pub fn new(key: Key, value: Value) -> rv_core::Result<Self> {
         let stand_in = stand_in::for_value(key.kind, value.expose())?;
-        Ok(Self { key, stand_in, value })
+        Ok(Self { key, stand_in, value, is_taken: false })
     }
 
     /// Every secret in the value beside what the program sees of it: one
@@ -180,7 +206,7 @@ mod tests {
     #[test]
     fn a_value_does_not_print() {
         let value = "hunter2hunter2";
-        let key = Key { name: "K".into(), sites: Vec::new(), kind: KeyKind::Sent };
+        let key = Key::new("K", Vec::new(), KeyKind::Sent);
         let loan = Loan::new(key, Value::new(value.into())).unwrap();
         assert_eq!(format!("{:?}", loan.value), "Value(hidden)");
         assert!(!format!("{loan:?}").contains(value));
