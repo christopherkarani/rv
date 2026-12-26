@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use rv_core::Host;
 
-use super::log;
 use super::world::{Step, World};
+use super::{log, page};
 use crate::look::{Key, Line};
 
 /// How long a word at the bottom stays.
@@ -95,6 +95,8 @@ pub(super) enum Act {
     Clear,
     Newest,
     Unfold,
+    /// Shows the quiet steps of a page, or folds them.
+    Quiet,
     Yes,
     Do(Deed),
 }
@@ -115,6 +117,8 @@ pub(super) struct Term {
     pub(super) open: Option<String>,
     pub(super) sheet: Option<Sheet>,
     pub(super) all: bool,
+    /// Whether the open page shows the quiet steps of a run that is over.
+    pub(super) unfolded: bool,
     pub(super) only: Only,
     pub(super) find: Option<String>,
     /// The picked line of the log, once the person moved.
@@ -146,6 +150,7 @@ impl Term {
             open: None,
             sheet: None,
             all: false,
+            unfolded: false,
             only: Only::All,
             find: None,
             picked: None,
@@ -380,6 +385,7 @@ impl Term {
             Act::Open => {
                 self.page = self.picked_run();
                 self.step = None;
+                self.unfolded = false;
                 self.open = None;
             }
             Act::Fold(key) => self.open = (self.open.as_ref() != Some(&key)).then_some(key),
@@ -400,6 +406,7 @@ impl Term {
             }
             Act::Newest => self.let_go(),
             Act::Unfold => self.all = !self.all,
+            Act::Quiet => self.unfolded = !self.unfolded,
             Act::Yes => return self.yes(),
             Act::Do(deed) => return Some(deed),
         }
@@ -465,6 +472,7 @@ impl Term {
             let page = run.key.clone();
             self.page = Some(page);
             self.step = step;
+            self.unfolded = false;
             self.open = None;
         } else {
             self.open = (self.open.as_ref() != Some(&key)).then(|| key.clone());
@@ -486,17 +494,7 @@ impl Term {
         self.open = None;
         if let Some(page) = &self.page {
             let Some(run) = self.world.run(page) else { return };
-            let shown: Vec<&String> =
-                run.shown(self.world.now).iter().map(|step| &step.id).collect();
-            let at = self.step.as_ref().and_then(|id| shown.iter().position(|one| *one == id));
-            // Below the last one is none: the page follows what comes.
-            let next = match (at, is_down) {
-                (None, false) => shown.len().checked_sub(1),
-                (None, true) => None,
-                (Some(at), true) => Some(at + 1),
-                (Some(at), false) => Some(at.saturating_sub(1)),
-            };
-            self.step = next.and_then(|at| shown.get(at)).map(|id| (*id).clone());
+            self.step = page::next(self, run, is_down);
             return;
         }
         if self.tab == Tab::Log {

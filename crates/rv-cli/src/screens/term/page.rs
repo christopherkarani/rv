@@ -5,38 +5,163 @@ use std::collections::HashMap;
 
 use super::draw::{lines_of, side_by_side, wrap};
 use super::state::{Act, Bound, Deed, Term};
-use super::world::{Did, Run, Step};
+use super::world::{Did, Run, Step, pause};
 use super::{SMALL, SUMMARY, details};
 use crate::look::{Line, Mark, clock, count, cut, pad};
+
+/// The key of the line that stands for the quiet steps.
+pub(super) const QUIET: &str = "quiet";
+
+/// One line of the page that can be picked.
+enum Row<'a> {
+    /// All the quiet steps of a run that is over, and how many they are.
+    Quiet(usize),
+    /// A step, or the same quiet one a few times.
+    Steps(&'a [Step]),
+}
+
+impl Row<'_> {
+    fn key(&self) -> &str {
+        match self {
+            Self::Quiet(_) => QUIET,
+            Self::Steps(steps) => steps.first().map_or("", |step| &step.id),
+        }
+    }
+
+    fn has(&self, id: &str) -> bool {
+        match self {
+            Self::Quiet(_) => id == QUIET,
+            Self::Steps(steps) => steps.iter().any(|step| step.id == id),
+        }
+    }
+
+    fn step(&self) -> Option<&Step> {
+        match self {
+            Self::Quiet(_) => None,
+            Self::Steps(steps) => steps.first(),
+        }
+    }
+}
+
+fn rows<'a>(term: &Term, run: &'a Run) -> Vec<Row<'a>> {
+    let steps = run.in_turn().into_iter().map(Row::Steps);
+    if !run.folds(term.world.now) {
+        return steps.collect();
+    }
+    let is_shown = |row: &Row| {
+        let is_loud = |step: &Step| step.is_loud() || step.did == Did::Home;
+        term.unfolded || row.step().is_some_and(is_loud)
+    };
+    let quiet = std::iter::once(Row::Quiet(run.quiet().count()));
+    quiet.chain(steps.filter(is_shown)).collect()
+}
+
+/// Where a step is. One that the page does not show is among the quiet ones.
+fn place(rows: &[Row], run: &Run, id: &str) -> Option<usize> {
+    let is_quiet = || {
+        let is_there = run.step(id).is_some();
+        rows.iter().position(|row| is_there && matches!(row, Row::Quiet(_)))
+    };
+    rows.iter().position(|row| row.has(id)).or_else(is_quiet)
+}
+
+/// The line above or below the picked one. Below the last one is none: the
+/// page follows what comes.
+pub(super) fn next(term: &Term, run: &Run, is_down: bool) -> Option<String> {
+    let rows = rows(term, run);
+    let at = term.step.as_ref().and_then(|id| place(&rows, run, id));
+    let next = match (at, is_down) {
+        (None, false) => rows.len().checked_sub(1),
+        (None, true) => None,
+        (Some(at), true) => Some(at + 1),
+        (Some(at), false) => Some(at.saturating_sub(1)),
+    };
+    next.and_then(|at| rows.get(at)).map(|row| row.key().to_owned())
+}
+
+/// `83 commands ran, reading and testing`, when that is all they did.
+fn quiet_ones(run: &Run, many: usize) -> String {
+    if run.quiet().all(only_looks) {
+        return format!("{} ran, reading and testing", count(many, "command", "commands"));
+    }
+    format!("{} ran", count(many, "quiet command", "quiet commands"))
+}
+
+fn only_looks(step: &Step) -> bool {
+    const LOOKS: &[&str] = &[
+        "cargo",
+        "cat",
+        "df",
+        "docker image ls",
+        "du",
+        "find",
+        "git diff",
+        "git log",
+        "git show",
+        "git status",
+        "grep",
+        "head",
+        "ls",
+        "npm run",
+        "npm test",
+        "npx",
+        "pytest",
+        "rg",
+        "sed -n",
+        "swift",
+        "tail",
+        "wc",
+    ];
+    let looks = |part: &str| {
+        let is = |look: &&str| {
+            part.strip_prefix(*look)
+                .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '-'))
+        };
+        LOOKS.iter().any(is)
+    };
+    step.did != Did::Ran || step.brief().split(", ").all(looks)
+}
 
 pub(super) fn draw(term: &Term, key: &str, out: &mut Vec<Line>) -> Vec<Bound> {
     let Some(run) = term.world.run(key) else { return Vec::new() };
     let (columns, rows) = (term.columns, term.rows);
     let (w, is_wide, is_small) = (columns.saturating_sub(2), term.is_wide(), columns < SMALL);
-    let shown = run.shown(term.world.now);
-    let picked = term.step.as_ref().and_then(|id| shown.iter().position(|step| step.id == *id));
-    let step = picked.and_then(|at| shown.get(at).copied());
+    let shown = self::rows(term, run);
+    let picked = term.step.as_ref().and_then(|id| place(&shown, run, id));
+    let row = picked.and_then(|at| shown.get(at));
     out.extend([Line::new(), says(term, run), Line::new()]);
 
-    let side = match step {
+    let side = match row {
         _ if !is_wide => Vec::new(),
-        Some(step) => details::beside(term, run, step, SUMMARY, true),
-        None => summary(term, run, SUMMARY),
+        Some(Row::Steps([step, more @ ..])) if !more.is_empty() => {
+            details::again(term, run, step, more.len() + 1, SUMMARY)
+        }
+        Some(Row::Steps([step, ..])) => details::beside(term, run, step, SUMMARY, true),
+        _ => summary(term, run, SUMMARY),
     };
     if !is_wide {
         facts(term, run, w, out);
     }
     let lw = if is_wide { w.saturating_sub(SUMMARY + 3) } else { w };
     let room = rows.saturating_sub(out.len() + 2);
-    // Each line, and the step it is of.
+    // Each line, and the row it is of.
     let mut lines: Vec<(Option<usize>, Line)> = Vec::new();
-    let hidden = run.steps.len() - shown.len();
-    if hidden > 0 {
-        let says = format!("{} ran, reading and testing", count(hidden, "command", "commands"));
-        lines.push((None, Line::new().plain(&" ".repeat(9)).grey(&says)));
-    }
-    for (at, step) in shown.iter().enumerate() {
-        lines.push((Some(at), term.step_line(step, lw, !is_small, false)));
+    let says = |text: &str| Line::new().plain(&" ".repeat(9)).grey(text);
+    let is_whole = !run.folds(term.world.now) || term.unfolded;
+    let mut before: Option<&Step> = None;
+    for (at, row) in shown.iter().enumerate() {
+        let steps = match row {
+            Row::Quiet(many) => {
+                lines.push((Some(at), says(&quiet_ones(run, *many))));
+                continue;
+            }
+            Row::Steps(steps) => steps,
+        };
+        let Some(step) = steps.first() else { continue };
+        let pause = before.filter(|_| is_whole).and_then(|before| pause(before, step));
+        lines.extend(pause.map(|pause| (None, says(&pause))));
+        before = steps.last();
+        lines.push((Some(at), term.step_line(step, steps.len(), lw, !is_small, false)));
         if term.open.as_ref() == Some(&step.id) && !is_wide {
             let before = if is_small { 2 } else { 16 };
             let inner = w.saturating_sub(if is_small { 4 } else { 17 });
@@ -64,11 +189,16 @@ pub(super) fn draw(term: &Term, key: &str, out: &mut Vec<Line>) -> Vec<Bound> {
             line
         });
     }
-    keys(term, run, step)
+    keys(term, run, row)
 }
 
-fn keys(term: &Term, run: &Run, step: Option<&Step>) -> Vec<Bound> {
+fn keys(term: &Term, run: &Run, row: Option<&Row>) -> Vec<Bound> {
     let mut keys = vec![("↑↓", "move".to_owned(), Act::Arrows)];
+    if let Some(Row::Quiet(_)) = row {
+        let says = if term.unfolded { "fold them" } else { "show them" };
+        keys.push(("⏎", says.to_owned(), Act::Quiet));
+    }
+    let step = row.and_then(Row::step);
     if let Some(step) = step.filter(|_| !term.is_wide()) {
         let is_open = term.open.as_ref() == Some(&step.id);
         let says = if is_open { "close" } else { "more" };
@@ -122,8 +252,15 @@ fn facts(term: &Term, run: &Run, w: usize, out: &mut Vec<Line>) {
         out.push(Line::new().plain(" ").grey(&pad(label, 9)).then(line));
     };
     let names: Vec<&str> = run.files.iter().map(|file| file.path.as_str()).collect();
-    let names = if names.is_empty() { "nothing yet".to_owned() } else { names.join(" · ") };
-    fact("Changed", Line::new().plain(&cut(&names, w.saturating_sub(10))));
+    let names = match &*names {
+        [] if run.works() => "nothing yet".to_owned(),
+        [] => "nothing".to_owned(),
+        some => some.join(" · "),
+    };
+    // What an agent changed without a box, rv does not count.
+    if !run.files.is_empty() || run.works() || run.in_box {
+        fact("Changed", Line::new().plain(&cut(&names, w.saturating_sub(10))));
+    }
     if let Some(key) = key_of(run) {
         fact("Key", Line::new().plain(&key));
     }
@@ -166,8 +303,7 @@ pub(super) fn summary(term: &Term, run: &Run, w: usize) -> Vec<Line> {
             _ => {}
         }
     }
-    let hidden = run.steps.len() > run.shown(term.world.now).len();
-    if hidden {
+    if run.folds(term.world.now) {
         if !out.is_empty() {
             out.push(Line::new());
         }
@@ -183,7 +319,7 @@ pub(super) fn summary(term: &Term, run: &Run, w: usize) -> Vec<Line> {
         out.extend([Line::new(), label("Stopped")]);
     }
     for step in stops {
-        let what = cut(&step.what, w.saturating_sub(2));
+        let what = cut(step.brief(), w.saturating_sub(2));
         out.push(Line::new().mark(Mark::Stopped).plain(" ").plain(&what));
         let harm = step.stop.as_ref().map(|stop| stop.harm.as_str()).unwrap_or_default();
         let harm = wrap(harm, w.saturating_sub(2)).into_iter().filter(|line| !line.is_empty());
@@ -195,7 +331,7 @@ pub(super) fn summary(term: &Term, run: &Run, w: usize) -> Vec<Line> {
         out.extend([Line::new(), label("Can come back")]);
     }
     for step in back {
-        let what = cut(&step.whole(), w.saturating_sub(14));
+        let what = cut(&step.kept(), w.saturating_sub(14));
         let line = Line::new().mark(Mark::Kept).plain(" ").plain(&what);
         out.push(line.beside(Line::new().grey(step.much()), w));
     }
@@ -217,8 +353,8 @@ fn quiet(run: &Run) -> Vec<(Did, String, usize)> {
     let mut counts: Vec<(Did, String, usize)> = Vec::new();
     let mut places: HashMap<(Did, &str), usize> = HashMap::new();
     for step in run.quiet() {
-        let at = *places.entry((step.did, &step.what)).or_insert_with(|| {
-            counts.push((step.did, step.what.clone(), 0));
+        let at = *places.entry((step.did, step.brief())).or_insert_with(|| {
+            counts.push((step.did, step.brief().to_owned(), 0));
             counts.len() - 1
         });
         if let Some((.., times)) = counts.get_mut(at) {

@@ -4,10 +4,12 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use jiff::Timestamp;
 use rv_core::Host;
 
+use super::brief;
 use crate::look::{self, clock, day};
 
 #[derive(Debug, Clone)]
@@ -91,7 +93,12 @@ pub(super) struct Step {
     pub(super) back: Option<Back>,
     /// Why there is no copy of what it took away.
     pub(super) no_copy: Option<&'static str>,
+    pub(super) said: Said,
 }
+
+/// The short form of a step, once somebody asked for it.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Said(OnceLock<String>);
 
 /// Why rv stopped it. Everything is empty when only the box knows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -101,6 +108,8 @@ pub(super) struct Stopped {
     pub(super) note: String,
     pub(super) rule: String,
     pub(super) micros: u64,
+    /// The part of the command that rv stopped it for.
+    pub(super) part: String,
 }
 
 /// A copy that rv kept.
@@ -112,6 +121,8 @@ pub(super) struct Back {
     pub(super) much: String,
     /// `14 files come back to dist/old`
     pub(super) will: String,
+    /// What is in the copy, by name.
+    pub(super) names: Vec<String>,
     /// `Takes away dist/old again`
     pub(super) again: String,
     /// It was put back, and that can be undone.
@@ -152,14 +163,50 @@ impl Step {
         self.is_stop() || self.back.is_some() || self.no_copy.is_some() || self.did == Did::Used
     }
 
+    /// What it did, in the few words that fit a line. A short command is as it
+    /// was typed.
+    pub(super) fn brief(&self) -> &str {
+        self.said.0.get_or_init(|| match self.did {
+            Did::Ran => {
+                let names = self.back.as_ref().map_or(&[][..], |back| &back.names);
+                let short = brief::of(&self.what, names);
+                let part = self.stop.as_ref().map_or("", |stop| stop.part.trim());
+                if short == self.what || part.is_empty() { short } else { brief::of(part, &[]) }
+            }
+            Did::Read | Did::Wrote | Did::Removed => brief::of_path(&self.what),
+            Did::Called | Did::Used | Did::Home => self.what.clone(),
+        })
+    }
+
     /// The step where no verb stands before it.
     pub(super) fn whole(&self) -> String {
         match self.did {
             Did::Read | Did::Wrote | Did::Removed | Did::Called => {
-                format!("{} {}", self.did.verb(), self.what)
+                format!("{} {}", self.did.verb(), self.brief())
             }
-            Did::Ran | Did::Used | Did::Home => self.what.clone(),
+            Did::Ran | Did::Used | Did::Home => self.brief().to_owned(),
         }
+    }
+
+    /// The same thing as another quiet step.
+    pub(super) fn is_like(&self, other: &Self) -> bool {
+        let is_quiet = |step: &Self| !step.is_loud() && step.did != Did::Home;
+        is_quiet(self) && is_quiet(other) && self.did == other.did && self.brief() == other.brief()
+    }
+
+    /// What of it can come back: the command, and for a long one the files.
+    pub(super) fn kept(&self) -> String {
+        let names = self.back.as_ref().map_or(&[][..], |back| &back.names);
+        match names {
+            [name] if self.is_long() => name.clone(),
+            [first, more @ ..] if self.is_long() => format!("{first} and {} more", more.len()),
+            _ => self.whole(),
+        }
+    }
+
+    /// Whether the line about it does not have the whole command.
+    pub(super) fn is_long(&self) -> bool {
+        self.brief() != self.what
     }
 
     /// `8 files`, or nothing.
@@ -194,12 +241,19 @@ impl Run {
         self.steps.iter().rev().find(|step| step.did == Did::Used)
     }
 
-    /// The steps its page shows. A run that is over for a while is told by
-    /// what was not quiet.
-    pub(super) fn shown(&self, now: Timestamp) -> Vec<&Step> {
-        let is_long_over = self.ended.is_some_and(|end| seconds(end, now) > 3600);
-        let is_shown = |step: &&Step| !is_long_over || step.is_loud() || step.did == Did::Home;
-        self.steps.iter().filter(is_shown).collect()
+    /// Whether its page tells the quiet steps in one line: when it is over for
+    /// a while, or over and did a lot.
+    pub(super) fn folds(&self, now: Timestamp) -> bool {
+        const A_LOT: usize = 24;
+        let is_old = |end| seconds(end, now) > 3600;
+        self.ended.is_some_and(|end| is_old(end) || self.steps.len() > A_LOT)
+            && self.quiet().next().is_some()
+    }
+
+    /// The steps in order, and quiet ones that are the same right after each
+    /// other together. A long pause parts them.
+    pub(super) fn in_turn(&self) -> Vec<&[Step]> {
+        self.steps.chunk_by(|one, next| one.is_like(next) && pause(one, next).is_none()).collect()
     }
 
     /// The step right after a stop, when it is the safer command.
@@ -216,6 +270,17 @@ pub(super) struct Tally {
     pub(super) ran: usize,
     pub(super) stopped: usize,
     pub(super) back: usize,
+}
+
+/// `8 hours later`, when nothing happened for long between two steps.
+pub(super) fn pause(one: &Step, next: &Step) -> Option<String> {
+    let minutes = seconds(one.at, next.at) / 60;
+    match minutes {
+        ..30 => None,
+        30..60 => Some(format!("{minutes} minutes later")),
+        60..120 => Some("an hour later".to_owned()),
+        _ => Some(format!("{} hours later", minutes / 60)),
+    }
 }
 
 impl World {

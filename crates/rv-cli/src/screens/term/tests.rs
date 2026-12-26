@@ -18,7 +18,7 @@ use rv_core::Host;
 
 use super::log;
 use super::state::{Deed, Only, Sheet, Tab, Term};
-use super::world::{Back, Changed, Did, Needs, Run, Since, Step, Stopped, World};
+use super::world::{Back, Changed, Did, Needs, Run, Said, Since, Step, Stopped, World};
 use crate::look::{Key, still};
 
 /// The mockup's clock stands at 14:32.
@@ -85,12 +85,21 @@ impl Made {
         self.ids += 1;
         let id = format!("e{:04}", self.ids);
         let what = what.to_owned();
-        Step { id, at: at(seconds), did, what, stop: None, back: None, no_copy: None }
+        Step {
+            id,
+            at: at(seconds),
+            did,
+            what,
+            stop: None,
+            back: None,
+            no_copy: None,
+            said: Said::default(),
+        }
     }
 
     fn stop(&mut self, seconds: i64, what: &str, why: [&str; 4]) -> Step {
         let [harm, safer, note, rule] = why.map(str::to_owned);
-        let stop = Some(Stopped { harm, safer, note, rule, micros: 1200 });
+        let stop = Some(Stopped { harm, safer, note, rule, micros: 1200, part: String::new() });
         Step { stop, ..self.step(seconds, Did::Ran, what) }
     }
 
@@ -100,6 +109,7 @@ impl Made {
             copy: format!("copy {}", step.id),
             much: much.to_owned(),
             will: will.to_owned(),
+            names: Vec::new(),
             again: format!("Takes away {} again", what.trim_start_matches("rm -rf ")),
             undone: false,
             missing: String::new(),
@@ -652,4 +662,103 @@ fn a_long_word_is_wrapped_and_never_lost() {
     assert_eq!(lines.concat(), text);
     assert!(lines.iter().all(|line| crate::look::width(line) <= 7), "{lines:?}");
     assert_eq!(super::draw::wrap("a bb ccc", 4), ["a bb", "ccc"]);
+}
+
+/// What agents really type: long, chained, and the same again and again.
+fn long_day() -> Made {
+    use Did::{Ran, Read};
+    let world = World { now: start(), runs: Vec::new(), needs: None, since: [].into() };
+    let mut made = Made { world, seconds: 0, fed: 0, ids: 0 };
+    made.add("long", Host::Claude, "~/work", false, (-50_000, Some(-2_700)));
+    let watch = "gh run view 4100 --repo me/shop --json status,conclusion,jobs 2>&1 | head -c 900";
+    let again = "cd ~/work/.build-7/shop && gh run cancel 4100 --repo me/shop 2>&1; sleep 5; \
+                 gh run view 4100 --repo me/shop --json status,conclusion";
+    let push = "cd ~/work/.build-7/shop && git fetch -q origin main 2>&1 | tail -2; \
+                git push --force origin main 2>&1 | tail -4; git log --oneline -1";
+    let build = "cd ~/work/.build-7/shop && npm ci --silent > /dev/null 2>&1 && \
+                 rm -f notes/old-plan.md && npm run build 2>&1 | tail -20";
+    let steps: [(i64, Did, &str); 9] = [
+        (-49_900, Ran, "cd ~/work/.build-7/shop && git status --short | head -20; git log -3"),
+        (-49_800, Ran, watch),
+        (-49_700, Ran, watch),
+        (-49_600, Ran, watch),
+        (-20_000, Read, "~/work/.build-7/shop/packages/checkout/src/components/cart/total.ts"),
+        (-19_900, Ran, again),
+        (-19_800, Ran, again),
+        (-2_800, Ran, "for i in $(seq 1 18); do grep -q done out.log && break; sleep 10; done"),
+        (-2_700, Ran, "npm test 2>&1 | tail -5"),
+    ];
+    for (seconds, did, what) in steps {
+        let step = made.step(seconds, did, what);
+        made.last().steps.push(step);
+    }
+    let mut stop = made.stop(-19_700, push, PUSH);
+    stop.stop.as_mut().unwrap().part = "git push --force origin main".to_owned();
+    let mut kept = made.kept(-19_600, Ran, build, "1 file", "notes/old-plan.md comes back");
+    kept.back.as_mut().unwrap().names = vec!["notes/old-plan.md".to_owned()];
+    made.also(vec![stop, kept]);
+    made
+}
+
+fn seen(term: &mut Term, columns: usize) -> String {
+    still(&term.draw(columns, 34), columns)
+}
+
+#[test]
+fn long_commands_read_well_on_a_page() {
+    let mut term = on(long_day());
+    term.page = Some("long".to_owned());
+    for columns in [132, 80, 46] {
+        let page = seen(&mut term, columns);
+        let has = |what: &str| assert!(page.contains(what), "{columns}: no {what}\n{page}");
+        has("gh run view 4100");
+        has("×3");
+        has("hours later");
+        has("git push --force origin main");
+        if columns == 132 {
+            has("gh run cancel 4100, gh run view 4100 ×2");
+            has("↶ notes/old-plan.md");
+            has("rm notes/old-plan.md, npm ci");
+        }
+        assert!(!page.contains("cd ~/work") && !page.contains("2>&1"), "{page}");
+    }
+    // A step that stands among the same ones is found from the log.
+    term.step = Some(term.world.runs[0].steps[2].id.clone());
+    let page = seen(&mut term, 132);
+    assert!(page.contains("Ran 3 times") && page.contains("--json"), "{page}");
+}
+
+#[test]
+fn the_log_tells_long_commands_in_short_and_finds_all_of_them() {
+    let mut term = on(long_day());
+    term.tab = Tab::Log;
+    term.all = true;
+    for columns in [132, 80, 46] {
+        let log = seen(&mut term, columns);
+        assert!(log.contains("git push --force origin main"), "{log}");
+    }
+    term.find = Some("--silent".to_owned());
+    let log = seen(&mut term, 132);
+    assert!(log.contains("… ci --silent"), "{log}");
+}
+
+#[test]
+fn a_long_run_that_is_over_folds_its_quiet_steps_and_shows_them() {
+    let mut made = long_day();
+    for at in 0..30 {
+        let step = made.step(-2_600 + at, Did::Ran, &format!("gh run rerun {at} --repo me/shop"));
+        made.last().steps.push(step);
+    }
+    let mut term = on(made);
+    term.page = Some("long".to_owned());
+    let page = seen(&mut term, 132);
+    assert!(page.contains("39 quiet commands ran"), "{page}");
+    for _ in 0..3 {
+        term.press(Key::Up);
+    }
+    let page = seen(&mut term, 132);
+    assert!(page.contains("⏎ show them"), "{page}");
+    term.press(Key::Enter);
+    let page = seen(&mut term, 132);
+    assert!(page.contains("⏎ fold them") && page.contains("hours later"), "{page}");
 }
