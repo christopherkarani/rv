@@ -10,7 +10,7 @@ use std::process::Child;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-use common::world::{World, program, wait_for};
+use common::world::{World, wait_for};
 use rv_browser::{Said, Site, Watcher};
 
 /// An agent at work in a box, until it is told to go.
@@ -77,23 +77,23 @@ fn every_box_has_a_browser() {
     assert!(said.contains("✓ Ready     micro-VM"), "{said}");
 }
 
-/// It comes when an agent first uses it, so no start waits for it or needs a
+/// It comes while the box is at work, so no start waits for it or needs a
 /// connection.
 #[test]
 fn a_box_starts_before_its_browser_is_here() {
     let world = World::new();
-    let folder = world.home.path().canonicalize().unwrap();
-    program(&folder.join("bin/curl"), "#!/bin/sh\ntouch \"$0.ran\"\nexit 6\n");
-    world.agent("echo ran > ran.txt");
-    let mut rv = world.rv(&world.shop(""), "claude");
-    let path = std::env::var("PATH").unwrap();
-    let output = rv.env("PATH", format!("{}/bin:{path}", folder.display())).output().unwrap();
-    let said = String::from_utf8(output.stderr).unwrap();
+    let asked = world.curl().with_extension("ran");
+    world.agent(&format!(
+        "until [ -e {} ]; do sleep 0.02; done; echo ran > ran.txt",
+        asked.display()
+    ));
+    let said = world.run("claude").0;
     println!("{said}");
     assert_eq!(world.read("ran.txt"), "ran\n");
     assert!(said.contains("✓ Ready     micro-VM"), "{said}");
-    assert!(!folder.join("bin/curl.ran").exists());
+    assert!(!said.contains("curl") && !said.contains("connection"), "{said}");
+    let folder = world.home.path();
+    let paths = rv_core::Paths::at(folder.join(".rv2"), folder);
     // The box has the folder that it will be in.
-    let paths = rv_core::Paths::at(folder.join(".rv2"), &folder);
     assert!(rv_box::fetch::browser(&paths).is_dir() && !rv_box::fetch::has_browser(&paths));
 }

@@ -47,6 +47,8 @@ impl World {
         assert!(Command::new("cp").arg(msb).arg(root.join("lib/msb")).status().unwrap().success());
         std::fs::set_permissions(root.join("lib/msb"), PermissionsExt::from_mode(0o755)).unwrap();
         let world = Self { home };
+        // Nothing comes from the internet.
+        program(&world.curl(), "#!/bin/sh\ntouch \"$0.ran\"\nexit 6\n");
         let shop = world.shop("");
         std::fs::create_dir(&shop).unwrap();
         sh(
@@ -63,6 +65,10 @@ impl World {
 
     pub fn boxes(&self, name: &str) -> PathBuf {
         self.home.path().join(".rv2/box").join(name)
+    }
+
+    pub fn curl(&self) -> PathBuf {
+        self.home.path().join("bin/curl")
     }
 
     /// The box has the service that says what the real one says, and the
@@ -88,6 +94,8 @@ impl World {
         let mut rv = Command::new(self.home.path().join(".rv2/bin/rv"));
         rv.args(line.split_whitespace()).current_dir(folder);
         rv.env("RV_TEST_MSB", "1").env("GIT_CONFIG_GLOBAL", "/dev/null");
+        let path = std::env::var("PATH").unwrap();
+        rv.env("PATH", format!("{}/bin:{path}", self.home.path().display()));
         // Never the keyring of whoever runs these tests.
         rv.env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
         rv.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());

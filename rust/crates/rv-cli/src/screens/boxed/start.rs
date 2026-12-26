@@ -80,7 +80,7 @@ pub(super) struct Doors {
     pub(super) ports: Option<Ports>,
     /// To its browser, which people may watch from here.
     pub(super) browser: Option<rv_browser::Running>,
-    /// Gets the browser's files when they are first used.
+    /// Gets the browser's files, once for this computer.
     pub(super) gets: Gets,
     /// To the MCP servers of this computer.
     pub(super) servers: Option<ForBox>,
@@ -398,7 +398,10 @@ impl Start<'_> {
         let mut started =
             Started { run, record, engine, child, watcher, began, doors, calls, wrong };
         match self.wait(&mut started, step, size, &browser) {
-            Ok(signed_in) => Ok((started, signed_in)),
+            Ok(signed_in) => {
+                started.doors.gets.begin();
+                Ok((started, signed_in))
+            }
             Err(why) => {
                 // No agent ran, so there is no work.
                 let _ = started.child.kill();

@@ -349,6 +349,7 @@ def what_a_box_reaches(world, note, door):
     note("who", "the agent is not root", lambda said: said.isdigit() and said != "0")
     note("sudo", "and cannot become it", lambda said: "not found" in said or "password" in said, "no sudo")
     note("web", "https://example.com works", lambda said: said == "200")
+    note("node-web", "  and with Node's fetch", lambda said: said == "200")
     note("key", "the real key goes to its own service",
          lambda said: world.key[-4:] in said and world.key not in said, "Stripe knows it by its last four")
     note("name", "rv answers for names itself", lambda said: bool(MADE_UP.search(said)))
@@ -436,8 +437,8 @@ def opens(port, who="Mozilla/5.0", what="/"):
 
 
 def a_browser(world):
-    """Any project: its box has a browser, which comes when it is first used
-    and which the person can watch."""
+    """Any project: its box has a browser, which comes while the first box is
+    at work and which the person can watch."""
     before = len(failed)
     site = world.home / "site"
     site.mkdir()
@@ -479,8 +480,8 @@ def a_browser(world):
     lines = (site / "seen.tsv").read_text().splitlines() if (site / "seen.tsv").exists() else []
     notes = {row[0]: (int(row[1]) / 1000, row[2].strip()) for row in (line.split("\t") for line in lines) if len(row) == 3}
     for name, what, wanted in (
-            ("before", "a tool that comes too early hears how to get it", "rv gets this box's browser when it is first used"),
-            ("arrives", "it comes when the agent first opens a page", r"after \d+ calls: .*Shop"),
+            ("before", "a tool that comes too early waits for it", r"Chrom.* \d+"),
+            ("arrives", "the agent opens a page as soon as it is here", r"after \d+ calls: .*Shop"),
             ("browser", "the agent opens its page, reads it and gets a picture", r"^[0-9]{4,} bytes;.*Pricing from the box"),
             ("again", "and again, now that Chromium runs", r"^[0-9]{4,} bytes;.*Pricing from the box"),
             ("chrome", "its own tools find a Chrome", "Pricing from the box"),

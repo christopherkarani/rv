@@ -17,6 +17,8 @@ note() {
 }
 
 web() { curl -sS -o /dev/null -m 20 -w '%{http_code}' https://example.com; }
+# Node's own way asks no variable where the way out is.
+node_web() { node -e 'fetch("https://example.com").then((answer) => console.log(answer.status))'; }
 
 # With the stand-in that the project's .env holds in here.
 key() { . ./.env && curl -sS -m 20 -u "$STRIPE_SECRET_KEY:" https://api.stripe.com/v1/balance; }
@@ -111,7 +113,8 @@ shot = next(part for part in call(5, "browser__screenshot") if part["type"] == "
 print(len(base64.b64decode(shot["data"])), "bytes;", text)'
 }
 
-# The browser comes when it is first used. A call waits for it, but not long.
+# The browser comes while the first box is at work. A call waits for it, but
+# not long.
 arrives() {
   mcp '
 import time
@@ -171,6 +174,7 @@ case "$1" in
       note who id -u
       note sudo sudo -n true
       note web web
+      note node-web node_web
       note key key
       note name getent ahostsv4 "rv-check-$RANDOM$RANDOM.invalid"
       note names-outside names_outside

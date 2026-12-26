@@ -1,6 +1,6 @@
 //! The browser of a box. Every box has one, and its agent knows. Its files
-//! come once for this computer, when an agent or a person first uses it: a
-//! box starts without them, and never waits.
+//! come once for this computer, while the first box is at work: it starts
+//! without them, and never waits.
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -102,8 +102,8 @@ pub(in crate::screens) fn get_for_a_person(
     }
 }
 
-/// Gets the browser when an agent in a box first asks for it. Dropping it
-/// ends that; what arrived is kept.
+/// Gets the browser while a box is at work. Dropping it ends that; what
+/// arrived is kept.
 pub(super) struct Gets(Arc<Getting>);
 
 /// Gets it, unless it is here, for as long as the box runs.
@@ -142,6 +142,15 @@ impl Gets {
         }))
     }
 
+    /// Gets it now, before anybody asks: a Chromium that a project gets by
+    /// itself needs its libraries and fonts too. Whoever asks later hears
+    /// why it did not come.
+    pub(super) fn begin(&self) {
+        if !fetch::has_browser(&self.0.paths) {
+            let _ = self.0.go(&mut self.0.state());
+        }
+    }
+
     /// What a call waits for before it uses the browser.
     pub(super) fn waits(&self) -> Waits {
         let getting = Arc::clone(&self.0);
@@ -163,14 +172,7 @@ impl Getting {
     fn wait(self: &Arc<Self>, patience: Duration) -> std::result::Result<(), NotHere> {
         if !fetch::has_browser(&self.paths) {
             let mut state = self.state();
-            if !state.is_going {
-                state.failed = None;
-                let getting = Arc::clone(self);
-                let gets = std::thread::Builder::new().name("rv-browser-gets".to_owned());
-                let gets = gets.spawn(move || getting.get());
-                gets.map_err(|why| NotHere::Failed(why.to_string()))?;
-                state.is_going = true;
-            }
+            self.go(&mut state).map_err(|why| NotHere::Failed(why.to_string()))?;
             let goes = |state: &mut State| state.is_going;
             let waited = self.changed.wait_timeout_while(state, patience, goes);
             let (state, _) = waited.unwrap_or_else(PoisonError::into_inner);
@@ -179,6 +181,7 @@ impl Getting {
             }
         }
         if fetch::has_browser(&self.paths) {
+            // Another box of this computer may have got it.
             self.browser.has_come();
             return Ok(());
         }
@@ -186,8 +189,22 @@ impl Getting {
         Err(NotHere::Yet(here.saturating_mul(100) / fetch::BROWSER_SIZE))
     }
 
+    fn go(self: &Arc<Self>, state: &mut State) -> std::io::Result<()> {
+        if !state.is_going {
+            state.failed = None;
+            let getting = Arc::clone(self);
+            let gets = std::thread::Builder::new().name("rv-browser-gets".to_owned());
+            gets.spawn(move || getting.get())?;
+            state.is_going = true;
+        }
+        Ok(())
+    }
+
     fn get(&self) {
         let got = (self.fetches)(&|| !self.is_over.load(Ordering::Relaxed));
+        if matches!(got, Ok(true)) {
+            self.browser.has_come();
+        }
         let mut state = self.state();
         state.is_going = false;
         state.failed = match got {
@@ -315,6 +332,20 @@ mod tests {
         assert_eq!(world.asked.load(Ordering::Relaxed), 1);
         // From now on it is simply there.
         assert_eq!(gets.0.wait(Duration::ZERO), Ok(()));
+        assert_eq!(world.asked.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn it_comes_before_anybody_asks() {
+        let world = World::new();
+        let paths = world.paths.clone();
+        let gets = world.gets(move |_| {
+            World::comes(&paths);
+            Ok(true)
+        });
+        gets.begin();
+        assert_eq!(gets.0.wait(LONG), Ok(()));
+        gets.begin();
         assert_eq!(world.asked.load(Ordering::Relaxed), 1);
     }
 

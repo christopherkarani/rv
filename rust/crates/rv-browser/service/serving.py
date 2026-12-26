@@ -372,6 +372,18 @@ class Service(Tools, Logins):
                 return {"result": dict(told("the browser could not do that (%s)" % type(wrong).__name__), isError=True)}
         return {"error": {"code": -32601, "message": "no such method"}}
 
+STARTS_CHROMIUM = """#!/bin/sh
+# Set by rv: this box's Chromium, always without a window.
+left=60
+while [ ! -e MOUNT/bin/chromium ]; do
+  [ "$left" != 60 ] || echo "rv is getting this box's browser, once for this computer. This waits for it." >&2
+  [ "$left" != 0 ] || { echo "It is not here yet. rv's own browser tool says how far it is." >&2; exit 127; }
+  left=$((left - 1))
+  sleep 1
+done
+exec MOUNT%s "$@"
+""".replace("MOUNT", MOUNT)
+
 def for_other_programs(walled):
     "Playwright and Chrome DevTools servers look for Chrome here; they get their own copy, with none of the logins."
     path = ROOT + "/opt/google/chrome/chrome"
@@ -379,11 +391,8 @@ def for_other_programs(walled):
         return
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
-        f.write("#!/bin/sh\n# Set by rv: this box's Chromium, always without a window.\n"
-                "[ -e %s/bin/chromium ] || { echo \"rv gets this box's browser when it is first used. "
-                "Open a page with rv's own browser tool once, then run this again.\" >&2; exit 127; }\n"
-                "exec %s/bin/chromium --headless%s --disable-dev-shm-usage %s \"$@\"\n"
-                % (MOUNT, MOUNT, "" if walled else " --no-sandbox", " ".join(TRUSTS)))
+        f.write(STARTS_CHROMIUM % (
+            "/bin/chromium --headless%s --disable-dev-shm-usage %s" % ("" if walled else " --no-sandbox", " ".join(TRUSTS))))
     os.chmod(path, 0o755)
 
 def for_downloaded_browsers():

@@ -862,10 +862,11 @@ So every box has a browser of its own, and its agent knows from the start.
 
 1. **Where it comes from.** Debian's Chromium with its libraries and fonts, 157
    MB, once for this computer. rv knows its hash. It is mounted read-only, so
-   the image stays that of Node.js. rv gets it when an agent or a person first
-   uses it, so a box never waits for it: the folder is in the box from the
-   start, and gets filled. The agent's call waits up to 45 seconds and then
-   hears how much is here.
+   the image stays that of Node.js. rv gets it while the first box is at work,
+   so a box never waits for it: the folder is in the box from the start, and
+   gets filled. Whoever uses it earlier waits: an agent's call up to 45 seconds,
+   and then it hears how much is here; a program that starts Chrome up to a
+   minute.
 2. **The service** is a Python program that rv starts in the box as `root`,
    with `msb exec`. It steers Chromium over a pipe. Only rv can talk to it, over
    its input and output: no program in the box finds a door to it. Chromium runs
