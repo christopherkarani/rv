@@ -123,7 +123,8 @@ impl Term {
         let taken = line.width() + right.width() + 1 + usize::from(right.width() > 0);
         let what = cut(&step.what, w.saturating_sub(taken));
         let since = self.since(step).filter(|since| since.as_millis() < 1500);
-        let is_quiet = is_old && !step.is_loud() && since.is_none();
+        let stands_out = step.is_stop() || back || step.no_copy.is_some();
+        let is_quiet = is_old && !stands_out && since.is_none();
         line = if is_quiet { line.grey(&what) } else { line.new_since(since, &what) };
         line.beside(right, w)
     }
