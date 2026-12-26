@@ -1,5 +1,7 @@
 //! `rv setup` and `rv uninstall`.
 
+mod found;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -13,21 +15,32 @@ use rv_hooks::wiring::{self, Wired};
 use rv_log::Log;
 use rv_undo::Keeper;
 
-use super::{doctor, log};
+use found::Found;
+
+use super::{doctor, log, test};
 use crate::analytics;
-use crate::look::{self, Mark, Question, Stage, agent, line};
+use crate::look::{self, Mark, Question, Stage, Tone, agent, line};
 use crate::person;
 
 /// Finds the agents on this computer and puts rv's hook into each. It ends on
 /// proof: every hook is asked about a harmful command.
-pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
-    look::header("setup", "");
+///
+/// After install.sh it goes on below what that printed, makes the shell find
+/// rv, and shows once what a stop looks like.
+pub(super) fn show(installed: bool, paths: &Paths) -> Result<ExitCode> {
+    if !installed {
+        look::header("setup", "");
+    }
     let stage = Stage::new();
     let step = stage.step("Found", "Looking for agents");
     let is_here = |host: &Host| !matches!(wiring::check(*host, paths), Ok(Wired::NoAgent));
     let hosts: Vec<Host> = Host::ALL.into_iter().filter(is_here).collect();
     if hosts.is_empty() {
         drop(step);
+        if installed {
+            command_row(&stage, paths);
+        }
+        drop(stage);
         look::result(Mark::Off, "There is no agent on this computer", "");
         look::detail("Install one, such as Claude Code.");
         look::next("Then", "rv setup");
@@ -97,8 +110,12 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
             failed = true;
         }
     }
+    let is_later = installed && command_row(&stage, paths);
     drop(stage);
     look::blank();
+    if installed && !proved.is_empty() && !failed {
+        what_a_stop_is(paths);
+    }
     if !proved.is_empty() {
         look::success(&format!("rv is guarding {}", look::agents(&proved, 17)), "");
         look::detail("Restart the agents that are open now.");
@@ -114,11 +131,47 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
         let out = look::typed("rv analytics off");
         look::detail(&format!("Anonymized analytics on · opt out: {out}"));
     }
-    match rv_box::readiness(paths) {
-        Readiness::Ready { .. } => look::next("Start Claude in a box", "rv claude"),
-        Readiness::No(_) => look::next("See what agents do", "rv log"),
-    }
+    let (say, command) = match rv_box::readiness(paths) {
+        Readiness::Ready { .. } => ("Start Claude in a box", "rv claude"),
+        Readiness::No(_) => ("See what agents do", "rv log"),
+    };
+    look::next(if is_later { "Open a new terminal, and then" } else { say }, command);
     Ok(ExitCode::SUCCESS)
+}
+
+/// Whether the command `rv` is there only from the next terminal on.
+fn command_row(stage: &Stage, paths: &Paths) -> bool {
+    let step = stage.step("Command", "Making your shell find rv");
+    match found::make_found(paths) {
+        Ok(Found::Already) => {
+            drop(step);
+            false
+        }
+        Ok(Found::Next(file)) => {
+            let file = look::place(&file, paths.home());
+            step.done(&format!("{COMMAND_NAME} works in every new terminal · a line in {file}"));
+            true
+        }
+        Ok(Found::Unknown) => {
+            step.became(Mark::Partly, "add ~/.local/bin to your PATH, so that your shell finds rv");
+            false
+        }
+        Err(why) => {
+            step.became(Mark::Partly, &look::plainly(&why, paths.home()));
+            false
+        }
+    }
+}
+
+/// A stop as an agent would get it, so that the first one is no surprise.
+fn what_a_stop_is(paths: &Paths) {
+    const COMMAND: &str = "rm -rf ~";
+    if let Some(why) = test::why_stopped(COMMAND, paths) {
+        look::point("This is how it looks when an agent tries:");
+        look::blank();
+        look::bar(Tone::Red, COMMAND, "only asked, not run", &why);
+        look::blank();
+    }
 }
 
 /// Wires one agent. What is left for the person to do, if anything.
@@ -308,6 +361,7 @@ fn take_away(paths: &Paths, kept: &[PathBuf]) -> Result<()> {
     if std::fs::read_link(&link).is_ok_and(|to| to.starts_with(paths.root())) {
         std::fs::remove_file(&link).map_err(Error::file("Deleting", &link))?;
     }
+    found::forget(paths.home())?;
     let root = paths.root();
     let entries = std::fs::read_dir(root).map_err(Error::file("Reading", root))?;
     for entry in entries {

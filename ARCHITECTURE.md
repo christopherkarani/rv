@@ -95,7 +95,7 @@ tests that sit there.
 | `rv-browser` | The browser of a box: its tools, website sign-ins, the window to watch it | Chromium in the box, hyper, age | 2,120, and 1,540 of Python and page |
 | `rv-log` | One JSON line per decision | serde_json, jiff | 410 |
 | `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 5,800 |
-| `rv-cli` | The `rv` command and its screens | clap, anstream | 12,620 |
+| `rv-cli` | The `rv` command and its screens | clap, anstream | 13,840 |
 | `rv-testkit` | Holds the corpora and recordings for the tests. Not shipped | serde_json | 230 |
 
 About 66,000 lines, and 14,000 more of tests.
@@ -502,6 +502,8 @@ One folder, readable only by you.
 |---|---|---|
 | `~/.rv2/bin/rv` | the program | the installer |
 | `~/.rv2/lib/` | the Linux rv for boxes; `msb` and `libkrunfw`; the browser for boxes | the installer; the first `rv claude` that needs them |
+| `~/.rv2/before/<version>/` | the last two versions, for `rv upgrade --undo` | the installer; `rv upgrade` |
+| `~/.rv2/newest` | the newest version that is out | `rv` alone, once a day |
 | `~/.rv2/config.json` | which extra packs are on, and a no to analytics. Nothing else | `rv protect`, `rv analytics` |
 | `~/.rv2/log/2026-12.jsonl` | one line per decision, credentials taken out | every hook |
 | `~/.rv2/undo/<id>/` | one kept copy | every hook |
@@ -515,6 +517,10 @@ One folder, readable only by you.
 
 The log is JSON lines, one file a month. Several agents can write at once,
 because one short append is whole on every system we support. `grep` reads it.
+
+**A format only grows.** After `rv upgrade --undo` an older rv reads what a newer
+one wrote. So a file here may get new names and never loses one or changes what
+it means, and rv passes over a name that it does not know.
 
 ## 10. Beside the Swift rv
 
@@ -894,3 +900,42 @@ Each has a random id, rv's version, the system and its version, and
 PostHog sees the address that a request comes from. Whether it keeps it is a
 setting of the project there: Settings, Project, General, "IP data capture
 configuration".
+
+## 21. How a new version gets here
+
+**What goes out.** `.github/workflows/release.yml` builds, signs and notarises on
+GitHub's computers, installs the result on five of them, and leaves a draft. A
+person publishes it. In a release are one package for each kind of computer,
+`install.sh`, and `SHA256SUMS` with a signature of rv's release key. The name of a
+package has the version in it, so the signature covers that too.
+
+**The first time.** `install.sh` checks the signature against the key it carries,
+then the package against the signed list, and then `rv setup` goes on in the same
+screen. When no folder on the `PATH` has rv, setup writes one line into the
+settings of the person's shell. `rv uninstall` takes it out.
+
+**Every later time.** `rv upgrade` does the same with a key that is part of the
+program, so whoever holds the download page cannot replace rv. Before the new
+one guards anything, in this order:
+
+1. Its version is newer. An old release, signed as it is, changes nothing.
+2. It stops five commands that every rv must stop, and lets one run.
+3. It says about the commands of the last seven days what this rv says. Where it
+   does not, the person sees which and decides. Only the log is asked; nothing
+   runs. 2,000 commands take about 0.2 s.
+4. Both files, the program and the Linux rv for boxes, take their place in one step
+   each, never one without the other for longer than that.
+5. The new rv writes its hooks for the agents that were guarded, and each hook has to
+   answer. When one does not, the old pair comes back.
+
+A box that is open goes on with the rv it began with. `rv upgrade --undo` goes
+back to the version before, without a connection.
+
+**Who may.** Only a person: rv stops an agent that types it, and asks for a
+terminal without an agent above it. `rv upgrade --list` is free.
+
+**What it asks the internet.** `rv` alone, typed by a person, looks at the release
+page on GitHub at most once a day and beside the screen, and says on the next one
+that a newer version is out. It sends nothing about this computer, and gets nothing
+but the signed list. `RV_NO_UPDATE_CHECK=1` ends that. No hook does it, and rv
+never upgrades by itself.

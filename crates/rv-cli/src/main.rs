@@ -9,6 +9,7 @@ mod help;
 mod hook;
 mod look;
 mod person;
+mod release;
 mod screens;
 mod typo;
 

@@ -5,6 +5,12 @@
 # rv/weakens
 rv2 uninstall
 rv2 protect cloud.aws --off
+rv2 upgrade
+rv2 upgrade --undo
+rv2 update
+~/.rv2/bin/rv upgrade --undo
+rv2 upgrade --list --undo
+rv2 upgrade settle claude
 rv2 protect --off cloud.aws
 rv2 protect "$PACK" $OFF
 rv2 keys add STRIPE_KEY --for api.stripe.com

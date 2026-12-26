@@ -13,6 +13,7 @@ use super::log::{self, Today};
 use super::off::{self, Off};
 use super::{boxed, doctor, keys};
 use crate::look::{self, Header, Tone, agent, ago, blue, bold, grey, red};
+use crate::{person, release};
 
 /// Who is guarded, what happened today, the last stop in full, and the one
 /// next step.
@@ -37,6 +38,12 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     boxes(paths, now);
     if let Some(here) = &here {
         keys_here(paths, here);
+    }
+    if person::is_here()
+        && let Some(version) = release::newer(paths)
+    {
+        let command = blue(&look::typed("rv upgrade"));
+        look::fact("New", &format!("rv {version} is out {} {command}", grey("·")));
     }
 
     // One bar at most: what is broken comes before what was stopped.

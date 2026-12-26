@@ -23,8 +23,8 @@ use rv_hooks::{Reply, Request, codec};
 use rv_log::{Entry, Event, Log, NotKept, new_id};
 use rv_undo::{Budget, Folders, Keeper, Loss, Losses, losses, losses_in_scripts};
 
-use crate::analytics;
 use crate::screens::boxed;
+use crate::{analytics, release};
 
 /// More than any agent sends for a command the guard would read. The rest is
 /// left unread, the JSON does not parse, and the call is stopped.
@@ -46,6 +46,10 @@ pub(crate) fn answer(host: Option<&OsStr>) -> ExitCode {
     }
     if host.is_some_and(|word| word == REPORT) {
         let _ = Paths::installed().and_then(|paths| analytics::report(&paths));
+        return ExitCode::SUCCESS;
+    }
+    if host.is_some_and(|word| word == release::LOOK) {
+        let _ = Paths::installed().and_then(|paths| release::look(&paths));
         return ExitCode::SUCCESS;
     }
     let Some(host) = host.and_then(OsStr::to_str).and_then(Host::from_word) else {

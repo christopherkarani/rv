@@ -8,16 +8,52 @@
 # SHA256SUMS says.
 set -eu
 
-# pack.sh writes the address of the release here.
+# pack.sh writes the address and the version of the release here.
 from=
+version=
 # The key that sign-sums.sh signs with.
 release_ssh_allowed_signers="rv-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEMFYUW10a2NhO/jbObXtkUBeEVIEtZr41KYMiXExr8D"
 
-say() { printf '%s %-12s %s\n' "$1" "$2" "$3"; }
+bold='' grey='' green='' red='' amber='' plain=''
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+  esc=$(printf '\033')
+  bold="${esc}[1m" grey="${esc}[90m" plain="${esc}[0m"
+  green="${esc}[32m" red="${esc}[31m" amber="${esc}[33m"
+fi
+
+# The same rows as rv's own: a mark, a word, and what there is to say.
+say() {
+  case "$1" in ✓) tone=$green ;; ✕) tone=$red ;; *) tone=$amber ;; esac
+  printf '%s%s%s %s%-9s%s %s%s%s\n' "$tone" "$1" "$plain" "$bold" "$2" "$plain" "$grey" "$3" "$plain"
+}
 fail() {
+  still
   say ✕ "$1" "$2" >&2
   echo "  Nothing on this computer changed." >&2
   exit 1
+}
+
+# A spinner while something takes time, for a person only.
+spinner=
+spin() {
+  [ -n "$bold" ] || return 0
+  (
+    trap 'exit 0' TERM
+    while :; do
+      for frame in ⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏; do
+        printf '\r%s %s%s%s' "$frame" "$grey" "$1" "$plain"
+        sleep 0.08
+      done
+    done
+  ) &
+  spinner=$!
+}
+still() {
+  [ -n "$spinner" ] || return 0
+  kill "$spinner" 2> /dev/null || :
+  wait "$spinner" 2> /dev/null || :
+  spinner=
+  printf '\r\033[K'
 }
 
 get() {
@@ -34,28 +70,29 @@ sha256() {
 
 main() {
   from=${1:-$from}
-  [ -n "$from" ] || fail Download "this is not the install.sh of a release"
+  [ -n "$from" ] && [ -n "$version" ] || fail Download "this is not the install.sh of a release"
 
   case "$(uname -s) $(uname -m)" in
-    "Darwin arm64") name=macos-arm64 ;;
-    "Linux x86_64") name=linux-x86_64 ;;
-    "Linux aarch64") name=linux-arm64 ;;
+    "Darwin arm64") name=macos-arm64 computer="macOS · Apple Silicon" ;;
+    "Linux x86_64") name=linux-x86_64 computer="Linux · x86_64" ;;
+    "Linux aarch64") name=linux-arm64 computer="Linux · arm64" ;;
     *) fail Computer "rv runs on Macs with Apple Silicon and on Linux, not on $(uname -sm)" ;;
   esac
   # By its full path: one that comes earlier on the PATH must not decide.
   [ -x /usr/bin/ssh-keygen ] ||
     fail Signature "checking it takes ssh-keygen; install openssh-client first"
 
-  echo "◆ rv install"
+  printf '%s◆ rv install%s  %s%s · %s%s\n\n' "$bold" "$plain" "$grey" "$version" "$computer" "$plain"
   root=$HOME/.rv2
   umask 077
   mkdir -p "$root/bin" "$root/lib"
   # In the same folder, so that each file takes its place in one step.
   new=$(mktemp -d "$root/.new-XXXXXX")
-  trap 'rm -rf "$new"; rmdir "$root/bin" "$root/lib" "$root" 2> /dev/null || :' EXIT
+  trap 'still; rm -rf "$new"; rmdir "$root/bin" "$root/lib" "$root" 2> /dev/null || :' EXIT
   trap 'exit 130' INT TERM
 
-  package=rv-$name.tar.gz
+  package=rv-$version-$name.tar.gz
+  spin "Getting rv $version"
   get SHA256SUMS
   get SHA256SUMS.sig
   printf '%s\n' "$release_ssh_allowed_signers" > "$new/signers"
@@ -70,10 +107,23 @@ main() {
 
   tar -xzf "$new/$package" -C "$new" bin/rv lib/rv-linux ||
     fail Download "$package cannot be unpacked"
-  version=$("$new/bin/rv" --version 2> /dev/null) || fail rv "it does not run on this computer"
+  runs=$("$new/bin/rv" --version 2> /dev/null) || fail Download "this rv does not run on this computer"
+  [ "${runs##* }" = "$version" ] || fail Download "$package holds another version"
+
+  # What is there already stays beside it, for `rv2 upgrade --undo`.
+  had=$([ -f "$root/lib/rv-linux" ] && "$root/bin/rv" --version 2> /dev/null) && had=${had##* } || had=
+  case "$had" in
+    "" | "$version" | *[!0-9A-Za-z.-]*) had= ;;
+    *)
+      mkdir -p "$root/before/$had/bin" "$root/before/$had/lib"
+      ln -f "$root/bin/rv" "$root/before/$had/bin/rv"
+      ln -f "$root/lib/rv-linux" "$root/before/$had/lib/rv-linux"
+      ;;
+  esac
   mv -f "$new/lib/rv-linux" "$root/lib/rv-linux"
   mv -f "$new/bin/rv" "$root/bin/rv"
-  say ✓ rv "$version · its files are signed"
+  still
+  say ✓ rv "$version${had:+, in place of $had} · signed by rv's release key"
 
   link=$HOME/.local/bin/rv2
   (umask 022 && mkdir -p "$HOME/.local/bin")
@@ -82,12 +132,7 @@ main() {
   else
     say ◐ Command "another program called rv2 is in ~/.local/bin · it stays; rv is ~/.rv2/bin/rv"
   fi
-  case ":$PATH:" in
-    *":$HOME/.local/bin:"*) ;;
-    *) say ◐ Command "rv2 is found once ~/.local/bin is on your PATH" ;;
-  esac
-  echo
-  "$root/bin/rv" setup
+  "$root/bin/rv" setup --installed
 }
 
 # On the last line: half a download does nothing.

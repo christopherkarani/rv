@@ -1,6 +1,7 @@
 //! What can be typed after `rv`.
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
@@ -54,7 +55,11 @@ pub(crate) enum Command {
         action: Option<Browser>,
     },
     /// Set rv up, or repair it
-    Setup,
+    Setup {
+        /// What install.sh says: it printed the first lines of the screen
+        #[arg(long, hide = true)]
+        installed: bool,
+    },
     /// Check that everything works
     Doctor,
     /// Choose what else rv stops, such as Terraform or Kubernetes
@@ -100,6 +105,19 @@ pub(crate) enum Command {
         #[arg(value_enum)]
         turn: Option<Turn>,
     },
+    /// Get the newest rv, or go back to the one before
+    #[command(alias = "update")]
+    Upgrade {
+        /// Go back to the version before this one
+        #[arg(long, conflicts_with = "list")]
+        undo: bool,
+        /// The versions on this computer
+        #[arg(long)]
+        list: bool,
+        /// What an rv asks another version of itself
+        #[command(subcommand)]
+        inner: Option<Inner>,
+    },
     /// Take rv off this computer
     Uninstall,
 }
@@ -108,6 +126,19 @@ pub(crate) enum Command {
 pub(crate) enum Turn {
     On,
     Off,
+}
+
+/// Between two versions of rv. A released rv speaks these to every later one,
+/// so they only grow.
+#[derive(Debug, Subcommand)]
+pub(crate) enum Inner {
+    /// Answers the calls on standard input, one JSON object a line, as this
+    /// rv would with the settings in this folder
+    #[command(hide = true)]
+    Rehearse { root: PathBuf },
+    /// Writes the hooks of these agents as this rv does, and asks each
+    #[command(hide = true)]
+    Settle { hosts: Vec<String> },
 }
 
 #[derive(Debug, Args)]

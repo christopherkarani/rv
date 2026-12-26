@@ -71,6 +71,9 @@ const ALWAYS: &[&[&str]] = &[
     &["service", "stop"],
     &["service", "uninstall"],
     &["setup", "keys"],
+    // Which version guards is for a person to say, and one can go back.
+    &["update"],
+    &["upgrade"],
     &["workspace", "close"],
     &["workspace", "download"],
     &["workspace", "upload"],
@@ -143,6 +146,10 @@ fn command(args: &[&str]) -> Option<String> {
         return None;
     }
     let said: Vec<&str> = args.iter().copied().filter(|word| *word != "--").collect();
+    // Only shows which versions are there.
+    if ["upgrade", "update"].iter().any(|verb| after(&said, &[verb]) == Some(vec!["--list"])) {
+        return None;
+    }
     if GROUPS.iter().any(|group| has_blank_verb(&said, group)) {
         // `rv secrets $X KEY`: nobody but someone hiding the word writes it
         // like this. `rv $X` alone is what a test script looks like; it runs

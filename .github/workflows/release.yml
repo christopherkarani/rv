@@ -1,0 +1,202 @@
+name: release
+
+# Makes the files of a release: Run workflow, on main. It builds, signs, has
+# Apple notarise the Mac's rv, installs the result on five computers, and
+# leaves it as a DRAFT on the releases page. Nobody can get it before a person
+# presses Publish there; that also makes the tag.
+#
+# Before it: a pull request that sets the version in Cargo.toml and says in
+# CHANGELOG.md what is new.
+#
+# A pull request that changes this file or the scripts runs all of it with a
+# key that is thrown away, unsigned on the Mac, and makes no draft.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - "release/*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IS_REAL: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+
+jobs:
+  ready:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
+      - name: On main, tested, described, and new
+        if: env.IS_REAL
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || fail "A release is made from main."
+          tested=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success" --jq .total_count)
+          [ "$tested" -gt 0 ] || fail "The tests of $GITHUB_SHA have not passed (yet)."
+          release/notes.sh "$VERSION" > /dev/null || fail "CHANGELOG.md does not say what is new in $VERSION."
+          ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" > /dev/null 2>&1 || fail "$VERSION is out already."
+
+  build:
+    needs: ready
+    strategy:
+      matrix:
+        include:
+          - { os: macos-15, names: macos-arm64 }
+          - { os: ubuntu-24.04, names: linux-arm64 linux-x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      # No cache: what goes out is built from what is in the repository.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build
+        env:
+          # Every rv that goes out has it in it, so it is no secret.
+          RV_POSTHOG_API_KEY: ${{ github.event_name == 'workflow_dispatch' && vars.RV_POSTHOG_API_KEY || '' }}
+        run: |
+          release/build.sh ${{ matrix.names }}
+          # An artifact forgets which files are programs.
+          tar -cf build.tar -C release/out ${{ matrix.names }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.os }}
+          path: build.tar
+          retention-days: 3
+
+  sign:
+    name: sign and notarise
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 45
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-macos-15
+      - env:
+          DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+        run: |
+          mkdir -p release/out && tar -xf build.tar -C release/out
+          export NOTARY_KEY_PATH="$RUNNER_TEMP/notary.p8"
+          (umask 077 && printf '%s\n' "$NOTARY_KEY_P8" > "$NOTARY_KEY_PATH")
+          release/sign-macos.sh
+          tar -cf build.tar -C release/out macos-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-macos-15
+          path: build.tar
+          overwrite: true
+          retention-days: 3
+
+  pack:
+    needs: [build, sign]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || github.event_name == 'pull_request') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: ${{ github.event_name == 'workflow_dispatch' && 'release' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: build-*
+          path: builds
+      - name: Pack, and sign the list of files
+        env:
+          RV_RELEASE_SSH_SIGNING_KEY: ${{ secrets.RV_RELEASE_SSH_SIGNING_KEY }}
+        run: |
+          mkdir -p release/out
+          for build in builds/*/build.tar; do tar -xf "$build" -C release/out; done
+          if [ -z "$IS_REAL" ]; then
+            ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/key"
+            export RV_RELEASE_SSH_SIGNING_KEY; RV_RELEASE_SSH_SIGNING_KEY=$(cat "$RUNNER_TEMP/key")
+            sed -i "s|^release_ssh_allowed_signers=.*|release_ssh_allowed_signers=\"rv-release $(cut -d ' ' -f 1,2 "$RUNNER_TEMP/key.pub")\"|" release/install.sh
+          fi
+          release/pack.sh
+          RV_REQUIRE_SIGNED_RELEASE=1 release/sign-sums.sh release/out/assets
+          ls -l release/out/assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets
+          path: release/out/assets/
+          if-no-files-found: error
+          retention-days: 7
+
+  try:
+    needs: pack
+    if: ${{ !cancelled() && needs.pack.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: assets
+          path: assets
+      - run: SIGNED=$IS_REAL release/try.sh "$PWD/assets"
+
+  draft:
+    needs: [ready, try]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.try.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: assets
+          path: assets
+      # Whoever wants to can check where a file was built:
+      #   gh attestation verify FILE --repo christopherkarani/rykanv
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: assets/*
+      - name: Leave a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.ready.outputs.version }}
+        run: |
+          # An earlier try left one.
+          if [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2> /dev/null)" = true ]; then
+            gh release delete "v$VERSION" --yes
+          fi
+          release/notes.sh "$VERSION" > notes.md
+          gh release create "v$VERSION" assets/* --draft --target "$GITHUB_SHA" \
+            --title "rv $VERSION" --notes-file notes.md
+          echo "rv $VERSION waits as a draft: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"

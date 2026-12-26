@@ -11,6 +11,16 @@ use crate::hook;
 use crate::look::{self, Header, Tone};
 
 pub(super) fn show(command: &str, json: bool, paths: Option<&Paths>) -> ExitCode {
+    let judgement = judge(command, paths);
+    if json {
+        look::data(&as_json(command, &judgement).to_string());
+    } else {
+        as_screen(command, &judgement);
+    }
+    if judgement.stops() { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn judge(command: &str, paths: Option<&Paths>) -> Judgement {
     let call = ToolCall {
         host: Host::Claude,
         session: None,
@@ -18,13 +28,15 @@ pub(super) fn show(command: &str, json: bool, paths: Option<&Paths>) -> ExitCode
         kind: CallKind::Shell(command.to_owned()),
         takes: Takes::default(),
     };
-    let judgement = judge_in_time(&call, &hook::around(&call, paths), DEADLINE);
-    if json {
-        look::data(&as_json(command, &judgement).to_string());
-    } else {
-        as_screen(command, &judgement);
+    judge_in_time(&call, &hook::around(&call, paths), DEADLINE)
+}
+
+/// What the card says about a command, when rv would stop it.
+pub(super) fn why_stopped(command: &str, paths: &Paths) -> Option<String> {
+    match judge(command, Some(paths)).verdict {
+        Verdict::Stop(stop) => Some(log::reason(&stop)),
+        Verdict::Run => None,
     }
-    if judgement.stops() { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
 /// The same card as `rv why`, so that there is one shape to learn.

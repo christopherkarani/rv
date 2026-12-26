@@ -51,7 +51,7 @@ const EVERY_DAY: [Page; 3] = [
     },
 ];
 
-const LOOK_AND_SET_UP: [Page; 9] = [
+const LOOK_AND_SET_UP: [Page; 10] = [
     Page {
         word: "log",
         says: "what agents did",
@@ -135,6 +135,19 @@ const LOOK_AND_SET_UP: [Page; 9] = [
         says: "set rv up, or repair it",
         ways: &[("rv setup", "finds your agents and puts rv before their commands")],
         notes: &["It is safe to run again. Your own settings stay as they are."],
+    },
+    Page {
+        word: "upgrade",
+        says: "get the newest rv",
+        ways: &[
+            ("rv upgrade", "checks it beside this one, and then switches"),
+            ("rv upgrade --undo", "back to the version before"),
+            ("rv upgrade --list", "the versions on this computer"),
+        ],
+        notes: &[
+            "rv takes only what its makers signed.",
+            "Your keys, your log and what you can undo stay.",
+        ],
     },
     Page {
         word: "uninstall",

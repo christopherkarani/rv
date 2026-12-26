@@ -127,6 +127,12 @@ impl Paths {
         self.root.join("box")
     }
 
+    /// The versions before this one, a folder each, for `rv upgrade --undo`.
+    #[must_use]
+    pub fn before(&self) -> PathBuf {
+        self.root.join("before")
+    }
+
     /// The programs beside rv: `rv-linux`, the guard for the inside of a box,
     /// and `msb` with its `libkrunfw`, which the first box gets.
     #[must_use]

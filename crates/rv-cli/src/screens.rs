@@ -14,17 +14,22 @@ mod run;
 mod setup;
 mod test;
 mod undo;
+mod upgrade;
 
 use std::process::ExitCode;
 
 use rv_core::{Host, Paths, Result};
 
-use crate::args::Command;
+use crate::args::{Command, Inner};
 
 pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
     // `rv test` answers from any folder, also a build folder.
     if let Some(Command::Test { command, json }) = command {
         return Ok(test::show(&command, json, Paths::installed().ok().as_ref()));
+    }
+    // So does a new rv that is not in its place yet.
+    if let Some(Command::Upgrade { inner: Some(Inner::Rehearse { root }), .. }) = &command {
+        return upgrade::rehearse(root);
     }
     let paths = &Paths::installed()?;
     match command {
@@ -39,7 +44,7 @@ pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
         Some(Command::Keys { action }) => keys::show(action, paths),
         Some(Command::Mcp { action }) => mcp::show(action, paths),
         Some(Command::Browser { action }) => browser::show(action, paths),
-        Some(Command::Setup) => setup::show(paths),
+        Some(Command::Setup { installed }) => setup::show(installed, paths),
         Some(Command::Doctor) => doctor::show(paths),
         Some(Command::Protect { packs, off }) => protect::show(&packs, off, paths),
         Some(Command::Log { n, all, stopped, json }) => {
@@ -48,6 +53,8 @@ pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
         Some(Command::Test { command, json }) => Ok(test::show(&command, json, Some(paths))),
         Some(Command::Run { program }) => run::show(&program, paths),
         Some(Command::Analytics { turn }) => analytics::show(turn, paths),
+        Some(Command::Upgrade { undo, list, inner: None }) => upgrade::show(undo, list, paths),
+        Some(Command::Upgrade { inner: Some(inner), .. }) => upgrade::inner(&inner, paths),
         Some(Command::Uninstall) => setup::uninstall(paths),
     }
 }
