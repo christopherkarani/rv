@@ -1,6 +1,7 @@
 //! A question on one line: `? Let it in?  yes  No`.
 
 use std::io::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use console::{Term, measure_text_width};
@@ -164,13 +165,89 @@ pub(crate) fn count_down(
     write("\r\n");
 }
 
-/// Asks for a word or two. `None` when nothing was typed.
-pub(crate) fn words(ask: &str) -> Option<String> {
-    write(&asking(ask));
-    let mut line = String::new();
-    std::io::stdin().read_line(&mut line).ok()?;
-    let line = line.trim();
-    (!line.is_empty()).then(|| line.to_owned())
+/// Asks for a text that can have many lines, such as a setup from a site.
+/// Enter ends it. `copied` is looked at all the while: what it finds is the
+/// answer too. `shows` says what of the text can be seen. `None` when the
+/// person gave up.
+pub(crate) fn paste(
+    ask: &str,
+    hint: &str,
+    mut copied: impl FnMut() -> Option<String>,
+    shows: impl Fn(&str) -> String,
+) -> Option<String> {
+    const LONGEST: usize = 100_000;
+    let mut keys = Keys::open()?;
+    keys.forget_typed();
+    keys.take_pastes();
+    let line = |text: &str| {
+        let end = if text.trim().is_empty() { grey(hint) } else { grey(&shows(text)) };
+        format!("{} {ask}  {end}", blue("?"))
+    };
+    let mut text = String::new();
+    let mut ahead = None;
+    let mut shown = line("");
+    show(&shown);
+    let is_done = loop {
+        match ahead.take().or_else(|| keys.next()) {
+            None => {
+                if let Some(new) = copied() {
+                    text = new;
+                    break true;
+                }
+                // Not before a pause: half of a key is not known for one.
+                let now = line(&text);
+                if now != shown {
+                    show(&now);
+                    shown = now;
+                }
+            }
+            Some(Key::Leave) => break false,
+            Some(Key::Enter) => {
+                // Inside of a paste the next line follows at once.
+                ahead = keys.next();
+                if ahead.is_none() && !text.trim().is_empty() {
+                    break true;
+                }
+                text.push('\n');
+            }
+            Some(Key::Letter(letter)) if text.len() < LONGEST => text.push(letter),
+            Some(Key::Back) => _ = text.pop(),
+            Some(_) => {}
+        }
+    };
+    show(&line(&text));
+    write("\r\n");
+    is_done.then_some(text)
+}
+
+/// Does something that takes long, while a person can press keys. Without a
+/// terminal there are none.
+pub(crate) fn meanwhile<T>(on_key: impl Fn(Key) + Sync, work: impl FnOnce() -> T) -> T {
+    /// Also when the work panics, or its end would wait for the keys.
+    struct Ends<'a>(&'a AtomicBool);
+    impl Drop for Ends<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+    if !super::is_live() {
+        return work();
+    }
+    let is_over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let Some(mut keys) = Keys::open() else { return };
+            keys.forget_typed();
+            keys.mark_pastes();
+            while !is_over.load(Ordering::Relaxed) {
+                if let Some(key) = keys.next() {
+                    on_key(key);
+                }
+            }
+        });
+        let _ends = Ends(&is_over);
+        work()
+    })
 }
 
 /// `? Paste the key  it stays hidden  `, for what is typed behind it.

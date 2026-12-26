@@ -459,7 +459,7 @@ fn held_in(paths: &Paths) -> &'static str {
 }
 
 /// `in Keychain`
-fn in_store(store: &dyn Store) -> String {
+pub(super) fn in_store(store: &dyn Store) -> String {
     let called = store.called();
     let called = called.strip_prefix("The ").unwrap_or(called);
     match called.strip_prefix("This ") {
@@ -469,7 +469,7 @@ fn in_store(store: &dyn Store) -> String {
 }
 
 /// Shows what rv does while the store works.
-fn while_it<T>(doing: &str, work: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(super) fn while_it<T>(doing: &str, work: impl FnOnce() -> Result<T>) -> Result<T> {
     let stage = Stage::new();
     let step = stage.act("", doing);
     let done = work();

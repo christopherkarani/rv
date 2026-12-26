@@ -2922,7 +2922,6 @@ dependencies = [
  "rv-undo",
  "serde",
  "serde_json",
- "strsim",
  "tempfile",
 ]
 

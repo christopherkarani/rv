@@ -68,7 +68,6 @@ thiserror = "2.0"
 sha2 = "0.11.3"
 rustix = { version = "1.1", features = ["fs", "process"] }
 # Finds the name that a person nearly typed.
-strsim = "0.11"
 clap = { version = "4.6", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "suggestions"] }
 anstream = "1.0"
 anstyle = "1.0"

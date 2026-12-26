@@ -261,6 +261,7 @@ impl Vault {
     }
 
     /// What apps had in their own lists before rv had this server, as it was.
+    /// A key that the person removed since is only a name in it.
     ///
     /// # Errors
     ///
@@ -269,10 +270,17 @@ impl Vault {
         if server.before.is_empty() {
             return Ok(Vec::new());
         }
-        let lent = self.lend(server)?;
-        let own = lent.own.into_iter();
-        let keys = lent.keys.into_iter().map(|loan| (loan.key.name, loan.value));
-        let values: Vec<_> = own.chain(keys).collect();
+        let known = index::load(&self.keys)?;
+        let mut values = Vec::new();
+        for variable in server.own.iter().chain(&server.keys) {
+            let value = match self.find(&known, variable).filter(|_| server.keys.contains(variable))
+            {
+                Some(key) => Some(store::lend(&*self.store()?, &key)?.value),
+                None => self.get(&own_name(&server.name, variable), &server.how)?,
+            };
+            let value = value.unwrap_or_else(|| Value::new(format!("${{{variable}}}")));
+            values.push((variable.clone(), value));
+        }
         let fill = |before: &Before| Before {
             entry: crate::copied::fill(&before.entry, &values),
             ..before.clone()
@@ -683,6 +691,10 @@ pub(crate) mod tests {
 
         store::forget(&vault.keys, &*store, "STRIPE_SECRET_KEY").unwrap();
         assert!(vault.key("STRIPE_SECRET_KEY").unwrap().is_none());
+        // The app gets its server back also without the key that is gone.
+        let back = &vault.before(&server).unwrap()[0].entry;
+        assert_eq!(back["env"]["STRIPE_SECRET_KEY"], "${STRIPE_SECRET_KEY}");
+        assert_eq!(back["env"]["ACME_KEY"], VALUE);
         for server in [&server, &second, &third, &site] {
             vault.forget(server).unwrap();
         }

@@ -1,15 +1,15 @@
 //! The apps on this computer, and rv's entry in each.
 
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 use rv_core::{App, Error, Paths, Result};
 use rv_hooks::wiring::Wired;
 use rv_hooks::wiring::servers::{self as entries, Theirs};
 use rv_mcp::servers::Before;
-use rv_mcp::{Vault, activity};
+use rv_mcp::{Servers, Vault, activity};
 
-use super::{names, servers};
+use super::names;
 use crate::look::{self, Mark, Question};
 
 /// Who has rv's entry after rv tried to give it to everyone.
@@ -20,6 +20,17 @@ pub(in crate::screens) struct Placed {
     /// Those that read their list only when they start.
     pub(in crate::screens) new: Vec<App>,
     pub(in crate::screens) failed: Vec<(App, String)>,
+}
+
+impl Placed {
+    /// Whether no app here can use servers.
+    pub(super) const fn has_nobody(&self) -> bool {
+        self.already.is_empty() && self.new.is_empty() && self.failed.is_empty()
+    }
+
+    pub(super) fn code(&self) -> ExitCode {
+        if self.failed.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+    }
 }
 
 /// Puts rv's entry into every app on this computer. `taken` are the servers
@@ -60,7 +71,7 @@ pub(super) fn own_lists(paths: &Paths) -> Vec<(App, Theirs)> {
 
 /// For `rv setup`: apps that came since the last server was added.
 pub(in crate::screens) fn put_back(paths: &Paths) -> Option<(bool, String)> {
-    let all = servers(paths).all().ok().filter(|all| !all.is_empty())?;
+    let all = Servers::at(paths.servers()).all().ok().filter(|all| !all.is_empty())?;
     let placed = place(paths, &[]);
     if let Some((app, why)) = placed.failed.first() {
         return Some((false, format!("{}: {why}", app.name())));
@@ -71,7 +82,7 @@ pub(in crate::screens) fn put_back(paths: &Paths) -> Option<(bool, String)> {
 
 /// For `rv doctor`: whether all is well, and what is not.
 pub(in crate::screens) fn check(paths: &Paths) -> Option<(bool, String)> {
-    let all = servers(paths).all().ok().filter(|all| !all.is_empty())?;
+    let all = Servers::at(paths.servers()).all().ok().filter(|all| !all.is_empty())?;
     for server in all.iter().filter(|server| server.on) {
         if let Some(why) = activity::trouble(&paths.servers(), &server.name) {
             return Some((false, format!("{} {why}", server.name)));
@@ -96,7 +107,7 @@ pub(in crate::screens) fn check(paths: &Paths) -> Option<(bool, String)> {
 ///
 /// When the servers or their keys cannot be read: then nothing has changed.
 pub(in crate::screens) fn give_back(paths: &Paths, vault: &Vault) -> Result<Placed> {
-    let all = servers(paths).all()?;
+    let all = Servers::at(paths.servers()).all()?;
     let before: Vec<Before> =
         all.iter().map(|server| vault.before(server)).collect::<Result<Vec<_>>>()?.concat();
     let mut placed = Placed::default();
@@ -134,11 +145,6 @@ const fn window(app: App) -> Option<&'static str> {
         App::ClaudeDesktop => Some("Claude"),
         _ => None,
     }
-}
-
-/// Splits apps into those with windows and those in a terminal.
-pub(super) fn by_kind(apps: &[App]) -> (Vec<App>, Vec<App>) {
-    apps.iter().partition(|app| window(**app).is_some())
 }
 
 fn script(text: &str) -> Option<String> {
@@ -180,19 +186,14 @@ pub(in crate::screens) fn open_page(page: &str) -> bool {
 }
 
 /// Says what happened in the apps after a server was added or repaired.
-pub(super) fn tell(placed: &Placed, person: &dyn super::Person) -> Result<()> {
+pub(super) fn tell(placed: &Placed, person: &dyn super::Person) {
     for (app, why) in &placed.failed {
         look::result(Mark::Stopped, &format!("{} does not have it", app.name()), "");
         look::detail(why);
     }
-    let (windows, terminals) = by_kind(&placed.new);
-    if !terminals.is_empty() {
-        let whose = if terminals.len() == 1 { "its" } else { "their" };
-        look::detail(&format!("{} from {whose} next session on.", names(&terminals)));
-    }
-    let open: Vec<App> = windows.into_iter().filter(|app| person.has_open(*app)).collect();
+    let open: Vec<App> = placed.new.iter().copied().filter(|app| person.has_open(*app)).collect();
     if open.is_empty() {
-        return Ok(());
+        return;
     }
     let needs = if open.len() == 1 {
         "needs one restart, its last"
@@ -200,8 +201,9 @@ pub(super) fn tell(placed: &Placed, person: &dyn super::Person) -> Result<()> {
         "need one restart, their last"
     };
     let ask = format!("{} {needs}. Restart now?", names(&open));
-    if !person.agrees(&Question { ask: &ask, answers: &["Yes", "later"], usual: 0, note: "" })? {
-        return Ok(());
+    look::blank();
+    if !person.agrees(&Question { ask: &ask, answers: &["Yes", "later"], usual: 0, note: "" }) {
+        return;
     }
     for app in open {
         if person.restarts(app) {
@@ -211,7 +213,6 @@ pub(super) fn tell(placed: &Placed, person: &dyn super::Person) -> Result<()> {
             look::result(Mark::Partly, &text, "");
         }
     }
-    Ok(())
 }
 
 /// No app can use a server yet.

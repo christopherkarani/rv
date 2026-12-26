@@ -32,7 +32,7 @@ use jiff::tz::TimeZone;
 use rv_core::Host;
 use rv_core::paths::COMMAND_NAME;
 
-pub(crate) use ask::{Question, asking, count_down, instead, text, words};
+pub(crate) use ask::{Question, asking, count_down, instead, meanwhile, paste, text};
 pub(crate) use error::{error, is_for_a_person, unknown, wrong, wrong_but};
 pub(crate) use list::{List, Row, apart, success, view};
 pub(crate) use paint::{SPINNER, Tone, beside, blue, bold, green, grey, paint, red};

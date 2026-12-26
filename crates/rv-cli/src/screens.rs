@@ -39,7 +39,7 @@ pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
         Some(Command::Undo { id, list, json }) => undo::show(id.as_deref(), list, json, paths),
         Some(Command::Why { id, json }) => log::why(id.as_deref(), json, paths),
         Some(Command::Keys { action, json }) => keys::show(action, json, paths),
-        Some(Command::Mcp { action }) => mcp::show(action, paths),
+        Some(Command::Mcp { action, json }) => mcp::show(action, json, paths),
         Some(Command::Browser { action }) => browser::show(action, paths),
         Some(Command::Setup) => setup::show(paths),
         Some(Command::Doctor { json }) => doctor::show(json, paths),

@@ -56,6 +56,9 @@ pub(crate) enum Command {
     Mcp {
         #[command(subcommand)]
         action: Option<Mcp>,
+        /// One JSON object per server, never its key
+        #[arg(long)]
+        json: bool,
     },
     /// Watch the browser of the box in this folder, or take over
     Browser {
@@ -183,8 +186,8 @@ pub(crate) enum Mcp {
         /// What to call it
         #[arg(long)]
         name: Option<String>,
-        /// linear, https://mcp.acme.com/mcp, or npx -y acme-mcp. Copy it from
-        /// the server's site when left out
+        /// linear, https://mcp.acme.com/mcp, or npx -y acme-mcp. More names add
+        /// more servers. A list to pick from when left out
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         what: Vec<String>,
     },
@@ -202,11 +205,15 @@ pub(crate) enum Mcp {
     },
     /// The same as `rv mcp`
     #[command(hide = true, alias = "ls")]
-    List,
+    List {
+        /// One JSON object per server, never its key
+        #[arg(long)]
+        json: bool,
+    },
     /// What an app starts to reach every server
     #[command(hide = true)]
     Serve { app: String },
-    /// `linear`, `linear off`, `linear off codex`, `linear changes`
+    /// `linear`, `linear tools`, `linear agents`, `linear off codex`
     #[command(external_subcommand)]
     One(Vec<String>),
 }

@@ -152,7 +152,7 @@ pub(super) fn ask(desk: &Desk<'_>, question: &str) -> Result<Option<Paste>> {
 }
 
 /// `•••••••••••• ends in mnop`: enough to see that the right one was pasted.
-pub(super) fn ending(text: &Value) -> String {
+pub(in crate::screens) fn ending(text: &Value) -> String {
     let Ok(paste) = read(text.expose()) else {
         // Too little to hide anything of, and rv says what is wrong with it.
         return "•".repeat(text.expose().chars().count().min(SHORTEST_VALUE));
@@ -164,12 +164,12 @@ pub(super) fn ending(text: &Value) -> String {
 }
 
 /// `test key · in Keychain · clipboard emptied`, without what is empty.
-pub(super) fn notes(all: &[&str]) -> String {
+pub(in crate::screens) fn notes(all: &[&str]) -> String {
     all.iter().filter(|one| !one.is_empty()).copied().collect::<Vec<_>>().join(" · ")
 }
 
 /// The question's own hint, in grey behind it.
-pub(super) fn with_hint(question: &str, hint: &str) -> String {
+pub(in crate::screens) fn with_hint(question: &str, hint: &str) -> String {
     format!("{question}  {}", grey(hint))
 }
 
