@@ -16,10 +16,6 @@ use super::env::{self, Contents, InFile, LARGEST};
 use super::{AtTheTerminal, Desk, hosts, in_store};
 use crate::look::{self, Tick};
 
-/// The files that shells read when they start. Whatever they export, every
-/// program of the person has, and every agent.
-const SHELL: [&str; 6] = [".zshrc", ".zshenv", ".zprofile", ".bashrc", ".bash_profile", ".profile"];
-
 /// The keys that rv could keep, and where they are.
 pub(in crate::screens) struct Offered {
     pub(in crate::screens) ticks: Vec<Tick>,
@@ -92,7 +88,7 @@ pub(in crate::screens) fn there(store: &dyn Store) -> String {
 pub(in crate::screens) fn offers(paths: &Paths, projects: &[PathBuf]) -> Result<Offered> {
     let home = paths.home().to_path_buf();
     let mut found: Vec<Found> = Vec::new();
-    for name in SHELL {
+    for name in env::SHELL {
         let path = home.join(name);
         let Some(text) = read(&path) else { continue };
         let Contents { text, keys, .. } = env::contents(&path, text);

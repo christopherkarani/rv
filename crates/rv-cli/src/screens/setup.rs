@@ -79,7 +79,9 @@ pub(super) fn show(installed: bool, yes: bool, paths: &Paths) -> Result<ExitCode
     let asks: Vec<String> = guarded.iter().map(|(_, name)| name.clone()).collect();
     match asks.len() {
         0 => drop(step),
-        many if many == hosts.len() => step.done(&format!("{} ask rv first", all(many))),
+        many if many > 1 && many == hosts.len() => {
+            step.done(&format!("{} ask rv first", all(many)));
+        }
         _ => step.done(&format!(
             "{} {}",
             look::and(&asks),
@@ -141,7 +143,7 @@ pub(super) fn show(installed: bool, yes: bool, paths: &Paths) -> Result<ExitCode
         return Ok(ExitCode::FAILURE);
     }
     let asked = if yes { Answer::Suggested } else { Answer::Asked };
-    let brought = if person::can_ask() || (yes && person::marked().is_none()) {
+    let brought = if person::can_ask() || (yes && person::is_alone()) {
         more::bring(paths, asked)?
     } else {
         Some(more::only_show(paths))
@@ -160,11 +162,12 @@ fn all(many: usize) -> String {
     const WORDS: [&str; 9] =
         ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
     match many {
-        1 => "it".to_owned(),
         2 => "both".to_owned(),
         _ => format!(
             "all {}",
-            WORDS.get(many - 2).map_or_else(|| many.to_string(), |word| (*word).to_owned())
+            many.checked_sub(2)
+                .and_then(|at| WORDS.get(at))
+                .map_or_else(|| many.to_string(), |word| (*word).to_owned())
         ),
     }
 }
