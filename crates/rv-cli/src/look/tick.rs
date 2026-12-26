@@ -83,7 +83,11 @@ pub(crate) fn ticks(
     };
     list.clear();
     drop(keys);
-    let answer = if list.places.is_empty() { picked(ask, list.rows) } else { list.count() };
+    let answer = match (is_done, list.places.is_empty()) {
+        (false, _) => "stopped".to_owned(),
+        (true, true) => picked(ask, list.rows),
+        (true, false) => list.count(),
+    };
     answered(ask, &answer);
     is_done.then_some(())
 }
@@ -298,10 +302,11 @@ impl<'a> Open<'a> {
         Pressed::Again
     }
 
-    /// How many rows show at once. Beside them stand the question, the keys
-    /// and `↓ N more`, and the cursor goes up over all of them again.
+    /// How many rows show at once. Beside them stand the question, the keys,
+    /// `↓ N more` and the line that the cursor waits on, and it goes up over
+    /// all of them again.
     fn at_once(&self) -> usize {
-        let room = self.height.saturating_sub(3).max(1);
+        let room = self.height.saturating_sub(4).max(1);
         if self.places.is_empty() { room } else { SHOWN.min(room) }
     }
 
@@ -488,16 +493,16 @@ mod tests {
             let mut list = Open::new("Which?", "Found", &mut all, &[]);
             list.height = height;
             let lines = list.lines();
-            assert_eq!(lines.len(), height, "{lines:?}");
-            let more = 40 - (height - 3);
-            let last = console::strip_ansi_codes(&lines[height - 1]).to_string();
+            assert_eq!(lines.len(), height - 1, "{lines:?}");
+            let more = 40 - (height - 4);
+            let last = console::strip_ansi_codes(&lines[height - 2]).to_string();
             assert!(last.contains(&format!("↓ {more} more")), "{lines:?}");
             for _ in 0..39 {
                 list.press(Key::Down);
             }
             let lines = list.lines();
-            assert_eq!(lines.len(), height - 1, "{lines:?}");
-            let last = console::strip_ansi_codes(&lines[height - 2]).to_string();
+            assert_eq!(lines.len(), height - 2, "{lines:?}");
+            let last = console::strip_ansi_codes(&lines[height - 3]).to_string();
             assert!(last.starts_with("❯◯ server39"), "{lines:?}");
         }
     }
