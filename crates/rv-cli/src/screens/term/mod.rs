@@ -27,6 +27,7 @@ mod story;
 mod tests;
 mod world;
 
+use std::collections::HashMap;
 use std::io::BufRead as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -37,7 +38,7 @@ use jiff::Timestamp;
 use rv_box::terminal::{Interrupt, Terminal};
 use rv_core::paths::COMMAND_NAME;
 use rv_core::{Error, Host, Paths, Result};
-use rv_undo::{Keeper, PutBack};
+use rv_undo::{Copy, Keeper, PutBack};
 
 use super::{boxed, browser, undo};
 use crate::hook::project;
@@ -46,7 +47,7 @@ use crate::person;
 use last::Last;
 use reader::{Ask, Reader};
 use state::{Act, Deed, Sheet, Term, Toast};
-use world::{Did, World, much_of};
+use world::{Did, Since, World, much_of};
 
 /// From here on a list has the picked line's facts beside it.
 const WIDE: usize = 110;
@@ -95,6 +96,9 @@ fn place_here(here: &Path, paths: &Paths) -> Option<(PathBuf, String)> {
 
 /// What a thread that does something has to say.
 enum Heard {
+    /// Nothing was put back: these copies have later edits that the preview
+    /// did not name yet.
+    Later(HashMap<String, Since>),
     /// The files are back, or not.
     Undone(state::Toast),
     /// The browser of a box is open, or why it is not.
@@ -124,6 +128,7 @@ impl Live<'_> {
             }
             for heard in self.hears.try_iter() {
                 match heard {
+                    Heard::Later(since) => term.warn(since),
                     Heard::Undone(toast) => {
                         term.sheet = None;
                         term.toast = Some(toast);
@@ -181,10 +186,15 @@ impl Live<'_> {
     }
 
     fn put_back(&self, term: &Term, copies: Vec<String>) {
-        let words = Words::of(term);
+        let (words, named) = (Words::of(term), term.world.since.clone());
         let (paths, says) = (self.paths.clone(), self.says.clone());
         std::thread::spawn(move || {
             let begin = Instant::now();
+            let later = not_named(&copies, &named, &paths);
+            if !later.is_empty() {
+                let _ = says.send(Heard::Later(later));
+                return;
+            }
             let toast = undone(&copies, words, &paths);
             std::thread::sleep(LEAST.saturating_sub(begin.elapsed()));
             let _ = says.send(Heard::Undone(Toast { at: Instant::now(), ..toast }));
@@ -279,6 +289,28 @@ impl Words {
             }
         })
     }
+}
+
+/// The later edits that would go, and that the person has not read of: the
+/// preview is quicker than the look at the files, and somebody may write while
+/// it is open.
+fn not_named(
+    ids: &[String],
+    named: &HashMap<String, Since>,
+    paths: &Paths,
+) -> HashMap<String, Since> {
+    let keeper = Keeper::at(paths.undo()).with_home(paths.home());
+    let later = ids.iter().filter_map(|id| {
+        let copy = undo::by_now(&keeper, keeper.find(id).ok()?);
+        Some((id.clone(), later(&keeper, &copy, paths.home())?))
+    });
+    later.filter(|(id, since)| named.get(id) != Some(since)).collect()
+}
+
+/// What was changed after this copy was made.
+fn later(keeper: &Keeper, copy: &Copy, home: &Path) -> Option<Since> {
+    let (says, what) = undo::changed_after(copy, &keeper.changed_since(copy).later, home)?;
+    Some(Since { says, what })
 }
 
 /// Puts the copies back, one after the other, and says what came of it.

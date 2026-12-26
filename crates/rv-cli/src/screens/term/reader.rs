@@ -20,6 +20,7 @@ use rv_undo::Keeper;
 
 use super::super::{boxed, home::Guard, log, undo};
 use super::facts::{BoxFacts, Facts};
+use super::later;
 use super::world::{Changed, Needs, Since, World};
 use crate::look::{agent, plain, sentence};
 use rv_hooks::wiring::{self, Wired};
@@ -412,12 +413,7 @@ impl State {
         let (keeper, home) = (self.keeper(), self.paths.home());
         let copies = self.facts.copies.iter().filter(|copy| self.looks_at.contains(&copy.id));
         let since: HashMap<String, Since> = self.since_turn.take(|| {
-            let one = |copy: &rv_undo::Copy| {
-                let later = keeper.changed_since(copy).later;
-                let (says, what) = undo::changed_after(copy, &later, home)?;
-                Some((copy.id.clone(), Since { says, what }))
-            };
-            copies.filter_map(one).collect()
+            copies.filter_map(|copy| Some((copy.id.clone(), later(&keeper, copy, home)?))).collect()
         });
         let is_new = since != self.facts.since;
         self.facts.since = since;

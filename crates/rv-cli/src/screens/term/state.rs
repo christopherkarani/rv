@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use rv_core::Host;
 
 use super::list::What;
-use super::world::{Doubt, Job, Step, World, seconds};
+use super::world::{Doubt, Job, Since, Step, World, seconds};
 use crate::look::{Key, Line};
 
 /// How long a word at the bottom stays.
@@ -400,6 +400,14 @@ impl Term {
             Act::Do(deed) => return Some(deed),
         }
         None
+    }
+
+    /// Back to the preview, which now names these later edits.
+    pub(super) fn warn(&mut self, later: HashMap<String, Since>) {
+        self.world.since.extend(later);
+        if let Some(Sheet::Undo { since, .. }) = &mut self.sheet {
+            *since = None;
+        }
     }
 
     /// The first key of a sheet.

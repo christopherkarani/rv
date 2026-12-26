@@ -6,9 +6,11 @@
 
 pub(super) mod day;
 
+use std::collections::HashMap;
 use std::path::Path;
 
-use rv_core::Host;
+use rv_core::{Host, Paths};
+use rv_undo::{Budget, Keeper, Loss};
 
 use super::state::{Deed, Sheet, Tab, Term};
 use super::world::{Doubt, Kind, Moment, Needs, Since};
@@ -239,6 +241,37 @@ fn what_somebody_changed_since_is_said_before_a_yes() {
             "{screen}"
         );
     }
+}
+
+#[test]
+fn what_is_written_while_one_reads_is_said_first_too() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::at(home.path().join(".rv2"), home.path());
+    let file = home.path().join("plan.md");
+    std::fs::write(&file, "old\n").unwrap();
+    let gone = vec![Loss::Paths(vec![file.clone()])].into();
+    let keeper = Keeper::at(paths.undo()).with_home(paths.home());
+    let id = "clean3".to_owned();
+    keeper.keep(&id, Host::Claude, "rm plan.md", &gone, Budget::default()).unwrap().unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let ids = [id.clone()];
+    assert_eq!(super::not_named(&ids, &HashMap::new(), &paths), HashMap::new());
+    std::fs::write(&file, "new\n").unwrap();
+    // Right after the command, it could have been the command.
+    let soon = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(soon).unwrap();
+    let later = super::not_named(&ids, &HashMap::new(), &paths);
+    assert_eq!(later[&id].says, "~/plan.md was changed after");
+    // What the person has read of does not keep them.
+    assert_eq!(super::not_named(&ids, &later, &paths), HashMap::new());
+
+    let mut term = term();
+    term.picked.insert(super::state::View::Now, "clean".to_owned());
+    press(&mut term, &[Key::Letter('u'), Key::Enter]);
+    term.warn(HashMap::from([("copy clean3-0".to_owned(), later[&id].clone())]));
+    let screen = seen(&mut term, 80);
+    assert!(screen.contains("plan.md was changed after Claude's command."), "{screen}");
+    assert!(matches!(press(&mut term, &[Key::Enter]), Some(Deed::PutBack(_))));
 }
 
 #[test]
