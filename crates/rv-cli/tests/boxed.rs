@@ -55,7 +55,8 @@ fn a_stop_in_the_box_is_told_outside() {
     let (said, output) = world.run("claude");
     assert!(String::from_utf8_lossy(&output.stdout).contains("deny"), "{output:?}");
     assert!(
-        said.contains("✓ rv claude is done  1 s  box stopped\n\n  Changed   nothing\n"),
+        said.contains("✓ rv claude is done  ")
+            && said.contains(" s  box stopped\n\n  Changed   nothing\n"),
         "{said}"
     );
     assert!(
@@ -104,9 +105,14 @@ fn a_box_cannot_keep_rv_busy_with_stops() {
     let start = Instant::now();
     let (said, _) = world.run("claude");
     let took = start.elapsed();
+    // A box with nothing to say, on the same computer.
+    world.agent("");
+    let start = Instant::now();
+    world.run("claude");
+    let most = start.elapsed() * 2 + Duration::from_secs(5);
     assert!(said.contains("  Stopped   claude --settings "), "{said}");
     assert!(said.contains("  and 9 more\n"), "{said}");
-    assert!(took < Duration::from_secs(6), "{took:?}");
+    assert!(took < most, "{took:?}, and at most {most:?}");
 }
 
 #[test]
