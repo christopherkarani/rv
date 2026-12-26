@@ -17,7 +17,9 @@ jobs:
   gate:
     if: github.event_name != 'pull_request'
     runs-on: macos-26
-    timeout-minutes: 120
+    # The tests take about 65 minutes and the release build over 30 on a
+    # hosted Mac; signing, notarizing and the proofs come after them.
+    timeout-minutes: 180
     outputs:
       signed: ${{ steps.sign.outputs.signed }}
     steps:
