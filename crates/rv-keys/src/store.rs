@@ -186,6 +186,57 @@ pub fn add(folder: &Path, store: &dyn Store, key: &Key, value: &Value) -> Result
     index::put(folder, key, Looks::of(value))
 }
 
+/// Where a new value goes, when rv may have others under its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Spot {
+    /// The first by this name.
+    New,
+    /// In the place of this one, for every project that has it.
+    InPlaceOf(Box<Key>),
+    /// Beside the others, for this project alone. It had this one before.
+    Own(Option<Box<Key>>),
+}
+
+/// Keeps a value and lets the programs of `project` use it. The home folder
+/// as the project is every folder in it. The key comes back as it is filed.
+///
+/// # Errors
+///
+/// As [`add`].
+pub fn put_for(
+    folder: &Path,
+    store: &dyn Store,
+    key: &Key,
+    value: &Value,
+    spot: &Spot,
+    project: &Path,
+) -> Result<Key> {
+    let which = match spot {
+        Spot::New => None,
+        Spot::InPlaceOf(old) => old.which.clone(),
+        Spot::Own(_) => Some(own_word(project, &known(folder)?, &key.name)),
+    };
+    let key = Key { which, ..key.clone() };
+    add(folder, store, &key, value)?;
+    index::allow(folder, &key.filed(), project)?;
+    if let Spot::Own(Some(old)) = spot {
+        index::disallow(folder, &old.filed(), project)?;
+    }
+    Ok(key)
+}
+
+/// A word for the key that only this project has: its folder's name.
+fn own_word(project: &Path, all: &[Key], name: &str) -> String {
+    let folder = project.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+    let letter = |c: char| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' };
+    let word: String = folder.chars().map(letter).take(40).collect();
+    let word = if word.trim_matches('-').is_empty() { "own".to_owned() } else { word };
+    let is_free =
+        |word: &str| all.iter().all(|key| key.name != name || key.which.as_deref() != Some(word));
+    let more = (2..).map(|number| format!("{word}-{number}"));
+    std::iter::once(word.clone()).chain(more).find(|word| is_free(word)).unwrap_or(word)
+}
+
 /// Forgets a key: its value, then its line in the index. `filed` is
 /// [`Key::filed`].
 ///
@@ -260,6 +311,29 @@ pub(crate) mod tests {
 
     fn key(host: &str) -> Key {
         Key::new("A_KEY", vec![Site::new(host)], KeyKind::Sent)
+    }
+
+    #[test]
+    fn a_project_gets_a_key_of_its_own_and_the_others_keep_theirs() {
+        let home = tempfile::tempdir().unwrap();
+        let store = Memory::default();
+        let (shop, blog) = (home.path().join("shop"), home.path().join("My Blog"));
+        let value = |end: &str| Value::new(format!("{}{end}", "a-long-value-".repeat(3)));
+        let put = |end: &str, spot: &Spot, project: &Path| {
+            put_for(home.path(), &store, &key("api.acme.com"), &value(end), spot, project).unwrap()
+        };
+        let lent = |project: &Path| {
+            let key = known_in(home.path(), project).unwrap().pop().unwrap();
+            lend(&store, &key).unwrap().value.expose().to_owned()
+        };
+        let first = put("one", &Spot::New, &shop);
+        let own = put("two", &Spot::Own(None), &blog);
+        assert_eq!((first.which.as_deref(), own.which.as_deref()), (None, Some("my-blog")));
+        assert!(lent(&shop).ends_with("one") && lent(&blog).ends_with("two"));
+
+        // In its place: the same key, with another value.
+        assert_eq!(put("three", &Spot::InPlaceOf(Box::new(own.clone())), &blog), own);
+        assert!(lent(&shop).ends_with("one") && lent(&blog).ends_with("three"));
     }
 
     #[test]

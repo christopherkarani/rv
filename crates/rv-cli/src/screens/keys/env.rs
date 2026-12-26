@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use rv_core::{Error, Result};
 use rv_keys::index::Looks;
 use rv_keys::known::{self, Service};
-use rv_keys::store::{self};
+use rv_keys::store::{self, Spot};
 use rv_keys::{Key, KeyKind, Loan, SHORTEST_VALUE, Value};
 
-use super::add::{Named, Spot, ask_site, is_value, put};
+use super::add::{Named, ask_site, is_value};
 use super::paste::{self, Whose};
 use super::{Desk, files_with_keys, hosts, in_store, title, while_it};
 use crate::look::{self, Mark, Question, Row, bold, green, grey, pad, red};
@@ -369,7 +369,7 @@ fn keep(desk: &Desk<'_>, store: &dyn store::Store, key: &Key, value: &Value) -> 
             None => all.spot(),
         },
     };
-    put(desk, store, key, value, &spot).map(drop)
+    store::put_for(&desk.paths.keys(), store, key, value, &spot, &desk.project).map(drop)
 }
 
 /// `# STRIPE_SECRET_KEY and OPENAI_API_KEY are in rv`

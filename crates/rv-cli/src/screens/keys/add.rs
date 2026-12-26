@@ -1,11 +1,9 @@
 //! `rv keys add`: paste first, or with the name of the key.
 
-use std::path::Path;
-
 use rv_core::{Error, Result, redact};
 use rv_keys::index::{self, Kept, Looks};
 use rv_keys::known::{self, Service};
-use rv_keys::store::{self, Store};
+use rv_keys::store::{self, Spot, Store};
 use rv_keys::{Key, KeyKind, Loan, Site, Value};
 
 use super::paste::{self, Paste, Whose, notes};
@@ -14,17 +12,6 @@ use super::{
     while_it, word_for,
 };
 use crate::look::{self, Mark, Question, Tone, bold, grey};
-
-/// Where a new value goes, when rv may have others under its name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Spot {
-    /// The first by this name.
-    New,
-    /// In the place of this one, for every project that has it.
-    InPlaceOf(Box<Key>),
-    /// Beside the others, for this project alone. It had this one before.
-    Own(Option<Box<Key>>),
-}
 
 /// Adds a key. Without a name rv reads whose it is from the key itself.
 pub(super) fn add(desk: &Desk<'_>, name: Option<&str>, site: Option<&str>) -> Result<()> {
@@ -426,30 +413,6 @@ fn secret_for(desk: &Desk<'_>, id: &Value) -> Result<Option<Value>> {
     Ok(secret.map(|secret| Value::new(format!("{}:{}", id.expose(), secret.expose()))))
 }
 
-/// Puts a value into the store and lets this project use it. The key as it is
-/// filed.
-pub(super) fn put(
-    desk: &Desk<'_>,
-    store: &dyn Store,
-    key: &Key,
-    value: &Value,
-    spot: &Spot,
-) -> Result<Key> {
-    let folder = desk.paths.keys();
-    let which = match spot {
-        Spot::New => None,
-        Spot::InPlaceOf(old) => old.which.clone(),
-        Spot::Own(_) => Some(own_word(&desk.project, &desk.keys()?, &key.name)),
-    };
-    let key = Key { which, ..key.clone() };
-    store::add(&folder, store, &key, value)?;
-    index::allow(&folder, &key.filed(), &desk.project)?;
-    if let Spot::Own(Some(old)) = spot {
-        index::disallow(&folder, &old.filed(), &desk.project)?;
-    }
-    Ok(key)
-}
-
 /// Puts a value into the store, lets this project use it, and says so. `None`
 /// when rv had it already. `name` stands beside it.
 fn keep(
@@ -470,7 +433,9 @@ fn keep(
             return Ok(None);
         }
     }
-    let key = while_it(&format!("Putting it {there}"), || put(desk, &*store, key, value, spot))?;
+    let key = while_it(&format!("Putting it {there}"), || {
+        store::put_for(&desk.paths.keys(), &*store, key, value, spot, &desk.project)
+    })?;
     let looks = Looks::of(value);
     let called = Called::of(&key).name;
     let wiped = if desk.person.wipes(value.expose()) { "clipboard emptied" } else { "" };
@@ -515,19 +480,6 @@ fn still_in_a_file(desk: &Desk<'_>, key: &Key, value: &Value) {
             look::typed(&format!("rv keys add {file}"))
         }),
     );
-}
-
-/// A word for the key that only this project has: its folder's name.
-fn own_word(project: &Path, all: &[Kept], name: &str) -> String {
-    let folder = project.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
-    let letter = |c: char| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' };
-    let word: String = folder.chars().map(letter).take(40).collect();
-    let word = if word.trim_matches('-').is_empty() { "own".to_owned() } else { word };
-    let is_free = |word: &str| {
-        all.iter().all(|kept| kept.key.name != name || kept.key.which.as_deref() != Some(word))
-    };
-    let more = (2..).map(|number| format!("{word}-{number}"));
-    std::iter::once(word.clone()).chain(more).find(|word| is_free(word)).unwrap_or(word)
 }
 
 /// What a new key does, and what to type now.
