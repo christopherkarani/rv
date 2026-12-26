@@ -248,7 +248,8 @@ fn web_sockets_work_and_are_cleaned() {
         let start = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n\
                      Upgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
         stream.write_all(start.as_bytes()).unwrap();
-        let (first, second) = bearer(head).split_at(9);
+        // No stand-in has a `1`, so its beginning is never that of the key.
+        let (first, second) = bearer(head).split_at(10);
         frame(stream, 0x01, format!("hello {first}").as_bytes());
         frame(stream, 0x89, b"ping");
         frame(stream, 0x80, format!("{second}!").as_bytes());
@@ -283,8 +284,8 @@ fn web_sockets_work_and_are_cleaned() {
     let shown = send(&mut stream, &said);
     let plain: String = shown.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').collect();
     assert!(shown.contains("ping") && shown.contains("agent"), "{plain}");
-    assert!(!shown.contains(&REAL[9..]) && !shown.contains(&REAL[..9]), "{plain}");
-    let (first, second) = key.split_at(9);
+    assert!(!shown.contains(&REAL[10..]) && !shown.contains(&REAL[..10]), "{plain}");
+    let (first, second) = key.split_at(10);
     assert!(shown.contains(first) && shown.contains(second), "{plain}");
     let used = setup.used(0);
     assert_eq!((used.status, used.scrubbed), (Some(101), 2));
