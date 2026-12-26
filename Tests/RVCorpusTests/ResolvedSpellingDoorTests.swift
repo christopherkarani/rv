@@ -58,6 +58,7 @@ struct ResolvedSpellingDoorTests {
         for comment in [
             "echo hi # don't", "git commit -m 'x' # won't push", "echo hi # say \"hi", "(\necho hi # don't\n)",
             "if true; then\n  echo hi # don't\nfi", "f() {\n  echo hi # don't\n}\nf", "x=$(\necho hi # don't\n)",
+            "[[ -f a && # don't\n-d b ]]",
         ] {
             for last in ["mkfs.ext4 /dev/sda1", "rm -rf ~", "git reset --hard"] {
                 let command = "\(comment)\n\(between)\n\(last)"

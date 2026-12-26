@@ -174,8 +174,9 @@ enum ObserveFloor {
         }
     }
 
-    /// `shownRule`, then, for what it observes, `hiddenStop`: that one only ever
-    /// adds a stop.
+    /// `shownRule`, then, for what it observes, `hiddenStop`; then both on the
+    /// text without its comments, when one of them may hide a line (`echo hi #
+    /// don't`, then `rv observe on`). Each only ever adds a stop.
     private static func rule(
         _ result: EvaluationResult, command: ShellCommand, store: PolicyStoreInputs, context: Context
     ) -> Ruling {
@@ -190,10 +191,21 @@ enum ObserveFloor {
                 return verdict
             }
         }
-        var segments: [String]?
-        let ruling = shownRule(result, command: command, store: store, context: context, segments: &segments)
+        func read(_ result: EvaluationResult, _ command: ShellCommand) -> Ruling {
+            var segments: [String]?
+            let ruling = shownRule(result, command: command, store: store, context: context, segments: &segments)
+            guard ruling == .observed else { return ruling }
+            return hiddenStop(result, command: command, context: context, segments: segments) ?? .observed
+        }
+        let ruling = read(result, command)
         guard ruling == .observed else { return ruling }
-        return hiddenStop(result, command: command, context: context, segments: segments) ?? .observed
+        switch ShellPipeline.withoutMisleadingComments(command.rawValue) {
+        case .none: return .observed
+        case .unreadable: return .enforce(unanalyzable(result, .unreadableCode))
+        case .text(let text):
+            let bare = ShellCommand(rawValue: text)
+            return read(context.segmentVerdict?(bare) ?? result, bare)
+        }
     }
 
     /// The text of `command` that is commands. On an unread run, a heredoc body

@@ -97,19 +97,7 @@ extension ShellPipeline {
             }
         }
         guard edits.isEmpty == false else { return .none }
-        var out: [UInt8] = []
-        var cursor = 0
-        // Ties go to the wider edit, so an eval's payload replaces its words.
-        let ordered = edits.sorted {
-            ($0.range.lowerBound, -$0.range.count) < ($1.range.lowerBound, -$1.range.count)
-        }
-        for edit in ordered where edit.range.lowerBound >= cursor {
-            out += utf8[cursor..<edit.range.lowerBound]
-            out += Array(edit.text.utf8)
-            cursor = edit.range.upperBound
-        }
-        out += utf8[cursor...]
-        let text = String(decoding: out, as: UTF8.self)
+        let text = splicing(edits, into: utf8)
         guard text != command else { return .none }
         guard depth < maxSpellings else { return .unreadable }
         // An eval payload is code of its own: resolve what it spells too
@@ -119,6 +107,32 @@ extension ShellPipeline {
         case .text(let deeper): return .text(deeper)
         case .unreadable: return .unreadable
         }
+    }
+
+    /// `utf8` with each edit made. Ties go to the wider edit, so an eval's
+    /// payload replaces its words.
+    private static func splicing(_ edits: [(range: Range<Int>, text: String)], into utf8: [UInt8]) -> String {
+        var out: [UInt8] = []
+        var cursor = 0
+        let ordered = edits.sorted {
+            ($0.range.lowerBound, -$0.range.count) < ($1.range.lowerBound, -$1.range.count)
+        }
+        for edit in ordered where edit.range.lowerBound >= cursor {
+            out += utf8[cursor..<edit.range.lowerBound]
+            out += Array(edit.text.utf8)
+            cursor = edit.range.upperBound
+        }
+        out += utf8[cursor...]
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    /// `command` without its comments, when one of them may hide a line
+    /// (`commentEdits`).
+    package static func withoutMisleadingComments(_ command: String) -> SpellingResolution {
+        guard command.contains("#") else { return .none }
+        let utf8 = Array(command.utf8)
+        guard let edits = commentEdits(utf8, ShellSyntax.parse(command).script) else { return .unreadable }
+        return edits.isEmpty ? .none : .text(splicing(edits, into: utf8))
     }
 
     /// Every `#` comment taken out, when one with a line after it holds a byte
@@ -147,7 +161,7 @@ extension ShellPipeline {
             return comment.first == UInt8(ascii: "#") && comment.contains(UInt8(ascii: "\n")) == false
         }
         let redirects = scripts.flatMap(\.topLevelCommands).flatMap(\.redirects)
-        for body in redirects.compactMap(\.heredoc?.bodySpan?.utf8) where utf8[body].contains(UInt8(ascii: "#")) {
+        for body in redirects.compactMap({ $0.heredoc?.bodySpan?.utf8 }) where utf8[body].contains(UInt8(ascii: "#")) {
             guard depth < maxEvalDepth else { return nil }
             let text = Array(utf8[body])
             let script = ShellSyntax.parse(String(decoding: text, as: UTF8.self)).script
