@@ -286,19 +286,21 @@ fn a_process_killed_while_it_keeps_offers_nothing() {
     assert!(killed > 0, "no process was killed in time");
     // The sweep takes what they left, once nobody can be busy with it.
     assert_eq!(world.keeper.sweep().unwrap(), 0);
-    for folder in std::fs::read_dir(world.keeper.folder()).unwrap().flatten() {
-        if folder.path().is_dir() && !folder.path().join("copy.json").exists() {
-            let old = std::time::SystemTime::now() - Duration::from_secs(3600);
-            std::fs::File::open(folder.path()).unwrap().set_modified(old).unwrap();
-        }
-    }
-    // A program that another test starts just now holds a lock for a moment.
-    let mut swept = world.keeper.sweep().unwrap();
+    let mut swept = 0;
     for _ in 0..500 {
-        if swept < killed {
-            std::thread::sleep(Duration::from_millis(20));
-            swept += world.keeper.sweep().unwrap();
+        // A `cp` that one of them started may still write a moment longer, and
+        // a program that another test starts just now can hold a lock.
+        for folder in std::fs::read_dir(world.keeper.folder()).unwrap().flatten() {
+            if folder.path().is_dir() && !folder.path().join("copy.json").exists() {
+                let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+                std::fs::File::open(folder.path()).unwrap().set_modified(old).unwrap();
+            }
         }
+        swept += world.keeper.sweep().unwrap();
+        if swept == killed {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(swept, killed);
 }

@@ -45,8 +45,13 @@ pub(crate) fn pretend(
     let done = std::process::Command::new("cp")
         .args(["-a", "--no-preserve=links", "--"])
         .args([&from, &to])
+        .stderr(std::process::Stdio::null())
         .status()?;
-    assert!(done.success());
+    if !done.success() {
+        // A file in there that may not be read: a Mac makes nothing then.
+        let _ = std::fs::remove_dir_all(&to).or_else(|_| std::fs::remove_file(&to));
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
     for path in below(&to) {
         if path.is_dir() && !path.is_symlink() {
             std::fs::File::open(&path)?.set_modified(std::time::SystemTime::now())?;

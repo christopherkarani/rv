@@ -277,8 +277,8 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let home = home.path();
         assert_eq!(from(home), json!({}));
-        write(home, ".local/state/opencode/kv.json", r#"{"theme": "lucent-orng", "x": {"a": 1}}"#);
-        assert_eq!(from(home), json!({"theme": "lucent-orng"}));
+        write(home, ".local/state/opencode/kv.json", r#"{"theme": "tokyonight", "x": {"a": 1}}"#);
+        assert_eq!(from(home), json!({"theme": "tokyonight"}));
         write(home, ".config/opencode/tui.jsonc", "{ // mine\n \"theme\": \"nord\", }");
         assert_eq!(from(home), json!({"theme": "nord"}));
         let new = r#"{"theme": {"name": "mine", "mode": "dark"}, "keybinds": {"leader": "x"}}"#;

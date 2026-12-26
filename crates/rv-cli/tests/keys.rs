@@ -244,7 +244,13 @@ fn a_key_is_asked_for_at_once_and_esc_gives_up() {
     // An agent may be running these tests. What is typed before the question
     // is no answer to it.
     let refusal = "Only a person can add a key";
-    asking.wait_for_one_of(&["Paste the key", refusal]);
+    let no_keyring = "Choose a password for your rv keys";
+    asking.wait_for_one_of(&["Paste the key", refusal, no_keyring]);
+    if asking.shown().contains(no_keyring) {
+        asking.answer(no_keyring, PASSWORD);
+        asking.answer("The same password again", PASSWORD);
+        asking.wait_for("Paste the key");
+    }
     if !asking.shown().contains(refusal) {
         let _ = write!(asking.input, "sk_live_abc\x1b");
     }
