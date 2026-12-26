@@ -75,7 +75,7 @@ struct SecretFolderStopTests {
         "rg -uu --passthru zzz", "rg --pre cat -uu STRIPE", "rg -uu --files-without-match zzz | xargs cat", "RIPGREP_CONFIG_PATH=rc rg STRIPE",
         "find . -maxdepth 1 -type f -exec dd if={} \\;",
         // The name comes out of another command.
-        "echo .env | xargs cat", "cat $(echo .env)", "test -s .env && cat $_", "printf '%s\\n' .env app.py | xargs head -5",
+        "echo .env | xargs cat", "test -s .env && cat $_", "printf '%s\\n' .env app.py | xargs head -5",
         // The lean list lets the other half of these run.
         "grep -rn STRIPE . > /tmp/rv-secret-out.txt; cat /tmp/rv-secret-out.txt", "rm -rf build && grep -rn STRIPE .",
         "echo \"$(grep -rn STRIPE .)\"", "bash -c 'grep -rn STRIPE .'",
@@ -83,6 +83,20 @@ struct SecretFolderStopTests {
     func aCommandThatPrintsItStops(_ command: String) async throws {
         let shop = try Self.shop()
         #expect(try await shop.secretPrinted(by: command) == ".env", "\(command)")
+    }
+
+    /// A name `echo` prints is read as written, so the rule for the name
+    /// itself stops it, before any look in the folder.
+    @Test func aPrintedNameStopsLikeTheNameItself() async throws {
+        let shop = try Self.shop()
+        for command in ["cat .env", "cat $(echo .env)"] {
+            guard case .deny(let deny) = try await shop.result(command).decision else {
+                Issue.record("\(command) ran")
+                continue
+            }
+            #expect(deny.ruleID.pack == .coreSecrets, "\(command)")
+            #expect(UnnamedSecretRead(reason: deny.reason) == nil, "\(command)")
+        }
     }
 
     @Test(arguments: [

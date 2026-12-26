@@ -269,6 +269,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - `nodejs --run test`, the name Node has on some Linux systems, is read like `node --run test`.
 - A command after an inline program or a masked value is judged again: `python3 -c 'print(1)'; rm -r ~/work`, and the same after `node -e`, `ruby -e`, `php -r`, `git log --grep=x;`, `git config user.name x;` or `echo hi &`. rv lost the separator next to the closing quote and let the delete run.
 - A quote inside `${…}` in a quoted word, such as `echo "${x#'"'}"; rm -rf ~/Documents; echo '"'`, no longer hides the commands after it. The same holds for quotes in `"$(…)"`, backticks and `$'…'`.
+- A quoted word no longer slips past the rules inside another shell: `bash -c 'git "push" --force'`, `bash -c '"git" reset --hard # note'`, and the same through `sh`, `timeout`, `ssh` or `echo '…' | bash`, stops as it does when typed directly.
+- An option that `echo` or `printf` prints is read as that option: ``git branch `printf %s -D` feature`` and `git reset $(echo --hard)` stop. A substitution rv can't work out (`$(cat name)`) reads as before.
+- A script written and then piped to a shell in one command (`cat > a.sh <<'E' … E` then `cat a.sh | sh`) is checked like one run by name.
+- `time -o FILE` counts as writing FILE, so `time -o ~/.zshrc ls` stops like `ls > ~/.zshrc`.
 
 ### Security
 

@@ -33,8 +33,11 @@ struct ResumableDownloadTests {
         /// The first byte each request asked for; -1 for no range.
         let asked = Mutex<[Int]>([])
         private let stop = ListenerStop()
+        /// Where the download puts what arrives.
+        private let partial: URL
 
-        init(_ answers: [Answer]) throws {
+        init(_ answers: [Answer], partial: URL) throws {
+            self.partial = partial
             var found: (port: Int, listener: Int32)?
             for port in 47_400..<47_500 where found == nil {
                 found = PublishRelay.bindLoopback(port: port).map { (port, $0) }
@@ -71,11 +74,19 @@ struct ResumableDownloadTests {
                 let status = range == nil
                     ? "200 OK" : "206 Partial Content\r\nContent-Range: bytes \(start)-\(file.count - 1)/\(file.count)"
                 send(client, status, length: file.count - start, file[start..<min(file.count, start + bytes)])
+                if start + bytes < file.count { waitUntilReceived(start + bytes) }
             case .whole:
                 send(client, "200 OK", length: file.count, file)
             case .status(let code):
                 send(client, "\(code) No", length: 0, Data())
             }
+        }
+
+        /// URLSession on a Mac may throw away bytes it has not handed over
+        /// yet when the connection drops, so a drop comes after they are in
+        /// the file.
+        private func waitUntilReceived(_ size: Int) {
+            for _ in 0..<1_000 where fileSize(partial) < size { usleep(5_000) }
         }
 
         private func send(_ client: Int32, _ status: String, length: Int, _ body: Data) {
@@ -90,7 +101,7 @@ struct ResumableDownloadTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let partial = root.appendingPathComponent("file.partial")
         try have.write(to: partial)
-        let server = try Server(answers)
+        let server = try Server(answers, partial: partial)
         let url = try #require(URL(string: "http://127.0.0.1:\(server.port)/file"))
         let reporter = PrepareReporter(layout: MicroVMLayout(root: root), environment: [:])
         _ = try await ResumableDownload(reporter: reporter)

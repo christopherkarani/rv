@@ -34,7 +34,28 @@ func runsWrittenFile(header: String, after: String) -> Bool {
             if words[(index + 1)...].contains(where: same) { return true }
         }
     }
-    return launchesWrittenFile(after, same: same)
+    return feedsWrittenFile(after, same: same) || launchesWrittenFile(after, same: same)
+}
+
+/// The same handed to a shell or interpreter on its input (`cat run.sh |
+/// sh`, `sed 1d run.sh | bash -s`): one command names the file and one
+/// reads its program from stdin. They need not be one pipeline: reading
+/// the body as commands only tightens.
+private func feedsWrittenFile(_ text: String, same: (String) -> Bool) -> Bool {
+    guard text.contains("|") else { return false }
+    var names = false
+    var reads = false
+    for segment in splitSegments(text) {
+        let words = ShellPipeline.tokenize(segment).filter { $0.isNewline == false }.map(\.lexeme)
+        names = names || words.contains { same(String($0.drop { $0 == "<" })) }
+        guard let runner = words.firstIndex(where: {
+            let name = basename($0)
+            return (runnerWords.contains(name) && name != "source" && name != "." && name != "eval") || name.hasPrefix("python")
+        }), words[..<runner].allSatisfy({ launcherWords.contains(basename($0)) || $0.hasPrefix("-") || $0.contains("=") })
+        else { continue }
+        reads = reads || words[(runner + 1)...].allSatisfy { $0.hasPrefix("-") }
+    }
+    return names && reads
 }
 
 /// The same behind a launcher's own words (`timeout 30 bash run.sh`, `nice
