@@ -177,11 +177,15 @@ impl Follower {
 pub(crate) struct Lent {
     now: RwLock<Arc<Vec<Loan>>>,
     news: Option<News>,
+    /// One looks at a time, from reading the loans to writing them. A second
+    /// one in between would put back what the first replaced.
+    turn: Mutex<()>,
 }
 
 impl From<Lending> for Lent {
     fn from(lending: Lending) -> Self {
-        Self { now: RwLock::new(Arc::new(lending.loans)), news: lending.news }
+        let now = RwLock::new(Arc::new(lending.loans));
+        Self { now, news: lending.news, turn: Mutex::default() }
     }
 }
 
@@ -192,13 +196,15 @@ impl Lent {
         Arc::clone(&self.now.read().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// As they are now. This can wait for the store.
-    pub(crate) fn now(&self) -> Arc<Vec<Loan>> {
+    /// As they are now. This can wait for the store. `None` when a look broke
+    /// off once: nobody knows then whether the loans are the present ones.
+    pub(crate) fn now(&self) -> Option<Arc<Vec<Loan>>> {
+        let _turn = self.turn.lock().ok()?;
         let last = self.last();
-        let Some(new) = self.news.as_ref().and_then(|news| news(&last)) else { return self.last() };
+        let Some(new) = self.news.as_ref().and_then(|news| news(&last)) else { return Some(last) };
         let new = Arc::new(new);
         *self.now.write().unwrap_or_else(PoisonError::into_inner) = Arc::clone(&new);
-        new
+        Some(new)
     }
 
     /// Whether they can change at all.
@@ -209,6 +215,10 @@ impl Lent {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::time::Duration;
+
     use super::*;
     use crate::store::tests::Memory;
     use crate::{Key, KeyKind, Site, Value};
@@ -243,6 +253,10 @@ mod tests {
         }
     }
 
+    fn now(lent: &Lent) -> Arc<Vec<Loan>> {
+        lent.now().unwrap()
+    }
+
     fn key(which: Option<&str>) -> Key {
         let key = Key::new("A_KEY", vec![Site::new("api.key.test")], KeyKind::Sent);
         Key { which: which.map(str::to_owned), ..key }
@@ -252,13 +266,13 @@ mod tests {
     fn a_swapped_key_goes_out_with_its_new_value() {
         let world = World::new();
         let lent = world.lent(Some("/shop"));
-        let before = lent.now();
-        assert!(Arc::ptr_eq(&before, &lent.now()), "nothing changed");
+        let before = now(&lent);
+        assert!(Arc::ptr_eq(&before, &now(&lent)), "nothing changed");
         world.add(&key(None), NEW, &[]);
-        let after = lent.now();
+        let after = now(&lent);
         assert_eq!((after[0].value.expose(), after[0].is_taken), (NEW, false));
         assert_eq!(after[0].stand_in, before[0].stand_in, "the program keeps what it has");
-        assert!(Arc::ptr_eq(&after, &lent.now()));
+        assert!(Arc::ptr_eq(&after, &now(&lent)));
     }
 
     #[test]
@@ -266,13 +280,13 @@ mod tests {
         let world = World::new();
         let (shop, server) = (world.lent(Some("/shop")), world.lent(None));
         index::disallow(world.home.path(), "A_KEY", Path::new("/shop")).unwrap();
-        assert!(shop.now()[0].is_taken);
+        assert!(now(&shop)[0].is_taken);
         // A server has it wherever it runs, for as long as rv keeps it.
-        assert!(!server.now()[0].is_taken);
+        assert!(!now(&server)[0].is_taken);
         index::allow(world.home.path(), "A_KEY", Path::new("/shop")).unwrap();
-        assert!(!shop.now()[0].is_taken, "and back");
+        assert!(!now(&shop)[0].is_taken, "and back");
         store::forget(world.home.path(), &*world.store, "A_KEY").unwrap();
-        assert!(shop.now()[0].is_taken && server.now()[0].is_taken);
+        assert!(now(&shop)[0].is_taken && now(&server)[0].is_taken);
     }
 
     #[test]
@@ -281,8 +295,8 @@ mod tests {
         let (shop, blog) = (world.lent(Some("/shop")), world.lent(Some("/blog")));
         index::disallow(world.home.path(), "A_KEY", Path::new("/blog")).unwrap();
         world.add(&key(Some("blog")), NEW, &["/blog"]);
-        assert_eq!(shop.now()[0].value.expose(), OLD);
-        assert_eq!(blog.now()[0].value.expose(), NEW);
+        assert_eq!(now(&shop)[0].value.expose(), OLD);
+        assert_eq!(now(&blog)[0].value.expose(), NEW);
     }
 
     #[test]
@@ -292,16 +306,16 @@ mod tests {
         let list = world.home.path().join("index.json");
         let good = std::fs::read(&list).unwrap();
         index::replace(&list, b"{ no").unwrap();
-        assert!(lent.now()[0].is_taken);
+        assert!(now(&lent)[0].is_taken);
         index::replace(&list, &good).unwrap();
-        assert!(!lent.now()[0].is_taken);
+        assert!(!now(&lent)[0].is_taken);
         world.add(&key(None), NEW, &[]);
         world.store.forget("A_KEY").unwrap();
-        assert!(lent.now()[0].is_taken);
+        assert!(now(&lent)[0].is_taken);
         // It asks again, although the list is the same.
         let label = serde_json::to_string(&key(None)).unwrap();
         world.store.put("A_KEY", &Value::new(format!("{label}\n{NEW}"))).unwrap();
-        assert_eq!((lent.now()[0].value.expose(), lent.now()[0].is_taken), (NEW, false));
+        assert_eq!((now(&lent)[0].value.expose(), now(&lent)[0].is_taken), (NEW, false));
     }
 
     #[test]
@@ -311,6 +325,89 @@ mod tests {
         let list = world.home.path().join("index.json");
         let text = std::fs::read_to_string(&list).unwrap();
         index::replace(&list, text.replace("api.key.test", "evil.test").as_bytes()).unwrap();
-        assert!(lent.now()[0].is_taken);
+        assert!(now(&lent)[0].is_taken);
+    }
+
+    /// Holds up the first who comes, until the test lets them go on.
+    struct Gate {
+        is_first: AtomicBool,
+        came: Sender<()>,
+        go: Mutex<Receiver<()>>,
+    }
+
+    impl Gate {
+        fn new() -> (Arc<Self>, Receiver<()>, Sender<()>) {
+            let ((came, comes), (goes, go)) = (channel(), channel());
+            let gate = Self { is_first: AtomicBool::new(true), came, go: Mutex::new(go) };
+            (Arc::new(gate), comes, goes)
+        }
+
+        fn pass(&self) {
+            if self.is_first.swap(false, Ordering::SeqCst) {
+                self.came.send(()).unwrap();
+                self.go.lock().unwrap().recv().unwrap();
+            }
+        }
+    }
+
+    /// A Keychain that takes its time.
+    struct Slow(Arc<Memory>, Arc<Gate>);
+
+    impl Store for Slow {
+        fn put(&self, name: &str, value: &Value) -> rv_core::Result<()> {
+            self.0.put(name, value)
+        }
+        fn get(&self, name: &str) -> rv_core::Result<Option<Value>> {
+            self.1.pass();
+            self.0.get(name)
+        }
+        fn forget(&self, name: &str) -> rv_core::Result<()> {
+            self.0.forget(name)
+        }
+        fn called(&self) -> &'static str {
+            self.0.called()
+        }
+    }
+
+    #[test]
+    fn two_requests_during_a_swap_do_not_bring_the_old_key_back() {
+        let world = World::new();
+        let (gate, comes, goes) = Gate::new();
+        let loan = store::lend(&*world.store, &key(None)).unwrap();
+        let store = Arc::new(Slow(Arc::clone(&world.store), gate));
+        let lent: Lent =
+            follow(vec![loan], world.home.path(), Some(Path::new("/shop")), store).into();
+        world.add(&key(None), NEW, &[]);
+        std::thread::scope(|scope| {
+            scope.spawn(|| now(&lent));
+            comes.recv().unwrap();
+            scope.spawn(|| now(&lent));
+            // Time for the second to get as far as it can.
+            std::thread::sleep(Duration::from_millis(100));
+            // An add writes the list a second time, for its project.
+            index::allow(world.home.path(), "A_KEY", Path::new("/docs")).unwrap();
+            goes.send(()).unwrap();
+        });
+        assert_eq!((now(&lent)[0].value.expose(), now(&lent)[0].is_taken), (NEW, false));
+    }
+
+    #[test]
+    fn two_requests_do_not_bring_a_key_back_that_was_taken_away() {
+        let world = World::new();
+        let (gate, comes, goes) = Gate::new();
+        let loan = store::lend(&*world.store, &key(None)).unwrap();
+        let store: Arc<dyn Store> = Arc::<Memory>::clone(&world.store);
+        let lending = follow(vec![loan], world.home.path(), Some(Path::new("/shop")), store);
+        let lent: Lent = lending.told(move |_| gate.pass()).into();
+        world.add(&key(None), NEW, &[]);
+        std::thread::scope(|scope| {
+            scope.spawn(|| now(&lent));
+            comes.recv().unwrap();
+            index::disallow(world.home.path(), "A_KEY", Path::new("/shop")).unwrap();
+            scope.spawn(|| now(&lent));
+            std::thread::sleep(Duration::from_millis(100));
+            goes.send(()).unwrap();
+        });
+        assert!(now(&lent)[0].is_taken);
     }
 }
