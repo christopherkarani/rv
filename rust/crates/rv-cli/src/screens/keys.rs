@@ -10,18 +10,22 @@ use rv_core::{Error, Host, Paths, Result, redact};
 use rv_keys::index::{self, Kept};
 use rv_keys::scrub::Scrubber;
 use rv_keys::store::Store;
-use rv_keys::{Key, KeyKind, Loan, Site, Value, hidden, known, store};
+use rv_keys::{Key, KeyKind, Loan, Site, Value, hidden_or_none, known, store};
 use rv_log::{Event, Log};
+use serde_json::json;
 
+use super::log;
 use crate::args::Keys;
 use crate::look::{self, List, Mark, Question, Row, Stage, Tone, ago, beside, bold, grey, pad};
 use crate::person;
 
 /// Lists the keys, or adds or removes one. A value is typed into rv, never
 /// put on the command line.
-pub(super) fn show(action: Option<Keys>, paths: &Paths) -> Result<ExitCode> {
+pub(super) fn show(action: Option<Keys>, json: bool, paths: &Paths) -> Result<ExitCode> {
     match action {
-        None => list(paths),
+        None | Some(Keys::List) if json => as_json(paths),
+        None | Some(Keys::List) => list(paths),
+        Some(Keys::One(words)) => one(&words, paths),
         Some(Keys::Add { name, site }) => {
             add(&name, site.as_deref(), &here()?, paths, &AtTheTerminal)
         }
@@ -34,8 +38,8 @@ trait Person {
     /// An error when no person can be asked. `deed` is what only they can do.
     fn check(&self, deed: &str) -> Result<()>;
     fn says_yes(&self, question: &Question<'_>) -> bool;
-    /// Something that must not show.
-    fn types(&self, question: &str) -> Result<Value>;
+    /// Something that must not show. `None` when they gave up.
+    fn types(&self, question: &str) -> Result<Option<Value>>;
     /// The store of this computer.
     fn store(&self, folder: &Path) -> Result<Box<dyn Store>>;
 }
@@ -51,9 +55,12 @@ impl Person for AtTheTerminal {
         question.put() == 0
     }
 
-    fn types(&self, question: &str) -> Result<Value> {
-        let value = hidden(&look::asking(&format!("{question}  {}", grey("it stays hidden"))))?;
-        look::instead(&look::asking(&format!("{question}  {}", grey(&ending(&value)))));
+    fn types(&self, question: &str) -> Result<Option<Value>> {
+        let note = grey("it stays hidden · esc cancels");
+        let value = hidden_or_none(&look::asking(&format!("{question}  {note}")))?;
+        if let Some(value) = &value {
+            look::instead(&look::asking(&format!("{question}  {}", grey(&ending(value)))));
+        }
         Ok(value)
     }
 
@@ -124,6 +131,56 @@ fn held_in(paths: &Paths) -> &'static str {
         (false, true) => " · in Keychain",
         (false, false) => "",
     }
+}
+
+/// One object for each key. The value is nowhere in it.
+fn as_json(paths: &Paths) -> Result<ExitCode> {
+    let here = here()?;
+    let uses = last_uses(paths);
+    for kept in index::load(&paths.keys())? {
+        let used = uses.get(&kept.key.name);
+        let sites: Vec<String> = kept.key.sites.iter().map(ToString::to_string).collect();
+        let folders: Vec<_> = kept.folders.iter().map(|at| at.display().to_string()).collect();
+        look::data(&log::escaped(&json!({
+            "name": kept.key.name,
+            "service": Called::of(&kept.key).name,
+            "sites": sites,
+            "folders": folders,
+            "works_here": kept.works_in(&here),
+            "used_at": used.map(|(_, at)| at),
+            "used_by": used.and_then(|(host, _)| *host),
+        })));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `rv keys stripe`: the page of one key.
+fn one(words: &[String], paths: &Paths) -> Result<ExitCode> {
+    let kept = match words {
+        [word] => found(word, index::load(&paths.keys())?),
+        _ => None,
+    };
+    let Some(kept) = kept else {
+        return Err(Error::NotFound {
+            what: "rv keeps no key by that name.".to_owned(),
+            try_this: Some("rv keys"),
+        });
+    };
+    look::header("keys", "");
+    page(&kept, &last_uses(paths), paths);
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The key a person means by its variable, or by its service when that has
+/// only one here.
+fn found(word: &str, all: Vec<Kept>) -> Option<Kept> {
+    let word = if word == known::AWS_KEY_ID { known::AWS_SECRET } else { word };
+    if let Some(at) = all.iter().position(|kept| kept.key.name == word) {
+        return all.into_iter().nth(at);
+    }
+    let is_meant = |kept: &Kept| Called::of(&kept.key).name.eq_ignore_ascii_case(word);
+    let mut meant = all.into_iter().filter(is_meant);
+    meant.next().filter(|_| meant.next().is_none())
 }
 
 fn list(paths: &Paths) -> Result<ExitCode> {
@@ -199,7 +256,7 @@ fn rows(all: &[Kept], work_here: usize, uses: &HashMap<String, Used>) -> Vec<Row
         let mark = if works { Mark::On } else { Mark::Off };
         let used = grey(&last_use(uses.get(&one.variable)));
         let text = format!("  {mark} {}{}", pad(&one.name, wide), grey(&one.variable));
-        Row { top: top.to_owned(), text: beside(&text, &used) }
+        Row { top: top.to_owned(), ..Row::new(beside(&text, &used)) }
     });
     rows.collect()
 }
@@ -220,6 +277,15 @@ fn page(kept: &Kept, uses: &HashMap<String, Used>, paths: &Paths) {
     look::fact("Programs", "get a stand-in, never the key");
     look::fact("Works in", &folders(kept, paths));
     look::next("Remove it", &format!("rv keys remove {}", kept.key.name));
+}
+
+/// `stripe` is `STRIPE_SECRET_KEY`. Everything else is a name already.
+fn variable(name: &str) -> &str {
+    if name.eq_ignore_ascii_case("aws") {
+        return known::AWS_SECRET;
+    }
+    let service = known::service(name).filter(|_| !name.contains('_'));
+    service.map_or(name, |service| service.variable)
 }
 
 fn goes_to(sites: &[Site]) -> String {
@@ -256,6 +322,8 @@ fn add(
             try_this: Some("rv keys add STRIPE_SECRET_KEY"),
         });
     }
+    // `rv keys add stripe` is about the variable that programs look for.
+    let name = variable(name);
     known::check_name(name)?;
     let kind = known::kind(name);
     // The two halves of an AWS key are kept as one.
@@ -287,19 +355,12 @@ fn add(
         look::fact("Now", "rv keeps it already, for other folders");
     }
     look::blank();
-    let question = if works {
-        Question::no("Put a new key in its place?")
-    } else if same.is_some() {
-        Question::yes("Let it work here too?")
-    } else if kept.is_some() {
-        Question::no("Put this in place of the one rv keeps?")
-    } else {
-        Question::yes("Add it?")
-    };
-    if !person.says_yes(&question) {
-        return unchanged();
-    }
+    // The command was typed for this already, and a key that is pasted into a
+    // question would show. So rv asks for the key right away, and Esc cancels.
     if same.is_some() && !works {
+        if !person.says_yes(&Question::yes("Let it work here too?")) {
+            return unchanged();
+        }
         index::allow(&folder, name, &project)?;
         look::success(&format!("{} is ready", called.name), &format!("in {place} too"));
         return added(&project);
@@ -307,13 +368,19 @@ fn add(
 
     let store = person.store(&folder)?;
     let value = match kind {
+        KeyKind::Sent if kept.is_some() => person.types("Paste the new key")?,
         KeyKind::Sent => person.types("Paste the key")?,
         KeyKind::AwsSigning => {
             let id = person.types("Paste the access key id (AKIA…)")?;
-            let secret = person.types("Paste the secret access key")?;
-            Value::new(format!("{}:{}", id.expose(), secret.expose()))
+            let secret = match id {
+                Some(_) => person.types("Paste the secret access key")?,
+                None => None,
+            };
+            let both = id.zip(secret);
+            both.map(|(id, secret)| Value::new(format!("{}:{}", id.expose(), secret.expose())))
         }
     };
+    let Some(value) = value else { return unchanged() };
     let place = in_store(store.as_ref());
     let stage = Stage::new();
     let step = stage.act("", &format!("Putting it {place}"));
@@ -366,9 +433,7 @@ fn unchanged() -> Result<ExitCode> {
 }
 
 fn remove(name: &str, paths: &Paths, person: &dyn Person) -> Result<ExitCode> {
-    let name = if name == known::AWS_KEY_ID { known::AWS_SECRET } else { name };
-    let Some(kept) = index::load(&paths.keys())?.into_iter().find(|kept| kept.key.name == name)
-    else {
+    let Some(kept) = found(name, index::load(&paths.keys())?) else {
         return Err(Error::NotFound {
             what: "rv keeps no key by that name.".to_owned(),
             try_this: Some("rv keys"),
@@ -552,8 +617,9 @@ mod tests {
             self.asked.borrow_mut().push(question.ask.to_owned());
             self.yes
         }
-        fn types(&self, _: &str) -> Result<Value> {
-            Ok(Value::new(self.types.borrow_mut().remove(0).to_owned()))
+        fn types(&self, _: &str) -> Result<Option<Value>> {
+            let mut types = self.types.borrow_mut();
+            Ok((!types.is_empty()).then(|| Value::new(types.remove(0).to_owned())))
         }
         fn store(&self, _: &Path) -> Result<Box<dyn Store>> {
             Ok(Box::new(self.store.clone()))
@@ -610,7 +676,7 @@ mod tests {
         std::fs::write(home.folder.path().join("shop/.env"), format!("A=1\nK={REAL}\n")).unwrap();
         let (asked, ended) = home.add(("STRIPE_SECRET_KEY", None, "shop"), true, &[REAL]);
         ended.unwrap();
-        assert_eq!(asked, ["Add it?"]);
+        assert_eq!(asked, [""; 0], "a key pasted into a question would show");
         let kept = home.kept();
         assert_eq!(kept.len(), 1);
         let loan = store::lend(&home.store, &kept[0].key).unwrap();
@@ -634,7 +700,7 @@ mod tests {
         const NEXT: &str = "sk_live_anotherVALUE1234567";
         let (asked, ended) = home.add(("STRIPE_SECRET_KEY", None, "blog"), true, &[NEXT]);
         ended.unwrap();
-        assert_eq!(asked, ["Put a new key in its place?"]);
+        assert_eq!(asked, [""; 0]);
         let key = &home.kept()[0].key;
         assert_eq!(store::lend(&home.store, key).unwrap().value.expose(), NEXT);
         assert!(home.works("shop") && home.works("blog"));
@@ -649,7 +715,8 @@ mod tests {
     #[test]
     fn no_means_no() {
         let home = Home::new();
-        home.add(("STRIPE_SECRET_KEY", None, "shop"), false, &[]).1.unwrap();
+        // Esc in place of the key.
+        home.add(("STRIPE_SECRET_KEY", None, "shop"), true, &[]).1.unwrap();
         assert!(home.kept().is_empty() && !home.paths.keys().exists());
         home.add(("STRIPE_SECRET_KEY", None, "shop"), true, &[REAL]).1.unwrap();
         home.add(("STRIPE_SECRET_KEY", None, "blog"), false, &[]).1.unwrap();
@@ -660,6 +727,27 @@ mod tests {
         assert!(home.kept().is_empty() && home.store.0.lock().unwrap().is_empty());
         let again = remove("STRIPE_SECRET_KEY", &home.paths, &home.person(true, &[]));
         assert_eq!(again.unwrap_err().exit_code(), 2);
+    }
+
+    #[test]
+    fn a_service_stands_for_its_variable() {
+        let home = Home::new();
+        home.add(("stripe", None, "shop"), true, &[REAL]).1.unwrap();
+        assert_eq!(home.kept()[0].key.name, "STRIPE_SECRET_KEY");
+        assert_eq!(
+            (variable("aws"), variable("ACME_API_KEY")),
+            (known::AWS_SECRET, "ACME_API_KEY")
+        );
+        for word in ["stripe", "Stripe", "STRIPE_SECRET_KEY"] {
+            assert!(found(word, home.kept()).is_some(), "{word}");
+        }
+        assert!(found("STRIPE", home.kept()).is_some() && found("github", home.kept()).is_none());
+        // Two of one service: which is meant is not clear.
+        home.add(("STRIPE_TEST_KEY", None, "shop"), true, &[REAL]).1.unwrap();
+        assert!(found("stripe", home.kept()).is_none());
+        remove("STRIPE_TEST_KEY", &home.paths, &home.person(true, &[])).unwrap();
+        remove("stripe", &home.paths, &home.person(true, &[])).unwrap();
+        assert!(home.kept().is_empty());
     }
 
     #[test]

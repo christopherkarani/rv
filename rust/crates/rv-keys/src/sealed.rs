@@ -47,7 +47,7 @@ impl SealedFile {
             return Self::with_password(folder, &password);
         }
         let first =
-            ask::hidden("This computer has no keyring. Choose a password for your rv keys")?;
+            ask::hidden("This computer has no keyring.\nChoose a password for your rv keys")?;
         if first.expose().chars().count() < SHORTEST_PASSWORD {
             return Err(Error::NotHere(format!(
                 "That password is too short. Use {SHORTEST_PASSWORD} characters or more."

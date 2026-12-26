@@ -27,6 +27,7 @@ pub(crate) use watch::watch;
 use super::keys::here;
 use crate::analytics::{self, What};
 use crate::look::{self, Header, Mark, Stage, Tone, bold, grey, line, plain, typed};
+use crate::person;
 use start::{NotStarted, Start};
 
 /// What rv calls itself with inside a box, and to wait next to one. Nobody
@@ -148,7 +149,7 @@ pub(super) const fn host_command(host: Host) -> &'static str {
 }
 
 /// `rv claude`
-fn command(host: Host) -> String {
+pub(super) fn command(host: Host) -> String {
     format!("rv {}", host_command(host))
 }
 
@@ -206,8 +207,12 @@ fn landed_files(landed: &rv_box::home::Landed) -> String {
     }
 }
 
-/// What bare `rv` says once about boxes that ended with nobody there.
+/// What bare `rv` says once about boxes that ended with nobody there. It waits
+/// for a person: an agent that types `rv` must not use it up.
 pub(super) fn while_away(paths: &Paths) -> Vec<String> {
+    if person::check("").is_err() {
+        return Vec::new();
+    }
     let away = Away::read(paths);
     if away.is_empty() {
         return Vec::new();

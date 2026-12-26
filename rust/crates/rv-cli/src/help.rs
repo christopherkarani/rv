@@ -26,6 +26,7 @@ const EVERY_DAY: [Page; 3] = [
             ("rv undo", "pick a moment and see what comes back"),
             ("rv undo dx8jzr", "that one, at once"),
             ("rv undo --list", "every folder's"),
+            ("rv undo --list --json", "the same for a script"),
         ],
         notes: &[
             "rv can't take back pushes, uploads or calls to other services.",
@@ -35,7 +36,11 @@ const EVERY_DAY: [Page; 3] = [
     Page {
         word: "why",
         says: "why a command was stopped",
-        ways: &[("rv why", "the last stop"), ("rv why dx8jzr", "that command, also when it ran")],
+        ways: &[
+            ("rv why", "the last stop"),
+            ("rv why dx8jzr", "that command, also when it ran"),
+            ("rv why --json", "the answer for a script"),
+        ],
         notes: &["Each line of the log has an id. Enter opens it there."],
     },
     Page {
@@ -45,7 +50,9 @@ const EVERY_DAY: [Page; 3] = [
             ("rv keys", "your keys, and who used them last"),
             ("rv keys add STRIPE_SECRET_KEY", "rv asks for the key, and it stays hidden"),
             ("rv keys add ACME_KEY --for api.acme.com", "say which site it may go to"),
+            ("rv keys stripe", "where one goes, and who can use it"),
             ("rv keys remove STRIPE_SECRET_KEY", "take one off this computer"),
+            ("rv keys --json", "one JSON object a key, without its value"),
         ],
         notes: &["A key works in the project where you added it, and only at its own site."],
     },
@@ -88,7 +95,7 @@ const LOOK_AND_SET_UP: [Page; 9] = [
         ways: &[
             ("rv protect", "the tools, to switch with the space bar"),
             ("rv protect terraform", "turn one on"),
-            ("rv protect --off terraform", "turn one off, which asks you"),
+            ("rv protect terraform off", "turn one off, which asks you"),
         ],
         notes: &["Folders, Git work, disks, your keys and rv itself are always on."],
     },
@@ -127,7 +134,10 @@ const LOOK_AND_SET_UP: [Page; 9] = [
     Page {
         word: "doctor",
         says: "check that everything works",
-        ways: &[("rv doctor", "asks every hook, and says what to do about a fault")],
+        ways: &[
+            ("rv doctor", "asks every hook, and says what to do about a fault"),
+            ("rv doctor --json", "the answer for a script"),
+        ],
         notes: &["It ends with 1 when something doesn't work."],
     },
     Page {
@@ -198,7 +208,7 @@ fn front() {
     for (title, pages) in [("Every day", &EVERY_DAY[..]), ("Look and set up", &LOOK_AND_SET_UP)] {
         group(title);
         for page in pages {
-            look::say(&format!("  {}{}", bold(&pad(page.word, 12)), grey(page.says)));
+            look::say(&look::two_columns(&bold(&pad(page.word, 12)), &grey(page.says)));
         }
     }
     look::next("One word's page", "rv undo --help");
@@ -237,7 +247,7 @@ fn ways(all: &[(&str, &str)]) {
             look::say(&format!("  {}", grey(says)));
         } else {
             let command = pad(&typed(command), wide.max(LEAST) + 2);
-            look::say(&format!("  {}{says}", blue(&command)));
+            look::say(&look::two_columns(&blue(&command), says));
         }
     }
 }

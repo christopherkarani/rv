@@ -35,13 +35,13 @@ pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
         Some(Command::Opencode(agent)) => boxed::show(Host::Opencode, &agent.arguments, paths),
         Some(Command::Pi(agent)) => boxed::show(Host::Pi, &agent.arguments, paths),
         Some(Command::Agy(agent)) => boxed::show(Host::Antigravity, &agent.arguments, paths),
-        Some(Command::Undo { id, list }) => undo::show(id.as_deref(), list, paths),
-        Some(Command::Why { id }) => log::why(id.as_deref(), paths),
-        Some(Command::Keys { action }) => keys::show(action, paths),
+        Some(Command::Undo { id, list, json }) => undo::show(id.as_deref(), list, json, paths),
+        Some(Command::Why { id, json }) => log::why(id.as_deref(), json, paths),
+        Some(Command::Keys { action, json }) => keys::show(action, json, paths),
         Some(Command::Mcp { action }) => mcp::show(action, paths),
         Some(Command::Browser { action }) => browser::show(action, paths),
         Some(Command::Setup) => setup::show(paths),
-        Some(Command::Doctor) => doctor::show(paths),
+        Some(Command::Doctor { json }) => doctor::show(json, paths),
         Some(Command::Protect { packs, off }) => protect::show(&packs, off, paths),
         Some(Command::Log { n, all, stopped, json }) => {
             log::show(log::Wanted { most: n, stopped, all, json }, paths)

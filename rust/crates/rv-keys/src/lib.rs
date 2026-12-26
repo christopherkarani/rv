@@ -24,7 +24,7 @@ mod trust;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-pub use ask::hidden;
+pub use ask::{hidden, hidden_or_none};
 pub use run::{Session, session_environment};
 pub use stand_in::SHORTEST_VALUE;
 

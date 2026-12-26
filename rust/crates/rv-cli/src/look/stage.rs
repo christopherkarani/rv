@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use console::{Term, truncate_str};
 
-use super::paint::{Surface, beside, columns, finish, surface};
+use super::paint::{Surface, TEXT, beside, columns, finish_within, surface};
 use super::{LABEL, Mark, blue, bold, grey, pad};
 
 const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -85,6 +85,13 @@ impl Stage {
     pub(crate) fn new() -> Self {
         let out = std::io::stdout();
         Self::with(false, out.is_terminal(), surface(&out))
+    }
+
+    /// No step shows itself: a program reads the answer.
+    pub(crate) fn silent() -> Self {
+        let stage = Self::with(false, false, Surface::Pipe);
+        stage.be_brief();
+        stage
     }
 
     /// The steps around an agent, which has the output.
@@ -291,8 +298,8 @@ impl Step {
         let time = if took < WORTH_A_TIME { String::new() } else { short(took) };
         let label =
             if state.label > LABEL { pad(self.label, state.label) } else { self.label.to_owned() };
-        state.print(&[line(mark, &label, found, &time)]);
-        state.foldable += 1;
+        let lines = state.print(&[line(mark, &label, found, &time)]);
+        state.foldable += lines;
     }
 
     /// The step is done and has nothing to tell by itself. It goes away once
@@ -340,12 +347,13 @@ impl State {
         }
     }
 
-    fn print(&mut self, lines: &[String]) {
-        self.paint(lines);
+    fn print(&mut self, lines: &[String]) -> usize {
+        self.paint(lines)
     }
 
     /// Writes the lines in the place of the live rows, and those below again.
-    fn paint(&mut self, lines: &[String]) {
+    /// How many lines stay.
+    fn paint(&mut self, lines: &[String]) -> usize {
         let columns = columns(&self.term());
         let on = self.surface.unwrap_or(Surface::Pipe);
         let mut text = String::new();
@@ -356,12 +364,16 @@ impl State {
         // break alone does not go back to the left.
         let end = if self.is_live { "\r\n" } else { "\n" };
         let live = self.live();
+        let all = |lines: &[String]| {
+            let lines = lines.iter().flat_map(|line| finish_within(line, on, columns));
+            lines.collect::<Vec<_>>()
+        };
+        let (lines, live) = (all(lines), all(&live));
         for line in lines.iter().chain(&live) {
-            let line = finish(line, on, columns);
             text.push_str(&if self.is_live {
-                truncate_str(&line, columns, "…")
+                truncate_str(line, columns, "…")
             } else {
-                (&line).into()
+                line.into()
             });
             text.push_str(end);
         }
@@ -369,6 +381,7 @@ impl State {
         if !text.is_empty() {
             self.write(&text);
         }
+        lines.len()
     }
 
     fn live(&self) -> Vec<String> {
@@ -421,7 +434,8 @@ fn labelled(label: &str) -> String {
 
 /// `✓ Folder    shop · 412 files                                   1.2s`
 pub(crate) fn line(mark: Mark, label: &str, text: &str, right: &str) -> String {
-    beside(&format!("{mark} {}{}", bold(&labelled(label)), grey(text)), &grey(right))
+    let left = format!("{mark} {}{TEXT}{}", bold(&labelled(label)), grey(text));
+    if right.is_empty() { left } else { beside(&left, &grey(right)) }
 }
 
 /// The same for a sentence that must be read to its end. It goes on below
@@ -534,6 +548,7 @@ pub(crate) fn long(took: Duration) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use super::super::paint::finish;
     use super::*;
 
     #[test]

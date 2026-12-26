@@ -389,6 +389,7 @@ impl Keeping {
                 kind,
                 entries: 0,
                 folders: 0,
+                new: 0,
                 of_git,
                 only: None,
             });
@@ -449,11 +450,13 @@ impl Keeping {
     fn nothing(&mut self, path: PathBuf, is: Is) -> Result<()> {
         if self.seen.insert(path.clone()) {
             let of = self.files.len();
+            let is_file = matches!(is, Is::NoFile);
             self.files.push(KeptFile {
                 was_at: path,
                 kind: Kind::Nothing,
                 entries: 1,
-                folders: 0,
+                folders: u64::from(!is_file),
+                new: u64::from(is_file),
                 of_git: None,
                 only: None,
             });
@@ -479,16 +482,23 @@ impl Keeping {
                 kind: Kind::Nothing,
                 entries: 0,
                 folders: 0,
+                new: 0,
                 of_git,
                 only: None,
             });
             self.files.len() - 1
         });
-        if let Some(file) = self.files.get_mut(of)
-            && matches!(is, Is::Folder { .. })
-        {
-            file.kind = Kind::Folder;
-            file.folders += 1;
+        if let Some(file) = self.files.get_mut(of) {
+            match is {
+                Is::Folder { .. } => {
+                    file.kind = Kind::Folder;
+                    file.folders += 1;
+                }
+                Is::NoFile => file.new += 1,
+                // It counts among the entries, and is no file.
+                Is::NoFolder => file.folders += 1,
+                _ => {}
+            }
         }
         self.count(of);
         self.write(&Item { of, at: at.to_owned(), is })?;

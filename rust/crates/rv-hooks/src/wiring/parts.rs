@@ -16,6 +16,11 @@ const WAIT: u32 = 30;
 /// rv's is `rv-guard`, so the two do not meet.
 const PLUGIN: &str = "rv";
 
+/// Claude's list of hooks for the commands inside skills.
+const SKILLS: &[&str] = &["hooks", "PreSkillShellCommand"];
+/// Its list for changes of a project's settings.
+const CHANGES: &[&str] = &["hooks", "ConfigChange"];
+
 /// One file rv makes or changes.
 pub(super) struct Part {
     pub(super) file: PathBuf,
@@ -172,8 +177,8 @@ pub(super) fn of(host: Host, paths: &Paths) -> Result<Vec<Part>> {
             let is_new = claude::asks_about_skills(paths, path.as_deref());
             vec![
                 part(file, Kind::Hook(&["hooks", "PreToolUse"], strict())),
-                part(file, newer(&["hooks", "PreSkillShellCommand"], is_new, strict())),
-                part(file, newer(&["hooks", "ConfigChange"], is_new, on_change(paths))),
+                part(file, newer(SKILLS, is_new, strict())),
+                part(file, newer(CHANGES, is_new, on_change(paths))),
             ]
         }
         Host::Codex => {
@@ -418,6 +423,16 @@ impl Part {
     /// Whether this is the list of hooks that an older agent does not know.
     pub(super) const fn is_unknown(&self) -> bool {
         matches!(self.kind, Kind::NoHook(_))
+    }
+
+    /// Whether only a newer Claude knows this list of hooks.
+    pub(super) fn is_for_newer(&self) -> bool {
+        self.is_for_skills() || matches!(self.kind, Kind::Hook(names, _) if names == CHANGES)
+    }
+
+    /// Whether this is the hook for the commands inside skills.
+    pub(super) fn is_for_skills(&self) -> bool {
+        matches!(self.kind, Kind::Hook(names, _) if names == SKILLS)
     }
 
     /// Whether rv is in a file with this text, in this version or another.

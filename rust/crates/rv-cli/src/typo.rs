@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use clap::Parser as _;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 
-use crate::args::{Command, Rv};
+use crate::args::{Command, Keys, Rv};
 use crate::look::{self, Question, blue, plain, typed};
 use crate::{help, person};
 
@@ -20,8 +20,18 @@ pub(crate) fn read(words: &[OsString]) -> Result<Option<Command>, ExitCode> {
     if first.as_deref() == Some("help") {
         return Err(page(words.get(1)));
     }
+    // `rv version` and `rv status` are what other tools say.
+    if words.len() == 1 && first.as_deref() == Some("version") {
+        help::version();
+        return Err(ExitCode::SUCCESS);
+    }
+    let is_status = first.as_deref() == Some("status") && words.get(1).is_none_or(is_option);
+    let words = if is_status { words.get(1..).unwrap_or(&[]) } else { words };
     let error = match parse(words) {
-        Ok(rv) => return Ok(rv.command),
+        Ok(rv) => match not_a_key(rv.command.as_ref()) {
+            Some(wrong) => return Err(no_word_for_keys(words, wrong)),
+            None => return Ok(rv.command),
+        },
         Err(error) => error,
     };
     match error.kind() {
@@ -44,6 +54,33 @@ pub(crate) fn read(words: &[OsString]) -> Result<Option<Command>, ExitCode> {
 
 fn parse(words: &[OsString]) -> Result<Rv, clap::Error> {
     Rv::try_parse_from(std::iter::once(OsString::from("rv")).chain(words.iter().cloned()))
+}
+
+/// Behind `rv keys` stands one key, or a word of rv's. This is neither.
+fn not_a_key(command: Option<&Command>) -> Option<&str> {
+    let Some(Command::Keys { action: Some(Keys::One(words)), .. }) = command else { return None };
+    let first = words.first()?;
+    (words.len() > 1 || KEYS.iter().any(|word| slips(first, word) == 1)).then_some(first)
+}
+
+/// What can stand behind `rv keys` besides a key.
+const KEYS: [&str; 3] = ["add", "remove", "list"];
+
+fn no_word_for_keys(words: &[OsString], wrong: &str) -> ExitCode {
+    let message = format!("{} has no {}.", typed("rv keys"), look::cut(&plain(wrong), 40));
+    let right = KEYS.iter().find(|word| slips(wrong, word) <= 2);
+    let right = right.and_then(|right| {
+        let meant = |word: &OsString| if word == wrong { right.into() } else { word.clone() };
+        let line = line(&words.iter().map(meant).collect::<Vec<_>>())?;
+        Some((format!("Did you mean {right}?"), line))
+    });
+    let right = right.as_ref().map(|(say, line)| (&**say, &**line));
+    look::unknown(
+        "unknown_command",
+        &message,
+        Some(right.unwrap_or(("See how it goes", "rv keys --help"))),
+    );
+    ExitCode::from(USAGE)
 }
 
 fn is_option(word: &OsString) -> bool {
@@ -79,13 +116,20 @@ fn meant(words: &[OsString], error: &clap::Error) -> Result<Option<Command>, Exi
     };
     let wrong = text(ContextKind::InvalidSubcommand).unwrap_or_default();
     let of = words.first().map(|word| word.to_string_lossy());
-    let message = match of {
-        Some(first) if first != wrong => format!("{} has no {}.", typed(&format!("rv {first}")), {
-            look::cut(&plain(&wrong), 40)
-        }),
+    let message = match &of {
+        Some(first) if *first != wrong => {
+            format!("{} has no {}.", typed(&format!("rv {first}")), {
+                look::cut(&plain(&wrong), 40)
+            })
+        }
         _ => no_command(&wrong),
     };
-    let right = text(ContextKind::SuggestedSubcommand).and_then(|right| {
+    if words.len() == 1 && slips(&wrong, "status") == 1 {
+        look::unknown("unknown_command", &message, Some(("See how rv is", "rv")));
+        return Err(ExitCode::from(USAGE));
+    }
+    let near = text(ContextKind::SuggestedSubcommand).filter(|right| slips(&wrong, right) <= 2);
+    let right = near.and_then(|right| {
         let words: Vec<OsString> = words
             .iter()
             .map(|word| if *word == *wrong { OsString::from(&right) } else { word.clone() })
@@ -93,10 +137,13 @@ fn meant(words: &[OsString], error: &clap::Error) -> Result<Option<Command>, Exi
         Some((parse(&words).ok()?, right, line(&words)?))
     });
     let Some((rv, right, line)) = right else {
-        look::unknown("unknown_command", &message, None);
+        let is_first = of.as_deref() == Some(&*wrong);
+        let now = is_first.then(|| called_now(&wrong)).flatten();
+        look::unknown("unknown_command", &message, now);
         return Err(ExitCode::from(USAGE));
     };
-    if !look::is_for_a_person() || !person::is_here() {
+    let is_offered = slips(&wrong, &right) == 1 && rv.command.as_ref().is_none_or(only_shows);
+    if !is_offered || !look::is_for_a_person() || !person::is_here() {
         let say = format!("Did you mean {right}?");
         look::unknown("unknown_command", &message, Some((&say, &line)));
         return Err(ExitCode::from(USAGE));
@@ -108,6 +155,57 @@ fn meant(words: &[OsString], error: &clap::Error) -> Result<Option<Command>, Exi
     }
     look::next("Every command", "rv --help");
     Err(ExitCode::from(USAGE))
+}
+
+/// What the Swift rv called something, and where that is now.
+fn called_now(word: &str) -> Option<(&'static str, &'static str)> {
+    Some(match word {
+        "box" | "boxes" => ("Start Claude in a box", "rv claude"),
+        "pack" | "packs" | "rules" => ("Choose what else rv stops", "rv protect"),
+        "secret" | "secrets" => ("Keys your agents use and never see", "rv keys"),
+        "explain" => ("See why a command was stopped", "rv why"),
+        "history" | "audit" | "watch" => ("See what agents did", "rv log"),
+        _ => return None,
+    })
+}
+
+/// Whether a command only shows something. Then it can run on one Enter,
+/// although it was not what was typed.
+const fn only_shows(command: &Command) -> bool {
+    match command {
+        Command::Why { .. }
+        | Command::Log { .. }
+        | Command::Doctor { .. }
+        | Command::Test { .. }
+        | Command::Keys { action: None | Some(Keys::List | Keys::One(_)), .. }
+        | Command::Mcp { action: None }
+        | Command::Analytics { turn: None } => true,
+        Command::Undo { list, .. } => *list,
+        Command::Protect { packs, .. } => packs.is_empty(),
+        _ => false,
+    }
+}
+
+/// How many letters are wrong, missing, too many or swapped.
+fn slips(typed: &str, meant: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (typed.chars().collect(), meant.chars().collect());
+    let mut before: Vec<usize> = Vec::new();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut next = vec![i + 1];
+        for (j, y) in b.iter().enumerate() {
+            let at = |row: &[usize], at: usize| row.get(at).copied().unwrap_or(usize::MAX - 1);
+            let mut least = at(&row, j) + usize::from(x != y);
+            least = least.min(at(&row, j + 1) + 1).min(at(&next, j) + 1);
+            let is_swapped = i > 0 && j > 0 && a.get(i - 1) == Some(y) && b.get(j - 1) == Some(x);
+            if is_swapped {
+                least = least.min(at(&before, j - 1) + 1);
+            }
+            next.push(least);
+        }
+        before = std::mem::replace(&mut row, next);
+    }
+    row.last().copied().unwrap_or(0)
 }
 
 /// The command line to type, when it can be shown as it is.
@@ -187,6 +285,31 @@ mod tests {
             ("--lsit", "rv2 has no option --lsit."),
         ] {
             assert_eq!(mistake(line), said, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_guess_runs_only_when_it_is_near_and_changes_nothing() {
+        for (typed, meant, many) in [
+            ("logs", "log", 1),
+            ("lgo", "log", 1),
+            ("udno", "undo", 1),
+            ("status", "setup", 3),
+            ("observe", "browser", 5),
+            ("unlock", "undo", 3),
+            ("", "log", 3),
+        ] {
+            assert_eq!(slips(typed, meant), many, "{typed} {meant}");
+        }
+        let shows = |line: &str| {
+            let words: Vec<OsString> = line.split_whitespace().map(OsString::from).collect();
+            only_shows(&parse(&words).unwrap().command.unwrap())
+        };
+        for line in ["log", "why", "undo --list", "keys", "keys list", "doctor", "protect"] {
+            assert!(shows(line), "{line}");
+        }
+        for line in ["undo", "setup", "uninstall", "keys add X", "protect aws", "claude", "run x"] {
+            assert!(!shows(line), "{line}");
         }
     }
 

@@ -25,6 +25,7 @@ mod names;
 mod now;
 mod put;
 mod put_git;
+mod since;
 mod staged;
 #[cfg(test)]
 mod whole_tests;
@@ -43,6 +44,7 @@ use serde::{Deserialize, Serialize};
 pub use files::copy_file;
 pub use keeper::Keeper;
 pub use losses::{Doubt, Folders, Losses, losses, losses_in_scripts};
+pub use since::Changed;
 
 /// Something a command would take away.
 ///
@@ -232,7 +234,10 @@ impl Copy {
     /// How many files the command made. Putting the copy back removes them.
     #[must_use]
     pub fn new_files(&self) -> usize {
-        self.files.iter().filter(|file| file.kind == Kind::Nothing).count()
+        // A copy from before they were counted holds at least the one.
+        let least = |f: &KeptFile| u64::from(f.kind == Kind::Nothing && f.folders == 0);
+        let all: u64 = self.files.iter().map(|file| file.new.max(least(file))).sum();
+        usize::try_from(all).unwrap_or(usize::MAX)
     }
 
     /// Whether putting it back is worth offering. A copy that `rv undo` made
@@ -253,6 +258,11 @@ impl Copy {
     }
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde asks with a reference")]
+const fn is_zero(number: &u64) -> bool {
+    *number == 0
+}
+
 /// One file or folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeptFile {
@@ -267,6 +277,9 @@ pub struct KeptFile {
     /// How many of them are folders.
     #[serde(default)]
     pub folders: u64,
+    /// How many files were not there. Undo removes them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub new: u64,
     /// Set for Git's own notes about a merge or rebase in progress: the
     /// place in [`Copy::git`] they belong to.
     #[serde(default, skip_serializing_if = "Option::is_none")]

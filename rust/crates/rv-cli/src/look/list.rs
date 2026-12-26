@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use console::{Term, truncate_str};
 
-use super::paint::{self, SPINNER, Surface, columns, finish, picked, surface};
+use super::paint::{self, SPINNER, Surface, columns, finish, finish_within, picked, surface};
 use super::stage::{BETWEEN_FRAMES, frame};
 use super::tty::{Key, Keys};
 use super::{Tone, grey};
@@ -18,11 +18,13 @@ pub(crate) struct Row {
     pub(crate) top: String,
     /// The line. A [`SPINNER`] in it turns.
     pub(crate) text: String,
+    /// What the keys do here, when it is not the same on every line.
+    pub(crate) foot: String,
 }
 
 impl Row {
     pub(crate) fn new(text: String) -> Self {
-        Self { top: String::new(), text }
+        Self { text, ..Self::default() }
     }
 }
 
@@ -42,8 +44,7 @@ pub(crate) type View<'a> = &'a dyn Fn(usize) -> Vec<String>;
 
 impl List {
     pub(crate) fn new(rows: Vec<Row>, foot: &str) -> Self {
-        let foot = format!("  {}", grey(foot));
-        Self { rows, foot, at: 0, first: 0, painted: 0, began: Instant::now() }
+        Self { rows, foot: foot.to_owned(), at: 0, first: 0, painted: 0, began: Instant::now() }
     }
 
     pub(crate) fn change(&mut self, rows: Vec<Row>) {
@@ -71,6 +72,7 @@ impl List {
         /// A read of the keys gives up after a tenth of a second.
         const READS: u8 = 5;
         let Some(mut typed) = Keys::open() else { return (self.at, Key::Leave) };
+        typed.mark_pastes();
         let mut reads = 0;
         write("\x1b[?25l");
         let _shows = Shows;
@@ -119,8 +121,10 @@ impl List {
     fn paint(&mut self, view: View<'_>) {
         let term = Term::stdout();
         let height = term.size_checked().map_or(24, |(height, _)| usize::from(height));
+        let width = columns(&term);
         let mut below = vec![String::new()];
-        below.extend(view(self.at));
+        let shown = view(self.at);
+        below.extend(shown.iter().flat_map(|line| finish_within(line, on(), width)));
         if below.len() > 1 {
             below.push(String::new());
         }
@@ -128,12 +132,13 @@ impl List {
         let tops = self.rows.iter().filter(|row| !row.top.is_empty()).count();
         let room = height.saturating_sub(below.len() + 5 + tops).max(3);
         self.first = self.first.min(self.at).max((self.at + 1).saturating_sub(room));
-        let mut foot = self.foot.clone();
+        let own = self.rows.get(self.at).map(|row| &row.foot).filter(|foot| !foot.is_empty());
+        let mut foot = format!("  {}", grey(own.unwrap_or(&self.foot)));
         if self.rows.len() > room {
             foot = format!("{foot}   {}", grey(&format!("{} of {}", self.at + 1, self.rows.len())));
         }
         below.push(foot);
-        let lines = self.lines(Some(self.at), &below, room, columns(&term), on());
+        let lines = self.lines(Some(self.at), &below, room, width, on());
         self.write(&lines);
     }
 
@@ -173,6 +178,35 @@ impl List {
         }
         self.painted = lines.len();
         write(&text);
+    }
+}
+
+/// Shows something in the place of the whole window until one of these keys is
+/// pressed, or the person goes back. Then the window is as it was, with the
+/// list at the same row.
+pub(crate) fn view(draw: impl FnOnce(), foot: &str, keys: &[Key]) -> Key {
+    let Some(mut typed) = Keys::open() else { return Key::Leave };
+    typed.mark_pastes();
+    write("\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J");
+    let _back = Back;
+    draw();
+    super::blank();
+    super::say(&format!("  {}", grey(foot)));
+    loop {
+        match typed.next() {
+            Some(Key::Leave | Key::Letter('q')) => return Key::Leave,
+            Some(key) if keys.contains(&key) => return key,
+            _ => {}
+        }
+    }
+}
+
+/// Gives the window back, however the view ends.
+struct Back;
+
+impl Drop for Back {
+    fn drop(&mut self) {
+        write("\x1b[?25h\x1b[?1049l");
     }
 }
 
@@ -239,7 +273,7 @@ mod tests {
         let row = |n: usize| Row::new(beside(&format!("  row {n}"), "now"));
         let mut list = List::new((0..9).map(row).collect(), "↑↓ move   esc");
         list.rows[0].top = "Here".to_owned();
-        let below = [String::new(), list.foot.clone()];
+        let below = [String::new(), format!("  {}", grey(&list.foot))];
         let lines = list.lines(Some(1), &below, 3, 20, Surface::Plain);
         assert_eq!(
             lines,

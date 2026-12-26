@@ -98,6 +98,26 @@ pub fn check(host: Host, paths: &Paths) -> Result<Wired> {
     switched_off(host, paths)
 }
 
+/// Whether rv's hook in Claude misses nothing but the lists that only a newer
+/// Claude knows. Then rv guards every command Claude runs, but not the ones
+/// inside its skills.
+///
+/// # Errors
+///
+/// When the settings exist and cannot be read or understood.
+pub fn misses_only_skills(paths: &Paths) -> Result<bool> {
+    let mut misses = false;
+    for part in parts::of(Host::Claude, paths)? {
+        match part.state(keep::read(&part.file)?.as_deref(), Host::Claude)? {
+            State::There => {}
+            State::Missing if part.is_for_newer() => misses |= part.is_for_skills(),
+            _ => return Ok(false),
+        }
+    }
+    let listens = || Ok(switched_off(Host::Claude, paths)? == Wired::Yes);
+    Ok(misses && paths.binary().is_file() && listens()?)
+}
+
 /// The first Claude here that runs the commands in its skills without asking a
 /// hook, by the app it is in. A newer one asks, and then `check` misses rv's
 /// hook for them.

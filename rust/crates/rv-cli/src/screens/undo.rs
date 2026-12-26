@@ -1,5 +1,7 @@
 //! `rv undo`.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -7,9 +9,10 @@ use std::time::{Duration, Instant};
 use jiff::{SignedDuration, Timestamp};
 use rv_core::{Paths, Result};
 use rv_log::{Entry, Event, Log, NotKept};
-use rv_undo::{Copy, Keeper, KeptFile, KeptReference, Kind, PutBack};
+use rv_undo::{Changed, Copy, Keeper, KeptFile, KeptReference, Kind, PutBack};
+use serde_json::json;
 
-use super::log;
+use super::{boxed, log};
 use crate::hook::project;
 use crate::look::{
     self, Key, List, Mark, Row, Stage, Tone, agent, ago, beside, count, green, grey, pad, plain,
@@ -35,8 +38,18 @@ const JUST_MADE: SignedDuration = SignedDuration::from_mins(10);
 /// opens on the newest. For anybody else it is that of the newest command
 /// from this folder; typed again, that of the one before. When there is none
 /// left, an undo that just replaced something is undone.
-pub(super) fn show(id: Option<&str>, list: bool, paths: &Paths) -> Result<ExitCode> {
+pub(super) fn show(id: Option<&str>, list: bool, json: bool, paths: &Paths) -> Result<ExitCode> {
     let keeper = Keeper::at(paths.undo()).with_home(paths.home());
+    if json {
+        let copies = match id {
+            Some(id) => vec![by_now(&keeper, keeper.find(id)?)],
+            None => copies(&keeper)?,
+        };
+        for copy in copies.iter().filter(|copy| id.is_some() || copy.brings_back()) {
+            look::data(&log::escaped(&as_json(copy, &keeper, paths)));
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Some(id) = id {
         let copy = keeper.find(id)?;
         if !list {
@@ -57,6 +70,28 @@ pub(super) fn show(id: Option<&str>, list: bool, paths: &Paths) -> Result<ExitCo
         },
         None => nothing_here(&copies, false, paths),
     }
+}
+
+/// One copy for a script. Nothing changes.
+fn as_json(copy: &Copy, keeper: &Keeper, paths: &Paths) -> serde_json::Value {
+    let path = |path: &Path| path.display().to_string();
+    let changed = || keeper.changed_since(copy).iter().map(|one| path(&one.path)).collect();
+    // What was put back already has nothing left to warn about.
+    let changed: Vec<String> = if copy.put_back.is_some() { Vec::new() } else { changed() };
+    json!({
+        "id": copy.id,
+        "at": copy.at,
+        "host": copy.host,
+        "command": copy.command,
+        "project": copy.project.as_deref().map(path),
+        "holds": holds(copy, paths.home()),
+        "files": files(copy),
+        "new_files": copy.new_files(),
+        "changed_since": changed,
+        "missing": copy.missing,
+        "undoes": copy.undoes,
+        "put_back": copy.put_back,
+    })
 }
 
 /// Every copy, newest first, with what it would bring back by now.
@@ -250,7 +285,14 @@ fn choose(keeper: &Keeper, copies: &[Copy], all: bool, paths: &Paths) -> Result<
     }
     let rows = offered.iter().map(|copy| Row::new(row(copy, false))).collect();
     let mut list = List::new(rows, "↑↓ move   ⏎ put it back   esc");
-    let view = |at: usize| offered.get(at).map(|copy| view(copy, all, paths)).unwrap_or_default();
+    // Looking at the disk for each moment once is enough: the arrows are quick.
+    let seen: RefCell<HashMap<usize, Vec<String>>> = RefCell::default();
+    let view = |at: usize| {
+        let Some(copy) = offered.get(at) else { return Vec::new() };
+        let mut seen = seen.borrow_mut();
+        let lines = || view(copy, &keeper.changed_since(copy), all, paths);
+        seen.entry(at).or_insert_with(lines).clone()
+    };
     match list.wait(&[Key::Enter], &view) {
         (at, Key::Enter) => {
             list.clear();
@@ -292,11 +334,18 @@ fn row(copy: &Copy, has_id: bool) -> String {
 }
 
 /// What would come back, and what would go.
-fn view(copy: &Copy, all: bool, paths: &Paths) -> Vec<String> {
+fn view(copy: &Copy, changed: &[Changed], all: bool, paths: &Paths) -> Vec<String> {
     let mut lines = Vec::new();
     let names = parts(copy, paths.home());
     let from = copy.project.as_deref().filter(|_| all);
     let from = from.map(|p| format!(", in {}", look::place(p, paths.home()))).unwrap_or_default();
+    let is_gain = files(copy) > 0 || !copy.git.is_empty() || names_of_git(copy).next().is_some();
+    if let Some(what) = takes(copy, paths.home()).filter(|_| !is_gain) {
+        // `Takes away src/legacy again, 12 files`
+        lines.push(format!("  {} {what}{}", grey("Takes away"), grey(&from)));
+        lines.extend(newer(copy, changed, paths.home()).map(warning));
+        return lines;
+    }
     lines.push(format!("  {}", grey(&format!("Brings back{from}"))));
     if !names.is_empty() {
         let names: Vec<String> = few(names.into_iter().map(|part| part.name).collect());
@@ -314,25 +363,93 @@ fn view(copy: &Copy, all: bool, paths: &Paths) -> Vec<String> {
     }
     match copy.new_files() {
         0 => {}
-        1 => changes.push(red("− 1 new file goes again")),
-        new => changes.push(red(&format!("− {} new files go again", count(new, "", "")))),
+        1 => changes.push(red("− 1 new file goes")),
+        new => changes.push(red(&format!("− {} new files go", count(new, "", "")))),
     }
     if changes.is_empty() && !copy.git.is_empty() {
         changes.push(green("+ the commit and the staged files as they were"));
     }
-    if copy.new_files() == 0 {
+    if copy.new_files() == 0 && changed.is_empty() {
         changes.push(grey("nothing else changes"));
     }
     lines.push(format!("    {}", changes.join("   ")));
+    lines.extend(newer(copy, changed, paths.home()).map(warning));
     if !copy.missing.is_empty() {
         lines.push(beside(&format!("    {}", grey(&plain(&copy.missing.join(" ")))), ""));
     }
     lines
 }
 
+/// `a.txt was changed after Claude's command. That goes too, and rv keeps it.`
+/// Who did it, nobody can tell from the file.
+fn newer(copy: &Copy, changed: &[Changed], home: &Path) -> Option<String> {
+    Some(format!("{} That goes too, and rv keeps it.", was_changed(copy, changed, home)?))
+}
+
+fn was_changed(copy: &Copy, changed: &[Changed], home: &Path) -> Option<String> {
+    if changed.is_empty() {
+        return None;
+    }
+    let names = few(changed.iter().map(|one| name_of(&one.path, copy, home)).collect());
+    let were = if changed.len() == 1 { "was" } else { "were" };
+    let what = match copy.undoes {
+        Some(_) => "the undo".to_owned(),
+        None if is_of_box(copy) => "the box ended".to_owned(),
+        None => format!("{}'s command", agent(copy.host)),
+    };
+    Some(format!("{} {were} changed after {what}.", look::and(&names)))
+}
+
+fn warning(text: String) -> String {
+    look::bar_line(Tone::Amber, &text)
+}
+
+/// `src/legacy again, 12 files`: what is there now and would not be.
+fn takes(copy: &Copy, home: &Path) -> Option<String> {
+    let names = few(new_names(copy, home));
+    if names.is_empty() {
+        return None;
+    }
+    let again = if copy.undoes.is_some() { " again" } else { "" };
+    let many = copy.new_files();
+    let files = if many > names.len() {
+        format!(", {}", count(many, "file", "files"))
+    } else {
+        String::new()
+    };
+    Some(format!("{}{again}{files}", look::and(&names)))
+}
+
+/// The outermost files and folders that were not there.
+fn new_names(copy: &Copy, home: &Path) -> Vec<String> {
+    let new = || copy.files.iter().filter(|f| f.kind == Kind::Nothing && f.of_git.is_none());
+    let outer = new().filter(|file| {
+        let is_above = |o: &KeptFile| o.was_at != file.was_at && file.was_at.starts_with(&o.was_at);
+        !new().any(is_above)
+    });
+    outer.map(|file| name_of(&file.was_at, copy, home)).collect()
+}
+
+/// A path as it is in the project, or from the home folder.
+fn name_of(path: &Path, copy: &Copy, home: &Path) -> String {
+    let inside = copy.project.as_deref().and_then(|project| path.strip_prefix(project).ok());
+    match inside.filter(|inside| !inside.as_os_str().is_empty()) {
+        Some(inside) => plain(&inside.display().to_string()),
+        None => look::place(path, home),
+    }
+}
+
+/// Whether it holds what a box brought home.
+fn is_of_box(copy: &Copy) -> bool {
+    copy.command == boxed::command(copy.host)
+}
+
 /// `12 files`, `a branch`: what fits at the end of a row.
 pub(super) fn how_much(copy: &Copy) -> String {
-    let files = files(copy);
+    // The new files of a box came home with the others, and are counted there
+    // too.
+    let new = if is_of_box(copy) || copy.undoes.is_some() { copy.new_files() } else { 0 };
+    let files = files(copy) + new;
     if files > 0 {
         return count(files, "file", "files");
     }
@@ -357,8 +474,12 @@ pub(super) fn how_much(copy: &Copy) -> String {
 /// How many files and links are in a copy.
 fn files(copy: &Copy) -> usize {
     let own = copy.files.iter().filter(|f| f.of_git.is_none() && f.kind != Kind::Nothing);
-    let files: u64 = own.map(|file| file.entries.saturating_sub(file.folders)).sum();
+    let files: u64 = own.map(files_in).sum();
     usize::try_from(files).unwrap_or(usize::MAX)
+}
+
+fn files_in(file: &KeptFile) -> u64 {
+    file.entries.saturating_sub(file.folders + file.new)
 }
 
 pub(super) const fn mark(copy: &Copy) -> Mark {
@@ -378,11 +499,15 @@ fn title(copy: &Copy) -> String {
 /// What is in a copy: `dist (3 files), notes.txt and the branch feature`.
 pub(super) fn holds(copy: &Copy, home: &Path) -> String {
     let parts = parts(copy, home);
+    let new = copy.new_files();
+    let new = (new > 0).then(|| count(new, "new file", "new files"));
     if !parts.is_empty() {
-        return look::and(&few(parts.iter().map(Part::whole).collect()));
+        let mut all = few(parts.iter().map(Part::whole).collect());
+        all.extend(new.filter(|_| is_of_box(copy)));
+        return look::and(&all);
     }
-    if copy.new_files() > 0 {
-        return count(copy.new_files(), "new file", "new files");
+    if let Some(new) = new {
+        return new;
     }
     if let Some(git) = copy.git.first() {
         let branch = git.branch.as_deref().and_then(|name| name.strip_prefix("refs/heads/"));
@@ -424,16 +549,12 @@ fn parts(copy: &Copy, home: &Path) -> Vec<Part> {
     };
     let own = there.iter().filter(|file| !there.iter().any(|folder| is_in(file, folder)));
     let shown = own.map(|file| {
-        let inside = copy.project.as_deref().and_then(|p| file.was_at.strip_prefix(p).ok());
-        let name = match inside.filter(|p| !p.as_os_str().is_empty()) {
-            Some(inside) => plain(&inside.display().to_string()),
-            None => look::place(&file.was_at, home),
-        };
+        let name = name_of(&file.was_at, copy, home);
         if file.kind != Kind::Folder {
             return Part { name, files: None };
         }
         let held = there.iter().filter(|other| other.was_at == file.was_at || is_in(other, file));
-        let files: u64 = held.map(|f| f.entries.saturating_sub(f.folders)).sum();
+        let files: u64 = held.map(|file| files_in(file)).sum();
         let files = usize::try_from(files).unwrap_or(usize::MAX);
         Part { name, files: Some(count(files, "file", "files")) }
     });
@@ -478,6 +599,7 @@ fn put_back(keeper: &Keeper, copy: &Copy, paths: &Paths) -> Result<ExitCode> {
         look::detail(IN_CASE);
         return Ok(ExitCode::SUCCESS);
     }
+    let changed = was_changed(copy, &keeper.changed_since(copy), paths.home());
     let stage = Stage::new();
     let step = stage.act("", "Putting it back");
     let began = Instant::now();
@@ -519,7 +641,9 @@ fn put_back(keeper: &Keeper, copy: &Copy, paths: &Paths) -> Result<ExitCode> {
         look::point(&plain(sentence));
     }
     if let Some(replaced) = &done.replaced {
-        if person::is_here() {
+        if let Some(changed) = changed {
+            look::detail(&format!("{changed} rv kept that too."));
+        } else if person::is_here() {
             look::detail("What was there just now is kept too.");
         }
         look::next("Undo this undo", &format!("rv undo {}", short_id(replaced)));
@@ -539,7 +663,13 @@ fn back(done: &PutBack, copy: &Copy, whole: bool, home: &Path) -> Option<(String
     if came == 0 {
         return Some(match done.removed {
             0 => ("Git is back where it was".to_owned(), None),
-            removed => (gone_again(removed), None),
+            removed => match &*new_names(copy, home) {
+                [one] => {
+                    let files = (removed > 1).then(|| count(removed, "file", "files"));
+                    (format!("{one} is gone again"), files)
+                }
+                _ => (gone_again(removed), None),
+            },
         });
     }
     // Only some of it is back: its names would say too much.

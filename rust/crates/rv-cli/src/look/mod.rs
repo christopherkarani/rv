@@ -34,12 +34,12 @@ use rv_core::paths::COMMAND_NAME;
 
 pub(crate) use ask::{Question, asking, instead, words};
 pub(crate) use error::{error, is_for_a_person, unknown, wrong};
-pub(crate) use list::{List, Row, success};
+pub(crate) use list::{List, Row, success, view};
 pub(crate) use paint::{SPINNER, Tone, beside, blue, bold, green, grey, paint, red};
 pub(crate) use stage::{Arrived, Stage, Step, line, lines, long, megabytes, short};
 pub(crate) use tty::Key;
 
-use paint::{Surface, columns, finish, pill, surface};
+use paint::{Surface, TEXT, columns, finish_all, pill, surface};
 
 /// Where the text starts behind a label.
 const LABEL: usize = 10;
@@ -81,15 +81,22 @@ impl std::fmt::Display for Mark {
 /// Prints a line of a screen.
 pub(crate) fn say(line: &str) {
     let out = std::io::stdout();
-    let line = finish(line, surface(&out), columns(&Term::stdout()));
-    let _ = writeln!(out.lock(), "{line}");
+    for line in finish_all(line, surface(&out), &Term::stdout()) {
+        let _ = writeln!(out.lock(), "{line}");
+    }
 }
 
 /// The same on standard error, beside a program that has the output.
 pub(crate) fn note(line: &str) {
     let out = std::io::stderr();
-    let line = finish(line, surface(&out), columns(&Term::stderr()));
-    let _ = writeln!(out.lock(), "{line}");
+    for line in finish_all(line, surface(&out), &Term::stderr()) {
+        let _ = writeln!(out.lock(), "{line}");
+    }
+}
+
+/// Data for a program on standard error.
+fn note_data(text: &str) {
+    let _ = writeln!(std::io::stderr().lock(), "{text}");
 }
 
 /// Prints data for a program: no colour, no width.
@@ -179,7 +186,13 @@ pub(crate) fn fact(label: &str, text: &str) {
 
 /// The line that [`fact`] prints.
 pub(crate) fn fact_line(label: &str, text: &str) -> String {
-    format!("  {}{text}", grey(&format!("{label:<LABEL$}")))
+    two_columns(&grey(&format!("{label:<LABEL$}")), text)
+}
+
+/// Two columns: a label or what can be typed, and what it is. In a narrow
+/// window the right one goes on below itself.
+pub(crate) fn two_columns(left: &str, right: &str) -> String {
+    format!("  {left}{TEXT}{right}")
 }
 
 /// `◆ rv  npm test gets a stand-in for STRIPE_SECRET_KEY`: what rv says
@@ -297,6 +310,11 @@ pub(crate) fn way(say: &str, command: &str) -> String {
 /// The text, cut to so many columns.
 pub(crate) fn cut(text: &str, columns: usize) -> String {
     console::truncate_str(text, columns, "…").into_owned()
+}
+
+/// How many columns a text takes.
+pub(crate) fn width(text: &str) -> usize {
+    measure_text_width(text)
 }
 
 /// The text, with spaces up to so many columns.

@@ -5,25 +5,27 @@
 //! pasted line off after 1,024 characters on a Mac.
 
 use std::fs::File;
-use std::io::{ErrorKind, Write as _};
+use std::io::{ErrorKind, Read as _, Write as _};
+use std::time::Duration;
 
 use rustix::termios::{
     LocalModes, OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcsetattr,
 };
 use rv_core::{Error, Result};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::Value;
 
 /// The most rv takes: more than any key fits in a request.
 const LONGEST: usize = 16 * 1024;
 
-/// Asks a question and reads the answer without showing it.
+/// Asks a question and reads the answer without showing it. `None` when the
+/// person gave up with Esc or Ctrl-C.
 ///
 /// # Errors
 ///
-/// When there is no terminal, or the person gave up with Ctrl-C.
-pub fn hidden(question: &str) -> Result<Value> {
+/// When there is no terminal.
+pub fn hidden_or_none(question: &str) -> Result<Option<Value>> {
     crate::keep_memory_private();
     let nobody = |_| Error::NotHere("rv must ask you something. Run this in a terminal.".into());
     let terminal = File::options().read(true).write(true).open("/dev/tty").map_err(nobody)?;
@@ -37,11 +39,29 @@ pub fn hidden(question: &str) -> Result<Value> {
     // A question that ends in a space brings its own look.
     let colon = if question.ends_with(' ') { "" } else { ": " };
     let _ = write!(&terminal, "{question}{colon}");
-    let typed = read(&terminal);
+    let typed = read(&terminal, || has_more(&terminal));
+    // What a paste brings after its first line is no command for the shell.
+    let mut rest = [0_u8; 256];
+    while has_more(&terminal) {
+        if !matches!((&terminal).read(&mut rest), Ok(1..)) {
+            break;
+        }
+    }
+    rest.zeroize();
     drop(restore);
     // As many dots every time: the length says something about the key.
     let _ = writeln!(&terminal, "{}", if typed.is_some() { "••••••••" } else { "" });
-    typed.map(Value).ok_or_else(|| Error::NotHere("Stopped. Nothing was changed.".into()))
+    Ok(typed.map(Value))
+}
+
+/// The same where rv can't go on without it.
+///
+/// # Errors
+///
+/// Also when the person gave up.
+pub fn hidden(question: &str) -> Result<Value> {
+    let stopped = || Error::NotHere("Stopped. Nothing was changed.".into());
+    hidden_or_none(question)?.ok_or_else(stopped)
 }
 
 /// Shows typing again, however the question ended.
@@ -56,8 +76,19 @@ impl Drop for Restore<'_> {
     }
 }
 
+/// Whether more was typed. The rest of an arrow key or a paste is there at
+/// once.
+fn has_more(terminal: &File) -> bool {
+    let waits = || rustix::io::ioctl_fionread(terminal).is_ok_and(|bytes| bytes > 0);
+    // A Mac can't be asked to wait for a terminal, so rv looks twice.
+    waits() || {
+        std::thread::sleep(Duration::from_millis(50));
+        waits()
+    }
+}
+
 /// One line. `None` when the person gave up.
-fn read(mut from: impl std::io::Read) -> Option<Zeroizing<String>> {
+fn read(mut from: impl std::io::Read, has_more: impl Fn() -> bool) -> Option<Zeroizing<String>> {
     let mut line = Zeroizing::new(Vec::with_capacity(LONGEST));
     let mut byte = [0_u8];
     let mut escape = false;
@@ -79,6 +110,8 @@ fn read(mut from: impl std::io::Read) -> Option<Zeroizing<String>> {
             // Ctrl-C, and Ctrl-D on an empty line.
             0x03 => return None,
             0x04 if line.is_empty() => return None,
+            // Esc by itself.
+            0x1b if !has_more() => return None,
             0x1b => escape = true,
             // Backspace, and Ctrl-U for the whole line.
             0x7f | 0x08 => {
@@ -109,9 +142,14 @@ mod tests {
             ("\x04", None),
             ("cut off", None),
         ] {
-            assert_eq!(read(typed.as_bytes()).as_deref().map(String::as_str), line, "{typed:?}");
+            assert_eq!(
+                read(typed.as_bytes(), || true).as_deref().map(String::as_str),
+                line,
+                "{typed:?}"
+            );
         }
         let long = "k".repeat(5000);
-        assert_eq!(read(format!("{long}\n").as_bytes()).unwrap().len(), 5000);
+        assert_eq!(read(format!("{long}\n").as_bytes(), || true).unwrap().len(), 5000);
+        assert!(read(&b"abc\x1b\n"[..], || false).is_none(), "Esc alone gives up");
     }
 }

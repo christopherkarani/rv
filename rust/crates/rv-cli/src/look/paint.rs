@@ -18,10 +18,12 @@ const PILL: (char, char) = ('\u{e000}', '\u{e001}');
 const RIGHT: char = '\u{e002}';
 /// A spinner's place in a row of a list.
 pub(crate) const SPINNER: char = '\u{e003}';
+/// Where the text behind a label starts. In a narrow window it goes on there.
+pub(super) const TEXT: char = '\u{e004}';
 
 /// The signs of this file. A file name must not hold one.
 pub(super) const fn is_sign(c: char) -> bool {
-    matches!(c, '\u{e000}'..='\u{e003}')
+    matches!(c, '\u{e000}'..='\u{e004}')
 }
 
 /// A screen is this wide, or as wide as a narrower window.
@@ -201,17 +203,96 @@ pub(super) fn columns(term: &Term) -> usize {
     term.size_checked().map_or(WIDTH, |(_, width)| usize::from(width)).clamp(24, WIDTH)
 }
 
+/// The same line, or more than one in a window that is too narrow for it: a
+/// terminal would break it in the middle of a word.
+pub(super) fn finish_all(line: &str, on: Surface, term: &Term) -> Vec<String> {
+    let width = term.size_checked().map_or(usize::MAX, |(_, width)| usize::from(width));
+    fold(line, on, columns(term), width.max(24))
+}
+
+/// The same where nothing may be wider than a screen.
+pub(super) fn finish_within(line: &str, on: Surface, columns: usize) -> Vec<String> {
+    fold(line, on, columns, columns)
+}
+
+fn fold(line: &str, on: Surface, columns: usize, width: usize) -> Vec<String> {
+    let done = finish(line, on, columns);
+    if on == Surface::Pipe || line.contains(RIGHT) || measure_text_width(&done) <= width {
+        return vec![done];
+    }
+    let text = strip_ansi_codes(&done);
+    let indent = text.chars().take_while(|c| *c == ' ').count();
+    let first: String = text.trim_start().chars().take(2).collect();
+    // `▌ text` goes on with a bar, and `✓ text` below its text.
+    let bar = first.starts_with('▌').then(|| done.split_once('▌')).flatten();
+    let bar = bar.map(|(before, _)| match on {
+        Surface::Colour => format!("{before}▌\u{1b}[0m "),
+        _ => format!("{before}▌ "),
+    });
+    let under = match line.split_once(TEXT) {
+        Some((label, _)) => measure_text_width(label),
+        None if first.starts_with(|c| "✓✕↶◐●○▌>?".contains(c)) => indent + 2,
+        None => indent,
+    };
+    // Text needs some room of its own.
+    let under = if under + 16 > width { indent } else { under };
+    let ahead = bar.unwrap_or_else(|| " ".repeat(under));
+    let mut lines = Vec::new();
+    let mut rest = done;
+    while let Some((line, more)) = broken(&rest, under, width) {
+        lines.push(line);
+        rest = format!("{ahead}{more}");
+    }
+    lines.push(rest);
+    lines
+}
+
+/// The part of a line that fits, and what is left of it, each in its colours.
+/// `None` when all of it fits, or it has no space to break at.
+fn broken(line: &str, under: usize, width: usize) -> Option<(String, String)> {
+    let (mut column, mut style, mut at) = (0, String::new(), None);
+    let mut letters = line.char_indices();
+    while let Some((byte, c)) = letters.next() {
+        if c == '\u{1b}' {
+            let code: String = letters.by_ref().map(|(_, c)| c).take_while(|c| *c != 'm').collect();
+            if code == "[0" {
+                style.clear();
+            } else {
+                style.push_str(&format!("\u{1b}{code}m"));
+            }
+            continue;
+        }
+        if c == ' ' && column > under {
+            at = Some((byte, style.clone()));
+        }
+        column += console::measure_text_width(c.encode_utf8(&mut [0; 4]));
+        if column > width {
+            break;
+        }
+    }
+    let (at, style) = at.filter(|_| column > width)?;
+    let (line, more) = line.split_at(at);
+    let end = if style.is_empty() { "" } else { "\u{1b}[0m" };
+    Some((format!("{}{end}", line.trim_end()), format!("{style}{}", more.trim_start())))
+}
+
 /// The line as its reader gets it.
 pub(super) fn finish(line: &str, on: Surface, columns: usize) -> String {
     // A pill's ends are as wide as what they become.
+    let line = line.replace(TEXT, "");
     let line = match on {
         Surface::Plain => line.replace(PILL.0, "[ ").replace(PILL.1, " ]"),
-        _ => line.to_owned(),
+        _ => line,
     };
     let line = match line.split_once(RIGHT) {
         Some((left, right)) => match on {
             Surface::Pipe if right.is_empty() => left.to_owned(),
             Surface::Pipe => format!("{}  {right}", left.trim_end()),
+            // The name of a screen and its verdict stay whole.
+            _ if strip_ansi_codes(left).starts_with('◆') => {
+                let room = columns.saturating_sub(measure_text_width(left) + 2);
+                at_right(left, &truncate_str(right, room, "…"), columns)
+            }
             _ => at_right(left, right, columns),
         },
         None => line,
@@ -277,9 +358,34 @@ mod tests {
         let colour = finish(&line, Surface::Colour, 40);
         assert_eq!(strip_ansi_codes(&colour), "◆ rv why   STOPPED                4m ago");
         assert!(colour.contains("\u{1b}["), "{colour:?}");
+        assert_eq!(finish(&line, Surface::Plain, 28), "◆ rv why  [ STOPPED ]  4m a…");
         let bar = format!("  {} git push", paint(Tone::Red, "▌"));
         assert_eq!(finish(&bar, Surface::Pipe, 80), "    git push");
         assert_eq!(finish(&bar, Surface::Plain, 80), "  ▌ git push");
+    }
+
+    #[test]
+    fn a_long_line_goes_on_below_its_text() {
+        let label = format!("  {}{TEXT}", grey("Safer     "));
+        let line = format!("{label}{} and then some more", blue("git stash push"));
+        let shown = |on, width| fold(&line, on, width, width);
+        assert_eq!(shown(Surface::Pipe, 30).len(), 1);
+        assert_eq!(shown(Surface::Plain, 80).len(), 1);
+        assert_eq!(
+            shown(Surface::Plain, 30),
+            ["  Safer     git stash push and", "            then some more"]
+        );
+        // A colour that goes on below ends with the line and starts again.
+        let line = format!("{label}{}", blue("one two three four five six"));
+        let lines = fold(&line, Surface::Colour, 28, 28);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines.iter().all(|line| line.ends_with("\u{1b}[0m")), "{lines:?}");
+        assert!(strip_ansi_codes(&lines[1]) == "            four five six", "{lines:?}");
+        let bar = format!("  {} one two three four", paint(Tone::Red, "▌"));
+        assert_eq!(fold(&bar, Surface::Plain, 24, 18), ["  ▌ one two three", "  ▌ four"]);
+        // Nothing to break at.
+        let word = "a-single-word-that-is-too-long";
+        assert_eq!(fold(word, Surface::Plain, 24, 24), [word]);
     }
 
     #[test]

@@ -86,6 +86,7 @@ impl Keeping {
             kind: Kind::Folder,
             entries: 0,
             folders: 0,
+            new: 0,
             of_git: None,
             only: None,
         });

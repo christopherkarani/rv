@@ -253,7 +253,7 @@ fn protect_turns_packs_on_and_only_a_person_turns_them_off() {
     assert!(!stops(&rv));
     let (code, text) = rv.rv(&["protect", "tofu", "Amazon"]);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("✓ Terraform and OpenTofu is on"), "{text}");
+    assert!(text.contains("✓ Terraform and OpenTofu are on"), "{text}");
     assert!(text.contains("✓ Amazon Web Services is on"), "{text}");
     assert!(stops(&rv));
     let (code, text) = rv.rv(&["protect"]);
@@ -281,11 +281,15 @@ fn protect_turns_packs_on_and_only_a_person_turns_them_off() {
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("Only a person can turn protection off."), "{text}");
     assert!(stops(&rv));
+    let (code, text) = rv.rv(&["protect", "terraform", "off"]);
+    assert_eq!((code, text.contains("Only a person can")), (Some(1), true), "{text}");
+    assert!(stops(&rv));
     let (code, text) = rv.rv(&["protect", "--off", "git"]);
     assert_eq!((code, text.contains("Git is always on")), (Some(1), true), "{text}");
     let (code, text) = rv.rv(&["protect", "teraform"]);
     assert_eq!((code, text.contains("rv has no rules for teraform.")), (Some(2), true), "{text}");
     assert_eq!(rv.rv(&["protect", "--off"]).0, Some(64));
+    assert_eq!(rv.rv(&["protect", "off"]).0, Some(64));
 }
 
 /// The guard stops `rv uninstall` typed by an agent. This is the script that
