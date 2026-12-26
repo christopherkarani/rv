@@ -33,6 +33,20 @@ fail() {
   exit 1
 }
 
+# The first line, with its facts at the right edge, as rv's own screens have it.
+header() {
+  gap=2
+  if [ -t 1 ]; then
+    wide=$(stty size 2> /dev/null < /dev/tty | cut -d ' ' -f 2) || wide=
+    case "$wide" in "" | *[!0-9]*) wide=80 ;; esac
+    [ "$wide" -le 80 ] || wide=80
+    long=$(printf '%s' "$1" | sed 's/·/x/g' | wc -c)
+    gap=$((wide - 12 - long))
+    [ "$gap" -ge 2 ] || gap=2
+  fi
+  printf '%s◆ rv install%s%*s%s%s%s\n\n' "$bold" "$plain" "$gap" '' "$grey" "$1" "$plain"
+}
+
 # A spinner while something takes time, for a person only.
 spinner=
 spin() {
@@ -82,7 +96,7 @@ main() {
   [ -x /usr/bin/ssh-keygen ] ||
     fail Signature "checking it takes ssh-keygen; install openssh-client first"
 
-  printf '%s◆ rv install%s  %s%s · %s%s\n\n' "$bold" "$plain" "$grey" "$version" "$computer" "$plain"
+  header "$version · $computer"
   root=$HOME/.rv2
   umask 077
   mkdir -p "$root/bin" "$root/lib"
