@@ -119,6 +119,7 @@ pub(super) fn bring(paths: &Paths, asked: Answer) -> Result<Option<Brought>> {
         }
         seen.add(Of::Keys, offered.ids.clone());
         seen.write(paths);
+        let unknown = std::mem::take(&mut offered.unknown);
         if offered.ticks.iter().any(|tick| tick.on) {
             let since = Instant::now();
             let kept = keys::keep(paths, offered, &*store)?;
@@ -129,6 +130,7 @@ pub(super) fn bring(paths: &Paths, asked: Answer) -> Result<Option<Brought>> {
                 &format!("{what} {there} · boxes get stand-ins"),
                 Some(since.elapsed()),
             );
+            stay(&unknown);
             let many = keys::in_many(&kept, paths);
             if many > 0 {
                 let are = if many == 1 { "is" } else { "are" };
@@ -193,6 +195,18 @@ pub(super) fn bring(paths: &Paths, asked: Answer) -> Result<Option<Brought>> {
         look::info("Nothing new since the last setup.");
     }
     Ok(Some(brought))
+}
+
+/// `ACME_API_KEY stays in ~/.zshrc: rv doesn't know its site.`
+fn stay(unknown: &[(String, String)]) {
+    match unknown {
+        [] => {}
+        [(name, file)] => look::info(&format!("{name} stays in {file}: rv doesn't know its site.")),
+        many => look::info(&format!(
+            "{} keys stay where they are: rv doesn't know their sites.",
+            many.len()
+        )),
+    }
 }
 
 /// Without a person: what setup would offer, once. Nothing is asked, kept or

@@ -212,6 +212,17 @@ mod tests {
         assert_eq!(service("ACME_API_KEY"), None);
         assert_eq!(service("supabase").unwrap().hosts, ["api.supabase.com"]);
         assert_eq!(service("SUPABASE_SERVICE_ROLE_KEY"), None, "it goes to the project's site");
+        // Setup asks no one which site these are for.
+        for (variable, host) in [
+            ("TAVILY_API_KEY", "api.tavily.com"),
+            ("TELEGRAM_BOT_TOKEN", "api.telegram.org"),
+            ("NVIDIA_API_KEY", "integrate.api.nvidia.com"),
+            ("BRAVE_API_KEY", "api.search.brave.com"),
+            ("JINA_API_KEY", "r.jina.ai"),
+            ("FIGMA_API_KEY", "api.figma.com"),
+        ] {
+            assert!(service(variable).unwrap().hosts.contains(&host), "{variable}");
+        }
         for service in SERVICES {
             for host in service.hosts {
                 assert_eq!(site(host, KeyKind::Sent).unwrap(), Site::new(host));
@@ -229,6 +240,8 @@ mod tests {
             ("sk-proj-x", "OPENAI_API_KEY"),
             ("github_pat_x", "GITHUB_TOKEN"),
             ("ntn_x", "NOTION_API_KEY"),
+            ("tvly-x", "TAVILY_API_KEY"),
+            ("nvapi-x", "NVIDIA_API_KEY"),
         ] {
             assert_eq!(whose(value), Some(variable), "{value}");
         }

@@ -56,7 +56,8 @@ pub(super) fn outside(desk: &Desk<'_>, all: &[Server]) -> Vec<Own> {
         if is_in_rv(&draft) {
             continue;
         }
-        match found.iter_mut().find(|own| own.draft.how == draft.how) {
+        // Two apps may start the same server a little differently: it is one.
+        match found.iter_mut().find(|own| own.draft.how.is_same(&draft.how)) {
             Some(Own { from: From::Apps(apps), .. }) => {
                 if !apps.contains(&app) {
                     apps.push(app);
@@ -72,7 +73,7 @@ pub(super) fn outside(desk: &Desk<'_>, all: &[Server]) -> Vec<Own> {
     // A file that cannot be read has none that rv could show.
     for one in entries::of_project(&desk.project).unwrap_or_default() {
         let Some(draft) = copied::entry(Some(&one.name), &one.entry) else { continue };
-        if is_in_rv(&draft) || found.iter().any(|own| own.draft.how == draft.how) {
+        if is_in_rv(&draft) || found.iter().any(|own| own.draft.how.is_same(&draft.how)) {
             continue;
         }
         let name = name_of(&draft, &one.name);

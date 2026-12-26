@@ -11,7 +11,7 @@ use rv_keys::index::Looks;
 use rv_keys::store::Store;
 use rv_keys::{Key, KeyKind};
 
-use super::add::{Named, ask_site, is_value};
+use super::add::{Named, is_value};
 use super::env::{self, Contents, InFile, LARGEST};
 use super::{AtTheTerminal, Desk, hosts, in_store};
 use crate::look::{self, Tick};
@@ -22,6 +22,9 @@ pub(in crate::screens) struct Offered {
     pub(in crate::screens) places: Vec<(String, String)>,
     pub(in crate::screens) ids: Vec<String>,
     found: Vec<Found>,
+    /// Keys of services rv does not know, by name and file. They stay where
+    /// they are: rv would not know where to send them.
+    pub(in crate::screens) unknown: Vec<(String, String)>,
 }
 
 impl Offered {
@@ -84,7 +87,7 @@ pub(in crate::screens) fn there(store: &dyn Store) -> String {
 }
 
 /// The keys in shell start files and in these projects that rv does not keep
-/// yet. Those that rv cannot tell the site of are not picked.
+/// yet, of services that rv knows. The others are only named.
 pub(in crate::screens) fn offers(paths: &Paths, projects: &[PathBuf]) -> Result<Offered> {
     let home = paths.home().to_path_buf();
     let mut found: Vec<Found> = Vec::new();
@@ -122,20 +125,26 @@ pub(in crate::screens) fn offers(paths: &Paths, projects: &[PathBuf]) -> Result<
     many.sort();
     many.dedup();
     let dotenv = format!(".env in {}", look::count(many.len(), "project", "projects"));
+    let mut unknown = Vec::new();
+    let (known, others): (Vec<Found>, Vec<Found>) =
+        new.into_iter().partition(|one| one.key.service.is_some());
+    for one in others {
+        let file = look::place(&one.key.path, paths.home());
+        if !unknown.iter().any(|(name, _)| *name == one.key.name) {
+            unknown.push((one.key.name, file));
+        }
+    }
+    let new = known;
     let mut ticks = Vec::new();
     let mut ids = Vec::new();
     for one in &new {
         let file = look::place(&one.key.path, paths.home());
         let ending = one.key.ending().map(|end| format!(" · ends in {}", look::plain(&end)));
-        let (note, on) = match one.key.service {
-            Some(_) => (format!("{file}{}", ending.unwrap_or_default()), true),
-            None => (format!("{file} · rv can't tell which site it is for"), false),
-        };
+        let whose = one.key.service.map_or(file.as_str(), |service| service.name);
+        let note = format!("{whose}{}", ending.unwrap_or_default());
         let place = if one.folder == home { file.clone() } else { dotenv.clone() };
-        let place =
-            if one.key.service.is_none() { "rv can't tell whose".to_owned() } else { place };
         ids.push(format!("{}@{file}", one.key.name));
-        ticks.push(Tick { name: one.key.name.clone(), note, on, place });
+        ticks.push(Tick { name: one.key.name.clone(), note, on: true, place });
     }
     let shared = names_in_many(&new, &home);
     let places = if shared > 0 {
@@ -143,7 +152,7 @@ pub(in crate::screens) fn offers(paths: &Paths, projects: &[PathBuf]) -> Result<
     } else {
         Vec::new()
     };
-    Ok(Offered { ticks, places, ids, found: new })
+    Ok(Offered { ticks, places, ids, found: new, unknown })
 }
 
 /// How many names stand in more than one project.
@@ -171,8 +180,7 @@ fn read(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-/// Copies the ticked keys into the store. A key whose site rv cannot tell is
-/// asked for.
+/// Copies the ticked keys into the store, each for its service's sites.
 pub(in crate::screens) fn keep(paths: &Paths, offered: Offered, store: &dyn Store) -> Result<Kept> {
     let picked = offered.found.into_iter().zip(offered.ticks).filter(|(_, tick)| tick.on);
     let picked: Vec<Found> = picked.map(|(one, _)| one).collect();
@@ -183,16 +191,9 @@ pub(in crate::screens) fn keep(paths: &Paths, offered: Offered, store: &dyn Stor
     kept.there = in_store(store);
     for one in picked {
         let desk = Desk::new(paths, &AtTheTerminal, one.folder.clone());
-        let sites = match one.key.service {
-            Some(service) => hosts(service),
-            None => {
-                let ask = format!("Which site is {} for?", one.key.name);
-                match ask_site(&desk, &ask, "such as api.acme.com", KeyKind::Sent) {
-                    Some(sites) => sites,
-                    None => continue,
-                }
-            }
-        };
+        // Only keys of known services are offered.
+        let Some(service) = one.key.service else { continue };
+        let sites = hosts(service);
         let key = Key::new(&one.key.name, sites, KeyKind::Sent);
         env::keep(&desk, store, &key, &one.key.value)?;
         kept.count += 1;

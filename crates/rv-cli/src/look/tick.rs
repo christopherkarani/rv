@@ -25,7 +25,8 @@ use super::{blue, green, grey, pad, paint, say};
 const FLAT: usize = 12;
 /// Rows that show at once.
 const SHOWN: usize = 8;
-const NAME: usize = 19;
+/// The column of names: as wide as the longest, between these.
+const NAME: (usize, usize) = (19, 30);
 const PLACE: usize = 22;
 
 /// One row.
@@ -95,10 +96,11 @@ pub(crate) fn ticks(
 
 /// The rows once, for a program or an agent: nothing is asked.
 pub(crate) fn print_ticks(ask: &str, rows: &[Tick]) {
+    let wide = name_column(rows);
     say(&question(ask));
     for row in rows {
         let mark = if row.on { "◉" } else { "◯" };
-        say(&format!("  {mark} {}{}", pad(&row.name, NAME), grey(&row.note)));
+        say(&format!("  {mark} {}{}", column(&row.name, wide), grey(&row.note)));
     }
 }
 
@@ -143,6 +145,18 @@ pub(crate) fn yes_or_no(ask: &str, usual: bool, how: Answer) -> Option<bool> {
 /// `? Which servers…  Linear, Notion and 3 more`
 fn answered(ask: &str, answer: &str) {
     say(&format!("{}  {}", question(ask), grey(answer)));
+}
+
+/// How wide the names stand: the longest and two spaces, and a name too
+/// long for the most is cut with one space left after it.
+fn name_column(rows: &[Tick]) -> usize {
+    let longest = rows.iter().map(|row| measure_text_width(&row.name)).max().unwrap_or(0);
+    (longest + 2).clamp(NAME.0, NAME.1)
+}
+
+/// A name in its column, with a space after it however long it is.
+fn column(name: &str, wide: usize) -> String {
+    format!("{} ", pad(name, wide.saturating_sub(1)))
 }
 
 /// The picked names, as many as fit beside the question.
@@ -318,6 +332,7 @@ impl<'a> Open<'a> {
             self.top = self.at + 1 - at_once;
         }
         let is_big = !self.places.is_empty();
+        let wide = name_column(self.rows);
         let mut head = question(self.ask);
         if !self.find.is_empty() {
             head = format!("{head}  {}", blue(&self.find));
@@ -347,13 +362,14 @@ impl<'a> Open<'a> {
             let is_here = at == self.at;
             let cursor = if is_here { blue("❯") } else { " ".to_owned() };
             let named = |name: &str, wide: usize| {
-                if is_here { blue(&pad(name, wide)) } else { pad(name, wide) }
+                let name = column(name, wide);
+                if is_here { blue(&name) } else { name }
             };
             lines.push(match item {
                 Item::Row(at) => {
                     let Some(row) = self.rows.get(*at) else { continue };
                     let mark = if row.on { green("◉") } else { grey("◯") };
-                    format!("{cursor}{mark} {}{}", named(&row.name, NAME), grey(&row.note))
+                    format!("{cursor}{mark} {}{}", named(&row.name, wide), grey(&row.note))
                 }
                 Item::Place(at) => {
                     let Some(place) = self.places.get(*at) else { continue };
@@ -502,6 +518,21 @@ mod tests {
             let last = console::strip_ansi_codes(&lines[height - 3]).to_string();
             assert!(last.starts_with("❯◯ server39"), "{lines:?}");
         }
+    }
+
+    #[test]
+    fn a_long_name_gets_its_room_and_a_space() {
+        let mut all = rows(2);
+        all[0].name = "SUPABASE_ACCESS_TOKEN".to_owned();
+        all[0].note = "Supabase".to_owned();
+        assert!(
+            console::strip_ansi_codes(&column(&all[0].name, name_column(&all)))
+                .ends_with("TOKEN  ")
+        );
+        all[0].name = "A_NAME_THAT_IS_FAR_TOO_LONG_TO_SHOW".to_owned();
+        let shown = column(&all[0].name, name_column(&all));
+        assert!(shown.ends_with("… "), "{shown}");
+        assert_eq!(measure_text_width(&shown), NAME.1);
     }
 
     #[test]
