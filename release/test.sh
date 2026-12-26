@@ -58,7 +58,7 @@ refused "SHA256SUMS.sig did not come from"
 for _ in first again; do
   said=$(install "$PWD/out/assets")
   is "◆ rv install  $version · " "$said"
-  is "✓ rv        $version · signed by rv's release key" "$said"
+  is "✓ rv              $version · signed by rv's release key" "$said"
   is 'asked: setup --installed' "$said"
   is "rv2 $version" "$("$work/home/.local/bin/rv2" --version)"
   [ "$(ls -A "$work/home/.rv2")" = $'bin\nlib' ]

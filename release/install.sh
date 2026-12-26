@@ -27,7 +27,7 @@ fi
 # The same rows as rv's own: a mark, a word, and what there is to say.
 say() {
   case "$1" in ✓) tone=$green ;; ✕) tone=$red ;; *) tone=$amber ;; esac
-  printf '%s%s%s%s %s%-9s%s %s%s%s\n' "$margin" "$tone" "$1" "$plain" "$bold" "$2" "$plain" "$grey" "$3" "$plain"
+  printf '%s%s%s%s %s%-15s%s %s%s%s\n' "$margin" "$tone" "$1" "$plain" "$bold" "$2" "$plain" "$grey" "$3" "$plain"
 }
 fail() {
   still
@@ -149,6 +149,7 @@ main() {
   else
     say ◐ Command "another program called rv2 is in ~/.local/bin · it stays; rv is ~/.rv2/bin/rv"
   fi
+  echo
   "$root/bin/rv" setup --installed
 }
 
