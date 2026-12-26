@@ -29,7 +29,7 @@ use serde_json::json;
 
 use super::{clipboard, log, mcp};
 use crate::args::Keys;
-use crate::look::{self, Key as Press, List, Question, Row, Stage, blue, bold, grey, typed};
+use crate::look::{self, Key as Press, List, Question, Row, Stage, bold, grey, typed};
 use crate::{person, typo};
 
 use paste::notes;
@@ -353,7 +353,7 @@ fn one(words: &[String], desk: &Desk<'_>) -> Result<ExitCode> {
         Found::One(kept) => list::show(desk, Some(*kept)),
         Found::Near(_, right, command) if look::is_for_a_person() && person::is_here() => {
             look::wrong(NO_SUCH_KEY);
-            let ask = format!("Open {}?", blue(&typed(&command)));
+            let ask = look::whether("Open", &typed(&command));
             if desk.person.answers(&Question::yes(&ask)) == 0 {
                 look::blank();
                 return list::show(desk, Some(*right));

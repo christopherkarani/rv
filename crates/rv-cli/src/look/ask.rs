@@ -1,4 +1,4 @@
-//! A question on one line: `? Let it in?  yes  No`.
+//! A question on one line: `? Let it in?  (y/N)`.
 
 use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,13 +33,20 @@ impl<'a> Question<'a> {
         Self { ask, answers: &["yes", "No"], usual: 1, note: "" }
     }
 
-    /// `yes  No`
+    /// `(y/N)`, or `Yes  paste again  no` when there is more to choose.
     fn choice(&self, at: usize) -> String {
+        if self.is_yes_or_no() {
+            return grey(if at == 0 { "(Y/n)" } else { "(y/N)" });
+        }
         let answers = self.answers.iter().enumerate();
         let answers = answers
             .map(|(number, one)| if number == at { bold(&under(one)) } else { grey(one) })
             .collect::<Vec<_>>();
         answers.join("  ")
+    }
+
+    fn is_yes_or_no(&self) -> bool {
+        matches!(self.answers, [yes, no] if yes.eq_ignore_ascii_case("yes") && no.eq_ignore_ascii_case("no"))
     }
 
     /// Asks. The answer's place in the list; the last one without a terminal.
@@ -50,7 +57,7 @@ impl<'a> Question<'a> {
         keys.forget_typed();
         keys.mark_pastes();
         let mut at = self.usual;
-        let mut ask = format!("{} {}  ", blue("?"), self.ask);
+        let mut ask = format!("{}  ", question(self.ask));
         let room = width().saturating_sub(MARGIN.len());
         if measure_text_width(&ask) + measure_text_width(&self.choice(at)) >= room {
             // The answers get a line of their own, so that they can be seen.
@@ -84,10 +91,22 @@ impl<'a> Question<'a> {
             }
             show(&format!("{ask}{}", self.choice(at)));
         };
-        show(&format!("{ask}{}", bold(self.answers.get(answer).unwrap_or(&""))));
+        let word = self.answers.get(answer).unwrap_or(&"").to_lowercase();
+        show(&format!("{ask}{}", grey(&word)));
         write("\r\n\x1b[J");
         answer
     }
+}
+
+/// `? Let it in?`, bold up to where it brings a colour of its own.
+pub(super) fn question(ask: &str) -> String {
+    let (plain, own) = ask.split_at(ask.find('\x1b').unwrap_or(ask.len()));
+    format!("{} {}{own}", grey("?"), bold(plain))
+}
+
+/// `Run rv doctor?`, with what it is about in blue.
+pub(crate) fn whether(verb: &str, thing: &str) -> String {
+    format!("{} {}{}", bold(verb), blue(thing), bold("?"))
 }
 
 /// The picked answer is underlined, so that bold is not all there is to see.
@@ -122,7 +141,7 @@ pub(crate) fn text(ask: &str, hint: &str) -> Option<String> {
     let mut typed = String::new();
     let line = |typed: &str| {
         let end = if typed.is_empty() { grey(hint) } else { bold(&super::plain(typed)) };
-        format!("{} {ask}  {end}", blue("?"))
+        format!("{}  {end}", question(ask))
     };
     show(&line(""));
     let is_done = loop {
@@ -182,7 +201,7 @@ pub(crate) fn paste(
     keys.take_pastes();
     let line = |text: &str| {
         let end = if text.trim().is_empty() { grey(hint) } else { grey(&shows(text)) };
-        format!("{} {ask}  {end}", blue("?"))
+        format!("{}  {end}", question(ask))
     };
     let mut text = String::new();
     let mut ahead = None;
@@ -253,7 +272,7 @@ pub(crate) fn meanwhile<T>(on_key: impl Fn(Key) + Sync, work: impl FnOnce() -> T
 
 /// `? Paste the key  it stays hidden  `, for what is typed behind it.
 pub(crate) fn asking(ask: &str) -> String {
-    finish(&format!("{} {ask}", blue("?")), surface(&std::io::stdout()), 200) + "  "
+    finish(&question(ask), surface(&std::io::stdout()), 200) + "  "
 }
 
 /// Writes this over the line that was just answered.
