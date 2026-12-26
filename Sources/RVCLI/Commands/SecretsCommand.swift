@@ -341,9 +341,8 @@ enum SecretsRun {
         {
             return .failure(CommandFailure("organization policy: \(reason)"))
         }
-        let storeFailure = CommandFailure(
-            "could not store \(DisplayedText.field(name)) \(SecretKeychainWriter.storeFailureSuffix)"
-                + SecretKeychainWriter.platformAdvice(DisplayedText.field(name)))
+        let storeFailure = "could not store \(DisplayedText.field(name)) \(SecretKeychainWriter.storeFailureSuffix)"
+        let elsewhere = SecretKeychainWriter.platformAdvice(DisplayedText.field(name))
         if current.secret(named: name) == nil {
             // A new definition is written (and recorded) before its value: a
             // definition the audit log refuses leaves the keychain untouched.
@@ -355,9 +354,9 @@ enum SecretsRun {
             }
             guard environment.keychain.store(SecretKeychain.service, name, value) else {
                 return .failure(CommandFailure(
-                    "\(storeFailure.message); its definition was saved to secrets.json, but the value you gave was not stored: "
+                    "\(storeFailure); its definition was saved to secrets.json, but the value you gave was not stored: "
                         + "once \(SecretKeychain.storeName) is available, run this command again or "
-                        + "`\(CommandVocabulary.Alias.secretsAdd.invocation) \(DisplayedText.field(name))` to store it"))
+                        + "`\(CommandVocabulary.Alias.secretsAdd.invocation) \(DisplayedText.field(name))` to store it\(elsewhere)"))
             }
         } else {
             // An existing secret takes its new value first: a store that
@@ -366,7 +365,7 @@ enum SecretsRun {
             // new value under the old (never later) expiry.
             let item = SecretKeychainItem(service: SecretKeychain.service, account: name)
             if case .failure(let failure) = KeySwap.store(
-                value, for: name, item: item, environment: environment, by: authority, notStored: storeFailure)
+                value, for: name, item: item, environment: environment, by: authority, notStored: CommandFailure(storeFailure + elsewhere))
             {
                 return .failure(failure)
             }

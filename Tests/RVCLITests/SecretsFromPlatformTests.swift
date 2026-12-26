@@ -35,7 +35,7 @@ struct SecretsFromPlatformTests {
         let outcome = await add("OPENAI_API_KEY", environment: environment(fixture), checker: checker)
         #expect(outcome == KeepRun.Outcome(text: """
             ✓ OPENAI_API_KEY stays with your platform · checked live (200)
-              sends to api.openai.com · any method and path
+              sends to api.openai.com · GET,POST /v1/**
             > Use it: rv run --secret OPENAI_API_KEY -- <command>
 
             """, code: 0))

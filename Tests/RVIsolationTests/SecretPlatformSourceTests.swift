@@ -56,7 +56,7 @@ struct SecretPlatformSourceTests {
             == "A.source.platform.variable must be an environment variable name")
         #expect(reason(#"{"platform":{"variable":7}}"#, delivery: gateway)
             == "A.source.platform.variable must be an environment variable name")
-        #expect(reason(#"{"platform":{"value":"x"}}"#, delivery: gateway) == "unknown key \"value\" in A.source.platform")
+        #expect(reason(#"{"platform":{"value":"x"}}"#, delivery: gateway) == "unknown key value in A.source.platform")
     }
 
     // MARK: release
