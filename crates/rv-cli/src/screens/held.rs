@@ -205,7 +205,8 @@ fn let_in(one: &Waiting, paths: &Paths) -> Result<bool> {
         host: Some(one.host),
         session: None,
         cwd: Some(one.project.clone()),
-        event: Event::BroughtHome { files: 1, kept: Some(id.clone()) },
+        in_box: None,
+        event: Event::BroughtHome { files: 1, kept: Some(id.clone()), changed: Vec::new() },
     };
     let _ = Log::at(paths.log()).add(&entry);
     let back = format!("{} takes it back", typed(&format!("rv undo {}", short_id(&id))));

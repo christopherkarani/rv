@@ -27,6 +27,7 @@ use rv_mcp::{ForBox, Inside, Servers, Sorted};
 
 use super::super::run::{Calls, few};
 use super::browser::{self, Gets, browser_line};
+use super::inside::NAME_INSIDE;
 use super::watch::Watcher;
 use super::{COMPUTER, THIS_COMPUTER, project_name};
 use crate::look::{self, Arrived, Mark, Stage, Step as Row, line, short};
@@ -134,6 +135,8 @@ struct Packed {
     kept: Vec<Loan>,
     /// Those of its `.env` files.
     in_files: Vec<Loan>,
+    /// The names of those that go to a service, each once.
+    lent: Vec<String>,
     browser: Browser,
     /// `2 keys`, `1 MCP server`
     says: Vec<String>,
@@ -334,7 +337,7 @@ impl Start<'_> {
         says.extend(servers.map(|all| look::count(all, "MCP server", "MCP servers")));
         let (browser, wrong) = self.browser();
         let wrong = wrong.iter().map(|wrong| browser_line(wrong)).collect();
-        Ok(Packed { copy, kept, in_files, browser, says, wrong })
+        Ok(Packed { copy, kept, in_files, lent: names, browser, says, wrong })
     }
 
     /// Says which MCP servers the box has. How many, when there are some.
@@ -381,8 +384,12 @@ impl Start<'_> {
 
     /// Starts the box, and gives it back when the agent can draw.
     fn boot(&self, run: Run, engine: Engine, packed: Packed, size: Size) -> Step<(Started, bool)> {
-        let record =
-            Record { host: self.host, started_at: Timestamp::now(), copy: packed.copy.clone() };
+        let record = Record {
+            host: self.host,
+            started_at: Timestamp::now(),
+            copy: packed.copy.clone(),
+            keys: packed.lent.clone(),
+        };
         let step = self.stage.step("Box", "Starting the micro-VM");
         let calls = Arc::default();
         let booted = self.spawn(&run, &engine, &packed, &record, size, &calls);
@@ -467,7 +474,7 @@ impl Start<'_> {
             rooms.insert(rv_mcp::ROOM.to_owned(), room);
             servers = Some(answers);
         }
-        let on_use = self.on_use(calls);
+        let on_use = self.on_use(run, calls);
         let proxy = Proxy::start_for_box(loans, on_use, Outside::default(), rooms)?;
         let names = proxy
             .names()
@@ -483,6 +490,7 @@ impl Start<'_> {
         let mut environment = session_environment(&packed.kept, &proxy.url(), &trusted);
         environment = engine::trust_inside(environment, &trusted);
         environment.extend(self.environment());
+        environment.push((NAME_INSIDE.to_owned(), run.id.clone().into()));
         environment.extend(browser::environment());
 
         // The project may tell the agent to leave rv out. Inside a box rv can
@@ -629,9 +637,9 @@ impl Start<'_> {
     }
 
     /// Writes down where the keys went: each place and answer once.
-    fn on_use(&self, calls: &Arc<Mutex<Calls>>) -> OnUse {
+    fn on_use(&self, run: &Run, calls: &Arc<Mutex<Calls>>) -> OnUse {
         let log = Log::at(self.paths.log());
-        let (host, project) = (self.host, self.project.to_owned());
+        let (host, project, run) = (self.host, self.project.to_owned(), run.id.clone());
         let (told, calls) = (Mutex::new(HashSet::new()), Arc::clone(calls));
         Arc::new(move |one: Use| {
             calls.lock().unwrap_or_else(PoisonError::into_inner).saw(&one);
@@ -649,8 +657,15 @@ impl Start<'_> {
                 let event = Event::KeyUsed { key, to, request, status: one.status };
                 let cwd = Some(project.clone());
                 // A full disk must not stop work.
-                let entry =
-                    Entry { id: new_id(at), at, host: Some(host), session: None, cwd, event };
+                let entry = Entry {
+                    id: new_id(at),
+                    at,
+                    host: Some(host),
+                    session: None,
+                    cwd,
+                    in_box: Some(run.clone()),
+                    event,
+                };
                 let _ = log.add(&entry);
             }
         })

@@ -58,7 +58,16 @@ const EVERY_DAY: [Page; 3] = [
     },
 ];
 
-const LOOK_AND_SET_UP: [Page; 10] = [
+const LOOK_AND_SET_UP: [Page; 11] = [
+    Page {
+        word: "term",
+        says: "watch every agent in one window",
+        ways: &[("rv term", "who works now, and what they did this week")],
+        notes: &[
+            "The key ? shows every key in it. u puts something back, after a preview.",
+            "n starts an agent there, and rv term is back when it ends.",
+        ],
+    },
     Page {
         word: "log",
         says: "what agents did",

@@ -219,6 +219,7 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) ->
         host: Some(call.host),
         session: call.session.clone(),
         cwd: call.cwd.clone(),
+        in_box: boxed::name_of_this(paths),
         event: Event::Judged {
             kind: kind.to_owned(),
             what,

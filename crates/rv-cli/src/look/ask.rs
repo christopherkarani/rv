@@ -68,7 +68,8 @@ impl<'a> Question<'a> {
                 Key::Right | Key::Down => at = if at == last { 0 } else { at + 1 },
                 Key::Left | Key::Up => at = at.checked_sub(1).unwrap_or(last),
                 Key::Enter => break at,
-                Key::Leave => break last,
+                Key::Leave | Key::Escape => break last,
+                Key::Tab | Key::Backspace => {}
                 Key::Letter(letter) => {
                     let starts = |answer: &&str| {
                         answer.chars().next().is_some_and(|c| c.eq_ignore_ascii_case(&letter))

@@ -104,6 +104,35 @@ impl Palette {
         })
     }
 
+    /// Lines around and between things: only just there.
+    const fn frame(self) -> Color {
+        match (self.depth, self.is_light) {
+            (Depth::True, false) => Color::Rgb(RgbColor(61, 61, 64)),
+            (Depth::True, true) => Color::Rgb(RgbColor(201, 201, 201)),
+            (Depth::Two56, false) => Color::Ansi256(Ansi256Color(238)),
+            (Depth::Two56, true) => Color::Ansi256(Ansi256Color(251)),
+            (Depth::Sixteen, _) => Color::Ansi(AnsiColor::BrightBlack),
+        }
+    }
+
+    /// A colour on its way to the background. With fewer colours there is
+    /// only on and off.
+    fn dimmed(self, tone: Tone, percent: u8) -> Option<Color> {
+        match self.colour(tone) {
+            Some(Color::Rgb(RgbColor(r, g, b))) => {
+                let back = if self.is_light { 255 } else { 11 };
+                let mix = |part: u8| {
+                    let mixed = u16::from(part) * u16::from(percent)
+                        + back * (100 - u16::from(percent.min(100)));
+                    u8::try_from(mixed / 100).unwrap_or(part)
+                };
+                Some(Color::Rgb(RgbColor(mix(r), mix(g), mix(b))))
+            }
+            _ if percent < 50 => Some(self.frame()),
+            colour => colour,
+        }
+    }
+
     /// Below the row that is picked.
     const fn picked(self) -> Style {
         let back = match (self.depth, self.is_light) {
@@ -126,6 +155,47 @@ impl Palette {
             (Depth::Sixteen, _) => Color::Ansi(AnsiColor::Black),
         }
     }
+}
+
+/// How a piece of a full window is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Shade {
+    Plain,
+    In(Tone),
+    /// Not all of the colour, in percent.
+    Dimmed(Tone, u8),
+    Frame,
+    Pill(Option<Tone>),
+    Found,
+}
+
+/// Looks at the terminal once, before something is drawn in it.
+pub(super) fn ready() {
+    let _ = Palette::now();
+}
+
+/// Text of a full window, on the ground of the picked row or on none.
+pub(super) fn shaded(shade: Shade, on_ground: bool, text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let palette = Palette::now();
+    let style = if on_ground { palette.picked() } else { Style::new() };
+    let style = match shade {
+        Shade::Plain | Shade::In(Tone::Bold) | Shade::Dimmed(Tone::Bold, _) => {
+            if shade == Shade::Plain { style } else { style.bold() }
+        }
+        Shade::In(tone) => style.fg_color(palette.colour(tone)),
+        Shade::Dimmed(tone, percent) => style.fg_color(palette.dimmed(tone, percent)),
+        Shade::Frame => style.fg_color(Some(palette.frame())),
+        Shade::Pill(Some(tone)) => {
+            Style::new().bold().bg_color(palette.colour(tone)).fg_color(Some(palette.on_pill()))
+        }
+        // The text's own colour behind it, whichever that is.
+        Shade::Pill(None) => Style::new().bold().invert(),
+        Shade::Found => style.bold().underline().fg_color(palette.colour(Tone::Amber)),
+    };
+    format!("{style}{text}{style:#}")
 }
 
 /// Text in a colour. Colours do not nest: put the pieces side by side.

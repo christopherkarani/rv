@@ -393,6 +393,32 @@ fn view(copy: &Copy, since: &Since, all: bool, paths: &Paths) -> Vec<String> {
     lines
 }
 
+/// `14 files come back to dist/old`: what putting a copy back does.
+pub(super) fn comes_back(copy: &Copy, home: &Path) -> String {
+    let much = how_much(copy);
+    if is_of_box(copy) {
+        let goes = if much.starts_with("1 ") { "goes" } else { "go" };
+        return format!("{much} {goes} back to before the box");
+    }
+    let come = |files: &str| if files.starts_with("1 ") { "comes" } else { "come" };
+    let new = match copy.new_files() {
+        0 => String::new(),
+        1 => "1 new file goes".to_owned(),
+        new => format!("{} new files go", count(new, "", "")),
+    };
+    let comes = match &*parts(copy, home) {
+        [] if !new.is_empty() => return new,
+        [] => "Git goes back to where it was".to_owned(),
+        [Part { name, files: Some(files) }] => format!("{files} {} back to {name}", come(files)),
+        [Part { name, files: None }] => format!("{name} comes back"),
+        many => {
+            let all = few(many.iter().map(Part::whole).collect());
+            format!("{} come back", look::and(&all))
+        }
+    };
+    if new.is_empty() { comes } else { format!("{comes}, and {new}") }
+}
+
 /// `a.txt was changed after Claude's command. That goes too, and rv keeps it.`
 /// Who did it, nobody can tell from the file.
 fn newer(copy: &Copy, changed: &[Changed], home: &Path) -> Option<String> {
@@ -400,6 +426,15 @@ fn newer(copy: &Copy, changed: &[Changed], home: &Path) -> Option<String> {
 }
 
 fn was_changed(copy: &Copy, changed: &[Changed], home: &Path) -> Option<String> {
+    changed_after(copy, changed, home).map(|(says, what)| format!("{says} {what}."))
+}
+
+/// `a.txt was changed after` and `Claude's command`.
+pub(super) fn changed_after(
+    copy: &Copy,
+    changed: &[Changed],
+    home: &Path,
+) -> Option<(String, String)> {
     if changed.is_empty() {
         return None;
     }
@@ -410,7 +445,7 @@ fn was_changed(copy: &Copy, changed: &[Changed], home: &Path) -> Option<String> 
         None if is_of_box(copy) => "the box ended".to_owned(),
         None => format!("{}'s command", agent(copy.host)),
     };
-    Some(format!("{} {were} changed after {what}.", look::and(&names)))
+    Some((format!("{} {were} changed after", look::and(&names)), what))
 }
 
 fn warning(text: String) -> String {
@@ -418,7 +453,7 @@ fn warning(text: String) -> String {
 }
 
 /// `src/legacy again, 12 files`: what is there now and would not be.
-fn takes(copy: &Copy, home: &Path) -> Option<String> {
+pub(super) fn takes(copy: &Copy, home: &Path) -> Option<String> {
     let names = few(new_names(copy, home));
     if names.is_empty() {
         return None;
@@ -453,7 +488,7 @@ fn name_of(path: &Path, copy: &Copy, home: &Path) -> String {
 }
 
 /// Whether it holds what a box brought home.
-fn is_of_box(copy: &Copy) -> bool {
+pub(super) fn is_of_box(copy: &Copy) -> bool {
     copy.command == boxed::command(copy.host)
 }
 
@@ -663,7 +698,12 @@ fn put_back(keeper: &Keeper, copy: &Copy, paths: &Paths) -> Result<ExitCode> {
 
 /// `dist and the branch feature are back`, and how many files that is when
 /// there is one folder. `None` when nothing changed.
-fn back(done: &PutBack, copy: &Copy, whole: bool, home: &Path) -> Option<(String, Option<String>)> {
+pub(super) fn back(
+    done: &PutBack,
+    copy: &Copy,
+    whole: bool,
+    home: &Path,
+) -> Option<(String, Option<String>)> {
     if !done.did_something() {
         return None;
     }

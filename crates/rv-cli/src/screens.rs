@@ -13,6 +13,7 @@ mod off;
 mod protect;
 mod run;
 mod setup;
+mod term;
 mod test;
 mod undo;
 
@@ -46,6 +47,7 @@ pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
         Some(Command::Log { n, all, stopped, json }) => {
             log::show(log::Wanted { most: n, stopped, all, json }, paths)
         }
+        Some(Command::Term) => term::show(paths),
         Some(Command::Held { json }) => held::show(json, paths),
         Some(Command::Test { command, json }) => Ok(test::show(&command, json, Some(paths))),
         Some(Command::Run { program }) => run::show(&program, paths),

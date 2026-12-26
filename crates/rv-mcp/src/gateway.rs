@@ -405,6 +405,7 @@ impl Gateway {
             host: self.0.app.host(),
             session: None,
             cwd: self.0.cwd.clone(),
+            in_box: None,
             event,
         };
         let _ = self.0.log.add(&entry);

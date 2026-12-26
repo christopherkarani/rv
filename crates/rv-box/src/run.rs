@@ -41,6 +41,9 @@ pub struct Record {
     pub started_at: Timestamp,
     /// The two copies.
     pub copy: ProjectCopy,
+    /// The names of the keys it was lent.
+    #[serde(default)]
+    pub keys: Vec<String>,
 }
 
 /// A box that somebody else looks after now.
@@ -63,6 +66,14 @@ pub struct Others {
     pub count: usize,
     /// Those of them that run: a box that just starts is not among them.
     pub at_work: Vec<AtWork>,
+}
+
+impl AtWork {
+    /// The box's id, as the log names it.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        self.folder.file_name().and_then(std::ffi::OsStr::to_str).unwrap_or_default()
+    }
 }
 
 impl Run {
@@ -303,13 +314,19 @@ fn all(paths: &Paths) -> PathBuf {
     paths.boxes().join("copies")
 }
 
+/// Where the home of an agent's boxes is, whether or not it is there.
+#[must_use]
+pub fn home_of(paths: &Paths, host: Host) -> PathBuf {
+    paths.boxes().join("home").join(host.word())
+}
+
 /// The agent's home on this computer: one for every box it gets.
 ///
 /// # Errors
 ///
 /// When it cannot be made.
 pub fn home(paths: &Paths, host: Host) -> Result<PathBuf> {
-    let home = paths.boxes().join("home").join(host.word());
+    let home = home_of(paths, host);
     if !home.exists() {
         // Made whole before any box can put a link in it.
         let new = home.with_file_name(format!(".{}-{}", host.word(), std::process::id()));
@@ -417,7 +434,7 @@ mod tests {
     fn record(run: &Run, project: &Path) -> Record {
         std::fs::create_dir_all(project).unwrap();
         let (copy, _) = ProjectCopy::make(project, run.folder()).unwrap();
-        Record { host: Host::Claude, started_at: Timestamp::now(), copy }
+        Record { host: Host::Claude, started_at: Timestamp::now(), copy, keys: Vec::new() }
     }
 
     #[test]

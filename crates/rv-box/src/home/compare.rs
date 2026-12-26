@@ -61,6 +61,19 @@ pub(super) struct NewFolder {
 }
 
 pub(super) fn compare(copy: &ProjectCopy) -> Result<Compared> {
+    is_ours(copy)?;
+    tree::open_up(&copy.work);
+    compared(copy)
+}
+
+/// The same while the box runs: nothing in it is touched, so a folder that it
+/// shut cannot be read.
+pub(super) fn so_far(copy: &ProjectCopy) -> Result<Compared> {
+    is_ours(copy)?;
+    compared(copy)
+}
+
+fn is_ours(copy: &ProjectCopy) -> Result<()> {
     let is_the_same = tree::look(&copy.work)
         .map_err(Error::file("Reading", &copy.work))?
         .is_some_and(|seen| seen.what == What::Folder && seen.inode == copy.work_is);
@@ -70,7 +83,10 @@ pub(super) fn compare(copy: &ProjectCopy) -> Result<Compared> {
             why: "it is not the folder that rv made for the box".to_owned(),
         });
     }
-    tree::open_up(&copy.work);
+    Ok(())
+}
+
+fn compared(copy: &ProjectCopy) -> Result<Compared> {
     let before = walk(&copy.before, None)?;
     let work = walk(&copy.work, Some(&before))?;
     let now = walk(&copy.project, Some(&before))?;

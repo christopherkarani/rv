@@ -177,8 +177,15 @@ fn log_keys(app: App, cwd: Option<PathBuf>, paths: &Paths) -> OnUse {
                 status: one.status,
             };
             let id = rv_log::new_id(at);
-            let entry = Entry { id, at, host: app.host(), session: None, cwd: cwd.clone(), event };
-            let _ = log.add(&entry);
+            let _ = log.add(&Entry {
+                id,
+                at,
+                host: app.host(),
+                session: None,
+                cwd: cwd.clone(),
+                in_box: None,
+                event,
+            });
         }
     })
 }

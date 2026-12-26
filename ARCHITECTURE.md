@@ -23,10 +23,11 @@ Everything else follows from this list.
 5. **Log.** Every decision is written down on this computer. `rv log`,
    `rv why` and `rv test` read it and explain it.
 
-Not in the core: rv term, the menu bar, the AI judges, the
+Not in the core: the menu bar, the AI judges, the
 enterprise console, Touch ID, policy documents and approvals. Section 11 says
 what that loses. MCP servers behind rv came later, and are in
-[section 18](#18-one-set-of-mcp-servers).
+[section 18](#18-one-set-of-mcp-servers), and `rv term`, which only shows what
+the other parts write down, is in [section 9](#9-files-on-disk).
 
 ## 2. The shape
 
@@ -531,6 +532,16 @@ One folder, readable only by you.
 
 The log is JSON lines, one file a month. Several agents can write at once,
 because one short append is whole on every system we support. `grep` reads it.
+A line from a box, or about one, names the box: all boxes of an agent share one
+home, and the rv in there knows its box by the variable `RV_BOX`.
+
+`rv term` shows these files in one window while agents work. There is no
+daemon for it: a thread looks at them four times a second. It also reads the
+log that rv writes inside a box, which lies in that agent's home and which the
+agent can change. So it is read without following a link, never more than 1 MB
+at a time, and only for a box that rv's own files know. Its words are shown and
+nothing else: no id in it leads to a folder or a copy, and why something was
+stopped is worked out again out here.
 
 ## 10. Beside the Swift rv
 
@@ -559,7 +570,7 @@ anywhere.
 | Touch ID and the key-holding daemons | Proof that a person is there. Weakening rv now needs a terminal with no agent above it, which is weaker |
 | The commit check | A secret in a commit is no longer caught. It is a separate product; a small Rust hook could bring it back |
 | Policy documents, organisations, audit export | The enterprise story. It needs its own design later |
-| rv term, menu bar, dashboard | Screens. The log format is open, so they can read it |
+| Menu bar, dashboard | Screens. The log format is open, so they can read it |
 | Following links and scripts deeply | The Swift rv opens some scripts and package manifests. This one does not. A script the agent wrote and then runs is not looked into |
 
 ## 12. What it protects against, honestly
