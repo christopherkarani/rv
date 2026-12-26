@@ -13,7 +13,7 @@ async function why({ model, integration }) {
     await wait(500);
   }
   if (provider === "claude-agent") {
-    return "runs through Claude Code, which this box doesn't have. Type /models to pick another.";
+    return "needs your sign-in to Claude. Start OpenCode again for that, or type /models.";
   }
   await integration.sync();
   const found = integration.list()?.find((one) => one.id === provider);

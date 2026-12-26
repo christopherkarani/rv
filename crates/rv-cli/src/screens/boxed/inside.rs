@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::fs::{DirBuilder, File};
-use std::io::{Read as _, Write as _};
+use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::net::{Shutdown, TcpStream};
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::Path;
@@ -14,7 +14,7 @@ use rv_box::talk::{Note, Stopped, Talk};
 use rv_box::terminal::Interrupt;
 use rv_box::{Agent, Helpers, Installer, agent};
 use rv_core::{App, Error, Host, Paths, Result};
-use rv_hooks::wiring::{install_in_box, look_in_box, servers};
+use rv_hooks::wiring::{InBox, install_in_box, look_in_box, servers};
 use rv_log::{Entry, Event, Log};
 
 use super::super::log::was_stopped;
@@ -25,9 +25,13 @@ use crate::look::{self, Tone};
 const PATIENCE: Duration = Duration::from_secs(30);
 /// How long an agent's helpers may take: two small files.
 const TO_GET: Duration = Duration::from_secs(20);
+/// How long OpenCode may take to find Claude and its sign-in.
+const TO_FIND: Duration = Duration::from_secs(30);
 
 /// The file in rv's folder that says that this home is a box's.
 const IN_A_BOX: &str = "in-a-box";
+/// The one that says that OpenCode here knows of Claude's sign-in.
+const KNOWS_CLAUDE: &str = "opencode-knows-claude";
 
 /// Whether this rv is one inside a box.
 pub(crate) fn is_inside(paths: &Paths) -> bool {
@@ -50,14 +54,17 @@ pub(crate) fn start(mut words: impl Iterator<Item = OsString>) -> ExitCode {
     let talk = Talk::at(talk);
     let words: Vec<OsString> = words.skip(1).collect();
     let started = Timestamp::now();
-    let ended = prepare(host, &agent, &talk).and_then(|(paths, word)| {
-        if let Some(word) = word {
+    let ended = prepare(host, &agent, &talk, &words).and_then(|(paths, seen)| {
+        if let Some(word) = seen.word {
             look::say(&look::bar_line(Tone::Amber, &word));
+        }
+        // The agent has a Ctrl-C of its own, and so has a sign-in.
+        let _interrupt = Interrupt::listen();
+        if let Some((through, model)) = seen.through {
+            sign_in(through, &model, &agent, &paths);
         }
         let mut program = Command::new(program(&paths, &agent));
         program.args(&words);
-        // The agent has a Ctrl-C of its own.
-        let _interrupt = Interrupt::listen();
         let status = program.status().map_err(Error::file("Starting", Path::new(agent.program)))?;
         let _ = talk.say(&Note::Ended { stops: stops(&paths, started) });
         Ok(status)
@@ -131,31 +138,51 @@ fn program(paths: &Paths, agent: &Agent) -> std::path::PathBuf {
     paths.home().join(".local/bin").join(agent.program)
 }
 
-/// Gives back what the person should know before the agent starts.
-fn prepare(host: Host, agent: &Agent, talk: &Talk) -> Result<(Paths, Option<String>)> {
+/// Gives back what there is to know before the agent starts.
+fn prepare(host: Host, agent: &Agent, talk: &Talk, words: &[OsString]) -> Result<(Paths, InBox)> {
     talk.say(&Note::Booted)?;
     let paths = Paths::installed()?;
     if !program(&paths, agent).exists() {
-        talk.say(&Note::Installing)?;
+        talk.say(&Note::Installing(host))?;
         install(agent, &paths)?;
     }
     if let Some(helpers) = agent.helpers.filter(|all| !have_come(all, &paths)) {
-        talk.say(&Note::Installing)?;
+        talk.say(&Note::Installing(host))?;
         get_helpers(&helpers, agent, &paths);
     }
     take_config(talk.config().as_deref(), &paths)?;
     let here = std::env::current_dir().unwrap_or_default();
-    for project in [Path::new("/work"), &here] {
-        install_in_box(host, &paths, &project.to_string_lossy())?;
+    let guard = |host| {
+        let mut projects = [Path::new("/work"), &here].into_iter();
+        projects.try_for_each(|at| install_in_box(host, &paths, &at.to_string_lossy()))
+    };
+    guard(host)?;
+    let mut seen = look_in_box(host, &paths, talk.look().as_deref())?;
+    seen.through = seen.through.filter(|_| agent.starts_session(words));
+    if let Some((through, model)) = &seen.through
+        && let Some(with) = rv_box::agent(*through)
+    {
+        let has_come = program(&paths, &with).exists() || {
+            talk.say(&Note::Installing(*through))?;
+            install(&with, &paths).is_ok()
+        };
+        if has_come {
+            // An agent may start it too.
+            guard(*through)?;
+        } else {
+            // Another model does until the next start.
+            let name = look::agent(*through);
+            seen.word = Some(format!("{name} could not be installed, and {model} needs it."));
+            seen.through = None;
+        }
     }
-    let word = look_in_box(host, &paths, talk.look().as_deref())?;
     if let Some(app) = App::of(host) {
         let mark = paths.root().join(IN_A_BOX);
         std::fs::write(&mark, "").map_err(Error::file("Writing", &mark))?;
         // Even with none outside: one may be added while the box runs.
         servers::install(app, &paths, &[])?;
     }
-    let signed_in = paths.home().join(agent.sign_in).exists();
+    let signed_in = is_signed_in(agent, &paths);
     talk.say(&Note::Ready { signed_in })?;
     let start = Instant::now();
     while !talk.may_go() {
@@ -164,7 +191,67 @@ fn prepare(host: Host, agent: &Agent, talk: &Talk) -> Result<(Paths, Option<Stri
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    Ok((paths, word))
+    Ok((paths, seen))
+}
+
+fn is_signed_in(agent: &Agent, paths: &Paths) -> bool {
+    agent.sign_in.is_some_and(|file| paths.home().join(file).exists())
+}
+
+/// Lets the person sign in to the agent that their model runs through, and
+/// tells OpenCode of it. Without that, OpenCode starts with another model
+/// and says so.
+fn sign_in(through: Host, model: &str, opencode: &Agent, paths: &Paths) {
+    let Some(with) = agent(through) else { return };
+    let claude = || {
+        let mut claude = Command::new(program(paths, &with));
+        claude.arg("auth");
+        claude
+    };
+    let mut status = claude();
+    status.arg("status");
+    // It may have a key of the project instead.
+    if !is_signed_in(&with, paths) && !is_done(&mut status, TO_GET) {
+        if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+            return;
+        }
+        let name = look::agent(through);
+        let why = format!("Your model {model} runs through {name}. Sign in to {name} once:");
+        look::say(&look::bar_line(Tone::Amber, &why));
+        look::say(&look::bar_line(Tone::Amber, "every OpenCode box shares it. Ctrl-C skips it."));
+        look::blank();
+        let _ = claude().arg("login").status();
+        look::blank();
+        if !is_signed_in(&with, paths) {
+            return;
+        }
+    }
+    let mark = paths.root().join(KNOWS_CLAUDE);
+    if !mark.exists() {
+        let mut tells = Command::new(program(paths, opencode));
+        tells.args(["auth", "login", "claude-agent", "--method", "claude-login"]);
+        if is_done(&mut tells, TO_FIND) {
+            let _ = std::fs::write(&mark, "");
+        }
+    }
+}
+
+/// Runs a program without a word. Whether it did what it was to do.
+fn is_done(command: &mut Command, most: Duration) -> bool {
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let Ok(mut runs) = command.spawn() else { return false };
+    let start = Instant::now();
+    loop {
+        match runs.try_wait() {
+            Ok(None) if start.elapsed() < most => std::thread::sleep(Duration::from_millis(20)),
+            Ok(Some(status)) => return status.success(),
+            _ => {
+                let _ = runs.kill();
+                let _ = runs.wait();
+                return false;
+            }
+        }
+    }
 }
 
 /// Puts rv's settings where the hook reads them. An agent in another box may
@@ -226,17 +313,7 @@ fn get_helpers(helpers: &Helpers, agent: &Agent, paths: &Paths) {
     let package = paths.home().join(".local/lib/node_modules").join(package);
     let mut node = Command::new("node");
     node.args(["--input-type=module", "--eval", helpers.get]).arg(package);
-    node.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let Ok(mut gets) = node.current_dir(paths.home()).spawn() else { return };
-    let start = Instant::now();
-    while matches!(gets.try_wait(), Ok(None)) {
-        if start.elapsed() > TO_GET {
-            let _ = gets.kill();
-            let _ = gets.wait();
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let _ = is_done(node.current_dir(paths.home()), TO_GET);
 }
 
 #[cfg(test)]

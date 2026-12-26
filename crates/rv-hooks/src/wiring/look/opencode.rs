@@ -20,6 +20,8 @@ const SETTINGS: &str = ".config/opencode";
 const STATE: &str = ".local/state/opencode";
 /// rv's part in OpenCode that speaks of models.
 const PART: &str = "plugins/rv-home";
+/// OpenCode runs these through Claude Code, with the sign-in that is there.
+pub(super) const CLAUDE: &str = "claude-agent/";
 /// How many models OpenCode remembers.
 const MOST: usize = 10;
 /// Agents that every OpenCode has.
@@ -162,7 +164,8 @@ fn add(all: &mut Value, more: Values) {
     }
 }
 
-pub(super) fn inside(home: &Path, seen: &Values, last: &mut Values) -> Result<()> {
+/// Gives back the person's own model when OpenCode starts with it.
+pub(super) fn inside(home: &Path, seen: &Values, last: &mut Values) -> Result<Option<String>> {
     let settings = home.join(SETTINGS);
     put_themes(&settings.join("themes"), seen, last)?;
     let plain = |name: &str| seen.get(name).filter(|value| is_plain(value)).cloned();
@@ -239,7 +242,7 @@ pub(super) fn inside(home: &Path, seen: &Values, last: &mut Values) -> Result<()
     ] {
         speak(&settings.join(PART).join(file), &from_outside, script)?;
     }
-    Ok(())
+    Ok(model)
 }
 
 #[cfg(test)]
