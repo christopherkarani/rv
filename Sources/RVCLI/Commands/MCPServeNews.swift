@@ -52,15 +52,19 @@ struct MCPServeNews: Sendable {
     /// The servers an entry for named ones follows; nil for all of them. It
     /// loses, regains and relaunches those, and never picks up another.
     private let only: Set<String>?
+    /// Servers this entry never picks up.
+    private let leavingOut: @Sendable (MCPServerDefinition) -> Bool
 
     init(
-        current: Current, serving: Set<String>, only: Set<String>? = nil, environment: MCPEnvironment, plan: @escaping Plan,
+        current: Current, serving: Set<String>, only: Set<String>? = nil,
+        leavingOut: @escaping @Sendable (MCPServerDefinition) -> Bool = { _ in false }, environment: MCPEnvironment, plan: @escaping Plan,
         dockerIsUp: @escaping @Sendable () -> Bool = MCPDocker.isUp
     ) {
         self.environment = environment
         self.plan = plan
         self.dockerIsUp = dockerIsUp
         self.only = only
+        self.leavingOut = leavingOut
         let directory = environment.configDirectory
         state = Locked(State(
             current: current, stamp: Self.stamp(directory),
@@ -116,7 +120,7 @@ struct MCPServeNews: Sendable {
             touched = takeConfiguration(&news)
         }
         let (current, switches, known, waiting) = state.withLock { ($0.current, $0.switches, $0.known, $0.waiting) }
-        for server in current.configuration.servers where only?.contains(server.name) != false {
+        for server in current.configuration.servers where only?.contains(server.name) != false && leavingOut(server) == false {
             let name = server.name
             guard current.configuration.isBlocked(name) == false, switches.everyone.contains(name) == false else { continue }
             let isNew = known.contains(name) == false

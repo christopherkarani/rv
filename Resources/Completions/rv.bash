@@ -2,12 +2,15 @@ _rv() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
   local cmd="${COMP_WORDS[1]}"
   if [[ $COMP_CWORD -eq 1 ]]; then
-    COMPREPLY=( $(compgen -W "run opencode claude codex agy pi box workspace status test try term undo review why explain check prompt news week tune packs protect policy rule scan allowlist service hook setup init uninstall upgrade doctor safety proposals blocks log guard watch host hooks agents pause observe auto analytics usage audit secrets keys keep auth login mcp connect managed report operator egress" -- "$cur") )
+    COMPREPLY=( $(compgen -W "run opencode claude codex agy pi box browser workspace status test try term undo review why explain check prompt news week tune packs protect policy rule scan allowlist service hook setup init uninstall upgrade doctor safety proposals blocks log guard watch host hooks agents pause observe auto analytics usage audit secrets keys keep auth login mcp connect managed report operator egress" -- "$cur") )
     return
   fi
   case "$cmd" in
     box)
       COMPREPLY=( $(compgen -W "list setup tidy --linux --mac --profile" -- "$cur") )
+      ;;
+    browser)
+      COMPREPLY=( $(compgen -W "share forget" -- "$cur") )
       ;;
     workspace)
       COMPREPLY=( $(compgen -W "start attach status close" -- "$cur") )

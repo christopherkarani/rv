@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import RVIsolationCore
 import Synchronization
+import enum RVDomain.MCPMacControl
 import enum RVDomain.PathText
 import enum RVDomain.RVOwnGatewayLaunch
 
@@ -32,6 +33,27 @@ package enum BoxMCPBridge {
         /// This launch's own key desk (``BoxKeyDesk/id``): two agents in one
         /// project share the bridge, and each has its own.
         var desk: String?
+        /// Servers that run in the box itself: its own browser, and the
+        /// user's browser servers, which open that one.
+        var inBox: [Entry] = []
+
+        /// Every server for the agent's config: the stand-ins, then those
+        /// in the box.
+        var entries: [Entry] {
+            servers.filter(isServerName).map {
+                Entry(name: $0, command: "python3", arguments: standInArguments($0, self))
+            } + inBox
+        }
+    }
+
+    /// One server as an agent's config names it.
+    package struct Entry: Equatable, Sendable {
+        package var name: String
+        package var command: String
+        package var arguments: [String]
+
+        /// `command` and `args`, any agent's JSON shape.
+        var json: [String: Any] { ["command": command, "args": arguments] }
     }
 
     private static let listeners = Mutex<[String: Endpoint]>([:])
@@ -50,11 +72,12 @@ package enum BoxMCPBridge {
     /// port the project's warm VM relays (``BoxWarmPorts``), tried first.
     /// `keys`: rv's own server for asking for a key (``BoxKeyDesk``); with
     /// it comes ``laterServer``, for servers added while the agent runs.
+    /// `browser`: the box has its own (``BoxBrowser``).
     package static func ensure(
         project: String, hostHome: String, agent: BoxAgentLogin = .claude, preferredPort: Int? = nil,
-        keys: BoxKeyDesk? = nil
+        keys: BoxKeyDesk? = nil, browser: Bool = false
     ) -> Endpoint? {
-        var servers = bridgeable(hostHome: hostHome, agent: agent)
+        var servers = bridgeable(hostHome: hostHome, agent: agent, project: project)
         var desk: String?
         if let keys {
             // A server of the user's own by one of these names is theirs.
@@ -66,7 +89,30 @@ package enum BoxMCPBridge {
                 desks.withLock { $0[keys.id] = keys }
             }
         }
-        return endpoint(project: project, hostHome: hostHome, servers: servers, desk: desk, preferredPort: preferredPort)
+        var made = endpoint(project: project, hostHome: hostHome, servers: servers, desk: desk, preferredPort: preferredPort)
+        if browser { made?.inBox = inBox(project: project, hostHome: hostHome, agent: agent, beside: servers) }
+        return made
+    }
+
+    /// What runs in a box that has a browser: rv's `browser` server, and
+    /// each browser server the agent's own config or mcp.json names,
+    /// opening the box's Chromium instead of one on the Mac.
+    static func inBox(project: String, hostHome: String, agent: BoxAgentLogin, beside servers: [String]) -> [Entry] {
+        let gone = off(hostHome: hostHome).union(switchedOff(hostHome: hostHome))
+        var taken = Set(servers), entries: [Entry] = []
+        for server in started(agent: agent, hostHome: hostHome) + governed(hostHome: hostHome)
+        where taken.contains(server.name) == false && gone.contains(server.name) == false {
+            guard let words = BoxMCPReach.inBoxBrowser(arguments: server.arguments) else { continue }
+            taken.insert(server.name)
+            entries.append(Entry(name: server.name, command: "npx", arguments: words))
+        }
+        // A server of the user's own by that name is theirs.
+        taken.formUnion(configured(agent: agent, hostHome: hostHome).all)
+        if taken.contains(BoxBrowser.serverName) == false {
+            entries.append(Entry(
+                name: BoxBrowser.serverName, command: "python3", arguments: BoxBrowser.clientArguments(agent: agent.rawValue)))
+        }
+        return entries
     }
 
     /// The bridge with rv's own `keys` server alone: the Mac cage starts
@@ -104,24 +150,57 @@ package enum BoxMCPBridge {
     /// run itself, sorted: the Mac-only ones of the agent's own config, and
     /// every one the agent's config does not name (added through another
     /// app, Claude Desktop say, or `rv mcp add`). Chris, 19 Dec 2026: every
-    /// Mac-side server reaches every boxed agent.
+    /// Mac-side server reaches every boxed agent. Except, since 23 Dec, the
+    /// ones that drive the Mac (``heldBack(hostHome:project:)``).
     /// Servers off in boxes this time are left out (``offFileName``), and
     /// so are the ones the person turned off for everyone: turned on again,
     /// one arrives through ``laterServer``.
-    package static func bridgeable(hostHome: String, agent: BoxAgentLogin = .claude) -> [String] {
-        let gateway = readJSON("\(hostHome)/.config/rv/mcp.json")
-        // rv's own gateway listed as a server (an `rv` entry picked up
-        // before 22 Dec 2026) would start itself in every box: never bridged.
-        let governed = Set(((gateway?["servers"] as? [[String: Any]]) ?? []).compactMap { server -> String? in
-            guard let name = server["name"] as? String else { return nil }
-            let command = server["command"] as? String ?? ""
-            let arguments = server["args"] as? [String] ?? []
-            return RVOwnGatewayLaunch.matches(command: command, arguments: arguments) ? nil : name
-        }).subtracting(off(hostHome: hostHome)).subtracting(switchedOff(hostHome: hostHome))
+    package static func bridgeable(hostHome: String, agent: BoxAgentLogin = .claude, project: String? = nil) -> [String] {
         let own = configured(agent: agent, hostHome: hostHome)
         let macOnly = Set(own.macOnly)
         let named = Set(own.all)
-        return governed.filter { isServerName($0) && (macOnly.contains($0) || named.contains($0) == false) }.sorted()
+        let held = heldBack(hostHome: hostHome, project: project)
+        return governed(hostHome: hostHome).map(\.name).filter {
+            isServerName($0) && held.contains($0) == false && (macOnly.contains($0) || named.contains($0) == false)
+        }.sorted()
+    }
+
+    /// The servers that click and type on the Mac, its screen or a browser
+    /// there. A box has a browser of its own, so these stay out until the
+    /// person turns one on for this folder's box (`rv mcp <server> on box`).
+    package static func heldBack(hostHome: String, project: String?) -> [String] {
+        let boxes = readJSON("\(hostHome)/.config/rv/mcp-off.json")?["boxes"] as? [String: [String]]
+        let on = Set(project.flatMap { boxes?[$0] } ?? [])
+        return governed(hostHome: hostHome).filter { server in
+            // One the box runs itself never needs the Mac's browser.
+            if BoxMCPReach.inBoxBrowser(arguments: server.arguments) != nil { return true }
+            return on.contains(server.name) == false
+                && MCPMacControl.drivesMac([server.name, server.command] + server.arguments)
+        }.map(\.name).sorted()
+    }
+
+    /// The held-back servers a person could turn on for this box: not the
+    /// ones that open the box's own browser instead.
+    package static func canTurnOn(hostHome: String, project: String?) -> [String] {
+        let held = Set(heldBack(hostHome: hostHome, project: project))
+        return governed(hostHome: hostHome).filter {
+            held.contains($0.name) && BoxMCPReach.inBoxBrowser(arguments: $0.arguments) == nil
+        }.map(\.name).sorted()
+    }
+
+    /// The servers mcp.json lists that are not off, less rv's own gateway.
+    private static func governed(hostHome: String) -> [Entry] {
+        let gateway = readJSON("\(hostHome)/.config/rv/mcp.json")
+        // rv's own gateway listed as a server (an `rv` entry picked up
+        // before 22 Dec 2026) would start itself in every box: never bridged.
+        let gone = off(hostHome: hostHome).union(switchedOff(hostHome: hostHome))
+        return ((gateway?["servers"] as? [[String: Any]]) ?? []).compactMap { server -> Entry? in
+            guard let name = server["name"] as? String, gone.contains(name) == false else { return nil }
+            let command = server["command"] as? String ?? ""
+            let arguments = server["args"] as? [String] ?? []
+            guard RVOwnGatewayLaunch.matches(command: command, arguments: arguments) == false else { return nil }
+            return Entry(name: name, command: command, arguments: arguments)
+        }
     }
 
     /// rv's own list (in its config folder) of the servers that are off in
@@ -176,6 +255,34 @@ package enum BoxMCPBridge {
         }
     }
 
+    /// The programs `agent`'s own MCP config starts, by server name.
+    private static func started(agent: BoxAgentLogin, hostHome: String) -> [Entry] {
+        func file(_ path: String) -> Data? { FileManager.default.contents(atPath: "\(hostHome)/\(path)") }
+        func claudeShaped(_ path: String) -> [Entry] {
+            let servers = readJSON("\(hostHome)/\(path)")?["mcpServers"] as? [String: Any] ?? [:]
+            return servers.compactMap { name, raw in
+                guard let server = raw as? [String: Any], let command = server["command"] as? String else { return nil }
+                return Entry(name: name, command: command, arguments: server["args"] as? [String] ?? [])
+            }
+        }
+        let entries: [Entry]
+        switch agent {
+        case .claude: entries = claudeShaped(".claude.json")
+        case .agy: entries = claudeShaped(BoxMCPStandIns.agyConfigPath)
+        case .pi: entries = claudeShaped(BoxPiHome.mcpPath)
+        case .opencode:
+            entries = [BoxOpenCodeHome.configPath, BoxOpenCodeHome.configJSONCPath].flatMap { path in
+                BoxOpenCodeHome.started(file(path).flatMap(BoxOpenCodeHome.parseObject))
+            }
+        case .codex:
+            let text = file(CodexConfigFile.path).map { String(decoding: $0, as: UTF8.self) } ?? ""
+            entries = CodexMCPTables.shapes(CodexMCPTables.joiningValues(text)).compactMap { name, shape in
+                shape.command.map { Entry(name: name, command: $0, arguments: shape.arguments) }
+            }
+        }
+        return entries.filter { isServerName($0.name) }.sorted { $0.name < $1.name }
+    }
+
     /// A Claude-shaped config's server names, and its Mac-only ones.
     static func servers(claude: [String: Any]?) -> (all: [String], macOnly: [String]) {
         let servers = (claude?["mcpServers"] as? [String: Any]) ?? [:]
@@ -186,11 +293,6 @@ package enum BoxMCPBridge {
             return name
         }
         return (servers.keys.filter(isServerName).sorted(), macOnly.sorted())
-    }
-
-    /// One stand-in server entry (`command` and `args`), any agent's shape.
-    static func standIn(_ name: String, _ endpoint: Endpoint) -> [String: Any] {
-        ["command": "python3", "args": standInArguments(name, endpoint)]
     }
 
     static func standInArguments(_ name: String, _ endpoint: Endpoint) -> [String] {
@@ -353,7 +455,8 @@ package enum BoxMCPBridge {
     private static func deskName(_ id: String) -> String { "\(BoxKeyDesk.serverName).\(id)" }
 
     /// `rv mcp serve`'s words for one stand-in: its server, or for
-    /// ``laterServer`` every server but the ones with a stand-in already.
+    /// ``laterServer`` every server but the ones with a stand-in already
+    /// (and `rv mcp serve --except` never brings one that drives the Mac).
     static func serveWords(_ server: String, beside names: [String]) -> [String] {
         guard server == laterServer else { return ["--server", server] }
         return names.filter { $0 != laterServer && $0 != BoxKeyDesk.serverName }.flatMap { ["--except", $0] }

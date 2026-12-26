@@ -37,6 +37,7 @@ extension BoxGuestMachine {
             terminal: request.terminal,
             terminalEntries: terminalEntries.isEmpty ? [("TERM", BoxTerminalEnvironment.fallbackTerm)] : terminalEntries
         ))
+        if browser != nil { environment = BoxBrowser.applied(to: environment) }
         // A joining agent's own home (``BoxAgentSeat/homeDirectory``).
         if let home { environment = environment.filter { !$0.hasPrefix("HOME=") } + ["HOME=\(home)"] }
         command.environment = environment

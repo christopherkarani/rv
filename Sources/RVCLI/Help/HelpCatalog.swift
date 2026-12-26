@@ -21,6 +21,7 @@ enum HelpCatalog {
         case .status: status
         case .wait: wait
         case .undo: undo
+        case .browser: browser
         case .review: review
         case .explain: explain
         case .check: check
@@ -1098,7 +1099,6 @@ enum HelpCatalog {
             "rv report --json",
         ]
     )
-
 
     static let login = HelpViewModel(
         title: "",

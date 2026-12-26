@@ -20,7 +20,7 @@ struct CommandLeafGuardTests {
     /// would only move from one test to the next.
     @Test func theOwnersCommandsAreThese() {
         #expect(CommandLeaf.allCases.filter { $0.power == .loosens }.map(\.rawValue).sorted() == [
-            "allow-once mint", "allow-once redeem", "connect link", "egress approve", "keep", "keys find",
+            "allow-once mint", "allow-once redeem", "browser", "connect link", "egress approve", "keep", "keys find",
             "keys remove", "keys rotate", "managed sign", "mcp approve", "mcp custodian install", "mcp custodian uninstall", "mcp trust",
             "packs new", "policy apply", "policy ceiling set", "proposals approve", "proposals reject",
             "rule keep", "rule undo", "secrets edit", "secrets hook uninstall", "secrets oauth-reset",

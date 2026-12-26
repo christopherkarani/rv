@@ -597,6 +597,23 @@
       }
     },
     {
+      "id": "BOX-07",
+      "tier": "T3",
+      "artifact": "https://claude.ai/artifact/XRY74xZsRqgeEgpKReUGsj (Chris chose it with logins, 2026-12-23)",
+      "promise": "every box on a Mac has a browser of its own; rv browser shows it and lets the owner take over; rv browser share signs it in to one site for one project, and the agent can use that site but not read the login; what controls the Mac is off in boxes until turned on for one",
+      "paths": [
+        "Sources/RVIsolation/BoxBrowser*",
+        "Sources/RVCLI/Browser/**",
+        "Sources/RVDomain/MCPMacControl.swift",
+        "Sources/RVBoxHost/BoxBrowser*",
+        "Sources/RVBoxHost/BoxHolderClient+Browser.swift",
+        "Sources/rv-microvm/BoxBrowser*",
+        "Packages/rv-microvm/image/addons/browser/**"
+      ],
+      "proof": null,
+      "unproved_because": "needs the published browser add-on and `rv claude` in the micro-VM on a real Apple silicon Mac; unit proof: BoxBrowserTests and BrowserCommandTests (Fixtures/box-browser/proof.py checks the browser service against a real Chromium)"
+    },
+    {
       "id": "HELP-01",
       "tier": "T1",
       "artifact": "Product cut page CA8E4akcXx268HzkvkvGLq (Chris chose hide and merge, 2026-12-10)",

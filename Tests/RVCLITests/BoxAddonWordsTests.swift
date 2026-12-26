@@ -31,6 +31,12 @@ struct BoxAddonWordsTests {
         #expect(BoxAddonWords.row(swift, progress).right == "unpacking")
     }
 
+    @Test func theBrowsersRowSpeaksOfEveryBox() throws {
+        let browser = try #require(BoxAgentImage.current.addon("browser"))
+        #expect(BoxAddonWords.row(browser, BoxImageProgress()).text == "adding a browser for your boxes")
+        #expect(BoxAddonWords.done(browser, bytes: 160_000_000) == "Chromium · 160 MB")
+    }
+
     @Test func theBoxRowWaitsForSwift() throws {
         #expect(BoxAddonWords.boxWaiting(try Self.swift).text == "waiting for Swift")
     }

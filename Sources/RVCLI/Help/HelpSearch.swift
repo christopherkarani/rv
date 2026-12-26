@@ -17,6 +17,8 @@ enum HelpSearch {
         Job(words: ["codex", "openai", "start", "box"], job: "Start Codex in its own box", command: "rv codex"),
         Job(words: ["antigravity", "agy", "gemini", "start", "box"], job: "Start Antigravity in its own box", command: "rv agy"),
         Job(words: ["undo", "rewind", "back", "revert", "restore", "turn", "delete", "deleted", "lost"], job: "Take back the agent's last turn, or a delete", command: "rv undo"),
+        Job(words: ["browser", "watch", "screen", "website", "page", "ui", "chrome", "take", "over"], job: "Watch the box's browser, or take over", command: "rv browser"),
+        Job(words: ["share", "website", "site", "login", "sign", "browser", "password"], job: "Sign the box's browser in to a site", command: "rv browser share staging.shop.com"),
         Job(words: ["key", "keys", "secret", "token", "api", "add", "keep", "store"], job: "Keep the key on your clipboard", command: "rv keys add"),
         Job(words: ["keys", "list", "secrets", "which", "rejected"], job: "Every key and who used it last", command: "rv keys"),
         Job(words: ["rotate", "swap", "replace", "new", "key"], job: "Swap a key for a new one", command: "rv keys rotate NAME"),

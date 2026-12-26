@@ -314,6 +314,19 @@ rv mcp: host MCP configs hold 2 entries rv does not govern (1 bypass the gateway
 
 It never stops serving because of that.
 
+### In a box
+
+`rv claude` and the others reach the servers in `mcp.json` from inside the
+box, except the ones that control your Mac:
+
+- A server that clicks and types on your screen (such as
+  `open-computer-use`) is off in every box. `rv mcp <server> on box` turns
+  it on for the box of the folder you are in, from its next start;
+  `rv mcp <server> off box` takes it back.
+- Playwright, Chrome DevTools and Puppeteer servers run inside the box and
+  open its own Chromium, never your Mac's browser. `rv browser`
+  shows it.
+
 ## Approvals
 
 A call that needs a person (an unpinned tool, an `ask` from an

@@ -22,6 +22,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case status
     case wait
     case undo
+    case browser
     case review
     case explain
     case check
@@ -228,6 +229,7 @@ extension HelpTopic {
         case .status: [StatusSummary.self]
         case .wait: [Wait.self]
         case .undo: [Undo.self]
+        case .browser: [BrowserCommand.self]
         case .review: [ReviewCommand.self]
         case .explain: [Explain.self]
         case .check: [CheckCommand.self]

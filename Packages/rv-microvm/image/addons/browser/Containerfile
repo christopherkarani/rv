@@ -1,0 +1,85 @@
+# rv's browser add-on: Chromium the box attaches read-only at
+# /opt/rv/browser, so the agent looks at its pages on a screen of its own and
+# leaves the Mac's browser alone. Not part of the agent image: a new Chromium
+# is a small download, and a box starts without one that did not arrive.
+#
+# Every version comes from agent-image.json ("addons") through build.sh.
+# SOURCE is the agent image's own base, so the libraries that come along
+# fit its glibc. Chromium is Debian's own build (chromium-headless-shell,
+# BSD licensed, for arm64 and amd64), not Playwright's download: that one is
+# Google's "Chrome for Testing", which is not ours to publish again. Like
+# the agent image's Debian packages, it is the newest on the day it is
+# built, written to etc/rv-addon; the digest in agent-image.json pins it.
+#
+# The image is FROM scratch: chromium/ (the headless build, no window
+# system), lib/ (what it links to, glibc left out), fonts/, licenses/, and
+# bin/chromium, which starts it with both. lib/ also holds what the
+# Chromium a project's own Playwright or Puppeteer downloads links to: no
+# agent can install packages in a box, so BoxBrowserServing makes them the
+# system's there.
+ARG SOURCE
+FROM ${SOURCE} AS browser
+
+ARG ADDON_VERSION
+
+USER root
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      chromium-headless-shell \
+      fonts-dejavu-core \
+      fonts-liberation \
+      fonts-noto-color-emoji \
+      fonts-wqy-zenhei \
+      libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libcairo2 libcups2 libdbus-1-3 libdrm2 libgbm1 \
+      libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 \
+      libxfixes3 libxkbcommon0 libxrandr2; \
+    rm -rf /var/lib/apt/lists/*
+
+COPY chromium /addon/bin/chromium
+COPY fonts.conf /addon/fonts.conf
+
+# The NSS modules are opened by name at run time, so ldd does not list them.
+# `theirs` is what Playwright's and Puppeteer's Chromium names itself (the
+# packages above, Playwright's own list for Debian 12).
+# Vulkan's debugging layer and its mock driver are for testing Chromium.
+RUN set -eu; \
+    shell=$(dpkg -L chromium-headless-shell | while read -r file; do \
+      if [ -f "$file" ] && [ "$(head -c 4 "$file" | tail -c 3)" = ELF ] && [ -x "$file" ]; then echo "$file"; fi; done \
+      | grep headless | head -n 1); \
+    test -n "$shell"; \
+    mkdir -p /addon/chromium /addon/lib /addon/etc /addon/licenses; \
+    cp -aL "$(dirname "$shell")/." /addon/chromium/; \
+    mv "/addon/chromium/$(basename "$shell")" /addon/chromium/headless-shell; \
+    rm -f /addon/chromium/libVkLayer_* /addon/chromium/libVkICD_mock_* /addon/chromium/*.TOC; \
+    triplet=$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo "$(uname -m)-linux-gnu"); \
+    opened=$(ls /usr/lib/"$triplet"/libsoftokn3.so /usr/lib/"$triplet"/libfreebl3.so /usr/lib/"$triplet"/libfreeblpriv3.so \
+      /usr/lib/"$triplet"/libnssckbi.so /usr/lib/"$triplet"/nss/*.so 2>/dev/null || true); \
+    theirs=$(for name in libasound.so.2 libatk-1.0.so.0 libatk-bridge-2.0.so.0 libatspi.so.0 libcairo.so.2 libcups.so.2 \
+      libdbus-1.so.3 libdrm.so.2 libgbm.so.1 libgio-2.0.so.0 libnspr4.so libnss3.so libnssutil3.so libsmime3.so libpango-1.0.so.0 \
+      libX11.so.6 libxcb.so.1 libXcomposite.so.1 libXdamage.so.1 libXext.so.6 libXfixes.so.3 libxkbcommon.so.0 libXrandr.so.2; do \
+      ls /lib/"$triplet"/"$name"; done); \
+    if ldd /addon/chromium/headless-shell $theirs | grep 'not found'; then exit 1; fi; \
+    ldd /addon/chromium/headless-shell $opened $theirs | awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | sort -u > /tmp/linked; \
+    for library in $(cat /tmp/linked) $opened $theirs; do \
+      case "$(basename "$library")" in \
+        ld-linux*|libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*|libresolv.so.*|libutil.so.*) ;; \
+        *) cp -L "$library" /addon/lib/; \
+          dpkg -S "$(readlink -f "$library")" 2>/dev/null | sed 's/:.*//' >> /tmp/packages || true ;; \
+      esac; \
+    done; \
+    cp -a /usr/share/fonts /addon/fonts; \
+    find /addon/fonts -type l -delete; \
+    for package in chromium-headless-shell fonts-dejavu-core fonts-liberation fonts-noto-color-emoji fonts-wqy-zenhei \
+      $(sort -u /tmp/packages); do \
+      if [ -f "/usr/share/doc/$package/copyright" ]; then cp -L "/usr/share/doc/$package/copyright" "/addon/licenses/$package"; fi; \
+    done; \
+    test -s /addon/licenses/chromium-headless-shell; \
+    chmod -R a+rX /addon; \
+    chmod 0755 /addon/bin/chromium; \
+    printf 'addon=browser\nversion=%s\narch=%s\nchromium=%s\n' "$ADDON_VERSION" "$(dpkg --print-architecture)" \
+      "$(dpkg-query -W -f '${Version}' chromium-headless-shell)" > /addon/etc/rv-addon; \
+    cat /addon/etc/rv-addon
+
+FROM scratch
+COPY --from=browser /addon/ /

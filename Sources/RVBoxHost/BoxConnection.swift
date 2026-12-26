@@ -37,6 +37,8 @@ final class BoxConnection: Sendable {
         var inputClosed = false
         var size: (columns: UInt16, rows: UInt16)?
         var unbound = false
+        /// The box's browser, when this is a person watching it.
+        var browser: BoxBrowserGuest?
     }
 
     private let state = Mutex(State())
@@ -85,6 +87,15 @@ final class BoxConnection: Sendable {
         if let size { await session.resize(columns: size.columns, rows: size.rows) }
     }
 
+    /// Stdin goes to the box's browser from now on, in arrival order.
+    func bind(browser: BoxBrowserGuest) {
+        state.withLock { state in
+            for chunk in state.pendingInput { browser.hear(chunk, from: self) }
+            state.pendingInput = []
+            state.browser = browser
+        }
+    }
+
     /// After a detach: this run's input no longer reaches the session.
     func unbind() {
         state.withLock { state in
@@ -95,7 +106,9 @@ final class BoxConnection: Sendable {
 
     func deliverInput(_ data: Data) {
         state.withLock { state in
-            if let session = state.session {
+            if let browser = state.browser {
+                browser.hear(data, from: self)
+            } else if let session = state.session {
                 session.yieldInput(data)
             } else if !state.unbound {
                 state.pendingInput.append(data)

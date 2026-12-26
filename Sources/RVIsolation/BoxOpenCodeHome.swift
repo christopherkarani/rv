@@ -246,6 +246,19 @@ package enum BoxOpenCodeHome {
         return BoxMCPReach.macOnly(command: program, arguments: Array(command.dropFirst()))
     }
 
+    /// The local servers a config starts, as programs with their words.
+    static func started(_ object: [String: Any]?) -> [BoxMCPBridge.Entry] {
+        guard var object else { return [] }
+        var entries: [BoxMCPBridge.Entry] = []
+        editServers(&object) { name, server in
+            if let command = server["command"] as? [String], let program = command.first {
+                entries.append(BoxMCPBridge.Entry(name: name, command: program, arguments: Array(command.dropFirst())))
+            }
+            return (server, 0)
+        }
+        return entries
+    }
+
     // MARK: MCP servers, either shape
 
     /// Edits every MCP server of a config: V2 `mcp.servers.<name>` (every
@@ -303,7 +316,6 @@ package enum BoxOpenCodeHome {
         over home: BoxHomeStagingPlan, keys: [OpenCodeStandIn], bridge: BoxMCPBridge.Endpoint?, wall: Wall,
         claudeAgent: Bool = false, chatGPT: OpenCodeChatGPT? = nil
     ) -> [BoxHomeFile] {
-        let servers = bridge.map { endpoint in endpoint.servers.filter(BoxMCPBridge.isServerName) } ?? []
         var files: [BoxHomeFile] = []
         if let config = BoxHomeStaging.json(config(user: userConfig(home), keys: keys, chatGPT: chatGPT != nil)) {
             files.append(BoxHomeFile(
@@ -317,7 +329,7 @@ package enum BoxOpenCodeHome {
         if let tui = try? HostAdapterResources.loadOpenCodeTui() {
             files.append(BoxHomeFile(path: pluginTuiPath, contents: Data(tui.utf8)))
         }
-        var context = context(keys: keys, servers: servers, bridge: bridge, wall: wall)
+        var context = context(keys: keys, bridge: bridge, wall: wall)
         if let chatGPT { context["chatgpt"] = chatGPT.context }
         if let context = BoxHomeStaging.json(context) {
             files.append(BoxHomeFile(path: contextPath, contents: context))
@@ -421,17 +433,15 @@ package enum BoxOpenCodeHome {
     /// (names only), MCP stand-ins in OpenCode 2's local-server shape, and
     /// where receipts go (the Linux box only).
     static func context(
-        keys: [OpenCodeStandIn], servers: [String], bridge: BoxMCPBridge.Endpoint?, wall: Wall
+        keys: [OpenCodeStandIn], bridge: BoxMCPBridge.Endpoint?, wall: Wall
     ) -> [String: Any] {
         var context: [String: Any] = [
             "mode": "box", "wall": wall.rawValue, "turnHook": BoxTurnVerb.hookCommand,
             "startHook": BoxTurnVerb.startHookCommand, "keys": keys.map(\.key.secretName),
         ]
         var mcp: [String: Any] = [:]
-        if let bridge {
-            for name in servers {
-                mcp[name] = ["type": "local", "command": ["python3"] + BoxMCPBridge.standInArguments(name, bridge)]
-            }
+        for server in bridge?.entries ?? [] {
+            mcp[server.name] = ["type": "local", "command": [server.command] + server.arguments]
         }
         context["mcp"] = mcp
         if wall == .linux { context["receipts"] = guestReceipts }

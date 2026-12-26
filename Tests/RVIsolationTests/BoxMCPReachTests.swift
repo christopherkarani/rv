@@ -13,7 +13,7 @@ struct BoxMCPReachTests {
         #expect(BoxMCPReach.macOnly(command: "/opt/homebrew/bin/mcp-remote", arguments: ["https://huggingface.co/mcp"]))
         #expect(BoxMCPReach.macOnly(command: "node", arguments: ["--config=/Users/me/x.json"]))
         #expect(BoxMCPReach.macOnly(command: "npx", arguments: ["-y", "@upstash/context7-mcp"]) == false)
-        // No browser in the image: browser servers run on the Mac.
+        // Their entry is for the Mac's browser; the box writes its own.
         #expect(BoxMCPReach.macOnly(command: "npx", arguments: ["@playwright/mcp@latest"]))
         #expect(BoxMCPReach.macOnly(command: "npx", arguments: ["-y", "chrome-devtools-mcp@latest"]))
         #expect(BoxMCPReach.macOnly(command: "npx", arguments: ["-y", "@playwright/mcp-helper"]) == false)

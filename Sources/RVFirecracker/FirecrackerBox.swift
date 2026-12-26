@@ -71,6 +71,8 @@ package final class FirecrackerBox: BoxGuestMachine {
     // MARK: Relays
 
     package var ports: BoxPortForwarder { ways.ports }
+    /// None yet: no browser add-on is published for a Linux host.
+    package var browser: BoxBrowserGuest? { nil }
     package var busyPublishPorts: [Int] { ways.busyPublishPorts }
 
     package func setRelays(openPorts ports: Set<Int>, lanesOpen: Bool) {

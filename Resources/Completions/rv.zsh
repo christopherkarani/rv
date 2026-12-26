@@ -10,6 +10,7 @@ _rv() {
     'agy:Run Antigravity CLI in a box on the Gemini key rv holds'
     'pi:Run Pi in a box on the model keys rv holds'
     'box:Run an agent in a box for this repo'
+    'browser:Watch or sign in the box browser'
     'workspace:Attach to the persistent workspace host'
     'status:Who rv covers and what it stopped today'
     'test:Evaluate a command'
@@ -73,6 +74,11 @@ _rv() {
           local -a bx
           bx=('list:List boxes' 'setup:Set up Mac boxes once' 'tidy:Move old box images to the trash')
           _describe -t commands 'box' bx
+          ;;
+        browser)
+          local -a br
+          br=('share:Sign the box in to one site' 'forget:Sign out and delete the login')
+          _describe -t commands 'browser' br
           ;;
         workspace)
           local -a ws

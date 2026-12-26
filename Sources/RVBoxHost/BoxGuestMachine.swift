@@ -69,6 +69,8 @@ package protocol BoxGuestMachine: AnyObject, Sendable {
     var busyPublishPorts: [Int] { get }
     /// Box ports found at run time, asked about once each.
     var ports: BoxPortForwarder { get }
+    /// The box's own browser; nil without one.
+    var browser: BoxBrowserGuest? { get }
 
     /// Makes the process; it runs once started.
     func command(_ request: BoxGuestCommand) async throws -> any BoxGuestProcess

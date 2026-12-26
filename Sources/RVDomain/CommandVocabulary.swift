@@ -25,6 +25,9 @@ public enum CommandVocabulary {
         case pi
         case workspace
         case box
+        /// `rv browser`: the screen of the box's own browser; `share` and
+        /// `forget` one site's login there.
+        case browser
         case test
         case `try`
         case term

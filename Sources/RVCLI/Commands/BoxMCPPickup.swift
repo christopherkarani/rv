@@ -19,6 +19,8 @@ enum BoxMCPPickup {
     static let declinedFileName = "box-mcp-declined.json"
     /// The servers off in boxes this time: the launch bridges none of them.
     static let offFileName = BoxMCPBridge.offFileName
+    /// The servers that control the Mac, already named under Ready.
+    static let heldSaidFileName = "box-mcp-held-said.json"
     /// The off servers already named under Ready: said once per set.
     static let offSaidFileName = "box-mcp-off-said.json"
 
@@ -81,7 +83,8 @@ enum BoxMCPPickup {
     /// A program the box cannot start (``BoxMCPReach``) or a URL on the Mac's loopback.
     static func onlyTheMacReaches(_ transport: MCPTransport) -> Bool {
         switch transport {
-        case .stdio(let command, let arguments): BoxMCPReach.macOnly(command: command, arguments: arguments)
+        case .stdio(let command, let arguments): 
+            BoxMCPReach.macOnly(command: command, arguments: arguments) && BoxMCPReach.inBoxBrowser(arguments: arguments) == nil
         case .remote(let url): MacOnlyCommand.loopbackURL(url)
         }
     }
@@ -117,6 +120,17 @@ enum BoxMCPPickup {
         return BoxLeftOut(
             name: BoxLeftOut.listed(off.map { DisplayedText.field($0) }), why: "off · turn \(off.count == 1 ? "it" : "them") on",
             command: "rv mcp trust", said: BoxLeftOut.Said(url: url, names: Set(off)))
+    }
+
+    /// The servers that control the Mac, which a box has only once the
+    /// person turns them on for it; nil when it was said for this same set.
+    static func heldNote(_ held: [String], configDirectory: URL) -> BoxLeftOut? {
+        let url = configDirectory.appendingPathComponent(heldSaidFileName, isDirectory: false)
+        guard let first = held.first, readDeclined(url) != Set(held) else { return nil }
+        return BoxLeftOut(
+            name: BoxLeftOut.listed(held.map { DisplayedText.field($0) }),
+            why: "\(held.count == 1 ? "controls" : "control") your Mac, off in boxes · turn \(held.count == 1 ? "it" : "one") on",
+            command: "rv mcp \(DisplayedText.field(first)) on box", said: BoxLeftOut.Said(url: url, names: Set(held)))
     }
 
     /// Runs the pickup at a terminal. Lines go to `say`, servers the box

@@ -363,7 +363,13 @@ enum BoxAgentFrontDoor {
             }
             let mcpSeconds = BoxRun.seconds(since: mcpBegan)
             let bridged = choice.wall == .linux
-                ? agent.map { BoxMCPBridge.bridgeable(hostHome: home.rawValue, agent: $0) } ?? [] : []
+                ? agent.map { BoxMCPBridge.bridgeable(hostHome: home.rawValue, agent: $0, project: project) } ?? [] : []
+            if choice.wall == .linux, let note = BoxMCPPickup.heldNote(
+                BoxMCPBridge.canTurnOn(hostHome: home.rawValue, project: project),
+                configDirectory: MCPEnvironment.live(home: home).configDirectory)
+            {
+                leftOut.append(note)
+            }
             var final = facts(servers: bridged.filter { off.contains($0) == false })
             final.leftOut = leftOut
             summary = final

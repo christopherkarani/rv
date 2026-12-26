@@ -197,8 +197,9 @@ enum BoxStartLine {
 
     /// What every start ends with (`\r\n` between lines, raw mode may be on):
     ///
-    ///     ✓ Ready     micro-VM · rv-qa-box · 1 key · wax, gh          14m 31s
+    ///     ✓ Ready     micro-VM · rv-qa-box · browser · 1 key · wax    14m 31s
     ///       Ctrl-] d steps away · rv undo rewinds a turn
+    ///       rv browser shows its screen
     ///
     /// `folder` names the boxed folder (a start that showed its steps);
     /// `next` is one more step when the box still needs one. What the box
@@ -229,6 +230,9 @@ enum BoxStartLine {
         var lines = [InkLanded("Ready", parts.joined(separator: " · "), seconds: seconds).text(columns: columns, ink: ink)]
         let away = wall == .linux ? "Ctrl-] d steps away · " : ""
         lines.append("  " + ink.detail(away + "rv undo rewinds a turn"))
+        if summary.addons.contains(BoxBrowser.addonName) {
+            lines.append("  " + ink.detail("\(CommandVocabulary.Command.browser.invocation) shows its screen"))
+        }
         if let next { lines.append("  \(ink.hintMark) \(next)") }
         lines += BoxLeftOut.lines(summary.leftOut, columns: columns, ink: ink)
         return lines.joined(separator: "\r\n") + "\r\n"

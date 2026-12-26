@@ -49,7 +49,10 @@ struct MCPServe: AsyncParsableCommand {
         }
         let configuration = bound.configuration
         var seen = Set<String>()
+        // In a box: what drives this Mac comes by its own entry or not at all.
+        let inBox = servers.isEmpty && except.isEmpty == false
         let elsewhere = Set(servers.isEmpty ? except : [])
+            .union(inBox ? configuration.servers.filter(\.drivesMac).map(\.name) : [])
         names = (servers.isEmpty ? configuration.servers.map(\.name).filter { elsewhere.contains($0) == false } : servers)
             .filter { seen.insert($0).inserted }
         guard names.isEmpty == false || elsewhere.isEmpty == false else { try fail(.noServers, "mcp.json defines no servers; see `rv mcp import`") }
@@ -168,7 +171,7 @@ struct MCPServe: AsyncParsableCommand {
         // list) follows those alone.
         let news = MCPServeNews(
             current: .init(configuration: plan.configuration, secrets: secrets), serving: Set(planned.map { $0.1.server }).union(elsewhere),
-            only: servesAll ? nil : Set(names), environment: environment,
+            only: servesAll ? nil : Set(names), leavingOut: { inBox && $0.drivesMac }, environment: environment,
             plan: { server, current in
                 MCPLaunchPlanner.plan(
                     servers: [server], configuration: current.configuration, secrets: current.secrets,

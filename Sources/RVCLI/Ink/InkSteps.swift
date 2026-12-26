@@ -239,15 +239,20 @@ struct InkSteps {
     /// here`, its words read again at every frame, and a grey line under it
     /// with the ways out. With motion off both lines are printed once.
     mutating func begin(live: @escaping @Sendable () -> String, under: String) {
+        begin(live: live, under: [under])
+    }
+
+    /// The same with several grey lines under it.
+    mutating func begin(live: @escaping @Sendable () -> String, under: [String]) {
         if open != nil { abandon() }
         let started = clock.nowNs()
-        let below = margin + "  " + ink.detail(under)
+        let below = under.map { $0.isEmpty ? "" : margin + "  " + ink.detail($0) }
         guard animate else {
-            for text in ["\(margin)\(ink.hintMark) \(live())", below] { line(text) }
+            for text in ["\(margin)\(ink.hintMark) \(live())"] + below { line(text) }
             open = OpenStep(started: started, spinner: nil)
             return
         }
-        emit("\n" + below + "\u{1B}[1A\r")
+        emit("\n" + below.joined(separator: "\n") + "\u{1B}[\(below.count)A\r")
         let ink = self.ink
         open = OpenStep(
             started: started,

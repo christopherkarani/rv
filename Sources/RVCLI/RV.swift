@@ -15,6 +15,7 @@ public struct RV: AsyncParsableCommand {
             PiCommand.self,
             Workspace.self,
             BoxCommand.self,
+            BrowserCommand.self,
             Test.self,
             Try.self,
             Term.self,

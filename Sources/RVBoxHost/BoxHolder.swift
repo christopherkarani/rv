@@ -106,6 +106,10 @@ actor BoxHolder {
             await turn(request, from: connection)
             return
         }
+        if request.schema == BoxAttachRequest.browserSchema {
+            await watchBrowser(request, from: connection)
+            return
+        }
         await awake()
         guard request.schema == 1, request.project == options.project, BoxAgentSeat.isAgentName(request.agent),
             let executable = request.command.first, executable.hasPrefix("/"),
@@ -212,6 +216,7 @@ actor BoxHolder {
                     }
                     seats[id, default: Seat()].lane = opened
                 }
+                booted.browser?.addWay(id, request.proxyAddress)
                 let directory = await seat(id, ordinal: ordinal, agent: request.agent, machine: booted, connection: connection)
                 steps.mark("seat")
                 let home = seats[id]?.home
@@ -374,6 +379,7 @@ actor BoxHolder {
     /// The run's connection ended. Without a detach first, its guest
     /// command ends too: SIGHUP, then SIGKILL three seconds later.
     func connectionClosed(_ connection: BoxConnection) async {
+        if machine?.browser?.detach(connection) == true { return }
         // A parked run that went: the agent's rv services went with it.
         for (id, session) in sessions where session.unpark(connection) {
             if session.isParked == false { core.unpark(id) }
@@ -684,6 +690,7 @@ actor BoxHolder {
     /// kept warm shuts every relay and lane until the next run.
     private func endSession(_ id: Int) async -> BoxVMAction {
         await releaseSeat(id)
+        machine?.browser?.dropWay(id)
         let action = core.end(id, now: now)
         machine?.setRelays(openPorts: core.openRelayPorts, lanesOpen: core.relaysOpen)
         writeRoster()

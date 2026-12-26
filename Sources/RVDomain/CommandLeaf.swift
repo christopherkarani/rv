@@ -26,6 +26,7 @@ public enum CommandLeaf: String, CaseIterable, Sendable {
     case workspaceUpload = "workspace upload"
     case workspaceDownload = "workspace download"
     case box
+    case browser
     case test
     case `try` = "try"
     case term
@@ -212,6 +213,8 @@ public enum CommandLeaf: String, CaseIterable, Sendable {
              // them. `edit` widens a key's rules.
              .keep, .keysRotate, .keysFind, .keysRemove, .setupKeys, .secretsSet, .secretsEdit, .secretsRemove,
              .secretsOauthReset, .secretsHookUninstall, .mcpCustodianInstall, .mcpCustodianUninstall,
+             // Sign the box's browser in to a site or out, or drive it.
+             .browser,
              // Pick where the audit trail goes, or take rv off.
              .connectLink, .uninstall:
             .loosens

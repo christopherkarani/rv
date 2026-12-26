@@ -25,6 +25,8 @@ final class BoxMachine: BoxGuestMachine {
     private let publish: PublishRelay
     /// Box ports found at run time, asked about once each.
     let ports: BoxPortForwarder
+    /// Its own browser, when the add-on is attached and came up.
+    let browser: BoxBrowserGuest?
     private let relayDirectory: String
     private let containerDirectory: URL
     private let stopped = Atomic<Bool>(false)
@@ -32,7 +34,7 @@ final class BoxMachine: BoxGuestMachine {
     private init(
         container: LinuxContainer, imageConfig: ImageConfig?, plan: BoxVMBootPlan, project: String,
         busyPublishPorts: [Int], relays: BoxRelays, publish: PublishRelay, ports: BoxPortForwarder,
-        relayDirectory: String, containerDirectory: URL
+        browser: BoxBrowserGuest?, relayDirectory: String, containerDirectory: URL
     ) {
         self.container = container
         self.imageConfig = imageConfig
@@ -42,6 +44,7 @@ final class BoxMachine: BoxGuestMachine {
         self.relays = relays
         self.publish = publish
         self.ports = ports
+        self.browser = browser
         self.relayDirectory = relayDirectory
         self.containerDirectory = containerDirectory
     }
@@ -130,8 +133,8 @@ final class BoxMachine: BoxGuestMachine {
         do {
             return try await bootContainer(
                 options: options, image: image, cachedRootfs: cachedRootfs, addons: addons, imageConfig: imageConfig,
-                plan: plan, record: record, gatewayPort: request.gatewayPort, activity: activity, teardown: &teardown,
-                note: note)
+                plan: plan, record: record, request: request,
+                activity: activity, teardown: &teardown, note: note)
         } catch {
             await teardown.run()
             throw error
@@ -141,8 +144,8 @@ final class BoxMachine: BoxGuestMachine {
     private static func bootContainer(
         options: BoxHoldOptions, image: Containerization.Image, cachedRootfs: URL,
         addons: [(mount: BoxAddonMount, rootfs: URL)], imageConfig: ImageConfig?,
-        plan: BoxVMBootPlan, record: BoxVMRecord, gatewayPort: Int?, activity: BoxActivity?, teardown: inout Cleanup,
-        note: @Sendable (String) -> Void
+        plan: BoxVMBootPlan, record: BoxVMRecord, request: BoxAttachRequest, activity: BoxActivity?,
+        teardown: inout Cleanup, note: @Sendable (String) -> Void
     ) async throws -> BoxMachine {
         let layout = options.layout
         let began = ContinuousClock.now
@@ -151,7 +154,7 @@ final class BoxMachine: BoxGuestMachine {
         teardown.add { try? FileManager.default.removeItem(atPath: relayDirectory) }
         let relays = try BoxRelays.start(
             directory: relayDirectory, relayPorts: plan.relayPorts, publishPorts: plan.publishPorts,
-            gatewayPort: gatewayPort, activity: activity)
+            gatewayPort: request.gatewayPort, activity: activity)
         teardown.add { relays.stop() }
         let relayPlan = relays.plan
         let laneSockets = BoxLaneRelay.sockets(relayDirectory: relayDirectory)
@@ -290,16 +293,24 @@ final class BoxMachine: BoxGuestMachine {
         // needs nothing rv-box-init sets up, so it comes up beside it.
         let guestReady = ContinuousClock.now
         async let sites = answerSites(container: container)
+        // The box's own browser, for a folder whose add-on brought it.
+        async let browser = browserService(
+            container: container, addons: addons.map(\.mount), options: options, request: request,
+            activity: activity)
         for line in try await runGuestInit(container: container, plan: plan, settles: settles) { note(line) }
         await clearImageScratch(container: container)
         let initDone = ContinuousClock.now
         let sitesAnswer = await sites
+        let browserGuest = await browser
         // One line per boot in the holder's log: where a start's time went.
         FileHandle.standardError.write(Data(BoxBootTimes(
             machine: guestReady - began, folder: initDone - guestReady, sites: ContinuousClock.now - initDone
         ).line.utf8))
         if sitesAnswer == false {
             note("this box can't answer for \(BoxLocalCertificate.sites.joined(separator: " and ")); their own libraries fail here")
+        }
+        if browserGuest == nil, addons.contains(where: { $0.mount.name == BoxBrowser.addonName }) {
+            note("this box's browser did not start; the agent works without it")
         }
         if settles { BoxLandedSettle.finish(layout: options.boxLayout) }
         if !record.seeded || record.image != options.image {
@@ -312,12 +323,13 @@ final class BoxMachine: BoxGuestMachine {
         teardown.add { publish.stop() }
         let ports = BoxPortForwarder.start(
             hostSocket: forwardSocket, project: options.project, layout: options.boxLayout,
-            reserved: Set(plan.relayPorts + plan.publishPorts + [BoxLocalCertificate.port]), activity: activity)
+            reserved: Set(plan.relayPorts + plan.publishPorts + [BoxLocalCertificate.port, BoxBrowser.port]),
+            activity: activity)
         teardown.add { ports.stop() }
         return BoxMachine(
             container: container, imageConfig: imageConfig, plan: plan, project: options.project,
-            busyPublishPorts: busy, relays: relays, publish: publish, ports: ports, relayDirectory: relayDirectory,
-            containerDirectory: containerDirectory)
+            busyPublishPorts: busy, relays: relays, publish: publish, ports: ports, browser: browserGuest,
+            relayDirectory: relayDirectory, containerDirectory: containerDirectory)
     }
 
     /// `rv-box-init` as root, with the capabilities its mounts and chowns
@@ -385,6 +397,25 @@ final class BoxMachine: BoxGuestMachine {
         return await ready.waitWithinLimit()
     }
 
+    /// ``BoxBrowserGuest``'s service, as root with every capability: it
+    /// starts Chromium as a user of its own.
+    private static func browserService(
+        container: LinuxContainer, addons: [BoxAddonMount], options: BoxHoldOptions, request: BoxAttachRequest,
+        activity: BoxActivity?
+    ) async -> BoxBrowserGuest? {
+        guard addons.contains(where: { $0.name == BoxBrowser.addonName && $0.mount == BoxBrowser.mount }) else { return nil }
+        return await BoxBrowserGuest.start(
+            store: BoxBrowserLoginStore(stateRoot: options.layout.root.path, project: options.id), for: request,
+            activity: activity
+        ) { request in
+            var process = LinuxProcessConfiguration()
+            process.user = User()
+            process.capabilities = .allCapabilities
+            return ContainerProcess(
+                try await container.exec(request.name, configuration: Self.configured(process, for: request)))
+        }
+    }
+
     var imageEnvironment: [String] { imageConfig?.env ?? [] }
 
     func command(_ request: BoxGuestCommand) async throws -> any BoxGuestProcess {
@@ -396,6 +427,15 @@ final class BoxMachine: BoxGuestMachine {
             process = LinuxProcessConfiguration()
             process.user = User()
         }
+        return ContainerProcess(try await container.exec(
+            "\(request.name)-\(UInt32.random(in: 0...UInt32.max))", configuration: Self.configured(process, for: request)))
+    }
+
+    /// `process`, whose account is set, with the rest of what `request` asks.
+    private static func configured(
+        _ process: LinuxProcessConfiguration, for request: BoxGuestCommand
+    ) -> LinuxProcessConfiguration {
+        var process = process
         process.arguments = request.arguments
         if let environment = request.environment { process.environmentVariables = environment }
         process.workingDirectory = request.directory
@@ -403,8 +443,7 @@ final class BoxMachine: BoxGuestMachine {
         if let input = request.input { process.stdin = StreamReader(input: input) }
         if let output = request.output { process.stdout = SinkWriter(sink: output) }
         if let errors = request.errors { process.stderr = SinkWriter(sink: errors) }
-        return ContainerProcess(try await container.exec(
-            "\(request.name)-\(UInt32.random(in: 0...UInt32.max))", configuration: process))
+        return process
     }
 
     func stageHome(token: String, home: String?) async -> Bool {

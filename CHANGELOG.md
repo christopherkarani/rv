@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Every box has its own browser. Agents open, read and click web pages in the box, on its own screen, so your Mac's browser and screen stay yours. Playwright, Chrome DevTools and Puppeteer servers run in the box too, and so does a Chromium your project's own tests download. `rv browser` shows the live screen, and you can take over.
+- `rv browser share staging.shop.com` signs that browser in to one site, by hand, for one project. The agent is paused and can't see the screen while you type; after that it can use the site but not read the login. `rv browser forget staging.shop.com` signs out and deletes it.
+
+### Changed
+
+- MCP servers that control your Mac's screen or browser (`open-computer-use`, Browser MCP) no longer reach boxes on their own. `rv mcp open-computer-use on box` turns one on for this folder's box.
+
 ## [0.3.3] - 2026-12-26
 
 The first published release since 0.3.0: it also carries everything listed under 0.3.2 and 0.3.1, which were tagged but never published.

@@ -21,6 +21,7 @@ final class FakeMachine: BoxGuestMachine {
     private struct State {
         var events: [String] = []
         var agents: [String: FakeProcess] = [:]
+        var browser: BoxBrowserGuest?
     }
 
     private let state = Mutex(State())
@@ -40,6 +41,19 @@ final class FakeMachine: BoxGuestMachine {
     }
 
     var events: [String] { state.withLock { $0.events } }
+    var browser: BoxBrowserGuest? { state.withLock { $0.browser } }
+
+    /// Starts the browser service as the Mac's machine does at boot; it is
+    /// the process `rv-box-browser`, ready at once.
+    func startBrowser(store: BoxBrowserLoginStore, for request: BoxAttachRequest) async {
+        let guest = await BoxBrowserGuest.start(store: store, for: request, activity: nil) { request in
+            let process = FakeProcess(request, machine: self)
+            state.withLock { $0.agents[request.name] = process }
+            process.prints("{\"ready\":true}\n")
+            return process
+        }
+        state.withLock { $0.browser = guest }
+    }
 
     func record(_ event: String) { state.withLock { $0.events.append(event) } }
 
@@ -126,7 +140,8 @@ final class FakeHost: Sendable {
     let done = OneShot()
     private let machines: FakeMachines
 
-    init() throws {
+    /// `browser`: the box has the browser add-on.
+    init(browser: Bool = false) throws {
         signal(SIGPIPE, SIG_IGN)
         root = FileManager.default.temporaryDirectory.appendingPathComponent("rv-holder-\(UUID().uuidString)").path
         let id = try #require(BoxProjectID(String(repeating: "ab", count: 16)))
@@ -137,7 +152,13 @@ final class FakeHost: Sendable {
             atPath: options.boxLayout.directory, withIntermediateDirectories: true)
         let machines = FakeMachines()
         holder = BoxHolder(options: options, done: done) { options, request, _, _ in
-            try machines.boot(options, request)
+            let machine = try machines.boot(options, request)
+            if browser {
+                await machine.startBrowser(
+                    store: BoxBrowserLoginStore(stateRoot: options.layout.root.path, project: options.id),
+                    for: request)
+            }
+            return machine
         }
         self.machines = machines
         holder.activity.onWake { [holder] in Task { await holder.wake() } }
