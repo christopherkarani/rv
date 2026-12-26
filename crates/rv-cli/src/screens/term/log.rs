@@ -259,7 +259,7 @@ fn in_words(group: &Group, w: usize) -> Line {
 }
 
 /// The second line of something loud: why, or what rv kept.
-fn under(step: &Step, is_small: bool) -> String {
+fn under(run: &Run, step: &Step, is_small: bool) -> String {
     if let Some(stop) = &step.stop {
         return match lower_start(&stop.harm).trim_end_matches('.') {
             "" => "rv in the box stopped it".to_owned(),
@@ -276,6 +276,8 @@ fn under(step: &Step, is_small: bool) -> String {
         (Some(back), _) if is_home && !is_small => format!("rv kept the {} from before", back.much),
         (Some(back), _) if is_small => format!("rv kept {}", back.much),
         (Some(back), _) => format!("rv kept {} first", back.much),
+        (_, Did::Used) if !run.in_box && is_small => "it had a stand-in".to_owned(),
+        (_, Did::Used) if !run.in_box => "the program only had a stand-in".to_owned(),
         (_, Did::Used) if is_small => "box has a stand-in".to_owned(),
         (_, Did::Used) => "the box itself only holds a stand-in".to_owned(),
         _ if step.no_copy.is_some() => "rv has no copy of what it took away".to_owned(),
@@ -526,7 +528,7 @@ fn loud(
     // The file that was looked for, when a box brought it home.
     let is_hit = |path: &str| words.iter().any(|word| path.to_lowercase().contains(word));
     let hit = run.files.iter().find(|file| step.did == Did::Home && is_hit(&file.path));
-    let says = hit.map_or_else(|| under(step, is_small), |file| file.path.clone());
+    let says = hit.map_or_else(|| under(run, step, is_small), |file| file.path.clone());
     let mut line = Line::new();
     if is_small {
         let whose = if step.is_stop() {
