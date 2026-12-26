@@ -361,8 +361,13 @@ struct HookAdmissionTests {
                 host: .pi, stdin: Self.stdin, world: world, deadline: HookDeadline(),
                 slowLog: SlowHookLog(write: { _ in }), admission: gate)
             #expect(reply.stdout.contains(HookDoor.timeoutReason) == false)
+            // The reply leaves as soon as the evaluation has its answer; the
+            // slot goes back when the evaluation's task ends, a moment later.
+            // One never given back is reclaimed as hung or ends at the time limit.
+            while gate.load.running > 0 { await Task.yield() }
         }
         #expect(gate.load.running == 0)
+        #expect(gate.abandoned == 0, "given back, not reclaimed as hung")
     }
 }
 
