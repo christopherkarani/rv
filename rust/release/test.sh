@@ -83,6 +83,6 @@ printf '#!/bin/sh\nsleep 30\n' > "$work/home/.rv2/lib/msb" && chmod +x "$work/ho
 "$work/home/.rv2/lib/msb" & box=$!
 sleep 0.2
 is 'A box is open.' "$(put_in "$build" || :)"
-mkdir -p "$work/home/.rv2/boxes/copies/1" && touch "$work/home/.rv2/boxes/copies/1/rv-linux"
+mkdir -p "$work/home/.rv2/box/copies/1" && touch "$work/home/.rv2/box/copies/1/rv-linux"
 is 'asked: setup' "$(put_in "$build")"
 kill "$box"

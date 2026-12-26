@@ -20,7 +20,7 @@ main() {
 
   # A box from before rv gave each its own file would get the new one while the
   # old rv waits outside.
-  if ! ls "$root"/boxes/copies/*/rv-linux > /dev/null 2>&1 &&
+  if ! ls "$root"/box/copies/*/rv-linux > /dev/null 2>&1 &&
     pgrep -f "$root/lib/msb" > /dev/null; then
     fail "A box is open. End its agent, so that its work comes home, and run this again."
   fi
