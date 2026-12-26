@@ -385,7 +385,7 @@ let serviceLibraryAndDaemon: [Target] = [
         name: "RVService",
         dependencies: [
             "RVDomain", "RVEngine", "RVPacks", "RVPolicy", "RVHooks", "RVIPC", "RVHistory",
-            "RVAnalytics", "RVIsolation", "RVSecrets", "RVFileStore", "RVLaya", "RVXPC", "RVJudgePool", "RVUndo",
+            "RVAnalytics", "RVIsolation", "RVIsolationCore", "RVSecrets", "RVFileStore", "RVLaya", "RVXPC", "RVJudgePool", "RVUndo",
             // K2: rvd words the unlock sheet's plain line (PlainTemplate)
             // from its own raw copy of the command. Display only.
             "RVGlance",

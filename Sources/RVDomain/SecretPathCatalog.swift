@@ -61,15 +61,21 @@ public struct SecretPathMatch: Sendable, Equatable, Codable {
 
 public struct SecretPathCatalog: Sendable, Equatable {
     public var rules: [SecretPathRule] {
-        didSet { folded = rules.map { FoldedSecretPathKind($0.kind) } }
+        didSet {
+            folded = rules.map { FoldedSecretPathKind($0.kind) }
+            gate = SecretPathGate(rules)
+        }
     }
     /// `rules`' kinds with their names folded once, in rule order: the
     /// catalog is asked about many paths per evaluation.
     private var folded: [FoldedSecretPathKind]
+    /// Turns most paths away before anything is folded or split.
+    private var gate: SecretPathGate
 
     package init(rules: [SecretPathRule]) {
         self.rules = rules
         self.folded = rules.map { FoldedSecretPathKind($0.kind) }
+        self.gate = SecretPathGate(rules)
     }
 
     public static func == (lhs: SecretPathCatalog, rhs: SecretPathCatalog) -> Bool {
@@ -85,6 +91,12 @@ public struct SecretPathCatalog: Sendable, Equatable {
     /// Same answer as `rules.first { $0.kind.matches(path) }`; the path is
     /// folded and split once, not once per rule.
     public func firstMatch(of path: String) -> SecretPathRule? {
+        guard gate.mayMatch(path) else { return nil }
+        return matchByRule(path)
+    }
+
+    /// `firstMatch` without the gate: every rule is asked.
+    func matchByRule(_ path: String) -> SecretPathRule? {
         var probe = FoldedSecretPath(path)
         for index in rules.indices where folded[index].matches(&probe) {
             return rules[index]

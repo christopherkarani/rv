@@ -157,7 +157,8 @@ user's processes never hold it.
   refuses an agent's file-tool reads and writes of `~/.config/rv`. A file
   is easier to read in ways the guard cannot see than a D-Bus call.
 - Verdict: weaker than today's bar at rest. Listed because it is what
-  `~/.config/rv/mcp-oauth/` already does on Linux (known-limits.md).
+  `~/.config/rv/mcp-oauth/` already does on a Linux without a keyring
+  (known-limits.md).
 
 ## Recommendation
 

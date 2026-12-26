@@ -360,10 +360,24 @@ rv finds the server's authorization server, registers a client (or uses
 `--client-id`), opens your browser (`--no-browser` prints the URL
 instead) and waits up to 300 seconds for the redirect on
 `http://127.0.0.1:<port>/callback`. Tokens are kept in the Keychain on
-macOS (service `rv.mcp.oauth`) and in
-`~/.config/rv/mcp-oauth/<server>.json` (mode 0600) on Linux. On Linux
-that file is readable by anything running as you, the agent included.
-`--forget` deletes them. It refuses for a local server, for an untrusted
+macOS (service `rv.mcp.oauth`) and in your desktop keyring on Linux (GNOME
+Keyring, KWallet or KeePassXC, through `secret-tool` from
+`libsecret-tools`, under the same service). `--forget` deletes them.
+
+Without a keyring, as on most servers, Linux keeps them in
+`~/.config/rv/mcp-oauth/<server>.json` (mode 0600), which anything running
+as you can read, the agent included. `rv mcp connect` and `rv doctor` say
+so. rv moves such a file into the keyring the next time `rv mcp serve`
+reads it, once your own session's keyring is unlocked, and deletes it only
+after it has read the same tokens back. It never asks for the keyring's
+password there: while the keyring is locked, or where there is no
+`busctl` to ask that, the file stays until you run `rv mcp connect` again.
+
+Tokens in a keyring can't be read from a session without one, such as an
+SSH login: `rv mcp serve` says so on stderr, and `rv mcp connect` there
+signs in again.
+
+`rv mcp connect` refuses for a local server, for an untrusted
 `mcp.json`, and for a server that already sends an `Authorization`
 header from `mcp.json`.
 

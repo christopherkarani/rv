@@ -16,9 +16,11 @@
 #
 # With RV_E2E_PROOFS=1 it then runs Scripts/mcp-approvals-proof.py and
 # Scripts/mcp-phase7-proof.py as the same account, with its password: on
-# Linux those need the custodian to trust an mcp.json at all.
+# Linux those need the custodian to trust an mcp.json at all. With a GNOME
+# keyring installed the second also proves where OAuth tokens go;
+# RV_E2E_KEYRING=1 fails instead of leaving that part out.
 #
-#   [RV_E2E_PROOFS=1] Scripts/linux-custodian-e2e.sh [BUILD-DIRECTORY]   (default .build/debug)
+#   [RV_E2E_PROOFS=1] [RV_E2E_KEYRING=1] Scripts/linux-custodian-e2e.sh [BUILD-DIRECTORY]   (default .build/debug)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -46,8 +48,16 @@ done
 getent passwd "$ACCOUNT" >/dev/null && die "the account $ACCOUNT already exists; not touching it"
 getent passwd "$OWNER" >/dev/null && die "the account $OWNER already exists; not touching it"
 
+KEYRING=1
+for tool in dbus-daemon busctl gnome-keyring-daemon secret-tool; do
+  command -v "$tool" >/dev/null && continue
+  [[ "${RV_E2E_KEYRING:-0}" != "1" ]] || die "needs $tool (apt-get install dbus gnome-keyring libsecret-tools)"
+  KEYRING=0
+done
+
 SYSTEMD=0
 [[ -d /run/systemd/system ]] && SYSTEMD=1
+RUNTIME=""
 PIDS=()
 STAGE="$(mktemp -d /var/tmp/rv-custodian-e2e.XXXXXX)"
 
@@ -63,6 +73,7 @@ cleanup() {
     userdel "$ACCOUNT" 2>/dev/null
   fi
   pkill -KILL -u "$OWNER" 2>/dev/null
+  [[ -n "$RUNTIME" ]] && rm -rf "$RUNTIME"
   userdel --remove "$OWNER" >/dev/null 2>&1
   rm -rf "$STAGE"
   exit "$status"
@@ -203,6 +214,17 @@ status=0
 # write a host config from a directory its user may not enter (Foundation's
 # createFile makes its temporary file in the working directory).
 if [[ "${RV_E2E_PROOFS:-0}" == "1" ]]; then
+  # Where a login session of the owner would have its bus: the phase 7
+  # proof puts a bus and a keyring there.
+  if [[ "$KEYRING" == "1" ]]; then
+    directory="/run/user/$(id -u "$OWNER")"
+    [[ ! -e "$directory" ]] || die "$directory exists already; not touching it"
+    RUNTIME="$directory"
+    install -d -m 0755 /run/user
+    install -d -m 0700 -o "$OWNER" -g "$OWNER" "$RUNTIME"
+  else
+    log "leaving out the keyring part (needs dbus, gnome-keyring, libsecret-tools and busctl)"
+  fi
   for proof in mcp-approvals-proof.py mcp-phase7-proof.py; do
     log "running $proof as $OWNER"
     rm -rf "/home/$OWNER/.config/rv" "/home/$OWNER/.cursor"
@@ -210,7 +232,7 @@ if [[ "${RV_E2E_PROOFS:-0}" == "1" ]]; then
       cd "/home/$OWNER"
       setpriv --reuid "$OWNER" --regid "$OWNER" --init-groups \
         env -i HOME="/home/$OWNER" USER="$OWNER" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
-        RV_PROOF_PASSWORD="$PASSWORD" python3 "$STAGE/$proof" "$STAGE/rv"
+        RV_PROOF_PASSWORD="$PASSWORD" RV_PROOF_KEYRING="$KEYRING" python3 "$STAGE/$proof" "$STAGE/rv"
     ) || { log "FAIL $proof"; status=1; }
   done
 fi

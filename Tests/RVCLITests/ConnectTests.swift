@@ -217,6 +217,12 @@ struct ConnectTests {
             steps: steps(schedule: .success(.crontab("*/5 * * * * '/usr/local/bin/rv' 'audit' 'forward'"))))
         #expect(linux.text.contains("  ● events sent; to send every 5 min, add this line with crontab -e:\n    */5 * * * * '/usr/local/bin/rv'"))
 
+        let untilLogout = ConnectFlow.complete(
+            grant: grant, console: console, plan: plan(home: fixture.directory), secrets: fixture.environment(),
+            steps: steps(schedule: .success(.installedUntilLogout)))
+        #expect(untilLogout.text.contains(
+            "  ● events flowing, every 5 min\n    until you log out; to keep sending then too, run loginctl enable-linger\n"))
+
         let failedSend = ConnectFlow.complete(
             grant: grant, console: console, plan: plan(home: fixture.directory), secrets: fixture.environment(),
             steps: steps(sent: .failure("sent 0 events, then HTTP 401; the cursor is kept, rerun to retry")))
@@ -352,8 +358,27 @@ struct ConnectTests {
         #expect(ConnectFlow.precheck(console: other, home: fixture.directory, secrets: fixture.environment())?.message
             .hasPrefix("rv audit forward --install already sends this machine's audit trail to https://console.example.com/api/v1/ingest") == true)
         #expect(ConnectFlow.precheck(console: console, home: fixture.directory, secrets: fixture.environment()) == nil)
-        #expect(ConnectFlow.crontab(plan) == .crontab(
-            "*/5 * * * * '/usr/local/bin/rv' 'audit' 'forward' '--to' 'https://console.example.com/api/v1/ingest' '--header' 'Authorization=Bearer ${secret:RV_CONSOLE_TOKEN}'"))
+    }
+
+    @Test func schedulingOnLinuxIsAUserTimer() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let plan = plan(home: fixture.directory)
+        let systemctl = RecordingSystemctl()
+        #expect(ConnectFlow.installTimer(plan, systemctl: systemctl, lingers: { _ in true }) == .success(.installed))
+        #expect(ConnectFlow.installTimer(plan, systemctl: systemctl, lingers: { _ in false }) == .success(.installedUntilLogout))
+        #expect(systemctl.enabled == [AuditForwardInstall.timerUnit, AuditForwardInstall.timerUnit])
+
+        // The same console again is not a conflict; another destination is.
+        #expect(ConnectFlow.precheck(console: console, home: fixture.directory, secrets: fixture.environment()) == nil)
+        let other = try ConnectRun.Console.parse("https://siem.example.com").get()
+        let refused = try #require(ConnectFlow.precheck(console: other, home: fixture.directory, secrets: fixture.environment()))
+        #expect(refused.message.hasPrefix(
+            "rv audit forward --install already sends this machine's audit trail to https://console.example.com/api/v1/ingest"))
+        #expect(refused.message.contains("systemctl --user disable --now dev.rv.audit-forward.timer"))
+
+        #expect(ConnectFlow.installTimer(plan, systemctl: RecordingSystemctl(reachable: false)) == .success(.crontab(
+            "*/5 * * * * '/usr/local/bin/rv' 'audit' 'forward' '--to' 'https://console.example.com/api/v1/ingest' '--header' 'Authorization=Bearer ${secret:RV_CONSOLE_TOKEN}'")))
     }
 
     @Test func parserAndAlias() throws {

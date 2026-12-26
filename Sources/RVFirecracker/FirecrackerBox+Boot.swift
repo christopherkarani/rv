@@ -53,7 +53,8 @@ extension FirecrackerBox {
                 throw error
             }
             let box = FirecrackerBox(
-                plan: plan, project: options.project, channel: channel, ways: ways, process: process, folders: folders)
+                plan: plan, project: options.project, review: options.layout.guestReview.path, channel: channel,
+                ways: ways, process: process, folders: folders)
             do {
                 guard await box.channel.waitReady(within: readyLimit, isAlive: { process.isRunning }) else {
                     process.kill()

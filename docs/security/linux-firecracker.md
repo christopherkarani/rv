@@ -18,6 +18,7 @@ socket. The only way in or out of the VM is vsock.
 | Guest kernel 6.18.35 | the one the Mac's box uses, from Kata Containers 3.32.0, pinned by SHA-256 |
 | Initramfs | two static programs: `rv-guest-init`, and `rv-guest-relay`, which it puts at `/.rv/rv-guest-relay` for root to change and everyone to run |
 | Root disk | the pinned `rv-agent` image as one read-only EROFS file |
+| `/.rv/rv-review` | with `rv review on`, the script that reviews the agent's code, copied in before each agent starts for root to change and everyone to run |
 
 Firecracker's own tests cover guest kernels 5.10 and 6.1. rv uses 6.18 so
 that one agent image has one kernel on both systems.

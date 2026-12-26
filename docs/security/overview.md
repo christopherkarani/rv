@@ -800,7 +800,7 @@ a hook call can reach ends in the call running
 | `secrets.json` | `~/.config/rv/` | 0600 on write; on load, refused if group/world-writable but not if readable **[C75]** |
 | Secret values rv stores | macOS Keychain `rv.secrets`; Linux Secret Service **[C69] [C70]** | keychain / keyring |
 | OAuth refresh state | `~/.config/rv/secrets-oauth/*.json`: an HMAC of the token, not the token; rotated refresh tokens go back to the keychain **[C169]** | 0600 |
-| MCP OAuth tokens (`rv mcp connect`) | macOS Keychain; Linux a 0600 file under the config directory **[C170]** | 0600 (Linux) |
+| MCP OAuth tokens (`rv mcp connect`) | macOS Keychain; Linux Secret Service, or without one a 0600 file under the config directory **[C170]** | keychain / keyring; 0600 (file) |
 | Allow-once rows | store a redacted command and the cwd **[C171]** | as JSONL stores |
 | Pending approvals | store the full proposed action **[C172]** | as JSONL stores |
 | Denial ledger `blocks.jsonl` | timestamp, host, tool, rule, category, path, observed; no argv; 200 rows or 7 days (the file may hold up to 50 more rows between rewrites; `rv blocks` reads at most 200); on unless `blocks.enabled` is false **[C173]** | as JSONL stores |
@@ -818,7 +818,7 @@ a hook call can reach ends in the call running
 | Destination | What | When |
 | --- | --- | --- |
 | PostHog (`https://us.i.posthog.com`) | A random install UUID, rv version, OS version and build, daily allow/deny/indeterminate counts, enabled pack ids, which host agents are wired **[C179]** | The preference defaults to on (`analytics.enabled: false` opts out; no environment opt-out) **[C180]**, but the API key compiled into this tree is empty and an empty key disables sending; a key can be supplied with `RV_POSTHOG_API_KEY` **[C181]**. Since 0.3.3 the release workflow writes the project key into the released macOS and Linux binaries (`Scripts/bundle-posthog-key.sh`, run by `.github/workflows/release.yml` from the `RV_POSTHOG_API_KEY` secret; without the secret the release sends nothing). So a published binary sends unless the user opts out; a build from source does not. `rv uninstall` at a terminal also sends the one digit pressed as the reason for leaving, if any. |
-| The organization's or user's audit sink | Events from `audit.jsonl` and six other local ledgers (denials, egress denials, runtime admission, workspace and runtime sessions, agent instances), as rv JSON or OCSF; OCSF includes the device hostname. Only `audit.jsonl` is hash-chained **[C182]** | Only when `rv audit forward` runs: by hand, or on macOS as a LaunchAgent installed with `--install` (on Linux `--install` only prints a cron hint). `audit.forward` in organization policy supplies the default destination and headers. HTTPS, or HTTP to localhost only; no redirects **[C183]** |
+| The organization's or user's audit sink | Events from `audit.jsonl` and six other local ledgers (denials, egress denials, runtime admission, workspace and runtime sessions, agent instances), as rv JSON or OCSF; OCSF includes the device hostname. Only `audit.jsonl` is hash-chained **[C182]** | Only when `rv audit forward` runs: by hand, or every five minutes once installed with `--install` or `rv connect`: a LaunchAgent on macOS, a systemd user timer on Linux (without a systemd user manager `--install` gives a crontab line instead). `audit.forward` in organization policy supplies the default destination and headers. HTTPS, or HTTP to localhost only; no redirects **[C183]** |
 | Secret upstreams, Vault, OAuth token endpoints, provider CLIs | Requests with the real credential | When a placeholder is spent or a secret is read **[C77] [C73]** |
 | Remote MCP servers and their OAuth endpoints | MCP traffic | As configured in `mcp.json` |
 | GitHub releases, Hugging Face | Installer downloads (binaries; judge weights on macOS with `RV_INSTALL_MODELS=1`) **[C184]** | At install |
@@ -1186,7 +1186,7 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C167 | Sources/RVFileStore/OwnerOnlyFile.swift:30-32; Sources/RVFileStore/OwnerOnlyFile.swift:50-61 |
 | C168 | Sources/RVSecrets/SecretFingerprint.swift:14; Sources/RVSecrets/SecretFingerprint.swift:30-41 |
 | C169 | Sources/RVSecrets/SecretOAuth.swift:71; Sources/RVSecrets/SecretOAuth.swift:139-149; Sources/RVSecrets/SecretOAuth.swift:378-401 |
-| C170 | Sources/RVMCP/MCPOAuth.swift:736-760 |
+| C170 | Sources/RVMCP/MCPOAuthTokenStore.swift; Sources/RVMCP/MCPOAuthKeyringStore.swift (later than the commit above) |
 | C171 | Sources/RVPolicy/AllowOnceRecord.swift:64-66 |
 | C172 | Sources/RVDomain/PendingApproval.swift:275 |
 | C173 | Sources/RVHistory/DenialLedgerRecord.swift:150-151; Sources/RVHistory/DenialLedger.swift:4; Sources/RVHistory/DenialLedgerPreferences.swift:4 |

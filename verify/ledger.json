@@ -423,14 +423,15 @@
     {
       "id": "MCP-01",
       "tier": "T2",
-      "promise": "MCP approvals custodian installs, gates an approval, refuses a replayed grant and a rolled-back mcp.json; rv mcp trust and serve gate servers through it",
+      "promise": "MCP approvals custodian installs, gates an approval, refuses a replayed grant and a rolled-back mcp.json; rv mcp trust and serve gate servers through it; the OAuth tokens of a remote server go to the desktop keyring, and a file that held them goes only once the keyring gave the same ones back",
       "artifact": "MCP Gateway (simplified), docs/security/mcp-linux-custodian.md",
       "paths": [
         "Sources/RVMCP/**",
         "Sources/RVMCPCustodianCore/**",
         "Sources/rv-mcp-custodian*/**",
         "Scripts/linux-custodian-e2e.*",
-        "Scripts/mcp-phase7-proof.py"
+        "Scripts/mcp-phase7-proof.py",
+        "Sources/RVSecrets/SecretServiceStore.swift"
       ],
       "proof": {
         "run": [
@@ -701,7 +702,7 @@
     {
       "id": "BOX-10",
       "tier": "T2",
-      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv claude, codex, agy, opencode and pi start the agent of rv's image in the VM and nowhere else, and its exit status is rv's; an agent is listed by its name while it is open, keeps the files rv laid out for it until it ends, and Ctrl-C ends it; a key rv holds reaches it only as a stand-in; an MCP server that only this computer can run never starts in the box, and rv says so once with the one step that changes it; and rv opencode without a box is refused",
+      "promise": "On Linux with KVM, in a build made with RV_LINUX_BOX=1, rv claude, codex, agy, opencode and pi start the agent of rv's image in the VM and nowhere else, and its exit status is rv's; an agent is listed by its name while it is open, keeps the files rv laid out for it until it ends, and Ctrl-C ends it; a key rv holds reaches it only as a stand-in; an MCP server that only this computer can run never starts in the box, and rv says so once with the one step that changes it; with rv review on, Claude's box has rv's review script, only root there can change it, and Claude's settings run it; and rv opencode without a box is refused",
       "artifact": "Linux port plan, step D3; docs/security/linux-firecracker.md",
       "paths": [
         "Sources/RVBoxHost/BoxGuestMachine.swift",
@@ -711,6 +712,8 @@
         "Sources/RVCLI/Commands/BoxMCP*.swift",
         "Sources/RVCLI/Commands/OpenCodeCommand.swift",
         "Sources/RVFirecracker/FirecrackerBox+Guest.swift",
+        "Sources/RVHooks/Resources/hosts/rv-review.py",
+        "Sources/RVIsolation/BoxCodeReview.swift",
         "Sources/RVIsolation/BoxHomeStag*.swift",
         "Sources/RVIsolation/BoxMCP*.swift",
         "Sources/RVIsolation/HostOnlyPlaces.swift",
@@ -737,6 +740,10 @@
         {
           "check": "the first start of an agent that sets rv up",
           "why": "it would change the account the proof runs in, so the proof sets CI=1, which turns it off"
+        },
+        {
+          "check": "a review of finished code",
+          "why": "nobody is signed in, so Claude never finishes any. The review's start hook runs in the box, and Tests/RVReview runs the rest with a stand-in reviewer"
         }
       ]
     },
@@ -891,6 +898,31 @@
           "macos"
         ],
         "ci": "pr / swift test (isolation)"
+      }
+    },
+    {
+      "id": "AUDIT-02",
+      "tier": "T2",
+      "artifact": "rv on Linux, step G2 (schedules)",
+      "promise": "On Linux rv audit forward --install (and rv connect) schedules the forward itself: a systemd user timer that sends the audit trail every five minutes with no more commands, never holds a credential, and goes away with rv uninstall; without a systemd user manager nothing is written and rv gives the crontab line",
+      "paths": [
+        "Sources/RVCLI/Commands/AuditForwardTimer.swift",
+        "Sources/RVCLI/Commands/AuditForwardInstall.swift",
+        "Sources/RVCLI/Setup/SystemdUserTemplate.swift",
+        "Sources/RVCLI/Setup/SystemctlApplying.swift",
+        "Scripts/forward-timer-e2e.py"
+      ],
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/forward-timer-e2e.py",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "root": true,
+        "ci": "pr / linux root e2e"
       }
     },
     {

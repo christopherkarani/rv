@@ -100,6 +100,7 @@ extension SetupRun {
         if servicesStopped == false {
             AgentWatch.stop(env: env)
             stopKeeperAgent(env: env, layout: layout, files: files)
+            stopAuditForwardTimer(env: env, layout: layout, files: files)
             phases.serviceStarting()
             do {
                 try stopServices(
@@ -150,12 +151,14 @@ extension SetupRun {
         case .failure(let error):
             secretsUnreadable = error.message
         }
-        // macOS: OAuth tokens `rv mcp connect` kept in the Keychain. The
-        // lock files that name them stay while a token could not be deleted.
-        let oauthServers = env.mcpOAuthInKeychain
-            ? oauthKeychainServers(configDirectory: layout.configDirectory, files: files) : []
+        // OAuth tokens `rv mcp connect` kept in the Keychain or the keyring.
+        // The files that name them stay while a token could not be deleted.
+        let oauthServers = env.mcpOAuthItems.map {
+            oauthServers(in: $0, configDirectory: layout.configDirectory, files: files)
+        } ?? []
         let storedOAuthServers = deletesSecrets
-            ? purgeOAuthTokens(oauthServers, keychain: env.secretKeychain) : oauthServers
+            ? purgeOAuthTokens(oauthServers, reachable: env.mcpOAuthItemsReachable, keychain: env.secretKeychain)
+            : oauthServers
         let purgedData = purge
             && ((configRefusal == nil && keptConfigEntries(layout: layout, files: files).isEmpty == false)
                 || dataDirectories.contains { $0.refusal == nil && ownedPathPresent($0.path, files: files) })
@@ -171,7 +174,7 @@ extension SetupRun {
                 servicePath, layout.custodianLaunchAgent, layout.judgeLaunchAgent, layout.auditForwardLaunchAgent,
             ]
         )
-        removedPaths.append(contentsOf: [keeperLaunchAgent(layout)] + keeperSystemdUnits(layout))
+        removedPaths.append(contentsOf: [keeperLaunchAgent(layout)] + keeperSystemdUnits(layout) + layout.auditForwardUnits)
         removedPaths.append(contentsOf: binPaths)
         removedPaths.append(contentsOf: AgentWatch.ownedFiles(layout: layout))
         removedPaths.append(layout.approvalsApp)
@@ -219,6 +222,12 @@ extension SetupRun {
                 keptWork = ProjectCopiesLeft.find(configurationDirectory: configDir)
                 if keptWork.isEmpty == false { keep.insert(CageImagePlan.folderName) }
                 purgeConfigDirectory(layout.configDirectory, keeping: keep, files: files)
+                if let items = env.mcpOAuthItems, storedOAuthServers.isEmpty == false {
+                    // Of that folder only the names: other servers' tokens
+                    // may be in it as files.
+                    purgeOAuthDirectory(
+                        configDirectory: layout.configDirectory, keeping: storedOAuthServers, items: items, files: files)
+                }
             }
             for directory in dataDirectories where directory.refusal == nil {
                 removeOwnedPath(directory.path, files: files)
@@ -254,6 +263,7 @@ extension SetupRun {
                 .map { $0.path },
             storedSecrets: storedSecrets,
             storedOAuthServers: storedOAuthServers,
+            oauthItems: env.mcpOAuthItems,
             secretDeletesAttempted: deletesSecrets,
             secretsUnreadable: secretsUnreadable,
             refusedPaths: refusedPaths,

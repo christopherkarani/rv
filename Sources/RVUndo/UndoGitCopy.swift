@@ -5,82 +5,6 @@ import Glibc
 #endif
 import Foundation
 
-/// One entry of the index, as `git ls-files -s --debug -z` prints it.
-struct UndoIndexEntry: Sendable, Equatable {
-    var mode: String
-    var object: String
-    var stage: Int
-    var path: String
-    var mtimeSeconds: UInt32
-    var mtimeNanoseconds: UInt32
-    var size: UInt32
-    var flags: UInt32
-
-    /// `skip-worktree` and `intent-to-add`: the file is not expected in
-    /// the working tree as the index has it, so a copy leaves it alone.
-    static let leaveAlone: UInt32 = (1 << 30) | (1 << 29)
-
-    var isFile: Bool { mode == "100644" || mode == "100755" }
-    var isLink: Bool { mode == "120000" }
-}
-
-/// Reads `ls-files -s --debug -z`. Pure.
-enum UndoIndexListing {
-    /// The entries, or nil when the text is not in the shape git prints.
-    /// Each entry is `<mode> <object> <stage>\t<path>\0` and then five
-    /// `  key: value` lines (ctime, mtime, dev/ino, uid/gid, size/flags).
-    static func parse(_ data: Data, deadline: ContinuousClock.Instant? = nil) -> [UndoIndexEntry]? {
-        let bytes = [UInt8](data)
-        var entries: [UndoIndexEntry] = []
-        var index = 0
-        while index < bytes.count {
-            if entries.count & 0x3FF == 0, let deadline, ContinuousClock.now >= deadline { return nil }
-            guard let end = bytes[index...].firstIndex(of: 0) else { return nil }
-            let header = String(decoding: bytes[index..<end], as: UTF8.self)
-            index = end + 1
-            var lines: [String] = []
-            while lines.count < 5 {
-                guard let newline = bytes[index...].firstIndex(of: 0x0A) else { return nil }
-                lines.append(String(decoding: bytes[index..<newline], as: UTF8.self))
-                index = newline + 1
-            }
-            guard let entry = entry(header: header, debug: lines) else { return nil }
-            entries.append(entry)
-        }
-        return entries
-    }
-
-    private static func entry(header: String, debug: [String]) -> UndoIndexEntry? {
-        guard let tab = header.firstIndex(of: "\t") else { return nil }
-        let fields = header[..<tab].split(separator: " ")
-        let path = String(header[header.index(after: tab)...])
-        guard fields.count == 3, let stage = Int(fields[2]), path.isEmpty == false else { return nil }
-        var mtime: (UInt32, UInt32)?
-        var size: UInt32?
-        var flags: UInt32?
-        for line in debug {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("mtime: ") {
-                let parts = trimmed.dropFirst("mtime: ".count).split(separator: ":")
-                if parts.count == 2, let seconds = UInt32(parts[0]), let nanoseconds = UInt32(parts[1]) {
-                    mtime = (seconds, nanoseconds)
-                }
-            } else if trimmed.hasPrefix("size: ") {
-                for pair in trimmed.split(separator: "\t") {
-                    let kv = pair.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                    guard kv.count == 2 else { continue }
-                    if kv[0] == "size" { size = UInt32(kv[1]) }
-                    if kv[0] == "flags" { flags = UInt32(kv[1], radix: 16) }
-                }
-            }
-        }
-        guard let mtime, let size, let flags else { return nil }
-        return UndoIndexEntry(
-            mode: String(fields[0]), object: String(fields[1]), stage: stage, path: path,
-            mtimeSeconds: mtime.0, mtimeNanoseconds: mtime.1, size: size, flags: flags)
-    }
-}
-
 /// What the working tree holds at an index entry's path.
 enum UndoWorktreeFile: Equatable {
     case missing
@@ -160,10 +84,9 @@ enum UndoGitCopy {
         runner: UndoGit, root: String, copy: borrowing UndoFD, copyPath: String, budget: UndoBudget,
         notes: inout [String]
     ) throws(UndoSkip) -> Kept {
-        guard let head = try headCommit(runner) else { throw noCommits }
-        let headTree = try runner.text(["rev-parse", "--verify", "-q", "HEAD^{tree}"])
-        var indexPath = try runner.text(["rev-parse", "--git-path", "index"])
-        if indexPath.hasPrefix("/") == false { indexPath = root + "/" + indexPath }
+        let start = try startingPoint(runner)
+        let (head, headTree) = (start.head, start.headTree)
+        let indexPath = start.index.hasPrefix("/") ? start.index : root + "/" + start.index
 
         guard mkdirat(copy.raw, stageName, 0o700) == 0 else { throw .io(stageName, errno: errno) }
         // Bounded too: what is left is swept by the next prune.
@@ -206,7 +129,7 @@ enum UndoGitCopy {
                 continue
             }
             if number & 0x3F == 0, ContinuousClock.now >= budget.deadline { throw .outOfTime }
-            let components = entry.path.split(separator: "/").map(String.init)
+            let components = entry.components
             guard let name = components.last, components.allSatisfy({ $0 != "." && $0 != ".." }) else { continue }
             // One open folder per level: deeper than the limit is never
             // walked (descriptors are finite).
@@ -303,6 +226,22 @@ enum UndoGitCopy {
             trees: indexTree + " " + workTree, leftAlone: leftAlone, inTheWay: inTheWay.sorted())
     }
 
+    /// HEAD's commit, its tree and the index file, from one git run. When
+    /// git does not answer all three, each is asked on its own, so the
+    /// reason a copy is left out stays the one that question gives.
+    private static func startingPoint(_ runner: UndoGit) throws(UndoSkip) -> (head: String, headTree: String, index: String) {
+        let output = try runner.run(["rev-parse", "HEAD^{commit}", "HEAD^{tree}", "--git-path", "index"])
+        let lines = String(decoding: output.stdout, as: UTF8.self).split(separator: "\n", maxSplits: 2).map(String.init)
+        if output.status == 0, lines.count == 3, UndoGit.isObjectID(lines[0]), UndoGit.isObjectID(lines[1]) {
+            return (lines[0], lines[1], lines[2].trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        guard let head = try headCommit(runner) else { throw noCommits }
+        return (
+            head, try runner.text(["rev-parse", "--verify", "-q", "HEAD^{tree}"]),
+            try runner.text(["rev-parse", "--git-path", "index"])
+        )
+    }
+
     /// The commit HEAD is at. Nil before the first one.
     private static func headCommit(_ runner: UndoGit) throws(UndoSkip) -> String? {
         let output = try runner.run(["rev-parse", "--verify", "-q", "HEAD^{commit}"])
@@ -332,7 +271,7 @@ enum UndoGitCopy {
         var inTheWay = Set<String>()
         for (number, entry) in entries.enumerated() where entry.isFile || entry.isLink {
             if number & 0x3F == 0, ContinuousClock.now >= budget.deadline { throw .outOfTime }
-            let components = entry.path.split(separator: "/").map(String.init)
+            let components = entry.components
             guard let name = components.last, components.count <= budget.maxDepth else { continue }
             let parent: Int32
             do throws(UndoSkip) {

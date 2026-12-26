@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 import RVFileStore
 import RVHistory
 import RVIsolation
@@ -801,9 +802,84 @@ struct AuditForwardInstallTests {
         #expect(AuditForwardInstall.accountName()?.isEmpty == false)
     }
 
-    @Test func linuxGetsACronLineInsteadOfAnInstall() {
-        let text = AuditForwardInstall.cronHint(plan(["--to", "https://siem.example.com/rv"], home: Home()))
-        #expect(text.contains("*/5 * * * * '/usr/local/bin/rv' 'audit' 'forward' '--to' 'https://siem.example.com/rv'"))
+    @Test func linuxGetsAUserTimerEveryFiveMinutes() throws {
+        let home = Home()
+        let plan = plan(["--to", "https://siem.example.com/rv?a=100%25", "--header", "Authorization=Bearer ${secret:SIEM}"], home: home)
+        let systemctl = RecordingSystemctl()
+        #expect(AuditForwardInstall.installTimer(plan, systemctl: systemctl, lingers: { $0 == "alice" })
+            == .success(.installed(lingers: true)))
+        #expect(systemctl.enabled == ["dev.rv.audit-forward.timer"])
+
+        let layout = OwnedPaths(home: try #require(HomeDirectory(validating: home.url.path)))
+        let service = try String(contentsOfFile: try #require(layout.auditForwardUnits.last), encoding: .utf8)
+        #expect(service.contains("""
+            ExecStart="/usr/local/bin/rv" "audit" "forward" "--to" "https://siem.example.com/rv?a=100%%25" "--header" "Authorization=Bearer $${secret:SIEM}"
+
+            """))
+        #expect(service.contains("Type=oneshot"))
+        let timer = try String(contentsOfFile: layout.auditForwardTimer, encoding: .utf8)
+        #expect(timer.contains("OnUnitActiveSec=300s"))
+        #expect(timer.contains("Unit=dev.rv.audit-forward.service"))
+        #expect(timer.contains("WantedBy=timers.target"))
+
+        let staying = AuditForwardInstall.timerText(plan, lingers: true)
+        #expect(staying.contains("systemctl --user disable --now dev.rv.audit-forward.timer;"))
+        #expect(staying.contains("loginctl") == false)
+        #expect(AuditForwardInstall.timerText(plan, lingers: false).contains("alice logs out"))
+    }
+
+    @Test func aTimerThatCannotStartIsAFailureAndNoManagerWritesNothing() throws {
+        let home = Home()
+        let plan = plan(["--to", "https://siem.example.com/rv"], home: home)
+        let folder = home.url.appendingPathComponent(".config/systemd/user").path
+
+        #expect(AuditForwardInstall.installTimer(plan, systemctl: RecordingSystemctl(reachable: false)) == .success(.noUserManager))
+        #expect(FileManager.default.fileExists(atPath: folder) == false)
+        #expect(AuditForwardInstall.cronLine(plan)
+            == "*/5 * * * * '/usr/local/bin/rv' 'audit' 'forward' '--to' 'https://siem.example.com/rv'")
+
+        guard case .failure(let failure) = AuditForwardInstall.installTimer(plan, systemctl: FailingSystemctl()) else {
+            Issue.record("a timer systemd did not start is not installed")
+            return
+        }
+        #expect(failure.message.contains("systemctl --user enable --now dev.rv.audit-forward.timer"))
+    }
+
+    @Test(arguments: [
+        ["--header", "Authorization=Bearer abc123"], ["--to", "https://user:pass@siem.example.com/rv"],
+        ["--to", "https://siem.example.com/rv", "--format", "oc\nsf"],
+    ])
+    func aTimerNeverHoldsACredentialOrATornLine(arguments: [String]) {
+        let home = Home()
+        let systemctl = RecordingSystemctl()
+        guard case .failure(let failure) = AuditForwardInstall.installTimer(plan(arguments, home: home), systemctl: systemctl) else {
+            Issue.record("\(arguments) must be refused")
+            return
+        }
+        #expect(failure.message.contains("abc123") == false && failure.message.contains("pass@") == false)
+        #expect(systemctl.enabled.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: home.url.appendingPathComponent(".config").path) == false)
+    }
+
+    @Test func aTimerForAnotherPlaceIsAConflict() throws {
+        let ingest = try #require(URL(string: "https://siem.example.com/rv"))
+        func unit(_ arguments: [String]) throws -> Data {
+            let units = try #require(AuditForwardInstall.units(plan(arguments, home: Home())))
+            return Data(try #require(units.first).body.utf8)
+        }
+        #expect(AuditForwardInstall.timerConflict(unit: nil, ingest: ingest) == nil)
+        #expect(AuditForwardInstall.timerConflict(
+            unit: try unit(["--header", "A=${secret:SIEM}", "--to", ingest.absoluteString]), ingest: ingest) == nil)
+        #expect(AuditForwardInstall.timerConflict(unit: try unit(["--to", "https://other.example.com/"]), ingest: ingest)
+            == "https://other.example.com/")
+        #expect(AuditForwardInstall.timerConflict(unit: try unit([]), ingest: ingest) == "the organization policy's audit.forward")
+        let edited = [
+            "", "[Service]\nExecStart=/usr/bin/rv audit forward --to https://siem.example.com/rv\n",
+            "ExecStart=\"rv\" \"--to\" \"https://siem.example.com/rv\"\nExecStart=\"rv\"\n",
+        ]
+        for text in edited {
+            #expect(AuditForwardInstall.timerConflict(unit: Data(text.utf8), ingest: ingest) == "an unreadable systemd unit")
+        }
     }
 }
 
