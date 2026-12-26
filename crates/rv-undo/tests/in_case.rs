@@ -179,10 +179,15 @@ fn a_home_folder_is_never_kept_whole() {
     assert_eq!(gone(&world, &copy), ["notes/n.md"]);
 }
 
+const TWO_HOURS: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
+
+fn date(at: &Path, then: std::time::SystemTime) {
+    std::fs::File::options().write(true).open(at).unwrap().set_modified(then).unwrap();
+}
+
 /// Makes a file as old as a project's own.
 fn age(at: &Path) {
-    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
-    std::fs::File::options().write(true).open(at).unwrap().set_modified(then).unwrap();
+    date(at, std::time::SystemTime::now() - TWO_HOURS);
 }
 
 /// What a script writes over is kept when the script itself is new.
@@ -217,6 +222,9 @@ fn a_new_script_is_read_for_what_it_writes_over() {
         // One that has been there for a while writes what it writes each time.
         age(&world.project.join(name));
         assert!(losses(&world).named.is_empty(), "{command}");
+        // A clock that was wrong says nothing about its age.
+        date(&world.project.join(name), std::time::SystemTime::now() + TWO_HOURS);
+        assert!(!losses(&world).named.is_empty(), "{command}");
     }
 }
 

@@ -302,10 +302,11 @@ fn written_before(at: &Path, earlier: &[Run], known: &Folders<'_>) -> Option<Str
     }
 }
 
-/// Whether a file changed a moment ago.
+/// Whether a file changed a moment ago. One from the future counts too: its
+/// clock was wrong, and a copy too many costs less than a file.
 fn is_new(at: &Path) -> bool {
     let changed = at.metadata().and_then(|meta| meta.modified());
-    changed.is_ok_and(|at| SystemTime::now().duration_since(at).is_ok_and(|age| age < JUST_NOW))
+    changed.is_ok_and(|at| SystemTime::now().duration_since(at).map_or(true, |age| age < JUST_NOW))
 }
 
 fn read_script(at: &Path) -> Option<String> {
