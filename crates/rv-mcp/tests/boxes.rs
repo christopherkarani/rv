@@ -194,6 +194,9 @@ async fn a_box_with_a_browser_keeps_ours_out_of_reach() {
 
     // The box's browser is gone, and what is outside goes on.
     over(move || drop(running)).await;
+    // A first call can still leave on the connection that ends at this moment.
+    let answer = app.call("browser__read", json!({})).await.unwrap_err();
+    assert!(answer.contains("a new box"), "{answer}");
     let answer = app.call("browser__read", json!({})).await.unwrap_err();
     assert!(answer.contains("not running") && answer.contains("a new box"), "{answer}");
     assert_eq!(app.call("acme__echo", json!({"text": "hi"})).await, Ok("hi".to_owned()));
