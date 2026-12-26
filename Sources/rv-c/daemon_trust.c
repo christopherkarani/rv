@@ -1016,61 +1016,16 @@ int rv_verify_local_evaluator(pid_t pid, const char *path) {
 
 #else /* Linux */
 
+#include <poll.h>
 #include <sys/socket.h>
 
-int rv_verify_unix_daemon(int fd) {
-    struct ucred cred;
-    socklen_t length = sizeof cred;
-    char link_path[64];
-    char peer_exe[PATH_MAX];
-    char self_exe[PATH_MAX];
-    char sibling[PATH_MAX];
-    char peer_real[PATH_MAX];
-    char sibling_real[PATH_MAX];
-    char *slash;
-    ssize_t n;
-    int written;
+/* Newer than the headers of Ubuntu 22.04; the number of x86_64 and arm64. */
+#ifndef SO_PEERPIDFD
+#define SO_PEERPIDFD 77
+#endif
 
-    memset(&cred, 0, sizeof cred);
-    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &length) != 0
-        || length != sizeof cred || cred.pid <= 0 || cred.uid != geteuid()) {
-        return 0;
-    }
-    written = snprintf(link_path, sizeof link_path, "/proc/%d/exe", (int)cred.pid);
-    if (written <= 0 || (size_t)written >= sizeof link_path) {
-        return 0;
-    }
-    n = readlink(link_path, peer_exe, sizeof peer_exe - 1);
-    if (n < 0 || n >= (ssize_t)sizeof peer_exe - 1) {
-        return 0;
-    }
-    peer_exe[n] = '\0';
-    n = readlink("/proc/self/exe", self_exe, sizeof self_exe - 1);
-    if (n < 0 || n >= (ssize_t)sizeof self_exe - 1) {
-        return 0;
-    }
-    self_exe[n] = '\0';
-    if (realpath(self_exe, sibling) == NULL) {
-        return 0;
-    }
-    slash = strrchr(sibling, '/');
-    if (slash == NULL) {
-        return 0;
-    }
-    slash[1] = '\0';
-    if (strlen(sibling) + 4 > sizeof sibling) {
-        return 0;
-    }
-    strcat(sibling, "rvd");
-    if (realpath(peer_exe, peer_real) == NULL
-        || realpath(sibling, sibling_real) == NULL) {
-        return 0;
-    }
-    return strcmp(peer_real, sibling_real) == 0;
-}
-
-/* `<dir of this executable>/<name>`, resolved. */
-static int sibling_real_path(const char *name, char *out) {
+/* The program `name` beside this one: the file itself, not its path. */
+static int sibling_file(const char *name, struct stat *out) {
     char self_exe[PATH_MAX];
     char sibling[PATH_MAX];
     char *slash;
@@ -1087,32 +1042,69 @@ static int sibling_real_path(const char *name, char *out) {
         return 0;
     }
     strcpy(slash + 1, name);
-    return realpath(sibling, out) != NULL;
+    return stat(sibling, out) == 0 && S_ISREG(out->st_mode);
 }
 
-int rv_verify_local_evaluator(pid_t pid, const char *path) {
-    char link_path[64];
-    char peer_exe[PATH_MAX];
-    char peer_real[PATH_MAX];
-    char path_real[PATH_MAX];
-    char sibling_real[PATH_MAX];
-    ssize_t n;
-    int written;
+static int same_file(const struct stat *a, const struct stat *b) {
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_size == b->st_size
+        && a->st_ctim.tv_sec == b->st_ctim.tv_sec && a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+}
 
-    if (pid <= 0 || path == NULL || !sibling_real_path(RV_EVALUATOR_NAME, sibling_real)
-        || realpath(path, path_real) == NULL || strcmp(path_real, sibling_real) != 0) {
+/* Whether `pid` runs `program`. The path that /proc shows would not do: a
+ * process can mount another file over it for itself alone. */
+static int runs_file(pid_t pid, const struct stat *program) {
+    char link_path[64];
+    struct stat running;
+    int written = snprintf(link_path, sizeof link_path, "/proc/%d/exe", (int)pid);
+    return written > 0 && (size_t)written < sizeof link_path && stat(link_path, &running) == 0
+        && same_file(&running, program);
+}
+
+/* A process descriptor is readable once the process has ended. */
+static int is_running(int process) {
+    struct pollfd ended = {.fd = process, .events = POLLIN, .revents = 0};
+    int count;
+    do {
+        count = poll(&ended, 1, 0);
+    } while (count < 0 && errno == EINTR);
+    return count == 0;
+}
+
+int rv_verify_unix_daemon(int fd) {
+    struct ucred cred;
+    socklen_t length = sizeof cred;
+    struct stat daemon;
+    int process = -1;
+    int ok;
+
+    memset(&cred, 0, sizeof cred);
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &length) != 0
+        || length != sizeof cred || cred.pid <= 0 || cred.uid != geteuid()) {
         return 0;
     }
-    written = snprintf(link_path, sizeof link_path, "/proc/%d/exe", (int)pid);
-    if (written <= 0 || (size_t)written >= sizeof link_path) {
-        return 0;
+    /* Kernels before 6.5 can't hold the process that listens. There the pid
+     * could be another program's by now, and only its file is compared. */
+    length = sizeof process;
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERPIDFD, &process, &length) != 0) {
+        if (errno != ENOPROTOOPT) {
+            return 0;
+        }
+        process = -1;
     }
-    n = readlink(link_path, peer_exe, sizeof peer_exe - 1);
-    if (n < 0 || n >= (ssize_t)sizeof peer_exe - 1) {
-        return 0;
+    ok = sibling_file("rvd", &daemon) && runs_file(cred.pid, &daemon)
+        && (process < 0 || is_running(process));
+    if (process >= 0) {
+        close(process);
     }
-    peer_exe[n] = '\0';
-    return realpath(peer_exe, peer_real) != NULL && strcmp(peer_real, sibling_real) == 0;
+    return ok;
+}
+
+/* `pid` is this process's own child and not reaped yet, so it stays its. */
+int rv_verify_local_evaluator(pid_t pid, const char *path) {
+    struct stat evaluator;
+    struct stat named;
+    return pid > 0 && path != NULL && sibling_file(RV_EVALUATOR_NAME, &evaluator)
+        && stat(path, &named) == 0 && same_file(&named, &evaluator) && runs_file(pid, &evaluator);
 }
 
 #endif

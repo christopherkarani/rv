@@ -1,6 +1,7 @@
 #if os(Linux)
 import Foundation
 import RVDomain
+import RVIsolation
 import Glibc
 import Synchronization
 
@@ -101,47 +102,10 @@ public final class UnixServiceConnection: Sendable {
     }
 
     /// The connected peer runs as this user and is the `rvd` next to this
-    /// executable. Mirrors `rv_verify_unix_daemon` in the C front door.
+    /// executable: the same file, whatever its path reads as. Mirrors
+    /// `rv_verify_unix_daemon` in the C front door.
     public static func isSiblingDaemon(_ fd: Int32) -> Bool {
-        var credentials = PeerCredentials()
-        var length = socklen_t(MemoryLayout<PeerCredentials>.size)
-        // unsafe: `&` passes pointers to locals (`credentials`, `length`) that outlive the call.
-        guard unsafe getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) == 0,
-              length == socklen_t(MemoryLayout<PeerCredentials>.size),
-              credentials.pid > 0, credentials.uid == geteuid()
-        else { return false }
-        guard let peer = resolvedLink("/proc/\(credentials.pid)/exe"),
-              let me = resolvedLink("/proc/self/exe")
-        else { return false }
-        let sibling = URL(fileURLWithPath: me).deletingLastPathComponent().appendingPathComponent("rvd").path
-        guard let siblingReal = realPath(sibling), let peerReal = realPath(peer) else { return false }
-        return siblingReal == peerReal
-    }
-
-    /// Linux `struct ucred`, which Glibc's Swift module hides behind
-    /// `_GNU_SOURCE`: pid, uid, gid, each 32 bits.
-    private struct PeerCredentials {
-        var pid: pid_t = 0
-        var uid: uid_t = 0
-        var gid: gid_t = 0
-    }
-
-    private static func resolvedLink(_ path: String) -> String? {
-        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
-        // unsafe: readlink gets String arguments as C strings that live for the call; `&` passes pointers to
-        // locals (`buffer`) that outlive the call.
-        let count = unsafe readlink(path, &buffer, Int(PATH_MAX))
-        guard count > 0, count < Int(PATH_MAX) else { return nil }
-        buffer[count] = 0
-        return String(nulTerminated: buffer)
-    }
-
-    private static func realPath(_ path: String) -> String? {
-        // unsafe: realpath gets String arguments as C strings that live for the call; C strings are copied
-        // into a String at once; memory the C call malloc'd is freed once, after the copy.
-        guard let resolved = unsafe realpath(path, nil) else { return nil }
-        defer { unsafe free(resolved) }
-        return unsafe String(cString: resolved)
+        LinuxPeerIdentity.installed()?.runs("rvd", fd) == true
     }
 
     private static func setTimeouts(_ fd: Int32, milliseconds: Int) {

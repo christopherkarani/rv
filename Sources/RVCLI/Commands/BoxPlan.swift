@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVIPC
 import RVIsolation
 import RVSecrets
 
@@ -27,12 +28,16 @@ enum BoxTarget: Equatable, Sendable {
     case close(BoxCloseRequest)
     /// `rv box default [on | off]`: boxed by default.
     case defaultSwitch(BoxDefaultRequest)
+    /// `rv box asks [--json]`: the words after `asks`.
+    case asks([String])
+    /// `rv box approve | decline [<id>]`: the owner's answer to a box.
+    case answer(BoxAnswerRequest)
 
     /// Starts something in a box.
     var runs: Bool {
         switch self {
         case .shell, .agent, .command: true
-        case .list, .sent, .setupMac, .tidy, .done, .close, .defaultSwitch: false
+        case .list, .sent, .setupMac, .tidy, .done, .close, .defaultSwitch, .asks, .answer: false
         }
     }
 }
@@ -106,36 +111,6 @@ struct BoxPathHit: Equatable, Sendable {
     var resolved: String
 }
 
-/// What the resolver reads from the machine. Production fills it from
-/// the process and the file system; tests pass values.
-/// A folder's `(st_dev, st_ino)`: the same folder under any spelling (a
-/// symlink, a bind mount, the macOS Data volume's firmlinks).
-struct FileIdentity: Hashable, Sendable {
-    var device: UInt64
-    var inode: UInt64
-}
-
-struct BoxSurroundings {
-    var host = BoxHost.mac
-    /// Canonical current directory.
-    var workingDirectory: String
-    /// Canonical home directory from the passwd entry, never `$HOME`; nil
-    /// when it cannot be found, and then no box starts.
-    var home: String?
-    /// Other spellings of home, such as `/System/Volumes/Data/Users/<me>`.
-    var homeAliases: [String] = []
-    /// The identity of a folder, or nil when it can't be read.
-    var identity: (String) -> FileIdentity? = { _ in nil }
-    /// Owner resource profiles (runtime-resources.json); `.empty` when none.
-    var policy: RuntimeResourcePolicy
-    /// secrets.json, to tell placeholders from copied values.
-    var secrets: SecretsConfiguration = .empty
-    /// Whether `<directory>/.git` exists (a directory, or a worktree's file).
-    var hasGitEntry: (String) -> Bool
-    /// An executable named `name` in the host PATH's absolute directories.
-    var findOnPath: (String) -> BoxPathHit?
-}
-
 /// The functional core of `rv box`: argument resolution, the project root,
 /// profile choice and the words rv prints. No I/O: `BoxCommand` reads the
 /// machine into `BoxSurroundings` and performs the launch.
@@ -186,6 +161,14 @@ enum BoxPlan {
         if first == "sent" {
             if let refusal = listRefusal(rest, command: "rv box sent", extra: ["--all"]) { return .failure(refusal) }
             return .success(.sent(rest))
+        }
+        if first == "asks" {
+            if let refusal = listRefusal(rest, command: BoxAsks.command) { return .failure(refusal) }
+            return .success(.asks(rest))
+        }
+        if let decision = DecideBoxAskParams.Decision(rawValue: first) {
+            if rest.contains(where: isWallOrProfileFlag) { return .failure(wallFlagsRefusal("rv box \(first)")) }
+            return BoxAnswerRequest.parse(decision, rest)
         }
         if first == "tidy" {
             if rest.contains(where: isWallOrProfileFlag) { return .failure(wallFlagsRefusal("rv box tidy")) }
@@ -277,9 +260,11 @@ enum BoxPlan {
                 fix: invocation(wall: .lighter, target: .agent("claude", arguments: [])), exitCode: 64)
         }
         switch target {
-        case .done, .defaultSwitch, .close:
+        case .done, .defaultSwitch, .close, .asks, .answer:
             guard linux || mac || profile != nil else { return nil }
             switch target {
+            case .asks: return wallFlagsRefusal(BoxAsks.command)
+            case .answer(let request): return wallFlagsRefusal(BoxAnswerRequest.command(request.decision))
             case .done: return wallFlagsRefusal("rv box done")
             case .close: return wallFlagsRefusal("rv box close")
             default: return wallFlagsRefusal("rv box default")
@@ -348,6 +333,10 @@ enum BoxPlan {
         case .defaultSwitch(let request):
             words.append("default")
             if case .turn(let on) = request { words.append(on ? "on" : "off") }
+        case .asks(let rest):
+            words += ["asks"] + rest.map(InitRun.shellWord)
+        case .answer(let request):
+            words += [request.decision.rawValue] + (request.ask.map { [$0] } ?? [])
         }
         return words.joined(separator: " ")
     }
@@ -541,7 +530,7 @@ enum BoxPlan {
             (name, arguments, hook) = ("bash", [], nil)
         case .shell:
             return .success(.shell(project: project))
-        case .list, .sent, .setupMac, .tidy, .done, .close, .defaultSwitch:
+        case .list, .sent, .setupMac, .tidy, .done, .close, .defaultSwitch, .asks, .answer:
             return .failure(BoxRefusal(why: "Nothing to launch.", fix: "rv box --help", exitCode: 64))
         case .agent(let agent, let rest):
             // Claude, Codex and Antigravity start in their no-prompt mode (6.2).

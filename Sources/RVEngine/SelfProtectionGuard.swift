@@ -705,9 +705,10 @@ private func isWeakeningSub(
         // L5: `rv box done` brings a box's work home, `rv box close` ends
         // one and drops what is still in it, and `rv box default on|off`
         // decides whether agents start boxed; all are the owner's.
+        // `rv box approve` and `rv box decline` answer what a box asks for.
         // Bare `rv box default` only shows the setting. Every other word is
         // an agent or command run in a box, which only tightens.
-        if sub == "done" || sub == "close" { return true }
+        if sub == "done" || sub == "close" || sub == "approve" || sub == "decline" { return true }
         guard sub == "default" else { return false }
         return tail.contains { $0.hasPrefix("-") == false || isUnmodelledWord($0) }
     case "pause":

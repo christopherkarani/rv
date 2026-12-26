@@ -26,6 +26,7 @@ struct BoxCommand: AsyncParsableCommand {
 
     /// Words offered after `rv box`: the known agents, `list` and `setup`.
     static let completions = RuntimeAgentEntries.known + ["list", "close", "sent", "setup", "tidy", "done", "default"]
+        + (BoxAnswers.here ? ["asks", "approve", "decline"] : [])
 
     @Flag(name: .long, help: "Run in a network-less Linux micro-VM.")
     var linux = false
@@ -98,6 +99,17 @@ struct BoxCommand: AsyncParsableCommand {
                 return
             }
             try await BoxDefaultFlow.run(request)
+        case .asks, .answer:
+            if words.contains(where: { $0 == "--help" || $0 == "-h" }) {
+                _ = HelpDispatch.tryEmit(arguments: ["box", "--help"])
+                return
+            }
+            if let refusal = BoxAnswers.refusal { try BoxRun.refuse(refusal) }
+            if case .answer(let request) = target {
+                try await BoxAsksRun.answer(request)
+            } else {
+                try await BoxAsksCommand.parse(Array(words.dropFirst())).run()
+            }
         case .agent(let name, let arguments) where BoxAgentLogin(agentName: name) != nil:
             // `rv box claude` is `rv claude` spelled long: the same wall choice.
             try await BoxAgentFrontDoor.run(

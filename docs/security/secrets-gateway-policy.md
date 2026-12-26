@@ -1210,6 +1210,10 @@ shape as `allow`. A request they match needs a human's yes, every time:
 - An approval is filed for one placeholder, so one runtime. Another
   runtime's identical request files its own approval and never waits on or
   spends this one.
+- On a Mac the human answers in rv's approval window. For a box on Linux they
+  answer in their own terminal, with `rv box approve` or `rv box decline` and
+  their login password ([When a box asks you](linux-firecracker.md#when-a-box-asks-you)).
+  Everything here is the same for both.
 - The request is held up to 20 seconds. Then it is refused with
   `approvalPending` and `Retry-After: 5`. Once the human approves, the next
   identical request consumes the approval and is forwarded. Each approval
@@ -1225,8 +1229,8 @@ shape as `allow`. A request they match needs a human's yes, every time:
   a signing refusal), the request is not forwarded and the approval is
   spent; the next request asks again. The forward record has to stay last
   before the send, so this order is deliberate.
-- Approvals need the runtime's admission channel and a live agent
-  principal: a runtime launched with an agent definition. Otherwise, a
+- Approvals need rv's service and a live agent principal: a box, or a
+  runtime launched with an agent definition. Otherwise, a
   request `approve` matches is refused with `approvalUnavailable`.
 - Revoking the lease or ending the runtime cancels its open approvals.
 

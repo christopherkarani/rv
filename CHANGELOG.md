@@ -269,6 +269,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- On Linux, `rv` and rv's hook take only the installed `rvd` for rv's service. They compared the path of the program at the other end of the socket, which a program of yours could fake with a mount of its own. They now compare the file itself, and the kernel holds the process while rv looks (Linux 6.5 or newer).
 - `tar -xf x.tar -C ~/.claude --checkpoint` is stopped, as it is without `--checkpoint`. GNU tar takes that option without a number, and rv then lost track of what tar unpacks and where.
 - `tar xf x.tar -C /etc` stops as `tar -xf x.tar -C /etc` does, and `tar xfC x.tar ~/.claude` as `tar -xf x.tar -C ~/.claude` does. rv missed the spelling without a dash.
 - `tar --remove-files` is read as the delete it is. `tar -cf out.tar ../other --remove-files` ran although it deletes a folder outside the project, and so did one that takes `.git`, a name in a variable or a list of files. Packing and removing files inside the project still runs, after a copy, and so does a folder under `/tmp`, as `rm -rf /tmp/dir` does.
