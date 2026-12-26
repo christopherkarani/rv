@@ -377,7 +377,8 @@ How it starts the command:
 - The command's environment is rv's own, minus every variable a selected
   secret stages (the shell's copy of the real value among them, and
   `AWS_SESSION_TOKEN`/`AWS_SECURITY_TOKEN` for an AWS secret), minus the
-  variable a `hostEnvironment` source reads, minus any variable whose
+  variable a `hostEnvironment` or `platform` source reads, minus any
+  variable whose
   value (trimmed of surrounding whitespace or not) is a selected secret's
   real value or one part of an AWS credential set, or contains one that is
   12 bytes or longer (`Bearer <token>`, a connection URL with the password
@@ -392,6 +393,10 @@ How it starts the command:
   the names removed by value are listed on stderr. A variable whose value
   is not valid UTF-8 reaches rv already repaired by Foundation, so a real
   value hidden in one is not recognised.
+- When the environment names a proxy that plain HTTP goes through
+  (`HTTP_PROXY`, `ALL_PROXY`, either spelling), `127.0.0.1` joins the
+  exceptions in `NO_PROXY` and `no_proxy`. Without it a client sends the
+  requests meant for the gateway, placeholder included, to that proxy.
 - On macOS, `posix_spawn` with `POSIX_SPAWN_SETPGROUP` and
   `POSIX_SPAWN_START_SUSPENDED` creates the command as its own group leader
   and stops it before its first instruction. rv records the leader's pid
@@ -600,7 +605,10 @@ but the last two have passed.
 
 A `hostEnvironment` source is refused because its value sits in the
 environment rv was started with, which the MCP client that started rv
-also holds and may pass to every other server it starts.
+also holds and may pass to every other server it starts. A `platform`
+source that names a variable is accepted: what the client holds there is
+the platform's stand-in, which is worth nothing off this machine and
+buys a server on it nothing its cage lets it use.
 
 Other processes' arguments and environment, as measured on macOS 27.
 Uncaged, `sysctl` `KERN_PROCARGS2` answers a same-user caller with the
@@ -870,7 +878,7 @@ cage, a server with placeholders is refused.
 - The server reads the environment of nothing outside its cage: not
   serve's, not the helper's. Run as root it may (`CAP_PERFMON`); what it
   would find there is no key, since a `hostEnvironment` source is never a
-  placeholder. Any process's arguments stay readable, and rv puts no
+  placeholder and a `platform` source's variable holds a stand-in. Any process's arguments stay readable, and rv puts no
   secret in one.
 - It cannot ask the keyring for the key. The Secret Service answers on
   the session bus, a Unix socket outside the server's own directories,
@@ -1130,6 +1138,67 @@ makes the gateway sign instead:
 | `awsUnsignedPayload` | 400 | no | `X-Amz-Content-Sha256` is `UNSIGNED-PAYLOAD` or `STREAMING-UNSIGNED-PAYLOAD-TRAILER` on a binding whose `service` is not `s3`. Send the body with a payload hash |
 | `awsCredentialsInResponse` | 502 | no | the upstream's answer contains a `SecretAccessKey` field (a non-S3 binding). The upstream produced it, not the agent, so it is not misuse; the response is not forwarded |
 | `awsSignedStreaming` | 400 | no | `X-Amz-Content-Sha256` is a signed-chunk or event-stream mode (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, `...-TRAILER`, `...-EVENTS`, ECDSA). Each chunk signature chains to the seed signature the gateway replaces. Configure the SDK for unsigned payloads with trailing checksums |
+
+## Keys the platform holds
+
+A `platform` source is for a machine whose cloud platform keeps the key
+outside it and adds it to requests on their way out
+([headless-secret-store.md](headless-secret-store.md), option E). There is
+no value for rv to resolve. Where the key goes, the gateway writes a
+stand-in:
+
+- `{"platform": {}}`: rv's own word, `rv-platform-adds-this-key`, for a
+  platform that writes its key over the header whatever it holds. The
+  word is the same everywhere and no secret. If nothing writes over it,
+  the API refuses the request.
+- `{"platform": {"variable": "NAME"}}`: the platform's own stand-in, read
+  from rv's environment and sent on byte for byte, for a platform that
+  swaps exactly that. If the variable is not set the launch is refused;
+  rv's word does not take its place.
+
+Surfaces, `allow` and `approve` rules, `binaries`, expiry, the runtime
+binding and the audit are those of any gateway secret: rv decides whether
+the request leaves, the platform adds the key once it has. What differs:
+
+- **Gateway delivery only.** A definition with another delivery is
+  refused, and so is the source for a stdio MCP server's `secrets`, a
+  remote server's header or `rv audit forward`. Each would pass the
+  stand-in off as the key.
+- **No fingerprint.** The audit records carry none, since one of the
+  stand-in would read as the key's. The staged record says `provider:
+  platform` and "your platform adds the key"; `rv secrets check` says that
+  rv has no value to check.
+- **Not in leak scans.** There is no value to look for.
+- **The platform's stand-in is kept like a value** in the launch: it is
+  removed from the command's environment, copies included, and scrubbed
+  from answers, because on this machine it spends the key past rv's rules.
+  rv's own word is not: other variables may hold it.
+- **An upstream `401`** reaches the agent as the same `502` as for any
+  secret, with a line that points at the platform and not at `rv secrets
+  add`.
+- **Managed policy** must name `platform` in `secrets.allowedSources` if
+  it has that list. An older policy file with a list does not allow it.
+
+What this does not give:
+
+- rv's rules bind only programs whose one way out is rv. The platform
+  adds its key to every request that leaves for that host. In an
+  uncontained `rv run` the command can send one itself, and in a cage so
+  can a program whose `sandbox.hosts` lists the host.
+- A key the upstream repeats in an answer is not scrubbed: rv does not
+  know it. (The platform may scrub it.)
+- rv reaches the upstream with the system's proxy settings and CA bundle.
+  On Linux that is `HTTPS_PROXY` and `/etc/ssl/certs`; a platform that
+  ends TLS itself must have put its authority there. Behind a proxy the
+  answer's head reaches the client with its first byte of body, because
+  Foundation on Linux reports the proxy's own `200` for the tunnel first.
+
+Tested: `Scripts/linux-platform-key-e2e.py`, through
+`Scripts/linux-rv-run-e2e.sh`, runs the real `rv run` with a proxy that
+plays each kind of platform as the only way out of a network namespace.
+`Scripts/mcp-phase7-proof.py` does it for a caged MCP server, up to where
+the request leaves rv.
+No real platform has been tried.
 
 ## OAuth tokens
 

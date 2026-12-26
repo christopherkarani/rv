@@ -129,9 +129,12 @@ public struct SecretRelease: Sendable {
     /// The failure is a refusal found before any read; a read that fails
     /// lands in `unreadable`. An OAuth source reads its refresh token and
     /// client secret from the Keychain and never mints (minting would rotate
-    /// the token). Any other source is read once and split into its credential parts.
+    /// the token). A key the platform holds has nothing to look for: rv never
+    /// has it, and its stand-in in a file gives nothing away. Any other
+    /// source is read once and split into its credential parts.
     public func scanValues(_ definition: SecretDefinition) -> Result<HostScan, SecretRefusal> {
         if let refusal = hostAdmission(definition.source, named: definition.name) { return .failure(refusal) }
+        if definition.source.isHeldByPlatform { return .success(HostScan(values: [], unreadable: [])) }
         if case .oauth(let oauth) = definition.source {
             var values: [SecretValue] = []
             var unreadable: [SecretRefusal.Reason] = []

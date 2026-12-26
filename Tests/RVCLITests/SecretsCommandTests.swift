@@ -718,7 +718,7 @@ struct SecretsCommandTests {
         #expect(failure.message
             == "could not store ACME_KEY \(SecretKeychainWriter.storeFailureSuffix); its definition was saved to "
                 + "secrets.json, but the value you gave was not stored: once \(SecretKeychain.storeName) is available, run this "
-                + "command again or `rv secrets add ACME_KEY` to store it")
+                + "command again or `rv secrets add ACME_KEY` to store it\(SecretKeychainWriter.platformAdvice("ACME_KEY"))")
     }
 
     /// Allow rules, surfaces, the placeholder prefix and the order of agents

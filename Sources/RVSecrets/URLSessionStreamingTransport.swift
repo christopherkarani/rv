@@ -68,6 +68,8 @@ final class URLSessionStreamingTransport: @unchecked Sendable {
 
     let limits: Limits
     let budget: URLSessionStreamingBudget
+    /// Whether a proxy may stand between this process and an `https` upstream.
+    private let tunnelled: Bool
     private let lock = NSLock()
     private var idle: [URLSessionStreamingSession] = []
     private var made = 0
@@ -83,9 +85,22 @@ final class URLSessionStreamingTransport: @unchecked Sendable {
         return (made, made - invalidated)
     }
 
-    init(limits: Limits = Limits()) {
+    init(limits: Limits = Limits(), tunnelled: Bool? = nil) {
         self.limits = limits
         budget = URLSessionStreamingBudget(limits)
+        self.tunnelled = tunnelled ?? Self.tunnels(ProcessInfo.processInfo.environment)
+    }
+
+    /// Whether corelibs-foundation may report a proxy's own answer as the
+    /// upstream's: libcurl takes a proxy for `https` from these variables.
+    /// `NO_PROXY` is left out: holding a head for nothing only delays it.
+    /// Darwin reports the upstream's answer alone.
+    static func tunnels(_ environment: [String: String]) -> Bool {
+        #if canImport(Darwin)
+        return false
+        #else
+        return ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"].contains { environment[$0]?.isEmpty == false }
+        #endif
     }
 
     /// An idle session holds its delegate until it is invalidated. Every
@@ -105,7 +120,8 @@ final class URLSessionStreamingTransport: @unchecked Sendable {
         }
         let session = take()
         let exchange = URLSessionStreamingExchange(
-            task: session.session.dataTask(with: urlRequest), budget: budget, handoff: limits.handoff)
+            task: session.session.dataTask(with: urlRequest), budget: budget, handoff: limits.handoff,
+            tunnelled: tunnelled)
         session.delegate.register(exchange)
         exchange.task.resume()
         let clean = exchange.deliver(to: sink)
@@ -298,11 +314,18 @@ final class URLSessionStreamingExchange: @unchecked Sendable {
     private var overflowed = false
     /// corelibs-foundation hands on a challenged 401 and then the challenge.
     private var headed = false
+    /// corelibs-foundation hands on a proxy's `200` for the tunnel, or its
+    /// `407`, as if the upstream had answered, and then the upstream's
+    /// answer. Nothing tells them apart but what follows, so the newest head
+    /// waits here for its first byte of body, or for the end.
+    private let tunnelled: Bool
+    private var held: Event?
 
-    init(task: URLSessionDataTask, budget: URLSessionStreamingBudget, handoff: Int?) {
+    init(task: URLSessionDataTask, budget: URLSessionStreamingBudget, handoff: Int?, tunnelled: Bool = false) {
         self.task = task
         self.budget = budget
         self.handoff = handoff
+        self.tunnelled = tunnelled
     }
 
     var overflowReason: String {
@@ -312,26 +335,41 @@ final class URLSessionStreamingExchange: @unchecked Sendable {
     }
 
     /// From the delegate queue. With a `handoff`, a body waits there while
-    /// more than that waits for the sink; otherwise nothing waits.
-    func push(_ event: Event) {
+    /// more than that waits for the sink; otherwise nothing waits. A `final`
+    /// head is known to be the upstream's.
+    func push(_ event: Event, final: Bool = false) {
         var cancel = false
         condition.lock()
         switch event {
         case .head:
-            if headed == false { append(event) }
-            headed = true
+            held = event
+            if final || tunnelled == false { settleHead() }
         case .body(let data):
+            settleHead()
             cancel = takeBody(data)
             // Queued first, so a blocked callback holds no second body.
             if let handoff, dropping == false, queuedBytes > handoff {
                 budget.notePaced()
                 while dropping == false, queuedBytes > handoff { condition.wait() }
             }
-        case .finish, .fail:
+        case .finish:
+            settleHead()
+            append(overflowed ? .fail(overflowReason) : event)
+        case .fail:
+            // A head still held may be the proxy's: a tunnel it refused is
+            // no answer from the upstream.
             append(overflowed ? .fail(overflowReason) : event)
         }
         condition.unlock()
         if cancel { task.cancel() }
+    }
+
+    /// Under the lock: hands on the held head, if it is the first.
+    private func settleHead() {
+        guard let head = held else { return }
+        held = nil
+        if headed == false { append(head) }
+        headed = true
     }
 
     /// Under the lock: admits a body, failing whoever the budget names.
@@ -567,7 +605,7 @@ final class URLSessionStreamingDelegate: NSObject, URLSessionDataDelegate, @unch
         let disposition = Self.disposition(forAuthenticationMethod: challenge.protectionSpace.authenticationMethod)
         if disposition == .cancelAuthenticationChallenge, let exchange = exchange(for: task) {
             let response = challenge.failureResponse as? HTTPURLResponse
-            exchange.push(.head(status: response?.statusCode ?? 401, headers: response.map(Self.headers(of:)) ?? []))
+            exchange.push(.head(status: response?.statusCode ?? 401, headers: response.map(Self.headers(of:)) ?? []), final: true)
         }
         completionHandler(disposition, nil)
     }

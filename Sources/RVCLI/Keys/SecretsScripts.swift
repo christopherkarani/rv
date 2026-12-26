@@ -129,6 +129,7 @@ enum SecretsKindNo {
         case .azure: "in Azure Key Vault"
         case .awsProfile: "in an AWS profile"
         case .oauth: "minted by rv from an OAuth grant"
+        case .platform: "with your platform, which adds it to requests; rv never has it"
         }
     }
 

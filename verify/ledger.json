@@ -455,6 +455,30 @@
       }
     },
     {
+      "id": "RUN-02",
+      "tier": "T2",
+      "promise": "On Linux a key that the cloud platform adds to requests works through rv run with no value in rv: the command holds a placeholder, the request leaves with rv's stand-in or the platform's own and arrives with the key, rv's rules and records stay, a platform that adds none is named in the refusal, and neither the key nor the platform's stand-in is in rv's files or the command's environment",
+      "artifact": "rv Linux port, step G4; docs/security/secrets-gateway-policy.md (Keys the platform holds). The platform is a stand-in for one; no real platform was tried",
+      "paths": [
+        "Sources/RVSecrets/**",
+        "Sources/RVIsolation/SecretRun*.swift",
+        "Scripts/linux-platform-key-e2e.py",
+        "Scripts/linux-rv-run-e2e.sh",
+        "Scripts/throwaway-localhost-ca.sh"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/linux-rv-run-e2e.sh",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "root": true,
+        "ci": "pr / linux root e2e"
+      }
+    },
+    {
       "id": "MCP-01",
       "tier": "T2",
       "promise": "MCP approvals custodian installs, gates an approval, refuses a replayed grant and a rolled-back mcp.json; rv mcp trust and serve gate servers through it; the OAuth tokens of a remote server go to the desktop keyring, and a file that held them goes only once the keyring gave the same ones back",

@@ -2,7 +2,7 @@
 # path count  (may shrink, never grow; regenerate with --rebaseline)
 Sources/RVCLI/Commands/BoxPlan.swift 818
 Sources/RVCLI/Commands/EgressCommand.swift 829
-Sources/RVCLI/Commands/SecretsCommand.swift 1359
+Sources/RVCLI/Commands/SecretsCommand.swift 1288
 Sources/RVCLI/Commands/WorkspaceCommand.swift 999
 Sources/RVCLI/Doctor/DoctorInstallProbes.swift 817
 Sources/RVCLI/Help/HelpCatalog.swift 1301
@@ -30,7 +30,6 @@ Sources/RVMCPCustodianCore/ApprovalKeychain.swift 962
 Sources/RVPolicy/PolicyDiffRisk.swift 941
 Sources/RVPolicy/TypedRuleStore.swift 1404
 Sources/RVSecrets/SecretGateway.swift 1121
-Sources/RVSecrets/SecretsConfiguration.swift 822
 Sources/RVService/GatedEvaluate.swift 1302
 Sources/RVService/ServiceRuntime.swift 1211
 Sources/RVService/WorkspaceOperatorCeremony.swift 875

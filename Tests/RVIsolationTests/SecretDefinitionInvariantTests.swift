@@ -124,6 +124,7 @@ struct SecretDefinitionInvariantTests {
         .oauth(OAuthSource(
             tokenURL: URL(string: "https://auth.example.com/token")!, clientID: "id",
             refreshToken: SecretKeychainItem(service: "s", account: "a"))),
+        .platform(variable: nil),
     ]
 
     /// No `default`: adding a `SecretSource` case stops this compiling until `samples` and the kind lists follow.
@@ -140,6 +141,7 @@ struct SecretDefinitionInvariantTests {
         case .azure: 8
         case .awsProfile: 9
         case .oauth: 10
+        case .platform: 11
         }
     }
 
@@ -157,7 +159,7 @@ struct SecretDefinitionInvariantTests {
             .awsSigV4(AWSSigningBinding(
                 upstream: URL(string: "https://s3.us-east-1.amazonaws.com")!, region: "us-east-1", service: "s3",
                 endpointEnv: "AWS_ENDPOINT_URL_S3"))
-        case .oauth: .gateway(SecretGatewayBinding(upstream: URL(string: "https://api.example.com")!, baseURLEnv: "A_BASE"))
+        case .oauth, .platform: .gateway(SecretGatewayBinding(upstream: URL(string: "https://api.example.com")!, baseURLEnv: "A_BASE"))
         default: .environment
         }
     }
@@ -169,9 +171,9 @@ struct SecretDefinitionInvariantTests {
     }
 
     @Test func everySourceCaseHasOneSampleAndTheKindListsAgree() {
-        #expect(Self.samples.map(index) == Array(0..<11))
+        #expect(Self.samples.map(index) == Array(0..<12))
         let kinds = Self.samples.map(\.kind.rawValue)
-        #expect(kinds.count == 11)
+        #expect(kinds.count == 12)
         #expect(Set(kinds) == Set(ManagedPolicy.secretSourceKinds))
         #expect(Set(kinds).count == ManagedPolicy.secretSourceKinds.count)
     }
@@ -241,7 +243,9 @@ struct SecretDefinitionInvariantTests {
           {"name":"OAUTH_KEY","source":{"oauth":{"tokenURL":"https://auth.example.com/oauth/token","clientID":"client-1",
              "clientSecret":{"service":"rv.oauth","account":"secret"},
              "refreshToken":{"service":"rv.oauth","account":"refresh"},"scope":"read write"}},
-           "delivery":{"gateway":{"upstream":"https://api.example.com","baseURLEnv":"OAUTH_BASE"}}}
+           "delivery":{"gateway":{"upstream":"https://api.example.com","baseURLEnv":"OAUTH_BASE"}}},
+          {"name":"PLATFORM_KEY","source":{"platform":{"variable":"PLATFORM_STAND_IN"}},
+           "delivery":{"gateway":{"upstream":"https://api.example.com","baseURLEnv":"PLATFORM_BASE"}}}
         ]}
         """
 
@@ -251,7 +255,7 @@ struct SecretDefinitionInvariantTests {
 
     @Test func theGoldenConfigurationCoversEverySourceAndDelivery() throws {
         let secrets = try goldenConfiguration().secrets
-        #expect(secrets.map(\.source).map(index).sorted() == Array(0..<11))
+        #expect(secrets.map(\.source).map(index).sorted() == Array(0..<12))
         #expect(Set(secrets.map(\.delivery).map(deliveryIndex)) == [0, 1, 2])
         #expect(secrets.compactMap(\.refresh).count == 3)
         #expect(secrets.compactMap(\.binaries).count == 2)
@@ -491,6 +495,20 @@ struct SecretDefinitionInvariantTests {
               },
               "scope" : "read write",
               "tokenURL" : "https://auth.example.com/oauth/token"
+            }
+          }
+        },
+        {
+          "delivery" : {
+            "gateway" : {
+              "baseURLEnv" : "PLATFORM_BASE",
+              "upstream" : "https://api.example.com"
+            }
+          },
+          "name" : "PLATFORM_KEY",
+          "source" : {
+            "platform" : {
+              "variable" : "PLATFORM_STAND_IN"
             }
           }
         }

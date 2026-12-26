@@ -113,7 +113,7 @@ struct AutoCommandTests {
     @Test func status_unsupported_saysMacOSOnly() throws {
         try withHome { home in
             let out = AutoRun.status(world(home, supported: false), ink: Self.ink, json: false)
-            #expect(out.stdout == "rv auto · off\n\n○ Auto isn't on this system yet: rv's model runs on macOS only. rv's rules still guard everything.\n")
+            #expect(out.stdout == "rv auto · off\n\n○ Auto isn't on this system: rv's model runs on macOS only. rv's rules still guard everything.\n")
             #expect(out.exitCode == 0)
         }
     }

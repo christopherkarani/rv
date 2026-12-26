@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 import RVIsolationCore
 
 /// Linux store for the values rv keeps itself (`rv secrets set`, `rv login
@@ -153,6 +154,16 @@ package enum SecretServiceTool {
         case .available:
             "in the Secret Service (secret-tool store failed: is a keyring such as gnome-keyring "
                 + "running and unlocked?)"
+        }
+    }
+
+    /// See ``SecretKeychainWriter/platformAdvice(_:)``.
+    package static func platformAdvice(_ name: String, _ availability: Availability = availability()) -> String {
+        switch availability {
+        case .missingTool, .noSessionBus:
+            "; if your cloud platform adds this key to requests, leave it there: "
+                + "\(CommandVocabulary.Alias.secretsAdd.invocation) \(name) --from platform://"
+        case .available: ""
         }
     }
 

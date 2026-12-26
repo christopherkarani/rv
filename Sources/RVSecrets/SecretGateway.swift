@@ -134,6 +134,7 @@ public final class SecretGateway: @unchecked Sendable {
         /// Values this entry held before, newest first, still scrubbed from responses.
         var previous: [SecretValue] = []
         var rotation: SecretRotationState?
+        var heldByPlatform = false
     }
 
     public static let maximumBodyBytes = 32 * 1024 * 1024
@@ -801,6 +802,7 @@ final class GatewayResponseWriter: SecretResponseSink, @unchecked Sendable {
     static let holdLimit = 64 * 1024
     private var held: [UInt8]?
     private let watching: Bool
+    private let rejected: String
     private(set) var refusal: GatewayRefusal?
     private(set) var status = 502
     /// The upstream's own status, before any rewrite. Nil when none arrived.
@@ -813,9 +815,9 @@ final class GatewayResponseWriter: SecretResponseSink, @unchecked Sendable {
     /// With a `pace`, a client too slow to take in its answer is cut off.
     init(
         fd: Int32, method: String, scrub pairs: [(needle: [UInt8], replacement: [UInt8])], tripwires: [[UInt8]] = [],
-        pace: GatewayClientPace? = nil
+        pace: GatewayClientPace? = nil, rejected: String = rejectedCredential
     ) {
-        self.fd = fd
+        (self.fd, self.rejected) = (fd, rejected)
         if let pace { transmit = { pace.write($0, $1) } }
         self.method = method
         let watching = tripwires.isEmpty == false
@@ -837,8 +839,7 @@ final class GatewayResponseWriter: SecretResponseSink, @unchecked Sendable {
             self.status = 502
             failure = "upstream returned 401 for the brokered credential"
             closed = true
-            _ = transmit(fd, GatewaySocket.plainResponse(
-                status: 502, reason: "the brokered credential was rejected upstream; update it with `\(CommandVocabulary.Alias.secretsAdd.invocation)`"))
+            _ = transmit(fd, GatewaySocket.plainResponse(status: 502, reason: rejected))
             return
         }
         framed = method != "HEAD" && status != 204 && status != 304 && (status < 100 || status >= 200)

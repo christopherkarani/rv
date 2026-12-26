@@ -191,6 +191,26 @@ struct SecretRunPlanTests {
         #expect(built == ["PATH": "/usr/bin:/bin", "FAKE_GH": "gh-unselected", "OPENAI_API_KEY": "sk-rvph_0123"])
     }
 
+    /// A client that honours `HTTP_PROXY` would otherwise ask the proxy for
+    /// `http://127.0.0.1:…/s/NAME`, and hand it the placeholder.
+    @Test func theGatewayIsReachedPastAnOuterProxy() {
+        func build(_ parent: [String: String]) -> [String: String] {
+            SecretRunEnvironment.build(parent: parent, selected: [], skipped: [], lease: [], realValues: [])
+        }
+        let proxy = "http://proxy.example:3128"
+        for name in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+            #expect(build([name: proxy]) == [name: proxy, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"])
+        }
+        // What was excepted stays excepted, for clients that read either name.
+        #expect(build(["HTTP_PROXY": proxy, "NO_PROXY": "localhost, .corp"])
+            == ["HTTP_PROXY": proxy, "NO_PROXY": "localhost,.corp,127.0.0.1", "no_proxy": "localhost,.corp,127.0.0.1"])
+        #expect(build(["http_proxy": proxy, "NO_PROXY": "a", "no_proxy": "127.0.0.1,b"])
+            == ["http_proxy": proxy, "NO_PROXY": "a,127.0.0.1", "no_proxy": "127.0.0.1,b"])
+        #expect(build(["HTTP_PROXY": proxy, "no_proxy": "*"]) == ["HTTP_PROXY": proxy, "NO_PROXY": "*", "no_proxy": "*"])
+        // rv's gateway is plain HTTP, so an HTTPS proxy alone changes nothing.
+        for untouched in [["HTTPS_PROXY": proxy], ["HTTP_PROXY": ""], ["NO_PROXY": "a"]] { #expect(build(untouched) == untouched) }
+    }
+
     /// A store login lets the command fetch the real value itself: the token
     /// rv's Vault provider reads goes when a selected secret comes from
     /// Vault, and stays when none does. The server address is no secret.

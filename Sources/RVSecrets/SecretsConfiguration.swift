@@ -8,89 +8,6 @@ import RVDomain
 import RVFileStore
 import RVPolicy
 
-/// Where a secret's real value lives. rv reads it host-side and never stores it.
-public enum SecretSource: Sendable, Equatable {
-    case keychain(service: String, account: String)
-    case hostEnvironment(variable: String)
-    /// `op://vault/item/field`, read with the 1Password CLI.
-    case onePassword(reference: String)
-    /// Vault KV. `address` defaults to `VAULT_ADDR`; the token comes from
-    /// `VAULT_TOKEN` or `~/.vault-token`.
-    case vault(path: String, field: String, address: URL?)
-    /// AWS Secrets Manager via the AWS CLI. `field` picks a key from a JSON secret.
-    case awsSecretsManager(secretID: String, field: String?, region: String?)
-    /// Infisical via `infisical secrets get`. `environment` is the Infisical env slug.
-    case infisical(name: String, project: String?, environment: String?, path: String?)
-    /// Bitwarden Secrets Manager via `bws secret get`. `id` is the secret UUID.
-    case bitwarden(id: String)
-    /// Google Secret Manager via `gcloud secrets versions access`.
-    case gcp(secret: String, project: String?, version: String)
-    /// Azure Key Vault via `az keyvault secret show`.
-    case azure(vault: String, name: String, version: String?)
-    /// An AWS CLI profile's credential set, read with
-    /// `aws configure export-credentials`. Only `awsSigV4` delivery spends it.
-    case awsProfile(profile: String)
-    /// A short-lived OAuth access token minted from credentials in the
-    /// Keychain. Only `gateway` delivery spends it.
-    case oauth(OAuthSource)
-
-    public var kind: SecretSourceKind {
-        switch self {
-        case .keychain: .keychain
-        case .hostEnvironment: .hostEnvironment
-        case .onePassword: .onePassword
-        case .vault: .vault
-        case .awsSecretsManager: .awsSecretsManager
-        case .infisical: .infisical
-        case .bitwarden: .bitwarden
-        case .gcp: .gcp
-        case .azure: .azure
-        case .awsProfile: .awsProfile
-        case .oauth: .oauth
-        }
-    }
-}
-
-/// A Keychain generic-password item.
-public struct SecretKeychainItem: Sendable, Equatable, Hashable {
-    public var service: String
-    public var account: String
-
-    public init(service: String, account: String) {
-        self.service = service
-        self.account = account
-    }
-}
-
-/// An RFC 6749 token-endpoint grant. With `refreshToken` it is the
-/// `refresh_token` grant, and a rotated refresh token is written back to
-/// that item; without, `client_credentials`, which needs `clientSecret`.
-/// Both are obtained outside rv; rv runs no browser flow.
-public struct OAuthSource: Sendable, Equatable {
-    public var tokenURL: URL
-    public var clientID: String
-    public var clientSecret: SecretKeychainItem?
-    public var refreshToken: SecretKeychainItem?
-    public var scope: String?
-    /// RFC 6749 §5.1 makes `token_type` required, and rv refuses an answer
-    /// without `bearer` by default. False accepts an answer that omits it
-    /// (OpenAI's token endpoint for Codex's ChatGPT sign-in does); one that
-    /// names any other type is still refused.
-    public var requireTokenType: Bool
-
-    public init(
-        tokenURL: URL, clientID: String, clientSecret: SecretKeychainItem? = nil,
-        refreshToken: SecretKeychainItem? = nil, scope: String? = nil, requireTokenType: Bool = true
-    ) {
-        self.tokenURL = tokenURL
-        self.clientID = clientID
-        self.clientSecret = clientSecret
-        self.refreshToken = refreshToken
-        self.scope = scope
-        self.requireTokenType = requireTokenType
-    }
-}
-
 /// The agent talks to `http://127.0.0.1:<port>/s/<NAME>` (exported in
 /// `baseURLEnv`) carrying a placeholder; rv swaps in the real value and
 /// forwards only to `upstream`.
@@ -582,6 +499,7 @@ enum SecretsDecoding {
             return .oauth(OAuthSource(
                 tokenURL: tokenURL, clientID: clientID, clientSecret: clientSecret, refreshToken: refreshToken,
                 scope: scope, requireTokenType: requireTokenType))
+        case .platform: return try SecretPlatformKey.decode(fields, at: place)
         }
     }
 

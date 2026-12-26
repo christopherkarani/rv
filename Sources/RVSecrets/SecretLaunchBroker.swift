@@ -10,7 +10,7 @@ package struct SecretLease: Sendable {
     package let placeholders: [SecretPlaceholder]
     package let environment: [(name: String, value: String)]
     /// The real values behind the placeholders (an AWS set and each of its
-    /// parts), so an uncontained launch can drop any inherited variable
+    /// parts; a platform's own stand-in), so an uncontained launch can drop any inherited variable
     /// that holds one. Never printed (`SecretValue` redacts itself).
     package let realValues: [SecretValue]
     /// The definitions staged, as loaded for this lease.
@@ -223,8 +223,10 @@ package final class SecretLaunchBroker: @unchecked Sendable {
             let name = definition.name
             let value = secret.value
             let expires = secret.expires
-            let fingerprint = fingerprint(value)
-            realValues.append(value)
+            let fingerprint = fingerprint(value, of: definition)
+            // rv's own stand-in is the same word everywhere and no secret. A platform's, read
+            // from a variable, spends its key from this machine, so a copy counts as the value.
+            if definition.source != .platform(variable: nil) { realValues.append(value) }
             if case .awsSigV4 = definition.delivery, let set = AWSCredentialSet(value) {
                 realValues.append(contentsOf: set.values)
             }
@@ -248,12 +250,14 @@ package final class SecretLaunchBroker: @unchecked Sendable {
                     return fail(.gatewayUnavailable)
                 }
                 let placeholder = SecretPlaceholder.mint(prefix: binding.placeholderPrefix)
-                gateway.register(placeholder, entry: SecretGateway.Entry(
+                var entry = SecretGateway.Entry(
                     secret: name, prefix: binding.placeholderPrefix, value: value,
                     upstream: binding.upstream, fingerprint: fingerprint, runtime: runtime,
                     surfaces: binding.surfaces, rules: binding.rules, expires: expires,
                     refresh: refreshPolicy(definition, marker: secret.version), approvals: binding.approvalRules,
-                    binaries: pins))
+                    binaries: pins)
+                entry.heldByPlatform = definition.source.isHeldByPlatform
+                gateway.register(placeholder, entry: entry)
                 placeholders.append(placeholder)
                 environment.append((name, placeholder.text))
                 environment.append((binding.baseURLEnv, baseURL))
@@ -276,7 +280,9 @@ package final class SecretLaunchBroker: @unchecked Sendable {
             }
             staged.append(AuditEvent(
                 time: Date(), kind: .secretUse, decision: .info, subject: name,
-                reason: "staged for launch", workspace: workspace, runtime: runtime, agent: agent,
+                reason: definition.source.isHeldByPlatform
+                    ? "staged for launch; your platform adds the key" : "staged for launch",
+                workspace: workspace, runtime: runtime, agent: agent,
                 source: "secret-broker",
                 detail: Self.compact([
                     "event": "staged",
@@ -447,7 +453,7 @@ package final class SecretLaunchBroker: @unchecked Sendable {
         case .success(let released):
             guard let secret = released.first else { return .failure(.failed("\(name) could not be released")) }
             return .success(SecretRefreshed(
-                value: secret.value, fingerprint: fingerprint(secret.value), expires: secret.expires))
+                value: secret.value, fingerprint: fingerprint(secret.value, of: launched), expires: secret.expires))
         case .failure(.policyInvalid(let reason)):
             return .failure(.failed("organization policy is invalid: \(reason)"))
         case .failure(.refused(_, let reason)):
@@ -488,7 +494,9 @@ package final class SecretLaunchBroker: @unchecked Sendable {
             .joined()
     }
 
-    private func fingerprint(_ value: SecretValue) -> String? {
+    /// Nil for a key the platform holds: a fingerprint of its stand-in would pass for the key's.
+    private func fingerprint(_ value: SecretValue, of definition: SecretDefinition) -> String? {
+        guard definition.source.isHeldByPlatform == false else { return nil }
         lock.lock()
         defer { lock.unlock() }
         if fingerprinter == nil {

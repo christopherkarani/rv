@@ -15,7 +15,7 @@ import RVDomain
 /// managed policy `secrets.allowedSources`.
 public enum SecretSourceKind: String, CaseIterable, Sendable {
     case keychain, hostEnvironment, onePassword, vault, awsSecretsManager
-    case infisical, bitwarden, gcp, azure, awsProfile, oauth
+    case infisical, bitwarden, gcp, azure, awsProfile, oauth, platform
 }
 
 /// Organization policy installed by an administrator (MDM, root). It only

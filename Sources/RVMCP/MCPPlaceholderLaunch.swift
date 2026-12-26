@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVIsolation
+import RVPolicy
 import RVSecrets
 
 /// Why a server that lists `placeholders` is not started. It is refused on
@@ -159,6 +160,13 @@ package enum MCPPlaceholderPlanning {
         case .awsSigV4(let binding): binding.upstream
         case .environment: nil
         }
+    }
+
+    /// Why a server's `secrets` cannot carry this kind. One the platform
+    /// holds has a way on: the gateway spends it for the server.
+    static func spentOnlyByTheGateway(kind: String) -> String {
+        "\(kind) secrets are spent only by the secret gateway, not by MCP servers"
+            + (kind == SecretSourceKind.platform.rawValue ? "; list it under \"placeholders\" instead" : "")
     }
 
     /// `scheme://host[:port]`, as the trust review names an upstream.

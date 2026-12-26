@@ -256,7 +256,8 @@ extension SecretGateway {
             scrub: entry.scrubbed.map { ($0.bytes, placeholder) } + spend.echoes,
             // A call that mints credentials answers with a new key the scrubber has never seen.
             tripwires: entry.signingBinding?.isS3 == false ? [GatewayResponseWriter.mintedCredentialsField] : [],
-            pace: GatewayClientPace(window: TimeInterval(clientSendTimeout), minimumBytes: clientMinimumBytes)
+            pace: GatewayClientPace(window: TimeInterval(clientSendTimeout), minimumBytes: clientMinimumBytes),
+            rejected: entry.rejectedAdvice
         )
         // Identity encoding so the scrubber sees the bytes the agent will get.
         headers.append(GatewayHeaders.identityEncoding)

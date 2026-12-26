@@ -390,7 +390,7 @@ public enum MCPLaunchPlanner {
 
     static func unavailable(_ reason: SecretRefusal.Reason, kind: String) -> String {
         switch reason {
-        case .gatewayOnly: "\(kind) secrets are spent only by the secret gateway, not by MCP servers"
+        case .gatewayOnly: MCPPlaceholderPlanning.spentOnlyByTheGateway(kind: kind)
         case .organizationPolicy(.source): "organization policy does not allow \(kind) secrets"
         // A stdio server holds the real value whatever the secret's own
         // `delivery` says, so environment-only policy forbids it outright.

@@ -120,6 +120,10 @@ public struct SecretResolver: Sendable {
                 return SecretCommandProviders.awsProfile(profile, environment: environment)
             case .oauth(let oauth):
                 return OAuthTokenMinter.live(home: home).mint(oauth)
+            case .platform(let variable):
+                return Result { () throws(SecretResolutionError) in
+                    try SecretPlatformKey.read(variable, environment: environment)
+                }
             }
         }, version: { source in
             guard case .keychain(let service, let account) = source else { return nil }
