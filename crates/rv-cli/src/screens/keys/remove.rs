@@ -74,16 +74,18 @@ pub(super) fn remove(desk: &Desk<'_>, kept: &Kept) -> Result<()> {
                 store::forget(&desk.paths.keys(), &*store, &kept.key.filed())
             })?;
             let this = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
-            let gone =
-                if keys.iter().any(|one| one.key.name == kept.key.name && one.key != kept.key) {
-                    format!("This {} key is gone", called.name)
-                } else {
-                    format!("{} is gone", called.name)
-                };
+            let has_more =
+                keys.iter().any(|one| one.key.name == kept.key.name && one.key != kept.key);
+            let gone = if has_more {
+                format!("This {} key is gone", called.name)
+            } else {
+                format!("{} is gone", called.name)
+            };
             look::success(&format!("{gone} from {this}"), "");
             lose(std::path::Path::new("/"));
             if let Some(servers) = servers {
-                look::detail(&format!("{} will ask for a key.", look::sentence(&servers)));
+                let then = if has_more { "will get your other one" } else { "will ask for a key" };
+                look::detail(&format!("{} {then}.", look::sentence(&servers)));
             }
             if let Some(servers) = desk.copies(kept) {
                 let (servers, name) = (look::sentence(&servers), &kept.key.name);
