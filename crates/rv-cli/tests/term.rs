@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use common::terminal::Terminal;
-use common::world::{World, sh, wait_for};
+use common::world::{World, program, sh, wait_for};
 
 fn terminal(world: &World) -> Terminal {
     let rv = world.rv(&world.shop(""), "term");
@@ -93,4 +93,27 @@ fn it_is_for_a_person() {
     let (said, output) = world.run("term");
     assert!(!output.status.success());
     assert!(said.contains("open rv term"), "{said}");
+}
+
+#[test]
+#[cfg_attr(target_os = "macos", ignore = "it would open a window of whoever runs this")]
+fn the_browser_of_a_box_opens_beside_it() {
+    let world = World::new().with_browser();
+    program(&world.home.path().join("bin/xdg-open"), "#!/bin/sh\necho \"$1\" > \"$0.asked\"\n");
+    world.agent("while [ ! -f \"$HOME/go\" ]; do sleep 0.1; done");
+    let mut agent = world.start();
+    let mut terminal = terminal(&world);
+    terminal.wait_for("in a box");
+    press(&mut terminal, "\r");
+    terminal.wait_for("works in a box.");
+    press(&mut terminal, "b");
+    terminal.wait_for("Its browser is open in a window of yours.");
+    let asked = std::fs::read_to_string(world.home.path().join("bin/xdg-open.asked")).unwrap();
+    assert!(asked.starts_with("http://127.0.0.1:"), "{asked}");
+    press(&mut terminal, "q");
+    assert_eq!(terminal.end().1, 0);
+    // The agent goes on without its watcher.
+    assert!(agent.try_wait().unwrap().is_none());
+    std::fs::write(world.boxes("home/claude/go"), "").unwrap();
+    assert!(agent.wait().unwrap().success());
 }

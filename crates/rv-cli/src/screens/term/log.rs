@@ -270,6 +270,9 @@ fn under(step: &Step, is_small: bool) -> String {
     match (&step.back, step.did) {
         (Some(back), _) if back.undone && is_small => "put back".to_owned(),
         (Some(back), _) if back.undone => "put back, as it was before".to_owned(),
+        (Some(back), _) if is_home && !is_small && back.much == "1 file" => {
+            "rv kept the file from before".to_owned()
+        }
         (Some(back), _) if is_home && !is_small => format!("rv kept the {} from before", back.much),
         (Some(back), _) if is_small => format!("rv kept {}", back.much),
         (Some(back), _) => format!("rv kept {} first", back.much),

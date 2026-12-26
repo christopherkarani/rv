@@ -568,6 +568,16 @@ fn nothing_comes_back_before_a_yes() {
 }
 
 #[test]
+fn c_copies_the_safer_command() {
+    let mut term = fed(9);
+    assert_eq!(press(&mut term, &[Key::Letter('c')]), None);
+    term.tab = Tab::Log;
+    term.only = Only::Stops;
+    let safer = "git push --force-with-lease".to_owned();
+    assert_eq!(press(&mut term, &[Key::Letter('c')]), Some(Deed::Copy(safer)));
+}
+
+#[test]
 fn a_new_agent_starts_in_the_project_one_looks_at() {
     let mut term = fed(1);
     let folder = tempfile::tempdir().unwrap();
