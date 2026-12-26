@@ -38,7 +38,7 @@ SCREENS = [
     ("few", "undone", "ENTER", "rv2 undo"), ("few", "log-after", "", "rv2 log"),
     ("few", "uninstall-ask", "", "rv2 uninstall"), ("few", "uninstalled", "y", "rv2 uninstall"),
 ]
-CLAUDE = "?Choose.the.text.style|trust.the.files|Let's.get.started"
+CLAUDE = "?Choose.the.text.style|trust.the.files|Let's.get.started|Not.logged.in"
 QUIT = "CTRL-C ~0.5 CTRL-C $"
 BOXES = [
     ("box", "box-first", f"?Image ~8 =box-download {CLAUDE} ~2 =box-claude {QUIT}", "rv2 claude"),
