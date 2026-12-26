@@ -88,6 +88,7 @@ public enum TermWall {
         case "dns-failed": "no address for"
         case "dial-failed": "can't reach"
         case "malformed", "header-too-large": "bad request to"
+        case "too-many-connections": "too many connections for"
         default: nil
         }
     }

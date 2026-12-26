@@ -71,6 +71,13 @@ public enum UndoRepository {
     /// is. Runs `git config` and `rev-parse` (hardened) after the folder
     /// checks.
     static func problem(root: String, runner: UndoGit) -> String? {
+        var names: [String] = []
+        return problem(root: root, runner: runner, configNames: &names)
+    }
+
+    /// The same, with the names of every setting git reads there (lower
+    /// case) for the caller's own checks.
+    static func problem(root: String, runner: UndoGit, configNames names: inout [String]) -> String? {
         if let reason = foldersProblem(root: root, deadline: runner.deadline) { return reason }
         let gitDir = root + "/.git"
         let config: UndoGit.Output
@@ -80,7 +87,7 @@ public enum UndoRepository {
             return "git could not read its config"
         }
         guard config.status == 0 else { return "git could not read its config" }
-        let names = String(decoding: config.stdout, as: UTF8.self).split(whereSeparator: \.isNewline)
+        names = String(decoding: config.stdout, as: UTF8.self).split(whereSeparator: \.isNewline)
             .map { $0.lowercased() }
         if let reason = configProblem(names) { return reason }
         guard let absolute = try? runner.text(["rev-parse", "--absolute-git-dir"]),

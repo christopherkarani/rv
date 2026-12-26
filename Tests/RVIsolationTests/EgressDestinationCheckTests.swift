@@ -146,8 +146,9 @@ import SwiftOverlayShims
         }
         for _ in 0..<2 { try #require(started.wait(timeout: .now() + 5) == .success) }
         let candidate = try #require(Self.candidateV4("8.8.8.8", port: 443))
+        // It waits for a slot, so its deadline ends well before the hung lookups do.
         let starved = EgressProxy.resolveWithDeadline(
-            host: "next.example", port: 443, timeout: .seconds(5), budget: first,
+            host: "next.example", port: 443, timeout: .milliseconds(200), budget: first,
             resolve: { _, _ in [candidate] }
         )
         let other = EgressProxy.resolveWithDeadline(

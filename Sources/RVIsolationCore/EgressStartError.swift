@@ -8,4 +8,6 @@ public enum EgressStartError: Error, Sendable, Equatable {
     case bindFailed(errno: Int32)
     case listenFailed(errno: Int32)
     case addressFailed(errno: Int32)
+    /// The system had no thread to accept connections on.
+    case threadFailed
 }

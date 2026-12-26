@@ -115,7 +115,8 @@ public enum UndoKeeper {
                 notes.append(skip.note)
             } else {
                 nothingUnsaved = keepGit(
-                    into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, notes: &notes)
+                    into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, isChecked: true,
+                    notes: &notes)
             }
         case .gitUntracked:
             nothingUnsaved = keepUntracked(
@@ -172,9 +173,12 @@ public enum UndoKeeper {
     /// Returns true when nothing was unsaved (nothing to record). With
     /// `clearsFolders` the command puts every tracked file back, so what
     /// lies in a file's place is lost; no other copy is made of it.
+    /// `isChecked`: `UndoRepository.problem` passed a moment ago for this
+    /// same command, so only its checks that run no git are made again.
     private static func keepGit(
         into manifest: inout UndoManifest, copy: borrowing UndoFD, store: UndoStore, root: String, git: URL?,
-        budget: UndoBudget, unread: UnreadWrites? = nil, clearsFolders: Bool = false, notes: inout [String]
+        budget: UndoBudget, unread: UnreadWrites? = nil, clearsFolders: Bool = false, isChecked: Bool = false,
+        notes: inout [String]
     ) -> Bool {
         guard let git else { notes.append(UndoSkip.gitUnavailable.note); return false }
         // Every object git writes lands in this copy's own folder; the
@@ -187,7 +191,10 @@ public enum UndoKeeper {
         let runner = UndoGit(
             executable: git, repository: root, deadline: budget.deadline,
             objectDirectory: store.objectsDirectory(of: manifest.id).path)
-        if let problem = UndoRepository.problem(root: root, runner: runner) {
+        let problem = isChecked
+            ? UndoRepository.foldersProblem(root: root, deadline: budget.deadline)
+            : UndoRepository.problem(root: root, runner: runner)
+        if let problem {
             notes.append(UndoSkip.unsafeRepository(problem).note)
             return false
         }
