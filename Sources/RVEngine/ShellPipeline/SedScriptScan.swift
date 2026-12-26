@@ -167,7 +167,7 @@ private struct SedScanner {
         switch command {
         case "{", "}", "=", "d", "D", "g", "G", "h", "H", "n", "N", "p", "P", "x", "z", "F":
             return true
-        case "#", "r", "R", "v":
+        case "#", "r", "R":
             skipToEndOfLine()
             return true
         case "s":
@@ -185,7 +185,9 @@ private struct SedScanner {
         case "a", "i", "c":
             skipAppendText()
             return true
-        case ":", "b", "t", "T":
+        // A label, or `v`'s version number, ends at whitespace or `;`: GNU
+        // sed runs what follows on the same line (`v;e id`, `v 4.2 e id`).
+        case ":", "b", "t", "T", "v":
             skip { $0.isWhitespace && $0 != "\n" }
             skip { $0.isWhitespace == false && $0 != ";" && $0 != "}" }
             return true

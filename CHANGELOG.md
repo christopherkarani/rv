@@ -276,6 +276,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- `sed 'v;e rm -rf ~' f` stops as `sed 'e rm -rf ~' f` does. `v` names the sed version a script needs, and rv took everything after it on the line for part of the name. GNU sed runs it. The sed macOS ships has no `e`.
 - On Linux, `rv` and rv's hook take only the installed `rvd` for rv's service. They compared the path of the program at the other end of the socket, which a program of yours could fake with a mount of its own. They now compare the file itself, and the kernel holds the process while rv looks (Linux 6.5 or newer).
 - `tar -xf x.tar -C ~/.claude --checkpoint` is stopped, as it is without `--checkpoint`. GNU tar takes that option without a number, and rv then lost track of what tar unpacks and where.
 - `tar xf x.tar -C /etc` stops as `tar -xf x.tar -C /etc` does, and `tar xfC x.tar ~/.claude` as `tar -xf x.tar -C ~/.claude` does. rv missed the spelling without a dash.

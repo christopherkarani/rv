@@ -128,11 +128,12 @@ struct OpaqueExecutionTests {
     @Test("sed scripts")
     func sed() {
         check(true, [
+            "sed 'v;e ls' f", "sed 'v 4.2 e ls' f", "sed ':a e ls' f", "sed '/[/]/v 4.2;s/a/b/e' f",
             "sed '1e ls' f", "sed 's/a/b/e' f", "sed 's/a/b/\ne' f", "sed '\\,abc,e' f",
             // Unfinished, so rv cannot say where the next command starts.
             "sed '/abc' f", "sed '\\,abc' f", "sed 's/a/b' f", "sed 's' f", "sed 'y' f",
         ])
-        check(false, ["sed 's/a/b/' f", "sed '/abc/p' f", "sed '\\,abc,p' f", "sed 'y/ab/ba/' f", "sed 'y/ab/ba/;p' f"])
+        check(false, ["sed 'v;s/a/b/' f", "sed 's/a/b/' f", "sed '/abc/p' f", "sed '\\,abc,p' f", "sed 'y/ab/ba/' f", "sed 'y/ab/ba/;p' f"])
     }
 
     @Test("ssh options that run a command here")

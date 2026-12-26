@@ -75,6 +75,22 @@ struct ResidualInterpreterWriteTests {
         #expect(sedScriptEffects("a e").executes == false)
     }
 
+    /// GNU sed ends `v`'s version number at whitespace or `;` and runs the
+    /// rest of the line. Checked against sed 4.9.
+    @Test("sed: a command after v on the same line is read", arguments: [
+        "v;e id", "v 4.2;e id", "v4.2;e id", "v 4.2 e id", "1v ;e id", "{v;e id\n}", "v;s/a/b/e", "v\ne id",
+    ])
+    func sedVersionHidesNothing(script: String) {
+        #expect(sedScriptEffects(script).executes, "\(script)")
+    }
+
+    @Test func sedVersionAloneIsData() {
+        #expect(sedScriptEffects("v").executes == false)
+        #expect(sedScriptEffects("v 4.2;p") == SedScriptEffects())
+        #expect(sedScriptEffects("v e").executes == false)
+        #expect(sedScriptEffects("v;w out").writeTargets == ["out"])
+    }
+
     // MARK: sed writes through the filesystem parser
 
     @Test func sedWCommandWritesItsTarget() {

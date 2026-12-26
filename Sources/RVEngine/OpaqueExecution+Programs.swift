@@ -187,8 +187,11 @@ extension OpaqueExecution {
 
     /// Walks the script's commands: an `e` command, or an `s` command whose
     /// flags include `e`. Addresses, `y///`, text and label arguments are
-    /// skipped; an unparsed tail is read as executing (fail closed).
+    /// skipped; an unparsed tail is read as executing (fail closed). It
+    /// reads `/[/]/` and a label followed by a command (`:a e id`) wrong, so
+    /// what `sedScriptEffects` finds counts too.
     static func sedScriptExecutes(_ script: String) -> Bool {
+        if sedScriptEffects(script).executes { return true }
         let scalars = Array(script.unicodeScalars)
         var index = 0
         func skipDelimited(_ delimiter: Unicode.Scalar) -> Bool {
