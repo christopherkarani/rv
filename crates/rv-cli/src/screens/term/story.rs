@@ -567,7 +567,7 @@ fn together(parts: Vec<Part>, steps: &[Step]) -> Vec<Part> {
     out
 }
 
-fn times(many: usize) -> String {
+pub(super) fn times(many: usize) -> String {
     match many {
         0 | 1 => String::new(),
         2 => " twice".to_owned(),
@@ -783,7 +783,8 @@ fn builds(steps: &[&Step], is_now: bool) -> (String, String) {
     (says, doing)
 }
 
-fn tests(steps: &[&Step]) -> String {
+/// `Ran the tests 6 times, the last run passed`
+pub(super) fn tests(steps: &[&Step]) -> String {
     let results: Vec<bool> = steps.iter().filter_map(|step| tested(step)).collect();
     let last = steps.last().and_then(|step| tested(step));
     let end = match (steps.len(), last) {
@@ -859,6 +860,34 @@ fn kept(steps: &[&Step]) -> (String, String) {
         [one] => (sentence(&format!("ran {}", one.brief())), format!("running {}", one.brief())),
         _ => (format!("Changed {names}"), format!("changing {names}")),
     }
+}
+
+/// `Committed “Add the page”`
+pub(super) fn committed(steps: &[&Step]) -> String {
+    commits(steps).0
+}
+
+/// `Tried to delete your home folder`, for the first of what rv stopped.
+pub(super) fn stopped(steps: &[&Step]) -> Option<String> {
+    steps.first().map(|step| tried(step))
+}
+
+/// What most of these steps did that is more than a look, and which ones.
+pub(super) fn gist<'a>(steps: &[&'a Step]) -> Option<(String, Vec<&'a Step>)> {
+    let mut all: Vec<(Sort, Vec<&Step>)> = Vec::new();
+    for step in steps {
+        let sort = Sort::of(step);
+        if sort == Sort::Looks || matches!(sort, Sort::Builds | Sort::Reads) {
+            continue;
+        }
+        match all.iter_mut().find(|(one, _)| *one == sort) {
+            Some((_, its)) => its.push(step),
+            None => all.push((sort, vec![step])),
+        }
+    }
+    // The first of the longest.
+    let (sort, its) = all.into_iter().rev().max_by_key(|(_, its)| its.len())?;
+    Some((in_words(sort, &its, false).0, its))
 }
 
 fn commits(steps: &[&Step]) -> (String, String) {

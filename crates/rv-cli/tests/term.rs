@@ -44,12 +44,12 @@ fn what_an_agent_does_arrives_and_can_be_put_back() {
     terminal.wait_for("Nothing is running.");
     asks(&world, "npm test");
     terminal.wait_for("One agent is working.");
-    terminal.wait_for("running the tests");
+    terminal.wait_for("Running the tests");
     asks(&world, "rm a.txt");
     sh(&world.shop(""), "rm a.txt");
-    terminal.wait_for("removing a.txt");
+    terminal.wait_for("Removed a.txt");
     press(&mut terminal, "\t");
-    terminal.wait_for("1 can come back");
+    terminal.wait_for("1 file can come back");
     press(&mut terminal, "u");
     terminal.wait_for("Put it back?");
     assert_eq!(world.read("a.txt"), "", "a preview changes nothing");
@@ -87,7 +87,7 @@ fn what_a_person_asked_is_the_name_of_the_job() {
     tells(&world, &serde_json::json!({ "hook_event_name": "UserPromptSubmit", "prompt": asked }));
     terminal.wait_for("make the page blue");
     asks(&world, "npm test");
-    terminal.wait_for("running the tests");
+    terminal.wait_for("Running the tests");
     let says = "It is blue. Should the links be blue too, or stay as they are?";
     tells(
         &world,
@@ -117,7 +117,7 @@ fn an_agent_in_a_box_is_seen_at_work() {
     let mut agent = world.start();
     terminal.wait_for("1 stopped");
     // Counted while it works, and nothing is home yet.
-    terminal.wait_for("1 file changed");
+    terminal.wait_for("1 file");
     assert!(!world.shop("new.txt").exists());
     std::fs::write(world.boxes("home/claude/go"), "").unwrap();
     assert!(agent.wait().unwrap().success());

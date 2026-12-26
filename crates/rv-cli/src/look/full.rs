@@ -39,8 +39,8 @@ enum Ink {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Line {
     pieces: Vec<(Ink, String)>,
-    /// The picked row, and how many columns of it.
-    ground: Option<usize>,
+    /// The picked row: where its ground begins, and how many columns it has.
+    ground: Option<(usize, usize)>,
 }
 
 /// What arrives stands out for so long.
@@ -154,9 +154,9 @@ impl Line {
         self
     }
 
-    /// The picked row: so many columns of it get a ground.
-    pub(crate) const fn picked(mut self, columns: usize) -> Self {
-        self.ground = Some(columns);
+    /// The picked row: so many columns of it get a ground, from this one on.
+    pub(crate) const fn picked(mut self, from: usize, columns: usize) -> Self {
+        self.ground = Some((from, columns));
         self
     }
 
@@ -228,8 +228,8 @@ impl Line {
     /// agent's dot beat.
     fn paint(&self, on: Surface, columns: usize, clock: Duration) -> String {
         let mut line = self.clone().cut(columns);
-        if let Some(ground) = line.ground {
-            let wide = line.width().max(ground.min(columns));
+        if let Some((from, many)) = line.ground {
+            let wide = line.width().max((from + many).min(columns));
             line = line.fit(wide);
         }
         if on != Surface::Colour {
@@ -238,21 +238,31 @@ impl Line {
             let is_picked = self.ground.is_some() && text.starts_with(' ');
             return if is_picked { format!(">{}", text.get(1..).unwrap_or("")) } else { text };
         }
-        let mut left = line.ground.unwrap_or(0);
+        let (from, many) = line.ground.unwrap_or((0, 0));
+        // Where the ground begins and ends, either can be inside of a piece.
+        let (mut before, mut left) = (from, many);
         let mut out = String::new();
         for (ink, text) in &line.pieces {
-            // The ground can end in the middle of a piece.
-            let split = text
-                .char_indices()
-                .find(|(at, _)| text.get(..*at).is_some_and(|text| width(text) >= left));
-            let split = if left == 0 { 0 } else { split.map_or(text.len(), |(at, _)| at) };
-            let (over, rest) = text.split_at(split);
+            let (first, rest) = split(text, before);
+            before = before.saturating_sub(width(first));
+            let (over, rest) = split(rest, if before > 0 { 0 } else { left });
             left = left.saturating_sub(width(over));
+            out.push_str(&painted(*ink, first, false, clock));
             out.push_str(&painted(*ink, over, true, clock));
             out.push_str(&painted(*ink, rest, false, clock));
         }
         out
     }
+}
+
+/// The text in two: so many columns, and the rest.
+fn split(text: &str, columns: usize) -> (&str, &str) {
+    if columns == 0 {
+        return ("", text);
+    }
+    let is_there =
+        |(at, _): &(usize, char)| text.get(..*at).is_some_and(|text| width(text) >= columns);
+    text.split_at(text.char_indices().find(is_there).map_or(text.len(), |(at, _)| at))
 }
 
 /// Without colours a filled word gets brackets.
@@ -419,12 +429,12 @@ mod tests {
         let paint = |line: &Line| line.paint(Surface::Plain, 40, Duration::ZERO);
         let line = Line::new().plain(" ").pill(Some(Tone::Red), "STOPPED").grey(" 4m ago");
         assert_eq!(paint(&line), " [STOPPED] 4m ago");
-        assert_eq!(paint(&line.picked(20)), ">[STOPPED] 4m ago   ");
+        assert_eq!(paint(&line.picked(0, 20)), ">[STOPPED] 4m ago   ");
     }
 
     #[test]
     fn the_ground_ends_where_the_list_does() {
-        let line = Line::new().plain(" one").grey(" two three").picked(6);
+        let line = Line::new().plain(" one").grey(" two three").picked(0, 6);
         let painted = line.paint(Surface::Colour, 40, Duration::ZERO);
         assert_eq!(console::strip_ansi_codes(&painted), " one two three");
         assert!(painted.contains(" t\u{1b}[0m"), "{painted:?}");

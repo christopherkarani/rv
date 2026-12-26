@@ -3,83 +3,82 @@
 ─────────────━━━──────────────────────────────
 
  ◐ Codex waits for you. Two working.
-   Since 08:40: 4 done, 1 stopped.
 
- Needs you ──────────────────────────────────
->◐  clear the old jobs table      waits 4 min
->   Codex · 812 old jobs never ran. Should I…
- ◐  move the job queue to Postgres      10:02
-    Codex · Says it is done, but its las… ↶ 1
-
- Working ────────────────────────────────────
- ●  split the staging stack in two     49 min
-    OpenCode · checking the plan · 3 files c…
- ●  make the checkout faster on phones 55 min
-    Claude · measuring the page · 3 files ch…
-
- Done today ─────────────────────────────────
- ✓  free some space, old builds can go  14:19
-    Claude · 12 GB is free again.… ✕ 1  ↶ 311
- ✓  release 2.4 and stay with it until… 12:55
-    Claude · 2.4 is out and every build … ✕ 1
- ✓  why is the photo page slow?         11:21
-    Pi · It loads 14 MB of photos at once. S…
- ✓  add a checkout page with saved car… 07:21
-    Claude · The checkout page works and… ✕ 1
-
-
-
-
+ ╭─ ◐ Codex ~/api ──────────── waits 4 min ─╮
+ │ clear the old jobs table                 │
+ │ ▌ 812 old jobs never ran. Should I keep  │
+ │ ▌ them or drop them?                     │
+ │ · Wrote migrations/0043_old_job…   18:21 │
+ ╰─ 1 file ─────────────────────────────────╯
+ ╭─ ◐ Codex ~/api ────────────────── 10:02 ─╮
+ │ move the job queue to Postgres           │
+ │ ▌ It says it is done, but its last tests │
+ │ ▌ failed.                                │
+ │ ✓ Committed “Move the queue to …   10:01 │
+ ╰─ 4 files  1 commit  ↶ 1 ─────────────────╯
+ ╭─ ● OpenCode ~/infra ────── box · 49 min ─╮
+ │ split the staging stack in two           │
+ │ · Read 22 files                    17:58 │
+ │ · Wrote 3 files in staging         18:10 │
+ │ ● Checking the plan, 5 times so…  13 min │
+ ╰─ 3 files ────────────────────────────────╯
+ ╭─ ● Claude ~/shop ─────────────── 55 min ─╮
+ │ make the checkout faster on phones       │
+ │ · Ran the tests 5 times, the la…   18:22 │
+ │ ✓ Committed “Load the card form…   18:31 │
+ │ ● Measuring the page, 6 times s…  15 min │
+ ╰─ 3 files  1 commit ──────────────────────╯
 
 
+
+ 4 more ↓
  ↑↓ move   ⏎ open   n new job   ? keys
 === doubt
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
 
  ◐ Codex waits for you. Two working.
-   Since 08:40: 4 done, 1 stopped.
 
- Needs you ──────────────────────────────────
- ◐  clear the old jobs table      waits 4 min
-    Codex · 812 old jobs never ran. Should I…
->◐  move the job queue to Postgres      10:02
->   Codex · Says it is done, but its las… ↶ 1
-
- Working ────────────────────────────────────
- ●  split the staging stack in two     49 min
-    OpenCode · checking the plan · 3 files c…
- ●  make the checkout faster on phones 55 min
-    Claude · measuring the page · 3 files ch…
-
- Done today ─────────────────────────────────
- ✓  free some space, old builds can go  14:19
-    Claude · 12 GB is free again.… ✕ 1  ↶ 311
- ✓  release 2.4 and stay with it until… 12:55
-    Claude · 2.4 is out and every build … ✕ 1
- ✓  why is the photo page slow?         11:21
-    Pi · It loads 14 MB of photos at once. S…
- ✓  add a checkout page with saved car… 07:21
-    Claude · The checkout page works and… ✕ 1
-
-
-
-
+ ╭─ ◐ Codex ~/api ──────────── waits 4 min ─╮
+ │ clear the old jobs table                 │
+ │ ▌ 812 old jobs never ran. Should I keep  │
+ │ ▌ them or drop them?                     │
+ │ · Wrote migrations/0043_old_job…   18:21 │
+ ╰─ 1 file ─────────────────────────────────╯
+ ╭─ ◐ Codex ~/api ────────────────── 10:02 ─╮
+ │ move the job queue to Postgres           │
+ │ ▌ It says it is done, but its last tests │
+ │ ▌ failed.                                │
+ │ ✓ Committed “Move the queue to …   10:01 │
+ ╰─ 4 files  1 commit  ↶ 1 ─────────────────╯
+ ╭─ ● OpenCode ~/infra ────── box · 49 min ─╮
+ │ split the staging stack in two           │
+ │ · Read 22 files                    17:58 │
+ │ · Wrote 3 files in staging         18:10 │
+ │ ● Checking the plan, 5 times so…  13 min │
+ ╰─ 3 files ────────────────────────────────╯
+ ╭─ ● Claude ~/shop ─────────────── 55 min ─╮
+ │ make the checkout faster on phones       │
+ │ · Ran the tests 5 times, the la…   18:22 │
+ │ ✓ Committed “Load the card form…   18:31 │
+ │ ● Measuring the page, 6 times s…  15 min │
+ ╰─ 3 files  1 commit ──────────────────────╯
 
 
+
+ 4 more ↓
  ↑↓ move   ⏎ open   u put back   ? keys
 === waiting
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
 
- ◐ clear the old jobs table
-   Waits for you since 18:43.
-   Codex ~/api
-
-   812 old jobs never ran. Should I keep
-   them or drop them?
-   1 file +14 −0
-
+ ╭─ ◐ Codex ~/api ──────────── waits 4 min ─╮
+ │ clear the old jobs table, we only need   │
+ │ the last month                           │
+ │ 812 old jobs never ran. Should I keep    │
+ │ them or drop them?                       │
+ │ Answer in its own window.                │
+ ╰─ 1 file ─────────────────────────────────╯
  How it went ─────────────────────── 30 steps
  17:20    Read 8 files
  17:32    Asked the database 21 times  48 min
@@ -102,22 +101,20 @@
 
 
 
+
  ↑↓ move   ⏎ show it   esc back
 === doubt-page
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
 
- ◐ move the job queue to Postgres
-   Done at 10:02, after 52 min.
-   Codex ~/api
-
-   The queue now runs on Postgres and Redis
-   is gone from the compose file. All tests
-   pass.
-   ◐ the last tests failed, 09:58
-   ✓ 1 commit   ↶ 1 file can come back
-   4 files +193 −123
-
+ ╭─ ◐ Codex api ─ done 10:02, after 52 min ─╮
+ │ move the job queue to Postgres and take  │
+ │ Redis out of the compose file            │
+ │ The queue now runs on Postgres and Redis │
+ │ is gone from the compose file. All tests │
+ │ pass.                                    │
+ │ ◐ the last run failed, 09:58             │
+ ╰─ 4 files  1 commit  ↶ 1 ─────────────────╯
  How it went ─────────────────────── 30 steps
  09:10    Read 17 files
  09:16    Wrote the queue, 4 files     25 min
@@ -137,57 +134,60 @@
 
 
 
+
+
+
  ↑↓ move   ⏎ show steps   u put back
 === boxed
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
 
  ◐ Codex waits for you. Two working.
-   Since 08:40: 4 done, 1 stopped.
 
- Needs you ──────────────────────────────────
- ◐  clear the old jobs table      waits 4 min
-    Codex · 812 old jobs never ran. Should I…
- ◐  move the job queue to Postgres      10:02
-    Codex · Says it is done, but its las… ↶ 1
-
- Working ────────────────────────────────────
->●  split the staging stack in two     49 min
->   OpenCode · checking the plan · 3 files c…
- ●  make the checkout faster on phones 55 min
-    Claude · measuring the page · 3 files ch…
-
- Done today ─────────────────────────────────
- ✓  free some space, old builds can go  14:19
-    Claude · 12 GB is free again.… ✕ 1  ↶ 311
- ✓  release 2.4 and stay with it until… 12:55
-    Claude · 2.4 is out and every build … ✕ 1
- ✓  why is the photo page slow?         11:21
-    Pi · It loads 14 MB of photos at once. S…
- ✓  add a checkout page with saved car… 07:21
-    Claude · The checkout page works and… ✕ 1
-
-
-
-
+ ╭─ ◐ Codex ~/api ──────────── waits 4 min ─╮
+ │ clear the old jobs table                 │
+ │ ▌ 812 old jobs never ran. Should I keep  │
+ │ ▌ them or drop them?                     │
+ │ · Wrote migrations/0043_old_job…   18:21 │
+ ╰─ 1 file ─────────────────────────────────╯
+ ╭─ ◐ Codex ~/api ────────────────── 10:02 ─╮
+ │ move the job queue to Postgres           │
+ │ ▌ It says it is done, but its last tests │
+ │ ▌ failed.                                │
+ │ ✓ Committed “Move the queue to …   10:01 │
+ ╰─ 4 files  1 commit  ↶ 1 ─────────────────╯
+ ╭─ ● OpenCode ~/infra ────── box · 49 min ─╮
+ │ split the staging stack in two           │
+ │ · Read 22 files                    17:58 │
+ │ · Wrote 3 files in staging         18:10 │
+ │ ● Checking the plan, 5 times so…  13 min │
+ ╰─ 3 files ────────────────────────────────╯
+ ╭─ ● Claude ~/shop ─────────────── 55 min ─╮
+ │ make the checkout faster on phones       │
+ │ · Ran the tests 5 times, the la…   18:22 │
+ │ ✓ Committed “Load the card form…   18:31 │
+ │ ● Measuring the page, 6 times s…  15 min │
+ ╰─ 3 files  1 commit ──────────────────────╯
 
 
+
+ 4 more ↓
  ↑↓ move   ⏎ open   b its browser   ? keys
 === box-page
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
 
- ● split the staging stack in two
-   Working for 49 min, checking the plan.
-   OpenCode ~/infra, in a box
-
-   ◆ AWS key, used from its box
-   3 files +153 −139
-
+ ╭─ ● OpenCode ~/infra ──────────── 49 min ─╮
+ │ split the staging stack in two, one for  │
+ │ the shop and one for the api. do not     │
+ │ apply anything                           │
+ │ checking the plan                        │
+ ╰─ 3 files ────────────────────────────────╯
  How it went ─────────────────────── 30 steps
 >17:58    Read 22 files
  18:10    Wrote 3 files in staging     23 min
  18:34  ● Checking the plan, 5 times … 13 min
+
 
 
 
@@ -212,13 +212,12 @@
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
 
- ● make the checkout faster on phones
-   Working for 55 min, measuring the page.
-   Claude ~/shop
-
-   ✓ the last tests passed   ✓ 1 commit
-   3 files +69 −64
-
+ ╭─ ● Claude ~/shop ─────────────── 55 min ─╮
+ │ make the checkout faster on phones, it   │
+ │ takes 4 seconds on mine                  │
+ │ measuring the page                       │
+ │ ✓ the last run passed                    │
+ ╰─ 3 files  1 commit ──────────────────────╯
  How it went ─────────────────────── 27 steps
 >17:52    Read 12 files
  18:00    Wrote the checkout, 3 files  21 min
@@ -242,23 +241,442 @@
 
 
 
+
  ↑↓ move   ⏎ show steps   ←→ its jobs, 4 of 4
+=== done-box
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ◐ Codex waits for you. Two working.
+
+ ╭─ ● Claude ~/shop ─────────────── 55 min ─╮
+ │ make the checkout faster on phones       │
+ │ · Ran the tests 5 times, the la…   18:22 │
+ │ ✓ Committed “Load the card form…   18:31 │
+ │ ● Measuring the page, 6 times s…  15 min │
+ ╰─ 3 files  1 commit ──────────────────────╯
+
+ Done today ────────────────────────── 4 jobs
+ ╭─ ✓ Claude ~/shop ──────────────── 14:19 ─╮
+ │ free some space, old builds can go       │
+ │ 12 GB is free again. I removed the old … │
+ ╰───────────────────────────── ✕ 1  ↶ 311 ─╯
+ ╭─ ✓ Claude ~/shop ──────────────── 12:55 ─╮
+ │ release 2.4 and stay with it until ever… │
+ │ 2.4 is out and every build is green. Th… │
+ ╰──────────────── 4 files  2 commits  ✕ 1 ─╯
+ ╭─ ✓ Pi ~/blog ──────────────────── 11:21 ─╮
+ │ why is the photo page slow?              │
+ │ It loads 14 MB of photos at once. Small… │
+ ╰──────────────────────────────────────────╯
+ ╭─ ✓ Claude ~/shop ──────────────── 07:21 ─╮
+ │ add a checkout page with saved cards     │
+ │ The checkout page works and has 14 test… │
+ ╰──────────────── 8 files  2 commits  ✕ 1 ─╯
+
+
+
+
+ ↑↓ move   ⏎ open   n new job   ? keys
+=== moved
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ◐ Codex waits for you. Two working.
+
+ ╭─ ◐ Codex ~/api ────────────────── 10:02 ─╮
+ │ move the job queue to Postgres           │
+ │ ▌ It says it is done, but its last tests │
+ │ ▌ failed.                                │
+ │ ✓ Committed “Move the queue to …   10:01 │
+ ╰─ 4 files  1 commit  ↶ 1 ─────────────────╯
+ ╭─ ● OpenCode ~/infra ────── box · 49 min ─╮
+ │ split the staging stack in two           │
+ │ · Read 22 files                    17:58 │
+ │ · Wrote 3 files in staging         18:10 │
+ │ ● Checking the plan, 5 times so…  13 min │
+ ╰─ 3 files ────────────────────────────────╯
+ ╭─ ● Claude ~/shop ─────────────── 55 min ─╮
+ │ make the checkout faster on phones       │
+ │ · Ran the tests 5 times, the la…   18:22 │
+ │ ✓ Committed “Load the card form…   18:31 │
+ │ ● Measuring the page, 6 times s…  15 min │
+ ╰─ 3 files  1 commit ──────────────────────╯
+
+ Done today ────────────────────────── 4 jobs
+ ╭─ ✓ Claude ~/shop ──────────────── 14:19 ─╮
+ │ free some space, old builds can go       │
+ │ 12 GB is free again. I removed the old … │
+ ╰───────────────────────────── ✕ 1  ↶ 311 ─╯
+
+
+
+ 3 more ↓
+ ↑↓ move   ⏎ open   u put back   ? keys
+=== one
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ✓ Nothing needs you. One working.
+
+ ╭─ ● OpenCode ~/infra ────── box · 49 min ─╮
+ │ split the staging stack in two           │
+ │                                          │
+ │ · Read 22 files                    17:58 │
+ │ · Wrote 3 files in staging         18:10 │
+ │ ● Checking the plan, 5 times so…  13 min │
+ │                                          │
+ ╰─ 3 files ────────────────────────────────╯
+
+ Done today ────────────────────────── 4 jobs
+ ╭─ ✓ Claude ~/shop ──────────────── 14:19 ─╮
+ │ free some space, old builds can go       │
+ │ 12 GB is free again. I removed the old … │
+ ╰───────────────────────────── ✕ 1  ↶ 311 ─╯
+ ╭─ ✓ Claude ~/shop ──────────────── 12:55 ─╮
+ │ release 2.4 and stay with it until ever… │
+ │ 2.4 is out and every build is green. Th… │
+ ╰──────────────── 4 files  2 commits  ✕ 1 ─╯
+ ╭─ ✓ Pi ~/blog ──────────────────── 11:21 ─╮
+ │ why is the photo page slow?              │
+ │ It loads 14 MB of photos at once. Small… │
+ ╰──────────────────────────────────────────╯
+ ╭─ ✓ Claude ~/shop ──────────────── 07:21 ─╮
+ │ add a checkout page with saved cards     │
+ │ The checkout page works and has 14 test… │
+ ╰──────────────── 8 files  2 commits  ✕ 1 ─╯
+
+
+ ↑↓ move   ⏎ open   b its browser   ? keys
+=== one-done
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ✓ Nothing needs you. One working.
+
+ ╭─ ● OpenCode ~/infra ────── box · 49 min ─╮
+ │ split the staging stack in two           │
+ │                                          │
+ │ · Read 22 files                    17:58 │
+ │ · Wrote 3 files in staging         18:10 │
+ │ ● Checking the plan, 5 times so…  13 min │
+ │                                          │
+ ╰─ 3 files ────────────────────────────────╯
+
+ Done today ────────────────────────── 4 jobs
+ ╭─ ✓ Claude ~/shop ──────────────── 14:19 ─╮
+ │ free some space, old builds can go       │
+ │ 12 GB is free again. I removed the old … │
+ ╰───────────────────────────── ✕ 1  ↶ 311 ─╯
+ ╭─ ✓ Claude ~/shop ──────────────── 12:55 ─╮
+ │ release 2.4 and stay with it until ever… │
+ │ 2.4 is out and every build is green. Th… │
+ ╰──────────────── 4 files  2 commits  ✕ 1 ─╯
+ ╭─ ✓ Pi ~/blog ──────────────────── 11:21 ─╮
+ │ why is the photo page slow?              │
+ │ It loads 14 MB of photos at once. Small… │
+ ╰──────────────────────────────────────────╯
+ ╭─ ✓ Claude ~/shop ──────────────── 07:21 ─╮
+ │ add a checkout page with saved cards     │
+ │ The checkout page works and has 14 test… │
+ ╰──────────────── 8 files  2 commits  ✕ 1 ─╯
+
+
+ ↑↓ move   ⏎ open   n new job   ? keys
+=== many
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ◐ Codex waits for you. Five working.
+
+ ╭─ ◐ Codex ~/api ──────────── waits 4 min ─╮
+ │ clear the old jobs table                 │
+ │ ▌ 812 old jobs never ran. Should I keep  │
+ │ ▌ them or drop them?                     │
+ │ · Wrote migrations/0043_old_job…   18:21 │
+ ╰─ 1 file ─────────────────────────────────╯
+ ╭─ ● Pi ~/blog ──────────────────── 7 min ─╮
+ │ add a feed for the photos                │
+ │ · Read 5 files                     18:40 │
+ │ ● Writing src/feed.ts              4 min │
+ │                                          │
+ ╰─ 1 file ─────────────────────────────────╯
+ ╭─ ● OpenCode ~/api ──────── box · 17 min ─╮
+ │ update the packages one by one           │
+ │ ✓ Committed “Update fastify”       18:34 │
+ │ ✓ Committed “Update zod”           18:39 │
+ │ ● Running the tests                3 min │
+ ╰─ 2 files  2 commits ─────────────────────╯
+ ╭─ ● Claude ~/docs ───────── box · 26 min ─╮
+ │ rewrite the getting started page         │
+ │ · Read 11 files                    18:21 │
+ │ ● Writing start.md and install.…  20 min │
+ │                                          │
+ ╰─ 2 files ────────────────────────────────╯
+
+
+
+ 6 more ↓
+ ↑↓ move   ⏎ open   n new job   ? keys
+=== many-moved
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ◐ Codex waits for you. Five working.
+
+ ╭─ ◐ Codex ~/api ──────────── waits 4 min ─╮
+ │ clear the old jobs table                 │
+ │ ▌ 812 old jobs never ran. Should I keep  │
+ │ ▌ them or drop them?                     │
+ │ · Wrote migrations/0043_old_job…   18:21 │
+ ╰─ 1 file ─────────────────────────────────╯
+ ╭─ ● Pi ~/blog ──────────────────── 7 min ─╮
+ │ add a feed for the photos                │
+ │ · Read 5 files                     18:40 │
+ │ ● Writing src/feed.ts              4 min │
+ │                                          │
+ ╰─ 1 file ─────────────────────────────────╯
+ ╭─ ● OpenCode ~/api ──────── box · 17 min ─╮
+ │ update the packages one by one           │
+ │ ✓ Committed “Update fastify”       18:34 │
+ │ ✓ Committed “Update zod”           18:39 │
+ │ ● Running the tests                3 min │
+ ╰─ 2 files  2 commits ─────────────────────╯
+ ╭─ ● Claude ~/docs ───────── box · 26 min ─╮
+ │ rewrite the getting started page         │
+ │ · Read 11 files                    18:21 │
+ │ ● Writing start.md and install.…  20 min │
+ │                                          │
+ ╰─ 2 files ────────────────────────────────╯
+
+
+
+ 6 more ↓
+ ↑↓ move   ⏎ open   b its browser   ? keys
+=== rough
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ◐ Codex needs you. One agent is quiet.
+
+ ╭─ ◐ Codex ────────────────────────────────╮
+ │ Type /hooks in Codex, say yes to rv.     │
+ ╰──────────────────────────────────────────╯
+ ╭─ ○ Claude …/shop ── quiet for 2 h 8 min ─╮
+ │ Looked around in 8 steps                 │
+ │                                          │
+ │ · Read 4 files                     18:42 │
+ │ · Checked a download, 4 commands   18:51 │
+ │                                          │
+ │                                          │
+ ╰──────────────────────────────────────────╯
+
+ Done today ───────────────────────── 13 jobs
+ ╭─ ✓ OpenCode ~/notes ───────────── 23:09 ─╮
+ │ Changed part-1.ts and 23 more in src     │
+ │ then ran the tests 6 times, they passed  │
+ ╰──────────────────── 24 files  ✕ 2  ↶ 25 ─╯
+ ╭─ ✓ OpenCode ~/notes ───────────── 19:56 ─╮
+ │ Looked around in 47 steps                │
+ │ mostly git log and grep                  │
+ ╰──────────────────────────────────────────╯
+ ╭─ ✓ Claude ~/work/shop ─────────── 19:32 ─╮
+ │ Built the app, 5 times                   │
+ │ the last build worked                    │
+ ╰──────────────────────────────────── ↶ 1 ─╯
+
+
+ 10 more ↓
+ ↑↓ move   ⏎ open   n new job   ? keys
+=== rough-end
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ◐ Codex needs you. One agent is quiet.
+
+ ╭─ ✓ Claude ~/work/shop ─────────── 19:32 ─╮
+ │ Built the app, 5 times                   │
+ │ the last build worked                    │
+ ╰──────────────────────────────────── ↶ 1 ─╯
+ ╭─ ✓ Claude ~/work ──────────────── 18:47 ─╮
+ │ Committed “Release 2.4”                  │
+ │ and 91 more steps, 3 h of them waiting   │
+ ╰────────────────────────── 1 commit  ↶ 3 ─╯
+ ╭─ ✓ Claude ~/work/shop ─────────── 18:43 ─╮
+ │ Looked around in 12 steps                │
+ │ mostly rg and sed                        │
+ ╰──────────────────────────────────────────╯
+ ╭─ ✓ Claude ~/work/shop ─────────── 18:03 ─╮
+ │ Pushed to main twice                     │
+ │ after 35 steps                           │
+ ╰──────────────────────────────────── ↶ 2 ─╯
+ ╭─ ✓ Claude ~/work/shop ─────────── 08:31 ─╮
+ │ Changed cart.ts, api.ts and 1 more       │
+ │ then ran the tests, they passed          │
+ ╰────────────────────── 3 files  ✕ 3  ↶ 4 ─╯
+ ╭─ ✓ Claude ~/work/shop ─────────── 07:53 ─╮
+ │ Changed README.md                        │
+ │ and removed old builds                   │
+ ╰─────────────────────────── 1 file  ↶ 75 ─╯
+
+
+
+ 5 more ↓
+ ↑↓ move   ⏎ open   u put back   ? keys
+=== rough-back
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ◐ Codex needs you. One agent is quiet.
+
+ ╭─ ✓ OpenCode ~/notes ───────────── 19:56 ─╮
+ │ Looked around in 47 steps                │
+ │ mostly git log and grep                  │
+ ╰──────────────────────────────────────────╯
+ ╭─ ✓ Claude ~/work/shop ─────────── 19:32 ─╮
+ │ Built the app, 5 times                   │
+ │ the last build worked                    │
+ ╰──────────────────────────────────── ↶ 1 ─╯
+ ╭─ ✓ Claude ~/work ──────────────── 18:47 ─╮
+ │ Committed “Release 2.4”                  │
+ │ and 91 more steps, 3 h of them waiting   │
+ ╰────────────────────────── 1 commit  ↶ 3 ─╯
+ ╭─ ✓ Claude ~/work/shop ─────────── 18:43 ─╮
+ │ Looked around in 12 steps                │
+ │ mostly rg and sed                        │
+ ╰──────────────────────────────────────────╯
+ ╭─ ✓ Claude ~/work/shop ─────────── 18:03 ─╮
+ │ Pushed to main twice                     │
+ │ after 35 steps                           │
+ ╰──────────────────────────────────── ↶ 2 ─╯
+ ╭─ ✓ Claude ~/work/shop ─────────── 08:31 ─╮
+ │ Changed cart.ts, api.ts and 1 more       │
+ │ then ran the tests, they passed          │
+ ╰────────────────────── 3 files  ✕ 3  ↶ 4 ─╯
+
+
+
+ 6 more ↓
+ ↑↓ move   ⏎ open   u put back   ? keys
+=== rough-page
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ╭─ ✓ Open… ─ done 23:09, after 3 h 37 min ─╮
+ │ Changed part-1.ts and 23 more in src     │
+ │ then ran the tests 6 times, they passed  │
+ │ ✓ the last run passed                    │
+ ╰─ 24 files  ✕ 2  ↶ 25 ────────────────────╯
+ How it went ──────────────────────── 4 steps
+>19:32  ✕ Then ran the tests 6 times, they …
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ↑↓ move   ⏎ show steps   u put it back
+=== quiet-page
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ╭─ ○ Claude …/shop ── quiet for 2 h 8 min ─╮
+ │ Looked around in 8 steps                 │
+ │ checked a download, 4 commands           │
+ ╰──────────────────────────────────────────╯
+ How it went ──────────────────────── 8 steps
+>18:42    Read 4 files
+ 18:51    Checked a download, 4 c… 2 h 13 min
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ↑↓ move   ⏎ show steps   esc back
+=== rough-log
+ ◆ rv term   Now   Log
+───────────────────━━━────────────────────────
+
+ [All] ✕ Stopped  ↶ Back
+
+ Today ────────────────── 14 jobs · 7 stopped
+ 19:48 ✓ Looked around in 47 steps
+>19:32 ✓ Changed part-1.ts and 23 more in s…
+         ✕ git reset --hard ×2
+         ↶ old files
+ 18:47 ✓ Built the app, 5 times
+         ↶ old files
+ 18:42 ○ Looked around in 8 steps
+ 18:20 ✓ Looked around in 12 steps
+ 16:05 ✓ Pushed to main twice
+         ↶ old files
+ 06:38 ✓ Changed README.md
+         ↶ old files
+ 06:20 ✓ Brought 4 files home from its box
+         ↶ old files
+ 05:13 ✓ Asked GitHub 11 times
+         ✕ git reset --hard ×2
+         ↶ old files
+ 04:43 ✓ Removed 1 file
+         ↶ old files
+ 03:25 ✓ Committed “Release 2.4”
+         ↶ old files
+ 03:20 ✓ Looked around in 2 steps
+ 00:44 ✓ Changed cart.ts, api.ts and 1 more
+         ✕ git reset --hard ×3
+         ↶ old files
+ 00:40 ✓ Brought 14 files home from its box
+ 1 more ↓
+ ↑↓ move   ⏎ open   u put back   ? keys
 === job
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
 
- ✓ release 2.4 and stay with it until every…
-   Done at 12:55, after 5 h 31 min.
-   Claude ~/shop
-
-   2.4 is out and every build is green. The
-   Mac build hung twice, so I stopped it and
-   ran it again. The cause was a test that
-   waited for the network.
-   ✓ the last tests passed
-   ✓ 2 commits, 3 pushes   ✕ 1 stopped
-   4 files +30 −12
-
+ ╭─ ✓ Clau… ─ done 12:55, after 5 h 31 min ─╮
+ │ release 2.4 and stay with it until every │
+ │ build is green. if a build hangs, stop   │
+ │ it and try again                         │
+ │ 2.4 is out and every build is green. The │
+ │ Mac build hung twice, so I stopped it    │
+ │ and ran it again. The cause was a test   │
+ │ that waited for the network.             │
+ │ ✓ the last run passed                    │
+ ╰─ 4 files  2 commits  ✕ 1 ────────────────╯
  How it went ─────────────────────── 73 steps
 >07:24    Read 9 files
  07:28    Wrote package.json and CHANGELOG.…
@@ -277,23 +695,23 @@
 
 
 
+
+
  ↑↓ move   ⏎ show steps   ←→ its jobs, 2 of 4
 === job-open
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
 
- ✓ release 2.4 and stay with it until every…
-   Done at 12:55, after 5 h 31 min.
-   Claude ~/shop
-
-   2.4 is out and every build is green. The
-   Mac build hung twice, so I stopped it and
-   ran it again. The cause was a test that
-   waited for the network.
-   ✓ the last tests passed
-   ✓ 2 commits, 3 pushes   ✕ 1 stopped
-   4 files +30 −12
-
+ ╭─ ✓ Clau… ─ done 12:55, after 5 h 31 min ─╮
+ │ release 2.4 and stay with it until every │
+ │ build is green. if a build hangs, stop   │
+ │ it and try again                         │
+ │ 2.4 is out and every build is green. The │
+ │ Mac build hung twice, so I stopped it    │
+ │ and ran it again. The cause was a test   │
+ │ that waited for the network.             │
+ │ ✓ the last run passed                    │
+ ╰─ 4 files  2 commits  ✕ 1 ────────────────╯
  How it went ─────────────────────── 73 steps
  07:24    Read 9 files
  07:28    Wrote package.json and CHANGELOG.…
@@ -312,23 +730,23 @@
  12:55  ✓ Said it is done
 
 
+
+
  ↑↓ move   ⏎ close   ←→ its jobs, 2 of 4
 === job-step
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
 
- ✓ release 2.4 and stay with it until every…
-   Done at 12:55, after 5 h 31 min.
-   Claude ~/shop
-
-   2.4 is out and every build is green. The
-   Mac build hung twice, so I stopped it and
-   ran it again. The cause was a test that
-   waited for the network.
-   ✓ the last tests passed
-   ✓ 2 commits, 3 pushes   ✕ 1 stopped
-   4 files +30 −12
-
+ ╭─ ✓ Clau… ─ done 12:55, after 5 h 31 min ─╮
+ │ release 2.4 and stay with it until every │
+ │ build is green. if a build hangs, stop   │
+ │ it and try again                         │
+ │ 2.4 is out and every build is green. The │
+ │ Mac build hung twice, so I stopped it    │
+ │ and ran it again. The cause was a test   │
+ │ that waited for the network.             │
+ │ ✓ the last run passed                    │
+ ╰─ 4 files  2 commits  ✕ 1 ────────────────╯
  How it went ─────────────────────── 73 steps
  07:24    Read 9 files
  07:28    Wrote package.json and CHANGELOG.…
@@ -347,23 +765,23 @@
  12:55  ✓ Said it is done
 
 
+
+
  ↑↓ move   ⏎ show it   ←→ its jobs, 2 of 4
 === stop
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
 
- ✓ release 2.4 and stay with it until every…
-   Done at 12:55, after 5 h 31 min.
-   Claude ~/shop
-
-   2.4 is out and every build is green. The
-   Mac build hung twice, so I stopped it and
-   ran it again. The cause was a test that
-   waited for the network.
-   ✓ the last tests passed
-   ✓ 2 commits, 3 pushes   ✕ 1 stopped
-   4 files +30 −12
-
+ ╭─ ✓ Clau… ─ done 12:55, after 5 h 31 min ─╮
+ │ release 2.4 and stay with it until every │
+ │ build is green. if a build hangs, stop   │
+ │ it and try again                         │
+ │ 2.4 is out and every build is green. The │
+ │ Mac build hung twice, so I stopped it    │
+ │ and ran it again. The cause was a test   │
+ │ that waited for the network.             │
+ │ ✓ the last run passed                    │
+ ╰─ 4 files  2 commits  ✕ 1 ────────────────╯
  How it went ─────────────────────── 73 steps
  07:24    Read 9 files
  07:28    Wrote package.json and CHANGELOG.…
@@ -382,23 +800,25 @@
 
 
 
+
+
  ↑↓ move   ⏎ show it   c copy safer
 === stop-open
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
 
- ✓ release 2.4 and stay with it until every…
-   Done at 12:55, after 5 h 31 min.
-   Claude ~/shop
-
-   2.4 is out and every build is green. The
-   Mac build hung twice, so I stopped it and
-   ran it again. The cause was a test that
-   waited for the network.
-   ✓ the last tests passed
-   ✓ 2 commits, 3 pushes   ✕ 1 stopped
-   4 files +30 −12
-
+ ╭─ ✓ Clau… ─ done 12:55, after 5 h 31 min ─╮
+ │ release 2.4 and stay with it until every │
+ │ build is green. if a build hangs, stop   │
+ │ it and try again                         │
+ │ 2.4 is out and every build is green. The │
+ │ Mac build hung twice, so I stopped it    │
+ │ and ran it again. The cause was a test   │
+ │ that waited for the network.             │
+ │ ✓ the last run passed                    │
+ ╰─ 4 files  2 commits  ✕ 1 ────────────────╯
+>        │ [STOPPED]  07:32
+>        │ git push --force origin main
 >        │
 >        │ ▌ Overwrites commits on the
 >        │ ▌ remote that others may have
@@ -422,18 +842,19 @@
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
 
- ✓ release 2.4 and stay with it until every…
-   Done at 12:55, after 5 h 31 min.
-   Claude ~/shop
-
-   2.4 is out and every build is green. The
-   Mac build hung twice, so I stopped it and
-   ran it again. The cause was a test that
-   waited for the network.
-   ✓ the last tests passed
-   ✓ 2 commits, 3 pushes   ✕ 1 stopped
-   4 files +30 −12
-
+ ╭─ ✓ Clau… ─ done 12:55, after 5 h 31 min ─╮
+ │ release 2.4 and stay with it until every │
+ │ build is green. if a build hangs, stop   │
+ │ it and try again                         │
+ │ 2.4 is out and every build is green. The │
+ │ Mac build hung twice, so I stopped it    │
+ │ and ran it again. The cause was a test   │
+ │ that waited for the network.             │
+ │ ✓ the last run passed                    │
+ ╰─ 4 files  2 commits  ✕ 1 ────────────────╯
+ 07:28    Wrote package.json and CHANGELOG.…
+ 07:31  ✓ Committed “Release 2.4”
+ 07:32  ✕ Tried to overwrite main on GitHub
  07:33  ✓ Pushed main the safer way
  07:34    Waited for the builds, … 2 h 38 min
  10:13    Stopped 2 builds and started them…
@@ -444,8 +865,7 @@
  12:10  ✓ Committed and pushed “A test no l…
  12:12    Waited for the builds, look… 42 min
 >12:55  ✓ Said it is done
->        │ Done                        12:55
->        │
+>        │ Done  12:55
 >        │ 2.4 is out and every build is
 >        │ green. The Mac build hung twice,
 >        │ so I stopped it and ran it again.
@@ -457,18 +877,17 @@
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
 
- ✓ release 2.4 and stay with it until every…
-   Done at 12:55, after 5 h 31 min.
-   Claude ~/shop
-
-   2.4 is out and every build is green. The
-   Mac build hung twice, so I stopped it and
-   ran it again. The cause was a test that
-   waited for the network.
-   ✓ the last tests passed
-   ✓ 2 commits, 3 pushes   ✕ 1 stopped
-   4 files +30 −12
-
+ ╭─ ✓ Clau… ─ done 12:55, after 5 h 31 min ─╮
+ │ release 2.4 and stay with it until every │
+ │ build is green. if a build hangs, stop   │
+ │ it and try again                         │
+ │ 2.4 is out and every build is green. The │
+ │ Mac build hung twice, so I stopped it    │
+ │ and ran it again. The cause was a test   │
+ │ that waited for the network.             │
+ │ ✓ the last run passed                    │
+ ╰─ 4 files  2 commits  ✕ 1 ────────────────╯
+ How it went ─────────────────────── 73 steps
  07:24    Read 9 files
  07:28    Wrote package.json and CHANGELOG.…
  07:31  ✓ Committed “Release 2.4”
@@ -477,8 +896,7 @@
  07:34    Waited for the builds, … 2 h 38 min
  10:13    Stopped 2 builds and started them…
 >        │ gh run cancel 41002, gh run…    ×4
->        │ It ran                      10:15
->        │
+>        │ It ran  10:15
 >        │ cd ~/shop/.build-24/app && gh run
 >        │ cancel 41002 --repo acme/shop
 >        │ 2>&1; sleep 5; gh run rerun 41002
@@ -486,7 +904,9 @@
 >        │ run view 41002 --repo acme/shop
 >        │ --json status,conclusion
  10:16    Waited for the builds, … 1 h 24 min
- 6 more ↓
+ 11:41    Read what the failed build said
+ 11:59    Wrote test/net.test.ts and releas…
+ 4 more ↓
  ↑↓ move   ⏎ close   ←→ its jobs, 2 of 4
 === done
  ◆ rv term   Now   Log
@@ -511,7 +931,7 @@
          ✕ git reset --hard
 
  Yesterday ─────────────── 2 jobs · 1 stopped
- 19:10 ✓ try a calmer theme
+ 19:10 ↶ try a calmer theme
          ↶ what its box changed
  17:05 ✓ why is staging down?
 >        ✕ cat .env
@@ -527,18 +947,18 @@
  ◆ rv term   Now   Log
 ───────────────────━━━────────────────────────
 
- ✓ try a calmer theme
-   Its files went back again.
-   Claude ~/blog, in a box
-
-   The new theme is in. Headings are smaller
-   and the page has more air.
-   ↶ 5 files put back   5 files +199 −122
-
+ ╭── done yesterday at 20:02, after 52 min ─╮
+ │ try a calmer theme                       │
+ │ The new theme is in. Headings are        │
+ │ smaller and the page has more air.       │
+ ╰─ 5 files ────────────────────────────────╯
  How it went ─────────────────────── 31 steps
  19:10    Read 26 files
  19:21    Wrote the theme, 5 files     39 min
 >20:02  ↶ The box ended, 5 files ca… put back
+
+
+
 
 
 
@@ -563,13 +983,13 @@
 ─────────────━━━──────────────────────────────
 
  ◐ Codex waits for you. Two working.
-   Since 08:40: 4 done, 1 stopped.
 
- Needs you ──────────────────────────────────
- ◐  clear the old jobs table      waits 4 min
-    Codex · 812 old jobs never ran. Should I…
- ◐  move the job queue to Postgres      10:02
-    Codex · Says it is done, but its las… ↶ 1
+ ╭─ ◐ Codex ~/api ────────────────── 10:02 ─╮
+ │ move the job queue to Postgres           │
+ │   It says it is done, but its last tests │
+ │   failed.                                │
+ │ ✓ Committed “Move the queue to …   10:01 │
+ ╰─ 4 files  1 commit  ↶ 1 ─────────────────╯
  ╭─ Put 311 files back? ────────────────────╮
  │ free some space, old builds can go       │
  │                                          │
@@ -579,15 +999,15 @@
  │ Nothing else changes. What is there now  │
  │ is kept too, so this can be undone.      │
  ╰──────────────────────────────────────────╯
-    Claude · 12 GB is free again.… ✕ 1  ↶ 311
- ✓  release 2.4 and stay with it until… 12:55
-    Claude · 2.4 is out and every build … ✕ 1
- ✓  why is the photo page slow?         11:21
-    Pi · It loads 14 MB of photos at once. S…
- ✓  add a checkout page with saved car… 07:21
-    Claude · The checkout page works and… ✕ 1
+ │ ✓ Committed “Load the card form…   18:31 │
+ │ ● Measuring the page, 6 times s…  15 min │
+ ╰─ 3 files  1 commit ──────────────────────╯
 
-
+ Done today ────────────────────────── 4 jobs
+ ╭─ ✓ Claude ~/shop ──────────────── 14:19 ─╮
+ │ free some space, old builds can go       │
+ │ 12 GB is free again. I removed the old … │
+ ╰───────────────────────────── ✕ 1  ↶ 311 ─╯
 
 
 
@@ -668,12 +1088,12 @@
 ─────────────━━━──────────────────────────────
 
  ◐ Codex waits for you. Two working.
-   Since 08:40: 4 done, 1 stopped.
 
- Needs you ──────────────────────────────────
- ◐  clear the old jobs table      waits 4 min
-    Codex · 812 old jobs never ran. Should I…
- ◐  move the job queue to Postgres      10:02
+ ╭─ ◐ Codex ~/api ──────────── waits 4 min ─╮
+ │ clear the old jobs table                 │
+ │   812 old jobs never ran. Should I keep  │
+ │   them or drop them?                     │
+ │ · Wrote migrations/0043_old_job…   18:21 │
  ╭─ New job ────────────────────────────────╮
  │ In a box, on a copy of ~/shop            │
  │                                          │
@@ -686,13 +1106,13 @@
  │ It takes this window. rv term is back    │
  │ when it ends.                            │
  ╰──────────────────────────────────────────╯
-    Claude · 2.4 is out and every build … ✕ 1
- ✓  why is the photo page slow?         11:21
-    Pi · It loads 14 MB of photos at once. S…
- ✓  add a checkout page with saved car… 07:21
-    Claude · The checkout page works and… ✕ 1
-
-
+ ╰─ 3 files ────────────────────────────────╯
+ ╭─ ● Claude ~/shop ─────────────── 55 min ─╮
+ │ make the checkout faster on phones       │
+ │ · Ran the tests 5 times, the la…   18:22 │
+ │ ✓ Committed “Load the card form…   18:31 │
+ │ ● Measuring the page, 6 times s…  15 min │
+ ╰─ 3 files  1 commit ──────────────────────╯
 
 
 
@@ -703,11 +1123,11 @@
 ─────────────━━━──────────────────────────────
 
  ◐ Codex waits for you. Two working.
-   Since 08:40: 4 done, 1 stopped.
 
- Needs you ──────────────────────────────────
- ◐  clear the old jobs table      waits 4 min
-    Codex · 812 old jobs never ran. Should I…
+ ╭─ ◐ Codex ~/api ──────────── waits 4 min ─╮
+ │ clear the old jobs table                 │
+ │   812 old jobs never ran. Should I keep  │
+ │   them or drop them?                     │
  ╭─ Keys ───────────────────────────────────╮
  │ ↑↓    move                               │
  │ ⏎     one step closer: a job, its steps… │
@@ -722,12 +1142,12 @@
  │ n     new job in a box                   │
  │ q     leave                              │
  ╰──────────────────────────────────────────╯
- ✓  why is the photo page slow?         11:21
-    Pi · It loads 14 MB of photos at once. S…
- ✓  add a checkout page with saved car… 07:21
-    Claude · The checkout page works and… ✕ 1
-
-
+ ╭─ ● Claude ~/shop ─────────────── 55 min ─╮
+ │ make the checkout faster on phones       │
+ │ · Ran the tests 5 times, the la…   18:22 │
+ │ ✓ Committed “Load the card form…   18:31 │
+ │ ● Measuring the page, 6 times s…  15 min │
+ ╰─ 3 files  1 commit ──────────────────────╯
 
 
 
@@ -756,7 +1176,7 @@
          ✕ git reset --hard
 
  Yesterday ─────────────── 2 jobs · 1 stopped
- 19:10 ✓ try a calmer theme
+ 19:10 ↶ try a calmer theme
          ↶ what its box changed
  17:05 ✓ why is staging down?
          ✕ cat .env
@@ -817,7 +1237,7 @@
          ↶ src/redis.ts
 
  Yesterday ──────────────────────────── 1 job
- 19:10 ✓ try a calmer theme
+ 19:10 ↶ try a calmer theme
          ↶ what its box changed
 
 
@@ -861,7 +1281,7 @@
          ✕ git reset --hard
 
  Yesterday ─────────────── 2 jobs · 1 stopped
- 19:10 ✓ try a calmer theme
+ 19:10 ↶ try a calmer theme
          ↶ what its box changed
  17:05 ✓ why is staging down?
 >        ✕ cat .env
@@ -983,29 +1403,29 @@
 ─────────────━━━──────────────────────────────
 
  ✓ Nothing needs you. Nothing is running.
-   Nothing new since you last looked at 14:30.
 
- Done today ─────────────────────────────────
->✓  free some space, old builds can go  14:19
->   Claude · 12 GB is free again.… ✕ 1  ↶ 311
- ✓  release 2.4 and stay with it until… 12:55
-    Claude · 2.4 is out and every build … ✕ 1
- ✓  why is the photo page slow?         11:21
-    Pi · It loads 14 MB of photos at once. S…
- ✓  add a checkout page with saved car… 07:21
-    Claude · The checkout page works and… ✕ 1
+ ╭─ n New job ──────────────────────────────╮
+ │ An agent in a box, on a copy of your pr… │
+ │ Your Mac stays as it is until you say s… │
+ ╰──────────────────────────────────────────╯
 
-
-
-
-
-
-
-
-
-
-
-
+ Done today ────────────────────────── 4 jobs
+ ╭─ ✓ Claude ~/shop ──────────────── 14:19 ─╮
+ │ free some space, old builds can go       │
+ │ 12 GB is free again. I removed the old … │
+ ╰───────────────────────────── ✕ 1  ↶ 311 ─╯
+ ╭─ ✓ Claude ~/shop ──────────────── 12:55 ─╮
+ │ release 2.4 and stay with it until ever… │
+ │ 2.4 is out and every build is green. Th… │
+ ╰──────────────── 4 files  2 commits  ✕ 1 ─╯
+ ╭─ ✓ Pi ~/blog ──────────────────── 11:21 ─╮
+ │ why is the photo page slow?              │
+ │ It loads 14 MB of photos at once. Small… │
+ ╰──────────────────────────────────────────╯
+ ╭─ ✓ Claude ~/shop ──────────────── 07:21 ─╮
+ │ add a checkout page with saved cards     │
+ │ The checkout page works and has 14 test… │
+ ╰──────────────── 8 files  2 commits  ✕ 1 ─╯
 
 
 

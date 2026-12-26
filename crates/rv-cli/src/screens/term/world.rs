@@ -60,10 +60,15 @@ pub(super) struct Job {
     pub(super) began: Timestamp,
     /// `None` while the agent works or waits.
     pub(super) ended: Option<Timestamp>,
-    /// What the person asked, in one line.
+    /// When rv heard of it last.
+    pub(super) last: Timestamp,
+    /// What the person asked, in one line. When rv does not know that, what
+    /// came of the job.
     pub(super) ask: String,
-    /// All of it.
+    /// All that the person asked, or nothing.
     pub(super) more: String,
+    /// The name was made of what it did, and this goes on with it.
+    pub(super) also: String,
     /// The last thing the agent said about it.
     pub(super) says: String,
     /// Since when it waits for the person, and for what.
@@ -362,6 +367,16 @@ impl Job {
         }
     }
 
+    /// What came of it, in a sentence: what the agent said, or how it ended.
+    pub(super) fn outcome(&self) -> String {
+        match (&*self.says, self.broke) {
+            ("", true) => "It stopped with an error.".to_owned(),
+            ("", false) if self.more.is_empty() => self.also.clone(),
+            ("", false) => "It ended without an answer.".to_owned(),
+            (says, _) => says.to_owned(),
+        }
+    }
+
     /// `measuring the page`
     pub(super) fn doing(&self) -> String {
         let last = self.story.last();
@@ -396,12 +411,21 @@ pub(super) fn much_of(backs: &[&Step]) -> String {
     }
 }
 
-/// `188 ran · 2 stopped · 2 can come back`, since midnight.
+/// `188 ran · 2 stopped · 312 files can come back`, since midnight.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Tally {
     pub(super) ran: usize,
     pub(super) stopped: usize,
+    /// How many files, and whether something else is among them.
     pub(super) back: usize,
+    pub(super) is_mixed: bool,
+}
+
+impl Tally {
+    /// `312 files`
+    pub(super) fn much(self) -> String {
+        if self.is_mixed { look::count(self.back, "thing", "things") } else { files(self.back) }
+    }
 }
 
 impl World {
@@ -430,7 +454,10 @@ impl World {
             } else if matches!(step.did, Did::Ran | Did::Read | Did::Wrote | Did::Removed) {
                 tally.ran += 1;
             }
-            tally.back += usize::from(step.can_come_back());
+            if step.can_come_back() {
+                tally.back += files_in(&[step]);
+                tally.is_mixed |= step.back.as_ref().is_some_and(|back| back.files.is_none());
+            }
         }
         tally
     }

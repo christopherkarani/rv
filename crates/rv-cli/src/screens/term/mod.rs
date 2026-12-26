@@ -9,6 +9,7 @@
 //! It only watches. The keys that change something ask rv's own files, never
 //! what a box says.
 
+mod boxes;
 mod brief;
 mod draw;
 mod facts;
@@ -16,6 +17,7 @@ mod jobs;
 mod last;
 mod list;
 mod log;
+mod named;
 mod now;
 mod page;
 mod reader;
@@ -53,8 +55,8 @@ use world::{Did, Since, World, much_of};
 const WIDE: usize = 110;
 /// Below it a line has no room for more than the thing itself.
 const SMALL: usize = 60;
-/// How wide those facts are.
-const SUMMARY: usize = 39;
+/// How wide the box with those facts is.
+const BESIDE: usize = 43;
 
 /// Long enough to see that something is put back.
 const LEAST: Duration = Duration::from_millis(620);

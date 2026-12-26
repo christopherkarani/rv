@@ -72,7 +72,7 @@ impl Term {
                 .plain(" ")
                 .red(&format!("{} stopped", number(tally.stopped)))
                 .grey(" · ")
-                .blue(&format!("{} can come back", number(tally.back)));
+                .blue(&format!("{} can come back", tally.much()));
         }
         let rest = self.columns.saturating_sub(under.width());
         vec![line.beside(says, w + 1), under.frame(&"─".repeat(rest))]

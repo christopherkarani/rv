@@ -2,7 +2,6 @@
 //! Times in it are seconds since midnight.
 
 use std::path::Path;
-use std::sync::OnceLock;
 
 use jiff::civil::date;
 use jiff::tz::TimeZone;
@@ -22,7 +21,9 @@ struct MadeJob {
     ended: Option<i64>,
     ask: String,
     more: String,
+    also: String,
     says: String,
+    still: Option<i64>,
     waits: Option<i64>,
     asks: String,
     keys: Vec<String>,
@@ -127,6 +128,7 @@ impl MadeStep {
 
 impl MadeJob {
     fn job(self) -> Job {
+        let last = self.story.last().map(|one| one.to);
         let files: Vec<Changed> = self.files.into_iter().map(changed).collect();
         let (mut steps, mut story) = (Vec::new(), Vec::new());
         for one in self.story {
@@ -173,6 +175,8 @@ impl MadeJob {
             says: self.says,
             waits: self.waits.map(at),
             asks: self.asks,
+            also: self.also,
+            last: at(self.still.or(last).unwrap_or(self.began)),
             broke: false,
             steps,
             story,
@@ -185,13 +189,36 @@ impl MadeJob {
     }
 }
 
-fn made() -> Vec<MadeJob> {
+/// The day itself, more agents for a full window, and a day on which nobody
+/// told rv what was asked.
+#[derive(Deserialize)]
+struct Made {
+    day: Vec<MadeJob>,
+    more: Vec<MadeJob>,
+    rough: Vec<MadeJob>,
+}
+
+fn made() -> Made {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pictures/term/day.json");
     serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
 }
 
 pub(in super::super) fn world() -> World {
-    let mut jobs: Vec<Job> = made().into_iter().map(MadeJob::job).collect();
+    of(made().day, clock(18, 47))
+}
+
+/// The same with three more agents at work.
+pub(in super::super) fn full() -> World {
+    let made = made();
+    of(made.day.into_iter().chain(made.more).collect(), clock(18, 47))
+}
+
+pub(in super::super) fn rough() -> World {
+    of(made().rough, clock(23, 12))
+}
+
+fn of(made: Vec<MadeJob>, now: Timestamp) -> World {
+    let mut jobs: Vec<Job> = made.into_iter().map(MadeJob::job).collect();
     jobs.sort_by_key(|job| job.began);
-    World { jobs, tally: OnceLock::new(), ..World::empty(clock(18, 47)) }
+    World { jobs, ..World::empty(now) }
 }

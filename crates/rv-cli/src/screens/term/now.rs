@@ -1,15 +1,20 @@
-//! Now: who needs the person, what is being worked on, and what is done
-//! today.
+//! Now: a box for every agent. The ones that need the person come first, then
+//! the ones at work, and below them what is done today.
 
-use super::SMALL;
+use super::boxes::{self, FRAME, LEAST, SMALL_ONE};
 use super::draw::heading;
-use super::list::{Block, What};
-use super::state::{Act, Bound, Tab, Term};
-use super::world::{Doubt, Job, files, files_in, seconds, took};
-use crate::look::{self, Line, Mark, Tone, clock, count, cut, day, pad, width};
+use super::list::What;
+use super::state::{Act, Bound, Deed, Tab, Term, View};
+use super::world::{Job, seconds};
+use super::{SMALL, draw::wrap};
+use crate::look::{self, Line, Mark, clock, count, day};
 
 /// A job whose last tests failed stays on top for so long.
 const DAY: i64 = 24 * 60 * 60;
+/// No box is higher.
+const HIGHEST: usize = 15;
+/// From here on the sentence has the news beside it.
+const NEWS: usize = 100;
 
 impl Term {
     pub(super) fn is_near(&self, job: &Job) -> bool {
@@ -17,52 +22,175 @@ impl Term {
     }
 }
 
-pub(super) fn draw(term: &mut Term, out: &mut Vec<Line>) -> (Vec<Bound>, usize) {
-    let world = &term.world;
-    let mut needs: Vec<&Job> = Vec::new();
-    let (mut working, mut done): (Vec<&Job>, Vec<&Job>) = (Vec::new(), Vec::new());
-    for job in &world.jobs {
-        if term.needs_person(job) && term.is_near(job) {
-            needs.push(job);
-        } else if job.works() {
-            working.push(job);
-        } else if job.is_of_today(world.now) {
-            done.push(job);
-        }
-    }
-    // Who waits longest comes first, then the newest doubt.
-    needs.sort_by_key(|job| (job.waits.is_none(), job.waits, std::cmp::Reverse(job.ended)));
-    working.sort_by_key(|job| std::cmp::Reverse(job.began));
-    done.sort_by_key(|job| std::cmp::Reverse(job.ended));
-    says(term, &needs, working.len(), out);
+/// The jobs in the order of their boxes, by their places in the world.
+struct Jobs {
+    needs: Vec<usize>,
+    works: Vec<usize>,
+    done: Vec<usize>,
+}
 
-    let w = term.list_width();
-    let mut blocks: Vec<Block> = Vec::new();
-    for (title, jobs) in [("Needs you", &needs), ("Working", &working), ("Done today", &done)] {
-        if jobs.is_empty() {
-            continue;
+impl Jobs {
+    fn of(term: &Term) -> Self {
+        let world = &term.world;
+        let (mut needs, mut works, mut done) = (Vec::new(), Vec::new(), Vec::new());
+        for (at, job) in world.jobs.iter().enumerate() {
+            if term.needs_person(job) && term.is_near(job) {
+                needs.push((job, at));
+            } else if job.works() {
+                works.push((job, at));
+            } else if job.is_of_today(world.now) {
+                done.push((job, at));
+            }
         }
-        if !blocks.is_empty() {
-            blocks.push(Block::plain(Line::new()));
+        // Who waits longest comes first, then the newest doubt.
+        needs
+            .sort_by_key(|(job, _)| (job.waits.is_none(), job.waits, std::cmp::Reverse(job.ended)));
+        works.sort_by_key(|(job, _)| {
+            (term.quiet_since(job).is_some(), std::cmp::Reverse(job.began))
+        });
+        done.sort_by_key(|(job, _)| std::cmp::Reverse(job.ended));
+        let places = |all: Vec<(&Job, usize)>| all.into_iter().map(|(_, at)| at).collect();
+        Self { needs: places(needs), works: places(works), done: places(done) }
+    }
+}
+
+/// A row of boxes: its jobs, its first line, how many lines it has, and how
+/// many lines above it belong to it.
+struct Row {
+    jobs: Vec<String>,
+    y: usize,
+    h: usize,
+    lead: usize,
+}
+
+/// All that can be seen when the window is high enough.
+#[derive(Default)]
+struct Boxes {
+    lines: Vec<Line>,
+    rows: Vec<Row>,
+}
+
+impl Boxes {
+    /// Puts boxes beside each other, so many in a row, below `lead` lines that
+    /// belong to them.
+    fn put(
+        &mut self,
+        jobs: &[&Job],
+        per: usize,
+        (w, h): (usize, usize),
+        lead: usize,
+        draw: impl Fn(&Job, usize) -> Vec<Line>,
+    ) {
+        let wide = (w + 1).saturating_sub(per) / per;
+        // The last one takes what is left over.
+        let last = w.saturating_sub((wide + 1) * (per - 1));
+        let mut lead = lead;
+        for some in jobs.chunks(per) {
+            let drawn = some.iter().enumerate();
+            let drawn: Vec<Vec<Line>> =
+                drawn.map(|(at, job)| draw(job, if at + 1 == per { last } else { wide })).collect();
+            let keys = some.iter().map(|job| job.key.clone()).collect();
+            self.rows.push(Row { jobs: keys, y: self.lines.len(), h, lead });
+            lead = 0;
+            for number in 0..h {
+                let mut line = Line::new();
+                for (at, one) in drawn.iter().enumerate() {
+                    let gap = if at > 0 { " " } else { "" };
+                    line = line.plain(gap).then(one.get(number).cloned().unwrap_or_default());
+                }
+                self.lines.push(line);
+            }
         }
-        blocks.push(Block::plain(heading(title, Line::new(), w)));
-        blocks.extend(
-            jobs.iter().map(|job| {
-                Block::new(job.key.clone(), What::Job(job.key.clone()), row(term, job, w))
-            }),
-        );
     }
-    if blocks.is_empty() {
-        let says = "Nothing yet today. rv shows each job here as soon as you give an agent one.";
-        let lines = super::draw::wrap(says, w).into_iter();
-        blocks.extend(lines.map(|line| Block::plain(Line::new().grey(&line))));
+}
+
+pub(super) fn draw(term: &mut Term, out: &mut Vec<Line>) -> (Vec<Bound>, usize) {
+    let jobs = Jobs::of(term);
+    says(term, &jobs, out);
+    let at = |places: &[usize]| -> Vec<&Job> {
+        places.iter().filter_map(|at| term.world.jobs.get(*at)).collect()
+    };
+    let top = [at(&jobs.needs), at(&jobs.works)].concat();
+    let done = at(&jobs.done);
+
+    let all = || top.iter().chain(&done);
+    let chosen = term.picked.get(&View::Now);
+    let me = all().find(|job| Some(&job.key) == chosen).or_else(|| all().next());
+    let me = me.map(|job| job.key.clone());
+    let is_me = |job: &Job| Some(&job.key) == me.as_ref();
+
+    let w = term.columns.saturating_sub(2);
+    let is_small = term.columns < SMALL;
+    let room = term.rows.saturating_sub(out.len() + 2);
+    let mut boxes = Boxes::default();
+    if let Some(needs) = &term.world.needs {
+        boxes.lines.extend(boxes::notice(term, needs, w));
     }
-    let below = term.list(&blocks, out);
+    if top.is_empty() {
+        boxes.lines.extend(boxes::new_job(term, w));
+    } else {
+        let per = match top.len() {
+            _ if is_small => 1,
+            1 => 1,
+            3 if w >= 126 => 3,
+            5.. => (w / 39).clamp(1, 3),
+            _ => 2,
+        };
+        let below = if done.is_empty() { 0 } else { SMALL_ONE + 2 };
+        let free = room.saturating_sub(boxes.lines.len() + below);
+        let need = top.iter().map(|job| boxes::need(term, job)).max().unwrap_or(0);
+        let h = need.min(HIGHEST).min(free / top.len().div_ceil(per)).max(LEAST);
+        let is_alone = top.len() == 1;
+        boxes.put(&top, per, (w, h), 0, |job, w| {
+            boxes::live(term, job, (w, h), is_me(job), is_alone)
+        });
+    }
+    if !done.is_empty() {
+        let many = Line::new().grey(&count(done.len(), "job", "jobs"));
+        boxes.lines.extend([Line::new(), heading("Done today", many, w)]);
+        let per = if is_small { 1 } else { (w / (39 + FRAME)).max(2) };
+        boxes.put(&done, per, (w, SMALL_ONE), 2, |job, w| boxes::over(term, job, w, is_me(job)));
+    }
+
+    let from = term.from.get(&View::Now).copied().unwrap_or(0);
+    let from = scrolled(&boxes, me.as_ref(), from, room);
+    let end = from + room;
+    // Only whole boxes.
+    let cut = boxes.rows.iter().find(|row| row.y + row.h > end);
+    let cut = cut.map_or(end, |row| row.y - row.lead);
+    let shown = boxes.lines.iter().take(cut.max(from)).skip(from);
+    out.extend(shown.map(|line| Line::new().plain(" ").then(line.clone())));
+    let below = boxes.rows.iter().filter(|row| row.y + row.h > end);
+    let below = below.map(|row| row.jobs.len()).sum();
+
+    term.from.insert(View::Now, from);
+    term.grid = boxes.rows.into_iter().map(|row| row.jobs).collect();
+    term.keys_of_lines = term.grid.concat();
+    term.me = me.map(|key| (key.clone(), What::Job(key)));
     (keys(term), below)
 }
 
+/// How many lines are above the window, so that the picked box is in it.
+fn scrolled(boxes: &Boxes, me: Option<&String>, from: usize, room: usize) -> usize {
+    let is_mine = |row: &&Row| me.is_some_and(|me| row.jobs.contains(me));
+    let Some(at) = boxes.rows.iter().position(|row| is_mine(&row)) else { return 0 };
+    let Some(row) = boxes.rows.get(at).filter(|_| at > 0) else { return 0 };
+    let mut from = from;
+    if row.y < from {
+        from = row.y - row.lead;
+    }
+    if row.y + row.h > from + room {
+        // It begins with a whole box, too.
+        let least = row.y + row.h - room;
+        let begins = boxes.rows.iter().map(|row| row.y - row.lead).find(|y| *y >= least);
+        from = begins.unwrap_or(least).min(row.y);
+    }
+    from
+}
+
 fn keys(term: &Term) -> Vec<Bound> {
-    let mut keys = vec![("↑↓", "move".to_owned(), Act::Arrows)];
+    let arrows = if term.columns < SMALL { "↑↓" } else { "↑↓←→" };
+    let mut keys = vec![(arrows, "move".to_owned(), Act::Arrows)];
     let picked = term.me.as_ref().and_then(|(_, what)| term.world.job(what.job()));
     if let Some(job) = picked {
         keys.push(("⏎", "open".to_owned(), Act::Enter));
@@ -71,7 +199,7 @@ fn keys(term: &Term) -> Vec<Bound> {
             keys.push(("x", "seen it".to_owned(), Act::Seen(job.key.clone())));
         }
         if let Some(open) = job.open_box.as_ref().filter(|_| job.works()) {
-            let shows = Act::Do(super::state::Deed::Browser(open.clone()));
+            let shows = Act::Do(Deed::Browser(open.clone()));
             keys.push(("b", "its browser".to_owned(), shows));
         }
     }
@@ -81,53 +209,48 @@ fn keys(term: &Term) -> Vec<Bound> {
     keys
 }
 
-/// The sentence on top, and what came of the time since the person looked.
-fn says(term: &Term, needs: &[&Job], working: usize, out: &mut Vec<Line>) {
+/// The sentence on top, and beside it what came since the person looked.
+fn says(term: &Term, jobs: &Jobs, out: &mut Vec<Line>) {
     let world = &term.world;
-    let is_small = term.columns < SMALL;
-    let waiting: Vec<&&Job> = needs.iter().filter(|job| job.waits.is_some()).collect();
+    let of = |at: &usize| world.jobs.get(*at);
+    let waiting: Vec<&Job> =
+        jobs.needs.iter().filter_map(of).filter(|job| job.waits.is_some()).collect();
     let first = match (&world.needs, &*waiting) {
         (Some(needs), _) => format!("{} needs you.", needs.who),
         (None, [one]) => format!("{} waits for you.", one.who),
         (None, [_, _, ..]) => format!("{} agents wait for you.", look::number(waiting.len())),
-        (None, []) => match needs.len() {
+        (None, []) => match jobs.needs.len() {
             0 => "Nothing needs you.".to_owned(),
             1 => "One job needs a look.".to_owned(),
             many => format!("{} jobs need a look.", look::number(many)),
         },
     };
-    let rest = match working {
-        0 => "Nothing is running.".to_owned(),
-        many if is_small => format!("{} working.", look::number(many)),
-        1 => "One agent is working.".to_owned(),
-        many => format!("{} agents are working.", look::number(many)),
+    let quiet = jobs.works.iter().filter_map(of).filter(|job| term.quiet_since(job).is_some());
+    let quiet = quiet.count();
+    let agents = |many: usize, what: &str| match many {
+        1 => format!("One agent is {what}."),
+        many => format!("{} agents are {what}.", look::number(many)),
     };
-    let is_calm = needs.is_empty() && world.needs.is_none();
+    let rest = match jobs.works.len() - quiet {
+        0 if quiet == 0 => "Nothing is running.".to_owned(),
+        0 => agents(quiet, "quiet"),
+        many if term.columns < SMALL => format!("{} working.", look::number(many)),
+        many => agents(many, "working"),
+    };
+    let is_calm = jobs.needs.is_empty() && world.needs.is_none();
     let mark = if is_calm { Mark::Done } else { Mark::Partly };
     let top = Line::new().plain(" ").mark(mark).plain(" ").bold(&first).plain(" ").plain(&rest);
-    out.extend([Line::new(), top, Line::new().plain("   ").grey(&since(term, is_small))]);
-    let w = term.columns.saturating_sub(4);
+    let news = if term.columns < NEWS { Line::new() } else { Line::new().grey(&since(term)) };
+    out.extend([Line::new(), top.beside(news, term.columns.saturating_sub(1))]);
     if let Some(deaf) = &world.deaf {
-        let lines = super::draw::wrap(deaf, w);
+        let lines = wrap(deaf, term.columns.saturating_sub(4));
         out.extend(lines.iter().map(|line| Line::new().plain("   ").grey(line)));
     }
     out.push(Line::new());
-    let Some(needs) = &world.needs else { return };
-    let bar = || Line::new().plain(" ").bar(Tone::Amber).plain(" ");
-    for line in super::draw::wrap(&needs.todo, w) {
-        out.push(match line.split_once(&needs.types) {
-            Some((before, after)) if !needs.types.is_empty() => {
-                bar().plain(before).blue(&needs.types).plain(after)
-            }
-            _ => bar().plain(&line),
-        });
-    }
-    out.extend(super::draw::wrap(&needs.until, w).iter().map(|line| bar().grey(line)));
-    out.push(Line::new());
 }
 
-/// `Since you last looked at 08:40, 4 jobs are done and rv stopped 1 command.`
-fn since(term: &Term, is_small: bool) -> String {
+/// `Since 08:40: 4 jobs done, 1 stopped`
+fn since(term: &Term) -> String {
     let world = &term.world;
     let is_new = |at| match term.looked {
         Some(looked) => at > looked,
@@ -140,114 +263,12 @@ fn since(term: &Term, is_small: bool) -> String {
         "Yesterday" => format!("{} yesterday", clock(looked)),
         day => format!("{} on {day}", clock(looked)),
     });
-    let jobs = format!("{} done", count(done, "job is", "jobs are"));
-    let stopped = format!("rv stopped {}", count(stops, "command", "commands"));
     match when {
-        Some(when) if done + stops == 0 => format!("Nothing new since you last looked at {when}."),
-        None if done + stops == 0 => "Nothing is done yet today.".to_owned(),
-        Some(when) if is_small => format!("Since {when}: {done} done, {stops} stopped."),
-        None if is_small => format!("Today: {done} done, {stops} stopped."),
-        Some(when) => format!("Since you last looked at {when}, {jobs} and {stopped}."),
-        None => format!("Today {jobs} and {stopped}."),
-    }
-}
-
-/// How wide the names of the agents and of their folders are.
-pub(super) fn columns(term: &Term) -> (usize, usize) {
-    let widest = |of: fn(&Job) -> &str| {
-        term.world.jobs.iter().map(|job| width(of(job)) + 1).max().unwrap_or(0)
-    };
-    (widest(|job| &job.who).clamp(10, 12), widest(|job| &job.place).clamp(8, 16))
-}
-
-/// `Claude    ~/shop  `
-pub(super) fn whose(term: &Term, job: &Job) -> (String, String) {
-    let (who, place) = columns(term);
-    (pad(&job.who, who), pad(&super::brief::tail(&job.place, place - 1), place))
-}
-
-pub(super) fn mark(term: &Term, job: &Job) -> Line {
-    if term.needs_person(job) {
-        Line::new().mark(Mark::Partly)
-    } else if job.works() {
-        Line::new().beat()
-    } else {
-        Line::new().mark(Mark::Done)
-    }
-}
-
-/// A job in two lines: what the person asked, and where it stands.
-fn row(term: &Term, job: &Job, w: usize) -> Vec<Line> {
-    let now = term.world.now;
-    let is_small = term.columns < SMALL;
-    let when = match (job.waits, job.ended) {
-        (Some(waits), _) => Line::new().tone(Tone::Amber, &format!("waits {}", took(waits, now))),
-        (None, None) => Line::new().grey(&took(job.began, now)),
-        (None, Some(end)) => Line::new().grey(&clock(end)),
-    };
-    let right = if is_small {
-        when
-    } else {
-        let (who, place) = whose(term, job);
-        let gap = 13_usize.saturating_sub(when.width());
-        Line::new().grey(&who).grey(&place).plain(&" ".repeat(gap)).then(when)
-    };
-    let name = cut(&job.ask, w.saturating_sub(4 + right.width()));
-    let line = mark(term, job).plain("  ");
-    let line = match term.just_ended(job) {
-        Some(since) => line.shimmer(since, &name),
-        None => line.bold(&name),
-    };
-    let first = line.beside(right, w);
-
-    let (stops, can) = (job.stops().count(), job.can_come_back());
-    let mut bits = Line::new();
-    if stops > 0 {
-        bits = bits.mark(Mark::Stopped).red(&format!(" {stops}"));
-    }
-    if can || job.backs().iter().any(|_| !job.is_undone()) {
-        let gap = if stops > 0 { "  " } else { "" };
-        bits = bits.plain(gap);
-        bits = if can {
-            bits.mark(Mark::Kept).blue(&format!(" {}", files_in(&job.backs())))
-        } else {
-            bits.grey("put back")
-        };
-    }
-    let lead = if is_small { format!("{} · ", job.who) } else { String::new() };
-    let taken = 3 + width(&lead) + bits.width() + usize::from(bits.width() > 0);
-    let room = w.saturating_sub(taken);
-    let line = Line::new().plain("   ").grey(&lead);
-    let line = match (job.waits, term.doubt(job)) {
-        (Some(_), _) => line.plain(&cut(&job.asks, room)),
-        (None, Some(Doubt::TestsFailed)) => {
-            line.plain(&cut("Says it is done, but its last tests failed.", room))
+        Some(when) if done + stops == 0 => format!("Nothing new since {when}"),
+        None if done + stops == 0 => "Nothing is done yet today".to_owned(),
+        when => {
+            let when = when.map_or_else(|| "Today".to_owned(), |when| format!("Since {when}"));
+            format!("{when}: {} done, {stops} stopped", count(done, "job", "jobs"))
         }
-        (None, Some(Doubt::Broke)) => line.plain(&cut("It stopped with an error.", room)),
-        (None, None) => line.grey(&cut(&stands(job), room)),
-    };
-    vec![first, line.beside(bits, w)]
-}
-
-/// Where a job stands, when nobody has to look at it.
-fn stands(job: &Job) -> String {
-    if job.works() {
-        let mut says = job.doing();
-        match job.files.len() {
-            0 if job.left_all_as_it_was() => says.push_str(" · nothing changed yet"),
-            0 => {}
-            many => says.push_str(&format!(" · {} changed", files(many))),
-        }
-        if job.commits > 0 {
-            says.push_str(&format!(" · {}", count(job.commits, "commit", "commits")));
-        }
-        return says;
-    }
-    match (job.is_undone(), &*job.says, job.files.len()) {
-        (true, ..) => "put back, as it was before".to_owned(),
-        (_, "", 0) if job.more.is_empty() => count(job.own().count(), "step", "steps"),
-        (_, "", many) if job.more.is_empty() => format!("{} changed", files(many)),
-        (_, "", _) => "It ended without an answer.".to_owned(),
-        (_, says, _) => says.to_owned(),
     }
 }

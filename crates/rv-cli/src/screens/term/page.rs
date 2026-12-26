@@ -2,16 +2,18 @@
 //! in lines that a person would tell it in.
 
 use super::SMALL;
-use super::draw::{heading, wrap};
+use super::boxes::{self, Edge, FRAME, boxed};
+use super::draw::heading;
 use super::list::{Block, What};
-use super::now::mark;
-use super::side::{self, at_most, once, saw};
+use super::side::{self, at_most, once};
 use super::state::{Act, Bound, Term};
-use super::world::{Did, Job, Kind, Moment, Step, files, seconds, took};
+use super::world::{Did, Job, Kind, Moment, Step, seconds, took};
 use crate::look::{Line, Mark, Tone, clock, count, cut, day, pad, width};
 
-/// The width of `It says` and `rv saw`.
-const LABEL: usize = 11;
+/// The width of `You asked`.
+const LABEL: usize = 10;
+/// Words in longer lines are hard to read.
+const READABLE: usize = 110;
 /// A part of the story that took so long says how long.
 const LONG: i64 = 20 * 60;
 /// How many steps of a part are named.
@@ -22,117 +24,92 @@ pub(super) fn draw(term: &mut Term, out: &mut Vec<Line>) -> (Vec<Bound>, usize) 
         return (Vec::new(), 0);
     };
     top(term, &job, out);
-    let blocks = story(term, &job);
-    let below = term.list(&blocks, out);
+    let steps = Line::new().grey(&count(job.own().count(), "step", "steps"));
+    let is_small = term.columns < SMALL;
+    let mut blocks = Vec::new();
+    if is_small {
+        blocks.push(Block::plain(heading("How it went", steps.clone(), term.list_width(false))));
+    }
+    blocks.extend(story(term, &job, term.list_width(!is_small)));
+    let title = (!is_small).then(|| (Line::new().bold("How it went"), steps));
+    let below = term.list(&blocks, title, out);
     (keys(term, &job), below)
 }
 
+/// The job itself in a box: what was asked, and what came back.
 fn top(term: &Term, job: &Job, out: &mut Vec<Line>) {
     let w = term.columns.saturating_sub(2);
     let is_small = term.columns < SMALL;
-    out.push(Line::new());
-    let line = Line::new().plain(" ").then(mark(term, job)).plain(" ");
-    out.push(line.bold(&cut(&job.ask, w.saturating_sub(3))));
-    let now = term.world.now;
-    let state = match (job.waits, job.ended) {
-        (Some(waits), _) => format!("Waits for you since {}.", clock(waits)),
-        (None, None) => format!("Working for {}, {}.", took(job.began, now), job.doing()),
-        (None, Some(_)) if job.is_undone() => "Its files went back again.".to_owned(),
-        (None, Some(end)) => {
-            let when = match &*day(end, now) {
-                "Today" => format!("at {}", clock(end)),
-                "Yesterday" => format!("yesterday at {}", clock(end)),
-                day => format!("on {day} at {}", clock(end)),
-            };
-            let how = match (job.broke, &*job.says) {
-                (true, _) => "Stopped with an error",
-                (_, "") => "Ended",
-                _ => "Done",
-            };
-            format!("{how} {when}, after {}.", took(job.began, end))
-        }
-    };
-    let whose = format!("{} {}", job.who, job.place);
-    let place = match (job.in_box, job.open_box.is_some()) {
-        (true, true) if !is_small => format!("in a box, your {} is as it was", term.computer),
-        (true, _) => "in a box".to_owned(),
-        (false, _) if is_small => String::new(),
-        (false, _) => format!("right on your {}", term.computer),
-    };
-    if is_small {
-        let place = if place.is_empty() { place } else { format!(", {place}") };
-        out.extend(
-            wrap(&state, w.saturating_sub(3))
-                .iter()
-                .map(|line| Line::new().plain("   ").plain(line)),
-        );
-        out.push(Line::new().plain("   ").grey(&format!("{whose}{place}")));
-    } else {
-        let line = Line::new().plain("   ").plain(&state).plain(" ");
-        out.push(line.grey(&format!("{whose}, {place}")));
-    }
-    out.push(Line::new());
-
     let label = if is_small { 0 } else { LABEL };
-    let room = w.saturating_sub(3 + label);
+    let room = w.saturating_sub(FRAME + label);
+    let narrow = room.min(READABLE);
+    let plain = |line: &String| Line::new().plain(line);
+    let bold = |line: &String| Line::new().bold(line);
+    let mut body = Vec::new();
     let mut put = |name: &str, lines: Vec<Line>| {
         for (at, line) in lines.into_iter().enumerate() {
             let name = if at == 0 { name } else { "" };
             let name = if is_small { String::new() } else { pad(name, label) };
-            out.push(Line::new().plain("   ").grey(&name).then(line));
+            body.push(Line::new().grey(&name).then(line));
         }
     };
+    let is_named = !job.more.is_empty();
+    let (name, asked) = if is_named { ("You asked", &job.more) } else { ("It did", &job.ask) };
+    put(name, at_most(asked, narrow, 3).iter().map(bold).collect());
     // The whole of a long answer is beside `Said it is done`.
     let most = (term.rows / 4).max(4);
     if job.waits.is_some() {
-        let lines = at_most(&job.asks, room, most);
-        put("It asks", lines.iter().map(|line| Line::new().bold(line)).collect());
-    } else if !job.works() && !job.says.is_empty() {
-        let room = if term.is_wide() { room.min(100) } else { room };
-        let lines = at_most(&job.says, room, most);
-        put("It says", lines.iter().map(|line| Line::new().plain(line)).collect());
+        let mut lines: Vec<Line> = at_most(&job.asks, room, most).iter().map(plain).collect();
+        lines.push(Line::new().grey(side::ITS_WINDOW));
+        put("It asks", lines);
+    } else if job.works() {
+        put("Now", vec![plain(&cut(&job.doing(), room))]);
+    } else {
+        let name = match (&*job.says, is_named) {
+            ("", true) => "Its end",
+            ("", false) => "",
+            _ => "It says",
+        };
+        let outcome = job.outcome();
+        let lines = at_most(&outcome, narrow, most);
+        put(name, lines.iter().filter(|line| !line.is_empty()).map(plain).collect());
     }
-    put("rv saw", facts(job, room));
-    out.push(Line::new());
-}
-
-/// What rv saw, one beside the other.
-fn facts(job: &Job, w: usize) -> Vec<Line> {
-    let mut facts = saw(job, w);
-    // The stops are counted here: they stand in the story.
-    facts.retain(|fact| !fact.text().starts_with('✕'));
-    let stops = job.stops().count();
-    if stops > 0 {
-        facts.push(Line::new().mark(Mark::Stopped).plain(&format!(" {stops} stopped")));
-    }
-    if !job.files.is_empty() {
-        facts.retain(|fact| !fact.text().ends_with(" changed"));
-        let sum =
-            job.files.iter().fold((0, 0), |all, one| (all.0 + one.added, all.1 + one.removed));
-        let line = Line::new().plain(&files(job.files.len()));
-        facts.push(if sum == (0, 0) {
-            line
-        } else {
-            let line = line.plain(" ").green(&format!("+{}", sum.0));
-            line.plain(" ").red(&format!("−{}", sum.1))
-        });
-    }
-    let mut lines: Vec<Line> = Vec::new();
-    for fact in facts {
-        match lines.last_mut() {
-            Some(last) if last.width() + 3 + fact.width() <= w => {
-                *last = std::mem::take(last).plain("   ").then(fact);
-            }
-            _ => lines.push(fact),
+    match job.tests {
+        Some((false, at)) => {
+            let line = Line::new().mark(Mark::Partly);
+            put("Tests", vec![line.plain(&format!(" the last run failed, {}", clock(at)))]);
         }
+        Some((true, _)) => {
+            put("Tests", vec![Line::new().mark(Mark::Done).plain(" the last run passed")]);
+        }
+        None => {}
     }
-    lines
+
+    let time = boxes::time(term, job).unwrap_or_else(|| {
+        let Some(end) = job.ended else { return Line::new() };
+        let when = match &*day(end, term.world.now) {
+            "Today" => clock(end),
+            "Yesterday" => format!("yesterday at {}", clock(end)),
+            day => format!("on {day} at {}", clock(end)),
+        };
+        Line::new().grey(&format!("done {when}, after {}", took(job.began, end)))
+    });
+    let right = if is_small {
+        time
+    } else {
+        Line::new().grey(&format!("{} ·", boxes::place(term, job))).plain(" ").then(time)
+    };
+    let left = boxes::whose(term, job, w.saturating_sub(9 + right.width()));
+    let note = if is_small { Line::new() } else { boxes::untouched(term, job) };
+    let edge = if term.needs_person(job) { Edge::Needs } else { Edge::Calm };
+    let size = (w, body.len() + 2);
+    let lines = boxed((left, right), body, (boxes::counts(job, is_small), note), size, edge);
+    out.push(Line::new());
+    out.extend(lines.into_iter().map(|line| Line::new().plain(" ").then(line)));
 }
 
-fn story(term: &Term, job: &Job) -> Vec<Block> {
-    let w = term.list_width();
-    let steps = count(job.own().count(), "step", "steps");
-    let mut blocks = vec![Block::plain(heading("How it went", Line::new().grey(&steps), w))];
+fn story(term: &Term, job: &Job, w: usize) -> Vec<Block> {
+    let mut blocks = Vec::new();
     for moment in &job.story {
         let what = What::Moment(job.key.clone(), moment.key.clone());
         let is_open = term.open.contains(&moment.key);
@@ -172,7 +149,9 @@ pub(super) fn under(term: &Term, what: &What, w: usize) -> Vec<Line> {
     if term.is_wide() {
         return Vec::new();
     }
-    let lines = side::of(term, what, w.saturating_sub(11)).into_iter();
+    let Some(side) = side::of(term, what, w.saturating_sub(11)) else { return Vec::new() };
+    let first = side.verdict.plain("  ").then(side.when);
+    let lines = std::iter::once(first).chain(side.lines);
     lines.map(|line| Line::new().plain("        ").frame("│").plain(" ").then(line)).collect()
 }
 
@@ -183,16 +162,10 @@ fn row(term: &Term, job: &Job, moment: &Moment, w: usize) -> Line {
     let backs: Vec<&Step> = steps.iter().copied().filter(|step| step.back.is_some()).collect();
     let can: Vec<&Step> = backs.iter().copied().filter(|step| step.can_come_back()).collect();
     let has_none = steps.iter().any(|step| step.no_copy.is_some());
-    let line = Line::new();
-    let mark = match moment.kind {
-        _ if is_stop => line.mark(Mark::Stopped),
-        _ if !can.is_empty() => line.mark(Mark::Kept),
-        _ if !backs.is_empty() => line.grey_mark(Mark::Kept),
-        _ if has_none => line.mark(Mark::Partly),
-        Kind::Warn | Kind::Asks => line.mark(Mark::Partly),
-        Kind::Good => line.mark(Mark::Done),
-        _ if moment.now.is_some() => line.beat(),
-        Kind::Quiet | Kind::Home => line.plain(" "),
+    let mark = match boxes::sign(moment, &steps) {
+        Some(mark) => mark,
+        None if moment.now.is_some() && term.quiet_since(job).is_none() => Line::new().beat(),
+        None => Line::new().plain(" "),
     };
     let line = Line::new();
     let until = if moment.now.is_some() { term.world.now } else { moment.to };

@@ -1,4 +1,4 @@
-//! The screens beside the pictures that were agreed on, at three sizes, and
+//! The screens beside the pictures that were agreed on, at four sizes, and
 //! what the keys do.
 //!
 //! `tests/pictures/term` holds the agreed mockup as text: a picked row begins
@@ -28,6 +28,15 @@ fn letters(text: &str) -> Vec<Key> {
     text.chars().map(Key::Letter).collect()
 }
 
+fn codex() -> Needs {
+    Needs {
+        who: "Codex".to_owned(),
+        todo: "Open Codex, type /hooks and say yes to rv.".to_owned(),
+        types: "/hooks".to_owned(),
+        until: "Until then rv does not see its commands.".to_owned(),
+    }
+}
+
 /// The keys that lead to a picture, and the term they are pressed in.
 fn scene(name: &str) -> (Term, Vec<Key>) {
     use Key::{Down, Enter, Letter, Right, Tab, Up};
@@ -41,12 +50,40 @@ fn scene(name: &str) -> (Term, Vec<Key>) {
     let log = |keys: &[Key]| [&[Tab], keys].concat();
     let keys = match name {
         "open" => Vec::new(),
-        "doubt" => down(1),
         "waiting" => vec![Enter],
-        "doubt-page" => vec![Down, Enter],
-        "boxed" => down(2),
-        "box-page" => [down(2), vec![Enter]].concat(),
-        "working-page" => [down(3), vec![Enter]].concat(),
+        "doubt" | "doubt-page" | "boxed" | "box-page" | "working-page" | "done-box" => {
+            let job = match name {
+                "doubt" | "doubt-page" => "queue",
+                "boxed" | "box-page" => "stage",
+                "done-box" => "pay",
+                _ => "fast",
+            };
+            term.picked.insert(super::state::View::Now, job.to_owned());
+            if name.ends_with("page") { vec![Enter] } else { Vec::new() }
+        }
+        "moved" => vec![Right, Right, Down, Down],
+        "one" | "one-done" => {
+            term.world.jobs.retain(|job| !["old", "fast", "queue"].contains(&&*job.key));
+            down(if name == "one" { 0 } else { 2 })
+        }
+        "many" | "many-moved" => {
+            term.world = day::full();
+            term.world.jobs.retain(|job| job.key != "queue");
+            if name == "many" { Vec::new() } else { vec![Down, Right, Down, Up] }
+        }
+        "rough" | "rough-end" | "rough-back" | "rough-page" | "quiet-page" | "rough-log" => {
+            term.world = day::rough();
+            term.world.needs = Some(codex());
+            term.looked = Some(clock(22, 40));
+            match name {
+                "rough-end" => down(8),
+                "rough-back" => [down(7), vec![Up; 3]].concat(),
+                "rough-page" => vec![Right, Enter],
+                "quiet-page" => vec![Enter],
+                "rough-log" => vec![Tab, Down],
+                _ => Vec::new(),
+            }
+        }
         "job" | "job-open" | "job-step" | "command" | "stop" | "stop-open" | "said" => {
             let is_first = name.starts_with("job") || name == "command";
             let many = if is_first { 0 } else { 3 };
@@ -98,10 +135,10 @@ fn pictures(size: &str) -> Vec<(String, String)> {
     scenes.filter_map(|one| one.split_once('\n')).map(|(a, b)| (a.into(), b.into())).collect()
 }
 
-fn compare(size: &str, columns: usize, rows: usize) {
+fn compare(size: &str, columns: usize, rows: usize, many: usize) {
     let mut wrong = String::new();
     let pictures = pictures(size);
-    assert_eq!(pictures.len(), 29);
+    assert_eq!(pictures.len(), many);
     for (name, picture) in pictures {
         let (mut term, keys) = scene(&name);
         term.draw(columns, rows);
@@ -123,18 +160,23 @@ fn compare(size: &str, columns: usize, rows: usize) {
 }
 
 #[test]
+fn a_very_wide_window_looks_as_agreed() {
+    compare("200x46", 200, 46, 9);
+}
+
+#[test]
 fn a_wide_window_looks_as_agreed() {
-    compare("132x34", 132, 34);
+    compare("132x34", 132, 34, 41);
 }
 
 #[test]
 fn a_usual_window_looks_as_agreed() {
-    compare("80x24", 80, 24);
+    compare("80x24", 80, 24, 41);
 }
 
 #[test]
 fn a_narrow_window_looks_as_agreed() {
-    compare("46x34", 46, 34);
+    compare("46x34", 46, 34, 41);
 }
 
 fn press(term: &mut Term, keys: &[Key]) -> Option<Deed> {
@@ -151,7 +193,7 @@ fn seen(term: &mut Term, columns: usize) -> String {
 #[test]
 fn enter_goes_in_and_esc_comes_back() {
     let mut term = term();
-    press(&mut term, &[Key::Down, Key::Enter]);
+    press(&mut term, &[Key::Right, Key::Enter]);
     assert_eq!(term.page.as_deref(), Some("queue"));
     // It opens where a look is needed, and Enter shows what is in it.
     press(&mut term, &[Key::Enter, Key::Down]);
@@ -169,6 +211,87 @@ fn enter_goes_in_and_esc_comes_back() {
     assert_eq!(press(&mut term, &[Key::Escape]), None);
     assert_eq!(press(&mut term, &[Key::Letter('q')]), Some(Deed::Quit));
     assert_eq!(press(&mut term, &[Key::Leave]), Some(Deed::Quit));
+}
+
+#[test]
+fn the_arrows_go_from_box_to_box() {
+    let mut term = term();
+    let mut goes = |keys: &str| {
+        press(&mut term, &letters(keys));
+        term.draw(80, 24);
+        term.me.clone().unwrap().0
+    };
+    // Two in a row: who waits and a doubt, then two at work, then the others.
+    assert_eq!(goes(""), "old");
+    assert_eq!(goes("l"), "queue");
+    assert_eq!(goes("j"), "fast");
+    assert_eq!(goes("h"), "stage");
+    // The end of a row goes on with the next one, and the last one stays.
+    assert_eq!(goes("ll"), "clean");
+    assert_eq!(goes("jlj"), "pay");
+    assert_eq!(goes("kkkk"), "queue");
+    assert_eq!(goes("hhh"), "old");
+}
+
+#[test]
+fn the_nearest_box_is_the_one_above_or_below() {
+    let mut term = term();
+    term.world.jobs.retain(|job| !["old", "stage"].contains(&&*job.key));
+    let mut goes = |key: Key| {
+        term.press(key);
+        term.draw(200, 46);
+        term.me.clone().unwrap().0
+    };
+    // Two boxes above four.
+    goes(Key::Up);
+    assert_eq!(goes(Key::Down), "rel");
+    assert_eq!(goes(Key::Up), "queue");
+    assert_eq!(goes(Key::Right), "fast");
+    assert_eq!(goes(Key::Down), "pay");
+    assert_eq!(goes(Key::Up), "fast");
+}
+
+#[test]
+fn an_agent_that_does_nothing_is_quiet() {
+    let mut term = term();
+    term.world.jobs.retain(|job| job.key == "fast");
+    assert!(seen(&mut term, 132).contains("One agent is working."));
+    term.world.now = clock(18, 57);
+    let screen = seen(&mut term, 132);
+    assert!(screen.contains("One agent is quiet."), "{screen}");
+    assert!(screen.contains("○ Claude") && screen.contains("quiet for 10 min"), "{screen}");
+    assert!(!term.is_moving());
+}
+
+#[test]
+fn the_edge_is_red_for_a_moment_after_a_stop() {
+    let mut term = term();
+    let stop = term.world.job("clean").unwrap().stops().next().unwrap().clone();
+    let mut later = day::world();
+    let job = later.jobs.iter_mut().find(|job| job.key == "fast").unwrap();
+    job.steps.push(stop);
+    job.story.push(Moment {
+        key: "stop".to_owned(),
+        at: clock(18, 47),
+        to: clock(18, 47),
+        says: "Tried to delete your home folder".to_owned(),
+        now: None,
+        kind: Kind::Quiet,
+        steps: vec![job.steps.len() - 1],
+        words: String::new(),
+    });
+    // Something else came right after it.
+    let after = Moment {
+        key: "after".to_owned(),
+        says: "Read a.ts".to_owned(),
+        steps: vec![0],
+        ..job.story.last().unwrap().clone()
+    };
+    job.story.push(after);
+    assert!(!term.was_just_stopped(term.world.job("fast").unwrap()));
+    term.learn(later);
+    assert!(term.was_just_stopped(term.world.job("fast").unwrap()));
+    assert!(!term.was_just_stopped(term.world.job("clean").unwrap()));
 }
 
 #[test]
@@ -308,7 +431,7 @@ fn a_new_job_starts_in_the_project_one_looks_at() {
 #[test]
 fn a_job_that_was_seen_moves_to_the_others() {
     let mut term = term();
-    press(&mut term, &[Key::Down, Key::Letter('x')]);
+    press(&mut term, &[Key::Right, Key::Letter('x')]);
     let screen = seen(&mut term, 80);
     assert!(!screen.contains("its last tests failed"), "{screen}");
     // It is remembered until the next time.
@@ -347,12 +470,7 @@ fn the_picked_line_stays_when_others_come() {
 #[test]
 fn what_a_person_has_to_do_first_stands_on_top() {
     let mut term = term();
-    term.world.needs = Some(Needs {
-        who: "Codex".to_owned(),
-        todo: "Open Codex, type /hooks and say yes to rv.".to_owned(),
-        types: "/hooks".to_owned(),
-        until: "Until then rv does not see its commands.".to_owned(),
-    });
+    term.world.needs = Some(codex());
     term.world.deaf = Some("Claude does not tell rv yet what you ask it.".to_owned());
     for columns in [132, 80, 46] {
         let screen = seen(&mut term, columns);

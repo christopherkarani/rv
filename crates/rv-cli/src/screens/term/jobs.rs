@@ -8,7 +8,7 @@ use jiff::Timestamp;
 
 use super::story::{self, Deed, Talk};
 use super::world::{Changed, Did, Job, Step, seconds};
-use crate::look::{clock, cut, plain, width};
+use crate::look::{cut, plain, width};
 
 /// An agent that says when it is done did nothing for so long: it is over.
 const SILENT: i64 = 45 * 60;
@@ -195,8 +195,10 @@ impl Draft {
             open_box: of.open_box.clone(),
             began: at,
             ended: None,
+            last: at,
             ask: String::new(),
             more: String::new(),
+            also: String::new(),
             says: String::new(),
             waits: None,
             asks: String::new(),
@@ -253,11 +255,7 @@ impl Draft {
         if job.ended.is_some() {
             job.waits = None;
         }
-        if job.ask.is_empty() {
-            let place =
-                if of.place.is_empty() { String::new() } else { format!(" in {}", of.place) };
-            job.ask = format!("Work{place} since {}", clock(job.began));
-        }
+        job.last = last;
         let mut results = job
             .steps
             .iter()
@@ -273,6 +271,7 @@ impl Draft {
         );
         job.files = changed(&job.steps);
         job.story = story::tell(&job.steps, &talk, job.ended.is_none() && job.waits.is_none());
+        job.name_itself();
         job
     }
 }

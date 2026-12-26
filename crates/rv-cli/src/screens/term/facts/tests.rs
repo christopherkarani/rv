@@ -72,7 +72,7 @@ fn a_key_of_a_program_on_this_computer_is_not_said_to_be_in_a_box() {
     assert_eq!(world.jobs[0].keys, ["Stripe"]);
     let mut term = super::super::state::Term::new(world);
     let screen = crate::look::still(&term.draw(132, 34), 132);
-    assert!(screen.contains("Stripe key, used") && !screen.contains("its box"), "{screen}");
+    assert!(screen.contains("Stripe key") && !screen.contains("box"), "{screen}");
 }
 
 #[test]

@@ -15,6 +15,10 @@ use crate::look::{Key, Line};
 pub(super) const STAYS: Duration = Duration::from_millis(6500);
 /// An end that the person saw happen gets its light for so long.
 const NEWS: Duration = Duration::from_millis(1300);
+/// The edge of a box is red for so long after a stop.
+const FLASH: Duration = Duration::from_millis(5200);
+/// An agent that did nothing for so many seconds is quiet, not at work.
+const QUIET: i64 = 10 * 60;
 
 /// The agents that a person can start.
 pub(super) const AGENTS: [Host; 5] =
@@ -121,6 +125,8 @@ pub(super) struct Term {
     /// The lines that can be picked, and the one that is, as drawn last.
     pub(super) keys_of_lines: Vec<String>,
     pub(super) me: Option<(String, What)>,
+    /// The jobs of the boxes on Now, a list for each row.
+    pub(super) grid: Vec<Vec<String>>,
     /// What is open in its place, by the keys of the lines.
     pub(super) open: HashSet<String>,
     pub(super) sheet: Option<Sheet>,
@@ -152,6 +158,7 @@ impl Term {
             from: HashMap::new(),
             keys_of_lines: Vec::new(),
             me: None,
+            grid: Vec::new(),
             open: HashSet::new(),
             sheet: None,
             only: Only::All,
@@ -205,7 +212,25 @@ impl Term {
         self.fresh.values().any(|at| at.elapsed() < Duration::from_secs(3))
             || self.toast.is_some()
             || self.is_busy()
-            || self.world.jobs.iter().any(|job| job.works() && job.waits.is_none())
+            || self
+                .world
+                .jobs
+                .iter()
+                .any(|job| job.works() && job.waits.is_none() && self.quiet_since(job).is_none())
+    }
+
+    /// Since when an agent that is not done did nothing.
+    pub(super) fn quiet_since(&self, job: &Job) -> Option<Timestamp> {
+        let is_quiet =
+            job.works() && job.waits.is_none() && seconds(job.last, self.world.now) >= QUIET;
+        is_quiet.then_some(job.last)
+    }
+
+    /// rv stopped something in it while the person was looking.
+    pub(super) fn was_just_stopped(&self, job: &Job) -> bool {
+        let is_new = |key: &str| self.since(key).is_some_and(|since| since < FLASH);
+        job.works()
+            && job.story.iter().any(|one| is_new(&one.key) && job.steps_of(one).any(Step::is_stop))
     }
 
     /// Takes what the reader found.
@@ -217,11 +242,17 @@ impl Term {
             if old.is_some_and(Job::works) && !job.works() {
                 news.push(format!("end {}", job.key));
             }
-            let newest = job.story.last().filter(|last| seconds(last.at, world.now) < 60);
-            if let Some(last) = newest
-                && old.map_or(job.began > was.now, |old| old.moment(&last.key).is_none())
-            {
-                news.push(last.key.clone());
+            // What is newest, and every stop, also when more came right after it.
+            let many = job.story.len();
+            for (at, one) in job.story.iter().enumerate().rev() {
+                if seconds(one.at, world.now) >= 60 {
+                    break;
+                }
+                let counts = at + 1 == many || job.steps_of(one).any(Step::is_stop);
+                let is_new = old.map_or(job.began > was.now, |old| old.moment(&one.key).is_none());
+                if counts && is_new {
+                    news.push(one.key.clone());
+                }
             }
             for key in news {
                 self.fresh.entry(key).or_insert_with(Instant::now);
@@ -304,6 +335,7 @@ impl Term {
                 match (&self.sheet, self.view()) {
                     (None, View::Page) => self.hop(key == Key::Right),
                     (None, View::Log) => self.filter(key == Key::Right),
+                    (None, View::Now) => self.step_by(key == Key::Right),
                     _ => {}
                 }
                 return None;
@@ -319,12 +351,18 @@ impl Term {
                 self.back();
                 return None;
             }
+            Key::Letter(letter @ ('h' | 'l'))
+                if self.sheet.is_none() && self.view() == View::Now =>
+            {
+                self.step_by(letter == 'l');
+                return None;
+            }
             Key::Up | Key::Letter('k') => {
-                self.step_by(false);
+                self.step_down(false);
                 return None;
             }
             Key::Down | Key::Letter('j') => {
-                self.step_by(true);
+                self.step_down(true);
                 return None;
             }
             Key::Enter => "⏎".to_owned(),
@@ -512,6 +550,27 @@ impl Term {
         self.begin_again();
     }
 
+    /// On Now to the box above or below, and in a list one line.
+    fn step_down(&mut self, is_down: bool) {
+        if self.sheet.is_some() || self.view() != View::Now {
+            return self.step_by(is_down);
+        }
+        let Some((me, _)) = &self.me else { return };
+        let place = self.grid.iter().enumerate().find_map(|(row, keys)| {
+            Some((row, keys.iter().position(|key| key == me)?, keys.len()))
+        });
+        let Some((row, at, many)) = place else { return };
+        let to = if is_down { Some(row + 1) } else { row.checked_sub(1) };
+        // Rows can hold more or fewer boxes: the one that is nearest.
+        let to = to.and_then(|to| self.grid.get(to)).and_then(|keys| {
+            keys.get(((2 * at + 1) * keys.len() / (2 * many)).min(keys.len().checked_sub(1)?))
+        });
+        if let Some(key) = to.cloned() {
+            self.picked.insert(View::Now, key);
+        }
+    }
+
+    /// The next one, or the one before.
     fn step_by(&mut self, is_down: bool) {
         if let Some(sheet) = &mut self.sheet {
             if let Sheet::New { at, .. } = sheet {

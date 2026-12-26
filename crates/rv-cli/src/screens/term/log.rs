@@ -2,12 +2,12 @@
 //! somebody who looks for something, what it is in.
 
 use super::SMALL;
+use super::boxes::{can_come_back, mark};
 use super::draw::{heading, lines_of};
 use super::list::{Block, What};
-use super::now::{mark, whose};
 use super::state::{Act, Bound, Only, Tab, Term};
 use super::world::{Did, Job, Step};
-use crate::look::{self, Line, Mark, clock, count, cut, day};
+use crate::look::{self, Line, Mark, clock, count, cut, day, pad, width};
 
 pub(super) fn draw(term: &mut Term, out: &mut Vec<Line>) -> (Vec<Bound>, usize) {
     let words = words_of(term);
@@ -22,7 +22,7 @@ pub(super) fn draw(term: &mut Term, out: &mut Vec<Line>) -> (Vec<Bound>, usize) 
     }
     let (blocks, found) = blocks(term, &jobs, &words);
     out.extend([Line::new(), top(term, found, !words.is_empty()), Line::new()]);
-    let below = term.list(&blocks, out);
+    let below = term.list(&blocks, None, out);
     (keys(term), below)
 }
 
@@ -58,7 +58,7 @@ fn top(term: &Term, found: usize, is_looking: bool) -> Line {
 }
 
 fn blocks(term: &Term, jobs: &[&Job], words: &[String]) -> (Vec<Block>, usize) {
-    let w = term.list_width();
+    let w = term.list_width(false);
     let is_small = term.columns < SMALL;
     let of_day = |job: &Job| day(job.began, term.world.now);
     let mut blocks = Vec::new();
@@ -107,22 +107,32 @@ fn blocks(term: &Term, jobs: &[&Job], words: &[String]) -> (Vec<Block>, usize) {
     (blocks, found)
 }
 
-/// `8 jobs · 3 stopped · 3 can come back`
+/// `8 jobs · 3 stopped · 312 files can come back`
 fn sums<'a>(jobs: impl Iterator<Item = &'a &'a Job>, is_small: bool) -> Line {
-    let (mut many, mut stops, mut backs) = (0, 0, 0);
+    let (mut many, mut stops, mut backs) = (0, 0, Vec::new());
     for job in jobs {
         many += 1;
         stops += job.stops().count();
-        backs += job.steps.iter().filter(|step| step.can_come_back()).count();
+        backs.extend(job.steps.iter().filter(|step| step.can_come_back()));
     }
     let mut line = Line::new().grey(&count(many, "job", "jobs"));
     if stops > 0 {
         line = line.grey(" · ").red(&format!("{} stopped", stops));
     }
-    if backs > 0 && !is_small {
-        line = line.grey(" · ").blue(&format!("{} can come back", backs));
+    if !backs.is_empty() && !is_small {
+        line = line.grey(" · ").blue(&can_come_back(&backs));
     }
     line
+}
+
+/// `Claude    ` and `~/shop  `, as wide as the widest of them.
+fn whose(term: &Term, job: &Job) -> (String, String) {
+    let widest = |of: fn(&Job) -> &str| {
+        term.world.jobs.iter().map(|job| width(of(job)) + 1).max().unwrap_or(0)
+    };
+    let who = widest(|job| &job.who).clamp(10, 12);
+    let place = widest(|job| &job.place).clamp(8, 16);
+    (pad(&job.who, who), pad(&super::brief::tail(&job.place, place - 1), place))
 }
 
 /// What rv stopped or kept in a job, a line for each.

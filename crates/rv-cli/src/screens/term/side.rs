@@ -1,6 +1,7 @@
-//! What there is to know about one line of a list: beside it in a wide
-//! window, and under it in a small one.
+//! What there is to know about one line of a list: in a box beside it in a
+//! wide window, and under it in a small one.
 
+use super::boxes::{Edge, FRAME, boxed, can_come_back};
 use super::brief;
 use super::draw::{lines_of, wrap};
 use super::list::What;
@@ -11,25 +12,46 @@ use super::world::{
 use crate::look::{Line, Mark, Tone, clock, count, cut, plain};
 
 const ONLY_THE_BOX_KNOWS: &str = "rv in the box stopped it, and only the box knows why.";
-const ITS_WINDOW: &str = "Answer in its own window.";
+pub(super) const ITS_WINDOW: &str = "Answer in its own window.";
 
-pub(super) fn of(term: &Term, what: &What, w: usize) -> Vec<Line> {
-    let Some(job) = term.world.job(what.job()) else { return Vec::new() };
-    match what {
-        What::Job(_) => of_job(term, job, w),
-        What::Step(_, step, _) => {
-            job.step(step).map(|step| of_step(term, step, w)).unwrap_or_default()
-        }
-        What::Moment(_, key) => {
-            job.moment(key).map(|moment| of_moment(term, job, moment, w)).unwrap_or_default()
-        }
-        What::End(_) => {
-            let when = job.ended.map(clock).unwrap_or_default();
-            let mut out = vec![Line::new().bold("Done").beside(grey(&when), w), Line::new()];
-            out.extend(texts(&said_at_the_end(job), w));
-            out
-        }
+/// What it is about, when that was, and all there is to say.
+pub(super) struct Side {
+    pub(super) verdict: Line,
+    pub(super) when: Line,
+    pub(super) lines: Vec<Line>,
+}
+
+impl Side {
+    fn new(verdict: Line, when: &str) -> Self {
+        Self { verdict, when: grey(when), lines: Vec::new() }
     }
+}
+
+/// The same in a box, for a wide window.
+pub(super) fn beside(term: &Term, what: &What, (w, h): (usize, usize)) -> Vec<Line> {
+    let Some(side) = of(term, what, w.saturating_sub(FRAME)) else {
+        return boxed(Default::default(), Vec::new(), Default::default(), (w, h), Edge::Calm);
+    };
+    let (mut lines, room) = (side.lines, h.saturating_sub(2));
+    if lines.len() > room {
+        lines.truncate(room.saturating_sub(1));
+        lines.push(grey("…"));
+    }
+    boxed((side.verdict, side.when), lines, Default::default(), (w, h), Edge::Calm)
+}
+
+pub(super) fn of(term: &Term, what: &What, w: usize) -> Option<Side> {
+    let job = term.world.job(what.job())?;
+    Some(match what {
+        What::Job(_) => of_job(term, job, w),
+        What::Step(_, step, _) => of_step(term, job.step(step)?, w),
+        What::Moment(_, key) => of_moment(term, job, job.moment(key)?, w),
+        What::End(_) => {
+            let mut side = Side::new(Line::new().bold("Done"), &job.ended.map(clock)?);
+            side.lines = texts(&job.outcome(), w);
+            side
+        }
+    })
 }
 
 fn grey(text: &str) -> Line {
@@ -63,27 +85,20 @@ fn gap(out: &mut Vec<Line>) {
     }
 }
 
-/// What it said, or how it ended without a word.
-pub(super) fn said_at_the_end(job: &Job) -> String {
-    match (&*job.says, job.broke) {
-        ("", true) => "It stopped with an error.".to_owned(),
-        ("", false) => "It ended without an answer.".to_owned(),
-        (says, _) => says.to_owned(),
-    }
-}
-
 /// All that the person asked, what came back, and what rv saw itself.
-fn of_job(term: &Term, job: &Job, w: usize) -> Vec<Line> {
+fn of_job(term: &Term, job: &Job, w: usize) -> Side {
     let line = Line::new();
     let verdict = if job.waits.is_some() {
         line.pill(Some(Tone::Amber), "WAITS FOR YOU")
     } else if term.doubt(job).is_some() {
         line.pill(Some(Tone::Amber), "LOOK AT THIS")
+    } else if term.quiet_since(job).is_some() {
+        line.bold("Quiet")
     } else if job.works() {
         line.bold("Working")
     } else if job.is_undone() {
         line.bold("Put back")
-    } else if job.says.is_empty() {
+    } else if job.says.is_empty() && !job.more.is_empty() {
         line.bold("Over")
     } else {
         line.pill(Some(Tone::Green), "DONE")
@@ -92,14 +107,13 @@ fn of_job(term: &Term, job: &Job, w: usize) -> Vec<Line> {
         None => format!("since {}", clock(job.began)),
         Some(end) => took(job.began, end),
     };
-    let mut out = vec![verdict.beside(grey(&when), w), Line::new()];
-    if job.more.is_empty() {
-        out.extend(texts(&job.ask, w));
-    } else {
-        out.push(grey("You asked"));
-        out.extend(plains(&at_most(&job.more, w, 4)));
-    }
-    gap(&mut out);
+    let mut side = Side::new(verdict, &when);
+    let out = &mut side.lines;
+    let (label, asked) =
+        if job.more.is_empty() { ("It did", &job.ask) } else { ("You asked", &job.more) };
+    out.push(grey(label));
+    out.extend(plains(&at_most(asked, w, 4)));
+    gap(out);
     if job.waits.is_some() {
         out.push(grey("It asks"));
         out.extend(at_most(&job.asks, w, 8).iter().map(|line| Line::new().bold(line)));
@@ -107,17 +121,20 @@ fn of_job(term: &Term, job: &Job, w: usize) -> Vec<Line> {
     } else if job.works() {
         out.push(grey("Now"));
         out.extend(plains(&at_most(&job.doing(), w, 3)));
-    } else if !job.more.is_empty() || !job.says.is_empty() {
+    } else {
         if !job.says.is_empty() {
             out.push(grey("It says"));
         }
-        out.extend(plains(&at_most(&said_at_the_end(job), w, 5)));
+        let outcome = job.outcome();
+        if !outcome.is_empty() {
+            out.extend(plains(&at_most(&outcome, w, 5)));
+        }
     }
-    gap(&mut out);
+    gap(out);
     out.push(grey("rv saw"));
     out.extend(saw(job, w));
     if !job.files.is_empty() {
-        gap(&mut out);
+        gap(out);
         let is_inside = job.open_box.is_some();
         out.push(grey(if is_inside { "Changed, in its box only" } else { "Changed" }));
         let most = if job.files.len() > 6 { 5 } else { 6 };
@@ -126,17 +143,17 @@ fn of_job(term: &Term, job: &Job, w: usize) -> Vec<Line> {
             out.push(grey(&count(job.files.len() - most, "more", "more")));
         }
     }
-    out
+    side
 }
 
-fn of_file(file: &Changed, w: usize) -> Line {
+pub(super) fn of_file(file: &Changed, w: usize) -> Line {
     let numbers = lines_of(file.added, file.removed);
     let room = w.saturating_sub((numbers.width() + 1).max(10));
     Line::new().plain(&cut(&brief::tail(&file.path, room), room)).beside(numbers, w)
 }
 
 /// The facts that rv knows by itself, whatever the agent says.
-pub(super) fn saw(job: &Job, w: usize) -> Vec<Line> {
+fn saw(job: &Job, w: usize) -> Vec<Line> {
     let mut out = Vec::new();
     let marked = |mark: Mark, text: &str| Line::new().mark(mark).plain(" ").plain(text);
     match job.tests {
@@ -170,11 +187,10 @@ pub(super) fn saw(job: &Job, w: usize) -> Vec<Line> {
     }
     let backs = job.backs();
     if !backs.is_empty() {
-        let much = much_of(&backs);
         out.push(if job.can_come_back() {
-            marked(Mark::Kept, &format!("{much} can come back"))
+            marked(Mark::Kept, &can_come_back(&backs))
         } else {
-            Line::new().grey_mark(Mark::Kept).grey(&format!(" {much} put back"))
+            Line::new().grey_mark(Mark::Kept).grey(&format!(" {} put back", much_of(&backs)))
         });
     }
     if let [first, rest @ ..] = &*job.keys {
@@ -198,7 +214,7 @@ pub(super) fn saw(job: &Job, w: usize) -> Vec<Line> {
 }
 
 /// One step: all of it, and why.
-fn of_step(term: &Term, step: &Step, w: usize) -> Vec<Line> {
+fn of_step(term: &Term, step: &Step, w: usize) -> Side {
     const MOST: usize = 12;
     let line = Line::new();
     if step.did == Did::Home {
@@ -207,10 +223,10 @@ fn of_step(term: &Term, step: &Step, w: usize) -> Vec<Line> {
         } else {
             line.pill(Some(Tone::Green), "CAME HOME")
         };
-        let mut out = vec![verdict.beside(grey(&clock(step.at)), w), Line::new()];
-        out.extend(step.changes.iter().map(|file| of_file(file, w)));
-        out.extend(changed_since(term, step, w));
-        return out;
+        let mut side = Side::new(verdict, &clock(step.at));
+        side.lines.extend(step.changes.iter().map(|file| of_file(file, w)));
+        side.lines.extend(changed_since(term, step, w));
+        return side;
     }
     let verdict = match step.did {
         _ if step.is_stop() => line.pill(Some(Tone::Red), "STOPPED"),
@@ -222,7 +238,8 @@ fn of_step(term: &Term, step: &Step, w: usize) -> Vec<Line> {
         Did::Removed => line.bold("Removed"),
         Did::Called => line.bold("Used"),
     };
-    let mut out = vec![verdict.beside(grey(&clock(step.at)), w), Line::new()];
+    let mut side = Side::new(verdict, &clock(step.at));
+    let out = &mut side.lines;
     let all = at_most(&step.what, w, MOST);
     if let Some(stop) = &step.stop {
         out.extend(at_most(step.part(), w, MOST).iter().map(|line| Line::new().bold(line)));
@@ -240,7 +257,7 @@ fn of_step(term: &Term, step: &Step, w: usize) -> Vec<Line> {
             out.extend([Line::new(), grey("The whole command")]);
             out.extend(all.iter().map(|line| grey(line)));
         }
-        return out;
+        return side;
     }
     if let Some(back) = &step.back {
         let line = Line::new();
@@ -266,7 +283,7 @@ fn of_step(term: &Term, step: &Step, w: usize) -> Vec<Line> {
     } else {
         out.extend(step.changes.iter().map(|file| of_file(file, w)));
     }
-    out
+    side
 }
 
 /// `▌ Deletes your home folder.`
@@ -294,7 +311,7 @@ pub(super) fn once<'a>(job: &'a Job, moment: &'a Moment) -> Vec<(&'a Step, usize
     all
 }
 
-fn of_moment(term: &Term, job: &Job, moment: &Moment, w: usize) -> Vec<Line> {
+fn of_moment(term: &Term, job: &Job, moment: &Moment, w: usize) -> Side {
     if let [one] = &*moment.steps
         && let Some(step) = job.steps.get(*one)
         && (step.is_stop()
@@ -317,7 +334,8 @@ fn of_moment(term: &Term, job: &Job, moment: &Moment, w: usize) -> Vec<Line> {
         _ if moment.says.starts_with("Wait") => "Waited".to_owned(),
         (_, many) => count(many, "step", "steps"),
     };
-    let mut out = vec![Line::new().bold(&says).beside(grey(&when), w), Line::new()];
+    let mut side = Side::new(Line::new().bold(&says), &when);
+    let out = &mut side.lines;
     if many == 0 {
         let is_plain = moment.kind == Kind::Quiet;
         out.extend(
@@ -328,7 +346,7 @@ fn of_moment(term: &Term, job: &Job, moment: &Moment, w: usize) -> Vec<Line> {
         if moment.kind == Kind::Asks {
             out.extend([Line::new(), grey(ITS_WINDOW)]);
         }
-        return out;
+        return side;
     }
     let all = once(job, moment);
     let is = |did: Did| move |(step, _): &&(&Step, usize)| step.did == did;
@@ -338,8 +356,12 @@ fn of_moment(term: &Term, job: &Job, moment: &Moment, w: usize) -> Vec<Line> {
     out.extend(super::jobs::changed(&wrote).iter().take(12).map(|file| of_file(file, w)));
     let ran: Vec<&(&Step, usize)> =
         all.iter().filter(|(step, _)| !matches!(step.did, Did::Wrote | Did::Read)).collect();
+    // The first of them does not stick to the edge either.
+    if out.is_empty() {
+        out.push(Line::new());
+    }
     for (step, many) in ran.iter().take(4) {
-        gap(&mut out);
+        gap(out);
         out.extend(plains(&at_most(&step.what, w, if ran.len() > 2 { 3 } else { 6 })));
         if *many > 1 {
             let failed = job.steps_of(moment).filter(|step| step.failed == Some(true)).count();
@@ -358,7 +380,7 @@ fn of_moment(term: &Term, job: &Job, moment: &Moment, w: usize) -> Vec<Line> {
     }
     let read: Vec<&(&Step, usize)> = all.iter().filter(is(Did::Read)).collect();
     if !read.is_empty() {
-        gap(&mut out);
+        gap(out);
         let most = if ran.is_empty() { 9 } else { 4 };
         let name = |what: &str| cut(&brief::tail(what, w - 5), w - 5);
         out.extend(read.iter().take(most).map(|(step, _)| grey("read ").plain(&name(&step.what))));
@@ -366,7 +388,7 @@ fn of_moment(term: &Term, job: &Job, moment: &Moment, w: usize) -> Vec<Line> {
             out.push(grey(&count(read.len() - most, "more file", "more files")));
         }
     }
-    out
+    side
 }
 
 /// `310 files`, for the copies in a part of the story.

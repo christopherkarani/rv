@@ -1,8 +1,9 @@
-//! A list with one picked line, and what is known of that line beside it in a
-//! wide window.
+//! A list with one picked line, and what is known of that line in a box beside
+//! it in a wide window.
 
+use super::boxes::{Edge, FRAME, boxed};
 use super::state::Term;
-use super::{SUMMARY, WIDE, side};
+use super::{BESIDE, WIDE, side};
 use crate::look::Line;
 
 /// What a line is about.
@@ -58,15 +59,22 @@ impl Term {
         self.columns >= WIDE
     }
 
-    /// How wide the lines of a list are.
-    pub(super) const fn list_width(&self) -> usize {
+    /// How wide the lines of a list are, when it has a box or not.
+    pub(super) const fn list_width(&self, is_boxed: bool) -> usize {
         let w = self.columns.saturating_sub(2);
-        if self.is_wide() { w.saturating_sub(SUMMARY + 3) } else { w }
+        let w = if self.is_wide() { w.saturating_sub(BESIDE + 1) } else { w };
+        if is_boxed { w.saturating_sub(FRAME) } else { w }
     }
 
     /// Draws the list to the end of the window, and remembers what is picked.
-    /// Gives how many of its lines are below the window.
-    pub(super) fn list(&mut self, blocks: &[Block], out: &mut Vec<Line>) -> usize {
+    /// With a title it stands in a box of its own. Gives how many of its lines
+    /// are below the window.
+    pub(super) fn list(
+        &mut self,
+        blocks: &[Block],
+        title: Option<(Line, Line)>,
+        out: &mut Vec<Line>,
+    ) -> usize {
         let view = self.view();
         let key = |block: &Block| block.is.as_ref().map(|(key, _)| key.clone());
         let chosen = self.picked.get(&view);
@@ -82,7 +90,9 @@ impl Term {
             .enumerate()
             .flat_map(|(at, block)| block.lines.iter().map(move |line| (at, line)))
             .collect();
-        let room = self.rows.saturating_sub(out.len() + 2);
+        let high = self.rows.saturating_sub(out.len() + 2);
+        let is_boxed = title.is_some();
+        let room = if is_boxed { high.saturating_sub(2) } else { high };
         let mut from = self.from.get(&view).copied().unwrap_or(0);
         let is_me = |(at, _): &(usize, &Line)| Some(*at) == me;
         if let (Some(first), Some(last)) = (all.iter().position(is_me), all.iter().rposition(is_me))
@@ -97,39 +107,52 @@ impl Term {
         }
         from = from.min(all.len().saturating_sub(room));
 
-        let w = self.list_width();
-        let beside = me.and_then(|me| blocks.get(me)?.is.as_ref()).filter(|_| self.is_wide());
-        let beside = beside.map(|(_, what)| side::of(self, what, SUMMARY)).unwrap_or_default();
-        let mut shown = all.iter().skip(from).take(room);
-        let lines = if self.is_wide() { room } else { shown.clone().count() };
-        let mut shown_lines = shown.clone();
-        for number in 0..lines {
-            let next = shown_lines.next();
-            let line = Line::new()
-                .plain(" ")
-                .then(next.map(|(_, line)| (*line).clone()).unwrap_or_default());
-            let line = if self.is_wide() {
-                let line = line.fit(w + 1).plain(" ").frame("│");
-                match beside.get(number) {
-                    Some(right) if right.width() > 0 => line.plain(" ").then(right.clone()),
-                    _ => line,
-                }
-            } else {
-                line
+        let shown: Vec<&(usize, &Line)> = all.iter().skip(from).take(room).collect();
+        let w = self.list_width(is_boxed);
+        let lines: Vec<Line> = match title {
+            Some(title) => {
+                let body = shown.iter().map(|(_, line)| (*line).clone()).collect();
+                boxed(title, body, Default::default(), (w + FRAME, high), Edge::Calm)
+            }
+            None if self.is_wide() => {
+                let lines = shown.iter().map(|(_, line)| (*line).clone().fit(w));
+                lines.chain(std::iter::repeat(Line::new().fit(w))).take(high).collect()
+            }
+            None => shown.iter().map(|(_, line)| (*line).clone()).collect(),
+        };
+        let is = me.and_then(|me| blocks.get(me)?.is.clone());
+        let mut beside = match is.as_ref().filter(|_| self.is_wide()) {
+            Some((_, what)) => side::beside(self, what, (BESIDE, high)),
+            None => Vec::new(),
+        }
+        .into_iter();
+        // The picked line, also where the box begins a line higher.
+        let picked = |number: usize| {
+            let number = if is_boxed { number.checked_sub(1)? } else { number };
+            shown.get(number).filter(|one| is_me(one))
+        };
+        for (number, line) in lines.into_iter().enumerate() {
+            let line = Line::new().plain(" ").then(line);
+            let line = match beside.next() {
+                Some(right) => line.plain(" ").then(right),
+                None => line,
             };
-            let is_picked = next.is_some_and(is_me);
-            let ground = if self.is_wide() { w + 2 } else { self.columns };
-            out.push(if is_picked { line.picked(ground) } else { line });
+            out.push(match picked(number) {
+                Some(_) if is_boxed => line.picked(2, w + 2),
+                Some(_) if self.is_wide() => line.picked(0, w + 1),
+                Some(_) => line.picked(0, self.columns),
+                None => line,
+            });
         }
 
-        let last_shown = shown.next_back().map(|(at, _)| *at);
+        let last_shown = shown.last().map(|(at, _)| *at);
         let is_below = |(at, block): &(usize, &Block)| {
             block.is.is_some() && last_shown.is_some_and(|last| *at > last)
         };
         let below = blocks.iter().enumerate().filter(is_below).count();
         self.from.insert(view, from);
         self.keys_of_lines = blocks.iter().filter_map(key).collect();
-        self.me = me.and_then(|me| blocks.get(me)?.is.clone());
+        self.me = is;
         below
     }
 }

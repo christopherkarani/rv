@@ -94,6 +94,7 @@ impl Facts {
                 }
                 if let ([job], Some(files)) = (&mut *own, self.files_of(&session.key)) {
                     job.files = files;
+                    job.name_itself();
                 }
             }
             jobs.append(&mut own);

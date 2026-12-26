@@ -135,7 +135,7 @@ fn an_agent_that_says_nothing_has_one_job_for_as_long_as_it_works() {
     let items = vec![(0, ran("a", 0)), (900, ran("b", 900))];
     let jobs = split(&session(items.clone()), at(1000));
     assert_eq!(jobs.len(), 1);
-    assert!(jobs[0].ask.starts_with("Work in ~/shop since "));
+    assert_eq!(jobs[0].ask, "Looked around in 2 steps");
     assert!(jobs[0].works());
     assert_eq!(split(&session(items.clone()), at(900 + RESTS))[0].ended, Some(at(900)));
     // Hours later it is something else.

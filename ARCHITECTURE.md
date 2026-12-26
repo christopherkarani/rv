@@ -549,9 +549,15 @@ at a time, and only for a box that rv's own files know. Its words are shown and
 nothing else: no id in it leads to a folder or a copy, and why something was
 stopped is worked out again out here.
 
+Each agent at work has a box of its own: who it is in the upper edge, its
+newest steps inside, and what it changed so far in the lower one. The ones that
+need the person come first. A job that is over is a small box below them.
+
 It tells jobs, not commands. A job is what a person asked an agent for and all
 that came of it, up to the answer. An agent that does not tell rv what it was
-asked gets one job for as long as it goes on. What a job did is told in lines
+asked gets one job for as long as it goes on, named by what came of it: `Committed
+“Release 2.4”`, `Looked around in 12 steps`. An agent that did nothing for ten
+minutes is shown as quiet, not as working. What a job did is told in lines
 such as `Ran the tests 6 times, the last run passed`. Those come from fixed
 rules over the parsed commands. They are only for reading: the guard never sees
 them, and a command that no rule knows is shown by its own short form. That an
