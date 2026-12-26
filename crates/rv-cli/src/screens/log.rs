@@ -366,13 +366,18 @@ impl Screen<'_> {
             _ => (Mark::Nothing, String::new()),
         };
         let id = if has_id { format!("{}  ", short_id(&entry.id)) } else { String::new() };
-        let name = pad(self::who(entry), who);
+        let is_yours = self.copy(entry).is_some_and(undo::is_yours);
+        let name = pad(if is_yours { "You" } else { self::who(entry) }, who);
         let mut ahead = format!("{id}{}  {name}", look::clock(entry.at));
         if place > 0 {
             let its = entry.cwd.as_ref().and_then(|cwd| self.projects.get(cwd));
             ahead = format!("{ahead}  {}", pad(its.map_or("", String::as_str), place));
         }
-        let says = says(&entry.event, self.paths.home());
+        let says = if is_yours {
+            "let in a file that a box brought".to_owned()
+        } else {
+            says(&entry.event, self.paths.home())
+        };
         beside(&format!("  {}  {mark} {says}", grey(&ahead)), &grey(&right))
     }
 

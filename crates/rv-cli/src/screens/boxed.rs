@@ -215,7 +215,17 @@ pub(super) fn while_away(paths: &Paths) -> Vec<String> {
     if person::check("").is_err() {
         return Vec::new();
     }
-    let away = Away::read(paths);
+    // A box that changed nothing is no news to who closed its window.
+    let has_news = |one: &Away| match &one.landed {
+        Ok(landed) => {
+            !landed.is_nothing()
+                || !landed.held.is_empty()
+                || !end::news(one.host, landed).is_empty()
+        }
+        Err(_) => true,
+    };
+    let mut away = Away::read(paths);
+    away.retain(has_news);
     if away.is_empty() {
         return Vec::new();
     }

@@ -547,7 +547,7 @@ pub(super) const fn mark(copy: &Copy) -> Mark {
 }
 
 /// A held file is let in by a person, also when an agent's box brought it.
-fn is_yours(copy: &Copy) -> bool {
+pub(super) fn is_yours(copy: &Copy) -> bool {
     copy.command == super::held::COMMAND
 }
 
