@@ -32,7 +32,7 @@ pub(super) use apps::{check, give_back, open_page, put_back, with_rv};
 pub(super) fn show(action: Option<Mcp>, paths: &Paths) -> Result<ExitCode> {
     let person = &AtTheTerminal;
     match action {
-        None => show::all(paths, person),
+        None | Some(Mcp::List) => show::all(paths, person),
         Some(Mcp::Add { name, what }) => add::add(&what, name.as_deref(), paths, person),
         Some(Mcp::Remove { name }) => change::remove(name.as_deref(), paths, person),
         Some(Mcp::Fix { name }) => fix::fix(name.as_deref(), paths, person),

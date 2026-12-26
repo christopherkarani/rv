@@ -458,6 +458,7 @@ fn a_word_from_elsewhere_leads_somewhere() {
     assert!(home.0.contains("Today"), "{}", home.0);
     assert_eq!(rv.screen(&here, "version"), rv.screen(&here, "--version"));
     assert_eq!(rv.screen(&here, "keys list"), rv.screen(&here, "keys"));
+    assert_eq!(rv.screen(&here, "mcp list"), rv.screen(&here, "mcp"));
     for (word, command) in [
         ("packs", "rv2 protect"),
         ("secrets", "rv2 keys"),

@@ -154,7 +154,7 @@ pub(crate) enum Keys {
         name: String,
     },
     /// The same as `rv keys`
-    #[command(hide = true)]
+    #[command(hide = true, alias = "ls")]
     List,
     /// `STRIPE_SECRET_KEY`, or `stripe`: one key's page
     #[command(external_subcommand)]
@@ -185,6 +185,9 @@ pub(crate) enum Mcp {
         /// Its name. Every server when left out
         name: Option<String>,
     },
+    /// The same as `rv mcp`
+    #[command(hide = true, alias = "ls")]
+    List,
     /// What an app starts to reach every server
     #[command(hide = true)]
     Serve { app: String },

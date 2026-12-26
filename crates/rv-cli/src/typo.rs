@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use clap::Parser as _;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 
-use crate::args::{Command, Keys, Rv};
+use crate::args::{Command, Keys, Mcp, Rv};
 use crate::look::{self, Question, blue, plain, typed};
 use crate::{help, person};
 
@@ -179,7 +179,7 @@ const fn only_shows(command: &Command) -> bool {
         | Command::Doctor { .. }
         | Command::Test { .. }
         | Command::Keys { action: None | Some(Keys::List | Keys::One(_)), .. }
-        | Command::Mcp { action: None }
+        | Command::Mcp { action: None | Some(Mcp::List) }
         | Command::Analytics { turn: None } => true,
         Command::Undo { list, .. } => *list,
         Command::Protect { packs, .. } => packs.is_empty(),
@@ -306,7 +306,9 @@ mod tests {
             let words: Vec<OsString> = line.split_whitespace().map(OsString::from).collect();
             only_shows(&parse(&words).unwrap().command.unwrap())
         };
-        for line in ["log", "why", "undo --list", "keys", "keys list", "doctor", "protect"] {
+        for line in
+            ["log", "why", "undo --list", "keys", "keys list", "mcp ls", "doctor", "protect"]
+        {
             assert!(shows(line), "{line}");
         }
         for line in ["undo", "setup", "uninstall", "keys add X", "protect aws", "claude", "run x"] {
