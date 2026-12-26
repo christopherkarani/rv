@@ -96,7 +96,10 @@ fn a_person_reads_a_file_and_lets_it_in() {
     let said = screen(&world, &world.shop(""), "held");
     assert!(said.contains("Nothing is kept aside"), "{said}");
     // It is the newest thing that happened in the project.
-    screen(&world, &world.shop(""), "undo");
+    let said = screen(&world, &world.shop(""), "undo");
+    assert!(said.contains("Undid: rv held · You ran it"), "{said}");
+    let log = screen(&world, &world.shop(""), "log");
+    assert!(log.contains("undone") && !log.contains("be undone"), "{log}");
     assert_eq!(world.read(".envrc"), "export A=1\nexport B=2\n");
 }
 

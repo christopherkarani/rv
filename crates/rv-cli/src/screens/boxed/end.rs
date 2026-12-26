@@ -56,7 +56,7 @@ pub(super) fn end(started: Started, stage: &Stage, paths: &Paths) {
     });
     let stops = log_stops(paths, &run, &record);
     match landed {
-        Ok((landed, names, has_asked)) => {
+        Ok((landed, names)) => {
             log_end(paths, &run.id, &record);
             let calls = std::mem::take(&mut *calls.lock().unwrap_or_else(PoisonError::into_inner));
             let told = Told {
@@ -68,8 +68,8 @@ pub(super) fn end(started: Started, stage: &Stage, paths: &Paths) {
                 took,
                 home: paths.home(),
             };
-            // The question stays above, with its answer.
-            let mut lines: Vec<String> = has_asked.then(String::new).into_iter().collect();
+            // The agent's last line or the question stays above.
+            let mut lines = vec![String::new()];
             lines.extend(told.receipt());
             stage.fold(&lines);
             // Its folder is rv's own. The next start tries again.
@@ -98,17 +98,17 @@ fn come_home(
     record: &Record,
     stage: &Stage,
     paths: &Paths,
-) -> Result<(Landed, Vec<String>, bool)> {
+) -> Result<(Landed, Vec<String>)> {
     let mut work = Homecoming::look(&record.copy)?;
     let coming = lands(&work).count();
     if coming > 0 {
         let files = look::count(coming, "file", "files");
         stage.act("Home", &format!("Bringing {files} home")).done(&files);
     }
-    let has_asked = ask(&mut work, stage);
+    ask(&mut work, stage);
     let names = lands(&work).take(MOST).map(|one| plain(&one.path.display().to_string())).collect();
     let _turn = run::turn(paths, "landing")?;
-    Ok((land(paths, id, record, work)?, names, has_asked))
+    Ok((land(paths, id, record, work)?, names))
 }
 
 /// The files that come home as they are.
@@ -117,11 +117,11 @@ fn lands(work: &Homecoming) -> impl Iterator<Item = &Change> {
 }
 
 /// The one question: files that this computer would run by itself.
-fn ask(work: &mut Homecoming, stage: &Stage) -> bool {
+fn ask(work: &mut Homecoming, stage: &Stage) {
     let waiting: Vec<(PathBuf, &str)> =
         work.questions().map(|(change, when)| (change.path.clone(), when)).collect();
     if waiting.is_empty() {
-        return false;
+        return;
     }
     let mut lines = vec![String::new()];
     lines.extend(waiting_lines(&waiting));
@@ -138,7 +138,6 @@ fn ask(work: &mut Homecoming, stage: &Stage) -> bool {
             work.let_in(&path);
         }
     }
-    true
 }
 
 /// `▌ .husky/pre-commit would run on this Mac at every commit.` More than a
@@ -426,7 +425,9 @@ fn held(landed: &Landed, home: &Path) -> Option<(String, String)> {
 pub(super) fn held_and_why(landed: &Landed, home: &Path) -> Option<String> {
     let (what, place) = held(landed, home)?;
     let why = landed.held.first().filter(|_| landed.held.len() == 1);
-    let why = why.map(|first| format!(" · {}", plain(&first.why))).unwrap_or_default();
+    let why = why
+        .map(|first| format!(" · {}", plain(&first.why).replace("this computer", THIS_COMPUTER)))
+        .unwrap_or_default();
     Some(format!("{what} {place}{why}"))
 }
 

@@ -221,7 +221,7 @@ pub(super) fn while_away(paths: &Paths) -> Vec<String> {
     }
     let mut lines = vec![format!("  {}", bold("While you were away"))];
     for one in away {
-        let (name, place) = (host_command(one.host), look::place(&one.project, paths.home()));
+        let (name, place) = (look::agent(one.host), look::place(&one.project, paths.home()));
         let at = look::ago(one.at, jiff::Timestamp::now());
         let head = format!("{name} in {place} ended when its window closed");
         let mark = if one.landed.is_ok() { Mark::Done } else { Mark::Partly };
