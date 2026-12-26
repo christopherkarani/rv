@@ -31,27 +31,24 @@ struct AgentCageLaunchWireTests {
 
     @Test(arguments: [(Bool?.none, false), (false, false), (true, true)])
     func aLaunchTakesTheWallItNames(field: Bool?, cage: Bool) throws {
-        let parsed = LaunchRuntimePayload.parse(
+        let parsed = try LaunchRuntimePayload.parse(
             .init(executable: "/bin/sh", agentCage: field), resourcePolicy: .empty, project: "/proj")
-        #expect(try parsed.get().agentCage == cage)
+        #expect(parsed.agentCage == cage)
     }
 
     @Test func twoWallsAreRefused() throws {
         let options = try #require(MicroVMLaunchOptions(image: "alpine:3.20", cpus: 2, memoryMiB: 1024))
-        let parsed = LaunchRuntimePayload.parse(
-            .init(executable: "/bin/sh", microvm: options, agentCage: true), resourcePolicy: .empty, project: "/proj")
-        guard case .failure(.invalidRequest) = parsed else {
-            Issue.record("two walls were accepted: \(parsed)")
-            return
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try LaunchRuntimePayload.parse(
+                .init(executable: "/bin/sh", microvm: options, agentCage: true),
+                resourcePolicy: .empty, project: "/proj")
         }
     }
 
     @Test func aReusedRuntimeIsNeverOneOfAnotherWall() {
-        let parsed = EnsureTerminalRuntimePayload.parse(
-            .init(executable: "/bin/sh", agentCage: true, io: "terminal", rows: 24, columns: 80))
-        guard case .failure(.invalidRequest) = parsed else {
-            Issue.record("ensure must refuse the lighter box: \(parsed)")
-            return
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try EnsureTerminalRuntimePayload.parse(
+                .init(executable: "/bin/sh", agentCage: true, io: "terminal", rows: 24, columns: 80))
         }
     }
 }

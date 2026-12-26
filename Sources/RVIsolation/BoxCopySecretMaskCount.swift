@@ -8,7 +8,7 @@ extension BoxCopySecretMask {
     /// The values are only held in memory for the count. Nil when the tree
     /// cannot be read the way the mask reads it (the box then says why).
     package static func keyCount(project: URL, maximumBytes: Int = maximumFileBytes) -> Int? {
-        guard case .success(let listed) = scan(project.path) else { return nil }
+        guard let listed = try? scan(project.path) else { return nil }
         var files: [(path: String, text: String)] = []
         for path in candidates(listed) {
             guard let data = read(path, in: project.path, limit: maximumBytes),

@@ -34,14 +34,14 @@ struct BoxClaudeSignInTests {
     func signsOut() throws {
         let root = Root()
         #expect(root.signIn.isSignedIn == false)
-        #expect(try root.signIn.signOut().get() == false)
+        #expect(try root.signIn.signOut() == false)
         try root.makeFolder()
         #expect(root.signIn.isSignedIn == false)
-        #expect(try root.signIn.signOut().get() == false)
+        #expect(try root.signIn.signOut() == false)
         #expect(FileManager.default.createFile(atPath: root.login, contents: Data("login".utf8)))
         #expect(chmod(root.login, 0) == 0)
         #expect(root.signIn.isSignedIn)
-        #expect(try root.signIn.signOut().get())
+        #expect(try root.signIn.signOut())
         #expect(root.signIn.isSignedIn == false && exists(root.login) == false)
         #expect(exists(root.folder))
     }
@@ -54,7 +54,7 @@ struct BoxClaudeSignInTests {
         #expect(FileManager.default.createFile(atPath: elsewhere, contents: Data()))
         #expect(symlink(elsewhere, root.login) == 0)
         #expect(root.signIn.isSignedIn == false)
-        #expect(try root.signIn.signOut().get())
+        #expect(try root.signIn.signOut())
         #expect(exists(elsewhere) && exists(root.login) == false)
         #expect(mkfifo(root.login, 0o600) == 0)
         #expect(root.signIn.isSignedIn == false)
@@ -65,10 +65,7 @@ struct BoxClaudeSignInTests {
         let root = Root()
         // A folder in its place, which `unlink` takes for nobody.
         try FileManager.default.createDirectory(atPath: root.login, withIntermediateDirectories: true)
-        guard case .failure(let failure) = root.signIn.signOut() else {
-            Issue.record("deleted a folder")
-            return
-        }
+        let failure = try #require(throws: BoxClaudeSignIn.Failure.self) { try root.signIn.signOut() }
         #expect(failure.path == root.login && failure.reason.isEmpty == false)
     }
 }

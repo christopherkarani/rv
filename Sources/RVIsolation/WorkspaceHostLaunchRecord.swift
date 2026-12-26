@@ -51,7 +51,7 @@ public enum WorkspaceHostLaunchRecord {
     /// The canonical path an endpoint for `project` carries; nil if unusable.
     static func canonicalPath(_ project: String) -> String? {
         guard let directory = WorkingDirectory(validating: project),
-              case .success(let canonical) = existingResolvedWorkspacePath(directory) else { return nil }
+              let canonical = try? existingResolvedWorkspacePath(directory) else { return nil }
         return canonical
     }
 

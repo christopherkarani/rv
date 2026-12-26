@@ -62,14 +62,13 @@ struct WorkspaceLaunchIntentCouplingTests {
         )
     }
 
-    @Test func discardIOAcceptsNoDimensionsOnBothSides() {
+    @Test func discardIOAcceptsNoDimensionsOnBothSides() throws {
         // The wire parser refuses a discard carrying dimensions, and the
         // intent cannot express one: `.discard` carries nothing.
-        #expect(
-            workspaceLaunchIO(io: "discard", rows: 24, columns: 80)
-                == .failure(.invalidRequest)
-        )
-        #expect(workspaceLaunchIO(io: nil, rows: nil, columns: nil) == .success(.discard))
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try workspaceLaunchIO(io: "discard", rows: 24, columns: 80)
+        }
+        #expect(try workspaceLaunchIO(io: nil, rows: nil, columns: nil) == .discard)
         switch WorkspaceLaunchIO.discard {
         case .discard:
             break

@@ -119,13 +119,21 @@ struct TerminalStreamTests {
         #expect(launched.io == nil)
         #expect(launched.rows == nil)
         #expect(launched.columns == nil)
-        #expect(workspaceLaunchIO(io: nil, rows: nil, columns: nil) == .success(.discard))
-        #expect(workspaceLaunchIO(io: "discard", rows: nil, columns: nil) == .success(.discard))
-        #expect(workspaceLaunchIO(io: "discard", rows: 24, columns: nil) == .failure(.invalidRequest))
-        #expect(workspaceLaunchIO(io: "terminal", rows: 24, columns: 80) == .success(.pseudoTerminal(rows: 24, columns: 80)))
-        #expect(workspaceLaunchIO(io: "terminal", rows: 0, columns: 80) == .failure(.invalidRequest))
-        #expect(workspaceLaunchIO(io: "terminal", rows: 24, columns: 513) == .failure(.invalidRequest))
-        #expect(workspaceLaunchIO(io: "raw", rows: 24, columns: 80) == .failure(.invalidRequest))
+        #expect(try workspaceLaunchIO(io: nil, rows: nil, columns: nil) == .discard)
+        #expect(try workspaceLaunchIO(io: "discard", rows: nil, columns: nil) == .discard)
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try workspaceLaunchIO(io: "discard", rows: 24, columns: nil)
+        }
+        #expect(try workspaceLaunchIO(io: "terminal", rows: 24, columns: 80) == .pseudoTerminal(rows: 24, columns: 80))
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try workspaceLaunchIO(io: "terminal", rows: 0, columns: 80)
+        }
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try workspaceLaunchIO(io: "terminal", rows: 24, columns: 513)
+        }
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try workspaceLaunchIO(io: "raw", rows: 24, columns: 80)
+        }
     }
 
     @Test func unknownTerminalFieldFailsClosed() {

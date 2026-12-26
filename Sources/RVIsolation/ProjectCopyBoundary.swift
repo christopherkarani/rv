@@ -194,15 +194,14 @@ final class ProjectCopyBoundary: WorkspaceBoundary {
     /// with: a masked file the box leaves alone is one it did not change.
     func maskSecrets(
         mint: BoxCopySecretMask.Mint
-    ) -> Result<BoxCopySecretMask.Manifest, BoxCopySecretMask.Refusal> {
-        BoxCopySecretMask.maskTree(root: URL(fileURLWithPath: boxRoot), mint: mint).flatMap { manifest in
-            for file in Set(manifest.swaps.map(\.file)) {
-                guard let now = copyStamp(file), held.withLock({ $0.baseline[file]?.copy = now }) != nil else {
-                    return .failure(.notWritten(file))
-                }
+    ) throws(BoxCopySecretMask.Refusal) -> BoxCopySecretMask.Manifest {
+        let manifest = try BoxCopySecretMask.maskTree(root: URL(fileURLWithPath: boxRoot), mint: mint)
+        for file in Set(manifest.swaps.map(\.file)) {
+            guard let now = copyStamp(file), held.withLock({ $0.baseline[file]?.copy = now }) != nil else {
+                throw .notWritten(file)
             }
-            return .success(manifest)
         }
+        return manifest
     }
 
     private func copyStamp(_ relative: String) -> ProjectFileStamp? {

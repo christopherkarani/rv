@@ -61,8 +61,8 @@ package enum SecretRun {
     /// every path.
     package static func execute(
         _ request: SecretRunRequest, context: SecretRunContext
-    ) -> Result<Int32, SecretRunRefusal> {
-        guard let name = request.command.first else { return .failure(.emptyCommand) }
+    ) throws(SecretRunRefusal) -> Int32 {
+        guard let name = request.command.first else { throw .emptyCommand }
         // Before anything is resolved: a launch that cannot be bound must not
         // prompt or unlock. Guarded, so a Ctrl-C cannot end rv while its
         // suspended probe child is alive (it would be left stopped forever).
@@ -70,22 +70,15 @@ package enum SecretRun {
         let refusal = context.capability(context.peers)
         let interrupted = probing.interrupted
         probing.restore()
-        if let refusal { return .failure(refusal) }
-        if let interrupted { return .success(SecretRunExit.code(waitStatus: interrupted)) }
+        if let refusal { throw refusal }
+        if let interrupted { return SecretRunExit.code(waitStatus: interrupted) }
         guard let executable = SecretRunCommand.resolve(
             name, path: context.environment["PATH"], directory: context.directory,
             isExecutable: SecretRunCommand.isExecutableFile)
-        else { return .failure(.commandNotFound(name)) }
-        let configuration: SecretsConfiguration
-        switch SecretsConfiguration.load(configDirectory: context.configDirectory) {
-        case .failure(let error): return .failure(.configuration(error.message))
-        case .success(let loaded): configuration = loaded
-        }
-        let selection: SecretRunSelection
-        switch SecretRunSelection.resolve(configuration, requested: request.secrets, all: request.all) {
-        case .failure(let refusal): return .failure(refusal)
-        case .success(let resolved): selection = resolved
-        }
+        else { throw .commandNotFound(name) }
+        let configuration = try SecretsConfiguration.load(configDirectory: context.configDirectory)
+            .mapError { SecretRunRefusal.configuration($0.message) }.get()
+        let selection = try SecretRunSelection.resolve(configuration, requested: request.secrets, all: request.all).get()
         for skip in selection.skipped {
             context.notice(
                 "rv is not staging \(skip.name) (\(skip.reason.text)); "
@@ -97,19 +90,15 @@ package enum SecretRun {
             peers: context.peers, workspace: nil)
         defer { broker.stop() }
         let runtime = "rv-run-" + UUID().uuidString
-        let lease: SecretLease
-        switch broker.lease(
+        let lease = try broker.lease(
             names: selection.names, agent: nil, placeholdersOnly: true, runtime: runtime,
-            command: SecretRunCommand.label(request.command))
-        {
-        case .failure(let error): return .failure(.lease(error.message))
-        case .success(let leased): lease = leased
-        }
+            command: SecretRunCommand.label(request.command)
+        ).mapError { SecretRunRefusal.lease($0.message) }.get()
         defer { broker.revoke(lease) }
-        guard lease.placeholders.isEmpty == false else { return .failure(.lease("no placeholder was staged")) }
+        guard lease.placeholders.isEmpty == false else { throw .lease("no placeholder was staged") }
         // What is stripped below comes from the lease's definitions: every selected one must be there.
         guard Set(lease.definitions.map(\.name)) == Set(selection.names) else {
-            return .failure(.lease("the lease did not stage every selected secret"))
+            throw .lease("the lease did not stage every selected secret")
         }
 
         let environment = SecretRunEnvironment.build(
@@ -125,7 +114,7 @@ package enum SecretRun {
         context.notice(
             "rv staged \(selection.names.joined(separator: ", ")) as placeholders for this command only. "
                 + "Not a sandbox: see `rv help run`.")
-        let launched = SecretRunProcess.launch(
+        let status = try SecretRunProcess.launch(
             executable: executable, arguments: request.command, environment: SecretRunEnvironment.entries(environment),
             manageTerminal: context.manageTerminal, signals: context.signals(), notice: context.notice
         ) { group in
@@ -133,7 +122,7 @@ package enum SecretRun {
             broker.bind(lease, processGroup: group)
             context.bound(group)
             return .success(())
-        }
-        return launched.map(SecretRunExit.code(waitStatus:))
+        }.get()
+        return SecretRunExit.code(waitStatus: status)
     }
 }

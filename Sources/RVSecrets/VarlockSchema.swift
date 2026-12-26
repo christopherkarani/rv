@@ -16,28 +16,24 @@ public struct VarlockSchemaError: Error, Sendable, Equatable {
 public enum VarlockSchema {
     public static let maximumBytes = 1024 * 1024
 
-    public static func plan(_ text: String) -> Result<VarlockImportPlan, VarlockSchemaError> {
+    public static func plan(_ text: String) throws(VarlockSchemaError) -> VarlockImportPlan {
         guard text.utf8.count <= maximumBytes else {
-            return .failure(VarlockSchemaError("schema is larger than 1 MiB"))
+            throw VarlockSchemaError("schema is larger than 1 MiB")
         }
         guard text.utf8.allSatisfy({ $0 != 0 }) else {
-            return .failure(VarlockSchemaError("schema contains NUL"))
+            throw VarlockSchemaError("schema contains NUL")
         }
-        let document: Document
-        switch parse(text) {
-        case .success(let parsed): document = parsed
-        case .failure(let error): return .failure(error)
-        }
+        let document = try parse(text)
         for item in document.items {
             if let repeated = repeatedDecorator(item) {
-                return .failure(VarlockSchemaError("\(item.name): decorator @\(repeated) is used twice"))
+                throw VarlockSchemaError("\(item.name): decorator @\(repeated) is used twice")
             }
         }
         switch document.disable {
         case .no: break
-        case .yes: return .success(VarlockImportPlan(notes: ["schema is turned off by @disable; nothing imported"]))
+        case .yes: return VarlockImportPlan(notes: ["schema is turned off by @disable; nothing imported"])
         case .conditional:
-            return .success(VarlockImportPlan(notes: ["schema has a conditional @disable rv cannot evaluate; nothing imported"]))
+            return VarlockImportPlan(notes: ["schema has a conditional @disable rv cannot evaluate; nothing imported"])
         }
         var plan = VarlockImportPlan()
         var seen = Set<String>()
@@ -53,7 +49,7 @@ public enum VarlockSchema {
                 plan.notes += notes.map { "note \(item.name): \($0)" }
             }
         }
-        return .success(plan)
+        return plan
     }
 
     /// Varlock rejects a value decorator used twice on one item
@@ -141,12 +137,9 @@ public enum VarlockSchema {
 
     /// Every comment block before the first item is header (Varlock
     /// classes.ts:497-528). Root decorators on the first item count too.
-    private static func parse(_ text: String) -> Result<Document, VarlockSchemaError> {
-        let file: EnvSpec.File
-        switch EnvSpec.parse(text) {
-        case .success(let parsed): file = parsed
-        case .failure(let error): return .failure(VarlockSchemaError("line \(error.line) is not valid .env.schema syntax"))
-        }
+    private static func parse(_ text: String) throws(VarlockSchemaError) -> Document {
+        let file = try EnvSpec.parse(text)
+            .mapError { VarlockSchemaError("line \($0.line) is not valid .env.schema syntax") }.get()
         var document = Document()
         for node in file.nodes {
             switch node {
@@ -164,7 +157,7 @@ public enum VarlockSchema {
                 break
             }
         }
-        return .success(document)
+        return document
     }
 
     private static func decorators(_ comments: [EnvSpec.Comment]) -> [Decorator] {

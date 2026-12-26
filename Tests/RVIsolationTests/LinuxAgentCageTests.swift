@@ -212,7 +212,7 @@ struct LinuxAgentCageLaunchTests {
                            workingDirectory: cage.project),
             helper: helper, protecting: [], proxyURL: "http://127.0.0.1:\(cage.proxyPort)",
             standardInput: FileHandle.nullDevice, standardOutput: null, standardError: null
-        ).get()
+        )
     }
 
     @Test("writes land in the project and the agent home, and nowhere else")

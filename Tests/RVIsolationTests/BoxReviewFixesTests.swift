@@ -55,21 +55,16 @@ struct BoxReviewFixesTests {
         let root = try Self.tree()
         defer { try? FileManager.default.removeItem(at: root) }
         try Self.put(root, "deep/a/b/c/d/e/f/node_modules/x/.env", "TOKEN=sk-proj-abcdefghijklmnopqrstuvwx\n")
-        let manifest = try BoxCopySecretMask.maskTree(root: root, mint: BoxMaskMint.standard).get()
+        let manifest = try BoxCopySecretMask.maskTree(root: root, mint: BoxMaskMint.standard)
         #expect(manifest.swaps.map(\.file) == ["deep/a/b/c/d/e/f/node_modules/x/.env"])
         try Self.put(root, "big/.env.local", "TOKEN=sk-proj-abcdefghijklmnopqrstuvwx\n" + String(repeating: "#", count: 200))
-        guard case .failure(.unreadable("big/.env.local")) = BoxCopySecretMask.maskTree(
-            root: root, mint: BoxMaskMint.standard, maximumBytes: 100)
-        else {
-            Issue.record("an oversized .env must refuse the copy")
-            return
+        #expect(throws: BoxCopySecretMask.Refusal.unreadable("big/.env.local"), "an oversized .env must refuse the copy") {
+            try BoxCopySecretMask.maskTree(root: root, mint: BoxMaskMint.standard, maximumBytes: 100)
         }
         try FileManager.default.removeItem(at: root.appendingPathComponent("big"))
         try Data([0x54, 0x3d, 0xff, 0xfe]).write(to: root.appendingPathComponent("prod.env"))
-        guard case .failure(.unreadable("prod.env")) = BoxCopySecretMask.maskTree(root: root, mint: BoxMaskMint.standard)
-        else {
-            Issue.record("a .env that is not text must refuse the copy")
-            return
+        #expect(throws: BoxCopySecretMask.Refusal.unreadable("prod.env"), "a .env that is not text must refuse the copy") {
+            try BoxCopySecretMask.maskTree(root: root, mint: BoxMaskMint.standard)
         }
     }
 

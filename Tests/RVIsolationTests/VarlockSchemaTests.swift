@@ -54,7 +54,7 @@ struct VarlockSchemaTests {
         """
 
     @Test func mapsDecoratorsAndProviderRefsAndDropsLiterals() throws {
-        let plan = try VarlockSchema.plan(Self.schema).get()
+        let plan = try VarlockSchema.plan(Self.schema)
         let openai = try #require(plan.secrets.first { $0.name == "OPENAI_API_KEY" })
         #expect(openai.description == "OpenAI API key")
         #expect(openai.type == "string(startsWith=sk-)")
@@ -88,7 +88,7 @@ struct VarlockSchemaTests {
     }
 
     @Test func unmarkedItemsAreSensitiveUnlessTheHeaderSaysOtherwise() throws {
-        let implicit = try VarlockSchema.plan("KEY=op(op://v/i/f)\n").get()
+        let implicit = try VarlockSchema.plan("KEY=op(op://v/i/f)\n")
         #expect(implicit.secrets.map(\.name) == ["KEY"])
         let prefix = try VarlockSchema.plan("""
             # @defaultSensitive=inferFromPrefix(PUBLIC_)
@@ -96,7 +96,7 @@ struct VarlockSchemaTests {
             # @sensitive
             PUBLIC_OVERRIDE=op(op://v/i/override)
             PRIVATE=op(op://v/i/private)
-            """).get()
+            """)
         #expect(prefix.secrets.map(\.name) == ["PUBLIC_OVERRIDE", "PRIVATE"])
     }
 
@@ -108,7 +108,7 @@ struct VarlockSchemaTests {
             K=infisical("typo-id", "MYSECRET")
             # @sensitive
             J=infisical("prod", "OTHER")
-            """).get()
+            """)
         #expect(plan.secrets.map(\.name) == ["J"])
         #expect(plan.secrets.first?.source == .infisical(name: "OTHER", project: "PROJPROD", environment: nil, path: nil))
         #expect(plan.notes.contains { $0.contains("typo-id") && $0.contains("not one of the declared instances") })
@@ -128,7 +128,7 @@ struct VarlockSchemaTests {
                 # @\(decorator)(id=prod)
                 # @sensitive
                 K=\(call)
-                """).get()
+                """)
             #expect(plan.secrets.isEmpty, "\(call)")
             #expect(
                 plan.notes.contains { $0.contains("no @\(decorator) without an id; name the instance") },
@@ -142,14 +142,14 @@ struct VarlockSchemaTests {
             A=awsParam("x")
             # @sensitive
             B=mystery("x")
-            """).get()
+            """)
         #expect(plan.secrets.isEmpty)
         #expect(plan.notes.contains { $0.contains("rv has no AWS Parameter Store provider") })
         #expect(plan.notes.count == 2)
     }
 
     @Test func spacedAssignmentImports() throws {
-        let plan = try VarlockSchema.plan("# @sensitive\nSPACED = op(op://v/i/f)\n").get()
+        let plan = try VarlockSchema.plan("# @sensitive\nSPACED = op(op://v/i/f)\n")
         #expect(plan.secrets.map(\.name) == ["SPACED"])
     }
 
@@ -181,7 +181,7 @@ struct VarlockSchemaTests {
             # sk-live-end"
             # @sensitive
             PEM_KEY=op(op://v/i/pem)
-            """).get()
+            """)
         #expect(plan.secrets.first { $0.name == "STRIPE" }?.description == "Stripe key")
         #expect(plan.secrets.first { $0.name == "PEM_KEY" }?.description == "Kept")
         #expect(Self.encoded(plan).contains("sk-live") == false)
@@ -203,7 +203,7 @@ struct VarlockSchemaTests {
             PARAM=awsParam("/app/param")
             # @sensitive
             OLD=awsSecretsManager("prod/thing", field="key")
-            """).get()
+            """)
         func source(_ name: String) -> SecretSource? { plan.secrets.first { $0.name == name }?.source }
         #expect(source("HASHED") == .awsSecretsManager(secretID: "prod/db", field: "password", region: "eu-west-1"))
         #expect(source("KEYED") == .awsSecretsManager(secretID: "prod/db", field: "user", region: "eu-west-1"))
@@ -227,7 +227,7 @@ struct VarlockSchemaTests {
             PREFIXED=vaultSecret(team, "kv/db")
             # @sensitive
             RAW=vaultSecret("kv/db", raw=true)
-            """).get()
+            """)
         let address = URL(string: "https://vault.example.com:8200")
         func source(_ name: String) -> SecretSource? { plan.secrets.first { $0.name == name }?.source }
         #expect(source("DEFAULTED") == .vault(path: "secret/data/app", field: "DEFAULTED", address: address))
@@ -256,7 +256,7 @@ struct VarlockSchemaTests {
             VERSIONED=azureSecret("api-key@old", version=abc)
             # @sensitive
             JSON_KEY=azureSecret("api-key", key=password)
-            """).get()
+            """)
         func source(_ name: String) -> SecretSource? { plan.secrets.first { $0.name == name }?.source }
         #expect(source("DEFAULTED") == .infisical(name: "DEFAULTED", project: "proj", environment: "dev", path: "/base"))
         #expect(source("INSTANCE") == .infisical(name: "NAME", project: "proj2", environment: "prd", path: nil))
@@ -280,7 +280,7 @@ struct VarlockSchemaTests {
             VAULT=vaultSecret("kv/x")
             # @sensitive
             GSM=gsm($SECRET_NAME)
-            """).get()
+            """)
         #expect(plan.notes.contains { $0.hasPrefix("skip INF:") && $0.contains("reference") })
         #expect(plan.secrets.first { $0.name == "AWS" }?.source == .awsSecretsManager(secretID: "x", field: nil, region: nil))
         #expect(plan.notes.contains { $0.hasPrefix("note AWS:") && $0.contains("region") })
@@ -304,7 +304,7 @@ struct VarlockSchemaTests {
             SHOWN_TOO=op(op://v/i/shown2)
             # @sensitive=false
             PLAIN=op(op://v/i/plain)
-            """).get()
+            """)
         #expect(plan.secrets.map(\.name) == ["HIDDEN"])
     }
 
@@ -316,7 +316,7 @@ struct VarlockSchemaTests {
             OPTIONED=op(op://v/i/a)
             # @sensitive={enabled=false}
             DISABLED=op(op://v/i/b)
-            """).get()
+            """)
         #expect(plan.secrets.map(\.name) == ["OPTIONED"])
         #expect(plan.notes.contains { $0.hasPrefix("note OPTIONED:") && $0.contains("preventLeaks") })
         #expect(plan.notes.contains("skip DISABLED: not sensitive"))
@@ -335,7 +335,7 @@ struct VarlockSchemaTests {
             # @sensitive
             my.dotted-key=op(op://v/i/d)
             NEXT=op(op://v/i/n)
-            """).get()
+            """)
         #expect(plan.secrets.map(\.name) == ["EXPORTED"])
         #expect(plan.secrets.first?.description == "Exported")
         #expect(plan.notes.contains("skip my.dotted-key: not an environment variable name"))
@@ -345,25 +345,24 @@ struct VarlockSchemaTests {
     // MARK: Schema errors (config-item.ts:332-345)
 
     @Test func repeatedValueDecoratorIsASchemaError() {
-        let sameLine = VarlockSchema.plan("# @sensitive @sensitive=false\nKEY=op(op://v/i/f)\n")
-        #expect(sameLine.failureMessage?.contains("KEY") == true)
-        #expect(sameLine.failureMessage?.contains("@sensitive") == true)
-        let acrossLines = VarlockSchema.plan("# @type=string\n# @type=url\nKEY=op(op://v/i/f)\n")
-        #expect(acrossLines.failureMessage?.contains("@type") == true)
-        let functions = VarlockSchema.plan("# @docs(a) @docs(b) @sensitive\nKEY=op(op://v/i/f)\n")
-        #expect(functions.failureMessage == nil)
+        let sameLine = #expect(throws: VarlockSchemaError.self) { try VarlockSchema.plan("# @sensitive @sensitive=false\nKEY=op(op://v/i/f)\n") }
+        #expect(sameLine?.message.contains("KEY") == true)
+        #expect(sameLine?.message.contains("@sensitive") == true)
+        let acrossLines = #expect(throws: VarlockSchemaError.self) { try VarlockSchema.plan("# @type=string\n# @type=url\nKEY=op(op://v/i/f)\n") }
+        #expect(acrossLines?.message.contains("@type") == true)
+        #expect(throws: Never.self) { try VarlockSchema.plan("# @docs(a) @docs(b) @sensitive\nKEY=op(op://v/i/f)\n") }
     }
 
     // MARK: Root decorators
 
     @Test func disabledSchemaImportsNothing() throws {
-        let disabled = try VarlockSchema.plan("# @disable\n# ---\nKEY=op(op://v/i/f)\n").get()
+        let disabled = try VarlockSchema.plan("# @disable\n# ---\nKEY=op(op://v/i/f)\n")
         #expect(disabled.secrets.isEmpty)
         #expect(disabled.notes.contains { $0.contains("@disable") })
-        let conditional = try VarlockSchema.plan("# @disable=forEnv(test)\n# ---\nKEY=op(op://v/i/f)\n").get()
+        let conditional = try VarlockSchema.plan("# @disable=forEnv(test)\n# ---\nKEY=op(op://v/i/f)\n")
         #expect(conditional.secrets.isEmpty)
         #expect(conditional.notes.contains { $0.contains("@disable") })
-        let enabled = try VarlockSchema.plan("# @disable=false\n# ---\nKEY=op(op://v/i/f)\n").get()
+        let enabled = try VarlockSchema.plan("# @disable=false\n# ---\nKEY=op(op://v/i/f)\n")
         #expect(enabled.secrets.map(\.name) == ["KEY"])
     }
 
@@ -378,7 +377,7 @@ struct VarlockSchemaTests {
             PORT=op(op://v/i/port)
             # @sensitive
             KEY=infisical()
-            """).get()
+            """)
         #expect(plan.secrets.map(\.name) == ["KEY"])
         #expect(plan.secrets.first?.source == .infisical(name: "KEY", project: "proj", environment: "dev", path: nil))
     }
@@ -391,7 +390,7 @@ struct VarlockSchemaTests {
             # Zero\u{200B}width description
             # @sensitive @type=\(long)
             KEY=op(op://v/i/f)
-            """).get()
+            """)
         let secret = try #require(plan.secrets.first)
         #expect(secret.type == nil)
         #expect(plan.notes.contains { $0.hasPrefix("note KEY:") && $0.contains("type") })
@@ -404,7 +403,7 @@ struct VarlockSchemaTests {
             # ---
             TOKEN=op(op://v/i/token) # @sensitive @type=string
             PUBLIC=op(op://v/i/public) # just a note
-            """).get()
+            """)
         #expect(plan.secrets.map(\.name) == ["TOKEN"])
         #expect(plan.secrets.first?.type == "string")
         #expect(plan.notes == ["skip PUBLIC: not sensitive"])
@@ -421,7 +420,7 @@ struct VarlockSchemaTests {
             ```
             # @sensitive
             REAL=op(op://v/i/real)
-            """).get()
+            """)
         #expect(plan.secrets.map(\.name) == ["REAL"])
         #expect(plan.notes.allSatisfy { $0.contains("HIDDEN") == false && $0.contains("RAW") == false })
     }
@@ -430,7 +429,7 @@ struct VarlockSchemaTests {
         let plan = try VarlockSchema.plan("""
             # @type="string(a @ b # c)" @sensitive # trailing comment
             KEY=vaultSecret("secret/app#token") # @docs("https://example.com/#anchor")
-            """).get()
+            """)
         let secret = try #require(plan.secrets.first)
         #expect(secret.type == "string(a @ b # c)")
         #expect(secret.source == .vault(path: "secret/data/app", field: "token", address: nil))
@@ -442,14 +441,14 @@ struct VarlockSchemaTests {
             ESCAPED=vaultSecret("secret/app", key="pa\$s")
             # @sensitive
             EXPANDED=vaultSecret("secret/app", key="pa$s")
-            """#).get()
+            """#)
         #expect(plan.secrets.map(\.name) == ["ESCAPED"])
         #expect(plan.secrets.first?.source == .vault(path: "secret/data/app", field: "pa$s", address: nil))
     }
 
     @Test func invalidSyntaxNamesTheLineButNoText() {
-        let parsed = VarlockSchema.plan("A=op(op://v/i/f)\nB=\"sk-live-unclosed\nC=1\n")
-        #expect(parsed.failureMessage == "line 2 is not valid .env.schema syntax")
+        let refused = #expect(throws: VarlockSchemaError.self) { try VarlockSchema.plan("A=op(op://v/i/f)\nB=\"sk-live-unclosed\nC=1\n") }
+        #expect(refused?.message == "line 2 is not valid .env.schema syntax")
     }
 
     // @proxy/@placeholder/@type semantics follow Varlock (MIT):
@@ -475,7 +474,7 @@ struct VarlockSchemaTests {
             GITHUB_TOKEN=op(op://Eng/GitHub/token)
             # @sensitive
             PLAIN=op(op://Eng/Plain/key)
-            """).get()
+            """)
         let delivery = Dictionary(uniqueKeysWithValues: plan.secrets.map { ($0.name, $0.delivery) })
         #expect(delivery["ACME_KEY"] == Self.gateway("https://api.example.com", "ACME_KEY_BASE_URL", "ak_"))
         #expect(delivery["ANTHROPIC_API_KEY"] == Self.gateway(
@@ -500,7 +499,7 @@ struct VarlockSchemaTests {
             TWINE_PASSWORD=op(op://Eng/pypi/token)
             # @proxy(domain=openrouter.ai)
             OPENROUTER_API_KEY=op(op://Eng/openrouter/key)
-            """).get()
+            """)
         let delivery = Dictionary(uniqueKeysWithValues: plan.secrets.map { ($0.name, $0.delivery) })
         #expect(delivery["NPM_TOKEN"] == Self.gateway("https://registry.npmjs.org", "NPM_TOKEN_BASE_URL"))
         #expect(delivery["TWINE_PASSWORD"] == Self.gateway("https://upload.pypi.org", "TWINE_PASSWORD_BASE_URL"))
@@ -519,7 +518,7 @@ struct VarlockSchemaTests {
             ACME_KEY=op(op://Eng/Acme/key)
             # @proxy=passthrough
             PASSED=op(op://Eng/Passed/key)
-            """).get()
+            """)
         #expect(plan.secrets.map(\.name) == ["ACME_KEY"])
         #expect(plan.notes.contains("skip PASSED: not sensitive"))
     }
@@ -532,7 +531,7 @@ struct VarlockSchemaTests {
             OMITTED=op(op://Eng/Omitted/key)
             # @sensitive @proxy
             BARE=op(op://Eng/Bare/key)
-            """).get()
+            """)
         #expect(plan.secrets.map(\.name) == ["PASSED"])
         #expect(plan.secrets.first?.delivery == .environment)
         #expect(plan.notes.contains("skip OMITTED: @proxy=omit withholds it from the agent"))
@@ -549,7 +548,7 @@ struct VarlockSchemaTests {
             let plan = try VarlockSchema.plan("""
                 # @proxy(domain=\(domain))
                 KEY=op(op://Eng/Key/key)
-                """).get()
+                """)
             #expect(plan.secrets.isEmpty, "\(domain) should not import")
             #expect(plan.notes.count == 1)
             #expect(plan.notes.first?.contains("api.example") == false, "a rejected domain is never echoed")
@@ -562,7 +561,7 @@ struct VarlockSchemaTests {
             # @proxy(domain=api.c.example)
             # @placeholder=ak_test_000 @type=string(startsWith="ak.", endsWith=_x)
             ACME_KEY=op(op://Eng/Acme/key)
-            """).get()
+            """)
         let secret = try #require(plan.secrets.first)
         #expect(secret.delivery == Self.gateway("https://api.a.example", "ACME_KEY_BASE_URL"))
         #expect(plan.notes.contains("note ACME_KEY: rv sends to api.a.example only; 2 more @proxy domains are not carried over"))
@@ -570,12 +569,5 @@ struct VarlockSchemaTests {
         #expect(plan.notes.contains("note ACME_KEY: @placeholder is not carried over; rv makes a fresh placeholder each launch"))
         #expect(plan.notes.contains("note ACME_KEY: @type startsWith is not a usable placeholder prefix (up to 32 of A-Z a-z 0-9 _ -)"))
         #expect(plan.notes.contains("note ACME_KEY: @type endsWith/isLength do not shape rv's placeholder"))
-    }
-}
-
-extension Result where Failure == VarlockSchemaError {
-    fileprivate var failureMessage: String? {
-        if case .failure(let error) = self { return error.message }
-        return nil
     }
 }

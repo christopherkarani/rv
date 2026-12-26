@@ -49,22 +49,17 @@ final class MicroVMControlPlaceholders: Sendable {
 
     init() {}
 
-    func acquire(workspace: String) -> Result<Void, IsolationApplyError> {
-        entries.withLock { entries in
+    func acquire(workspace: String) throws(IsolationApplyError) {
+        try entries.withLock { entries throws(IsolationApplyError) in
             // Every acquire re-ensures the control paths, not just the first:
             // another runtime may have filled a placeholder `.git` since, and
             // a non-empty `.git` without `hooks`/`config` children has nothing
             // to pin read-only.
-            switch Self.create(workspace: workspace) {
-            case .failure(let error):
-                return .failure(error)
-            case .success(let created):
-                var entry = entries[workspace] ?? Entry(holders: 0, created: [])
-                entry.holders += 1
-                entry.created += created
-                entries[workspace] = entry
-                return .success(())
-            }
+            let created = try Self.create(workspace: workspace)
+            var entry = entries[workspace] ?? Entry(holders: 0, created: [])
+            entry.holders += 1
+            entry.created += created
+            entries[workspace] = entry
         }
     }
 
@@ -95,14 +90,8 @@ final class MicroVMControlPlaceholders: Sendable {
         }
     }
 
-    private static func create(workspace: String) -> Result<[Created], IsolationApplyError> {
+    private static func create(workspace: String) throws(IsolationApplyError) -> [Created] {
         var created: [Created] = []
-        func refuse(_ path: String) -> Result<[Created], IsolationApplyError> {
-            remove(created)
-            return .failure(.resourceStagingFailed(
-                "workspace control path \(path) is not a plain file or directory; micro-VM launches refuse it"
-            ))
-        }
         func makeDirectory(_ path: String) -> Bool {
             guard mkdir(path, 0o755) == 0 else { return false }
             created.append(Created(path: path, isDirectory: true))
@@ -166,9 +155,12 @@ final class MicroVMControlPlaceholders: Sendable {
             }
         }
         for root in MicroVMControlLayout.roots {
-            if let failed = ensure(root, at: "\(workspace)/\(root.name)") { return refuse(failed) }
+            guard let failed = ensure(root, at: "\(workspace)/\(root.name)") else { continue }
+            remove(created)
+            throw .resourceStagingFailed(
+                "workspace control path \(failed) is not a plain file or directory; micro-VM launches refuse it")
         }
-        return .success(created)
+        return created
     }
 
     /// Newest first, so a child goes before its parent. `rmdir` refuses a

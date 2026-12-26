@@ -9,7 +9,7 @@ import RVIsolationCore
 func establishWorkspaceBoundary(
     at workspacePath: String, configurationDirectory _: URL?
 ) -> Result<any WorkspaceBoundary, IsolationApplyError> {
-    if case .failure(let error) = rejectWorkspaceInodeAlias(workspacePath) { return .failure(error) }
+    do { try rejectWorkspaceInodeAlias(workspacePath) } catch { return .failure(error) }
     return establishWorkspaceInodeBoundary(at: workspacePath).map { $0 as any WorkspaceBoundary }
 }
 
@@ -25,8 +25,8 @@ extension WorkspaceInodeBoundary: WorkspaceBoundary {
 
     func maskSecrets(
         mint: BoxCopySecretMask.Mint
-    ) -> Result<BoxCopySecretMask.Manifest, BoxCopySecretMask.Refusal> {
-        BoxCopySecretMask.maskTree(root: URL(fileURLWithPath: workspacePath), mint: mint)
+    ) throws(BoxCopySecretMask.Refusal) -> BoxCopySecretMask.Manifest {
+        try BoxCopySecretMask.maskTree(root: URL(fileURLWithPath: workspacePath), mint: mint)
     }
 
     func writeSnapshot(to url: URL) -> Result<(device: UInt64, inode: UInt64), IsolationApplyError> {

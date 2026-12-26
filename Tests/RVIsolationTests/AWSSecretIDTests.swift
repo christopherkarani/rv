@@ -29,7 +29,7 @@ struct AWSSecretIDTests {
         let plan = try VarlockSchema.plan("""
             # @sensitive
             AWS=awsSecret("file:///etc/passwd")
-            """).get()
+            """)
         #expect(plan.secrets.contains { $0.name == "AWS" } == false)
         #expect(plan.notes.contains { $0.hasPrefix("skip AWS:") })
     }
