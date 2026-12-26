@@ -1,6 +1,5 @@
 //! `rv held`, after a box brought home what this computer would run.
 
-#![cfg(target_os = "linux")]
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
 mod common;
@@ -21,7 +20,7 @@ fn world() -> World {
     std::fs::write(world.shop(".envrc"), "export A=1\nexport B=2\n").unwrap();
     world.agent(
         "mkdir -p .husky; printf '#!/bin/sh\\nnpm test\\n' > .husky/pre-commit; \
-         chmod +x .husky/pre-commit; sed -i s/B=2/B=3/ .envrc",
+         chmod +x .husky/pre-commit; printf 'export A=1\\nexport B=3\\n' > .envrc",
     );
     let (said, _) = world.run("claude");
     assert!(said.contains("> Let it in after all: rv2 held"), "{said}");

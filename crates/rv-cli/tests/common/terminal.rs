@@ -1,4 +1,4 @@
-//! A person at a terminal, on Linux.
+//! A person at a terminal.
 
 use std::io::{Read as _, Write as _};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -16,12 +16,14 @@ impl Terminal {
     /// Types a line into a new terminal, which `script` makes. The command is
     /// for `script`, with its folder and variables.
     pub fn open(mut script: Command, line: &str) -> Self {
-        let mut child = script
-            .args(["-qefc", line, "/dev/null"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        // Linux and the Mac have the same name for two programs.
+        let args: &[&str] = if cfg!(target_os = "macos") {
+            &["-qe", "/dev/null", "/bin/sh", "-c", line]
+        } else {
+            &["-qefc", line, "/dev/null"]
+        };
+        let mut child =
+            script.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let shown = Arc::new(Mutex::new(Vec::new()));
         let (mut output, seen) = (child.stdout.take().unwrap(), Arc::clone(&shown));
         let reader = std::thread::spawn(move || {
