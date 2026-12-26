@@ -235,6 +235,30 @@ struct MCPPlaceholderPlannerTests {
             == .leaseFailed("vault locked"))
     }
 
+    /// The server gets a placeholder for a key the platform holds. As a value
+    /// of its own (`secrets`) there is nothing to give it.
+    @Test func aKeyThePlatformHoldsIsAPlaceholderAndNeverAValue() throws {
+        let held = SecretsConfiguration(secrets: [
+            SecretDefinition(
+                name: "HELD", source: .platform(variable: nil),
+                delivery: .gateway(SecretGatewayBinding(
+                    upstream: try #require(URL(string: "https://api.example.com/v1")), baseURLEnv: "HELD_URL")))
+        ])
+        #expect(MCPPlaceholderPlanning.refusal(
+            bound(placeholders: ["HELD"]), platformSupported: true, cageEnforced: true, secrets: held) == nil)
+        let resolver = CountingResolver()
+        let planned = plan(
+            [bound(placeholders: [], secrets: ["KEY": "HELD"])], secrets: held, resolver: resolver.resolver,
+            placeholders: leasing())
+        guard case .failure(.secretUnavailable(_, "HELD", let reason)) = planned else {
+            Issue.record("a server was given a value rv does not have: \(planned)")
+            return
+        }
+        #expect(reason == "platform secrets are spent only by the secret gateway, not by MCP servers; "
+            + "list it under \"placeholders\" instead")
+        #expect(resolver.count.withLock { $0 } == 0)
+    }
+
     @Test func aPlaintextUpstreamIsRefusedUnlessItIsLoopback() throws {
         func refusal(_ upstream: String) throws -> MCPPlaceholderRefusal? {
             MCPPlaceholderPlanning.refusal(

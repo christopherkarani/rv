@@ -59,7 +59,7 @@ struct ManagedPolicyTests {
     @Test func allowedSourcesAcceptsEveryKindAndRejectsUnknownOnes() throws {
         let kinds = [
             "keychain", "hostEnvironment", "onePassword", "vault", "awsSecretsManager", "infisical", "bitwarden",
-            "gcp", "azure", "awsProfile", "oauth",
+            "gcp", "azure", "awsProfile", "oauth", "platform",
         ]
         let list = kinds.map { "\"\($0)\"" }.joined(separator: ",")
         let policy = try ManagedPolicy.decode(Data(#"{"version":1,"secrets":{"allowedSources":[\#(list)]}}"#.utf8)).get()

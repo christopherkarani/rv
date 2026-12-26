@@ -27,11 +27,14 @@ public enum SecretDefinitionError: Error, Sendable, Equatable, CustomStringConve
     case awsSigV4NeedsAWSProfile(String)
     case refreshNeedsGateway(String)
     case binariesNeedGateway(String)
+    case platformNeedsGateway(String)
 
     public var reason: String {
         switch self {
         case .awsProfileNeedsAWSSigV4(let name): "\(name).source.awsProfile needs awsSigV4 delivery"
         case .oauthNeedsGateway(let name): "\(name).source.oauth needs gateway delivery"
+        case .platformNeedsGateway(let name):
+            "\(name).source.platform needs gateway delivery; rv has no value to put in the environment"
         case .awsSigV4NeedsAWSProfile(let name): "\(name).delivery.awsSigV4 needs an awsProfile source"
         case .refreshNeedsGateway(let name):
             "\(name).refresh applies to gateway delivery; a value in the environment cannot change after launch"
@@ -49,6 +52,9 @@ public enum SecretDefinitionError: Error, Sendable, Equatable, CustomStringConve
         // An access token outlives no runtime: it is minted for, and refreshed by, gateway requests.
         case (.oauth, .gateway): nil
         case (.oauth, _): .oauthNeedsGateway(name)
+        // rv has only a stand-in, which means something on its way out through the platform and nowhere else.
+        case (.platform, .gateway): nil
+        case (.platform, _): .platformNeedsGateway(name)
         case (_, .awsSigV4): .awsSigV4NeedsAWSProfile(name)
         default: nil
         }

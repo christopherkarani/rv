@@ -56,14 +56,6 @@ enum SecretsRun {
         var warnings: [String]
     }
 
-    struct CheckRow: Encodable, Equatable {
-        var name: String
-        var source: String
-        var ok: Bool
-        var fingerprint: String?
-        var error: String?
-    }
-
     enum Definition: Equatable {
         case gateway(
             upstream: String, baseURLEnv: String, placeholderPrefix: String,
@@ -278,67 +270,6 @@ enum SecretsRun {
         allow.isEmpty ? "any method and path" : allow.joined(separator: "; ")
     }
 
-    static func check(
-        _ configuration: SecretsConfiguration, names: [String], environment: SecretsEnvironment
-    ) -> Result<[CheckRow], CommandFailure> {
-        let selected: [SecretDefinition]
-        if names.isEmpty {
-            selected = configuration.secrets
-        } else {
-            var picked: [SecretDefinition] = []
-            for name in names {
-                guard let secret = configuration.secret(named: name) else {
-                    return .failure("\(DisplayedText.field(name)) is not defined in secrets.json")
-                }
-                picked.append(secret)
-            }
-            selected = picked
-        }
-        let fingerprinter = SecretFingerprinter.load(configDirectory: environment.configDirectory)
-        // Check answers "would a launch get this value?": the same release a cage launch runs.
-        let release = SecretRelease(resolver: environment.resolver, managed: environment.managed, now: environment.now)
-        return .success(selected.map { secret in
-            switch release.release([secret], to: .cage) {
-            case .success(let released):
-                // The gateway audits the access token itself, not the JSON an oauth source resolves to.
-                return CheckRow(
-                    name: secret.name, source: secret.source.locator, ok: true,
-                    fingerprint: released.first.flatMap { fingerprinter?.fingerprint(of: $0.value) }, error: nil)
-            case .failure(let refusal):
-                return CheckRow(
-                    name: secret.name, source: secret.source.locator, ok: false, fingerprint: nil,
-                    error: checkError(refusal, secret))
-            }
-        })
-    }
-
-    static func checkError(_ refusal: SecretRefusal, _ secret: SecretDefinition) -> String {
-        switch refusal {
-        case .policyInvalid(let reason): return "organization policy: \(reason)"
-        case .refused(_, let reason):
-            switch reason {
-            case .organizationPolicy(let rule): return "organization policy: \(rule.message(secret: secret.name))"
-            case .expired(let date): return "expired at \(SecretExpiry.text(date))"
-            case .resolution(let error): return error.message
-            case .unusableToken, .unusableCredentials: return secret.unusableCredentials
-            case .gatewayOnly, .unusableEnvironmentValue, .notText, .lineBreak:
-                return "cannot be delivered as an environment variable (not UTF-8 text or over 8 KiB)"
-            }
-        }
-    }
-
-    static func checkText(_ rows: [CheckRow]) -> String {
-        guard rows.isEmpty == false else { return "No secrets configured.\n" }
-        let width = rows.map(\.name.count).max() ?? 0
-        return rows.map { row in
-            let name = row.name.padding(toLength: width, withPad: " ", startingAt: 0)
-            if row.ok {
-                return "ok    \(name)  fingerprint \(row.fingerprint ?? "unavailable")  \(row.source)"
-            }
-            return "FAIL  \(name)  \(row.error ?? "unresolved")  \(row.source)"
-        }.joined(separator: "\n") + "\n"
-    }
-
     /// Stores `value` in the Keychain (`rv.secrets`/NAME) and, when the
     /// secret is new, adds its definition. Returns the confirmation text.
     ///
@@ -411,7 +342,8 @@ enum SecretsRun {
             return .failure(CommandFailure("organization policy: \(reason)"))
         }
         let storeFailure = CommandFailure(
-            "could not store \(DisplayedText.field(name)) \(SecretKeychainWriter.storeFailureSuffix)")
+            "could not store \(DisplayedText.field(name)) \(SecretKeychainWriter.storeFailureSuffix)"
+                + SecretKeychainWriter.platformAdvice(DisplayedText.field(name)))
         if current.secret(named: name) == nil {
             // A new definition is written (and recorded) before its value: a
             // definition the audit log refuses leaves the keychain untouched.
@@ -1087,7 +1019,7 @@ struct SecretsSet: AsyncParsableCommand {
     var expires: String?
     @Option(help: "Gateway only: re-read the value this often in running sessions, e.g. 15m (min 1m), or none.")
     var refresh: String?
-    @Option(help: "Keep the value in a vault: op://, vault://, aws-sm://, gcp-sm://, azure-kv://, infisical://, bw://.")
+    @Option(help: "Keep the value in a vault: op://, vault://, aws-sm://, gcp-sm://, azure-kv://, infisical://, bw://; or with your cloud platform: platform://.")
     var from: String?
 
     func validate() throws {

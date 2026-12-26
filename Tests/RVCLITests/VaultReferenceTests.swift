@@ -27,6 +27,8 @@ struct VaultReferenceTests {
         ("infisical://prod/api/billing/STRIPE_KEY?project=p-123",
          .infisical(name: "STRIPE_KEY", project: "p-123", environment: "prod", path: "/api/billing")),
         ("bw://0F8E5A3C-1B2D-4E5F-8A9B-0C1D2E3F4A5B", .bitwarden(id: "0f8e5a3c-1b2d-4e5f-8a9b-0c1d2e3f4a5b")),
+        ("platform://", .platform(variable: nil)),
+        ("platform://OPENAI_API_KEY", .platform(variable: "OPENAI_API_KEY")),
     ])
     func parsesEachScheme(reference: String, source: SecretSource) throws {
         #expect(try VaultReference.parse(reference).get() == source)
@@ -49,6 +51,8 @@ struct VaultReferenceTests {
         ("azure-kv://only-vault", "azure-kv:// needs vault/name[/version]"),
         ("infisical://prod//X", "infisical:// needs [env/[folder/…]]NAME"),
         ("bw://not-a-uuid", "bw:// needs the secret's UUID"),
+        ("platform://openai/key", "platform:// takes nothing, or the environment variable"),
+        ("platform://$OPENAI_API_KEY", "platform:// takes nothing, or the environment variable"),
         ("s3://bucket/key", "--from scheme s3:// is not one rv reads"),
         ("op://Prod/Stripe/sec ret", "--from must be one word"),
         ("op://Prod/Stripe/\"x\"", "--from must not hold quotes"),
@@ -67,6 +71,7 @@ struct VaultReferenceTests {
         let references = [
             "op://Prod/Stripe/secret", "vault://secret/stripe#api_key", "aws-sm://prod/stripe?region=us-east-1#key",
             "gcp-sm://p/s/3", "azure-kv://v/n/1", "infisical://prod/a/STRIPE_KEY?project=p", "bw://0f8e5a3c-1b2d-4e5f-8a9b-0c1d2e3f4a5b",
+            "platform://", "platform://STRIPE_STAND_IN",
         ]
         for reference in references {
             let source = try VaultReference.parse(reference).get()

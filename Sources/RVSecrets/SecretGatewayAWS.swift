@@ -9,11 +9,12 @@ extension SecretDefinition {
     /// profile each credential in it. Nil when an AWS profile's output is
     /// not a usable credential set.
     /// A value that is not a lasting token (an AWS credential set, or an
-    /// OAuth token only the gateway keeps fresh) is spent only by the
-    /// gateway: MCP servers and `audit forward` headers refuse it.
+    /// OAuth token only the gateway keeps fresh), or a stand-in for a key
+    /// the platform holds, is spent only by the gateway: MCP servers and
+    /// `audit forward` headers refuse it.
     public var gatewayOnly: Bool {
         switch source {
-        case .awsProfile, .oauth: true
+        case .awsProfile, .oauth, .platform: true
         default: false
         }
     }

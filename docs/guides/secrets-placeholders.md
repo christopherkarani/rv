@@ -13,8 +13,10 @@ on Linux, including the repository's end-to-end test
 (`Scripts/linux-rv-run-e2e.sh`, 13 of 13 passed: real HTTPS upstream,
 placeholder swapped, value never in the environment, placeholder refused
 from outside the command), and so were placeholders for MCP servers
-(`Scripts/linux-custodian-e2e.sh` with its proofs). Storing a value in the
-Keychain (macOS) was taken from the source and not run.
+(`Scripts/linux-custodian-e2e.sh` with its proofs). Keys a cloud platform
+adds were run against a stand-in for the platform, in the first script; no
+real platform was tried. Storing a value in the Keychain (macOS) was taken
+from the source and not run.
 
 ## 1. Store a secret
 
@@ -108,6 +110,73 @@ kinds). On Linux the Keychain-backed sources (`rv secrets add`,
 ✕ Could not store OPENAI_API_KEY (no secret store: rv keeps values in the Secret Service through secret-tool; install libsecret-tools and a keyring such as gnome-keyring); its definition was saved to secrets.json, but the value you gave was not stored: once the Secret Service keyring is available, run this command again or `rv secrets add OPENAI_API_KEY` to store it.
 ```
 
+### When your cloud platform adds the key
+
+Most servers and containers have no keyring, so rv can store no value
+there. Many cloud platforms for agents don't want you to: they keep your
+key outside the machine and add it to its requests on their way out. rv
+works with that. The key is then in no file, variable or program on the
+machine, rv included, and rv's own rules still hold: which paths, which
+program, a record of every request.
+
+Set the key up at your platform for the API's host. Then tell rv:
+
+| Your platform | Tell rv |
+| --- | --- |
+| writes the key over a header of every request to that host (Vercel Sandbox, Docker Sandboxes, E2B, LangSmith) | `--from platform://` |
+| gives the machine a stand-in in a variable, and swaps it on the way out (Claude Managed Agents, Docker's and E2B's custom secrets) | `--from platform://VARIABLE` |
+
+```bash
+rv secrets add OPENAI_API_KEY --from platform://
+```
+
+rv asks for you, as `rv secrets add` does, and then makes one harmless
+request to the API, if it knows one. The API's answer is what shows that
+the platform adds the key:
+
+```text
+✓ OPENAI_API_KEY stays with your platform · checked live (200)
+  sends to api.openai.com · GET,POST /v1/**
+```
+
+An image has nobody to ask. Put the definition in its
+`~/.config/rv/secrets.json` (mode 0600) instead, where an agent's edits
+are refused:
+
+```json
+{"version": 1, "secrets": [{
+  "name": "OPENAI_API_KEY",
+  "source": {"platform": {}},
+  "delivery": {"gateway": {
+    "upstream": "https://api.openai.com/v1",
+    "baseURLEnv": "OPENAI_BASE_URL",
+    "placeholderPrefix": "sk-",
+    "allow": [{"methods": ["GET", "POST"], "path": "/v1/**"}]
+  }}
+}]}
+```
+
+For the second kind the source is `{"platform": {"variable": "VARIABLE"}}`.
+`rv run --secret OPENAI_API_KEY -- codex` and an MCP server's
+`placeholders` then work as below. rv sends the word
+`rv-platform-adds-this-key`, or the platform's stand-in, where the key
+goes. If the API refuses it, the program gets `502` and a line that says to
+set the key up at the platform.
+
+What to know:
+
+- **rv's rules hold only for programs that must go through rv.** The
+  platform adds the key to any request that leaves the machine for that
+  host. A program that can get out by itself (`rv run` is not a sandbox)
+  gets the key added without rv. An MCP server's sandbox can't, unless
+  you list the API's host in its `sandbox.hosts`.
+- rv can't take the key out of an answer that repeats it, because rv
+  doesn't know it. It takes out the platform's stand-in.
+- rv trusts the certificates the system trusts. A platform that answers
+  for the API itself must have its own in the system's bundle.
+- Only gateway delivery works: rv has no value for a variable, an MCP
+  server's `secrets` or a header of `rv audit forward`.
+
 Check what you have:
 
 ```bash
@@ -170,11 +239,14 @@ So the command gets:
   Most SDKs read a base URL variable (`OPENAI_BASE_URL`); a client that
   does not must be pointed at it;
 - your environment otherwise, minus: every variable the selected secrets
-  set, a `hostEnvironment` source's variable, any variable whose value is
+  set, the variable a `hostEnvironment` or `platform` source is read
+  from, any variable whose value is
   a selected secret's real value or contains one 12 bytes or longer
   (`Bearer <token>`, a URL with the password in it), and `VAULT_TOKEN`
   when a selected secret comes from Vault. Removed names are listed on
-  stderr.
+  stderr. When it names a proxy for plain HTTP (`HTTP_PROXY`,
+  `ALL_PROXY`), rv adds `127.0.0.1` to `NO_PROXY`, so that the program
+  asks rv's gateway and not the proxy.
 
 The command starts suspended, its placeholders are bound to its process
 tree, and only then does it run. It gets the terminal when rv holds it

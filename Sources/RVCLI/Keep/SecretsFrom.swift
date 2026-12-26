@@ -10,7 +10,9 @@ import RVSecrets
 /// a secret whose value stays in a vault. rv reads it once to check it
 /// (the same read `rv run` makes), makes the provider's one live call when
 /// it knows one, and only then writes the definition. No value is stored
-/// by rv, printed or logged.
+/// by rv, printed or logged. `platform://` has no value to read: the live
+/// call goes out with the stand-in, so it says whether the platform puts
+/// the key in.
 enum SecretsFromRun {
     /// `--from` is parsed before anything runs; a malformed reference is one line on why.
     static func validate(from: String?, agents: [String], profile: String?, expires: String?, refresh: String?) throws {
@@ -66,7 +68,9 @@ enum SecretsFromRun {
         // vault: an agent past the guard must not bind a value it cannot
         // read itself to a gateway of its choosing.
         let approval: OwnerApproval
-        switch await owner.confirm(UserPresence.ownerSummary("keep \(field) in rv, read from \(store)")) {
+        let request = source.isHeldByPlatform
+            ? "let rv use the \(field) that \(store) adds" : "keep \(field) in rv, read from \(store)"
+        switch await owner.confirm(UserPresence.ownerSummary(request)) {
         case .approved(let given): approval = given
         case .refused(let why):
             return KeepRun.Outcome(text: "✕ \(why) · nothing saved\n", code: OwnerConfirmation.refusalExitCode)
@@ -98,7 +102,8 @@ enum SecretsFromRun {
         var probe = recognised?.provider.probe ?? KeyFingerprint.provider(forSecretName: name)?.probe
         if let host = probe?.host.lowercased(), KeepCore.upstreamHost(definition)?.lowercased() != host { probe = nil }
         let check = probe.map { checker.check($0, value) }
-        if case .rejected? = check, let check {
+        if case .rejected(let code)? = check, let check {
+            if source.isHeldByPlatform { return refuse(noPlatformKey(field, host: probe?.host, code: code)) }
             return refuse(KeepScreen.rejected(recognised, check: check).replacingOccurrences(
                 of: " · nothing kept" + KeepScreen.rejectedNext, with: " · nothing saved\n"))
         }
@@ -128,6 +133,12 @@ enum SecretsFromRun {
         return KeepRun.Outcome(text: saved(secret, store: store, check: check), code: 0)
     }
 
+    /// The API refused the stand-in, so nothing put the key in on the way.
+    static func noPlatformKey(_ field: String, host: String?, code: Int) -> String {
+        "✕ \(host ?? "The provider") turned it down (\(code)): your platform added no \(field) to the request · nothing saved\n"
+            + "> Set the key up at your platform for this host, then try again\n"
+    }
+
     /// Why `--from` read nothing, or nothing usable. Every refusal saves nothing.
     /// The policy lines match the admission checks before the owner prompt.
     static func readRefusal(_ refusal: SecretRefusal, field: String, store: String, source: SecretSource) -> String {
@@ -137,6 +148,8 @@ enum SecretsFromRun {
             switch reason {
             case .organizationPolicy(let rule):
                 return "✕ organization policy: \(rule.message(secret: field)) · nothing saved\n"
+            case .resolution(let error) where source.isHeldByPlatform:
+                return "✕ \(error.message) · nothing saved\n"
             case .resolution(let error):
                 return "✕ \(store) could not read \(source.locator): \(error.message) · nothing saved\n"
             case .gatewayOnly, .expired, .unusableToken, .unusableCredentials, .unusableEnvironmentValue, .notText,
@@ -152,7 +165,9 @@ enum SecretsFromRun {
     ///       sends to api.stripe.com · read-only
     ///     → rv run --secret STRIPE_KEY -- <command>
     static func saved(_ secret: SecretDefinition, store: String, check: KeyCheck?) -> String {
-        var text = "✓ \(DisplayedText.field(secret.name)) stays in \(store) · \(checkWords(check))\n"
+        let held = secret.source.isHeldByPlatform
+        var text = "✓ \(DisplayedText.field(secret.name)) stays \(held ? "with" : "in") \(store) · "
+            + "\(held ? platformCheckWords(check) : checkWords(check))\n"
         switch secret.delivery {
         case .gateway(let binding):
             text += "  sends to \(binding.upstream.host ?? binding.upstream.absoluteString) · "
@@ -163,6 +178,18 @@ enum SecretsFromRun {
             text += "  goes into the command's environment, weaker than a stand-in\n"
         }
         return text + SecretsRun.nextStep(secret, inProfile: false)
+    }
+
+    /// rv read no key, so only a live call can say that the platform adds one.
+    static func platformCheckWords(_ check: KeyCheck?) -> String {
+        switch check {
+        case .works(let code)?: "checked live (\(code))"
+        case .limited(let code)?: "checked live (\(code), limited)"
+        case .unsure(let code)?: "live check unclear (\(code))"
+        case .offline?: "not checked live (offline)"
+        case .rejected(let code)?: "rejected (\(code))"
+        case nil: "not checked: rv knows no harmless call to try it with"
+        }
     }
 
     static func checkWords(_ check: KeyCheck?) -> String {

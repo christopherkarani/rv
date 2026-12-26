@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 import RVIsolationCore
 
 extension SecretGateway.Entry {
@@ -45,6 +46,14 @@ extension SecretGateway.Entry {
             previous: previous, rotation: rotation)
     }
 
+    /// What the agent reads when the upstream refuses the credential.
+    var rejectedAdvice: String {
+        heldByPlatform
+            ? "the upstream refused the key your platform adds for \(secret), or your platform added none; "
+                + "set it up there for this host"
+            : GatewayResponseWriter.rejectedCredential
+    }
+
     /// The prefix the agent's placeholder carries. Empty for an AWS entry,
     /// whose key id is the bare placeholder.
     var prefix: String {
@@ -77,4 +86,9 @@ extension SecretGateway.Entry {
         case .sign: true
         }
     }
+}
+
+extension GatewayResponseWriter {
+    static let rejectedCredential =
+        "the brokered credential was rejected upstream; update it with `\(CommandVocabulary.Alias.secretsAdd.invocation)`"
 }

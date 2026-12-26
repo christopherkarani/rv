@@ -1,6 +1,9 @@
 # A secret store for headless Linux
 
-Status: design only. No product code. Needs the owner's security review.
+Status: option E is built (`platform` sources,
+[secrets-gateway-policy.md](secrets-gateway-policy.md#keys-the-platform-holds));
+the owner chose it first on 2026-12-26. The rest is design only, with no
+product code. All of it needs the owner's security review.
 
 On Linux rv keeps secret values (`rv secrets set`, `rv auth login`,
 `rv mcp import`, `keychain` sources) in the freedesktop Secret Service
@@ -120,10 +123,24 @@ that adds a credential for a named host).
 - At rest and at run time: the value never enters the container (proxy
   injection), or enters only the processes the entry point gives it to.
 - This is rv's own secrets gateway design, one level further out.
-- Verdict: the strongest option where the platform has it. rv's part is
-  to recognise it and get out of the way. Whether `rv run` and
-  `rv mcp serve` work with no stored value when the credential is added
-  outside was not checked for this page.
+- Verdict: the strongest option where the platform has it.
+
+Two kinds, read in the platforms' own documentation in December 2026:
+
+- **A header written over.** The proxy replaces the credential's header on
+  every request to a named host, whatever it holds: [Vercel
+  Sandbox](https://vercel.com/changelog/safely-inject-credentials-in-http-headers-with-vercel-sandbox),
+  [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/security/credentials/),
+  [E2B](https://docs.e2b.dev/secrets/inject),
+  [LangSmith sandboxes](https://docs.langchain.com/langsmith/sandbox-auth-proxy).
+- **A stand-in swapped.** The machine has a variable with an opaque word,
+  and the proxy replaces that word: [Claude Managed Agents
+  vaults](https://platform.claude.com/docs/en/managed-agents/vaults),
+  Docker's custom secrets, E2B's placeholders.
+
+Every program on the machine gets the key added, not only rv's. So rv's
+rules on it hold where the program's one way out is rv (a caged MCP
+server), and are a convention where it is not (`rv run`).
 
 ### F. A secrets custodian under its own account
 
@@ -167,11 +184,8 @@ user's processes never hold it.
    a PIN, G) gives the agent the value once the agent runs any program.
    Shipping one would turn today's fail-closed refusal into a store that
    looks protected and is not.
-2. **Support E first.** Document that on a cloud platform with egress
-   credential injection the value should stay with the platform, and make
-   sure `rv run` / `rv mcp serve` and their placeholders work when the
-   credential is added outside (no value in rv at all). This should need
-   little code and no new store; it was not checked.
+2. **Support E first.** Done: a `platform` source has no value in rv at
+   all, and `rv run`, `rv mcp serve` and their placeholders work with it.
 3. **Design F as the real headless store,** after the custodian runs
    without systemd. Only F holds against the same uid.
 4. **Use A for tests only**, so the existing Secret Service tests can run
@@ -193,7 +207,7 @@ For F, if built:
 - the hook guard still refuses the agent's direct access to the
   custodian's socket for anything but what the gateway needs.
 
-For E:
+For E (`Scripts/linux-platform-key-e2e.py`):
 
 - `rv run --secret NAME` with no stored value and a proxy that adds the
   credential: the upstream sees it, rv never had it, the audit log says so.

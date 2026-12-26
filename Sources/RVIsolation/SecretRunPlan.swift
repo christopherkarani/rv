@@ -139,7 +139,7 @@ package enum SecretRunEnvironment {
     /// The parent's environment without any variable a selected or
     /// `skipped` secret stages (its real value may be exported there) or is
     /// read from (a `hostEnvironment` source's variable holds the real
-    /// value), without the login of the store a selected secret comes from,
+    /// value, a `platform` source's the stand-in that spends it), without the login of the store a selected secret comes from,
     /// and without any variable holding one of `realValues`, then the
     /// lease's placeholders and base URLs on top.
     static func build(
@@ -149,7 +149,7 @@ package enum SecretRunEnvironment {
         var environment = parent
         for definition in selected + skipped {
             for variable in definition.stagedVariables { environment[variable] = nil }
-            if case .hostEnvironment(let variable) = definition.source { environment[variable] = nil }
+            if let variable = definition.source.environmentVariable { environment[variable] = nil }
         }
         for definition in selected {
             for variable in storeLoginVariables(definition.source) { environment[variable] = nil }
@@ -159,7 +159,25 @@ package enum SecretRunEnvironment {
         }
         for name in copies(parent: parent, realValues: realValues) { environment[name] = nil }
         for entry in lease { environment[entry.name] = entry.value }
-        return environment
+        return reachingTheGateway(environment)
+    }
+
+    /// Behind a proxy that takes plain HTTP too (a cloud platform's, a
+    /// company's), a client would send its requests for rv's gateway there,
+    /// placeholder and all, and be refused. So the gateway's address joins
+    /// the exceptions the environment has, under both spellings.
+    static func reachingTheGateway(_ environment: [String: String]) -> [String: String] {
+        let proxied = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
+            .contains { environment[$0]?.isEmpty == false }
+        guard proxied else { return environment }
+        var reaching = environment
+        for (name, other) in [("NO_PROXY", "no_proxy"), ("no_proxy", "NO_PROXY")] {
+            var exceptions = (environment[name] ?? environment[other] ?? "")
+                .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            if exceptions.contains("*") == false, exceptions.contains("127.0.0.1") == false { exceptions.append("127.0.0.1") }
+            reaching[name] = exceptions.joined(separator: ",")
+        }
+        return reaching
     }
 
     /// The variables rv's own provider for `source` authenticates to its
@@ -171,7 +189,7 @@ package enum SecretRunEnvironment {
         switch source {
         case .vault: ["VAULT_TOKEN"]
         case .keychain, .hostEnvironment, .onePassword, .awsSecretsManager, .infisical, .bitwarden, .gcp, .azure,
-            .awsProfile, .oauth:
+            .awsProfile, .oauth, .platform:
             []
         }
     }

@@ -13,13 +13,15 @@ import RVSecrets
 ///     azure-kv://<vault>/<name>[/<version>]       Azure Key Vault
 ///     infisical://[<env>/[<folder>/…]]<NAME>[?project=<id>]   Infisical
 ///     bw://<secret uuid>                          Bitwarden Secrets Manager
+///     platform://[<VARIABLE>]                     the cloud platform adds it to requests; rv never
+///                                                 reads it, only the platform's stand-in in VARIABLE
 enum VaultReference {
     struct Failure: Error, Equatable {
         let message: String
         init(_ message: String) { self.message = message }
     }
 
-    static let schemes = ["op", "vault", "aws-sm", "gcp-sm", "azure-kv", "infisical", "bw"]
+    static let schemes = ["op", "vault", "aws-sm", "gcp-sm", "azure-kv", "infisical", "bw", "platform"]
 
     /// The source `reference` names, or why it names none.
     static func parse(_ reference: String) -> Result<SecretSource, Failure> {
@@ -43,6 +45,7 @@ enum VaultReference {
         case "azure-kv": return azure(rest)
         case "infisical": return infisical(rest)
         case "bw": return bitwarden(rest)
+        case "platform": return platform(rest)
         default:
             return .failure(Failure(
                 "--from scheme \(scheme):// is not one rv reads; use \(schemes.map { $0 + "://" }.joined(separator: ", "))"))
@@ -63,10 +66,20 @@ enum VaultReference {
         case .hostEnvironment: "the environment"
         case .awsProfile: "your AWS profile"
         case .oauth: "rv's OAuth grant"
+        case .platform: "your platform"
         }
     }
 
     // MARK: Schemes
+
+    private static func platform(_ rest: String) -> Result<SecretSource, Failure> {
+        if rest.isEmpty { return .success(.platform(variable: nil)) }
+        guard SecretsConfiguration.isVariableName(rest) else {
+            return .failure(Failure(
+                "platform:// takes nothing, or the environment variable that holds the platform's stand-in"))
+        }
+        return .success(.platform(variable: rest))
+    }
 
     private static func onePassword(_ whole: String, _ rest: String) -> Result<SecretSource, Failure> {
         let parts = rest.split(separator: "/", omittingEmptySubsequences: false)

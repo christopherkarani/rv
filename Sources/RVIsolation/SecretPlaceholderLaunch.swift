@@ -82,12 +82,14 @@ package final class SecretPlaceholderBroker: Sendable {
 
     /// Read from the environment rv itself was started with. `rv mcp serve`
     /// is started by an MCP client that also starts the servers, so the
-    /// value is in the environment of a process outside rv's control.
+    /// value is in the environment of a process outside rv's control. A
+    /// `platform` source is not that: its variable holds a stand-in, which
+    /// is worth nothing off this machine.
     package static func isHostEnvironmentSourced(_ definition: SecretDefinition) -> Bool {
         switch definition.source {
         case .hostEnvironment: true
         case .keychain, .onePassword, .vault, .awsSecretsManager, .infisical, .bitwarden, .gcp, .azure, .awsProfile,
-            .oauth:
+            .oauth, .platform:
             false
         }
     }

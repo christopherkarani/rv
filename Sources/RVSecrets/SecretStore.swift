@@ -34,6 +34,8 @@ extension SecretSource {
         case .awsProfile(let profile): "aws profile \(DisplayedText.field(profile))"
         case .oauth(let oauth):
             "oauth \(oauth.refreshToken == nil ? "client credentials" : "refresh token") at \(oauth.tokenURL.host ?? "")"
+        case .platform(let variable):
+            "your platform\(variable.map { ", through $\(DisplayedText.field($0))" } ?? "")"
         }
     }
 }
@@ -129,6 +131,16 @@ public struct SecretKeychainWriter: Sendable {
         SecretServiceTool.storeFailureSuffix()
         #endif
     }
+
+    /// The way on for `rv secrets add NAME` where values cannot be stored at
+    /// all, as on most servers; empty where they can.
+    public static func platformAdvice(_ name: String) -> String {
+        #if canImport(Security)
+        ""
+        #else
+        SecretServiceTool.platformAdvice(name)
+        #endif
+    }
 }
 
 extension SecretFingerprinter {
@@ -190,6 +202,8 @@ extension SecretsConfiguration {
                 if let scope = oauth.scope { fields["scope"] = scope }
                 if oauth.requireTokenType == false { fields["requireTokenType"] = false }
                 entry["source"] = [sourceKind: fields]
+            case .platform(let variable):
+                entry["source"] = [sourceKind: variable.map { ["variable": $0] } ?? [:]]
             }
             func allowList(_ allow: [GatewayAllowance]) -> [Any] {
                 allow.map { allowance -> Any in

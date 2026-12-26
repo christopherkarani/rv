@@ -11,6 +11,10 @@
 # localhost is trusted without touching the host's trust store. Everything
 # it made is removed at the end.
 #
+# Then Scripts/linux-platform-key-e2e.py the same way, for a key the cloud
+# platform adds: in a network namespace of its own, so that the requests
+# it makes in the name of a real API can reach nothing real.
+#
 #   Scripts/linux-rv-run-e2e.sh [BUILD-DIRECTORY]   (default .build/debug)
 set -euo pipefail
 
@@ -54,20 +58,28 @@ ldd "$BUILD/rv" | awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | while read -r li
     *) install -m 0755 "$(readlink -f "$library")" "$STAGE/$(basename "$library")" ;;
   esac
 done
-install -m 0644 "$ROOT/Scripts/linux-rv-run-e2e.py" "$STAGE/"
+install -m 0644 "$ROOT/Scripts/linux-rv-run-e2e.py" "$ROOT/Scripts/linux-platform-key-e2e.py" "$STAGE/"
 chmod 0755 "$STAGE"
 
-"$ROOT/Scripts/throwaway-localhost-ca.sh" "$STAGE/certificates" "$BUNDLE"
+"$ROOT/Scripts/throwaway-localhost-ca.sh" "$STAGE/certificates" "$BUNDLE" api.openai.com
 
 useradd --create-home --shell /bin/bash "$OWNER"
 log "driving rv run as $OWNER on $(uname -r)"
 
+# drive DRIVER FIRST [UNSHARE-OPTION...]: FIRST runs as root in the namespaces, DRIVER as the account.
+drive() {
+  local driver="$1" first="$2"; shift 2
+  unshare --mount --propagation private "$@" -- sh -c "
+    $first && mount --bind '$STAGE/certificates/bundle.crt' '$BUNDLE' &&
+    exec setpriv --reuid '$OWNER' --regid '$OWNER' --init-groups \
+      env -i HOME='/home/$OWNER' USER='$OWNER' PATH=/usr/bin:/bin LANG=C.UTF-8 \
+      python3 '$STAGE/$driver' '$STAGE/rv' '$STAGE/certificates'"
+}
 status=0
-unshare --mount --propagation private -- sh -c "
-  mount --bind '$STAGE/certificates/bundle.crt' '$BUNDLE' &&
-  exec setpriv --reuid '$OWNER' --regid '$OWNER' --init-groups \
-    env -i HOME='/home/$OWNER' USER='$OWNER' PATH=/usr/bin:/bin LANG=C.UTF-8 \
-    python3 '$STAGE/linux-rv-run-e2e.py' '$STAGE/rv' '$STAGE/certificates'" || status=$?
+drive linux-rv-run-e2e.py true || status=$?
+# The first driver's secrets and records are not this one's.
+rm -rf "/home/$OWNER/.config/rv"
+drive linux-platform-key-e2e.py "ip link set lo up" --net || status=$?
 
 [[ "$status" == "0" ]] && log "PASS" || log "FAILED"
 exit "$status"
