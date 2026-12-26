@@ -92,8 +92,7 @@
       "repository": "ghcr.io/christopherkarani/rv-agent-browser",
       "digest": "sha256:723a0062b71f9f236a45dce9341b5fb62b418f1ef1efd5364ed34717855be773",
       "guestMount": "/opt/rv/browser",
-      "memoryMiB": 4096,
-      "marker": "package.json"
+      "memoryMiB": 4096
     }
   ]
 }

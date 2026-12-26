@@ -324,8 +324,8 @@ box, except the ones that control your Mac:
   it on for the box of the folder you are in, from its next start;
   `rv mcp <server> off box` takes it back.
 - Playwright, Chrome DevTools and Puppeteer servers run inside the box and
-  open its own Chromium, never your Mac's browser. The box has one when its
-  folder has a `package.json`; `rv browser` shows it.
+  open its own Chromium, never your Mac's browser. `rv browser`
+  shows it.
 
 ## Approvals
 

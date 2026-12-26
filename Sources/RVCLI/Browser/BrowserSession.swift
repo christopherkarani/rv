@@ -186,7 +186,7 @@ enum BrowserWords {
         case BoxBrowser.missingStatus:
             try ctx.failError(
                 "This box has no browser", label: "Then start the agent again", commands: ["rv claude"],
-                detail: ["A box gets one when its folder has a package.json at the top."])
+                detail: ["The browser downloads the first time a box starts; this one started without it."])
         case silent:
             try ctx.failError("The box's browser didn't answer", label: "End the agent and start it again", commands: ["rv claude"])
         default:

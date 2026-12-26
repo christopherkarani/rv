@@ -91,7 +91,11 @@ struct BoxBrowserTests {
         (["PATH=/bin"], false),
     ])
     func wayOut(environment: [String], added: Bool) {
-        #expect(BoxBrowser.applied(to: environment) == environment + (added ? ["ALL_PROXY=http://127.0.0.1:61390"] : []))
+        let chrome = ["PUPPETEER_EXECUTABLE_PATH", "CHROME_PATH", "CHROME_BIN"].map { "\($0)=/opt/google/chrome/chrome" }
+        let applied = BoxBrowser.applied(to: environment)
+        #expect(applied == environment + chrome + (added ? ["ALL_PROXY=http://127.0.0.1:61390"] : []))
+        #expect(BoxBrowser.applied(to: applied) == applied)
+        #expect(BoxBrowser.applied(to: ["CHROME_BIN=/mine"]).filter { $0.hasPrefix("CHROME_BIN=") } == ["CHROME_BIN=/mine"])
     }
 
     @Test("every agent gets the box's browser, and Playwright runs beside it", arguments: [
@@ -144,15 +148,16 @@ struct BoxBrowserTests {
         #expect(BoxMCPBridge.bridgeable(hostHome: home) == ["wax"])
     }
 
-    @Test("only a folder with a package.json gets the browser")
-    func marker() throws {
+    @Test("every folder gets the browser, an empty one too, where it is published")
+    func everyFolder() throws {
         let folder = try Self.scratch()
         defer { try? FileManager.default.removeItem(atPath: folder) }
-        #expect(BoxBrowser.isWanted(project: folder) == false)
-        try "{}".write(toFile: "\(folder)/package.json", atomically: true, encoding: .utf8)
-        #expect(BoxBrowser.isWanted(project: folder))
-        #expect(BoxAddons.memoryMiB(base: nil, addons: BoxAddons.wanted(project: folder)) == 4096)
-        #expect(BoxAddons.wanted(project: folder).map(BoxAddons.readyWord) == ["browser"])
+        let wanted = BoxAddons.wanted(project: folder, host: .mac)
+        #expect(wanted.map(BoxAddons.readyWord) == ["browser"])
+        #expect(BoxAddons.memoryMiB(base: nil, addons: wanted) == 4096)
+        #expect(BoxBrowser.isWanted(project: folder, host: .mac))
+        // Nothing to download on Linux yet: no row that fails at every start.
+        #expect(BoxBrowser.isWanted(project: folder, host: .linux) == false)
     }
 
     // MARK: The window

@@ -81,15 +81,16 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
         public let guestMount: String
         /// Box memory when attached (building needs more than the default).
         public let memoryMiB: Int
-        /// A file at the top of the project that asks for it.
-        public let marker: String
+        /// A file at the top of the project that asks for it; nil for one
+        /// that every box has.
+        public let marker: String?
         /// The add-on as one EROFS file, by host architecture (`x86_64`,
         /// `aarch64`). Empty until a release published it.
         public let linux: [String: Download]
 
         public init(
             name: String, version: String, source: String, repository: String, digest: String?,
-            guestMount: String, memoryMiB: Int, marker: String, linux: [String: Download] = [:]
+            guestMount: String, memoryMiB: Int, marker: String?, linux: [String: Download] = [:]
         ) {
             self.name = name
             self.version = version
@@ -116,7 +117,7 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
                 digest: try c.decodeIfPresent(String.self, forKey: .digest),
                 guestMount: try c.decode(String.self, forKey: .guestMount),
                 memoryMiB: try c.decode(Int.self, forKey: .memoryMiB),
-                marker: try c.decode(String.self, forKey: .marker),
+                marker: try c.decodeIfPresent(String.self, forKey: .marker),
                 linux: try c.decodeIfPresent([String: Download].self, forKey: .linux) ?? [:]
             )
         }
@@ -244,7 +245,7 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
                 source: "docker.io/library/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb",
                 repository: "ghcr.io/christopherkarani/rv-agent-browser",
                 digest: "sha256:723a0062b71f9f236a45dce9341b5fb62b418f1ef1efd5364ed34717855be773",
-                guestMount: "/opt/rv/browser", memoryMiB: 4096, marker: "package.json"),
+                guestMount: "/opt/rv/browser", memoryMiB: 4096, marker: nil),
         ]
     )
 }

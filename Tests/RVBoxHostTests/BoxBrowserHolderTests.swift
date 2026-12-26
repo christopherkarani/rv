@@ -45,12 +45,13 @@ struct BoxBrowserHolderTests {
         #expect(gone["id"] as? String == "s1")
     }
 
-    @Test func theAgentsOwnChromiumGoesOutByTheBrowsersDoorOnlyWithABrowser() async throws {
+    @Test func theAgentsToolsAreSentToTheBrowserOnlyWhenThereIsOne() async throws {
         let with = try FakeHost(browser: true)
         let (run, agent, _) = try await started(with)
         let environment = try #require(agent.request.environment)
         #expect(environment == BoxBrowser.applied(to: environment))
         #expect(environment.contains { $0.hasPrefix("ALL_PROXY=") })
+        #expect(environment.contains("CHROME_PATH=/opt/google/chrome/chrome"))
         agent.exits(0)
         try await run.expect(.exit(0))
 
@@ -59,7 +60,7 @@ struct BoxBrowserHolderTests {
         try await other.start(without.request("claude"))
         try await eventually("the agent") { without.boots.first?.agent("rv-claude-1") != nil }
         let plain = try #require(try without.machine().agent("rv-claude-1"))
-        #expect(plain.request.environment?.contains { $0.hasPrefix("ALL_PROXY=") } == false)
+        #expect(plain.request.environment?.contains { $0.hasPrefix("ALL_PROXY=") || $0.hasPrefix("CHROME_") } == false)
         plain.exits(0)
         try await other.expect(.exit(0))
     }

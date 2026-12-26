@@ -1,8 +1,7 @@
 # rv's browser add-on: Chromium the box attaches read-only at
-# /opt/rv/browser when an agent starts in a folder with a package.json, so
-# the agent looks at its pages on a screen of its own and leaves the Mac's
-# browser alone. Not part of the agent image: people who never build for
-# the web never download it.
+# /opt/rv/browser, so the agent looks at its pages on a screen of its own and
+# leaves the Mac's browser alone. Not part of the agent image: a new Chromium
+# is a small download, and a box starts without one that did not arrive.
 #
 # Every version comes from agent-image.json ("addons") through build.sh.
 # SOURCE is the agent image's own base, so the libraries that come along

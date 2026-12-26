@@ -22,11 +22,9 @@ struct BoxAddonsTests {
     }
 
     @Test func onlyAPackageSwiftAtTheTopAsksForSwift() throws {
-        #expect(BoxAddons.wanted(topLevelNames: ["Package.swift", "Sources"]).map(\.name) == ["swift"])
+        #expect(BoxAddons.wanted(topLevelNames: ["Package.swift", "Sources"]).map(\.name) == ["swift", "browser"])
         #expect(BoxAddons.wanted(topLevelNames: ["package.json", "Cargo.toml"]).map(\.name) == ["browser"])
-        #expect(Set(BoxAddons.wanted(topLevelNames: ["package.json", "Package.swift"]).map(\.name)) == ["browser", "swift"])
-        #expect(BoxAddons.wanted(topLevelNames: ["Cargo.toml"]).isEmpty)
-        #expect(BoxAddons.wanted(topLevelNames: []).isEmpty)
+        #expect(BoxAddons.wanted(topLevelNames: []).map(\.name) == ["browser"])
     }
 
     @Test func theFileSystemAdapterWantsARegularFileOnly() throws {
@@ -39,11 +37,11 @@ struct BoxAddonsTests {
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("Package.swift"), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(
             atPath: link.appendingPathComponent("Package.swift").path, withDestinationPath: file.appendingPathComponent("Package.swift").path)
-        #expect(BoxAddons.wanted(project: file.path).map(\.name) == ["swift"])
-        #expect(BoxAddons.wanted(project: folder.path).isEmpty)
-        #expect(BoxAddons.wanted(project: link.path).isEmpty)
-        #expect(BoxAddons.wanted(project: none.path).isEmpty)
-        #expect(BoxAddons.wanted(project: root.appendingPathComponent("missing").path).isEmpty)
+        #expect(BoxAddons.wanted(project: file.path, host: .mac).map(\.name) == ["swift", "browser"])
+        #expect(BoxAddons.wanted(project: file.path, host: .linux).map(\.name) == ["swift"])
+        for other in [folder, link, none, root.appendingPathComponent("missing")] {
+            #expect(BoxAddons.wanted(project: other.path, host: .mac).map(\.name) == ["browser"])
+        }
     }
 
     @Test func memoryIsTheLargestNeedAndNeverLess() throws {

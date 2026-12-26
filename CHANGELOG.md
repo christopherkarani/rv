@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
-- A box has its own browser. In a folder with a `package.json`, agents open, read and click web pages in the box, on its own screen, so your Mac's browser and screen stay yours. Playwright, Chrome DevTools and Puppeteer servers run in the box too, and so does a Chromium your project's own tests download. `rv browser` shows the live screen, and you can take over.
+- Every box has its own browser. Agents open, read and click web pages in the box, on its own screen, so your Mac's browser and screen stay yours. Playwright, Chrome DevTools and Puppeteer servers run in the box too, and so does a Chromium your project's own tests download. `rv browser` shows the live screen, and you can take over.
 - `rv browser share staging.shop.com` signs that browser in to one site, by hand, for one project. The agent is paused and can't see the screen while you type; after that it can use the site but not read the login. `rv browser forget staging.shop.com` signs out and deletes it.
 - `rv keys` and `rv mcp` are one screen each: what every agent on this Mac has, what is broken, and the one command that fixes it. `rv keys stripe` and `rv mcp playwright` show one.
 - Copy it, then add it. `rv keys add` and `rv mcp add` read what you copied: a key, setup text from a README, or another app's install command.

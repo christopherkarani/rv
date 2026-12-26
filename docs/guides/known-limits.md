@@ -589,8 +589,8 @@ Copies stay on your machine for 7 days. There is no copy of:
 
 ## The box's own browser
 
-A box in a folder with a `package.json` has a Chromium of its own, which
-`rv browser` shows.
+Every box on a Mac has a Chromium of its own, which `rv browser` shows. A
+box on a Linux computer has none yet.
 
 - **rv relays what you type there.** While you sign in, your keys and
   clicks go through rv to the box's Chromium. rv does not write them down
@@ -607,8 +607,9 @@ A box in a folder with a `package.json` has a Chromium of its own, which
 - **It is Chromium on Linux.** Safari, and how your Mac draws fonts, need
   your Mac. A Chromium that the project's own Playwright or Puppeteer
   downloads runs in the box too; Playwright's Firefox and WebKit don't.
-- **Only a `package.json` at the top of the folder brings it.** In a folder
-  that keeps its website one level down, start the agent in that folder.
+- **Every box may use up to 4 GB of memory**, so that a website, its tools and
+  the browser fit. A box takes only what its programs use, but gives none
+  back until it stops.
 
 ## Anything running as you
 

@@ -11,8 +11,8 @@ import RVIsolation
 ///     ! Swift     didn't download · the box starts without it   next start tries again
 ///
 /// Later starts show no row; the Ready line says `swift 6.4`. The box's own
-/// browser (Chris, 23 Dec 2026) comes the same way: `adding a browser for
-/// this folder`, and the Ready line says `browser`. Pure.
+/// browser (Chris, 23 Dec 2026) comes the same way, for every folder:
+/// `adding a browser for your boxes`, and the Ready line says `browser`. Pure.
 enum BoxAddonWords {
     /// `Swift 6.4`.
     static func title(_ addon: BoxAgentImage.Addon) -> String {
@@ -28,8 +28,7 @@ enum BoxAddonWords {
 
     /// The running row.
     static func row(_ addon: BoxAgentImage.Addon, _ progress: BoxImageProgress) -> InkLiveRow {
-        let thing = addon.name == BoxBrowser.addonName ? "a browser" : title(addon)
-        let words = "adding \(thing) for this folder"
+        let words = addon.marker == nil ? "adding a \(addon.name) for your boxes" : "adding \(title(addon)) for this folder"
         if progress.unpacking {
             return InkLiveRow(
                 words, bar: InkLiveRow.Bar(done: 1, total: 1, shimmers: false), right: "unpacking", barAfterText: true)

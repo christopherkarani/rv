@@ -600,7 +600,7 @@
       "id": "BOX-07",
       "tier": "T3",
       "artifact": "https://claude.ai/artifact/XRY74xZsRqgeEgpKReUGsj (Chris chose it with logins, 2026-12-23)",
-      "promise": "a box in a folder with a package.json has a browser of its own; rv browser shows it and lets the owner take over; rv browser share signs it in to one site for one project, and the agent can use that site but not read the login; what controls the Mac is off in boxes until turned on for one",
+      "promise": "every box on a Mac has a browser of its own; rv browser shows it and lets the owner take over; rv browser share signs it in to one site for one project, and the agent can use that site but not read the login; what controls the Mac is off in boxes until turned on for one",
       "paths": [
         "Sources/RVIsolation/BoxBrowser*",
         "Sources/RVCLI/Browser/**",

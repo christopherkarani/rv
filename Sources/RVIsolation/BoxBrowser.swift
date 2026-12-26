@@ -28,15 +28,21 @@ package enum BoxBrowser {
     /// rv's proxy wants, which Chromium cannot give. Never offered to the
     /// Mac as a port the project opened.
     package static let port = 61_390
-    /// An agent's environment in a box with a browser. A Chromium the
+    /// Where the agent's own tools (Puppeteer, Lighthouse, test runners)
+    /// look for a Chrome: the add-on's.
+    private static let chromeNames = ["PUPPETEER_EXECUTABLE_PATH", "CHROME_PATH", "CHROME_BIN"]
+
+    /// An agent's environment in a box whose browser came up. A Chromium the
     /// project's own Playwright downloads reads `ALL_PROXY` first and can't
     /// give a password; curl, npm and the rest keep to their `HTTPS_PROXY`.
-    /// Both lead to rv's proxy and its rules.
+    /// Both lead to rv's proxy and its rules. What is set already stays.
     package static func applied(to environment: [String]) -> [String] {
-        guard environment.contains(where: { $0.hasPrefix("HTTPS_PROXY=") }),
-            environment.contains(where: { $0.uppercased().hasPrefix("ALL_PROXY=") }) == false
-        else { return environment }
-        return environment + ["ALL_PROXY=http://127.0.0.1:\(port)"]
+        let names = Set(environment.map { $0.prefix { $0 != "=" }.uppercased() })
+        var added = chromeNames.filter { names.contains($0) == false }.map { "\($0)=/opt/google/chrome/chrome" }
+        if names.contains("HTTPS_PROXY"), names.contains("ALL_PROXY") == false {
+            added.append("ALL_PROXY=http://127.0.0.1:\(port)")
+        }
+        return environment + added
     }
     /// Where an agent's `browser` MCP server connects.
     package static let agentSocket = "/run/rv-browser/agent.sock"

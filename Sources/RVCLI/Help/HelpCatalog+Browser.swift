@@ -12,7 +12,7 @@ extension HelpCatalog {
                 HelpRow(name: "rv browser forget <site>", description: "Sign out there and delete the login"),
             ]),
             HelpSection(heading: "Notes", rows: [
-                HelpRow(name: "which boxes have one", description: "Folders with a package.json at the top; it downloads the first time one starts"),
+                HelpRow(name: "which boxes have one", description: "Every box; it downloads once, the first time one starts"),
                 HelpRow(name: "what the agent gets", description: "Open, read, click, type and screenshots, and the full set on its own localhost pages. On a site you shared it can do what you can do there, and never read the login"),
                 HelpRow(name: "what rv keeps", description: "That site's cookies and page storage, in a file only you can read on this Mac, until you forget it. Your password goes to the site alone"),
                 HelpRow(name: "what doesn't work", description: "Touch ID and passkeys saved on your Mac; some sites refuse sign-in from a browser that software controls"),
