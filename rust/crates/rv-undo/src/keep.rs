@@ -831,7 +831,8 @@ impl Keeping {
         self.open_folder()?;
         let number = self.numbered + 1;
         let name = OsString::from(number.to_string());
-        if !self.cloned(&from, &meta, &name) {
+        let is_clone = self.cloned(&from, &meta, &name);
+        if !is_clone {
             let size = files::taken(&meta);
             if size > self.bytes_left {
                 // One that never fits is too big, however full the disk is.
@@ -853,8 +854,7 @@ impl Keeping {
         }
         self.numbered = number;
         self.bytes += files::taken(&meta);
-        let after = from.metadata().ok();
-        if !after.is_some_and(|after| is_unchanged(&after, &meta)) {
+        if !is_clone && !is_still(&from, &meta) {
             self.missing.add(path, Why::ChangedMeanwhile, 0);
         }
         Ok(Ok(Some(number)))
@@ -1004,8 +1004,14 @@ fn copy_one(
         kept: Kept::Number(number),
         looks: Looks::of(&one.path, &one.meta),
         taken: files::taken(&meta),
-        changed: !from.metadata().is_ok_and(|after| is_unchanged(&after, &meta)),
+        changed: !one.clones && !is_still(&from, &meta),
     }
+}
+
+/// Whether nobody wrote to a file while it was copied. A clone is the file as
+/// it was at one moment, so it needs no such look.
+fn is_still(file: &File, before: &Metadata) -> bool {
+    file.metadata().is_ok_and(|after| is_unchanged(&after, before))
 }
 
 /// The same size and time: what `rsync` and Git take for the same file.

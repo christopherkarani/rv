@@ -484,18 +484,30 @@ fn sends_away(mut stream: &TcpStream) {
 /// Whether another program of this computer has the port too, beside the door
 /// that is open on `127.0.0.1`. It may have come later, and then it keeps it.
 fn has_rival(port: u16) -> bool {
-    use rustix::net::{AddressFamily, SocketType, bind, socket, sockopt};
-    if TcpStream::connect_timeout(&(Ipv6Addr::LOCALHOST, port).into(), TO_CONNECT).is_ok() {
+    let to = SocketAddr::from((Ipv6Addr::LOCALHOST, port));
+    if TcpStream::connect_timeout(&to, TO_CONNECT).is_ok() {
         return true;
     }
-    // Only a Mac lets one start on all addresses beside the door. Then this
-    // socket, which listens to nobody, finds no place there.
+    // Only a Mac lets one start on all addresses beside the door. The second
+    // look is for a program that rv starts at this moment: it has all that rv
+    // has open, until it begins.
+    cfg!(target_os = "macos") && !is_free_elsewhere(port) && {
+        thread::sleep(Duration::from_millis(100));
+        !is_free_elsewhere(port)
+    }
+}
+
+/// Whether a socket finds a place on all addresses. It listens to nobody.
+fn is_free_elsewhere(port: u16) -> bool {
+    use rustix::io::{Errno, FdFlags, fcntl_setfd};
+    use rustix::net::{AddressFamily, SocketType, bind, socket, sockopt};
     let all = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
-    cfg!(target_os = "macos")
-        && socket(AddressFamily::INET, SocketType::STREAM, None).is_ok_and(|socket| {
-            sockopt::set_socket_reuseaddr(&socket, true).is_ok()
-                && bind(&socket, &all) == Err(rustix::io::Errno::ADDRINUSE)
-        })
+    let taken = socket(AddressFamily::INET, SocketType::STREAM, None).is_ok_and(|socket| {
+        fcntl_setfd(&socket, FdFlags::CLOEXEC).is_ok()
+            && sockopt::set_socket_reuseaddr(&socket, true).is_ok()
+            && bind(&socket, &all) == Err(Errno::ADDRINUSE)
+    });
+    !taken
 }
 
 /// Many dev servers listen on only one of the two addresses of `localhost`.
@@ -836,10 +848,19 @@ mod tests {
             let pipe = Pipe::new(io::sink());
             let door = Door::open(port, &pipe, &Arc::default()).unwrap();
             assert!(!has_rival(port), "{address}");
-            // Linux lets nobody else have it, on most addresses.
-            let own = TcpListener::bind((address, port));
-            assert_eq!(has_rival(port), own.is_ok(), "{address}");
-            if own.is_ok() {
+            // Linux lets nobody else have it, on most addresses. On a Mac, a
+            // program that another test starts may hold it for a moment.
+            let tries = if cfg!(target_os = "macos") { 100 } else { 1 };
+            let own = (0..tries).find_map(|_| {
+                let own = TcpListener::bind((address, port));
+                if own.is_err() {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                own.ok()
+            });
+            assert!(own.is_some() || cfg!(target_os = "linux"), "{address}");
+            assert_eq!(has_rival(port), own.is_some(), "{address}");
+            if own.is_some() {
                 drop(door);
                 assert!(Door::open(port, &pipe, &Arc::default()).is_none(), "{address}");
             }
