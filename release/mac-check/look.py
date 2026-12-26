@@ -47,7 +47,7 @@ BOXES = [
     ("box", "box-end", "?STAND-IN-WAITS ~1 =box-agent ENTER ?Let.it.in ~1 =box-question n $",
      "rv2 claude"),
     ("box", "held-list", "", "rv2 held"), ("box", "held-read", "ENTER", "rv2 held"),
-    ("box", "held-in", "l", "rv2 held"), ("box", "box-undo", "", "rv2 undo"),
+    ("box", "held-in", "l ~1 =held-ask y", "rv2 held"), ("box", "box-undo", "", "rv2 undo"),
     ("box", "box-undone", "ENTER", "rv2 undo"), ("box", "box-log", "", "rv2 log"),
     ("box", "box-closed", "?STAND-IN-WAITS ~1 HANGUP ~20", "rv2 claude"),
     ("box", "home-away", "", "rv2"), ("box", "home-after-away", "", "rv2"),
