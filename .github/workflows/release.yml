@@ -8,20 +8,20 @@ name: release
 # Before it: a pull request that sets the version in Cargo.toml and says in
 # CHANGELOG.md what is new.
 #
-# A pull request that changes this file or the scripts runs all of it with a
-# key that is thrown away, unsigned on the Mac, and makes no draft.
+# A pull request with the label `try-release` runs all of it when the label is
+# put on, with a key that is thrown away, unsigned on the Mac, and makes no
+# draft. Put it on after changing this file or the scripts. It takes three Macs.
 on:
   workflow_dispatch:
   pull_request:
-    paths:
-      - .github/workflows/release.yml
-      - "release/*"
+    types: [labeled]
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  # With the label, so that another one does not end a trial.
+  group: release-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -29,6 +29,7 @@ env:
 
 jobs:
   ready:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'try-release'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
