@@ -40,6 +40,38 @@ fn an_ordinary_command_runs_in_silence() {
     assert!(!rv.log().contains("abcdef123456"), "{}", rv.log());
 }
 
+/// One line, when a person would miss what goes. Not for what tools make again,
+/// not for what is only changed, and not when nobody knows what goes.
+#[test]
+fn a_delete_that_matters_is_told() {
+    let rv = Installed::with_project();
+    rv.sh("mkdir -p src/old node_modules/x; touch src/old/1.js src/old/2.js notes.txt");
+    rv.sh("touch node_modules/x/1.js app.log; echo src > which");
+    let says = |command: &str| {
+        let answer = rv.rv(&["hook", "claude"], &Installed::call(&rv.project(), command));
+        assert!(answer.status.success(), "{answer:?}");
+        String::from_utf8(answer.stdout).unwrap().trim().to_owned()
+    };
+    let told = |files: &str| format!(r#"{{"systemMessage":"rv kept {files} · rv2 undo"}}"#);
+    assert_eq!(says("rm -r src/old"), told("2 files"));
+    assert_eq!(says("rm notes.txt"), told("1 file"));
+    assert_eq!(says("rm -r node_modules src/old"), told("3 files"));
+    for quiet in [
+        "rm -r node_modules",
+        "rm -rf dist",
+        "rm -r dist/1.js app.log",
+        "echo x > notes.txt",
+        "rm not-there.txt",
+        "rm -r \"$(cat which)\"",
+        "git status",
+    ] {
+        assert_eq!(says(quiet), "", "{quiet}");
+    }
+    // What a box brings home comes back as a whole.
+    std::fs::write(rv.home.path().join(".rv2/in-a-box"), "").unwrap();
+    assert_eq!(says("rm notes.txt"), "");
+}
+
 #[test]
 fn a_request_rv_cannot_read_is_stopped() {
     let rv = Installed::new();

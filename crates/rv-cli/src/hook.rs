@@ -19,7 +19,7 @@ use jiff::Timestamp;
 use rv_core::{CallKind, Config, Deed, Host, Judgement, Paths, Stop, ToolCall, Verdict};
 use rv_guard::{Around, DEADLINE, judge_in_time, places};
 use rv_hooks::wiring::{commands_in_settings, is_proof};
-use rv_hooks::{Reply, Request, codec};
+use rv_hooks::{Reply, Request, card, codec};
 use rv_log::{Entry, Event, Log, NotKept, new_id};
 use rv_undo::{Budget, Folders, Keeper, Loss, Losses, losses, losses_in_scripts};
 
@@ -66,8 +66,9 @@ pub(crate) fn answer(host: Option<&OsStr>) -> ExitCode {
         Request::NotForUs => codec.run(),
         Request::Unreadable => codec.stop(&unreadable(), None),
         Request::Call(call) => match judged(&call) {
-            Some(stop) => codec.stop(&stop, None),
-            None => codec.run(),
+            Err(stop) => codec.stop(&stop, None),
+            Ok(0) => codec.run(),
+            Ok(kept) => codec.run_and_tell(&card::kept(kept)),
         },
         Request::Settings(call) => match changed(call) {
             Some((stop, file)) => codec.keep_out(&stop, &file),
@@ -127,18 +128,18 @@ fn changed(mut call: ToolCall) -> Option<(Box<Stop>, PathBuf)> {
     }
     let commands = commands_in_settings(&text);
     call.kind = CallKind::Settings { path: path.clone(), text, commands };
-    judged(&call).map(|stop| (stop, path))
+    judged(&call).err().map(|stop| (stop, path))
 }
 
 fn no_text() -> Box<Stop> {
     Box::new(Stop { reason: "can't be read by rv".to_owned(), instead: None, ..unreadable() })
 }
 
-/// The stop for a call, or `None` when it runs. What there is to log and to
-/// keep is in place by then.
-fn judged(call: &ToolCall) -> Option<Box<Stop>> {
+/// The stop for a call, or how many files rv kept that are worth a word when
+/// it runs. What there is to log and to keep is in place by then.
+fn judged(call: &ToolCall) -> Result<u64, Box<Stop>> {
     if matches!(call.kind, CallKind::Other(_)) {
-        return None;
+        return Ok(0);
     }
     // Without its folder rv still guards: every pack that is always on, for a
     // home folder taken from the binary's own place.
@@ -147,18 +148,26 @@ fn judged(call: &ToolCall) -> Option<Box<Stop>> {
     let start = Instant::now();
     let judgement = judge_in_time(call, &around, DEADLINE);
     let micros = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let mut kept = 0;
     if let Some(paths) = paths.as_ref().filter(|_| !is_proof(call)) {
         // A fault in keeping a copy or writing the log must not lose the
         // answer: without one, the agent runs the command.
-        let _ = catch_unwind(AssertUnwindSafe(|| record(call, &judgement, micros, paths)));
-    }
-    match (judgement.verdict, &call.kind, paths) {
-        (Verdict::Stop(stop), ..) => Some(stop),
-        (Verdict::Run, CallKind::Shell(command), Some(paths)) if call.host == Host::Claude => {
-            boxed::make_scratch(command, &paths);
-            None
+        let recorded = catch_unwind(AssertUnwindSafe(|| record(call, &judgement, micros, paths)));
+        // What a box brings home comes back as a whole.
+        if !boxed::is_inside(paths) {
+            kept = recorded.unwrap_or(0);
         }
-        (Verdict::Run, ..) => None,
+    }
+    match judgement.verdict {
+        Verdict::Stop(stop) => Err(stop),
+        Verdict::Run => {
+            if let (Host::Claude, CallKind::Shell(command), Some(paths)) =
+                (call.host, &call.kind, paths)
+            {
+                boxed::make_scratch(command, &paths);
+            }
+            Ok(kept)
+        }
     }
 }
 
@@ -178,7 +187,8 @@ pub(crate) fn project(from: &Path) -> Option<PathBuf> {
     from.ancestors().find(|folder| folder.join(".git").exists()).map(Path::to_owned)
 }
 
-fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) {
+/// Gives back how many files it kept that are worth a word.
+fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) -> u64 {
     let now = Timestamp::now();
     let id = new_id(now);
     let (kind, what) = match &call.kind {
@@ -194,14 +204,14 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) {
         CallKind::Settings { path, .. } if judgement.stops() => {
             ("write", shown(&path.display().to_string()))
         }
-        CallKind::Settings { .. } | CallKind::Other(_) => return,
+        CallKind::Settings { .. } | CallKind::Other(_) => return 0,
     };
-    let ((kept, not_kept), stop) = match &judgement.verdict {
+    let (Kept { copy, why_not, to_tell }, stop) = match &judgement.verdict {
         Verdict::Run => {
             let named = if kind == "shell" { what.clone() } else { format!("{kind} {what}") };
             (keep(call, &id, &named, paths), None)
         }
-        Verdict::Stop(stop) => ((None, None), Some(stop.clone())),
+        Verdict::Stop(stop) => (Kept::default(), Some(stop.clone())),
     };
     let entry = Entry {
         id,
@@ -215,14 +225,15 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) {
             stopped: judgement.stops(),
             stop,
             unread: judgement.unread.clone(),
-            kept,
-            not_kept,
+            kept: copy,
+            not_kept: why_not,
             micros,
         },
     };
     // A full disk must not stop work, and there is nobody here to tell.
     // `rv doctor` checks that the log can be written.
     let _ = Log::at(paths.log()).add(&entry);
+    to_tell
 }
 
 /// The text without credentials, and without the end when it is long. The cut
@@ -238,15 +249,21 @@ fn shown(text: &str) -> String {
     format!("{} … and {more} KB more", rv_core::redact::command(start))
 }
 
+/// What became of the copy for a call.
+#[derive(Default)]
+struct Kept {
+    /// Its id.
+    copy: Option<String>,
+    /// Why there is none when the call deletes something, so that nobody
+    /// counts on `rv undo` for it.
+    why_not: Option<NotKept>,
+    /// How many files to tell the person about: the call deletes them, and no
+    /// tool makes them again.
+    to_tell: u64,
+}
+
 /// Keeps a copy of what the call takes away. Its id is the log line's.
-/// Without one, why there is none when it deletes something, so that nobody
-/// counts on `rv undo` for it.
-fn keep(
-    call: &ToolCall,
-    id: &str,
-    shown: &str,
-    paths: &Paths,
-) -> (Option<String>, Option<NotKept>) {
+fn keep(call: &ToolCall, id: &str, shown: &str, paths: &Paths) -> Kept {
     let mut keeper = Keeper::at(paths.undo()).with_home(paths.home());
     if let Some(start) = &call.cwd {
         keeper = keeper.started_in(start);
@@ -267,7 +284,7 @@ fn keep(
             Losses::from(iter::once(gone).chain(written).collect::<Vec<_>>())
         }
         // Without a folder no relative name can be told.
-        _ => return (None, None),
+        _ => return Kept::default(),
     };
     match keeper.keep(id, call.host, shown, &losses, Budget::default()) {
         // Without the project in it, the copy itself says what else had no name.
@@ -277,10 +294,18 @@ fn keep(
                 beside(SWEEP, paths);
             }
             let is_unsure = losses.has_unnamed() && copy.is_in_case();
-            (Some(copy.id), is_unsure.then_some(NotKept::Elsewhere))
+            // One in case says nothing about what the command deletes.
+            let tells = !copy.is_in_case() && losses.named.iter().any(Loss::deletes);
+            Kept {
+                to_tell: if tells { copy.worth_telling() } else { 0 },
+                copy: Some(copy.id),
+                why_not: is_unsure.then_some(NotKept::Elsewhere),
+            }
         }
-        Ok(None) => (None, losses.has_unnamed().then_some(NotKept::Unnamed)),
-        Err(_) => (None, Some(NotKept::Failed)),
+        Ok(None) => {
+            Kept { why_not: losses.has_unnamed().then_some(NotKept::Unnamed), ..Kept::default() }
+        }
+        Err(_) => Kept { why_not: Some(NotKept::Failed), ..Kept::default() },
     }
 }
 

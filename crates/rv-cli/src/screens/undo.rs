@@ -484,12 +484,8 @@ pub(super) fn how_much(copy: &Copy) -> String {
 /// How many files and links are in a copy.
 fn files(copy: &Copy) -> usize {
     let own = copy.files.iter().filter(|f| f.of_git.is_none() && f.kind != Kind::Nothing);
-    let files: u64 = own.map(files_in).sum();
+    let files: u64 = own.map(KeptFile::in_it).sum();
     usize::try_from(files).unwrap_or(usize::MAX)
-}
-
-fn files_in(file: &KeptFile) -> u64 {
-    file.entries.saturating_sub(file.folders + file.new)
 }
 
 pub(super) const fn mark(copy: &Copy) -> Mark {
@@ -564,7 +560,7 @@ fn parts(copy: &Copy, home: &Path) -> Vec<Part> {
             return Part { name, files: None };
         }
         let held = there.iter().filter(|other| other.was_at == file.was_at || is_in(other, file));
-        let files: u64 = held.map(|file| files_in(file)).sum();
+        let files: u64 = held.map(|file| file.in_it()).sum();
         let files = usize::try_from(files).unwrap_or(usize::MAX);
         Part { name, files: Some(count(files, "file", "files")) }
     });

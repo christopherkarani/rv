@@ -9,10 +9,12 @@ const BROKEN =
 
 // Why the call must stop, or undefined when it may run. It runs only when rv
 // ended well and said nothing. Whatever else happens is a reason to stop.
-function ask(agent, call) {
+// `tell` gets the line that rv has for the person, if it has one.
+function ask(agent, call, tell) {
   return new Promise((answer) => {
     let child;
     let said = "";
+    let aside = "";
     const timer = setTimeout(() => {
       answer("rv didn't answer in time, so nothing ran.");
       child?.kill("SIGKILL");
@@ -22,15 +24,27 @@ function ask(agent, call) {
       answer(why);
     };
     try {
-      child = spawn(RV, ["hook", agent], { cwd: "/", stdio: ["pipe", "pipe", "ignore"] });
+      child = spawn(RV, ["hook", agent], { cwd: "/", stdio: ["pipe", "pipe", "pipe"] });
       child.on("error", () => done(BROKEN));
       child.stdin.on("error", () => {});
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (text) => {
         said += text;
       });
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (text) => {
+        aside += text;
+      });
       child.on("close", (code) => {
-        if (code === 0 && said.trim() === "") return done(undefined);
+        if (code === 0 && said.trim() === "") {
+          done(undefined);
+          const line = aside.trim();
+          if (!tell || !line.startsWith("rv kept ") || line.includes("\n")) return;
+          try {
+            tell(line);
+          } catch {}
+          return;
+        }
         try {
           done(JSON.parse(said).reason || BROKEN);
         } catch {

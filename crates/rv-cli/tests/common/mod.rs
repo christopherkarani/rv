@@ -53,6 +53,9 @@ impl Installed {
             // Neither of these may move rv's folder.
             .env("HOME", "/tmp/elsewhere")
             .env("RV_HOME", "/tmp/elsewhere")
+            // An agent may be the one who runs these tests.
+            .env_remove("CLAUDECODE")
+            .env_remove("CLAUDE_CODE_ENTRYPOINT")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -94,7 +97,7 @@ impl Installed {
     pub fn agent_runs(&self, command: &str) -> bool {
         let answer = self.rv(&["hook", "claude"], &Self::call(&self.project(), command));
         assert_eq!(answer.status.code(), Some(0), "{answer:?}");
-        let runs = answer.stdout.is_empty();
+        let runs = !String::from_utf8_lossy(&answer.stdout).contains("\"deny\"");
         if runs {
             self.sh(command);
         }

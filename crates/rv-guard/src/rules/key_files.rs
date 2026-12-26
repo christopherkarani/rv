@@ -96,7 +96,9 @@ fn judge(
         (How::Reads | How::Unknown, _) => format!("opens {file}, which holds keys"),
         (How::Removes, _) => format!("takes away {file}, which holds keys"),
         (How::Writes, Kind::Home) => format!("changes {file}, which holds keys"),
-        (How::Writes, _) if place().is_some_and(|place| place.exists()) => format!("replaces {file}, which holds keys"),
+        (How::Writes, _) if place().is_some_and(|place| place.exists()) => {
+            format!("replaces {file}, which holds keys")
+        }
         (How::Adds, Kind::Home) => format!("changes {file}, which holds keys"),
         _ => return None,
     };

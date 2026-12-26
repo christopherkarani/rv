@@ -114,6 +114,29 @@ pub(crate) fn is_rebuilt(path: &Path) -> bool {
     }
 }
 
+/// Whether tools make this again: installed packages, caches, and what a build
+/// writes. What a person made may be called the same, so this decides only
+/// what rv says, never what it keeps.
+#[must_use]
+pub fn is_made_again(path: &Path) -> bool {
+    const BUILT: [&str; 10] = [
+        "dist",
+        "build",
+        "out",
+        "target",
+        "coverage",
+        "tmp",
+        "temp",
+        ".cache",
+        ".output",
+        ".svelte-kit",
+    ];
+    const ENDS: [&str; 6] = ["log", "tmp", "pyc", "o", "tsbuildinfo", "swp"];
+    let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
+    let end = path.extension().and_then(OsStr::to_str).unwrap_or_default();
+    ENDS.contains(&end) || name == ".DS_Store" || BUILT.contains(&name) || is_rebuilt(path)
+}
+
 /// Whether a name fits a pattern of `*`, `?` and `[…]`.
 fn fits(pattern: &[u8], name: &[u8]) -> bool {
     let (mut p, mut n) = (0, 0);

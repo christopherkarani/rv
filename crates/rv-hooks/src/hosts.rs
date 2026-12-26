@@ -47,6 +47,10 @@ impl Codec for Agent {
         reply::run(self.0)
     }
 
+    fn run_and_tell(&self, line: &str) -> Reply {
+        reply::run_and_tell(self.0, line)
+    }
+
     fn stop(&self, stop: &Stop, person: Option<&str>) -> Reply {
         reply::stop(self.0, stop, person)
     }

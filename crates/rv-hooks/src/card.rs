@@ -58,6 +58,13 @@ pub fn for_person(stop: &Stop) -> String {
     lines.join("\n")
 }
 
+/// The one quiet line when a command deletes files that rv kept.
+#[must_use]
+pub fn kept(files: u64) -> String {
+    let files = if files == 1 { "1 file".to_owned() } else { format!("{files} files") };
+    format!("rv kept {files} · {COMMAND_NAME} undo")
+}
+
 /// What both read when the agent may not take up changed settings.
 #[must_use]
 pub fn kept_out(stop: &Stop, file: &Path) -> String {

@@ -178,10 +178,8 @@ fn a_command_for_nobody_with_a_way_out() {
 /// A person opens a file, and does not run it.
 #[test]
 fn a_file_is_opened_or_changed_and_not_run() {
-    let file = |deed, reason: &str| Stop {
-        deed,
-        ..stop(Some("secrets/id-rsa"), reason, "~/.ssh/id_rsa")
-    };
+    let file =
+        |deed, reason: &str| Stop { deed, ..stop(Some("secrets/id-rsa"), reason, "~/.ssh/id_rsa") };
     let open = file(Deed::Open, "opens id_rsa, which holds keys");
     assert_eq!(
         rv_hooks::card::for_person(&open),
@@ -219,4 +217,26 @@ fn a_file_with_keys_gives_their_names() {
     stop.names = (0..9).map(|nth| format!("KEY_{nth}")).collect();
     let card = rv_hooks::card::for_person(&stop);
     assert!(card.contains("It sets KEY_0, KEY_1, KEY_2, KEY_3, KEY_4 and 4 more."), "{card}");
+}
+
+/// Where an agent has a place for a line, the person reads what rv kept. The
+/// call runs either way.
+#[test]
+fn what_rv_kept_is_told_quietly() {
+    let line = rv_hooks::card::kept(12);
+    assert_eq!(line, "rv kept 12 files · rv2 undo");
+    assert_eq!(rv_hooks::card::kept(1), "rv kept 1 file · rv2 undo");
+    for host in Host::ALL {
+        let (told, run) = (codec(host).run_and_tell(&line), codec(host).run());
+        assert_eq!(told.exit, 0, "{host}");
+        match host {
+            Host::Claude | Host::Codex => {
+                assert_eq!(told.stdout, r#"{"systemMessage":"rv kept 12 files · rv2 undo"}"#);
+            }
+            Host::Opencode | Host::Pi => {
+                assert_eq!((&told.stdout, &told.stderr), (&run.stdout, &line), "{host}");
+            }
+            _ => assert_eq!((told.stdout, told.stderr), (run.stdout, run.stderr), "{host}"),
+        }
+    }
 }
