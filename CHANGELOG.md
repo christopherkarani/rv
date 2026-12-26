@@ -97,6 +97,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - `rv doctor history` finds every `rvd` hang of the last week and when each one ended. It read only the end of the log, and two hangs could read as one.
 - `rv doctor` shows why the background run that guards new agents could not act.
 - `rv doctor` gives a repair that fits when the judge's cache is exposed: it no longer changes folders that are fine, nor follows a link to someone else's.
+- On Linux, a command or a file path with `//` before a last name of one non-ASCII character (`ls //é`) no longer stops `rvd`. Every command after it was stopped until `rvd` was back.
 - `rv doctor` finds Homebrew's own line (`eval "$(/opt/homebrew/bin/brew shellenv)"`) when another `rv` comes first on your PATH.
 - `rv doctor` says "Removed the stale socket" only when it did.
 - The commit check no longer offers to rewrite a leaked key where the new line would not run: inside another string, a template, an object key or a JSX attribute. In Python it counts only an `import os` at the top level.

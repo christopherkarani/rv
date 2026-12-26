@@ -137,4 +137,20 @@ struct CommandLineRedactionTests {
     func ordinaryCommandsAreUnchanged(_ command: String) {
         #expect(CommandLineRedaction.redact(command) == command)
     }
+
+    /// Foundation's `lastPathComponent` traps on Linux for a path that
+    /// ends in `//` and one non-ASCII character; `ls //é` stopped rvd.
+    @Test(arguments: ["ls //é", "cat a//日", "ls '//é'", "echo hi //😀 && ls"])
+    func aDoubleSlashBeforeOneCharacterIsRead(_ command: String) {
+        #expect(CommandLineRedaction.redact(command) == command)
+    }
+
+    @Test func aProgramNamedAfterADoubleSlashStillHidesItsPassword() {
+        #expect(CommandLineRedaction.redact("/usr//bin//mysql -phunter2 //é") == "/usr//bin//mysql -p[redacted] //é")
+    }
+
+    /// The file door reads a path's last name too (a write of `//é`).
+    @Test func aFilePathWithADoubleSlashIsRead() {
+        #expect(GatedEvaluate.writesRVHook("/repo//é", home: nil, cwd: nil) == false)
+    }
 }
