@@ -10,8 +10,9 @@ import RVDomain
 /// spelling hits. `spellingResolution(of:)` gives the same command with each
 /// such static word replaced by its bash reading, re-quoted as the writer
 /// quoted it, each `\` + newline between words replaced by a space, quotes
-/// and separators other readers lose written plainly (`PlainQuotes`), and
-/// each plain `eval` replaced by the code it runs (`{ payload` newline `}`).
+/// and separators other readers lose written plainly (`PlainQuotes`), comments
+/// taken out (`commentEdits`), and each plain `eval` replaced by the code it
+/// runs (`{ payload` newline `}`).
 /// Every other byte stays as written, so the door sees the same text apart
 /// from the resolved spellings. The door judges this text too, and a
 /// verdict other than allow replaces the written allow (`resolvingSpellings`).
@@ -49,15 +50,13 @@ extension ShellPipeline {
         // Quotes only hide something inside an expansion, and a separator
         // only in a view that says so.
         let hidesSeparator = viewHidesSeparator(command, utf8)
-        guard utf8.contains(where: {
-            $0 == UInt8(ascii: "\\") || $0 == UInt8(ascii: "$") || $0 == UInt8(ascii: "{") || $0 == UInt8(ascii: "`")
-        })
-            || hidesSeparator || command.contains("eval")
+        guard utf8.contains(where: { "\\${`#".utf8.contains($0) }) || hidesSeparator || command.contains("eval")
         else { return .none }
         let (result, quotes) = ShellSyntax.parseWithQuotes(command)
         // A command that already holds the mark can't use it.
         let marksTildes = command.contains(tildeMark) == false
-        var edits = plainQuoteEdits(utf8, quotes)
+        guard let commentEdits = commentEdits(utf8, result.script) else { return .unreadable }
+        var edits = plainQuoteEdits(utf8, quotes) + commentEdits
         if hidesSeparator { edits += separatorEdits(utf8, result.script) }
         func slice(_ range: Range<Int>) -> String? {
             guard range.lowerBound >= 0, range.upperBound <= utf8.count else { return nil }
@@ -98,19 +97,7 @@ extension ShellPipeline {
             }
         }
         guard edits.isEmpty == false else { return .none }
-        var out: [UInt8] = []
-        var cursor = 0
-        // Ties go to the wider edit, so an eval's payload replaces its words.
-        let ordered = edits.sorted {
-            ($0.range.lowerBound, -$0.range.count) < ($1.range.lowerBound, -$1.range.count)
-        }
-        for edit in ordered where edit.range.lowerBound >= cursor {
-            out += utf8[cursor..<edit.range.lowerBound]
-            out += Array(edit.text.utf8)
-            cursor = edit.range.upperBound
-        }
-        out += utf8[cursor...]
-        let text = String(decoding: out, as: UTF8.self)
+        let text = splicing(edits, into: utf8)
         guard text != command else { return .none }
         guard depth < maxSpellings else { return .unreadable }
         // An eval payload is code of its own: resolve what it spells too
@@ -120,6 +107,68 @@ extension ShellPipeline {
         case .text(let deeper): return .text(deeper)
         case .unreadable: return .unreadable
         }
+    }
+
+    /// `utf8` with each edit made. Ties go to the wider edit, so an eval's
+    /// payload replaces its words.
+    private static func splicing(_ edits: [(range: Range<Int>, text: String)], into utf8: [UInt8]) -> String {
+        var out: [UInt8] = []
+        var cursor = 0
+        let ordered = edits.sorted {
+            ($0.range.lowerBound, -$0.range.count) < ($1.range.lowerBound, -$1.range.count)
+        }
+        for edit in ordered where edit.range.lowerBound >= cursor {
+            out += utf8[cursor..<edit.range.lowerBound]
+            out += Array(edit.text.utf8)
+            cursor = edit.range.upperBound
+        }
+        out += utf8[cursor...]
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    /// `command` without its comments, when one of them may hide a line
+    /// (`commentEdits`).
+    package static func withoutMisleadingComments(_ command: String) -> SpellingResolution {
+        guard command.contains("#") else { return .none }
+        let utf8 = Array(command.utf8)
+        guard let edits = commentEdits(utf8, ShellSyntax.parse(command).script) else { return .unreadable }
+        return edits.isEmpty ? .none : .text(splicing(edits, into: utf8))
+    }
+
+    /// Every `#` comment taken out, when one with a line after it holds a byte
+    /// readers that know no comments act on: they pair the quote of `echo hi #
+    /// don't` with a later one, and what stands between reads as text for
+    /// `echo`. A heredoc's body is read as a script too, for it may be written,
+    /// then run. Nil when bodies nest deeper than `maxEvalDepth`.
+    static func commentEdits(_ utf8: [UInt8], _ script: ShellSyntax.Script) -> [(range: Range<Int>, text: String)]? {
+        guard let comments = commentPlaces(utf8, script, depth: 0) else { return nil }
+        return comments.contains { $0.upperBound < utf8.count && misleads(utf8[$0]) } ? comments.map { ($0, "") } : []
+    }
+
+    private static func misleads(_ comment: ArraySlice<UInt8>) -> Bool {
+        comment.contains { "'\"\\`$(){}<".utf8.contains($0) }
+    }
+
+    private static func commentPlaces(_ utf8: [UInt8], _ script: ShellSyntax.Script, depth: Int) -> [Range<Int>]? {
+        let scripts = script.everyScript
+        // The parser gives a comment inside `` `… \$x …` `` the whole
+        // substitution as its place, commands and all. A `#!` on the first
+        // line names the program that reads the rest.
+        var places = scripts.flatMap(\.comments).map(\.utf8).filter { place in
+            let comment = utf8[place]
+            let isFirst = utf8[..<place.lowerBound].allSatisfy { $0 == UInt8(ascii: "\t") }
+            if isFirst, comment.starts(with: "#!".utf8), misleads(comment) == false { return false }
+            return comment.first == UInt8(ascii: "#") && comment.contains(UInt8(ascii: "\n")) == false
+        }
+        let redirects = scripts.flatMap(\.topLevelCommands).flatMap(\.redirects)
+        for body in redirects.compactMap({ $0.heredoc?.bodySpan?.utf8 }) where utf8[body].contains(UInt8(ascii: "#")) {
+            guard depth < maxEvalDepth else { return nil }
+            let text = Array(utf8[body])
+            let script = ShellSyntax.parse(String(decoding: text, as: UTF8.self)).script
+            guard let inner = commentPlaces(text, script, depth: depth + 1) else { return nil }
+            places += inner.map { $0.lowerBound + body.lowerBound..<$0.upperBound + body.lowerBound }
+        }
+        return places
     }
 
     /// The code a plain `eval` runs: its static words after `eval` (also

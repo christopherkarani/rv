@@ -682,3 +682,11 @@
 "gpg --list-keys"
 "ssh-add -l"
 "tmux ls"
+
+# scripts with a quote in a comment
+"# don't push yet\ngit status\nfor f in \"${files[@]}\"; do echo \"$f\"; done"
+"echo 'Building' # it's slow\nD=\"$(date +%F)\"; echo \"$D\"\nswift build"
+"# check what's there\nif [[ -f Makefile ]]; then ls -la; fi\nmake -n"
+"cat > notes.md <<'EOF'\nIt's a note\n- don't \"skip\"\nEOF\n# now commit, don't push\ngit add notes.md && git commit -m 'Add notes'"
+"# it's long\n${PAGER:-less} README.md\nls"
+"# shouldn't take long\n$EDITOR notes.md\n[[ -d build ]] && ls build"

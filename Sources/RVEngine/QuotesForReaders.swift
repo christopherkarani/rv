@@ -23,7 +23,9 @@ import RVDomain
 /// scan cannot place), or when a quote never closes. For comments it also
 /// leaves it when a backslash outside one escapes a line break (`\⏎` joins
 /// lines, so a `#` after it can start a comment the scan does not see) or
-/// a quote. Text with a `#` never reaches the `\"` pass.
+/// a quote; the engine's second reading then takes the comments out, where the
+/// parser puts them (`ShellPipeline.commentEdits`). Text with a `#` never
+/// reaches the `\"` pass.
 ///
 /// One exception for the `\"` pass: the whole lines before the first line
 /// holding `<<` are respelled on their own (`grep -E "a\"|b" f⏎python3 -

@@ -888,6 +888,18 @@ struct ObserveFloorBypassTests {
         #expect(result.decision == .allow, "\(command)")
     }
 
+    /// A comment hides nothing behind a stop observe lets run either.
+    @Test("observe host: a line below a comment is read as if the comment were gone", arguments: [
+        "git reset --hard # don't\nrv observe on", "git reset --hard\nls # don't\nsudo rm -rf /",
+        "echo hi > $(date) # don't\nrv host mode claude observe",
+        "cat > s.sh <<'E'\ngit reset --hard\nls # don't\nrm -rf ~\nE\nbash s.sh",
+    ])
+    func observeReadsBelowComments(command: String) async throws {
+        let home = try observeHome()
+        defer { remove(home) }
+        #expect(await observeApply(command, home: home).decision != .allow, "\(command)")
+    }
+
     /// The floor is observe-only: an enforced host gets exactly the verdict
     /// it had, which never allows these rows and never carries the observe
     /// label.

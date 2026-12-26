@@ -771,8 +771,15 @@ extension ShellSyntax.Parser {
         let start = index
         index += 2
         var words: [ShellSyntax.Word] = []
+        var wordsUntil = start
         while exhausted == false {
             skipBlanks()
+            // A comment, and the test goes on below it. With `]]` behind the
+            // `#` it stays words: bash skips them, another shell may not.
+            if index >= wordsUntil, index < end, bytes[index] == Self.hash {
+                let lineEnd = bytes[index..<end].firstIndex(of: Self.newline) ?? end
+                if text(index, lineEnd).contains("]]") { wordsUntil = lineEnd } else { skipBlanksAndComment() }
+            }
             guard index < end else {
                 recordSyntax(at: start)
                 break

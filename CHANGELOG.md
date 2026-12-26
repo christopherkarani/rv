@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- An apostrophe or an open bracket in a comment no longer hides the lines after it. In a script with `echo hi # don't`, then a line such as `for f in "${files[@]}"; …`, `[[ … ]]` or `((i++))`, rv took what followed for text and let it run, also `mkfs` and `rm -rf ~`. The same held for a script an agent writes to a file and then runs.
 - What a program in a box prints can no longer make rv give your shell back as if you had pressed Ctrl-] d. The agent went on, but its terminal was gone until you started it again.
 - On Linux, when your login password is not taken, `rv mcp add` and `rv mcp approve` say why in one line. They ended it in `not confirmed: ExitCode(rawValue: 77)`.
 - `rv term`: reopening an agent (`e`) and landing a run's files (`h`) give the command they start the whole terminal. The system could stop it at its first question, and the screen stayed empty.
