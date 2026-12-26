@@ -424,6 +424,18 @@ pub(crate) fn line(mark: Mark, label: &str, text: &str, right: &str) -> String {
     beside(&format!("{mark} {}{}", bold(&labelled(label)), grey(text)), &grey(right))
 }
 
+/// The same for a sentence that must be read to its end. It goes on below
+/// itself when it is long.
+pub(crate) fn lines(mark: Mark, label: &str, text: &str) -> Vec<String> {
+    let under = " ".repeat(2 + console::measure_text_width(&labelled(label)));
+    let parts = super::wrapped_beside(text, under.len());
+    let lines = parts.iter().enumerate().map(|(at, part)| match at {
+        0 => line(mark, label, part, ""),
+        _ => format!("{under}{}", grey(part)),
+    });
+    lines.collect()
+}
+
 /// The spinner after so much time.
 pub(super) fn frame(since: Duration) -> char {
     let at = since.as_millis() / BETWEEN_FRAMES.as_millis();

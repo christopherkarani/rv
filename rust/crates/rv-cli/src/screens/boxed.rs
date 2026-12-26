@@ -263,7 +263,7 @@ fn not_started(why: &NotStarted, host: Host) -> Vec<String> {
             ]
         }
         NotStarted::Failed { label, why, then } => {
-            let mut lines = vec![line(Mark::Stopped, label, &plain(why), "")];
+            let mut lines = look::lines(Mark::Stopped, label, &plain(why));
             let mut next = look::way("See what is wrong", "rv doctor");
             if let Some((what, say)) = then {
                 lines.push(format!("  {}", grey(what)));

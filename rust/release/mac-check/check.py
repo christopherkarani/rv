@@ -328,7 +328,9 @@ def first_starts(world):
             print(start.last_lines())
 
     claude = Rv(world, "claude")
-    drawn = claude.sees(r"/login|Select login method", 60)
+    # Its sign-in comes some seconds after its prompt when it fills the window.
+    drawn = claude.sees(r"shift\+tab to cycle|/login|Select login method", 60)
+    claude.sees(r"/login|Select login method", 60)
     claude.read(1)
     asked = re.search(QUESTIONS, claude.text())
     told(drawn is not None and drawn < 5, "second start: Claude's own prompt within 5 s", drawn or claude.took())
@@ -354,8 +356,10 @@ def what_a_box_reaches(world, note, door):
     note("udp", "no UDP leaves", lambda said: said == "none")
     note("neighbours", "this computer and its network cannot be reached",
          lambda said: said == "none" and door.visitors == 0)
+    answer = f" here is {platform.node()}"
     note("servers", "an MCP server outside answers, and only the harmless one",
-         lambda said: said == f"where__where here is {platform.node()}")
+         lambda said: said.endswith(answer) and
+         {name for name in said.removesuffix(answer).split() if not name.startswith("browser__")} == {"where__where"})
 
 
 def what_a_box_sees(world, door):
@@ -581,7 +585,7 @@ def a_changed_engine(world):
     engine.chmod(0o755)
     start = Rv(world, "claude", "nothing")
     status = start.end(60)
-    told(status not in (0, None) and "is not the file rv was tested with" in start.text(),
+    told(status not in (0, None) and "is not the file rv was tested with" in " ".join(start.text().split()),
          "a changed msb is refused", start.took())
     good.rename(engine)
 

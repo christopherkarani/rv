@@ -380,24 +380,18 @@ fn killed_at_each_step() {
     }
 }
 
-/// An agent leaves the terminal in any state, or is killed. Afterwards it is
-/// as it was, and the steps are one line each.
-#[test]
-fn the_terminal_is_as_it_was() {
+/// What `rv claude` shows in a terminal this wide, and its status. Afterwards
+/// the terminal is as it was.
+fn in_a_terminal(world: &World, columns: u16) -> (String, Option<i32>) {
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     use rustix::termios::{LocalModes, Winsize, tcgetattr, tcsetwinsize};
 
-    let world = World::new();
-    world.agent(
-        "stty raw -echo -isig; printf '\\033[?1049h\\033[?1000h\\033[?2004h\\033[31mdrawn'; \
-         echo x > x.txt; kill -9 $$",
-    );
     let ours = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
     grantpt(&ours).unwrap();
     unlockpt(&ours).unwrap();
     let path = ptsname(&ours, Vec::new()).unwrap().into_string().unwrap();
     let theirs = std::fs::File::options().read(true).write(true).open(path).unwrap();
-    let size = Winsize { ws_row: 30, ws_col: 90, ws_xpixel: 0, ws_ypixel: 0 };
+    let size = Winsize { ws_row: 30, ws_col: columns, ws_xpixel: 0, ws_ypixel: 0 };
     tcsetwinsize(&theirs, size).unwrap();
     let modes = |at: &std::fs::File| {
         let mut modes = tcgetattr(at).unwrap();
@@ -418,10 +412,22 @@ fn the_terminal_is_as_it_was() {
     let status = rv.stdin(side()).stdout(side()).stderr(side()).env_remove("NO_COLOR");
     let status = status.env("TERM", "xterm-256color").status().unwrap();
     drop(rv);
-    assert_eq!(status.code(), Some(137));
     assert_eq!(modes(&theirs), before);
     drop(theirs);
-    let said = reader.join().unwrap();
+    (reader.join().unwrap(), status.code())
+}
+
+/// An agent leaves the terminal in any state, or is killed. Afterwards it is
+/// as it was, and the steps are one line each.
+#[test]
+fn the_terminal_is_as_it_was() {
+    let world = World::new();
+    world.agent(
+        "stty raw -echo -isig; printf '\\033[?1049h\\033[?1000h\\033[?2004h\\033[31mdrawn'; \
+         echo x > x.txt; kill -9 $$",
+    );
+    let (said, status) = in_a_terminal(&world, 90);
+    assert_eq!(status, Some(137));
     let after = said.split("drawn").nth(1).unwrap();
     for off in ["\u{1b}[?1000l", "\u{1b}[?2004l", "\u{1b}[?1047l", "\u{1b}[?25h", "\u{1b}[0m"] {
         assert!(after.contains(off), "{off:?}: {after:?}");
@@ -430,4 +436,15 @@ fn the_terminal_is_as_it_was() {
     // Every finished row is taken away for the one that stays.
     assert!(before.contains("Folder") && before.contains("Ready"), "{before:?}");
     assert!(after.contains("1 file") && after.contains("x.txt"), "{after:?}");
+}
+
+#[test]
+fn why_nothing_started_is_said_to_the_end() {
+    let world = World::new();
+    std::fs::remove_file(world.home.path().join(".rv2/lib/rv-linux")).unwrap();
+    let (said, status) = in_a_terminal(&world, 50);
+    assert_eq!(status, Some(1));
+    let said = console::strip_ansi_codes(&said).replace('\r', "");
+    let why = "missing.\n            Install rv again; it comes with it.\n";
+    assert!(said.contains(why), "{said}");
 }
