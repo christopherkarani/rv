@@ -498,6 +498,24 @@ fn undo_tells_of_a_change_that_goes_with_it() {
     assert_eq!(rv.read("a.txt"), "mine\n");
 }
 
+/// What a box stopped is written down when the box ends, after what ran later.
+#[test]
+fn the_log_goes_by_the_time_of_each_command() {
+    let rv = Installed::with_project();
+    let here = rv.project();
+    assert!(!rv.agent_runs("git push --force origin main"));
+    assert!(rv.agent_runs("rm a.txt"));
+    assert!(!rv.agent_runs("git reset --hard"));
+    let screens = || ["log", "log --stopped", ""].map(|line| rv.screen(&here, line).0);
+    let before = screens();
+    let folder = rv.home.path().join(".rv2/log");
+    let file = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let (first, rest) = text.split_once('\n').unwrap();
+    std::fs::write(&file, format!("{rest}{first}\n")).unwrap();
+    assert_eq!(screens(), before);
+}
+
 #[test]
 fn the_log_names_the_project_when_there_is_more_than_one() {
     let rv = Installed::with_project();
