@@ -245,9 +245,11 @@ fn what_somebody_changed_since_is_said_before_a_yes() {
 
 #[test]
 fn what_is_written_while_one_reads_is_said_first_too() {
-    let home = tempfile::tempdir().unwrap();
-    let paths = Paths::at(home.path().join(".rv2"), home.path());
-    let file = home.path().join("plan.md");
+    let folder = tempfile::tempdir().unwrap();
+    // A Mac's folder for temporary files is reached through a link.
+    let home = folder.path().canonicalize().unwrap();
+    let paths = Paths::at(home.join(".rv2"), &home);
+    let file = home.join("plan.md");
     std::fs::write(&file, "old\n").unwrap();
     let gone = vec![Loss::Paths(vec![file.clone()])].into();
     let keeper = Keeper::at(paths.undo()).with_home(paths.home());
