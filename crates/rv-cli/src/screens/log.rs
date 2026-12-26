@@ -332,12 +332,14 @@ impl Screen<'_> {
 
     /// `  14:32  Claude  ✕ git push --force origin main`
     fn row(&self, entry: &Entry, who: usize, place: usize, has_id: bool) -> String {
+        let is_home = matches!(entry.event, Event::BroughtHome { .. });
         let (mark, right) = match &entry.event {
             Event::Judged { stopped: true, .. } => (Mark::Stopped, String::new()),
             Event::Judged { kept: Some(_), .. } | Event::BroughtHome { kept: Some(_), .. } => {
                 match self.copy(entry) {
                     Some(copy) if copy.put_back.is_some() && copy.missing.is_empty() => {
-                        (Mark::Done, "put back".to_owned())
+                        let says = if is_home { "undone" } else { "put back" };
+                        (Mark::Done, says.to_owned())
                     }
                     Some(copy) if copy.put_back.is_some() => {
                         (Mark::Partly, "partly put back".to_owned())

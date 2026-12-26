@@ -18,6 +18,8 @@ const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '�
 pub(super) const BETWEEN_FRAMES: Duration = Duration::from_millis(80);
 /// How long a step stays on the screen at least, so that it can be read.
 const LEAST: Duration = Duration::from_millis(450);
+/// How far apart the moments are that a download's speed is told from.
+const BETWEEN_MARKS: Duration = Duration::from_secs(8);
 /// How long the finished rows stay before they fold.
 const BEFORE_FOLD: Duration = Duration::from_millis(500);
 /// Nobody waited for less.
@@ -471,18 +473,27 @@ pub(crate) struct Arrived {
     since: Instant,
     /// What an earlier start got already.
     before: Option<u64>,
+    /// Up to two moments, some seconds apart. A download starts slowly, so
+    /// how fast it is now says more than how fast it was since the start.
+    marks: Vec<(Instant, u64)>,
     now: u64,
     all: u64,
 }
 
 impl Arrived {
     pub(crate) fn new() -> Self {
-        Self { since: Instant::now(), before: None, now: 0, all: 0 }
+        Self { since: Instant::now(), before: None, marks: Vec::new(), now: 0, all: 0 }
     }
 
     pub(crate) fn now(&mut self, now: u64, all: u64) {
         self.before.get_or_insert(now);
         (self.now, self.all) = (now, all);
+        if self.marks.last().is_none_or(|(at, _)| at.elapsed() >= BETWEEN_MARKS) {
+            self.marks.push((Instant::now(), now));
+        }
+        if self.marks.len() > 2 {
+            self.marks.remove(0);
+        }
     }
 
     pub(crate) fn percent(&self) -> u64 {
@@ -502,8 +513,13 @@ impl Arrived {
     /// Bytes a second, once that can be told.
     #[allow(clippy::cast_precision_loss)]
     fn rate(&self) -> Option<f64> {
-        let took = self.since.elapsed().as_secs_f64();
-        let new = self.now.saturating_sub(self.before.unwrap_or(0));
+        let start = (self.since, self.before.unwrap_or(0));
+        let (at, had) = match self.marks.as_slice() {
+            [older, _newer] => *older,
+            _ => start,
+        };
+        let took = at.elapsed().as_secs_f64();
+        let new = self.now.saturating_sub(had);
         (took > 1.0 && new > 0).then_some(new as f64 / took)
     }
 
@@ -513,6 +529,10 @@ impl Arrived {
 
     #[allow(clippy::cast_precision_loss)]
     fn left(&self) -> String {
+        // The first seconds are the slowest, and would promise far too long.
+        if self.since.elapsed() < BETWEEN_MARKS {
+            return String::new();
+        }
         let Some(rate) = self.rate() else { return String::new() };
         let minutes = self.all.saturating_sub(self.now) as f64 / rate / 60.0;
         match minutes {
@@ -573,6 +593,20 @@ mod tests {
         assert_eq!(arrived.speed(), "1.2 MB/s");
         assert_eq!(arrived.left(), "about 8 min left");
         assert_eq!(console::strip_ansi_codes(&bar(0.5, 4)), "━━──");
+    }
+
+    #[test]
+    fn a_download_that_got_faster_says_so() {
+        let ago = |seconds| Instant::now().checked_sub(Duration::from_secs(seconds)).unwrap();
+        let mut arrived = Arrived::new();
+        arrived.now(0, 1_000_000_000);
+        arrived.now(5_000_000, 1_000_000_000);
+        assert_eq!(arrived.left(), "", "it is too early to tell");
+        arrived.since = ago(20);
+        arrived.marks = vec![(ago(10), 5_000_000), (ago(1), 90_000_000)];
+        arrived.now(105_000_000, 1_000_000_000);
+        assert_eq!(arrived.speed(), "10.0 MB/s");
+        assert_eq!(arrived.left(), "about 1 min left");
     }
 
     #[test]

@@ -396,7 +396,7 @@ fn work_comes_home_when_rv_is_killed() {
             assert_eq!(world.boxes("away").read_dir().unwrap().count(), 1, "{said}");
             continue;
         }
-        assert!(said.contains("✓ claude in ~/shop ended when its window closed"), "{said}");
+        assert!(said.contains("✓ Claude in ~/shop ended when its window closed"), "{said}");
         assert!(said.contains("Brought home 1 file. rv2 undo there takes it back."), "{said}");
         assert!(said.contains("Held .envrc in ~/.rv2/held/"), "{said}");
         assert!(!screen().contains("While you were away"));
