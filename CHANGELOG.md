@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - On Linux, `rv doctor --details` says that `rv box` isn't there yet and what this computer could run. It named a wall as if a box could use it.
 - On Linux, rv says three things on your desktop as it does on a Mac: the first stop, 80% and 100% of a day's budget, and `rv needs you` when only you can fix something. It uses `notify-send` (package `libnotify-bin` or `libnotify`). Without it, or without a desktop session, nothing changes: `rv log`, `rv usage` and `rv doctor` say the same.
 - On Linux, `rv audit forward --install` and `rv connect` send your audit trail every 5 minutes by themselves, with a systemd user timer, as the LaunchAgent does on a Mac. `rv connect status` says that it is scheduled and `rv uninstall` takes it away. When systemd stops the timer at logout, rv says so and gives the command that keeps it going. Without a systemd user manager rv gives the crontab line, as before; if you added that line, you can take it out now.
+- On Linux, a local MCP server in mcp.json can list secrets under `"placeholders"`, as on a Mac: it gets a stand-in and an address on your computer, and rv puts the real key in on the way to that key's own service. Such a server was refused. On Linux its sandbox also keeps it off your desktop's session bus, so it can't ask your keyring for the key either.
 
 ### Fixed
 

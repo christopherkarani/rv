@@ -55,7 +55,7 @@ workspace. Each must exit 125 and never exec. The 5.10 and 6.1 lanes skip
 those cases: below ABI 3 the trampoline exits 125 for every argv, so they
 could not tell the argv lock from the ABI refusal. Those lanes prove only the
 refusal. The host script pins the exact number of checks each regime runs (8
-below ABI 3, 24 at ABI 3, 115 from ABI 4), so a dropped case fails the lane.
+below ABI 3, 24 at ABI 3, 117 from ABI 4), so a dropped case fails the lane.
 The guest compares the live Landlock ABI with the lane's expected ABI, so a
 kernel that boots with Landlock disabled fails its lane instead of quietly
 testing the wrong regime. The kernel command line passes `lsm=landlock` so
@@ -74,7 +74,9 @@ outside the cage:
   shared directory (`--temp`) is writable; a floor above the kernel's
   ABI, or below 4, exits 125 and runs nothing.
 - **TCP.** A connection is refused without a port, made to the listed
-  port on loopback, and refused on another port. The listed port also
+  port on loopback, and refused on another port. With two ports listed
+  (rv's proxy and its secrets gateway) both are reached; one port listed
+  twice exits 125. The listed port also
   answers on a second address of the guest (`10.99.0.1`): reached outside
   the cage, refused inside it with the port listed and without. The
   inner's exit status comes back through the connector.

@@ -88,8 +88,7 @@ can write, at most 1 MiB, at most 128 servers. Unknown keys are errors.
 - **`fetcher`** is a caged server whose only way out is rv's allowlist
   proxy, to `api.fetch.example.com` on port 443. It gets the **real**
   value of `FETCH_API_KEY` in its environment (`secrets`); to give it a
-  placeholder instead see [Secrets placeholders](secrets-placeholders.md#3-give-an-mcp-server-placeholders-macos-only)
-  (macOS only).
+  placeholder instead see [Secrets placeholders](secrets-placeholders.md#3-give-an-mcp-server-placeholders).
 
 ### Server keys
 
@@ -100,7 +99,7 @@ can write, at most 1 MiB, at most 128 servers. Unknown keys are errors.
 | `command`, `args` | yes | no | What to run; found on `PATH` through `/usr/bin/env`. A `${secret:NAME}` in `args` turns the server off: `ps` shows arguments to every user. Use `secrets` |
 | `env` | yes | no | Literal, non-secret environment values |
 | `secrets` | yes | no | `{"VAR": "SECRET_NAME"}`: the server gets the real value in `VAR`, and rv scrubs it from what the server returns |
-| `placeholders` | yes | no | Secret names handed as placeholders (macOS only) |
+| `placeholders` | yes | no | Secret names handed as placeholders; needs a `sandbox` |
 | `url` | no | yes | `https://…` (plain `http` only to localhost); no credentials, secret-looking parts or fragment in it |
 | `headers` | no | yes | Up to 32; values may hold `${secret:NAME}`; rv sets protocol headers itself |
 | `transport` | no | yes | `http` (streamable HTTP, default) or `sse` (the older HTTP+SSE transport) |

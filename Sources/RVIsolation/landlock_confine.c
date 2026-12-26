@@ -26,8 +26,8 @@
  *                     what it listens on itself. Still no Landlock rule:
  *                     the connector binds, listens and connects for it
  *                     (proxy_connector.c). Needs --tcp, and may name
- *                     more than one port of rv's (its proxy, its secrets
- *                     gateway): an MCP server has one.
+ *                     more ports of rv's than an MCP server, which has
+ *                     at most its proxy's and its secrets gateway's.
  *   --signals connector  the connector judges every signal the cage
  *                     sends, as it always does below ABI 6, where
  *                     Landlock does not scope signals. Needs --listen
@@ -419,7 +419,8 @@ int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_ports) 
 /* The request's --tcp ports, read before anything is applied: how many
  * are now in `ports` (room for RV_CONFINE_PORTS), 0 for none, or -1 when
  * the request is not one rv_landlock_confine would take (which then says
- * why). More than one is the agent cage's alone (--listen loopback). */
+ * why). More than RV_CONFINE_SERVER_PORTS is the agent cage's alone
+ * (--listen loopback). */
 int rv_landlock_confine_ports(int argc, char **argv, unsigned short *ports) {
     unsigned long port;
     int index;
@@ -444,7 +445,7 @@ int rv_landlock_confine_ports(int argc, char **argv, unsigned short *ports) {
         }
         ports[found++] = (unsigned short)port;
     }
-    if (index >= argc || strcmp(argv[index], "--") != 0 || (found > 1 && !listens)) {
+    if (index >= argc || strcmp(argv[index], "--") != 0 || (found > RV_CONFINE_SERVER_PORTS && !listens)) {
         return -1;
     }
     return found;

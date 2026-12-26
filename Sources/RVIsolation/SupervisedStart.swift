@@ -242,7 +242,7 @@ extension SupervisedStart {
         guard ifStill() else { throw .workspaceInodeBoundaryFailed }
         switch SecretRunProcess.spawnSuspended(
             executable: path, arguments: arguments, environment: environment, descriptors: descriptors,
-            terminal: terminalPath, directory: directory
+            terminal: terminalPath, workingDirectory: directory
         ) {
         case .success(let pid):
             return pid

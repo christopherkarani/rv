@@ -108,8 +108,8 @@ extension MCPSandbox {
     /// `accountHome` is the home the review's `~` stands for (the account's,
     /// from the password database); tests name a temporary one.
     static func applyLinux(
-        definition: MCPServerDefinition, launch: MCPUpstreamLaunch, policy: MCPSandboxPolicy, configDirectory: URL,
-        home: URL, accountHome: String? = passwdHome(), support: MCPLinuxCageSupport = MCPSandbox.linuxSupport,
+        definition: MCPServerDefinition, launch: MCPUpstreamLaunch, policy: MCPSandboxPolicy, reach: MCPCageReach,
+        configDirectory: URL, home: URL, accountHome: String? = passwdHome(), support: MCPLinuxCageSupport = MCPSandbox.linuxSupport,
         helper: String? = MCPSandbox.linuxHelper, notice: (String) -> Void,
         denied: @escaping @Sendable (String, EgressProxyDenial) -> Void,
         enforcement: MCPSandboxEnforcement = .enforce,
@@ -184,29 +184,31 @@ extension MCPSandbox {
         case .success(let paths): readable = paths
         }
 
-        var environment = launch.environment
-        var proxyPort: UInt16?
+        var proxied: (port: Int, credential: String)?
         if policy.hosts.isEmpty == false {
             let credential = proxyCredential()
             let proxy = hostsProxy(
                 server: server, hosts: policy.hosts, allowedIPs: policy.allowedIPs, enforcement: enforcement,
                 credential: credential, denied: denied, audited: audited)
-            guard case .success(let port) = proxy.start(), let tcp = UInt16(exactly: port), tcp != 0 else {
+            guard case .success(let port) = proxy.start() else {
                 return .failure(.sandbox("could not start the egress proxy for \(server)"))
             }
             track(proxy, server: server)
-            proxyPort = tcp
-            environment = proxyEnvironment(environment, port: port, credential: credential)
+            proxied = (port, credential)
+        }
+        let network = cageNetwork(launch.environment, proxy: proxied, reach: reach)
+        let ports = network.loopbackPorts.compactMap { UInt16(exactly: $0) }.filter { $0 != 0 }
+        guard ports.count == network.loopbackPorts.count else {
+            return .failure(linuxRefusal(server, "rv's own services have no usable port"))
         }
         guard createPinned(scratch, pinned: pinned), resolveExisting(scratch) == scratch else {
             return .failure(.sandbox(scratchCreationFailure(scratch)))
         }
 
-        let plan = MCPLinuxCage.Plan(
-            readable: readable, writable: writable, shared: shared, proxyPort: proxyPort)
+        let plan = MCPLinuxCage.Plan(readable: readable, writable: writable, shared: shared, ports: ports)
         if let line = MCPLinuxCage.notice(server: server, abi: abi) { notice(line) }
         var caged = launch
-        caged.environment = environment
+        caged.environment = network.environment
         caged.executable = helper
         caged.arguments = plan.arguments(executable: launch.executable, argv: [launch.executable] + launch.arguments)
         caged.workingDirectory = scratch

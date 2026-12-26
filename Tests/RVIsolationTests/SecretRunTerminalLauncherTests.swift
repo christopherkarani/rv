@@ -82,7 +82,7 @@ import Testing
             """
         let pid = try SecretRunProcess.spawnSuspended(
             executable: "/bin/sh", arguments: ["sh", "-c", script], environment: ["PATH=/usr/bin:/bin"],
-            descriptors: [:], terminal: terminal.path, directory: folder.path
+            descriptors: [:], terminal: terminal.path, workingDirectory: folder.path
         ).get()
         defer { SecretRunProcess.discard(pid) }
 
@@ -199,7 +199,7 @@ import Testing
     @Test func aFolderThatIsNotThereMeansNoCommand() {
         let result = SecretRunProcess.spawnSuspended(
             executable: "/bin/sh", arguments: ["sh"], environment: [], descriptors: [0: 0, 1: 1, 2: 2],
-            directory: "/rv/not/there")
+            workingDirectory: "/rv/not/there")
         #expect(result == .failure(.spawnFailed("No such file or directory")))
     }
 }

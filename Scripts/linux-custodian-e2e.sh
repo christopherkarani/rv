@@ -17,8 +17,12 @@
 # With RV_E2E_PROOFS=1 it then runs Scripts/mcp-approvals-proof.py and
 # Scripts/mcp-phase7-proof.py as the same account, with its password: on
 # Linux those need the custodian to trust an mcp.json at all. With a GNOME
-# keyring installed the second also proves where OAuth tokens go;
-# RV_E2E_KEYRING=1 fails instead of leaving that part out.
+# keyring installed the second also proves where OAuth tokens go, and that
+# a caged server with placeholders spends a key it never holds;
+# RV_E2E_KEYRING=1 fails instead of leaving that part out. That server's API
+# is a stand-in on localhost with a throwaway certificate, which only the
+# second proof trusts: it runs in a mount namespace of its own, where the
+# system's CA bundle has that certificate's authority added.
 #
 #   [RV_E2E_PROOFS=1] [RV_E2E_KEYRING=1] Scripts/linux-custodian-e2e.sh [BUILD-DIRECTORY]   (default .build/debug)
 set -euo pipefail
@@ -225,14 +229,21 @@ if [[ "${RV_E2E_PROOFS:-0}" == "1" ]]; then
   else
     log "leaving out the keyring part (needs dbus, gnome-keyring, libsecret-tools and busctl)"
   fi
+  BUNDLE=/etc/ssl/certs/ca-certificates.crt
+  "$ROOT/Scripts/throwaway-localhost-ca.sh" "$STAGE/certificates" "$BUNDLE"
   for proof in mcp-approvals-proof.py mcp-phase7-proof.py; do
     log "running $proof as $OWNER"
     rm -rf "/home/$OWNER/.config/rv" "/home/$OWNER/.cursor"
     (
       cd "/home/$OWNER"
-      setpriv --reuid "$OWNER" --regid "$OWNER" --init-groups \
+      trusting=()
+      # shellcheck disable=SC2016  # expanded by the inner shell
+      [[ "$proof" != mcp-phase7-proof.py ]] || trusting=(unshare --mount --propagation private -- sh -c
+        'mount --bind "$1" "$2" && shift 2 && exec "$@"' sh "$STAGE/certificates/bundle.crt" "$BUNDLE")
+      "${trusting[@]}" setpriv --reuid "$OWNER" --regid "$OWNER" --init-groups \
         env -i HOME="/home/$OWNER" USER="$OWNER" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
-        RV_PROOF_PASSWORD="$PASSWORD" RV_PROOF_KEYRING="$KEYRING" python3 "$STAGE/$proof" "$STAGE/rv"
+        RV_PROOF_PASSWORD="$PASSWORD" RV_PROOF_KEYRING="$KEYRING" RV_PROOF_CERTIFICATES="$STAGE/certificates" \
+        python3 "$STAGE/$proof" "$STAGE/rv"
     ) || { log "FAIL $proof"; status=1; }
   done
 fi

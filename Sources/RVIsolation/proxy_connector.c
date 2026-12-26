@@ -312,7 +312,7 @@ static int rv_connector_can_serve(pid_t server) {
 /* What a request asks of the connector. */
 struct rv_box_folders;
 struct rv_connector_job {
-    /* rv's own ports on 127.0.0.1: its proxy, a box's secrets gateway. */
+    /* rv's own ports on 127.0.0.1: its proxy, its secrets gateway. */
     unsigned short ports[RV_CONFINE_PORTS];
     int port_count;
     int loopback_listen;

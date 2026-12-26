@@ -37,7 +37,7 @@ the judge weights) were taken from the source and have not been run.
 | Libraries | none extra | libcurl and libsqlite3 (the installer names the package for your distribution) |
 | Storing secret values | the login Keychain | `secret-tool` (package `libsecret-tools`), a D-Bus session bus and an unlocked keyring (GNOME Keyring, KWallet, KeePassXC) |
 | `rv run` | as shipped | kernel 5.9 or later, and `rv-isolation-exec` beside `rv` (the installer puts it there) |
-| Caged MCP servers (`sandbox`) | Seatbelt, as shipped | **kernel 6.7 or later with Landlock** (ABI 4) and seccomp filters; tested on x86-64 only |
+| Caged MCP servers (`sandbox`) | Seatbelt, as shipped | **kernel 6.7 or later with Landlock** (ABI 4) and seccomp filters; tested on x86-64, and less on arm64 |
 | MCP trust and approvals | RVApprovals.app, installed by the installer | systemd, PAM, and `sudo rv mcp custodian install` (see below) |
 | Owner checks (`rv host mode … off`, `rv uninstall`, `rv observe on`) | Touch ID or your password | your login password; the account needs a local password |
 

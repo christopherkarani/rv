@@ -558,6 +558,8 @@ jobs:
           run --no-skips 1 -- RVIsolationTests aLauncherStartedByPidOneStopsAndRuns
           run --suites 2 32 -- RVMCPTests 'MCPLinuxSandboxTests|MCPLinuxCageTests'
           run --suites 1 38 -- RVIsolationTests SecretRunLaunchTests
+          run --no-skips 3 -- RVMCPTests MCPPlaceholderLiveTests
+          run --no-skips 8 -- RVIsolationTests SecretPlaceholderLaunchTests
 
       # rv run with a real HTTPS request: a throwaway account, a TLS
       # upstream on localhost, a private mount namespace for its CA.
