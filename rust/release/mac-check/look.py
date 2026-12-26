@@ -29,6 +29,8 @@ SCREENS = [
     ("few", "undone", "ENTER", "rv2 undo"), ("few", "log-after", "", "rv2 log"),
     ("few", "uninstall-ask", "", "rv2 uninstall"), ("few", "uninstalled", "y", "rv2 uninstall"),
 ]
+# Its pictures while it moves are numbered.
+FILMED = "setup-many"
 
 
 def around(home):
@@ -116,6 +118,15 @@ def terminal(script):
                           capture_output=True, text=True)
 
 
+def window(title):
+    return terminal(f'get id of first window whose name contains "{title}"').stdout.strip()
+
+
+def shoot(number, file):
+    return subprocess.run(["screencapture", "-x", "-o", "-l", number, file],
+                          capture_output=True, text=True)
+
+
 def picture(home, name, keys, command, folder, work):
     mark = f"{work}/{name}"
     with open(mark + ".command", "w") as file:
@@ -125,18 +136,21 @@ def picture(home, name, keys, command, folder, work):
                    f"\"{command}\" '{mark}'\n")
     os.chmod(mark + ".command", 0o755)
     subprocess.run(["open", "-g", "-a", "Terminal", mark + ".command"], check=True)
-    for _ in range(600):
-        if os.path.exists(mark + ".ready"):
-            break
+    number, shots = "", 0
+    until = time.time() + 60
+    while not os.path.exists(mark + ".ready") and time.time() < until:
+        if name == FILMED and number:
+            shots += 1
+            shoot(number, f"{folder}/{name}-{shots:02}.png")
+        elif name == FILMED:
+            number = window(title)
         time.sleep(0.1)
-    found = terminal(f'get id of first window whose name contains "{title}"')
-    number = found.stdout.strip()
+    number = number or window(title)
     if os.path.exists(f"{folder}/{name}.png"):
         os.remove(f"{folder}/{name}.png")
-    took = subprocess.run(["screencapture", "-x", "-o", "-l", number, f"{folder}/{name}.png"],
-                          capture_output=True, text=True)
+    took = shoot(number, f"{folder}/{name}.png")
     is_there = os.path.exists(f"{folder}/{name}.png")
-    print(name, "ok" if is_there else f"no picture: {found.stderr} {took.stderr}", flush=True)
+    print(name, "ok" if is_there else f"no picture: {took.stderr}", flush=True)
     open(mark + ".taken", "w").close()
     time.sleep(0.5)
     if number:
