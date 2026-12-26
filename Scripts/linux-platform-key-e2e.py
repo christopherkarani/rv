@@ -13,6 +13,7 @@ through the system's CA bundle). It plays the two kinds there are:
   swaps         only its own stand-in, given to the machine in a variable,
                 is replaced; any other key goes on as it is
   adds nothing  a platform nobody set the key up at
+  refuses       a platform that lets nothing out to this host
 
 The API then takes the real key and answers 401 to any other. Each step
 prints PASS or FAIL; exit 0 when every step passes.
@@ -65,8 +66,10 @@ class Platform:
     def serve(self, client):
         with client:
             asked = self.head(client)
-            if not asked or not asked[0].startswith("CONNECT api.openai.com:443 "):
+            known = bool(asked) and asked[0].startswith("CONNECT api.openai.com:443 ")
+            if not known:
                 self.stray.append(asked[:1])
+            if not known or self.kind == "refuses":
                 client.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 return
             client.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
@@ -149,6 +152,11 @@ step("a platform that adds no key: the API's refusal says where to set it up",
      report["models"][0] == 502 and "your platform added none" in report["models"][1]
      and platform.arrived == [f"Bearer {WORD}"], [report["models"], platform.arrived])
 
+platform.set("refuses")
+report, done = run(platform)
+step("a platform that lets nothing out to the API: its refusal is not passed off as the API's",
+     report["models"][0] == 502 and "403" in report["models"][1] and platform.left == [], report["models"])
+
 secrets({"variable": "OPENAI_API_KEY"})
 platform.set("swaps")
 report, done = run(platform, OPENAI_API_KEY=STAND_IN, COPY=STAND_IN)
@@ -175,7 +183,7 @@ records = [json.loads(line) for line in open(f"{CONFIG}/audit.jsonl")]
 staged = [r for r in records if r.get("reason") == "staged for launch; your platform adds the key"]
 sent = [r for r in records if r.get("detail", {}).get("event") == "forward"]
 step("the audit log says who has the key, and what was sent where",
-     len(staged) == 3 and all(r["detail"]["provider"] == "platform" for r in staged) and len(sent) == 3
+     len(staged) == 4 and all(r["detail"]["provider"] == "platform" for r in staged) and len(sent) == 4
      and all(r["detail"]["upstream"] == "api.openai.com" for r in sent)
      and not [r for r in staged + sent if "fingerprint" in r["detail"]], [len(staged), len(sent), staged[:1], sent[:1]])
 kept = b""

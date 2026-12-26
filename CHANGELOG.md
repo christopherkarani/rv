@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- On Linux behind a proxy (`HTTPS_PROXY`), an API's error reaches the program that `rv run` or an MCP server started. rv's gateway took the proxy's own `200` for the API's answer, so a refused key or a rate limit read as a success.
 - What a program in a box prints can no longer make rv give your shell back as if you had pressed Ctrl-] d. The agent went on, but its terminal was gone until you started it again.
 - On Linux, when your login password is not taken, `rv mcp add` and `rv mcp approve` say why in one line. They ended it in `not confirmed: ExitCode(rawValue: 77)`.
 - `rv term`: reopening an agent (`e`) and landing a run's files (`h`) give the command they start the whole terminal. The system could stop it at its first question, and the screen stayed empty.

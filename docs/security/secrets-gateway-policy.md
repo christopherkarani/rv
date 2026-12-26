@@ -1189,11 +1189,15 @@ What this does not give:
   know it. (The platform may scrub it.)
 - rv reaches the upstream with the system's proxy settings and CA bundle.
   On Linux that is `HTTPS_PROXY` and `/etc/ssl/certs`; a platform that
-  ends TLS itself must have put its authority there.
+  ends TLS itself must have put its authority there. Behind a proxy the
+  answer's head reaches the client with its first byte of body, because
+  Foundation on Linux reports the proxy's own `200` for the tunnel first.
 
 Tested: `Scripts/linux-platform-key-e2e.py`, through
 `Scripts/linux-rv-run-e2e.sh`, runs the real `rv run` with a proxy that
 plays each kind of platform as the only way out of a network namespace.
+`Scripts/mcp-phase7-proof.py` does it for a caged MCP server, up to where
+the request leaves rv.
 No real platform has been tried.
 
 ## OAuth tokens

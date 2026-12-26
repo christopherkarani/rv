@@ -658,11 +658,14 @@ def placeholder_steps():
     # As `rv secrets set` keeps it; that command wants its own prompt.
     subprocess.run(["secret-tool", "store", "--label=rv proof", "service", "rv.secrets", "account", "PROOF_KEY"], env=session_env(),
                    input=real.encode(), check=True, timeout=30)
-    with open(f"{CONFIG}/secrets.json", "w") as f:
-        json.dump({"version": 1, "secrets": [{"name": "PROOF_KEY", "source": {"keychain": {"service": "rv.secrets", "account": "PROOF_KEY"}},
-                                              "delivery": {"gateway": {"upstream": f"https://localhost:{api.server_port}/v1", "baseURLEnv": "PROOF_URL",
-                                                                       "placeholderPrefix": "sk-"}}}]}, f)
-    os.chmod(f"{CONFIG}/secrets.json", 0o600)
+    def define(source):
+        with open(f"{CONFIG}/secrets.json", "w") as f:
+            json.dump({"version": 1, "secrets": [{"name": "PROOF_KEY", "source": source,
+                                                  "delivery": {"gateway": {"upstream": f"https://localhost:{api.server_port}/v1", "baseURLEnv": "PROOF_URL",
+                                                                           "placeholderPrefix": "sk-"}}}]}, f)
+        os.chmod(f"{CONFIG}/secrets.json", 0o600)
+
+    define({"keychain": {"service": "rv.secrets", "account": "PROOF_KEY"}})
     program = f"{ROOT}/keyed.py"
     with open(program, "w") as f:
         f.write('''import hashlib, json, os, socket, subprocess, sys, urllib.error, urllib.request
@@ -753,6 +756,14 @@ for line in sys.stdin:
     events = [json.loads(l) for l in open(AUDIT)]
     step("stand-in: the audit log has the use and the refusal, and no key", any(e["kind"] == "secret.use" and e.get("runtime") == "mcp:keyed" for e in events)
          and any(e["kind"] == "secret.misuse" and e.get("runtime") == "mcp:keyed" for e in events) and real not in open(AUDIT).read())
+    # A key a cloud platform adds after rv: what leaves rv is its stand-in
+    # for one (Scripts/linux-platform-key-e2e.py has the platform's part).
+    define({"platform": {}})
+    g = Gateway()
+    spent = json.loads(text_of(g.call(60, "spend", {})) or "{}")
+    g.close()
+    step("stand-in: for a key the platform adds, the request leaves with rv's word", spent.get("status") == 200
+         and asked[1:] == ["Bearer rv-platform-adds-this-key"], json.dumps([spent, asked[1:]])[:160])
     api.shutdown()
 
 

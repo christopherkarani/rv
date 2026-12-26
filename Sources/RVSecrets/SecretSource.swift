@@ -97,7 +97,7 @@ public enum SecretPlatformKey {
     static func decode(_ fields: [String: JSONSpellingValue], at place: String) throws -> SecretSource {
         try SecretsDecoding.onlyKeys(fields, ["variable"], at: place)
         guard let raw = fields["variable"] else { return .platform(variable: nil) }
-        guard let variable = raw.string, SecretsDecoding.variable(variable) else {
+        guard case .string(let variable) = raw, SecretsDecoding.variable(variable) else {
             throw SecretsDecoding.Failure("\(place).variable must be an environment variable name")
         }
         return .platform(variable: variable)

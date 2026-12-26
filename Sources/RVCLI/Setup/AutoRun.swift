@@ -372,7 +372,7 @@ enum AutoRun {
     }
 
     static func unsupported(_ ink: Ink) -> String {
-        "\(ink.mark(.off)) Auto isn't on this system yet: rv's model runs on macOS only. rv's rules still guard everything.\n"
+        "\(ink.mark(.off)) Auto isn't on this system: rv's model runs on macOS only. rv's rules still guard everything.\n"
     }
 
     /// `> Turn it on: rv auto on`, with the owner's tail when only the
