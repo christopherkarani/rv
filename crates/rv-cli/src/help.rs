@@ -171,8 +171,14 @@ const LOOK_AND_SET_UP: [Page; 12] = [
     Page {
         word: "setup",
         says: "set rv up, or repair it",
-        ways: &[("rv setup", "finds your agents and puts rv before their commands")],
-        notes: &["It is safe to run again. Your own settings stay as they are."],
+        ways: &[
+            ("rv setup", "guards your agents, and offers your apps' servers and your keys"),
+            ("rv setup --yes", "takes what rv suggests, and asks nothing"),
+        ],
+        notes: &[
+            "It is safe to run again, and then asks only about what is new.",
+            "Keys are copied. A file changes only after a yes.",
+        ],
     },
     Page {
         word: "upgrade",

@@ -279,7 +279,7 @@ fn a_build_without_a_key_does_nothing() {
     let rv = Installed::with_project();
     std::fs::create_dir(rv.home.path().join(".claude")).unwrap();
     let (setup, _) = rv.screen(&rv.project(), "setup");
-    assert!(setup.contains("rv is guarding") && !setup.contains("nalytics"), "{setup}");
+    assert!(setup.contains("rv guards 1 agent") && !setup.contains("nalytics"), "{setup}");
     rv.agent_runs("ls");
     assert!(!rv.home.path().join(".rv2/analytics").exists());
     let (page, _) = rv.screen(&rv.project(), "analytics");

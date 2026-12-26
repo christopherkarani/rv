@@ -47,7 +47,8 @@ pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
         Some(Command::Keys { action, json }) => keys::show(action, json, paths),
         Some(Command::Mcp { action, json }) => mcp::show(action, json, paths),
         Some(Command::Browser { action }) => browser::show(action, paths),
-        Some(Command::Setup { installed }) => setup::show(installed, paths),
+        Some(Command::Setup { get_box: true, .. }) => setup::get_box(paths),
+        Some(Command::Setup { installed, yes, .. }) => setup::show(installed, yes, paths),
         Some(Command::Doctor { json }) => doctor::show(json, paths),
         Some(Command::Protect { packs, off }) => protect::show(&packs, off, paths),
         Some(Command::Log { n, all, stopped, json }) => {

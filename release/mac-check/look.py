@@ -17,11 +17,13 @@ AGENTS = [".claude", ".codex", ".cursor", ".grok", ".config/opencode", ".pi", ".
           ".openclaw", ".gemini/config"]
 DAY = ["npm test", "rm -rf dist", "git reset --hard", "sed -i.bak s/one/two/ a.txt", "ls -la",
        "cat package.json", "git status", "rm -rf src/legacy", "git push --force origin main"]
+# Setup asks about the box: no, or every picture gets 1.2 GB.
+SETUP = "?Download|Get.what ~1 n $"
 # The home, a name, the keys, the command, and how wide the window is.
 SCREENS = [
-    ("many", "setup-many", "", "rv2 setup"), ("many", "home-many", "", "rv2"),
+    ("many", "setup-many", SETUP, "rv2 setup"), ("many", "home-many", "", "rv2"),
     ("many", "doctor-many", "", "rv2 doctor"),
-    ("few", "setup", "", "rv2 setup"), ("few", "home", "", "rv2"), ("few", "why", "", "rv2 why"),
+    ("few", "setup", SETUP, "rv2 setup"), ("few", "setup-narrow", SETUP, "rv2 setup", 50), ("few", "home", "", "rv2"), ("few", "why", "", "rv2 why"),
     ("few", "log", "", "rv2 log"), ("few", "undo", "", "rv2 undo"),
     ("few", "test-stop", "", "rv2 test 'git push --force'"),
     ("few", "test-off", "", "rv2 test 'terraform destroy'"),

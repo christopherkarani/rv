@@ -27,9 +27,9 @@ pub(super) struct InFile {
     lines: Vec<usize>,
     /// Lines before it that set another one, which rv does not keep.
     older: Vec<usize>,
-    value: Value,
+    pub(super) value: Value,
     /// Where it goes, when rv can tell.
-    service: Option<&'static Service>,
+    pub(super) service: Option<&'static Service>,
 }
 
 impl InFile {
@@ -61,14 +61,14 @@ pub(super) fn is_file(word: &str) -> bool {
 }
 
 /// What stands in a file: its keys, and the names of what is none.
-struct Contents {
-    text: String,
-    keys: Vec<InFile>,
+pub(super) struct Contents {
+    pub(super) text: String,
+    pub(super) keys: Vec<InFile>,
     stays: Vec<String>,
 }
 
 /// More than any `.env` needs.
-const LARGEST: u64 = 1024 * 1024;
+pub(super) const LARGEST: u64 = 1024 * 1024;
 
 /// The keys in the `.env` files right in this folder.
 pub(super) fn in_folder(folder: &Path) -> Vec<InFile> {
@@ -100,7 +100,7 @@ fn is_dotenv(name: &str) -> bool {
     name.starts_with(".env") && !EXAMPLES.iter().any(|end| name.ends_with(end))
 }
 
-fn contents(path: &Path, text: String) -> Contents {
+pub(super) fn contents(path: &Path, text: String) -> Contents {
     let (mut keys, mut stays): (Vec<InFile>, Vec<String>) = (Vec::new(), Vec::new());
     let mut open_quote = None;
     for (at, line) in text.lines().enumerate() {
@@ -384,7 +384,12 @@ fn rows(keys: &[InFile], known: &[(bool, &str)], picked: &[bool]) -> Vec<Row> {
 }
 
 /// Lets rv keep it for this project. Another project's key stays as it is.
-fn keep(desk: &Desk<'_>, store: &dyn store::Store, key: &Key, value: &Value) -> Result<()> {
+pub(super) fn keep(
+    desk: &Desk<'_>,
+    store: &dyn store::Store,
+    key: &Key,
+    value: &Value,
+) -> Result<()> {
     let folder = desk.paths.keys();
     let all = Named::read(desk, &key.name)?;
     let spot = match &all.mine {
@@ -413,8 +418,17 @@ fn line_now(line: usize, picked: &[&InFile]) -> usize {
     line - gone().count() + usize::from(gone().next().is_some())
 }
 
+/// The files that shells read when they start. Whatever they export, every
+/// program of the person has, and every agent.
+pub(super) const SHELL: [&str; 6] =
+    [".zshrc", ".zshenv", ".zprofile", ".bashrc", ".bash_profile", ".profile"];
+
 /// Writes the file without these lines. A note stands where the first was.
-fn take_out(path: &Path, text: &str, picked: &[&InFile]) -> Result<()> {
+///
+/// A shell's start file is a script: a key's line may be all there is inside
+/// an `if` or a function, and without it the shell reads nothing of the
+/// rest. There each line becomes `:`, which does nothing, with the note.
+pub(super) fn take_out(path: &Path, text: &str, picked: &[&InFile]) -> Result<()> {
     let writing = Error::file("Writing", path);
     // What a link points to is the file.
     let real = path.canonicalize().map_err(Error::file("Finding", path))?;
@@ -426,9 +440,18 @@ fn take_out(path: &Path, text: &str, picked: &[&InFile]) -> Result<()> {
         )));
     }
     let gone: Vec<usize> = picked.iter().flat_map(|one| one.lines.iter().copied()).collect();
-    let first = gone.iter().min().copied();
+    let is_script = SHELL.contains(&file_name(path).as_str());
+    let first = gone.iter().min().copied().filter(|_| !is_script);
     let mut new = String::new();
     for (at, line) in text.split_inclusive('\n').enumerate() {
+        let whose = picked.iter().find(|one| one.lines.contains(&(at + 1)));
+        if let (true, Some(one)) = (is_script, whose) {
+            let indent: String =
+                line.chars().take_while(|c| c.is_whitespace() && *c != '\n').collect();
+            let end = if line.ends_with('\n') { "\n" } else { "" };
+            new.push_str(&format!("{indent}: {}{end}", note(&[one])));
+            continue;
+        }
         if Some(at + 1) == first {
             new.push_str(&note(picked));
             new.push('\n');
@@ -477,6 +500,55 @@ mod tests {
         let keys: Vec<(&str, usize)> = keys.iter().map(|(name, line)| (&**name, *line)).collect();
         assert_eq!(keys, [("STRIPE_SECRET_KEY", 3), ("ACME_API_KEY", 4), ("PAYMENTS", 10)]);
         assert_eq!(stays.len(), 8, "{stays:?}");
+    }
+
+    /// A shell that can't read its start file reads nothing of it.
+    #[test]
+    fn a_start_file_stays_a_script_the_shell_can_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let body = ["51H8abcd", "efGHIJKL", "mnop"].concat();
+        let text = format!(
+            "if [ -n \"$TERM\" ]; then\n  export ACME_API_KEY={body}\nfi\n\
+             keys() {{\n\texport OTHER_API_KEY={body}\n}}\nalias l='ls -la'\n"
+        );
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+        // A link, as dotfiles often are: the file it points to changes.
+        let real = folder.path().join("zshrc");
+        std::fs::write(&real, &text).unwrap();
+        std::fs::set_permissions(&real, mode).unwrap();
+        for name in [".zshrc", ".bashrc"] {
+            let path = folder.path().join(name);
+            std::fs::write(&real, &text).unwrap();
+            let _ = std::fs::remove_file(&path);
+            std::os::unix::fs::symlink(&real, &path).unwrap();
+            let all = contents(&path, text.clone());
+            let picked: Vec<&InFile> = all.keys.iter().collect();
+            assert_eq!(
+                picked.len(),
+                2,
+                "{:?}",
+                all.keys.iter().map(|one| &one.name).collect::<Vec<_>>()
+            );
+            take_out(&path, &text, &picked).unwrap();
+            let left = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(
+                left,
+                "if [ -n \"$TERM\" ]; then\n  : # ACME_API_KEY is in rv\nfi\n\
+                 keys() {\n\t: # OTHER_API_KEY is in rv\n}\nalias l='ls -la'\n"
+            );
+            assert!(std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+            let now = std::os::unix::fs::PermissionsExt::mode(
+                &std::fs::metadata(&real).unwrap().permissions(),
+            );
+            assert_eq!(now & 0o777, 0o600);
+            for shell in ["/bin/bash", "/bin/zsh"] {
+                if Path::new(shell).exists() {
+                    let read =
+                        std::process::Command::new(shell).arg("-n").arg(&path).output().unwrap();
+                    assert!(read.status.success(), "{shell}: {read:?}\n{left}");
+                }
+            }
+        }
     }
 
     #[test]

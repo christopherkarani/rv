@@ -1,6 +1,7 @@
 //! `rv keys`: the list, and what a person can do with a key.
 
 mod add;
+pub(super) mod bring;
 mod copy;
 mod env;
 mod list;

@@ -1,10 +1,13 @@
 //! `rv setup` and `rv uninstall`.
 
+mod boxes;
 mod found;
+mod more;
+mod seen;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use rv_box::Readiness;
@@ -19,19 +22,24 @@ use found::Found;
 
 use super::{doctor, log, test};
 use crate::analytics;
-use crate::look::{self, Mark, Question, Stage, Tone, agent, line};
+use crate::look::{self, Answer, Mark, Question, Stage, Tone, agent, line};
 use crate::person;
 
-/// Finds the agents on this computer and puts rv's hook into each. It ends on
-/// proof: every hook is asked about a harmful command.
+/// Finds the agents on this computer and puts rv's hook into each, and
+/// proves it: every hook is asked about a harmful command. Then the servers
+/// of the apps, the keys that agents can read, and the box, each in a
+/// section of its own. A second setup asks only about what is new.
 ///
 /// After install.sh it goes on below what that printed, makes the shell find
 /// rv, and shows once what a stop looks like.
-pub(super) fn show(installed: bool, paths: &Paths) -> Result<ExitCode> {
+pub(super) fn show(installed: bool, yes: bool, paths: &Paths) -> Result<ExitCode> {
+    let began = Instant::now();
     if !installed {
         look::header("setup", "");
     }
+    look::section("Agents");
     let stage = Stage::new();
+    stage.in_sections();
     let step = stage.step("Found", "Looking for agents");
     let is_here = |host: &Host| !matches!(wiring::check(*host, paths), Ok(Wired::NoAgent));
     let hosts: Vec<Host> = Host::ALL.into_iter().filter(is_here).collect();
@@ -47,33 +55,45 @@ pub(super) fn show(installed: bool, paths: &Paths) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let names: Vec<String> = hosts.iter().map(|host| agent(*host).to_owned()).collect();
-    stage.room_for(hosts.iter().map(|host| agent(*host)));
-    step.done(&look::agents(&names, 12));
+    step.done(&look::agents(&names, 18));
 
+    let step = stage.step("Guarded", "Adding rv to each one");
     let mut guarded = Vec::new();
     let mut waiting = Vec::new();
+    let mut said = Vec::new();
     let mut failed = false;
-    for host in hosts {
-        let name = agent(host);
-        let step = stage.step(name, &format!("Adding rv to {name}"));
-        match set_up(host, paths) {
-            Ok(None) => {
-                step.done("asks rv first");
-                guarded.push((host, name.to_owned()));
-            }
+    for host in &hosts {
+        let name = agent(*host);
+        match set_up(*host, paths) {
+            Ok(None) => guarded.push((*host, name.to_owned())),
             Ok(Some(what)) => {
-                step.became(Mark::Partly, &look::lower(&what));
-                waiting.push(host);
+                said.push((Mark::Partly, name, look::lower(&what)));
+                waiting.push(*host);
             }
             Err(why) => {
-                step.became(Mark::Stopped, &look::plain(&why));
+                said.push((Mark::Stopped, name, look::plain(&why)));
                 failed = true;
             }
         }
     }
+    let asks: Vec<String> = guarded.iter().map(|(_, name)| name.clone()).collect();
+    match asks.len() {
+        0 => drop(step),
+        many if many > 1 && many == hosts.len() => {
+            step.done(&format!("{} ask rv first", all(many)));
+        }
+        _ => step.done(&format!(
+            "{} {}",
+            look::and(&asks),
+            if asks.len() == 1 { "asks rv first" } else { "ask rv first" }
+        )),
+    }
+    for (mark, name, what) in said {
+        stage.tell(mark, name, &what, None);
+    }
     for host in waiting {
         if let Err(why) = wiring::prove(host, paths) {
-            stage.print(&[line(Mark::Stopped, agent(host), &look::plain(&why), "")]);
+            stage.tell(Mark::Stopped, agent(host), &look::plain(&why), None);
             failed = true;
         }
     }
@@ -93,7 +113,8 @@ pub(super) fn show(installed: bool, paths: &Paths) -> Result<ExitCode> {
         }
         match broken {
             None => {
-                step.done(&format!("a pretend harmful command was stopped in {slowest:.0?}"));
+                step.shown();
+                stage.tell(Mark::Done, "Test stop", "stopped before it ran", Some(slowest));
             }
             Some(why) => {
                 step.became(Mark::Stopped, &look::plain(&why));
@@ -104,7 +125,8 @@ pub(super) fn show(installed: bool, paths: &Paths) -> Result<ExitCode> {
     let step = stage.step("Servers", "Giving every agent your servers");
     match super::mcp::put_back(paths) {
         None => drop(step),
-        Some((true, text)) => step.done(&text),
+        // The servers' section says how many every agent has.
+        Some((true, _)) => step.shown(),
         Some((false, why)) => {
             step.became(Mark::Stopped, &look::plain(&why));
             failed = true;
@@ -112,25 +134,78 @@ pub(super) fn show(installed: bool, paths: &Paths) -> Result<ExitCode> {
     }
     let is_later = installed && command_row(&stage, paths);
     drop(stage);
-    look::blank();
     if installed && !proved.is_empty() && !failed {
+        look::blank();
         what_a_stop_is(paths);
-    }
-    if !proved.is_empty() {
-        look::success(&format!("rv is guarding {}", look::agents(&proved, 17)), "");
-        look::detail("Restart the agents that are open now.");
-        if let Some((what, then)) = doctor::too_old(Host::Claude, paths) {
-            look::detail(&format!("{what}. {then}."));
-        }
-        // rv's new hooks for the log. The guard has its yes already.
-        let is_guarded = matches!(wiring::check(Host::Codex, paths), Ok(Wired::Yes));
-        if is_guarded && matches!(wiring::hears(Host::Codex, paths), Ok(Wired::Waiting(_))) {
-            look::detail("Codex has new hooks of rv. Open it, type /hooks and say yes to them.");
-        }
     }
     if failed {
         look::next("See what is wrong", "rv doctor");
         return Ok(ExitCode::FAILURE);
+    }
+    let asked = if yes { Answer::Suggested } else { Answer::Asked };
+    let brought = if person::can_ask() || (yes && person::is_alone()) {
+        more::bring(paths, asked)?
+    } else {
+        Some(more::only_show(paths))
+    };
+    let Some(brought) = brought else {
+        look::blank();
+        look::detail("Stopped there. What is above is done.");
+        return Ok(ExitCode::SUCCESS);
+    };
+    the_end(paths, &proved, &brought, is_later, began.elapsed());
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `all four`
+fn all(many: usize) -> String {
+    const WORDS: [&str; 9] =
+        ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    match many {
+        2 => "both".to_owned(),
+        _ => format!(
+            "all {}",
+            many.checked_sub(2)
+                .and_then(|at| WORDS.get(at))
+                .map_or_else(|| many.to_string(), |word| (*word).to_owned())
+        ),
+    }
+}
+
+/// `✓ Ready  rv guards 4 agents · 5 servers · 3 keys  [41s]`, what is left
+/// to the person, and the next step.
+fn the_end(
+    paths: &Paths,
+    proved: &[String],
+    brought: &more::Brought,
+    is_later: bool,
+    took: Duration,
+) {
+    let mut parts = vec![look::count(proved.len(), "agent", "agents")];
+    if brought.servers > 0 {
+        parts.push(look::count(brought.servers, "server", "servers"));
+    }
+    if brought.keys > 0 {
+        parts.push(look::count(brought.keys, "key", "keys"));
+    }
+    look::blank();
+    let stage = Stage::new();
+    stage.in_sections();
+    stage.tell(Mark::Done, "Ready", &format!("rv guards {}", parts.join(" · ")), Some(took));
+    drop(stage);
+    for (text, below) in &brought.left {
+        look::blank();
+        look::left(text, below);
+    }
+    look::blank();
+    look::info("Restart the agents that are open now.");
+    if let Some((what, then)) = doctor::too_old(Host::Claude, paths) {
+        look::info(&format!("{what}. {then}."));
+    }
+    // rv's new hooks for the log. The guard has its yes already.
+    let is_guarded = matches!(wiring::check(Host::Codex, paths), Ok(Wired::Yes));
+    if is_guarded && matches!(wiring::hears(Host::Codex, paths), Ok(Wired::Waiting(_))) {
+        look::info("Codex has new hooks of rv. Open it, type /hooks and say yes to them.");
     }
     if analytics::is_news(paths) && analytics::begin(true, paths).is_ok() {
         let out = look::typed("rv analytics off");
@@ -141,6 +216,11 @@ pub(super) fn show(installed: bool, paths: &Paths) -> Result<ExitCode> {
         Readiness::No(_) => ("See what agents do", "rv log"),
     };
     look::next(if is_later { "Open a new terminal, and then" } else { say }, command);
+}
+
+/// `rv setup --get-box`: the box's download, which setup leaves running.
+pub(super) fn get_box(paths: &Paths) -> Result<ExitCode> {
+    boxes::get(paths);
     Ok(ExitCode::SUCCESS)
 }
 

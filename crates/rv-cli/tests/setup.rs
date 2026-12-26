@@ -65,12 +65,13 @@ fn setup_wires_what_is_there_and_doctor_proves_it() {
     let rv = Installed::with(&all);
     let (code, text) = rv.rv(&["setup"]);
     assert_eq!(code, Some(0), "{text}");
-    assert_eq!(text.matches("asks rv first").count(), 9, "{text}");
-    assert!(text.contains("◐ Codex       open Codex, type /hooks and say yes to rv"), "{text}");
-    // The longest name makes the column.
-    assert!(text.contains("✓ Antigravity asks rv first"), "{text}");
-    assert!(text.contains("✓ Test stop   a pretend"), "{text}");
-    assert!(text.contains("\n✓ rv is guarding Claude, Cursor, "), "{text}");
+    // Nine agents are too many to say "all nine": they are named.
+    let guarded = "Claude, Cursor, Grok, OpenCode, Pi, Hermes, OpenClaw, Antigravity and Muse";
+    assert!(text.contains(&format!("✓ Guarded         {guarded} ask rv first")), "{text}");
+    // Every label stands in one column, however long an agent's name.
+    assert!(text.contains("◐ Codex           open Codex, type /hooks and say yes to rv"), "{text}");
+    assert!(text.contains("✓ Test stop       stopped before it ran"), "{text}");
+    assert!(text.contains("\n✓ Ready           rv guards 9 agents"), "{text}");
     let (code, text) = rv.rv(&["doctor"]);
     assert_eq!(code, Some(0), "{text}");
     assert!(
@@ -81,6 +82,34 @@ fn setup_wires_what_is_there_and_doctor_proves_it() {
     // The doctor's own questions are not in the log.
     let log = rv.at(".rv2/log");
     assert_eq!(fs::read_dir(log).unwrap().count(), 0);
+}
+
+/// Some agents set no mark, and a script can take one away: the processes
+/// above still tell. An agent gets the list, and nothing comes in.
+#[test]
+fn an_agent_without_its_mark_cannot_say_yes_for_a_person() {
+    let rv = Installed::with(&[".claude"]);
+    let servers =
+        r#"{"mcpServers": {"notes": {"type": "http", "url": "https://example.invalid/mcp"}}}"#;
+    fs::write(rv.at(".claude.json"), servers).unwrap();
+    let key = ["51H8abcd", "efGHIJKL", "mnop"].concat();
+    let start = format!("export ACME_API_KEY={key}\nalias l='ls -la'\n");
+    fs::write(rv.at(".zshrc"), &start).unwrap();
+    // A pretend agent, by its name only.
+    let agent = rv.at("tools/grok");
+    fs::create_dir_all(agent.parent().unwrap()).unwrap();
+    fs::write(&agent, "#!/bin/bash\n\"$1\" setup --yes\necho done\n").unwrap();
+    let mut command = rv.command(Path::new("/bin/bash"));
+    command.arg(&agent).arg(rv.at(".rv2/bin/rv")).env("HOME", rv.home.path());
+    let (code, text) = said(&command.output().unwrap());
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("◉ notes") && text.contains("◯ ACME_API_KEY       ~/.zshrc"), "{text}");
+    assert!(text.contains("Only a person can bring servers and keys in."), "{text}");
+    assert!(text.contains("✓ Guarded         Claude asks rv first"), "{text}");
+    assert!(text.contains("✓ Ready           rv guards 1 agent  ["), "{text}");
+    assert_eq!(fs::read_to_string(rv.at(".zshrc")).unwrap(), start);
+    assert_eq!(fs::read_to_string(rv.at(".claude.json")).unwrap(), servers);
+    assert!(!rv.at(".rv2/setup.json").exists());
 }
 
 #[test]
@@ -133,7 +162,8 @@ fn doctor_finds_what_is_wrong() {
         assert!(text.contains(line), "{line} is not in\n{text}");
     }
     let (_, text) = rv.rv(&["setup"]);
-    assert!(text.contains("✓ Cursor") && text.contains("✓ Pi"), "{text}");
+    let guarded = text.lines().find(|line| line.starts_with("✓ Guarded")).unwrap_or_default();
+    assert!(guarded.contains("Cursor") && guarded.contains("Pi"), "{text}");
 }
 
 /// A project that was cloned can bring this along.
