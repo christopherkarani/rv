@@ -287,8 +287,7 @@ paths or secrets anywhere. It does send anonymous usage counts: one event
 at install, then at most one a day with the rv and OS version, how many
 calls were allowed and stopped, which packs are on, and which agents are
 wired. If you answer why you are leaving when you uninstall, it sends that
-one digit too. Turn them off with `"analytics": {"enabled": false}` in
-`~/.config/rv/config.json`.
+one digit too. Turn them off with `rv analytics off`.
 </details>
 
 ## Roadmap
