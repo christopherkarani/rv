@@ -117,7 +117,35 @@ fn waits(sent: &Fields, event: &str) -> Option<Heard> {
 /// Whether tests passed, from the last line in which a test program sums up.
 /// `npm test | tail` ends well when tests fail, so the end alone says nothing.
 pub(super) fn tests(said: &str) -> Option<bool> {
-    said.lines().rev().take(400).find_map(sum)
+    let mut lines = said.lines().rev().take(400);
+    while let Some(line) = lines.next() {
+        // Python's own tests end in a bare `OK`, a line or two after how many
+        // they were. Many other programs say it too.
+        let ran = || lines.clone().take(4).any(|line| is_how_many(&without_colours(line)));
+        let found = sum(line).or_else(|| of_python(line).filter(|_| ran()));
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+/// `Ran 3 tests in 0.1s`
+fn is_how_many(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    words.next() == Some("Ran")
+        && words.next().is_some_and(|number| number.parse::<u64>().is_ok())
+        && words.next().is_some_and(|word| word.starts_with("test"))
+}
+
+/// `OK`, `OK (skipped=1)`, `FAILED (failures=1)`
+fn of_python(line: &str) -> Option<bool> {
+    let line = without_colours(line);
+    match line.trim().split(' ').next()? {
+        "OK" => Some(true),
+        "FAILED" => Some(false),
+        _ => None,
+    }
 }
 
 fn sum(line: &str) -> Option<bool> {
@@ -130,7 +158,6 @@ fn sum(line: &str) -> Option<bool> {
         ("test result: failed", false),
         ("** test succeeded **", true),
         ("** test failed **", false),
-        ("ok (", true),
         ("failures!", false),
         ("failed!  - failed:", false),
         ("passed!  - failed:", true),
@@ -155,18 +182,22 @@ fn sum(line: &str) -> Option<bool> {
         .iter()
         .any(|start| low.starts_with(start));
     // Pytest: `1 failed, 3 passed in 0.12s`. Mocha: `12 passing (40ms)`.
-    // RSpec: `12 examples, 0 failures`. unittest: `OK`, `FAILED (failures=1)`.
+    // RSpec: `12 examples, 0 failures`.
     let starts_with_number = low.starts_with(|c: char| c.is_ascii_digit());
-    if low == "ok" || low.starts_with("ok (skipped") {
+    // PHPUnit: `OK (12 tests, 30 assertions)`.
+    if low.starts_with("ok (") && number_before(&low, &["test", "tests"]).is_some() {
         return Some(true);
-    }
-    if low.starts_with("failed (") {
-        return Some(false);
     }
     if !is_sum && !starts_with_number {
         return None;
     }
-    let bad = number_before(&low, &["failed", "failing", "failure", "failures", "error", "errors"])
+    // Compilers and linters count errors too, and no tests.
+    let is_of_tests = low.split(|c: char| !c.is_alphanumeric()).any(|word| {
+        ["test", "tests", "passed", "failed", "passing", "failing", "examples"].contains(&word)
+    });
+    let errors: &[&str] = if is_of_tests { &["error", "errors"] } else { &[] };
+    let bad = number_before(&low, &["failed", "failing", "failure", "failures"])
+        .max(number_before(&low, errors))
         .or_else(|| number_after(&low, &["fail ", "failures: ", "failed: "]));
     if bad.is_some_and(|bad| bad > 0) {
         return Some(false);
@@ -252,6 +283,16 @@ mod tests_of {
             ("12 examples, 3 failures", Some(false)),
             ("4 files changed, 12 insertions(+)", None),
             ("two of them passed", None),
+            ("ok", None),
+            ("OK", None),
+            ("0 errors, 0 warnings", None),
+            ("12 files checked, 0 errors", None),
+            ("3 errors generated.", None),
+            ("OK (200)", None),
+            ("FAILED (timeout)", None),
+            ("Ran 3 tests in 0.1s\n\nOK (skipped=1)", Some(true)),
+            ("OK (12 tests, 30 assertions)", Some(true)),
+            ("2 passed, 1 error in 0.12s", Some(false)),
             ("", None),
         ] {
             assert_eq!(tests(said), is_good, "{said}");

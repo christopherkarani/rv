@@ -3,22 +3,25 @@
 use rv_core::Host;
 use serde_json::Value;
 
-use super::request::{
-    Fields, PATHS, Parsed, field, parse, patch, patched, place, plain, text, tool,
-};
+use super::request::{Fields, PATHS, Parsed, field, head, parse, patch, place, plain, text, tool};
 use crate::heard::{Aside, Written};
+
+/// How many files of one call are told. The log keeps no more.
+const MOST_FILES: usize = 200;
 
 const OLD: [&str; 5] = ["oldstring", "oldtext", "oldstr", "targetcontent", "oldsource"];
 const NEW: [&str; 5] = ["newstring", "newtext", "newstr", "replacementcontent", "newsource"];
 
-pub(super) fn read(host: Host, input: &[u8]) -> Option<Aside> {
+/// `runs` is whether the call runs: one that doesn't writes nothing.
+pub(super) fn read(host: Host, input: &[u8], runs: bool) -> Option<Aside> {
     let Parsed { sent, event } = parse(input)?;
     let nested = field(&sent, &["tool_call"]).and_then(Value::as_object);
     let call = text(&sent, &["tool_use_id", "tool_call_id"]);
     let call = call.or_else(|| nested.and_then(|call| text(call, &["id"])));
     let asked = text(&sent, &["last_user_input"]).map(str::to_owned);
     let (tool, input) = tool(&sent, &event);
-    let written = input.map(|input| written(host, tool, &input)).unwrap_or_default();
+    let written =
+        input.filter(|_| runs).map(|input| written(host, tool, &input)).unwrap_or_default();
     Some(Aside { call: call.map(str::to_owned), written, asked })
 }
 
@@ -43,17 +46,7 @@ fn written(host: Host, tool: &str, input: &Fields) -> Vec<Written> {
             edits_in(input, &mut edits);
             path().map(|path| Written { path, edits, is_whole: false }).into_iter().collect()
         }
-        "patch" | "applypatch" => {
-            let Some(patch) = patch(input) else { return Vec::new() };
-            let named =
-                patched(patch).filter(|(what, _)| what == "addfile" || what == "updatefile");
-            let one = |(_, file): (String, &str)| Written {
-                path: place(host, file),
-                edits: hunks(patch, file),
-                is_whole: false,
-            };
-            named.map(one).collect()
-        }
+        "patch" | "applypatch" => patch(input).map(|patch| hunks(host, patch)).unwrap_or_default(),
         _ => Vec::new(),
     }
 }
@@ -73,24 +66,38 @@ fn edits_in(fields: &Fields, found: &mut Vec<(String, String)>) {
     }
 }
 
-/// The lines that a patch takes out of a file and puts in.
-fn hunks(patch: &str, file: &str) -> Vec<(String, String)> {
-    let is_head = |line: &&str| line.starts_with("*** ");
-    let is_ours = |line: &&str| {
-        is_head(line) && line.split_once(':').is_some_and(|(_, name)| name.trim() == file)
-    };
-    let lines = patch.lines().skip_while(|line| !is_ours(line)).skip(1);
-    let (mut old, mut new) = (String::new(), String::new());
-    for line in lines.take_while(|line| !is_head(line)) {
+/// The files that a patch writes, each with the lines that it takes out and
+/// puts in. The agent waits meanwhile, so the patch is gone through once.
+fn hunks(host: Host, patch: &str) -> Vec<Written> {
+    let mut all: Vec<Written> = Vec::new();
+    let mut is_told = false;
+    for line in patch.lines() {
+        if line.starts_with("*** ") {
+            // Where it moves to belongs to the file before it.
+            let Some((what, file)) = head(line).filter(|(what, _)| what != "moveto") else {
+                continue;
+            };
+            is_told = what != "deletefile";
+            if is_told {
+                if all.len() == MOST_FILES {
+                    break;
+                }
+                let edits = vec![(String::new(), String::new())];
+                all.push(Written { path: place(host, file), edits, is_whole: false });
+            }
+            continue;
+        }
+        let edits = all.last_mut().filter(|_| is_told).and_then(|file| file.edits.last_mut());
+        let Some((old, new)) = edits else { continue };
         let (into, line) = match line.split_at_checked(1) {
-            Some(("-", rest)) => (&mut old, rest),
-            Some(("+", rest)) => (&mut new, rest),
+            Some(("-", rest)) => (old, rest),
+            Some(("+", rest)) => (new, rest),
             _ => continue,
         };
         into.push_str(line);
         into.push('\n');
     }
-    vec![(old, new)]
+    all
 }
 
 #[cfg(test)]
@@ -104,7 +111,7 @@ mod tests {
         let sent = serde_json::json!({
             "tool_name": "apply_patch", "tool_use_id": "c1", "tool_input": { "command": patch },
         });
-        let aside = super::read(Host::Codex, sent.to_string().as_bytes()).unwrap();
+        let aside = super::read(Host::Codex, sent.to_string().as_bytes(), true).unwrap();
         assert_eq!(aside.call.as_deref(), Some("c1"));
         let edits: Vec<_> =
             aside.written.iter().map(|one| (one.path.to_str(), &one.edits)).collect();
@@ -121,8 +128,37 @@ mod tests {
                 { "old_string": "a", "new_string": "b" }, { "old_string": "c", "new_string": "" },
             ] },
         });
-        let aside = super::read(Host::Claude, sent.to_string().as_bytes()).unwrap();
+        let aside = super::read(Host::Claude, sent.to_string().as_bytes(), true).unwrap();
         assert_eq!(aside.written[0].edits.len(), 2);
         assert!(!aside.written[0].is_whole);
+    }
+
+    #[test]
+    fn a_patch_with_many_files_takes_no_time() {
+        let files = (0..50_000).map(|file| format!("*** Update File: src/{file}.ts\n-a\n+b\n"));
+        let patch = format!("*** Begin Patch\n{}*** End Patch", files.collect::<String>());
+        let sent = serde_json::json!({
+            "tool_name": "apply_patch", "tool_use_id": "c1", "tool_input": { "command": patch },
+        });
+        let sent = sent.to_string();
+        let start = std::time::Instant::now();
+        let aside = super::read(Host::Codex, sent.as_bytes(), true).unwrap();
+        assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
+        assert_eq!(aside.written.len(), MOST_FILES);
+        let last = aside.written.last().unwrap();
+        assert_eq!(last.edits, [("a\n".to_owned(), "b\n".to_owned())]);
+
+        let stopped = super::read(Host::Codex, sent.as_bytes(), false).unwrap();
+        assert_eq!((stopped.call.as_deref(), stopped.written.len()), (Some("c1"), 0));
+    }
+
+    #[test]
+    fn a_file_that_moves_or_goes_keeps_its_lines_to_itself() {
+        let patch = "*** Begin Patch\n*** Update File: a.ts\n*** Move to: b.ts\n-one\n+two\n\
+                     *** Delete File: c.ts\n-gone\n*** End Patch";
+        let told = hunks(Host::Codex, patch);
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].path.to_str(), Some("a.ts"));
+        assert_eq!(told[0].edits, [("one\n".to_owned(), "two\n".to_owned())]);
     }
 }

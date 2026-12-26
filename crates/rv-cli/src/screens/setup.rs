@@ -105,6 +105,11 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
         if let Some((what, then)) = doctor::too_old(Host::Claude, paths) {
             look::detail(&format!("{what}. {then}."));
         }
+        // rv's new hooks for the log. The guard has its yes already.
+        let is_guarded = matches!(wiring::check(Host::Codex, paths), Ok(Wired::Yes));
+        if is_guarded && matches!(wiring::hears(Host::Codex, paths), Ok(Wired::Waiting(_))) {
+            look::detail("Codex has new hooks of rv. Open it, type /hooks and say yes to them.");
+        }
     }
     if failed {
         look::next("See what is wrong", "rv doctor");

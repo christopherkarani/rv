@@ -11,6 +11,7 @@
 //! - anything else, an MCP tool for example, or a list of names: runs.
 
 use std::path::{Path, PathBuf};
+use std::str::Lines;
 
 use rv_core::{CallKind, Host, Takes, ToolCall};
 use serde_json::{Map, Value};
@@ -156,8 +157,8 @@ fn takes(host: Host, tool: &str, input: &Fields, kind: &CallKind) -> Takes {
         "patch" | "applypatch" => {
             let mut last = None;
             let text = patch(input).unwrap_or_default();
-            for (what, file) in patched(text) {
-                if what == "updatefile" && cuts(&lines_of(text, file), SOME_LINES) {
+            for (what, file, rest) in patched_with_rest(text) {
+                if what == "updatefile" && cuts(&hunks(rest), SOME_LINES) {
                     takes.replaced.push(place(host, file));
                 }
                 let file = place(host, file);
@@ -213,15 +214,13 @@ fn edits_in(value: &Value, found: &mut Vec<Edit>) {
     }
 }
 
-/// The hunks of one file in a patch, as edits.
-fn lines_of(patch: &str, file: &str) -> Vec<Edit> {
+/// The hunks of one file in a patch, as edits, from the lines after its name.
+/// Only the lines of this file are gone through: the agent waits.
+fn hunks(rest: Lines) -> Vec<Edit> {
     let is_head = |line: &&str| line.trim_start().starts_with("***");
-    let mut rest = patch.lines().skip_while(|line| {
-        !(is_head(line) && line.split_once(':').is_some_and(|(_, name)| name.trim() == file))
-    });
-    rest.next();
+    let is_moved = |line: &&str| head(line).is_some_and(|(what, _)| what == "moveto");
     let mut edits: Vec<Edit> = vec![(0, 0)];
-    for line in rest.skip_while(is_head).take_while(|line| !is_head(line)) {
+    for line in rest.skip_while(is_moved).take_while(|line| !is_head(line)) {
         let Some(edit) = edits.last_mut() else { break };
         match line.as_bytes().first() {
             Some(b'@') => edits.push((0, 0)),
@@ -312,12 +311,27 @@ pub(super) fn patch(input: &Fields) -> Option<&str> {
 /// The files named in a patch in the `*** Update File: …` format, each with
 /// what becomes of it.
 pub(super) fn patched(patch: &str) -> impl Iterator<Item = (String, &str)> {
-    patch.lines().filter_map(|line| {
-        let (what, file) = line.trim().strip_prefix("***")?.split_once(':')?;
-        let what = plain(what);
-        let names = ["addfile", "updatefile", "deletefile", "moveto"].contains(&what.as_str());
-        (names && !file.trim().is_empty()).then(|| (what, file.trim()))
+    patched_with_rest(patch).map(|(what, file, _)| (what, file))
+}
+
+/// The same, each with the lines after it.
+fn patched_with_rest(patch: &str) -> impl Iterator<Item = (String, &str, Lines<'_>)> {
+    let mut lines = patch.lines();
+    std::iter::from_fn(move || {
+        loop {
+            if let Some((what, file)) = head(lines.next()?) {
+                return Some((what, file, lines.clone()));
+            }
+        }
     })
+}
+
+/// `*** Update File: a.ts` as what becomes of the file, and its name.
+pub(super) fn head(line: &str) -> Option<(String, &str)> {
+    let (what, file) = line.trim().strip_prefix("***")?.split_once(':')?;
+    let what = plain(what);
+    let names = ["addfile", "updatefile", "deletefile", "moveto"].contains(&what.as_str());
+    (names && !file.trim().is_empty()).then(|| (what, file.trim()))
 }
 
 /// A search, as the command that prints the same. One that only lists the

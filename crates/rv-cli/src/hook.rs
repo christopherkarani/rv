@@ -153,13 +153,14 @@ fn judged(call: &ToolCall, input: &[u8]) -> Result<u64, Box<Stop>> {
     let mut kept = 0;
     if let Some(paths) = paths.as_ref().filter(|_| !is_proof(call)) {
         // A fault in keeping a copy or writing the log must not lose the
-        // answer: without one, the agent runs the command.
-        let recorded = catch_unwind(AssertUnwindSafe(|| {
-            let aside = heard::aside(call.host, input);
-            // Before the call, whose job this is.
-            hear::asked(&aside, call, paths);
-            record(call, &aside, &judgement, micros, paths)
-        }));
+        // answer: without one, the agent runs the command. And what is only for
+        // the log must not lose the copy.
+        let aside = AssertUnwindSafe(|| heard::aside(call.host, input, !judgement.stops()));
+        let aside = catch_unwind(aside).unwrap_or_default();
+        // Before the call, whose job this is.
+        let _ = catch_unwind(AssertUnwindSafe(|| hear::asked(&aside, call, paths)));
+        let recorded =
+            catch_unwind(AssertUnwindSafe(|| record(call, &aside, &judgement, micros, paths)));
         // What a box brings home comes back as a whole.
         if !boxed::is_inside(paths) {
             kept = recorded.unwrap_or(0);
@@ -229,7 +230,8 @@ fn record(
     let changes = if judgement.stops() || aside.written.is_empty() {
         Vec::new()
     } else {
-        hear::changes(aside, call, &around(call, Some(paths)))
+        let changes = || hear::changes(aside, call, &around(call, Some(paths)));
+        catch_unwind(AssertUnwindSafe(changes)).unwrap_or_default()
     };
     let entry = Entry {
         id,

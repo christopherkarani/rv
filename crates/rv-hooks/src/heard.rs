@@ -79,8 +79,9 @@ pub struct Written {
     pub is_whole: bool,
 }
 
-/// Reads that from the request for a call.
+/// Reads that from the request for a call. `runs` is whether rv lets it: a
+/// call that is stopped writes no files.
 #[must_use]
-pub fn aside(host: Host, input: &[u8]) -> Aside {
-    hosts::aside(host, input)
+pub fn aside(host: Host, input: &[u8], runs: bool) -> Aside {
+    hosts::aside(host, input, runs)
 }

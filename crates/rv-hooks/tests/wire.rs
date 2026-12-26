@@ -330,3 +330,27 @@ fn unreadable() {
                        "tool_input": {"command": "ls"}});
     assert_eq!(codec(Host::Claude).read(after.to_string().as_bytes()), Request::NotForUs);
 }
+
+/// The agent waits for rv, and not for ever.
+#[test]
+fn a_patch_with_many_files_is_read_in_time() {
+    let files = (0..50_000).map(|file| format!("*** Update File: src/{file}.ts\n-a\n+b\n"));
+    let patch = format!("*** Begin Patch\n{}*** End Patch", files.collect::<String>());
+    let sent = json!({"tool_name": "apply_patch", "tool_input": {"command": patch}});
+    let start = std::time::Instant::now();
+    let call = call(Host::Codex, &sent);
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    assert_eq!(call.takes, Takes::default());
+}
+
+#[test]
+fn each_part_of_a_patch_counts_for_its_own_file() {
+    let gone = "-one\n-two\n-three\n-four\n-five\n-six\n";
+    let patch = format!(
+        "*** Begin Patch\n*** Update File: a.ts\n*** Update File: b.ts\n@@\n{gone}\
+         *** Update File: c.ts\n@@\n-x\n+y\n*** Update File: c.ts\n@@\n{gone}*** End Patch"
+    );
+    let sent = json!({"tool_name": "apply_patch", "tool_input": {"command": patch}});
+    let replaced = call(Host::Codex, &sent).takes.replaced;
+    assert_eq!(replaced, [PathBuf::from("b.ts"), PathBuf::from("c.ts")]);
+}

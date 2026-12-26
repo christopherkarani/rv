@@ -20,8 +20,8 @@ pub(crate) fn heard(input: &[u8]) -> Option<Told> {
     heard::read(input)
 }
 
-pub(crate) fn aside(host: Host, input: &[u8]) -> Aside {
-    aside::read(host, input).unwrap_or_default()
+pub(crate) fn aside(host: Host, input: &[u8], runs: bool) -> Aside {
+    aside::read(host, input, runs).unwrap_or_default()
 }
 
 /// One agent.

@@ -201,7 +201,7 @@ fn ears(host: Host, paths: &Paths, is_new_claude: bool) -> Vec<Part> {
                 hook(&["hooks", "Notification"], Some(waits)),
                 hook(&["hooks", "Stop"], None),
                 newer(&["hooks", "StopFailure"], None),
-                hook(&["hooks", "SessionEnd"], None),
+                newer(&["hooks", "SessionEnd"], None),
             ];
             all.into_iter().map(|kind| part(".claude/settings.json", kind)).collect()
         }
