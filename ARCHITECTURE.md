@@ -304,6 +304,10 @@ process end with the log written, took 1.7 ms.
 6. `rv undo` first keeps what stands there now, then puts the copy back. So an
    undo can be undone. `rv undo` typed twice never writes over what the first
    one brought back; that takes the id.
+7. When a person would miss what a command deletes, the agent shows one line:
+   `rv kept 12 files · rv undo`. Not for what tools make again, not for a file
+   that is only written over, and not in a box, whose work comes back as a whole.
+   OpenCode 2 has no place for such a line.
 
 ## 7. The life of a key
 
@@ -413,8 +417,12 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    its own `/login`, once: one home per agent is kept for all boxes. Programs
    that it would get at its first start, as Pi does, come before it starts. rv
    never reads the login, and the guard stops agents outside from reading it.
-   How Claude looks (full screen, colours) is taken from this computer, until
-   the person chooses something else in a box.
+   How an agent looks and which model it starts with is taken from this
+   computer, until the person chooses something else in a box: a short list of
+   settings for each agent (`rv-hooks`, `wiring/look.rs`) and the person's own
+   themes. Only plain words go in, never a key, a sign-in, a program or an
+   address. A model that a box cannot reach yet is not chosen, and the agent says
+   what it needs.
 7. **The guard also runs inside**, as the static Linux build of rv, mounted
    read-only. An update of rv leaves the one in an open box as it was. A box protects your computer, but a lent GitHub key can still
    delete a repository, so the stop list still matters there. What it stopped is
@@ -446,7 +454,9 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
      `.husky`, `.envrc`, `mise.toml`, an editor's settings and tasks, agents'
      settings, and the scripts that their hooks start) is held in
      `~/.rv2/held`. rv names all of them, asks once on a terminal, and says where
-     they are. So is a Git setting that gives a remote another address: the next
+     they are. `rv held` lists them later: a person reads one beside their own
+     version, and lets it in or deletes it. What goes in is kept by undo first,
+     like everything that comes home. So is a Git setting that gives a remote another address: the next
      push would go there.
    Commits come home as objects that your `git` fetches and checks. The box's
    `.git` folder never does, because its hooks and settings can start programs.
@@ -513,7 +523,7 @@ One folder, readable only by you.
 | `~/.rv2/browser/<project>/` | a file for each website a person signed in to, sealed; their key is in the key store | `rv browser share` |
 | `~/.rv2/analytics/` | a random id, and counts that wait to be sent (section 20). Not there when nothing is sent | `rv setup`, and once a day a process beside a hook |
 | `~/.rv2/box/` | the image, one home per agent, the copies of running boxes | `rv claude` |
-| `~/.rv2/held/<id>/` | files from a box that would run by themselves here | `rv claude` |
+| `~/.rv2/held/<id>/` | files from a box that would run by themselves here, and beside them `<id>.json`: whose they are and where they belong | `rv claude`; `rv held` takes them out |
 
 The log is JSON lines, one file a month. Several agents can write at once,
 because one short append is whole on every system we support. `grep` reads it.
