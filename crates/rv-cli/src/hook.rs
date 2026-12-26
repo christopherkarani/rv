@@ -20,14 +20,15 @@ use std::time::{Duration, Instant, SystemTime};
 use jiff::Timestamp;
 use rv_core::{CallKind, Config, Deed, Host, Judgement, Paths, Stop, ToolCall, Verdict};
 use rv_guard::{Around, DEADLINE, judge_in_time, places};
+use rv_hooks::heard::{self, Aside};
 use rv_hooks::wiring::{commands_in_settings, is_proof};
 use rv_hooks::{Request, card, codec};
 use rv_log::{Entry, Event, Log, NotKept, new_id};
 use rv_undo::{Budget, Folders, Keeper, Loss, Losses, losses, losses_in_scripts};
 
 use self::answer::Answer;
-use crate::analytics;
 use crate::screens::boxed;
+use crate::{analytics, hear};
 
 /// More than any agent sends for a command the guard would read. The rest is
 /// left unread, the JSON does not parse, and the call is stopped.
@@ -69,7 +70,7 @@ pub(crate) fn answer(host: Option<&OsStr>) -> ExitCode {
     let reply = match request {
         Request::NotForUs => codec.run(),
         Request::Unreadable => codec.stop(&unreadable(), None),
-        Request::Call(call) => match judged(&call, &|stop| {
+        Request::Call(call) => match judged(&call, &input, &|stop| {
             answer.will_be(stop.map_or_else(|| codec.run(), |stop| codec.stop(stop, None)));
         }) {
             Err(stop) => codec.stop(&stop, None),
@@ -140,7 +141,7 @@ fn changed(
     }
     let commands = commands_in_settings(&text);
     call.kind = CallKind::Settings { path: path.clone(), text, commands };
-    let stop = judged(&call, &|stop| known(stop, &path)).err()?;
+    let stop = judged(&call, &[], &|stop| known(stop, &path)).err()?;
     Some((stop, path))
 }
 
@@ -149,9 +150,10 @@ fn no_text() -> Box<Stop> {
 }
 
 /// The stop for a call, or how many files rv kept that are worth a word when
-/// it runs. What there is to log and to keep is in place by then. `known` hears
-/// of the stop, or that there is none, before that.
-fn judged(call: &ToolCall, known: &dyn Fn(Option<&Stop>)) -> Result<u64, Box<Stop>> {
+/// it runs. `input` is what the agent sent. What there is to log and to keep is
+/// in place by then. `known` hears of the stop, or that there is none, before
+/// that.
+fn judged(call: &ToolCall, input: &[u8], known: &dyn Fn(Option<&Stop>)) -> Result<u64, Box<Stop>> {
     if matches!(call.kind, CallKind::Other(_)) {
         return Ok(0);
     }
@@ -169,8 +171,14 @@ fn judged(call: &ToolCall, known: &dyn Fn(Option<&Stop>)) -> Result<u64, Box<Sto
     let mut kept = 0;
     if let Some(paths) = paths.as_ref().filter(|_| !is_proof(call)) {
         // A fault in keeping a copy or writing the log must not lose the
-        // answer: without one, the agent runs the command.
-        let recorded = catch_unwind(AssertUnwindSafe(|| record(call, &judgement, micros, paths)));
+        // answer: without one, the agent runs the command. And what is only for
+        // the log must not lose the copy.
+        let aside = AssertUnwindSafe(|| heard::aside(call.host, input, !judgement.stops()));
+        let aside = catch_unwind(aside).unwrap_or_default();
+        // Before the call, whose job this is.
+        let _ = catch_unwind(AssertUnwindSafe(|| hear::asked(&aside, call, paths)));
+        let recorded =
+            catch_unwind(AssertUnwindSafe(|| record(call, &aside, &judgement, micros, paths)));
         // What a box brings home comes back as a whole.
         if !boxed::is_inside(paths) {
             kept = recorded.unwrap_or(0);
@@ -206,7 +214,13 @@ pub(crate) fn project(from: &Path) -> Option<PathBuf> {
 }
 
 /// Gives back how many files it kept that are worth a word.
-fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) -> u64 {
+fn record(
+    call: &ToolCall,
+    aside: &Aside,
+    judgement: &Judgement,
+    micros: u64,
+    paths: &Paths,
+) -> u64 {
     let now = Timestamp::now();
     let id = new_id(now);
     let (kind, what) = match &call.kind {
@@ -231,6 +245,12 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) ->
         }
         Verdict::Stop(stop) => (Kept::default(), Some(stop.clone())),
     };
+    let changes = if judgement.stops() || aside.written.is_empty() {
+        Vec::new()
+    } else {
+        let changes = || hear::changes(aside, call, &around(call, Some(paths)));
+        catch_unwind(AssertUnwindSafe(changes)).unwrap_or_default()
+    };
     let entry = Entry {
         id,
         at: now,
@@ -247,6 +267,8 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) ->
             kept: copy,
             not_kept: why_not,
             micros,
+            call: aside.call.clone(),
+            changes,
         },
     };
     // A full disk must not stop work, and there is nobody here to tell.
@@ -258,7 +280,7 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) ->
 /// The text without credentials, and without the end when it is long. The cut
 /// is between two words, so that no half of a key is left, which redaction
 /// would not know.
-fn shown(text: &str) -> String {
+pub(crate) fn shown(text: &str) -> String {
     let Some(start) = text.get(..text.floor_char_boundary(MOST_SHOWN)).filter(|s| *s != text)
     else {
         return rv_core::redact::command(text);

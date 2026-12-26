@@ -1,10 +1,12 @@
-//! From what lies on the disk to the agents that rv term shows.
+//! From what lies on the disk to the jobs that rv term shows.
 //!
 //! What a box says of itself is only ever shown: every id that leads to a
 //! folder or to a copy comes from rv's own files out here.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use jiff::Timestamp;
 use rv_core::{Host, Stop};
@@ -13,15 +15,14 @@ use rv_log::{Entry, Event, NotKept};
 use rv_undo::Copy;
 
 use super::super::{log, undo};
-use super::now::came_home;
-use super::world::{self, Back, Changed, Did, Needs, Run, Said, Since, Step, Stopped, World};
+use super::jobs::{APART, Item, Session, split};
+use super::story::Does;
+use super::world::{
+    Back, Changed, Did, Job, Known, Needs, Since, Step, Stopped, World, files, seconds,
+};
 use crate::hook::project;
 use crate::look::{self, agent, plain};
 
-/// An agent outside a box that did nothing for so long is done.
-const RESTS: i64 = 10 * 60;
-/// After so long it is another piece of work, also in the same session.
-const APART: i64 = 6 * 60 * 60;
 /// Where a box has the project.
 const INSIDE: &str = "/work/";
 
@@ -32,8 +33,6 @@ pub(super) struct BoxFacts {
     pub(super) project: PathBuf,
     pub(super) began: Timestamp,
     pub(super) ended: Option<Timestamp>,
-    /// The names of its keys.
-    pub(super) keys: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -50,142 +49,268 @@ pub(super) struct Facts {
     /// What a box changed until now.
     pub(super) so_far: HashMap<String, Vec<Changed>>,
     pub(super) needs: Option<Needs>,
+    pub(super) deaf: Option<String>,
     pub(super) since: HashMap<String, Since>,
+    /// What rv worked out about each step already.
+    pub(super) known: RefCell<HashMap<(String, bool), Arc<Known>>>,
+}
+
+/// The sessions, while they are put together.
+#[derive(Default)]
+struct Sessions {
+    all: Vec<Session>,
+    /// Where each is in the list, by its key.
+    by_key: HashMap<String, usize>,
 }
 
 impl Facts {
     pub(super) fn world(&self, now: Timestamp) -> World {
-        let mut runs: Vec<Run> = self.boxes.iter().map(|(id, one)| self.of_box(id, one)).collect();
-        let mut made = Unboxed { facts: self, runs: Vec::new(), open: HashMap::new() };
+        let mut sessions = Sessions::default();
+        for (id, one) in &self.boxes {
+            sessions.add(self.of_box(id, one));
+        }
         for entry in &self.entries {
-            if matches!(entry.event, Event::BoxEnded { .. }) {
-                continue;
-            }
-            let own = entry.in_box.as_ref();
-            match own.and_then(|id| runs.iter_mut().find(|run| run.key == *id)) {
-                Some(run) => self.add(run, entry),
-                None => made.take(entry),
-            }
-        }
-        for run in &mut made.runs {
-            // Nobody says when an agent outside a box ends.
-            if !run.in_box && run.ended.is_some_and(|last| world::seconds(last, now) < RESTS) {
-                run.ended = None;
-            }
-        }
-        runs.append(&mut made.runs);
-        for run in &mut runs {
-            run.steps.sort_by_key(|step| step.at);
-            if !run.in_box {
-                run.files = written(&run.steps);
+            if !matches!(entry.event, Event::BoxEnded { .. })
+                && let Some(session) = self.session_of(entry, &mut sessions)
+            {
+                let from = if session.in_box {
+                    Path::new(INSIDE).to_owned()
+                } else {
+                    session.project.clone().unwrap_or_else(|| "/".into())
+                };
+                if let Some(item) = self.item(entry, &from, session.in_box.then_some(&session.key))
+                {
+                    session.items.push((entry.at, entry.id.clone(), item));
+                }
             }
         }
-        // One that did nothing at all and is over has nothing to tell.
-        runs.retain(|run| run.in_box || !run.steps.is_empty());
-        runs.sort_by(|a, b| (a.began, &a.key).cmp(&(b.began, &b.key)));
-        World { now, runs, needs: self.needs.clone(), since: self.since.clone() }
+        let mut jobs: Vec<Job> = Vec::new();
+        for mut session in sessions.all {
+            session.items.sort_by_key(|(at, ..)| *at);
+            let mut own = split(&session, now);
+            if let Some(one) = self.boxes.get(&session.key) {
+                if own.is_empty() {
+                    own.push(self.idle(&session, one));
+                }
+                if let ([job], Some(files)) = (&mut *own, self.files_of(&session.key)) {
+                    job.files = files;
+                }
+            }
+            jobs.append(&mut own);
+        }
+        // One that nobody asked for, and that did nothing, has nothing to tell.
+        jobs.retain(|job| job.in_box || !job.more.is_empty() || !job.steps.is_empty());
+        jobs.sort_by(|a, b| (a.began, &a.key).cmp(&(b.began, &b.key)));
+        World {
+            now,
+            jobs,
+            needs: self.needs.clone(),
+            deaf: self.deaf.clone(),
+            since: self.since.clone(),
+            tally: OnceLock::new(),
+        }
     }
 
-    fn of_box(&self, id: &str, one: &BoxFacts) -> Run {
-        let mut run = Run {
+    /// A box, with what its own log says.
+    fn of_box(&self, id: &str, one: &BoxFacts) -> Session {
+        // What rv wrote down out here counts more: it stands there once.
+        let told = self.entries.iter().filter(|entry| entry.in_box.as_deref() == Some(id));
+        let mut told: HashSet<&str> = told.map(|entry| entry.id.as_str()).collect();
+        let mut items = Vec::new();
+        for entry in self.inside.get(id).into_iter().flatten() {
+            if told.insert(&entry.id)
+                && let Some(mut item) = self.item(entry, Path::new(INSIDE), Some(&id.to_owned()))
+            {
+                // A copy in the box's own folder is none that a person has.
+                if let Item::Step(step) = &mut item {
+                    (step.back, step.no_copy) = (None, None);
+                }
+                items.push((entry.at, format!("{id}/{}", entry.id), item));
+            }
+        }
+        Session {
             key: id.to_owned(),
-            host: Some(one.host),
             who: agent(one.host).to_owned(),
             place: look::place(&one.project, &self.home),
             project: Some(one.project.clone()),
             in_box: true,
-            began: one.began,
-            ended: one.ended,
-            steps: Vec::new(),
-            files: self.so_far.get(id).cloned().unwrap_or_default(),
-            keys: named(&one.keys),
-        };
-        // What rv wrote down out here counts more: it stands there once.
-        let told = self.entries.iter().filter(|entry| entry.in_box.as_deref() == Some(id));
-        let mut told: HashSet<&str> = told.map(|entry| entry.id.as_str()).collect();
-        for entry in self.inside.get(id).into_iter().flatten() {
-            if told.insert(&entry.id)
-                && let Some(mut step) = self.step(entry, Path::new(INSIDE))
-            {
-                // A copy in the box's own folder is none that a person has.
-                (step.back, step.no_copy) = (None, None);
-                step.id = format!("{id}/{}", entry.id);
-                run.steps.push(step);
-            }
+            open_box: one.ended.is_none().then(|| id.to_owned()),
+            closed: one.ended,
+            items,
         }
-        run
     }
 
-    fn add(&self, run: &mut Run, entry: &Entry) {
-        if let Event::BroughtHome { changed, .. } = &entry.event {
-            let one = |came: &rv_log::Came| Changed {
-                path: plain(&came.path),
-                added: came.added,
-                removed: came.removed,
-            };
-            run.files = changed.iter().map(one).collect();
+    /// The job of a box in which nothing happened yet.
+    fn idle(&self, session: &Session, one: &BoxFacts) -> Job {
+        // As if its key was used at its start, and without the key.
+        let mut session = session.clone();
+        session.items.push((one.began, session.key.clone(), Item::Key(String::new())));
+        let mut jobs = split(&session, one.began);
+        let mut job = jobs.remove(0);
+        (job.ended, job.keys) = (one.ended, Vec::new());
+        job
+    }
+
+    /// What a box changed, counted by rv itself.
+    fn files_of(&self, id: &str) -> Option<Vec<Changed>> {
+        let landed = self.entries.iter().rev().filter(|entry| entry.in_box.as_deref() == Some(id));
+        let landed = landed.filter_map(|entry| match &entry.event {
+            Event::BroughtHome { changed, .. } => {
+                Some(changed.iter().map(|came| self.came(came, Path::new(INSIDE))).collect())
+            }
+            _ => None,
+        });
+        landed.into_iter().next().or_else(|| self.so_far.get(id).cloned())
+    }
+
+    fn came(&self, came: &rv_log::Came, from: &Path) -> Changed {
+        Changed { path: self.path(&came.path, from), added: came.added, removed: came.removed }
+    }
+
+    /// The session that an entry belongs to. Makes it when it is new.
+    fn session_of<'a>(&self, entry: &Entry, sessions: &'a mut Sessions) -> Option<&'a mut Session> {
+        if let Some(at) = entry.in_box.as_ref().and_then(|id| sessions.by_key.get(id)) {
+            return sessions.all.get_mut(*at);
         }
-        let from = if run.in_box {
-            Path::new(INSIDE)
-        } else {
-            run.project.as_deref().unwrap_or(Path::new("/"))
+        let who = log::who(entry);
+        // A key goes out for whoever works at that moment.
+        let by_time = matches!(entry.event, Event::KeyUsed { .. });
+        if by_time || matches!(entry.event, Event::Served { .. }) && entry.session.is_none() {
+            let last = |one: &Session| one.items.last().map(|(at, ..)| *at);
+            let near = sessions.all.iter().enumerate().filter(|(_, one)| {
+                entry.host.is_some()
+                    && !one.in_box
+                    && one.who == who
+                    && last(one).is_some_and(|last| seconds(last, entry.at) < APART)
+            });
+            if let Some((at, _)) = near.max_by_key(|(_, one)| last(one)) {
+                return sessions.all.get_mut(at);
+            }
+            if by_time {
+                return None;
+            }
+        }
+        let top = entry.cwd.as_deref().map(|cwd| project(cwd).unwrap_or_else(|| cwd.to_owned()));
+        let of =
+            entry.session.clone().or_else(|| top.as_ref().map(|top| top.display().to_string()));
+        // A box whose own lines are gone: only that its work came home.
+        let key = match &entry.in_box {
+            Some(id) => format!("box {id}"),
+            None if matches!(entry.event, Event::BroughtHome { .. }) => entry.id.clone(),
+            None => format!("{who} {}", of.unwrap_or_default()),
         };
-        let Some(mut step) = self.step(entry, from) else { return };
-        // A key is told once for each place it went to.
-        if step.did == Did::Used && run.steps.iter().any(|one| one.what == step.what) {
-            return;
-        }
-        if run.in_box {
-            step.id = format!("{}/{}", run.key, step.id);
-        }
-        run.steps.push(step);
+        let at = match sessions.by_key.get(&key) {
+            Some(at) => *at,
+            None => sessions.add(Session {
+                key,
+                who: who.to_owned(),
+                place: top.as_ref().map(|top| look::place(top, &self.home)).unwrap_or_default(),
+                project: top,
+                in_box: entry.in_box.is_some() || matches!(entry.event, Event::BroughtHome { .. }),
+                open_box: None,
+                closed: None,
+                items: Vec::new(),
+            }),
+        };
+        sessions.all.get_mut(at)
+    }
+
+    /// An entry as a part of a job. `in_box` is the box that it is from.
+    fn item(&self, entry: &Entry, from: &Path, in_box: Option<&String>) -> Option<Item> {
+        Some(match &entry.event {
+            Event::KeyUsed { key, .. } => Item::Key(name_of_key(key)),
+            Event::Asked { words } => Item::Asked(words.clone()),
+            Event::Waits { words } => Item::Waits(words.clone()),
+            Event::Answered { words, busy, failed } => {
+                Item::Answered { words: words.clone(), busy: *busy, failed: *failed }
+            }
+            Event::Ended { call, failed, tests } => {
+                Item::Ended { call: call.clone(), failed: *failed, tests: *tests }
+            }
+            _ => {
+                let mut step = self.step(entry, from)?;
+                if let Some(id) = in_box {
+                    step.id = format!("{id}/{}", step.id);
+                }
+                Item::Step(Box::new(step))
+            }
+        })
     }
 
     /// `None` for what is no step of an agent.
     fn step(&self, entry: &Entry, from: &Path) -> Option<Step> {
         let mut step = Step {
             id: entry.id.clone(),
+            call: Some(entry.id.clone()),
             at: entry.at,
+            until: None,
             did: Did::Ran,
             what: String::new(),
             stop: None,
             back: None,
             no_copy: None,
-            said: Said::default(),
+            failed: None,
+            tests: None,
+            changes: Vec::new(),
+            known: Arc::default(),
         };
         match &entry.event {
-            Event::Judged { kind, what, stopped, stop, kept, not_kept, micros, .. } => {
+            Event::Judged { kind, what, stopped, stop, kept, not_kept, call, changes, .. } => {
                 step.did = match &**kind {
                     "read" => Did::Read,
                     "write" => Did::Wrote,
                     "delete" => Did::Removed,
                     _ => Did::Ran,
                 };
-                step.what =
-                    if step.did == Did::Ran { plain(what.trim()) } else { self.path(what, from) };
-                if *stopped {
-                    let stop = stop.as_deref().map(|stop| because(stop, *micros));
-                    step.stop = Some(stop.unwrap_or_default());
-                    return Some(step);
+                step.what = if step.did == Did::Ran {
+                    // The lines stay: they say where a command ends.
+                    let lines: Vec<String> = what.trim().lines().map(plain).collect();
+                    lines.join("\n")
+                } else {
+                    self.path(what, from)
+                };
+                if call.is_some() {
+                    step.call.clone_from(call);
                 }
-                (step.back, step.no_copy) = self.back(kept.as_deref(), *not_kept);
-            }
-            Event::KeyUsed { key, to, .. } => {
-                step.did = Did::Used;
-                step.what = format!("{} key at {}", name_of_key(key), plain(to));
+                if *stopped {
+                    step.stop = Some(stop.as_deref().map(because).unwrap_or_default());
+                } else {
+                    step.changes = changes.iter().map(|came| self.came(came, from)).collect();
+                    (step.back, step.no_copy) = self.back(kept.as_deref(), *not_kept);
+                    // An older rv only wrote down which file it was.
+                    if step.did == Did::Wrote && step.changes.is_empty() {
+                        let path = step.what.clone();
+                        step.changes = vec![Changed { path, added: 0, removed: 0 }];
+                    }
+                }
             }
             Event::Served { server, tool, failed, .. } => {
                 step.did = Did::Called;
                 let end = if *failed { ", and it failed" } else { "" };
                 step.what = format!("{} in {}{end}", plain(tool), plain(server));
             }
-            Event::BroughtHome { files, kept, .. } => {
-                (step.did, step.what) = came_home(*files);
+            Event::BroughtHome { files: many, kept, changed } => {
+                (step.did, step.what) = (Did::Home, format!("{} came home", files(*many)));
                 (step.back, step.no_copy) = self.back(kept.as_deref(), None);
+                step.changes = changed.iter().map(|came| self.came(came, from)).collect();
             }
-            Event::BoxEnded { .. } => return None,
+            Event::BoxEnded { .. }
+            | Event::KeyUsed { .. }
+            | Event::Asked { .. }
+            | Event::Ended { .. }
+            | Event::Waits { .. }
+            | Event::Answered { .. } => return None,
         }
+        step.known = self.known(&step);
         Some(step)
+    }
+
+    /// What the step is for. Worked out once: a world is made again every few
+    /// seconds.
+    fn known(&self, step: &Step) -> Arc<Known> {
+        let key = (step.id.clone(), step.back.is_some());
+        let mut known = self.known.borrow_mut();
+        known.entry(key).or_insert_with(|| Arc::new(Does::of(step.did, &step.what).into())).clone()
     }
 
     /// A path as the agent would say it. Several stand behind each other.
@@ -216,13 +341,11 @@ impl Facts {
         if !can && !undone {
             return (None, Some(ONLY_A_PART));
         }
-        let takes = undo::takes(last, &self.home).filter(|_| undone);
         let back = Back {
             copy: if can { last.id.clone() } else { String::new() },
+            files: undo::how_many(own),
             much: undo::how_much(own),
-            will: undo::comes_back(own, &self.home),
             names: undo::names(own, &self.home),
-            again: takes.map_or(AGAIN.to_owned(), |takes| format!("Takes away {takes}")),
             undone,
             missing: plain(&own.missing.join(" ")),
         };
@@ -245,90 +368,24 @@ impl Facts {
 }
 
 const ONLY_A_PART: &str = "rv has only a part of its copy.";
-const AGAIN: &str = "What came back goes away again";
 
-/// Puts together what an agent did right on this computer.
-struct Unboxed<'a> {
-    facts: &'a Facts,
-    runs: Vec<Run>,
-    /// The run that a session goes on in.
-    open: HashMap<String, usize>,
-}
-
-impl Unboxed<'_> {
-    fn take(&mut self, entry: &Entry) {
-        let top = entry.cwd.as_deref().map(|cwd| project(cwd).unwrap_or_else(|| cwd.to_owned()));
-        // A key goes out for whoever works at that moment.
-        let by_time = matches!(entry.event, Event::KeyUsed { .. });
-        if by_time || matches!(entry.event, Event::Served { .. }) && entry.session.is_none() {
-            let host = entry.host;
-            let is_it = |run: &&mut Run| {
-                let last = run.steps.last().map_or(run.began, |step| step.at);
-                host.is_some()
-                    && run.host == host
-                    && !run.in_box
-                    && world::seconds(last, entry.at) < APART
-            };
-            if let Some(run) = self.runs.iter_mut().rev().find(is_it) {
-                self.facts.add(run, entry);
-                return;
-            }
-            if by_time {
-                return;
-            }
-        }
-        let who = log::who(entry);
-        let of =
-            entry.session.clone().or_else(|| top.as_ref().map(|top| top.display().to_string()));
-        // A box whose own lines are gone: only that its work came home.
-        let key = match &entry.in_box {
-            Some(id) => format!("box {id}"),
-            None if matches!(entry.event, Event::BroughtHome { .. }) => entry.id.clone(),
-            None => format!("{who} {}", of.unwrap_or_default()),
-        };
-        let open = self.open.get(&key).copied();
-        let open = open.filter(|at| {
-            let last = self.runs.get(*at).and_then(|run| run.ended);
-            last.is_some_and(|last| world::seconds(last, entry.at) < APART)
-        });
-        let at = open.unwrap_or_else(|| {
-            let of_box = entry.in_box.is_some() || matches!(entry.event, Event::BroughtHome { .. });
-            self.runs.push(Run {
-                key: format!("{key} {}", entry.id),
-                host: entry.host,
-                who: who.to_owned(),
-                place: top
-                    .as_ref()
-                    .map(|top| look::place(top, &self.facts.home))
-                    .unwrap_or_default(),
-                project: top,
-                in_box: of_box,
-                began: entry.at,
-                ended: None,
-                steps: Vec::new(),
-                files: Vec::new(),
-                keys: Vec::new(),
-            });
-            self.runs.len() - 1
-        });
-        self.open.insert(key, at);
-        if let Some(run) = self.runs.get_mut(at) {
-            self.facts.add(run, entry);
-            // Its end moves on with each step.
-            run.ended = Some(entry.at);
-        }
+impl Sessions {
+    /// Gives back where it is.
+    fn add(&mut self, session: Session) -> usize {
+        self.by_key.insert(session.key.clone(), self.all.len());
+        self.all.push(session);
+        self.all.len() - 1
     }
 }
 
 /// Why, in the words of the stop.
-fn because(stop: &Stop, micros: u64) -> Stopped {
+fn because(stop: &Stop) -> Stopped {
     let text = |text: &Option<String>| text.as_deref().map(plain).unwrap_or_default();
     Stopped {
         harm: log::reason(stop),
         safer: text(&stop.instead),
         note: text(&stop.instead_note),
         rule: stop.rule.as_ref().map(|rule| plain(rule.as_str())).unwrap_or_default(),
-        micros,
         part: plain(&stop.excerpt),
     }
 }
@@ -336,24 +393,6 @@ fn because(stop: &Stop, micros: u64) -> Stopped {
 /// `STRIPE_SECRET_KEY` is Stripe's.
 fn name_of_key(name: &str) -> String {
     known::service(name).map_or_else(|| plain(name), |service| service.name.to_owned())
-}
-
-fn named(keys: &[String]) -> Vec<String> {
-    let mut names: Vec<String> = keys.iter().map(|key| name_of_key(key)).collect();
-    names.sort();
-    names.dedup();
-    names
-}
-
-/// The files that it wrote. Without a box nobody counts their lines.
-fn written(steps: &[Step]) -> Vec<Changed> {
-    let mut files: Vec<Changed> = Vec::new();
-    for step in steps.iter().filter(|step| step.did == Did::Wrote && !step.is_stop()) {
-        if !files.iter().any(|file| file.path == step.what) {
-            files.push(Changed { path: step.what.clone(), added: 0, removed: 0 });
-        }
-    }
-    files
 }
 
 #[cfg(test)]

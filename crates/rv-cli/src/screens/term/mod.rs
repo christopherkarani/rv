@@ -1,23 +1,28 @@
 //! `rv term`: what every agent does now, and all that rv remembers of them.
 //!
 //! [`reader`] looks at the disk in a thread of its own and makes a
-//! [`world::World`] of it ([`facts`]). [`state::Term`] knows where the person
-//! is and what a key does, [`draw`] and the files beside it make lines of
-//! both, and here is the loop between them and the terminal.
+//! [`world::World`] of it: [`facts`] gathers, [`jobs`] tells one job from the
+//! next, and [`story`] says in lines what each did. [`state::Term`] knows
+//! where the person is and what a key does, [`draw`] and the files beside it
+//! make lines of both, and here is the loop between them and the terminal.
 //!
 //! It only watches. The keys that change something ask rv's own files, never
 //! what a box says.
 
 mod brief;
-mod details;
 mod draw;
 mod facts;
+mod jobs;
+mod last;
+mod list;
 mod log;
 mod now;
 mod page;
 mod reader;
 mod sheet;
+mod side;
 mod state;
+mod story;
 #[cfg(test)]
 mod tests;
 mod world;
@@ -32,15 +37,16 @@ use jiff::Timestamp;
 use rv_box::terminal::{Interrupt, Terminal};
 use rv_core::paths::COMMAND_NAME;
 use rv_core::{Error, Host, Paths, Result};
-use rv_undo::Keeper;
+use rv_undo::{Keeper, PutBack};
 
 use super::{boxed, browser, undo};
 use crate::hook::project;
 use crate::look::{self, Window};
 use crate::person;
+use last::Last;
 use reader::{Ask, Reader};
-use state::{Deed, Sheet, Term};
-use world::{Did, World};
+use state::{Act, Deed, Sheet, Term, Toast};
+use world::{Did, World, much_of};
 
 /// From here on a list has the picked line's facts beside it.
 const WIDE: usize = 110;
@@ -61,14 +67,19 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     let reader = Reader::start(paths, here.clone());
     let world = reader.first(FIRST).unwrap_or_else(|| World::empty(Timestamp::now()));
     let mut term = Term::new(world);
+    let last = Last::load(&paths.term());
+    (term.looked, term.seen) = (last.looked, last.seen);
     term.here = here.as_deref().and_then(|here| place_here(here, paths));
     let (says, hears) = channel();
-    let mut live = Live { paths, reader, says, hears, asked: None };
+    let mut live = Live { paths, reader, says, hears, asked: Vec::new() };
     loop {
         let window = Window::open()
             .ok_or_else(|| Error::NotHere("This terminal can't show a whole window.".to_owned()))?;
         match live.watch(&mut term, window) {
-            None => return Ok(ExitCode::SUCCESS),
+            None => {
+                Last::of(&term).save(&paths.term());
+                return Ok(ExitCode::SUCCESS);
+            }
             Some((host, project)) => live.start(&mut term, host, &project),
         }
     }
@@ -95,8 +106,8 @@ struct Live<'a> {
     reader: Reader,
     says: Sender<Heard>,
     hears: Receiver<Heard>,
-    /// The copy that the reader looks after.
-    asked: Option<String>,
+    /// The copies that the reader looks after.
+    asked: Vec<String>,
 }
 
 impl Live<'_> {
@@ -136,7 +147,7 @@ impl Live<'_> {
                 None => {}
                 Some(Deed::Quit) => return None,
                 Some(Deed::Start(host, project)) => return Some((host, project)),
-                Some(Deed::PutBack(copy)) => self.put_back(term, copy),
+                Some(Deed::PutBack(copies)) => self.put_back(term, copies),
                 Some(Deed::Browser(id)) => self.open_browser(term, &id),
                 Some(Deed::Copy(text)) => {
                     if look::copy(&text) {
@@ -149,43 +160,34 @@ impl Live<'_> {
         }
     }
 
-    /// The person looks at something that can come back: which of its files
-    /// were changed since?
+    /// The person may put something back: which of its files were changed
+    /// since?
     fn ask_since(&mut self, term: &Term) {
-        let copy = term.undoable().and_then(|(run, step, _)| {
-            let back = term.world.run(&run)?.step(&step)?.back.as_ref()?;
-            Some(back.copy.clone())
+        let asks = term.keys.iter().find_map(|(.., act)| match act {
+            Act::Ask(job, steps) => Some((job, steps)),
+            _ => None,
         });
-        if copy != self.asked {
-            if let Some(copy) = &copy {
-                self.reader.ask(Ask::Since(copy.clone()));
-            }
-            self.asked = copy;
+        let (job, steps) = match (&term.sheet, asks) {
+            (Some(Sheet::Undo { job, steps, since: None }), _) => (job, steps),
+            // Known before the person asks.
+            (None, Some(asks)) => asks,
+            _ => return,
+        };
+        let copies = term.world.copies(job, steps);
+        if copies != self.asked {
+            self.reader.ask(Ask::Since(copies.clone()));
+            self.asked = copies;
         }
     }
 
-    fn put_back(&self, term: &Term, copy: String) {
-        // What a box brought home is told by its project.
-        let home = term.sheet.as_ref().and_then(|sheet| match sheet {
-            Sheet::Undo { run, step, .. } => {
-                let run = term.world.run(run)?;
-                let step = run.step(step).filter(|step| step.did == Did::Home)?;
-                let back = step.back.as_ref()?;
-                let says = if back.undone {
-                    format!("What the box changed is in {} again", run.place)
-                } else {
-                    format!("{} is as it was before the box", run.place)
-                };
-                Some((says, back.much.clone()))
-            }
-            _ => None,
-        });
+    fn put_back(&self, term: &Term, copies: Vec<String>) {
+        let words = Words::of(term);
         let (paths, says) = (self.paths.clone(), self.says.clone());
         std::thread::spawn(move || {
             let begin = Instant::now();
-            let toast = undone(&copy, home, &paths);
+            let toast = undone(&copies, words, &paths);
             std::thread::sleep(LEAST.saturating_sub(begin.elapsed()));
-            let _ = says.send(Heard::Undone(state::Toast { at: Instant::now(), ..toast }));
+            let _ = says.send(Heard::Undone(Toast { at: Instant::now(), ..toast }));
         });
     }
 
@@ -240,31 +242,77 @@ impl Live<'_> {
     }
 }
 
-fn toast(is_good: bool, says: &str, note: &str) -> state::Toast {
-    state::Toast { is_good, says: says.to_owned(), note: note.to_owned(), at: Instant::now() }
+fn toast(is_good: bool, says: &str, note: &str) -> Toast {
+    Toast { is_good, says: says.to_owned(), note: note.to_owned(), at: Instant::now() }
 }
 
-/// Puts a copy back and says what came of it.
-fn undone(id: &str, home: Option<(String, String)>, paths: &Paths) -> state::Toast {
+/// What to say when all of it is back.
+struct Words {
+    says: String,
+    note: String,
+}
+
+impl Words {
+    fn of(term: &Term) -> Option<Self> {
+        let Some(Sheet::Undo { job, steps, .. }) = &term.sheet else { return None };
+        let job = term.world.job(job)?;
+        let steps: Vec<_> = steps.iter().filter_map(|id| job.step(id)).collect();
+        let first = steps.first()?;
+        let much = much_of(&steps);
+        // What a box brought home is told by its project.
+        Some(match (first.did == Did::Home, first.is_undone()) {
+            (true, true) => {
+                Self { says: format!("What the box changed is in {} again", job.place), note: much }
+            }
+            (true, false) => {
+                Self { says: format!("{} is as it was before the box", job.place), note: much }
+            }
+            (false, true) => {
+                Self { says: "It is as it was before the undo".to_owned(), note: String::new() }
+            }
+            (false, false) => {
+                let backs = steps.iter().filter_map(|step| step.back.as_ref());
+                let names: Vec<String> = backs.map(world::Back::thing).collect();
+                let are =
+                    if much.starts_with("1 ") || much.starts_with("a ") { "is" } else { "are" };
+                Self { says: format!("{much} {are} back"), note: names.join(", ") }
+            }
+        })
+    }
+}
+
+/// Puts the copies back, one after the other, and says what came of it.
+fn undone(ids: &[String], words: Option<Words>, paths: &Paths) -> Toast {
     let keeper = Keeper::at(paths.undo()).with_home(paths.home());
-    let done = keeper.find(id).and_then(|copy| {
-        let copy = undo::by_now(&keeper, copy);
-        Ok((keeper.put_back(&copy.id)?, copy))
-    });
-    let (done, copy) = match done {
-        Ok(done) => done,
-        Err(why) => return toast(false, "Nothing was put back.", &look::plain(&why.to_string())),
-    };
-    let is_whole = done.left.is_empty() && copy.missing.is_empty();
-    let left = copy.missing.iter().chain(&done.left).next().map(|one| look::plain(one));
-    match (undo::back(&done, &copy, is_whole, paths.home()), home) {
-        (Some(_), Some((says, much))) if is_whole => toast(true, &says, &much),
-        (Some((says, files)), _) if is_whole => toast(true, &says, &files.unwrap_or_default()),
-        (Some((says, _)), _) => {
-            let says = format!("{says}, but not everything.");
-            toast(false, &says, &left.unwrap_or_default())
+    let (mut left, mut did, mut says) = (Vec::new(), false, None);
+    for id in ids {
+        let done = keeper.find(id).and_then(|copy| {
+            let copy = undo::by_now(&keeper, copy);
+            Ok((keeper.put_back(&copy.id)?, copy))
+        });
+        let (done, copy): (PutBack, _) = match done {
+            Ok(done) => done,
+            Err(why) => {
+                // An older copy could put its files over what this one keeps.
+                left.push(look::plain(&why.to_string()));
+                break;
+            }
+        };
+        let is_whole = done.left.is_empty() && copy.missing.is_empty();
+        left.extend(copy.missing.iter().chain(&done.left).map(|one| look::plain(one)));
+        if let Some((what, _)) = undo::back(&done, &copy, is_whole, paths.home()) {
+            did = true;
+            says.get_or_insert(what);
         }
-        (None, _) if is_whole => toast(true, "Everything is already as it was", ""),
-        (None, _) => toast(false, "Nothing was put back.", &left.unwrap_or_default()),
+    }
+    match (did, left.first(), words) {
+        (true, None, Some(words)) => toast(true, &words.says, &words.note),
+        (true, None, None) => toast(true, &says.unwrap_or_default(), ""),
+        (true, Some(why), _) => {
+            let says = says.filter(|_| ids.len() == 1).unwrap_or_else(|| "Some is back".to_owned());
+            toast(false, &format!("{says}, but not everything."), why)
+        }
+        (false, None, _) => toast(true, "Everything is already as it was", ""),
+        (false, Some(why), _) => toast(false, "Nothing was put back.", why),
     }
 }

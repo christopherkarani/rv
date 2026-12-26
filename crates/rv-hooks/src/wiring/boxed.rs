@@ -104,7 +104,7 @@ mod tests {
         assert_eq!(settings["theme"], "dark");
         assert_eq!(settings["permissions"]["defaultMode"], "bypassPermissions");
         assert_eq!(settings["permissions"]["deny"][0], "WebFetch");
-        assert_eq!(settings["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
+        assert_eq!(settings["hooks"]["PreToolUse"].as_array().unwrap().len(), 2);
         let state = read(".claude.json");
         assert_eq!(state["userID"], "x");
         assert_eq!(state["hasSeenAutoDefaultNudge"], true);
@@ -128,7 +128,8 @@ mod tests {
         assert!(text.starts_with("model = \"gpt\"\n"), "{text}");
         assert!(text.contains("[notice]\nhide_full_access_warning = true\nother = 1\n"), "{text}");
         assert!(text.contains("[projects.\"/work\"]\ntrust_level = \"trusted\"\n"), "{text}");
-        assert_eq!(text.matches("trusted_hash").count(), 1);
+        assert_eq!(super::super::hears(Host::Codex, &paths).unwrap(), Wired::Yes);
+        assert_eq!(text.matches("trusted_hash").count(), 5);
         std::fs::remove_dir_all(home).unwrap();
     }
 

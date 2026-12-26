@@ -521,13 +521,14 @@ One folder, readable only by you.
 | `~/.rv2/bin/rv` | the program | the installer |
 | `~/.rv2/lib/` | the Linux rv for boxes; `msb` and `libkrunfw`; the browser for boxes | the installer; the first `rv claude` that needs them |
 | `~/.rv2/config.json` | which extra packs are on, and a no to analytics. Nothing else | `rv protect`, `rv analytics` |
-| `~/.rv2/log/2026-12.jsonl` | one line per decision, credentials taken out | every hook |
+| `~/.rv2/log/2026-12.jsonl` | one line per decision, and what you asked an agent, its answer and how its commands ended, credentials taken out | every hook |
 | `~/.rv2/undo/<id>/` | one kept copy | every hook |
 | `~/.rv2/keys/index.json` | key names and sites, never values | `rv keys` |
 | `~/.rv2/keys/values.age` | only on Linux without a keyring: values sealed with your password | `rv keys` |
 | `~/.rv2/mcp/` | the MCP servers, what each one offers and what a person said yes to. No values | `rv mcp` |
 | `~/.rv2/browser/<project>/` | a file for each website a person signed in to, sealed; their key is in the key store | `rv browser share` |
 | `~/.rv2/analytics/` | a random id, and counts that wait to be sent (section 20). Not there when nothing is sent | `rv setup`, and once a day a process beside a hook |
+| `~/.rv2/term.json` | when you looked last, and the jobs that need no look any more | `rv term` |
 | `~/.rv2/box/` | the image, one home per agent, the copies of running boxes | `rv claude` |
 | `~/.rv2/held/<id>/` | files from a box that would run by themselves here, and beside them `<id>.json`: whose they are and where they belong | `rv claude`; `rv held` takes them out |
 
@@ -543,6 +544,17 @@ agent can change. So it is read without following a link, never more than 1 MB
 at a time, and only for a box that rv's own files know. Its words are shown and
 nothing else: no id in it leads to a folder or a copy, and why something was
 stopped is worked out again out here.
+
+It tells jobs, not commands. A job is what a person asked an agent for and all
+that came of it, up to the answer. An agent that does not tell rv what it was
+asked gets one job for as long as it goes on. What a job did is told in lines
+such as `Ran the tests 6 times, the last run passed`. Those come from fixed
+rules over the parsed commands. They are only for reading: the guard never sees
+them, and a command that no rule knows is shown by its own short form. That an
+agent says it is done is one thing, and what rv saw is another, so a job whose
+last tests failed stays on top until the person has seen it. How a command
+ended is only said when nothing stands behind it that hides it: `npm test |
+tail` always ends well, and then the words of the tests count.
 
 ## 10. Beside the Swift rv
 

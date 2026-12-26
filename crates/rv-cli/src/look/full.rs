@@ -91,15 +91,6 @@ impl Line {
         self.with(Ink::Frame, text)
     }
 
-    /// `╭`, `│` and `─` of a card, in its colour.
-    pub(crate) fn edge(self, tone: Option<Tone>, is_picked: bool, text: &str) -> Self {
-        match tone {
-            Some(tone) => self.tone(tone, text),
-            None if is_picked => self.plain(text),
-            None => self.frame(text),
-        }
-    }
-
     pub(crate) fn mark(self, mark: Mark) -> Self {
         match mark.parts() {
             Some((tone, mark)) => self.tone(tone, mark),
@@ -109,7 +100,7 @@ impl Line {
 
     /// A mark for something that is over.
     pub(crate) fn grey_mark(self, mark: Mark) -> Self {
-        self.grey(mark.parts().map_or(" ", |(_, mark)| mark))
+        self.grey(mark.sign())
     }
 
     /// The `◆` in front of rv's name.
@@ -167,10 +158,6 @@ impl Line {
     pub(crate) const fn picked(mut self, columns: usize) -> Self {
         self.ground = Some(columns);
         self
-    }
-
-    pub(crate) const fn is_picked(&self) -> bool {
-        self.ground.is_some()
     }
 
     pub(crate) fn width(&self) -> usize {

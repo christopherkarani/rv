@@ -79,6 +79,11 @@ impl Mark {
             Self::Nothing => return None,
         })
     }
+
+    /// The sign alone, for a word that has its own colour.
+    pub(crate) fn sign(self) -> &'static str {
+        self.parts().map_or(" ", |(_, sign)| sign)
+    }
 }
 
 impl std::fmt::Display for Mark {

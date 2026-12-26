@@ -1,25 +1,28 @@
-//! What rv term knows: the agents, each with its steps in order. Every
-//! screen reads it from here, and so does every number, so that no two of
-//! them can disagree.
+//! What rv term knows: the jobs, each with its steps and the story they make.
+//! Every screen reads it from here, and so does every number, so that no two
+//! of them can disagree.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::OnceLock;
-
-use jiff::Timestamp;
-use rv_core::Host;
+use std::sync::{Arc, OnceLock};
 
 use super::brief;
-use crate::look::{self, clock, day};
+use super::story::{Deed, Does};
+use crate::look::{self, day};
+use jiff::Timestamp;
 
 #[derive(Debug, Clone)]
 pub(super) struct World {
     pub(super) now: Timestamp,
     /// The one that began first comes first.
-    pub(super) runs: Vec<Run>,
+    pub(super) jobs: Vec<Job>,
     pub(super) needs: Option<Needs>,
+    /// What to do so that rv hears what the person asks, when an agent doesn't
+    /// tell it yet.
+    pub(super) deaf: Option<String>,
     /// For a copy: which of its files somebody changed since.
     pub(super) since: HashMap<String, Since>,
+    pub(super) tally: OnceLock<Tally>,
 }
 
 /// An agent that the person has to do something for.
@@ -41,25 +44,73 @@ pub(super) struct Since {
     pub(super) what: String,
 }
 
-/// One agent at work: a box, or a session right on this computer.
+/// What a person asked an agent for, and all that came of it.
 #[derive(Debug, Clone)]
-pub(super) struct Run {
+pub(super) struct Job {
     pub(super) key: String,
-    pub(super) host: Option<Host>,
+    /// The jobs of one session have the same.
+    pub(super) session: String,
     pub(super) who: String,
     /// `~/shop`
     pub(super) place: String,
     pub(super) project: Option<PathBuf>,
     pub(super) in_box: bool,
+    /// The box that is still open.
+    pub(super) open_box: Option<String>,
     pub(super) began: Timestamp,
-    /// `None` while it works.
+    /// `None` while the agent works or waits.
     pub(super) ended: Option<Timestamp>,
+    /// What the person asked, in one line.
+    pub(super) ask: String,
+    /// All of it.
+    pub(super) more: String,
+    /// The last thing the agent said about it.
+    pub(super) says: String,
+    /// Since when it waits for the person, and for what.
+    pub(super) waits: Option<Timestamp>,
+    pub(super) asks: String,
+    /// It ended with an error.
+    pub(super) broke: bool,
     /// The oldest first.
     pub(super) steps: Vec<Step>,
+    pub(super) story: Vec<Moment>,
     /// What it changed, as far as rv can tell.
     pub(super) files: Vec<Changed>,
-    /// The keys it was lent.
+    /// The keys it used, or was lent.
     pub(super) keys: Vec<String>,
+    /// Whether the last tests passed, and when that was.
+    pub(super) tests: Option<(bool, Timestamp)>,
+    pub(super) commits: usize,
+    pub(super) pushes: usize,
+}
+
+/// A few steps that make one line of a job's story.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Moment {
+    pub(super) key: String,
+    pub(super) at: Timestamp,
+    pub(super) to: Timestamp,
+    pub(super) says: String,
+    /// What the agent does now, when this is where it is.
+    pub(super) now: Option<String>,
+    pub(super) kind: Kind,
+    /// By their places in the job.
+    pub(super) steps: Vec<usize>,
+    /// What was asked or said here, when it is about that.
+    pub(super) words: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Quiet,
+    /// Something that lasts, such as a commit.
+    Good,
+    /// The last tests failed here.
+    Warn,
+    /// It waits for the person here.
+    Asks,
+    /// The box ended.
+    Home,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,8 +128,6 @@ pub(super) enum Did {
     Removed,
     /// A tool of a server.
     Called,
-    /// A key of the person's went out.
-    Used,
     /// The box ended, and this came home.
     Home,
 }
@@ -86,19 +135,40 @@ pub(super) enum Did {
 #[derive(Debug, Clone)]
 pub(super) struct Step {
     pub(super) id: String,
+    /// The agent's own name for it.
+    pub(super) call: Option<String>,
     pub(super) at: Timestamp,
+    /// When it was over, if the agent said so.
+    pub(super) until: Option<Timestamp>,
     pub(super) did: Did,
+    /// The command, which can have several lines, or a path.
     pub(super) what: String,
     pub(super) stop: Option<Stopped>,
     pub(super) back: Option<Back>,
     /// Why there is no copy of what it took away.
     pub(super) no_copy: Option<&'static str>,
-    pub(super) said: Said,
+    pub(super) failed: Option<bool>,
+    /// Whether the output said that tests passed.
+    pub(super) tests: Option<bool>,
+    /// The files that it wrote.
+    pub(super) changes: Vec<Changed>,
+    pub(super) known: Arc<Known>,
 }
 
-/// The short form of a step, once somebody asked for it.
-#[derive(Debug, Clone, Default)]
-pub(super) struct Said(OnceLock<String>);
+/// What rv worked out about a step. It stays the same while the step does, so
+/// that no command is read twice.
+#[derive(Debug, Default)]
+pub(super) struct Known {
+    pub(super) does: Does,
+    /// Its short form, once somebody asked for it.
+    said: OnceLock<String>,
+}
+
+impl From<Does> for Known {
+    fn from(does: Does) -> Self {
+        Self { does, said: OnceLock::new() }
+    }
+}
 
 /// Why rv stopped it. Everything is empty when only the box knows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -107,7 +177,6 @@ pub(super) struct Stopped {
     pub(super) safer: String,
     pub(super) note: String,
     pub(super) rule: String,
-    pub(super) micros: u64,
     /// The part of the command that rv stopped it for.
     pub(super) part: String,
 }
@@ -117,30 +186,32 @@ pub(super) struct Stopped {
 pub(super) struct Back {
     /// What `rv undo` puts back now: the copy, or the undo of it.
     pub(super) copy: String,
-    /// `14 files`
+    /// `14 files`, `a branch`
     pub(super) much: String,
-    /// `14 files come back to dist/old`
-    pub(super) will: String,
+    /// `None` when there is only something of git in it.
+    pub(super) files: Option<usize>,
     /// What is in the copy, by name.
     pub(super) names: Vec<String>,
-    /// `Takes away dist/old again`
-    pub(super) again: String,
     /// It was put back, and that can be undone.
     pub(super) undone: bool,
     /// What is not in the copy.
     pub(super) missing: String,
 }
 
-impl Did {
-    pub(super) const fn verb(self) -> &'static str {
-        match self {
-            Self::Ran => "ran",
-            Self::Read => "read",
-            Self::Wrote => "wrote",
-            Self::Removed => "rm",
-            Self::Called | Self::Used => "used",
-            Self::Home => "",
+impl Back {
+    /// `src/redis.ts`, `.build-23 and coverage`
+    pub(super) fn thing(&self) -> String {
+        if self.names.is_empty() { self.much.clone() } else { named(&self.names) }
+    }
+}
+
+/// The first names, and how many more there are.
+pub(super) fn named(names: &[String]) -> String {
+    match names {
+        [first, second, rest @ ..] if rest.len() > 1 => {
+            format!("{first}, {second} and {} more", rest.len())
         }
+        some => look::and(some),
     }
 }
 
@@ -154,113 +225,174 @@ impl Step {
         self.back.as_ref().is_some_and(|back| !back.undone)
     }
 
-    pub(super) fn is_undone(&self) -> bool {
-        self.back.as_ref().is_some_and(|back| back.undone)
+    /// `rv undo` can do something with it, in one direction or the other.
+    pub(super) fn can_be_turned(&self) -> bool {
+        self.back.as_ref().is_some_and(|back| !back.copy.is_empty())
     }
 
-    /// Worth a line of its own in the log.
-    pub(super) fn is_loud(&self) -> bool {
-        self.is_stop() || self.back.is_some() || self.no_copy.is_some() || self.did == Did::Used
+    pub(super) fn is_undone(&self) -> bool {
+        self.back.as_ref().is_some_and(|back| back.undone)
     }
 
     /// What it did, in the few words that fit a line. A short command is as it
     /// was typed.
     pub(super) fn brief(&self) -> &str {
-        self.said.0.get_or_init(|| match self.did {
+        self.known.said.get_or_init(|| match self.did {
             Did::Ran => {
                 let names = self.back.as_ref().map_or(&[][..], |back| &back.names);
                 let short = brief::of(&self.what, names);
-                let part = self.stop.as_ref().map_or("", |stop| stop.part.trim());
-                if short == self.what || part.is_empty() { short } else { brief::of(part, &[]) }
+                let part = self.part();
+                if short == self.what || part == self.what { short } else { brief::of(part, &[]) }
             }
             Did::Read | Did::Wrote | Did::Removed => brief::of_path(&self.what),
-            Did::Called | Did::Used | Did::Home => self.what.clone(),
+            Did::Called | Did::Home => self.what.clone(),
         })
     }
 
-    /// The step where no verb stands before it.
-    pub(super) fn whole(&self) -> String {
-        match self.did {
-            Did::Read | Did::Wrote | Did::Removed | Did::Called => {
-                format!("{} {}", self.did.verb(), self.brief())
-            }
-            Did::Ran | Did::Used | Did::Home => self.brief().to_owned(),
-        }
+    /// What rv stopped, or all of it.
+    pub(super) fn part(&self) -> &str {
+        let part = self.stop.as_ref().map_or("", |stop| stop.part.trim());
+        if part.is_empty() { &self.what } else { part }
     }
 
-    /// The same thing as another quiet step.
+    /// The same thing as another step, but for numbers in it.
     pub(super) fn is_like(&self, other: &Self) -> bool {
-        let is_quiet = |step: &Self| !step.is_loud() && step.did != Did::Home;
-        is_quiet(self) && is_quiet(other) && self.did == other.did && self.brief() == other.brief()
+        let is_quiet = |step: &Self| !step.is_stop() && step.back.is_none();
+        let bare = |text: &str| -> String {
+            let letters = text.chars().map(|c| if c.is_ascii_digit() { '0' } else { c });
+            let mut out: Vec<char> = letters.collect();
+            out.dedup_by(|a, b| *a == '0' && *b == '0');
+            out.into_iter().collect()
+        };
+        is_quiet(self)
+            && is_quiet(other)
+            && self.did == other.did
+            && (self.what == other.what
+                || self.did == Did::Ran && bare(&self.what) == bare(&other.what))
     }
 
-    /// What of it can come back: the command, and for a long one the files.
-    pub(super) fn kept(&self) -> String {
-        let names = self.back.as_ref().map_or(&[][..], |back| &back.names);
-        match names {
-            [name] if self.is_long() => name.clone(),
-            [first, more @ ..] if self.is_long() => format!("{first} and {} more", more.len()),
-            _ => self.whole(),
-        }
+    pub(super) fn deed(&self) -> &Deed {
+        &self.known.does.deed
     }
 
-    /// Whether the line about it does not have the whole command.
-    pub(super) fn is_long(&self) -> bool {
-        self.brief() != self.what
-    }
-
-    /// `8 files`, or nothing.
-    pub(super) fn much(&self) -> &str {
-        self.back.as_ref().map_or("", |back| &back.much)
+    /// It failed, and nothing behind it hides that.
+    pub(super) fn has_failed(&self) -> bool {
+        self.failed == Some(true) && self.known.does.tells
     }
 }
 
-impl Run {
+/// Why a job that is over needs a look all the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Doubt {
+    TestsFailed,
+    Broke,
+}
+
+impl Job {
     pub(super) const fn works(&self) -> bool {
         self.ended.is_none()
+    }
+
+    /// The part of the story that a step is in.
+    pub(super) fn moment_of(&self, id: &str) -> Option<String> {
+        let at = self.steps.iter().position(|step| step.id == id)?;
+        let moment = self.story.iter().find(|moment| moment.steps.contains(&at))?;
+        Some(moment.key.clone())
     }
 
     pub(super) fn step(&self, id: &str) -> Option<&Step> {
         self.steps.iter().find(|step| step.id == id)
     }
 
+    pub(super) fn moment(&self, key: &str) -> Option<&Moment> {
+        self.story.iter().find(|moment| moment.key == key)
+    }
+
+    pub(super) fn steps_of<'a>(&'a self, moment: &'a Moment) -> impl Iterator<Item = &'a Step> {
+        moment.steps.iter().filter_map(|at| self.steps.get(*at))
+    }
+
     pub(super) fn landing(&self) -> Option<&Step> {
         self.steps.iter().rev().find(|step| step.did == Did::Home)
+    }
+
+    /// What the agent did itself.
+    pub(super) fn own(&self) -> impl Iterator<Item = &Step> {
+        self.steps.iter().filter(|step| step.did != Did::Home)
     }
 
     pub(super) fn stops(&self) -> impl Iterator<Item = &Step> {
         self.steps.iter().filter(|step| step.is_stop())
     }
 
-    pub(super) fn quiet(&self) -> impl Iterator<Item = &Step> {
-        self.steps.iter().filter(|step| !step.is_loud() && step.did != Did::Home)
+    /// What `u` is about: everything that can come back, and when nothing is
+    /// left of it, what came back.
+    pub(super) fn backs(&self) -> Vec<&Step> {
+        let of = |is_wanted: fn(&Step) -> bool| -> Vec<&Step> {
+            self.steps.iter().filter(|step| is_wanted(step)).collect()
+        };
+        let can = of(Step::can_come_back);
+        if can.is_empty() { of(Step::is_undone) } else { can }
     }
 
-    /// The name of a key and where it went.
-    pub(super) fn used(&self) -> Option<&Step> {
-        self.steps.iter().rev().find(|step| step.did == Did::Used)
+    pub(super) fn can_come_back(&self) -> bool {
+        self.steps.iter().any(Step::can_come_back)
     }
 
-    /// Whether its page tells the quiet steps in one line: when it is over for
-    /// a while, or over and did a lot.
-    pub(super) fn folds(&self, now: Timestamp) -> bool {
-        const A_LOT: usize = 24;
-        let is_old = |end| seconds(end, now) > 3600;
-        self.ended.is_some_and(|end| is_old(end) || self.steps.len() > A_LOT)
-            && self.quiet().next().is_some()
+    /// All that its box brought home went back again.
+    pub(super) fn is_undone(&self) -> bool {
+        self.landing().is_some_and(Step::is_undone)
     }
 
-    /// The steps in order, and quiet ones that are the same right after each
-    /// other together. A long pause parts them.
-    pub(super) fn in_turn(&self) -> Vec<&[Step]> {
-        self.steps.chunk_by(|one, next| one.is_like(next) && pause(one, next).is_none()).collect()
+    /// Whether rv can say that nothing changed. Outside a box a command can
+    /// change files that nobody tells rv of.
+    pub(super) fn left_all_as_it_was(&self) -> bool {
+        self.files.is_empty()
+            && self.own().filter(|step| !step.is_stop()).all(|step| {
+                step.back.is_none() && step.no_copy.is_none() && step.deed().only_looks()
+            })
     }
 
-    /// The step right after a stop, when it is the safer command.
-    pub(super) fn took_the_safer(&self, stop: &Step) -> Option<&Step> {
-        let safer = &stop.stop.as_ref().filter(|stop| !stop.safer.is_empty())?.safer;
-        let at = self.steps.iter().position(|step| step.id == stop.id)?;
-        self.steps.iter().skip(at + 1).take(3).find(|step| step.what == *safer)
+    pub(super) fn doubt(&self) -> Option<Doubt> {
+        match self.tests {
+            _ if self.works() || self.is_undone() => None,
+            _ if self.broke => Some(Doubt::Broke),
+            Some((false, _)) => Some(Doubt::TestsFailed),
+            _ => None,
+        }
+    }
+
+    /// `measuring the page`
+    pub(super) fn doing(&self) -> String {
+        let last = self.story.last();
+        last.and_then(|last| last.now.clone()).unwrap_or_else(|| match last {
+            Some(last) => look::lower(&last.says),
+            None => "beginning".to_owned(),
+        })
+    }
+
+    /// The day it is told under: when it ended, and today while it works.
+    pub(super) fn is_of_today(&self, now: Timestamp) -> bool {
+        self.ended.is_none_or(|end| day(end, now) == "Today")
+    }
+}
+
+/// How many files these copies hold. One without files counts as one thing.
+pub(super) fn files_in(backs: &[&Step]) -> usize {
+    backs.iter().filter_map(|step| step.back.as_ref()).map(|back| back.files.unwrap_or(1)).sum()
+}
+
+/// `311 files`, `a branch`
+pub(super) fn much_of(backs: &[&Step]) -> String {
+    let of = || backs.iter().filter_map(|step| step.back.as_ref());
+    match backs {
+        [_] if of().all(|back| back.files.is_none()) => {
+            of().map(|back| back.much.clone()).collect()
+        }
+        _ if of().any(|back| back.files.is_none()) => {
+            look::count(files_in(backs), "thing", "things")
+        }
+        _ => files(files_in(backs)),
     }
 }
 
@@ -272,26 +404,26 @@ pub(super) struct Tally {
     pub(super) back: usize,
 }
 
-/// `8 hours later`, when nothing happened for long between two steps.
-pub(super) fn pause(one: &Step, next: &Step) -> Option<String> {
-    let minutes = seconds(one.at, next.at) / 60;
-    match minutes {
-        ..30 => None,
-        30..60 => Some(format!("{minutes} minutes later")),
-        60..120 => Some("an hour later".to_owned()),
-        _ => Some(format!("{} hours later", minutes / 60)),
-    }
-}
-
 impl World {
     /// Before anything is read.
     pub(super) fn empty(now: Timestamp) -> Self {
-        Self { now, runs: Vec::new(), needs: None, since: HashMap::new() }
+        Self {
+            now,
+            jobs: Vec::new(),
+            needs: None,
+            deaf: None,
+            since: HashMap::new(),
+            tally: OnceLock::new(),
+        }
     }
 
     pub(super) fn tally(&self) -> Tally {
+        *self.tally.get_or_init(|| self.counted())
+    }
+
+    fn counted(&self) -> Tally {
         let mut tally = Tally::default();
-        let steps = self.runs.iter().flat_map(|run| &run.steps);
+        let steps = self.jobs.iter().flat_map(|job| &job.steps);
         for step in steps.filter(|step| day(step.at, self.now) == "Today") {
             if step.is_stop() {
                 tally.stopped += 1;
@@ -303,69 +435,42 @@ impl World {
         tally
     }
 
-    pub(super) fn run(&self, key: &str) -> Option<&Run> {
-        self.runs.iter().find(|run| run.key == key)
+    pub(super) fn job(&self, key: &str) -> Option<&Job> {
+        self.jobs.iter().find(|job| job.key == key)
     }
 
-    pub(super) fn working(&self) -> Vec<&Run> {
-        self.runs.iter().filter(|run| run.works()).collect()
+    /// The copies of these steps, the newest first: what went last comes back
+    /// first.
+    pub(super) fn copies(&self, job: &str, steps: &[String]) -> Vec<String> {
+        let Some(job) = self.job(job) else { return Vec::new() };
+        let mut wanted: Vec<&Step> = steps.iter().filter_map(|id| job.step(id)).collect();
+        wanted.sort_by_key(|step| std::cmp::Reverse(step.at));
+        let backs = wanted.iter().filter_map(|step| step.back.as_ref());
+        backs.map(|back| back.copy.clone()).filter(|copy| !copy.is_empty()).collect()
     }
 
-    /// Those that ended today, the last one first.
-    pub(super) fn done(&self) -> Vec<&Run> {
-        let is_today = |run: &&Run| run.ended.is_some_and(|end| day(end, self.now) == "Today");
-        let mut done: Vec<&Run> = self.runs.iter().filter(is_today).collect();
-        done.sort_by_key(|run| std::cmp::Reverse(run.ended));
-        done
-    }
-
-    pub(super) fn last_stop(&self) -> Option<(&Run, &Step)> {
-        let stops = self.runs.iter().flat_map(|run| run.stops().map(move |step| (run, step)));
-        stops.max_by_key(|(_, step)| step.at)
-    }
-
-    /// `now`, `12s ago`, `4m ago`
-    pub(super) fn age(&self, at: Timestamp) -> String {
-        match seconds(at, self.now) {
-            0..3 => "now".to_owned(),
-            seconds @ 3..60 => format!("{seconds}s ago"),
-            seconds @ 60..3600 => format!("{}m ago", seconds / 60),
-            seconds @ 3600..86_400 => format!("{}h ago", seconds / 3600),
-            seconds => format!("{}d ago", seconds / 86_400),
-        }
-    }
-
-    /// For how long it works: `40s`, `18 min`, `1.5 h`.
-    pub(super) fn took(&self, run: &Run) -> String {
-        match seconds(run.began, run.ended.unwrap_or(self.now)) {
-            seconds @ 0..60 => format!("{seconds}s"),
-            seconds @ 60..3600 => format!("{} min", seconds / 60),
-            seconds => format!("{}.{} h", seconds / 3600, seconds % 3600 / 360),
-        }
-    }
-
-    /// The part of the log that a time is in.
-    pub(super) fn part(&self, at: Timestamp) -> String {
-        if seconds(at, self.now) <= 3600 {
-            return "Last hour".to_owned();
-        }
-        let day = day(at, self.now);
-        if day == "Today" { "Earlier today".to_owned() } else { day }
-    }
-
-    /// `14:32 · 4m ago`
-    pub(super) fn when(&self, at: Timestamp) -> String {
-        if seconds(at, self.now) < 3600 {
-            format!("{} · {}", clock(at), self.age(at))
-        } else {
-            clock(at)
-        }
+    /// The jobs of the same session, in their order.
+    pub(super) fn siblings(&self, job: &Job) -> Vec<&Job> {
+        self.jobs.iter().filter(|one| one.session == job.session).collect()
     }
 }
 
 /// How many seconds lie between the two. A time in the future is now.
 pub(super) fn seconds(from: Timestamp, to: Timestamp) -> i64 {
     to.duration_since(from).as_secs().max(0)
+}
+
+/// `40s`, `18 min`, `5 h 31 min`
+pub(super) fn took(from: Timestamp, to: Timestamp) -> String {
+    let seconds = seconds(from, to);
+    // To the nearest minute.
+    let minutes = (seconds + 30) / 60;
+    match (seconds, minutes / 60, minutes % 60) {
+        (0..60, ..) => format!("{}s", seconds.max(1)),
+        (_, 0, minutes) => format!("{minutes} min"),
+        (_, hours, 0) => format!("{hours} h"),
+        (_, hours, minutes) => format!("{hours} h {minutes} min"),
+    }
 }
 
 pub(super) fn files(number: usize) -> String {

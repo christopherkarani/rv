@@ -398,32 +398,6 @@ fn view(copy: &Copy, since: &Since, all: bool, paths: &Paths) -> Vec<String> {
     lines
 }
 
-/// `14 files come back to dist/old`: what putting a copy back does.
-pub(super) fn comes_back(copy: &Copy, home: &Path) -> String {
-    let much = how_much(copy);
-    if is_of_box(copy) {
-        let goes = if much.starts_with("1 ") { "goes" } else { "go" };
-        return format!("{much} {goes} back to before the box");
-    }
-    let come = |files: &str| if files.starts_with("1 ") { "comes" } else { "come" };
-    let new = match copy.new_files() {
-        0 => String::new(),
-        1 => "1 new file goes".to_owned(),
-        new => format!("{} new files go", count(new, "", "")),
-    };
-    let comes = match &*parts(copy, home) {
-        [] if !new.is_empty() => return new,
-        [] => "Git goes back to where it was".to_owned(),
-        [Part { name, files: Some(files) }] => format!("{files} {} back to {name}", come(files)),
-        [Part { name, files: None }] => format!("{name} comes back"),
-        many => {
-            let all = few(many.iter().map(Part::whole).collect());
-            format!("{} come back", look::and(&all))
-        }
-    };
-    if new.is_empty() { comes } else { format!("{comes}, and {new}") }
-}
-
 /// `a.txt was changed after Claude's command. That goes too, and rv keeps it.`
 /// Who did it, nobody can tell from the file.
 fn newer(copy: &Copy, changed: &[Changed], home: &Path) -> Option<String> {
@@ -498,13 +472,17 @@ pub(super) fn is_of_box(copy: &Copy) -> bool {
     copy.command == boxed::command(copy.host)
 }
 
-/// `12 files`, `a branch`: what fits at the end of a row.
-pub(super) fn how_much(copy: &Copy) -> String {
+/// How many files that are. `None` when there is only something of git in it.
+pub(super) fn how_many(copy: &Copy) -> Option<usize> {
     // The new files of a box came home with the others, and are counted there
     // too.
     let new = if is_of_box(copy) || copy.undoes.is_some() { copy.new_files() } else { 0 };
-    let files = files(copy) + new;
-    if files > 0 {
+    Some(files(copy) + new).filter(|files| *files > 0)
+}
+
+/// `12 files`, `a branch`: what fits at the end of a row.
+pub(super) fn how_much(copy: &Copy) -> String {
+    if let Some(files) = how_many(copy) {
         return count(files, "file", "files");
     }
     let mut git = copy.references.iter().filter(|r| r.commit.is_some());

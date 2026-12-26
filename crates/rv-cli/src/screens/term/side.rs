@@ -1,0 +1,375 @@
+//! What there is to know about one line of a list: beside it in a wide
+//! window, and under it in a small one.
+
+use super::brief;
+use super::draw::{lines_of, wrap};
+use super::list::What;
+use super::state::Term;
+use super::world::{
+    Changed, Did, Job, Kind, Moment, Step, files, files_in, much_of, seconds, took,
+};
+use crate::look::{Line, Mark, Tone, clock, count, cut, plain};
+
+const ONLY_THE_BOX_KNOWS: &str = "rv in the box stopped it, and only the box knows why.";
+const ITS_WINDOW: &str = "Answer in its own window.";
+
+pub(super) fn of(term: &Term, what: &What, w: usize) -> Vec<Line> {
+    let Some(job) = term.world.job(what.job()) else { return Vec::new() };
+    match what {
+        What::Job(_) => of_job(term, job, w),
+        What::Step(_, step, _) => {
+            job.step(step).map(|step| of_step(term, step, w)).unwrap_or_default()
+        }
+        What::Moment(_, key) => {
+            job.moment(key).map(|moment| of_moment(term, job, moment, w)).unwrap_or_default()
+        }
+        What::End(_) => {
+            let when = job.ended.map(clock).unwrap_or_default();
+            let mut out = vec![Line::new().bold("Done").beside(grey(&when), w), Line::new()];
+            out.extend(texts(&said_at_the_end(job), w));
+            out
+        }
+    }
+}
+
+fn grey(text: &str) -> Line {
+    Line::new().grey(text)
+}
+
+fn texts(text: &str, w: usize) -> Vec<Line> {
+    wrap(text, w).iter().map(|line| Line::new().plain(line)).collect()
+}
+
+/// The text in so many lines at most.
+pub(super) fn at_most(text: &str, w: usize, most: usize) -> Vec<String> {
+    let mut lines = wrap(text, w);
+    if lines.len() > most {
+        lines.truncate(most);
+        if let Some(last) = lines.last_mut() {
+            *last = cut(&format!("{last} …"), w);
+        }
+    }
+    lines
+}
+
+fn plains(lines: &[String]) -> impl Iterator<Item = Line> {
+    lines.iter().map(|line| Line::new().plain(line))
+}
+
+/// An empty line, unless there is one.
+fn gap(out: &mut Vec<Line>) {
+    if out.last().is_some_and(|last| last.width() > 0) {
+        out.push(Line::new());
+    }
+}
+
+/// What it said, or how it ended without a word.
+pub(super) fn said_at_the_end(job: &Job) -> String {
+    match (&*job.says, job.broke) {
+        ("", true) => "It stopped with an error.".to_owned(),
+        ("", false) => "It ended without an answer.".to_owned(),
+        (says, _) => says.to_owned(),
+    }
+}
+
+/// All that the person asked, what came back, and what rv saw itself.
+fn of_job(term: &Term, job: &Job, w: usize) -> Vec<Line> {
+    let line = Line::new();
+    let verdict = if job.waits.is_some() {
+        line.pill(Some(Tone::Amber), "WAITS FOR YOU")
+    } else if term.doubt(job).is_some() {
+        line.pill(Some(Tone::Amber), "LOOK AT THIS")
+    } else if job.works() {
+        line.bold("Working")
+    } else if job.is_undone() {
+        line.bold("Put back")
+    } else if job.says.is_empty() {
+        line.bold("Over")
+    } else {
+        line.pill(Some(Tone::Green), "DONE")
+    };
+    let when = match job.ended {
+        None => format!("since {}", clock(job.began)),
+        Some(end) => took(job.began, end),
+    };
+    let mut out = vec![verdict.beside(grey(&when), w), Line::new()];
+    if job.more.is_empty() {
+        out.extend(texts(&job.ask, w));
+    } else {
+        out.push(grey("You asked"));
+        out.extend(plains(&at_most(&job.more, w, 4)));
+    }
+    gap(&mut out);
+    if job.waits.is_some() {
+        out.push(grey("It asks"));
+        out.extend(at_most(&job.asks, w, 8).iter().map(|line| Line::new().bold(line)));
+        out.push(grey(ITS_WINDOW));
+    } else if job.works() {
+        out.push(grey("Now"));
+        out.extend(plains(&at_most(&job.doing(), w, 3)));
+    } else if !job.more.is_empty() || !job.says.is_empty() {
+        if !job.says.is_empty() {
+            out.push(grey("It says"));
+        }
+        out.extend(plains(&at_most(&said_at_the_end(job), w, 5)));
+    }
+    gap(&mut out);
+    out.push(grey("rv saw"));
+    out.extend(saw(job, w));
+    if !job.files.is_empty() {
+        gap(&mut out);
+        let is_inside = job.open_box.is_some();
+        out.push(grey(if is_inside { "Changed, in its box only" } else { "Changed" }));
+        let most = if job.files.len() > 6 { 5 } else { 6 };
+        out.extend(job.files.iter().take(most).map(|file| of_file(file, w)));
+        if job.files.len() > most {
+            out.push(grey(&count(job.files.len() - most, "more", "more")));
+        }
+    }
+    out
+}
+
+fn of_file(file: &Changed, w: usize) -> Line {
+    let numbers = lines_of(file.added, file.removed);
+    let room = w.saturating_sub((numbers.width() + 1).max(10));
+    Line::new().plain(&cut(&brief::tail(&file.path, room), room)).beside(numbers, w)
+}
+
+/// The facts that rv knows by itself, whatever the agent says.
+pub(super) fn saw(job: &Job, w: usize) -> Vec<Line> {
+    let mut out = Vec::new();
+    let marked = |mark: Mark, text: &str| Line::new().mark(mark).plain(" ").plain(text);
+    match job.tests {
+        Some((false, at)) => {
+            out.push(marked(Mark::Partly, &format!("the last tests failed, {}", clock(at))));
+        }
+        Some((true, _)) => out.push(marked(Mark::Done, "the last tests passed")),
+        None => {}
+    }
+    let mut lasts = Vec::new();
+    if job.commits > 0 {
+        lasts.push(count(job.commits, "commit", "commits"));
+    }
+    if job.pushes > 0 {
+        lasts.push(count(job.pushes, "push", "pushes"));
+    }
+    if !lasts.is_empty() {
+        out.push(marked(Mark::Done, &lasts.join(", ")));
+    }
+    let mut stops: Vec<&str> = job.stops().map(Step::part).collect();
+    stops.dedup();
+    let most = if stops.len() > 4 { 3 } else { 4 };
+    out.extend(
+        stops
+            .iter()
+            .take(most)
+            .map(|stop| marked(Mark::Stopped, &cut(&plain(stop), w.saturating_sub(6)))),
+    );
+    if stops.len() > most {
+        out.push(marked(Mark::Stopped, &count(stops.len() - most, "more", "more")));
+    }
+    let backs = job.backs();
+    if !backs.is_empty() {
+        let much = much_of(&backs);
+        out.push(if job.can_come_back() {
+            marked(Mark::Kept, &format!("{much} can come back"))
+        } else {
+            Line::new().grey_mark(Mark::Kept).grey(&format!(" {much} put back"))
+        });
+    }
+    if let [first, rest @ ..] = &*job.keys {
+        let keys = if rest.is_empty() {
+            format!("{first} key")
+        } else {
+            format!("{} keys", crate::look::and(&job.keys))
+        };
+        let from = if job.in_box { ", used from its box" } else { ", used" };
+        let says = cut(&format!("{keys}{from}"), w.saturating_sub(2));
+        out.push(Line::new().head(Tone::Grey).plain(" ").grey(&says));
+    }
+    if out.is_empty() {
+        out.push(Line::new().plain(&match job.files.len() {
+            0 if job.left_all_as_it_was() => "nothing changed".to_owned(),
+            0 => count(job.own().count(), "step", "steps"),
+            many => format!("{} changed", files(many)),
+        }));
+    }
+    out
+}
+
+/// One step: all of it, and why.
+fn of_step(term: &Term, step: &Step, w: usize) -> Vec<Line> {
+    const MOST: usize = 12;
+    let line = Line::new();
+    if step.did == Did::Home {
+        let verdict = if step.is_undone() {
+            line.bold("Put back")
+        } else {
+            line.pill(Some(Tone::Green), "CAME HOME")
+        };
+        let mut out = vec![verdict.beside(grey(&clock(step.at)), w), Line::new()];
+        out.extend(step.changes.iter().map(|file| of_file(file, w)));
+        out.extend(changed_since(term, step, w));
+        return out;
+    }
+    let verdict = match step.did {
+        _ if step.is_stop() => line.pill(Some(Tone::Red), "STOPPED"),
+        _ if step.is_undone() => line.bold("Put back"),
+        _ if step.failed == Some(true) => line.bold("It failed"),
+        Did::Ran | Did::Home => line.bold("It ran"),
+        Did::Read => line.bold("Read"),
+        Did::Wrote => line.bold("Wrote"),
+        Did::Removed => line.bold("Removed"),
+        Did::Called => line.bold("Used"),
+    };
+    let mut out = vec![verdict.beside(grey(&clock(step.at)), w), Line::new()];
+    let all = at_most(&step.what, w, MOST);
+    if let Some(stop) = &step.stop {
+        out.extend(at_most(step.part(), w, MOST).iter().map(|line| Line::new().bold(line)));
+        out.push(Line::new());
+        let harm = if stop.harm.is_empty() { ONLY_THE_BOX_KNOWS } else { &stop.harm };
+        out.extend(barred(Tone::Red, harm, w));
+        if !stop.safer.is_empty() {
+            out.extend([Line::new(), grey("Safer")]);
+            out.extend(wrap(&stop.safer, w).iter().map(|line| Line::new().blue(line)));
+            if !stop.note.is_empty() {
+                out.extend(wrap(&stop.note, w).iter().map(|line| grey(line)));
+            }
+        }
+        if step.part() != step.what {
+            out.extend([Line::new(), grey("The whole command")]);
+            out.extend(all.iter().map(|line| grey(line)));
+        }
+        return out;
+    }
+    if let Some(back) = &step.back {
+        let line = Line::new();
+        out.push(if back.undone {
+            line.grey_mark(Mark::Kept).grey(&format!(" {} put back", back.much))
+        } else {
+            line.mark(Mark::Kept).blue(&format!(" {} can come back", back.much))
+        });
+        out.extend(texts(&back.thing(), w));
+        out.extend(changed_since(term, step, w));
+        if !back.missing.is_empty() {
+            out.extend(barred(Tone::Amber, &back.missing, w));
+        }
+    } else if let Some(why) = step.no_copy {
+        out.extend(barred(Tone::Amber, why, w));
+    }
+    if step.back.is_some() || step.no_copy.is_some() {
+        let whole = if step.did == Did::Ran { "The whole command" } else { "The file" };
+        out.extend([Line::new(), grey(whole)]);
+        out.extend(all.iter().map(|line| grey(line)));
+    } else if step.changes.is_empty() {
+        out.extend(plains(&all));
+    } else {
+        out.extend(step.changes.iter().map(|file| of_file(file, w)));
+    }
+    out
+}
+
+/// `▌ Deletes your home folder.`
+pub(super) fn barred(tone: Tone, text: &str, w: usize) -> Vec<Line> {
+    let lines = wrap(text, w.saturating_sub(2));
+    lines.iter().map(|line| Line::new().bar(tone).plain(" ").plain(line)).collect()
+}
+
+/// `▌ src/api.ts was changed after this.`
+fn changed_since(term: &Term, step: &Step, w: usize) -> Vec<Line> {
+    let since = step.back.as_ref().and_then(|back| term.world.since.get(&back.copy));
+    let says = since.map(|since| format!("{} this.", since.says));
+    says.map(|says| barred(Tone::Amber, &says, w)).unwrap_or_default()
+}
+
+/// The steps of a part of the story, the same ones once, with how many times.
+pub(super) fn once<'a>(job: &'a Job, moment: &'a Moment) -> Vec<(&'a Step, usize)> {
+    let mut all: Vec<(&Step, usize)> = Vec::new();
+    for step in job.steps_of(moment) {
+        match all.iter_mut().find(|(one, _)| one.is_like(step)) {
+            Some((one, many)) => (*one, *many) = (step, *many + 1),
+            None => all.push((step, 1)),
+        }
+    }
+    all
+}
+
+fn of_moment(term: &Term, job: &Job, moment: &Moment, w: usize) -> Vec<Line> {
+    if let [one] = &*moment.steps
+        && let Some(step) = job.steps.get(*one)
+        && (step.is_stop()
+            || step.back.is_some()
+            || step.no_copy.is_some()
+            || step.did == Did::Home)
+    {
+        return of_step(term, step, w);
+    }
+    let when = if seconds(moment.at, moment.to) > 90 {
+        format!("{} to {}", clock(moment.at), clock(moment.to))
+    } else {
+        clock(moment.at)
+    };
+    let many = moment.steps.len();
+    let says = match (moment.kind, many) {
+        (Kind::Asks, _) => "It asks".to_owned(),
+        (Kind::Good, 0) => "It asked".to_owned(),
+        (_, 0) => "You said".to_owned(),
+        _ if moment.says.starts_with("Wait") => "Waited".to_owned(),
+        (_, many) => count(many, "step", "steps"),
+    };
+    let mut out = vec![Line::new().bold(&says).beside(grey(&when), w), Line::new()];
+    if many == 0 {
+        let is_plain = moment.kind == Kind::Quiet;
+        out.extend(
+            wrap(&moment.words, w).iter().map(|line| {
+                if is_plain { Line::new().plain(line) } else { Line::new().bold(line) }
+            }),
+        );
+        if moment.kind == Kind::Asks {
+            out.extend([Line::new(), grey(ITS_WINDOW)]);
+        }
+        return out;
+    }
+    let all = once(job, moment);
+    let is = |did: Did| move |(step, _): &&(&Step, usize)| step.did == did;
+    let wrote: Vec<Step> =
+        all.iter().filter(is(Did::Wrote)).map(|(step, _)| (*step).clone()).collect();
+    // A file that it wrote a few times stands here once.
+    out.extend(super::jobs::changed(&wrote).iter().take(12).map(|file| of_file(file, w)));
+    let ran: Vec<&(&Step, usize)> =
+        all.iter().filter(|(step, _)| !matches!(step.did, Did::Wrote | Did::Read)).collect();
+    for (step, many) in ran.iter().take(4) {
+        gap(&mut out);
+        out.extend(plains(&at_most(&step.what, w, if ran.len() > 2 { 3 } else { 6 })));
+        if *many > 1 {
+            let failed = job.steps_of(moment).filter(|step| step.failed == Some(true)).count();
+            let failed = match failed {
+                0 => String::new(),
+                _ if ran.len() > 1 => String::new(),
+                failed => format!(", {failed} failed"),
+            };
+            out.push(grey(&format!("{many} times{failed}")));
+        } else if step.failed == Some(true) {
+            out.push(grey("it failed"));
+        }
+    }
+    if ran.len() > 4 {
+        out.extend([Line::new(), grey(&count(ran.len() - 4, "more command", "more commands"))]);
+    }
+    let read: Vec<&(&Step, usize)> = all.iter().filter(is(Did::Read)).collect();
+    if !read.is_empty() {
+        gap(&mut out);
+        let most = if ran.is_empty() { 9 } else { 4 };
+        let name = |what: &str| cut(&brief::tail(what, w - 5), w - 5);
+        out.extend(read.iter().take(most).map(|(step, _)| grey("read ").plain(&name(&step.what))));
+        if read.len() > most {
+            out.push(grey(&count(read.len() - most, "more file", "more files")));
+        }
+    }
+    out
+}
+
+/// `310 files`, for the copies in a part of the story.
+pub(super) fn much(steps: &[&Step]) -> String {
+    if files_in(steps) == 0 { String::new() } else { much_of(steps) }
+}

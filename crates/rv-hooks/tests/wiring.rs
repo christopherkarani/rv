@@ -10,8 +10,8 @@ use std::process::Command;
 
 use rv_core::{Host, Paths};
 use rv_hooks::wiring::{
-    Wired, above_projects, check, install, leaves_out_opencode_plugin, remove, shell_line,
-    turns_codex_hooks_off,
+    Wired, above_projects, check, ear_line, hears, install, leaves_out_opencode_plugin, remove,
+    shell_line, turns_codex_hooks_off,
 };
 
 /// A home folder that goes away.
@@ -426,6 +426,49 @@ rv.register(ctx)
 said = ctx.hook(tool_name='terminal', args={'command': 'ls'}, task_id='t', session_id='s', x=1)
 print('runs' if said is None else said['message'])
 ";
+
+/// What tells rv something can't stop an agent, and a guard without it is
+/// whole.
+#[test]
+fn a_guard_from_an_older_rv_is_whole() {
+    for host in [Host::Claude, Host::Codex, Host::Opencode, Host::Pi] {
+        let home = Home::new(&format!("deaf-{host}"));
+        for (file, text) in found(host) {
+            home.put(file, &text);
+        }
+        assert_eq!(hears(host, &home.paths).unwrap(), Wired::No, "{host}");
+        install(host, &home.paths).unwrap();
+        let hearing = home.everything();
+        let state = hears(host, &home.paths).unwrap();
+        assert!(matches!(state, Wired::Yes | Wired::Waiting(_)), "{host}: {state:?}");
+        // As an older rv left it.
+        let line = ear_line(host, &home.paths);
+        match host {
+            Host::Claude | Host::Codex => {
+                let file = if host == Host::Claude {
+                    ".claude/settings.json"
+                } else {
+                    ".codex/hooks.json"
+                };
+                let mut all: serde_json::Value = serde_json::from_str(&home.read(file)).unwrap();
+                for groups in all["hooks"].as_object_mut().unwrap().values_mut() {
+                    let is_ear = |group: &serde_json::Value| group["hooks"][0]["command"] == line;
+                    groups.as_array_mut().unwrap().retain(|group| !is_ear(group));
+                }
+                home.put(file, &all.to_string());
+            }
+            Host::Opencode => {
+                fs::remove_file(home.at.join(".config/opencode/plugins/rv-hear.js")).unwrap()
+            }
+            _ => fs::remove_file(home.at.join(".pi/agent/extensions/rv-hear.js")).unwrap(),
+        }
+        is_wired(host, &home);
+        assert_eq!(hears(host, &home.paths).unwrap(), Wired::No, "{host}");
+        install(host, &home.paths).unwrap();
+        assert_eq!(home.everything().len(), hearing.len(), "{host}");
+        assert_ne!(hears(host, &home.paths).unwrap(), Wired::No, "{host}");
+    }
+}
 
 /// Calls the script the way the agent does.
 fn node(host: Host) -> String {

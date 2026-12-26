@@ -1,29 +1,22 @@
-//! What the screens have in common: the header, a step, a heading, the word
-//! at the bottom.
+//! What the screens have in common: the header, a heading, the word at the
+//! bottom.
 
-use super::state::{Act, Bound, Deed, STAYS, Tab, Term};
-use super::world::{Did, Run, Step, files};
-use super::{SMALL, WIDE, log, now, page, sheet};
-use crate::look::{Line, Mark, Tone, clock, count, cut, pad, width};
+use super::state::{STAYS, Tab, Term, View};
+use super::{SMALL, log, now, page, sheet};
+use crate::look::{Line, Mark, Tone, count, width};
 
 impl Term {
     /// The whole window, a line for each row.
     pub(super) fn draw(&mut self, columns: usize, rows: usize) -> Vec<Line> {
         (self.columns, self.rows) = (columns, rows);
         let mut out = self.header();
-        let mut below = None;
-        self.keys = match (&self.page, self.tab) {
-            (Some(key), _) if self.world.run(key).is_some() => {
-                let key = key.clone();
-                page::draw(self, &key, &mut out)
-            }
-            (_, Tab::Log) => {
-                let (keys, more) = log::draw(self, &mut out);
-                below = (more > 0).then_some(more);
-                keys
-            }
-            _ => now::draw(self, &mut out),
+        let (keys, below) = match self.view() {
+            View::Page => page::draw(self, &mut out),
+            View::Log => log::draw(self, &mut out),
+            View::Now => now::draw(self, &mut out),
         };
+        self.keys = keys;
+        let below = (below > 0 && self.sheet.is_none()).then_some(below);
         out.resize(rows.saturating_sub(2), Line::new());
         self.toast = self.toast.take().filter(|toast| toast.at.elapsed() < STAYS);
         out.push(match (&self.toast, below) {
@@ -49,7 +42,9 @@ impl Term {
 
     fn header(&self) -> Vec<Line> {
         let w = self.columns.saturating_sub(2);
-        let tone = if self.world.needs.is_some() { Tone::Amber } else { Tone::Green };
+        let needs = self.world.needs.is_some()
+            || self.world.jobs.iter().any(|job| self.needs_person(job) && self.is_near(job));
+        let tone = if needs { Tone::Amber } else { Tone::Green };
         let mut line = Line::new().plain(" ").head(tone).plain(" ").bold("rv term").plain("   ");
         let mut under = Line::new().frame(&"─".repeat(line.width()));
         for (tab, name) in [(Tab::Now, "Now"), (Tab::Log, "Log")] {
@@ -63,18 +58,11 @@ impl Term {
             line = line.plain("   ");
             under = under.frame("───");
         }
-        let run = self.page.as_ref().and_then(|key| self.world.run(key));
-        if let Some(run) = run {
-            line = line.plain(" ").bold(&run.who).plain(" ").plain(&run.place);
-            if self.columns >= SMALL {
-                line = line.plain(" ").grey(&match run.ended {
-                    None if run.in_box => format!("in a box · {}", self.world.took(run)),
-                    None => self.world.took(run),
-                    Some(end) => format!("until {}", clock(end)),
-                });
-            }
+        let job = self.page.as_ref().and_then(|key| self.world.job(key));
+        if let Some(job) = job.filter(|_| self.columns >= SMALL) {
+            line = line.grey(&format!("{} {}", job.who, job.place));
         }
-        let is_narrow = self.columns < SMALL || run.is_some() && self.columns < 100;
+        let is_narrow = self.columns < SMALL || job.is_some() && self.columns < 100;
         let mut says = Line::new();
         if !is_narrow {
             let tally = self.world.tally();
@@ -89,81 +77,9 @@ impl Term {
         let rest = self.columns.saturating_sub(under.width());
         vec![line.beside(says, w + 1), under.frame(&"─".repeat(rest))]
     }
-
-    /// A step in a card or on a page, so many times. `is_old` when newer ones
-    /// follow.
-    pub(super) fn step_line(
-        &self,
-        step: &Step,
-        times: usize,
-        w: usize,
-        has_hour: bool,
-        is_old: bool,
-    ) -> Line {
-        let is_small = w < SMALL;
-        let is_slim = step.is_stop() && is_small;
-        let back = step.can_come_back();
-        let right = if step.is_stop() {
-            if is_small { Line::new() } else { Line::new().red("stopped") }
-        } else if step.is_undone() {
-            Line::new().grey("put back")
-        } else if back {
-            let says = if w > SMALL { "can come back" } else { "" };
-            let much = if step.did == Did::Home { "" } else { step.much() };
-            let is_both = !says.is_empty() && !much.is_empty();
-            Line::new().blue(&format!("{much}{}{says}", if is_both { " " } else { "" }))
-        } else if step.no_copy.is_some() {
-            Line::new().tone(Tone::Amber, "no copy")
-        } else if has_hour {
-            Line::new()
-        } else {
-            Line::new().grey(&self.world.age(step.at))
-        };
-        let mut line = Line::new();
-        if has_hour {
-            line = line.grey(&clock(step.at)).plain("  ");
-        }
-        line = line.mark(mark(step)).plain(" ");
-        if !is_slim {
-            let verb = if step.is_stop() { "" } else { step.did.verb() };
-            line = line.grey(&pad(verb, 6));
-        }
-        let again = if times > 1 { format!(" ×{times}") } else { String::new() };
-        let taken =
-            line.width() + width(&again) + right.width() + 1 + usize::from(right.width() > 0);
-        let what = cut(step.brief(), w.saturating_sub(taken));
-        let since = self.since(step).filter(|since| since.as_millis() < 1500);
-        let stands_out = step.is_stop() || back || step.no_copy.is_some();
-        let is_quiet = is_old && !stands_out && since.is_none();
-        line = if is_quiet { line.grey(&what) } else { line.new_since(since, &what) };
-        line.grey(&again).beside(right, w)
-    }
-
-    /// `c copy safer`, on a stop with a safer command.
-    pub(super) fn copy_key(step: Option<&Step>) -> Option<Bound> {
-        let safer = &step?.stop.as_ref()?.safer;
-        let copies = Act::Do(Deed::Copy(safer.clone()));
-        (!safer.is_empty()).then(|| ("c", "copy safer".to_owned(), copies))
-    }
-
-    pub(super) const fn is_wide(&self) -> bool {
-        self.columns >= WIDE
-    }
 }
 
-pub(super) fn mark(step: &Step) -> Mark {
-    if step.is_stop() {
-        Mark::Stopped
-    } else if step.can_come_back() {
-        Mark::Kept
-    } else if step.no_copy.is_some() {
-        Mark::Partly
-    } else {
-        Mark::Nothing
-    }
-}
-
-/// `Earlier today ─────── 2 stopped`
+/// `Yesterday ─────── 2 jobs`
 pub(super) fn heading(title: &str, right: Line, w: usize) -> Line {
     let taken = width(title) + 1 + if right.width() > 0 { right.width() + 1 } else { 0 };
     let line = Line::new().bold(title).plain(" ");
@@ -183,16 +99,12 @@ pub(super) fn lines_of(added: usize, removed: usize) -> Line {
     line
 }
 
-/// `2 files changed`
-pub(super) fn files_of(run: &Run) -> String {
-    match run.files.len() {
-        0 => "no changes yet".to_owned(),
-        many => format!("{} changed", files(many)),
-    }
-}
-
 /// The text in lines that are not wider.
 pub(super) fn wrap(text: &str, w: usize) -> Vec<String> {
+    text.split('\n').flat_map(|line| wrap_line(line, w)).collect()
+}
+
+fn wrap_line(text: &str, w: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split(' ').filter(|word| !word.is_empty()) {
         let mut word = word;
@@ -225,15 +137,4 @@ pub(super) fn wrap(text: &str, w: usize) -> Vec<String> {
         }
     }
     lines
-}
-
-/// A list at the left and what is known of the picked line at the right.
-pub(super) fn side_by_side(left: Line, right: Option<Line>, w: usize) -> Line {
-    let is_picked = left.is_picked();
-    let line = left.fit(w).plain(" ").frame("│");
-    let line = match right {
-        Some(right) if right.width() > 0 => line.plain(" ").then(right),
-        _ => line,
-    };
-    if is_picked { line.picked(w + 1) } else { line }
 }

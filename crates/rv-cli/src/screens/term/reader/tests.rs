@@ -28,7 +28,6 @@ fn facts_of(host: Host) -> BoxFacts {
         project: "/home/t/shop".into(),
         began: Timestamp::now() - jiff::SignedDuration::from_secs(60),
         ended: None,
-        keys: Vec::new(),
     }
 }
 
@@ -42,11 +41,11 @@ impl Made {
     fn shown(&mut self) -> Vec<(String, String, bool)> {
         self.state.look_inside();
         let world = self.state.facts.world(Timestamp::now());
-        let steps = world.runs.iter().flat_map(|run| {
+        let steps = world.jobs.iter().flat_map(|job| {
             let of = |step: &super::super::world::Step| {
-                (run.key.clone(), step.what.clone(), step.is_stop())
+                (job.key.clone(), step.what.clone(), step.is_stop())
             };
-            run.steps.iter().map(of).collect::<Vec<_>>()
+            job.steps.iter().map(of).collect::<Vec<_>>()
         });
         steps.collect()
     }
@@ -67,7 +66,7 @@ fn a_box_is_seen_at_work() {
     assert_eq!(made.shown(), [is("npm test", false), is("git reset --hard", true)]);
     // The reason is rv's own, from out here.
     let world = made.state.facts.world(Timestamp::now());
-    let stop = world.runs[0].steps[1].stop.clone().unwrap();
+    let stop = world.jobs[0].steps[1].stop.clone().unwrap();
     assert!(!stop.harm.is_empty() && !stop.rule.is_empty(), "{stop:?}");
     // The same lines again are nothing new.
     made.writes(&line("one111", Some(BOX), "something else", false));
@@ -119,8 +118,8 @@ fn only_what_was_judged_is_taken_from_it() {
     made.writes(&late);
     assert_eq!(made.shown().len(), 1);
     let world = made.state.facts.world(Timestamp::now());
-    assert!(world.runs[0].steps[0].at <= Timestamp::now());
-    assert!(world.runs[0].works());
+    assert!(world.jobs[0].steps[0].at <= Timestamp::now());
+    assert!(world.jobs[0].works());
 }
 
 #[test]
@@ -131,6 +130,23 @@ fn a_line_without_a_box_needs_one_that_is_alone() {
     made.state.facts.boxes.insert("box222".to_owned(), facts_of(Host::Claude));
     made.writes(&line("two222", None, "npm run build", false));
     assert_eq!(made.shown().len(), 1);
+}
+
+#[test]
+fn what_is_said_in_a_box_makes_its_jobs() {
+    let mut made = made();
+    let said = |id: &str, event: &str, words: &str| {
+        serde_json::json!({ "id": id, "at": Timestamp::now(), "host": "claude", "in_box": BOX,
+            "event": event, "words": words })
+    };
+    made.writes(&said("ask111", "asked", "make it blue"));
+    made.writes(&line("one111", Some(BOX), "npm test", false));
+    made.writes(&said("done11", "answered", &"It is blue. ".repeat(2_000)));
+    made.state.look_inside();
+    let world = made.state.facts.world(Timestamp::now());
+    let [job] = &*world.jobs else { panic!("{:?}", world.jobs) };
+    assert_eq!((&*job.ask, job.works(), job.steps.len()), ("make it blue", false, 1));
+    assert!(job.says.starts_with("It is blue.") && job.says.len() <= LONGEST);
 }
 
 #[test]

@@ -11,15 +11,16 @@
 //! - anything else, an MCP tool for example, or a list of names: runs.
 
 use std::path::{Path, PathBuf};
+use std::str::Lines;
 
 use rv_core::{CallKind, Host, Takes, ToolCall};
 use serde_json::{Map, Value};
 
 use crate::Request;
 
-type Fields = Map<String, Value>;
+pub(super) type Fields = Map<String, Value>;
 
-const PATHS: [&str; 8] = [
+pub(super) const PATHS: [&str; 8] = [
     "file_path",
     "path",
     "target_file",
@@ -73,22 +74,36 @@ fn does(tool: &str) -> Option<Does> {
     })
 }
 
-pub(super) fn read(host: Host, input: &[u8]) -> Request {
-    let Ok(Value::Object(sent)) = serde_json::from_slice::<Value>(input) else {
-        return Request::Unreadable;
-    };
+/// What was sent, and the name of its event without case and punctuation.
+pub(super) struct Parsed {
+    pub(super) sent: Fields,
+    pub(super) event: String,
+}
+
+pub(super) fn parse(input: &[u8]) -> Option<Parsed> {
+    let Ok(Value::Object(sent)) = serde_json::from_slice::<Value>(input) else { return None };
     let event = text(&sent, &["hook_event_name"]).map(plain).unwrap_or_default();
+    Some(Parsed { sent, event })
+}
+
+/// The tool, and what it is given.
+pub(super) fn tool<'a>(sent: &'a Fields, event: &str) -> (&'a str, Option<Fields>) {
     // Antigravity nests the tool; Cursor has events of their own for two.
-    let nested = field(&sent, &["tool_call"]).and_then(Value::as_object);
-    let (tool, input) = match (event.as_str(), nested) {
+    let nested = field(sent, &["tool_call"]).and_then(Value::as_object);
+    match (event, nested) {
         ("beforeshellexecution", _) => ("shell", Some(sent.clone())),
         ("beforereadfile", _) => ("read", Some(sent.clone())),
         (_, Some(call)) => (text(call, &["name"]).unwrap_or_default(), fields(call, &["args"])),
         _ => (
-            text(&sent, &["tool_name", "tool"]).unwrap_or_default(),
-            fields(&sent, &["tool_input", "args", "input", "params"]),
+            text(sent, &["tool_name", "tool"]).unwrap_or_default(),
+            fields(sent, &["tool_input", "args", "input", "params"]),
         ),
-    };
+    }
+}
+
+pub(super) fn read(host: Host, input: &[u8]) -> Request {
+    let Some(Parsed { sent, event }) = parse(input) else { return Request::Unreadable };
+    let (tool, input) = tool(&sent, &event);
     if event.starts_with("post") || event.starts_with("after") {
         return Request::NotForUs;
     }
@@ -142,8 +157,8 @@ fn takes(host: Host, tool: &str, input: &Fields, kind: &CallKind) -> Takes {
         "patch" | "applypatch" => {
             let mut last = None;
             let text = patch(input).unwrap_or_default();
-            for (what, file) in patched(text) {
-                if what == "updatefile" && cuts(&lines_of(text, file), SOME_LINES) {
+            for (what, file, rest) in patched_with_rest(text) {
+                if what == "updatefile" && cuts(&hunks(rest), SOME_LINES) {
                     takes.replaced.push(place(host, file));
                 }
                 let file = place(host, file);
@@ -199,15 +214,14 @@ fn edits_in(value: &Value, found: &mut Vec<Edit>) {
     }
 }
 
-/// The hunks of one file in a patch, as edits.
-fn lines_of(patch: &str, file: &str) -> Vec<Edit> {
-    let is_head = |line: &&str| line.trim_start().starts_with("***");
-    let mut rest = patch.lines().skip_while(|line| {
-        !(is_head(line) && line.split_once(':').is_some_and(|(_, name)| name.trim() == file))
-    });
-    rest.next();
+/// The hunks of one file in a patch, as edits, from the lines after its name.
+/// Only the lines of this file are gone through: the agent waits.
+fn hunks(rest: Lines) -> Vec<Edit> {
+    // Not at any `***`: Markdown has it, and `*** End of File` ends one hunk.
+    let is_head = |line: &&str| head(line).is_some();
+    let is_moved = |line: &&str| head(line).is_some_and(|(what, _)| what == "moveto");
     let mut edits: Vec<Edit> = vec![(0, 0)];
-    for line in rest.skip_while(is_head).take_while(|line| !is_head(line)) {
+    for line in rest.skip_while(is_moved).take_while(|line| !is_head(line)) {
         let Some(edit) = edits.last_mut() else { break };
         match line.as_bytes().first() {
             Some(b'@') => edits.push((0, 0)),
@@ -291,19 +305,34 @@ fn new_text(name: &str, value: &Value, in_patch: bool, into: &mut String) {
     }
 }
 
-fn patch(input: &Fields) -> Option<&str> {
+pub(super) fn patch(input: &Fields) -> Option<&str> {
     text(input, &["patch", "patch_text", "input", "command", "diff"])
 }
 
 /// The files named in a patch in the `*** Update File: …` format, each with
 /// what becomes of it.
-fn patched(patch: &str) -> impl Iterator<Item = (String, &str)> {
-    patch.lines().filter_map(|line| {
-        let (what, file) = line.trim().strip_prefix("***")?.split_once(':')?;
-        let what = plain(what);
-        let names = ["addfile", "updatefile", "deletefile", "moveto"].contains(&what.as_str());
-        (names && !file.trim().is_empty()).then(|| (what, file.trim()))
+pub(super) fn patched(patch: &str) -> impl Iterator<Item = (String, &str)> {
+    patched_with_rest(patch).map(|(what, file, _)| (what, file))
+}
+
+/// The same, each with the lines after it.
+fn patched_with_rest(patch: &str) -> impl Iterator<Item = (String, &str, Lines<'_>)> {
+    let mut lines = patch.lines();
+    std::iter::from_fn(move || {
+        loop {
+            if let Some((what, file)) = head(lines.next()?) {
+                return Some((what, file, lines.clone()));
+            }
+        }
     })
+}
+
+/// `*** Update File: a.ts` as what becomes of the file, and its name.
+pub(super) fn head(line: &str) -> Option<(String, &str)> {
+    let (what, file) = line.trim().strip_prefix("***")?.split_once(':')?;
+    let what = plain(what);
+    let names = ["addfile", "updatefile", "deletefile", "moveto"].contains(&what.as_str());
+    (names && !file.trim().is_empty()).then(|| (what, file.trim()))
 }
 
 /// A search, as the command that prints the same. One that only lists the
@@ -361,7 +390,7 @@ fn command(input: &Fields) -> Option<String> {
 }
 
 /// The folder the call runs in: the call's own, inside the session's.
-fn folder(input: &Fields, sent: &Fields) -> Option<PathBuf> {
+pub(super) fn folder(input: &Fields, sent: &Fields) -> Option<PathBuf> {
     let absolute = |folder: &str| Path::new(folder).is_absolute();
     let session = text(sent, &["cwd"]).filter(|folder| absolute(folder)).or_else(|| {
         let all = field(sent, &["workspace_roots", "workspace_paths"])?.as_array()?;
@@ -380,7 +409,7 @@ fn folder(input: &Fields, sent: &Fields) -> Option<PathBuf> {
 
 /// A file as the agent will open it. OpenClaw and older versions of Pi take
 /// an `@` off the front; several take a `file://` address.
-fn place(host: Host, path: &str) -> PathBuf {
+pub(super) fn place(host: Host, path: &str) -> PathBuf {
     let marked = matches!(host, Host::Openclaw | Host::Pi).then(|| path.strip_prefix('@'));
     let path = marked.flatten().unwrap_or(path);
     let Some(address) = path.strip_prefix("file://") else { return path.into() };
@@ -409,14 +438,14 @@ fn quoted(text: &str) -> String {
 }
 
 /// A name without case and punctuation: `tool_name` is `toolName`.
-fn plain(name: &str) -> String {
+pub(super) fn plain(name: &str) -> String {
     let kept = |c: &char| !matches!(c, '_' | '-') && !c.is_whitespace() && !c.is_control();
     name.chars().filter(kept).flat_map(char::to_lowercase).collect()
 }
 
 /// The first of these fields that is there, by its exact name or by a
 /// spelling of it.
-fn field<'a>(from: &'a Fields, names: &[&str]) -> Option<&'a Value> {
+pub(super) fn field<'a>(from: &'a Fields, names: &[&str]) -> Option<&'a Value> {
     names.iter().find_map(|name| {
         let exact = from.get(*name).filter(|value| !value.is_null());
         exact.or_else(|| {
@@ -428,13 +457,13 @@ fn field<'a>(from: &'a Fields, names: &[&str]) -> Option<&'a Value> {
 }
 
 /// The first of these fields that holds text.
-fn text<'a>(from: &'a Fields, names: &[&str]) -> Option<&'a str> {
+pub(super) fn text<'a>(from: &'a Fields, names: &[&str]) -> Option<&'a str> {
     names.iter().find_map(|name| field(from, &[name])?.as_str().filter(|text| !text.is_empty()))
 }
 
 /// The arguments of a tool. A model may write them as text, which the agent
 /// then reads as JSON.
-fn fields(from: &Fields, names: &[&str]) -> Option<Fields> {
+pub(super) fn fields(from: &Fields, names: &[&str]) -> Option<Fields> {
     match field(from, names)? {
         Value::Object(fields) => Some(fields.clone()),
         Value::String(text) => serde_json::from_str(text).ok(),
