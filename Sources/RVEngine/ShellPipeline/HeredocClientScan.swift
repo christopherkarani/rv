@@ -4,8 +4,10 @@
 /// and comments. Each line is also read on its own, with `\'` ending a
 /// string and not: those readings cost a stop at worst (an escape named
 /// inside a long string), and cover text the first one misplaces.
-func backslashEscapes(in script: [Character], lines: [[Character]], client: HeredocClient) -> [ClientEscape] {
-    var whole = ClientScan(script, reading: client == .mysql ? .mysql : .psql, client: client)
+func backslashEscapes(
+    in script: [Character], lines: [[Character]], client: HeredocClient, variables: [String: ClientVariable]
+) -> [ClientEscape] {
+    var whole = ClientScan(script, reading: client == .mysql ? .mysql : .psql, client: client, variables: variables)
     whole.run()
     var escapes = whole.escapes
     if client == .psql, runsCopyProgram(String(script).lowercased()) || runsCopyProgram(String(whole.code).lowercased()) {
@@ -13,13 +15,51 @@ func backslashEscapes(in script: [Character], lines: [[Character]], client: Here
     }
     for line in lines where line.contains("\\") {
         for escapesInQuotes in [false, true] {
-            var scan = ClientScan(line, reading: .line(escapesInQuotes: escapesInQuotes), client: client)
+            var scan = ClientScan(
+                line, reading: .line(escapesInQuotes: escapesInQuotes), client: client, variables: whole.variables)
             scan.run()
             escapes += scan.escapes
         }
     }
     return escapes
 }
+
+/// What a psql variable holds, as far as the text says.
+struct ClientVariable: Equatable {
+    /// Up to the first part that is not known.
+    var text = ""
+    var isKnown = true
+    /// False when quotes or C escapes stand for characters `text` may not
+    /// have right.
+    var isExact = true
+
+    static let unknown = ClientVariable(isKnown: false)
+
+    /// A longer value is not followed: `\set a :a:a` doubles it each time.
+    static let maxLength = 2048
+
+    mutating func append(_ other: ClientVariable) {
+        if text.utf8.count + other.text.utf8.count > Self.maxLength { isKnown = false }
+        if isKnown { text += other.text }
+        isKnown = isKnown && other.isKnown
+        isExact = isExact && other.isExact
+    }
+
+    /// The program it names where a file may stand: `|cmd`.
+    var pipe: ClientEscape? {
+        if text.isEmpty, isKnown == false { return .unreadable }
+        guard text.hasPrefix("|") else { return nil }
+        return isKnown && isExact ? .command(String(text.dropFirst())) : .unreadable
+    }
+
+    /// The program it is.
+    var command: ClientEscape { isKnown && isExact ? .command(text) : .unreadable }
+}
+
+/// The environment variables psql starts a program from.
+private let psqlProgramVariables: Set<String> = [
+    "PAGER", "PSQL_PAGER", "PSQL_WATCH_PAGER", "EDITOR", "PSQL_EDITOR", "VISUAL", "SHELL",
+]
 
 /// `COPY … TO|FROM PROGRAM '…'` (also `\copy`), over any number of lines:
 /// the server or psql runs a program whose quoting this does not read.
@@ -44,11 +84,18 @@ private struct ClientScan {
     private var nameIsE = false
     /// The script with each comment as one blank.
     var code: [Character] = []
+    /// The psql variables set so far.
+    private(set) var variables: [String: ClientVariable]
+    /// Where `\cd` left the client, once it moved.
+    private var folder: ClientVariable?
+    /// `\gset` names variables after columns: any name may be set.
+    private var namesUnknown = false
 
-    init(_ chars: [Character], reading: Reading, client: HeredocClient) {
+    init(_ chars: [Character], reading: Reading, client: HeredocClient, variables: [String: ClientVariable]) {
         self.chars = chars
         self.reading = reading
         self.client = client
+        self.variables = variables
     }
 
     private func peek(_ position: Int) -> Character? {
@@ -72,7 +119,11 @@ private struct ClientScan {
             switch chars[index] {
             case "'", "\"", "`": skipString(afterE: afterE)
             case "$": skipDollarQuoted()
-            case "\\": readBackslashCommand()
+            case "\\":
+                let known = escapes.count
+                let folder = folder
+                readBackslashCommand()
+                if let folder { escapes[known...] = ArraySlice(escapes[known...].map { $0.run(in: folder) }) }
             case _ where isNamePart(chars[index]) && chars[index].isNumber == false: skipName()
             default: index += 1
             }
@@ -173,7 +224,9 @@ private struct ClientScan {
             takeLineAsCommand()
         } else if client == .psql, first.isLetter {
             while let char = peek(index), char.isLetter { index += 1 }
-            readArguments(takesPipe: ["o", "out", "g", "gx", "w", "write"].contains(String(chars[nameStart..<index])))
+            let name = String(chars[nameStart..<index])
+            let arguments = readArguments(takesPipe: ["o", "out", "g", "gx", "w", "write"].contains(name))
+            setVariables(name, arguments)
         }
     }
 
@@ -188,30 +241,35 @@ private struct ClientScan {
     /// argument that starts with `|` is a program where a file may stand,
     /// also after `\g`'s `(options)`: bare it takes the rest of the line,
     /// and `'|cmd'` is the same program quoted.
-    private mutating func readArguments(takesPipe: Bool) {
-        var value = ""
+    private mutating func readArguments(takesPipe: Bool) -> [ClientVariable] {
+        var arguments: [ClientVariable] = []
+        var value = ClientVariable()
         var started = false
-        var exact = true
-        func pipe() -> [ClientEscape] {
-            guard takesPipe, value.hasPrefix("|") else { return [] }
-            return [exact ? .command(String(value.dropFirst())) : .unreadable]
+        func finish(_ escapes: inout [ClientEscape]) {
+            guard started else { return }
+            arguments.append(value)
+            if takesPipe, let pipe = value.pipe { escapes.append(pipe) }
+            (value, started) = (ClientVariable(), false)
         }
         while let char = peek(index), char != "\n", char != "\\" {
             if char == "|", takesPipe, started == false {
                 index += 1
                 takeLineAsCommand()
-                return
+                return arguments
             }
             index += 1
             if char.isWhitespace {
-                escapes += pipe()
-                (value, started, exact) = ("", false, true)
+                finish(&escapes)
                 continue
             }
             let adjoins = started
             started = true
+            if char == ":", let held = variableNamed() {
+                value.append(held)
+                continue
+            }
             guard char == "'" || char == "\"" || char == "`" else {
-                value.append(char)
+                value.append(ClientVariable(text: String(char)))
                 continue
             }
             let open = index
@@ -224,7 +282,7 @@ private struct ClientScan {
                 // psql reports an unterminated string and drops the line.
                 if char == "`" { escapes.append(.unreadable) }
                 index = lineEnd(from: open)
-                return
+                return arguments
             }
             index += 1
             switch char {
@@ -232,15 +290,65 @@ private struct ClientScan {
                 // `:name` in it is a psql variable.
                 let variable = text.firstMatch(of: /:['"{]?[A-Za-z_]/) != nil
                 escapes.append(variable ? .unreadable : .command(text))
-                value.append(" ")
+                // What it prints is not known.
+                value.append(.unknown)
             case "'":
                 // `''` and C escapes stand for characters not read here.
-                if text.contains("\\") || (adjoins && chars[open - 2] == "'") { exact = false }
-                value += text
+                let isExact = text.contains("\\") == false && (adjoins && chars[open - 2] == "'") == false
+                value.append(ClientVariable(text: text, isExact: isExact))
             default:
-                value += "\"" + text + "\""
+                value.append(ClientVariable(text: "\"" + text + "\""))
             }
         }
-        escapes += pipe()
+        finish(&escapes)
+        return arguments
+    }
+
+    /// The variable whose name starts here, after its `:`. Nil when it is
+    /// plain text: `::`, a name nothing sets, and `:'name'` and `:"name"`,
+    /// whose quotes stay on the value.
+    private mutating func variableNamed() -> ClientVariable? {
+        var end = index
+        while let char = peek(end), char.isLetter || char.isNumber || char == "_" { end += 1 }
+        guard client == .psql, end > index else { return nil }
+        guard let held = variables[String(chars[index..<end])] ?? (namesUnknown ? .unknown : nil) else { return nil }
+        index = end
+        return held
+    }
+
+    /// What a backslash command leaves in psql's variables, and the
+    /// programs it names in its environment.
+    private mutating func setVariables(_ name: String, _ arguments: [ClientVariable]) {
+        switch name {
+        case "set":
+            guard let variable = arguments.first?.text else { return }
+            let value = arguments.dropFirst().reduce(into: ClientVariable()) { $0.append($1) }
+            variables[variable] = value
+            // `:c` in a query puts the value in its place, and a backslash
+            // command in it runs.
+            if value.text.contains("\\!") { escapes += backslashCommands(in: value) }
+        case "unset":
+            if let variable = arguments.first?.text { variables[variable] = nil }
+        case "prompt":
+            if let variable = arguments.last?.text { variables[variable] = .unknown }
+        case "getenv":
+            if let variable = arguments.first?.text { variables[variable] = .unknown }
+        case "gset":
+            namesUnknown = true
+        case "cd":
+            folder = arguments.first ?? ClientVariable(text: "~")
+        case "setenv":
+            guard let variable = arguments.first?.text, psqlProgramVariables.contains(variable) else { return }
+            if arguments.count > 1 { escapes.append(arguments[1].command) }
+        default:
+            break
+        }
+    }
+
+    /// `\\! cmd` in a quoted value is `\! cmd` once psql has read it.
+    private func backslashCommands(in value: ClientVariable) -> [ClientEscape] {
+        guard value.isKnown, let bang = value.text.firstRange(of: "\\!") else { return [.unreadable] }
+        let command = value.text[bang.upperBound...].prefix { $0 != "\n" }
+        return command.contains("\\") || command.contains("''") ? [.unreadable] : [.command(String(command))]
     }
 }

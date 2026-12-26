@@ -261,6 +261,24 @@ characters where it may run, such as a long JSON body given to `curl
 
 ## The hook guard
 
+- **Where a `cd` leaves the shell.** rv follows `cd` through a line (lists,
+  subshells, pipes, `if`, `case`, loops, functions) and checks a relative delete,
+  move or overwrite in every folder the shell may be in. Any
+  command but a few (`echo`, `mkdir`, …) may fail, so after `make && cd web;`
+  both folders count, and `rm -r ../dist` then stops. *Known limits:* a `cd`
+  is taken to work unless its own `||` or `if` says otherwise, so `cd missing;
+  rm -r x` is checked in `missing` although the shell stays where it was; an alias that
+  moves the shell is not followed; and the search for secret files a command
+  would print still uses the last `cd` written on the line.
+- **What a database client runs.** rv reads what a database client (`psql`,
+  `mysql`, `sqlite3`, `mongosh`, …) is told to run from its options, a
+  heredoc, a here-string and text that `echo`, `printf` or `cat` pipes in.
+  What it can't read stops: a loaded extension, `COPY … TO PROGRAM`, `require(`
+  in mongosh, and `\o :name` where the text doesn't say what `name` holds.
+  *Not read:* a script in a file (`psql -f x.sql`, `\i x.sql`, `.read x.sql`),
+  a script in a shell variable (`psql -c "$Q"`), the output of any other
+  program piped in, a pager or editor set in front of the client (`PAGER=…
+  psql`), and files sqlite's `writefile()` writes.
 - **Secret files a command doesn't name.** `grep -rn KEY .`, `find . -type f
   | xargs cat` or an agent's own search tool can print a `.env` without
   saying `.env`. rv looks through the folders such a command prints from and

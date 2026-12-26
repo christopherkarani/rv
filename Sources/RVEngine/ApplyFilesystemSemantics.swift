@@ -57,7 +57,7 @@ private func proposedFilesystemSemantics(
             pack: pack,
             analysis: analysis,
             command: command,
-            view: chainView,
+            view: ChainSegmentView(chainView),
             filesystemWorld: filesystemWorld,
             enabledPacks: enabledPacks,
             policy: policy
@@ -78,7 +78,7 @@ private func proposedFilesystemSemantics(
     // whole-command analysis. What `xargs` runs alone, fed by a file or a
     // here-string, is read the same way: unwrapping stops at `xargs`.
     let view = chainSegmentView(of: command)
-    if view != chainView || splitSegments(chainView).count > 1 || analysis.wrappers.contains(.xargs) {
+    if view.text != chainView || splitSegments(chainView).count > 1 || analysis.wrappers.contains(.xargs) {
         if let action = analysis.filesystemAction,
             let denied = filesystemSegmentResult(
                 action: action,
@@ -149,7 +149,7 @@ private func proposedGitClaimRedirect(
     pack: EvaluationResult,
     analysis: SemanticAnalysis,
     command: ShellCommand,
-    view: String,
+    view: ChainSegmentView,
     filesystemWorld: FilesystemAnalysisWorld,
     enabledPacks: [PackID],
     policy: EffectiveActionPolicy

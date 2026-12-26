@@ -13,6 +13,8 @@
 ///   `spell.commandSubstitution` of the program: a program rv cannot name is
 ///   judged as each one it could be, and the corpus door has no working
 ///   folder, where a relative name denies (a session has one).
+/// - `echo-pipe-bash-ls`: text piped into a shell on a line with any other
+///   command stops as `unwrap-limited`, whatever the text is.
 /// - the rest: a wrapped `case`, function or `find -exec` body the unwrap
 ///   does not follow stops as `unwrap-limited` or an unresolved path.
 enum ShellRewriteFalseStops {
@@ -234,6 +236,10 @@ enum ShellRewriteFalseStops {
         "door-bypass.json#db.sp.allow-r4-00": ["wrap.subshell", "wrap.function", "wrap.brace group"],
         "door-bypass.json#db.sp.allow-r4-01": ["wrap.brace group", "wrap.subshell", "wrap.function"],
         "door-bypass.json#db.sp.allow-r4-04": ["wrap.function", "wrap.brace group", "wrap.subshell"],
+        "door-bypass.json#db.allow.echo-pipe-bash-ls": [
+            "wrap.trailing comment", "wrap.true &&", "wrap.trailing true", "wrap.brace group", "wrap.if true",
+            "wrap.eval", "wrap.function",
+        ],
     ]
 
     /// Keyed as the suite names a rewrite: `<file>#<row> <kind>`.

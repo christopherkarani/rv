@@ -31,7 +31,8 @@ struct ApplySemanticsSinkTests {
     @Test func echoPipeBashRm_isDeniedBySemantics() throws {
         let command = "echo 'rm -rf ~' | bash"
         let pack = try runSemanticsPack(command)
-        #expect(pack.decision == .allow)
+        // What `echo` pipes into the shell is judged by the packs too.
+        #expect(pack.decision != .allow)
         let composed = try runSemanticsDoor(
             command,
             filesystemProbe: { _ in home }
@@ -126,7 +127,8 @@ struct ApplySemanticsSinkTests {
     @Test func bashUnknownFlagAsStdinConsumer_deniesUnwrapLimited() throws {
         let command = "echo 'git reset --hard' | bash --unknown-flag"
         let pack = try runSemanticsPack(command)
-        #expect(pack.decision == .allow)
+        // What `echo` pipes into the shell is judged by the packs too.
+        #expect(pack.decision != .allow)
         let composed = try runSemanticsDoor(command)
         guard case .deny(let deny) = composed.decision else {
             Issue.record("unmodeled sink option must fail-closed, got \(composed.decision)")
@@ -168,7 +170,8 @@ struct ApplySemanticsSinkTests {
     @Test func echoAnsiCPipeBash_deniesUnwrapLimited() throws {
         let command = "echo $'git reset --hard' | bash"
         let pack = try runSemanticsPack(command)
-        #expect(pack.decision == .allow)
+        // What `echo` pipes into the shell is judged by the packs too.
+        #expect(pack.decision != .allow)
         let composed = try runSemanticsDoor(command)
         guard case .deny(let deny) = composed.decision else {
             Issue.record("ANSI-C echo | bash must fail-closed, got \(composed.decision)")

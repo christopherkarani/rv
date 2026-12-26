@@ -108,13 +108,13 @@ public func analyzeFilesystem(
 /// a dynamic head that is no word the shell may run is a piece of a quoted
 /// word the view split, not a command. Nil: every head counts.
 func parseFilesystemSegments(
-    _ view: String,
+    _ view: ChainSegmentView,
     context: FilesystemAnalysisContext,
     assignmentValues: [String] = [],
     commandWords: Set<String>? = nil
 ) -> [FilesystemAction] {
     readFilesystemSegments(
-        view, context: context, assignmentValues: assignmentValues, commandWords: commandWords
+        view.readings, context: context, assignmentValues: assignmentValues, commandWords: commandWords
     ).compactMap(\.action)
 }
 
@@ -138,78 +138,95 @@ struct FilesystemSegment {
     var verb: String { words.first.map(filesystemVerb) ?? "" }
 }
 
-/// Every chain segment, in order, with the action `parseFilesystemSegments`
-/// reads from it.
+/// Every chain segment of `texts`, in order, with the action
+/// `parseFilesystemSegments` reads from it: once for each folder the `cd`,
+/// `pushd` and `popd` before it may leave (`FolderFlow`), so `cd /tmp &&
+/// touch evil` resolves `evil` outside. Each text starts where the command
+/// does.
 func readFilesystemSegments(
-    _ view: String,
+    _ texts: [String],
     context: FilesystemAnalysisContext,
     assignmentValues: [String] = [],
     commandWords: Set<String>? = nil
 ) -> [FilesystemSegment] {
-    // Straight-line `cd`/`pushd`/`popd` tracking: each segment parses
-    // against the pre-segment cwd, then updates the tracker for later
-    // segments, so `cd /tmp && touch evil` resolves `evil` outside.
-    var folders = FolderReadings(DirectoryTracker(
-        working: context.workingDirectory?.rawValue,
-        home: context.homeDirectory?.rawValue
-    ))
-    var read: [FilesystemSegment] = []
-    let steps = segmentSteps(view).expandingCommands { piece in
-        // Inner/grouping prefixes never passed through matching, so their
-        // provenance is intact: a substitution-carrying VALUE is not a
-        // command and only its inners evaluate (M-24).
-        let (values, tail) = ShellPipeline.splitAssignmentPrefixValues(piece)
-        var out: [SegmentStep] = []
-        for value in values {
-            out.append(contentsOf: segmentSteps(value).droppingFirstCommand(), in: .ownShell)
-        }
-        out.append(contentsOf: segmentSteps(tail))
-        return out
+    var program = FolderProgram(assignmentValues: assignmentValues)
+    let trees = texts.map { program.tree(of: $0) }
+    let start = DirectoryTracker(working: context.workingDirectory?.rawValue, home: context.homeDirectory?.rawValue)
+    func placed(_ folder: String?) -> FilesystemAnalysisContext {
+        var placed = context
+        placed.workingDirectory = folder.flatMap(WorkingDirectory.init(validating:))
+        return placed
     }
-    // Top-level values were already rewritten to `VALUE ; TAIL` by matching,
-    // so a bare `$(...)` segment is textually identical whether it was a
-    // VALUE or a typed standalone (whose output re-executes — genuinely
-    // C-F7). The threaded budget tells them apart: each collected value
-    // excuses at most one bare segment, inners already being siblings.
-    var budget = assignmentValues
-    func excused(_ segment: String) -> Bool {
-        guard isBareSubstitution(segment),
-            let match = budget.firstIndex(where: { assignmentValueMatches($0, segment) })
-        else {
-            return false
-        }
-        budget.remove(at: match)
-        return true
+    let folders = FolderFlow.folders(
+        of: trees, count: program.commands.count, moves: program.moves, from: start
+    ) { folder, state in
+        classifyFilesystemTarget(folder, context: placed(state.working)).canonical
     }
-    func take(_ steps: [SegmentStep], whole: String?, folder: String?) {
-        for step in steps {
-            guard case .command(let segment) = step else {
-                folders.apply(step)
-                continue
-            }
-            guard let whole else {
-                let peeled = peeledStepsAndFolder(segment)
-                take(peeled.steps, whole: segment, folder: peeled.folder)
-                continue
-            }
-            if excused(segment) { continue }
-            let tokens = tokenizeFilesystemWords(segment)
-            for working in folders.working {
-                var segmentContext = context
-                segmentContext.workingDirectory = working.flatMap(WorkingDirectory.init(validating:))
-                if let folder {
-                    segmentContext.workingDirectory = WorkingDirectory(
-                        validating: classifyFilesystemTarget(folder, context: segmentContext).canonical)
-                }
-                read.append(filesystemSegment(
-                    tokens, whole: whole, context: segmentContext, commandWords: commandWords))
-            }
-            // A wrapper's own folder (`env -C`) is that command's only.
-            if folder == nil { folders.apply(tokens: tokens) }
+    return zip(program.commands, folders).flatMap { command, states in
+        var seen: Set<String?> = []
+        return states.filter { seen.insert($0.working).inserted }.map {
+            filesystemSegment(
+                command.words, whole: command.whole, context: placed($0.working), commandWords: commandWords)
         }
     }
-    take(steps, whole: nil, folder: nil)
-    return read
+}
+
+/// The commands of a text, numbered in order, and the tree they run in.
+private struct FolderProgram {
+    typealias Tree = SegmentTree<FolderCommand>
+
+    /// Top-level values were already rewritten to `VALUE ; TAIL` by matching,
+    /// so a bare `$(...)` segment is textually identical whether it was a
+    /// VALUE or a typed standalone (whose output re-executes — genuinely
+    /// C-F7). The threaded budget tells them apart: each collected value
+    /// excuses at most one bare segment, inners already being siblings.
+    var assignmentValues: [String]
+    /// Each as written, and its words with its wrappers peeled.
+    private(set) var commands: [(whole: String, words: [String])] = []
+    /// Whether one may run in another folder than the text starts in.
+    private(set) var moves = false
+
+    init(assignmentValues: [String]) { self.assignmentValues = assignmentValues }
+
+    mutating func tree(of text: String) -> Tree {
+        Tree(text) { piece in
+            // Inner/grouping prefixes never passed through matching, so their
+            // provenance is intact: a substitution-carrying VALUE is not a
+            // command and only its inners evaluate (M-24).
+            let (values, tail) = ShellPipeline.splitAssignmentPrefixValues(piece)
+            let run = values.map { value in
+                var isValue = true
+                return Tree(value) { inner in
+                    defer { isValue = false }
+                    return isValue ? .nothing : peeling(inner)
+                }.list
+            }
+            return .assigned(values: run, Tree(tail) { peeling($0) }.list)
+        }
+    }
+
+    private mutating func peeling(_ whole: String) -> FolderCommand {
+        guard let unwrapped = peeledWrappers(whole) else { return program(whole, whole: whole) }
+        if unwrapped.workingDirectory != nil { moves = true }
+        return .wrapped(
+            Tree(unwrapped.command.rawValue) { program($0, whole: whole) }.list,
+            inOwnShell: unwrapped.layers.contains { $0 != .command },
+            folder: unwrapped.workingDirectory?.rawValue)
+    }
+
+    private mutating func program(_ segment: String, whole: String) -> FolderCommand {
+        if isBareSubstitution(segment),
+            let match = assignmentValues.firstIndex(where: { assignmentValueMatches($0, segment) })
+        {
+            assignmentValues.remove(at: match)
+            return .nothing
+        }
+        let words = tokenizeFilesystemWords(segment)
+        commands.append((whole, words))
+        // A trap's code may move it.
+        moves = moves || words.first == "trap" || DirectoryTracker.moves(afterRedirects(words))
+        return .program(commands.count - 1, words: words)
+    }
 }
 
 /// One command's words, read in `context`'s folder.
@@ -275,7 +292,7 @@ private func segmentsRun(
     // name with a space is two words. The lines a heredoc feeds as data
     // are no commands.
     var segments: [FilesystemSegment] = []
-    for segment in readFilesystemSegments(maskNonExecutingHeredocBodies(text), context: context) {
+    for segment in readFilesystemSegments([maskNonExecutingHeredocBodies(text)], context: context) {
         guard segment.words.first == "eval", nested < maxNestedEvals else {
             segments.append(segment)
             continue
@@ -501,7 +518,7 @@ public func directoryAfter(_ segments: [String], workingDirectory: String?, home
 /// (C-F7) names as its target. A caller that cuts writes must never cut
 /// such a claim: it is a program rv cannot name, not a path.
 package func dynamicSegmentHeads(_ command: ShellCommand) -> Set<String> {
-    let pieces = splitSegments(chainSegmentView(of: command)).flatMap { piece -> [String] in
+    let pieces = splitSegments(chainSegmentView(of: command).text).flatMap { piece -> [String] in
         let (values, tail) = ShellPipeline.splitAssignmentPrefixValues(piece)
         return values.flatMap(splitSegments) + splitSegments(tail)
     }

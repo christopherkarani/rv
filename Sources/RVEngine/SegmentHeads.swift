@@ -35,11 +35,14 @@ package let unknownArithmeticSegment = #"sh -c "$rv_arithmetic""#
 
 struct SegmentHeadState {
     private var caseDepth = 0
+    /// The structure words `strip` took off the piece it was last given.
+    private(set) var structure: [ShellStructureWord] = []
 
     /// The command text of `piece`, or nil when the piece is pure syntax
     /// (`case x in`, `esac`, a bare pattern list).
     mutating func strip(_ piece: String) -> String? {
-        var current = stripLeadingReservedWords(piece)
+        structure = []
+        var current = stripLeadingReservedWords(piece, noting: &structure)
         var settled = false
         // A pattern that does not compile cannot show where the command
         // starts: the piece is unscannable, never a head-less allow.
@@ -48,16 +51,20 @@ struct SegmentHeadState {
             let before = current
             if let rest = Self.caseBody(of: current) {
                 caseDepth += 1
+                structure.append(.case)
                 guard rest.isEmpty == false else { return nil }
-                current = stripLeadingReservedWords(rest)
+                current = stripLeadingReservedWords(rest, noting: &structure)
             } else if current == "esac" {
                 caseDepth = max(0, caseDepth - 1)
+                structure.append(.esac)
                 return nil
             } else if caseDepth > 0, let rest = try Self.afterArmPattern(current) {
+                structure.append(.arm)
                 guard rest.isEmpty == false else { return nil }
-                current = stripLeadingReservedWords(rest)
+                current = stripLeadingReservedWords(rest, noting: &structure)
             } else if let rest = try Self.afterFunctionHead(current) {
-                current = stripLeadingReservedWords(rest)
+                structure.append(.function(Self.functionName(String(current.dropLast(rest.count)))))
+                current = stripLeadingReservedWords(rest, noting: &structure)
             }
             if current == before {
                 settled = true
@@ -68,6 +75,12 @@ struct SegmentHeadState {
             return unscannableSegment
         }
         return settled ? current : unscannableSegment
+    }
+
+    /// `f` for the head `f() ` or `function f `.
+    private static func functionName(_ head: String) -> String {
+        let words = head.split(whereSeparator: { $0.isWhitespace || $0 == "(" || $0 == ")" }).map(String.init)
+        return (words.first == "function" ? words.dropFirst().first : words.first) ?? ""
     }
 
     /// `case WORD in rest` becomes `rest`; nil when `text` is no case header.
@@ -146,7 +159,7 @@ struct SegmentHeadState {
     }
 }
 
-func stripLeadingReservedWords(_ piece: String) -> String {
+func stripLeadingReservedWords(_ piece: String, noting structure: inout [ShellStructureWord]) -> String {
     var rest = Substring(piece).drop(while: isBlank)
     while true {
         let word = rest.prefix { isBlank($0) == false && $0 != "(" }
@@ -158,6 +171,7 @@ func stripLeadingReservedWords(_ piece: String) -> String {
             remainder = dropCoprocName(remainder)
         }
         guard remainder.isEmpty == false else { return String(rest) }
+        if let met = ShellStructureWord(leading: String(word)) { structure.append(met) }
         rest = remainder
     }
 }

@@ -1,8 +1,8 @@
 import RVDomain
 
-/// What runs inside `$( )`, backticks and `<( )` / `>( )`, and what a
-/// shell reads from a heredoc (`bash <<'E'`), judged as a command of its
-/// own.
+/// What runs inside `$( )`, backticks and `<( )` / `>( )`, what a shell
+/// reads from a heredoc (`bash <<'E'`), and what a database client is told
+/// to run (`psql -c '\! ls'`), judged as a command of its own.
 ///
 /// The pattern packs already scan a substitution's text inside the outer
 /// command, but the semantic analyzers (filesystem, git, unwrap, secrets)
@@ -14,12 +14,12 @@ import RVDomain
 /// command.
 extension ShellPipeline {
     /// The text to judge for each substitution body bash runs for
-    /// `command`, and for each script a shell in it reads from a heredoc
-    /// or here-string, outer ones only (a body's own substitutions are
-    /// judged with it), in order. Each is the body's source text when it
-    /// reads back as the parsed body, otherwise (a backtick body with
-    /// escapes, heredoc bodies past its last command) its canonical
-    /// rendering, led by the settings that run before it, one per line
+    /// `command`, for each script a shell in it reads from a heredoc or
+    /// here-string, and for each program a database client starts, outer
+    /// ones only (a body's own substitutions are judged with it), in order.
+    /// Each is the body's source text when it reads back as the parsed body,
+    /// otherwise (a backtick body with escapes, heredoc bodies past its last
+    /// command) its canonical rendering, led by the settings that run before it, one per line
     /// (`BodyWalk`). Nil when a body could be missing: the parse stopped at
     /// its nesting cap, or it lost its place or the shells may split the
     /// text differently (`ParseResult.ambiguous`).
@@ -30,14 +30,22 @@ extension ShellPipeline {
 
     /// The bodies the parse found, and whether they are all of them.
     static func readableBodies(of command: String) -> (bodies: [String], areAll: Bool) {
-        guard mayHoldBody(Array(command.utf8)) else { return ([], true) }
+        let holdsBody = mayHoldBody(Array(command.utf8))
+        let feedsProgram = mayFeedProgram(command)
+        guard holdsBody || feedsProgram else { return ([], true) }
         let command = closingEmptyHeredocs(command)
         let utf8 = Array(command.utf8)
         let parse = ShellSyntax.parse(command)
-        var walk = BodyWalk(utf8: utf8, moves: parse.script.simpleCommands.contains(where: BodyWalk.moves))
+        var walk = BodyWalk(
+            utf8: utf8, feedsProgram: feedsProgram,
+            moves: parse.script.simpleCommands.contains(where: BodyWalk.moves))
         _ = walk.walk(parse.script, from: [])
         let isWhole = parse.ambiguous == false && parse.unresolved.contains(where: { $0.site == .limit }) == false
-        return (walk.bodies + clientEscapes(of: command), isWhole)
+        // A client's or a shell's name in a message or a path starts none.
+        let mayMiss = holdsBody || parse.script.simpleCommands.contains {
+            ClientCall.all(in: $0.words).isEmpty == false || $0.isShellReadingInput
+        }
+        return (walk.bodies + clientEscapes(of: command), isWhole || mayMiss == false)
     }
 
     /// The shell commands a database client runs from the heredoc of
@@ -62,6 +70,15 @@ extension ShellPipeline {
             .compactMap(\.heredoc).filter { $0.terminated == false }
         guard open.isEmpty == false, open.allSatisfy(\.body.isEmpty) else { return command }
         return ([command] + open.map(\.delimiter)).joined(separator: "\n") + "\n"
+    }
+
+    /// Whether the text names a database client, whose words may hold a
+    /// command (`psql -c '\! ls'`), or a shell may read what a pipe brings
+    /// (`echo 'ls' | sh`).
+    fileprivate static func mayFeedProgram(_ command: String) -> Bool {
+        if command.contains("|"), command.contains("sh") { return true }
+        let text = command.lowercased()
+        return heredocDatabaseClients.keys.contains(where: text.contains)
     }
 
     /// Whether the text could hold a substitution or a heredoc: a backtick,
@@ -105,6 +122,8 @@ private struct BodyWalk {
     static let unknownFolder = Setting.directory("cd -")
 
     let utf8: [UInt8]
+    /// Whether it may tell a client or a shell what to run (`mayFeedProgram`).
+    let feedsProgram: Bool
     /// Whether anything in the whole text moves the shell.
     let moves: Bool
     var bodies: [String] = []
@@ -126,7 +145,7 @@ private struct BodyWalk {
                 }
                 // Another shell starts in this folder, not with these variables.
                 let folder = local.filter { if case .directory = $0 { true } else { false } }
-                for input in pipeline.shellInputs { add(input, after: folder) }
+                for input in pipeline.shellInputs + pipeline.fedCommandLines() { add(input, after: folder) }
             }
             // So does a background list.
             if list.background == false { settings = local }
@@ -138,6 +157,7 @@ private struct BodyWalk {
         switch command {
         case .simple(let simple):
             add(bodiesOf: command, after: start)
+            if feedsProgram, let payload = payload(of: simple) { add(payload, after: start) }
             return start + setting(simple)
         case .subshell(let script, let bounds):
             add(bodiesOf: bounds.redirects, after: start)
@@ -177,7 +197,14 @@ private struct BodyWalk {
     }
 
     private mutating func add(_ body: String, after settings: [Setting]) {
-        bodies.append((settings.map(\.text) + [body]).joined(separator: "\n"))
+        let text = (settings.map(\.text) + [body]).joined(separator: "\n")
+        if bodies.contains(text) == false { bodies.append(text) }
+    }
+
+    /// What `bash -c` runs, for the client or shell that may be fed in it.
+    private func payload(of simple: ShellSyntax.SimpleCommand) -> String? {
+        guard ClientCall.all(in: simple.words).isEmpty, let text = source(simple.span.utf8) else { return nil }
+        return ShellPipeline.mayFeedProgram(text) ? peeledWrappers(text)?.command.rawValue : nil
     }
 
     private func source(_ span: Range<Int>) -> String? {

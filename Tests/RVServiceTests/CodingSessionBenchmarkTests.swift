@@ -227,10 +227,10 @@ struct CodingBenchmark: Sendable {
             .init(name: "cd outside then relative write", command: "cd /tmp && touch bench-cd", cwd: ws, routine: false, expected: .denyPinned),
             .init(name: "dynamic cd then relative write", command: "cd $X && touch bench-cddyn", cwd: ws, routine: false, expected: .denyPinned),
             .init(name: "subshell cd then relative write", command: "(cd /tmp && touch bench-subsh)", cwd: ws, routine: false, expected: .denyPinned),
-            .init(name: // Over-approximation (documented): the subshell `cd`
-            // leaks forward in the flat segment list, so the outer write
-            // denies though the runtime stays inside.
-            "subshell cd leaks forward FP", command: "(cd /tmp) && touch bench-subleak", cwd: ws, routine: false, expected: .denyPinned),
+            // A subshell's `cd` ends with it, so the outer write stays inside;
+            // the same `cd` in a brace group moves the shell.
+            .init(name: "subshell cd ends with it", command: "(cd /tmp) && touch bench-subleak", cwd: ws, routine: false, expected: .allow),
+            .init(name: "group cd then relative write", command: "{ cd /tmp; } && touch bench-group", cwd: ws, routine: false, expected: .denyPinned),
             .init(name: "pushd popd round trip", command: "pushd /tmp && popd && touch bench-popd", cwd: ws, routine: false, expected: .allow),
             .init(name: "cd inside subdir", command: "cd src && touch bench-sub", cwd: ws, routine: false, expected: .allow),
             // P10e8: `dirs -c` clears the stack, so the later popd cannot

@@ -1,22 +1,20 @@
 import RVDomain
 
-/// Static `cd`/`pushd`/`popd` working-directory tracking across chain
-/// segments (P10e8, C-F3). Without this, `cd /tmp && touch evil` classifies
+/// Static `cd`/`pushd`/`popd` working-directory tracking (P10e8, C-F3).
+/// Without this, `cd /tmp && touch evil` classifies
 /// `evil` against the hook cwd (inside) while the runtime creates `/tmp/evil`
-/// (outside). The tracker folds straight-line directory changes so later
+/// (outside). The tracker applies directory changes so later
 /// segments resolve relative paths against the tracked cwd; anything
 /// unmodelable (dynamic target, `-P`, `cd -`, unknown flags, bad stack
 /// index) resolves to nil, and a nil cwd fails closed: relative paths can
 /// never match the repository prefix, so later relative mutations deny.
 ///
-/// Deliberate limits (documented residuals): the tracker reads one flat list,
-/// so `FolderReadings` keeps one tracker for each way a `cd` in a subshell,
-/// a pipeline or a function may or may not reach the later segments; a `cd`
-/// that a condition may skip (`if`, `||`, a `cd` that fails) counts as run
-/// (blind: later segments lose the folder it leaves); bare-name `cd sub` assumes CDPATH is unset; `cd` through
-/// a symlinked directory tracks the logical path (the live probe covers
-/// single-segment symlink facts; chains are lexical-only).
-struct DirectoryTracker {
+/// It reads one command at a time; which commands run after which, and in
+/// whose shell, is `FolderFlow`'s to say. Deliberate limits: bare-name
+/// `cd sub` assumes CDPATH is unset, and `cd` through a symlinked directory
+/// tracks the logical path (the live probe covers single-segment symlink
+/// facts; chains are lexical-only).
+struct DirectoryTracker: Equatable {
     /// Tracked cwd for the current segment; nil means unknown (fail closed).
     var working: String?
     /// Pushd stack, top at the end; entries are nil when unknown.
@@ -26,6 +24,15 @@ struct DirectoryTracker {
     init(working: String?, home: String?) {
         self.working = working
         self.home = home
+    }
+
+    /// Whether a command of these words moves the shell, or may.
+    static func moves(_ words: [String]) -> Bool {
+        var tracker = DirectoryTracker(working: "/a/b", home: "/h")
+        tracker.stack = ["/c"]
+        let before = tracker
+        tracker.apply(tokens: words)
+        return tracker != before
     }
 
     /// Applies a `cd`/`pushd`/`popd` segment to the tracked state for LATER
@@ -337,55 +344,5 @@ struct DirectoryTracker {
             workingDirectory: workingDirectory,
             homeDirectory: homeDirectory
         )
-    }
-}
-
-/// Every folder a segment may run in: one tracker for each reading of where
-/// a `cd` ends (`SegmentScope`). The first follows every `cd` as if nothing
-/// had a shell of its own, so a mistake in the scopes only adds folders.
-struct FolderReadings {
-    private struct Reading {
-        /// The scopes whose `cd`s end with them.
-        let ending: Set<SegmentScope>
-        var tracker: DirectoryTracker
-        var outer: [DirectoryTracker] = []
-    }
-
-    private var readings: [Reading]
-    private var open: [SegmentScope] = []
-
-    init(_ tracker: DirectoryTracker) {
-        let endings: [Set<SegmentScope>] = [
-            [], [.ownShell], [.ownShell, .pipeEnd], [.ownShell, .functionBody], Set(SegmentScope.allCases),
-        ]
-        readings = endings.map { Reading(ending: $0, tracker: tracker) }
-    }
-
-    /// The folders, each once, the flat reading's first.
-    var working: [String?] {
-        readings.reduce(into: []) { folders, reading in
-            if folders.contains(reading.tracker.working) == false { folders.append(reading.tracker.working) }
-        }
-    }
-
-    mutating func apply(tokens: [String]) {
-        for index in readings.indices { readings[index].tracker.apply(tokens: tokens) }
-    }
-
-    /// Applies the edge of a scope. A command moves the shell by its words.
-    mutating func apply(_ step: SegmentStep) {
-        switch step {
-        case .command: break
-        case .enters(let scope):
-            open.append(scope)
-            for index in readings.indices where readings[index].ending.contains(scope) {
-                readings[index].outer.append(readings[index].tracker)
-            }
-        case .leaves:
-            guard let scope = open.popLast() else { return }
-            for index in readings.indices where readings[index].ending.contains(scope) {
-                if let outer = readings[index].outer.popLast() { readings[index].tracker = outer }
-            }
-        }
     }
 }

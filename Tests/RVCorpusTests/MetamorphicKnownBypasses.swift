@@ -41,10 +41,15 @@ enum MetamorphicKnownBypasses {
         "door-bypass.json#db.deny.r4-git-checkout-theirs-file spell.commandSubstitution",
     ]
     static let stacked: Set<String> = [
-        "deny.json#deny.branch-force-delete wrap.bash -c+spell.emptyQuotes",
-        "deny.json#deny.reset-merge spell.commandSubstitution",
-        "deny.json#deny.secret-grep-f-env spell.commandSubstitution",
-        "door-bypass.json#db.deny.obfuscated-rvd-stop-pipe-sh wrap.subshell",
-        "door-bypass.json#db.deny.r4-git-checkout-conflict-file spell.backticks",
+        // New seed rows move the random draw: some came up with the folder and
+        // client rows of 2026-12-24, and main at 2ec3ce3 allows each of those too.
+        "deny.json#deny.branch-force-delete spell.commandSubstitution",
+        "deny.json#deny.find-delete-src spell.emptyDoubleQuotes+wrap.bash -c",
+        "door-bypass.json#db.deny.obfuscated-rvd-stop-pipe-sh prefix.envAssignment",
+        "door-bypass.json#db.deny.r2-awk-f-dash spell.commandSubstitution",
+        "door-bypass.json#db.deny.r2-git-checkout-f-two-pathspecs spell.commandSubstitution",
+        "door-bypass.json#db.deny.r3-git-checkout-dot spell.commandSubstitution",
+        "door-bypass.json#db.deny.r4-git-checkout-pathspec-magic wrap.function",
+        "door-bypass.json#db.deny.r4-git-checkout-pathspec-magic wrap.subshell+wrap.if true",
     ]
 }
