@@ -22,7 +22,7 @@ case "$from" in
 esac || { echo "$said"; exit 1; }
 echo "$said"
 is "$version · signed by rv's release key" "$said"
-is "rv is guarding Claude" "$said"
+is "rv guards 1 agent" "$said"
 is "rv2 $version" "$(clean "$home/.local/bin/rv2" --version)"
 is "added by rv" "$(cat "$home/.zshrc")"
 clean "$home/.local/bin/rv2" doctor > /dev/null || { echo "try: rv2 doctor finds a fault" >&2; exit 1; }

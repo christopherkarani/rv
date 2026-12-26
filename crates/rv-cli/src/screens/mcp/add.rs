@@ -242,13 +242,13 @@ fn has_it(desk: &Desk<'_>, server: &Server) -> ExitCode {
 }
 
 /// The one in rv that is reached the same way.
-fn same(desk: &Desk<'_>, found: &Found) -> Result<Option<Server>> {
+pub(super) fn same(desk: &Desk<'_>, found: &Found) -> Result<Option<Server>> {
     Ok(desk.servers().all()?.into_iter().find(|server| server.how == found.draft.how))
 }
 
 /// Whether to go on. A program that somebody else wrote down is started only
 /// after a yes.
-fn may_start(desk: &Desk<'_>, found: &Found) -> Result<bool> {
+pub(super) fn may_start(desk: &Desk<'_>, found: &Found) -> Result<bool> {
     check_address(&found.draft.how)?;
     let name = &found.name;
     if desk.servers().all()?.iter().any(|server| server.name == *name) || !is_name(name) {
@@ -273,7 +273,7 @@ fn may_start(desk: &Desk<'_>, found: &Found) -> Result<bool> {
 }
 
 /// A key or a sign-in in plain `http` is anyone's on the way.
-fn check_address(how: &How) -> Result<()> {
+pub(super) fn check_address(how: &How) -> Result<()> {
     match how.url() {
         Some(url) if !url.starts_with("https://") && !is_on_this_computer(url) => {
             Err(Error::NotHere(format!(
@@ -287,13 +287,13 @@ fn check_address(how: &How) -> Result<()> {
 }
 
 /// A server that answered, and is about to be given to every agent.
-struct Ready {
-    server: Server,
-    offer: Offer,
+pub(super) struct Ready {
+    pub(super) server: Server,
+    pub(super) offer: Offer,
     /// The same server in the apps' own lists.
-    taken: Vec<(App, Theirs)>,
-    is_wiped: bool,
-    is_of_project: bool,
+    pub(super) taken: Vec<(App, Theirs)>,
+    pub(super) is_wiped: bool,
+    pub(super) is_of_project: bool,
 }
 
 impl Ready {
@@ -380,7 +380,7 @@ fn failed(desk: &Desk<'_>, why: &No, name: &str, title: &str) -> ExitCode {
 
 /// The same server in the apps' own lists, which rv has for them from now on.
 /// Only an entry whose every secret rv holds can be given back as it was.
-fn same_in_apps(
+pub(super) fn same_in_apps(
     draft: &Draft,
     values: &Values,
     own: Vec<(App, Theirs)>,
@@ -400,7 +400,7 @@ fn same_in_apps(
 }
 
 /// They work: writes them down and gives them to every app.
-fn give(desk: &Desk<'_>, doing: &str, all: &[Ready]) -> Result<apps::Placed> {
+pub(super) fn give(desk: &Desk<'_>, doing: &str, all: &[Ready]) -> Result<apps::Placed> {
     during(doing, || {
         let folder = desk.paths.servers();
         for one in all {

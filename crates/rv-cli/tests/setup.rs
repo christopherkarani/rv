@@ -65,12 +65,13 @@ fn setup_wires_what_is_there_and_doctor_proves_it() {
     let rv = Installed::with(&all);
     let (code, text) = rv.rv(&["setup"]);
     assert_eq!(code, Some(0), "{text}");
-    assert_eq!(text.matches("asks rv first").count(), 9, "{text}");
-    assert!(text.contains("◐ Codex       open Codex, type /hooks and say yes to rv"), "{text}");
-    // The longest name makes the column.
-    assert!(text.contains("✓ Antigravity asks rv first"), "{text}");
-    assert!(text.contains("✓ Test stop   a pretend"), "{text}");
-    assert!(text.contains("\n✓ rv is guarding Claude, Cursor, "), "{text}");
+    // Nine agents are too many to say "all nine": they are named.
+    let guarded = "Claude, Cursor, Grok, OpenCode, Pi, Hermes, OpenClaw, Antigravity and Muse";
+    assert!(text.contains(&format!("✓ Guarded         {guarded} ask rv first")), "{text}");
+    // Every label stands in one column, however long an agent's name.
+    assert!(text.contains("◐ Codex           open Codex, type /hooks and say yes to rv"), "{text}");
+    assert!(text.contains("✓ Test stop       stopped before it ran"), "{text}");
+    assert!(text.contains("\n✓ Ready           rv guards 9 agents"), "{text}");
     let (code, text) = rv.rv(&["doctor"]);
     assert_eq!(code, Some(0), "{text}");
     assert!(
@@ -133,7 +134,8 @@ fn doctor_finds_what_is_wrong() {
         assert!(text.contains(line), "{line} is not in\n{text}");
     }
     let (_, text) = rv.rv(&["setup"]);
-    assert!(text.contains("✓ Cursor") && text.contains("✓ Pi"), "{text}");
+    let guarded = text.lines().find(|line| line.starts_with("✓ Guarded")).unwrap_or_default();
+    assert!(guarded.contains("Cursor") && guarded.contains("Pi"), "{text}");
 }
 
 /// A project that was cloned can bring this along.

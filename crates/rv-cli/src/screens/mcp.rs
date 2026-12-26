@@ -5,6 +5,7 @@
 
 mod add;
 mod apps;
+pub(super) mod bring;
 mod change;
 mod connect;
 mod find;

@@ -22,6 +22,7 @@ mod full;
 mod list;
 mod paint;
 mod stage;
+mod tick;
 mod tty;
 
 use std::io::{IsTerminal as _, Write as _};
@@ -41,6 +42,7 @@ pub(crate) use full::{Line, Window, copy};
 pub(crate) use list::{List, Row, apart, success, view};
 pub(crate) use paint::{SPINNER, Tone, beside, blue, bold, green, grey, paint, red};
 pub(crate) use stage::{Arrived, Stage, Step, line, lines, long, megabytes, short};
+pub(crate) use tick::{Answer, Tick, print_ticks, ticks, yes_or_no};
 pub(crate) use tty::Key;
 
 use paint::{Surface, TEXT, columns, finish_all, pill, surface};
@@ -125,6 +127,11 @@ pub(crate) fn blank() {
     say("");
 }
 
+/// Whether keys can be read from the terminal, whatever standard input is.
+pub(crate) fn has_keyboard() -> bool {
+    tty::Keys::open().is_some()
+}
+
 /// Whether rows can move: a terminal that is not a very simple one.
 pub(crate) fn is_live() -> bool {
     std::io::stdout().is_terminal() && std::env::var_os("TERM").is_none_or(|term| term != "dumb")
@@ -181,6 +188,30 @@ pub(crate) fn header(word: &str, right: &str) {
 pub(crate) fn result(mark: Mark, text: &str, note: &str) {
     let note = if note.is_empty() { String::new() } else { format!("  {}", grey(note)) };
     say(&format!("{mark} {}{note}", bold(text)));
+}
+
+/// The heading of a section of setup, after an empty line.
+pub(crate) fn section(title: &str) {
+    say(&format!("  {}", bold(title)));
+}
+
+/// `> Downloading in the background.`: what goes on, or what to know.
+pub(crate) fn info(text: &str) {
+    say(&info_line(text));
+}
+
+/// The line that [`info`] prints.
+pub(crate) fn info_line(text: &str) -> String {
+    format!("{} {text}", grey(">"))
+}
+
+/// `! Notion is not signed in.` and below it what to type, for what is left
+/// to the person.
+pub(crate) fn left(text: &str, below: &[String]) {
+    say(&format!("{} {text}", paint(Tone::Amber, "!")));
+    for line in below {
+        say(&format!("  {line}"));
+    }
 }
 
 /// A grey line under a result.

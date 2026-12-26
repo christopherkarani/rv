@@ -316,7 +316,7 @@ fn fold(line: &str, on: Surface, columns: usize, width: usize) -> Vec<String> {
     });
     let under = match line.split_once(TEXT) {
         Some((label, _)) => margin(on).len() + measure_text_width(label),
-        None if first.starts_with(|c| "✓✕↶◐●○▌>?".contains(c)) => indent + 2,
+        None if first.starts_with(|c| "✓✕↶◐●○▌>?!".contains(c)) => indent + 2,
         None => indent,
     };
     // Text needs some room of its own.

@@ -20,6 +20,8 @@ pub(super) const BETWEEN_FRAMES: Duration = Duration::from_millis(80);
 const LEAST: Duration = Duration::from_millis(450);
 /// How far apart the moments are that a download's speed is told from.
 const BETWEEN_MARKS: Duration = Duration::from_secs(8);
+/// Where the text starts behind a label in setup's sections.
+const SECTION: usize = 16;
 /// How long the finished rows stay before they fold.
 const BEFORE_FOLD: Duration = Duration::from_millis(500);
 /// Nobody waited for less.
@@ -55,6 +57,8 @@ struct State {
     is_brief: bool,
     /// How long the longest label is, when one is longer than usual.
     label: usize,
+    /// Times stand in brackets behind the text: `✓ Found  Claude  [0.1s]`.
+    in_brackets: bool,
     made: usize,
     is_over: bool,
 }
@@ -123,10 +127,20 @@ impl Stage {
         Self { state, painter }
     }
 
-    /// Makes room for these labels, so that all texts start in one column.
-    pub(crate) fn room_for<'a>(&self, labels: impl IntoIterator<Item = &'a str>) {
-        let longest = labels.into_iter().map(console::measure_text_width).max();
-        lock(&self.state).label = longest.map_or(0, |longest| longest + 1);
+    /// The steps of a section: labels as wide as setup's, and each time in
+    /// brackets behind the text.
+    pub(crate) fn in_sections(&self) {
+        let mut state = lock(&self.state);
+        state.label = SECTION;
+        state.in_brackets = true;
+    }
+
+    /// A line in the steps' own shape, for something that was no step.
+    pub(crate) fn tell(&self, mark: Mark, label: &str, text: &str, took: Option<Duration>) {
+        let mut state = lock(&self.state);
+        let line = state.told(mark, label, text, took);
+        let lines = state.print(&[line]);
+        state.foldable += lines;
     }
 
     /// The window's title, while there is something to tell there.
@@ -297,10 +311,18 @@ impl Step {
         self.rest();
         let mut state = lock(&self.state);
         state.rows.retain(|row| row.id != id);
-        let time = if took < WORTH_A_TIME { String::new() } else { short(took) };
-        let label =
-            if state.label > LABEL { pad(self.label, state.label) } else { self.label.to_owned() };
-        let lines = state.print(&[line(mark, &label, found, &time)]);
+        let line = if state.in_brackets {
+            state.told(mark, self.label, found, (took >= WORTH_A_TIME).then_some(took))
+        } else {
+            let time = if took < WORTH_A_TIME { String::new() } else { short(took) };
+            let label = if state.label > LABEL {
+                pad(self.label, state.label)
+            } else {
+                self.label.to_owned()
+            };
+            line(mark, &label, found, &time)
+        };
+        let lines = state.print(&[line]);
         state.foldable += lines;
     }
 
@@ -334,6 +356,13 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 }
 
 impl State {
+    /// `✓ Test stop       stopped before it ran  [41ms]`
+    fn told(&self, mark: Mark, label: &str, text: &str, took: Option<Duration>) -> String {
+        let label = pad(label, self.label.max(LABEL));
+        let time = took.map(|took| format!("  {}", grey(&format!("[{}]", brief(took)))));
+        format!("{mark} {}{TEXT}{text}{}", bold(&label), time.unwrap_or_default())
+    }
+
     fn term(&self) -> Term {
         if self.is_beside { Term::stderr() } else { Term::stdout() }
     }
@@ -554,6 +583,11 @@ pub(crate) fn short(took: Duration) -> String {
         all @ 60..3600 => format!("{}m {:02}s", all / 60, all % 60),
         all => format!("{}h {:02}m", all / 3600, all / 60 % 60),
     }
+}
+
+/// `41ms`, and from a second on as [`short`] says it.
+fn brief(took: Duration) -> String {
+    if took < Duration::from_secs(1) { format!("{}ms", took.as_millis()) } else { short(took) }
 }
 
 /// `18 min`

@@ -67,6 +67,12 @@ pub(crate) fn check(deed: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether a person can be asked on the terminal, also where standard input
+/// is a script, as under `curl … | sh`: questions read the terminal itself.
+pub(crate) fn can_ask() -> bool {
+    look::is_live() && look::has_keyboard() && agent_above().is_none()
+}
+
 /// Whether a list can stay open here: a person looks at it, and no agent
 /// waits for it to end.
 pub(crate) fn is_here() -> bool {

@@ -602,6 +602,7 @@ pub(crate) const fn name(command: Option<&args::Command>) -> Option<&'static str
         Rv::Browser { action: None } => "browser",
         Rv::Browser { action: Some(Browser::Share { .. }) } => "browser_share",
         Rv::Browser { action: Some(Browser::Forget { .. }) } => "browser_forget",
+        Rv::Setup { get_box: true, .. } => return None,
         Rv::Setup { .. } => "setup",
         Rv::Upgrade { inner: None, .. } => "upgrade",
         Rv::Upgrade { .. } => return None,

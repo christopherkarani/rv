@@ -27,9 +27,9 @@ pub(super) struct InFile {
     lines: Vec<usize>,
     /// Lines before it that set another one, which rv does not keep.
     older: Vec<usize>,
-    value: Value,
+    pub(super) value: Value,
     /// Where it goes, when rv can tell.
-    service: Option<&'static Service>,
+    pub(super) service: Option<&'static Service>,
 }
 
 impl InFile {
@@ -61,14 +61,14 @@ pub(super) fn is_file(word: &str) -> bool {
 }
 
 /// What stands in a file: its keys, and the names of what is none.
-struct Contents {
-    text: String,
-    keys: Vec<InFile>,
+pub(super) struct Contents {
+    pub(super) text: String,
+    pub(super) keys: Vec<InFile>,
     stays: Vec<String>,
 }
 
 /// More than any `.env` needs.
-const LARGEST: u64 = 1024 * 1024;
+pub(super) const LARGEST: u64 = 1024 * 1024;
 
 /// The keys in the `.env` files right in this folder.
 pub(super) fn in_folder(folder: &Path) -> Vec<InFile> {
@@ -100,7 +100,7 @@ fn is_dotenv(name: &str) -> bool {
     name.starts_with(".env") && !EXAMPLES.iter().any(|end| name.ends_with(end))
 }
 
-fn contents(path: &Path, text: String) -> Contents {
+pub(super) fn contents(path: &Path, text: String) -> Contents {
     let (mut keys, mut stays): (Vec<InFile>, Vec<String>) = (Vec::new(), Vec::new());
     let mut open_quote = None;
     for (at, line) in text.lines().enumerate() {
@@ -384,7 +384,12 @@ fn rows(keys: &[InFile], known: &[(bool, &str)], picked: &[bool]) -> Vec<Row> {
 }
 
 /// Lets rv keep it for this project. Another project's key stays as it is.
-fn keep(desk: &Desk<'_>, store: &dyn store::Store, key: &Key, value: &Value) -> Result<()> {
+pub(super) fn keep(
+    desk: &Desk<'_>,
+    store: &dyn store::Store,
+    key: &Key,
+    value: &Value,
+) -> Result<()> {
     let folder = desk.paths.keys();
     let all = Named::read(desk, &key.name)?;
     let spot = match &all.mine {
@@ -414,7 +419,7 @@ fn line_now(line: usize, picked: &[&InFile]) -> usize {
 }
 
 /// Writes the file without these lines. A note stands where the first was.
-fn take_out(path: &Path, text: &str, picked: &[&InFile]) -> Result<()> {
+pub(super) fn take_out(path: &Path, text: &str, picked: &[&InFile]) -> Result<()> {
     let writing = Error::file("Writing", path);
     // What a link points to is the file.
     let real = path.canonicalize().map_err(Error::file("Finding", path))?;

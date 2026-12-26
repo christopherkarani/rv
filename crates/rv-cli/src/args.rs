@@ -71,6 +71,12 @@ pub(crate) enum Command {
         /// What install.sh says: it printed the first lines of the screen
         #[arg(long, hide = true)]
         installed: bool,
+        /// Take what rv suggests, and ask nothing
+        #[arg(long, short)]
+        yes: bool,
+        /// Gets the box in the background, for setup itself
+        #[arg(long, hide = true)]
+        get_box: bool,
     },
     /// Check that everything works
     Doctor {
