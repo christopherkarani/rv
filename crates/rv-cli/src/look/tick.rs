@@ -15,9 +15,10 @@ use std::io::Write as _;
 
 use console::{Term, measure_text_width, truncate_str};
 
+use super::ask::question;
 use super::paint::{Tone, columns, finish, finish_within, surface};
 use super::tty::{Key, Keys};
-use super::{blue, bold, green, grey, pad, paint, say};
+use super::{blue, green, grey, pad, paint, say};
 
 /// More rows than this, and in more than one place, and the list shows the
 /// places.
@@ -94,7 +95,7 @@ pub(crate) fn ticks(
 
 /// The rows once, for a program or an agent: nothing is asked.
 pub(crate) fn print_ticks(ask: &str, rows: &[Tick]) {
-    say(&format!("{} {}", grey("?"), bold(ask)));
+    say(&question(ask));
     for row in rows {
         let mark = if row.on { "◉" } else { "◯" };
         say(&format!("  {mark} {}{}", pad(&row.name, NAME), grey(&row.note)));
@@ -142,10 +143,6 @@ pub(crate) fn yes_or_no(ask: &str, usual: bool, how: Answer) -> Option<bool> {
 /// `? Which servers…  Linear, Notion and 3 more`
 fn answered(ask: &str, answer: &str) {
     say(&format!("{}  {}", question(ask), grey(answer)));
-}
-
-fn question(ask: &str) -> String {
-    format!("{} {}", grey("?"), bold(ask))
 }
 
 /// The picked names, as many as fit beside the question.

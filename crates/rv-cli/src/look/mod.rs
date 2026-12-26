@@ -34,7 +34,7 @@ use jiff::tz::TimeZone;
 use rv_core::Host;
 use rv_core::paths::COMMAND_NAME;
 
-pub(crate) use ask::{Question, asking, count_down, instead, meanwhile, paste, text};
+pub(crate) use ask::{Question, asking, count_down, instead, meanwhile, paste, text, whether};
 pub(crate) use error::{error, is_for_a_person, unknown, wrong, wrong_but};
 #[cfg(test)]
 pub(crate) use full::still;

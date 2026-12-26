@@ -7,7 +7,7 @@ use clap::Parser as _;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 
 use crate::args::{Command, Keys, Mcp, Rv};
-use crate::look::{self, Question, blue, plain, typed};
+use crate::look::{self, Question, plain, typed};
 use crate::{help, person};
 
 /// As `sysexits.h` calls a wrong command line.
@@ -169,7 +169,7 @@ fn meant(words: &[OsString], error: &clap::Error) -> Result<Option<Command>, Exi
         return Err(ExitCode::from(USAGE));
     }
     look::wrong(&message);
-    if Question::yes(&format!("Run {}?", blue(&typed(&line)))).put() == 0 {
+    if Question::yes(&look::whether("Run", &typed(&line))).put() == 0 {
         look::blank();
         return Ok(rv.command);
     }
@@ -191,7 +191,7 @@ fn keys_are_meant(message: &str) -> Result<Option<Command>, ExitCode> {
         return Err(ExitCode::from(USAGE));
     };
     look::wrong_but(message, THEY_ARE);
-    if Question::yes(&format!("Run {}?", blue(&typed("rv keys")))).put() == 0 {
+    if Question::yes(&look::whether("Run", &typed("rv keys"))).put() == 0 {
         look::blank();
         return Ok(rv.command);
     }

@@ -9,7 +9,7 @@ use rv_mcp::{How, Server};
 
 use super::own::{self, From, Own};
 use super::{Desk, nearest, place};
-use crate::look::{self, Mark, Question, blue, grey, plain, typed};
+use crate::look::{self, Mark, Question, grey, plain, typed};
 
 /// Where rv knows a server from.
 #[derive(Clone)]
@@ -132,7 +132,7 @@ pub(super) fn are_names(desk: &Desk<'_>, words: &[String]) -> Result<bool> {
 /// Offers the name that was nearly typed. `None` when it is not the one.
 pub(super) fn offers(desk: &Desk<'_>, word: &str, near: &str) -> Option<String> {
     look::wrong(&format!("rv knows no server called {}.", plain(word)));
-    let is_meant = desk.person.agrees(&Question::yes(&format!("Add {}?", blue(near))));
+    let is_meant = desk.person.agrees(&Question::yes(&look::whether("Add", near)));
     is_meant.then(|| near.to_owned())
 }
 

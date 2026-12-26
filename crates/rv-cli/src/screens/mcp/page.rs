@@ -62,7 +62,7 @@ pub(super) fn meant(desk: &Desk<'_>, name: &str) -> Result<Option<Server>> {
     match near {
         Some(near) if is_person => {
             look::wrong(&message);
-            let ask = format!("Open {}?", look::blue(near));
+            let ask = look::whether("Open", near);
             if desk.person.agrees(&Question::yes(&ask)) {
                 look::blank();
                 return Ok(has(near));
