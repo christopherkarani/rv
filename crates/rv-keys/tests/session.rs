@@ -36,7 +36,8 @@ struct Run {
 
 fn start(name: &str) -> Run {
     let api = api();
-    let key = Key { name: name.into(), sites: vec![Site::new(HOST)], kind: KeyKind::Sent };
+    let key =
+        Key { name: name.into(), sites: vec![Site::new(HOST)], kind: KeyKind::Sent, which: None };
     let loan = Loan::new(key, Value::new(REAL.into())).unwrap();
     let uses = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&uses);
@@ -133,6 +134,7 @@ fn a_known_service_gets_its_address_variable() {
         name: "OPENAI_API_KEY".into(),
         sites: vec![Site::new("api.openai.com")],
         kind: KeyKind::Sent,
+        which: None,
     };
     let loan = Loan::new(key, Value::new("sk-proj-0123456789abcdefghij".into())).unwrap();
     let folder = tempfile::tempdir().unwrap();

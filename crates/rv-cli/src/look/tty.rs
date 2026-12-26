@@ -17,13 +17,14 @@ pub(crate) enum Key {
     Left,
     Right,
     Enter,
+    /// Takes the last letter away.
+    Back,
     /// Esc, Ctrl-C, or a terminal that is gone: leave, and change nothing.
     Leave,
-    /// These three only come to a screen that asks for [`Keys::every`]. For
+    /// These two only come to a screen that asks for [`Keys::every`]. For
     /// the others, Esc is [`Self::Leave`].
     Escape,
     Tab,
-    Backspace,
     Letter(char),
 }
 
@@ -79,6 +80,12 @@ impl Keys {
         self.is_marked = self.device.write_all(b"\x1b[?2004h").is_ok();
     }
 
+    /// The same where a pasted text is an answer.
+    pub(super) fn take_pastes(&mut self) {
+        self.mark_pastes();
+        self.typed.takes_pastes = true;
+    }
+
     /// Forgets what was typed before there was a question.
     pub(super) fn forget_typed(&self) {
         let _ = tcflush(&self.device, QueueSelector::IFlush);
@@ -104,7 +111,7 @@ impl Keys {
                     }
                     self.waiting = self.typed.keys(bytes.get(..read).unwrap_or(&[]));
                     if !self.is_every {
-                        self.waiting.retain(|key| !matches!(key, Key::Tab | Key::Backspace));
+                        self.waiting.retain(|key| *key != Key::Tab);
                         for key in &mut self.waiting {
                             *key = if *key == Key::Escape { Key::Leave } else { *key };
                         }
@@ -137,6 +144,8 @@ struct Typed {
     is_flood: bool,
     /// The start of a mark whose end is still to come.
     cut: Vec<u8>,
+    /// A pasted text counts as typed.
+    takes_pastes: bool,
 }
 
 impl Typed {
@@ -155,7 +164,7 @@ impl Typed {
         loop {
             let mark = if self.is_paste { ENDS } else { BEGINS };
             let Some(at) = rest.windows(mark.len()).position(|part| part == mark) else { break };
-            if !self.is_paste {
+            if !self.is_paste || self.takes_pastes {
                 own.extend(rest.get(..at).unwrap_or(&[]));
             }
             self.is_paste = !self.is_paste;
@@ -168,10 +177,13 @@ impl Typed {
             .find(|length| mark.get(..*length).is_some_and(|start| rest.ends_with(start)));
         let (whole, cut) = rest.split_at(rest.len() - cut.unwrap_or(0));
         self.cut = cut.to_vec();
-        if !self.is_paste {
+        if !self.is_paste || self.takes_pastes {
             own.extend(whole);
         }
         let keys = keys(&own);
+        if self.takes_pastes {
+            return keys;
+        }
         let mut letters = keys.iter().filter(|key| matches!(key, Key::Letter(_)));
         // One key that is held down comes many times too.
         let first = letters.next();
@@ -200,10 +212,10 @@ fn keys(bytes: &[u8]) -> Vec<Key> {
                 }
             },
             '\r' | '\n' => keys.push(Key::Enter),
+            '\u{7f}' | '\u{8}' => keys.push(Key::Back),
             // Ctrl-C and Ctrl-D.
             '\u{3}' | '\u{4}' => keys.push(Key::Leave),
             '\t' => keys.push(Key::Tab),
-            '\u{8}' | '\u{7f}' => keys.push(Key::Backspace),
             c if !c.is_control() => keys.push(Key::Letter(c)),
             _ => {}
         }

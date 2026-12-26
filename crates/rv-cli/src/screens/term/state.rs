@@ -353,7 +353,7 @@ impl Term {
     /// Keys while the person looks for something.
     fn type_in(&mut self, mut find: String, key: Key) -> Option<Deed> {
         match key {
-            Key::Backspace => {
+            Key::Back => {
                 find.pop();
                 self.find = Some(find);
                 self.let_go();

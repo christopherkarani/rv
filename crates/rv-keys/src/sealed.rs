@@ -133,6 +133,13 @@ impl Store for SealedFile {
     fn called(&self) -> &'static str {
         "rv's sealed key file"
     }
+
+    fn again(&self) -> Result<()> {
+        let sealed = std::fs::read(&self.path).map_err(Error::file("Reading", &self.path))?;
+        let values = unseal(&self.path, &sealed, &self.password)?;
+        *self.values.lock().unwrap_or_else(PoisonError::into_inner) = values;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -163,6 +170,12 @@ mod tests {
         let again = SealedFile::with(&folder, &password, LITTLE_WORK).unwrap();
         assert_eq!(again.get("A_KEY").unwrap().unwrap().expose(), "the real value");
         assert!(again.get("B_KEY").unwrap().is_none());
+
+        // Another rv changes it meanwhile.
+        file.put("A_KEY", &Value::new("the next value".into())).unwrap();
+        assert_eq!(again.get("A_KEY").unwrap().unwrap().expose(), "the real value");
+        again.again().unwrap();
+        assert_eq!(again.get("A_KEY").unwrap().unwrap().expose(), "the next value");
 
         let wrong = SealedFile::with(&folder, &Value::new("wrong horse".into()), LITTLE_WORK);
         assert!(wrong.err().unwrap().to_string().contains("not the password"));

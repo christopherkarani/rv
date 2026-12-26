@@ -33,8 +33,8 @@ use jiff::tz::TimeZone;
 use rv_core::Host;
 use rv_core::paths::COMMAND_NAME;
 
-pub(crate) use ask::{Question, asking, instead, words};
-pub(crate) use error::{error, is_for_a_person, unknown, wrong};
+pub(crate) use ask::{Question, asking, count_down, instead, text, words};
+pub(crate) use error::{error, is_for_a_person, unknown, wrong, wrong_but};
 #[cfg(test)]
 pub(crate) use full::still;
 pub(crate) use full::{Line, Window, copy};
@@ -211,6 +211,11 @@ pub(crate) fn two_columns(left: &str, right: &str) -> String {
 /// beside a program that has the screen.
 pub(crate) fn aside(tone: Tone, text: &str) {
     note(&format!("{} {}  {}", paint(tone, "◆"), bold("rv"), grey(text)));
+}
+
+/// The same for what a person must not miss.
+pub(crate) fn aside_plain(tone: Tone, text: &str) {
+    note(&format!("{} {}  {text}", paint(tone, "◆"), bold("rv")));
 }
 
 /// The same for a sentence, which goes on below itself when it is long.
@@ -397,6 +402,11 @@ pub(crate) fn plainly(error: &rv_core::Error, home: &Path) -> String {
 /// `24 December`
 pub(crate) fn date(at: Timestamp) -> String {
     at.to_zoned_datetime(TimeZone::system()).strftime("%-d %B").to_string()
+}
+
+/// `24 Dec`
+pub(crate) fn short_date(at: Timestamp) -> String {
+    at.to_zoned_datetime(TimeZone::system()).strftime("%-d %b").to_string()
 }
 
 /// `4m ago`. After a month, the date.

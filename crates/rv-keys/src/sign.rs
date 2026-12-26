@@ -71,6 +71,9 @@ pub(crate) fn order<'l>(
         else {
             return Err("rv could not read what this AWS request was signed for.".to_owned());
         };
+        if loan.is_taken {
+            return Err("This AWS key was taken away from this program.".to_owned());
+        }
         if signer != id {
             return Err("This AWS request was signed with another key.".to_owned());
         }
@@ -183,7 +186,7 @@ mod tests {
 
     fn loans() -> Vec<Loan> {
         let sites = vec![Site::new(S3), Site::new("minio.key.test")];
-        let key = Key { name: "AWS".into(), sites, kind: KeyKind::AwsSigning };
+        let key = Key { name: "AWS".into(), sites, kind: KeyKind::AwsSigning, which: None };
         vec![Loan::new(key, Value::new(REAL.into())).unwrap()]
     }
 

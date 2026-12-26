@@ -3,7 +3,7 @@
 
 use rv_core::{Error, Result};
 
-use crate::{KeyKind, Site};
+use crate::{Key, KeyKind, Site};
 
 /// A service, and the variable its programs read their key from.
 #[derive(Debug, PartialEq, Eq)]
@@ -19,6 +19,12 @@ pub struct Service {
     pub(crate) base_variable: &'static str,
     /// The address they would use without it, without `https://`.
     pub(crate) base: &'static str,
+    /// How its keys start, when no other service's start so: `sk_live_`.
+    pub starts: &'static [&'static str],
+    /// The page where a person makes and deletes its keys, or nothing.
+    pub page: &'static str,
+    /// Other keys with its name in theirs go somewhere else.
+    exact: bool,
 }
 
 include!(concat!(env!("OUT_DIR"), "/services.rs"));
@@ -53,8 +59,37 @@ pub fn service(variable: &str) -> Option<&'static Service> {
     let exact = SERVICES.iter().find(|service| service.variable == variable);
     exact.or_else(|| {
         let mut words = variable.split('_');
-        words.find_map(|word| SERVICES.iter().find(|s| s.id.eq_ignore_ascii_case(word)))
+        let is = |word: &str| {
+            let mut named = SERVICES.iter().filter(|s| s.id.eq_ignore_ascii_case(word));
+            // `supabase` is what a person types, `SUPABASE_SERVICE_ROLE_KEY`
+            // is a key for a site of the person's own.
+            named.find(|s| !s.exact || word.len() == variable.len())
+        };
+        words.find_map(is)
     })
+}
+
+/// Every service rv knows, once for each variable. The usual one comes first.
+#[must_use]
+pub const fn services() -> &'static [Service] {
+    SERVICES
+}
+
+/// The service a key goes to. Its site says more than its name: a program
+/// that speaks to one service can read another's key.
+#[must_use]
+pub fn of(key: &Key) -> Option<&'static Service> {
+    let first = key.sites.first()?;
+    let is_its = |service: &&Service| {
+        first.port == 443 && service.hosts.iter().any(|host| *host == first.host)
+    };
+    service(&key.name).filter(is_its).or_else(|| SERVICES.iter().find(is_its))
+}
+
+/// Whose key this is, by how it starts.
+#[must_use]
+pub fn whose(value: &str) -> Option<&'static Service> {
+    SERVICES.iter().find(|service| service.starts.iter().any(|start| value.starts_with(start)))
 }
 
 /// Names that a run or the computer itself gives a meaning to. A key by one of
@@ -168,17 +203,48 @@ mod tests {
     #[test]
     fn every_service_is_here() {
         let ids: std::collections::BTreeSet<_> = SERVICES.iter().map(|s| s.id).collect();
-        assert!(ids.len() >= 32, "{ids:?}");
+        assert!(ids.len() >= 40, "{ids:?}");
         let stripe = service("STRIPE_SECRET_KEY").unwrap();
         assert_eq!((stripe.name, stripe.hosts), ("Stripe", ["api.stripe.com"].as_slice()));
         assert_eq!(service("GITHUB_TOKEN").unwrap().hosts, ["api.github.com", "github.com"]);
         assert_eq!(service("OPENAI_API_KEY").unwrap().base, "api.openai.com/v1");
         assert_eq!(service("STRIPE_API_KEY").unwrap().name, "Stripe");
         assert_eq!(service("ACME_API_KEY"), None);
+        assert_eq!(service("supabase").unwrap().hosts, ["api.supabase.com"]);
+        assert_eq!(service("SUPABASE_SERVICE_ROLE_KEY"), None, "it goes to the project's site");
         for service in SERVICES {
             for host in service.hosts {
                 assert_eq!(site(host, KeyKind::Sent).unwrap(), Site::new(host));
             }
+        }
+    }
+
+    #[test]
+    fn a_key_says_whose_it_is() {
+        let whose = |value: &str| whose(value).map(|service| service.variable);
+        for (value, variable) in [
+            ("sk_test_x", "STRIPE_SECRET_KEY"),
+            ("sk-ant-api03-x", "ANTHROPIC_API_KEY"),
+            ("sk-or-v1-x", "OPENROUTER_API_KEY"),
+            ("sk-proj-x", "OPENAI_API_KEY"),
+            ("github_pat_x", "GITHUB_TOKEN"),
+            ("ntn_x", "NOTION_API_KEY"),
+        ] {
+            assert_eq!(whose(value), Some(variable), "{value}");
+        }
+        // Several services have keys like these.
+        assert_eq!((whose("sk-0123"), whose("sk_0123"), whose("")), (None, None, None));
+        let all: Vec<(&str, &str)> = SERVICES
+            .iter()
+            .flat_map(|service| service.starts.iter().map(|start| (service.id, *start)))
+            .collect();
+        for (id, start) in &all {
+            assert!(start.len() >= 3);
+            let same = all.iter().find(|(other, more)| other != id && more.starts_with(start));
+            assert_eq!(same, None, "{id} {start}");
+        }
+        for service in SERVICES.iter().filter(|service| !service.page.is_empty()) {
+            assert!(service.page.starts_with("https://"), "{}", service.id);
         }
     }
 

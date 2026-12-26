@@ -1,6 +1,6 @@
 //! From the word to the agent's first line.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::IsTerminal as _;
@@ -18,13 +18,14 @@ use rv_box::talk::Note;
 use rv_box::terminal::Interrupt;
 use rv_box::{Agent, IMAGE_SIZE, ProjectCopy, Readiness, fetch, readiness};
 use rv_browser::Browser;
-use rv_core::{App, Error, Host, Paths, Result, new_id};
+use rv_core::{App, Error, Host, Paths, Result};
 use rv_hooks::wiring::{self, above_projects};
 use rv_keys::proxy::{OnUse, Outside, Proxy, Use};
-use rv_keys::{Loan, session_environment, store};
-use rv_log::{Entry, Event, Log};
+use rv_keys::store::{self, Store};
+use rv_keys::{Lending, Loan, follow, session_environment};
 use rv_mcp::{ForBox, Inside, Servers, Sorted};
 
+use super::super::keys::uses::Recorder;
 use super::super::run::{Calls, few};
 use super::browser::{self, Gets, browser_line};
 use super::inside::NAME_INSIDE;
@@ -132,11 +133,9 @@ pub(super) type Step<T> = std::result::Result<T, NotStarted>;
 struct Packed {
     copy: ProjectCopy,
     /// Those rv keeps for this project: the box sees them as variables.
-    kept: Vec<Loan>,
+    kept: Lending,
     /// Those of its `.env` files.
     in_files: Vec<Loan>,
-    /// The names of those that go to a service, each once.
-    lent: Vec<String>,
     browser: Browser,
     /// `2 keys`, `1 MCP server`
     says: Vec<String>,
@@ -314,12 +313,7 @@ impl Start<'_> {
         let step = self.stage.step("Keys", "Finding the keys this project uses");
         step.when_slow("A window is asking to use rv's keys: choose Always Allow.");
         let kept = self.kept_keys().map_err(at("Keys"))?;
-        let mut names: Vec<String> = Vec::new();
-        for loan in kept.iter().chain(&in_files).filter(|loan| !loan.key.sites.is_empty()) {
-            if !names.contains(&loan.key.name) {
-                names.push(loan.key.name.clone());
-            }
-        }
+        let names = names_of(kept.loans().iter().chain(&in_files));
         step.done(&match &*names {
             // rv knows no service that takes them.
             [] if !in_files.is_empty() => {
@@ -337,7 +331,7 @@ impl Start<'_> {
         says.extend(servers.map(|all| look::count(all, "MCP server", "MCP servers")));
         let (browser, wrong) = self.browser();
         let wrong = wrong.iter().map(|wrong| browser_line(wrong)).collect();
-        Ok(Packed { copy, kept, in_files, lent: names, browser, says, wrong })
+        Ok(Packed { copy, kept, in_files, browser, says, wrong })
     }
 
     /// Says which MCP servers the box has. How many, when there are some.
@@ -359,15 +353,18 @@ impl Start<'_> {
         Some(inside.len()).filter(|servers| *servers > 0)
     }
 
-    fn kept_keys(&self) -> Result<Vec<Loan>> {
+    /// The person can swap them, or take them away, while the box is open.
+    fn kept_keys(&self) -> Result<Lending> {
         let folder = self.paths.keys();
         let keys = store::known_in(&folder, self.project)?;
         if keys.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Vec::new().into());
         }
         let lend = || {
-            let store = store::open(&folder)?;
-            keys.iter().map(|key| store::lend(store.as_ref(), key)).collect()
+            let store: Arc<dyn Store> = store::open(&folder)?.into();
+            let loans = keys.iter().map(|key| store::lend(store.as_ref(), key));
+            let loans = loans.collect::<Result<_>>()?;
+            Ok(follow(loans, &folder, Some(self.project), store))
         };
         // A Mac asks in a window of its own. Elsewhere the question for the
         // password may come here.
@@ -384,14 +381,13 @@ impl Start<'_> {
 
     /// Starts the box, and gives it back when the agent can draw.
     fn boot(&self, run: Run, engine: Engine, packed: Packed, size: Size) -> Step<(Started, bool)> {
-        let record = Record {
-            host: self.host,
-            started_at: Timestamp::now(),
-            copy: packed.copy.clone(),
-            keys: packed.lent.clone(),
-        };
+        let keys = names_of(packed.kept.loans().iter().chain(&packed.in_files));
+        let copy = packed.copy.clone();
+        let record = Record { host: self.host, started_at: Timestamp::now(), copy, keys };
         let step = self.stage.step("Box", "Starting the micro-VM");
-        let calls = Arc::default();
+        let recorder = Recorder::new(self.paths, Some(self.host), Some(self.project.to_owned()))
+            .in_box(&run.id);
+        let calls = Arc::new(Mutex::new(Calls::recorded(recorder)));
         let booted = self.spawn(&run, &engine, &packed, &record, size, &calls);
         let (child, watcher, doors) = match booted {
             Ok(booted) => booted,
@@ -457,7 +453,11 @@ impl Start<'_> {
         calls: &Arc<Mutex<Calls>>,
     ) -> Result<(Child, Watcher, Doors)> {
         let home = &run::home(self.paths, self.host)?;
-        let loans: Vec<Loan> = packed.kept.iter().chain(&packed.in_files).cloned().collect();
+        let folder = run.folder().to_owned();
+        let loans = packed.kept.clone().and(packed.in_files.iter().cloned()).told(move |now| {
+            // Without it only a list of what is open is a little old.
+            let _ = Record::lends(&folder, names_of(now));
+        });
         let mut rooms = HashMap::new();
         let mut servers = None;
         let gets = Gets::new(self.paths, packed.browser.clone());
@@ -474,7 +474,7 @@ impl Start<'_> {
             rooms.insert(rv_mcp::ROOM.to_owned(), room);
             servers = Some(answers);
         }
-        let on_use = self.on_use(run, calls);
+        let on_use = Self::on_use(calls);
         let proxy = Proxy::start_for_box(loans, on_use, Outside::default(), rooms)?;
         let names = proxy
             .names()
@@ -487,7 +487,7 @@ impl Start<'_> {
         if let Some(look) = wiring::look(self.host, self.paths) {
             run.talk().give_look(&look)?;
         }
-        let mut environment = session_environment(&packed.kept, &proxy.url(), &trusted);
+        let mut environment = session_environment(packed.kept.loans(), &proxy.url(), &trusted);
         environment = engine::trust_inside(environment, &trusted);
         environment.extend(self.environment());
         environment.push((NAME_INSIDE.to_owned(), run.id.clone().into()));
@@ -636,40 +636,23 @@ impl Start<'_> {
         all
     }
 
-    /// Writes down where the keys went: each place and answer once.
-    fn on_use(&self, run: &Run, calls: &Arc<Mutex<Calls>>) -> OnUse {
-        let log = Log::at(self.paths.log());
-        let (host, project, run) = (self.host, self.project.to_owned(), run.id.clone());
-        let (told, calls) = (Mutex::new(HashSet::new()), Arc::clone(calls));
+    fn on_use(calls: &Arc<Mutex<Calls>>) -> OnUse {
+        let calls = Arc::clone(calls);
         Arc::new(move |one: Use| {
             calls.lock().unwrap_or_else(PoisonError::into_inner).saw(&one);
-            if one.refused.is_some() {
-                return;
-            }
-            let request = format!("{} {}", one.method, one.path);
-            for key in one.keys {
-                let what = (key.clone(), one.host.clone(), request.clone(), one.status);
-                if !told.lock().unwrap_or_else(PoisonError::into_inner).insert(what) {
-                    continue;
-                }
-                let at = Timestamp::now();
-                let (to, request) = (one.host.clone(), request.clone());
-                let event = Event::KeyUsed { key, to, request, status: one.status };
-                let cwd = Some(project.clone());
-                // A full disk must not stop work.
-                let entry = Entry {
-                    id: new_id(at),
-                    at,
-                    host: Some(host),
-                    session: None,
-                    cwd,
-                    in_box: Some(run.clone()),
-                    event,
-                };
-                let _ = log.add(&entry);
-            }
         })
     }
+}
+
+/// The variables of the keys that go to a service, each once.
+fn names_of<'a>(loans: impl IntoIterator<Item = &'a Loan>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for loan in loans.into_iter().filter(|loan| !loan.key.sites.is_empty() && !loan.is_taken) {
+        if !names.contains(&loan.key.name) {
+            names.push(loan.key.name.clone());
+        }
+    }
+    names
 }
 
 fn failed(label: &'static str, why: String) -> NotStarted {

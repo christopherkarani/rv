@@ -105,6 +105,7 @@ fn a_box_is_told_by_both_logs_once() {
             to: "api.stripe.com".to_owned(),
             request: "GET /v1/charges".to_owned(),
             status: Some(200),
+            times: 3,
         },
         ..ran(id, when, "")
     };

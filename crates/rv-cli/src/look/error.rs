@@ -93,7 +93,7 @@ fn needs_you(command: &str) -> bool {
     match words.as_slice() {
         [.., "--help"] => false,
         ["claude" | "codex" | "opencode" | "pi" | "agy" | "uninstall" | "browser", ..]
-        | ["keys", "add" | "remove", ..]
+        | ["keys", "add" | "swap" | "copy" | "remove", ..]
         | ["mcp", "add" | "remove" | "fix", ..]
         | ["analytics", "on"] => true,
         ["protect", rest @ ..] => rest.iter().any(|word| ["off", "--off"].contains(word)),
@@ -129,6 +129,11 @@ fn this_command() -> String {
 /// What a person sees first of an error: `✕ There is no command called x.`
 pub(crate) fn wrong(message: &str) {
     note(&format!("{} {}", Mark::Stopped, bold(&plain(message))));
+}
+
+/// The same with a second sentence, which is not in bold.
+pub(crate) fn wrong_but(message: &str, more: &str) {
+    note(&format!("{} {} {}", Mark::Stopped, bold(&plain(message)), plain(more)));
 }
 
 /// A command line that rv does not understand, and what to type instead:

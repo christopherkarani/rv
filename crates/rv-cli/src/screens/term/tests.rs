@@ -546,7 +546,7 @@ fn letters_are_only_letters_while_one_looks_for_something() {
     press(&mut term, &[Key::Letter('/')]);
     typed(&mut term, "quja");
     assert_eq!(term.find.as_deref(), Some("quja"));
-    press(&mut term, &[Key::Backspace; 4]);
+    press(&mut term, &[Key::Back; 4]);
     typed(&mut term, "rm -rf dist");
     assert_eq!(log::rows(&term).len(), 1);
     press(&mut term, &[Key::Escape]);

@@ -26,6 +26,7 @@ rv-core.workspace = true
 rv-guard.workspace = true
 rv-hooks.workspace = true
 rv-keys.workspace = true
+rv-known.workspace = true
 rv-log.workspace = true
 rv-mcp.workspace = true
 rv-packs.workspace = true

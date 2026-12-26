@@ -16,8 +16,9 @@ use rmcp::transport::auth::{
     AuthError, CredentialRefreshGuard, CredentialStore, StoredCredentials,
 };
 use rv_core::{Error, Paths, Result};
+use rv_keys::index::{self, Kept};
 use rv_keys::store::{self, Store};
-use rv_keys::{Key, KeyKind, Loan, Site, Value, known};
+use rv_keys::{Key, KeyKind, Lending, Loan, Site, Value, known};
 
 use crate::servers::Before;
 use crate::{How, Server, files};
@@ -30,6 +31,8 @@ pub struct Vault {
     servers: PathBuf,
     /// Whether a person is there to type a password.
     may_ask: bool,
+    /// The project that the servers are for.
+    project: Option<PathBuf>,
     open: Arc<Mutex<Option<Arc<dyn Store>>>>,
 }
 
@@ -59,7 +62,30 @@ impl Vault {
         may_ask: bool,
         store: Option<Arc<dyn Store>>,
     ) -> Self {
-        Self { keys, servers, may_ask, open: Arc::new(Mutex::new(store)) }
+        Self { keys, servers, may_ask, project: None, open: Arc::new(Mutex::new(store)) }
+    }
+
+    /// For the servers of this project: where it has a key of its own, they
+    /// get that one.
+    #[must_use]
+    pub fn in_project(self, project: Option<&Path>) -> Self {
+        Self { project: project.map(Path::to_owned), ..self }
+    }
+
+    /// The key by this name that a server gets.
+    fn find(&self, all: &[Kept], name: &str) -> Option<Key> {
+        let named = || all.iter().filter(|kept| kept.key.name == name);
+        let own = self.project.as_deref().and_then(|project| {
+            let serving = index::serving(named().cloned().collect(), project);
+            serving.into_iter().next()
+        });
+        let first = || named().find(|kept| kept.key.which.is_none()).or_else(|| named().next());
+        own.or_else(|| first().cloned()).map(|kept| kept.key)
+    }
+
+    /// Loans that follow what the person does to their keys.
+    pub(crate) fn follow(&self, loans: Vec<Loan>) -> Result<Lending> {
+        Ok(rv_keys::follow(loans, &self.keys, None, self.store()?))
     }
 
     /// The store, opened once.
@@ -93,7 +119,7 @@ impl Vault {
         }
         rv_keys::keep_memory_private();
         let store = self.store()?;
-        let known = store::known(&self.keys)?;
+        let known = index::load(&self.keys)?;
         let is_program = server.how.url().is_none();
         for (variable, value) in values {
             let service = known::service(variable).filter(|_| {
@@ -101,14 +127,16 @@ impl Vault {
                     && known::check_name(variable).is_ok()
                     && known::kind(variable) == KeyKind::Sent
             });
-            let there = known.iter().chain(&new).find(|key| key.name == *variable);
-            let is_kept = match (service, there) {
+            let there = self
+                .find(&known, variable)
+                .or_else(|| new.iter().find(|key: &&Key| key.name == *variable).cloned());
+            let is_kept = match (service, &there) {
                 // One by that name with another value is not this one.
                 (Some(_), Some(key)) => store::lend(&*store, key)
                     .is_ok_and(|loan| loan.value.expose() == value.expose()),
                 (Some(service), None) => {
                     let sites = service.hosts.iter().map(|host| Site::new(host)).collect();
-                    let key = Key { name: variable.clone(), sites, kind: KeyKind::Sent };
+                    let key = Key::new(variable, sites, KeyKind::Sent);
                     // One that has no stand-in is given as it is.
                     let is_kept = store::add(&self.keys, &*store, &key, value).is_ok();
                     if is_kept {
@@ -137,7 +165,7 @@ impl Vault {
     /// When the store refuses.
     pub fn take_back(&self, keys: &[Key]) -> Result<()> {
         for key in keys {
-            store::forget(&self.keys, &*self.store()?, &key.name)?;
+            store::forget(&self.keys, &*self.store()?, &key.filed())?;
         }
         Ok(())
     }
@@ -148,7 +176,7 @@ impl Vault {
     ///
     /// When the list of keys cannot be read.
     pub fn key(&self, name: &str) -> Result<Option<Key>> {
-        Ok(store::known(&self.keys)?.into_iter().find(|key| key.name == name))
+        Ok(self.find(&index::load(&self.keys)?, name))
     }
 
     /// Its value, for a server that the person gives it to.
@@ -228,10 +256,10 @@ impl Vault {
             let value = value.ok_or_else(|| gone(&server.name, variable))?;
             lent.own.insert(variable.clone(), value);
         }
-        let known = store::known(&self.keys)?;
+        let known = index::load(&self.keys)?;
         for variable in &server.keys {
-            let key = known.iter().find(|key| key.name == *variable);
-            lent.keys.push(store::lend(&*store, key.ok_or_else(|| gone(&server.name, variable))?)?);
+            let key = self.find(&known, variable).ok_or_else(|| gone(&server.name, variable))?;
+            lent.keys.push(store::lend(&*store, &key)?);
         }
         Ok(lent)
     }
@@ -285,7 +313,7 @@ impl Lent {
     /// The values as loans, to find them in what a server sends back.
     pub(crate) fn hidden(&self) -> Vec<Loan> {
         let own = self.own.iter().filter_map(|(name, value)| {
-            let key = Key { name: name.clone(), sites: Vec::new(), kind: KeyKind::Sent };
+            let key = Key::new(name, Vec::new(), KeyKind::Sent);
             // One too short for a stand-in is too short to look for.
             Loan::new(key, value.clone()).ok()
         });
@@ -451,6 +479,7 @@ pub(crate) mod tests {
             name: "ACME_KEY".into(),
             sites: vec![Site::new(host)],
             kind: KeyKind::Sent,
+            which: None,
         };
         let mut server = Server::new("acme", address("https://mcp.acme.test/mcp"));
         server.keys = vec!["ACME_KEY".into()];

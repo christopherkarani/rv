@@ -48,7 +48,7 @@ impl Installed {
     fn keep_a_key(&self) {
         let folder = self.home.path().join(".rv2/keys");
         let sites = vec![Site::new("api.stripe.com")];
-        let key = Key { name: "STRIPE_SECRET_KEY".into(), sites, kind: KeyKind::Sent };
+        let key = Key::new("STRIPE_SECRET_KEY", sites, KeyKind::Sent);
         let sealed = store::sealed(&folder, &Value::new(PASSWORD.into())).unwrap();
         store::add(&folder, sealed.as_ref(), &key, &Value::new(REAL.into())).unwrap();
         index::allow(&folder, &key.name, &self.project("shop")).unwrap();
@@ -128,15 +128,15 @@ fn a_program_runs_as_ever_and_the_key_never_shows() {
 
     // Nothing yet.
     let empty = rv.typed("shop", "rv keys").end();
-    check(empty, 0, &["◆ rv keys", "○ No keys yet", "> Add one: rv2 keys add STRIPE_SECRET_KEY"]);
+    check(empty, 0, &["◆ rv keys", "○ No keys yet", "> Add one: rv2 keys add"]);
     let empty = rv.typed("shop", "rv run env").end();
-    check(empty, 125, &["✕ rv keeps no key yet", "rv2 keys add STRIPE_SECRET_KEY"]);
+    check(empty, 125, &["✕ rv keeps no key yet", "rv2 keys add"]);
 
     rv.keep_a_key();
     let mut list = rv.typed("shop", "rv keys");
     // The list stays open for a person.
     let _ = write!(list.input, "q");
-    let shown = ["Work in this folder", "● Stripe    STRIPE_SECRET_KEY", "not used yet"];
+    let shown = ["In ~/work/shop", "● Stripe    STRIPE_SECRET_KEY", "not used yet"];
     check(list.end(), 0, &shown);
 
     // The program gets a stand-in, also in place of what this terminal has.
@@ -200,6 +200,7 @@ fn a_program_runs_as_ever_and_the_key_never_shows() {
         assert!(!has(&bytes, REAL), "{}", path.display());
         assert!(path.starts_with(rv.home.path().join(".rv2/keys")), "{}", path.display());
     }
+    // Its last four letters are for the person who looks at the list.
     assert!(!everything.contains(REAL) && !everything.contains(&REAL[12..]), "it was shown");
     assert!(!everything.contains(PASSWORD), "the password was shown");
 }
@@ -218,13 +219,15 @@ fn a_key_is_never_taken_from_a_command_line_or_a_script() {
     let shown = run(&["keys", "add", REAL], 64, "This looks like the key itself");
     assert!(!shown.contains(REAL), "{shown}");
     run(&["keys", "add", "STRIPE KEY"], 64, "letters, digits and _");
-    run(&["keys", "add", "ACME_API_KEY"], 64, "rv does not know what ACME_API_KEY opens");
+    run(&["keys", "add"], 1, "Only a person can add a key");
+    run(&["keys", "add", "ACME_API_KEY"], 1, "Only a person can add a key");
     run(
         &["keys", "add", "ACME_API_KEY", "--for", "http://acme.com"],
         64,
         "only travels over https",
     );
-    run(&["keys", "add", "AWS_ACCESS_KEY_ID"], 64, "Which part of AWS");
+    run(&["keys", "add", ".env"], 1, "Only a person can add keys");
+    run(&["env"], 64, "rv calls them keys");
     run(
         &["keys", "add", "ACME_API_KEY", "--for", "api.acme.com"],
         1,
