@@ -176,6 +176,15 @@ pub(super) fn may_write(program: &str, code: &str) -> bool {
         || !called(program, code).is_empty()
 }
 
+/// A path without a last part such as `.*?`. In a shell that is every hidden
+/// file. A string in a program is no file name pattern unless something in it
+/// looks for files, and `re.sub(".*?", …)` opens none.
+fn without_pattern(text: &str) -> &str {
+    let (folder, last) = text.rsplit_once('/').unwrap_or(("", text));
+    let is_pattern = [".*", ".+", ".?"].iter().any(|start| last.starts_with(start));
+    if is_pattern { folder } else { text }
+}
+
 /// What a program in another language does with the paths written in it.
 ///
 /// rv does not understand the language. It takes every string that could be
@@ -192,7 +201,9 @@ pub(super) fn code(program: &str, code: &str, found: &mut Touches) {
     let parts: Vec<&str> =
         strings.iter().map(|text| text.trim_matches('/')).filter(|t| !t.contains(' ')).collect();
     let joined = parts.join("/");
+    let lists = ["glob", "Glob", "Dir["].iter().any(|word| code.contains(word));
     let mut add = |text: &str| {
+        let text = if lists { text } else { without_pattern(text) };
         found.add(text, How::Reads, false);
         if writes {
             found.add(text, How::Writes, false);
