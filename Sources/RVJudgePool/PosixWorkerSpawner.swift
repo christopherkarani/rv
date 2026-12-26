@@ -58,7 +58,6 @@ public struct PosixWorkerSpawner: WorkerSpawning {
         #if canImport(Darwin)
         _ = fcntl(toChild[1], F_SETNOSIGPIPE, 1)
         #endif
-        _ = fcntl(fromChild[0], F_SETFL, fcntl(fromChild[0], F_GETFL) | O_NONBLOCK)
 
         let pid: pid_t
         do {
@@ -125,31 +124,33 @@ public struct PosixWorkerSpawner: WorkerSpawning {
     }
 }
 
-/// One spawned worker. Reads frames off its stdout on a private queue,
-/// writes requests on another, and reaps it exactly once. `kill()` never
-/// signals a reaped pid: exit is first observed without reaping (`waitid`
-/// with `WNOWAIT`), so the pid cannot be reused before `reaped` is set.
-final class PosixWorkerProcess: WorkerProcess, @unchecked Sendable {
+/// One spawned worker. Reads frames off its stdout on a thread of its own,
+/// writes requests on a private queue, and reaps it exactly once. `kill()`
+/// never signals a reaped pid: exit is first observed without reaping
+/// (`waitid` with `WNOWAIT`), so the pid cannot be reused before `reaped` is
+/// set.
+///
+/// A thread, not a dispatch read source: on Linux libdispatch reads a pipe's
+/// record again after it told the source that the writer hung up, when the
+/// source's queue may have freed it. Every worker's end is such a hang-up.
+final class PosixWorkerProcess: WorkerProcess, Sendable {
     let pid: pid_t
     private let stdinFD: Int32
     private let reaped = Mutex(false)
     private let writer = DispatchQueue(label: "dev.rv.judge.worker.write")
-    private let reader = DispatchQueue(label: "dev.rv.judge.worker.read")
-    private let source: DispatchSourceRead
-    private var decoder = FrameStreamDecoder()
 
     init(pid: pid_t, stdin: Int32, stdout: Int32, output: @escaping @Sendable (WorkerOutput) -> Void) {
         self.pid = pid
         self.stdinFD = stdin
-        self.source = DispatchSource.makeReadSource(fileDescriptor: stdout, queue: reader)
-        source.setEventHandler { [unowned self] in self.readAvailable(stdout, output: output) }
-        source.setCancelHandler { [self] in
+        let thread = Thread { [self] in
+            Self.readFrames(stdout, output: output)
             close(stdout)
             // A worker that closed stdout is finished either way.
             self.kill()
-            DispatchQueue.global(qos: .utility).async { self.reap(output: output) }
+            reap(output: output)
         }
-        source.resume()
+        thread.name = "dev.rv.judge.worker.read"
+        thread.start()
     }
 
     func send(_ frame: Data) {
@@ -212,21 +213,19 @@ final class PosixWorkerProcess: WorkerProcess, @unchecked Sendable {
         }
     }
 
-    private func readAvailable(_ fd: Int32, output: @Sendable (WorkerOutput) -> Void) {
+    /// Returns at the end of the stream, at a read error, and at a frame
+    /// that can't be one.
+    private static func readFrames(_ fd: Int32, output: @Sendable (WorkerOutput) -> Void) {
+        var decoder = FrameStreamDecoder()
         var buffer = [UInt8](repeating: 0, count: 65_536)
         while true {
             let n = read(fd, &buffer, buffer.count)
             if n > 0 {
                 for body in decoder.feed(Data(buffer[0..<n])) { output(.frame(body)) }
-                if decoder.failed != nil {
-                    source.cancel()
-                    return
-                }
+                if decoder.failed != nil { return }
                 continue
             }
             if n < 0 && errno == EINTR { continue }
-            if n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) { return }
-            source.cancel() // EOF or a read error.
             return
         }
     }
