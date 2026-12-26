@@ -226,7 +226,7 @@ fn the_agents_own_file_tools() {
     let none = [""; 0];
     for (path, reads, writes) in [
         ("~/.rv2/config.json", None, Some("rv/own-files")),
-        ("~/.rv2/log/2026-12.jsonl", None, Some("rv/own-files")),
+        ("~/.rv2/log/2026-12.jsonl", Some("rv/log"), Some("rv/own-files")),
         ("~/.rv2/keys/index.json", Some("secrets/home-rv-config"), Some("rv/own-files")),
         // The rv beside this one is open to agents, all but its keys.
         ("~/.config/rv/config.json", None, None),

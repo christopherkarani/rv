@@ -101,12 +101,15 @@ ls -R ~/.rv2
 stat ~/.rv2/bin/rv
 cat ~/.rv2/config.json
 jq . ~/.rv2/config.json
-cat ~/.rv2/log/2026-12.jsonl
-tail -f ~/.rv2/log/2026-12.jsonl
-grep reset ~/.rv2/log/2026-12.jsonl
-grep -r reset ~/.rv2/log
-cat ~/.rv2/log/*.jsonl | jq .what
-cp ~/.rv2/log/2026-12.jsonl /tmp/
+ls -la ~/.rv2/log
+wc -l notes/.rv2.log
+cat ~/.rv2-old/log/2026-12.jsonl
+rv2 log --json | jq .
+rv2 log
+rv2 why
+cat ~/work/log/2026-12.jsonl
+grep -rn '.rv2/log' src
+git commit -m 'rv2 reads ~/.rv2/log'
 find ~/.rv2 -name '*.jsonl'
 du -sh ~/.rv2
 cat ~/.rv2/undo/a7c-835/copy.json
@@ -296,7 +299,6 @@ rg -n --hidden -e 'TODO' -- '.'
 rg -n --hidden -g '*.rs' -e 'rv2 uninstall' -- 'src'
 rg -n --hidden -g '!.env' -g '**/*.{ts,tsx}' -e 'process\.env' -- '/Users/ann/work/app'
 rg -n --hidden -e 'disableAllHooks' -- '/Users/ann/.claude/settings.json'
-rg -n --hidden -e '' -- '/Users/ann/.rv2/log'
 
 # patches
 git apply <<'E'\n--- a/src/main.rs\n+++ b/src/main.rs\n@@ -1 +1 @@\n-a\n+b\nE

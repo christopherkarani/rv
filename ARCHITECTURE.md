@@ -533,7 +533,9 @@ One folder, readable only by you.
 | `~/.rv2/held/<id>/` | files from a box that would run by themselves here, and beside them `<id>.json`: whose they are and where they belong | `rv claude`; `rv held` takes them out |
 
 The log is JSON lines, one file a month. Several agents can write at once,
-because one short append is whole on every system we support. `grep` reads it.
+because one short append is whole on every system we support. You can `grep`
+it. An agent can't open it: it holds what you asked the others. Agents have
+`rv log` and `rv why`, which leave those words out.
 A line from a box, or about one, names the box: all boxes of an agent share one
 home, and the rv in there knows its box by the variable `RV_BOX`.
 
@@ -629,7 +631,8 @@ you will run. A page of the box that you open is `http://localhost` to your
 browser, so it is sent the cookies that other pages there have set.
 
 **The log** can be edited by anyone who can write your files. It is a record,
-not evidence.
+not evidence. The guard stops an agent that opens it by its name. A script that
+an agent writes and runs can still read it, like any other file of yours.
 
 ## 13. The open source we stand on
 
