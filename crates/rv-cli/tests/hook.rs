@@ -303,6 +303,18 @@ fn claude_takes_up_no_settings_that_leave_rv_out() {
     std::fs::write(&settings, b"\xff\xfe").unwrap();
     assert!(ask(&settings).contains("can't be read by rv"));
     assert!(ask(settings.parent().unwrap()).contains("can't be read by rv"));
+    // A pipe that nobody writes into.
+    std::fs::remove_file(&settings).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&settings).status().unwrap().success());
+    let variables = [("RV_TEST_LONGEST", "300")];
+    let mut child = rv.start_with(&rv.project(), &["hook", "claude"], &variables);
+    let sent = serde_json::json!({
+        "hook_event_name": "ConfigChange", "cwd": rv.project(),
+        "source": "project_settings", "file_path": settings,
+    });
+    child.stdin.take().unwrap().write_all(sent.to_string().as_bytes()).unwrap();
+    let answer = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    assert!(answer.contains("\"block\"") && answer.contains("took rv too long"), "{answer}");
 }
 
 #[test]
@@ -311,4 +323,44 @@ fn a_copy_that_cannot_be_kept_stops_nothing() {
     std::fs::write(rv.home.path().join(".rv2/undo"), "a file where the folder goes").unwrap();
     assert!(rv.agent_runs("rm a.txt"));
     assert_eq!(rv.entries()[0]["kept"], serde_json::Value::Null);
+}
+
+/// An agent that waits in vain runs the command. So rv answers in time, also
+/// when the agent never finishes its request.
+#[test]
+fn a_request_without_an_end_is_stopped() {
+    let rv = Installed::new();
+    let mut child =
+        rv.start_with(rv.home.path(), &["hook", "claude"], &[("RV_TEST_LONGEST", "300")]);
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(br#"{"hook_event_name":"PreToolUse","tool_name":"Bash","#).unwrap();
+    let output = child.wait_with_output().unwrap();
+    drop(input);
+    assert_eq!(output.status.code(), Some(0));
+    let answer = String::from_utf8(output.stdout).unwrap();
+    assert!(answer.contains("\"deny\"") && answer.contains("took rv too long"), "{answer}");
+}
+
+/// What rv found out counts, when something after that takes for ever.
+#[test]
+fn a_log_that_hangs_changes_no_answer() {
+    let rv = Installed::new();
+    rv.ask_claude("ls");
+    let log = std::fs::read_dir(rv.home.path().join(".rv2/log")).unwrap().next().unwrap();
+    let log = log.unwrap().path();
+    std::fs::remove_file(&log).unwrap();
+    // Who writes into a pipe that nobody reads waits.
+    assert!(std::process::Command::new("mkfifo").arg(&log).status().unwrap().success());
+    let ask = |command: &str| {
+        let mut child =
+            rv.start_with(rv.home.path(), &["hook", "claude"], &[("RV_TEST_LONGEST", "2500")]);
+        let call = Installed::call(rv.home.path(), command);
+        child.stdin.take().unwrap().write_all(call.as_bytes()).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(ask("ls"), "");
+    let stopped = ask("git reset --hard");
+    assert!(stopped.contains("git/discard-changes"), "{stopped}");
 }

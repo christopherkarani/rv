@@ -5,9 +5,11 @@
 //! Whatever fails after the judgement fails quietly; the answer stands. Once
 //! an hour, after the answer, old copies are thrown away.
 
+mod answer;
+
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{ErrorKind, Read as _, Write as _};
+use std::io::{ErrorKind, Read as _};
 use std::iter;
 use std::os::unix::process::CommandExt as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -19,10 +21,11 @@ use jiff::Timestamp;
 use rv_core::{CallKind, Config, Deed, Host, Judgement, Paths, Stop, ToolCall, Verdict};
 use rv_guard::{Around, DEADLINE, judge_in_time, places};
 use rv_hooks::wiring::{commands_in_settings, is_proof};
-use rv_hooks::{Reply, Request, card, codec};
+use rv_hooks::{Request, card, codec};
 use rv_log::{Entry, Event, Log, NotKept, new_id};
 use rv_undo::{Budget, Folders, Keeper, Loss, Losses, losses, losses_in_scripts};
 
+use self::answer::Answer;
 use crate::analytics;
 use crate::screens::boxed;
 
@@ -53,6 +56,7 @@ pub(crate) fn answer(host: Option<&OsStr>) -> ExitCode {
         return ExitCode::from(64);
     };
     let codec = codec(host);
+    let answer = Answer::begin(codec.stop(&too_slow(), None));
     let mut input = Vec::new();
     let read = std::io::stdin().lock().take(MOST_INPUT).read_to_end(&mut input);
     // A codec that panics has not read the request either.
@@ -65,17 +69,21 @@ pub(crate) fn answer(host: Option<&OsStr>) -> ExitCode {
     let reply = match request {
         Request::NotForUs => codec.run(),
         Request::Unreadable => codec.stop(&unreadable(), None),
-        Request::Call(call) => match judged(&call) {
+        Request::Call(call) => match judged(&call, &|stop| {
+            answer.will_be(stop.map_or_else(|| codec.run(), |stop| codec.stop(stop, None)));
+        }) {
             Err(stop) => codec.stop(&stop, None),
             Ok(0) => codec.run(),
             Ok(kept) => codec.run_and_tell(&card::kept(kept)),
         },
-        Request::Settings(call) => match changed(call) {
+        Request::Settings(call) => match changed(call, &|stop, file| {
+            answer.will_be(stop.map_or_else(|| codec.run(), |stop| codec.keep_out(stop, file)));
+        }) {
             Some((stop, file)) => codec.keep_out(&stop, &file),
             None => codec.run(),
         },
     };
-    let code = send(&reply);
+    let code = answer.is(reply);
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let paths = Paths::installed().ok()?;
         sweep_now_and_then(&paths);
@@ -110,11 +118,15 @@ pub(crate) fn beside(word: &str, paths: &Paths) {
 
 /// Whether a running agent may take up its settings as they are now, however
 /// they got there: a copied file shows its text to no other rule. Gives the
-/// stop and the file.
-fn changed(mut call: ToolCall) -> Option<(Box<Stop>, PathBuf)> {
+/// stop and the file, and tells `known` before.
+fn changed(
+    mut call: ToolCall,
+    known: &dyn Fn(Option<&Stop>, &Path),
+) -> Option<(Box<Stop>, PathBuf)> {
     let CallKind::Write(files) = &call.kind else { return None };
     let around = around(&call, Paths::installed().ok().as_ref());
     let path = places::of_file(files.first()?, &call, &around);
+    known(Some(&Stop { instead: None, ..too_slow() }), &path);
     let mut text = String::new();
     match File::open(&path) {
         // Nothing is left to take up.
@@ -128,7 +140,8 @@ fn changed(mut call: ToolCall) -> Option<(Box<Stop>, PathBuf)> {
     }
     let commands = commands_in_settings(&text);
     call.kind = CallKind::Settings { path: path.clone(), text, commands };
-    judged(&call).err().map(|stop| (stop, path))
+    let stop = judged(&call, &|stop| known(stop, &path)).err()?;
+    Some((stop, path))
 }
 
 fn no_text() -> Box<Stop> {
@@ -136,8 +149,9 @@ fn no_text() -> Box<Stop> {
 }
 
 /// The stop for a call, or how many files rv kept that are worth a word when
-/// it runs. What there is to log and to keep is in place by then.
-fn judged(call: &ToolCall) -> Result<u64, Box<Stop>> {
+/// it runs. What there is to log and to keep is in place by then. `known` hears
+/// of the stop, or that there is none, before that.
+fn judged(call: &ToolCall, known: &dyn Fn(Option<&Stop>)) -> Result<u64, Box<Stop>> {
     if matches!(call.kind, CallKind::Other(_)) {
         return Ok(0);
     }
@@ -148,6 +162,10 @@ fn judged(call: &ToolCall) -> Result<u64, Box<Stop>> {
     let start = Instant::now();
     let judgement = judge_in_time(call, &around, DEADLINE);
     let micros = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+    known(match &judgement.verdict {
+        Verdict::Stop(stop) => Some(stop),
+        Verdict::Run => None,
+    });
     let mut kept = 0;
     if let Some(paths) = paths.as_ref().filter(|_| !is_proof(call)) {
         // A fault in keeping a copy or writing the log must not lose the
@@ -323,13 +341,13 @@ fn unreadable() -> Stop {
     }
 }
 
-fn send(reply: &Reply) -> ExitCode {
-    // An agent that closed its end has stopped waiting for the answer.
-    if !reply.stdout.is_empty() {
-        let _ = writeln!(std::io::stdout(), "{}", reply.stdout);
+/// Something holds rv up before it knows more: a request without an end, or one
+/// that takes long to read.
+fn too_slow() -> Stop {
+    Stop {
+        reason: "took rv too long to check".to_owned(),
+        instead: Some("split it into smaller parts".to_owned()),
+        instead_note: None,
+        ..unreadable()
     }
-    if !reply.stderr.is_empty() {
-        let _ = writeln!(std::io::stderr(), "{}", reply.stderr);
-    }
-    ExitCode::from(reply.exit)
 }

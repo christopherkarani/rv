@@ -47,8 +47,19 @@ impl Installed {
 
     /// Starts rv in `folder`.
     pub fn start(&self, folder: &Path, args: &[&str]) -> std::process::Child {
+        self.start_with(folder, args, &[])
+    }
+
+    /// The same, with these variables.
+    pub fn start_with(
+        &self,
+        folder: &Path,
+        args: &[&str],
+        variables: &[(&str, &str)],
+    ) -> std::process::Child {
         Command::new(self.home.path().join(".rv2/bin/rv"))
             .args(args)
+            .envs(variables.iter().copied())
             .current_dir(folder)
             // Neither of these may move rv's folder.
             .env("HOME", "/tmp/elsewhere")

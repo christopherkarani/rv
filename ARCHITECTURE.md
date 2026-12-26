@@ -183,6 +183,7 @@ because they are on a Mac.
 | rv cannot read part of the command | Run, and log it | Only the stop list stops |
 | Too long, too nested, too many commands | Stop: "split it into smaller commands" | Otherwise padding hides the harmful part |
 | 1.5 seconds passed | Stop | The same |
+| rv is not done 16 seconds after its start, because a disk hangs or the request has no end | What the guard said, or a stop when it had said nothing yet | Agents wait 20 or 30 seconds, and most of them then run the command |
 | The guard panicked | Stop: "made rv fail while checking it" | An unearned stop is better than a missed one |
 | The request does not parse | Stop: "couldn't read this request" | rv cannot tell what it would let through |
 | `config.json` is damaged | Judge with the packs that rv saved last (`config.last.json`), or without that with those that are always on | A bad file must not stop ordinary work |
