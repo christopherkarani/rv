@@ -79,6 +79,12 @@ pub(crate) fn is_here() -> bool {
     look::is_live() && check("").is_ok()
 }
 
+/// Whether no agent runs this, by its mark or by the processes above. Some
+/// agents set no mark, and a script can take one away.
+pub(crate) fn is_alone() -> bool {
+    agent_above().is_none()
+}
+
 /// The agent whose mark is in the environment.
 pub(crate) fn marked() -> Option<&'static str> {
     MARKS.iter().find(|(name, _)| std::env::var_os(name).is_some()).map(|(_, agent)| *agent)

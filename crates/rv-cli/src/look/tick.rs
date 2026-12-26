@@ -182,6 +182,8 @@ struct Open<'a> {
     top: usize,
     painted: usize,
     unit: &'a str,
+    /// The terminal's rows: the list never needs more.
+    height: usize,
 }
 
 impl<'a> Open<'a> {
@@ -211,6 +213,7 @@ impl<'a> Open<'a> {
             top: 0,
             painted: 0,
             unit: "",
+            height: Term::stdout().size_checked().map_or(24, |(height, _)| usize::from(height)),
         }
     }
 
@@ -295,14 +298,22 @@ impl<'a> Open<'a> {
         Pressed::Again
     }
 
+    /// How many rows show at once. Beside them stand the question, the keys
+    /// and `↓ N more`, and the cursor goes up over all of them again.
+    fn at_once(&self) -> usize {
+        let room = self.height.saturating_sub(3).max(1);
+        if self.places.is_empty() { room } else { SHOWN.min(room) }
+    }
+
     fn lines(&mut self) -> Vec<String> {
         let shown = self.shown();
+        let at_once = self.at_once();
         self.at = self.at.min(shown.len().saturating_sub(1));
         if self.at < self.top {
             self.top = self.at;
         }
-        if self.at >= self.top + SHOWN {
-            self.top = self.at + 1 - SHOWN;
+        if self.at >= self.top + at_once {
+            self.top = self.at + 1 - at_once;
         }
         let is_big = !self.places.is_empty();
         let mut head = question(self.ask);
@@ -329,8 +340,7 @@ impl<'a> Open<'a> {
             keys
         };
         let mut lines = vec![head, format!("  {}", grey(&keys))];
-        let window =
-            shown.iter().enumerate().skip(self.top).take(if is_big { SHOWN } else { usize::MAX });
+        let window = shown.iter().enumerate().skip(self.top).take(at_once);
         for (at, item) in window {
             let is_here = at == self.at;
             let cursor = if is_here { blue("❯") } else { " ".to_owned() };
@@ -367,8 +377,8 @@ impl<'a> Open<'a> {
                 }
             });
         }
-        let left = shown.len().saturating_sub(self.top + SHOWN);
-        if is_big && left > 0 {
+        let left = shown.len().saturating_sub(self.top + at_once);
+        if left > 0 {
             lines.push(format!("  {}", grey(&format!("↓ {left} more"))));
         } else if shown.is_empty() {
             lines.push(format!("  {}", grey("Nothing has that in its name.")));
@@ -467,6 +477,29 @@ mod tests {
         }
         assert_eq!(list.shown().len(), 11, "server3 and server30 to 39");
         assert_eq!(list.count(), "30 of 40");
+    }
+
+    /// 40 servers all in Claude are one place: no places, but a window.
+    #[test]
+    fn a_long_list_in_one_place_fits_the_terminal() {
+        for height in [24, 12] {
+            let mut all = rows(40);
+            all.iter_mut().for_each(|row| row.place = "In Claude".to_owned());
+            let mut list = Open::new("Which?", "Found", &mut all, &[]);
+            list.height = height;
+            let lines = list.lines();
+            assert_eq!(lines.len(), height, "{lines:?}");
+            let more = 40 - (height - 3);
+            let last = console::strip_ansi_codes(&lines[height - 1]).to_string();
+            assert!(last.contains(&format!("↓ {more} more")), "{lines:?}");
+            for _ in 0..39 {
+                list.press(Key::Down);
+            }
+            let lines = list.lines();
+            assert_eq!(lines.len(), height - 1, "{lines:?}");
+            let last = console::strip_ansi_codes(&lines[height - 2]).to_string();
+            assert!(last.starts_with("❯◯ server39"), "{lines:?}");
+        }
     }
 
     #[test]
