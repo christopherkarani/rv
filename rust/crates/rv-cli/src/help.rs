@@ -227,8 +227,9 @@ fn agent(word: &str) {
         all.push((&more, "what follows goes to the agent"));
     }
     ways(&all);
+    let undo = typed("rv undo");
     notes(&[
-        "Its work comes home when it ends. rv2 undo takes all of it back.",
+        &format!("Its work comes home when it ends. {undo} takes all of it back."),
         "The keys rv finds stay outside: the box gets stand-ins.",
     ]);
 }

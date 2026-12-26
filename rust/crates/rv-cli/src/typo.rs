@@ -275,16 +275,16 @@ mod tests {
     #[test]
     fn mistakes_are_said_in_rvs_words() {
         for (line, said) in [
-            ("undo --lsit", "rv2 undo has no option --lsit."),
-            ("undo a b", "rv2 undo has no use for b."),
-            ("test", "rv2 test needs a command, in quotes."),
-            ("run", "rv2 run needs a program to run."),
-            ("keys add", "rv2 keys needs the name of a key."),
+            ("undo --lsit", "rv undo has no option --lsit."),
+            ("undo a b", "rv undo has no use for b."),
+            ("test", "rv test needs a command, in quotes."),
+            ("run", "rv run needs a program to run."),
+            ("keys add", "rv keys needs the name of a key."),
             ("log -n lots", "-n can't be lots."),
             ("log -n", "Something is missing after -n."),
-            ("--lsit", "rv2 has no option --lsit."),
+            ("--lsit", "rv has no option --lsit."),
         ] {
-            assert_eq!(mistake(line), said, "{line}");
+            assert_eq!(mistake(line), typed(said), "{line}");
         }
     }
 

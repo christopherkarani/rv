@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 /// What only `src/look` may do.
-const OWN: [&str; 21] = [
+const OWN: [&str; 22] = [
     "println!",
     "print!",
     "eprintln!",
@@ -28,6 +28,8 @@ const OWN: [&str; 21] = [
     "\"> ",
     "(y/N)",
     "\"Usage",
+    // The name to type changes at the switch: `look::typed`, `COMMAND_NAME`.
+    "rv2 ",
 ];
 
 /// These speak to a program and not to a person.
