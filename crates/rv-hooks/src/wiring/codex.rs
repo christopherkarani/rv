@@ -12,7 +12,7 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use super::off::turns_codex_hooks_off;
-use super::{Wired, json, keep, shell_line};
+use super::{Wired, ear_line, json, keep, shell_line};
 
 /// Whether Codex asks rv, when rv's line is in `hooks.json`.
 pub(super) fn listens(paths: &Paths) -> Result<Wired> {
@@ -26,26 +26,51 @@ pub(super) fn listens(paths: &Paths) -> Result<Wired> {
     let Some(hook) = json::parse(&hooks).ok().and_then(|root| find(&root.value(), &line)) else {
         return Ok(waiting);
     };
-    let after = settings.split_once(&hook.place).map_or("", |(_, after)| after);
-    let entry = after.split("\n[").next().unwrap_or("").replace(' ', "");
+    let entry = said(&settings, &hook);
     if entry.contains("enabled=false") {
         return Ok(Wired::Broken("rv's hook is switched off in Codex".to_owned()));
     }
     Ok(if entry.contains(&hook.hash) { Wired::Yes } else { waiting })
 }
 
-/// Says yes to rv's hook, to work in `project`, and to running without
+/// What Codex wrote down about a hook.
+fn said(settings: &str, hook: &Hook) -> String {
+    let after = settings.split_once(&hook.place).map_or("", |(_, after)| after);
+    after.split("\n[").next().unwrap_or("").replace(' ', "")
+}
+
+/// Whether Codex runs the hooks that tell rv something, when they are in
+/// `hooks.json`. The guard's own has its yes apart.
+pub(super) fn tells(paths: &Paths) -> Result<Wired> {
+    let settings = keep::read(&paths.home().join(".codex/config.toml"))?.unwrap_or_default();
+    let hooks = keep::read(&paths.home().join(".codex/hooks.json"))?.unwrap_or_default();
+    let root = json::parse(&hooks).map(|root| root.value()).unwrap_or_default();
+    let all = find_all(&root, &ear_line(Host::Codex, paths));
+    let is_on = |hook: &Hook| {
+        let entry = said(&settings, hook);
+        entry.contains(&hook.hash) && !entry.contains("enabled=false")
+    };
+    Ok(if all.iter().all(is_on) {
+        Wired::Yes
+    } else {
+        Wired::Waiting("open Codex and say yes to rv's hooks".to_owned())
+    })
+}
+
+/// Says yes to rv's hooks, to work in `project`, and to running without
 /// Codex's own sandbox. For the settings inside a box only.
 pub(super) fn agree(paths: &Paths, project: &str) -> Result<()> {
     let file = paths.home().join(".codex/config.toml");
     let hooks_file = paths.home().join(".codex/hooks.json");
     let hooks = keep::read(&hooks_file)?.unwrap_or_default();
-    let line = shell_line(Host::Codex, paths);
     let now = keep::read(&file)?.unwrap_or_default();
     let mut text = set(&now, "notice", "hide_full_access_warning", "true");
     text = set(&text, &format!("projects.\"{project}\""), "trust_level", "\"trusted\"");
-    if let Some(hook) = json::parse(&hooks).ok().and_then(|root| find(&root.value(), &line)) {
-        let folder = paths.home().join(".codex");
+    let root = json::parse(&hooks).map(|root| root.value()).unwrap_or_default();
+    let mut all = find_all(&root, &ear_line(Host::Codex, paths));
+    all.extend(find(&root, &shell_line(Host::Codex, paths)));
+    let folder = paths.home().join(".codex");
+    for hook in all {
         let section = format!("hooks.state.\"{}/{}\"", folder.display(), hook.place);
         text = set(&text, &section, "trusted_hash", &format!("\"{}\"", hook.hash));
     }
@@ -84,29 +109,56 @@ struct Hook {
     hash: String,
 }
 
+/// The guard's hook.
 fn find(root: &Value, line: &str) -> Option<Hook> {
-    root.pointer("/hooks/PreToolUse")?.as_array()?.iter().enumerate().find_map(|(at, group)| {
+    let groups = root.pointer("/hooks/PreToolUse")?;
+    find_in(groups, "pre_tool_use", line).next()
+}
+
+/// Every hook with this line, whatever it is for.
+fn find_all(root: &Value, line: &str) -> Vec<Hook> {
+    let lists = root.get("hooks").and_then(Value::as_object).into_iter().flatten();
+    lists
+        .flat_map(|(event, groups)| find_in(groups, &snake(event), line).collect::<Vec<_>>())
+        .collect()
+}
+
+/// `PreToolUse` as Codex writes it down: `pre_tool_use`.
+fn snake(event: &str) -> String {
+    let mut out = String::new();
+    for c in event.chars() {
+        if c.is_ascii_uppercase() && !out.is_empty() {
+            out.push('_');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
+fn find_in(groups: &Value, event: &str, line: &str) -> impl Iterator<Item = Hook> {
+    let groups = groups.as_array().into_iter().flatten().enumerate();
+    groups.filter_map(move |(at, group)| {
         let hooks = group.get("hooks")?.as_array()?;
         let (nth, hook) = hooks
             .iter()
             .enumerate()
             .find(|(_, hook)| hook.get("command").is_some_and(|command| command == line))?;
         Some(Hook {
-            place: format!("hooks.json:pre_tool_use:{at}:{nth}"),
-            hash: hash(group, hook)?,
+            place: format!("hooks.json:{event}:{at}:{nth}"),
+            hash: hash(event, group, hook)?,
         })
     })
 }
 
 /// As Codex 0.180 does it: the hook with its defaults filled in, as JSON with
 /// the names in order.
-fn hash(group: &Value, hook: &Value) -> Option<String> {
+fn hash(event: &str, group: &Value, hook: &Value) -> Option<String> {
     let mut hook: BTreeMap<&str, Value> =
         hook.as_object()?.iter().map(|(name, value)| (name.as_str(), value.clone())).collect();
     hook.entry("async").or_insert(Value::Bool(false));
     hook.entry("timeout").or_insert_with(|| 600.into());
     let mut all = BTreeMap::from([
-        ("event_name", Value::from("pre_tool_use")),
+        ("event_name", Value::from(event)),
         ("hooks", Value::Array(vec![serde_json::to_value(hook).ok()?])),
     ]);
     if let Some(matcher) = group.get("matcher").filter(|matcher| matcher.is_string()) {
@@ -164,7 +216,7 @@ mod tests {
                 "[hooks.state.\"/x/hooks.json:pre_tool_use:{at}:0\"]\ntrusted_hash = \"{hash}\"\n"
             )
         };
-        let hash = hash(&ours, &ours["hooks"][0]).unwrap();
+        let hash = hash("pre_tool_use", &ours, &ours["hooks"][0]).unwrap();
         assert!(matches!(write(&[&ours], ""), Wired::Waiting(_)));
         assert_eq!(write(&[&ours], &yes(0, &hash)), Wired::Yes);
         assert_eq!(write(&[&other, &ours], &yes(1, &hash)), Wired::Yes);

@@ -7,10 +7,14 @@ use rv_core::{Error, Host, Paths, Result};
 use serde_json::{Value, json};
 
 use super::json::{self, New};
-use super::{claude, keep, shell_line, yaml};
+use super::{claude, ear_line, keep, shell_line, yaml};
 
 /// Seconds an agent waits for rv. rv needs a few milliseconds.
 const WAIT: u32 = 30;
+
+/// The same for what an agent tells beside its calls. Nothing waits for that
+/// to be judged.
+const SHORT_WAIT: u32 = 5;
 
 /// The name of rv's plugin in Hermes, OpenClaw and Antigravity. The Swift
 /// rv's is `rv-guard`, so the two do not meet.
@@ -25,6 +29,8 @@ const CHANGES: &[&str] = &["hooks", "ConfigChange"];
 pub(super) struct Part {
     pub(super) file: PathBuf,
     kind: Kind,
+    /// It tells rv something for the log, and the guard is whole without it.
+    pub(super) is_ear: bool,
 }
 
 enum Kind {
@@ -116,6 +122,16 @@ fn strict(host: Host, paths: &Paths) -> Value {
     json!({ "hooks": [hook] })
 }
 
+/// One hook that tells rv something. It says nothing and can't stop anything.
+fn ear(host: Host, paths: &Paths, matcher: Option<&str>) -> Value {
+    let line = ear_line(host, paths);
+    let hook = json!({ "type": "command", "command": line, "timeout": SHORT_WAIT });
+    match matcher {
+        Some(matcher) => json!({ "matcher": matcher, "hooks": [hook] }),
+        None => json!({ "hooks": [hook] }),
+    }
+}
+
 /// rv's hook for changes of a project's settings. Claude takes them up while
 /// it runs, and can be kept from it.
 fn on_change(paths: &Paths) -> Value {
@@ -148,9 +164,70 @@ pub fn above_projects(host: Host, paths: &Paths) -> Option<(&'static str, String
 }
 
 /// Everything rv writes for an agent, in the order it is written: what is
-/// called comes before what calls it.
+/// called comes before what calls it, and the guard before the rest.
 pub(super) fn of(host: Host, paths: &Paths) -> Result<Vec<Part>> {
-    let part = |file: &str, kind| Part { file: paths.home().join(file), kind };
+    let mut parts = guard(host, paths)?;
+    // What an older Claude throws its settings away for is left to a newer one.
+    let is_new = parts.iter().any(Part::is_for_newer);
+    parts.extend(ears(host, paths, is_new));
+    Ok(parts)
+}
+
+/// What tells rv what the person asked, how commands ended and that the agent
+/// waits or is done.
+fn ears(host: Host, paths: &Paths, is_new_claude: bool) -> Vec<Part> {
+    let part = |file: &str, kind| Part { file: paths.home().join(file), kind, is_ear: true };
+    let hook = |names, matcher| Kind::Hook(names, ear(host, paths, matcher));
+    let js = |rest: &str| {
+        let rv = Value::from(paths.binary().display().to_string()).to_string();
+        let text = include_str!("scripts/tell.js").to_owned() + rest;
+        Kind::Own(text.replace("\"__RV__\"", &rv))
+    };
+    match host {
+        Host::Claude => {
+            let waits = "permission_prompt|elicitation_dialog|agent_needs_input";
+            let newer = |names, matcher| {
+                if is_new_claude {
+                    hook(names, matcher)
+                } else {
+                    Kind::Perhaps(names, ear(host, paths, matcher))
+                }
+            };
+            let all = [
+                hook(&["hooks", "UserPromptSubmit"], None),
+                hook(&["hooks", "PostToolUse"], Some("Bash")),
+                newer(&["hooks", "PostToolUseFailure"], Some("Bash")),
+                hook(&["hooks", "PreToolUse"], Some("AskUserQuestion|ExitPlanMode")),
+                hook(&["hooks", "Notification"], Some(waits)),
+                hook(&["hooks", "Stop"], None),
+                newer(&["hooks", "StopFailure"], None),
+                hook(&["hooks", "SessionEnd"], None),
+            ];
+            all.into_iter().map(|kind| part(".claude/settings.json", kind)).collect()
+        }
+        Host::Codex => {
+            let all = [
+                hook(&["hooks", "UserPromptSubmit"], None),
+                hook(&["hooks", "PostToolUse"], Some("Bash")),
+                hook(&["hooks", "PermissionRequest"], None),
+                hook(&["hooks", "Stop"], None),
+            ];
+            all.into_iter().map(|kind| part(".codex/hooks.json", kind)).collect()
+        }
+        Host::Opencode => {
+            let text = include_str!("scripts/opencode-tell.js");
+            vec![part(".config/opencode/plugins/rv-hear.js", js(text))]
+        }
+        Host::Pi => {
+            vec![part(".pi/agent/extensions/rv-hear.js", js(include_str!("scripts/pi-tell.js")))]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// What asks rv before the agent does something.
+fn guard(host: Host, paths: &Paths) -> Result<Vec<Part>> {
+    let part = |file: &str, kind| Part { file: paths.home().join(file), kind, is_ear: false };
     let line = || Value::from(shell_line(host, paths));
     let hook = || json!({"type": "command", "command": line(), "timeout": WAIT});
     let and = |mut hook: Value, name: &str, value: Value| {
@@ -247,7 +324,9 @@ pub(super) fn of(host: Host, paths: &Paths) -> Result<Vec<Part>> {
             match muse_file(paths)? {
                 // Muse has one place for a hooks file, and somebody has it
                 // already. The Swift rv, most likely. rv goes in beside it.
-                Some(taken) => vec![Part { file: taken, kind: Kind::Hook(list, group) }],
+                Some(taken) => {
+                    vec![Part { file: taken, kind: Kind::Hook(list, group), is_ear: false }]
+                }
                 None => {
                     let file = ".config/muse/rv2-hooks.json";
                     let all = json!({"schema_version": 1, "hooks": {"PreToolUse": [group]}});
@@ -301,7 +380,7 @@ impl Part {
             Kind::Own(own) if text == own => State::There,
             Kind::Own(_) => State::Other,
             Kind::Hook(names, wanted) | Kind::Perhaps(names, wanted) => {
-                match ours(&parsed()?, names, host).as_slice() {
+                match self.ours(&parsed()?, names, host).as_slice() {
                     [] if matches!(self.kind, Kind::Perhaps(..)) => State::There,
                     [] => State::Missing,
                     [one] if one == wanted => State::There,
@@ -309,7 +388,7 @@ impl Part {
                 }
             }
             Kind::NoHook(names) => {
-                if ours(&parsed()?, names, host).is_empty() {
+                if self.ours(&parsed()?, names, host).is_empty() {
                     State::There
                 } else {
                     State::Other
@@ -388,7 +467,7 @@ impl Part {
             // Whoever took rv in, Cursor's version number is not rv's.
             Kind::Entry(_, "version", _) => return Ok(Some(text.to_owned())),
             Kind::Hook(names, _) | Kind::NoHook(names) | Kind::Perhaps(names, _) => {
-                (names, json::cut(text, names, |_, item| is_ours(item, host)))
+                (names, json::cut(text, names, |_, item| is_ours(item, self.word(), host)))
             }
             Kind::Allowed(names) => (names, json::cut(text, names, |_, item| *item == PLUGIN)),
             Kind::Entry(names, name, _) => {
@@ -420,6 +499,11 @@ impl Part {
         Ok((is_left || !matches!(before, Some(None))).then_some(text))
     }
 
+    /// Whether it goes in only where it is already.
+    pub(super) const fn stays_as_found(&self) -> bool {
+        matches!(self.kind, Kind::Perhaps(..))
+    }
+
     /// Whether this is the list of hooks that an older agent does not know.
     pub(super) const fn is_unknown(&self) -> bool {
         matches!(self.kind, Kind::NoHook(_))
@@ -439,19 +523,25 @@ impl Part {
     pub(super) fn is_in(&self, text: &str, host: Host) -> bool {
         match self.kind {
             Kind::Own(_) => is_rvs(text),
-            _ => text.contains(&format!("/bin/rv' hook {host}")),
+            _ => text.contains(&format!("/bin/rv' {} {host}", self.word())),
         }
+    }
+
+    /// What rv is called with.
+    const fn word(&self) -> &'static str {
+        if self.is_ear { "hear" } else { "hook" }
+    }
+
+    /// The hooks in a list that call this kind of rv for the same as this part.
+    fn ours(&self, root: &json::Node, names: &[&str], host: Host) -> Vec<Value> {
+        let list = root.at(names).map_or(&[][..], json::Node::list);
+        let all = list.iter().map(|item| item.value.value());
+        all.filter(|value| is_ours(value, self.word(), host)).collect()
     }
 
     fn damaged(&self, why: String) -> Error {
         Error::Damaged { path: self.file.clone(), why }
     }
-}
-
-/// The hooks in a list that call this kind of rv.
-fn ours(root: &json::Node, names: &[&str], host: Host) -> Vec<Value> {
-    let list = root.at(names).map_or(&[][..], json::Node::list);
-    list.iter().map(|item| item.value.value()).filter(|value| is_ours(value, host)).collect()
 }
 
 /// Whether rv wrote a file, this version or another.
@@ -462,10 +552,10 @@ fn is_rvs(text: &str) -> bool {
 
 /// Whether a hook, or a group of them, calls this kind of rv for this agent.
 /// The Swift rv says `hook --host claude`, and is not meant.
-fn is_ours(hook: &Value, host: Host) -> bool {
+fn is_ours(hook: &Value, word: &str, host: Host) -> bool {
     let calls = |hook: &Value| {
         let command = hook.get("command").and_then(Value::as_str).unwrap_or("");
-        command.contains(&format!("/bin/rv' hook {host}"))
+        command.contains(&format!("/bin/rv' {word} {host}"))
     };
     let group = hook.get("hooks").and_then(Value::as_array);
     calls(hook) || group.is_some_and(|hooks| hooks.iter().any(calls))
@@ -480,7 +570,11 @@ mod tests {
         let line = shell_line(Host::Claude, &Paths::at("/home/ann/.rv2", "/home/ann"));
         let hook = json!({"hooks": [{"type": "command", "command": line}]});
         let names = &["hooks", "PreSkillShellCommand"];
-        let part = |knows| Part { file: PathBuf::new(), kind: newer(names, knows, hook.clone()) };
+        let part = |knows| Part {
+            file: PathBuf::new(),
+            kind: newer(names, knows, hook.clone()),
+            is_ear: false,
+        };
         let theirs = "{\"hooks\": {\"PreSkillShellCommand\": [{\"hooks\": []}]}}\n";
         for before in ["{\n  \"model\": \"x\"\n}\n", theirs] {
             let old = part(Some(false));

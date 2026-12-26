@@ -37,8 +37,10 @@ pub(super) fn show(wanted: Wanted, paths: &Paths) -> Result<ExitCode> {
     let log = Log::at(paths.log());
     // That a box ended says what it brought home, on a line of its own.
     let is_an_end = |entry: &Entry| matches!(entry.event, Event::BoxEnded { .. });
+    // The words of a person are for `rv term`, where no agent looks.
+    let is_told = |entry: &Entry| !is_an_end(entry) && !entry.event.is_talk();
     let is_wanted =
-        |entry: &Entry| if wanted.stopped { was_stopped(entry) } else { !is_an_end(entry) };
+        |entry: &Entry| if wanted.stopped { was_stopped(entry) } else { is_told(entry) };
     if wanted.json {
         for entry in log.newest(wanted.most, is_wanted)? {
             look::data(&escaped(&entry));
@@ -162,7 +164,11 @@ const fn is_quiet(entry: &Entry) -> bool {
         Event::KeyUsed { .. } => true,
         Event::Served { failed, .. } => !*failed,
         Event::BroughtHome { .. } => false,
-        Event::BoxEnded { .. } => true,
+        Event::BoxEnded { .. }
+        | Event::Asked { .. }
+        | Event::Ended { .. }
+        | Event::Waits { .. }
+        | Event::Answered { .. } => true,
     }
 }
 
@@ -451,6 +457,11 @@ pub(super) fn says(event: &Event, home: &Path) -> String {
             format!("{} came home from the box", look::count(*files, "file", "files"))
         }
         Event::BoxEnded { .. } => "the box ended".to_owned(),
+        // Never shown with their words here: an agent can read this.
+        Event::Asked { .. } => "a message to the agent".to_owned(),
+        Event::Ended { .. } => "a command ended".to_owned(),
+        Event::Waits { .. } => "the agent waits".to_owned(),
+        Event::Answered { .. } => "the agent answered".to_owned(),
     }
 }
 
@@ -478,6 +489,13 @@ pub(super) fn why(id: Option<&str>, json: bool, paths: &Paths) -> Result<ExitCod
             last
         }
     };
+    // An id leads to a call. Of a message only `rv term` shows the words.
+    if entry.event.is_talk() {
+        return Err(Error::NotFound {
+            what: format!("{} is no call of an agent.", plain(&entry.id)),
+            try_this: Some("rv log"),
+        });
+    }
     if json {
         look::data(&escaped(&entry));
     } else {
@@ -559,7 +577,11 @@ fn explain(entry: &Entry, is_open: bool, paths: &Paths) {
             look::blank();
             kept_copy(kept.as_deref(), &next, paths);
         }
-        Event::BoxEnded { .. } => {
+        Event::BoxEnded { .. }
+        | Event::Asked { .. }
+        | Event::Ended { .. }
+        | Event::Waits { .. }
+        | Event::Answered { .. } => {
             head.verdict(Tone::Green, "ENDED").print();
             look::point(&look::bold(&look::sentence(&says)));
             next("Everything agents did", "rv log");

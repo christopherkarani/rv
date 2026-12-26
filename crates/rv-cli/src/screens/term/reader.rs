@@ -356,6 +356,8 @@ impl State {
                 kept: None,
                 not_kept: None,
                 micros: 0,
+                call: None,
+                changes: Vec::new(),
             }
         };
         let entry = Entry {

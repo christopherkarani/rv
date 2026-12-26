@@ -183,7 +183,11 @@ impl Facts {
                 (step.did, step.what) = came_home(*files);
                 (step.back, step.no_copy) = self.back(kept.as_deref(), None);
             }
-            Event::BoxEnded { .. } => return None,
+            Event::BoxEnded { .. }
+            | Event::Asked { .. }
+            | Event::Ended { .. }
+            | Event::Waits { .. }
+            | Event::Answered { .. } => return None,
         }
         Some(step)
     }

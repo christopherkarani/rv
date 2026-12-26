@@ -285,6 +285,8 @@ pub(in crate::screens) fn judged_again(
         kept: None,
         not_kept: None,
         micros: 0,
+        call: None,
+        changes: Vec::new(),
     }
 }
 

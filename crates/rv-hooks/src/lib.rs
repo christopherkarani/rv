@@ -7,6 +7,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing))]
 
 pub mod card;
+pub mod heard;
 mod hosts;
 pub mod wiring;
 

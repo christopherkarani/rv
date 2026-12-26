@@ -25,6 +25,8 @@ fn ran(id: &str, when: i64, what: &str) -> Entry {
             kept: None,
             not_kept: None,
             micros: 900,
+            call: None,
+            changes: Vec::new(),
         },
     }
 }

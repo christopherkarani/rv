@@ -83,6 +83,46 @@ pub enum Event {
         not_kept: Option<NotKept>,
         /// How long the guard took.
         micros: u64,
+        /// The agent's own name for the call. [`Event::Ended`] has it too.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<String>,
+        /// The files that a file tool writes, and their lines.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<Came>,
+    },
+    /// The person sent the agent a message.
+    Asked {
+        /// What it says, with keys taken out.
+        words: String,
+    },
+    /// A call that ran is over.
+    Ended {
+        /// The agent's own name for it, or the id of the call's entry when the
+        /// agent gives it none.
+        call: String,
+        /// Whether it failed. `None` when the agent does not say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed: Option<bool>,
+        /// Whether what it printed says that tests passed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tests: Option<bool>,
+    },
+    /// The agent can't go on before the person says something.
+    Waits {
+        /// What it asks, with keys taken out.
+        words: String,
+    },
+    /// The agent is done with what it was asked, or stopped.
+    Answered {
+        /// The last thing it said, with keys taken out. Nothing when it was
+        /// interrupted.
+        words: String,
+        /// Something it started runs on, and it goes on when that is over.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        busy: bool,
+        /// It ended with an error.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        failed: bool,
     },
     /// A lent key was used.
     KeyUsed {
@@ -130,10 +170,22 @@ pub enum Event {
     },
 }
 
+impl Event {
+    /// Whether it is about the talk between an agent and its person. Only
+    /// `rv term` shows that, and only to a person.
+    #[must_use]
+    pub const fn is_talk(&self) -> bool {
+        matches!(
+            self,
+            Self::Asked { .. } | Self::Ended { .. } | Self::Waits { .. } | Self::Answered { .. }
+        )
+    }
+}
+
 /// How many files a line names when a box brings its work home.
 pub const MOST_FILES: usize = 200;
 
-/// A file that came home from a box.
+/// A file that came home from a box, or that an agent wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Came {
     /// Its path in the project.
@@ -356,6 +408,8 @@ mod tests {
                 kept: None,
                 not_kept: None,
                 micros: 900,
+                call: None,
+                changes: Vec::new(),
             },
         }
     }
