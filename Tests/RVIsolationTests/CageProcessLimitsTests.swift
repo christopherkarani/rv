@@ -483,16 +483,20 @@ private func limitsSpawn(_ argv: [String]) throws -> pid_t {
     var pid: pid_t = 0
     let pointers = argv.map { strdup($0) } + [nil]
     defer { pointers.forEach { free($0) } }
-    // A test run started in the background ignores Ctrl-C, and its children
-    // would inherit that.
+    // A child inherits the signals this thread blocks (Swift's worker
+    // threads on a Mac block most) and those the process ignores (a runner
+    // started in the background ignores SIGINT).
     var attributes: posix_spawnattr_t?
     try #require(posix_spawnattr_init(&attributes) == 0)
     defer { posix_spawnattr_destroy(&attributes) }
     var signals = sigset_t()
     sigemptyset(&signals)
     sigaddset(&signals, SIGINT)
-    posix_spawnattr_setsigdefault(&attributes, &signals)
-    posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSIGDEF))
+    try #require(posix_spawnattr_setsigdefault(&attributes, &signals) == 0)
+    var noMask = sigset_t()
+    sigemptyset(&noMask)
+    try #require(posix_spawnattr_setsigmask(&attributes, &noMask) == 0)
+    try #require(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK)) == 0)
     let spawned = pointers.withUnsafeBufferPointer { buffer in
         posix_spawn(&pid, argv[0], nil, &attributes, UnsafeMutablePointer(mutating: buffer.baseAddress), environ)
     }

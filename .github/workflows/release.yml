@@ -71,14 +71,27 @@ jobs:
       # Timing-sensitive tests (Scripts/ci-timing-tests.txt) are skipped in
       # the blocking runs and run in the non-blocking step after them, so a
       # loaded runner cannot hold a release back.
+      # Every shard runs even when one before it failed, so one attempt
+      # names every failure; a failed test gets the same second run alone.
       - name: Isolation tests (A-E)
-        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[A-Ea-e]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
+        run: |
+          Scripts/ci-retry-failed.py 'isolation A-E' "$RUNNER_TEMP/xunit-isolation-A-E" -- \
+            Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests \
+            --filter 'RVIsolationTests\.[A-Ea-e]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
 
       - name: Isolation tests (F-M)
-        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[F-Mf-m]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
+        if: ${{ !cancelled() }}
+        run: |
+          Scripts/ci-retry-failed.py 'isolation F-M' "$RUNNER_TEMP/xunit-isolation-F-M" -- \
+            Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests \
+            --filter 'RVIsolationTests\.[F-Mf-m]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
 
       - name: Isolation tests (N-Z)
-        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[N-Zn-z]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
+        if: ${{ !cancelled() }}
+        run: |
+          Scripts/ci-retry-failed.py 'isolation N-Z' "$RUNNER_TEMP/xunit-isolation-N-Z" -- \
+            Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests \
+            --filter 'RVIsolationTests\.[N-Zn-z]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
 
       - name: Timing tests (non-blocking)
         if: ${{ !cancelled() }}
