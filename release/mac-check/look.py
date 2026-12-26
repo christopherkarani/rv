@@ -40,9 +40,11 @@ SCREENS = [
 ]
 CLAUDE = "?Choose.the.text.style|trust.the.files|Let's.get.started|Not.logged.in"
 QUIT = "CTRL-C ~0.5 CTRL-C $"
+# Claude takes two Ctrl-C only when they come within a second.
+LEAVE = "/exit ENTER $"
 BOXES = [
-    ("box", "box-first", f"?Image ~8 =box-download {CLAUDE} ~2 =box-claude {QUIT}", "rv2 claude"),
-    ("box", "box-second", f"{CLAUDE} ~2 =box-second-claude {QUIT}", "rv2 claude"),
+    ("box", "box-first", f"?Image ~8 =box-download {CLAUDE} ~2 =box-claude {LEAVE}", "rv2 claude"),
+    ("box", "box-second", f"{CLAUDE} ~2 =box-second-claude {LEAVE}", "rv2 claude"),
     ("box", "STAND-IN", "", ""),
     ("box", "box-end", "?STAND-IN-WAITS ~1 =box-agent ENTER ?Let.it.in ~1 =box-question n $",
      "rv2 claude"),
@@ -61,7 +63,7 @@ FILMED = ["setup-many", "box-second"]
 MOST_FILMED = 60
 # These may take long: the first one gets the engine, the image and Claude.
 LONG = [name for _, name, keys, *_ in BOXES if "?" in keys]
-WAITS = {"box-first": 1800}
+WAITS = {"box-first": 1800, "opencode-left": 900}
 
 
 def longest(name):
@@ -241,7 +243,7 @@ def picture(home, name, keys, command, folder, work, columns=COLUMNS):
         shutil.move(f"{mark}.png", f"{folder}/{name}.png")
     print(name, "ok" if is_there else f"no picture: {took.stderr}", flush=True)
     if not is_there:
-        sys.exit("The display is off or locked. Open the Mac and start again.")
+        sys.exit("The window is gone, or the display is off or locked. Start again.")
     open(mark + ".taken", "w").close()
     time.sleep(0.5)
     if number:

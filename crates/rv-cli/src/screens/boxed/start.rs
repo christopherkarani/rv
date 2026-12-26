@@ -171,7 +171,7 @@ impl Start<'_> {
             }
         };
         let says = packed.says.clone();
-        let (started, signed_in) = self.boot(run, engine, packed, size)?;
+        let (started, signed_in) = self.boot(run, engine, packed, size, whole.as_ref())?;
         drop(whole);
         let mut facts = vec!["micro-VM".to_owned()];
         facts.extend(says);
@@ -380,7 +380,15 @@ impl Start<'_> {
     }
 
     /// Starts the box, and gives it back when the agent can draw.
-    fn boot(&self, run: Run, engine: Engine, packed: Packed, size: Size) -> Step<(Started, bool)> {
+    /// `whole` is the one row of a brief start.
+    fn boot(
+        &self,
+        run: Run,
+        engine: Engine,
+        packed: Packed,
+        size: Size,
+        whole: Option<&Row>,
+    ) -> Step<(Started, bool)> {
         let keys = names_of(packed.kept.loans().iter().chain(&packed.in_files));
         let copy = packed.copy.clone();
         let record = Record { host: self.host, started_at: Timestamp::now(), copy, keys };
@@ -400,7 +408,7 @@ impl Start<'_> {
         let Packed { browser, wrong, .. } = packed;
         let mut started =
             Started { run, record, engine, child, watcher, began, doors, calls, wrong };
-        match self.wait(&mut started, step, size, &browser) {
+        match self.wait(&mut started, step, size, &browser, whole) {
             Ok(signed_in) => {
                 started.doors.gets.begin();
                 Ok((started, signed_in))
@@ -544,7 +552,14 @@ impl Start<'_> {
     }
 
     /// Reads the box's notes until the agent can draw.
-    fn wait(&self, started: &mut Started, step: Row, size: Size, browser: &Browser) -> Step<bool> {
+    fn wait(
+        &self,
+        started: &mut Started,
+        step: Row,
+        size: Size,
+        browser: &Browser,
+        whole: Option<&Row>,
+    ) -> Step<bool> {
         let name = look::agent(self.host);
         let talk = started.run.talk();
         let mut boots = Some(step);
@@ -579,9 +594,10 @@ impl Start<'_> {
                     return Err(failed(name, look::plain(&why)));
                 }
                 Some(Note::Installing(host)) => {
-                    if let Some(step) = &draws {
-                        let name = look::agent(host);
-                        step.doing(&format!("Installing {name}, once for every box"));
+                    let doing = format!("Installing {}, once for every box", look::agent(host));
+                    for step in draws.iter().chain(whole) {
+                        step.doing(&doing);
+                        step.when_slow("On a slow line its download takes some minutes.");
                     }
                 }
                 _ => {}

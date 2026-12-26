@@ -221,6 +221,19 @@ fn the_agent_is_installed_in_the_box() {
     assert!(world.read("where.txt").trim().ends_with("/.local/bin/claude"));
     let npm = std::fs::read_to_string(world.boxes("home/claude/npm.txt")).unwrap();
     assert_eq!(npm, "install --global --no-fund --no-audit @anthropic-ai/claude-code\n");
+    // A brief start says it too, or it would seem to hang.
+    std::fs::remove_file(bin.join("claude")).unwrap();
+    let rv = world.rv(&world.shop(""), "");
+    let mut script = Command::new("script");
+    script.current_dir(world.shop("")).env("TERM", "xterm");
+    script.envs(rv.get_envs().filter_map(|(name, value)| Some((name, value?))));
+    let terminal =
+        Terminal::open(script, &format!("{} claude", rv.get_program().to_str().unwrap()));
+    terminal.wait_for("Starting the box");
+    terminal.wait_for("Installing Claude, once for every box");
+    let (shown, code) = terminal.end();
+    assert_eq!(code, 0, "{shown}");
+    assert!(!shown.contains("Waiting for Claude to draw"), "{shown}");
 }
 
 /// OpenCode runs some models through Claude Code. Its box gets that program
