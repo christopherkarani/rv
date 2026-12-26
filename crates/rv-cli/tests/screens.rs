@@ -230,7 +230,7 @@ fn undo_typed_again_only_says_what_is_next() {
              \u{20} The last undo is done already. Next would be: echo second > a.txt, just now\n\
              \u{20} Brings back\n\
              \u{20}   a.txt\n\
-             \u{20}   + 1 file comes back   what is there now is kept too\n\
+             \u{20}   + 1 file goes back to how it was   what is there now is kept too\n\
              \n\
              > Undo that too: rv2 undo ID0000\n"
         );

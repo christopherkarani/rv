@@ -364,7 +364,12 @@ fn view(copy: &Copy, since: &Since, all: bool, paths: &Paths) -> Vec<String> {
     let files = files(copy);
     let mut changes = Vec::new();
     if files > 0 {
-        let come = if files == 1 { "file comes back" } else { "files come back" };
+        let come = match (files, is_all_there(copy)) {
+            (1, true) => "file goes back to how it was",
+            (_, true) => "files go back to how they were",
+            (1, false) => "file comes back",
+            (_, false) => "files come back",
+        };
         changes.push(green(&format!("+ {} {come}", count(files, "", ""))));
     }
     let named = names_of_git(copy).count();
@@ -525,6 +530,12 @@ fn files(copy: &Copy) -> usize {
     let own = copy.files.iter().filter(|f| f.of_git.is_none() && f.kind != Kind::Nothing);
     let files: u64 = own.map(KeptFile::in_it).sum();
     usize::try_from(files).unwrap_or(usize::MAX)
+}
+
+/// Whether the command only wrote to files, and none of them is gone.
+fn is_all_there(copy: &Copy) -> bool {
+    let mut own = copy.files.iter().filter(|f| f.of_git.is_none() && f.kind != Kind::Nothing);
+    own.all(|file| file.kind == Kind::File && file.was_at.is_file())
 }
 
 pub(super) const fn mark(copy: &Copy) -> Mark {
