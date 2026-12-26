@@ -127,19 +127,31 @@ pub fn look(host: Host, paths: &Paths) -> Option<Vec<u8>> {
     (!seen.is_empty()).then(|| Value::Object(seen).to_string().into_bytes())
 }
 
+/// What there is to know before the agent in a box starts.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct InBox {
+    /// A word for the person.
+    pub word: Option<String>,
+    /// The person's model that it starts with, and the agent whose program
+    /// and sign-in that model needs.
+    pub through: Option<(Host, String)>,
+}
+
 /// Gives the agent in a box that look and that model. What was chosen in the
-/// box stays. Gives back what the person should know before the agent starts.
+/// box stays.
 ///
 /// # Errors
 ///
 /// When the agent's settings cannot be written.
-pub fn look_in_box(host: Host, paths: &Paths, look: Option<&[u8]>) -> Result<Option<String>> {
+pub fn look_in_box(host: Host, paths: &Paths, look: Option<&[u8]>) -> Result<InBox> {
     let seen = look.and_then(|look| serde_json::from_slice(look).ok()).unwrap_or_default();
     let record = paths.root().join(RECORD);
     let mut last: Values = object(&record).unwrap_or_default();
     let before = last.clone();
+    let mut through = None;
     if host == Host::Opencode {
-        opencode::inside(paths.home(), &seen, &mut last)?;
+        let model = opencode::inside(paths.home(), &seen, &mut last)?;
+        through = model.filter(|model| model.starts_with(opencode::CLAUDE));
     } else if let Some(settings) = settings(host) {
         inside(host, paths.home(), &settings, &seen, &mut last)?;
         if host == Host::Pi {
@@ -149,9 +161,11 @@ pub fn look_in_box(host: Host, paths: &Paths, look: Option<&[u8]>) -> Result<Opt
     if last != before {
         keep::write(&record, &format!("{:#}", Value::Object(last)))?;
     }
-    Ok(seen.get(MODEL_ELSEWHERE).and_then(Value::as_str).filter(|text| is_words(text)).map(
-        |model| format!("Your model {model} comes from a provider that this box doesn't have."),
-    ))
+    let elsewhere = seen.get(MODEL_ELSEWHERE).and_then(Value::as_str);
+    let word = elsewhere.filter(|model| is_words(model)).map(|model| {
+        format!("Your model {model} comes from a provider that this box doesn't have.")
+    });
+    Ok(InBox { word, through: through.map(|model| (Host::Claude, model)) })
 }
 
 const SETTINGS: &str = "settings";
@@ -397,6 +411,10 @@ mod tests {
 
         /// The start of a box.
         fn start(&self, host: Host) -> Option<String> {
+            self.begin(host).word
+        }
+
+        fn begin(&self, host: Host) -> InBox {
             let home = self.inside.path();
             let seen = self.seen(host).map(|seen| seen.to_string().into_bytes());
             look_in_box(host, &Paths::at(home.join(".rv2"), home), seen.as_deref()).unwrap()
@@ -533,5 +551,27 @@ mod tests {
         for name in ["", ".x", "../x", "a/b", "a b"] {
             assert!(!is_file_name(name), "{name:?}");
         }
+    }
+
+    /// OpenCode has models that run through Claude Code.
+    #[test]
+    fn a_model_that_needs_another_agent_is_told() {
+        const SETTINGS: &str = ".config/opencode/opencode.json";
+        let homes = Homes::new();
+        let through = || homes.begin(Host::Opencode).through;
+        assert_eq!(through(), None);
+        Homes::write(&homes.outside, SETTINGS, r#"{"model": "claude-agent/opus#high"}"#);
+        let opus = Some((Host::Claude, "claude-agent/opus".to_owned()));
+        assert_eq!((through(), through()), (opus.clone(), opus));
+        // Somebody picks another one in the box.
+        let own = r#"{"recent": [{"providerID": "opencode", "modelID": "free"}]}"#;
+        Homes::write(&homes.inside, ".local/state/opencode/model.json", own);
+        assert_eq!(through(), None);
+        // Here it is only one of those used before.
+        let homes = Homes::new();
+        Homes::write(&homes.outside, SETTINGS, r#"{"model": "xai/grok"}"#);
+        let known = r#"{"recent": [{"providerID": "claude-agent", "modelID": "opus"}]}"#;
+        Homes::write(&homes.outside, ".local/state/opencode/model.json", known);
+        assert_eq!(homes.begin(Host::Opencode).through, None);
     }
 }

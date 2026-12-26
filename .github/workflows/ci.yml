@@ -41,7 +41,11 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     steps:
+      # A build is named by its commit, and a pull request's own is not the
+      # merge that GitHub makes of it.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/cache@v4
         with:
           path: |

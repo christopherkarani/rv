@@ -118,6 +118,7 @@ const LOOK_AND_SET_UP: [Page; 10] = [
             ("rv mcp", "what each one did last"),
             ("rv mcp add linear", "every agent gets it, and rv signs in once"),
             ("rv mcp add https://mcp.acme.com/mcp", "one that rv does not know"),
+            ("rv mcp add acme npx -y acme-mcp", "one that is a program, with its name first"),
             ("rv mcp linear", "what it can touch, and who has it"),
             ("rv mcp linear off", "turn it off, for every agent"),
             ("rv mcp linear off codex", "only for one of them"),

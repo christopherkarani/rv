@@ -557,12 +557,12 @@ impl Start<'_> {
             match note {
                 Some(Note::Ready { signed_in }) => {
                     if let Some(step) = draws.take() {
-                        step.done(if signed_in {
-                            "signed in"
-                        } else if self.host == Host::Antigravity {
-                            "uses the API key of this project"
-                        } else {
-                            "asks you to sign in once · every box shares it"
+                        step.done(match self.host {
+                            _ if signed_in => "signed in",
+                            Host::Antigravity => "uses the API key of this project",
+                            // It has models that need none.
+                            Host::Opencode => "signs in with /connect · every box shares it",
+                            _ => "asks you to sign in once · every box shares it",
                         });
                     }
                     return Ok(signed_in);
@@ -570,8 +570,9 @@ impl Start<'_> {
                 Some(Note::Failed(why)) => {
                     return Err(failed(name, look::plain(&why)));
                 }
-                Some(Note::Installing) => {
+                Some(Note::Installing(host)) => {
                     if let Some(step) = &draws {
+                        let name = look::agent(host);
                         step.doing(&format!("Installing {name}, once for every box"));
                     }
                 }

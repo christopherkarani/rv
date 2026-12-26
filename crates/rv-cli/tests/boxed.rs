@@ -223,6 +223,75 @@ fn the_agent_is_installed_in_the_box() {
     assert_eq!(npm, "install --global --no-fund --no-audit @anthropic-ai/claude-code\n");
 }
 
+/// OpenCode runs some models through Claude Code. Its box gets that program
+/// and asks for the sign-in when the person's own model is one of them.
+#[test]
+fn opencode_gets_the_claude_that_a_model_needs() {
+    let world = World::new();
+    let paths = rv_core::Paths::at(world.home.path().join(".rv2"), world.home.path());
+    let home = rv_box::run::home(&paths, rv_core::Host::Opencode).unwrap();
+    let bin = home.join(".local/bin");
+    program(
+        &bin.join("opencode"),
+        "#!/bin/sh\necho \"$*\" >> \"$HOME/opencode.txt\"\n[ \"$1\" = auth ] || echo opencode-draws\n",
+    );
+    // Its installer is not there the first time.
+    program(&bin.join("npm"), "#!/bin/sh\necho 'npm error network'\nexit 1\n");
+    let settings = world.home.path().join(".config/opencode/opencode.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    std::fs::write(settings, r#"{"model": "claude-agent/opus"}"#).unwrap();
+    let ran = || std::fs::read_to_string(home.join("opencode.txt")).unwrap();
+    let (said, output) = world.run("opencode");
+    let shown = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(output.status.success(), "{said}");
+    let missing = "Claude could not be installed, and claude-agent/opus needs it.";
+    assert!(shown.contains(missing) && shown.contains("opencode-draws"), "{shown}");
+    assert!(!said.contains("signed in"), "{said}");
+
+    let claude = "#!/bin/sh\n\
+        file=\"$HOME/.claude/.credentials.json\"\n\
+        case \"$*\" in\n\
+        --version) echo '2.1.358 (Claude Code)' ;;\n\
+        'auth status') test -f \"$file\" ;;\n\
+        'auth login') printf 'Paste code here > '; read -r code; [ -z \"$code\" ] || echo > \"$file\" ;;\n\
+        esac\n";
+    std::fs::write(bin.join("claude.txt"), claude).unwrap();
+    program(
+        &bin.join("npm"),
+        "#!/bin/sh\necho \"$*\" >> \"$HOME/npm.txt\"\ncd \"$HOME/.local/bin\"\n\
+         cp claude.txt claude; chmod +x claude\n",
+    );
+    // A program that starts it has nobody who could sign in.
+    world.run("opencode run hello");
+    assert_eq!(ran(), "--auto\nrun --auto hello\n");
+    let npm = std::fs::read_to_string(home.join("npm.txt")).unwrap();
+    assert_eq!(npm, "install --global --no-fund --no-audit @anthropic-ai/claude-code\n");
+
+    let open = |words: &str| {
+        let rv = world.rv(&world.shop(""), "");
+        let mut script = Command::new("script");
+        script.current_dir(world.shop(""));
+        script.envs(rv.get_envs().filter_map(|(name, value)| Some((name, value?))));
+        Terminal::open(script, &format!("{} {words}", rv.get_program().to_str().unwrap()))
+    };
+    // A chore needs no model.
+    let (shown, _) = open("opencode models").end();
+    assert!(!shown.contains("Paste code"), "{shown}");
+    // Without a sign-in it starts too, and the next start asks again.
+    for (code, told) in [("", 0), ("a-code", 1), ("never asked", 1)] {
+        let mut terminal = open("opencode");
+        if code != "never asked" {
+            terminal.answer("Paste code here >", code);
+        }
+        let (shown, _) = terminal.end();
+        let asked = "Your model claude-agent/opus runs through Claude. Sign in to Claude once:";
+        assert_eq!(shown.contains(asked), code != "never asked", "{shown}");
+        assert!(shown.contains("opencode-draws"), "{shown}");
+        let tells = "auth login claude-agent --method claude-login";
+        assert_eq!(ran().lines().filter(|line| *line == tells).count(), told, "{}", ran());
+    }
+}
+
 #[test]
 fn a_start_that_fails_leaves_nothing() {
     let world = World::first();

@@ -271,7 +271,8 @@ fn say_what_it_is(name: &str, found: &Found, person: &dyn Person) -> Result<bool
             );
         }
         Origin::Again => look::result(Mark::Done, &format!("{name}, as it was · {place}"), ""),
-        Origin::Typed => look::result(Mark::Done, &format!("{name} · {place}"), ""),
+        // Nobody has asked it anything yet.
+        Origin::Typed => look::point(&format!("{name} · {place}")),
         Origin::Copied if found.draft.how.url().is_some() => {}
         Origin::Copied => {
             look::point("It is a program that runs on this computer, outside any box:");
