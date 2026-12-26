@@ -133,7 +133,7 @@ final class BoxMachine: BoxGuestMachine {
         do {
             return try await bootContainer(
                 options: options, image: image, cachedRootfs: cachedRootfs, addons: addons, imageConfig: imageConfig,
-                plan: plan, record: record, gatewayPort: request.gatewayPort, way: request.proxyAddress,
+                plan: plan, record: record, request: request,
                 activity: activity, teardown: &teardown, note: note)
         } catch {
             await teardown.run()
@@ -144,7 +144,7 @@ final class BoxMachine: BoxGuestMachine {
     private static func bootContainer(
         options: BoxHoldOptions, image: Containerization.Image, cachedRootfs: URL,
         addons: [(mount: BoxAddonMount, rootfs: URL)], imageConfig: ImageConfig?,
-        plan: BoxVMBootPlan, record: BoxVMRecord, gatewayPort: Int?, way: String?, activity: BoxActivity?,
+        plan: BoxVMBootPlan, record: BoxVMRecord, request: BoxAttachRequest, activity: BoxActivity?,
         teardown: inout Cleanup, note: @Sendable (String) -> Void
     ) async throws -> BoxMachine {
         let layout = options.layout
@@ -154,7 +154,7 @@ final class BoxMachine: BoxGuestMachine {
         teardown.add { try? FileManager.default.removeItem(atPath: relayDirectory) }
         let relays = try BoxRelays.start(
             directory: relayDirectory, relayPorts: plan.relayPorts, publishPorts: plan.publishPorts,
-            gatewayPort: gatewayPort, activity: activity)
+            gatewayPort: request.gatewayPort, activity: activity)
         teardown.add { relays.stop() }
         let relayPlan = relays.plan
         let laneSockets = BoxLaneRelay.sockets(relayDirectory: relayDirectory)
@@ -295,7 +295,8 @@ final class BoxMachine: BoxGuestMachine {
         async let sites = answerSites(container: container)
         // The box's own browser, for a folder whose add-on brought it.
         async let browser = browserService(
-            container: container, addons: addons.map(\.mount), options: options, way: way, activity: activity)
+            container: container, addons: addons.map(\.mount), options: options, request: request,
+            activity: activity)
         for line in try await runGuestInit(container: container, plan: plan, settles: settles) { note(line) }
         await clearImageScratch(container: container)
         let initDone = ContinuousClock.now
@@ -399,11 +400,12 @@ final class BoxMachine: BoxGuestMachine {
     /// ``BoxBrowserGuest``'s service, as root with every capability: it
     /// starts Chromium as a user of its own.
     private static func browserService(
-        container: LinuxContainer, addons: [BoxAddonMount], options: BoxHoldOptions, way: String?, activity: BoxActivity?
+        container: LinuxContainer, addons: [BoxAddonMount], options: BoxHoldOptions, request: BoxAttachRequest,
+        activity: BoxActivity?
     ) async -> BoxBrowserGuest? {
         guard addons.contains(where: { $0.name == BoxBrowser.addonName && $0.mount == BoxBrowser.mount }) else { return nil }
         return await BoxBrowserGuest.start(
-            store: BoxBrowserLoginStore(stateRoot: options.layout.root.path, project: options.id), way: way,
+            store: BoxBrowserLoginStore(stateRoot: options.layout.root.path, project: options.id), for: request,
             activity: activity
         ) { request in
             var process = LinuxProcessConfiguration()

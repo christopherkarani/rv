@@ -45,8 +45,8 @@ final class FakeMachine: BoxGuestMachine {
 
     /// Starts the browser service as the Mac's machine does at boot; it is
     /// the process `rv-box-browser`, ready at once.
-    func startBrowser(store: BoxBrowserLoginStore, way: String?) async {
-        let guest = await BoxBrowserGuest.start(store: store, way: way, activity: nil) { request in
+    func startBrowser(store: BoxBrowserLoginStore, for request: BoxAttachRequest) async {
+        let guest = await BoxBrowserGuest.start(store: store, for: request, activity: nil) { request in
             let process = FakeProcess(request, machine: self)
             state.withLock { $0.agents[request.name] = process }
             process.prints("{\"ready\":true}\n")
@@ -156,7 +156,7 @@ final class FakeHost: Sendable {
             if browser {
                 await machine.startBrowser(
                     store: BoxBrowserLoginStore(stateRoot: options.layout.root.path, project: options.id),
-                    way: request.proxyAddress)
+                    for: request)
             }
             return machine
         }

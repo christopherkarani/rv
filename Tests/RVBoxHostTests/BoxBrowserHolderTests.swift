@@ -20,7 +20,7 @@ struct BoxBrowserHolderTests {
     private func started(_ host: FakeHost) async throws -> (run: FakeRun, agent: FakeProcess, service: FakeProcess) {
         let run = try host.attach()
         var request = host.request("claude")
-        request.environment.append("HTTPS_PROXY=http://rv:key@127.0.0.1:41000")
+        request.environment += ["HTTPS_PROXY=http://rv:key@127.0.0.1:41000", "TZ=Africa/Nairobi"]
         try await run.start(request)
         try await eventually("the agent") { host.boots.first?.agent("rv-claude-1") != nil }
         let machine = try host.machine()
@@ -32,6 +32,8 @@ struct BoxBrowserHolderTests {
         let (run, agent, service) = try await started(host)
         #expect(service.request.account == .root)
         #expect(service.request.arguments == BoxBrowser.arguments)
+        #expect(service.request.environment?.contains("TZ=Africa/Nairobi") == true)
+        #expect(service.request.environment?.contains { $0.contains("TOKEN") || $0.contains("PROXY") } == false)
         var heard = Heard(lines: try #require(service.request.input).makeAsyncIterator())
         let first = try await heard.next()
         #expect(first["ways"] as? [String] == ["http://rv:key@127.0.0.1:41000"])

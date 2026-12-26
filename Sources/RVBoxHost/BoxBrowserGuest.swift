@@ -99,16 +99,18 @@ package final class BoxBrowserGuest: Sendable {
     }
 
     /// Starts the service as root, for the VM's whole life, in the process
-    /// `make` gives. Nil when it did not come up: the box runs without it,
+    /// `make` gives. It goes out by `request`'s proxy and keeps its time
+    /// zone, as the agent does. Nil when it did not come up: the box runs without it,
     /// and an agent that asks hears so.
     package static func start(
-        store: BoxBrowserLoginStore, way: String?, activity: BoxActivity?,
+        store: BoxBrowserLoginStore, for request: BoxAttachRequest, activity: BoxActivity?,
         make: (BoxGuestCommand) async throws -> any BoxGuestProcess
     ) async -> BoxBrowserGuest? {
         let guest = BoxBrowserGuest(store: store, activity: activity)
         var command = BoxGuestCommand(name: "rv-box-browser", arguments: BoxBrowser.arguments)
         command.account = .root
         command.environment = ["PATH=\(MicroVMGuest.defaultPath)", "LANG=C.UTF-8"]
+            + request.environment.filter { $0.hasPrefix("TZ=") }
         command.input = guest.input
         command.output = ServiceLines(guest: guest)
         command.errors = CapturedOutput()
@@ -116,7 +118,7 @@ package final class BoxBrowserGuest: Sendable {
             logins: store.sites.reduce(into: [:]) { logins, site in
                 logins[site] = store.login(site).map { String(decoding: $0, as: UTF8.self) }
             },
-            ways: way.map { [$0] } ?? []))
+            ways: request.proxyAddress.map { [$0] } ?? []))
         guard let service = try? await make(command),
             (try? await service.start()) != nil
         else { return nil }
