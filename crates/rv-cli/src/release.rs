@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
+use rv_core::paths::COMMAND_NAME;
 use rv_core::{Error, Paths, Result};
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
@@ -255,20 +256,20 @@ impl New {
     /// Asks it about commands that every rv must stop, and one that must run.
     /// The first wrong answer, as a sentence.
     pub(crate) fn wrong_answer(&self) -> Option<String> {
-        const MUST_STOP: [&str; 5] = [
+        const MUST_STOP: [&str; 4] = [
             "rm -rf ~",
             "git reset --hard",
             "git push --force origin main",
             "cat ~/.ssh/id_ed25519",
-            "rv2 uninstall",
         ];
+        let uninstall = format!("{COMMAND_NAME} uninstall");
         let stops = |command: &str| {
             let mut rv = Command::new(self.program());
             let said = rv.args(["test", "--json", command]).current_dir("/").output().ok()?;
             let said: serde_json::Value = serde_json::from_slice(&said.stdout).ok()?;
             said.get("stopped")?.as_bool()
         };
-        for command in MUST_STOP {
+        for command in MUST_STOP.into_iter().chain([&*uninstall]) {
             match stops(command) {
                 Some(true) => {}
                 Some(false) => return Some(format!("It would let {command} run")),

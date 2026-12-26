@@ -96,7 +96,7 @@ tests that sit there.
 | `rv-browser` | The browser of a box: its tools, website sign-ins, the window to watch it | Chromium in the box, hyper, age | 2,120, and 1,540 of Python and page |
 | `rv-log` | One JSON line per decision | serde_json, jiff | 410 |
 | `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 6,450 |
-| `rv-cli` | The `rv` command and its screens | clap, anstream | 12,620 |
+| `rv-cli` | The `rv` command and its screens | clap, anstream | 13,750 |
 | `rv-testkit` | Holds the corpora and recordings for the tests. Not shipped | serde_json | 230 |
 
 About 66,000 lines, and 14,000 more of tests.
