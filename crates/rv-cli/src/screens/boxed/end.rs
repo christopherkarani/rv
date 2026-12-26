@@ -1,0 +1,428 @@
+//! From the agent's last line to the receipt.
+
+use std::path::{Path, PathBuf};
+use std::sync::PoisonError;
+use std::time::{Duration, Instant};
+
+use jiff::Timestamp;
+use rv_box::home::{Fate, Homecoming, Landed, Landing, Lines};
+use rv_box::run::{self, Record, Run};
+use rv_box::talk::{Note, Stopped};
+use rv_core::{CallKind, Config, Host, Judgement, Paths, Result, Takes, ToolCall, Verdict, new_id};
+use rv_guard::{Around, DEADLINE, judge_in_time};
+use rv_log::{Entry, Event, Log};
+use rv_undo::Keeper;
+
+use super::super::log;
+use super::super::run::Calls;
+use super::inside::MOST_STOPS;
+use super::start::Started;
+use super::{THIS_COMPUTER, command, host_command};
+use crate::look::{
+    self, Mark, Question, Stage, Tone, beside, bold, green, grey, line, long, plain, red,
+};
+use crate::person;
+
+/// How many lines one kind of news gets.
+const MOST: usize = 3;
+
+/// What there is to tell about a run.
+struct Told<'a> {
+    host: Host,
+    landed: &'a Landed,
+    /// The first few files that came home.
+    names: &'a [String],
+    stops: &'a [Entry],
+    calls: &'a Calls,
+    took: Duration,
+    home: &'a Path,
+}
+
+/// The agent ended: ends its box, brings the work home and says what came.
+pub(super) fn end(started: Started, stage: &Stage, paths: &Paths) {
+    let Started { run, record, engine, watcher, began, doors, calls, .. } = started;
+    let took = began.elapsed();
+    drop(doors.ports);
+    // What a website renewed last is written down by then.
+    drop(doors.browser);
+    drop(doors.gets);
+    drop(doors.proxy);
+    // Some servers take seconds to end, and nobody has to watch that.
+    let servers = std::thread::spawn(move || drop(doors.servers));
+    let step = stage.act("Box", "Stopping the box");
+    let landed = run.end_box(&engine).and_then(|()| {
+        step.done("stopped");
+        come_home(&record, stage, paths)
+    });
+    let stops = log_stops(paths, &run, &record);
+    match landed {
+        Ok((landed, names, has_asked)) => {
+            let calls = std::mem::take(&mut *calls.lock().unwrap_or_else(PoisonError::into_inner));
+            let told = Told {
+                host: record.host,
+                landed: &landed,
+                names: &names,
+                stops: &stops,
+                calls: &calls,
+                took,
+                home: paths.home(),
+            };
+            // The question stays above, with its answer.
+            let mut lines: Vec<String> = has_asked.then(String::new).into_iter().collect();
+            lines.extend(told.receipt());
+            stage.fold(&lines);
+            // Its folder is rv's own. The next start tries again.
+            let _ = run.done();
+        }
+        Err(why) => {
+            let name = look::agent(record.host);
+            let work = look::place(&record.copy.work, paths.home());
+            stage.keep_rows();
+            stage.print(&[
+                line(Mark::Stopped, "Home", &plain(&why.to_string()), ""),
+                format!("  {}", grey(&format!("{name}'s work is kept in {work}."))),
+                String::new(),
+                look::way("Bring it home with the next start", &command(record.host)),
+            ]);
+        }
+    }
+    watcher.dismiss();
+    let _ = servers.join();
+}
+
+/// What came home, the names of the first files, and whether there was a
+/// question.
+fn come_home(record: &Record, stage: &Stage, paths: &Paths) -> Result<(Landed, Vec<String>, bool)> {
+    let mut work = Homecoming::look(&record.copy)?;
+    let coming = lands(&work).count();
+    if coming > 0 {
+        let files = look::count(coming, "file", "files");
+        stage.act("Home", &format!("Bringing {files} home")).done(&files);
+    }
+    let has_asked = ask(&mut work, stage);
+    let names = lands(&work).take(MOST).map(|path| plain(&path.display().to_string())).collect();
+    let _turn = run::turn(paths, "landing")?;
+    Ok((land(paths, record, work)?, names, has_asked))
+}
+
+/// The files that come home as they are.
+fn lands(work: &Homecoming) -> impl Iterator<Item = &Path> {
+    let coming = work.changes.iter().filter(|change| change.fate == Fate::Lands);
+    coming.map(|change| change.path.as_path())
+}
+
+/// The one question: files that this computer would run by itself.
+fn ask(work: &mut Homecoming, stage: &Stage) -> bool {
+    let waiting: Vec<(PathBuf, &str)> =
+        work.questions().map(|(change, when)| (change.path.clone(), when)).collect();
+    if waiting.is_empty() {
+        return false;
+    }
+    let mut lines = vec![String::new()];
+    lines.extend(waiting_lines(&waiting));
+    stage.fold(&lines);
+    let (ask, note) = if waiting.len() == 1 {
+        ("Let it in?", "No keeps it aside")
+    } else {
+        ("Let them in?", "No keeps them aside")
+    };
+    let question = Question { note, ..Question::no(ask) };
+    // Without a person here, they wait.
+    if stage.is_live() && person::agrees("let these files in", &question).is_ok_and(|yes| yes) {
+        for (path, _) in waiting {
+            work.let_in(&path);
+        }
+    }
+    true
+}
+
+/// `▌ .husky/pre-commit would run on this Mac at every commit.` More than a
+/// few in one folder get one line. None is left out: the answer is for all.
+fn waiting_lines(waiting: &[(PathBuf, &str)]) -> Vec<String> {
+    let folder = |path: &Path| path.parent().map(Path::to_owned).unwrap_or_default();
+    let mut groups: Vec<(PathBuf, &str, Vec<&Path>)> = Vec::new();
+    for (path, when) in waiting {
+        let folder = folder(path);
+        match groups.iter_mut().find(|(other, at, _)| *other == folder && at == when) {
+            Some((_, _, paths)) => paths.push(path),
+            None => groups.push((folder, when, vec![path])),
+        }
+    }
+    let show = |path: &Path| plain(&path.display().to_string());
+    let line = |what: String, when: &str| {
+        let text = format!("{} would run on {THIS_COMPUTER} {when}.", bold(&what));
+        look::bar_line(Tone::Amber, &text)
+    };
+    let mut lines = Vec::new();
+    for (folder, when, paths) in groups {
+        if paths.len() > MOST && folder != Path::new("") {
+            let files = look::count(paths.len(), "file", "files");
+            lines.push(line(format!("{files} in {}", show(&folder)), when));
+        } else {
+            lines.extend(paths.iter().map(|path| line(show(path), when)));
+        }
+    }
+    lines
+}
+
+/// Lands the work and writes it down. The caller has the turn.
+pub(super) fn land(paths: &Paths, record: &Record, work: Homecoming) -> Result<Landed> {
+    if work.is_empty() {
+        return Ok(Landed::default());
+    }
+    let keeper = Keeper::at(paths.undo()).with_home(paths.home());
+    let landing = Landing {
+        keeper: &keeper,
+        host: record.host,
+        command: &command(record.host),
+        held: &run::held(paths),
+    };
+    let landed = work.land(&record.copy, &landing)?;
+    if !landed.is_nothing() {
+        let at = Timestamp::now();
+        let entry = Entry {
+            id: landed.kept.clone().unwrap_or_else(|| new_id(at)),
+            at,
+            host: Some(record.host),
+            session: None,
+            cwd: Some(record.copy.project.clone()),
+            event: Event::BroughtHome { files: landed.files, kept: landed.kept.clone() },
+        };
+        let _ = Log::at(paths.log()).add(&entry);
+    }
+    Ok(landed)
+}
+
+/// Puts what rv stopped in the box into this computer's log, so that `rv
+/// why` can tell. The reason is worked out here again: the box only says what
+/// the command was.
+pub(super) fn log_stops(paths: &Paths, run: &Run, record: &Record) -> Vec<Entry> {
+    let Some(Note::Ended { stops }) = run.talk().heard() else { return Vec::new() };
+    let is_id = |id: &str| (6..=16).contains(&id.len()) && id.chars().all(char::is_alphanumeric);
+    let config = Config::load_or_last(&paths.config());
+    // One deadline for all: the commands are the box's.
+    let until = Instant::now() + DEADLINE;
+    let mut all = Vec::new();
+    for one in stops.into_iter().take(MOST_STOPS).filter(|one| is_id(&one.id)) {
+        let entry = Entry {
+            id: one.id.clone(),
+            at: one.at.clamp(record.started_at, Timestamp::now()),
+            host: Some(record.host),
+            session: None,
+            cwd: Some(record.copy.project.clone()),
+            event: judged_again(one, record.host, &config, until),
+        };
+        let _ = Log::at(paths.log()).add(&entry);
+        all.push(entry);
+    }
+    all
+}
+
+fn judged_again(one: Stopped, host: Host, config: &Config, until: Instant) -> Event {
+    let kind = match &*one.kind {
+        "shell" => CallKind::Shell(one.what.clone()),
+        "read" => CallKind::Read(one.what.clone().into()),
+        _ => CallKind::Write(vec![one.what.clone().into()]),
+    };
+    let home = Path::new(rv_box::HOME_INSIDE);
+    let around = Around {
+        config: config.clone(),
+        home: home.to_owned(),
+        rv_root: home.join(".rv2"),
+        project: Some("/work".into()),
+    };
+    let call = ToolCall { host, session: None, cwd: one.cwd, kind, takes: Takes::default() };
+    let judgement = match until.saturating_duration_since(Instant::now()) {
+        Duration::ZERO => Judgement::run(),
+        left => judge_in_time(&call, &around, left),
+    };
+    let stop = match judgement.verdict {
+        Verdict::Stop(stop) => Some(stop),
+        // It took more than the words to tell.
+        Verdict::Run => None,
+    };
+    let is_known = ["shell", "read"].contains(&&*one.kind);
+    Event::Judged {
+        kind: if is_known { one.kind } else { "write".to_owned() },
+        what: one.what,
+        stopped: true,
+        stop,
+        unread: judgement.unread,
+        kept: None,
+        not_kept: None,
+        micros: 0,
+    }
+}
+
+impl Told<'_> {
+    /// The lines that stay.
+    fn receipt(&self) -> Vec<String> {
+        let landed = self.landed;
+        let head = format!("{} is done", command(self.host));
+        let head = format!("{} {}  {}", Mark::Done, bold(&head), grey(&long(self.took)));
+        let mut lines = vec![beside(&head, &grey("box stopped")), String::new()];
+        lines.push(look::fact_line("Changed", &self.changed()));
+        lines.extend(self.stopped().map(|text| look::fact_line("Stopped", &text)));
+        lines
+            .extend(held(landed, self.home).map(|(what, place)| {
+                look::fact_line("Held", &format!("{what}  {}", grey(&place)))
+            }));
+        lines.extend(
+            self.calls.of_box().map(|text| {
+                look::fact_line("Key", &format!("{text}  {}", grey("never in the box")))
+            }),
+        );
+        let news = news(self.host, landed);
+        if !news.is_empty() {
+            lines.push(String::new());
+            lines.extend(news.iter().map(|line| format!("  {line}")));
+        }
+        let next = if landed.kept.is_some() {
+            Some(look::way("Take it all back", "rv undo"))
+        } else if !self.stops.is_empty() {
+            Some(look::way("See why it was stopped", "rv why"))
+        } else {
+            None
+        };
+        lines.extend(next.into_iter().flat_map(|next| [String::new(), next]));
+        lines
+    }
+
+    /// `3 files +64 −12  src/cart.ts · src/api.ts · README.md`
+    fn changed(&self) -> String {
+        let landed = self.landed;
+        let mut parts = Vec::new();
+        if landed.files > 0 {
+            let files = look::count(landed.files, "file", "files");
+            parts.push(format!("{files}{}", signed(landed.lines)));
+        }
+        if landed.commits > 0 {
+            parts.push(look::count(landed.commits, "commit", "commits"));
+        }
+        if parts.is_empty() {
+            let yours = if landed.beside.is_empty() { "nothing" } else { "nothing of yours" };
+            return yours.to_owned();
+        }
+        let mut names = self.names.join(" · ");
+        if landed.files > self.names.len() && !names.is_empty() {
+            names.push_str(" · …");
+        }
+        let names = if names.is_empty() { names } else { format!("  {}", grey(&names)) };
+        format!("{}{names}", parts.join(&grey(" · ")))
+    }
+
+    /// `git push --force origin main  and 1 more`
+    fn stopped(&self) -> Option<String> {
+        let last = self.stops.last()?;
+        let what = red(&look::cut(&log::says(&last.event, Path::new("/home/rv")), 48));
+        Some(match self.stops.len() - 1 {
+            0 => what,
+            more => format!("{what}  {}", grey(&format!("and {more} more"))),
+        })
+    }
+}
+
+/// What a person should know about: both sides changed something, or it did
+/// not come whole.
+pub(super) fn news(host: Host, landed: &Landed) -> Vec<String> {
+    let whose = format!("{}'s", host_command(host));
+    let show = |path: &Path| plain(&path.display().to_string());
+    let some =
+        |path: String, what: String| format!("{} {}  {}", Mark::Partly, bold(&path), grey(&what));
+    let mut lines = Vec::new();
+    lines.extend(few(&landed.beside, |(path, beside)| {
+        let beside = beside.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let why = if landed.stand_ins.contains(path) {
+            "it changed around a key"
+        } else {
+            "you changed it too"
+        };
+        let what = format!("{why} · yours stays, {whose} is beside it: {}", plain(&beside));
+        some(show(path), what)
+    }));
+    lines.extend(few(&landed.branches, |(branch, beside)| {
+        let what = format!("moved on both sides · yours stays, {whose} is {}", plain(beside));
+        some(plain(branch), what)
+    }));
+    lines.extend(few(&landed.stayed, |path| {
+        some(
+            show(path),
+            format!("you changed it, and {} deleted it · it stays", host_command(host)),
+        )
+    }));
+    // The question told about the others.
+    let quiet: Vec<_> =
+        landed.held.iter().filter(|held| !held.why.starts_with("would run")).collect();
+    lines.extend(few(&quiet, |held| some(show(&held.path), plain(&held.why))));
+    let is_beside = |path: &Path| landed.beside.iter().any(|(of, _)| of == path);
+    let stand_ins: Vec<_> = landed.stand_ins.iter().filter(|path| !is_beside(path)).collect();
+    lines.extend(few(&stand_ins, |path| {
+        some(show(path), "has a stand-in where a key would be".to_owned())
+    }));
+    lines
+}
+
+/// The first few, and how many more there are.
+fn few<T>(all: &[T], line: impl Fn(&T) -> String) -> Vec<String> {
+    let mut lines: Vec<String> = all.iter().take(MOST).map(line).collect();
+    if let Some(more) = all.len().checked_sub(MOST).filter(|more| *more > 0) {
+        lines.push(format!("  {}", grey(&format!("and {more} more like this"))));
+    }
+    lines
+}
+
+/// `.git/hooks/pre-commit`, and `in ~/.rv2/held/38n…`
+fn held(landed: &Landed, home: &Path) -> Option<(String, String)> {
+    let first = landed.held.first()?;
+    let what = match landed.held.len() {
+        1 => plain(&first.path.display().to_string()),
+        more => look::count(more, "file", "files"),
+    };
+    let place = landed.held_in.as_ref().map(|place| format!("in {}", look::place(place, home)));
+    Some((what, place.unwrap_or_default()))
+}
+
+/// The same for a landing about which nobody was asked.
+pub(super) fn held_and_why(landed: &Landed, home: &Path) -> Option<String> {
+    let (what, place) = held(landed, home)?;
+    let why = landed.held.first().filter(|_| landed.held.len() == 1);
+    let why = why.map(|first| format!(" · {}", plain(&first.why))).unwrap_or_default();
+    Some(format!("{what} {place}{why}"))
+}
+
+/// ` +61 −12`
+fn signed(lines: Lines) -> String {
+    let mut text = String::new();
+    if lines.added > 0 {
+        text.push_str(&format!(" {}", green(&format!("+{}", lines.added))));
+    }
+    if lines.removed > 0 {
+        text.push_str(&format!(" {}", red(&format!("−{}", lines.removed))));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_question_names_everything_it_is_about() {
+        let path = |name: &str| PathBuf::from(name);
+        let mut waiting = vec![(path(".envrc"), "when you cd into the folder")];
+        waiting.extend(
+            ["a", "b", "c", "d"].map(|name| (path(".idea").join(name), "from your editor")),
+        );
+        waiting.push((path(".husky/pre-commit"), "at every commit"));
+        let lines: Vec<String> = waiting_lines(&waiting)
+            .iter()
+            .map(|line| console::strip_ansi_codes(line).into_owned())
+            .collect();
+        let expected = [
+            format!("  ▌ .envrc would run on {THIS_COMPUTER} when you cd into the folder."),
+            format!("  ▌ 4 files in .idea would run on {THIS_COMPUTER} from your editor."),
+            format!("  ▌ .husky/pre-commit would run on {THIS_COMPUTER} at every commit."),
+        ];
+        assert_eq!(lines, expected);
+    }
+}

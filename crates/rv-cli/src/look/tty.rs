@@ -1,0 +1,191 @@
+//! The terminal itself: keys as they are typed, and the colour behind them.
+
+use std::fs::File;
+use std::io::{Read as _, Write as _};
+use std::time::{Duration, Instant};
+
+use rustix::termios::{
+    LocalModes, OptionalActions, QueueSelector, SpecialCodeIndex, Termios, tcflush, tcgetattr,
+    tcsetattr,
+};
+
+/// A key a person pressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Key {
+    Up,
+    Down,
+    Left,
+    Right,
+    Enter,
+    /// Esc, Ctrl-C, or a terminal that is gone: leave, and change nothing.
+    Leave,
+    Letter(char),
+}
+
+/// The terminal while rv reads single keys from it.
+pub(super) struct Keys {
+    device: File,
+    before: Termios,
+    waiting: Vec<Key>,
+    /// How often in a row a read ended at once with nothing.
+    empty: u8,
+}
+
+impl Keys {
+    /// `None` without a terminal, or when it is another program's turn.
+    pub(super) fn open() -> Option<Self> {
+        let device = File::options().read(true).write(true).open("/dev/tty").ok()?;
+        let owner = rustix::termios::tcgetpgrp(&device).ok()?;
+        if owner != rustix::process::getpgrp() {
+            return None;
+        }
+        let before = tcgetattr(&device).ok()?;
+        let mut modes = before.clone();
+        modes.local_modes -= LocalModes::ECHO | LocalModes::ICANON | LocalModes::ISIG;
+        // A read gives up after a tenth of a second, so that rows can move.
+        modes.special_codes[SpecialCodeIndex::VMIN] = 0;
+        modes.special_codes[SpecialCodeIndex::VTIME] = 1;
+        tcsetattr(&device, OptionalActions::Now, &modes).ok()?;
+        Some(Self { device, before, waiting: Vec::new(), empty: 0 })
+    }
+
+    /// Forgets what was typed before there was a question.
+    pub(super) fn forget_typed(&self) {
+        let _ = tcflush(&self.device, QueueSelector::IFlush);
+    }
+
+    /// The next key, or `None` after a tenth of a second.
+    pub(super) fn next(&mut self) -> Option<Key> {
+        if self.waiting.is_empty() {
+            let mut bytes = [0_u8; 64];
+            let start = Instant::now();
+            match self.device.read(&mut bytes) {
+                Ok(0) if start.elapsed() < Duration::from_millis(5) => {
+                    self.empty += 1;
+                    if self.empty > 20 {
+                        return Some(Key::Leave);
+                    }
+                }
+                Ok(read) => {
+                    self.empty = 0;
+                    self.waiting = keys(bytes.get(..read).unwrap_or(&[]));
+                    self.waiting.reverse();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return Some(Key::Leave),
+            }
+        }
+        self.waiting.pop()
+    }
+}
+
+impl Drop for Keys {
+    fn drop(&mut self) {
+        let _ = tcsetattr(&self.device, OptionalActions::Now, &self.before);
+    }
+}
+
+fn keys(bytes: &[u8]) -> Vec<Key> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut letters = text.chars().peekable();
+    let mut keys = Vec::new();
+    while let Some(c) = letters.next() {
+        match c {
+            '\u{1b}' => match letters.next_if(|c| matches!(c, '[' | 'O')) {
+                None => keys.push(Key::Leave),
+                Some(_) => {
+                    let end = letters.find(|c| c.is_ascii_alphabetic() || *c == '~');
+                    keys.extend(match end {
+                        Some('A') => Some(Key::Up),
+                        Some('B') => Some(Key::Down),
+                        Some('C') => Some(Key::Right),
+                        Some('D') => Some(Key::Left),
+                        _ => None,
+                    });
+                }
+            },
+            '\r' | '\n' => keys.push(Key::Enter),
+            // Ctrl-C and Ctrl-D.
+            '\u{3}' | '\u{4}' => keys.push(Key::Leave),
+            c if !c.is_control() => keys.push(Key::Letter(c)),
+            _ => {}
+        }
+    }
+    keys
+}
+
+/// Whether the terminal's background is light. Dark when it does not tell.
+pub(super) fn is_light() -> bool {
+    if let Ok(colours) = std::env::var("COLORFGBG")
+        && let Some(back) = colours.rsplit(';').next().and_then(|back| back.parse::<u8>().ok())
+    {
+        return matches!(back, 7 | 9..=15);
+    }
+    // Over a slow line the answer would come too late, as typed text.
+    if ["SSH_CONNECTION", "SSH_TTY"].iter().any(|name| std::env::var_os(name).is_some())
+        || std::env::var_os("TERM").is_none_or(|term| term == "dumb" || term == "linux")
+    {
+        return false;
+    }
+    ask_background().is_some_and(|brightness| brightness > 0.5)
+}
+
+/// Asks for the background's colour, and then what kind of terminal this is.
+/// Every terminal answers the second question, so nobody waits for one that
+/// does not know the first.
+fn ask_background() -> Option<f64> {
+    let mut keys = Keys::open()?;
+    // What the person typed ahead is the shell's.
+    if rustix::io::ioctl_fionread(&keys.device).ok()? > 0 {
+        return None;
+    }
+    keys.device.write_all(b"\x1b]11;?\x1b\\\x1b[c").ok()?;
+    let start = Instant::now();
+    let mut said = Vec::new();
+    while start.elapsed() < Duration::from_millis(250) {
+        let mut bytes = [0_u8; 128];
+        let read = keys.device.read(&mut bytes).ok()?;
+        said.extend(bytes.iter().take(read));
+        let has_ended = said.windows(3).any(|part| part == b"\x1b[?");
+        if has_ended && said.ends_with(b"c") {
+            break;
+        }
+    }
+    brightness(&String::from_utf8_lossy(&said))
+}
+
+/// `…]11;rgb:1e1e/1e1e/2e2e…`
+fn brightness(said: &str) -> Option<f64> {
+    let colour = said.split_once("rgb:")?.1;
+    let end = colour.find(|c: char| !c.is_ascii_hexdigit() && c != '/').unwrap_or(colour.len());
+    let mut parts = colour.get(..end)?.split('/').map(|part| {
+        let most = 16_u32.checked_pow(u32::try_from(part.len()).ok()?)?.checked_sub(1)?;
+        let value = u32::from_str_radix(part, 16).ok()?;
+        (most > 0).then(|| f64::from(value) / f64::from(most))
+    });
+    let (red, green, blue) = (parts.next()??, parts.next()??, parts.next()??);
+    Some(0.299 * red + 0.587 * green + 0.114 * blue)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_read() {
+        let up_down = keys(b"\x1b[A\x1bOB\r");
+        assert_eq!(up_down, [Key::Up, Key::Down, Key::Enter]);
+        assert_eq!(keys(b"\x1b"), [Key::Leave]);
+        assert_eq!(keys(b"\x03"), [Key::Leave]);
+        assert_eq!(keys(b"u \x1b[5~x"), ["u", " ", "x"].map(|k| Key::Letter(k.parse().unwrap())));
+    }
+
+    #[test]
+    fn a_light_background_is_told() {
+        let light = brightness("\x1b]11;rgb:ffff/ffff/f0f0\x1b\\\x1b[?62c").unwrap();
+        let dark = brightness("\x1b]11;rgb:1e/1e/2e\x07\x1b[?62c").unwrap();
+        assert!(light > 0.9 && dark < 0.2, "{light} {dark}");
+        assert_eq!(brightness("\x1b[?62c"), None);
+        assert_eq!(brightness("rgb:/ffffffffffff/1"), None);
+    }
+}

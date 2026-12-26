@@ -1,0 +1,332 @@
+//! Writes down every decision, one JSON line each, one file a month.
+//!
+//! A line is written with a single append, which the system keeps whole even
+//! when several agents write at once. Nothing has to run for the log to work,
+//! and `grep` reads it. A log that cannot be written never stops a command.
+
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing))]
+
+mod lines;
+
+use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::{Path, PathBuf};
+
+use jiff::Timestamp;
+pub use rv_core::new_id;
+use rv_core::{App, Error, Host, Result, Stop, Unread};
+use serde::{Deserialize, Serialize};
+
+/// One line of the log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    /// Short, unique, and what a person types after `rv why`.
+    pub id: String,
+    /// When.
+    pub at: Timestamp,
+    /// Which agent. `None` when an app did it that rv does not guard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<Host>,
+    /// The agent's session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// The folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+    /// What happened.
+    #[serde(flatten)]
+    pub event: Event,
+}
+
+/// Why there is no copy of something that a command deletes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotKept {
+    /// Its name is only known once the command runs: `rm -rf "$DIR"`.
+    Unnamed,
+    /// The same, but rv kept the project in case. Only what goes elsewhere has
+    /// no copy.
+    Elsewhere,
+    /// The copy could not be written.
+    Failed,
+}
+
+/// What a line records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "kebab-case")]
+pub enum Event {
+    /// The guard answered a call.
+    Judged {
+        /// `shell`, `read` or `write`.
+        kind: String,
+        /// The command or path, with credentials taken out.
+        what: String,
+        /// Whether it was stopped.
+        stopped: bool,
+        /// The card the agent got, when it was.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<Box<Stop>>,
+        /// What rv could not read.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unread: Vec<Unread>,
+        /// The copy `rv undo` can put back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept: Option<String>,
+        /// Why something it deletes is in no copy at all.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        not_kept: Option<NotKept>,
+        /// How long the guard took.
+        micros: u64,
+    },
+    /// A lent key was used.
+    KeyUsed {
+        /// The key's name.
+        key: String,
+        /// The host it went to.
+        to: String,
+        /// The request's method and path, without its query.
+        request: String,
+        /// What the API answered.
+        status: Option<u16>,
+    },
+    /// An agent used an MCP server.
+    Served {
+        /// Which app asked.
+        app: App,
+        /// Which server.
+        server: String,
+        /// Which of its tools. Never what was asked: that can hold anything.
+        tool: String,
+        /// Whether the answer was an error.
+        failed: bool,
+        /// How long it took.
+        millis: u64,
+    },
+    /// Work came home from a box.
+    BroughtHome {
+        /// How many files.
+        files: usize,
+        /// The copy of what they replaced.
+        kept: Option<String>,
+    },
+}
+
+/// The log's folder.
+#[derive(Debug, Clone)]
+pub struct Log {
+    folder: PathBuf,
+}
+
+impl Log {
+    /// The log in `folder`, which is `Paths::log()`.
+    #[must_use]
+    pub fn at(folder: impl Into<PathBuf>) -> Self {
+        Self { folder: folder.into() }
+    }
+
+    /// Adds a line.
+    ///
+    /// # Errors
+    ///
+    /// When the folder or file cannot be written. The hook ignores this.
+    pub fn add(&self, entry: &Entry) -> Result<()> {
+        let path = self.folder.join(format!("{}.jsonl", entry.at.strftime("%Y-%m")));
+        let mut line = serde_json::to_vec(entry)
+            .map_err(|e| Error::Damaged { path: path.clone(), why: e.to_string() })?;
+        line.push(b'\n');
+        let open = || std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(&path);
+        let mut file = match open() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                private_folder(&self.folder).map_err(Error::file("Making", &self.folder))?;
+                open()
+            }
+            other => other,
+        }
+        .map_err(Error::file("Writing", &path))?;
+        file.write_all(&line).map_err(Error::file("Writing", &path))
+    }
+
+    /// Every entry, newest first. Only as much of the log is read as is
+    /// asked for. Lines that do not parse are skipped: a newer rv may have
+    /// written them.
+    ///
+    /// # Errors
+    ///
+    /// When the folder cannot be read, or, for one item, a file. No log at all
+    /// is an empty one.
+    pub fn entries(&self) -> Result<impl Iterator<Item = Result<Entry>> + use<>> {
+        Ok(self.lines()?.filter_map(|line| line.map(|line| parse(&line)).transpose()))
+    }
+
+    /// The newest entries first, at most `most`, that `wanted` picks.
+    ///
+    /// # Errors
+    ///
+    /// When a file exists and cannot be read. No log at all is an empty one.
+    pub fn newest(&self, most: usize, wanted: impl Fn(&Entry) -> bool) -> Result<Vec<Entry>> {
+        self.entries()?.filter(|e| e.as_ref().map_or(true, &wanted)).take(most).collect()
+    }
+
+    /// The newest entry with this id, or with an id that ends in it.
+    ///
+    /// # Errors
+    ///
+    /// When there is none, or a file cannot be read.
+    pub fn find(&self, id: &str) -> Result<Entry> {
+        for line in self.lines()?.filter(|_| !id.is_empty()) {
+            let line = line?;
+            // Only a line with this id is worth parsing.
+            let Some(start) = last_start(&line) else { continue };
+            let own = line.get(start + START.len()..).unwrap_or(&[]);
+            if own.split(|b| *b == b'"').next().is_some_and(|own| own.ends_with(id.as_bytes()))
+                && let Some(entry) = parse(&line)
+            {
+                return Ok(entry);
+            }
+        }
+        let id = id.replace(char::is_control, "?");
+        Err(Error::NotFound {
+            what: format!("Nothing in the log is called {id}."),
+            try_this: Some("rv log"),
+        })
+    }
+
+    fn lines(&self) -> Result<impl Iterator<Item = Result<Vec<u8>>> + use<>> {
+        let files = self.files()?.into_iter().rev();
+        Ok(files.flat_map(|path| {
+            let (lines, failed) = match lines::Backwards::open(&path) {
+                Ok(lines) => (Some(lines), None),
+                Err(e) => (None, Some(Err(e))),
+            };
+            let lines = lines.into_iter().flatten().chain(failed);
+            lines.map(move |line| line.map_err(Error::file("Reading", &path)))
+        }))
+    }
+
+    fn files(&self) -> Result<Vec<PathBuf>> {
+        let entries = match std::fs::read_dir(&self.folder) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(Error::file("Reading", &self.folder)(e)),
+        };
+        let mut files: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
+            .collect();
+        files.sort();
+        Ok(files)
+    }
+}
+
+/// How every line starts. Inside a value, the quotes would be escaped.
+const START: &[u8] = b"{\"id\":\"";
+
+/// Where the last entry in a line starts. When the disk was full, half an
+/// entry can stand in front of a whole one.
+fn last_start(line: &[u8]) -> Option<usize> {
+    line.windows(START.len()).rposition(|part| part == START)
+}
+
+fn parse(line: &[u8]) -> Option<Entry> {
+    serde_json::from_slice(line).ok().or_else(|| {
+        let start = last_start(line).filter(|start| *start > 0)?;
+        serde_json::from_slice(line.get(start..)?).ok()
+    })
+}
+
+/// Makes a folder only its owner can open.
+fn private_folder(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(at: &str, what: &str) -> Entry {
+        let at: Timestamp = at.parse().unwrap();
+        Entry {
+            id: new_id(at),
+            at,
+            host: Some(Host::Claude),
+            session: None,
+            cwd: None,
+            event: Event::Judged {
+                kind: "shell".into(),
+                what: what.into(),
+                stopped: false,
+                stop: None,
+                unread: Vec::new(),
+                kept: None,
+                not_kept: None,
+                micros: 900,
+            },
+        }
+    }
+
+    #[test]
+    fn newest_first_across_months() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = Log::at(folder.path().join("log"));
+        assert_eq!(log.newest(5, |_| true).unwrap(), []);
+        let old = entry("2026-11-30T10:00:00Z", "a");
+        let new = entry("2026-12-01T10:00:00Z", "b");
+        log.add(&old).unwrap();
+        log.add(&new).unwrap();
+        assert_eq!(log.newest(5, |_| true).unwrap(), [new.clone(), old]);
+        assert_eq!(log.newest(1, |_| true).unwrap(), [new]);
+    }
+
+    #[test]
+    fn many_writers_leave_whole_lines() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = Log::at(folder.path());
+        let long = "x".repeat(20_000);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..50 {
+                        log.add(&entry("2026-12-01T10:00:00Z", &long)).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(log.newest(1_000, |_| true).unwrap().len(), 400);
+    }
+
+    #[test]
+    fn half_a_line_costs_only_itself() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = Log::at(folder.path());
+        let path = folder.path().join("2026-12.jsonl");
+        let (a, b) =
+            (entry("2026-12-01T10:00:00Z", "a \"{\"id\":\""), entry("2026-12-01T10:00:01Z", "b"));
+        log.add(&a).unwrap();
+        let whole = std::fs::read(&path).unwrap();
+        // The disk was full after 40 bytes; then there was room again.
+        std::fs::write(&path, [&whole, &whole[..40]].concat()).unwrap();
+        log.add(&b).unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"\xff\xfe\0\n{")
+            .unwrap();
+        assert_eq!(log.newest(9, |_| true).unwrap(), [b.clone(), a.clone()]);
+        assert_eq!(log.find(&a.id).unwrap(), a);
+        assert_eq!(log.find(&b.id[4..]).unwrap(), b);
+        for wrong in ["", "nope", "\"", "\u{1b}[2J"] {
+            assert_eq!(log.find(wrong).unwrap_err().exit_code(), 2, "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_from_a_newer_rv_is_skipped() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("2026-12.jsonl"), "{\"event\":\"future\"}\n").unwrap();
+        let log = Log::at(folder.path());
+        log.add(&entry("2026-12-01T10:00:00Z", "a")).unwrap();
+        assert_eq!(log.newest(9, |_| true).unwrap().len(), 1);
+    }
+}

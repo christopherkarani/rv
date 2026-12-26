@@ -1,0 +1,139 @@
+//! Servers that have an address: keys in headers, and signing in.
+
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing, missing_docs)]
+
+mod world;
+
+use std::time::Duration;
+
+use rv_core::App;
+use rv_keys::Value;
+use rv_mcp::{How, NoSignIn, Server, Trouble};
+use serde_json::json;
+use world::World;
+use world::site::{KEY, Site, browser};
+
+/// A server that wants a key in a header.
+fn keyed(world: &World, site: &Site, path: &str) -> Server {
+    let mut server = world.address("acme", &format!("{}{path}", site.base));
+    let How::Address { headers, .. } = &mut server.how else { panic!() };
+    headers.insert("X-Api-Key".into(), "${ACME_KEY}".into());
+    server.own = vec!["ACME_KEY".into()];
+    server
+}
+
+fn keep(world: &World, server: &Server, value: &str) {
+    let value = Value::new(value.into());
+    world.vault().keep_own(&server.name, &server.how, "ACME_KEY", &value).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_travels_in_the_header_and_never_comes_back() {
+    let world = World::new();
+    let site = Site::open("");
+    let server = keyed(&world, &site, "/keyed");
+    keep(&world, &server, KEY);
+    world.add(&server);
+    assert_eq!(world.catalog("acme").accepted.title.as_deref(), Some("Acme"));
+    let app = world.open(App::Claude).await;
+    let shown = app.call("acme__headers", json!({})).await.unwrap();
+    assert!(shown.contains("x-api-key") && !shown.contains(KEY), "{shown}");
+    app.close().await;
+}
+
+#[test]
+fn a_wrong_key_is_named_as_the_reason() {
+    let world = World::new();
+    let site = Site::open("");
+    let server = keyed(&world, &site, "/keyed");
+    keep(&world, &server, "acme_live_wrongwrongwrong1234");
+    assert_eq!(rv_mcp::look(&server, &world.around()), Err(Trouble::KeyRefused));
+}
+
+#[test]
+fn a_key_goes_to_nobody_else() {
+    let world = World::new();
+    let other = Site::open("");
+    let site = Site::open(&other.base);
+    let moved = keyed(&world, &site, "/moved");
+    keep(&world, &moved, KEY);
+    assert_eq!(rv_mcp::look(&moved, &world.around()).unwrap().tools.len(), 1);
+    let away = keyed(&world, &site, "/away");
+    assert!(rv_mcp::look(&away, &world.around()).is_err());
+    assert!(other.paths().is_empty(), "{:?}", other.paths());
+}
+
+fn signed_in(world: &World, site: &Site) -> Server {
+    let mut server = world.address("acme", &format!("{}/mcp", site.base));
+    server.signs_in = true;
+    let issuer = site.base.replace(':', "%3A").replace('/', "%2F");
+    let mut page = None;
+    let done =
+        rv_mcp::sign_in("acme", &server.how, &world.vault(), Duration::from_secs(10), |url| {
+            page = Some(browser(url, |state| format!("code=the-code&state={state}&iss={issuer}")));
+        });
+    assert_eq!(done.unwrap(), Ok(()));
+    assert!(page.unwrap().join().unwrap().contains("Signed in"));
+    server
+}
+
+#[test]
+fn signing_in_opens_the_server() {
+    let world = World::new();
+    let site = Site::open("");
+    let mut server = world.address("acme", &format!("{}/mcp", site.base));
+    assert_eq!(rv_mcp::look(&server, &world.around()), Err(Trouble::SignIn));
+    server.signs_in = true;
+    assert_eq!(rv_mcp::look(&server, &world.around()), Err(Trouble::SignIn));
+
+    let server = signed_in(&world, &site);
+    assert_eq!(rv_mcp::look(&server, &world.around()).unwrap().tools.len(), 1);
+    assert!(world.vault().is_signed_in(&server).unwrap());
+    world.vault().forget(&server).unwrap();
+    assert_eq!(rv_mcp::look(&server, &world.around()), Err(Trouble::SignIn));
+}
+
+/// The site takes each refresh token once. Two apps that both handed in the
+/// same one would both be signed out.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_apps_renew_one_sign_in_in_turn() {
+    let world = World::new();
+    let site = Site::open("");
+    site.book.lock().unwrap().lasts = 1;
+    let server = tokio::task::block_in_place(|| signed_in(&world, &site));
+    world.add(&server);
+    site.book.lock().unwrap().lasts = 3600;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let (a, b) = (world.open(App::Claude).await, world.open(App::Cursor).await);
+    let (from_a, from_b) =
+        tokio::join!(a.call("acme__headers", json!({})), b.call("acme__headers", json!({})));
+    assert!(from_a.is_ok() && from_b.is_ok(), "{from_a:?} {from_b:?}");
+    let book = {
+        let book = site.book.lock().unwrap();
+        (book.refreshed, book.reused)
+    };
+    assert!(book.0 > 0 && book.1 == 0, "{book:?}");
+    a.close().await;
+    b.close().await;
+}
+
+#[test]
+fn a_closed_page_is_not_a_failure() {
+    let world = World::new();
+    let site = Site::open("");
+    let how = world.address("acme", &format!("{}/mcp", site.base)).how;
+    let sign_in = |most: Duration, open: &dyn Fn(&str)| {
+        rv_mcp::sign_in("acme", &how, &world.vault(), most, open).unwrap()
+    };
+    let no = |state: &str| format!("error=access_denied&state={state}");
+    let closed = sign_in(Duration::from_secs(10), &|url| drop(browser(url, no)));
+    assert_eq!(closed, Err(NoSignIn::Closed));
+    // An answer to somebody else's question.
+    let forged = |_: &str| "code=the-code&state=forged".to_owned();
+    let forged = sign_in(Duration::from_secs(10), &|url| drop(browser(url, forged)));
+    assert!(matches!(forged, Err(NoSignIn::Other(_))), "{forged:?}");
+    assert_eq!(sign_in(Duration::from_millis(100), &|_| ()), Err(NoSignIn::Waited));
+    let plain = world.address("acme", &format!("{}/keyed", site.base)).how;
+    let none = rv_mcp::sign_in("x", &plain, &world.vault(), Duration::from_secs(1), |_| ());
+    assert!(none.unwrap().is_err());
+}

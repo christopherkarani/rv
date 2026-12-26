@@ -1,0 +1,127 @@
+//! Agents may not turn rv off, change its settings or take it apart.
+//!
+//! Three rules, all of them `rv/…`:
+//!
+//! - `rv/weakens`: an `rv` command that makes rv weaker (`verbs`).
+//! - `rv/own-files`: a write, move or delete in rv's folder, of its program,
+//!   or of what starts it.
+//! - `rv/stays-on`: stopping rv's processes or taking the program out.
+//!
+//! The commands are also the Swift rv's, which lives beside this one until the
+//! switch. Its files are not protected (`beside`).
+//!
+//! What a command does to a file (`touch`), where a name points (`spots`) and
+//! what a command starts (`inner`) are worked out here once, and the rules for
+//! key files and for agents' settings use the same answers.
+
+pub(super) mod beside;
+mod disk;
+mod inner;
+mod programs;
+mod replaces;
+pub(super) mod spots;
+mod stops;
+mod tools;
+pub(super) mod touch;
+pub(super) mod verbs;
+pub(super) mod words;
+
+use std::path::Path;
+
+use rv_core::{Stop, ToolCall};
+use rv_shell::Run;
+
+use crate::{Around, rules::stop};
+use spots::{Fit, Name};
+use touch::{How, Look, Touch};
+
+/// The name of rv's program in its own folder, and that of the command.
+const PROGRAMS: [&str; 2] = ["rv", rv_core::paths::COMMAND_NAME];
+
+/// `rv` commands that weaken rv, and writes, moves, deletes and kills aimed
+/// at rv's folder, its binary, or the line that calls it in an agent's
+/// settings. `rv why`, `rv test`, `rv log`, `rv doctor` and `rv undo` run.
+#[must_use]
+pub(crate) fn on_run(run: &Run, seen: &[Look], around: &Around) -> Vec<Stop> {
+    let mut found = Vec::new();
+    for (at, Look { run: inner, touches }) in seen.iter().enumerate() {
+        if let Some(verb) = verbs::weakens(inner) {
+            // Typed as it stands, the person can type it too. Hidden in
+            // something else, the agent gets no line to pass on.
+            let plain = at == 0 && words::names_rv(run.program()) && run.under.is_empty();
+            let shown = [run.program(), &verb, "--help"].join(" ").replace("  ", " ");
+            let instead = plain.then_some(shown);
+            let harm = "agents can't change rv's settings";
+            found.push(Stop { instead, ..stop("rv/weakens", harm, &run.line()) });
+        }
+        if stops::stops_rv(inner) {
+            found.push(stop("rv/stays-on", "agents can't stop rv", &run.line()));
+        }
+        let aim = |touch: &Touch| touch.how.changes().then(|| aim(touch, around)).flatten();
+        let aims: Vec<Fit> = touches.iter().filter_map(aim).collect();
+        if aims.contains(&Fit::Inside) {
+            found.push(own_files(&run.line()));
+        } else if aims.contains(&Fit::Holds) {
+            let harm = "this would change rv's own files too";
+            found.push(stop("rv/own-files", harm, &run.line()));
+        }
+        if !found.is_empty() {
+            break;
+        }
+    }
+    found
+}
+
+/// A write by the agent's own file tool into rv's folder.
+#[must_use]
+pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Stop> {
+    let name = Name::of_place(&crate::places::of_file(path, call, around), around);
+    if fits(&name, around) != Some(Fit::Inside) {
+        return Vec::new();
+    }
+    vec![own_files(&path.display().to_string())]
+}
+
+fn own_files(part: &str) -> Stop {
+    stop("rv/own-files", "agents can't change rv's own files", part)
+}
+
+/// What a change is aimed at: rv's own files, a folder with them in it, or
+/// neither.
+fn aim(touch: &Touch, around: &Around) -> Option<Fit> {
+    let name = &touch.name;
+    // A program rv does not know gets rv's own program mostly to start it:
+    // `hyperfine '~/.rv2/bin/rv log'`, `lldb ~/.rv2/bin/rv`. One that breaks
+    // it is caught by the hook line, which stops everything then.
+    let unknown = touch.how == How::Unknown;
+    if unknown && (is_program(name, &PROGRAMS) || touch.text.contains(' ')) {
+        return None;
+    }
+    fits(name, around).filter(|fit| {
+        // A folder above rv's goes as a whole, and rv's with it.
+        // One that is only now made, as by `cp -R X.app ~/Applications`, holds
+        // nothing yet.
+        let is_made = touch.how == How::Writes && name.is_nowhere();
+        *fit == Fit::Inside || (touch.deep && !unknown && touch.how != How::Adds && !is_made)
+    })
+}
+
+fn fits(name: &Name, around: &Around) -> Option<Fit> {
+    let best = |a: Option<Fit>, b: Option<Fit>| if a == Some(Fit::Inside) { a } else { b.or(a) };
+    let fit = best(name.in_folder(&around.rv_root), name.in_home(rv_core::paths::ROOT_NAME));
+    if is_program(name, &[rv_core::paths::COMMAND_NAME]) { Some(Fit::Inside) } else { fit }
+}
+
+/// `~/.local/bin/rv2`, `~/.rv2/bin/rv`: one of `names`, in a folder called
+/// `bin`.
+fn is_program(name: &Name, names: &[&str]) -> bool {
+    name.readings().any(|parts| {
+        let mut last = parts.iter().rev();
+        let file = last.next();
+        let in_bin = last.next().is_some_and(|folder| folder == "bin");
+        in_bin
+            && file.is_some_and(|file| {
+                file != "*" && names.iter().any(|name| words::glob_matches(file, name))
+            })
+    })
+}

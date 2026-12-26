@@ -1,0 +1,307 @@
+//! `rv hook <agent>`: one call in, one answer out.
+//!
+//! No other process takes part. The order is fixed: read, judge, keep a copy
+//! when the command runs and takes something away, write the log, answer.
+//! Whatever fails after the judgement fails quietly; the answer stands. Once
+//! an hour, after the answer, old copies are thrown away.
+
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io::{ErrorKind, Read as _, Write as _};
+use std::iter;
+use std::os::unix::process::CommandExt as _;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, Instant, SystemTime};
+
+use jiff::Timestamp;
+use rv_core::{CallKind, Config, Host, Judgement, Paths, Stop, ToolCall, Verdict};
+use rv_guard::{Around, DEADLINE, judge_in_time, places};
+use rv_hooks::wiring::{commands_in_settings, is_proof};
+use rv_hooks::{Reply, Request, codec};
+use rv_log::{Entry, Event, Log, NotKept, new_id};
+use rv_undo::{Budget, Folders, Keeper, Loss, Losses, losses, losses_in_scripts};
+
+use crate::analytics;
+use crate::screens::boxed;
+
+/// More than any agent sends for a command the guard would read. The rest is
+/// left unread, the JSON does not parse, and the call is stopped.
+const MOST_INPUT: u64 = 16 * 1024 * 1024;
+
+/// What rv starts beside itself, and no agent is called.
+const SWEEP: &str = "sweep";
+pub(crate) const REPORT: &str = "report";
+/// How much of a command the log and the copy show.
+const MOST_SHOWN: usize = 8 * 1024;
+
+const BETWEEN_SWEEPS: Duration = Duration::from_secs(60 * 60);
+
+pub(crate) fn answer(host: Option<&OsStr>) -> ExitCode {
+    if host.is_some_and(|word| word == SWEEP) {
+        // Nobody is there to read a fault. `rv undo` works without a sweep.
+        let _ = Paths::installed().and_then(|paths| Keeper::at(paths.undo()).sweep());
+        return ExitCode::SUCCESS;
+    }
+    if host.is_some_and(|word| word == REPORT) {
+        let _ = Paths::installed().and_then(|paths| analytics::report(&paths));
+        return ExitCode::SUCCESS;
+    }
+    let Some(host) = host.and_then(OsStr::to_str).and_then(Host::from_word) else {
+        // A hook that names no agent rv knows was not written by rv.
+        return ExitCode::from(64);
+    };
+    let codec = codec(host);
+    let mut input = Vec::new();
+    let read = std::io::stdin().lock().take(MOST_INPUT).read_to_end(&mut input);
+    // A codec that panics has not read the request either.
+    let request = match read {
+        Ok(_) => {
+            catch_unwind(AssertUnwindSafe(|| codec.read(&input))).unwrap_or(Request::Unreadable)
+        }
+        Err(_) => Request::Unreadable,
+    };
+    let reply = match request {
+        Request::NotForUs => codec.run(),
+        Request::Unreadable => codec.stop(&unreadable(), None),
+        Request::Call(call) => match judged(&call) {
+            Some(stop) => codec.stop(&stop, None),
+            None => codec.run(),
+        },
+        Request::Settings(call) => match changed(call) {
+            Some((stop, file)) => codec.keep_out(&stop, &file),
+            None => codec.run(),
+        },
+    };
+    let code = send(&reply);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let paths = Paths::installed().ok()?;
+        sweep_now_and_then(&paths);
+        analytics::now_and_then(&paths)
+    }));
+    code
+}
+
+/// Throws old copies away, at most once an hour. A process of its own does
+/// it: the agent waits until this one ends.
+fn sweep_now_and_then(paths: &Paths) -> Option<()> {
+    // Without this folder there are no copies.
+    let marker = paths.undo().join(".swept");
+    let swept = marker.metadata().and_then(|m| m.modified()).ok();
+    // A time in the future is a clock that was wrong.
+    let age = swept.and_then(|at| SystemTime::now().duration_since(at).ok());
+    if age.is_some_and(|age| age < BETWEEN_SWEEPS) {
+        return None;
+    }
+    // First the marker: when it cannot be written, not every hook must sweep.
+    std::fs::write(&marker, "\n").ok()?;
+    beside(SWEEP, paths);
+    Some(())
+}
+
+/// Starts rv once more, for what nobody waits for.
+pub(crate) fn beside(word: &str, paths: &Paths) {
+    let mut rv = Command::new(paths.binary());
+    rv.args(["hook", word]).process_group(0).current_dir(paths.root());
+    let _ = rv.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+}
+
+/// Whether a running agent may take up its settings as they are now, however
+/// they got there: a copied file shows its text to no other rule. Gives the
+/// stop and the file.
+fn changed(mut call: ToolCall) -> Option<(Box<Stop>, PathBuf)> {
+    let CallKind::Write(files) = &call.kind else { return None };
+    let around = around(&call, Paths::installed().ok().as_ref());
+    let path = places::of_file(files.first()?, &call, &around);
+    let mut text = String::new();
+    match File::open(&path) {
+        // Nothing is left to take up.
+        Err(error) if error.kind() == ErrorKind::NotFound => return None,
+        Ok(file) if file.metadata().is_ok_and(|it| it.is_file() && it.len() <= MOST_INPUT) => {
+            if file.take(MOST_INPUT).read_to_string(&mut text).is_err() {
+                return Some((no_text(), path));
+            }
+        }
+        _ => return Some((no_text(), path)),
+    }
+    let commands = commands_in_settings(&text);
+    call.kind = CallKind::Settings { path: path.clone(), text, commands };
+    judged(&call).map(|stop| (stop, path))
+}
+
+fn no_text() -> Box<Stop> {
+    Box::new(Stop { reason: "can't be read by rv".to_owned(), instead: None, ..unreadable() })
+}
+
+/// The stop for a call, or `None` when it runs. What there is to log and to
+/// keep is in place by then.
+fn judged(call: &ToolCall) -> Option<Box<Stop>> {
+    if matches!(call.kind, CallKind::Other(_)) {
+        return None;
+    }
+    // Without its folder rv still guards: every pack that is always on, for a
+    // home folder taken from the binary's own place.
+    let paths = Paths::installed().ok();
+    let around = around(call, paths.as_ref());
+    let start = Instant::now();
+    let judgement = judge_in_time(call, &around, DEADLINE);
+    let micros = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+    if let Some(paths) = paths.as_ref().filter(|_| !is_proof(call)) {
+        // A fault in keeping a copy or writing the log must not lose the
+        // answer: without one, the agent runs the command.
+        let _ = catch_unwind(AssertUnwindSafe(|| record(call, &judgement, micros, paths)));
+    }
+    match (judgement.verdict, &call.kind, paths) {
+        (Verdict::Stop(stop), ..) => Some(stop),
+        (Verdict::Run, CallKind::Shell(command), Some(paths)) if call.host == Host::Claude => {
+            boxed::make_scratch(command, &paths);
+            None
+        }
+        (Verdict::Run, ..) => None,
+    }
+}
+
+/// What the guard needs to know about this computer.
+pub(crate) fn around(call: &ToolCall, paths: Option<&Paths>) -> Around {
+    let nowhere = PathBuf::from("/nonexistent");
+    Around {
+        config: paths.map(|p| Config::load_or_last(&p.config())).unwrap_or_default(),
+        home: paths.map_or_else(|| nowhere.clone(), |p| p.home().to_owned()),
+        rv_root: paths.map_or(nowhere, |p| p.root().to_owned()),
+        project: call.cwd.as_deref().and_then(project),
+    }
+}
+
+/// The nearest folder at or above `from` that holds `.git`.
+pub(crate) fn project(from: &Path) -> Option<PathBuf> {
+    from.ancestors().find(|folder| folder.join(".git").exists()).map(Path::to_owned)
+}
+
+fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) {
+    let now = Timestamp::now();
+    let id = new_id(now);
+    let (kind, what) = match &call.kind {
+        CallKind::Shell(text) => ("shell", shown(text)),
+        // A file's name can hold a key too.
+        CallKind::Read(path) => ("read", shown(&path.display().to_string())),
+        CallKind::Write(paths) | CallKind::WriteText { paths, .. } => {
+            let all: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+            let deletes = call.takes.replaced.is_empty() && *paths == call.takes.deleted;
+            (if deletes { "delete" } else { "write" }, shown(&all.join(" ")))
+        }
+        // What wrote it stands in the log already.
+        CallKind::Settings { path, .. } if judgement.stops() => {
+            ("write", shown(&path.display().to_string()))
+        }
+        CallKind::Settings { .. } | CallKind::Other(_) => return,
+    };
+    let ((kept, not_kept), stop) = match &judgement.verdict {
+        Verdict::Run => {
+            let named = if kind == "shell" { what.clone() } else { format!("{kind} {what}") };
+            (keep(call, &id, &named, paths), None)
+        }
+        Verdict::Stop(stop) => ((None, None), Some(stop.clone())),
+    };
+    let entry = Entry {
+        id,
+        at: now,
+        host: Some(call.host),
+        session: call.session.clone(),
+        cwd: call.cwd.clone(),
+        event: Event::Judged {
+            kind: kind.to_owned(),
+            what,
+            stopped: judgement.stops(),
+            stop,
+            unread: judgement.unread.clone(),
+            kept,
+            not_kept,
+            micros,
+        },
+    };
+    // A full disk must not stop work, and there is nobody here to tell.
+    // `rv doctor` checks that the log can be written.
+    let _ = Log::at(paths.log()).add(&entry);
+}
+
+/// The text without credentials, and without the end when it is long. The cut
+/// is between two words, so that no half of a key is left, which redaction
+/// would not know.
+fn shown(text: &str) -> String {
+    let Some(start) = text.get(..text.floor_char_boundary(MOST_SHOWN)).filter(|s| *s != text)
+    else {
+        return rv_core::redact::command(text);
+    };
+    let start = start.rsplit_once(char::is_whitespace).map_or("", |(start, _)| start);
+    let more = (text.len() - start.len()).div_ceil(1024);
+    format!("{} … and {more} KB more", rv_core::redact::command(start))
+}
+
+/// Keeps a copy of what the call takes away. Its id is the log line's.
+/// Without one, why there is none when it deletes something, so that nobody
+/// counts on `rv undo` for it.
+fn keep(
+    call: &ToolCall,
+    id: &str,
+    shown: &str,
+    paths: &Paths,
+) -> (Option<String>, Option<NotKept>) {
+    let mut keeper = Keeper::at(paths.undo()).with_home(paths.home());
+    if let Some(start) = &call.cwd {
+        keeper = keeper.started_in(start);
+    }
+    let losses = match (&call.kind, call.cwd.as_deref()) {
+        (CallKind::Shell(text), Some(start)) => {
+            let project = project(start);
+            let known = Folders { start, home: paths.home(), project: project.as_deref() };
+            let reading = rv_guard::read(text);
+            losses(&reading, &known).and(losses_in_scripts(&reading, &known, &rv_guard::read))
+        }
+        (CallKind::Write(_) | CallKind::WriteText { .. }, _) if !call.takes.is_empty() => {
+            let around = around(call, Some(paths));
+            let place = |path: &PathBuf| places::of_file(path, call, &around);
+            let gone = Loss::Exactly(call.takes.deleted.iter().map(place).collect());
+            let written = call.takes.replaced.iter().map(place);
+            let written = written.map(|at| Loss::Onto { at, from: Vec::new(), moves: false });
+            Losses::from(iter::once(gone).chain(written).collect::<Vec<_>>())
+        }
+        // Without a folder no relative name can be told.
+        _ => return (None, None),
+    };
+    match keeper.keep(id, call.host, shown, &losses, Budget::default()) {
+        // Without the project in it, the copy itself says what else had no name.
+        Ok(Some(copy)) => {
+            if copy.is_in_case() {
+                // Each is as large as a project where files can't be cloned.
+                beside(SWEEP, paths);
+            }
+            let is_unsure = losses.has_unnamed() && copy.is_in_case();
+            (Some(copy.id), is_unsure.then_some(NotKept::Elsewhere))
+        }
+        Ok(None) => (None, losses.has_unnamed().then_some(NotKept::Unnamed)),
+        Err(_) => (None, Some(NotKept::Failed)),
+    }
+}
+
+fn unreadable() -> Stop {
+    Stop {
+        rule: None,
+        reason: "rv couldn't read this request, so nothing ran".to_owned(),
+        instead: Some(format!("{} doctor", rv_core::paths::COMMAND_NAME)),
+        instead_note: Some("finds and fixes it".to_owned()),
+        yours_to_run: true,
+        excerpt: String::new(),
+    }
+}
+
+fn send(reply: &Reply) -> ExitCode {
+    // An agent that closed its end has stopped waiting for the answer.
+    if !reply.stdout.is_empty() {
+        let _ = writeln!(std::io::stdout(), "{}", reply.stdout);
+    }
+    if !reply.stderr.is_empty() {
+        let _ = writeln!(std::io::stderr(), "{}", reply.stderr);
+    }
+    ExitCode::from(reply.exit)
+}

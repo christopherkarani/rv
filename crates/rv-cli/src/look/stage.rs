@@ -1,0 +1,568 @@
+//! The rows of a start and of an end: one for each step, with a spinner while
+//! it runs and what it found when it is done. When all is well they fold into
+//! one line.
+//!
+//! Beside an agent everything goes to standard error, so that its output can
+//! be piped. Without a terminal there is nothing live, only the lines.
+
+use std::io::IsTerminal as _;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use console::{Term, truncate_str};
+
+use super::paint::{Surface, beside, columns, finish, surface};
+use super::{LABEL, Mark, blue, bold, grey, pad};
+
+const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+pub(super) const BETWEEN_FRAMES: Duration = Duration::from_millis(80);
+/// How long a step stays on the screen at least, so that it can be read.
+const LEAST: Duration = Duration::from_millis(450);
+/// How long the finished rows stay before they fold.
+const BEFORE_FOLD: Duration = Duration::from_millis(500);
+/// Nobody waited for less.
+const WORTH_A_TIME: Duration = Duration::from_millis(200);
+/// A step that runs for so long shows for how long.
+const WAITS: Duration = Duration::from_secs(2);
+/// In a narrower window a download's bar is short.
+const WIDE: usize = 70;
+const SLOW: Duration = Duration::from_secs(8);
+const BETWEEN_TIPS: Duration = Duration::from_millis(2200);
+/// No tips for a wait that is over at once.
+const BEFORE_TIPS: Duration = Duration::from_millis(1500);
+
+pub(crate) struct Stage {
+    state: Arc<Mutex<State>>,
+    painter: Option<std::thread::JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct State {
+    /// On standard error.
+    is_beside: bool,
+    is_live: bool,
+    surface: Option<Surface>,
+    /// Running steps, the oldest first.
+    rows: Vec<Row>,
+    /// How many of its lines are on the screen, below everything else.
+    painted: usize,
+    /// Lines above them that [`Stage::fold`] takes away.
+    foldable: usize,
+    tips: Vec<String>,
+    /// Steps do not show themselves: one row stands for all.
+    is_brief: bool,
+    /// How long the longest label is, when one is longer than usual.
+    label: usize,
+    made: usize,
+    is_over: bool,
+}
+
+struct Row {
+    id: usize,
+    label: &'static str,
+    doing: String,
+    /// A download shows its label and how far it is.
+    bar: String,
+    beside: String,
+    under: String,
+    /// Lines below it, for as long as it runs.
+    more: Vec<String>,
+    /// What to say when it takes long.
+    slow: &'static str,
+    since: Instant,
+}
+
+/// One running step. Dropped without a word, its row goes away.
+pub(crate) struct Step {
+    state: Arc<Mutex<State>>,
+    id: Option<usize>,
+    label: &'static str,
+    since: Instant,
+}
+
+impl Stage {
+    /// The steps of a screen.
+    pub(crate) fn new() -> Self {
+        let out = std::io::stdout();
+        Self::with(false, out.is_terminal(), surface(&out))
+    }
+
+    /// The steps around an agent, which has the output.
+    pub(crate) fn beside() -> Self {
+        let out = std::io::stderr();
+        Self::with(true, out.is_terminal(), surface(&out))
+    }
+
+    fn with(is_beside: bool, is_terminal: bool, surface: Surface) -> Self {
+        let is_live = is_terminal && std::env::var_os("TERM").is_none_or(|term| term != "dumb");
+        let surface = Some(surface);
+        let state = State { is_beside, is_live, surface, ..Default::default() };
+        let state = Arc::new(Mutex::new(state));
+        let painter = is_live.then(|| {
+            let state = Arc::clone(&state);
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(BETWEEN_FRAMES);
+                    let mut state = lock(&state);
+                    if state.is_over {
+                        return;
+                    }
+                    state.paint(&[]);
+                }
+            })
+        });
+        Self { state, painter }
+    }
+
+    /// Makes room for these labels, so that all texts start in one column.
+    pub(crate) fn room_for<'a>(&self, labels: impl IntoIterator<Item = &'a str>) {
+        let longest = labels.into_iter().map(console::measure_text_width).max();
+        lock(&self.state).label = longest.map_or(0, |longest| longest + 1);
+    }
+
+    /// The window's title, while there is something to tell there.
+    pub(crate) fn title(&self, text: &str) {
+        let state = lock(&self.state);
+        if state.is_live {
+            let text = super::plain(text);
+            state.write(&format!("\x1b]0;{text}\x07"));
+        }
+    }
+
+    pub(crate) fn is_live(&self) -> bool {
+        lock(&self.state).is_live
+    }
+
+    /// From here on only what [`Stage::always`] starts is shown.
+    pub(crate) fn be_brief(&self) {
+        lock(&self.state).is_brief = true;
+    }
+
+    /// Starts a step: `⠋ Copying shop`, and then `✓ Folder    shop · 9 files`.
+    pub(crate) fn step(&self, label: &'static str, doing: &str) -> Step {
+        let is_shown = !lock(&self.state).is_brief;
+        self.start(label, doing, is_shown)
+    }
+
+    /// Starts a step that a brief start shows too.
+    pub(crate) fn act(&self, label: &'static str, doing: &str) -> Step {
+        self.start(label, doing, true)
+    }
+
+    /// In a brief start, the one row that stands for all steps.
+    pub(crate) fn whole(&self, label: &'static str, doing: &str) -> Option<Step> {
+        let is_brief = lock(&self.state).is_brief;
+        is_brief.then(|| self.start(label, doing, true))
+    }
+
+    fn start(&self, label: &'static str, doing: &str, is_shown: bool) -> Step {
+        let mut state = lock(&self.state);
+        let since = Instant::now();
+        state.made += 1;
+        let id = is_shown.then_some(state.made);
+        if let Some(id) = id {
+            let row = Row {
+                id,
+                label,
+                doing: doing.to_owned(),
+                bar: String::new(),
+                beside: String::new(),
+                under: String::new(),
+                more: Vec::new(),
+                slow: "",
+                since,
+            };
+            state.rows.push(row);
+            state.paint(&[]);
+        }
+        Step { state: Arc::clone(&self.state), id, label, since }
+    }
+
+    /// True things to read during a long wait.
+    pub(crate) fn tips(&self, tips: Vec<String>) {
+        lock(&self.state).tips = tips;
+    }
+
+    /// Lines that stay.
+    pub(crate) fn print(&self, lines: &[String]) {
+        lock(&self.state).print(lines);
+    }
+
+    /// Puts these lines in the place of the finished rows, when there is a
+    /// terminal to do that in. A pipe has the rows and gets the lines too.
+    pub(crate) fn fold(&self, lines: &[String]) {
+        let can_fold = {
+            let state = lock(&self.state);
+            state.is_live && state.foldable > 0
+        };
+        if can_fold {
+            std::thread::sleep(BEFORE_FOLD);
+        }
+        let mut state = lock(&self.state);
+        let height = state.term().size_checked().map_or(0, |(height, _)| usize::from(height));
+        if can_fold && state.foldable + state.painted < height {
+            state.painted += state.foldable;
+        }
+        state.foldable = 0;
+        state.print(lines);
+    }
+
+    /// The finished rows stay as they are.
+    pub(crate) fn keep_rows(&self) {
+        lock(&self.state).foldable = 0;
+    }
+
+    /// Runs something that asks on the terminal by itself. No row moves
+    /// meanwhile. `lines` is how many it leaves on the screen.
+    pub(crate) fn hold<T>(&self, lines: usize, ask: impl FnOnce() -> T) -> T {
+        let mut state = lock(&self.state);
+        let rows = std::mem::take(&mut state.rows);
+        state.paint(&[]);
+        let answer = ask();
+        state.rows = rows;
+        state.foldable += lines;
+        answer
+    }
+
+    /// Nothing moves any more: somebody else has the terminal.
+    pub(crate) fn rest(&mut self) {
+        {
+            let mut state = lock(&self.state);
+            state.rows.clear();
+            state.paint(&[]);
+            state.is_over = true;
+        }
+        if let Some(painter) = self.painter.take() {
+            let _ = painter.join();
+        }
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        self.rest();
+    }
+}
+
+impl Step {
+    fn change(&self, change: impl FnOnce(&mut Row)) {
+        let mut state = lock(&self.state);
+        if let Some(row) = state.rows.iter_mut().find(|row| Some(row.id) == self.id) {
+            change(row);
+        }
+    }
+
+    pub(crate) fn doing(&self, text: &str) {
+        self.change(|row| text.clone_into(&mut row.doing));
+    }
+
+    /// A second line for when the step waits on something outside rv.
+    pub(crate) fn when_slow(&self, text: &'static str) {
+        self.change(|row| row.slow = text);
+    }
+
+    /// What a person does meanwhile, below the row.
+    pub(crate) fn more(&self, lines: &[&str]) {
+        self.change(|row| row.more = lines.iter().map(|line| (*line).to_owned()).collect());
+    }
+
+    /// `━━━━━━━━──── 412 of 1,013 MB          1.2 MB/s`
+    pub(crate) fn bar(&self, arrived: &Arrived) {
+        let width = if columns(&lock(&self.state).term()) < WIDE { 12 } else { 24 };
+        self.change(|row| {
+            row.bar = format!("{}  {}", bar(arrived.share(), width), grey(&arrived.of()));
+            row.beside = arrived.speed();
+            row.under = arrived.left();
+        });
+    }
+
+    /// The step is done: `✓ Folder    shop · 412 files                1.2s`
+    pub(crate) fn done(self, found: &str) {
+        self.became(Mark::Done, found);
+    }
+
+    /// The step ended in some other way.
+    pub(crate) fn became(self, mark: Mark, found: &str) {
+        let Some(id) = self.id else { return };
+        let took = self.since.elapsed();
+        self.rest();
+        let mut state = lock(&self.state);
+        state.rows.retain(|row| row.id != id);
+        let time = if took < WORTH_A_TIME { String::new() } else { short(took) };
+        let label =
+            if state.label > LABEL { pad(self.label, state.label) } else { self.label.to_owned() };
+        state.print(&[line(mark, &label, found, &time)]);
+        state.foldable += 1;
+    }
+
+    /// The step is done and has nothing to tell by itself. It goes away once
+    /// it could be read.
+    pub(crate) fn shown(self) {
+        self.rest();
+    }
+
+    /// Waits until the row was there for long enough.
+    fn rest(&self) {
+        if self.id.is_some()
+            && let Some(rest) = LEAST.checked_sub(self.since.elapsed())
+            && lock(&self.state).is_live
+        {
+            std::thread::sleep(rest);
+        }
+    }
+}
+
+impl Drop for Step {
+    fn drop(&mut self) {
+        let mut state = lock(&self.state);
+        state.rows.retain(|row| Some(row.id) != self.id);
+        state.paint(&[]);
+    }
+}
+
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl State {
+    fn term(&self) -> Term {
+        if self.is_beside { Term::stderr() } else { Term::stdout() }
+    }
+
+    fn write(&self, text: &str) {
+        let write = |mut out: Box<dyn std::io::Write>| {
+            let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+        };
+        if self.is_beside {
+            write(Box::new(std::io::stderr().lock()));
+        } else {
+            write(Box::new(std::io::stdout().lock()));
+        }
+    }
+
+    fn print(&mut self, lines: &[String]) {
+        self.paint(lines);
+    }
+
+    /// Writes the lines in the place of the live rows, and those below again.
+    fn paint(&mut self, lines: &[String]) {
+        let columns = columns(&self.term());
+        let on = self.surface.unwrap_or(Surface::Pipe);
+        let mut text = String::new();
+        if self.painted > 0 {
+            text = format!("\x1b[{}A\r\x1b[J", self.painted);
+        }
+        // The terminal may be in the agent's hands already, where a line
+        // break alone does not go back to the left.
+        let end = if self.is_live { "\r\n" } else { "\n" };
+        let live = self.live();
+        for line in lines.iter().chain(&live) {
+            let line = finish(line, on, columns);
+            text.push_str(&if self.is_live {
+                truncate_str(&line, columns, "…")
+            } else {
+                (&line).into()
+            });
+            text.push_str(end);
+        }
+        self.painted = live.len();
+        if !text.is_empty() {
+            self.write(&text);
+        }
+    }
+
+    fn live(&self) -> Vec<String> {
+        if !self.is_live {
+            return Vec::new();
+        }
+        let mut lines = Vec::new();
+        for (at, row) in self.rows.iter().enumerate() {
+            let since = row.since.elapsed();
+            let turn = blue(
+                &frame(since + BETWEEN_FRAMES * 3 * u32::try_from(at).unwrap_or(0)).to_string(),
+            );
+            lines.push(if row.bar.is_empty() {
+                let time = if since < WAITS { String::new() } else { short(since) };
+                beside(&format!("{turn} {}", grey(&row.doing)), &grey(&time))
+            } else {
+                let left = format!("{turn} {}{}", bold(&labelled(row.label)), row.bar);
+                beside(&left, &grey(&row.beside))
+            });
+            let is_slow = !row.slow.is_empty() && row.since.elapsed() > SLOW;
+            let under = if is_slow { row.slow } else { &row.under };
+            if !under.is_empty() {
+                lines.push(format!("{:12}{}", "", grey(under)));
+            }
+            lines.extend(row.more.iter().map(|line| format!("  {}", grey(line))));
+        }
+        let waited = self.rows.first().map_or(Duration::ZERO, |row| row.since.elapsed());
+        if let Some(since) = waited.checked_sub(BEFORE_TIPS).filter(|_| !self.tips.is_empty()) {
+            let at = since.as_millis() / BETWEEN_TIPS.as_millis();
+            let at = usize::try_from(at).unwrap_or(0) % self.tips.len();
+            let ahead = if columns(&self.term()) < WIDE { "" } else { "while you wait · " };
+            let tip = self.tips.get(at).map_or("", String::as_str);
+            lines.extend([String::new(), format!("  {}", grey(&format!("{ahead}{tip}")))]);
+        }
+        lines
+    }
+}
+
+/// A label up to where the text starts. A longer one pushes the text away.
+fn labelled(label: &str) -> String {
+    let width = console::measure_text_width(label);
+    if width < LABEL {
+        pad(label, LABEL)
+    } else if label.ends_with(' ') {
+        label.to_owned()
+    } else {
+        format!("{label} ")
+    }
+}
+
+/// `✓ Folder    shop · 412 files                                   1.2s`
+pub(crate) fn line(mark: Mark, label: &str, text: &str, right: &str) -> String {
+    beside(&format!("{mark} {}{}", bold(&labelled(label)), grey(text)), &grey(right))
+}
+
+/// The same for a sentence that must be read to its end. It goes on below
+/// itself when it is long.
+pub(crate) fn lines(mark: Mark, label: &str, text: &str) -> Vec<String> {
+    let under = " ".repeat(2 + console::measure_text_width(&labelled(label)));
+    let parts = super::wrapped_beside(text, under.len());
+    let lines = parts.iter().enumerate().map(|(at, part)| match at {
+        0 => line(mark, label, part, ""),
+        _ => format!("{under}{}", grey(part)),
+    });
+    lines.collect()
+}
+
+/// The spinner after so much time.
+pub(super) fn frame(since: Duration) -> char {
+    let at = since.as_millis() / BETWEEN_FRAMES.as_millis();
+    let at = usize::try_from(at).unwrap_or(0) % FRAMES.len();
+    FRAMES.get(at).copied().unwrap_or(' ')
+}
+
+fn bar(share: f64, width: usize) -> String {
+    // As many as fit is the point.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+    let full = (share.clamp(0.0, 1.0) * width as f64).round() as usize;
+    let (full, rest) = ("━".repeat(full), "─".repeat(width - full));
+    format!("{}{}", blue(&full), grey(&rest))
+}
+
+/// How much of a download is here.
+#[derive(Debug, Clone)]
+pub(crate) struct Arrived {
+    since: Instant,
+    /// What an earlier start got already.
+    before: Option<u64>,
+    now: u64,
+    all: u64,
+}
+
+impl Arrived {
+    pub(crate) fn new() -> Self {
+        Self { since: Instant::now(), before: None, now: 0, all: 0 }
+    }
+
+    pub(crate) fn now(&mut self, now: u64, all: u64) {
+        self.before.get_or_insert(now);
+        (self.now, self.all) = (now, all);
+    }
+
+    pub(crate) fn percent(&self) -> u64 {
+        (self.now * 100).checked_div(self.all).map_or(0, |percent| percent.min(100))
+    }
+
+    /// `412 of 1,013 MB`
+    pub(crate) fn of(&self) -> String {
+        format!("{} of {} MB", megabytes(self.now), megabytes(self.all))
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn share(&self) -> f64 {
+        if self.all == 0 { 0.0 } else { self.now as f64 / self.all as f64 }
+    }
+
+    /// Bytes a second, once that can be told.
+    #[allow(clippy::cast_precision_loss)]
+    fn rate(&self) -> Option<f64> {
+        let took = self.since.elapsed().as_secs_f64();
+        let new = self.now.saturating_sub(self.before.unwrap_or(0));
+        (took > 1.0 && new > 0).then_some(new as f64 / took)
+    }
+
+    fn speed(&self) -> String {
+        self.rate().map_or(String::new(), |rate| format!("{:.1} MB/s", rate / 1e6))
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn left(&self) -> String {
+        let Some(rate) = self.rate() else { return String::new() };
+        let minutes = self.all.saturating_sub(self.now) as f64 / rate / 60.0;
+        match minutes {
+            ..1.0 => "less than a minute left".to_owned(),
+            _ => format!("about {minutes:.0} min left"),
+        }
+    }
+}
+
+pub(crate) fn megabytes(bytes: u64) -> String {
+    let number = usize::try_from(bytes / 1_000_000).unwrap_or(usize::MAX);
+    super::count(number, "", "")
+}
+
+/// `0.3s`, `14m 31s`
+pub(crate) fn short(took: Duration) -> String {
+    match took.as_secs() {
+        ..60 => format!("{:.1}s", took.as_secs_f64()),
+        all @ 60..3600 => format!("{}m {:02}s", all / 60, all % 60),
+        all => format!("{}h {:02}m", all / 3600, all / 60 % 60),
+    }
+}
+
+/// `18 min`
+pub(crate) fn long(took: Duration) -> String {
+    match took.as_secs() {
+        all @ ..60 => format!("{} s", all.max(1)),
+        all @ 60..3600 => format!("{} min", all / 60),
+        all => format!("{} h {} min", all / 3600, all / 60 % 60),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_and_sizes() {
+        assert_eq!(short(Duration::from_millis(320)), "0.3s");
+        assert_eq!(short(Duration::from_secs(871)), "14m 31s");
+        assert_eq!(short(Duration::from_secs(3720)), "1h 02m");
+        assert_eq!(long(Duration::from_secs(59)), "59 s");
+        assert_eq!(long(Duration::from_secs(1100)), "18 min");
+        assert_eq!(long(Duration::from_secs(8000)), "2 h 13 min");
+        assert_eq!(megabytes(1_013_400_000), "1,013");
+    }
+
+    #[test]
+    fn a_download_that_goes_on_counts_only_what_is_new() {
+        let mut arrived = Arrived::new();
+        arrived.since = Instant::now().checked_sub(Duration::from_secs(10)).unwrap();
+        arrived.now(400_000_000, 1_000_000_000);
+        assert_eq!((arrived.speed(), arrived.left()), (String::new(), String::new()));
+        arrived.now(412_000_000, 1_000_000_000);
+        assert_eq!(arrived.of(), "412 of 1,000 MB");
+        assert_eq!(arrived.speed(), "1.2 MB/s");
+        assert_eq!(arrived.left(), "about 8 min left");
+        assert_eq!(console::strip_ansi_codes(&bar(0.5, 4)), "━━──");
+    }
+
+    #[test]
+    fn a_pipe_gets_plain_lines() {
+        let row = line(Mark::Done, "Folder", "shop · 412 files", "1.2s");
+        assert_eq!(finish(&row, Surface::Pipe, 80), "✓ Folder    shop · 412 files  1.2s");
+    }
+}

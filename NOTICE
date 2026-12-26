@@ -1,0 +1,16 @@
+rv
+Copyright 2025-2026 Christopher Karani and the rv contributors
+
+This repository holds work of others:
+
+- crates/rv-known/src/rules.tsv: rules of MongoDB's Kingfisher, some of them
+  from Google's OSV-SCALIBR and from Betterleaks. Their notices and the MIT
+  License of Betterleaks are in crates/rv-known/NOTICE.
+- crates/rv-testkit/fixtures/aws-sigv4: test vectors of aws-c-auth, copyright
+  Amazon.com, Inc. or its affiliates. They are only in the tests.
+
+Both are under the Apache License, Version 2.0, whose text is in
+third-party/Apache-2.0.txt.
+
+The Rust libraries that rv is built with are listed with their versions in
+Cargo.lock. Each has a licence of its own.

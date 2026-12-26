@@ -1,0 +1,301 @@
+//! Colours, and what becomes of a line on a terminal, on one without colours
+//! and in a pipe.
+//!
+//! A screen writes each line once, with colours and with the three signs
+//! below. [`finish`] turns it into what the reader can use.
+
+use std::sync::OnceLock;
+
+use anstyle::{Ansi256Color, AnsiColor, Color, RgbColor, Style};
+use console::{Term, measure_text_width, strip_ansi_codes, truncate_str};
+
+use super::tty;
+
+/// Where a filled verdict starts and ends. On a terminal without colours it
+/// gets brackets, and in a pipe nothing.
+const PILL: (char, char) = ('\u{e000}', '\u{e001}');
+/// What follows stands at the right edge.
+const RIGHT: char = '\u{e002}';
+/// A spinner's place in a row of a list.
+pub(crate) const SPINNER: char = '\u{e003}';
+
+/// The signs of this file. A file name must not hold one.
+pub(super) const fn is_sign(c: char) -> bool {
+    matches!(c, '\u{e000}'..='\u{e003}')
+}
+
+/// A screen is this wide, or as wide as a narrower window.
+const WIDTH: usize = 80;
+
+/// A colour, by what it says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    /// It works.
+    Green,
+    /// It was stopped, or it failed.
+    Red,
+    /// It needs the person.
+    Amber,
+    /// It can be typed, or it can come back.
+    Blue,
+    /// Beside the point.
+    Grey,
+    /// The text's own colour, heavier.
+    Bold,
+}
+
+/// How many colours the terminal has, and whether it is light.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Palette {
+    depth: Depth,
+    is_light: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Depth {
+    True,
+    Two56,
+    Sixteen,
+}
+
+impl Palette {
+    fn now() -> Self {
+        static NOW: OnceLock<Palette> = OnceLock::new();
+        *NOW.get_or_init(|| {
+            let says = |name: &str, what: &[&str]| {
+                std::env::var(name).is_ok_and(|value| what.iter().any(|w| value.contains(w)))
+            };
+            let depth = if says("COLORTERM", &["truecolor", "24bit"]) {
+                Depth::True
+            } else if says("TERM", &["256color"]) {
+                Depth::Two56
+            } else {
+                Depth::Sixteen
+            };
+            // Sixteen colours are the person's own, and fit their background.
+            let is_seen = surface(&std::io::stdout()) == Surface::Colour
+                || surface(&std::io::stderr()) == Surface::Colour;
+            let is_light = depth != Depth::Sixteen && is_seen && tty::is_light();
+            Self { depth, is_light }
+        })
+    }
+
+    const fn colour(self, tone: Tone) -> Option<Color> {
+        // Dark and light, and the nearest of 256 and of sixteen.
+        let (dark, light, near, basic) = match tone {
+            Tone::Green => ((69, 212, 131), (16, 125, 56), (78, 28), AnsiColor::Green),
+            Tone::Red => ((255, 99, 105), (203, 42, 47), (203, 160), AnsiColor::Red),
+            Tone::Amber => ((255, 178, 36), (163, 82, 0), (214, 130), AnsiColor::Yellow),
+            Tone::Blue => ((82, 168, 255), (0, 98, 209), (75, 26), AnsiColor::Blue),
+            Tone::Grey => ((140, 140, 140), (107, 107, 107), (245, 242), AnsiColor::BrightBlack),
+            Tone::Bold => return None,
+        };
+        Some(match self.depth {
+            Depth::True => {
+                let (r, g, b) = if self.is_light { light } else { dark };
+                Color::Rgb(RgbColor(r, g, b))
+            }
+            Depth::Two56 => {
+                Color::Ansi256(Ansi256Color(if self.is_light { near.1 } else { near.0 }))
+            }
+            Depth::Sixteen => Color::Ansi(basic),
+        })
+    }
+
+    /// Below the row that is picked.
+    const fn picked(self) -> Style {
+        let back = match (self.depth, self.is_light) {
+            (Depth::True, false) => Color::Rgb(RgbColor(35, 35, 38)),
+            (Depth::True, true) => Color::Rgb(RgbColor(238, 238, 238)),
+            (Depth::Two56, false) => Color::Ansi256(Ansi256Color(235)),
+            (Depth::Two56, true) => Color::Ansi256(Ansi256Color(255)),
+            (Depth::Sixteen, _) => return Style::new().invert(),
+        };
+        Style::new().bg_color(Some(back))
+    }
+
+    /// On a filled verdict.
+    const fn on_pill(self) -> Color {
+        match (self.depth, self.is_light) {
+            (Depth::True, false) => Color::Rgb(RgbColor(11, 11, 12)),
+            (Depth::True, true) => Color::Rgb(RgbColor(255, 255, 255)),
+            (Depth::Two56, true) => Color::Ansi256(Ansi256Color(231)),
+            (Depth::Two56, false) => Color::Ansi256(Ansi256Color(232)),
+            (Depth::Sixteen, _) => Color::Ansi(AnsiColor::Black),
+        }
+    }
+}
+
+/// Text in a colour. Colours do not nest: put the pieces side by side.
+pub(crate) fn paint(tone: Tone, text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let style = match Palette::now().colour(tone) {
+        Some(colour) => Style::new().fg_color(Some(colour)),
+        None => Style::new().bold(),
+    };
+    format!("{style}{text}{style:#}")
+}
+
+pub(crate) fn grey(text: &str) -> String {
+    paint(Tone::Grey, text)
+}
+
+pub(crate) fn blue(text: &str) -> String {
+    paint(Tone::Blue, text)
+}
+
+pub(crate) fn green(text: &str) -> String {
+    paint(Tone::Green, text)
+}
+
+pub(crate) fn red(text: &str) -> String {
+    paint(Tone::Red, text)
+}
+
+pub(crate) fn bold(text: &str) -> String {
+    paint(Tone::Bold, text)
+}
+
+/// The one filled word of a screen: ` STOPPED `.
+pub(super) fn pill(tone: Tone, word: &str) -> String {
+    let palette = Palette::now();
+    let style =
+        Style::new().bold().bg_color(palette.colour(tone)).fg_color(Some(palette.on_pill()));
+    format!("{style}{}{word}{}{style:#}", PILL.0, PILL.1)
+}
+
+/// Puts a short text at the right edge. The left one gives way when both do
+/// not fit. In a pipe they stand next to each other, whole.
+pub(crate) fn beside(left: &str, right: &str) -> String {
+    format!("{left}{RIGHT}{right}")
+}
+
+/// What reads a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Surface {
+    Colour,
+    /// A terminal of a person who wants no colours, or that has none.
+    Plain,
+    /// A program, a file or an agent.
+    Pipe,
+}
+
+pub(super) fn surface<S: anstream::stream::RawStream>(stream: &S) -> Surface {
+    if !stream.is_terminal() {
+        // `CLICOLOR_FORCE` is for people who page a screen.
+        return match std::env::var("CLICOLOR_FORCE") {
+            Ok(force) if force != "0" => Surface::Colour,
+            _ => Surface::Pipe,
+        };
+    }
+    match anstream::AutoStream::choice(stream) {
+        anstream::ColorChoice::Never => Surface::Plain,
+        _ => Surface::Colour,
+    }
+}
+
+/// How many columns a screen has in this window.
+pub(super) fn columns(term: &Term) -> usize {
+    term.size_checked().map_or(WIDTH, |(_, width)| usize::from(width)).clamp(24, WIDTH)
+}
+
+/// The line as its reader gets it.
+pub(super) fn finish(line: &str, on: Surface, columns: usize) -> String {
+    // A pill's ends are as wide as what they become.
+    let line = match on {
+        Surface::Plain => line.replace(PILL.0, "[ ").replace(PILL.1, " ]"),
+        _ => line.to_owned(),
+    };
+    let line = match line.split_once(RIGHT) {
+        Some((left, right)) => match on {
+            Surface::Pipe if right.is_empty() => left.to_owned(),
+            Surface::Pipe => format!("{}  {right}", left.trim_end()),
+            _ => at_right(left, right, columns),
+        },
+        None => line,
+    };
+    match on {
+        Surface::Colour => line.replace([PILL.0, PILL.1], " "),
+        Surface::Plain => strip_ansi_codes(&line).into_owned(),
+        Surface::Pipe => {
+            let line = strip_ansi_codes(&line).replace([PILL.0, PILL.1, SPINNER], "");
+            let line = line.strip_prefix("◆ ").unwrap_or(&line);
+            // A bar holds no word.
+            let text = line.trim_start_matches(' ');
+            let line = match text.strip_prefix('▌') {
+                Some(rest) => {
+                    format!("{}  {}", &line[..line.len() - text.len()], rest.trim_start())
+                }
+                None => line.to_owned(),
+            };
+            line.trim_end().to_owned()
+        }
+    }
+}
+
+fn at_right(left: &str, right: &str, columns: usize) -> String {
+    let taken = measure_text_width(right);
+    if taken == 0 {
+        return truncate_str(left, columns, "…").into_owned();
+    }
+    let room = columns.saturating_sub(taken + 2);
+    // In a very narrow window what stands at the right is what goes.
+    if room < 12 {
+        return truncate_str(left, columns, "…").into_owned();
+    }
+    let left = truncate_str(left, room, "…");
+    let gap = columns.saturating_sub(measure_text_width(&left) + taken).max(2);
+    format!("{left}{:gap$}{right}", "")
+}
+
+/// The row under the cursor: a ground of its own, or a `>` without colours.
+pub(super) fn picked(line: &str, on: Surface, columns: usize) -> String {
+    if on != Surface::Colour {
+        return format!(">{}", line.strip_prefix(' ').unwrap_or(line));
+    }
+    let style = Palette::now().picked();
+    let line = truncate_str(line, columns, "…");
+    let rest = columns.saturating_sub(measure_text_width(&line));
+    // Every colour in the row ends with a reset, which ends the ground too.
+    let line = line.replace("\u{1b}[0m", &format!("\u{1b}[0m{style}"));
+    format!("{style}{line}{:rest$}{style:#}", "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_reader_gets_what_it_can_use() {
+        let head = format!("{} {}", paint(Tone::Red, "◆"), bold("rv why"));
+        let line = beside(&format!("{head}  {}", pill(Tone::Red, "STOPPED")), &grey("4m ago"));
+        assert_eq!(finish(&line, Surface::Pipe, 80), "rv why  STOPPED  4m ago");
+        let plain = finish(&line, Surface::Plain, 40);
+        assert_eq!(plain, "◆ rv why  [ STOPPED ]             4m ago");
+        let colour = finish(&line, Surface::Colour, 40);
+        assert_eq!(strip_ansi_codes(&colour), "◆ rv why   STOPPED                4m ago");
+        assert!(colour.contains("\u{1b}["), "{colour:?}");
+        let bar = format!("  {} git push", paint(Tone::Red, "▌"));
+        assert_eq!(finish(&bar, Surface::Pipe, 80), "    git push");
+        assert_eq!(finish(&bar, Surface::Plain, 80), "  ▌ git push");
+    }
+
+    #[test]
+    fn the_left_side_gives_way() {
+        let line = beside("a very long command that goes on and on", "kept");
+        assert_eq!(finish(&line, Surface::Plain, 30), "a very long command tha…  kept");
+        assert_eq!(finish(&line, Surface::Plain, 16), "a very long com…");
+        assert!(finish(&line, Surface::Pipe, 30).ends_with("on and on  kept"));
+    }
+
+    #[test]
+    fn the_picked_row_is_told_without_colour_too() {
+        assert_eq!(picked("  one", Surface::Plain, 20), "> one");
+        let row = picked(&format!("  {}", grey("one")), Surface::Colour, 20);
+        assert_eq!(measure_text_width(&row), 20);
+        // The ground goes on after the grey ends.
+        assert_eq!(row.matches("48;").count() + row.matches("\u{1b}[7m").count(), 2, "{row:?}");
+    }
+}

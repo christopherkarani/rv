@@ -1,0 +1,131 @@
+//! Files that hold keys: `.env`, `~/.ssh/id_ed25519`, `~/.aws/credentials`.
+//!
+//! The rows are `SecretPathCatalog.dayOne`'s, and the rule id is
+//! `secrets/<row id>`. Naming a key file is fine (`ls`, `test -f`,
+//! `git rm --cached`), and so is a program that uses a key without showing it
+//! (`ssh -i`, `docker --env-file`). Reading, sending, replacing and deleting
+//! one stops. Making a new `.env` or adding a line to one runs: it shows
+//! nothing and loses nothing.
+
+mod names;
+mod own;
+
+use std::path::Path;
+
+use rv_core::paths::COMMAND_NAME;
+use rv_core::{Stop, ToolCall};
+use rv_shell::Run;
+
+use crate::rules::rv_itself::spots::Name;
+use crate::rules::rv_itself::touch::{How, Look};
+use crate::rules::rv_itself::words;
+use crate::{Around, places, rules};
+use names::Kind;
+
+/// A command that reads, copies, sends or overwrites a key file.
+#[must_use]
+pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Stop> {
+    let mut found = Vec::new();
+    for Look { run, touches } in seen {
+        if asks_the_keyring(run) {
+            found.push(stop(
+                "secrets/secret-service",
+                "reads a key from your keyring",
+                &run.line(),
+            ));
+        }
+        for touch in touches {
+            let there =
+                || places::of_word(&touch.text, run, call, around).is_some_and(|p| p.exists());
+            found.extend(judge(
+                &touch.name,
+                touch.how,
+                touch.deep,
+                there,
+                &touch.text,
+                &run.line(),
+            ));
+        }
+        if !found.is_empty() {
+            break;
+        }
+    }
+    found.truncate(1);
+    found
+}
+
+/// A read by the agent's own file tool.
+#[must_use]
+pub fn on_read(path: &Path, call: &ToolCall, around: &Around) -> Vec<Stop> {
+    file(path, How::Reads, call, around)
+}
+
+/// A write by the agent's own file tool.
+#[must_use]
+pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Stop> {
+    file(path, How::Writes, call, around)
+}
+
+fn file(path: &Path, how: How, call: &ToolCall, around: &Around) -> Vec<Stop> {
+    let place = places::of_file(path, call, around);
+    let name = Name::of_place(&place, around);
+    let shown = path.display().to_string();
+    judge(&name, how, false, || place.exists(), &shown, &shown).into_iter().collect()
+}
+
+fn judge(
+    name: &Name,
+    how: How,
+    deep: bool,
+    there: impl Fn() -> bool,
+    shown: &str,
+    part: &str,
+) -> Option<Stop> {
+    if how == How::Looks {
+        return None;
+    }
+    // Changes in rv's folders are `rv/own-files`.
+    if how.opens() && own::is_closed(name, deep) {
+        return Some(stop(
+            "secrets/home-rv-config",
+            "opens a file where rv keeps keys or logins",
+            part,
+        ));
+    }
+    let row = names::find(name)?;
+    let file = words::base(shown);
+    let harm = match (how, row.kind) {
+        (How::Reads | How::Unknown, _) => format!("opens {file}, which holds keys"),
+        (How::Removes, _) => format!("takes away {file}, which holds keys"),
+        (How::Writes, Kind::Home) => format!("changes {file}, which holds keys"),
+        (How::Writes, _) if there() => format!("replaces {file}, which holds keys"),
+        (How::Adds, Kind::Home) => format!("changes {file}, which holds keys"),
+        _ => return None,
+    };
+    Some(stop(row.id, &harm, part))
+}
+
+/// `secret-tool lookup …`, and on a Mac `security find-generic-password -w`:
+/// the key is not in a file, but it is printed all the same.
+fn asks_the_keyring(run: &Run) -> bool {
+    let has = |wanted: &str| run.args().iter().any(|w| w.text == wanted);
+    let shows = run.args().iter().any(|w| {
+        w.text.starts_with('-') && !w.text.starts_with("--") && w.text.contains(['w', 'g'])
+    });
+    match run.program() {
+        "secret-tool" => has("lookup") || has("search") || has("clear") || has("store"),
+        "security" => {
+            has("dump-keychain")
+                || (has("find-generic-password") || has("find-internet-password")) && shows
+        }
+        _ => run.args().iter().any(|w| w.text.contains("org.freedesktop.secrets")),
+    }
+}
+
+fn stop(rule: &'static str, harm: &str, part: &str) -> Stop {
+    Stop {
+        instead: Some(format!("{COMMAND_NAME} keys")),
+        instead_note: Some("shows which keys there are, not what is in them".to_owned()),
+        ..rules::stop(rule, harm, part)
+    }
+}
