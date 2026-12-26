@@ -367,9 +367,9 @@ the seatbelt profile is untouched.
   (approve, then retry).
 - Oracle rules (pinned by `EgressDenialResponseTests` and
   `EgressDenialWireTests`): `binary-mismatch` and `unattributed-peer` go
-  out byte-identical to a proposal-less `denied-policy`; `dns-failed` and
-  `address-filtered` go out as `dial-failed`, so the cage cannot probe
-  the host resolver; the 407 is one constant shape for missing,
+  out byte-identical to a proposal-less `denied-policy`; `dns-failed`,
+  `address-filtered` and `outer-proxy-refused` go out as `dial-failed`, so
+  the cage cannot probe the host's resolver or the network around it; the 407 is one constant shape for missing,
   malformed, and unknown tokens, decided before the binary gate. No
   binary path, pin, credential, or filesystem path is written.
   `egress-denials.jsonl` keeps the precise reason.
@@ -385,6 +385,36 @@ the seatbelt profile is untouched.
   one by trying an allowed host (inherent to enforcement), and tunnels
   that already sent `200` (SNI mismatch, dial failure after SNI check)
   still just close.
+- Outer proxy (Linux, `EgressOuterProxy`): a machine may have one way out,
+  a proxy of its cloud platform or company. When the environment rv was
+  started with names one (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, minus
+  `NO_PROXY`, read as libcurl reads them), rv's proxy asks it for each
+  external connection it has admitted, instead of dialing. Policy,
+  credentials, SNI, the upload meter and the log come first and are
+  unchanged, and a cage still reaches rv's proxy alone. What changes is who
+  looks the name up:
+  - The outer proxy does, on its own network, so rv cannot hold it to the
+    addresses rv checked. rv still looks (two seconds at most) and refuses a
+    name that resolves here to anything but public addresses, as a company's
+    internal names do. A name this machine cannot look up goes on, since such
+    machines often have no resolver.
+  - Names of this machine or its network, clouds' metadata hosts, names
+    without a dot and unusual spellings of an address are refused unasked
+    (`HTTPNames`, the list for a box's checked requests).
+  - Residual: another name that only the outer proxy's network knows, such as
+    a cluster's `service.namespace`, is unknown here and so goes on.
+  - Residual: whoever controls a public name's DNS can answer rv with a
+    public address and the outer proxy with a private one, and so reach what
+    that proxy can reach. With an outer proxy on this same machine that is
+    this machine's loopback, on ports 443 and 80. An allowlist
+    (`sandbox.hosts`) leaves this only to the names the owner put on it.
+  - Loopback targets and endpoints with owner-set `allowed_ips` are dialed
+    by rv itself.
+  - Only `http://` proxies are asked. With a SOCKS or `https://` one rv
+    dials itself, as before.
+  - Whoever sets the environment of rv chooses the proxy. It carries TLS
+    that the client in the cage checks, so it learns names, not contents,
+    unless this machine trusts its certificates.
 - Proposal: one `PendingApprovalStore` row per blocked `host:port`, reused
   from the existing approval system (no parallel queue). Fingerprint
   `egress:<canonical-host>:<port>`; reason `.mandatoryHuman`;

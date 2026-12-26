@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - On Linux, a local MCP server in mcp.json can list secrets under `"placeholders"`, as on a Mac: it gets a stand-in and an address on your computer, and rv puts the real key in on the way to that key's own service. Such a server was refused. On Linux its sandbox also keeps it off your desktop's session bus, so it can't ask your keyring for the key either.
 - On a server or in a container whose cloud platform adds your API keys to requests, `rv run` and local MCP servers work with those keys, and rv stores none: `rv secrets add OPENAI_API_KEY --from platform://`. rv sends a stand-in, the platform puts the real key in, and rv's rules on the key and its record of every request stay. `--from platform://VARIABLE` is for a platform that gives the machine a stand-in of its own. Where rv finds no keyring, `rv secrets add` names this way too.
 - `rv run` behind a proxy for plain HTTP (`HTTP_PROXY`): the command reaches rv's gateway, because rv adds `127.0.0.1` to its `NO_PROXY`. Its requests with a stand-in went to the proxy and failed.
+- On a Linux machine whose only way out is a proxy (`HTTPS_PROXY`, as on many cloud platforms for agents), an MCP server with `sandbox.hosts` reaches those hosts: rv's own proxy goes through that one. Before, it reached none. rv's rules and log stay, and what the outer proxy refuses is logged as `outer-proxy-refused`.
 
 ### Fixed
 

@@ -274,6 +274,7 @@ writer) gets its area's `*-other` code rather than none.
 | `rv.egress.dns-failed` | `egress.denied` | The name did not resolve |
 | `rv.egress.address-filtered` | `egress.denied` | It resolved only to addresses the dial filter refuses |
 | `rv.egress.dial-failed` | `egress.denied` | The connection could not be made |
+| `rv.egress.outer-proxy-refused` | `egress.denied` | The proxy this machine gets out through (`HTTPS_PROXY`) would not reach it |
 | `rv.egress.binary-mismatch` | `egress.denied` | The runtime binary is not admitted or its pin changed |
 | `rv.egress.unattributed-peer` | `egress.denied` | Binary-scoped policy with no runtime to attribute the peer to |
 | `rv.egress.sni-mismatch` | `egress.denied` | The TLS ClientHello named another server than the CONNECT target |

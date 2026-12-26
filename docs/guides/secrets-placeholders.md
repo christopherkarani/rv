@@ -169,7 +169,8 @@ What to know:
   platform adds the key to any request that leaves the machine for that
   host. A program that can get out by itself (`rv run` is not a sandbox)
   gets the key added without rv. An MCP server's sandbox can't, unless
-  you list the API's host in its `sandbox.hosts`.
+  you list the API's host in its `sandbox.hosts`. A box can: public HTTPS is
+  open to it.
 - rv can't take the key out of an answer that repeats it, because rv
   doesn't know it. It takes out the platform's stand-in.
 - rv trusts the certificates the system trusts. A platform that answers

@@ -7,15 +7,15 @@ extension EgressProxy {
     /// timeout of its own; past this the request is denied `dns-failed`.
     static let resolveTimeout: DispatchTimeInterval = .seconds(10)
 
-    /// Production resolver: `getaddrinfo` under `resolveTimeout` and
+    /// Production resolver: `getaddrinfo` under `timeout` and
     /// `budget` (a proxy's own budget, which also draws on the process
     /// ceiling).
     static func boundedResolver(
-        budget: EgressResolverBudget
+        budget: EgressResolverBudget, timeout: DispatchTimeInterval = resolveTimeout
     ) -> @Sendable (String, Int) -> [EgressDialCandidate] {
         { host, port in
             resolveWithDeadline(
-                host: host, port: port, timeout: resolveTimeout, budget: budget, resolve: resolveDialCandidates
+                host: host, port: port, timeout: timeout, budget: budget, resolve: resolveDialCandidates
             )
         }
     }

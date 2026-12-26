@@ -95,6 +95,11 @@ bytes travel in frames, an empty one marks an end, and the host closes first
 (`RelayFrames`, and the top of `rv_guest_relay.c`). A connection that breaks
 off without the mark is closed on both sides.
 
+Where this machine's one way out is another proxy (`HTTPS_PROXY`), rv's proxy
+asks that one ([runtime-boundary.md](runtime-boundary.md), "Outer proxy").
+Programs in the VM trust the certificates of rv's image, not of this machine,
+so a proxy that opens TLS itself is refused by them.
+
 A port that a program in the box opens stays in the box until you say yes; see
 "A box's dev server in your browser".
 

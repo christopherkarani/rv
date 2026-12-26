@@ -336,7 +336,7 @@ private func egressAwaitDenials(_ collector: EgressDenialCollector, count: Int, 
     switch EgressProxy.dial(host: "127.0.0.1", port: stub.port, external: false) {
     case .connected(let fd):
         close(fd)
-    case .dnsFailed, .addressFiltered, .connectFailed:
+    case .dnsFailed, .addressFiltered, .connectFailed, .outerProxyRefused:
         Issue.record("loopback dial to a live stub must connect")
     }
     // Nothing listens on discard; refusal is connectFailed, not dnsFailed.
@@ -709,7 +709,8 @@ func egressDenialCrossProcessWritersLoseNoLines() throws {
     // `unattributed-peer` (binary-scoped policy on an unbound instance),
     // credentialed-mode auth failures record as `denied-credential`, and
     // a credentialed tunnel whose ClientHello SNI is not the CONNECT
-    // authority records as `sni-mismatch`.
+    // authority records as `sni-mismatch`. `outer-proxy-refused` is the
+    // machine's own proxy (`HTTPS_PROXY`) refusing what rv admitted.
     #expect(
         EgressDenialReason.allCases.map(\.rawValue).sorted() == [
             "address-filtered",
@@ -721,6 +722,7 @@ func egressDenialCrossProcessWritersLoseNoLines() throws {
             "dns-failed",
             "header-too-large",
             "malformed",
+            "outer-proxy-refused",
             "sni-mismatch",
             "too-many-connections",
             "unattributed-peer",
@@ -1264,7 +1266,7 @@ private func egressScopedCache(
         close(fd)
     case .connectFailed:
         break
-    case .dnsFailed, .addressFiltered:
+    case .dnsFailed, .addressFiltered, .outerProxyRefused:
         Issue.record("pure-public answer set must be attempted, not filtered")
     }
 }

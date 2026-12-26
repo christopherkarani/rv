@@ -42,6 +42,8 @@ public enum EgressDenialReason: String, Sendable, Equatable, CaseIterable {
     /// The request was admitted, but the proxy already relays as many
     /// connections as it allows (`EgressConnectionSlots`).
     case tooManyConnections = "too-many-connections"
+    /// The proxy this machine gets out through (`EgressOuterProxy`) would not reach it.
+    case outerProxyRefused = "outer-proxy-refused"
 }
 
 /// Review-queue intake for one `denied-policy` refusal. The hook calls
@@ -141,6 +143,8 @@ enum DialOutcome: Sendable, Equatable {
     /// Every resolved address passed the filter but socket or connect
     /// failed on all of them.
     case connectFailed
+    /// The outer proxy answered, and not with a tunnel.
+    case outerProxyRefused
 }
 
 /// One resolved dial candidate: a copied sockaddr plus the socket parameters
@@ -196,7 +200,7 @@ public final class EgressProxy: @unchecked Sendable {
     private let attribution: EgressRuntimeAttribution?
     private let pins: EgressBinaryPinCache
     private let grants: [EgressProxyCredential: EgressGrant]?
-    private let record: @Sendable (EgressProxyDenial) -> Void
+    let record: @Sendable (EgressProxyDenial) -> Void
     /// Review-queue intake for `denied-policy` refusals. On an instance
     /// whose approvals take effect live (`advertisesProposals`) the answered
     /// id is awaited at most `proposalWait` and named in the refusal body;
@@ -240,6 +244,10 @@ public final class EgressProxy: @unchecked Sendable {
     /// Connects one vetted candidate, or nil. Production is
     /// `connectCandidate`; tests observe which address was dialed.
     let connector: @Sendable (EgressDialCandidate) -> Int32?
+    /// The proxy this machine gets out through, if any; `leaving(through:)`.
+    let outer = Mutex<EgressOuterProxy?>(nil)
+    /// Looks at a target the outer proxy will resolve; as `resolve`, for `glanceTimeout` at most.
+    let glance: @Sendable (String, Int) -> [EgressDialCandidate]
     /// This instance's outstanding-lookup budget. Per proxy (one per
     /// runtime) so one runtime's hung lookups cannot starve another's;
     /// only `EgressResolverBudget.processCeiling` is shared.
@@ -348,6 +356,7 @@ public final class EgressProxy: @unchecked Sendable {
         self.resolverBudget = resolverBudget
         self.connections = connections
         self.resolve = resolve ?? EgressProxy.boundedResolver(budget: resolverBudget)
+        self.glance = resolve ?? EgressProxy.boundedResolver(budget: resolverBudget, timeout: EgressProxy.glanceTimeout)
         self.connector = connect ?? EgressProxy.connectCandidate
         admitAttributionPin()
     }
@@ -720,17 +729,14 @@ public final class EgressProxy: @unchecked Sendable {
             guard let first = EgressProxy.readClientHello(client: client, initial: leftover),
                 EgressAdmission.checkSNI(expectedHost: target.host, serverName: EgressWire.tlsServerName(first)) == nil
             else {
-                close(client)
-                record(EgressProxyDenial(host: target.host, port: target.port, reason: .sniMismatch, recordedAt: Date()))
+                endTunnel(client: client, host: target.host, port: target.port, reason: .sniMismatch)
                 return
             }
             hello = first
         }
         if audited, recordAuditPass(target) == false {
             if established {
-                // The 200 is out, so no refusal body: close and record.
-                close(client)
-                record(EgressProxyDenial(host: target.host, port: target.port, reason: .deniedPolicy, recordedAt: Date()))
+                endTunnel(client: client, host: target.host, port: target.port, reason: .deniedPolicy)
             } else {
                 deny(client: client, host: target.host, port: target.port, reason: .deniedPolicy)
             }
@@ -739,20 +745,20 @@ public final class EgressProxy: @unchecked Sendable {
         guard
             let upstream = dialUpstream(
                 host: target.host, port: target.port, external: external, allowedIPs: allowedIPs, client: client,
-                established: established)
+                as: established ? .answeredTunnel : .tunnel)
         else { return }
-        EgressProxy.suppressSIGPIPE(upstream)
+        EgressProxy.suppressSIGPIPE(upstream.fd)
         // An audit pass has its own `egress.observed` row; loopback is no site.
         if external, audited == false { allowed?.note(host: target.host, port: target.port) }
         let outbound = uploadCheck(host: target.host, external: external)
         guard (established || EgressProxy.writeAll(client, bytes: Array("HTTP/1.1 200 Connection established\r\n\r\n".utf8))),
-            hello.isEmpty || ((outbound?(hello.count) ?? true) && EgressProxy.writeAll(upstream, bytes: hello))
+            hello.isEmpty || ((outbound?(hello.count) ?? true) && EgressProxy.writeAll(upstream.fd, bytes: hello))
         else {
             close(client)
-            close(upstream)
+            close(upstream.fd)
             return
         }
-        relay(client: client, upstream: upstream, outbound: outbound)
+        relay(client: client, upstream: upstream.fd, outbound: outbound)
     }
 
     /// Executes an admitted absolute-URI request.
@@ -778,20 +784,21 @@ public final class EgressProxy: @unchecked Sendable {
         }
         guard
             let upstream = dialUpstream(
-                host: target.host, port: target.port, external: external, allowedIPs: allowedIPs, client: client)
+                host: target.host, port: target.port, external: external, allowedIPs: allowedIPs, client: client,
+                as: .plain)
         else { return }
-        EgressProxy.suppressSIGPIPE(upstream)
+        EgressProxy.suppressSIGPIPE(upstream.fd)
         if external, audited == false { allowed?.note(host: target.host, port: target.port) }
         // Origin servers accept absolute-URI (RFC 7230 5.3.2): forward this
         // one request, then relay the rest of its body and the answer.
-        let forwarded = Array(request.header.utf8) + early
+        let forwarded = Array(upstream.header(request.header).utf8) + early
         let outbound = uploadCheck(host: target.host, external: external)
-        guard outbound?(forwarded.count) ?? true, EgressProxy.writeAll(upstream, bytes: forwarded) else {
+        guard outbound?(forwarded.count) ?? true, EgressProxy.writeAll(upstream.fd, bytes: forwarded) else {
             close(client)
-            close(upstream)
+            close(upstream.fd)
             return
         }
-        relay(client: client, upstream: upstream, outbound: outbound, single: single)
+        relay(client: client, upstream: upstream.fd, outbound: outbound, single: single)
     }
 
     /// Establish the golden pin at bind time: construction of a bound
@@ -857,7 +864,7 @@ public final class EgressProxy: @unchecked Sendable {
     /// full refusal is already written either way. Only a `denied-policy`
     /// denial asks the review queue for a proposal id, bounded by
     /// `proposalWait`.
-    private func deny(
+    func deny(
         client: Int32,
         host: String,
         port: Int,
@@ -876,6 +883,13 @@ public final class EgressProxy: @unchecked Sendable {
         _ = EgressProxy.writeAll(client, bytes: response.bytes)
         record(denial)
         EgressProxy.closeAfterRefusal(client)
+    }
+
+    /// Refuses in a tunnel whose client already has its 200, and so takes
+    /// what comes next for the target's: the tunnel ends, and rv records why.
+    func endTunnel(client: Int32, host: String, port: Int, reason: EgressDenialReason) {
+        close(client)
+        record(EgressProxyDenial(host: host, port: port, reason: reason, recordedAt: Date()))
     }
 
     /// Whether refusals on this instance may name a proposal id. Only when
@@ -1044,37 +1058,6 @@ public final class EgressProxy: @unchecked Sendable {
         return raw
     }
 
-    /// Dials for a relay, denying with the precise reason on failure.
-    /// Returns nil after denying; shared by the CONNECT and absolute-URI
-    /// paths so the outcome mapping lives in one place. When the tunnel
-    /// is already established (the SNI-checked path already sent 200),
-    /// failure just closes and records instead of writing a 403 into a
-    /// tunnel the client believes is open.
-    private func dialUpstream(
-        host: String, port: Int, external: Bool, allowedIPs: EgressAllowedIPs?, client: Int32, established: Bool = false
-    ) -> Int32? {
-        let reason: EgressDenialReason
-        switch EgressProxy.dial(
-            host: host, port: port, external: external, allowedIPs: allowedIPs, resolve: resolve, connect: connector
-        ) {
-        case .connected(let fd):
-            return fd
-        case .dnsFailed:
-            reason = .dnsFailed
-        case .addressFiltered:
-            reason = .addressFiltered
-        case .connectFailed:
-            reason = .dialFailed
-        }
-        if established {
-            close(client)
-            record(EgressProxyDenial(host: host, port: port, reason: reason, recordedAt: Date()))
-        } else {
-            deny(client: client, host: host, port: port, reason: reason)
-        }
-        return nil
-    }
-
     /// `outbound` sees each chunk headed upstream before it is written; false closes the relay.
     /// `single` holds a plain-HTTP relay to its one admitted request; a CONNECT tunnel has none.
     private func relay(
@@ -1090,7 +1073,7 @@ public final class EgressProxy: @unchecked Sendable {
         close(upstream)
     }
 
-    private enum HeaderRead {
+    enum HeaderRead {
         case success(header: String, leftover: [UInt8])
         case oversized
         case failure
@@ -1098,13 +1081,13 @@ public final class EgressProxy: @unchecked Sendable {
 
     static let headDeadline: TimeInterval = 10
 
-    private static func readHeaders(_ fd: Int32, maximumBytes: Int) -> HeaderRead {
+    static func readHeaders(_ fd: Int32, maximumBytes: Int, within limit: TimeInterval = headDeadline) -> HeaderRead {
         var bytes = [UInt8]()
         bytes.reserveCapacity(4096)
         var buffer = [UInt8](repeating: 0, count: 4096)
         // A connection holds a slot while it sends its head, so a client that
         // trickles bytes is cut off too, not only one that goes silent.
-        let deadline = Date().addingTimeInterval(headDeadline)
+        let deadline = Date().addingTimeInterval(limit)
         while bytes.count < maximumBytes {
             guard Date() < deadline else { return .failure }
             let count = recv(fd, &buffer, buffer.count, 0)
@@ -1470,7 +1453,7 @@ public final class EgressProxy: @unchecked Sendable {
     }
 
     @discardableResult
-    private static func writeAll(_ fd: Int32, bytes: [UInt8]) -> Bool {
+    static func writeAll(_ fd: Int32, bytes: [UInt8]) -> Bool {
         // On Darwin too: suppressSIGPIPE is refused on a socket whose peer
         // is already gone, and its result is not checked.
         let flags = Int32(MSG_NOSIGNAL)
@@ -1491,14 +1474,14 @@ public final class EgressProxy: @unchecked Sendable {
 
     /// A `send` on a closed peer must fail, not kill the host with SIGPIPE.
     /// Best effort on Darwin; every send also passes MSG_NOSIGNAL.
-    private static func suppressSIGPIPE(_ fd: Int32) {
+    static func suppressSIGPIPE(_ fd: Int32) {
         #if canImport(Darwin)
         var one: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
         #endif
     }
 
-    private static func setTimeout(_ fd: Int32, seconds: Int) {
+    static func setTimeout(_ fd: Int32, seconds: Int) {
         var value = timeval(tv_sec: seconds, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &value, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &value, socklen_t(MemoryLayout<timeval>.size))

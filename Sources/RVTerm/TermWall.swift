@@ -87,6 +87,7 @@ public enum TermWall {
         switch reason {
         case "dns-failed": "no address for"
         case "dial-failed": "can't reach"
+        case "outer-proxy-refused": "this machine's proxy refused"
         case "malformed", "header-too-large": "bad request to"
         case "too-many-connections": "too many connections for"
         default: nil

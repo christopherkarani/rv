@@ -1,6 +1,6 @@
 # descriptors closed by hand per file (the isolation modules)
 # path count  (may shrink, never grow; regenerate with --rebaseline)
-Sources/RVEgress/EgressProxy.swift 19
+Sources/RVEgress/EgressProxy.swift 17
 Sources/RVIsolation/BoxCopySecretMask.swift 2
 Sources/RVIsolation/BoxHomeProof.swift 3
 Sources/RVIsolation/BoxHomeStaging.swift 2
