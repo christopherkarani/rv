@@ -56,6 +56,7 @@ struct EgressDenialResponseTests {
             (.malformed, "malformed", "http_request_error", nil),
             (.deniedCredential, "denied-credential", "http_request_denied", "rv egress denials"),
             (.budgetSpent, "budget-spent", "http_request_denied", "rv usage +10 today"),
+            (.tooManyConnections, "too-many-connections", "connection_limit_reached", nil),
         ]
         #expect(expectations.count == EgressDenialReason.allCases.count)
         for (recorded, wire, proxyError, next) in expectations {
