@@ -21,7 +21,7 @@ pub use config::{Analytics, Config};
 pub use error::{Error, Result};
 pub use id::new_id;
 pub use paths::Paths;
-pub use verdict::{Judgement, RuleId, Stop, Unread, Verdict};
+pub use verdict::{Deed, Judgement, RuleId, Stop, Unread, Verdict};
 
 /// The longest command the guard reads. A longer one stops: otherwise a
 /// command could be padded until the part that matters is never looked at.

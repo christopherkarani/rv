@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use rv_core::{CallKind, Host, RuleId, Stop, Takes, ToolCall};
+use rv_core::{CallKind, Deed, Host, RuleId, Stop, Takes, ToolCall};
 use rv_hooks::{Request, codec};
 use serde_json::{Value, json};
 
@@ -73,6 +73,8 @@ fn recorded_answers_are_given() {
         instead_note: None,
         yours_to_run: true,
         excerpt: "git reset --hard".into(),
+        deed: Deed::Run,
+        names: Vec::new(),
     };
     for host in Host::ALL {
         for case in rv_testkit::wire_cases(host) {

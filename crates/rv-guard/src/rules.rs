@@ -12,7 +12,7 @@ pub mod rv_itself;
 
 use std::path::Path;
 
-use rv_core::{RuleId, Stop, ToolCall};
+use rv_core::{Deed, RuleId, Stop, ToolCall};
 use rv_packs::Hit;
 use rv_shell::{Reading, Run};
 
@@ -76,6 +76,8 @@ pub(crate) fn stop(rule: &'static str, harm: &str, part: &str) -> Stop {
         instead_note: None,
         yours_to_run: true,
         excerpt: rv_core::redact::command(&one_line(part)),
+        deed: Deed::Run,
+        names: Vec::new(),
     }
 }
 

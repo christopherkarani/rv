@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use rv_core::{Paths, Result};
 use rv_log::{Entry, Event, Log, NotKept};
 use rv_undo::{Changed, Copy, Keeper, KeptFile, KeptReference, Kind, PutBack};
@@ -31,13 +31,10 @@ const IN_CASE: &str = "The command did not say what it deletes, so rv kept the p
 /// How long the spinner shows at least.
 const LEAST: Duration = Duration::from_millis(450);
 
-/// How long `rv undo` alone also undoes an undo.
-const JUST_MADE: SignedDuration = SignedDuration::from_mins(10);
-
 /// Puts one copy back. Without an id a person picks one from a list that
 /// opens on the newest. For anybody else it is that of the newest command
-/// from this folder; typed again, that of the one before. When there is none
-/// left, an undo that just replaced something is undone.
+/// from this folder. Typed again, it only says what is next: an agent that
+/// tries twice would change files that nobody asked about.
 pub(super) fn show(id: Option<&str>, list: bool, json: bool, paths: &Paths) -> Result<ExitCode> {
     let keeper = Keeper::at(paths.undo()).with_home(paths.home());
     if json {
@@ -63,13 +60,33 @@ pub(super) fn show(id: Option<&str>, list: bool, json: bool, paths: &Paths) -> R
     if list || person::is_here() {
         return choose(&keeper, &copies, list, paths);
     }
-    match waiting_here(&copies).next().or_else(|| last_undo(&copies)) {
-        Some(copy) => match Lost::newest(&copies, false, paths) {
-            Some(lost) => Ok(lost.is_newer_than(copy, paths)),
-            None => put_back(&keeper, copy, paths),
-        },
-        None => nothing_here(&copies, false, paths),
+    let Some(copy) = waiting_here(&copies).next() else {
+        return nothing_here(&copies, false, paths);
+    };
+    if let Some(lost) = Lost::newest(&copies, false, paths) {
+        return Ok(lost.is_newer_than(copy, paths));
     }
+    if was_undone_since(copy, &copies) {
+        return Ok(next_would_be(&keeper, copy, paths));
+    }
+    put_back(&keeper, copy, paths)
+}
+
+/// Whether the last thing that happened here is an undo, and not a command.
+fn was_undone_since(copy: &Copy, copies: &[Copy]) -> bool {
+    let mut here = copies.iter().filter(|other| is_from_here(other));
+    here.any(|other| other.put_back.is_some_and(|at| at > copy.at))
+}
+
+/// Nothing changes. What an undo of the next one would do, and its id.
+fn next_would_be(keeper: &Keeper, copy: &Copy, paths: &Paths) -> ExitCode {
+    look::result(Mark::Off, "Nothing was undone this time", "");
+    let ran = ago(copy.at, Timestamp::now());
+    let next = format!("The last undo is done already. Next would be: {}, {ran}", title(copy));
+    look::detail(&next);
+    view(copy, &keeper.changed_since(copy), false, paths).iter().for_each(|line| look::say(line));
+    look::next("Undo that too", &format!("rv undo {}", short_id(&copy.id)));
+    ExitCode::FAILURE
 }
 
 /// One copy for a script. Nothing changes.
@@ -184,18 +201,6 @@ pub(super) fn is_waiting(copy: &Copy) -> bool {
     copy.put_back.is_none() && copy.brings_back()
 }
 
-/// The undo that was just made here, when undoing it only brings something
-/// back. One that would delete or write over what just came back needs its id:
-/// whoever types `rv undo` twice wants no damage again.
-fn last_undo(copies: &[Copy]) -> Option<&Copy> {
-    let last = copies.first().filter(|copy| copy.undoes.is_some() && copy.put_back.is_none())?;
-    let is_new =
-        |file: &KeptFile| file.kind != Kind::Nothing && file.was_at.symlink_metadata().is_err();
-    let only_brings = last.brings_back() && last.git.is_empty() && last.files.iter().all(is_new);
-    let is_fresh = Timestamp::now().duration_since(last.at) < JUST_MADE;
-    (only_brings && is_fresh && is_from_here(last)).then_some(last)
-}
-
 /// The folder this runs in. It may be what was deleted; the shell still knows
 /// its name.
 fn here() -> Option<PathBuf> {
@@ -211,6 +216,11 @@ fn is_from(project: Option<&Path>, here: Option<&Path>) -> bool {
         (Some(here), Some(project)) => here.starts_with(project) || project.starts_with(here),
         _ => false,
     }
+}
+
+/// The newest thing, when it is an undo that still stands.
+fn last_undo<'a>(mut copies: impl Iterator<Item = &'a Copy>) -> Option<&'a Copy> {
+    copies.next().filter(|copy| copy.undoes.is_some() && copy.put_back.is_none())
 }
 
 fn nothing_here(copies: &[Copy], all: bool, paths: &Paths) -> Result<ExitCode> {
@@ -232,15 +242,15 @@ fn nothing_here(copies: &[Copy], all: bool, paths: &Paths) -> Result<ExitCode> {
         ));
         copy.missing.iter().for_each(|sentence| look::point(&plain(sentence)));
         look::next("Why", &format!("rv why {}", short_id(&copy.id)));
+    } else if let Some(last) = last_undo(copies.iter().filter(|copy| all || is_from_here(copy))) {
+        look::detail("Every command that rv kept a copy for is undone.");
+        look::next("Undo the last undo", &format!("rv undo {}", short_id(&last.id)));
     } else if let Some(other) = waiting(copies).next() {
         let from = other.project.as_deref().map(|p| look::place(p, paths.home()));
         let from = from.map(|from| format!(" from {from}")).unwrap_or_default();
         let ran = ago(other.at, Timestamp::now());
         look::detail(&format!("The newest copy is{from}: {}, {ran}", title(other)));
         look::next("Put that back", &format!("rv undo {}", short_id(&other.id)));
-    } else if let Some(last) = copies.first().filter(|c| c.undoes.is_some()) {
-        look::detail("Every command that rv kept a copy for is undone.");
-        look::next("Undo the last undo", &format!("rv undo {}", short_id(&last.id)));
     } else {
         look::detail("rv keeps a copy when a command of an agent deletes or overwrites something.");
         look::next("See what agents did", "rv log");

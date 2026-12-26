@@ -3,7 +3,7 @@
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
-use rv_core::{Host, RuleId, Stop};
+use rv_core::{Deed, Host, RuleId, Stop};
 use rv_hooks::codec;
 use serde_json::Value;
 
@@ -70,6 +70,8 @@ fn stop(rule: Option<&'static str>, reason: &str, excerpt: &str) -> Stop {
         instead_note: None,
         yours_to_run: true,
         excerpt: excerpt.to_owned(),
+        deed: Deed::Run,
+        names: Vec::new(),
     }
 }
 
@@ -151,9 +153,9 @@ fn a_command_rv_cannot_finish() {
     };
     assert_eq!(
         rv_hooks::card::for_agent(&stop, None),
-        "✕ Stopped · is too tangled for rv to read\n  Safer  split it into smaller commands\n\
+        "✕ rv stopped this · is too tangled for rv to read\n  Safer  split it into smaller commands\n\
          Don't retry it as it is. Do that instead, or ask your user to run it, in their own \
-         terminal."
+         terminal.\nrv2 why explains it."
     );
 }
 
@@ -167,8 +169,54 @@ fn a_command_for_nobody_with_a_way_out() {
     };
     assert_eq!(
         rv_hooks::card::for_agent(&stop, None),
-        "✕ Stopped · deletes .git\n  rm -rf .git\n  nothing brings it back\n  \
+        "✕ rv stopped this · deletes .git\n  rm -rf .git\n  nothing brings it back\n  \
          Safer  use a git command\nDon't retry it or reword it. Do the safer thing, or tell your \
-         user what you needed. Don't ask your user to run this."
+         user what you needed. Don't ask your user to run this.\nrv2 why explains it."
     );
+}
+
+/// A person opens a file, and does not run it.
+#[test]
+fn a_file_is_opened_or_changed_and_not_run() {
+    let file = |deed, reason: &str| Stop {
+        deed,
+        ..stop(Some("secrets/id-rsa"), reason, "~/.ssh/id_rsa")
+    };
+    let open = file(Deed::Open, "opens id_rsa, which holds keys");
+    assert_eq!(
+        rv_hooks::card::for_person(&open),
+        "✕ rv stopped this · opens id_rsa, which holds keys\n  ~/.ssh/id_rsa\n\n  \
+         You    meant it? open it yourself\n  Why    rv2 why"
+    );
+    assert_eq!(
+        rv_hooks::card::for_agent(&open, None),
+        "✕ rv stopped this · opens id_rsa, which holds keys\n  ~/.ssh/id_rsa\n\
+         Don't retry it or reword it. Tell your user what you needed. Only your user can open \
+         it.\nrv2 why explains it."
+    );
+    let change = file(Deed::Change, "changes id_rsa, which holds keys");
+    assert_eq!(rv_hooks::card::next(&change), "meant it? change it yourself");
+}
+
+/// The names in a file with keys are what the agent mostly wanted.
+#[test]
+fn a_file_with_keys_gives_their_names() {
+    let names = ["STRIPE_SECRET_KEY", "PORT"].map(str::to_owned).to_vec();
+    let mut stop = Stop { names, ..stop(Some("secrets/env"), ".env holds keys", "cat .env") };
+    assert_eq!(
+        rv_hooks::card::for_person(&stop),
+        "✕ rv stopped this · .env holds keys\n  \
+         It sets STRIPE_SECRET_KEY and PORT. rv doesn't show their values.\n\n  \
+         You    meant it? run it yourself, in your terminal\n  Why    rv2 why"
+    );
+    assert_eq!(
+        rv_hooks::card::for_agent(&stop, None),
+        "✕ rv stopped this · .env holds keys\n  \
+         It sets STRIPE_SECRET_KEY and PORT. rv doesn't show their values.\n\
+         Don't retry it or reword it. Go on with the names. If something needs the values, ask \
+         your user. Only your user can run it, in their own terminal.\nrv2 why explains it."
+    );
+    stop.names = (0..9).map(|nth| format!("KEY_{nth}")).collect();
+    let card = rv_hooks::card::for_person(&stop);
+    assert!(card.contains("It sets KEY_0, KEY_1, KEY_2, KEY_3, KEY_4 and 4 more."), "{card}");
 }

@@ -210,21 +210,38 @@ fn undo_brings_back_and_can_be_undone() {
     assert!(screen.contains("✓ Everything is already as it was"), "{screen}");
 }
 
+/// An agent that types it twice must not take back what nobody asked about.
 #[test]
-fn undo_goes_back_one_command_at_a_time() {
+fn undo_typed_again_only_says_what_is_next() {
     let rv = Installed::with_project();
     let here = rv.project();
     let before = rv.read("a.txt");
     assert!(rv.agent_runs("echo second > a.txt"));
-    assert!(rv.agent_runs("echo third > a.txt"));
     assert!(rv.agent_runs("rm -r dist"));
     rv.screen(&here, "undo");
-    assert_eq!((rv.read("dist/1.js").as_str(), rv.read("a.txt").as_str()), ("js\n", "third\n"));
-    rv.screen(&here, "undo");
-    assert_eq!(rv.read("a.txt"), "second\n");
+    assert_eq!((rv.read("dist/1.js").as_str(), rv.read("a.txt").as_str()), ("js\n", "second\n"));
     // From a folder inside the project, too.
-    rv.screen(&here.join("dist"), "undo");
-    assert_eq!((rv.read("dist/1.js").as_str(), rv.read("a.txt")), ("js\n", before));
+    for from in [&here, &here.join("dist")] {
+        let (screen, code) = rv.screen(from, "undo");
+        assert_eq!((code, rv.read("a.txt").as_str()), (1, "second\n"), "{screen}");
+        assert_eq!(
+            screen.replace(&last_word(&screen), "ID0000"),
+            "○ Nothing was undone this time\n\
+             \u{20} The last undo is done already. Next would be: echo second > a.txt, just now\n\
+             \u{20} Brings back\n\
+             \u{20}   a.txt\n\
+             \u{20}   + 1 file comes back   nothing else changes\n\
+             \n\
+             > Undo that too: rv2 undo ID0000\n"
+        );
+    }
+    let (screen, _) = rv.screen(&here, "undo");
+    let (screen, code) = rv.screen(&here, &format!("undo {}", last_word(&screen)));
+    assert_eq!((code, rv.read("a.txt")), (0, before), "{screen}");
+    // A new command is undone at once again.
+    assert!(rv.agent_runs("rm -r dist"));
+    let (screen, code) = rv.screen(&here, "undo");
+    assert_eq!((code, rv.read("dist/1.js").as_str()), (0, "js\n"), "{screen}");
 }
 
 #[test]
@@ -277,7 +294,8 @@ fn a_delete_without_a_name_comes_back() {
     assert!(screen.contains("  The command did not say what it deletes"), "{screen}");
     assert_eq!((rv.read("dist/1.js").as_str(), rv.read("a.txt").as_str()), ("js\n", "third\n"));
     assert_eq!(rv.read("new.txt"), "new\n");
-    let (screen, code) = rv.screen(&here, "undo");
+    let (next, _) = rv.screen(&here, "undo");
+    let (screen, code) = rv.screen(&here, &format!("undo {}", last_word(&next)));
     assert!(code == 0 && screen.contains("✓ a.txt is back"), "{screen}");
 }
 
@@ -388,7 +406,7 @@ fn the_list_shows_every_copy() {
                 \n\
                 > Put one back: rv2 undo ID0000\n";
     assert!(steady.ends_with(rows), "{screen}");
-    rv.screen(&here, "undo");
+    rv.screen(&here, &format!("undo {}", last_word(&screen)));
     let (screen, _) = rv.screen(&here, "undo --list");
     assert!(screen.ends_with("> See what agents did: rv2 log\n"), "{screen}");
 }

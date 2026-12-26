@@ -42,6 +42,7 @@ fn as_screen(command: &str, judgement: &Judgement) {
     if !part.is_empty() && part != look::plain(command) {
         look::told("Part", &part, None);
     }
+    log::names(stop);
     log::safer(stop);
     log::rule(stop);
 }

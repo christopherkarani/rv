@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use rv_core::{Error, Paths, Result, Stop, Unread};
+use rv_core::{Deed, Error, Paths, Result, Stop, Unread};
 use rv_log::{Entry, Event, Log, NotKept};
 use rv_undo::{Copy, Keeper};
 
@@ -551,13 +551,34 @@ pub(super) fn stopped_because(stop: &Stop, what: &str) {
     if !part.is_empty() && part != plain(what) {
         look::told("Part", &part, None);
     }
+    names(stop);
     safer(stop);
     if stop.yours_to_run {
-        look::fact("Meant it?", "Run it yourself, in your terminal.");
+        look::fact("Meant it?", theirs_to_do(stop.deed, crate::person::marked().is_some()));
     } else if stop.rule.is_some() {
         look::told("Meant it?", "No. Once it runs, nothing brings it back.", None);
     }
     rule(stop);
+}
+
+/// Who does it after all, and how.
+const fn theirs_to_do(deed: Deed, is_agent: bool) -> &'static str {
+    match (deed, is_agent) {
+        (Deed::Run, false) => "Run it yourself, in your terminal.",
+        (Deed::Open, false) => "Open it yourself.",
+        (Deed::Change, false) => "Change it yourself.",
+        (Deed::Run, true) => "Ask your user to run it, in their own terminal.",
+        (Deed::Open, true) => "Ask your user to open it.",
+        (Deed::Change, true) => "Ask your user to change it.",
+    }
+}
+
+/// What a file with keys calls them.
+pub(super) fn names(stop: &Stop) {
+    if !stop.names.is_empty() {
+        look::told("It sets", &plain(&stop.names.join(", ")), None);
+        look::told("", "rv doesn't show their values.", Some(Tone::Grey));
+    }
 }
 
 /// The safer command, ready to copy, and why it is.

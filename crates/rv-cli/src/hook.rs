@@ -16,7 +16,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 use jiff::Timestamp;
-use rv_core::{CallKind, Config, Host, Judgement, Paths, Stop, ToolCall, Verdict};
+use rv_core::{CallKind, Config, Deed, Host, Judgement, Paths, Stop, ToolCall, Verdict};
 use rv_guard::{Around, DEADLINE, judge_in_time, places};
 use rv_hooks::wiring::{commands_in_settings, is_proof};
 use rv_hooks::{Reply, Request, codec};
@@ -292,6 +292,8 @@ fn unreadable() -> Stop {
         instead_note: Some("finds and fixes it".to_owned()),
         yours_to_run: true,
         excerpt: String::new(),
+        deed: Deed::Run,
+        names: Vec::new(),
     }
 }
 
