@@ -82,6 +82,26 @@ pub(crate) fn open(path: &Path) -> io::Result<File> {
     Ok(File::from(rustix::fs::open(path, flags, Mode::empty())?))
 }
 
+/// Opens a plain file that a box may write at this moment. A link or a pipe that
+/// took its place is an error, so that nothing waits and nothing is read from
+/// outside the box.
+pub(crate) fn open_file(path: &Path) -> io::Result<File> {
+    only_a_file(open(path)?)
+}
+
+/// The same for a name that may be a link, which is followed.
+pub(crate) fn open_linked(path: &Path) -> io::Result<File> {
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    only_a_file(File::from(rustix::fs::open(path, flags, Mode::empty())?))
+}
+
+fn only_a_file(file: File) -> io::Result<File> {
+    if file.metadata()?.is_file() {
+        return Ok(file);
+    }
+    Err(io::Error::new(io::ErrorKind::InvalidData, "it is no plain file any more"))
+}
+
 pub(crate) fn is_absent(why: &io::Error) -> bool {
     matches!(why.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
 }
@@ -219,8 +239,7 @@ pub(crate) fn is_other_checkout(folder: &Path) -> bool {
         return false;
     }
     let mut text = String::new();
-    let read =
-        std::fs::File::open(&marker).and_then(|file| file.take(LONGEST).read_to_string(&mut text));
+    let read = open_file(&marker).and_then(|file| file.take(LONGEST).read_to_string(&mut text));
     let Some(place) = text.strip_prefix("gitdir:").filter(|_| read.is_ok()) else { return false };
     let mut parts = place.trim().trim_end_matches('/').rsplit('/');
     let named = parts.next().is_some_and(|name| !["", ".", ".."].contains(&name));

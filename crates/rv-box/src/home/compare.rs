@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
-use std::fs::File;
 use std::io::{self, BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 
@@ -351,7 +350,7 @@ impl Look<'_> {
             let runs = care::when(path, matches!(work.what, What::Link(_)), &self.runs);
             let runs = runs.or_else(|| {
                 path.extension().filter(|end| end.eq_ignore_ascii_case("md"))?;
-                let text = hide::text(&self.copy.work.join(path))?;
+                let text = hide::boxed_text(&self.copy.work.join(path))?;
                 care::brings_hooks(path, &text)
             });
             runs.map_or(Fate::Lands, Fate::Runs)
@@ -595,7 +594,7 @@ fn is_empty(folder: &Path) -> bool {
 /// Whether two files hold the same bytes.
 fn same(one: &Path, other: &Path) -> Result<bool> {
     let compare = || {
-        let (one, other) = (File::open(one)?, File::open(other)?);
+        let (one, other) = (tree::open_file(one)?, tree::open_file(other)?);
         if one.metadata()?.len() != other.metadata()?.len() {
             return Ok(false);
         }
@@ -614,4 +613,31 @@ fn same(one: &Path, other: &Path) -> Result<bool> {
         }
     };
     compare().map_err(|why: io::Error| Error::file("Reading", one)(why))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn a_file_that_became_a_pipe_or_a_link_is_not_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = |name: &str| folder.path().join(name);
+        std::fs::write(path("file"), "").unwrap();
+        assert!(same(&path("file"), &path("file")).unwrap());
+        let made = std::process::Command::new("mkfifo").arg(path("pipe")).status().unwrap();
+        assert!(made.success());
+        symlink(path("file"), path("link")).unwrap();
+        for name in ["pipe", "link"] {
+            assert!(same(&path("file"), &path(name)).is_err(), "{name}");
+            assert!(same(&path(name), &path("file")).is_err(), "{name}");
+            assert!(contents(&path(name), LARGEST_TEXT).is_err(), "{name}");
+        }
+        assert_eq!(hide::boxed_text(&path("pipe")), None);
+        assert_eq!(settings::in_file(&path("pipe")), None);
+        // A skill may be a link, and its hooks count then too.
+        assert_eq!(hide::boxed_text(&path("link")).as_deref(), Some(""));
+    }
 }

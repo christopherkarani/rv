@@ -163,3 +163,15 @@ fn a_repair_is_named_with_what_to_type() {
     assert!(needs.todo.starts_with("Its settings name an rv that is gone. Type "));
     assert!(needs.todo.contains(&needs.types));
 }
+
+#[test]
+fn a_box_that_cannot_be_counted_keeps_no_other_waiting() {
+    let mut count = Counter::start();
+    let before = LONGEST_COUNT + Duration::from_secs(1);
+    count.now = Some((BOX.to_owned(), Instant::now().checked_sub(before).unwrap()));
+    assert_eq!(count.given_up().as_deref(), Some(BOX));
+    assert_eq!(count.given_up(), None);
+    assert!(count.now.is_none() && count.too_long.contains(BOX));
+    // It is not asked for again, and the new thread waits for the next one.
+    assert!(matches!(count.answers.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
+}

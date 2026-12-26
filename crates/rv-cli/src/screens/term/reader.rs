@@ -1,7 +1,7 @@
 //! Reads what happens while rv term is open, in a thread of its own, so that
 //! no key waits for a disk.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
@@ -32,6 +32,8 @@ const GUARD: Duration = Duration::from_secs(10);
 const AGAIN: Duration = Duration::from_secs(2);
 /// Counting what a box changed reads its project.
 const COUNT: Duration = Duration::from_secs(3);
+/// A box that takes longer to count is shown without numbers.
+const LONGEST_COUNT: Duration = Duration::from_secs(60);
 /// How far back it knows.
 const DAYS: i64 = 7;
 /// How long a line of a box waits for rv to know the box.
@@ -201,6 +203,9 @@ impl State {
         for (id, files) in self.count.done() {
             is_new |= self.facts.so_far.get(&id) != Some(&files);
             self.facts.so_far.insert(id, files);
+        }
+        if let Some(id) = self.count.given_up() {
+            is_new |= self.facts.so_far.remove(&id).is_some();
         }
         is_new
     }
@@ -417,7 +422,9 @@ struct Counter {
     /// What a box did since it was counted last.
     wanted: HashMap<String, ProjectCopy>,
     /// The one that is counted now, and since when.
-    now: Option<Instant>,
+    now: Option<(String, Instant)>,
+    /// Those that took too long. They are not counted again.
+    too_long: HashSet<String>,
     turn: Turn,
 }
 
@@ -441,18 +448,32 @@ impl Counter {
                 }
             }
         });
-        Self { asks, answers, wanted: HashMap::new(), now: None, turn: Turn::default() }
+        let (wanted, too_long) = (HashMap::new(), HashSet::new());
+        Self { asks, answers, wanted, now: None, too_long, turn: Turn::default() }
     }
 
     fn wants(&mut self, id: &str, copy: &ProjectCopy) {
-        self.wanted.insert(id.to_owned(), copy.clone());
+        if !self.too_long.contains(id) {
+            self.wanted.insert(id.to_owned(), copy.clone());
+        }
+    }
+
+    /// A box whose count takes too long. The others get a new thread, so that
+    /// one box cannot keep them waiting.
+    fn given_up(&mut self) -> Option<String> {
+        let (id, _) = self.now.take_if(|(_, since)| since.elapsed() >= LONGEST_COUNT)?;
+        self.wanted.remove(&id);
+        self.too_long.insert(id.clone());
+        let new = Self::start();
+        (self.asks, self.answers) = (new.asks, new.answers);
+        Some(id)
     }
 
     /// What is counted, and starts the next one.
     fn done(&mut self) -> Vec<(String, Vec<Changed>)> {
         let mut all = Vec::new();
         for (id, files) in self.answers.try_iter() {
-            if let Some(since) = self.now.take() {
+            if let Some((_, since)) = self.now.take() {
                 self.turn = Turn(Some((Instant::now(), since.elapsed())));
             }
             // A box that writes at this moment can't be counted: next time.
@@ -462,9 +483,9 @@ impl Counter {
             && self.turn.is_due(COUNT)
             && let Some(id) = self.wanted.keys().next().cloned()
             && let Some(copy) = self.wanted.remove(&id)
-            && self.asks.send((id, copy)).is_ok()
+            && self.asks.send((id.clone(), copy)).is_ok()
         {
-            self.now = Some(Instant::now());
+            self.now = Some((id, Instant::now()));
         }
         all
     }

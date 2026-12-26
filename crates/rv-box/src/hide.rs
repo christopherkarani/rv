@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::letters::{self, BEGINNING, Text};
 use crate::mask::{self, Kind};
+use crate::tree;
 
 /// The largest file rv reads for its keys. A larger one that is known to hold
 /// some is left out.
@@ -285,7 +286,7 @@ impl Hiding {
         if self.hidden.is_empty() {
             return Ok(false);
         }
-        let file = File::open(path)?;
+        let file = tree::open_file(path)?;
         for one in &self.hidden {
             if !places(&file, one.stand_in.as_bytes())?.is_empty() {
                 return Ok(true);
@@ -356,15 +357,23 @@ pub(crate) fn text(path: &Path) -> Option<String> {
     read(path).map(|text| text.text)
 }
 
+/// The same for a file or a link in a box, which may be a pipe by now.
+pub(crate) fn boxed_text(path: &Path) -> Option<String> {
+    text_of(&tree::open_linked(path).ok()?).map(|text| text.text)
+}
+
 fn read(path: &Path) -> Option<Text> {
-    let file = File::open(path).ok()?;
+    text_of(&File::open(path).ok()?)
+}
+
+fn text_of(mut file: &File) -> Option<Text> {
     let mut bytes = Vec::new();
     // Most large files are no texts, which their beginning tells.
-    (&file).take(BEGINNING as u64).read_to_end(&mut bytes).ok()?;
+    file.by_ref().take(BEGINNING as u64).read_to_end(&mut bytes).ok()?;
     if !letters::may_be_text(&bytes) {
         return None;
     }
-    (&file).take(LARGEST).read_to_end(&mut bytes).ok()?;
+    file.take(LARGEST).read_to_end(&mut bytes).ok()?;
     (bytes.len() as u64 <= LARGEST).then(|| Text::of(bytes))?
 }
 
@@ -411,11 +420,12 @@ fn places(file: &File, wanted: &[u8]) -> io::Result<Vec<u64>> {
     }
 }
 
-/// Reads a whole file, or `None` when it is larger than `most`.
+/// Reads a whole file, or `None` when it is larger than `most`. A link or a pipe
+/// is an error.
 pub(crate) fn contents(path: &Path, most: u64) -> Result<Option<Vec<u8>>> {
     let read = || {
         let mut bytes = Vec::new();
-        File::open(path)?.take(most + 1).read_to_end(&mut bytes)?;
+        tree::open_file(path)?.take(most + 1).read_to_end(&mut bytes)?;
         Ok(bytes)
     };
     let bytes = read().map_err(rv_core::Error::file("Reading", path))?;
