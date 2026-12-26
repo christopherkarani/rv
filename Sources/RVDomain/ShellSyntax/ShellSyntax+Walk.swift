@@ -15,16 +15,36 @@ extension ShellSyntax.Script {
     public var topLevelCommands: [ShellSyntax.Command] {
         lists.flatMap { $0.pipelines.flatMap(\.commands) }
     }
+
+    /// This script and every script inside it, an outer one before its own.
+    public var everyScript: [ShellSyntax.Script] {
+        [self] + topLevelCommands.flatMap(\.innerScripts).flatMap(\.everyScript)
+    }
 }
 
 extension ShellSyntax.Command {
     /// The scripts one level inside this command: a group's, a loop's, a
-    /// function's, or those of a simple command's substitutions.
+    /// function's, and those of the substitutions in a simple command, in a
+    /// loop's or test's own words and in a compound command's redirects.
     public var innerScripts: [ShellSyntax.Script] {
+        var out: [ShellSyntax.Script] = []
         switch self {
-        case .simple: substitutionBodies
-        case .subshell(let inner, _), .group(let inner, _), .function(_, let inner, _): [inner]
-        case .compound(_, _, let parts, _): parts
+        case .simple: return substitutionBodies
+        case .subshell(let inner, _), .group(let inner, _), .function(_, let inner, _): out = [inner]
+        case .compound(_, let words, let parts, _):
+            out = parts
+            ShellSyntax.visit(words.flatMap(\.parts), { _ in }, substitution: { out.append($0); return false })
+        }
+        ShellSyntax.visit(redirects, { _ in }, substitution: { out.append($0); return false })
+        return out
+    }
+
+    /// The redirects on this command itself: `{ …; } > f` has one.
+    public var redirects: [ShellSyntax.Redirect] {
+        switch self {
+        case .simple(let simple): simple.redirects
+        case .subshell(_, let bounds), .group(_, let bounds), .function(_, _, let bounds), .compound(_, _, _, let bounds):
+            bounds.redirects
         }
     }
 

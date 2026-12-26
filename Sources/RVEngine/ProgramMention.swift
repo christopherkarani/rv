@@ -63,11 +63,8 @@ package func withoutComments(_ raw: String) -> String {
     guard raw.contains("#") else { return raw } // mutate:skip: a shortcut, text without a `#` has no comment
     let parsed = ShellSyntax.parse(raw)
     guard parsed.ambiguous == false else { return raw }
-    func comments(_ script: ShellSyntax.Script) -> [Range<Int>] {
-        script.comments.map(\.utf8) + script.topLevelCommands.flatMap(\.innerScripts).flatMap(comments)
-    }
     var utf8 = Array(raw.utf8)
-    let placed = Set(comments(parsed.script)).filter { range in
+    let placed = Set(parsed.script.everyScript.flatMap(\.comments).map(\.utf8)).filter { range in
         utf8[range].first == UInt8(ascii: "#") && utf8[range].contains(UInt8(ascii: "\n")) == false
     }
     for comment in placed.sorted(by: { $0.lowerBound > $1.lowerBound }) { utf8.removeSubrange(comment) }

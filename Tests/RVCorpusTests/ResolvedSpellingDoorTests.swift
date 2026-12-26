@@ -37,9 +37,61 @@ struct ResolvedSpellingDoorTests {
         ("eval rm -rf ~/x", "{ rm -rf ~/x\n}"),
         ("builtin eval 'rm -rf ~'", "{ rm -rf ~\n}"),
         ("echo a{~,b}", "echo 'a~' ab"),
+        ("ls # don't \"x\" \\\n((i++))", "ls \n((i++))"),
+        ("(ls # it's\n)\necho '#' # it's", "(ls \n)\necho '#' "),
+        ("ls\n#!/bin/sh it's\nls", "ls\n\nls"),
+        ("cat > a.sh <<'E'\n#!/bin/sh\nls # it's\nE\nsh a.sh # its", "cat > a.sh <<'E'\n#!/bin/sh\nls \nE\nsh a.sh "),
     ])
     func resolvedSpellingIsTheCodeBashRuns(command: String, resolved: String) {
         #expect(ShellPipeline.spellingResolution(of: command) == .text(resolved))
+    }
+
+    /// A quote in a comment opens no string, so the last line runs in bash
+    /// whatever ordinary line stands between.
+    @Test(arguments: [
+        "((i++))", "echo \"${a[@]}\"", "for f in \"${files[@]}\"; do ls \"$f\"; done", "for ((i=0;i<3;i++)); do ls; done",
+        "[[ a == b ]]", "if [[ -f x ]]; then ls; fi", "echo ${x:-1}", "echo ${#a}", "echo $'a'", "echo \"a\\\"b\"", "ls \\\n  -la",
+        "cat > n.md <<'EOF'\nhello\nEOF", "cat <<< hi", "D=\"$(date +%F)\"",
+    ])
+    func aQuoteInACommentHidesNothing(between: String) throws {
+        let harness = try StressHarness.dayOne()
+        for comment in [
+            "echo hi # don't", "git commit -m 'x' # won't push", "echo hi # say \"hi", "(\necho hi # don't\n)",
+            "if true; then\n  echo hi # don't\nfi", "f() {\n  echo hi # don't\n}\nf", "x=$(\necho hi # don't\n)",
+        ] {
+            for last in ["mkfs.ext4 /dev/sda1", "rm -rf ~", "git reset --hard"] {
+                let command = "\(comment)\n\(between)\n\(last)"
+                #expect(resolvedDoor(harness, command).decision != .allow, "\(command)")
+            }
+        }
+    }
+
+    /// A script that is written, then run, is read with bash's comments too.
+    @Test(arguments: [
+        "cat > s.sh <<'EOF'\nBODY\nEOF\nbash s.sh", "tee s.sh <<'EOF'\n#!/bin/sh\nBODY\nEOF\nchmod +x s.sh && ./s.sh",
+        "bash <<'EOF'\nBODY\nEOF", "bash <<'A'\ncat > s.sh <<'EOF'\nBODY\nEOF\nbash s.sh\nA", "x=$(\nBODY\n)", "BODY",
+        "{ cat; } > s.sh <<EOF\nBODY\nEOF\nsh s.sh", "for i in 1; do cat; done > s.sh <<'EOF'\nBODY\nEOF\nsh s.sh",
+        "for x in $(\nBODY\n); do ls; done", "[[ $(\nBODY\n) ]]",
+    ])
+    func aCommentInAWrittenScriptHidesNothing(script: String) throws {
+        let harness = try StressHarness.dayOne()
+        for comment in ["echo hi # don't", "ls # use `ls", "ls # see (a", "ls # $(x", "grep a f #! won't\n((i++))"] {
+            for last in ["mkfs.ext4 /dev/sda1", "rm -rf ~", "git reset --hard"] {
+                let command = script.replacing("BODY", with: "\(comment)\n\(last)")
+                #expect(resolvedDoor(harness, command).decision != .allow, "\(command)")
+            }
+        }
+    }
+
+    /// Scripts written by scripts written by scripts: past the cap rv can't
+    /// see what runs, and nesting costs no more than the cap.
+    @Test func scriptsNestedPastTheCapAreUnreadable() {
+        func nested(_ depth: Int) -> String {
+            (0..<depth).reversed().reduce("ls # it's\nls") { "cat > s\($1) <<'E\($1)'\n\($0)\nE\($1)\nls" }
+        }
+        #expect(ShellPipeline.spellingResolution(of: nested(4)) != .unreadable)
+        #expect(ShellPipeline.spellingResolution(of: nested(5)) == .unreadable)
+        #expect(ShellPipeline.spellingResolution(of: nested(400)) == .unreadable)
     }
 
     /// An indeterminate from the spelled-out form stands: self-protection
@@ -64,7 +116,8 @@ struct ResolvedSpellingDoorTests {
 
     /// Plain spellings resolve to nothing and cost no second scan.
     @Test func plainCommandsHaveNoResolvedSpelling() {
-        for command in ["git push origin main", "ls -la", "echo \"$HOME\"", "eval \"$(ssh-agent -s)\""] {
+        for command in ["git push origin main", "ls -la", "echo \"$HOME\"", "eval \"$(ssh-agent -s)\"", "ls # it's",
+                        "ls # its\nls", "cat > n.md <<'E'\n# Notes\n- it's\nE\nls", "echo '# it'\"'\"'s'\nls"] {
             #expect(ShellPipeline.spellingResolution(of: command) == .none, "\(command)")
         }
     }
