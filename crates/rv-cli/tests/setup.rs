@@ -4,7 +4,6 @@
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -310,8 +309,13 @@ fn an_agents_script_cannot_take_rv_off() {
             (agent, "#!/bin/sh\nsh ./fix.sh\necho \"ended with $?\"\n"),
             ("fix.sh", "echo y | rv2 uninstall\n"),
         ] {
-            fs::write(rv.at(file), text).unwrap();
-            fs::set_permissions(rv.at(file), PermissionsExt::from_mode(0o755)).unwrap();
+            // `install` writes it, and not this process: a program that another
+            // test starts at this moment would hold the open file, and Linux
+            // starts no file that somebody still writes.
+            fs::write(rv.at("text"), text).unwrap();
+            let mut install = Command::new("install");
+            install.args(["-m", "755"]).args([rv.at("text"), rv.at(file)]);
+            assert!(install.status().unwrap().success());
         }
         let (_, text) = said(&rv.command(&rv.at(agent)).output().unwrap());
         assert!(text.contains(&format!("\"started_by\": \"{agent}\"")), "{text}");

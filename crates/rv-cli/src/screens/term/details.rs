@@ -95,7 +95,7 @@ pub(super) fn beside(term: &Term, run: &Run, step: &Step, w: usize, is_alone: bo
         }
     } else if step.did == Did::Used {
         out.push(Line::new());
-        out.extend(wrap(STAND_IN, w).iter().map(|line| grey(line)));
+        out.extend(wrap(stand_in(run), w).iter().map(|line| grey(line)));
     } else if let Some(why) = step.no_copy {
         out.push(Line::new());
         out.extend(missing(why, w));
@@ -117,8 +117,16 @@ pub(super) fn beside(term: &Term, run: &Run, step: &Step, w: usize, is_alone: bo
     out
 }
 
-const STAND_IN: &str = "The box holds only a stand-in. rv put the real key in on the way out.";
 const ONLY_THE_BOX_KNOWS: &str = "rv in the box stopped it. The words alone do not say why.";
+
+/// Who had only a stand-in. Not every key is used from a box.
+const fn stand_in(run: &Run) -> &'static str {
+    if run.in_box {
+        "The box holds only a stand-in. rv put the real key in on the way out."
+    } else {
+        "The program had only a stand-in. rv put the real key in on the way out."
+    }
+}
 
 /// What the agent did before and after.
 fn around(run: &Run, step: &Step, w: usize, is_alone: bool, out: &mut Vec<Line>) {
@@ -189,7 +197,7 @@ pub(super) fn opened(term: &Term, run: &Run, step: &Step, w: usize) -> Vec<Line>
     let says = match (&step.back, step.no_copy, step.did) {
         (Some(back), ..) => format!("It ran. rv kept {} first.", back.much),
         (_, Some(why), _) => why.to_owned(),
-        (.., Did::Used) => STAND_IN.to_owned(),
+        (.., Did::Used) => stand_in(run).to_owned(),
         _ => "Nothing in it is on the list of what rv stops.".to_owned(),
     };
     out.extend(wrap(&says, w.saturating_sub(2)).iter().map(|line| Line::new().grey(line)));

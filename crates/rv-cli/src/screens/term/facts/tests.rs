@@ -48,6 +48,29 @@ fn facts(entries: Vec<Entry>) -> Facts {
     Facts { home: "/home/t".into(), entries, ..Facts::default() }
 }
 
+#[test]
+fn a_key_of_a_program_on_this_computer_is_not_said_to_be_in_a_box() {
+    let used = Entry {
+        session: None,
+        event: Event::KeyUsed {
+            key: "STRIPE_SECRET_KEY".to_owned(),
+            to: "api.stripe.com".to_owned(),
+            request: "GET /v1/charges".to_owned(),
+            status: Some(200),
+            times: 1,
+        },
+        ..ran("key111", 12, "")
+    };
+    let world = facts(vec![ran("one111", 10, "npm test"), used]).world(at(20));
+    let mut term = super::super::state::Term::new(world);
+    term.tab = super::super::state::Tab::Log;
+    for (cols, rows) in [(132, 34), (80, 24), (46, 34)] {
+        let screen = crate::look::still(&term.draw(cols, rows), cols);
+        assert!(screen.contains("had"), "{screen}");
+        assert!(screen.contains("stand-in") && !screen.contains("box"), "{screen}");
+    }
+}
+
 fn a_box(began: i64, ended: Option<i64>) -> BoxFacts {
     BoxFacts {
         host: Host::Claude,
