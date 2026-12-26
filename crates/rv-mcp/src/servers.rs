@@ -71,6 +71,41 @@ impl How {
             _ => false,
         }
     }
+
+    /// Both as one, with the settings of both. `None` when they are different
+    /// servers, or when one setting has two values: `PROFILE=work` in one app
+    /// and `PROFILE=home` in another are two.
+    #[must_use]
+    pub fn joined(&self, other: &Self) -> Option<Self> {
+        if !self.is_same(other) {
+            return None;
+        }
+        let mut both = self.clone();
+        match (&mut both, other) {
+            (Self::Address { headers, .. }, Self::Address { headers: more, .. }) => {
+                take_all(headers, more)?;
+            }
+            (
+                Self::Program { variables, folder, .. },
+                Self::Program { variables: more, folder: other, .. },
+            ) => {
+                take_all(variables, more)?;
+                if folder != other {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        Some(both)
+    }
+}
+
+/// Adds what is missing. `None` when a name has another value.
+fn take_all(ours: &mut BTreeMap<String, String>, more: &BTreeMap<String, String>) -> Option<()> {
+    more.iter().try_for_each(|(name, value)| {
+        let kept = ours.entry(name.clone()).or_insert_with(|| value.clone());
+        (kept == value).then_some(())
+    })
 }
 
 /// The host and port in an address.
@@ -370,6 +405,35 @@ mod tests {
 
     fn address(url: &str) -> How {
         How::Address { url: url.into(), headers: BTreeMap::new() }
+    }
+
+    #[test]
+    fn one_server_in_two_apps_has_the_settings_of_both() {
+        let notes = |of: &[(&str, &str)], folder: Option<&str>| How::Program {
+            program: "notes".into(),
+            arguments: vec!["serve".into()],
+            variables: of.iter().map(|(name, value)| ((*name).into(), (*value).into())).collect(),
+            folder: folder.map(PathBuf::from),
+        };
+        let bare = notes(&[], None);
+        let loud = notes(&[("LOG", "debug")], None);
+        assert_eq!(bare.joined(&loud), Some(loud.clone()));
+        assert_eq!(loud.joined(&bare), Some(loud.clone()));
+        let work = notes(&[("LOG", "debug"), ("PROFILE", "work")], None);
+        assert_eq!(notes(&[("PROFILE", "work")], None).joined(&loud), Some(work.clone()));
+        // Each does something else.
+        assert_eq!(work.joined(&notes(&[("PROFILE", "home")], None)), None);
+        assert_eq!(bare.joined(&notes(&[], Some("/tmp"))), None);
+        let at = |headers: &[(&str, &str)]| How::Address {
+            url: "https://mcp.example.com/mcp".into(),
+            headers: headers.iter().map(|(a, b)| ((*a).into(), (*b).into())).collect(),
+        };
+        assert_eq!(
+            address("https://mcp.example.com/mcp/").joined(&at(&[])).unwrap().url().unwrap(),
+            "https://mcp.example.com/mcp/"
+        );
+        assert_eq!(at(&[("Team", "a")]).joined(&at(&[("Team", "b")])), None);
+        assert_eq!(bare.joined(&at(&[])), None);
     }
 
     #[test]

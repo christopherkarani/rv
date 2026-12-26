@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use rv_core::App;
 use rv_hooks::wiring::servers as entries;
 use rv_mcp::copied::{self, Draft};
-use rv_mcp::{Server, known};
+use rv_mcp::{How, Server, known};
 
 use super::{Desk, apps, names, title_of};
 use crate::look::plain;
@@ -56,9 +56,14 @@ pub(super) fn outside(desk: &Desk<'_>, all: &[Server]) -> Vec<Own> {
         if is_in_rv(&draft) {
             continue;
         }
-        // Two apps may start the same server a little differently: it is one.
-        match found.iter_mut().find(|own| own.draft.how.is_same(&draft.how)) {
-            Some(Own { from: From::Apps(apps), .. }) => {
+        // Two apps may write the same server a little differently: it is one.
+        let same = found
+            .iter_mut()
+            .find_map(|own| own.draft.how.joined(&draft.how).map(|both| (own, both)));
+        match same {
+            Some((Own { from: From::Apps(apps), draft: ours, .. }, both)) => {
+                ours.how = both;
+                ours.off &= draft.off;
                 if !apps.contains(&app) {
                     apps.push(app);
                 }
@@ -73,13 +78,18 @@ pub(super) fn outside(desk: &Desk<'_>, all: &[Server]) -> Vec<Own> {
     // A file that cannot be read has none that rv could show.
     for one in entries::of_project(&desk.project).unwrap_or_default() {
         let Some(draft) = copied::entry(Some(&one.name), &one.entry) else { continue };
-        if is_in_rv(&draft) || found.iter().any(|own| own.draft.how.is_same(&draft.how)) {
+        if is_in_rv(&draft) || found.iter().any(|own| has_all_of(&own.draft.how, &draft.how)) {
             continue;
         }
         let name = name_of(&draft, &one.name);
         found.push(Own { name, draft, from: From::Project(one.file) });
     }
     found
+}
+
+/// Whether nothing is lost when one server takes the place of the other.
+pub(super) fn has_all_of(ours: &How, theirs: &How) -> bool {
+    ours.joined(theirs).as_ref() == Some(ours)
 }
 
 /// `Linear`, also where an app calls it `linear-server`.

@@ -590,6 +590,40 @@ fn the_pick_list_starts_with_what_is_here_already() {
 }
 
 #[test]
+fn one_server_in_two_apps_is_one_row_unless_its_settings_differ() {
+    let home = Home::new();
+    let list = |env: serde_json::Value| {
+        let entry = serde_json::json!({"command": home.notes(), "env": env});
+        serde_json::json!({"mcpServers": {"notes": entry}}).to_string()
+    };
+    // Turns these off, so that nothing is added.
+    let rows = |off: &[usize]| {
+        let person = Scripted::default();
+        person.turns.replace(Some(off.to_vec()));
+        home.add(&[], &person).unwrap();
+        let rows = person.rows.take();
+        rows.iter().map(|row| console::strip_ansi_codes(row).into_owned()).collect::<Vec<_>>()
+    };
+    let with_notes = |rows: &[String]| rows.iter().filter(|row| row.contains("notes")).count();
+    home.put(".claude.json", &list(serde_json::json!({})));
+    home.put(".cursor/mcp.json", &list(serde_json::json!({"PROFILE": "home"})));
+    let both = rows(&[0]);
+    assert!(both[0].contains("Claude and Cursor"), "{both:?}");
+    assert_eq!(with_notes(&both), 1, "{both:?}");
+
+    // Two profiles are two servers, and one never takes the other's place.
+    home.put(".claude.json", &list(serde_json::json!({"PROFILE": "work"})));
+    let two = rows(&[0, 1]);
+    assert_eq!(with_notes(&two), 2, "{two:?}");
+    let person = Scripted::default();
+    person.turns.replace(Some(vec![1]));
+    assert!(good(home.add(&[], &person)));
+    assert_eq!(home.all().len(), 1);
+    assert!(home.read(".cursor/mcp.json").contains("PROFILE"), "{}", home.read(".cursor/mcp.json"));
+    assert!(!home.read(".claude.json").contains("work"), "{}", home.read(".claude.json"));
+}
+
+#[test]
 fn names_in_a_row_are_servers_and_not_a_program() {
     let home = Home::new();
     with_two_outside(&home);

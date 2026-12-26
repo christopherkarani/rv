@@ -389,8 +389,8 @@ pub(super) fn same_in_apps(
         |value: &rv_keys::Value| values.iter().any(|(_, known)| known.expose() == value.expose());
     let same = own.into_iter().filter_map(|(app, one)| {
         let theirs = copied::entry(Some(&one.name), &one.entry)?;
-        let is_same =
-            theirs.how.is_same(&draft.how) && theirs.secrets.iter().all(|(_, v)| is_held(v));
+        let is_same = super::own::has_all_of(&draft.how, &theirs.how)
+            && theirs.secrets.iter().all(|(_, v)| is_held(v));
         is_same.then(|| {
             let entry = copied::hide(&one.entry, values);
             let before = Before { app, file: one.file.clone(), name: one.name.clone(), entry };
