@@ -18,7 +18,7 @@ use rv_hooks::wiring::{install_in_box, look_in_box, servers};
 use rv_log::{Entry, Event, Log};
 
 use super::super::log::was_stopped;
-use crate::look;
+use crate::look::{self, Tone};
 
 /// How long the rv outside may take to say that the agent can draw. It is
 /// gone after that, and so is the way out of the box.
@@ -50,7 +50,10 @@ pub(crate) fn start(mut words: impl Iterator<Item = OsString>) -> ExitCode {
     let talk = Talk::at(talk);
     let words: Vec<OsString> = words.skip(1).collect();
     let started = Timestamp::now();
-    let ended = prepare(host, &agent, &talk).and_then(|paths| {
+    let ended = prepare(host, &agent, &talk).and_then(|(paths, word)| {
+        if let Some(word) = word {
+            println!("{}", look::bar_line(Tone::Amber, &word));
+        }
         let mut program = Command::new(program(&paths, &agent));
         program.args(&words);
         // The agent has a Ctrl-C of its own.
@@ -128,7 +131,8 @@ fn program(paths: &Paths, agent: &Agent) -> std::path::PathBuf {
     paths.home().join(".local/bin").join(agent.program)
 }
 
-fn prepare(host: Host, agent: &Agent, talk: &Talk) -> Result<Paths> {
+/// Gives back what the person should know before the agent starts.
+fn prepare(host: Host, agent: &Agent, talk: &Talk) -> Result<(Paths, Option<String>)> {
     talk.say(&Note::Booted)?;
     let paths = Paths::installed()?;
     if !program(&paths, agent).exists() {
@@ -144,7 +148,7 @@ fn prepare(host: Host, agent: &Agent, talk: &Talk) -> Result<Paths> {
     for project in [Path::new("/work"), &here] {
         install_in_box(host, &paths, &project.to_string_lossy())?;
     }
-    look_in_box(host, &paths, talk.look().as_deref())?;
+    let word = look_in_box(host, &paths, talk.look().as_deref())?;
     if let Some(app) = App::of(host) {
         let mark = paths.root().join(IN_A_BOX);
         std::fs::write(&mark, "").map_err(Error::file("Writing", &mark))?;
@@ -160,7 +164,7 @@ fn prepare(host: Host, agent: &Agent, talk: &Talk) -> Result<Paths> {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    Ok(paths)
+    Ok((paths, word))
 }
 
 /// Puts rv's settings where the hook reads them. An agent in another box may
