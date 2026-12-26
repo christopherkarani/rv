@@ -51,6 +51,10 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
         look::blank();
         let what = format!("{} is guarded, but not inside skills", agent(Host::Claude));
         look::bar(Tone::Amber, &what, "", doctor::SKILLS);
+        if let Some(last) = &today.last_stop {
+            look::blank();
+            last_stop(last, now, paths);
+        }
         ("Guard them too", "rv setup")
     } else if guard.guarded.is_empty() && guard.waiting.is_empty() && !guard.has_here {
         ("Set rv up for your agents", "rv setup")

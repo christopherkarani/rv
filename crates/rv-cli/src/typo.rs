@@ -60,7 +60,9 @@ fn parse(words: &[OsString]) -> Result<Rv, clap::Error> {
 fn not_a_key(command: Option<&Command>) -> Option<&str> {
     let Some(Command::Keys { action: Some(Keys::One(words)), .. }) = command else { return None };
     let first = words.first()?;
-    (words.len() > 1 || KEYS.iter().any(|word| slips(first, word) == 1)).then_some(first)
+    let is_json = matches!(&**words, [_, option] if option == "--json");
+    ((words.len() > 1 && !is_json) || KEYS.iter().any(|word| slips(first, word) == 1))
+        .then_some(first)
 }
 
 /// What can stand behind `rv keys` besides a key.
@@ -124,11 +126,23 @@ fn meant(words: &[OsString], error: &clap::Error) -> Result<Option<Command>, Exi
         }
         _ => no_command(&wrong),
     };
-    if words.len() == 1 && slips(&wrong, "status") == 1 {
-        look::unknown("unknown_command", &message, Some(("See how rv is", "rv")));
-        return Err(ExitCode::from(USAGE));
+    // These two are words of rv's that clap does not know.
+    for (word, way) in
+        [("status", ("See how rv is", "rv")), ("help", ("Every command", "rv --help"))]
+    {
+        if words.len() == 1 && slips(&wrong, word) == 1 {
+            look::unknown("unknown_command", &message, Some(way));
+            return Err(ExitCode::from(USAGE));
+        }
     }
-    let near = text(ContextKind::SuggestedSubcommand).filter(|right| slips(&wrong, right) <= 2);
+    let near = match error.get(ContextKind::SuggestedSubcommand) {
+        Some(ContextValue::String(one)) => Some(one.clone()),
+        Some(ContextValue::Strings(all)) => {
+            all.iter().min_by_key(|one| slips(&wrong, one)).cloned()
+        }
+        _ => None,
+    };
+    let near = near.filter(|right| slips(&wrong, right) <= 2);
     let right = near.and_then(|right| {
         let words: Vec<OsString> = words
             .iter()
@@ -178,7 +192,7 @@ const fn only_shows(command: &Command) -> bool {
         | Command::Held { .. }
         | Command::Doctor { .. }
         | Command::Test { .. }
-        | Command::Keys { action: None | Some(Keys::List | Keys::One(_)), .. }
+        | Command::Keys { action: None | Some(Keys::List { .. } | Keys::One(_)), .. }
         | Command::Mcp { action: None | Some(Mcp::List) }
         | Command::Analytics { turn: None } => true,
         Command::Undo { list, .. } => *list,

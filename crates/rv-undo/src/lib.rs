@@ -45,7 +45,7 @@ pub use files::copy_file;
 pub use find::is_made_again;
 pub use keeper::Keeper;
 pub use losses::{Doubt, Folders, Losses, losses, losses_in_scripts};
-pub use since::Changed;
+pub use since::{Changed, Since};
 
 /// Something a command would take away.
 ///
