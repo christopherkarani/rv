@@ -49,7 +49,13 @@ jobs:
       # RVIsolationTests run sharded exactly as in pr.yml: all 598 tests in
       # one process collapse shared-runner throughput (blocking waits
       # saturate the small pool and queueing spirals past any job timeout).
+      # Swift Testing starts every test of a product at once. On three cores
+      # the 1,900 of RVServiceTests queue behind each other until those with
+      # a deadline miss it (70 failed that way in run 51901561052). Eight at a
+      # time, as in macos-full.yml, takes as long in total.
       - name: Preflight + module tests
+        env:
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "8"
         run: |
           Scripts/gate.sh \
             RVDomainTests RVEngineTests RVPacksTests RVPolicyTests \
