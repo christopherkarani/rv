@@ -10,7 +10,7 @@ use std::time::Duration;
 use console::Term;
 
 use super::list::{Back, on, write};
-use super::paint::{self, MARGIN, Shade, Surface};
+use super::paint::{self, Shade, Surface};
 use super::stage::frame;
 use super::tty::{Key, Keys};
 use super::{Mark, Tone, cut, width};
@@ -331,12 +331,10 @@ impl Window {
         Some(Self { keys, shown: Vec::new(), size: (0, 0), _back: Back::later() })
     }
 
-    /// Columns for the text, behind the margin, and rows.
+    /// Columns and rows.
     pub(crate) fn size() -> (usize, usize) {
         let size = Term::stdout().size_checked();
-        let (columns, rows) =
-            size.map_or((80, 24), |(rows, columns)| (usize::from(columns), usize::from(rows)));
-        (columns.saturating_sub(MARGIN.len()), rows)
+        size.map_or((80, 24), |(rows, columns)| (usize::from(columns), usize::from(rows)))
     }
 
     /// Shows these lines. Only what differs from the last ones is written.
@@ -352,7 +350,7 @@ impl Window {
         for (at, line) in lines.iter().enumerate().take(size.1) {
             let line = line.paint(on(), size.0, clock);
             if self.shown.get(at) != Some(&line) {
-                text.push_str(&format!("\x1b[{};1H\x1b[0m{MARGIN}{line}\x1b[0m\x1b[K", at + 1));
+                text.push_str(&format!("\x1b[{};1H\x1b[0m{line}\x1b[0m\x1b[K", at + 1));
             }
             match self.shown.get_mut(at) {
                 Some(old) => *old = line,

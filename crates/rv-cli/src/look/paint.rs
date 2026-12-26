@@ -30,7 +30,8 @@ pub(super) const fn is_sign(c: char) -> bool {
 const WIDTH: usize = 80;
 
 /// On a terminal every line of rv starts one column in, away from the edge
-/// of the window. A pipe gets no margin.
+/// of the window. A pipe gets no margin, and what fills a whole window has it
+/// in its own lines.
 pub(super) const MARGIN: &str = " ";
 
 /// The margin as this reader gets it.
