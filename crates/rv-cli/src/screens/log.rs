@@ -90,8 +90,13 @@ fn read(log: &Log, wanted: Wanted, is_wanted: impl Fn(&Entry) -> bool) -> Result
         }
         entries.push(entry);
     }
+    // What a box stopped is written down when the box ends.
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.at));
     Ok(entries)
 }
+
+/// How far behind its time an entry can stand: as long as a box may run.
+const LATE: i64 = 7 * 24;
 
 /// What happened since midnight.
 #[derive(Debug, Default)]
@@ -110,14 +115,18 @@ impl Today {
         let mut today = Self::default();
         for entry in Log::at(paths.log()).entries()? {
             let entry = entry?;
-            // Entries stand in the order of their time.
-            if now.duration_since(entry.at).as_hours() >= 24 {
-                break;
+            // Entries stand in the order of their time, but for those of a box.
+            match now.duration_since(entry.at).as_hours() {
+                ..24 => {}
+                24..LATE => continue,
+                _ => break,
             }
             let is_today = is_today(entry.at);
             if was_stopped(&entry) {
                 today.stopped += usize::from(is_today);
-                today.last_stop.get_or_insert(entry);
+                if today.last_stop.as_ref().is_none_or(|last| last.at < entry.at) {
+                    today.last_stop = Some(entry);
+                }
             } else if matches!(entry.event, Event::Judged { .. }) {
                 today.ran += usize::from(is_today);
             }
