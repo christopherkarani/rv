@@ -158,11 +158,11 @@ extension SecretRunProcess {
     /// With `terminal`, the path of a pseudo-terminal's other end, the child
     /// is the leader of a session of its own on that terminal, which is its
     /// stdio, and its group is in the foreground. While stopped it ends when
-    /// rv does. `directory` is where the command starts; without it, where
-    /// rv is.
+    /// rv does. The child starts in `workingDirectory` when one is given,
+    /// where rv is otherwise.
     static func spawnSuspended(
         executable: String, arguments: [String], environment: [String], descriptors: [Int32: Int32],
-        terminal: String? = nil, directory: String? = nil,
+        terminal: String? = nil, workingDirectory: String? = nil,
         keepIgnored: Set<Int32> = [], launcher: String? = SecretRunLauncher.path(),
         deadline: TimeInterval = launcherDeadline
     ) -> Result<pid_t, SecretRunRefusal> {
@@ -180,7 +180,7 @@ extension SecretRunProcess {
                 arguments: SecretRunLauncher.arguments(
                     floor: floor, parent: getpid(), terminal: terminal, executable: executable, arguments: arguments),
                 environment: environment, descriptors: descriptors, floor: floor,
-                ownGroup: terminal == nil, directory: directory, keepIgnored: keepIgnored)
+                ownGroup: terminal == nil, workingDirectory: workingDirectory, keepIgnored: keepIgnored)
         }
         // The kernel ends a stopped terminal child with the thread that
         // started it, not with the process: that thread must be rv's last.
@@ -190,7 +190,7 @@ extension SecretRunProcess {
 
     private static func startLauncher(
         _ launcher: String, arguments: [String], environment: [String], descriptors: [Int32: Int32],
-        floor: SecretRunLauncher.Floor, ownGroup: Bool, directory: String?, keepIgnored: Set<Int32>
+        floor: SecretRunLauncher.Floor, ownGroup: Bool, workingDirectory: String?, keepIgnored: Set<Int32>
     ) -> Result<pid_t, SecretRunRefusal> {
         var attributes = posix_spawnattr_t()
         guard posix_spawnattr_init(&attributes) == 0 else { return .failure(.spawnFailed("spawn attributes")) }
@@ -231,7 +231,7 @@ extension SecretRunProcess {
             }
             guard added == 0 else { return .failure(.spawnFailed("spawn file actions")) }
         }
-        if let directory, rv_linux_spawn_change_folder(&actions, directory) != 0 {
+        if let workingDirectory, rv_linux_spawn_change_folder(&actions, workingDirectory) != 0 {
             return .failure(.spawnFailed("spawn file actions"))
         }
         let argv = SpawnPointers(arguments)

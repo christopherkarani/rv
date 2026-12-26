@@ -439,7 +439,8 @@
         "Sources/RVEgress/**",
         "Sources/rv-run-probe/**",
         "Sources/CRVLinux/**",
-        "Scripts/linux-rv-run-e2e.*"
+        "Scripts/linux-rv-run-e2e.*",
+        "Scripts/throwaway-localhost-ca.sh"
       ],
       "proof": {
         "run": [
@@ -503,6 +504,40 @@
         "ci": "pr / swift test (cli)"
       },
       "last_run": "2026-12-08 linux: PROVED 16/16 (1273c1ad)"
+    },
+    {
+      "id": "MCP-03",
+      "tier": "T2",
+      "promise": "On Linux a caged local MCP server that lists a secret under placeholders holds only a stand-in: its requests reach the key's own API with the real key, while the server's variables, arguments and answers never have it, it cannot read serve's or the helper's environment, ask the desktop keyring or reach the API without rv, another program of the same account is refused the stand-in, and the server and what it leaves behind end with serve",
+      "artifact": "rv Linux port, step G1; docs/security/secrets-gateway-policy.md (Placeholders on Linux). On arm64 the same script runs in lighter-box-e2e",
+      "paths": [
+        "Sources/RVMCP/MCPPlaceholder*.swift",
+        "Sources/RVMCP/MCPLinuxCage.swift",
+        "Sources/RVMCP/MCPSandbox*.swift",
+        "Sources/RVIsolation/SecretPlaceholderLaunch.swift",
+        "Sources/RVIsolation/SecretRunLauncher.swift",
+        "Sources/RVIsolation/landlock_confine.c",
+        "Sources/RVIsolation/proxy_connector.c",
+        "Sources/rv-isolation-exec/**",
+        "Scripts/linux-custodian-e2e.*",
+        "Scripts/mcp-phase7-proof.py",
+        "Scripts/throwaway-localhost-ca.sh"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/linux-custodian-e2e.sh",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "root": true,
+        "ci": "pr / linux root e2e",
+        "env": {
+          "RV_E2E_PROOFS": "1",
+          "RV_E2E_KEYRING": "1"
+        }
+      }
     },
     {
       "id": "INST-01",

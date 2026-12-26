@@ -30,9 +30,9 @@ package struct BoxClaudeSignIn: Sendable {
 
     /// Deletes the login, never what a link leads to. True when there was
     /// one. Every box reads the same file, so this signs all of them out.
-    package func signOut() -> Result<Bool, Failure> {
-        if unlink(file) == 0 { return .success(true) }
-        if errno == ENOENT || errno == ENOTDIR { return .success(false) }
-        return .failure(Failure(path: file, reason: String(cString: strerror(errno))))
+    package func signOut() throws(Failure) -> Bool {
+        if unlink(file) == 0 { return true }
+        if errno == ENOENT || errno == ENOTDIR { return false }
+        throw Failure(path: file, reason: String(cString: strerror(errno)))
     }
 }

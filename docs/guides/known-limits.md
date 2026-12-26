@@ -18,15 +18,13 @@ measurements; they were not run for these guides.
 - **Caged MCP servers on Linux need kernel 6.7 or later with Landlock**
   (ABI 4) and seccomp filters. On older kernels a server that asks for a
   sandbox is refused and one that does not runs uncaged. The Linux cage
-  has been tested on x86-64 only.
+  is tested on x86-64, and less on arm64.
 - **The Linux custodian needs systemd and PAM,** must be installed from a
   root-owned copy of rv, and accounts with no password, fingerprint-only
   login, or a PAM factor kept in the home directory cannot approve. Its
   own limits (a password typed where the agent can watch, a prompt the
   agent starts) are in
   [docs/security/mcp-linux-custodian.md](../security/mcp-linux-custodian.md#known-limits).
-- **Placeholders for MCP servers are macOS only.** On Linux a server with
-  `"placeholders"` is refused.
 - **Contained workspaces, micro-VMs and the on-device judge are macOS
   only.** Linux runs packs only.
 

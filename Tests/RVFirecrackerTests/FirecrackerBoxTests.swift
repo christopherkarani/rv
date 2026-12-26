@@ -72,7 +72,7 @@ struct FirecrackerBoxTests {
             request: BoxRunRequest(project: "/work/app", id: id, agent: "codex", publishPorts: publishPorts),
             layout: layout, home: "/home/rv", user: "rv", seeded: false, treeBytes: 0, servicePorts: relayPorts, grants: BoxPortGrants(),
             devices: .firecracker
-        ).get()
+        )
         let ways = try BoxWays.open(
             guest.channel, sockets: folder, plan: plan, gatewayPort: gatewayPort, project: "/work/app", layout: layout,
             activity: nil)

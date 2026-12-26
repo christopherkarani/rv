@@ -222,12 +222,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         denialRecorder: (@Sendable (EgressProxyDenial) -> Void)? = nil
     ) -> Result<WorkspaceSessionSupervisor, WorkspaceSessionError> {
         let resolved: String
-        switch existingResolvedWorkspacePath(workspace) {
-        case .failure(let error):
-            return .failure(.apply(error))
-        case .success(let path):
-            resolved = path
-        }
+        do { resolved = try existingResolvedWorkspacePath(workspace) } catch { return .failure(.apply(error)) }
         guard let directory = WorkingDirectory(validating: resolved) else {
             return .failure(.apply(.workspacePathUnresolvable))
         }
@@ -287,18 +282,16 @@ final class WorkspaceSessionSupervisor: Sendable {
         // box copy before any runtime starts; publish puts the real ones back.
         // Fails closed: a copy rv could not mask never reaches a runtime.
         let masked: BoxCopySecretMask.Manifest
-        switch boundary.maskSecrets(
-            mint: BoxMaskMint.forProject(directory.rawValue, configDirectory: reviewConfigDirectory))
-        {
-        case .failure(let refusal):
-            HostNotice.tell("rv stopped the box from starting: " + refusal.message)
+        do {
+            masked = try boundary.maskSecrets(
+                mint: BoxMaskMint.forProject(directory.rawValue, configDirectory: reviewConfigDirectory))
+            if let line = masked.summary { HostNotice.tell(line) }
+        } catch {
+            HostNotice.tell("rv stopped the box from starting: " + error.message)
             // The refusal is the answer, whatever closing the unused box says.
             _ = boundary.discardAndRestore()
             releaseAdmission(owner: nil)
-            return .failure(.apply(.resourceStagingFailed(refusal.message)))
-        case .success(let manifest):
-            masked = manifest
-            if let line = masked.summary { HostNotice.tell(line) }
+            return .failure(.apply(.resourceStagingFailed(error.message)))
         }
         let id = WorkspaceSessionID()
         guard WorkspaceOwnerRegistry.adopt(resolved, owner: id.rawValue) else {
@@ -641,12 +634,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         }
         let policyWorkspace = snapshot.policyWorkspace
         let resolved: String
-        switch existingResolvedWorkspacePath(policyWorkspace) {
-        case .failure(let error):
-            return .failure(.preparationFailed(error))
-        case .success(let path):
-            resolved = path
-        }
+        do { resolved = try existingResolvedWorkspacePath(policyWorkspace) } catch { return .failure(.preparationFailed(error)) }
         // A closed workspace reports inactive, not a boundary failure:
         // close detaches the mounted volume, so the anchor below would
         // fail against the restored original. Precedence only — the

@@ -254,19 +254,12 @@ func prepareMicroVM(
         return .failure(.containedGuaranteesUnsupported)
     }
     let resolved: String
-    switch existingResolvedWorkspacePath(workspace) {
-    case .failure(let error):
-        return .failure(error)
-    case .success(let path):
-        resolved = path
-    }
+    do { resolved = try existingResolvedWorkspacePath(workspace) } catch { return .failure(error) }
     // The guest writes the shared tree directly; a hard link to an outside
     // inode would let it write that file too. On Linux it gets a copy, whose
     // files have no other names (`ProjectCopying`).
     #if os(macOS)
-    if case .failure(let error) = rejectWorkspaceInodeAlias(resolved) {
-        return .failure(error)
-    }
+    do { try rejectWorkspaceInodeAlias(resolved) } catch { return .failure(error) }
     #endif
     guard
         let request = IsolatedLaunchRequest(

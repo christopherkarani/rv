@@ -35,13 +35,13 @@ public enum MCPPlaceholderRefusal: Error, Sendable, Equatable, CustomStringConve
     case variableCollision(String)
     case capabilityUnavailable(String)
     case leaseFailed(String)
-    /// The sandbox hook returned a launch that does not run under `sandbox-exec`.
+    /// The sandbox hook returned a launch that does not run in the cage.
     case uncaged
 
     public var message: String {
         switch self {
         case .unsupportedPlatform:
-            "placeholders need a server started suspended in its own process group, which only macOS supports today"
+            "placeholders need a server started stopped in its own process group, which this host cannot do"
         case .cageUnavailable:
             "placeholders need the MCP server sandbox, which this launch does not enforce"
         case .noSandbox:
@@ -82,7 +82,10 @@ public enum MCPPlaceholderRefusal: Error, Sendable, Equatable, CustomStringConve
 /// secrets gateway; with `unavailable` every server with placeholders is
 /// refused.
 public struct MCPPlaceholderLeasing: Sendable {
-    #if os(macOS)
+    /// Whether rv can start a server stopped here: macOS does it itself, and
+    /// on Linux the cage's helper beside rv does, so where that is missing
+    /// the refusal is the cage's (`cageUnavailable`).
+    #if os(macOS) || os(Linux)
     static let supportedPlatform = true
     #else
     static let supportedPlatform = false

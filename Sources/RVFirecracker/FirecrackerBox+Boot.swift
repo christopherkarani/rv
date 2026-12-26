@@ -92,12 +92,12 @@ extension FirecrackerBox {
         case .success(let value?): boxRequest = value
         }
         let image = BoxAgentImage.current
-        switch BoxVMBoot.plan(
-            request: boxRequest, layout: options.boxLayout, home: image.home, user: image.user, seeded: seeded,
-            treeBytes: treeBytes, servicePorts: request.relayPorts, grants: grants, devices: .firecracker
-        ) {
-        case .failure(let refusal): throw SetupError("cannot box \(options.project): \(refusal)")
-        case .success(let plan): return plan
+        do {
+            return try BoxVMBoot.plan(
+                request: boxRequest, layout: options.boxLayout, home: image.home, user: image.user, seeded: seeded,
+                treeBytes: treeBytes, servicePorts: request.relayPorts, grants: grants, devices: .firecracker)
+        } catch {
+            throw SetupError("cannot box \(options.project): \(error)")
         }
     }
 

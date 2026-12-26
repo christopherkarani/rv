@@ -6,6 +6,10 @@ name: lighter-box-e2e
 #
 # Hosted runners fit as they are: x86-64 ones have a /dev/kvm this account may
 # not open, and arm64 ones have none.
+#
+# The arm64 machine, the only one here, then also runs the MCP gateway end to
+# end: a local MCP server in the same cage, with a stand-in for its key
+# (ledger row MCP-03). On x86-64 that is `linux root e2e` in pr.yml.
 
 on:
   pull_request:
@@ -28,6 +32,11 @@ on:
       - Sources/RVIsolation/Session*.swift
       - Sources/RVIsolation/Workspace*.swift
       - Sources/RVIsolationCore/ProcessGroupRecovery.swift
+      - Sources/RVIsolation/SecretPlaceholderLaunch.swift
+      - Sources/RVIsolation/SecretRunLauncher.swift
+      - Sources/RVMCP/MCPLinuxCage.swift
+      - Sources/RVMCP/MCPPlaceholder*.swift
+      - Sources/RVMCP/MCPSandbox*.swift
       - Sources/RVEgress/**
       - Sources/CRVLinux/**
       - Sources/RVCLI/Commands/Agent*.swift
@@ -41,6 +50,9 @@ on:
       - Scripts/firecracker-box-proof.py
       - Scripts/firecracker-commands-proof.py
       - Scripts/firecracker-workspace-proof.py
+      - Scripts/linux-custodian-e2e.*
+      - Scripts/mcp-phase7-proof.py
+      - Scripts/throwaway-localhost-ca.sh
       - .github/workflows/lighter-box-e2e.yml
   push:
     branches: [main]
@@ -99,3 +111,18 @@ jobs:
 
       - name: Use the lighter box
         run: Scripts/lighter-box-e2e.sh
+
+      # Built with the same switch as the box above, so little is compiled
+      # again. As root: it installs the approvals custodian with systemd and
+      # makes a throwaway account, and removes both.
+      - name: Run an MCP server with a stand-in for its key
+        if: ${{ !cancelled() && matrix.arch == 'aarch64' }}
+        env:
+          RV_LINUX_BOX: "1"
+        run: |
+          Scripts/ci-apt.sh patchelf dbus gnome-keyring libsecret-tools
+          for product in rv rv-mcp-custodian rv-isolation-exec; do
+            swift build --product "$product"
+          done
+          sudo env "PATH=$PATH" RV_E2E_PROOFS=1 RV_E2E_KEYRING=1 \
+            Scripts/linux-custodian-e2e.sh "$(swift build --show-bin-path)"

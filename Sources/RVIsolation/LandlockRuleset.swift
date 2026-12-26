@@ -138,15 +138,12 @@ public func compileLandlockRuleset(
         case .failure(let error):
             return .failure(error)
         case .success(let ruleset):
-            switch existingResolvedWorkspacePath(workspace) {
-            case .failure(let error):
-                return .failure(error)
-            case .success(let resolved):
-                guard resolved == ruleset.workspacePath else {
-                    return .failure(.workspacePathUnresolvable)
-                }
-                return .failure(.containedGuaranteesUnsupported)
+            let resolved: String
+            do { resolved = try existingResolvedWorkspacePath(workspace) } catch { return .failure(error) }
+            guard resolved == ruleset.workspacePath else {
+                return .failure(.workspacePathUnresolvable)
             }
+            return .failure(.containedGuaranteesUnsupported)
         }
     }
 }

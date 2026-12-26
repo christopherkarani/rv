@@ -241,7 +241,7 @@ public enum MCPLaunchPlanner {
             lease.revoke()
             return .failure(error)
         case .success(let caged):
-            guard caged.executable == MCPSandbox.sandboxExec else {
+            guard MCPSandbox.cages(caged) else {
                 lease.revoke()
                 if MCPSandbox.proxyCredential(in: caged.environment) != nil { MCPSandbox.stopProxies(server: name) }
                 return refuse(.uncaged)

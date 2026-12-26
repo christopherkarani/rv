@@ -45,7 +45,7 @@ protocol WorkspaceBoundary: Sendable {
     /// it. Refused, the copy must not be used.
     func maskSecrets(
         mint: BoxCopySecretMask.Mint
-    ) -> Result<BoxCopySecretMask.Manifest, BoxCopySecretMask.Refusal>
+    ) throws(BoxCopySecretMask.Refusal) -> BoxCopySecretMask.Manifest
     /// Something to tell the owner about the copy, in one line.
     var openingNotice: String? { get }
     /// Writes what every name was when the workspace opened, for a recovery.

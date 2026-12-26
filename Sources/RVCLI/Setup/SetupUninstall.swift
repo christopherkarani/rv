@@ -306,7 +306,7 @@ extension SetupRun {
         for entry in InstallRecord.read(configDirectory: configDirectory).entries
         where entry.kind == InstallRecord.gitHookKind {
             let hook = URL(fileURLWithPath: entry.target, isDirectory: false)
-            if SecretGitHook.hasBlock(hookFile: hook), case .failure = SecretGitHook.uninstall(hookFile: hook) {
+            if SecretGitHook.hasBlock(hookFile: hook), (try? SecretGitHook.uninstall(hookFile: hook)) == nil {
                 kept.append(entry.target)
             } else {
                 InstallRecord.remove(target: entry.target, configDirectory: configDirectory)

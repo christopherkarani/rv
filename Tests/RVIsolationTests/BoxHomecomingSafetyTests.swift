@@ -38,7 +38,7 @@ struct BoxHomecomingSafetyTests {
         }
 
         func review() throws -> BoxReview {
-            try BoxHomecomingScan.review(savedRoot: saved, boxRoot: box, startedAt: start).get()
+            try BoxHomecomingScan.review(savedRoot: saved, boxRoot: box, startedAt: start)
         }
 
         func run(_ plan: BoxHomePlan) -> BoxHomecomingApply.Outcome {
@@ -318,7 +318,7 @@ struct BoxHomecomingSafetyTests {
     // MARK: the snapshot publish checks
 
     static func stamps(_ root: String) -> BoxSnapshot {
-        guard case .success(let stamps) = BoxHomecomingScan.stamps(root) else { return BoxSnapshot(stamps: [:]) }
+        guard let stamps = try? BoxHomecomingScan.stamps(root) else { return BoxSnapshot(stamps: [:]) }
         return BoxSnapshot(stamps: stamps)
     }
 
@@ -332,7 +332,7 @@ struct BoxHomecomingSafetyTests {
         try Fixture.put("same, edited in place\n", fixture.saved + "/same.md")
         try Fixture.put("new\n", fixture.saved + "/new.md")
         let review = try BoxHomecomingScan.review(
-            savedRoot: fixture.saved, boxRoot: fixture.box, startedAt: fixture.start, snapshot: snapshot).get()
+            savedRoot: fixture.saved, boxRoot: fixture.box, startedAt: fixture.start, snapshot: snapshot)
         #expect(review.replaced == ["notes.md"])
         #expect(review.isEmpty == false)
     }

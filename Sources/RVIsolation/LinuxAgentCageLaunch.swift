@@ -49,16 +49,13 @@ public enum LinuxAgentCageLaunch {
         standardInput: FileHandle? = nil,
         standardOutput: FileHandle? = nil,
         standardError: FileHandle? = nil
-    ) -> Result<Int32, Failure> {
-        if let refusal = cage.validate(protecting: protected) { return .failure(.refused(refusal)) }
-        let environment: [String: String]
-        switch cage.environment(base: command.environment, proxyURL: proxyURL) {
-        case .failure(let refusal): return .failure(.refused(refusal))
-        case .success(let built): environment = built
-        }
+    ) throws(Failure) -> Int32 {
+        if let refusal = cage.validate(protecting: protected) { throw .refused(refusal) }
+        let environment = try cage.environment(base: command.environment, proxyURL: proxyURL)
+            .mapError(Failure.refused).get()
         for directory in [cage.agentHome, cage.temporaryDirectory] {
             guard mkdir(directory, 0o700) == 0 || errno == EEXIST else {
-                return .failure(.homeUnavailable(directory))
+                throw .homeUnavailable(directory)
             }
         }
         let process = Process()
@@ -73,15 +70,15 @@ public enum LinuxAgentCageLaunch {
         do {
             try process.run()
         } catch {
-            return .failure(.helperFailed)
+            throw .helperFailed
         }
         process.waitUntilExit()
         let status = process.terminationStatus
-        if process.terminationReason == .uncaughtSignal { return .success(128 + status) }
+        if process.terminationReason == .uncaughtSignal { return 128 + status }
         switch status {
-        case IsolationBackends.isolationExecCouldNotEstablishExit: return .failure(.notEstablished)
-        case IsolationBackends.isolationExecExecFailedExit: return .failure(.execFailed)
-        default: return .success(status)
+        case IsolationBackends.isolationExecCouldNotEstablishExit: throw .notEstablished
+        case IsolationBackends.isolationExecExecFailedExit: throw .execFailed
+        default: return status
         }
     }
 }

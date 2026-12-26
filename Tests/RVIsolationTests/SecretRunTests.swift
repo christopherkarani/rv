@@ -836,7 +836,7 @@ struct SecretRunLaunchTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         var request = request
         if request.command == ["/bin/sh"] { request.command += ["-c", "touch ran"] }
-        let result = SecretRun.execute(request, context: context(fixture, directory: directory, peers: .alwaysMember))
+        let result = executed(request, context: context(fixture, directory: directory, peers: .alwaysMember))
         #expect(result == .failure(refusal))
         #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("ran").path) == false)
     }
@@ -863,7 +863,7 @@ struct SecretRunLaunchTests {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let request = SecretRunRequest(secrets: ["OPENAI_API_KEY"], all: false, command: ["/bin/sh", "-c", "touch ran"])
-        let result = SecretRun.execute(request, context: context(
+        let result = executed(request, context: context(
             fixture, directory: directory, peers: .runtime, capability: SecretRunCapability.check))
         #expect(result == .failure(.spawnUnavailable))
         #expect(SecretRunRefusal.spawnUnavailable.message.contains("\n") == false)
@@ -879,7 +879,7 @@ struct SecretRunLaunchTests {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let request = SecretRunRequest(secrets: ["OPENAI_API_KEY"], all: false, command: ["/bin/sh", "-c", "touch ran"])
-        let result = SecretRun.execute(request, context: context(
+        let result = executed(request, context: context(
             fixture, directory: directory, peers: .runtime, capability: { _ in refusal }))
         #expect(result == .failure(refusal))
         #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("ran").path) == false)
@@ -935,7 +935,7 @@ struct SecretRunLaunchTests {
                 "PATH": "/usr/bin:/bin", "KEEP": "1", "OPENAI_API_KEY": realOpenAI, "FAKE_OPENAI": realOpenAI,
                 "DOTENV_COPY": realOpenAI,
             ], bound: bound)
-        let result = bounded(killing: bound) { SecretRun.execute(request, context: run) }
+        let result = bounded(killing: bound) { executed(request, context: run) }
         #expect(result == .success(7))
 
         func read(_ name: String) -> String {
@@ -971,7 +971,7 @@ struct SecretRunLaunchTests {
             command: ["/bin/sh", "-c", "sleep 30 & echo $! > \"$1/bg\"; kill -TERM $$", "sh", directory.path])
         let bound = Shared<pid_t>(0)
         let run = context(fixture, directory: directory, peers: .runtime, bound: bound)
-        let result = bounded(killing: bound) { SecretRun.execute(request, context: run) }
+        let result = bounded(killing: bound) { executed(request, context: run) }
         #expect(result == .success(128 + SIGTERM))
         let text = try String(contentsOf: directory.appendingPathComponent("bg"), encoding: .utf8)
         let leftover = try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
@@ -1001,7 +1001,7 @@ struct SecretRunLaunchTests {
                 "PATH": "/usr/bin:/bin", "KEEP": "1", "GH_TOKEN": "ghp_realtoken", "FAKE_GH": "ghp_realtoken",
                 "CODEX_ONLY": "sk-codex-real", "CODEX_BASE_URL": "https://real.example.com",
             ], bound: bound)
-        let result = bounded(killing: bound) { SecretRun.execute(request, context: run) }
+        let result = bounded(killing: bound) { executed(request, context: run) }
         #expect(result == .success(0))
         let environment = try String(contentsOf: directory.appendingPathComponent("env"), encoding: .utf8)
         for name in ["GH_TOKEN=", "FAKE_GH=", "CODEX_ONLY=", "CODEX_BASE_URL="] {
@@ -1039,7 +1039,7 @@ struct SecretRunLaunchTests {
             return nil
         }
         let request = SecretRunRequest(secrets: ["OPENAI_API_KEY"], all: false, command: ["/bin/sh", "-c", "touch ran"])
-        let result = SecretRun.execute(request, context: context(
+        let result = executed(request, context: context(
             fixture, directory: directory, peers: .runtime, capability: interrupting, signals: opening))
         #expect(probed.all == ["guarded=true"])
         #expect(result == .success(128 + SIGINT))
@@ -1238,4 +1238,9 @@ private func loopbackAccepts(port: Int) -> Bool {
             connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
         }
     }
+}
+
+/// `SecretRun.execute`, with a refusal as a value to compare.
+private func executed(_ request: SecretRunRequest, context: SecretRunContext) -> Result<Int32, SecretRunRefusal> {
+    Result { () throws(SecretRunRefusal) in try SecretRun.execute(request, context: context) }
 }

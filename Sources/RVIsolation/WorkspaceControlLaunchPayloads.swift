@@ -32,62 +32,53 @@ struct LaunchRuntimePayload: Sendable, Equatable {
         resourcePolicy: RuntimeResourcePolicy,
         reloading reload: (@Sendable () -> RuntimeResourcePolicy?)?,
         project: String
-    ) -> Result<LaunchRuntimePayload, WorkspaceControlCode> {
-        let first = parse(fields, resourcePolicy: resourcePolicy, project: project)
-        guard case .failure(.resourceProfileUnavailable) = first, fields.resourceProfileID != nil,
-            let reloaded = reload?()
-        else { return first }
-        return parse(fields, resourcePolicy: reloaded, project: project)
+    ) throws(WorkspaceControlCode) -> LaunchRuntimePayload {
+        do {
+            return try parse(fields, resourcePolicy: resourcePolicy, project: project)
+        } catch {
+            guard error == .resourceProfileUnavailable, fields.resourceProfileID != nil, let reloaded = reload?()
+            else { throw error }
+            return try parse(fields, resourcePolicy: reloaded, project: project)
+        }
     }
 
     static func parse(
         _ fields: WorkspaceControlRequestPayload.Launch,
         resourcePolicy: RuntimeResourcePolicy,
         project: String
-    ) -> Result<LaunchRuntimePayload, WorkspaceControlCode> {
+    ) throws(WorkspaceControlCode) -> LaunchRuntimePayload {
         guard let executable = fields.executable, executable.hasPrefix("/"),
             fields.agentCage != true || fields.microvm == nil
         else {
-            return .failure(.invalidRequest)
+            throw .invalidRequest
         }
         // Explicit selection only: a missing ID always means the base fence.
         // The policy's defaultProfile is a UI hint the host never consults.
         let resourceProfile: RuntimeResourceProfile?
         if let id = fields.resourceProfileID {
             guard let selected = resourcePolicy.profile(id: id, project: project) else {
-                return .failure(.resourceProfileUnavailable)
+                throw .resourceProfileUnavailable
             }
             resourceProfile = selected
         } else {
             resourceProfile = nil
         }
-        let hook: HookHost?
-        switch legacyLaunchHookSelection(fields.hook) {
-        case .failure(let code):
-            return .failure(code)
-        case .success(let selected):
-            hook = selected
-        }
+        let hook = try legacyLaunchHookSelection(fields.hook)
         guard let command = IsolatedCommand(
             executable: executable,
             arguments: fields.arguments ?? []
         ) else {
-            return .failure(.invalidRequest)
+            throw .invalidRequest
         }
-        switch workspaceLaunchIO(io: fields.io, rows: fields.rows, columns: fields.columns) {
-        case .failure(let code):
-            return .failure(code)
-        case .success(let io):
-            return .success(LaunchRuntimePayload(
-                command: command,
-                io: io,
-                hook: hook,
-                resourceProfile: resourceProfile,
-                microVM: fields.microvm,
-                agentCage: fields.agentCage == true,
-                timeoutSeconds: fields.timeoutSeconds
-            ))
-        }
+        return LaunchRuntimePayload(
+            command: command,
+            io: try workspaceLaunchIO(io: fields.io, rows: fields.rows, columns: fields.columns),
+            hook: hook,
+            resourceProfile: resourceProfile,
+            microVM: fields.microvm,
+            agentCage: fields.agentCage == true,
+            timeoutSeconds: fields.timeoutSeconds
+        )
     }
 }
 
@@ -104,7 +95,7 @@ struct EnsureTerminalRuntimePayload: Sendable, Equatable {
     /// guard: absolute command, well-formed hook, terminal IO.
     static func parse(
         _ fields: WorkspaceControlRequestPayload.Launch
-    ) -> Result<EnsureTerminalRuntimePayload, WorkspaceControlCode> {
+    ) throws(WorkspaceControlCode) -> EnsureTerminalRuntimePayload {
         // The reuse shortcut is backend-agnostic; a launch in a micro-VM or
         // the agent cage must not silently attach to (or start) a Seatbelt
         // runtime. A reused runtime keeps its own deadline, so a new one is
@@ -116,29 +107,13 @@ struct EnsureTerminalRuntimePayload: Sendable, Equatable {
                 arguments: fields.arguments ?? []
             )
         else {
-            return .failure(.invalidRequest)
+            throw .invalidRequest
         }
-        let hook: HookHost?
-        switch legacyLaunchHookSelection(fields.hook) {
-        case .failure(let code):
-            return .failure(code)
-        case .success(let selected):
-            hook = selected
-        }
-        switch workspaceLaunchIO(io: fields.io, rows: fields.rows, columns: fields.columns) {
-        case .success(let io):
-            guard case .pseudoTerminal = io else {
-                return .failure(.invalidRequest)
-            }
-            return .success(EnsureTerminalRuntimePayload(
-                command: command,
-                io: io,
-                hook: hook,
-                resourceProfileID: fields.resourceProfileID
-            ))
-        case .failure(let code):
-            return .failure(code)
-        }
+        let hook = try legacyLaunchHookSelection(fields.hook)
+        let io = try workspaceLaunchIO(io: fields.io, rows: fields.rows, columns: fields.columns)
+        guard case .pseudoTerminal = io else { throw .invalidRequest }
+        return EnsureTerminalRuntimePayload(
+            command: command, io: io, hook: hook, resourceProfileID: fields.resourceProfileID)
     }
 }
 
@@ -148,11 +123,11 @@ struct CancelRuntimePayload: Sendable, Equatable {
 
     static func parse(
         _ fields: WorkspaceControlRequestPayload.RuntimeRef
-    ) -> Result<CancelRuntimePayload, WorkspaceControlCode> {
+    ) throws(WorkspaceControlCode) -> CancelRuntimePayload {
         guard let runtime = fields.runtime else {
-            return .failure(.invalidRequest)
+            throw .invalidRequest
         }
-        return .success(CancelRuntimePayload(runtime: runtime))
+        return CancelRuntimePayload(runtime: runtime)
     }
 }
 
@@ -163,8 +138,8 @@ struct CancelRuntimePayload: Sendable, Equatable {
 /// nothing. Malformed tags are refused. The result feeds hook protocol
 /// only — staging selection is definition-derived (`launchLegacy` takes
 /// no tag), so no wire value can select credentials.
-func legacyLaunchHookSelection(_ raw: String?) -> Result<HookHost?, WorkspaceControlCode> {
-    guard let raw else { return .success(nil) }
-    guard AgentTagValidator.isValid(raw) else { return .failure(.invalidRequest) }
-    return .success(HookHost(rawValue: raw))
+func legacyLaunchHookSelection(_ raw: String?) throws(WorkspaceControlCode) -> HookHost? {
+    guard let raw else { return nil }
+    guard AgentTagValidator.isValid(raw) else { throw .invalidRequest }
+    return HookHost(rawValue: raw)
 }

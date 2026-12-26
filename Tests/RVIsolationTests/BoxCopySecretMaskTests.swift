@@ -68,7 +68,7 @@ struct BoxCopySecretMaskTests {
         try "TOKEN=sk-proj-zzzzzzzzzzzzzzzzzzzzzzzz".write(
             to: root.appendingPathComponent("node_modules/x/.env"), atomically: true, encoding: .utf8)
 
-        let manifest = try BoxCopySecretMask.maskTree(root: root, mint: BoxMaskMint.standard).get()
+        let manifest = try BoxCopySecretMask.maskTree(root: root, mint: BoxMaskMint.standard)
         let env = try String(contentsOf: root.appendingPathComponent(".env"), encoding: .utf8)
         #expect(env.contains("sk-proj-abcdefghijklmnopqrstuvwx") == false)
         let mode = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(".env").path)[.posixPermissions]
@@ -79,7 +79,7 @@ struct BoxCopySecretMaskTests {
         let dependency = try String(contentsOf: root.appendingPathComponent("node_modules/x/.env"), encoding: .utf8)
         #expect(dependency.contains("sk-proj-zzzzzzzzzzzzzzzzzzzzzzzz") == false, "a .env is masked even in a dependency folder")
         // A second pass finds only placeholders and changes nothing.
-        #expect(try BoxCopySecretMask.maskTree(root: root, mint: BoxMaskMint.standard).get().swaps.isEmpty)
+        #expect(try BoxCopySecretMask.maskTree(root: root, mint: BoxMaskMint.standard).swaps.isEmpty)
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix(".rv-mask-") }
         #expect(leftovers.isEmpty)
     }
@@ -142,7 +142,7 @@ struct BoxCopySecretMaskTests {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             try bytes.write(to: root.appendingPathComponent(".env"))
         }
-        _ = try BoxCopySecretMask.maskTree(root: box, mint: BoxMaskMint.standard).get()
+        _ = try BoxCopySecretMask.maskTree(root: box, mint: BoxMaskMint.standard)
         let boxed = try Data(contentsOf: box.appendingPathComponent(".env"))
         #expect(boxed != bytes && boxed.starts(with: [0xEF, 0xBB, 0xBF]))
         #expect(BoxCopySecretMask.unmaskTree(boxRoot: box.path, savedRoot: saved.path))
@@ -223,17 +223,17 @@ struct BoxCopySecretMaskTests {
         }
         let started = Date()
         Thread.sleep(forTimeInterval: 0.02)
-        let manifest = try BoxCopySecretMask.maskTree(root: box, mint: BoxMaskMint.standard).get()
+        let manifest = try BoxCopySecretMask.maskTree(root: box, mint: BoxMaskMint.standard)
         #expect(Set(manifest.swaps.map(\.file)) == [".env", "api/.env.local"])
 
         // Untouched apart from the mask: the review lists nothing.
-        let review = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: started).get()
+        let review = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: started)
         #expect(review.isEmpty)
 
         // The agent edits one masked file.
         let local = box.appendingPathComponent("api/.env.local")
         try (String(contentsOf: local, encoding: .utf8) + "\nDEBUG=1\n").write(to: local, atomically: true, encoding: .utf8)
-        let edited = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: started).get()
+        let edited = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: started)
         #expect(edited.items.map(\.id) == ["api/.env.local"])
 
         #expect(BoxCopySecretMask.unmaskTree(boxRoot: box.path, savedRoot: saved.path))

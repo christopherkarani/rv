@@ -107,6 +107,8 @@ Available checks:
   long-signatures       RVIsolation functions with 10+ parameters only go down (ratchet)
   raw-descriptors       RVIsolation descriptors closed by hand only go down (OwnedDescriptor)
   ignored-params        No RVIsolation function throws a parameter away with _ = name
+  bool-params           isolation functions and inits with 3+ Bool parameters only go down (ratchet)
+  result-returns        RVIsolation functions returning Result only go down; throw a typed error (ratchet)
   linux-header          CRVLinux's header names no type of the system's (it breaks release builds)
   cli-style             rv: prefixes, → marks, raw escapes and palette slots on rv's screens only go down (docs/cli-style.md)
   rules-wired           Every check in Scripts/agent-rules.py is run here
@@ -793,6 +795,8 @@ ALL_CHECKS=(
   long-signatures
   raw-descriptors
   ignored-params
+  bool-params
+  result-returns
   linux-header
   cli-style
   rules-wired
@@ -863,6 +867,8 @@ run_check() {
     long-signatures) check_agent_rule long-signatures ;;
     raw-descriptors) check_agent_rule raw-descriptors ;;
     ignored-params) check_agent_rule ignored-params ;;
+    bool-params) check_agent_rule bool-params ;;
+    result-returns) check_agent_rule result-returns ;;
     linux-header) check_agent_rule linux-header ;;
     cli-style) check_agent_rule cli-style ;;
     rules-wired) check_agent_rule rules-wired ;;

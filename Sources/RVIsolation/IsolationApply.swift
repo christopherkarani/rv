@@ -590,23 +590,13 @@ func resolveSeatbeltFacts(
         return .failure(.containedGuaranteesUnsupported)
     }
     let resolved: String
-    switch existingResolvedWorkspacePath(workspace) {
-    case .failure(let error):
-        return .failure(error)
-    case .success(let path):
-        resolved = path
-    }
+    do { resolved = try existingResolvedWorkspacePath(workspace) } catch { return .failure(error) }
     // Fail before `resolveProductiveWorkspace` ensures directories: a
     // retargeted caller path must not create host state.
     guard base.workspacePath == resolved else {
         return .failure(.workspacePathUnresolvable)
     }
-    switch rejectWorkspaceInodeAlias(resolved) {
-    case .failure(let error):
-        return .failure(error)
-    case .success:
-        break
-    }
+    do { try rejectWorkspaceInodeAlias(resolved) } catch { return .failure(error) }
     let productive = resolveProductiveWorkspace(
         workspacePath: resolved,
         agentBin: agentBinDirectory,
@@ -783,13 +773,10 @@ func spawn(
         guard let workspace = request.plan.workspace else {
             return .failure(.containedGuaranteesUnsupported)
         }
-        switch existingResolvedWorkspacePath(workspace) {
-        case .failure(let error):
-            return .failure(error)
-        case .success(let resolved):
-            guard resolved == preparedPath else {
-                return .failure(.workspacePathUnresolvable)
-            }
+        let resolved: String
+        do { resolved = try existingResolvedWorkspacePath(workspace) } catch { return .failure(error) }
+        guard resolved == preparedPath else {
+            return .failure(.workspacePathUnresolvable)
         }
         process.currentDirectoryURL = URL(fileURLWithPath: preparedPath)
         // The security helper's loader runs before its main/apply function.
@@ -847,7 +834,7 @@ func spawn(
 /// On filesystems that ignore ownership (workspace volumes) the owner
 /// check cannot discriminate, so root-level daemon names skip regardless
 /// of apparent owner.
-func rejectWorkspaceInodeAlias(_ root: String) -> Result<Void, IsolationApplyError> {
+func rejectWorkspaceInodeAlias(_ root: String) throws(IsolationApplyError) {
     let rootURL = URL(fileURLWithPath: root, isDirectory: true)
 #if os(macOS)
     let ownersIgnored = WorkspaceFilesystemMetadata.filesystemIgnoresOwnership(path: root)
@@ -922,9 +909,8 @@ func rejectWorkspaceInodeAlias(_ root: String) -> Result<Void, IsolationApplyErr
         return failed.value == false
     }
     guard scanned == true else {
-        return .failure(.workspaceContainsInodeAlias)
+        throw .workspaceContainsInodeAlias
     }
-    return .success(())
 }
 
 /// The workspace is back at its original path only when teardown succeeds.

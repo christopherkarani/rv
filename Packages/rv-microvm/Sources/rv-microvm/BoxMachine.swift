@@ -103,12 +103,12 @@ final class BoxMachine: BoxGuestMachine {
         case .success(let value?): boxRequest = value
         }
         let plan: BoxVMBootPlan
-        switch BoxVMBoot.plan(
-            request: boxRequest, layout: boxLayout, home: home, user: user, seeded: seeded, treeBytes: treeBytes,
-            servicePorts: request.relayPorts, grants: record.grants
-        ) {
-        case .failure(let refusal): throw SetupError("cannot box \(options.project): \(refusal)")
-        case .success(let value): plan = value
+        do {
+            plan = try BoxVMBoot.plan(
+                request: boxRequest, layout: boxLayout, home: home, user: user, seeded: seeded, treeBytes: treeBytes,
+                servicePorts: request.relayPorts, grants: record.grants)
+        } catch {
+            throw SetupError("cannot box \(options.project): \(error)")
         }
         if let line = BoxEgressCheck.refusal(environment: request.environment, relayPorts: plan.relayPorts) {
             throw SetupError(line)

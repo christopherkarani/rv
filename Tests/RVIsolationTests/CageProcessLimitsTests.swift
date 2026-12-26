@@ -478,25 +478,25 @@ private struct LimitsWorkspace {
 }
 
 /// Spawns `argv` as this process's own child, so the test (not Foundation)
-/// decides when it is reaped.
+/// decides when it is reaped. SIGINT starts unblocked and at its
+/// default: the test's thread can block it (Swift does on threads it makes),
+/// this process can ignore it, and a child inherits both.
 private func limitsSpawn(_ argv: [String]) throws -> pid_t {
     var pid: pid_t = 0
-    let pointers = argv.map { strdup($0) } + [nil]
-    defer { pointers.forEach { free($0) } }
-    // A child inherits the signals this thread blocks (Swift's worker
-    // threads on a Mac block most) and those the process ignores (a runner
-    // started in the background ignores SIGINT).
     var attributes: posix_spawnattr_t?
     try #require(posix_spawnattr_init(&attributes) == 0)
     defer { posix_spawnattr_destroy(&attributes) }
-    var defaults = sigset_t()
-    sigemptyset(&defaults)
-    sigaddset(&defaults, SIGINT)
-    try #require(posix_spawnattr_setsigdefault(&attributes, &defaults) == 0)
+    var defaulted = sigset_t()
+    sigemptyset(&defaulted)
+    sigaddset(&defaulted, SIGINT)
     var noMask = sigset_t()
     sigemptyset(&noMask)
+    let flags = Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK)
+    try #require(posix_spawnattr_setflags(&attributes, flags) == 0)
     try #require(posix_spawnattr_setsigmask(&attributes, &noMask) == 0)
-    try #require(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK)) == 0)
+    try #require(posix_spawnattr_setsigdefault(&attributes, &defaulted) == 0)
+    let pointers = argv.map { strdup($0) } + [nil]
+    defer { pointers.forEach { free($0) } }
     let spawned = pointers.withUnsafeBufferPointer { buffer in
         posix_spawn(&pid, argv[0], nil, &attributes, UnsafeMutablePointer(mutating: buffer.baseAddress), environ)
     }

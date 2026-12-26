@@ -36,6 +36,18 @@ public enum MCPSandbox {
     public static let enforced = false
     #endif
 
+    /// Whether `launch` starts through this host's cage, as `apply` makes it.
+    static func cages(_ launch: MCPUpstreamLaunch) -> Bool {
+        #if os(macOS)
+        return launch.executable == sandboxExec
+        #elseif os(Linux)
+        guard let linuxHelper else { return false }
+        return launch.executable == linuxHelper && launch.arguments.first == MCPLinuxCage.Plan.request
+        #else
+        return false
+        #endif
+    }
+
     /// Why this host has no cage, for the messages that refuse without one.
     public static var unavailability: String {
         #if os(Linux)
@@ -204,8 +216,8 @@ public enum MCPSandbox {
             }
             #elseif os(Linux)
             return applyLinux(
-                definition: definition, launch: launch, policy: policy, configDirectory: configDirectory, home: home,
-                notice: notice, denied: denied, enforcement: enforcement(definition), audited: audited)
+                definition: definition, launch: launch, policy: policy, reach: reach, configDirectory: configDirectory,
+                home: home, notice: notice, denied: denied, enforcement: enforcement(definition), audited: audited)
             #else
             return .failure(.sandbox(MCPPlatformSupport.sandboxUnenforced(server: definition.name)))
             #endif

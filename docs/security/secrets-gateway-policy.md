@@ -846,12 +846,46 @@ What it does not:
   it.
 
 Also: `rv mcp check` and `rv mcp list` do not show placeholders, only
-`rv mcp trust` and serve's stderr do. Placeholders are macOS only; on
-Linux each such server is refused. A client that ignores the base-URL
+`rv mcp trust` and serve's stderr do. A client that ignores the base-URL
 variable and calls the upstream directly simply fails: with `network`
 false it cannot connect, and with the upstream in `sandbox.hosts` it gets
 there through the proxy holding only the placeholder, which the upstream
 rejects.
+
+### Placeholders on Linux
+
+The rules, the lease, the group and the shutdown are the ones above. What
+differs is the cage and how a server is started
+([mcp-linux-sandbox.md](mcp-linux-sandbox.md)); where the host has no
+cage, a server with placeholders is refused.
+
+- `rv-isolation-exec --stopped` stops itself as the leader of a new
+  process group, with only stdio inherited, and becomes the cage's helper
+  (`rv-isolation-exec --confine`) once rv has bound the lease and sent
+  `SIGCONT`. The helper stays the leader: it starts the server as its
+  child and makes the server's connections, to the secrets gateway's port
+  and the egress proxy's and to nothing else. So the server spends a
+  placeholder as a live descendant of the leader, and the lease ends when
+  the helper does, which is when the server does.
+- The server reads the environment of nothing outside its cage: not
+  serve's, not the helper's. Run as root it may (`CAP_PERFMON`); what it
+  would find there is no key, since a `hostEnvironment` source is never a
+  placeholder. Any process's arguments stay readable, and rv puts no
+  secret in one.
+- It cannot ask the keyring for the key. The Secret Service answers on
+  the session bus, a Unix socket outside the server's own directories,
+  which the cage never lets it reach. This is stricter than on macOS,
+  where a caged server can still ask the keychain.
+- Tested: `MCPPlaceholderLiveTests` (the real planner, runtime, helper
+  and peer check) and, with the real `rv mcp serve`, a real keyring and an
+  HTTPS API on localhost, `Scripts/mcp-phase7-proof.py` through
+  `Scripts/linux-custodian-e2e.sh`: the API gets the real key; the
+  server's variables, arguments and answers never hold it; serve's and
+  the helper's environments, the session bus and the API's own port are
+  refused to it; another program of the same user is refused the
+  placeholder; and the server, its helper and a child that ignores
+  `SIGTERM` end with serve. The live tests run on x86-64, the script on
+  x86-64 and arm64.
 
 ## Binary binding
 
