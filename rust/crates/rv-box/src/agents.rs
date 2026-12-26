@@ -11,6 +11,8 @@ pub struct Agent {
     pub program: &'static str,
     /// How it comes into the box, which has no agent in it at first.
     pub installer: Installer,
+    /// What it would get for itself at its first start, while it takes no key.
+    pub helpers: Option<Helpers>,
     /// The file it keeps its own sign-in in, below its home. rv looks at
     /// whether it is there, and never into it.
     pub sign_in: &'static str,
@@ -21,6 +23,16 @@ pub struct Agent {
     asks: &'static [&'static str],
     /// First words with which it starts no session.
     chores: &'static [&'static str],
+}
+
+/// Programs that an agent gets with its own code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Helpers {
+    /// Where it looks for them, below its home.
+    pub files: &'static [&'static str],
+    /// JavaScript that has it get them. Its word is the folder of the
+    /// agent's package.
+    pub get: &'static str,
 }
 
 /// Where an agent comes from. Its makers' own installer runs in the box.
@@ -39,6 +51,7 @@ pub const fn agent(host: Host) -> Option<Agent> {
         Host::Claude => Agent {
             program: "claude",
             installer: Installer::Npm("@anthropic-ai/claude-code"),
+            helpers: None,
             sign_in: ".claude/.credentials.json",
             starts_with: &[],
             asks: &[],
@@ -47,6 +60,7 @@ pub const fn agent(host: Host) -> Option<Agent> {
         Host::Codex => Agent {
             program: "codex",
             installer: Installer::Npm("@openai/codex"),
+            helpers: None,
             sign_in: ".codex/auth.json",
             starts_with: &["--dangerously-bypass-approvals-and-sandbox"],
             asks: &[
@@ -84,6 +98,7 @@ pub const fn agent(host: Host) -> Option<Agent> {
         Host::Opencode => Agent {
             program: "opencode",
             installer: Installer::Npm("@opencode/cli"),
+            helpers: None,
             sign_in: ".local/share/opencode/auth.json",
             starts_with: &["--auto"],
             asks: &["--auto", "--yolo", "--dangerously-skip-permissions"],
@@ -113,14 +128,20 @@ pub const fn agent(host: Host) -> Option<Agent> {
         Host::Pi => Agent {
             program: "pi",
             installer: Installer::Npm("@earendil-works/pi-coding-agent"),
+            helpers: Some(Helpers {
+                files: &[".pi/agent/bin/fd", ".pi/agent/bin/rg"],
+                get: "const its = await import(`${process.argv[1]}/dist/utils/tools-manager.js`);\
+                      await Promise.all(['fd', 'rg'].map((tool) => its.ensureTool(tool)));",
+            }),
             sign_in: ".pi/agent/auth.json",
-            starts_with: &["--offline"],
-            asks: &["--offline"],
-            chores: &["install", "remove", "uninstall", "update", "list", "config", "auth", "mcp"],
+            starts_with: &[],
+            asks: &[],
+            chores: &[],
         },
         Host::Antigravity => Agent {
             program: "agy",
             installer: Installer::Script("https://antigravity.google/cli/install.sh"),
+            helpers: None,
             sign_in: ".gemini/antigravity-cli/credentials.json",
             starts_with: &["--dangerously-skip-permissions"],
             asks: &["--dangerously-skip-permissions", "--mode"],
@@ -190,7 +211,7 @@ mod tests {
             (Host::Codex, "resume x", "--dangerously-bypass-approvals-and-sandbox resume x"),
             (Host::Opencode, "", "--auto"),
             (Host::Opencode, "run fix it", "run --auto fix it"),
-            (Host::Pi, "-p hi", "--offline -p hi"),
+            (Host::Pi, "-p hi", "-p hi"),
             (Host::Antigravity, "", "--dangerously-skip-permissions"),
         ] {
             assert_eq!(words(host, typed), runs);
@@ -205,7 +226,6 @@ mod tests {
             (Host::Codex, "login"),
             (Host::Codex, "--version"),
             (Host::Opencode, "auth login"),
-            (Host::Pi, "update"),
             (Host::Antigravity, "--mode plan"),
         ] {
             assert_eq!(words(host, typed), typed);

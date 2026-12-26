@@ -29,7 +29,7 @@ pub mod talk;
 pub mod terminal;
 mod tree;
 
-pub use agents::{Agent, Installer, agent};
+pub use agents::{Agent, Helpers, Installer, agent};
 pub use copy::ProjectCopy;
 pub use ready::{Readiness, readiness, size};
 

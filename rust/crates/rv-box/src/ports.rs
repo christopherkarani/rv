@@ -5,6 +5,9 @@
 //! [`inside`]. The one inside says on which ports the agent's programs listen.
 //! The one outside listens on the same ones, for this computer alone, and
 //! sends what a web browser says there through the pipe.
+//!
+//! A sign-in comes back that way too: the browser of the person ends on an
+//! address of this computer, on which the agent waits in its box.
 
 use std::collections::HashMap;
 use std::io::{self, BufReader, ErrorKind, Read, Write};
@@ -35,11 +38,22 @@ const LOOK: Duration = Duration::from_secs(1);
 const AGAIN: u32 = 5;
 const TO_CONNECT: Duration = Duration::from_secs(2);
 
+/// What a port of the box is open for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum For {
+    /// Whatever a browser wants there.
+    Pages,
+    /// Only the last step of a sign-in.
+    SignIns,
+}
+
+type Open = Vec<(u16, For)>;
+
 /// What goes over the pipe. The number is that of a connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Said {
     /// The ports that programs in the box listen on.
-    Listens(Vec<u16>),
+    Listens(Open),
     /// Somebody outside connects to this port.
     Opens(u32, u16),
     Bytes(u32, Vec<u8>),
@@ -54,7 +68,11 @@ impl Said {
     fn write(&self, to: &mut impl Write) -> io::Result<()> {
         let (kind, id, bytes) = match self {
             Self::Listens(ports) => {
-                (0, 0, ports.iter().flat_map(|port| port.to_be_bytes()).collect())
+                let one = |(port, what): &(u16, For)| {
+                    let [high, low] = port.to_be_bytes();
+                    [high, low, u8::from(*what == For::SignIns)]
+                };
+                (0, 0, ports.iter().flat_map(one).collect())
             }
             Self::Opens(id, port) => (1, *id, port.to_be_bytes().to_vec()),
             Self::Bytes(id, bytes) => (2, *id, bytes.clone()),
@@ -84,9 +102,13 @@ impl Said {
         from.read_exact(&mut bytes)?;
         let wrong = |_| io::Error::from(ErrorKind::InvalidData);
         Ok(match kind {
-            [0] => Self::Listens(
-                bytes.as_chunks::<2>().0.iter().map(|port| u16::from_be_bytes(*port)).collect(),
-            ),
+            [0] => {
+                let one = |[high, low, what]: &[u8; 3]| {
+                    let what = if *what == 0 { For::Pages } else { For::SignIns };
+                    (u16::from_be_bytes([*high, *low]), what)
+                };
+                Self::Listens(bytes.as_chunks::<3>().0.iter().map(one).collect())
+            }
             [1] => Self::Opens(id, u16::from_be_bytes(bytes.try_into().map_err(wrong)?)),
             [2] => Self::Bytes(id, bytes),
             [3] => Self::Took(id, u32::from_be_bytes(bytes.try_into().map_err(wrong)?)),
@@ -215,13 +237,14 @@ impl Pipe {
     }
 
     /// Carries what a program says to the other side and back, until both
-    /// have said everything. `first` was read from it already.
+    /// have said everything. `first` was read from it already, and when it
+    /// does not go on, the other side hears nothing else.
     fn carry(
         self: &Arc<Self>,
         id: u32,
         connection: &Arc<Connection>,
         incoming: Incoming,
-        first: Vec<u8>,
+        first: (Vec<u8>, bool),
     ) {
         let (pipe, writes) = (Arc::clone(self), Arc::clone(connection));
         let writer = thread::Builder::new().name("rv-port-writes".to_owned());
@@ -237,8 +260,14 @@ impl Pipe {
     }
 
     /// `None` when the connection broke.
-    fn read_on(&self, id: u32, connection: &Connection, mut first: Vec<u8>) -> Option<()> {
+    fn read_on(
+        &self,
+        id: u32,
+        connection: &Connection,
+        (mut first, goes_on): (Vec<u8>, bool),
+    ) -> Option<()> {
         let mut piece = vec![0; PIECE];
+        let mut has_said = first.is_empty();
         loop {
             let room = connection.room()?.min(PIECE);
             let bytes = if first.is_empty() {
@@ -254,6 +283,10 @@ impl Pipe {
             if bytes.is_empty() {
                 return self.say(&Said::Ends(id)).ok();
             }
+            if !goes_on && has_said {
+                continue;
+            }
+            has_said = first.is_empty();
             connection.flow().room -= bytes.len();
             self.say(&Said::Bytes(id, bytes)).ok()?;
         }
@@ -325,12 +358,15 @@ fn outside(from: impl Read, to: impl Write + Send + 'static) {
             pipe.hear(said);
             continue;
         };
-        ports.retain(|port| CHOSEN.contains(port));
+        ports.retain(|(port, what)| {
+            *port >= CHOSEN.start && (*what == For::SignIns || CHOSEN.contains(port))
+        });
+        ports.sort_by_key(|(port, what)| (*what, *port));
         ports.truncate(MOST_PORTS);
-        doors.retain(|door| ports.contains(&door.port) && !has_rival(door.port));
-        for port in ports {
+        doors.retain(|door| ports.contains(&(door.port, door.what)) && !has_rival(door.port));
+        for (port, what) in ports {
             if !doors.iter().any(|door| door.port == port) {
-                doors.extend(Door::open(port, &pipe, &is_full));
+                doors.extend(Door::open(port, what, &pipe, &is_full));
             }
         }
     }
@@ -341,6 +377,7 @@ fn outside(from: impl Read, to: impl Write + Send + 'static) {
 /// A port that is open on this computer.
 struct Door {
     port: u16,
+    what: For,
     is_shut: Arc<AtomicBool>,
     accepts: Option<thread::JoinHandle<()>>,
 }
@@ -350,7 +387,7 @@ static LAST: AtomicU32 = AtomicU32::new(0);
 impl Door {
     /// `None` when something of this computer has the port. That one stays
     /// what it was, whatever address it listens on.
-    fn open(port: u16, pipe: &Arc<Pipe>, count: &Arc<AtomicUsize>) -> Option<Self> {
+    fn open(port: u16, what: For, pipe: &Arc<Pipe>, count: &Arc<AtomicUsize>) -> Option<Self> {
         if connect(port).is_ok() {
             return None;
         }
@@ -373,7 +410,7 @@ impl Door {
                 let (pipe, counted) = (Arc::clone(&pipe), Arc::clone(&count));
                 let one = thread::Builder::new().name("rv-port".to_owned());
                 let one = one.spawn(move || {
-                    from_here(&pipe, stream, port);
+                    from_here(&pipe, stream, port, what);
                     counted.fetch_sub(1, Ordering::Relaxed);
                 });
                 if one.is_err() {
@@ -382,7 +419,7 @@ impl Door {
             }
         };
         let accepts = thread::Builder::new().name("rv-door".to_owned()).spawn(accepts).ok()?;
-        Some(Self { port, is_shut, accepts: Some(accepts) })
+        Some(Self { port, what, is_shut, accepts: Some(accepts) })
     }
 }
 
@@ -399,17 +436,22 @@ impl Drop for Door {
 }
 
 /// Somebody on this computer connected.
-fn from_here(pipe: &Arc<Pipe>, stream: TcpStream, port: u16) {
+fn from_here(pipe: &Arc<Pipe>, stream: TcpStream, port: u16, what: For) {
     let first = match first_words(&stream) {
-        Some((Who::Browser, words)) => words,
-        Some((Who::Program, _)) => return sends_away(&stream),
+        Some((Who::Browser { signs_in }, words)) if signs_in || what == For::Pages => words,
+        Some((Who::Browser { .. }, _)) => {
+            return sends_away(&stream, "only a sign-in that began there comes back to it");
+        }
+        Some((Who::Program, _)) => return sends_away(&stream, "only a web browser gets in"),
         Some((Who::Other, _)) | None => return,
     };
     let id = LAST.fetch_add(1, Ordering::Relaxed);
     // There is room once the program inside has answered.
     let (connection, incoming) = pipe.begin(id, stream, 0);
     let _ = pipe.say(&Said::Opens(id, port));
-    pipe.carry(id, &connection, incoming, first);
+    let goes_on = what == For::Pages;
+    let first = if goes_on { first } else { alone(&first) };
+    pipe.carry(id, &connection, incoming, (first, goes_on));
 }
 
 /// Who connects. Only a web browser gets into a box. A program that looks for
@@ -418,7 +460,10 @@ fn from_here(pipe: &Arc<Pipe>, stream: TcpStream, port: u16) {
 /// service.
 #[derive(Debug, PartialEq, Eq)]
 enum Who {
-    Browser,
+    Browser {
+        /// It brings an agent what a sign-in gave.
+        signs_in: bool,
+    },
     /// It speaks HTTP too, so it can be told.
     Program,
     Other,
@@ -447,7 +492,7 @@ fn who(words: &[u8]) -> Option<Who> {
     /// Whoever begins with TLS checks the certificate.
     const TLS: &[u8] = &[0x16, 0x03];
     if words.starts_with(TLS) {
-        return Some(Who::Browser);
+        return Some(Who::Browser { signs_in: false });
     }
     if !VERBS.iter().any(|verb| words.starts_with(verb)) {
         let is_short = |begin: &&[u8]| begin.starts_with(words);
@@ -460,19 +505,61 @@ fn who(words: &[u8]) -> Option<Who> {
     // Every browser calls itself that, on every page and socket. Its other
     // names are not enough: `fetch` in Node says `Sec-Fetch-Mode` as well.
     let head = String::from_utf8_lossy(words.get(..end)?);
-    let mut lines = head.lines().skip(1).filter_map(|line| line.split_once(':'));
-    let is_browser = lines.any(|(name, value)| {
-        name.eq_ignore_ascii_case("user-agent") && value.trim_start().starts_with("Mozilla/")
+    let says = |wanted: &str| {
+        let mut lines = head.lines().skip(1).filter_map(|line| line.split_once(':'));
+        lines.find(|(name, _)| name.eq_ignore_ascii_case(wanted)).map(|(_, value)| value.trim())
+    };
+    let is_browser = says("user-agent").is_some_and(|who| who.starts_with("Mozilla/"));
+    // Any website can have a name that leads to this computer, and ask there
+    // behind the person's back. A sign-in is a page that the person sees.
+    let is_here = says("host").is_some_and(|host| {
+        let host = host.rsplit_once(':').map_or(host, |(host, _)| host);
+        ["localhost", "127.0.0.1", "[::1]"].contains(&host)
     });
-    Some(if is_browser { Who::Browser } else { Who::Program })
+    let is_seen = says("sec-fetch-mode").is_none_or(|how| how == "navigate");
+    let signs_in = is_here && is_seen && head.lines().next().is_some_and(signs_in);
+    Some(if is_browser { Who::Browser { signs_in } } else { Who::Program })
 }
 
-fn sends_away(mut stream: &TcpStream) {
-    const WHY: &str = "This port leads into a box of rv, and only a web browser gets in.\n";
+/// `GET /auth/callback?code=…&state=… HTTP/1.1`, and the page that Codex shows
+/// after it.
+fn signs_in(line: &str) -> bool {
+    let mut words = line.split(' ');
+    if words.next() != Some("GET") {
+        return false;
+    }
+    let to = words.next().unwrap_or_default();
+    let (path, query) = to.split_once('?').unwrap_or((to, ""));
+    let has = |name: &str| {
+        query.split('&').any(|part| part.split_once('=').is_some_and(|(is, _)| is == name))
+    };
+    let is_back = path.split('/').any(|part| part.contains("callback"));
+    (has("code") || has("error")) && (has("state") || is_back) || path == "/success"
+}
+
+/// The head of a request, changed so that its answer is the last one. Whoever
+/// brings a sign-in back has no more to say to an agent.
+fn alone(words: &[u8]) -> Vec<u8> {
+    let end = memchr::memmem::find(words, b"\r\n\r\n").unwrap_or(words.len());
+    let head = words.get(..end).unwrap_or(words);
+    let is_kept = |line: &&[u8]| {
+        let name = line.split(|byte| *byte == b':').next().unwrap_or(line);
+        !name.eq_ignore_ascii_case(b"connection") && !name.eq_ignore_ascii_case(b"keep-alive")
+    };
+    let lines =
+        head.split(|byte| *byte == b'\n').map(|line| line.strip_suffix(b"\r").unwrap_or(line));
+    let mut all: Vec<u8> =
+        lines.filter(is_kept).flat_map(|line| [line, b"\r\n"].concat()).collect();
+    all.extend(b"Connection: close\r\n\r\n");
+    all
+}
+
+fn sends_away(mut stream: &TcpStream, why: &str) {
+    let why = format!("This port leads into a box of rv, and {why}.\n");
     let answer = format!(
         "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\
-         Connection: close\r\n\r\n{WHY}",
-        WHY.len()
+         Connection: close\r\n\r\n{why}",
+        why.len()
     );
     let _ = stream.write_all(answer.as_bytes());
     let _ = stream.shutdown(Shutdown::Write);
@@ -527,7 +614,7 @@ pub fn inside() {
 fn serve(
     from: impl Read,
     to: impl Write + Send + 'static,
-    listens: impl Fn() -> Vec<u16> + Send + 'static,
+    listens: impl Fn() -> Open + Send + 'static,
     connect: impl Fn(u16) -> io::Result<TcpStream> + Clone + Send + 'static,
 ) {
     let pipe = Pipe::new(to);
@@ -560,7 +647,7 @@ fn serve(
             };
             let (connection, incoming) = carries.begin(id, stream, ROOM);
             let _ = carries.say(&Said::Took(id, u32::try_from(ROOM).unwrap_or_default()));
-            carries.carry(id, &connection, incoming, Vec::new());
+            carries.carry(id, &connection, incoming, (Vec::new(), true));
         });
         if one.is_err() {
             let _ = pipe.say(&Said::Gone(id));
@@ -572,8 +659,8 @@ fn serve(
 /// The programs of the agent in this box.
 #[derive(Default)]
 struct Agent {
-    /// The sockets of the last look, and which of their ports count.
-    last: Mutex<(Vec<Socket>, Vec<u16>)>,
+    /// The sockets of the last look, and what their ports are open for.
+    last: Mutex<(Vec<Socket>, Open)>,
 }
 
 /// A line of `/proc/net/tcp` about a socket that listens.
@@ -584,22 +671,24 @@ struct Socket {
 }
 
 impl Agent {
-    /// The ports its programs listen on. Its own, which it may steer itself
-    /// with, are nobody's business outside.
-    fn listens(&self) -> Vec<u16> {
+    /// The ports its programs listen on. With its own ones it may steer itself,
+    /// so they are nobody's business outside, but it also waits there for its
+    /// sign-in. So do programs on the ports that the system gives out.
+    fn listens(&self) -> Open {
         let read = |file: &str| std::fs::read_to_string(file).unwrap_or_default();
         let mut sockets = listening(&read("/proc/net/tcp"));
         sockets.extend(listening(&read("/proc/net/tcp6")));
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
         if last.0 != sockets {
             let own = own_sockets();
-            let mut ports: Vec<u16> = sockets
-                .iter()
-                .filter(|socket| !own.contains(&format!("socket:[{}]", socket.inode)))
-                .map(|socket| socket.port)
-                .collect();
-            ports.sort_unstable();
-            ports.dedup();
+            let what = |socket: &Socket| {
+                let is_own = own.contains(&format!("socket:[{}]", socket.inode));
+                if is_own || !CHOSEN.contains(&socket.port) { For::SignIns } else { For::Pages }
+            };
+            // The same port on two addresses may be of two programs.
+            let mut ports: Vec<_> = sockets.iter().map(|one| (one.port, what(one))).collect();
+            ports.sort_unstable_by_key(|(port, what)| (*port, std::cmp::Reverse(*what)));
+            ports.dedup_by_key(|(port, _)| *port);
             *last = (sockets, ports);
         }
         last.1.clone()
@@ -615,7 +704,7 @@ fn listening(table: &str) -> Vec<Socket> {
         let state = words.nth(1)?;
         let user = words.nth(3)?;
         let inode = words.nth(1)?.to_owned();
-        let fits = state == "0A" && user == "1000" && CHOSEN.contains(&port);
+        let fits = state == "0A" && user == "1000" && port >= CHOSEN.start;
         fits.then_some(Socket { port, inode })
     };
     table.lines().skip(1).filter_map(line).collect()
@@ -666,15 +755,20 @@ mod tests {
     /// box is a server on another one here.
     struct World {
         port: u16,
-        listens: Arc<Mutex<Vec<u16>>>,
+        listens: Arc<Mutex<Open>>,
         pipe: UnixStream,
         outside: Option<thread::JoinHandle<()>>,
     }
 
     impl World {
         fn new(server: SocketAddr) -> Self {
+            Self::with(server, For::Pages)
+        }
+
+        fn with(server: SocketAddr, what: For) -> Self {
             let port = free();
-            let listens = Arc::new(Mutex::new(vec![port, 80, 40_000]));
+            let others = [(80, For::SignIns), (40_000, For::Pages)];
+            let listens = Arc::new(Mutex::new([vec![(port, what)], others.to_vec()].concat()));
             let (here, there) = UnixStream::pair().unwrap();
             let (from, to, now) = (there.try_clone().unwrap(), there, Arc::clone(&listens));
             thread::spawn(move || {
@@ -820,14 +914,58 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_in_comes_back_to_the_agent_and_nothing_else_does() {
+        let world = World::with(server(echo), For::SignIns);
+        let get = |to: &str, host: &str| {
+            format!(
+                "GET {to} HTTP/1.1\r\nHost: {host}\r\nConnection: keep-alive\r\n\
+                 User-Agent: Mozilla/5.0\r\n\r\n"
+            )
+        };
+        let says = |words: String| String::from_utf8(world.says(words.as_bytes())).unwrap();
+        for to in [
+            "/auth/callback?code=a&scope=b+c&state=d",
+            "/?state=d&code=a",
+            "/oauth/callback/5b3e?code=a",
+            "/oauth2callback?error=access_denied&state=d",
+            "/success?plan=a",
+            "/success",
+        ] {
+            // What comes after it on the same connection stays outside.
+            let more = "POST /session HTTP/1.1\r\n\r\n";
+            let answer = says(get(to, "localhost:1455") + more);
+            let one = format!(
+                "GET {to} HTTP/1.1\r\nHost: localhost:1455\r\nUser-Agent: Mozilla/5.0\r\n\
+                 Connection: close\r\n\r\n"
+            );
+            assert_eq!(answer, one);
+        }
+        for (to, host) in [
+            ("/", "localhost"),
+            ("/session?coded=a&stated=d", "localhost"),
+            ("/event?code=a", "localhost"),
+            ("/callback?code=a&state=d", "evil.example"),
+            ("/callback?code=a&state=d", "localhost.evil.example:4096"),
+        ] {
+            assert!(says(get(to, host)).starts_with("HTTP/1.1 403 "), "{to} {host}");
+        }
+        let back = get("/callback?code=a&state=d", "localhost");
+        let seen = back.replace("\r\n\r\n", "\r\nSec-Fetch-Mode: navigate\r\n\r\n");
+        assert!(says(seen.clone()).starts_with("GET /callback"));
+        for hidden in [back.replace("GET", "POST"), seen.replace("navigate", "cors")] {
+            assert!(says(hidden).starts_with("HTTP/1.1 403 "));
+        }
+    }
+
+    #[test]
     fn a_browser_is_known_as_soon_as_it_said_who_it_is() {
         let page = asks("OPTIONS");
         for end in 0..page.len() {
             assert_eq!(who(&page[..end]), None, "{end}");
         }
-        assert_eq!(who(&page), Some(Who::Browser));
+        assert_eq!(who(&page), Some(Who::Browser { signs_in: false }));
         assert_eq!(who(&[0x16]), None);
-        assert_eq!(who(&[0x16, 0x03, 0x01]), Some(Who::Browser));
+        assert_eq!(who(&[0x16, 0x03, 0x01]), Some(Who::Browser { signs_in: false }));
         assert_eq!(who(b"PRI * HTTP/2.0\r\n\r\n"), Some(Who::Other));
         assert_eq!(
             who(b"GET / HTTP/1.1\r\nX: User-Agent: Mozilla/5.0\r\n\r\n"),
@@ -846,7 +984,7 @@ mod tests {
         for address in ["0.0.0.0", "::1", "::"] {
             let port = free();
             let pipe = Pipe::new(io::sink());
-            let door = Door::open(port, &pipe, &Arc::default()).unwrap();
+            let door = Door::open(port, For::Pages, &pipe, &Arc::default()).unwrap();
             assert!(!has_rival(port), "{address}");
             // Linux lets nobody else have it, on most addresses. On a Mac, a
             // program that another test starts may hold it for a moment.
@@ -862,7 +1000,10 @@ mod tests {
             assert_eq!(has_rival(port), own.is_some(), "{address}");
             if own.is_some() {
                 drop(door);
-                assert!(Door::open(port, &pipe, &Arc::default()).is_none(), "{address}");
+                assert!(
+                    Door::open(port, For::Pages, &pipe, &Arc::default()).is_none(),
+                    "{address}"
+                );
             }
         }
     }
@@ -872,7 +1013,7 @@ mod tests {
         let world = World::new(server(echo));
         world.listens.lock().unwrap().clear();
         assert!(world.until(false));
-        world.listens.lock().unwrap().push(world.port);
+        world.listens.lock().unwrap().push((world.port, For::Pages));
         assert!(world.until(true));
         let mut open = world.connect().unwrap();
         let page = asks("GET");
@@ -891,7 +1032,7 @@ mod tests {
             let port = free();
             let Ok(_own) = TcpListener::bind((address, port)) else { continue };
             let pipe = Pipe::new(io::sink());
-            assert!(Door::open(port, &pipe, &Arc::default()).is_none(), "{address}");
+            assert!(Door::open(port, For::Pages, &pipe, &Arc::default()).is_none(), "{address}");
         }
     }
 
@@ -923,6 +1064,7 @@ mod tests {
    5: 00000000000000000000000001000000:0BB8 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5006 1 0
 ";
         let found: Vec<_> = listening(table).into_iter().map(|s| (s.port, s.inode)).collect();
-        assert_eq!(found, [(5173, "5001".to_owned()), (3000, "5006".to_owned())]);
+        let of = |port: u16, inode: &str| (port, inode.to_owned());
+        assert_eq!(found, [of(5173, "5001"), of(40_000, "5004"), of(3000, "5006")]);
     }
 }

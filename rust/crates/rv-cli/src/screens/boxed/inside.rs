@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use rv_box::talk::{Note, Stopped, Talk};
 use rv_box::terminal::Interrupt;
-use rv_box::{Agent, Installer, agent};
+use rv_box::{Agent, Helpers, Installer, agent};
 use rv_core::{App, Error, Host, Paths, Result};
 use rv_hooks::wiring::{install_in_box, look_in_box, servers};
 use rv_log::{Entry, Event, Log};
@@ -23,6 +23,8 @@ use crate::look;
 /// How long the rv outside may take to say that the agent can draw. It is
 /// gone after that, and so is the way out of the box.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// How long an agent's helpers may take: two small files.
+const TO_GET: Duration = Duration::from_secs(20);
 
 /// The file in rv's folder that says that this home is a box's.
 const IN_A_BOX: &str = "in-a-box";
@@ -133,6 +135,10 @@ fn prepare(host: Host, agent: &Agent, talk: &Talk) -> Result<Paths> {
         talk.say(&Note::Installing)?;
         install(agent, &paths)?;
     }
+    if let Some(helpers) = agent.helpers.filter(|all| !have_come(all, &paths)) {
+        talk.say(&Note::Installing)?;
+        get_helpers(&helpers, agent, &paths);
+    }
     take_config(talk.config().as_deref(), &paths)?;
     let here = std::env::current_dir().unwrap_or_default();
     for project in [Path::new("/work"), &here] {
@@ -204,6 +210,29 @@ fn install(agent: &Agent, paths: &Paths) -> Result<()> {
     let is_reason = |line: &&str| !line.is_empty() && !line.contains("complete log of this run");
     let last = said.lines().map(str::trim).rfind(is_reason).unwrap_or("it did not say why");
     Err(Error::NotHere(format!("its installer stopped: {}", look::cut(last, 200))))
+}
+
+fn have_come(helpers: &Helpers, paths: &Paths) -> bool {
+    helpers.files.iter().all(|file| paths.home().join(file).exists())
+}
+
+/// Without them the agent starts too, and tries by itself.
+fn get_helpers(helpers: &Helpers, agent: &Agent, paths: &Paths) {
+    let Installer::Npm(package) = agent.installer else { return };
+    let package = paths.home().join(".local/lib/node_modules").join(package);
+    let mut node = Command::new("node");
+    node.args(["--input-type=module", "--eval", helpers.get]).arg(package);
+    node.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let Ok(mut gets) = node.current_dir(paths.home()).spawn() else { return };
+    let start = Instant::now();
+    while matches!(gets.try_wait(), Ok(None)) {
+        if start.elapsed() > TO_GET {
+            let _ = gets.kill();
+            let _ = gets.wait();
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[cfg(test)]

@@ -213,6 +213,8 @@ case "$1" in
   page)
     echo '<title>Shop</title><h1>Pricing from the box</h1>' > index.html
     python3 -m http.server 8917 --bind 127.0.0.1 > /dev/null 2>&1 &
+    # As an agent does that waits for its sign-in.
+    python3 -m http.server 48917 --bind 127.0.0.1 > /dev/null 2>&1 &
     until curl -sf -o /dev/null http://127.0.0.1:8917; do sleep 0.1; done
     note before /opt/google/chrome/chrome --version
     note arrives arrives
@@ -227,7 +229,7 @@ import pathlib, time
 call(3, "browser__open", url="localhost:8917")
 print("AGENT-IS-UP", flush=True)
 while not pathlib.Path.home().joinpath("go").exists(): time.sleep(0.1)'
-    kill %1
+    kill %1 %2
     ;;
   pair)
     touch "$HOME/pair-$2"

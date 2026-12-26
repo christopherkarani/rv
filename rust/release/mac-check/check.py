@@ -423,9 +423,9 @@ class Watcher:
         return self.hears(lambda said: said.get("state", {}).get("driver") == who)
 
 
-def opens(port, who="Mozilla/5.0"):
+def opens(port, who="Mozilla/5.0", what="/"):
     """What this computer's own browser gets from there, or another program."""
-    asks = urllib.request.Request(f"http://127.0.0.1:{port}/", headers={"User-Agent": who})
+    asks = urllib.request.Request(f"http://127.0.0.1:{port}{what}", headers={"User-Agent": who})
     try:
         with urllib.request.urlopen(asks, timeout=5) as page:
             return page.read().decode()
@@ -456,6 +456,10 @@ def a_browser(world):
     said = opens(8917, "curl/8.7.1")
     told(said.startswith("403 ") and "only a web browser" in said,
          "  and to a browser alone", None, said[:200])
+    back = until(lambda: "404" in opens(48917, what="/callback?code=a&state=b"), 10)
+    other = opens(48917)
+    told(back is not None and "only a sign-in" in other,
+         "  a sign-in comes back to the agent, and nothing else does", back, other[:200])
     try:
         watcher = Watcher(world)
         state = watcher.hears(lambda said: "state" in said)

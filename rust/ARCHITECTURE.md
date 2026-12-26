@@ -413,10 +413,11 @@ a variable works in a box, where rv controls the certificates, and not under
    so root inside could not change them, and the agent is not root. Only TCP
    leaves, and only through rv. If rv is gone, connections fail.
 6. **The agent installs and signs in inside**, with its maker's installer and
-   its own `/login`, once: one home per agent is kept for all boxes. rv never
-   reads the login, and the guard stops agents outside from reading it. How
-   Claude looks (full screen, colours) is taken from this computer, until the
-   person chooses something else in a box.
+   its own `/login`, once: one home per agent is kept for all boxes. Programs
+   that it would get at its first start, as Pi does, come before it starts. rv
+   never reads the login, and the guard stops agents outside from reading it.
+   How Claude looks (full screen, colours) is taken from this computer, until
+   the person chooses something else in a box.
 7. **The guard also runs inside**, as the static Linux build of rv, mounted
    read-only. An update of rv leaves the one in an open box as it was. A box protects your computer, but a lent GitHub key can still
    delete a repository, so the stop list still matters there. What it stopped is
@@ -428,13 +429,17 @@ a variable works in a box, where rv controls the certificates, and not under
    rv inside, as root, says on which ports the agent's programs listen
    (`ports.rs`). The rv outside listens there too, for this computer alone, and
    carries what a web browser says through a pipe of `msb exec`. It takes ports
-   from 1024 to 32767, not the higher ones that programs get by chance, and not
-   the agent's own. A port that something on this computer has stays with it,
-   also when that one starts later. Only a web browser gets in, known by the
-   name that each of them gives itself (`Mozilla/`). Every other program is told
-   so: a box that listens where a database or a model of this computer usually
-   does must not hear its passwords and texts, nor answer in its place. So `curl`
-   and a phone simulator's app don't reach a server in a box either.
+   from 1024 to 32767. The higher ones, which programs get by chance, and the
+   agent's own, with which it may steer itself, are there for one thing: a
+   sign-in that comes back in the browser (`/callback?code=…`). So nobody has to
+   paste the address of a page that did not load. That is one request, for a
+   page that the person sees, and no other one follows it. A port that something
+   on this computer has stays with it, also when that one starts later. Only a
+   web browser gets in, known by the name that each of them gives itself
+   (`Mozilla/`). Every other program is told so: a box that listens where a
+   database or a model of this computer usually does must not hear its passwords
+   and texts, nor answer in its place. So `curl` and a phone simulator's app
+   don't reach a server in a box either.
 9. **The agent ends, the box ends, and then the work comes home**, all of it and
    without a question. Undo first keeps what will be replaced, and `rv undo`
    puts the whole landing back. Two kinds wait:
