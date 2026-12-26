@@ -32,16 +32,25 @@ pub(crate) enum Command {
         /// Show what can be put back
         #[arg(long)]
         list: bool,
+        /// One JSON object per copy. Nothing is put back
+        #[arg(long)]
+        json: bool,
     },
     /// Why a command was stopped, or was not
     Why {
         /// Which one, from `rv log`. The last stop when left out
         id: Option<String>,
+        /// Answer in JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Keys an agent can use without seeing them
     Keys {
         #[command(subcommand)]
         action: Option<Keys>,
+        /// One JSON object per key, never its value
+        #[arg(long)]
+        json: bool,
     },
     /// Servers every agent can use, such as Linear or Playwright
     Mcp {
@@ -56,10 +65,15 @@ pub(crate) enum Command {
     /// Set rv up, or repair it
     Setup,
     /// Check that everything works
-    Doctor,
+    Doctor {
+        /// Answer in JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Choose what else rv stops, such as Terraform or Kubernetes
     Protect {
-        /// Names of rule packs to turn on
+        /// Names of rule packs to turn on, and `off` behind them to turn them
+        /// off
         packs: Vec<String>,
         /// Turn them off instead
         #[arg(long)]
@@ -133,6 +147,12 @@ pub(crate) enum Keys {
         /// Its name
         name: String,
     },
+    /// The same as `rv keys`
+    #[command(hide = true)]
+    List,
+    /// `STRIPE_SECRET_KEY`, or `stripe`: one key's page
+    #[command(external_subcommand)]
+    One(Vec<String>),
 }
 
 #[derive(Debug, Subcommand)]

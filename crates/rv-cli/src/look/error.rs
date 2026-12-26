@@ -4,7 +4,7 @@
 use rv_core::{Error, redact};
 use serde_json::{Value, json};
 
-use super::{Mark, Surface, bold, grey, note, paint, plain, typed, way};
+use super::{Mark, Surface, bold, grey, note, note_data, paint, plain, typed, way};
 
 /// An error on standard error, with the way out when there is one.
 pub(crate) fn error(error: &Error) {
@@ -13,7 +13,7 @@ pub(crate) fn error(error: &Error) {
             note(&line);
         }
     } else {
-        note(&format!("{:#}", as_json(error)));
+        note_data(&format!("{:#}", as_json(error)));
     }
 }
 
@@ -57,9 +57,13 @@ fn as_json(error: &Error) -> Value {
             "command": this_command(),
             "needs_you": true,
         })),
-        _ => try_this(error).map(
-            |command| json!({ "say": say(command), "command": typed(command), "needs_you": false }),
-        ),
+        _ => try_this(error).map(|command| {
+            json!({
+                "say": say(command),
+                "command": typed(command),
+                "needs_you": needs_you(command),
+            })
+        }),
     };
     let message = plain(&error.to_string().replace('\n', " "));
     let next: Vec<Value> = next.into_iter().collect();
@@ -79,6 +83,22 @@ const fn try_this(error: &Error) -> Option<&'static str> {
     match error {
         Error::NotFound { try_this, .. } | Error::Usage { try_this, .. } => *try_this,
         _ => None,
+    }
+}
+
+/// Whether rv refuses this command to an agent, which then has to ask its
+/// user.
+fn needs_you(command: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().skip(1).collect();
+    match words.as_slice() {
+        [.., "--help"] => false,
+        ["claude" | "codex" | "opencode" | "pi" | "agy" | "uninstall" | "browser", ..]
+        | ["keys", "add" | "remove", ..]
+        | ["mcp", "add" | "remove" | "fix", ..]
+        | ["analytics", "on"] => true,
+        ["protect", rest @ ..] => rest.iter().any(|word| ["off", "--off"].contains(word)),
+        ["mcp", _, rest @ ..] => rest.iter().any(|word| ["on", "off"].contains(word)),
+        _ => false,
     }
 }
 
@@ -121,10 +141,11 @@ pub(crate) fn unknown(reason: &str, message: &str, way_out: Option<(&str, &str)>
         note(&way(say, command));
         return;
     }
-    let next = json!([{ "say": say, "command": typed(command), "needs_you": false }]);
+    let needs_you = needs_you(command);
+    let next = json!([{ "say": say, "command": typed(command), "needs_you": needs_you }]);
     let message = plain(message);
     let all = json!({"status": "error", "reason": reason, "message": message, "next": next});
-    note(&format!("{all:#}"));
+    note_data(&format!("{all:#}"));
 }
 
 #[cfg(test)]
@@ -161,6 +182,20 @@ mod tests {
                 "> See what each one stops: rv2 protect"
             ]
         );
+    }
+
+    #[test]
+    fn an_agent_is_not_sent_where_rv_refuses_it() {
+        for (command, needs) in [
+            ("rv keys add STRIPE_SECRET_KEY", true),
+            ("rv protect terraform off", true),
+            ("rv mcp linear off", true),
+            ("rv mcp linear", false),
+            ("rv keys", false),
+            ("rv undo --list", false),
+        ] {
+            assert_eq!(needs_you(command), needs, "{command}");
+        }
     }
 
     #[test]

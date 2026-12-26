@@ -1,6 +1,7 @@
 //! `rv log` and `rv why`.
 
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use rv_log::{Entry, Event, Log, NotKept};
 use rv_undo::{Copy, Keeper};
 
 use super::{doctor, off, undo};
+use crate::hook::project;
 use crate::look::{
     self, Header, Key, List, Mark, Row, Tone, agent, ago, beside, blue, grey, pad, plain, short_id,
 };
@@ -36,7 +38,7 @@ pub(super) fn show(wanted: Wanted, paths: &Paths) -> Result<ExitCode> {
     let is_wanted = |entry: &Entry| !wanted.stopped || was_stopped(entry);
     if wanted.json {
         for entry in log.newest(wanted.most, is_wanted)? {
-            look::data(&as_json(&entry));
+            look::data(&escaped(&entry));
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -63,7 +65,8 @@ pub(super) fn show(wanted: Wanted, paths: &Paths) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let copies = undo::copies(&Keeper::at(paths.undo())).unwrap_or_default();
-    let screen = Screen { copies, now, paths, stopped: wanted.stopped };
+    let projects = projects(&entries);
+    let screen = Screen { copies, now, paths, stopped: wanted.stopped, projects };
     if person::is_here() {
         screen.open(&entries, wanted.all)
     } else {
@@ -151,8 +154,8 @@ const fn is_quiet(entry: &Entry) -> bool {
 }
 
 /// One line. What a terminal acts on is escaped, as JSON allows.
-fn as_json(entry: &Entry) -> String {
-    let text = serde_json::to_string(entry).unwrap_or_default();
+pub(super) fn escaped(what: &impl serde::Serialize) -> String {
+    let text = serde_json::to_string(what).unwrap_or_default();
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -168,6 +171,26 @@ struct Screen<'a> {
     now: Timestamp,
     paths: &'a Paths,
     stopped: bool,
+    /// The name of each folder's project. Empty when all are from one.
+    projects: HashMap<PathBuf, String>,
+}
+
+/// Each folder in these entries, with the name of the project it is in, when
+/// that is not the same for all.
+fn projects(entries: &[Entry]) -> HashMap<PathBuf, String> {
+    let mut all: HashMap<PathBuf, String> = HashMap::new();
+    let mut tops: HashSet<PathBuf> = HashSet::new();
+    for cwd in entries.iter().filter_map(|entry| entry.cwd.as_ref()) {
+        if all.contains_key(cwd) {
+            continue;
+        }
+        // A folder that is gone still has those above it.
+        let top = project(cwd).unwrap_or_else(|| cwd.clone());
+        let name = top.file_name().unwrap_or(top.as_os_str());
+        all.insert(cwd.clone(), plain(&name.to_string_lossy()));
+        tops.insert(top);
+    }
+    if tops.len() < 2 { HashMap::new() } else { all }
 }
 
 /// One line of the log: an entry, or the quiet ones between two others.
@@ -183,27 +206,45 @@ impl Screen<'_> {
     /// Stays open. Enter explains a line, `u` puts one back, `a` unfolds.
     fn open(&self, entries: &[Entry], mut all: bool) -> Result<ExitCode> {
         const KEYS: [Key; 3] = [Key::Enter, Key::Letter('u'), Key::Letter('a')];
-        let foot = |all: bool| {
-            let fold = if all { "fold" } else { "show all" };
-            format!("↑↓ move   ⏎ why   u put it back   a {fold}   esc")
+        let foot = |all: bool| format!("↑↓ move   ⏎ why   a {}   esc", fold(all));
+        let rows = |lines: &[Line<'_>], all: bool| {
+            let mut rows = self.rows(lines, false);
+            for (row, line) in rows.iter_mut().zip(lines) {
+                row.foot = match line {
+                    [entry] if self.back(entry).is_some() => {
+                        format!("↑↓ move   ⏎ why   u put it back   a {}   esc", fold(all))
+                    }
+                    [_] => String::new(),
+                    _ => "↑↓ move   ⏎ show all   esc".to_owned(),
+                };
+            }
+            rows
         };
         let mut lines = folded(entries, all, self.now);
-        let mut list = List::new(self.rows(&lines, false), &foot(all));
+        let mut list = List::new(rows(&lines, all), &foot(all));
         loop {
             let (at, key) = list.wait(&KEYS, &|_| Vec::new());
             let line = lines.get(at).copied().unwrap_or(&[]);
             match (key, line) {
                 (Key::Letter('u'), [entry]) => {
-                    if let Some(copy) = self.copy(entry).filter(|copy| undo::is_waiting(copy)) {
+                    if let Some(copy) = self.back(entry) {
                         list.leave();
                         look::blank();
                         return undo::put_one_back(&copy.id, self.paths);
                     }
                 }
                 (Key::Enter, [entry]) => {
-                    list.leave();
-                    look::blank();
-                    return explain(entry, self.paths);
+                    let copy = self.back(entry);
+                    let (foot, keys): (_, &[Key]) = match copy {
+                        Some(_) => ("u put it back   esc back to the log", &[Key::Letter('u')]),
+                        None => ("esc back to the log", &[]),
+                    };
+                    let key = look::view(|| explain(entry, true, self.paths), foot, keys);
+                    if let Some(copy) = copy.filter(|_| key != Key::Leave) {
+                        list.leave();
+                        look::blank();
+                        return undo::put_one_back(&copy.id, self.paths);
+                    }
                 }
                 (Key::Letter('a') | Key::Enter, _) => {
                     all = !all;
@@ -216,7 +257,7 @@ impl Screen<'_> {
                         seen > before
                     });
                     list.clear();
-                    list = List::new(self.rows(&lines, false), &foot(all));
+                    list = List::new(rows(&lines, all), &foot(all));
                     list.pick(at.unwrap_or(0));
                 }
                 (Key::Leave, _) => {
@@ -255,6 +296,8 @@ impl Screen<'_> {
     fn rows(&self, lines: &[Line<'_>], has_id: bool) -> Vec<Row> {
         let firsts = lines.iter().filter_map(|line| line.first());
         let who = firsts.map(|entry| who(entry).chars().count()).max().unwrap_or(0).max(6);
+        let widest = self.projects.values().map(|name| look::width(name)).max().unwrap_or(0);
+        let place = widest.min(14);
         let mut day = String::new();
         let mut rows = Vec::new();
         for line in lines {
@@ -263,16 +306,19 @@ impl Screen<'_> {
             let top = if its_day == day { String::new() } else { its_day.clone() };
             day = its_day;
             let text = match line {
-                [entry] => self.row(entry, who, has_id),
-                many => quiet(many, who, has_id),
+                [entry] => self.row(entry, who, place, has_id),
+                many => {
+                    let place = if place > 0 { place + 2 } else { 0 };
+                    quiet(many, who + place, has_id)
+                }
             };
-            rows.push(Row { top, text });
+            rows.push(Row { top, ..Row::new(text) });
         }
         rows
     }
 
     /// `  14:32  Claude  ✕ git push --force origin main`
-    fn row(&self, entry: &Entry, who: usize, has_id: bool) -> String {
+    fn row(&self, entry: &Entry, who: usize, place: usize, has_id: bool) -> String {
         let (mark, right) = match &entry.event {
             Event::Judged { stopped: true, .. } => (Mark::Stopped, String::new()),
             Event::Judged { kept: Some(_), .. } | Event::BroughtHome { kept: Some(_), .. } => {
@@ -293,6 +339,10 @@ impl Screen<'_> {
                     Some(copy) if !copy.missing.is_empty() => {
                         (Mark::Partly, "not all of it kept".to_owned())
                     }
+                    // How many files came home stands in the row already.
+                    Some(_) if matches!(entry.event, Event::BroughtHome { .. }) => {
+                        (Mark::Kept, "can be undone".to_owned())
+                    }
                     Some(copy) => (Mark::Kept, format!("{} kept", undo::how_much(copy))),
                     None => (Mark::Nothing, "copy gone".to_owned()),
                 }
@@ -302,9 +352,18 @@ impl Screen<'_> {
         };
         let id = if has_id { format!("{}  ", short_id(&entry.id)) } else { String::new() };
         let name = pad(self::who(entry), who);
-        let ahead = format!("{id}{}  {name}", look::clock(entry.at));
+        let mut ahead = format!("{id}{}  {name}", look::clock(entry.at));
+        if place > 0 {
+            let its = entry.cwd.as_ref().and_then(|cwd| self.projects.get(cwd));
+            ahead = format!("{ahead}  {}", pad(its.map_or("", String::as_str), place));
+        }
         let says = says(&entry.event, self.paths.home());
         beside(&format!("  {}  {mark} {says}", grey(&ahead)), &grey(&right))
+    }
+
+    /// What `u` puts back.
+    fn back(&self, entry: &Entry) -> Option<&Copy> {
+        self.copy(entry).filter(|copy| undo::is_waiting(copy))
     }
 
     fn copy(&self, entry: &Entry) -> Option<&Copy> {
@@ -315,6 +374,11 @@ impl Screen<'_> {
         };
         self.copies.iter().find(|copy| copy.id == *id)
     }
+}
+
+/// What `a` does.
+const fn fold(all: bool) -> &'static str {
+    if all { "fold" } else { "show all" }
 }
 
 /// `                   41 more ran`
@@ -372,12 +436,15 @@ pub(super) fn reason(stop: &Stop) -> String {
 }
 
 /// One line of it, explained. The last stop when no id is given.
-pub(super) fn why(id: Option<&str>, paths: &Paths) -> Result<ExitCode> {
+pub(super) fn why(id: Option<&str>, json: bool, paths: &Paths) -> Result<ExitCode> {
     let log = Log::at(paths.log());
     let entry = match id {
         Some(id) => log.find(id)?,
         None => {
             let Some(last) = log.newest(1, was_stopped)?.pop() else {
+                if json {
+                    return Ok(ExitCode::SUCCESS);
+                }
                 look::header("why", "");
                 look::result(Mark::Off, "Nothing was stopped", "");
                 look::next("Look something up", "rv log");
@@ -386,10 +453,21 @@ pub(super) fn why(id: Option<&str>, paths: &Paths) -> Result<ExitCode> {
             last
         }
     };
-    explain(&entry, paths)
+    if json {
+        look::data(&escaped(&entry));
+    } else {
+        explain(&entry, false, paths);
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
-fn explain(entry: &Entry, paths: &Paths) -> Result<ExitCode> {
+/// `is_open` when it stands over the log, whose keys say how to go on.
+fn explain(entry: &Entry, is_open: bool, paths: &Paths) {
+    let next = |say: &str, command: &str| {
+        if !is_open {
+            look::next(say, command);
+        }
+    };
     let now = Timestamp::now();
     let mut right = format!("{} · {}", who(entry), ago(entry.at, now));
     if let Some(cwd) = &entry.cwd {
@@ -411,7 +489,7 @@ fn explain(entry: &Entry, paths: &Paths) -> Result<ExitCode> {
             if let Some(stop) = stop {
                 stopped_because(stop, what);
             }
-            look::next("Every stop", "rv log --stopped");
+            next("Every stop", "rv log --stopped");
         }
         Event::Judged { kind, what, unread, kept, not_kept, .. } => {
             head.verdict(Tone::Green, "RAN").print();
@@ -422,14 +500,14 @@ fn explain(entry: &Entry, paths: &Paths) -> Result<ExitCode> {
             match not_kept {
                 Some(why @ NotKept::Unnamed) => {
                     look::told("Kept", no_copy(*why), Some(Tone::Amber));
-                    look::next("Everything agents did", "rv log");
+                    next("Everything agents did", "rv log");
                 }
                 Some(why @ NotKept::Failed) => {
                     look::told("Kept", no_copy(*why), Some(Tone::Amber));
-                    look::next("Find out why", "rv doctor");
+                    next("Find out why", "rv doctor");
                 }
                 // Kept in case.
-                Some(NotKept::Elsewhere) | None => kept_copy(kept.as_deref(), paths),
+                Some(NotKept::Elsewhere) | None => kept_copy(kept.as_deref(), &next, paths),
             }
         }
         Event::KeyUsed { request, status, .. } => {
@@ -439,7 +517,7 @@ fn explain(entry: &Entry, paths: &Paths) -> Result<ExitCode> {
             look::fact("Request", &plain(request));
             let answer = status.map_or("none".to_owned(), |status| status.to_string());
             look::fact("Answer", &answer);
-            look::next("Your keys", "rv keys");
+            next("Your keys", "rv keys");
         }
         Event::Served { failed, millis, .. } => {
             let (tone, word) =
@@ -448,16 +526,15 @@ fn explain(entry: &Entry, paths: &Paths) -> Result<ExitCode> {
             look::point(&look::bold(&look::sentence(&says)));
             look::blank();
             look::fact("Took", &look::short(Duration::from_millis(*millis)));
-            look::next("Your servers", "rv mcp");
+            next("Your servers", "rv mcp");
         }
         Event::BroughtHome { kept, .. } => {
             head.verdict(Tone::Green, "CAME HOME").print();
             look::point(&look::bold(&says));
             look::blank();
-            kept_copy(kept.as_deref(), paths);
+            kept_copy(kept.as_deref(), &next, paths);
         }
     }
-    Ok(ExitCode::SUCCESS)
 }
 
 pub(super) fn stopped_because(stop: &Stop, what: &str) {
@@ -521,8 +598,8 @@ pub(super) const fn no_copy(why: NotKept) -> &'static str {
 }
 
 /// Says what was kept, and how it comes back when it can.
-fn kept_copy(id: Option<&str>, paths: &Paths) {
-    let every = || look::next("Everything agents did", "rv log");
+fn kept_copy(id: Option<&str>, next: &dyn Fn(&str, &str), paths: &Paths) {
+    let every = || next("Everything agents did", "rv log");
     let Some(id) = id else { return every() };
     let keeper = Keeper::at(paths.undo());
     let copy = match keeper.find(id) {
@@ -549,7 +626,7 @@ fn kept_copy(id: Option<&str>, paths: &Paths) {
         return every();
     }
     if copy.brings_back() {
-        look::next("Put it back", &format!("rv undo {}", short_id(&copy.id)));
+        next("Put it back", &format!("rv undo {}", short_id(&copy.id)));
     } else {
         every();
     }

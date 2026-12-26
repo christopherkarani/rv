@@ -235,19 +235,22 @@ fn a_key_is_never_taken_from_a_command_line_or_a_script() {
     assert!(!rv.home.path().join(".rv2/keys").exists());
 }
 
-/// A no changes nothing. With an agent above, as when one runs this test, rv
+/// Esc changes nothing. With an agent above, as when one runs this test, rv
 /// does not even ask.
 #[test]
-fn a_key_is_not_added_without_a_yes() {
+fn a_key_is_asked_for_at_once_and_esc_gives_up() {
     let rv = Installed::new();
     let mut asking = rv.typed("shop", "rv keys add STRIPE_SECRET_KEY");
     // An agent may be running these tests. What is typed before the question
     // is no answer to it.
     let refusal = "Only a person can add a key";
-    asking.wait_for_one_of(&["Add it?", refusal]);
-    let _ = write!(asking.input, "n");
+    asking.wait_for_one_of(&["Paste the key", refusal]);
+    if !asking.shown().contains(refusal) {
+        let _ = write!(asking.input, "sk_live_abc\x1b");
+    }
     let (shown, code) = asking.end();
     let refused = code == 1 && shown.contains(refusal);
     assert!(refused || (code == 0 && shown.contains("Nothing changed.")), "[{code}] {shown}");
+    assert!(!shown.contains("sk_live"), "{shown}");
     assert!(!rv.home.path().join(".rv2/keys").exists());
 }

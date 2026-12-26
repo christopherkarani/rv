@@ -2,7 +2,7 @@
 
 use std::io::Write as _;
 
-use console::Term;
+use console::{Term, measure_text_width};
 
 use super::paint::{Surface, columns, finish, surface};
 use super::tty::{Key, Keys};
@@ -31,22 +31,13 @@ impl<'a> Question<'a> {
         Self { ask, answers: &["yes", "No"], usual: 1, note: "" }
     }
 
-    fn line(&self, at: Option<usize>) -> String {
-        let mut line = format!("{} {}", blue("?"), self.ask);
-        if let Some(at) = at {
-            for (number, answer) in self.answers.iter().enumerate() {
-                line.push_str("  ");
-                line.push_str(&if number == at { bold(&under(answer)) } else { grey(answer) });
-            }
-            if !self.note.is_empty() {
-                line.push_str(&format!("  {}", grey(self.note)));
-            }
-        }
-        line
-    }
-
-    fn answered(&self, at: usize) -> String {
-        format!("{}  {}", self.line(None), bold(self.answers.get(at).unwrap_or(&"")))
+    /// `yes  No`
+    fn choice(&self, at: usize) -> String {
+        let answers = self.answers.iter().enumerate();
+        let answers = answers
+            .map(|(number, one)| if number == at { bold(&under(one)) } else { grey(one) })
+            .collect::<Vec<_>>();
+        answers.join("  ")
     }
 
     /// Asks. The answer's place in the list; the last one without a terminal.
@@ -55,8 +46,22 @@ impl<'a> Question<'a> {
         let Some(mut keys) = Keys::open() else { return last };
         // An Enter from before the question is no answer to it.
         keys.forget_typed();
+        keys.mark_pastes();
         let mut at = self.usual;
-        show(&self.line(Some(at)));
+        let mut ask = format!("{} {}  ", blue("?"), self.ask);
+        if measure_text_width(&ask) + measure_text_width(&self.choice(at)) >= width() {
+            // The answers get a line of their own, so that they can be seen.
+            super::say(ask.trim_end());
+            ask = "  ".to_owned();
+        }
+        show(&format!("{ask}{}", self.choice(at)));
+        if !self.note.is_empty() {
+            // Below the question, where the cursor does not stay.
+            write("\r\n");
+            show(&format!("  {}", grey(self.note)));
+            write("\x1b[1A");
+            show(&format!("{ask}{}", self.choice(at)));
+        }
         let answer = loop {
             let Some(key) = keys.next() else { continue };
             match key {
@@ -73,10 +78,10 @@ impl<'a> Question<'a> {
                     }
                 }
             }
-            show(&self.line(Some(at)));
+            show(&format!("{ask}{}", self.choice(at)));
         };
-        show(&self.answered(answer));
-        write("\r\n");
+        show(&format!("{ask}{}", bold(self.answers.get(answer).unwrap_or(&""))));
+        write("\r\n\x1b[J");
         answer
     }
 }
@@ -91,8 +96,11 @@ fn under(answer: &str) -> String {
 
 fn show(line: &str) {
     let line = finish(line, surface(&std::io::stdout()), columns(&Term::stdout()));
-    let width = Term::stdout().size_checked().map_or(80, |(_, width)| usize::from(width));
-    write(&format!("\r\x1b[K{}", console::truncate_str(&line, width.saturating_sub(1), "…")));
+    write(&format!("\r\x1b[K{}", console::truncate_str(&line, width().saturating_sub(1), "…")));
+}
+
+fn width() -> usize {
+    Term::stdout().size_checked().map_or(80, |(_, width)| usize::from(width))
 }
 
 fn write(text: &str) {

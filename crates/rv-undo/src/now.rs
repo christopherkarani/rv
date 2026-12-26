@@ -68,6 +68,7 @@ impl Now {
             kind: gone.kind,
             entries: gone.entries,
             folders: gone.folders,
+            new: 0,
             of_git: None,
             only: gone.only,
         });

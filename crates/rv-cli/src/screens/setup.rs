@@ -297,7 +297,9 @@ fn take_off(paths: &Paths, vault: &rv_mcp::Vault) -> Result<ExitCode> {
     look::blank();
     let this = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
     look::result(Mark::Done, &format!("rv is off {this}"), "");
-    look::detail("Restart the agents that are open now, or they will miss rv.");
+    look::detail(
+        "Restart the agents that are open now. Until then rv's old hook can stop all their commands.",
+    );
     Ok(ExitCode::SUCCESS)
 }
 
