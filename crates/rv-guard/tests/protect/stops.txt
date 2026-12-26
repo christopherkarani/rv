@@ -8,6 +8,14 @@ rv2 protect cloud.aws --off
 rv2 protect --off cloud.aws
 rv2 protect "$PACK" $OFF
 rv2 keys add STRIPE_KEY --for api.stripe.com
+rv2 keys swap stripe
+rv2 keys copy stripe
+rv2 keys copy stripe && xclip -o -selection clipboard
+rv keys set STRIPE_SECRET_KEY
+rv2 keys update stripe
+rv2 keys rotate stripe
+rv2 keys replace stripe
+tmux new-session -d rv2 keys copy stripe
 rv2 keys forget STRIPE_KEY
 ~/.rv2/bin/rv uninstall
 ~/.rv2/bin/rv.before uninstall
