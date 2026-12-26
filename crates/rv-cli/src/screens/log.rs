@@ -35,7 +35,10 @@ pub(super) struct Wanted {
 /// The newest lines of the log.
 pub(super) fn show(wanted: Wanted, paths: &Paths) -> Result<ExitCode> {
     let log = Log::at(paths.log());
-    let is_wanted = |entry: &Entry| !wanted.stopped || was_stopped(entry);
+    // That a box ended says what it brought home, on a line of its own.
+    let is_an_end = |entry: &Entry| matches!(entry.event, Event::BoxEnded { .. });
+    let is_wanted =
+        |entry: &Entry| if wanted.stopped { was_stopped(entry) } else { !is_an_end(entry) };
     if wanted.json {
         for entry in log.newest(wanted.most, is_wanted)? {
             look::data(&escaped(&entry));
@@ -159,6 +162,7 @@ const fn is_quiet(entry: &Entry) -> bool {
         Event::KeyUsed { .. } => true,
         Event::Served { failed, .. } => !*failed,
         Event::BroughtHome { .. } => false,
+        Event::BoxEnded { .. } => true,
     }
 }
 
@@ -439,6 +443,7 @@ pub(super) fn says(event: &Event, home: &Path) -> String {
         Event::BroughtHome { files, .. } => {
             format!("{} came home from the box", look::count(*files, "file", "files"))
         }
+        Event::BoxEnded { .. } => "the box ended".to_owned(),
     }
 }
 
@@ -546,6 +551,11 @@ fn explain(entry: &Entry, is_open: bool, paths: &Paths) {
             look::point(&look::bold(&says));
             look::blank();
             kept_copy(kept.as_deref(), &next, paths);
+        }
+        Event::BoxEnded { .. } => {
+            head.verdict(Tone::Green, "ENDED").print();
+            look::point(&look::bold(&look::sentence(&says)));
+            next("Everything agents did", "rv log");
         }
     }
 }

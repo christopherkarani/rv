@@ -20,8 +20,10 @@ use rv_box::run::{self, Away, Run};
 use rv_box::terminal::{Interrupt, Terminal};
 use rv_core::{Error, Host, Paths, Result};
 
+pub(super) use end::judged_again;
 pub(super) use inside::servers as servers_outside;
-pub(crate) use inside::{is_inside, make_scratch, start as start_inside};
+pub(super) use inside::{MOST_STOPS, is_id};
+pub(crate) use inside::{is_inside, make_scratch, name_of_this, start as start_inside};
 pub(crate) use watch::watch;
 
 use super::keys::here;

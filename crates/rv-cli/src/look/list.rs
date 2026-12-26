@@ -231,11 +231,11 @@ pub(crate) fn apart<T>(show: impl FnOnce() -> T) -> T {
 }
 
 /// Gives the window back, however the view ends.
-struct Back;
+pub(super) struct Back;
 
 impl Back {
     /// Clears the window, and gives it back later.
-    fn later() -> Self {
+    pub(super) fn later() -> Self {
         write("\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J");
         Self
     }
@@ -247,7 +247,7 @@ impl Drop for Back {
     }
 }
 
-fn on() -> Surface {
+pub(super) fn on() -> Surface {
     surface(&std::io::stdout())
 }
 
@@ -260,7 +260,7 @@ impl Drop for Shows {
     }
 }
 
-fn write(text: &str) {
+pub(super) fn write(text: &str) {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
 }

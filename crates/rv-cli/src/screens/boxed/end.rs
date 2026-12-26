@@ -5,17 +5,17 @@ use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
-use rv_box::home::{Fate, Homecoming, Landed, Landing, Lines};
+use rv_box::home::{Change, Fate, Homecoming, Landed, Landing, Lines};
 use rv_box::run::{self, Record, Run};
 use rv_box::talk::{Note, Stopped};
 use rv_core::{CallKind, Config, Host, Judgement, Paths, Result, Takes, ToolCall, Verdict, new_id};
 use rv_guard::{Around, DEADLINE, judge_in_time};
-use rv_log::{Entry, Event, Log};
+use rv_log::{Came, Entry, Event, Log, MOST_FILES};
 use rv_undo::Keeper;
 
 use super::super::log;
 use super::super::run::Calls;
-use super::inside::MOST_STOPS;
+use super::inside::{MOST_STOPS, is_id};
 use super::start::Started;
 use super::{THIS_COMPUTER, command, host_command};
 use crate::look::{
@@ -52,11 +52,12 @@ pub(super) fn end(started: Started, stage: &Stage, paths: &Paths) {
     let step = stage.act("Box", "Stopping the box");
     let landed = run.end_box(&engine).and_then(|()| {
         step.done("stopped");
-        come_home(&record, stage, paths)
+        come_home(&run.id, &record, stage, paths)
     });
     let stops = log_stops(paths, &run, &record);
     match landed {
         Ok((landed, names, has_asked)) => {
+            log_end(paths, &run.id, &record);
             let calls = std::mem::take(&mut *calls.lock().unwrap_or_else(PoisonError::into_inner));
             let told = Told {
                 host: record.host,
@@ -92,7 +93,12 @@ pub(super) fn end(started: Started, stage: &Stage, paths: &Paths) {
 
 /// What came home, the names of the first files, and whether there was a
 /// question.
-fn come_home(record: &Record, stage: &Stage, paths: &Paths) -> Result<(Landed, Vec<String>, bool)> {
+fn come_home(
+    id: &str,
+    record: &Record,
+    stage: &Stage,
+    paths: &Paths,
+) -> Result<(Landed, Vec<String>, bool)> {
     let mut work = Homecoming::look(&record.copy)?;
     let coming = lands(&work).count();
     if coming > 0 {
@@ -100,15 +106,14 @@ fn come_home(record: &Record, stage: &Stage, paths: &Paths) -> Result<(Landed, V
         stage.act("Home", &format!("Bringing {files} home")).done(&files);
     }
     let has_asked = ask(&mut work, stage);
-    let names = lands(&work).take(MOST).map(|path| plain(&path.display().to_string())).collect();
+    let names = lands(&work).take(MOST).map(|one| plain(&one.path.display().to_string())).collect();
     let _turn = run::turn(paths, "landing")?;
-    Ok((land(paths, record, work)?, names, has_asked))
+    Ok((land(paths, id, record, work)?, names, has_asked))
 }
 
 /// The files that come home as they are.
-fn lands(work: &Homecoming) -> impl Iterator<Item = &Path> {
-    let coming = work.changes.iter().filter(|change| change.fate == Fate::Lands);
-    coming.map(|change| change.path.as_path())
+fn lands(work: &Homecoming) -> impl Iterator<Item = &Change> {
+    work.changes.iter().filter(|change| change.fate == Fate::Lands)
 }
 
 /// The one question: files that this computer would run by itself.
@@ -166,7 +171,7 @@ fn waiting_lines(waiting: &[(PathBuf, &str)]) -> Vec<String> {
 }
 
 /// Lands the work and writes it down. The caller has the turn.
-pub(super) fn land(paths: &Paths, record: &Record, work: Homecoming) -> Result<Landed> {
+pub(super) fn land(paths: &Paths, id: &str, record: &Record, work: Homecoming) -> Result<Landed> {
     if work.is_empty() {
         return Ok(Landed::default());
     }
@@ -177,6 +182,14 @@ pub(super) fn land(paths: &Paths, record: &Record, work: Homecoming) -> Result<L
         command: &command(record.host),
         held: &run::held(paths),
     };
+    // Git's settings are no file of the project.
+    let files = lands(&work).filter(|change| !change.path.starts_with(".git"));
+    let came = |change: &Change| Came {
+        path: change.path.display().to_string(),
+        added: change.lines.added,
+        removed: change.lines.removed,
+    };
+    let changed: Vec<Came> = files.take(MOST_FILES).map(came).collect();
     let landed = work.land(&record.copy, &landing)?;
     if !landed.is_nothing() {
         let at = Timestamp::now();
@@ -186,11 +199,26 @@ pub(super) fn land(paths: &Paths, record: &Record, work: Homecoming) -> Result<L
             host: Some(record.host),
             session: None,
             cwd: Some(record.copy.project.clone()),
-            event: Event::BroughtHome { files: landed.files, kept: landed.kept.clone() },
+            in_box: Some(id.to_owned()),
+            event: Event::BroughtHome { files: landed.files, kept: landed.kept.clone(), changed },
         };
         let _ = Log::at(paths.log()).add(&entry);
     }
     Ok(landed)
+}
+
+/// Writes down that a box is done, also when it brought nothing home.
+pub(super) fn log_end(paths: &Paths, id: &str, record: &Record) {
+    let at = Timestamp::now();
+    let _ = Log::at(paths.log()).add(&Entry {
+        id: new_id(at),
+        at,
+        host: Some(record.host),
+        session: None,
+        cwd: Some(record.copy.project.clone()),
+        in_box: Some(id.to_owned()),
+        event: Event::BoxEnded { began: record.started_at },
+    });
 }
 
 /// Puts what rv stopped in the box into this computer's log, so that `rv
@@ -198,7 +226,6 @@ pub(super) fn land(paths: &Paths, record: &Record, work: Homecoming) -> Result<L
 /// the command was.
 pub(super) fn log_stops(paths: &Paths, run: &Run, record: &Record) -> Vec<Entry> {
     let Some(Note::Ended { stops }) = run.talk().heard() else { return Vec::new() };
-    let is_id = |id: &str| (6..=16).contains(&id.len()) && id.chars().all(char::is_alphanumeric);
     let config = Config::load_or_last(&paths.config());
     // One deadline for all: the commands are the box's.
     let until = Instant::now() + DEADLINE;
@@ -210,6 +237,7 @@ pub(super) fn log_stops(paths: &Paths, run: &Run, record: &Record) -> Vec<Entry>
             host: Some(record.host),
             session: None,
             cwd: Some(record.copy.project.clone()),
+            in_box: Some(run.id.clone()),
             event: judged_again(one, record.host, &config, until),
         };
         let _ = Log::at(paths.log()).add(&entry);
@@ -218,7 +246,14 @@ pub(super) fn log_stops(paths: &Paths, run: &Run, record: &Record) -> Vec<Entry>
     all
 }
 
-fn judged_again(one: Stopped, host: Host, config: &Config, until: Instant) -> Event {
+/// What rv says about something that was stopped in a box. The words are the
+/// box's, and the reason is worked out here.
+pub(in crate::screens) fn judged_again(
+    one: Stopped,
+    host: Host,
+    config: &Config,
+    until: Instant,
+) -> Event {
     let kind = match &*one.kind {
         "shell" => CallKind::Shell(one.what.clone()),
         "read" => CallKind::Read(one.what.clone().into()),

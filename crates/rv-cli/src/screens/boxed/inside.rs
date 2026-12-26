@@ -38,11 +38,26 @@ pub(crate) fn is_inside(paths: &Paths) -> bool {
     paths.root().join(IN_A_BOX).exists()
 }
 
+/// What says which box this is, to every program in it.
+pub(super) const NAME_INSIDE: &str = "RV_BOX";
+
+/// The name of the box this rv is in. All boxes of an agent share one home
+/// and write into one log, and this tells their lines apart.
+pub(crate) fn name_of_this(paths: &Paths) -> Option<String> {
+    let name = std::env::var(NAME_INSIDE).ok().filter(|_| is_inside(paths))?;
+    is_id(&name).then_some(name)
+}
+
+/// Whether this can be the name of a box, or of a line in its log.
+pub(in crate::screens) fn is_id(name: &str) -> bool {
+    (6..=16).contains(&name.len()) && name.chars().all(char::is_alphanumeric)
+}
+
 /// Every port of a box leads to the rv outside, which goes by the name.
 const PORT: u16 = 7070;
 
 /// How many stops of one box are told.
-pub(super) const MOST_STOPS: usize = 100;
+pub(in crate::screens) const MOST_STOPS: usize = 100;
 
 /// `rv box-inside <agent> <folder of notes> -- <the agent's words>`
 pub(crate) fn start(mut words: impl Iterator<Item = OsString>) -> ExitCode {

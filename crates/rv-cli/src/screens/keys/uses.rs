@@ -27,6 +27,8 @@ pub(in crate::screens) struct Recorder {
     log: Log,
     host: Option<Host>,
     cwd: Option<PathBuf>,
+    /// The box that they went to.
+    in_box: Option<String>,
     /// How long calls are only counted.
     pause: Duration,
     state: Mutex<State>,
@@ -57,7 +59,12 @@ struct Call {
 impl Recorder {
     pub(in crate::screens) fn new(paths: &Paths, host: Option<Host>, cwd: Option<PathBuf>) -> Self {
         let pause = Duration::from_secs(60);
-        Self { log: Log::at(paths.log()), host, cwd, pause, state: Mutex::default() }
+        Self { log: Log::at(paths.log()), host, cwd, in_box: None, pause, state: Mutex::default() }
+    }
+
+    pub(in crate::screens) fn in_box(mut self, id: &str) -> Self {
+        self.in_box = Some(id.to_owned());
+        self
     }
 
     pub(in crate::screens) fn saw(&self, one: &Use) {
@@ -111,7 +118,9 @@ impl Recorder {
         let event = Event::KeyUsed { key, to, request, status, times };
         let (host, cwd) = (self.host, self.cwd.clone());
         // A full disk must not stop work.
-        let _ = self.log.add(&Entry { id: new_id(at), at, host, session: None, cwd, event });
+        let in_box = self.in_box.clone();
+        let _ =
+            self.log.add(&Entry { id: new_id(at), at, host, session: None, cwd, in_box, event });
     }
 }
 
@@ -231,7 +240,8 @@ mod tests {
     fn calls_are_counted_and_a_change_of_mind_is_written_at_once() {
         let home = tempfile::tempdir().unwrap();
         let paths = Paths::at(home.path().join(".rv2"), home.path());
-        let recorder = Recorder::new(&paths, Some(Host::Claude), Some("/shop".into()));
+        let recorder =
+            Recorder::new(&paths, Some(Host::Claude), Some("/shop".into())).in_box("box111");
         for _ in 0..5 {
             recorder.saw(&call(200, "/a"));
         }
@@ -248,6 +258,8 @@ mod tests {
         let used = of(&all, &paths).remove(0);
         assert_eq!(used.week, [(Some(Host::Claude), 8)]);
         assert_eq!((used.calls(), used.last.unwrap().0), (8, Some(Host::Claude)));
+        let in_box = |entry: Entry| entry.in_box.as_deref() == Some("box111");
+        assert!(Log::at(paths.log()).entries().unwrap().all(|entry| in_box(entry.unwrap())));
         // What rv kept to itself was no call.
         let recorder = Recorder::new(&paths, None, None);
         recorder.saw(&Use { refused: Some("no".to_owned()), ..call(200, "/a") });

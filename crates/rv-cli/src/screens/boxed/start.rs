@@ -28,6 +28,7 @@ use rv_mcp::{ForBox, Inside, Servers, Sorted};
 use super::super::keys::uses::Recorder;
 use super::super::run::{Calls, few};
 use super::browser::{self, Gets, browser_line};
+use super::inside::NAME_INSIDE;
 use super::watch::Watcher;
 use super::{COMPUTER, THIS_COMPUTER, project_name};
 use crate::look::{self, Arrived, Mark, Stage, Step as Row, line, short};
@@ -384,7 +385,8 @@ impl Start<'_> {
         let copy = packed.copy.clone();
         let record = Record { host: self.host, started_at: Timestamp::now(), copy, keys };
         let step = self.stage.step("Box", "Starting the micro-VM");
-        let recorder = Recorder::new(self.paths, Some(self.host), Some(self.project.to_owned()));
+        let recorder = Recorder::new(self.paths, Some(self.host), Some(self.project.to_owned()))
+            .in_box(&run.id);
         let calls = Arc::new(Mutex::new(Calls::recorded(recorder)));
         let booted = self.spawn(&run, &engine, &packed, &record, size, &calls);
         let (child, watcher, doors) = match booted {
@@ -488,6 +490,7 @@ impl Start<'_> {
         let mut environment = session_environment(packed.kept.loans(), &proxy.url(), &trusted);
         environment = engine::trust_inside(environment, &trusted);
         environment.extend(self.environment());
+        environment.push((NAME_INSIDE.to_owned(), run.id.clone().into()));
         environment.extend(browser::environment());
 
         // The project may tell the agent to leave rv out. Inside a box rv can

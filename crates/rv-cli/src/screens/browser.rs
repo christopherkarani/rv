@@ -201,6 +201,40 @@ fn session(
 ) -> Result<End> {
     let stage = Stage::new();
     let step = stage.act("Browser", "Finding the box's browser");
+    shown(folder, site, interrupt, &mut |window| {
+        let has_opened = opens(&window.address());
+        invite(window, has_opened, &stage, &step, site, agent);
+    })
+}
+
+/// The browser of a box in a window, for a screen that has no line for it.
+/// `opened` gets the address when no window could be opened for it. It ends
+/// with the window, with the box or with this process.
+pub(super) fn beside(
+    folder: &Path,
+    paths: &Paths,
+    opened: &dyn Fn(Option<String>),
+) -> std::result::Result<(), String> {
+    get_for_a_person(paths, &Stage::silent(), &|| true).unwrap_or(Ok(()))?;
+    let end = shown(folder, None, &Interrupt::default(), &mut |window| {
+        let address = window.address();
+        opened(if open_page(&address) { None } else { Some(address) });
+    });
+    match end {
+        Ok(End::Gone) => Err("The box stopped, and its browser with it".to_owned()),
+        Ok(End::Silent) => Err("The box's browser didn't answer".to_owned()),
+        Ok(_) => Ok(()),
+        Err(why) => Err(why.to_string()),
+    }
+}
+
+/// `opens` is called once, when there is something to see.
+fn shown(
+    folder: &Path,
+    site: Option<&Site>,
+    interrupt: &Interrupt,
+    opens: &mut dyn FnMut(&Window),
+) -> Result<End> {
     let (happens, happened) = channel();
     let begin = Instant::now();
     let hears = happens.clone();
@@ -249,8 +283,7 @@ fn session(
                 is_signing = signs;
                 if !is_open {
                     is_open = true;
-                    let has_opened = opens(&window.address());
-                    invite(&window, has_opened, &stage, &step, site, agent);
+                    opens(&window);
                 }
             }
             Said::Shared { lost } if site.is_some() => {

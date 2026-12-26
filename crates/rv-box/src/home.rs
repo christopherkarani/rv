@@ -97,6 +97,16 @@ impl Homecoming {
         Ok(Self { changes: std::mem::take(&mut files.changes), files, commits })
     }
 
+    /// What a box that still runs has changed so far, sorted by path. Commits
+    /// are left out.
+    ///
+    /// # Errors
+    ///
+    /// When a folder cannot be read.
+    pub fn so_far(copy: &ProjectCopy) -> Result<Vec<Change>> {
+        compare::so_far(copy).map(|compared| compared.changes)
+    }
+
     /// Whether the box changed nothing at all.
     #[must_use]
     pub fn is_empty(&self) -> bool {

@@ -20,15 +20,7 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     let now = Timestamp::now();
     let today = Today::read(paths, now)?;
     let here = keys::here().ok();
-    let mut guard = Guard::of(|host| wiring::check(host, paths));
-    if wiring::misses_only_skills(paths).unwrap_or(false) {
-        guard.not_in_skills();
-    }
-    guard.elsewhere(off::elsewhere(paths));
-    if let Some(here) = &here {
-        guard.only_here(wiring::check_project(here, paths));
-        guard.off_here(&off::here(here, paths));
-    }
+    let guard = Guard::read(paths, here.as_deref());
 
     let place = here.as_deref().map(|here| look::place(here, paths.home())).unwrap_or_default();
     Header::new("", &place).tone(guard.tone()).print();
@@ -133,12 +125,12 @@ fn keys_here(paths: &Paths, here: &Path) {
 
 /// Which agents call rv.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Guard {
+pub(super) struct Guard {
     guarded: Vec<String>,
     open: Vec<String>,
     /// The agent and why.
-    broken: Vec<(String, String)>,
-    waiting: Vec<(String, String)>,
+    pub(super) broken: Vec<(String, String)>,
+    pub(super) waiting: Vec<(String, String)>,
     /// Not guarded in this folder, by the project's own settings.
     off: Vec<String>,
     /// Claude calls rv from the settings of this project, and only there.
@@ -148,6 +140,20 @@ struct Guard {
 }
 
 impl Guard {
+    /// As it is now, and in this folder.
+    pub(super) fn read(paths: &Paths, here: Option<&Path>) -> Self {
+        let mut guard = Self::of(|host| wiring::check(host, paths));
+        if wiring::misses_only_skills(paths).unwrap_or(false) {
+            guard.not_in_skills();
+        }
+        guard.elsewhere(off::elsewhere(paths));
+        if let Some(here) = here {
+            guard.only_here(wiring::check_project(here, paths));
+            guard.off_here(&off::here(here, paths));
+        }
+        guard
+    }
+
     fn of(check: impl Fn(Host) -> Result<Wired>) -> Self {
         let mut guard = Self::default();
         for host in Host::ALL {

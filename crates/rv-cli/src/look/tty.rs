@@ -21,6 +21,10 @@ pub(crate) enum Key {
     Back,
     /// Esc, Ctrl-C, or a terminal that is gone: leave, and change nothing.
     Leave,
+    /// These two only come to a screen that asks for [`Keys::every`]. For
+    /// the others, Esc is [`Self::Leave`].
+    Escape,
+    Tab,
     Letter(char),
 }
 
@@ -32,6 +36,8 @@ pub(super) struct Keys {
     typed: Typed,
     /// The terminal puts marks around a paste.
     is_marked: bool,
+    /// Tells Esc from Ctrl-C, and gives the keys that only few need.
+    is_every: bool,
     /// How often in a row a read ended at once with nothing.
     empty: u8,
 }
@@ -57,8 +63,15 @@ impl Keys {
             waiting: Vec::new(),
             typed: Typed::default(),
             is_marked: false,
+            is_every: false,
             empty: 0,
         })
+    }
+
+    /// With the keys that only a full window has a use for.
+    pub(super) const fn every(mut self) -> Self {
+        self.is_every = true;
+        self
     }
 
     /// Asks the terminal to mark what is pasted. A pasted text is no answer,
@@ -97,6 +110,12 @@ impl Keys {
                         self.typed.rests();
                     }
                     self.waiting = self.typed.keys(bytes.get(..read).unwrap_or(&[]));
+                    if !self.is_every {
+                        self.waiting.retain(|key| *key != Key::Tab);
+                        for key in &mut self.waiting {
+                            *key = if *key == Key::Escape { Key::Leave } else { *key };
+                        }
+                    }
                     self.waiting.reverse();
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
@@ -180,7 +199,7 @@ fn keys(bytes: &[u8]) -> Vec<Key> {
     while let Some(c) = letters.next() {
         match c {
             '\u{1b}' => match letters.next_if(|c| matches!(c, '[' | 'O')) {
-                None => keys.push(Key::Leave),
+                None => keys.push(Key::Escape),
                 Some(_) => {
                     let end = letters.find(|c| c.is_ascii_alphabetic() || *c == '~');
                     keys.extend(match end {
@@ -196,6 +215,7 @@ fn keys(bytes: &[u8]) -> Vec<Key> {
             '\u{7f}' | '\u{8}' => keys.push(Key::Back),
             // Ctrl-C and Ctrl-D.
             '\u{3}' | '\u{4}' => keys.push(Key::Leave),
+            '\t' => keys.push(Key::Tab),
             c if !c.is_control() => keys.push(Key::Letter(c)),
             _ => {}
         }
@@ -264,7 +284,7 @@ mod tests {
     fn keys_are_read() {
         let up_down = keys(b"\x1b[A\x1bOB\r");
         assert_eq!(up_down, [Key::Up, Key::Down, Key::Enter]);
-        assert_eq!(keys(b"\x1b"), [Key::Leave]);
+        assert_eq!(keys(b"\x1b"), [Key::Escape]);
         assert_eq!(keys(b"\x03"), [Key::Leave]);
         assert_eq!(keys(b"u \x1b[5~x"), ["u", " ", "x"].map(|k| Key::Letter(k.parse().unwrap())));
     }
@@ -287,7 +307,7 @@ mod tests {
         assert_eq!(typed.keys(b"n"), [n]);
         assert_eq!(read(&[b"jjjj"]).len(), 4);
         assert_eq!(read(&[b"\x1b[A\x1b[A\x1b[B\r"]).len(), 4);
-        assert_eq!(read(&[b"\x1b"]), [Key::Leave]);
+        assert_eq!(read(&[b"\x1b"]), [Key::Escape]);
     }
 
     #[test]

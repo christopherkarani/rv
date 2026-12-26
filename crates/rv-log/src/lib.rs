@@ -8,7 +8,9 @@
 
 mod lines;
 
-use std::io::Write as _;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
@@ -33,6 +35,10 @@ pub struct Entry {
     /// The folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<PathBuf>,
+    /// The box it happened in, by the name of its run. All boxes of an agent
+    /// share one home, and so one log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_box: Option<String>,
     /// What happened.
     #[serde(flatten)]
     pub event: Event,
@@ -112,7 +118,30 @@ pub enum Event {
         files: usize,
         /// The copy of what they replaced.
         kept: Option<String>,
+        /// The first [`MOST_FILES`] of them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changed: Vec<Came>,
     },
+    /// A box ended, and its work is home or nothing had changed. The line
+    /// names its project, which the log inside cannot know.
+    BoxEnded {
+        /// When it began.
+        began: Timestamp,
+    },
+}
+
+/// How many files a line names when a box brings its work home.
+pub const MOST_FILES: usize = 200;
+
+/// A file that came home from a box.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Came {
+    /// Its path in the project.
+    pub path: String,
+    /// How many lines are new.
+    pub added: usize,
+    /// How many are gone.
+    pub removed: usize,
 }
 
 const fn one() -> u32 {
@@ -180,6 +209,19 @@ impl Log {
         self.entries()?.filter(|e| e.as_ref().map_or(true, &wanted)).take(most).collect()
     }
 
+    /// What is added from now on. Entries that were there before come from
+    /// [`Self::entries`], asked for after this: one that is written in between
+    /// is in both.
+    #[must_use]
+    pub fn follow(&self) -> Follow {
+        let mut follow = Follow { log: self.clone(), seen: HashMap::new() };
+        for path in self.files().unwrap_or_default() {
+            let length = path.metadata().map_or(0, |file| file.len());
+            follow.seen.insert(path, length);
+        }
+        follow
+    }
+
     /// The newest entry with this id, or with an id that ends in it.
     ///
     /// # Errors
@@ -231,6 +273,45 @@ impl Log {
     }
 }
 
+/// Reads a log while others write to it.
+#[derive(Debug)]
+pub struct Follow {
+    log: Log,
+    /// How far each file was read.
+    seen: HashMap<PathBuf, u64>,
+}
+
+impl Follow {
+    /// What was added since the last time, the oldest first. What cannot be
+    /// read now comes the next time.
+    pub fn more(&mut self) -> Vec<Entry> {
+        let mut all = Vec::new();
+        for path in self.log.files().unwrap_or_default() {
+            let seen = self.seen.get(&path).copied().unwrap_or(0);
+            let length = path.metadata().map_or(0, |file| file.len());
+            // Somebody cleared it.
+            let seen = if length < seen { 0 } else { seen };
+            if length == seen {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            let read = File::open(&path).and_then(|mut file| {
+                file.seek(SeekFrom::Start(seen))?;
+                file.read_to_end(&mut bytes)
+            });
+            if read.is_err() {
+                continue;
+            }
+            // The end of a line may still be on its way.
+            let whole = bytes.iter().rposition(|byte| *byte == b'\n').map_or(0, |at| at + 1);
+            bytes.truncate(whole);
+            all.extend(bytes.split(|byte| *byte == b'\n').filter_map(parse));
+            self.seen.insert(path, seen + whole as u64);
+        }
+        all
+    }
+}
+
 /// How every line starts. Inside a value, the quotes would be escaped.
 const START: &[u8] = b"{\"id\":\"";
 
@@ -265,6 +346,7 @@ mod tests {
             host: Some(Host::Claude),
             session: None,
             cwd: None,
+            in_box: None,
             event: Event::Judged {
                 kind: "shell".into(),
                 what: what.into(),
@@ -332,6 +414,20 @@ mod tests {
         for wrong in ["", "nope", "\"", "\u{1b}[2J"] {
             assert_eq!(log.find(wrong).unwrap_err().exit_code(), 2, "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn a_log_can_be_followed() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = Log::at(folder.path());
+        log.add(&entry("2026-11-30T10:00:00Z", "a")).unwrap();
+        let mut follow = log.follow();
+        assert_eq!(follow.more(), []);
+        let (b, c) = (entry("2026-11-30T10:00:01Z", "b"), entry("2026-12-01T10:00:00Z", "c"));
+        log.add(&b).unwrap();
+        log.add(&c).unwrap();
+        assert_eq!(follow.more(), [b, c]);
+        assert_eq!(follow.more(), []);
     }
 
     #[test]

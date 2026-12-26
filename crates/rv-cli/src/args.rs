@@ -97,6 +97,8 @@ pub(crate) enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Watch every agent at work in one window
+    Term,
     /// Files from a box that rv kept aside
     Held {
         /// One JSON object per file. Nothing moves

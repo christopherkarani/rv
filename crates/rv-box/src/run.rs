@@ -84,6 +84,14 @@ pub struct Others {
     pub at_work: Vec<AtWork>,
 }
 
+impl AtWork {
+    /// The box's id, as the log names it.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        self.folder.file_name().and_then(std::ffi::OsStr::to_str).unwrap_or_default()
+    }
+}
+
 impl Run {
     /// A new run, with its folder.
     ///
@@ -322,13 +330,19 @@ fn all(paths: &Paths) -> PathBuf {
     paths.boxes().join("copies")
 }
 
+/// Where the home of an agent's boxes is, whether or not it is there.
+#[must_use]
+pub fn home_of(paths: &Paths, host: Host) -> PathBuf {
+    paths.boxes().join("home").join(host.word())
+}
+
 /// The agent's home on this computer: one for every box it gets.
 ///
 /// # Errors
 ///
 /// When it cannot be made.
 pub fn home(paths: &Paths, host: Host) -> Result<PathBuf> {
-    let home = paths.boxes().join("home").join(host.word());
+    let home = home_of(paths, host);
     if !home.exists() {
         // Made whole before any box can put a link in it.
         let new = home.with_file_name(format!(".{}-{}", host.word(), std::process::id()));

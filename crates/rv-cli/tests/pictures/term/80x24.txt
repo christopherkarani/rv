@@ -1,0 +1,550 @@
+=== live
+ ◆ rv term   Now   Log                    190 ran · 2 stopped · 2 can come back
+─────────────━━━────────────────────────────────────────────────────────────────
+
+ Two agents are working. Nothing needs you.
+
+ ╭─ ● Claude ~/shop ────────────────────────────────────── in a box · 19 min ─╮
+ │ 2 files changed · Stripe key lent                                          │
+ │   wrote src/cart.ts                                                 1m ago │
+ │   ran   npm test -- cart                                           23s ago │
+ │   used  Stripe key at api.stripe.com                                   now │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ╭─ ● Codex ~/api ──────────────────────────────────────────────────── 5 min ─╮
+ │ right on your Mac, no box                                                  │
+ │   ran   npm run build                                               3m ago │
+ │   ran   git diff --stat                                             2m ago │
+ │   ran   npm test                                                   46s ago │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+ Earlier today ────────────────────────────────────────────────────────────────
+ 11:30  Claude   ~/shop    8 files came home · 1 stopped        ↶ can come back
+ 09:47  Pi       ~/blog    changed nothing
+ 09:13  Claude   ~/api     64 commands · 1 stopped              ↶ can come back
+
+ ↑↓ move   ⏎ open   n new agent   ⇥ log   ? keys
+=== five
+ ◆ rv term   Now   Log                    198 ran · 2 stopped · 2 can come back
+─────────────━━━────────────────────────────────────────────────────────────────
+
+ Five agents are working. Nothing needs you.
+
+>● Claude   ~/shop    2 files changed                         in a box · 19 min
+>    used  Stripe key at api.stripe.com                                     now
+ ● Codex    ~/api     on your Mac                                         5 min
+     ran   npm test                                                     46s ago
+ ● Claude   ~/docs    1 file changed                           in a box · 8 min
+     ran   npx prettier --check .                                        1m ago
+ ● OpenCode ~/infra   no changes yet                          in a box · 16 min
+     ran   terraform plan                                                1m ago
+ ● Pi       ~/blog    on your Mac                                         2 min
+     read  src/feed.ts                                                   1m ago
+
+ Earlier today ────────────────────────────────────────────────────────────────
+ 11:30  Claude   ~/shop    8 files came home · 1 stopped        ↶ can come back
+
+
+
+
+
+ ↑↓ move   ⏎ open   n new agent   ⇥ log   ? keys
+=== page
+ ◆ rv term   Now   Log    Claude ~/shop in a box · 19 min
+─────────────━━━────────────────────────────────────────────────────────────────
+
+ Claude works in a box. Nothing on your Mac has changed yet.
+
+ Changed  src/cart.ts · src/store.ts
+ Key      Stripe, at api.stripe.com
+
+ 14:18    read  src/api.ts
+ 14:19    ran   grep -rn "localStorage" src
+ 14:20    wrote src/store.ts
+ 14:21    ran   npm test
+ 14:23    read  test/cart.test.ts
+ 14:24    wrote src/cart.ts
+ 14:25    ran   npm test -- cart
+ 14:26    ran   npm run dev
+ 14:27    wrote src/cart.ts
+ 14:29    ran   curl -s localhost:3000/cart
+ 14:30    ran   npx tsc --noEmit
+ 14:32    wrote src/cart.ts
+ 14:33    ran   npm test -- cart
+ 14:33    used  Stripe key at api.stripe.com
+
+ ↑↓ move   b its browser   esc back
+=== page-step
+ ◆ rv term   Now   Log    Codex ~/api 7 min
+─────────────━━━────────────────────────────────────────────────────────────────
+
+ Codex works right on your Mac. rv checks every command.
+
+ Changed  src/routes.ts
+ Stopped  1 command
+
+ 14:28    ran   git status
+ 14:28    ran   ls dist
+ 14:29    ran   rg "dist/old" -l
+ 14:29    wrote src/routes.ts
+ 14:30    ran   npm run build
+ 14:30    ran   git diff --stat
+ 14:32    ran   npm test
+ 14:33  ↶ ran   rm -rf dist/old                          14 files can come back
+>14:34  ✕       git push --force origin main                            stopped
+ 14:35    ran   git push --force-with-lease
+
+
+
+
+
+ ↑↓ move   ⏎ more   c copy safer   esc back
+=== page-open
+ ◆ rv term   Now   Log    Codex ~/api 7 min
+─────────────━━━────────────────────────────────────────────────────────────────
+
+ Codex works right on your Mac. rv checks every command.
+
+ Changed  src/routes.ts
+ Stopped  1 command
+
+ 14:29    ran   rg "dist/old" -l
+ 14:29    wrote src/routes.ts
+ 14:30    ran   npm run build
+ 14:30    ran   git diff --stat
+ 14:32    ran   npm test
+ 14:33  ↶ ran   rm -rf dist/old                          14 files can come back
+>14:34  ✕       git push --force origin main                            stopped
+                 ▌ Overwrites commits on the remote that others may have built
+                 ▌ on.
+                 ▌ Safer  git push --force-with-lease
+                 ▌        stops when the remote has commits you haven't seen
+                 ✓ Codex did that next, at 14:35.
+                 On your Mac · git/overwrite-remote
+ 14:35    ran   git push --force-with-lease
+
+ ↑↓ move   ⏎ close   c copy safer   esc back
+=== page-done
+ ◆ rv term   Now   Log    Claude ~/shop until 11:30
+─────────────━━━────────────────────────────────────────────────────────────────
+
+ ✓ Claude is done. 8 files came home.
+
+ Changed  src/checkout.ts · src/api.ts · src/money.ts · src/routes.ts · src/c…
+ Stopped  1 command
+
+          83 commands ran, reading and testing
+ 11:15  ✕       git reset --hard                                        stopped
+>11:30  ↶       8 files came home                                 can come back
+
+
+
+
+
+
+
+
+
+
+
+
+ ↑↓ move   ⏎ more   u put it back   n new agent here   esc back
+=== log
+ ◆ rv term   Now   Log                    194 ran · 3 stopped · 3 can come back
+───────────────────━━━──────────────────────────────────────────────────────────
+
+ [All]  ✕ Stopped   ↶ Can come back   Keys                               ● live
+
+ Last hour ──────────────────────────────────────── 1 stopped · 1 can come back
+ 14:35  Codex    ~/api   ● git push --force-with-lease                   1 step
+ 14:35  Claude   ~/shop  ● npm run build                                 1 step
+>14:34  Codex    ~/api   ✕ git push --force origin main                 stopped
+>                          overwrites commits on the remote that others may…
+ 14:34  Claude   ~/shop    wrote src/api.ts                              1 step
+ 14:33  Codex    ~/api   ↶ rm -rf dist/old
+                           rv kept 14 files first
+ 14:33  Claude   ~/shop  ◆ Stripe key at api.stripe.com
+                           the box itself only holds a stand-in
+ 14:28  Codex    ~/api     wrote src/routes.ts · npm test · …           7 steps
+ 14:16  Claude   ~/shop    wrote src/cart.ts, src/store.ts · …         14 steps
+
+ Earlier today ──────────────────────────────────── 2 stopped · 2 can come back
+ 11:30  Claude   ~/shop  ↶ 8 files came home
+                           rv kept the 8 files from before
+ 11:15                     wrote src/checkout.ts, src/api.ts · …       41 steps
+ 13 more ↓
+ ↑↓ move   ⏎ more   c copy safer   ←→ filter   / find   a unfold all   ? keys
+=== log-stop
+ ◆ rv term   Now   Log                    194 ran · 3 stopped · 3 can come back
+───────────────────━━━──────────────────────────────────────────────────────────
+
+ [All]  ✕ Stopped   ↶ Can come back   Keys                               ● live
+
+ Last hour ──────────────────────────────────────── 1 stopped · 1 can come back
+ 14:35  Codex    ~/api   ● git push --force-with-lease                   1 step
+ 14:35  Claude   ~/shop  ● npm run build                                 1 step
+>14:34  Codex    ~/api   ✕ git push --force origin main                 stopped
+>                          overwrites commits on the remote that others may…
+ 14:34  Claude   ~/shop    wrote src/api.ts                              1 step
+ 14:33  Codex    ~/api   ↶ rm -rf dist/old
+                           rv kept 14 files first
+ 14:33  Claude   ~/shop  ◆ Stripe key at api.stripe.com
+                           the box itself only holds a stand-in
+ 14:28  Codex    ~/api     wrote src/routes.ts · npm test · …           7 steps
+ 14:16  Claude   ~/shop    wrote src/cart.ts, src/store.ts · …         14 steps
+
+ Earlier today ──────────────────────────────────── 2 stopped · 2 can come back
+ 11:30  Claude   ~/shop  ↶ 8 files came home
+                           rv kept the 8 files from before
+ 11:15                     wrote src/checkout.ts, src/api.ts · …       41 steps
+ 13 more ↓
+ ↑↓ move   ⏎ more   c copy safer   ←→ filter   / find   a unfold all   ? keys
+=== log-quiet
+ ◆ rv term   Now   Log                    194 ran · 3 stopped · 3 can come back
+───────────────────━━━──────────────────────────────────────────────────────────
+
+ [All]  ✕ Stopped   ↶ Can come back   Keys                               ● live
+
+ Last hour ──────────────────────────────────────── 1 stopped · 1 can come back
+>14:35  Codex    ~/api   ● git push --force-with-lease                   1 step
+ 14:35  Claude   ~/shop  ● npm run build                                 1 step
+ 14:34  Codex    ~/api   ✕ git push --force origin main                 stopped
+                           overwrites commits on the remote that others may…
+ 14:34  Claude   ~/shop    wrote src/api.ts                              1 step
+ 14:33  Codex    ~/api   ↶ rm -rf dist/old
+                           rv kept 14 files first
+ 14:33  Claude   ~/shop  ◆ Stripe key at api.stripe.com
+                           the box itself only holds a stand-in
+ 14:28  Codex    ~/api     wrote src/routes.ts · npm test · …           7 steps
+ 14:16  Claude   ~/shop    wrote src/cart.ts, src/store.ts · …         14 steps
+
+ Earlier today ──────────────────────────────────── 2 stopped · 2 can come back
+ 11:30  Claude   ~/shop  ↶ 8 files came home
+                           rv kept the 8 files from before
+ 11:15                     wrote src/checkout.ts, src/api.ts · …       41 steps
+ 13 more ↓
+ ↑↓ move   ⏎ more   ←→ filter   / find   a unfold all   ⇥ now   ? keys
+=== log-home
+ ◆ rv term   Now   Log                    194 ran · 3 stopped · 3 can come back
+───────────────────━━━──────────────────────────────────────────────────────────
+
+ [All]  ✕ Stopped   ↶ Can come back   Keys                               ● live
+
+ Last hour ──────────────────────────────────────── 1 stopped · 1 can come back
+ 14:35  Codex    ~/api   ● git push --force-with-lease                   1 step
+ 14:35  Claude   ~/shop  ● npm run build                                 1 step
+ 14:34  Codex    ~/api   ✕ git push --force origin main                 stopped
+                           overwrites commits on the remote that others may…
+ 14:34  Claude   ~/shop    wrote src/api.ts                              1 step
+ 14:33  Codex    ~/api   ↶ rm -rf dist/old
+                           rv kept 14 files first
+ 14:33  Claude   ~/shop  ◆ Stripe key at api.stripe.com
+                           the box itself only holds a stand-in
+ 14:28  Codex    ~/api     wrote src/routes.ts · npm test · …           7 steps
+ 14:16  Claude   ~/shop    wrote src/cart.ts, src/store.ts · …         14 steps
+
+ Earlier today ──────────────────────────────────── 2 stopped · 2 can come back
+>11:30  Claude   ~/shop  ↶ 8 files came home
+>                          rv kept the 8 files from before
+ 11:15                     wrote src/checkout.ts, src/api.ts · …       41 steps
+ 13 more ↓
+ ↑↓ move   ⏎ more   u put it back   ←→ filter   / find   a unfold all   ? keys
+=== log-last
+ ◆ rv term   Now   Log                    194 ran · 3 stopped · 3 can come back
+───────────────────━━━──────────────────────────────────────────────────────────
+
+ [All]  ✕ Stopped   ↶ Can come back   Keys                               ● live
+
+ 09:41  Pi       ~/blog    npm run build -- --profile ×4 · …           21 steps
+ 09:12  Claude   ~/api     du -sh node_modules/* ×22                   22 steps
+ 09:12                   ↶ rm -rf node_modules/.cache
+                           rv kept 310 files first
+ 09:10                     df -h ×3 · docker image ls ×2                5 steps
+ 09:10                   ✕ rm -rf ~                                     stopped
+                           deletes your home folder
+ 09:09                     read 37 files                               37 steps
+
+ Yesterday ────────────────────────────────────────────────────────── 1 stopped
+ 17:20  OpenCode ~/infra   terraform plan ×3 · rv2 keys                 4 steps
+ 17:20                   ✕ cat .env                                     stopped
+                           opens .env, which holds keys
+ 17:11                     kubectl get pods ×6 · read 9 files          15 steps
+ 16:02  Claude   ~/blog  ↶ 5 files came home
+                           put back, as it was before
+>15:48  Claude   ~/blog    wrote theme/base.css, d.css · …             47 steps
+
+ ↑↓ move   ⏎ more   ←→ filter   / find   a unfold all   ⇥ now   ? keys
+=== log-all
+ ◆ rv term   Now   Log                    194 ran · 3 stopped · 3 can come back
+───────────────────━━━──────────────────────────────────────────────────────────
+
+ [All]  ✕ Stopped   ↶ Can come back   Keys                               ● live
+
+ Last hour ──────────────────────────────────────── 1 stopped · 1 can come back
+ 14:35  Codex    ~/api   ● git push --force-with-lease                   1 step
+                           │ ran   git push --force-with-lease
+ 14:35  Claude   ~/shop  ● npm run build                                 1 step
+                           │ ran   npm run build
+>14:34  Codex    ~/api   ✕ git push --force origin main                 stopped
+>                          overwrites commits on the remote that others may…
+ 14:34  Claude   ~/shop    wrote src/api.ts                              1 step
+                           │ wrote src/api.ts
+ 14:33  Codex    ~/api   ↶ rm -rf dist/old
+                           rv kept 14 files first
+ 14:33  Claude   ~/shop  ◆ Stripe key at api.stripe.com
+                           the box itself only holds a stand-in
+ 14:28  Codex    ~/api     wrote src/routes.ts · npm test · …           7 steps
+                           │ ran   npm test
+                           │ ran   git diff --stat
+                           │ ran   npm run build
+ 16 more ↓
+ ↑↓ move   ⏎ more   c copy safer   ←→ filter   / find   a fold   ⇥ now   ? keys
+=== log-back
+ ◆ rv term   Now   Log                    194 ran · 3 stopped · 3 can come back
+───────────────────━━━──────────────────────────────────────────────────────────
+
+  All   ✕ Stopped  [↶ Can come back]  Keys                               ● live
+
+ Last hour ──────────────────────────────────────────────────── 1 can come back
+>14:33  Codex    ~/api   ↶ rm -rf dist/old
+>                          rv kept 14 files first
+
+ Earlier today ──────────────────────────────────────────────── 2 can come back
+ 11:30  Claude   ~/shop  ↶ 8 files came home
+                           rv kept the 8 files from before
+ 09:12  Claude   ~/api   ↶ rm -rf node_modules/.cache
+                           rv kept 310 files first
+
+ Yesterday ────────────────────────────────────────────────────────────────────
+ 16:02  Claude   ~/blog  ↶ 5 files came home
+                           put back, as it was before
+
+
+
+
+
+ ↑↓ move   ⏎ more   u put it back   ←→ filter   / find   a unfold all   ? keys
+=== log-stops
+ ◆ rv term   Now   Log                    194 ran · 3 stopped · 3 can come back
+───────────────────━━━──────────────────────────────────────────────────────────
+
+  All  [✕ Stopped]  ↶ Can come back   Keys                               ● live
+
+ Last hour ────────────────────────────────────────────────────────── 1 stopped
+>14:34  Codex    ~/api   ✕ git push --force origin main                 stopped
+>                          overwrites commits on the remote that others may…
+
+ Earlier today ────────────────────────────────────────────────────── 2 stopped
+ 11:15  Claude   ~/shop  ✕ git reset --hard                             stopped
+                           throws away changes you haven't committed
+ 09:10  Claude   ~/api   ✕ rm -rf ~                                     stopped
+                           deletes your home folder
+
+ Yesterday ────────────────────────────────────────────────────────── 1 stopped
+ 17:20  OpenCode ~/infra ✕ cat .env                                     stopped
+                           opens .env, which holds keys
+
+
+
+
+
+ ↑↓ move   ⏎ more   c copy safer   ←→ filter   / find   a unfold all   ? keys
+=== find
+ ◆ rv term   Now   Log                    194 ran · 3 stopped · 3 can come back
+───────────────────━━━──────────────────────────────────────────────────────────
+
+ / api.ts_                                                              4 found
+
+ Last hour ────────────────────────────────────────────────────────────────────
+ 14:34  Claude   ~/shop    wrote src/api.ts
+ 14:18                     read src/api.ts
+
+ Earlier today ──────────────────────────────────────────────── 1 can come back
+>11:30  Claude   ~/shop  ↶ 8 files came home
+>                          src/api.ts
+ 11:25                     wrote src/api.ts ×3
+
+
+
+
+
+
+
+
+
+
+ ↑↓ move   ⏎ more   esc clear
+=== find-none
+ ◆ rv term   Now   Log                    194 ran · 3 stopped · 3 can come back
+───────────────────━━━──────────────────────────────────────────────────────────
+
+ / zebra_                                                               0 found
+
+ Nothing matches “zebra”.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ↑↓ move   ⏎ more   esc clear
+=== undo
+ ◆ rv term   Now   Log                    194 ran · 3 stopped · 3 can come back
+───────────────────━━━──────────────────────────────────────────────────────────
+
+  All   ✕ Stopped   ↶ Can come back   Keys                               ● live
+
+ Last hour ──────────────────────────────────────────────────── 1 can come back
+ ╭─ Put it back? ─────────────────────────────────────────────────────────────╮
+ │ After  rm -rf dist/old                                                     │
+ │                                                                            │
+ │ + 14 files come back to dist/old                                           │
+ │ What is there now is kept too, so this can be undone.                      │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ 09:12  Claude   ~/api   ↶ rm -rf node_modules/.cache
+                           rv kept 310 files first
+
+ Yesterday ────────────────────────────────────────────────────────────────────
+ 16:02  Claude   ~/blog  ↶ 5 files came home
+                           put back, as it was before
+
+
+
+
+
+ ⏎ put it back   esc leave it
+=== undo-home
+ ◆ rv term   Now   Log                    194 ran · 3 stopped · 3 can come back
+───────────────────━━━──────────────────────────────────────────────────────────
+
+  All   ✕ Stopped   ↶ Can come back   Keys                               ● live
+
+ Last hour ──────────────────────────────────────────────────── 1 can come back
+ ╭─ Put it back? ─────────────────────────────────────────────────────────────╮
+ │ A box came home  ~/shop                                                    │
+ │                                                                            │
+ │ + 8 files go back to before the box                                        │
+ │ ▌ src/api.ts was changed after the box ended. That goes too, and rv keeps  │
+ │ ▌ it.                                                                      │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+                           rv kept 310 files first
+
+ Yesterday ────────────────────────────────────────────────────────────────────
+ 16:02  Claude   ~/blog  ↶ 5 files came home
+                           put back, as it was before
+
+
+
+
+
+ ⏎ put it back   esc leave it
+=== new
+ ◆ rv term   Now   Log                    190 ran · 2 stopped · 2 can come back
+─────────────━━━────────────────────────────────────────────────────────────────
+
+ Two agents are working. Nothing needs you.
+
+ ╭─ ● Claude ~/shop ────────────────────────────────────── in a box · 19 min ─╮
+ ╭─ New agent ────────────────────────────────────────────────────────────────╮
+ │ In a box, on a copy of ~/shop                                              │
+ │                                                                            │
+ │   Claude                                                                   │
+ │ > Codex                                                                    │
+ │   OpenCode                                                                 │
+ │   Pi                                                                       │
+ │   Antigravity                                                              │
+ │                                                                            │
+ │ It takes this window. rv term is back when it ends.                        │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+ Earlier today ────────────────────────────────────────────────────────────────
+ 11:30  Claude   ~/shop    8 files came home · 1 stopped        ↶ can come back
+ 09:47  Pi       ~/blog    changed nothing
+ 09:13  Claude   ~/api     64 commands · 1 stopped              ↶ can come back
+
+ ↑↓ move   ⏎ start   esc not now
+=== help
+ ◆ rv term   Now   Log                    190 ran · 2 stopped · 2 can come back
+─────────────━━━────────────────────────────────────────────────────────────────
+
+ Two agents are working. Nothing needs you.
+
+ ╭─ ● Claude ~/shop ────────────────────────────────────── in a box · 19 min ─╮
+ ╭─ Keys ─────────────────────────────────────────────────────────────────────╮
+ │ ↑↓    move                                                                 │
+ │ ⏎     open, or say why                                                     │
+ │ esc   back                                                                 │
+ │ ⇥     Now and Log                                                          │
+ │ u     put it back, after a preview                                         │
+ │ n     new agent in a box                                                   │
+ │ b     watch a box's browser                                                │
+ │ /     find a command, file, agent or folder                                │
+ │ ←→    only stops, copies or keys                                           │
+ │ c     copy the safer command                                               │
+ │ a     unfold the quiet steps                                               │
+ │ g     the newest again                                                     │
+ │ q     leave                                                                │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ 09:13  Claude   ~/api     64 commands · 1 stopped              ↶ can come back
+
+ esc close
+=== needs
+ ◆ rv term   Now   Log                    182 ran · 2 stopped · 2 can come back
+─────────────━━━────────────────────────────────────────────────────────────────
+
+ ◐ Codex needs you. One agent is working.
+
+  ▌ Open Codex, type /hooks and say yes to rv.
+  ▌ Until then rv does not see its commands.
+
+ Last stop  ✕ git reset --hard                                  Claude · 3h ago
+
+ ╭─ ● Claude ~/shop ────────────────────────────────────── in a box · 18 min ─╮
+ │ 2 files changed · Stripe key lent                                          │
+ │   wrote src/cart.ts                                                 4m ago │
+ │   ran   curl -s localhost:3000/cart                                 3m ago │
+ │   ran   npx tsc --noEmit                                            1m ago │
+ │   wrote src/cart.ts                                                    now │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+ Earlier today ────────────────────────────────────────────────────────────────
+ 11:30  Claude   ~/shop    8 files came home · 1 stopped        ↶ can come back
+ 09:47  Pi       ~/blog    changed nothing
+ 09:13  Claude   ~/api     64 commands · 1 stopped              ↶ can come back
+
+ ↑↓ move   ⏎ open   n new agent   ⇥ log   ? keys
+=== rest
+ ◆ rv term   Now   Log                    186 ran · 2 stopped · 3 can come back
+─────────────━━━────────────────────────────────────────────────────────────────
+
+ Nothing is running. Nothing needs you.
+
+ Earlier today ────────────────────────────────────────────────────────────────
+>14:35  Claude   ~/shop    3 files came home                    ↶ can come back
+ 11:30  Claude   ~/shop    8 files came home · 1 stopped        ↶ can come back
+ 09:47  Pi       ~/blog    changed nothing
+ 09:13  Claude   ~/api     64 commands · 1 stopped              ↶ can come back
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ↑↓ move   ⏎ open   u put it back   n new agent   ⇥ log   ? keys

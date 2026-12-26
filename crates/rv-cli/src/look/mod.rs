@@ -18,6 +18,7 @@
 
 mod ask;
 mod error;
+mod full;
 mod list;
 mod paint;
 mod stage;
@@ -34,6 +35,9 @@ use rv_core::paths::COMMAND_NAME;
 
 pub(crate) use ask::{Question, asking, count_down, instead, meanwhile, paste, text};
 pub(crate) use error::{error, is_for_a_person, unknown, wrong, wrong_but};
+#[cfg(test)]
+pub(crate) use full::still;
+pub(crate) use full::{Line, Window, copy};
 pub(crate) use list::{List, Row, apart, success, view};
 pub(crate) use paint::{SPINNER, Tone, beside, blue, bold, green, grey, paint, red};
 pub(crate) use stage::{Arrived, Stage, Step, line, lines, long, megabytes, short};
@@ -63,18 +67,26 @@ pub(crate) enum Mark {
     Nothing,
 }
 
-impl std::fmt::Display for Mark {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (tone, mark) = match self {
+impl Mark {
+    const fn parts(self) -> Option<(Tone, &'static str)> {
+        Some(match self {
             Self::Done => (Tone::Green, "✓"),
             Self::Stopped => (Tone::Red, "✕"),
             Self::Kept => (Tone::Blue, "↶"),
             Self::Partly => (Tone::Amber, "◐"),
             Self::On => (Tone::Green, "●"),
             Self::Off => (Tone::Grey, "○"),
-            Self::Nothing => return f.write_str(" "),
-        };
-        f.write_str(&paint(tone, mark))
+            Self::Nothing => return None,
+        })
+    }
+}
+
+impl std::fmt::Display for Mark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.parts() {
+            Some((tone, mark)) => f.write_str(&paint(tone, mark)),
+            None => f.write_str(" "),
+        }
     }
 }
 
