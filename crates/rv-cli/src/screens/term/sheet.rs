@@ -1,29 +1,27 @@
 //! What stands over the screen: a preview before something comes back, the
 //! agents to start, and every key.
 
-use super::SMALL;
-use super::details::missing;
 use super::draw::wrap;
+use super::side::barred;
 use super::state::{AGENTS, Act, Bound, Sheet, Term};
-use super::world::Did;
-use crate::look::{Line, agent, cut, pad, width};
+use super::world::{Did, Step, much_of};
+use crate::look::{Line, Tone, agent, cut, pad, width};
 
 /// Not wider than this.
-const WIDEST: usize = 80;
+const WIDEST: usize = 78;
 
-const KEYS: [(&str, &str); 13] = [
+const KEYS: [(&str, &str); 12] = [
     ("↑↓", "move"),
-    ("⏎", "open, or say why"),
-    ("esc", "back"),
+    ("⏎", "one step closer: a job, its steps, a command"),
+    ("esc", "one step back"),
     ("⇥", "Now and Log"),
-    ("u", "put it back, after a preview"),
-    ("n", "new agent in a box"),
-    ("b", "watch a box's browser"),
-    ("/", "find a command, file, agent or folder"),
-    ("←→", "only stops, copies or keys"),
+    ("u", "put back what it removed, after a preview"),
+    ("←→", "the same agent's jobs, or a filter"),
+    ("/", "find what you asked, a command or a file"),
     ("c", "copy the safer command"),
-    ("a", "unfold the quiet steps"),
-    ("g", "the newest again"),
+    ("x", "you have seen it"),
+    ("b", "watch a box's browser"),
+    ("n", "new job in a box"),
     ("q", "leave"),
 ];
 
@@ -32,9 +30,9 @@ pub(super) fn draw(term: &mut Term, out: &mut [Line]) {
     let w = term.columns.saturating_sub(2).min(WIDEST);
     let inner = w.saturating_sub(4);
     let (title, body, keys) = match &sheet {
-        Sheet::Undo { run, step, since } => {
+        Sheet::Undo { job, steps, since } => {
             let is_busy = since.map(|since| since.elapsed());
-            undo(term, run, step, is_busy, inner)
+            undo(term, job, steps, is_busy, inner)
         }
         Sheet::New { at, place, .. } => {
             let place = cut(place, inner.saturating_sub(23));
@@ -56,79 +54,99 @@ pub(super) fn draw(term: &mut Term, out: &mut [Line]) {
                 ("⏎", "start".to_owned(), Act::Yes),
                 ("esc", "not now".to_owned(), Act::Close),
             ];
-            ("New agent", body, keys)
+            ("New job".to_owned(), body, keys)
         }
         Sheet::Keys => {
-            let line = |(key, says): &(&str, &str)| Line::new().bold(&pad(key, 6)).grey(says);
+            let line = |(key, says): &(&str, &str)| {
+                Line::new().bold(&pad(key, 6)).grey(&cut(says, inner.saturating_sub(6)))
+            };
             let keys = vec![("esc", "close".to_owned(), Act::Close)];
-            ("Keys", KEYS.iter().map(line).collect(), keys)
+            ("Keys".to_owned(), KEYS.iter().map(line).collect(), keys)
         }
     };
     term.keys = keys;
-    over(term.columns, w, title, &body, out);
+    over(term.columns, w, &title, &body, out);
 }
 
 fn undo(
     term: &Term,
-    run: &str,
-    step: &str,
+    job: &str,
+    steps: &[String],
     is_busy: Option<std::time::Duration>,
     w: usize,
-) -> (&'static str, Vec<Line>, Vec<Bound>) {
-    let gone = || {
+) -> (String, Vec<Line>, Vec<Bound>) {
+    let job = term.world.job(job);
+    let steps: Vec<&Step> = job
+        .iter()
+        .flat_map(|job| steps.iter().filter_map(|id| job.step(id)))
+        .filter(|step| step.back.is_some())
+        .collect();
+    let Some(job) = job.filter(|_| !steps.is_empty()) else {
         let keys = vec![("esc", "close".to_owned(), Act::Close)];
-        ("Put it back?", vec![Line::new().grey("The copy is gone.")], keys)
+        return ("Put it back?".to_owned(), vec![Line::new().grey("The copy is gone.")], keys);
     };
-    let Some(run) = term.world.run(run) else { return gone() };
-    let Some(step) = run.step(step) else { return gone() };
-    let Some(back) = &step.back else { return gone() };
-    let is_home = step.did == Did::Home;
-    let (label, of) = if is_home {
-        ("A box came home", run.place.clone())
-    } else {
-        ("After", cut(&step.whole(), w.saturating_sub(10)))
-    };
-    let mut body = vec![Line::new().grey(label).plain("  ").plain(&of), Line::new()];
-    if !back.undone {
-        let will = wrap(&back.will, w.saturating_sub(2));
-        for (at, line) in will.iter().enumerate() {
-            body.push(Line::new().green(if at == 0 { "+ " } else { "  " }).green(line));
+    let undone = steps.iter().all(|step| step.is_undone());
+    let mut body = vec![Line::new().grey(&cut(&job.ask, w)), Line::new()];
+    for step in &steps {
+        let Some(back) = &step.back else { continue };
+        body.push(match (step.did == Did::Home, undone) {
+            (true, true) => {
+                Line::new().green("+").plain(&format!(" {} from the box come in again", back.much))
+            }
+            (true, false) => {
+                let go = if back.files == Some(1) { "goes" } else { "go" };
+                Line::new().green("+").plain(&format!(" {} {go} back to before the box", back.much))
+            }
+            (false, true) => {
+                let thing = cut(&back.thing(), w.saturating_sub(18));
+                Line::new().red("−").plain(&format!(" {thing} goes away again"))
+            }
+            (false, false) => {
+                let thing = cut(&back.thing(), w.saturating_sub(14));
+                let much = Line::new().grey(&back.much);
+                Line::new().green("+").plain(" ").plain(&thing).beside(much, w)
+            }
+        });
+    }
+    let since = steps.iter().filter_map(|step| term.world.since.get(&step.back.as_ref()?.copy));
+    let since: Vec<String> = since
+        .map(|since| format!("{} {}. That goes too, and rv keeps it.", since.says, since.what))
+        .collect();
+    for says in &since {
+        body.extend(barred(Tone::Amber, says, w));
+    }
+    if !undone {
+        for back in steps.iter().filter_map(|step| step.back.as_ref()) {
+            if !back.missing.is_empty() {
+                body.extend(barred(Tone::Amber, &back.missing, w));
+            }
         }
-    } else if is_home {
-        body.push(Line::new().green(&format!("+ {} from the box come in again", back.much)));
-    } else {
-        body.push(Line::new().red("− ").red(&cut(&back.again, w.saturating_sub(2))));
+        if steps.iter().all(|step| step.did != Did::Home) {
+            let says =
+                "Nothing else changes. What is there now is kept too, so this can be undone.";
+            body.push(Line::new());
+            body.extend(wrap(says, w).iter().map(|line| Line::new().grey(line)));
+        }
     }
-    let since = term.world.since.get(&back.copy);
-    if let Some(since) = since {
-        let says = format!("{} {}. That goes too, and rv keeps it.", since.says, since.what);
-        body.extend(missing(&says, w));
-    } else {
-        let says = if term.columns < SMALL {
-            "What is there now is kept too."
-        } else {
-            "What is there now is kept too, so this can be undone."
-        };
-        body.push(Line::new().grey(says));
-    }
-    if !back.undone {
-        body.extend(missing(&back.missing, w));
-    }
-    let title = if back.undone { "Undo that?" } else { "Put it back?" };
+    let title = match (undone, steps.len()) {
+        (true, _) => "Undo that?".to_owned(),
+        (false, 1) => "Put it back?".to_owned(),
+        (false, _) => format!("Put {} back?", much_of(&steps)),
+    };
     if let Some(since) = is_busy {
-        let says = if back.undone { "Undoing it" } else { "Putting it back" };
+        let says = if undone { "Undoing it" } else { "Putting it back" };
         body.extend([Line::new(), Line::new().spinner(since).plain(" ").grey(says)]);
         return (title, body, Vec::new());
     }
-    let says = if back.undone { "undo that" } else { "put it back" };
+    let says = if undone { "undo that" } else { "put it back" };
     let keys = vec![("⏎", says.to_owned(), Act::Yes), ("esc", "leave it".to_owned(), Act::Close)];
     (title, body, keys)
 }
 
 /// Puts the sheet over the screen, which goes far behind it.
 fn over(columns: usize, w: usize, title: &str, body: &[Line], out: &mut [Line]) {
-    // Below the header, and higher where it would not fit.
-    let top = out.len().saturating_sub(body.len() + 2).clamp(2, 6);
+    // In the middle, and always below the header.
+    let top = ((out.len() + 1).saturating_sub(body.len() + 4) / 2).max(2);
     let left = columns.saturating_sub(w) / 2;
     for line in out.iter_mut().skip(2) {
         *line = line.behind();

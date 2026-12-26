@@ -15,13 +15,14 @@ use rv_box::talk::Stopped;
 use rv_core::paths::COMMAND_NAME;
 use rv_core::{Config, Host, Paths};
 use rv_guard::DEADLINE;
-use rv_log::{Entry, Event, Follow, Log};
+use rv_log::{Came, Entry, Event, Follow, Log, MOST_FILES};
 use rv_undo::Keeper;
 
 use super::super::{boxed, home::Guard, log, undo};
 use super::facts::{BoxFacts, Facts};
 use super::world::{Changed, Needs, Since, World};
-use crate::look::{plain, sentence};
+use crate::look::{agent, plain, sentence};
+use rv_hooks::wiring::{self, Wired};
 
 /// Between two looks at the logs.
 const LOOK: Duration = Duration::from_millis(250);
@@ -34,21 +35,24 @@ const AGAIN: Duration = Duration::from_secs(2);
 const COUNT: Duration = Duration::from_secs(3);
 /// A box that takes longer to count is shown without numbers.
 const LONGEST_COUNT: Duration = Duration::from_secs(60);
-/// How far back it knows.
+/// How far back it knows, in days and in entries.
 const DAYS: i64 = 7;
+const MOST_READ: usize = 30_000;
 /// How long a line of a box waits for rv to know the box.
 const WAITS: Duration = Duration::from_secs(10);
 /// How much of one box is remembered. It can write as much as it likes.
-const MOST_STEPS: usize = 5_000;
+const MOST_STEPS: usize = 15_000;
 const MOST_WAITING: usize = 2_000;
-const LONGEST: usize = 2_000;
+/// The longest text, in letters.
+const LONGEST: usize = 5_000;
+const MOST_LINES: usize = 1_000_000;
 
 /// What the screen asks for.
 pub(super) enum Ask {
     /// Something came back: look at the copies now.
     Copies,
-    /// Which files of this copy were changed since.
-    Since(String),
+    /// Which files of these copies were changed since.
+    Since(Vec<String>),
 }
 
 pub(super) struct Reader {
@@ -113,12 +117,15 @@ struct State {
     journals: HashMap<Host, Journal>,
     waiting: VecDeque<Waiting>,
     copies: HashMap<String, ProjectCopy>,
-    /// The copy whose files the person looks at.
-    looks_at: Option<String>,
+    /// The copies whose files the person looks at.
+    looks_at: Vec<String>,
     boxes_turn: Turn,
     copies_turn: Turn,
     guard_turn: Turn,
     since_turn: Turn,
+    world_turn: Turn,
+    /// The entries that it has already.
+    known: HashSet<String>,
     count: Counter,
 }
 
@@ -136,11 +143,13 @@ impl State {
             journals: HashMap::new(),
             waiting: VecDeque::new(),
             copies: HashMap::new(),
-            looks_at: None,
+            looks_at: Vec::new(),
             boxes_turn: Turn::default(),
             copies_turn: Turn::default(),
             guard_turn: Turn::default(),
             since_turn: Turn::default(),
+            world_turn: Turn::default(),
+            known: HashSet::new(),
             count: Counter::start(),
             paths,
         };
@@ -149,21 +158,23 @@ impl State {
     }
 
     fn run(&mut self, asked: &Receiver<Ask>, sends: &Sender<World>) {
-        let mut sent: Option<Instant> = None;
+        let mut is_new = false;
         loop {
-            let is_new = self.look();
-            if is_new || sent.is_none_or(|sent| sent.elapsed() >= AGAIN) {
-                sent = Some(Instant::now());
-                if sends.send(self.facts.world(Timestamp::now())).is_err() {
+            is_new |= self.look();
+            // A week of a busy person takes a moment to put together.
+            let every = if is_new { Duration::ZERO } else { AGAIN };
+            if self.world_turn.is_due(every) {
+                is_new = false;
+                let facts = &self.facts;
+                let world = self.world_turn.take(|| facts.world(Timestamp::now()));
+                if sends.send(world).is_err() {
                     return;
                 }
             }
             match asked.recv_timeout(LOOK) {
                 Ok(Ask::Copies) => self.copies_turn = Turn::default(),
-                Ok(Ask::Since(copy)) => {
-                    if self.looks_at.as_ref() != Some(&copy) {
-                        (self.looks_at, self.since_turn) = (Some(copy), Turn::default());
-                    }
+                Ok(Ask::Since(copies)) => {
+                    (self.looks_at, self.since_turn) = (copies, Turn::default());
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -195,9 +206,9 @@ impl State {
         if self.guard_turn.is_due(GUARD) {
             let (paths, here) = (&self.paths, self.here.as_deref());
             let guard = self.guard_turn.take(|| Guard::read(paths, here));
-            let needs = needs(&guard);
-            is_new |= needs != self.facts.needs;
-            self.facts.needs = needs;
+            let (needs, deaf) = (needs(&guard), deaf(&self.paths));
+            is_new |= needs != self.facts.needs || deaf != self.facts.deaf;
+            (self.facts.needs, self.facts.deaf) = (needs, deaf);
         }
         is_new |= self.look_since();
         for (id, files) in self.count.done() {
@@ -217,7 +228,7 @@ impl State {
     /// New lines of this computer's log.
     fn take(&mut self, new: Vec<Entry>) {
         for entry in new {
-            if self.facts.entries.iter().rev().take(log::MOST_READ).any(|one| one.id == entry.id) {
+            if !self.known.insert(entry.id.clone()) {
                 continue;
             }
             if let (Event::BoxEnded { began }, Some(id), Some(host), Some(project)) =
@@ -228,7 +239,6 @@ impl State {
                     project: project.clone(),
                     began: *began,
                     ended: None,
-                    keys: Vec::new(),
                 });
                 one.ended = Some(entry.at);
                 self.facts.so_far.remove(id);
@@ -256,7 +266,6 @@ impl State {
                 project: record.copy.project.clone(),
                 began: record.started_at,
                 ended: None,
-                keys: record.keys.clone(),
             });
         }
         for (id, one) in &mut self.facts.boxes {
@@ -328,39 +337,60 @@ impl State {
     /// here again.
     fn believe(&mut self, id: &str, entry: Entry, config: &Config, until: Instant) -> bool {
         let Some(facts) = self.facts.boxes.get(id) else { return false };
-        let Event::Judged { kind, what, stopped, .. } = entry.event else { return false };
         let steps = self.facts.inside.entry(id.to_owned()).or_default();
         if !boxed::is_id(&entry.id)
             || steps.len() >= MOST_STEPS
-            || steps.iter().any(|step| step.id == entry.id)
+            || !self.known.insert(format!("{id}/{}", entry.id))
         {
             return false;
         }
-        let what: String = what.chars().take(LONGEST).collect();
+        let short = |text: String| -> String { text.chars().take(LONGEST).collect() };
         let last = facts.ended.unwrap_or_else(Timestamp::now).max(facts.began);
         let at = entry.at.clamp(facts.began, last);
-        let is_stop = |step: &&Entry| log::was_stopped(step);
-        let event = if stopped {
-            if steps.iter().filter(is_stop).count() >= boxed::MOST_STOPS {
-                return false;
+        let event = match entry.event {
+            Event::Judged { kind, what, stopped: true, .. } => {
+                let stops = steps.iter().filter(|step| log::was_stopped(step)).count();
+                if stops >= boxed::MOST_STOPS {
+                    return false;
+                }
+                let (id, what) = (entry.id.clone(), short(what));
+                let one = Stopped { id, at, cwd: entry.cwd, kind, what };
+                boxed::judged_again(one, facts.host, config, until)
             }
-            let one = Stopped { id: entry.id.clone(), at, cwd: entry.cwd, kind, what };
-            boxed::judged_again(one, facts.host, config, until)
-        } else {
-            Event::Judged {
-                kind,
-                what,
-                stopped,
-                stop: None,
-                unread: Vec::new(),
-                kept: None,
-                not_kept: None,
-                micros: 0,
-                call: None,
-                changes: Vec::new(),
+            Event::Judged { kind, what, stopped: false, call, changes, .. } => {
+                let one = |came: Came| Came {
+                    path: short(came.path),
+                    added: came.added.min(MOST_LINES),
+                    removed: came.removed.min(MOST_LINES),
+                };
+                Event::Judged {
+                    kind: short(kind),
+                    what: short(what),
+                    stopped: false,
+                    stop: None,
+                    unread: Vec::new(),
+                    kept: None,
+                    not_kept: None,
+                    micros: 0,
+                    call: call.map(short),
+                    changes: changes.into_iter().take(MOST_FILES).map(one).collect(),
+                }
             }
+            Event::Ended { call, failed, tests } => {
+                Event::Ended { call: short(call), failed, tests }
+            }
+            Event::Asked { words } => Event::Asked { words: short(words) },
+            Event::Waits { words } => Event::Waits { words: short(words) },
+            Event::Answered { words, busy, failed } => {
+                Event::Answered { words: short(words), busy, failed }
+            }
+            Event::KeyUsed { .. }
+            | Event::Served { .. }
+            | Event::BroughtHome { .. }
+            | Event::BoxEnded { .. } => return false,
         };
-        let entry = Entry {
+        let changes = matches!(event, Event::Judged { .. });
+        steps.push(Entry {
             id: entry.id,
             at,
             host: Some(facts.host),
@@ -368,31 +398,30 @@ impl State {
             cwd: None,
             in_box: Some(id.to_owned()),
             event,
-        };
-        steps.push(entry);
-        if let Some(copy) = self.copies.get(id) {
+        });
+        if let Some(copy) = self.copies.get(id).filter(|_| changes) {
             self.count.wants(id, copy);
         }
         true
     }
 
     fn look_since(&mut self) -> bool {
-        let Some(id) = self.looks_at.clone().filter(|_| self.since_turn.is_due(AGAIN)) else {
+        if self.looks_at.is_empty() || !self.since_turn.is_due(AGAIN) {
             return false;
-        };
-        let keeper = self.keeper();
-        let home = self.paths.home();
-        let copy = self.facts.copies.iter().find(|copy| copy.id == id);
-        let since = self.since_turn.take(|| {
-            let copy = copy?;
-            let (says, what) = undo::changed_after(copy, &keeper.changed_since(copy).later, home)?;
-            Some(Since { says, what })
+        }
+        let (keeper, home) = (self.keeper(), self.paths.home());
+        let copies = self.facts.copies.iter().filter(|copy| self.looks_at.contains(&copy.id));
+        let since: HashMap<String, Since> = self.since_turn.take(|| {
+            let one = |copy: &rv_undo::Copy| {
+                let later = keeper.changed_since(copy).later;
+                let (says, what) = undo::changed_after(copy, &later, home)?;
+                Some((copy.id.clone(), Since { says, what }))
+            };
+            copies.filter_map(one).collect()
         });
-        let was = match since {
-            Some(since) => self.facts.since.insert(id.clone(), since),
-            None => self.facts.since.remove(&id),
-        };
-        was != self.facts.since.get(&id).cloned()
+        let is_new = since != self.facts.since;
+        self.facts.since = since;
+        is_new
     }
 }
 
@@ -400,7 +429,23 @@ impl State {
 fn old_entries(log: &Log, now: Timestamp) -> Vec<Entry> {
     let Ok(entries) = log.entries() else { return Vec::new() };
     let is_near = |entry: &Entry| now.duration_since(entry.at).as_hours() < 24 * DAYS;
-    entries.take(log::MOST_READ).map_while(rv_core::Result::ok).filter(is_near).collect()
+    entries.take(MOST_READ).map_while(rv_core::Result::ok).filter(is_near).collect()
+}
+
+/// How an agent that is guarded comes to tell rv what the person asks, too.
+fn deaf(paths: &Paths) -> Option<String> {
+    let of = |host: Host| {
+        if !matches!(wiring::check(host, paths), Ok(Wired::Yes)) {
+            return None;
+        }
+        let what = match wiring::hears(host, paths) {
+            Ok(Wired::No) => format!("Type {COMMAND_NAME} setup once"),
+            Ok(Wired::Waiting(_)) => "Open it, type /hooks and say yes to rv".to_owned(),
+            _ => return None,
+        };
+        Some(format!("{} does not tell rv yet what you ask it. {what}.", agent(host)))
+    };
+    Host::ALL.into_iter().find_map(of)
 }
 
 /// What a person has to do before rv sees everything.

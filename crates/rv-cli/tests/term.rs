@@ -44,21 +44,62 @@ fn what_an_agent_does_arrives_and_can_be_put_back() {
     terminal.wait_for("Nothing is running.");
     asks(&world, "npm test");
     terminal.wait_for("One agent is working.");
+    terminal.wait_for("running the tests");
     asks(&world, "rm a.txt");
     sh(&world.shop(""), "rm a.txt");
-    terminal.wait_for("rm a.txt");
+    terminal.wait_for("removing a.txt");
     press(&mut terminal, "\t");
-    terminal.wait_for("rv kept 1 file first");
+    terminal.wait_for("1 can come back");
     press(&mut terminal, "u");
-    terminal.wait_for("a.txt comes back");
+    terminal.wait_for("Put it back?");
     assert_eq!(world.read("a.txt"), "", "a preview changes nothing");
     press(&mut terminal, "\r");
-    terminal.wait_for("a.txt is back");
+    terminal.wait_for("1 file is back");
     assert_eq!(world.read("a.txt"), "one\n");
+    // The same key undoes that.
+    press(&mut terminal, "u");
+    terminal.wait_for("Undo that?");
+    press(&mut terminal, "\r");
+    terminal.wait_for("It is as it was before the undo");
+    assert_eq!(world.read("a.txt"), "");
     press(&mut terminal, "q");
     let (shown, code) = terminal.end();
     assert_eq!(code, 0);
     assert!(shown.ends_with("\u{1b}[?1049l"), "the window is given back: {shown:?}");
+}
+
+/// What Claude tells rv beside its commands.
+fn tells(world: &World, event: &serde_json::Value) {
+    let mut told = serde_json::json!({ "session_id": "s1", "cwd": world.shop("") });
+    told.as_object_mut().unwrap().extend(event.as_object().unwrap().clone());
+    let mut hear = world.rv(&world.shop(""), "hear claude");
+    let mut hear = hear.stdin(Stdio::piped()).spawn().unwrap();
+    write!(hear.stdin.take().unwrap(), "{told}").unwrap();
+    assert!(hear.wait().unwrap().success());
+}
+
+#[test]
+fn what_a_person_asked_is_the_name_of_the_job() {
+    let world = World::new();
+    let mut terminal = terminal(&world);
+    terminal.wait_for("Nothing is running.");
+    let asked = "make the page blue. leave the rest";
+    tells(&world, &serde_json::json!({ "hook_event_name": "UserPromptSubmit", "prompt": asked }));
+    terminal.wait_for("make the page blue");
+    asks(&world, "npm test");
+    terminal.wait_for("running the tests");
+    let says = "It is blue. Should the links be blue too, or stay as they are?";
+    tells(
+        &world,
+        &serde_json::json!({ "hook_event_name": "Stop", "last_assistant_message": says }),
+    );
+    terminal.wait_for("Claude waits for you.");
+    press(&mut terminal, "\r");
+    terminal.wait_for("Stopped to ask you something");
+    press(&mut terminal, "q");
+    assert_eq!(terminal.end().1, 0);
+    // The next look knows when this one was.
+    assert!(world.home.path().join(".rv2/term.json").exists());
 }
 
 #[test]
@@ -74,15 +115,16 @@ fn an_agent_in_a_box_is_seen_at_work() {
     let mut terminal = terminal(&world);
     terminal.wait_for("Nothing is running.");
     let mut agent = world.start();
-    terminal.wait_for("npm run build");
-    terminal.wait_for("git reset --hard");
+    terminal.wait_for("1 stopped");
     // Counted while it works, and nothing is home yet.
     terminal.wait_for("1 file changed");
     assert!(!world.shop("new.txt").exists());
     std::fs::write(world.boxes("home/claude/go"), "").unwrap();
     assert!(agent.wait().unwrap().success());
-    terminal.wait_for("1 file came home");
+    terminal.wait_for("Nothing is running.");
     wait_for("the file", || world.shop("new.txt").exists());
+    press(&mut terminal, "\r");
+    terminal.wait_for("The box ended, 1 file came home");
     press(&mut terminal, "\u{3}");
     assert_eq!(terminal.end().1, 0);
 }
@@ -103,9 +145,7 @@ fn the_browser_of_a_box_opens_beside_it() {
     world.agent("while [ ! -f \"$HOME/go\" ]; do sleep 0.1; done");
     let mut agent = world.start();
     let mut terminal = terminal(&world);
-    terminal.wait_for("in a box");
-    press(&mut terminal, "\r");
-    terminal.wait_for("works in a box.");
+    terminal.wait_for("its browser");
     press(&mut terminal, "b");
     terminal.wait_for("Its browser is open in a window of yours.");
     let asked = std::fs::read_to_string(world.home.path().join("bin/xdg-open.asked")).unwrap();

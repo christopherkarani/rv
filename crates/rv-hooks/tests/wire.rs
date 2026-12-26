@@ -354,3 +354,15 @@ fn each_part_of_a_patch_counts_for_its_own_file() {
     let replaced = call(Host::Codex, &sent).takes.replaced;
     assert_eq!(replaced, [PathBuf::from("b.ts"), PathBuf::from("c.ts")]);
 }
+
+#[test]
+fn a_file_ends_only_where_the_next_one_begins() {
+    let gone = "-one\n-two\n-three\n-four\n-five\n-six\n";
+    for before in [" ***bold***\n", " one\n-a\n+b\n*** End of File\n@@\n"] {
+        let patch =
+            format!("*** Begin Patch\n*** Update File: a.md\n@@\n{before}{gone}*** End Patch");
+        let sent = json!({"tool_name": "apply_patch", "tool_input": {"command": patch}});
+        let replaced = call(Host::Codex, &sent).takes.replaced;
+        assert_eq!(replaced, [PathBuf::from("a.md")], "{before}");
+    }
+}

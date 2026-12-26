@@ -50,27 +50,67 @@ fn facts(entries: Vec<Entry>) -> Facts {
     Facts { home: "/home/t".into(), entries, ..Facts::default() }
 }
 
+fn event(id: &str, when: i64, event: Event) -> Entry {
+    Entry { event, ..ran(id, when, "") }
+}
+
+fn used(id: &str, when: i64) -> Entry {
+    let used = Event::KeyUsed {
+        key: "STRIPE_SECRET_KEY".to_owned(),
+        to: "api.stripe.com".to_owned(),
+        request: "GET /v1/charges".to_owned(),
+        status: Some(200),
+        times: 3,
+    };
+    event(id, when, used)
+}
+
 #[test]
 fn a_key_of_a_program_on_this_computer_is_not_said_to_be_in_a_box() {
-    let used = Entry {
-        session: None,
-        event: Event::KeyUsed {
-            key: "STRIPE_SECRET_KEY".to_owned(),
-            to: "api.stripe.com".to_owned(),
-            request: "GET /v1/charges".to_owned(),
-            status: Some(200),
-            times: 1,
-        },
-        ..ran("key111", 12, "")
-    };
-    let world = facts(vec![ran("one111", 10, "npm test"), used]).world(at(20));
+    let key = Entry { session: None, ..used("key111", 12) };
+    let world = facts(vec![ran("one111", 10, "npm test"), key]).world(at(20));
+    assert_eq!(world.jobs[0].keys, ["Stripe"]);
     let mut term = super::super::state::Term::new(world);
-    term.tab = super::super::state::Tab::Log;
-    for (cols, rows) in [(132, 34), (80, 24), (46, 34)] {
-        let screen = crate::look::still(&term.draw(cols, rows), cols);
-        assert!(screen.contains("had"), "{screen}");
-        assert!(screen.contains("stand-in") && !screen.contains("box"), "{screen}");
+    let screen = crate::look::still(&term.draw(132, 34), 132);
+    assert!(screen.contains("Stripe key, used") && !screen.contains("its box"), "{screen}");
+}
+
+#[test]
+fn a_job_is_told_from_the_log() {
+    let call = |mut entry: Entry, id: &str| {
+        if let Event::Judged { call, .. } = &mut entry.event {
+            *call = Some(id.to_owned());
+        }
+        entry
+    };
+    let mut written = call(ran("write1", 5, "/home/t/shop/src/cart.ts"), "c1");
+    if let Event::Judged { kind, changes, .. } = &mut written.event {
+        *kind = "write".to_owned();
+        let path = "/home/t/shop/src/cart.ts".to_owned();
+        *changes = vec![rv_log::Came { path, added: 7, removed: 2 }];
     }
+    let end =
+        |call: &str, tests| Event::Ended { call: call.to_owned(), failed: Some(false), tests };
+    let entries = vec![
+        event("ask111", 1, Event::Asked { words: "keep the cart. it is lost".to_owned() }),
+        written,
+        event("end111", 6, end("c1", None)),
+        call(ran("test11", 7, "npm test 2>&1 | tail -5"), "c2"),
+        event("end222", 9, end("c2", Some(false))),
+        event(
+            "done11",
+            12,
+            Event::Answered { words: "It is **done**.".to_owned(), busy: false, failed: false },
+        ),
+    ];
+    let world = facts(entries).world(at(20));
+    let [job] = &*world.jobs else { panic!("{:?}", world.jobs) };
+    assert_eq!((&*job.ask, &*job.says), ("keep the cart", "It is done."));
+    assert_eq!(job.files, [Changed { path: "src/cart.ts".to_owned(), added: 7, removed: 2 }]);
+    assert_eq!(job.tests, Some((false, at(9))));
+    assert_eq!(job.doubt(), Some(super::super::world::Doubt::TestsFailed));
+    let says: Vec<&str> = job.story.iter().map(|moment| &*moment.says).collect();
+    assert_eq!(says, ["Wrote src/cart.ts", "Ran the tests, some failed"]);
 }
 
 fn a_box(began: i64, ended: Option<i64>) -> BoxFacts {
@@ -79,12 +119,11 @@ fn a_box(began: i64, ended: Option<i64>) -> BoxFacts {
         project: "/home/t/shop".into(),
         began: at(began),
         ended: ended.map(at),
-        keys: vec!["STRIPE_SECRET_KEY".to_owned(), "STRIPE_KEY".to_owned()],
     }
 }
 
 #[test]
-fn a_session_is_one_run_until_it_rests() {
+fn a_session_is_one_job_until_it_rests() {
     let hours = 7 * 3600;
     let mut other = ran("other1", 5, "ls");
     other.session = Some("t".to_owned());
@@ -96,19 +135,19 @@ fn a_session_is_one_run_until_it_rests() {
     ];
     let world = facts(entries).world(at(hours + 60));
     let told: Vec<(usize, bool)> =
-        world.runs.iter().map(|run| (run.steps.len(), run.works())).collect();
+        world.jobs.iter().map(|job| (job.steps.len(), job.works())).collect();
     assert_eq!(told, [(2, false), (1, false), (1, true)]);
-    assert_eq!(world.runs[0].place, "~/shop");
-    assert_eq!(world.runs[0].ended, Some(at(9)));
+    assert_eq!(world.jobs[0].place, "~/shop");
+    assert_eq!(world.jobs[0].ended, Some(at(9)));
 }
 
 #[test]
-fn a_run_goes_on_under_the_same_name() {
+fn a_job_goes_on_under_the_same_name() {
     let all = vec![ran("one111", 0, "ls"), ran("two222", 3600, "npm test")];
     let before = facts(all[..1].to_vec()).world(at(3000));
     let after = facts(all).world(at(3601));
-    assert!(!before.runs[0].works() && after.runs[0].works());
-    assert_eq!(before.runs[0].key, after.runs[0].key);
+    assert!(!before.jobs[0].works() && after.jobs[0].works());
+    assert_eq!(before.jobs[0].key, after.jobs[0].key);
 }
 
 #[test]
@@ -123,17 +162,7 @@ fn a_box_is_told_by_both_logs_once() {
     let came = |path: &str, added, removed| rv_log::Came { path: path.to_owned(), added, removed };
     let changed = vec![came("a.txt", 2, 1)];
     home.event = Event::BroughtHome { files: 1, kept: None, changed };
-    let key = |id: &str, when: i64| Entry {
-        in_box: Some("box111".to_owned()),
-        event: Event::KeyUsed {
-            key: "STRIPE_SECRET_KEY".to_owned(),
-            to: "api.stripe.com".to_owned(),
-            request: "GET /v1/charges".to_owned(),
-            status: Some(200),
-            times: 3,
-        },
-        ..ran(id, when, "")
-    };
+    let key = |id: &str, when: i64| Entry { in_box: Some("box111".to_owned()), ..used(id, when) };
     let mut all = facts(vec![key("key111", 11), key("key222", 12), stop.clone(), home]);
     all.boxes.insert("box111".to_owned(), a_box(0, Some(31)));
     let mut written = ran("write1", 5, "/work/src/cart.ts");
@@ -142,19 +171,18 @@ fn a_box_is_told_by_both_logs_once() {
     }
     all.inside.insert("box111".to_owned(), vec![written, stop]);
     let world = all.world(at(40));
-    let [run] = &*world.runs else { panic!("{:?}", world.runs) };
-    let steps: Vec<(Did, &str)> = run.steps.iter().map(|step| (step.did, &*step.what)).collect();
+    let [job] = &*world.jobs else { panic!("{:?}", world.jobs) };
+    let steps: Vec<(Did, &str)> = job.steps.iter().map(|step| (step.did, &*step.what)).collect();
     assert_eq!(
         steps,
         [
             (Did::Wrote, "src/cart.ts"),
-            (Did::Used, "Stripe key at api.stripe.com"),
             (Did::Ran, "git reset --hard"),
             (Did::Home, "1 file came home"),
         ]
     );
-    assert_eq!(run.keys, ["Stripe"]);
-    assert_eq!(run.files, [Changed { path: "a.txt".to_owned(), added: 2, removed: 1 }]);
+    assert_eq!(job.keys, ["Stripe"]);
+    assert_eq!(job.files, [Changed { path: "a.txt".to_owned(), added: 2, removed: 1 }]);
 }
 
 #[test]
@@ -170,7 +198,7 @@ fn what_a_box_says_of_a_copy_counts_for_nothing() {
     all.boxes.insert("box111".to_owned(), a_box(0, None));
     all.inside.insert("box111".to_owned(), vec![line]);
     let world = all.world(at(6));
-    let step = &world.runs[0].steps[0];
+    let step = &world.jobs[0].steps[0];
     assert_eq!((&step.back, step.no_copy), (&None, None));
 }
 
@@ -181,15 +209,14 @@ fn each_undo_turns_it_around() {
         *kept = Some("own111".to_owned());
     }
     let mut all = facts(vec![line]);
-    let back = |all: &Facts| all.world(at(6)).runs[0].steps[0].back.clone().unwrap();
+    let back = |all: &Facts| all.world(at(6)).jobs[0].steps[0].back.clone().unwrap();
     all.copies = vec![copy("own111", None, None)];
     let one = back(&all);
     assert_eq!((&*one.copy, one.undone, &*one.much), ("own111", false, "3 files"));
-    assert_eq!(one.will, "3 files come back to dist");
+    assert_eq!((one.files, one.thing()), (Some(3), "dist".to_owned()));
     all.copies = vec![copy("undo11", Some("own111"), None), copy("own111", None, Some(7))];
     let two = back(&all);
     assert_eq!((&*two.copy, two.undone), ("undo11", true));
-    assert_eq!(two.again, "Takes away dist again, 3 files");
     all.copies = vec![
         copy("back11", Some("undo11"), None),
         copy("undo11", Some("own111"), Some(8)),
@@ -199,7 +226,7 @@ fn each_undo_turns_it_around() {
     assert_eq!((&*three.copy, three.undone), ("back11", false));
     // Its copies are gone by now.
     all.copies.clear();
-    assert_eq!(all.world(at(6)).runs[0].steps[0].back, None);
+    assert_eq!(all.world(at(6)).jobs[0].steps[0].back, None);
 }
 
 #[test]
@@ -209,4 +236,25 @@ fn a_file_outside_the_project_keeps_its_folder() {
     assert_eq!(path("/home/t/shop/a.ts /home/t/shop/src/b.ts"), "a.ts src/b.ts");
     assert_eq!(path("/home/t/notes.md"), "~/notes.md");
     assert_eq!(path("/etc/hosts"), "/etc/hosts");
+}
+
+#[test]
+fn a_command_of_several_lines_is_read_as_such() {
+    let commit = "git add -A\ngit commit -m \"$(cat <<'EOF'\nAdd it\u{1b}[2J\nEOF\n)\"";
+    let script = "python3 - <<'EOF'\nprint(1)\nEOF";
+    let world = facts(vec![ran("one111", 0, commit), ran("two222", 60, script)]).world(at(70));
+    let job = &world.jobs[0];
+    let says: Vec<&str> = job.story.iter().map(|moment| &*moment.says).collect();
+    assert_eq!(says, ["Committed “Add it\\u{1b}[2J”", "Running a python script"]);
+    let what = &job.steps[0].what;
+    assert!(what.lines().count() == 5 && !what.contains('\u{1b}'), "{what:?}");
+    let mut term = super::super::state::Term::new(world);
+    // Whatever is drawn, a line of the screen is one line.
+    for keys in ["\r", "\t"] {
+        term.draw(132, 34);
+        term.press(if keys == "\r" { crate::look::Key::Enter } else { crate::look::Key::Tab });
+        for line in term.draw(132, 34) {
+            assert!(!crate::look::still(&[line], 132).trim_end().contains('\n'));
+        }
+    }
 }

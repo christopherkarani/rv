@@ -1,18 +1,20 @@
 //! Where the person is, and what each key does there.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use rv_core::Host;
 
-use super::world::{Step, World};
-use super::{log, page};
+use super::list::What;
+use super::world::{Doubt, Job, Step, World, seconds};
 use crate::look::{Key, Line};
 
 /// How long a word at the bottom stays.
 pub(super) const STAYS: Duration = Duration::from_millis(6500);
+/// An end that the person saw happen gets its light for so long.
+const NEWS: Duration = Duration::from_millis(1300);
 
 /// The agents that a person can start.
 pub(super) const AGENTS: [Host; 5] =
@@ -24,26 +26,33 @@ pub(super) enum Tab {
     Log,
 }
 
-/// Which lines of the log are shown.
+/// A list that has a place of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum View {
+    Now,
+    Log,
+    Page,
+}
+
+/// Which jobs the log shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Only {
     All,
     Stops,
     Back,
-    Keys,
 }
 
 impl Only {
-    pub(super) const EVERY: [Self; 4] = [Self::All, Self::Stops, Self::Back, Self::Keys];
+    pub(super) const EVERY: [Self; 3] = [Self::All, Self::Stops, Self::Back];
 }
 
 /// What stands over the screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Sheet {
-    /// Puts a step back. `since` when it is being done.
+    /// Puts these steps of a job back. `since` when it is being done.
     Undo {
-        run: String,
-        step: String,
+        job: String,
+        steps: Vec<String>,
         since: Option<Instant>,
     },
     New {
@@ -67,8 +76,8 @@ pub(super) struct Toast {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Deed {
     Quit,
-    /// Puts back the copy with this id.
-    PutBack(String),
+    /// Puts back the copies with these ids, one after the other.
+    PutBack(Vec<String>),
     Start(Host, PathBuf),
     /// Shows the browser of the box with this id.
     Browser(String),
@@ -80,12 +89,12 @@ pub(super) enum Deed {
 pub(super) enum Act {
     /// The arrows, which [`Term::press`] knows.
     Arrows,
-    Open,
-    /// Opens or closes a step in its place.
-    Fold(String),
-    /// Opens the line of the log that is picked.
+    /// One step closer to the picked line.
     Enter,
-    Ask(String, String),
+    /// Asks whether these steps of a job go back.
+    Ask(String, Vec<String>),
+    /// The person saw that this job needs a look.
+    Seen(String),
     New,
     Go(Tab),
     Help,
@@ -93,10 +102,6 @@ pub(super) enum Act {
     Close,
     Find,
     Clear,
-    Newest,
-    Unfold,
-    /// Shows the quiet steps of a page, or folds them.
-    Quiet,
     Yes,
     Do(Deed),
 }
@@ -107,27 +112,26 @@ pub(super) type Bound = (&'static str, String, Act);
 pub(super) struct Term {
     pub(super) world: World,
     pub(super) tab: Tab,
-    /// The agent whose page is open.
+    /// The job whose page is open.
     pub(super) page: Option<String>,
-    /// The picked agent on Now. The first one when there is none.
-    pub(super) at: Option<String>,
-    /// The picked step on a page.
-    pub(super) step: Option<String>,
-    /// What is open in its place, by its key.
-    pub(super) open: Option<String>,
+    /// The picked line of each list, once the person moved.
+    pub(super) picked: HashMap<View, String>,
+    /// How many lines of each list are above the window.
+    pub(super) from: HashMap<View, usize>,
+    /// The lines that can be picked, and the one that is, as drawn last.
+    pub(super) keys_of_lines: Vec<String>,
+    pub(super) me: Option<(String, What)>,
+    /// What is open in its place, by the keys of the lines.
+    pub(super) open: HashSet<String>,
     pub(super) sheet: Option<Sheet>,
-    pub(super) all: bool,
-    /// Whether the open page shows the quiet steps of a run that is over.
-    pub(super) unfolded: bool,
     pub(super) only: Only,
     pub(super) find: Option<String>,
-    /// The picked line of the log, once the person moved.
-    pub(super) picked: Option<String>,
-    /// What came later is new.
-    pub(super) seen: Timestamp,
-    pub(super) scroll: log::Scroll,
+    /// When the person looked last, before now.
+    pub(super) looked: Option<Timestamp>,
+    /// The jobs that need no look any more.
+    pub(super) seen: HashSet<String>,
     pub(super) toast: Option<Toast>,
-    /// When a step came while rv term was looking.
+    /// When a step came, or a job ended, while rv term was looking.
     pub(super) fresh: HashMap<String, Instant>,
     /// The project that rv term was started in, and how a person writes it.
     pub(super) here: Option<(PathBuf, String)>,
@@ -141,20 +145,19 @@ pub(super) struct Term {
 impl Term {
     pub(super) fn new(world: World) -> Self {
         Self {
-            seen: world.now,
             world,
             tab: Tab::Now,
             page: None,
-            at: None,
-            step: None,
-            open: None,
+            picked: HashMap::new(),
+            from: HashMap::new(),
+            keys_of_lines: Vec::new(),
+            me: None,
+            open: HashSet::new(),
             sheet: None,
-            all: false,
-            unfolded: false,
             only: Only::All,
             find: None,
-            picked: None,
-            scroll: log::Scroll::default(),
+            looked: None,
+            seen: HashSet::new(),
             toast: None,
             fresh: HashMap::new(),
             here: None,
@@ -165,127 +168,76 @@ impl Term {
         }
     }
 
-    /// For how long rv term knows of a step that came while it was open.
-    pub(super) fn since(&self, step: &Step) -> Option<Duration> {
-        self.fresh.get(&step.id).map(Instant::elapsed)
+    pub(super) const fn view(&self) -> View {
+        match (&self.page, self.tab) {
+            (Some(_), _) => View::Page,
+            (None, Tab::Log) => View::Log,
+            (None, Tab::Now) => View::Now,
+        }
+    }
+
+    /// What this job still needs a look for.
+    pub(super) fn doubt(&self, job: &Job) -> Option<Doubt> {
+        job.doubt().filter(|_| !self.seen.contains(&Self::seen_key(job)))
+    }
+
+    /// This job with this end. When it goes on, it can need another look.
+    pub(super) fn seen_key(job: &Job) -> String {
+        format!("{} {}", job.key, job.ended.map_or(0, Timestamp::as_second))
+    }
+
+    pub(super) fn needs_person(&self, job: &Job) -> bool {
+        job.waits.is_some() || self.doubt(job).is_some()
+    }
+
+    /// For how long rv term knows of something that came while it was open.
+    pub(super) fn since(&self, key: &str) -> Option<Duration> {
+        self.fresh.get(key).map(Instant::elapsed)
+    }
+
+    /// The same for the end of a job, while it is news.
+    pub(super) fn just_ended(&self, job: &Job) -> Option<Duration> {
+        self.since(&format!("end {}", job.key)).filter(|since| *since < NEWS)
     }
 
     /// Whether something on the screen moves by itself just now.
     pub(super) fn is_moving(&self) -> bool {
-        let is_new = self.fresh.values().any(|at| at.elapsed() < Duration::from_secs(10));
-        is_new
+        self.fresh.values().any(|at| at.elapsed() < Duration::from_secs(3))
             || self.toast.is_some()
-            || matches!(self.sheet, Some(Sheet::Undo { since: Some(_), .. }))
-            || self.world.runs.iter().any(super::world::Run::works)
+            || self.is_busy()
+            || self.world.jobs.iter().any(|job| job.works() && job.waits.is_none())
     }
 
     /// Takes what the reader found.
     pub(super) fn learn(&mut self, world: World) {
         let was = &self.world;
-        for run in &world.runs {
-            let old = was.run(&run.key);
-            for step in run.steps.iter().rev().take(20) {
-                // The steps of a box that began before rv term did are old.
-                let is_new = old.map_or(run.began > was.now, |old| old.step(&step.id).is_none());
-                if is_new && super::world::seconds(step.at, world.now) < 60 {
-                    self.fresh.entry(step.id.clone()).or_insert_with(Instant::now);
-                }
+        for job in &world.jobs {
+            let old = was.job(&job.key);
+            let mut news = Vec::new();
+            if old.is_some_and(Job::works) && !job.works() {
+                news.push(format!("end {}", job.key));
+            }
+            let newest = job.story.last().filter(|last| seconds(last.at, world.now) < 60);
+            if let Some(last) = newest
+                && old.map_or(job.began > was.now, |old| old.moment(&last.key).is_none())
+            {
+                news.push(last.key.clone());
+            }
+            for key in news {
+                self.fresh.entry(key).or_insert_with(Instant::now);
             }
         }
         self.fresh.retain(|_, at| at.elapsed() < Duration::from_secs(60));
-        // An open line must not run away from under the person's eyes.
-        if self.tab == Tab::Log && (self.open.is_some() || self.sheet.is_some()) {
-            self.hold_log();
+        // The line that the person looks at stays picked, wherever it goes.
+        if !self.picked.is_empty()
+            && let Some((key, _)) = &self.me
+        {
+            self.picked.entry(self.view()).or_insert_with(|| key.clone());
         }
         self.world = world;
-        if self.page.as_ref().is_some_and(|page| self.world.run(page).is_none()) {
-            self.page = None;
-            self.step = None;
+        if self.page.as_ref().is_some_and(|page| self.world.job(page).is_none()) {
+            self.leave_page();
         }
-    }
-
-    /// The agents on Now, by their keys: at work, and then done today.
-    pub(super) fn listed(&self) -> Vec<String> {
-        let (working, done) = (self.world.working(), self.world.done());
-        working.iter().chain(&done).map(|run| run.key.clone()).collect()
-    }
-
-    /// Which of them is picked.
-    pub(super) fn at(&self) -> usize {
-        let picked = self.at.as_ref();
-        picked.and_then(|at| self.listed().iter().position(|key| key == at)).unwrap_or(0)
-    }
-
-    pub(super) fn picked_run(&self) -> Option<String> {
-        self.listed().get(self.at()).cloned()
-    }
-
-    /// What `u` would put back here: the agent and the step.
-    pub(super) fn undoable(&self) -> Option<(String, String, bool)> {
-        let of = |run: &super::world::Run, step: &Step| {
-            let back = step.back.as_ref().filter(|back| !back.copy.is_empty())?;
-            Some((run.key.clone(), step.id.clone(), back.undone))
-        };
-        if let Some(page) = &self.page {
-            let run = self.world.run(page)?;
-            let picked = self.step.as_ref().and_then(|id| run.step(id));
-            if let Some(found) = picked.and_then(|step| of(run, step)) {
-                return Some(found);
-            }
-            return if run.works() { None } else { run.landing().and_then(|step| of(run, step)) };
-        }
-        if self.tab == Tab::Log {
-            let rows = log::rows(self);
-            let row = log::picked(self, &rows)?;
-            let run = self.world.runs.get(row.run)?;
-            return row.step().and_then(|at| run.steps.get(at)).and_then(|step| of(run, step));
-        }
-        let run = self.world.run(&self.picked_run()?)?;
-        if run.works() {
-            return None;
-        }
-        let step = run.landing().filter(|step| step.back.is_some());
-        let step = step.or_else(|| run.steps.iter().rev().find(|step| step.back.is_some()))?;
-        of(run, step)
-    }
-
-    /// `u put it back`, where there is something to put back.
-    pub(super) fn undo_key(&self) -> Option<Bound> {
-        let (run, step, undone) = self.undoable()?;
-        let says = if undone { "undo that" } else { "put it back" };
-        Some(("u", says.to_owned(), Act::Ask(run, step)))
-    }
-
-    /// Keeps the picked line of the log where it is, whatever comes.
-    pub(super) fn hold_log(&mut self) {
-        let rows = log::rows(self);
-        if let Some(key) = log::picked(self, &rows).map(|row| row.key.clone()) {
-            self.hold(key);
-        }
-    }
-
-    pub(super) fn hold(&mut self, key: String) {
-        if self.picked.is_none() {
-            self.seen = self.world.now;
-        }
-        self.picked = Some(key);
-    }
-
-    fn let_go(&mut self) {
-        self.picked = None;
-        self.open = None;
-        self.scroll.from = 0;
-    }
-
-    fn go(&mut self, tab: Tab) {
-        self.tab = tab;
-        self.page = None;
-        self.step = None;
-        self.find = None;
-        if tab == Tab::Now {
-            self.at = None;
-        }
-        self.let_go();
     }
 
     pub(super) fn say(&mut self, is_good: bool, says: &str, note: &str) {
@@ -297,6 +249,45 @@ impl Term {
         matches!(self.sheet, Some(Sheet::Undo { since: Some(_), .. }))
     }
 
+    /// `u put back`, for these steps of a job.
+    pub(super) fn undo_key(job: &Job, steps: &[&Step], is_one: bool) -> Option<Bound> {
+        let steps: Vec<&&Step> = steps.iter().filter(|step| step.can_be_turned()).collect();
+        let says = match steps.first()?.is_undone() {
+            true => "undo that",
+            false if is_one => "put it back",
+            false => "put back",
+        };
+        let ids = steps.iter().map(|step| step.id.clone()).collect();
+        Some(("u", says.to_owned(), Act::Ask(job.key.clone(), ids)))
+    }
+
+    /// `c copy safer`, on a stop with a safer command.
+    pub(super) fn copy_key(step: &Step) -> Option<Bound> {
+        let safer = &step.stop.as_ref()?.safer;
+        let copies = Act::Do(Deed::Copy(safer.clone()));
+        (!safer.is_empty()).then(|| ("c", "copy safer".to_owned(), copies))
+    }
+
+    fn go(&mut self, tab: Tab) {
+        self.tab = tab;
+        self.find = None;
+        self.leave_page();
+        self.picked.remove(&View::Log);
+    }
+
+    fn leave_page(&mut self) {
+        self.page = None;
+        self.open.clear();
+        self.picked.remove(&View::Page);
+        self.from.remove(&View::Page);
+    }
+
+    fn open_page(&mut self, job: String, at: Option<String>) {
+        self.leave_page();
+        self.page = Some(job);
+        self.picked.extend(at.map(|at| (View::Page, at)));
+    }
+
     pub(super) fn press(&mut self, key: Key) -> Option<Deed> {
         if key == Key::Leave {
             return Some(Deed::Quit);
@@ -304,22 +295,22 @@ impl Term {
         if self.is_busy() {
             return None;
         }
-        let is_in_log = self.sheet.is_none() && self.page.is_none() && self.tab == Tab::Log;
+        let is_in_log = self.sheet.is_none() && self.view() == View::Log;
         if is_in_log && let Some(find) = self.find.clone() {
             return self.type_in(find, key);
         }
-        if is_in_log && matches!(key, Key::Left | Key::Right | Key::Letter('f')) {
-            let every = Only::EVERY;
-            let at = every.iter().position(|only| *only == self.only).unwrap_or(0);
-            let by = if key == Key::Left { every.len() - 1 } else { 1 };
-            self.only = every.get((at + by) % every.len()).copied().unwrap_or(Only::All);
-            self.let_go();
-            return None;
-        }
         let name = match key {
+            Key::Left | Key::Right => {
+                match (&self.sheet, self.view()) {
+                    (None, View::Page) => self.hop(key == Key::Right),
+                    (None, View::Log) => self.filter(key == Key::Right),
+                    _ => {}
+                }
+                return None;
+            }
             Key::Tab => {
                 if self.sheet.is_none() {
-                    let is_now = self.tab == Tab::Now && self.page.is_none();
+                    let is_now = self.view() == View::Now;
                     self.go(if is_now { Tab::Log } else { Tab::Now });
                 }
                 return None;
@@ -347,7 +338,6 @@ impl Term {
                 "/" => Act::Find,
                 "n" => Act::New,
                 "q" => Act::Do(Deed::Quit),
-                "a" if is_in_log => Act::Unfold,
                 _ => return None,
             };
             self.sheet.is_none().then_some(anywhere)
@@ -361,16 +351,14 @@ impl Term {
             Key::Back => {
                 find.pop();
                 self.find = Some(find);
-                self.let_go();
+                self.begin_again();
             }
             Key::Letter(letter) => {
                 find.push(letter);
                 self.find = Some(find);
-                self.let_go();
+                self.begin_again();
             }
-            Key::Escape if self.open.is_some() => self.open = None,
             Key::Escape => return self.act(Act::Clear),
-            Key::Enter if find.is_empty() => self.find = None,
             Key::Enter => return self.act(Act::Enter),
             Key::Up => self.step_by(false),
             Key::Down => self.step_by(true),
@@ -379,18 +367,21 @@ impl Term {
         None
     }
 
+    /// The log from its first line.
+    fn begin_again(&mut self) {
+        self.picked.remove(&View::Log);
+        self.from.remove(&View::Log);
+    }
+
     fn act(&mut self, act: Act) -> Option<Deed> {
         match act {
             Act::Arrows => {}
-            Act::Open => {
-                self.page = self.picked_run();
-                self.step = None;
-                self.unfolded = false;
-                self.open = None;
-            }
-            Act::Fold(key) => self.open = (self.open.as_ref() != Some(&key)).then_some(key),
             Act::Enter => self.enter(),
-            Act::Ask(run, step) => self.sheet = Some(Sheet::Undo { run, step, since: None }),
+            Act::Ask(job, steps) => self.sheet = Some(Sheet::Undo { job, steps, since: None }),
+            Act::Seen(job) => {
+                self.seen.extend(self.world.job(&job).map(Self::seen_key));
+                self.say(false, "It moved to Done today.", "");
+            }
             Act::New => self.ask_for_an_agent(),
             Act::Go(tab) => self.go(tab),
             Act::Help => self.sheet = Some(Sheet::Keys),
@@ -399,14 +390,12 @@ impl Term {
             Act::Find => {
                 self.go(Tab::Log);
                 self.find = Some(String::new());
+                self.begin_again();
             }
             Act::Clear => {
                 self.find = None;
-                self.let_go();
+                self.begin_again();
             }
-            Act::Newest => self.let_go(),
-            Act::Unfold => self.all = !self.all,
-            Act::Quiet => self.unfolded = !self.unfolded,
             Act::Yes => return self.yes(),
             Act::Do(deed) => return Some(deed),
         }
@@ -416,11 +405,13 @@ impl Term {
     /// The first key of a sheet.
     fn yes(&mut self) -> Option<Deed> {
         match self.sheet.clone()? {
-            Sheet::Undo { run, step, .. } => {
-                let found = self.world.run(&run)?.step(&step)?;
-                let copy = found.back.as_ref()?.copy.clone();
-                self.sheet = Some(Sheet::Undo { run, step, since: Some(Instant::now()) });
-                Some(Deed::PutBack(copy))
+            Sheet::Undo { job, steps, .. } => {
+                let copies = self.world.copies(&job, &steps);
+                if copies.is_empty() {
+                    return None;
+                }
+                self.sheet = Some(Sheet::Undo { job, steps, since: Some(Instant::now()) });
+                Some(Deed::PutBack(copies))
             }
             Sheet::New { at, project, .. } => {
                 self.sheet = None;
@@ -434,13 +425,13 @@ impl Term {
     }
 
     fn ask_for_an_agent(&mut self) {
-        let is_there = |run: &super::world::Run| {
-            let project = run.project.clone().filter(|project| project.is_dir())?;
-            Some((project, run.place.clone()))
+        let is_there = |job: &Job| {
+            let project = job.project.clone().filter(|project| project.is_dir())?;
+            Some((project, job.place.clone()))
         };
-        let of = |key: Option<String>| self.world.run(&key?).and_then(is_there);
-        let place =
-            of(self.page.clone()).or_else(|| self.here.clone()).or_else(|| of(self.picked_run()));
+        let of = |key: Option<&str>| self.world.job(key?).and_then(is_there);
+        let picked = self.me.as_ref().map(|(_, what)| what.job());
+        let place = of(self.page.as_deref()).or_else(|| self.here.clone()).or_else(|| of(picked));
         match place {
             Some((project, place)) => self.sheet = Some(Sheet::New { at: 0, project, place }),
             None => self.say(false, "Start rv term in a project, and n starts an agent there.", ""),
@@ -450,40 +441,70 @@ impl Term {
     fn back(&mut self) {
         if self.sheet.is_some() {
             self.sheet = None;
-        } else if self.open.is_some() {
-            self.open = None;
-        } else if self.page.is_some() {
-            self.page = None;
-            self.step = None;
-        } else if self.tab == Tab::Log {
-            self.go(Tab::Now);
+            return;
+        }
+        match self.view() {
+            View::Page => {
+                // Out of what is open first.
+                let inside = self.me.as_ref().and_then(|(key, what)| {
+                    let outer = what.opened_by().unwrap_or(key).to_owned();
+                    self.open.contains(&outer).then_some(outer)
+                });
+                match inside {
+                    Some(outer) => {
+                        self.open.remove(&outer);
+                        self.picked.insert(View::Page, outer);
+                    }
+                    None => self.leave_page(),
+                }
+            }
+            View::Log => self.go(Tab::Now),
+            View::Now => {}
         }
     }
 
-    /// The picked line of the log: in a wide window its agent's page, and
-    /// otherwise more of it in its place.
+    /// One step closer to the picked line.
     fn enter(&mut self) {
-        let rows = log::rows(self);
-        let Some(row) = log::picked(self, &rows) else { return };
-        let key = row.key.clone();
-        if self.columns >= super::WIDE {
-            let Some(run) = self.world.runs.get(row.run) else { return };
-            let step = row.step().and_then(|at| run.steps.get(at)).map(|step| step.id.clone());
-            let page = run.key.clone();
-            self.page = Some(page);
-            self.step = step;
-            self.unfolded = false;
-            self.open = None;
-        } else {
-            self.open = (self.open.as_ref() != Some(&key)).then(|| key.clone());
+        let Some((key, what)) = self.me.clone() else { return };
+        let view = self.view();
+        self.picked.insert(view, key.clone());
+        if view == View::Page {
+            if !self.opens(&what) {
+                return;
+            }
+            if !self.open.remove(&key) {
+                self.open.insert(key);
+            }
+            return;
         }
-        self.hold(key);
+        let job = what.job().to_owned();
+        // On the page the line stands for the part of the story it is in.
+        let at = what.step().and_then(|id| self.world.job(&job)?.moment_of(id));
+        self.open_page(job, at);
+    }
+
+    /// Another job of the same session.
+    fn hop(&mut self, is_next: bool) {
+        let to = self.page.as_ref().and_then(|page| self.world.job(page)).and_then(|job| {
+            let all = self.world.siblings(job);
+            let at = all.iter().position(|one| one.key == job.key)?;
+            let to = if is_next { at + 1 } else { at.checked_sub(1)? };
+            all.get(to).map(|job| job.key.clone())
+        });
+        if let Some(to) = to {
+            self.open_page(to, None);
+        }
+    }
+
+    fn filter(&mut self, is_next: bool) {
+        let every = Only::EVERY;
+        let at = every.iter().position(|only| *only == self.only).unwrap_or(0);
+        let by = if is_next { 1 } else { every.len() - 1 };
+        self.only = every.get((at + by) % every.len()).copied().unwrap_or(Only::All);
+        self.begin_again();
     }
 
     fn step_by(&mut self, is_down: bool) {
-        let next = |at: usize, many: usize| {
-            if is_down { (at + 1).min(many.saturating_sub(1)) } else { at.saturating_sub(1) }
-        };
         if let Some(sheet) = &mut self.sheet {
             if let Sheet::New { at, .. } = sheet {
                 let by = if is_down { 1 } else { AGENTS.len() - 1 };
@@ -491,23 +512,13 @@ impl Term {
             }
             return;
         }
-        self.open = None;
-        if let Some(page) = &self.page {
-            let Some(run) = self.world.run(page) else { return };
-            self.step = page::next(self, run, is_down);
-            return;
+        let all = &self.keys_of_lines;
+        let Some((me, _)) = &self.me else { return };
+        let at = all.iter().position(|key| key == me).unwrap_or(0);
+        let to = if is_down { (at + 1).min(all.len() - 1) } else { at.saturating_sub(1) };
+        if let Some(key) = all.get(to) {
+            self.picked.insert(self.view(), key.clone());
         }
-        if self.tab == Tab::Log {
-            let rows = log::rows(self);
-            let Some(row) = log::picked(self, &rows) else { return };
-            let at = rows.iter().position(|one| one.key == row.key).unwrap_or(0);
-            if let Some(row) = rows.get(next(at, rows.len())) {
-                self.hold(row.key.clone());
-            }
-            return;
-        }
-        let listed = self.listed();
-        self.at = listed.get(next(self.at(), listed.len())).cloned();
     }
 
     /// The bottom line: as many keys as fit, and always how to see the rest.
@@ -519,7 +530,7 @@ impl Term {
         let mut taken = 1;
         for bound in self.keys.iter().filter(|(key, ..)| *key != "?") {
             let next = one(bound);
-            if taken + next.width() + end > self.columns {
+            if taken + next.width() + end >= self.columns {
                 break;
             }
             taken += next.width() + 3;

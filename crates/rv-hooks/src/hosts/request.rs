@@ -217,7 +217,8 @@ fn edits_in(value: &Value, found: &mut Vec<Edit>) {
 /// The hunks of one file in a patch, as edits, from the lines after its name.
 /// Only the lines of this file are gone through: the agent waits.
 fn hunks(rest: Lines) -> Vec<Edit> {
-    let is_head = |line: &&str| line.trim_start().starts_with("***");
+    // Not at any `***`: Markdown has it, and `*** End of File` ends one hunk.
+    let is_head = |line: &&str| head(line).is_some();
     let is_moved = |line: &&str| head(line).is_some_and(|(what, _)| what == "moveto");
     let mut edits: Vec<Edit> = vec![(0, 0)];
     for line in rest.skip_while(is_moved).take_while(|line| !is_head(line)) {

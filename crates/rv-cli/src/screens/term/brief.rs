@@ -63,6 +63,8 @@ const VALUES: &[&str] = &[
     "-n",
     "-o",
 ];
+/// They run what they are fed.
+const LANGUAGES: &[&str] = &["python", "node", "ruby", "perl", "php", "deno", "bun"];
 /// Their options that look like those above have no value.
 const NO_VALUES: &[&str] = &["cat", "grep", "ls", "rg", "rm", "cp", "mv", "ln", "sort", "tail"];
 
@@ -114,7 +116,10 @@ fn part(run: &Run) -> String {
     let program = run.program();
     let mut said = shown(program);
     // A program in another language says nothing in one line.
-    if run.code.is_some() {
+    let is_fed = LANGUAGES.contains(&program.trim_end_matches(|c: char| !c.is_alphabetic()))
+        && run.fed.is_some()
+        && run.args().iter().all(|word| word.text == "-");
+    if run.code.is_some() || is_fed {
         return format!(
             "a {} script",
             said.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.')
@@ -229,6 +234,15 @@ mod tests {
         ] {
             assert_eq!(of(command, &[]), says, "{command}");
         }
+    }
+
+    #[test]
+    fn a_program_in_another_language_is_only_named() {
+        let is = |command: &str, short: &str| assert_eq!(of(command, &[]), short, "{command}");
+        is("python3 - <<'EOF'\nimport json\nprint(json.load(open('a')))\nEOF", "a python script");
+        is("cd shop && node <<'EOF'\nconsole.log(1)\nEOF", "a node script");
+        is("cd shop && python3 -c 'import json; print(1)'", "a python script");
+        is("cd shop && python3 tools/count.py", "python3 tools/count.py");
     }
 
     #[test]
