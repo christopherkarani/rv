@@ -424,7 +424,12 @@ func readsProgramFromStdin(_ launched: LaunchedCommand) -> Bool {
     for (index, operand) in operands.enumerated() where isOptionWord(operand) == false {
         // A word after an option may be that option's value (bash alone
         // takes `-o x`, `-init-file x`, `--rcfile x`): keep looking.
-        if index > 0, isOptionWord(operands[index - 1]), operands[index - 1].contains("=") == false { continue }
+        // A shell's `-n` (read the script, run nothing) takes none.
+        if index > 0, isOptionWord(operands[index - 1]), operands[index - 1].contains("=") == false,
+           (isShell && operands[index - 1] == "-n") == false
+        {
+            continue
+        }
         // The script operand; one that may expand to anything may be stdin,
         // unless it ends in a literal file name (`$R/rec.py`, `$S/t.sh`).
         return isUnmodelledOperand(operand) && endsInLiteralFileName(operand) == false

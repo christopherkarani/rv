@@ -324,7 +324,7 @@ func carriesHostMCPText(_ launched: [LaunchedCommand], reads: inout HostTextRead
         // never run.
         let literalOnly = isPrinter == false
             && (isNonExecutor(command) || operandsStayWords || awkOnlyReads(command, line: line)
-                || sedOnlyReads(command, line: line))
+                || sedOnlyReads(command, line: line) || jqOnlyReads(command, line: line, launched: launched))
         for word in args + values {
             for variant in reads.ordered([word, word.ansiCDecodedIfMarked, decodedWord(word)])
             where variant.contains(where: \.isWhitespace) {

@@ -585,6 +585,6 @@ private let plainCopyFlags: Set<Character> = ["f", "i", "n", "p", "v"]
 private let opaqueOperandCharacters: Set<Character> = ["$", "`", "*", "?", "[", "{", "\\"]
 
 /// Programs that run commands or scripts rv cannot see.
-private let consumerPrograms: Set<String> = [
+let consumerPrograms: Set<String> = [
     "xargs", "parallel", "sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "csh", "tcsh", "source", ".",
 ]
