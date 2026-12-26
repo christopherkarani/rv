@@ -225,6 +225,10 @@ fn what_was_changed_after_the_command_is_told() {
     assert!(names(&world, &copy).is_empty(), "the command's own work is no news");
     let in_doubt = world.keeper.changed_since(&copy).in_doubt;
     assert!(in_doubt.len() == 1 && in_doubt[0].path.ends_with("a.txt"), "{in_doubt:?}");
+    // The disk's clock can be a little behind the one that rv asks.
+    let tick = std::time::Duration::from_millis(9);
+    let ahead = rv_undo::Copy { at: in_doubt[0].at + tick, ..copy.clone() };
+    assert_eq!(world.keeper.changed_since(&ahead).in_doubt, in_doubt);
     world.write("a.txt", "mine\n");
     world.write("src/main.rs", "mine\n");
     // The same as in the copy, and nothing to do with it.

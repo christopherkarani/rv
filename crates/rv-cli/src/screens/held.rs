@@ -22,7 +22,7 @@ use crate::look::{
 use crate::person;
 use diff::Line;
 
-const COMMAND: &str = "rv held";
+pub(super) const COMMAND: &str = "rv held";
 
 /// The most of a file that this screen reads.
 const LARGEST: u64 = 512 * 1024;

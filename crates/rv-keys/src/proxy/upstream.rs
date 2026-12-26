@@ -100,20 +100,20 @@ impl Upstream {
     }
 
     /// The site's keys as they are now: a person may have changed them since
-    /// the last request.
-    async fn mine(&self) -> Mine {
+    /// the last request. `None` when rv cannot tell.
+    async fn mine(&self) -> Option<Mine> {
         let shared = Arc::clone(&self.shared);
         let all = if shared.lent.can_change() && self.secure {
             // The store may take its time.
-            tokio::task::spawn_blocking(move || shared.lent.now()).await.ok()
+            tokio::task::spawn_blocking(move || shared.lent.now()).await.ok()??
         } else {
-            Some(shared.lent.last())
+            shared.lent.last()
         };
         let mut mine = self.mine.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(all) = all.filter(|all| !Arc::ptr_eq(all, &mine.all)) {
+        if !Arc::ptr_eq(&all, &mine.all) {
             *mine = Mine::of(all, &self.host, self.port, self.secure);
         }
-        mine.clone()
+        Some(mine.clone())
     }
 
     /// Whether this is the same place.
@@ -135,7 +135,10 @@ impl Upstream {
         let socket = asks_for_socket(request.headers()).then(|| hyper::upgrade::on(&mut request));
         let (mut parts, body) = request.into_parts();
         let empty = body.size_hint().exact() == Some(0);
-        let mine = self.mine().await;
+        let Some(mine) = self.mine().await else {
+            let why = "rv could not see which keys you have now, so it sent nothing.".to_owned();
+            return self.refuse(StatusCode::BAD_GATEWAY, why, self.used(&parts));
+        };
         self.tidy(&mut parts, empty, socket.is_some(), !mine.loans.is_empty());
 
         let mut used = self.used(&parts);

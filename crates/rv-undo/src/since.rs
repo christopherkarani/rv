@@ -10,6 +10,9 @@ use crate::{Copy, Keeper, contents, files};
 
 /// How long a command has to do its work after its copy was made.
 const TAKES: SignedDuration = SignedDuration::from_secs(5);
+/// How far the clock of the disk may be behind. Linux gives files the time of
+/// its last tick, so one that was changed right after a copy can look older.
+const BEHIND: SignedDuration = SignedDuration::from_millis(20);
 /// So many files take a second more, such as those of a box that come home.
 const FILES_IN_A_SECOND: usize = 200;
 
@@ -50,6 +53,8 @@ impl Keeper {
             .checked_add(TAKES)
             .and_then(|at| at.checked_add(SignedDuration::from_secs(more)))
             .unwrap_or(began);
+        // A file from just before the copy is in it as it is now, so it is no news.
+        let from = copy.at.checked_sub(BEHIND).unwrap_or(copy.at);
         let mut all: Vec<Changed> = Vec::new();
         for item in items {
             let Some(file) = copy.files.get(item.of) else { continue };
@@ -62,7 +67,7 @@ impl Keeper {
                 file.was_at.join(&item.at)
             };
             // The cheap questions come first: a copy can hold thousands.
-            let Some(at) = touched(&path, copy.at).filter(|at| *at > copy.at) else { continue };
+            let Some(at) = touched(&path, from).filter(|at| *at > from) else { continue };
             if goes(&path, &item.is, &folder.join(FILES)) {
                 all.push(Changed { path, at });
             }

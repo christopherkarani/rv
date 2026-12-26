@@ -41,10 +41,54 @@ pub struct Known {
     way: Way,
     /// What it takes.
     pub needs: Needs,
+    /// What a person does first when nothing answers there. Empty when that
+    /// is nobody's doing here.
+    pub hint: &'static str,
+}
+
+/// A service whose server lets in only the apps that it has approved itself.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Closed {
+    /// What a person types.
+    pub name: &'static str,
+    /// `Slack`.
+    pub title: &'static str,
+}
+
+/// Those that rv cannot reach, so that nobody tries for long. Slack wants an
+/// app that is registered with it, and has no way for a new one to register.
+pub static CLOSED: [Closed; 1] = [Closed { name: "slack", title: "Slack" }];
+
+/// The order in which rv offers its list: what most people look for first.
+const FIRST: [&str; 8] =
+    ["linear", "notion", "github", "sentry", "supabase", "vercel", "stripe", "context7"];
+
+/// The whole list, those that most people look for first.
+#[must_use]
+pub fn in_order() -> Vec<&'static Known> {
+    let place = |known: &Known| FIRST.iter().position(|name| *name == known.name);
+    let mut all: Vec<&Known> = ALL.iter().collect();
+    all.sort_by_key(|known| place(known).unwrap_or(FIRST.len()));
+    all
+}
+
+/// The service by this name that lets no new app in, or `None`.
+#[must_use]
+pub fn closed(name: &str) -> Option<&'static Closed> {
+    CLOSED.iter().find(|closed| closed.name.eq_ignore_ascii_case(name.trim()))
 }
 
 /// The whole list.
-pub static ALL: [Known; 15] = [
+pub static ALL: [Known; 21] = [
+    Known {
+        name: "atlassian",
+        also: &["jira", "confluence"],
+        title: "Atlassian",
+        does: "reads and changes Jira and Confluence",
+        way: Way::At("https://mcp.atlassian.com/v2/mcp"),
+        needs: Needs::SignIn,
+        hint: "",
+    },
     Known {
         name: "chrome-devtools",
         also: &["chrome"],
@@ -52,6 +96,16 @@ pub static ALL: [Known; 15] = [
         does: "looks into a page in Chrome",
         way: Way::Npm("chrome-devtools-mcp"),
         needs: Needs::Nothing,
+        hint: "",
+    },
+    Known {
+        name: "cloudflare",
+        also: &[],
+        title: "Cloudflare",
+        does: "reads and changes your Cloudflare account",
+        way: Way::At("https://mcp.cloudflare.com/mcp"),
+        needs: Needs::SignIn,
+        hint: "",
     },
     Known {
         name: "context7",
@@ -60,6 +114,16 @@ pub static ALL: [Known; 15] = [
         does: "looks up a library's documentation",
         way: Way::At("https://mcp.context7.com/mcp"),
         needs: Needs::Nothing,
+        hint: "",
+    },
+    Known {
+        name: "figma",
+        also: &[],
+        title: "Figma",
+        does: "reads your designs, from the Figma app",
+        way: Way::At("http://127.0.0.1:3845/mcp"),
+        needs: Needs::Nothing,
+        hint: "In the Figma app, open a design, switch to Dev Mode and enable the desktop MCP server.",
     },
     Known {
         name: "github",
@@ -68,6 +132,7 @@ pub static ALL: [Known; 15] = [
         does: "reads and changes your repositories, issues and pull requests",
         way: Way::At("https://api.githubcopilot.com/mcp/"),
         needs: Needs::Key("GITHUB_TOKEN"),
+        hint: "",
     },
     Known {
         name: "huggingface",
@@ -76,6 +141,7 @@ pub static ALL: [Known; 15] = [
         does: "finds models, datasets and papers",
         way: Way::At("https://huggingface.co/mcp"),
         needs: Needs::Nothing,
+        hint: "",
     },
     Known {
         name: "linear",
@@ -84,6 +150,7 @@ pub static ALL: [Known; 15] = [
         does: "reads and changes your issues",
         way: Way::At("https://mcp.linear.app/mcp"),
         needs: Needs::SignIn,
+        hint: "",
     },
     Known {
         name: "memory",
@@ -92,6 +159,7 @@ pub static ALL: [Known; 15] = [
         does: "keeps notes between chats",
         way: Way::Npm("@modelcontextprotocol/server-memory"),
         needs: Needs::Nothing,
+        hint: "",
     },
     Known {
         name: "notion",
@@ -100,6 +168,7 @@ pub static ALL: [Known; 15] = [
         does: "reads and writes your pages",
         way: Way::At("https://mcp.notion.com/mcp"),
         needs: Needs::SignIn,
+        hint: "",
     },
     Known {
         name: "perplexity",
@@ -108,6 +177,7 @@ pub static ALL: [Known; 15] = [
         does: "searches the web and answers",
         way: Way::Npm("@perplexity-ai/mcp-server"),
         needs: Needs::Key("PERPLEXITY_API_KEY"),
+        hint: "",
     },
     Known {
         name: "playwright",
@@ -116,6 +186,16 @@ pub static ALL: [Known; 15] = [
         does: "uses a browser of its own",
         way: Way::Npm("@playwright/mcp@latest"),
         needs: Needs::Nothing,
+        hint: "",
+    },
+    Known {
+        name: "posthog",
+        also: &[],
+        title: "PostHog",
+        does: "reads your product analytics",
+        way: Way::At("https://mcp.posthog.com/mcp"),
+        needs: Needs::SignIn,
+        hint: "",
     },
     Known {
         name: "puppeteer",
@@ -124,6 +204,25 @@ pub static ALL: [Known; 15] = [
         does: "uses a browser of its own",
         way: Way::Npm("@modelcontextprotocol/server-puppeteer"),
         needs: Needs::Nothing,
+        hint: "",
+    },
+    Known {
+        name: "resend",
+        also: &[],
+        title: "Resend",
+        does: "sends email and reads what became of it",
+        way: Way::At("https://mcp.resend.com/mcp"),
+        needs: Needs::SignIn,
+        hint: "",
+    },
+    Known {
+        name: "revenuecat",
+        also: &[],
+        title: "RevenueCat",
+        does: "reads and changes your subscriptions",
+        way: Way::At("https://mcp.revenuecat.ai/mcp"),
+        needs: Needs::Key("REVENUECAT_API_KEY"),
+        hint: "",
     },
     Known {
         name: "sentry",
@@ -132,6 +231,7 @@ pub static ALL: [Known; 15] = [
         does: "reads your errors",
         way: Way::At("https://mcp.sentry.dev/mcp"),
         needs: Needs::SignIn,
+        hint: "",
     },
     Known {
         name: "sequential-thinking",
@@ -140,6 +240,7 @@ pub static ALL: [Known; 15] = [
         does: "helps an agent think in steps",
         way: Way::Npm("@modelcontextprotocol/server-sequential-thinking"),
         needs: Needs::Nothing,
+        hint: "",
     },
     Known {
         name: "stripe",
@@ -148,6 +249,7 @@ pub static ALL: [Known; 15] = [
         does: "reads and changes your payments",
         way: Way::At("https://mcp.stripe.com"),
         needs: Needs::SignIn,
+        hint: "",
     },
     Known {
         name: "supabase",
@@ -156,6 +258,7 @@ pub static ALL: [Known; 15] = [
         does: "reads and changes your databases",
         way: Way::At("https://mcp.supabase.com/mcp"),
         needs: Needs::SignIn,
+        hint: "",
     },
     Known {
         name: "vercel",
@@ -164,6 +267,7 @@ pub static ALL: [Known; 15] = [
         does: "reads your projects and deployments",
         way: Way::At("https://mcp.vercel.com"),
         needs: Needs::SignIn,
+        hint: "",
     },
 ];
 
@@ -231,7 +335,7 @@ mod tests {
     fn only_an_exact_name_counts() {
         assert_eq!(find("Linear").unwrap().site().unwrap(), "mcp.linear.app");
         assert_eq!(find("hf").unwrap().name, "huggingface");
-        for close in ["linea", "linear2", "", "play wright", "resend"] {
+        for close in ["linea", "linear2", "", "play wright", "resent", "slack"] {
             assert_eq!(find(close), None, "{close}");
         }
     }
@@ -245,7 +349,7 @@ mod tests {
             names.extend(known.also);
             assert_eq!(same_as(&known.how()), Some(known));
             if let How::Address { url, .. } = known.how() {
-                assert!(url.starts_with("https://"), "{url}");
+                assert!(url.starts_with("https://") || servers::is_here(&url), "{url}");
             }
         }
         let all = names.len();
@@ -253,6 +357,9 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), all);
         assert!(ALL.is_sorted_by(|a, b| a.name < b.name));
+        assert!(CLOSED.iter().all(|closed| find(closed.name).is_none()));
+        assert!(FIRST.iter().all(|name| find(name).is_some()));
+        assert_eq!((in_order()[0].name, in_order().len()), ("linear", ALL.len()));
     }
 
     #[test]

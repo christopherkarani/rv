@@ -5,42 +5,72 @@ use std::process::{Command, Stdio};
 #[cfg(not(target_os = "macos"))]
 use std::time::{Duration, Instant};
 
-/// Long enough to sign up somewhere.
-#[cfg(not(target_os = "macos"))]
-const MOST: Duration = Duration::from_secs(15 * 60);
-
-/// Waits until something new is copied, and reads it once. What was copied
+/// Sees when something new is copied, and reads it once. What was copied
 /// before may be anything, and rv does not look at it.
 #[cfg(target_os = "macos")]
-pub(super) fn next() -> Option<String> {
-    // Reading the clipboard can show a question on the screen; counting how
-    // often it changed does not.
-    const WAIT: &str = "ObjC.import('AppKit'); \
-        const board = $.NSPasteboard.generalPasteboard; const was = board.changeCount; \
-        for (let n = 0; n < 3600 && board.changeCount == was; n++) delay(0.25); \
-        if (board.changeCount == was) $.exit(1);";
-    let waited = Command::new("/usr/bin/osascript")
-        .args(["-l", "JavaScript", "-e", WAIT])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    waited.ok()?.success().then(|| read("/usr/bin/pbpaste", &[]))?
+pub(super) struct Copies(Option<std::process::Child>);
+
+#[cfg(target_os = "macos")]
+impl Copies {
+    pub(super) fn watch() -> Self {
+        // Reading the clipboard can show a question on the screen; counting
+        // how often it changed does not.
+        const WAIT: &str = "ObjC.import('AppKit'); \
+            const board = $.NSPasteboard.generalPasteboard; const was = board.changeCount; \
+            for (let n = 0; n < 14400 && board.changeCount == was; n++) delay(0.25); \
+            if (board.changeCount == was) $.exit(1);";
+        let mut wait = Command::new("/usr/bin/osascript");
+        wait.args(["-l", "JavaScript", "-e", WAIT]).stdin(Stdio::null());
+        Self(wait.stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok())
+    }
+
+    /// What was copied since the last look.
+    pub(super) fn look(&mut self) -> Option<String> {
+        let ended = self.0.as_mut()?.try_wait().ok()??;
+        // An hour went by, or it cannot run.
+        self.0 = None;
+        if !ended.success() {
+            return None;
+        }
+        *self = Self::watch();
+        now()
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Copies {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Sees when something new is copied, and reads it once.
+#[cfg(not(target_os = "macos"))]
+pub(super) struct Copies {
+    was: Option<String>,
+    looked: Instant,
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) fn next() -> Option<String> {
-    let (program, words) = reader()?;
-    let was = read(program, words);
-    let since = Instant::now();
-    while since.elapsed() < MOST {
-        std::thread::sleep(Duration::from_millis(400));
-        let now = read(program, words);
-        if now.is_some() && now != was {
-            return now;
-        }
+impl Copies {
+    pub(super) fn watch() -> Self {
+        Self { was: now(), looked: Instant::now() }
     }
-    None
+
+    /// What was copied since the last look.
+    pub(super) fn look(&mut self) -> Option<String> {
+        const BETWEEN: Duration = Duration::from_millis(400);
+        if self.looked.elapsed() < BETWEEN {
+            return None;
+        }
+        self.looked = Instant::now();
+        let now = now().filter(|now| Some(now) != self.was.as_ref())?;
+        self.was = Some(now.clone());
+        Some(now)
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

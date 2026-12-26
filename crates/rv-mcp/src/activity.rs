@@ -43,7 +43,7 @@ fn last_file(folder: &Path, server: &str) -> PathBuf {
 pub(crate) fn begin(folder: &Path, server: &str, tool: &str, app: App) -> Going {
     let at = Timestamp::now();
     let (server, tool) = (server.to_owned(), tool.to_owned());
-    let file = folder.join("now").join(format!("{}.json", rv_core::new_id(at)));
+    let file = files::fresh(&folder.join("now"));
     let last = last_file(folder, &server);
     let call = Call { server, tool, app, at, pid: std::process::id() };
     let _ = files::write(&file, &call);
@@ -80,7 +80,7 @@ pub fn now(folder: &Path) -> Vec<Call> {
     calls.collect()
 }
 
-fn is_running(pid: u32) -> bool {
+pub(crate) fn is_running(pid: u32) -> bool {
     let pid = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw);
     pid.is_some_and(|pid| rustix::process::test_kill_process(pid) != Err(rustix::io::Errno::SRCH))
 }

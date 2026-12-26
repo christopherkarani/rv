@@ -95,7 +95,7 @@ tests that sit there.
 | `rv-box` | Project copy, box, bringing work home | rv-known, microsandbox (`msb`), your own `git` | 11,350 |
 | `rv-browser` | The browser of a box: its tools, website sign-ins, the window to watch it | Chromium in the box, hyper, age | 2,120, and 1,540 of Python and page |
 | `rv-log` | One JSON line per decision | serde_json, jiff | 410 |
-| `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 5,800 |
+| `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 6,450 |
 | `rv-cli` | The `rv` command and its screens | clap, anstream | 12,620 |
 | `rv-testkit` | Holds the corpora and recordings for the tests. Not shipped | serde_json | 230 |
 
@@ -803,20 +803,25 @@ computer has it, and no agent sees its key.
    the person accepts the new one. A new tool waits as well.
 4. **Many tools.** Above 40, apps that cannot search tools themselves get two
    instead, `find_tool` and `use_tool`. Claude and Codex always get them all.
-5. **Keys.** A key with a known place gets a stand-in, as in section 7. A server
-   on a website gets its key from rv, on the way out. The person signs in to a
-   server in the browser, and rv keeps that sign-in in the key store. A value
-   whose place nobody can know is given to its own server as it is, and to nothing else.
-   Values are taken out of every answer.
+5. **Keys.** A server's key is one of `rv keys`, in one place. When it is swapped
+   or removed there, an open agent's next call goes by that. A program gets a
+   stand-in, as in section 7. A server on a website gets the key from rv, on the
+   way out, and only when it is one of the key's sites or the person let it have
+   the key. The person signs in to a server in the browser, and rv keeps that
+   sign-in in the key store, and signs out at the service when the server is
+   removed, where the service offers that. A program's value whose place nobody
+   can know is given to that program as it is, and to nothing else. Values are
+   taken out of every answer.
 6. **What was there before.** An app's own servers move over when rv has the very
-   same one, and rv remembers them. `rv uninstall` puts them back as they were.
+   same one, and rv remembers them. `rv uninstall` puts them back as they were,
+   but for a key that was removed since. A project's `.mcp.json` is only read, and
+   nothing in it starts before a person said yes.
 7. **Only a person** adds, removes, repairs or switches servers. The guard
    stops an agent that tries, and rv itself asks for a terminal with no agent
    above it.
 8. **When a server fails**, the agent gets one sentence with the reason and the
    command that helps, and `rv mcp` and `rv doctor` show the same one. When rv
    ends, nothing that a server started is left running.
-
 9. **In a box.** The agent's one entry is there too, and `rv mcp serve` inside is
    only a pipe. It connects to `servers.rv.internal`, a name that `rv claude`
    outside answers itself, over the way that all of the box's traffic takes. So

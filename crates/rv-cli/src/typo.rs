@@ -223,7 +223,7 @@ const fn only_shows(command: &Command) -> bool {
         | Command::Doctor { .. }
         | Command::Test { .. }
         | Command::Keys { action: None | Some(Keys::List { .. } | Keys::One(_)), .. }
-        | Command::Mcp { action: None | Some(Mcp::List) }
+        | Command::Mcp { action: None | Some(Mcp::List { .. }), .. }
         | Command::Analytics { turn: None } => true,
         Command::Undo { list, .. } => *list,
         Command::Protect { packs, .. } => packs.is_empty(),

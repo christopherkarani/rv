@@ -38,8 +38,7 @@ fn wait_until(heard: &Receiver<Option<Vec<u8>>>, wanted: impl Fn(&Said) -> bool)
     }
 }
 
-/// On a Mac this would keep a sign-in with the real Keychain.
-#[cfg(target_os = "linux")]
+#[cfg_attr(target_os = "macos", ignore = "it would keep a sign-in with the real Keychain")]
 #[test]
 fn every_box_has_a_browser() {
     let (world, rv) = at_work();

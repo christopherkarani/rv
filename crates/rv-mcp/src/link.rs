@@ -15,7 +15,7 @@ use rmcp::service::{
     ClientInitializeError, ClientLifecycleMode, PeerRequestOptions, RunningService,
     serve_client_with_lifecycle,
 };
-use rmcp::transport::auth::{AuthClient, AuthError, AuthorizationManager};
+use rmcp::transport::auth::{AuthError, AuthorizationManager};
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::transport::{IntoTransport, StreamableHttpClientTransport, TokioChildProcess};
 use rmcp::{ErrorData, RoleClient, ServiceError};
@@ -31,6 +31,7 @@ use tokio::task::JoinHandle;
 
 use crate::clean::clean;
 use crate::relay::Relay;
+use crate::renew::Renewing;
 use crate::trouble::{Trouble, tidy};
 use crate::vault::Lent;
 use crate::{How, Inside, NotHere, Offer, Server, Vault, servers};
@@ -497,7 +498,7 @@ pub(crate) fn use_rvs_crypto() {
 }
 
 /// A client that takes headers, and the keys in them, to nobody else.
-fn client() -> Result<reqwest::Client, Trouble> {
+pub(crate) fn client() -> Result<reqwest::Client, Trouble> {
     use_rvs_crypto();
     let policy = Policy::custom(|to| {
         let from = to.previous().last();
@@ -521,7 +522,7 @@ async fn signed_in(
     around: &Around,
     client: reqwest::Client,
     host: &str,
-) -> Result<AuthClient<reqwest::Client>, Trouble> {
+) -> Result<Renewing, Trouble> {
     let trouble = |why: &AuthError| match why {
         AuthError::CredentialStoreError(why) => Trouble::NoKey(why.clone()),
         AuthError::DiscoveryRequestFailed { .. } | AuthError::HttpError(_) => {
@@ -531,9 +532,10 @@ async fn signed_in(
     };
     let url = server.how.url().unwrap_or_default();
     let mut manager = AuthorizationManager::new(url).await.map_err(|why| trouble(&why))?;
-    manager.set_credential_store(around.vault.sign_in(&server.name, &server.how));
+    let kept = around.vault.sign_in(&server.name, &server.how);
+    manager.set_credential_store(kept.clone());
     match manager.initialize_from_store().await {
-        Ok(true) => Ok(AuthClient::new(client, manager)),
+        Ok(true) => Ok(Renewing::new(client, manager, kept)),
         Ok(false) => Err(Trouble::SignIn),
         Err(why) => Err(trouble(&why)),
     }

@@ -336,7 +336,7 @@ const WHAT: usize = 34;
 /// `  ↶ 4m ago     Claude       rm -rf src/legacy                12 files`
 fn row(copy: &Copy, has_id: bool) -> String {
     let when = pad(&ago(copy.at, Timestamp::now()), 10);
-    let ahead = format!("{when} {}", pad(agent(copy.host), 8));
+    let ahead = format!("{when} {}", pad(who(copy), 8));
     let id = if has_id { format!("{}  ", short_id(&copy.id)) } else { String::new() };
     let title = title(copy);
     let left = format!("  {} {} {title}", mark(copy), grey(&format!("{id}{ahead}")));
@@ -443,6 +443,7 @@ pub(super) fn changed_after(
     let what = match copy.undoes {
         Some(_) => "the undo".to_owned(),
         None if is_of_box(copy) => "the box ended".to_owned(),
+        None if is_yours(copy) => "your command".to_owned(),
         None => format!("{}'s command", agent(copy.host)),
     };
     Some((format!("{} {were} changed after", look::and(&names)), what))
@@ -532,6 +533,15 @@ pub(super) const fn mark(copy: &Copy) -> Mark {
         None if copy.missing.is_empty() => Mark::Kept,
         None => Mark::Partly,
     }
+}
+
+/// A held file is let in by a person, also when an agent's box brought it.
+fn is_yours(copy: &Copy) -> bool {
+    copy.command == super::held::COMMAND
+}
+
+fn who(copy: &Copy) -> &'static str {
+    if is_yours(copy) { "You" } else { agent(copy.host) }
 }
 
 /// The command, on one line.
@@ -675,7 +685,7 @@ fn put_back(keeper: &Keeper, copy: &Copy, paths: &Paths) -> Result<ExitCode> {
         (None, false) => look::result(Mark::Stopped, "Nothing was put back", ""),
     }
     let place = copy.project.as_deref().map(|p| format!(", in {}", look::place(p, paths.home())));
-    let who = format!("{} ran it{}", agent(copy.host), place.unwrap_or_default());
+    let who = format!("{} ran it{}", who(copy), place.unwrap_or_default());
     look::say(&beside(&format!("  {}", grey(&format!("Undid: {} · {who}", title(copy)))), ""));
     if done.removed > 0 && done.files + done.folders + done.references > 0 {
         look::detail(&format!("{}.", gone_again(done.removed)));

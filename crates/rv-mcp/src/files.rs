@@ -2,7 +2,8 @@
 
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rustix::fs::{FlockOperation, flock};
 use rv_core::{Error, Result};
@@ -48,6 +49,14 @@ pub(crate) fn delete(path: &Path) -> Result<()> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::file("Deleting", path)(e)),
         _ => Ok(()),
     }
+}
+
+/// A new file's place in a folder. One process can want several in the same
+/// moment, and an id holds only the moment and the process.
+pub(crate) fn fresh(folder: &Path) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let id = rv_core::new_id(jiff::Timestamp::now());
+    folder.join(format!("{id}-{}.json", NEXT.fetch_add(1, Ordering::Relaxed)))
 }
 
 pub(crate) fn make(folder: &Path) -> Result<()> {

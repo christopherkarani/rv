@@ -38,7 +38,7 @@ SCREENS = [
     ("few", "undone", "ENTER", "rv2 undo"), ("few", "log-after", "", "rv2 log"),
     ("few", "uninstall-ask", "", "rv2 uninstall"), ("few", "uninstalled", "y", "rv2 uninstall"),
 ]
-CLAUDE = "?Choose.the.text.style|trust.the.files|Let's.get.started"
+CLAUDE = "?Choose.the.text.style|trust.the.files|Let's.get.started|Not.logged.in"
 QUIT = "CTRL-C ~0.5 CTRL-C $"
 BOXES = [
     ("box", "box-first", f"?Image ~8 =box-download {CLAUDE} ~2 =box-claude {QUIT}", "rv2 claude"),
@@ -61,6 +61,12 @@ FILMED = ["setup-many", "box-second"]
 MOST_FILMED = 60
 # These may take long: the first one gets the engine, the image and Claude.
 LONG = [name for _, name, keys, *_ in BOXES if "?" in keys]
+WAITS = {"box-first": 1800}
+
+
+def longest(name):
+    """How many seconds a screen may take."""
+    return WAITS.get(name, 180 if name in LONG else 40)
 
 
 def around(home):
@@ -139,7 +145,7 @@ def show(home, keys, command, mark, columns):
         os.execve("/bin/bash", ["bash", "-c", command], around(home))
     fcntl.ioctl(terminal, termios.TIOCSWINSZ, size)
     waiting, quiet, start, has_begun = keys.split(), time.time(), time.time(), False
-    seen, rest, most = b"", 0, 1800 if mark.rsplit("/", 1)[-1] in LONG else 40
+    seen, rest, most = b"", 0, longest(mark.rsplit("/", 1)[-1])
     while time.time() - start < most:
         ready = select.select([terminal, 0], [], [], 0.1)[0]
         if 0 in ready:
@@ -214,7 +220,7 @@ def picture(home, name, keys, command, folder, work, columns=COLUMNS):
                    f"\"{command}\" '{mark}' {columns}\n")
     os.chmod(mark + ".command", 0o755)
     subprocess.run(["open", "-g", "-a", "Terminal", mark + ".command"], check=True)
-    number, shots, most = "", 0, 1900 if name in LONG else 60
+    number, shots, most = "", 0, longest(name) + 20
     until = time.time() + most
     while not os.path.exists(mark + ".ready") and time.time() < until:
         number = number or window(title)
@@ -228,11 +234,14 @@ def picture(home, name, keys, command, folder, work, columns=COLUMNS):
             shoot(number, f"{folder}/{name}-{shots:02}.png")
         time.sleep(0.1)
     number = number or window(title)
-    if os.path.exists(f"{folder}/{name}.png"):
-        os.remove(f"{folder}/{name}.png")
-    took = shoot(number, f"{folder}/{name}.png")
-    is_there = os.path.exists(f"{folder}/{name}.png")
+    # The picture of an earlier run stays until there is a new one.
+    took = shoot(number, f"{mark}.png")
+    is_there = os.path.exists(f"{mark}.png")
+    if is_there:
+        shutil.move(f"{mark}.png", f"{folder}/{name}.png")
     print(name, "ok" if is_there else f"no picture: {took.stderr}", flush=True)
+    if not is_there:
+        sys.exit("The display is off or locked. Open the Mac and start again.")
     open(mark + ".taken", "w").close()
     time.sleep(0.5)
     if number:
@@ -255,6 +264,8 @@ def main():
     boxes = sys.argv[1] == "--boxes"
     rv, folder = (os.path.abspath(one) for one in sys.argv[-2:])
     os.makedirs(folder, exist_ok=True)
+    if shutil.which("caffeinate"):
+        subprocess.Popen(["caffeinate", "-d", "-w", str(os.getpid())])
     # Short, because sockets have to fit below it.
     work = os.path.realpath(tempfile.mkdtemp(prefix="rv-", dir="/tmp"))
     try:

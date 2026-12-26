@@ -25,6 +25,14 @@ rv2 protect cloud.aws
 rv2 setup
 rv2 uninstall --help
 rv2 keys add --help
+rv2 keys swap --help
+rv2 keys copy --help
+rv2 keys stripe
+rv2 keys list --json
+echo "rv2 keys swap stripe"
+git commit -m "rv keys copy empties the clipboard"
+npm run keys copy
+cp keys copy
 rv2 run -- npm test
 rv2 claude
 rv2 run -- npm uninstall left-pad
