@@ -216,9 +216,11 @@ fn sign_in(through: Host, model: &str, opencode: &Agent, paths: &Paths) {
             return;
         }
         let name = look::agent(through);
-        let why = format!("Your model {model} runs through {name}. Sign in to {name} once:");
-        look::say(&look::bar_line(Tone::Amber, &why));
-        look::say(&look::bar_line(Tone::Amber, "every OpenCode box shares it. Ctrl-C skips it."));
+        let why = format!(
+            "Your model {model} runs through it. Every OpenCode box shares the sign-in. \
+             Ctrl-C skips it."
+        );
+        look::bar(Tone::Amber, &format!("Sign in to {name} once"), "", &why);
         look::blank();
         let _ = claude().arg("login").status();
         look::blank();
