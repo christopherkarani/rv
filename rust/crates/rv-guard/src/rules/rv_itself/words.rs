@@ -2,8 +2,9 @@
 
 use rv_shell::Word;
 
-/// The command names of this rv and of the Swift rv beside it.
-const NAMES: [&str; 3] = ["rv", rv_core::paths::COMMAND_NAME, "rv-cli"];
+/// The command names of this rv and of the Swift rv beside it. The last one is
+/// the build before this one, which `release/put-in.sh` keeps.
+const NAMES: [&str; 4] = ["rv", rv_core::paths::COMMAND_NAME, "rv-cli", "rv.before"];
 
 /// Whether a word in the program's place runs rv: `rv`, `~/.rv2/bin/rv`,
 /// `r[v]`, `$RV`, `$(which rv)`.

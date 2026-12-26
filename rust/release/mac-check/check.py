@@ -33,6 +33,7 @@ import tempfile
 import termios
 import threading
 import time
+import urllib.error
 import urllib.request
 from fcntl import ioctl
 
@@ -422,11 +423,14 @@ class Watcher:
         return self.hears(lambda said: said.get("state", {}).get("driver") == who)
 
 
-def opens(port):
-    """What this computer's own browser gets from there."""
+def opens(port, who="Mozilla/5.0"):
+    """What this computer's own browser gets from there, or another program."""
+    asks = urllib.request.Request(f"http://127.0.0.1:{port}/", headers={"User-Agent": who})
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as page:
+        with urllib.request.urlopen(asks, timeout=5) as page:
             return page.read().decode()
+    except urllib.error.HTTPError as answer:
+        return f"{answer.code} {answer.read().decode()}"
     except OSError:
         return ""
 
@@ -449,6 +453,9 @@ def a_browser(world):
         return
     shown = until(lambda: "Pricing from the box" in opens(8917), 10)
     told(shown is not None, "  its page opens at the same address outside", shown)
+    said = opens(8917, "curl/8.7.1")
+    told(said.startswith("403 ") and "only a web browser" in said,
+         "  and to a browser alone", None, said[:200])
     try:
         watcher = Watcher(world)
         state = watcher.hears(lambda said: "state" in said)

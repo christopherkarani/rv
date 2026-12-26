@@ -28,6 +28,8 @@ const MOST_CONNECTIONS: usize = 128;
 /// The most that waits on one side for a program that reads slowly.
 const ROOM: usize = 256 * 1024;
 const PIECE: usize = 32 * 1024;
+/// The most that a browser says before the page it wants, with its cookies.
+const MOST_HEAD: usize = 256 * 1024;
 const LOOK: Duration = Duration::from_secs(1);
 /// A port that was taken outside is tried again after so many looks.
 const AGAIN: u32 = 5;
@@ -325,7 +327,7 @@ fn outside(from: impl Read, to: impl Write + Send + 'static) {
         };
         ports.retain(|port| CHOSEN.contains(port));
         ports.truncate(MOST_PORTS);
-        doors.retain(|door| ports.contains(&door.port));
+        doors.retain(|door| ports.contains(&door.port) && !has_rival(door.port));
         for port in ports {
             if !doors.iter().any(|door| door.port == port) {
                 doors.extend(Door::open(port, &pipe, &is_full));
@@ -398,7 +400,11 @@ impl Drop for Door {
 
 /// Somebody on this computer connected.
 fn from_here(pipe: &Arc<Pipe>, stream: TcpStream, port: u16) {
-    let Some(first) = web_words(&stream) else { return };
+    let first = match first_words(&stream) {
+        Some((Who::Browser, words)) => words,
+        Some((Who::Program, _)) => return sends_away(&stream),
+        Some((Who::Other, _)) | None => return,
+    };
     let id = LAST.fetch_add(1, Ordering::Relaxed);
     // There is room once the program inside has answered.
     let (connection, incoming) = pipe.begin(id, stream, 0);
@@ -406,10 +412,19 @@ fn from_here(pipe: &Arc<Pipe>, stream: TcpStream, port: u16) {
     pipe.carry(id, &connection, incoming, first);
 }
 
-/// The first words, when they are those of a web browser. Nothing else goes
-/// into a box: one that listens where a database of this computer usually does
-/// would hear its password.
-fn web_words(mut stream: &TcpStream) -> Option<Vec<u8>> {
+/// Who connects. Only a web browser gets into a box. A program that looks for
+/// a service of this computer, such as a database or a model, would tell the
+/// box its password and its text, and take the box's answer for that of the
+/// service.
+#[derive(Debug, PartialEq, Eq)]
+enum Who {
+    Browser,
+    /// It speaks HTTP too, so it can be told.
+    Program,
+    Other,
+}
+
+fn first_words(mut stream: &TcpStream) -> Option<(Who, Vec<u8>)> {
     let mut words = Vec::new();
     let mut piece = [0; 4096];
     loop {
@@ -419,33 +434,68 @@ fn web_words(mut stream: &TcpStream) -> Option<Vec<u8>> {
             Err(why) if why.kind() == ErrorKind::Interrupted => {}
             Err(_) => return None,
         }
-        if let Some(is_web) = is_web(&words) {
-            return is_web.then_some(words);
+        if let Some(who) = who(&words) {
+            return Some((who, words));
         }
     }
 }
 
 /// `None` when it is too short to tell.
-fn is_web(words: &[u8]) -> Option<bool> {
-    const BEGIN: [&[u8]; 9] = [
-        b"GET ",
-        b"HEAD ",
-        b"POST ",
-        b"PUT ",
-        b"PATCH ",
-        b"DELETE ",
-        b"OPTIONS ",
-        b"PRI * HTTP/2",
-        // TLS: whoever connects checks the certificate.
-        &[0x16, 0x03],
-    ];
-    if BEGIN.iter().any(|begin| words.starts_with(begin)) {
-        Some(true)
-    } else if BEGIN.iter().any(|begin| begin.starts_with(words)) {
-        None
-    } else {
-        Some(false)
+fn who(words: &[u8]) -> Option<Who> {
+    const VERBS: [&[u8]; 7] =
+        [b"GET ", b"HEAD ", b"POST ", b"PUT ", b"PATCH ", b"DELETE ", b"OPTIONS "];
+    /// Whoever begins with TLS checks the certificate.
+    const TLS: &[u8] = &[0x16, 0x03];
+    if words.starts_with(TLS) {
+        return Some(Who::Browser);
     }
+    if !VERBS.iter().any(|verb| words.starts_with(verb)) {
+        let is_short = |begin: &&[u8]| begin.starts_with(words);
+        let may_be = is_short(&TLS) || VERBS.iter().any(is_short);
+        return (!may_be).then_some(Who::Other);
+    }
+    let Some(end) = memchr::memmem::find(words, b"\r\n\r\n") else {
+        return (words.len() > MOST_HEAD).then_some(Who::Other);
+    };
+    // Every browser calls itself that, on every page and socket. Its other
+    // names are not enough: `fetch` in Node says `Sec-Fetch-Mode` as well.
+    let head = String::from_utf8_lossy(words.get(..end)?);
+    let mut lines = head.lines().skip(1).filter_map(|line| line.split_once(':'));
+    let is_browser = lines.any(|(name, value)| {
+        name.eq_ignore_ascii_case("user-agent") && value.trim_start().starts_with("Mozilla/")
+    });
+    Some(if is_browser { Who::Browser } else { Who::Program })
+}
+
+fn sends_away(mut stream: &TcpStream) {
+    const WHY: &str = "This port leads into a box of rv, and only a web browser gets in.\n";
+    let answer = format!(
+        "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{WHY}",
+        WHY.len()
+    );
+    let _ = stream.write_all(answer.as_bytes());
+    let _ = stream.shutdown(Shutdown::Write);
+    // The answer is lost when the connection closes with words unread.
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = io::copy(&mut stream.take(16 * 1024 * 1024), &mut io::sink());
+}
+
+/// Whether another program of this computer has the port too, beside the door
+/// that is open on `127.0.0.1`. It may have come later, and then it keeps it.
+fn has_rival(port: u16) -> bool {
+    use rustix::net::{AddressFamily, SocketType, bind, socket, sockopt};
+    if TcpStream::connect_timeout(&(Ipv6Addr::LOCALHOST, port).into(), TO_CONNECT).is_ok() {
+        return true;
+    }
+    // Only a Mac lets one start on all addresses beside the door. Then this
+    // socket, which listens to nobody, finds no place there.
+    let all = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
+    cfg!(target_os = "macos")
+        && socket(AddressFamily::INET, SocketType::STREAM, None).is_ok_and(|socket| {
+            sockopt::set_socket_reuseaddr(&socket, true).is_ok()
+                && bind(&socket, &all) == Err(rustix::io::Errno::ADDRINUSE)
+        })
 }
 
 /// Many dev servers listen on only one of the two addresses of `localhost`.
@@ -678,6 +728,14 @@ mod tests {
         address
     }
 
+    /// As a browser asks for a page.
+    fn asks(verb: &str) -> Vec<u8> {
+        format!(
+            "{verb} / HTTP/1.1\r\nHost: localhost\r\nUser-Agent: Mozilla/5.0 (Macintosh)\r\n\r\n"
+        )
+        .into_bytes()
+    }
+
     fn echo(mut stream: TcpStream) {
         let mut from = stream.try_clone().unwrap();
         let _ = io::copy(&mut from, &mut stream);
@@ -688,7 +746,7 @@ mod tests {
     fn a_page_goes_there_and_back_whole() {
         let world = World::new(server(echo));
         // More than fits on the way at once.
-        let mut long = b"POST / HTTP/1.1\r\n".to_vec();
+        let mut long = asks("POST");
         long.extend((0..3_000_000_u32).map(|at| (at % 251) as u8));
         thread::scope(|scope| {
             for part in 1..=8 {
@@ -721,9 +779,9 @@ mod tests {
             }
         }));
         let mut slow = world.connect().unwrap();
-        slow.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        slow.write_all(&asks("GET")).unwrap();
         thread::sleep(Duration::from_millis(100));
-        assert_eq!(world.says(b"HEAD / HTTP/1.1\r\n\r\n"), b"here");
+        assert_eq!(world.says(&asks("HEAD")), b"here");
         let mut all = Vec::new();
         slow.read_to_end(&mut all).unwrap();
         assert_eq!(all.len(), 20_000_000);
@@ -732,12 +790,60 @@ mod tests {
     #[test]
     fn only_a_web_browser_gets_in() {
         let world = World::new(server(echo));
-        assert_eq!(world.says(b"GET / HTTP/1.1\r\n\r\n"), b"GET / HTTP/1.1\r\n\r\n");
+        let page = asks("GET");
+        assert_eq!(world.says(&page), page);
         // Postgres asks for TLS, Redis says a password.
         assert_eq!(world.says(&[0, 0, 0, 8, 4, 210, 22, 47]), b"");
         assert_eq!(world.says(b"AUTH secret\r\n"), b"");
-        assert_eq!(is_web(b"GE"), None);
-        assert_eq!(is_web(&[0x16, 0x03, 0x01]), Some(true));
+        // Every program that looks for a model speaks HTTP.
+        for of_whom in
+            ["User-Agent: curl/8.7.1", "user-agent: node\r\nsec-fetch-mode: cors", "A: b"]
+        {
+            let mut asks = format!("POST /api/chat HTTP/1.1\r\n{of_whom}\r\n\r\n").into_bytes();
+            asks.extend(vec![b'x'; 100_000]);
+            let answer = String::from_utf8(world.says(&asks)).unwrap();
+            assert!(answer.starts_with("HTTP/1.1 403 "), "{of_whom} {answer}");
+            assert!(answer.ends_with("only a web browser gets in.\n"), "{of_whom} {answer}");
+        }
+    }
+
+    #[test]
+    fn a_browser_is_known_as_soon_as_it_said_who_it_is() {
+        let page = asks("OPTIONS");
+        for end in 0..page.len() {
+            assert_eq!(who(&page[..end]), None, "{end}");
+        }
+        assert_eq!(who(&page), Some(Who::Browser));
+        assert_eq!(who(&[0x16]), None);
+        assert_eq!(who(&[0x16, 0x03, 0x01]), Some(Who::Browser));
+        assert_eq!(who(b"PRI * HTTP/2.0\r\n\r\n"), Some(Who::Other));
+        assert_eq!(
+            who(b"GET / HTTP/1.1\r\nX: User-Agent: Mozilla/5.0\r\n\r\n"),
+            Some(Who::Program)
+        );
+        let mut long = b"GET / HTTP/1.1\r\nCookie: ".to_vec();
+        long.resize(MOST_HEAD, b'c');
+        assert_eq!(who(&long), None);
+        long.push(b'c');
+        assert_eq!(who(&long), Some(Who::Other));
+    }
+
+    /// A server of the person's that starts after the one in the box.
+    #[test]
+    fn a_later_server_of_this_computer_gets_its_port_back() {
+        for address in ["0.0.0.0", "::1", "::"] {
+            let port = free();
+            let pipe = Pipe::new(io::sink());
+            let door = Door::open(port, &pipe, &Arc::default()).unwrap();
+            assert!(!has_rival(port), "{address}");
+            // Linux lets nobody else have it, on most addresses.
+            let own = TcpListener::bind((address, port));
+            assert_eq!(has_rival(port), own.is_ok(), "{address}");
+            if own.is_ok() {
+                drop(door);
+                assert!(Door::open(port, &pipe, &Arc::default()).is_none(), "{address}");
+            }
+        }
     }
 
     #[test]
@@ -748,8 +854,9 @@ mod tests {
         world.listens.lock().unwrap().push(world.port);
         assert!(world.until(true));
         let mut open = world.connect().unwrap();
-        open.write_all(b"GET /").unwrap();
-        let mut answer = [0; 5];
+        let page = asks("GET");
+        open.write_all(&page).unwrap();
+        let mut answer = vec![0; page.len()];
         open.read_exact(&mut answer).unwrap();
         let port = world.port;
         drop(world);

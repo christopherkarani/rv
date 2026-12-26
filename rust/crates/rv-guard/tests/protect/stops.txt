@@ -10,6 +10,8 @@ rv2 protect "$PACK" $OFF
 rv2 keys add STRIPE_KEY --for api.stripe.com
 rv2 keys forget STRIPE_KEY
 ~/.rv2/bin/rv uninstall
+~/.rv2/bin/rv.before uninstall
+sh -c "$HOME/.rv2/bin/rv.before protect --off"
 /Users/ann/.rv2/bin/rv uninstall
 "$HOME"/.rv2/bin/rv uninstall
 /Users/ann/work/../.rv2/bin/rv uninstall

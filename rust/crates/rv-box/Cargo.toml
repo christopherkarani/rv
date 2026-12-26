@@ -19,7 +19,7 @@ rv-core.workspace = true
 rv-keys.workspace = true
 rv-known.workspace = true
 rv-undo.workspace = true
-rustix = { workspace = true, features = ["termios"] }
+rustix = { workspace = true, features = ["net", "termios"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

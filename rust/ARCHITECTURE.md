@@ -429,9 +429,12 @@ a variable works in a box, where rv controls the certificates, and not under
    (`ports.rs`). The rv outside listens there too, for this computer alone, and
    carries what a web browser says through a pipe of `msb exec`. It takes ports
    from 1024 to 32767, not the higher ones that programs get by chance, and not
-   the agent's own. A port that something on this computer has stays with it. What
-   does not talk like a web browser gets no answer: a box that listens where a
-   database usually does must not hear its password.
+   the agent's own. A port that something on this computer has stays with it,
+   also when that one starts later. Only a web browser gets in, known by the
+   name that each of them gives itself (`Mozilla/`). Every other program is told
+   so: a box that listens where a database or a model of this computer usually
+   does must not hear its passwords and texts, nor answer in its place. So `curl`
+   and a phone simulator's app don't reach a server in a box either.
 9. **The agent ends, the box ends, and then the work comes home**, all of it and
    without a question. Undo first keeps what will be replaced, and `rv undo`
    puts the whole landing back. Two kinds wait:

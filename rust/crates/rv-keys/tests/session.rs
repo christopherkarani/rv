@@ -119,7 +119,11 @@ fn a_program_left_behind_does_not_hold_rv_up() {
     let start = Instant::now();
     assert!(shell(run.session, "sleep 20 > /dev/null 2>&1 &").success());
     assert!(start.elapsed() < Duration::from_secs(10));
-    assert!(TcpStream::connect(address).is_err());
+    // A program that another test starts at this moment has it until it begins.
+    while TcpStream::connect(address).is_ok() {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Programs that take an address from a variable get the second door.
