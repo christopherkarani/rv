@@ -39,10 +39,12 @@ pub(super) fn add(desk: &Desk<'_>, name: Option<&str>, site: Option<&str>) -> Re
         look::header("keys add", &desk.place());
         let Some(paste) = paste::ask(desk, "Paste the key")? else { return desk.unchanged() };
         look::blank();
-        return match keep_found(desk, paste)? {
-            Some(kept) => finish(desk, &kept, true),
-            None => Ok(()),
-        };
+        if let Some((kept, value)) = keep_found(desk, paste, false)? {
+            look::blank();
+            look::fact("Name", &kept.key.name);
+            finish(desk, &kept, &value, true);
+        }
+        return Ok(());
     };
     if redact::command(name) != name {
         return Err(Error::Usage {
@@ -122,8 +124,8 @@ fn named(desk: &Desk<'_>, name: &str, kind: KeyKind, site: Option<Vec<Site>>) ->
             Some(service) => match not_that_one(desk, service, &called, all.mine.is_some()) {
                 Instead::KeepIt => {
                     let paste = Paste { variable: None, ..paste };
-                    if keep_found(desk, paste)?.is_some() {
-                        look::blank();
+                    if let Some((kept, value)) = keep_found(desk, paste, true)? {
+                        still_in_a_file(desk, &kept.key, &value);
                         let word = word_for(&key, &[]);
                         desk.next(&format!("Now the {called} one"), &format!("rv keys add {word}"));
                     }
@@ -135,8 +137,13 @@ fn named(desk: &Desk<'_>, name: &str, kind: KeyKind, site: Option<Vec<Site>>) ->
         }
     };
     look::blank();
-    let Some(kept) = keep(desk, &key, &value, &spot)? else { return Ok(()) };
-    finish(desk, &kept, asks_site || !is_open)
+    let Some(kept) = keep(desk, &key, &value, &spot, "")? else { return Ok(()) };
+    let with_facts = asks_site || !is_open;
+    if with_facts {
+        look::blank();
+    }
+    finish(desk, &kept, &value, with_facts);
+    Ok(())
 }
 
 /// The keys by one name, and which of them works here.
@@ -274,15 +281,17 @@ fn article(name: &str) -> &'static str {
 
 /// For a key that was pasted in the place of another service's.
 pub(super) fn keep_instead(desk: &Desk<'_>, paste: Paste) -> Result<()> {
-    match keep_found(desk, Paste { variable: None, ..paste })? {
-        Some(kept) => finish(desk, &kept, true),
-        None => Ok(()),
+    if let Some((kept, value)) = keep_found(desk, Paste { variable: None, ..paste }, true)? {
+        still_in_a_file(desk, &kept.key, &value);
+        start_with_it(desk);
     }
+    Ok(())
 }
 
 /// Keeps a key by what it says about itself, and asks for what it does not.
-/// `None` when it was not kept, and that was said.
-fn keep_found(desk: &Desk<'_>, paste: Paste) -> Result<Option<Kept>> {
+/// `None` when it was not kept, and that was said. `says_name` is whether the
+/// line about it has its variable.
+fn keep_found(desk: &Desk<'_>, paste: Paste, says_name: bool) -> Result<Option<(Kept, Value)>> {
     let nothing = || desk.unchanged().map(|()| None);
     let named = paste.variable.as_deref().filter(|name| known::check_name(name).is_ok());
     let (key, value) = match paste::whose(paste.value.expose()) {
@@ -347,7 +356,9 @@ fn keep_found(desk: &Desk<'_>, paste: Paste) -> Result<Option<Kept>> {
         return Ok(None);
     }
     drop(store);
-    keep(desk, &key, &value, &spot)
+    let name = if says_name { &*key.name } else { "" };
+    let kept = keep(desk, &key, &value, &spot, name)?;
+    Ok(kept.map(|kept| (kept, value)))
 }
 
 pub(super) fn already(kept: &Kept) {
@@ -440,8 +451,14 @@ pub(super) fn put(
 }
 
 /// Puts a value into the store, lets this project use it, and says so. `None`
-/// when rv had it already.
-fn keep(desk: &Desk<'_>, key: &Key, value: &Value, spot: &Spot) -> Result<Option<Kept>> {
+/// when rv had it already. `name` stands beside it.
+fn keep(
+    desk: &Desk<'_>,
+    key: &Key,
+    value: &Value,
+    spot: &Spot,
+    name: &str,
+) -> Result<Option<Kept>> {
     let store = desk.store()?;
     let there = in_store(&*store);
     if let Spot::InPlaceOf(old) = spot {
@@ -459,10 +476,14 @@ fn keep(desk: &Desk<'_>, key: &Key, value: &Value, spot: &Spot) -> Result<Option
     let wiped = if desk.person.wipes(value.expose()) { "clipboard emptied" } else { "" };
     if matches!(spot, Spot::Own(_)) {
         let ready = format!("{called} is ready in {}", desk.place());
-        look::success(&ready, &notes(&[sort(&looks), &ends(&looks), wiped]));
-        look::detail("The other projects keep theirs.");
+        look::success(&ready, &notes(&[name, sort(&looks), &ends(&looks), wiped]));
+        let others = Named::read(desk, &key.name)?.others;
+        look::detail(&match &*others {
+            [one] => format!("{} keeps its own.", super::folders(one, desk.paths)),
+            _ => "The other projects keep theirs.".to_owned(),
+        });
     } else {
-        look::success(&format!("{called} is ready"), &notes(&[sort(&looks), &there, wiped]));
+        look::success(&format!("{called} is ready"), &notes(&[name, sort(&looks), &there, wiped]));
     }
     if let Some(service) = known::of(&key).filter(|_| key.kind == KeyKind::Sent)
         && !paste::is_usual(service, value.expose())
@@ -475,7 +496,6 @@ fn keep(desk: &Desk<'_>, key: &Key, value: &Value, spot: &Spot) -> Result<Option
             service.name
         ));
     }
-    still_in_a_file(desk, &key, value);
     Ok(desk.keys()?.into_iter().find(|kept| kept.key == key))
 }
 
@@ -510,16 +530,14 @@ fn own_word(project: &Path, all: &[Kept], name: &str) -> String {
     std::iter::once(word.clone()).chain(more).find(|word| is_free(word)).unwrap_or(word)
 }
 
-/// What a new key is and does, and what to type now.
-fn finish(desk: &Desk<'_>, kept: &Kept, with_facts: bool) -> Result<()> {
+/// What a new key does, and what to type now.
+fn finish(desk: &Desk<'_>, kept: &Kept, value: &Value, with_facts: bool) {
     if with_facts {
-        look::blank();
-        look::fact("Name", &kept.key.name);
         look::fact("Goes to", &goes_to(&kept.key.sites));
         look::fact("Works in", &place(&desk.project, desk.paths));
     }
+    still_in_a_file(desk, &kept.key, value);
     start_with_it(desk);
-    Ok(())
 }
 
 fn start_with_it(desk: &Desk<'_>) {

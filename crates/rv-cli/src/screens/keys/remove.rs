@@ -12,6 +12,7 @@ pub(super) fn remove(desk: &Desk<'_>, kept: &Kept) -> Result<()> {
     look::header("keys remove", "");
     look::say(&called.with(&notes(&[&called.variable, &ends(&kept.looks)])));
     look::blank();
+    let is_dead = desk.is_turned_away(kept);
     let boxes = desk.boxes(kept);
     let servers = desk.servers(kept);
     for one in &boxes {
@@ -64,7 +65,6 @@ pub(super) fn remove(desk: &Desk<'_>, kept: &Kept) -> Result<()> {
             let note = format!("{left} {keep} it");
             look::success(&format!("{here} no longer has {}", called.name), &note);
             lose(&desk.project);
-            look::blank();
             desk.next("Give it back", &again);
         }
         1 => {
@@ -90,8 +90,9 @@ pub(super) fn remove(desk: &Desk<'_>, kept: &Kept) -> Result<()> {
                 let left = format!("{servers} got a copy of {name}, and can still use it.");
                 look::point(&format!("{} {left}", Mark::Partly));
             }
-            desk.still_works(&kept.key, "The key");
-            look::blank();
+            if !is_dead {
+                desk.still_works(&kept.key, "The key");
+            }
             desk.next("Put one back", &again);
         }
         _ => return desk.unchanged(),

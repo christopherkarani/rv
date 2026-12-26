@@ -16,6 +16,7 @@ pub(super) fn swap(desk: &Desk<'_>, kept: &Kept) -> Result<()> {
     let now = if now.is_empty() { called.variable.clone() } else { format!("now {now}") };
     look::say(&called.with(&now));
     look::blank();
+    let is_dead = desk.is_turned_away(kept);
     let store = desk.store()?;
     let value = loop {
         if kept.key.kind == KeyKind::AwsSigning {
@@ -67,8 +68,9 @@ pub(super) fn swap(desk: &Desk<'_>, kept: &Kept) -> Result<()> {
         let (sort, name) = (look::sentence(&servers), &kept.key.name);
         look::point(&format!("{} {sort} got a copy of {name}. It did not change.", Mark::Partly));
     }
-    desk.still_works(&kept.key, "The old key");
-    look::blank();
+    if !is_dead {
+        desk.still_works(&kept.key, "The old key");
+    }
     desk.next("Your keys", "rv keys");
     Ok(())
 }

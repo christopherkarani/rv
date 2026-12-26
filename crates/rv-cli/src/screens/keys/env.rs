@@ -304,7 +304,6 @@ pub(super) fn add(desk: &Desk<'_>, file: &Path, first: Option<&str>) -> Result<(
         look::detail(&format!(
             "{name} still has the real {what}. A box gets stand-ins either way."
         ));
-        look::blank();
         desk.next(&format!("Start an agent with {them}"), "rv claude");
         return Ok(());
     }
@@ -335,7 +334,6 @@ pub(super) fn add(desk: &Desk<'_>, file: &Path, first: Option<&str>) -> Result<(
         look::blank();
         look::point(&format!("{} {file} has {key} too.", Mark::Partly));
     }
-    look::blank();
     let node = desk.project.join("package.json").exists();
     desk.next("Start your app", if node { "rv run npm run dev" } else { "rv run <program>" });
     Ok(())

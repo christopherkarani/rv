@@ -219,6 +219,13 @@ impl<'a> Desk<'a> {
         }
     }
 
+    /// Whether the service did not take this key lately.
+    fn is_turned_away(&self, kept: &Kept) -> bool {
+        let all = self.keys().unwrap_or_default();
+        let used = uses::of(&all, self.paths);
+        all.iter().zip(used).any(|(one, used)| one.key == kept.key && used.is_turned_away())
+    }
+
     /// Says that the old value still opens the service, and offers the page
     /// where a person deletes it.
     fn still_works(&self, key: &Key, what: &str) {
