@@ -268,8 +268,10 @@ process end with the log written, took 1.7 ms.
    paths, uncommitted changes, a branch or stash. It never looks at the disk.
    `losses_in_scripts()` does: it reads what a script of the command deletes
    (`./clean.sh`, `npm run clean`, `make clean`, `python3 tools/clean.py`), three
-   scripts deep. Nothing is stopped for what a script says. A move to `/tmp` is
-   a delete too, because nothing stays there.
+   scripts deep. What a script writes over counts too when the script itself is
+   less than an hour old, as one is that an agent wrote for this task. Older ones
+   write the same files on each build. Nothing is stopped for what a script says.
+   A move to `/tmp` is a delete too, because nothing stays there.
    - **A target without a name** (`rm -rf "$DIR"`, `… | xargs rm`, `make clean`),
      or a program that rv cannot read (`cat clean.sh | bash`):
      rv keeps the project around the command *in case*, and outside of it what
@@ -555,7 +557,7 @@ does, unless it is in the box.
 **The guard cannot see:**
 
 - what a script does, when the agent writes it to a file and then runs it. rv
-  reads it for undo only, and does not see what it writes over;
+  reads it for undo only;
 - what a program does by itself, such as `npm install` or a compiled binary;
 - a command whose dangerous part comes from a variable, a download or an
   encoding. Those run and are logged as "could not read".
