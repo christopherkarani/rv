@@ -133,6 +133,7 @@ public struct LinuxAgentCage: Equatable, Sendable {
         let direct = loopbackListen ? "localhost,127.0.0.1,::1" : ""
         environment["NO_PROXY"] = direct
         environment["no_proxy"] = direct
+        environment[nodeProxySwitch.name] = environment[nodeProxySwitch.name] ?? nodeProxySwitch.value
         return .success(environment)
     }
 

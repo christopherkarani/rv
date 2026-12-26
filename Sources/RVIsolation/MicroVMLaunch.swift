@@ -333,6 +333,12 @@ struct MicroVMRuntimeEnvironment: Equatable {
     }
 }
 
+/// A name from the zone database, such as `Africa/Nairobi` or `Etc/GMT+3`.
+private func isZoneName(_ name: String) -> Bool {
+    guard let first = name.first, first.isASCII, first.isLetter, name.utf8.count <= 64 else { return false }
+    return name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_+-/".contains($0)) }
+}
+
 /// Environment for `rv-microvm`: its own minimal host environment plus the
 /// guest values it forwards by name. Guest values are the runtime's proxy
 /// binding, resource-profile environment, and keychain/secret entries,
@@ -341,7 +347,8 @@ struct MicroVMRuntimeEnvironment: Equatable {
 /// guest receives the staged value rather than a host copy. Runtime-managed
 /// names (PATH, HOME, ...) and other proxy names are never forwarded: the
 /// guest image defines them. `answersSites`: a box, which answers for the
-/// sites in ``BoxLocalCertificate`` itself. Each guest value travels as
+/// sites in ``BoxLocalCertificate`` itself. `timeZone`: the Mac's zone name,
+/// the guest's `TZ`. Each guest value travels as
 /// `RV_GUEST_<NAME>` so it never configures the entitled helper itself.
 func microVMRuntimeEnvironment(
     hostEnvironment: [String: String],
@@ -349,7 +356,8 @@ func microVMRuntimeEnvironment(
     egressProxyPort: Int?,
     egressProxyCredential: EgressProxyCredential?,
     keychain: [(name: String, value: String)],
-    answersSites: Bool = false
+    answersSites: Bool = false,
+    timeZone: String? = nil
 ) -> MicroVMRuntimeEnvironment {
     var guest: [(String, String)] = []
     var profileNames = Set<String>()
@@ -388,6 +396,14 @@ func microVMRuntimeEnvironment(
         let direct = answersSites ? BoxLocalCertificate.direct : "localhost,127.0.0.1,::1"
         guest.append(("NO_PROXY", direct))
         guest.append(("no_proxy", direct))
+        if guest.contains(where: { $0.0 == nodeProxySwitch.name }) == false {
+            guest.append((nodeProxySwitch.name, nodeProxySwitch.value))
+        }
+    }
+    // The guest's clock is UTC. An agent that prints a time (Claude's
+    // "done 2:53 AM") or dates a commit does it in the person's zone.
+    if let timeZone, isZoneName(timeZone), guest.contains(where: { $0.0 == "TZ" }) == false {
+        guest.append(("TZ", timeZone))
     }
     if answersSites {
         for entry in BoxLocalCertificate.environment where guest.contains(where: { $0.0 == entry.name }) == false {
