@@ -106,7 +106,7 @@ pub(crate) fn on_run(run: &Run, before: &[Run], call: &ToolCall, around: &Around
         let here = Here { run, before, touches: &touches, call, around };
         touches.iter().find_map(|touch| here.kept(touch))
     };
-    why.map(|why| why.stop(&run.line())).into_iter().collect()
+    why.map(|why| why.stop(&run.line(), &around.home)).into_iter().collect()
 }
 
 /// A write by the agent's own file tool, to the same places.
@@ -115,7 +115,7 @@ pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Stop> {
     let named = places::of_file(path, call, around);
     let landing = Landing { real: places::real(&named), named, sweeps: false, follows: true };
     let why = kept_place(&landing, Act::Write, call, around);
-    why.map(|why| why.stop(&path.display().to_string())).into_iter().collect()
+    why.map(|why| why.stop(&path.display().to_string(), &around.home)).into_iter().collect()
 }
 
 /// Why a place is kept.
@@ -131,7 +131,7 @@ enum Why {
     /// A system folder or a disk.
     System(Act, PathBuf),
     /// Settings in the home folder.
-    Settings(PathBuf),
+    Settings(Act, PathBuf),
     /// A Git repository inside the project, with a history of its own.
     Repository(PathBuf),
     /// Outside the project and the temporary folders.
@@ -165,7 +165,7 @@ impl Here<'_> {
         match touch.act {
             Act::Own => None,
             Act::Wipe => self.wiped_unknown(touch),
-            _ => self.unknown_settings(&touch.word.text),
+            act => self.unknown_settings(&touch.word.text, act),
         }
     }
 
@@ -257,7 +257,7 @@ impl Here<'_> {
 
     /// Part of the path is unknown. Its start or its end may still say
     /// enough: `~/.config/$APP/x`, `$D/.zshrc`.
-    fn unknown_settings(&self, text: &str) -> Option<Why> {
+    fn unknown_settings(&self, text: &str, act: Act) -> Option<Why> {
         let start = text.find(['$', '`', '*', '?', '[']).and_then(|at| text.get(..at));
         let start = start.and_then(|start| start.rsplit_once('/')).filter(|(s, _)| !s.is_empty());
         let known =
@@ -275,7 +275,7 @@ impl Here<'_> {
         }
         let end = text.rfind(['$', '`', '*', '?', ']', '}', ')']).and_then(|at| text.get(at..))?;
         let end = end.split_once('/')?.1;
-        is_settings(Path::new(end)).then(|| Why::Settings(PathBuf::from(text)))
+        is_settings(Path::new(end)).then(|| Why::Settings(act, PathBuf::from(text)))
     }
 }
 
@@ -374,7 +374,7 @@ fn why(place: &Path, act: Act, sweeps: bool, call: &ToolCall, around: &Around) -
     let hidden = rest.to_str().is_some_and(|rest| rest.starts_with('.'));
     let free = FREE.iter().any(|free| rest != Path::new(free) && is_in(&rest, Path::new(free)));
     let starts = STARTS_THINGS.iter().any(|folder| is_in(&rest, Path::new(folder)));
-    (act != Act::Own && (hidden && !free || starts)).then(|| Why::Settings(place.to_owned()))
+    (act != Act::Own && (hidden && !free || starts)).then(|| Why::Settings(act, place.to_owned()))
 }
 
 /// The rest of a path in somebody's home folder, not only this person's.
@@ -418,7 +418,12 @@ fn in_git_folder(place: &Path, act: Act) -> bool {
 }
 
 impl Why {
-    fn stop(self, part: &str) -> Stop {
+    fn stop(self, part: &str, home: &Path) -> Stop {
+        // As people write it, and short enough for one line.
+        let shown = |place: &Path| match place.strip_prefix(home) {
+            Ok(rest) if !rest.as_os_str().is_empty() => format!("~/{}", rest.display()),
+            _ => place.display().to_string(),
+        };
         let verb = |act| match act {
             Act::Write => "changes",
             Act::Delete | Act::Wipe => "deletes",
@@ -442,51 +447,57 @@ impl Why {
             }
             Self::Project(act, place) => (
                 "places/delete-project",
-                format!("{} the whole project, {}", verb(act), place.display()),
+                format!("{} the whole project, {}", verb(act), shown(&place)),
                 name_it,
             ),
             Self::Git(act, place) => (
                 "places/change-git-folder",
-                format!(
-                    "{} {}, where Git keeps this project's history",
-                    verb(act),
-                    place.display()
-                ),
+                format!("{} {}, where Git keeps this project's history", verb(act), shown(&place)),
                 "use a git command",
             ),
             Self::Repository(place) => (
                 "places/delete-repository",
-                format!("deletes {}, a Git repository with commits of its own", place.display()),
+                format!("deletes {}, a Git repository with commits of its own", shown(&place)),
                 "push its branches first, or name the files in it that you mean",
             ),
             Self::Temporary(place) => (
                 "places/delete-temporary",
-                format!("deletes everything in {}, also what other programs use", place.display()),
+                format!("deletes everything in {}, also what other programs use", shown(&place)),
                 "name the folder you made, like rm -rf /tmp/build",
             ),
             Self::System(act, place) => (
                 "places/change-system",
-                format!("{} {}, which belongs to the system", verb(act), place.display()),
+                format!("{} {}, which belongs to the system", verb(act), shown(&place)),
                 if act == Act::Write { leave_it } else { name_it },
             ),
-            Self::Settings(place) => (
-                "places/change-settings",
-                format!("changes {}, a settings file in the home folder", place.display()),
-                leave_it,
-            ),
+            Self::Settings(act, place) => {
+                let what = if place.is_dir() {
+                    "where your programs keep settings and data"
+                } else {
+                    "a settings file in your home folder"
+                };
+                let harm = format!("{} {}, {what}", verb(act), shown(&place));
+                let free = FREE.iter().any(|free| place == home.join(free));
+                let instead = match act {
+                    Act::Write => leave_it,
+                    _ if free => "name the folders in it that you mean",
+                    _ => name_it,
+                };
+                ("places/change-settings", harm, instead)
+            }
             Self::Outside(Act::Move, place) => (
                 "places/move-outside",
-                format!("moves away {}, which is outside this project", place.display()),
+                format!("moves away {}, which is outside this project", shown(&place)),
                 "copy it instead, with cp -R",
             ),
             Self::Outside(_, place) => (
                 "places/delete-outside",
-                format!("deletes {}, which is outside this project", place.display()),
+                format!("deletes {}, which is outside this project", shown(&place)),
                 name_it,
             ),
             Self::Elsewhere(act, place) => (
                 "places/change-elsewhere",
-                format!("{} {} on another computer or in a container", verb(act), place.display()),
+                format!("{} {} on another computer or in a container", verb(act), shown(&place)),
                 "use a folder in /tmp there, or ask the person to run it",
             ),
             Self::Unknown(word) => {
@@ -624,6 +635,32 @@ mod tests {
         assert!(stops(".git/config"));
         assert!(!stops("src/main.rs") && !stops("/Users/ann/.claude/plans/x.md"));
         assert!(!stops("/Users/ann/other/x") && !stops("/tmp/x"));
+    }
+
+    #[test]
+    fn a_stop_says_what_happens_to_which_place() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join(".cache")).unwrap();
+        let (mut around, mut call) = around();
+        around.home = home.path().to_owned();
+        around.rv_root = home.path().join(".rv2");
+        let mut says = |command: &str| {
+            call.kind = CallKind::Shell(command.to_owned());
+            match crate::judge(&call, &around).verdict {
+                rv_core::Verdict::Stop(stop) => stop.reason,
+                rv_core::Verdict::Run => "runs".to_owned(),
+            }
+        };
+        for (command, words) in [
+            ("rm -rf ~/work/old", "deletes ~/work/old, which is outside this project"),
+            ("rm -rf ~/.cache/*", "deletes ~/.cache, where your programs keep settings and data"),
+            ("echo x > ~/.zshrc", "changes ~/.zshrc, a settings file in your home folder"),
+            ("rm ~/.zshrc", "deletes ~/.zshrc, a settings file in your home folder"),
+            ("ssh host 'rm -rf ~'", "deletes ~ on another computer or in a container"),
+            ("rm -rf ~", "deletes your home folder"),
+        ] {
+            assert_eq!(says(command), words, "{command}");
+        }
     }
 
     #[test]

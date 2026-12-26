@@ -2,6 +2,7 @@
 
 use std::process::ExitCode;
 
+use rv_core::paths::ROOT_NAME;
 use rv_core::{CallKind, Host, Judgement, Paths, Takes, ToolCall, Verdict};
 use rv_guard::{Around, DEADLINE, judge_in_time};
 use rv_packs::{PACKS, Pack};
@@ -19,7 +20,10 @@ pub(super) fn show(command: &str, json: bool, paths: Option<&Paths>) -> ExitCode
         kind: CallKind::Shell(command.to_owned()),
         takes: Takes::default(),
     };
-    let around = hook::around(&call, paths);
+    // From a build folder it still answers for the home folder of whoever
+    // asks, as it would once it is installed.
+    let there = std::env::home_dir().map(|home| Paths::at(home.join(ROOT_NAME), home));
+    let around = hook::around(&call, paths.or(there.as_ref()));
     let judgement = judge_in_time(&call, &around, DEADLINE);
     let off = if judgement.stops() { None } else { would_stop(&call, &around) };
     if json {

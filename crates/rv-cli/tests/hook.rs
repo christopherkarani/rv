@@ -99,6 +99,20 @@ fn rv_test_answers_a_person() {
     assert!(rv.rv(&["test", "git status"], "").status.success());
 }
 
+/// Someone tries rv before it is set up.
+#[test]
+fn rv_test_answers_from_any_folder() {
+    let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let test = |command: &str| {
+        let mut rv = std::process::Command::new(env!("CARGO_BIN_EXE_rv"));
+        let out = rv.args(["test", command]).env("HOME", home.path()).current_dir("/").output();
+        String::from_utf8(out.unwrap().stdout).unwrap()
+    };
+    assert!(test("touch ~/notes.txt").contains("WOULD RUN"));
+    let words = "Deletes ~/work, which is outside this project.";
+    assert!(test("rm -rf ~/work").contains(words));
+}
+
 #[test]
 fn two_hooks_at_once_leave_two_whole_lines() {
     let rv = Installed::with_project();
