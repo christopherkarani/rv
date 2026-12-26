@@ -478,9 +478,23 @@ private struct LimitsWorkspace {
 }
 
 /// Spawns `argv` as this process's own child, so the test (not Foundation)
-/// decides when it is reaped.
+/// decides when it is reaped. SIGINT starts unblocked and at its
+/// default: the test's thread can block it (Swift does on threads it makes),
+/// this process can ignore it, and a child inherits both.
 private func limitsSpawn(_ argv: [String]) throws -> pid_t {
     var pid: pid_t = 0
+    var attributes: posix_spawnattr_t?
+    try #require(posix_spawnattr_init(&attributes) == 0)
+    defer { posix_spawnattr_destroy(&attributes) }
+    var defaulted = sigset_t()
+    sigemptyset(&defaulted)
+    sigaddset(&defaulted, SIGINT)
+    var noMask = sigset_t()
+    sigemptyset(&noMask)
+    let flags = Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK)
+    try #require(posix_spawnattr_setflags(&attributes, flags) == 0)
+    try #require(posix_spawnattr_setsigmask(&attributes, &noMask) == 0)
+    try #require(posix_spawnattr_setsigdefault(&attributes, &defaulted) == 0)
     let pointers = argv.map { strdup($0) } + [nil]
     defer { pointers.forEach { free($0) } }
     // A child inherits the signals this thread blocks (Swift's worker

@@ -34,6 +34,26 @@ private func parseHost(_ authority: String) throws -> ParsedHost
 private func parseHost(_ authority: String) throws(HostParseError) -> ParsedHost
 ```
 
+**Checked** too (`result-returns`: functions returning `Result` in
+RVIsolation and the modules under it). `Result` there costs every caller a
+switch whose only job is to pass the error up; `throws(E)` is one `try`, and
+the catch is as exhaustive. Keep `Result` for an outcome that is stored or
+handed to a closure, and turn it into a throw where it is read:
+
+```swift
+// Before: Sources/RVIsolation/BoxHomecomingScan.swift
+let live: [String: BoxInodeStamp]
+switch stamps(savedRoot) {
+case .failure(let failure): return .failure(failure)
+case .success(let value): live = value
+}
+
+// After
+let live = try stamps(savedRoot)
+// A Result from below, its error reworded for this caller:
+let relayPorts = try BoxRelayPlan.ports(services: ports, grants: grants).mapError(Refusal.relay).get()
+```
+
 The shape to copy: `Sources/RVEngine/PatternEngine.swift`
 (`compile(_:) throws(PatternCompileError)`). A closure parameter takes a
 generic error, so the caller's type flows through:

@@ -19,9 +19,9 @@ extension SecretGitHook {
     ) -> [UInt8]? {
         let gitEnv = gitEnvironment(inheriting: environment)
         guard let git = SecretCommandProviders.executable("git", environment: ProcessInfo.processInfo.environment),
-            case .success(let blobs) = staged(git: git, workTree: workTree, environment: gitEnv),
+            let blobs = try? staged(git: git, workTree: workTree, environment: gitEnv),
             let blob = blobs.first(where: { $0.path == path }), blob.size <= SecretLeakScanner.maximumFileBytes,
-            case .success(let files) = read([blob], git: git, workTree: workTree, environment: gitEnv)
+            let files = try? read([blob], git: git, workTree: workTree, environment: gitEnv)
         else { return nil }
         return files.first?.bytes
     }

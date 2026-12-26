@@ -45,7 +45,7 @@ struct BoxHomecomingScanTests {
         }
 
         func review() throws -> BoxReview {
-            try BoxHomecomingScan.review(savedRoot: saved, boxRoot: box, startedAt: start).get()
+            try BoxHomecomingScan.review(savedRoot: saved, boxRoot: box, startedAt: start)
         }
 
         func apply(_ choice: BoxHomeChoice) throws -> BoxHomecomingApply.Outcome {
@@ -188,7 +188,7 @@ struct BoxHomecomingScanTests {
         #expect(BoxFileRead.contents(pipe, limit: 1) == nil)
         let review = try BoxHomecomingScan.review(
             savedRoot: root.appendingPathComponent("saved").path, boxRoot: root.appendingPathComponent("box").path,
-            startedAt: Date(timeIntervalSinceNow: -60)).get()
+            startedAt: Date(timeIntervalSinceNow: -60))
         #expect(review.checkouts.isEmpty)
     }
 }

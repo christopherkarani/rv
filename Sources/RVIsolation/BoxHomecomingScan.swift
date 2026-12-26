@@ -27,60 +27,41 @@ public enum BoxHomecomingScan {
     /// box since are listed in `replaced`.
     public static func review(
         savedRoot: String, boxRoot: String, startedAt: Date, snapshot: BoxSnapshot? = nil
-    ) -> Result<BoxReview, Failure> {
-        var review: BoxReview
-        switch changes(savedRoot: savedRoot, boxRoot: boxRoot, startedAt: startedAt, snapshot: snapshot) {
-        case .failure(let failure): return .failure(failure)
-        case .success(let value): review = value
-        }
-        if let snapshot {
-            switch replaced(savedRoot: savedRoot, snapshot: snapshot) {
-            case .failure(let failure): return .failure(failure)
-            case .success(let names): review.replaced = names
-            }
-        }
-        return .success(review)
+    ) throws(Failure) -> BoxReview {
+        var review = try changes(savedRoot: savedRoot, boxRoot: boxRoot, startedAt: startedAt, snapshot: snapshot)
+        if let snapshot { review.replaced = try replaced(savedRoot: savedRoot, snapshot: snapshot) }
+        return review
     }
 
     /// The names under `savedRoot` that publish would refuse to write
     /// over: a different file (device, inode or kind) than `snapshot`
     /// recorded, a file whose link count changed, or a new name that is a
     /// hard link to another. Publish rejects the whole close for any one.
-    public static func replaced(savedRoot: String, snapshot: BoxSnapshot) -> Result<[String], Failure> {
-        let live: [String: BoxInodeStamp]
-        switch stamps(savedRoot) {
-        case .failure(let failure): return .failure(failure)
-        case .success(let value): live = value
-        }
-        return .success(live.keys.sorted().filter { relative in
+    public static func replaced(savedRoot: String, snapshot: BoxSnapshot) throws(Failure) -> [String] {
+        let live = try stamps(savedRoot)
+        return live.keys.sorted().filter { relative in
             guard let now = live[relative] else { return false }
             guard let then = snapshot.stamps[relative] else {
                 return now.kind != .directory && now.links > 1
             }
             return now.isStill(then) == false
-        })
+        }
     }
 
     private static func changes(
         savedRoot: String, boxRoot: String, startedAt: Date, snapshot: BoxSnapshot?
-    ) -> Result<BoxReview, Failure> {
-        let saved: [String: BoxTreeEntry]
-        let box: [String: BoxTreeEntry]
+    ) throws(Failure) -> BoxReview {
         var savedSkipped = Set<String>()
         var boxSkipped: [String] = []
         var checkouts: [String] = []
-        switch walk(savedRoot, budget: maxEntries, skipAtRoot: { _ in false }, skipped: { savedSkipped.insert($0) }) {
-        case .failure(let failure): return .failure(failure)
-        case .success(let entries): saved = entries
-        }
+        let saved = try walk(
+            savedRoot, budget: maxEntries, skipAtRoot: { _ in false }, skipped: { savedSkipped.insert($0) })
         // The volume's own bookkeeping folders (`.fseventsd`, `.Trashes`)
         // are not project content unless the project had them too.
-        switch walk(boxRoot, budget: maxEntries - saved.count, skipAtRoot: { name in
-            WorkspaceFilesystemMetadata.isBookkeepingName(name) && saved[name] == nil
-        }, skipped: { boxSkipped.append($0) }, checkout: { checkouts.append($0) }) {
-        case .failure(let failure): return .failure(failure)
-        case .success(let entries): box = entries
-        }
+        let box = try walk(
+            boxRoot, budget: maxEntries - saved.count,
+            skipAtRoot: { WorkspaceFilesystemMetadata.isBookkeepingName($0) && saved[$0] == nil },
+            skipped: { boxSkipped.append($0) }, checkout: { checkouts.append($0) })
         var links: [String: String] = [:]
         for (relative, entry) in box {
             if case .symlink(let target) = entry.kind { links[relative] = target }
@@ -109,7 +90,7 @@ public enum BoxHomecomingScan {
         // The box copy holds your other checkouts as empty folders: one with
         // its marker was made in the box.
         review.checkouts = checkouts.sorted()
-        return .success(review)
+        return review
     }
 
     /// Whether the two sides hold the same content, and the line counts
@@ -172,14 +153,14 @@ public enum BoxHomecomingScan {
     static func walk(
         _ root: String, budget: Int, skipAtRoot: (String) -> Bool, skipped: (String) -> Void = { _ in },
         checkout: (String) -> Void = { _ in }
-    ) -> Result<[String: BoxTreeEntry], Failure> {
-        guard let top = entry(at: root), top.isDirectory else { return .failure(.unreadable(root)) }
+    ) throws(Failure) -> [String: BoxTreeEntry] {
+        guard let top = entry(at: root), top.isDirectory else { throw .unreadable(root) }
         var entries: [String: BoxTreeEntry] = [:]
         var pending = [""]
         while let relative = pending.popLast() {
             let directory = relative.isEmpty ? root : root + "/" + relative
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else {
-                return .failure(.unreadable(directory))
+                throw .unreadable(directory)
             }
             let listed = Set(names)
             if relative.isEmpty == false, isLinkedWorktree(directory, listed: listed) {
@@ -198,32 +179,32 @@ public enum BoxHomecomingScan {
                     continue
                 }
                 guard let found = entry(at: root + "/" + child) else {
-                    return .failure(.unreadable(root + "/" + child))
+                    throw .unreadable(root + "/" + child)
                 }
                 entries[child] = found
-                guard entries.count <= budget else { return .failure(.tooLarge(maxEntries)) }
+                guard entries.count <= budget else { throw .tooLarge(maxEntries) }
                 if found.isDirectory { pending.append(child) }
             }
         }
-        return .success(entries)
+        return entries
     }
 
     /// Every name under `root` with its kind, size, mode and change time
     /// (the later of mtime and ctime). Two equal states mean nothing under
     /// `root` was written, renamed or chmodded in between.
-    public static func state(_ root: String) -> Result<BoxTreeState, Failure> {
-        walk(root, budget: maxEntries, skipAtRoot: { _ in false }).map(BoxTreeState.init)
+    public static func state(_ root: String) throws(Failure) -> BoxTreeState {
+        BoxTreeState(entries: try walk(root, budget: maxEntries, skipAtRoot: { _ in false }))
     }
 
     /// The device, inode and link count of every name under `root` but
     /// the folders no box copy holds (the snapshot leaves them out too).
-    static func stamps(_ root: String) -> Result<[String: BoxInodeStamp], Failure> {
+    static func stamps(_ root: String) throws(Failure) -> [String: BoxInodeStamp] {
         var stamps: [String: BoxInodeStamp] = [:]
         var pending = [""]
         while let relative = pending.popLast() {
             let directory = relative.isEmpty ? root : root + "/" + relative
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else {
-                return .failure(.unreadable(directory))
+                throw .unreadable(directory)
             }
             let listed = Set(names)
             // Another checkout inside the project reads as an empty folder.
@@ -237,15 +218,15 @@ public enum BoxHomecomingScan {
                 }
                 var info = stat()
                 guard (root + "/" + child).contains("\0") == false, lstat(root + "/" + child, &info) == 0 else {
-                    return .failure(.unreadable(root + "/" + child))
+                    throw .unreadable(root + "/" + child)
                 }
                 let stamp = BoxInodeStamp(info)
                 stamps[child] = stamp
-                guard stamps.count <= maxEntries else { return .failure(.tooLarge(maxEntries)) }
+                guard stamps.count <= maxEntries else { throw .tooLarge(maxEntries) }
                 if stamp.kind == .directory { pending.append(child) }
             }
         }
-        return .success(stamps)
+        return stamps
     }
 
     /// Whether `directory`, a folder below a walk's root, is another

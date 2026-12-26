@@ -18,10 +18,11 @@ struct ProjectCopyReviewTests {
         #expect(source.boxRoot == box.root && source.boxRoot != source.project)
         #expect(source.rootsMatch(boxRoot: source.boxRoot))
         #expect(source.rootsMatch(boxRoot: source.project) == false)
-        #expect(try source.review(boxRoot: box.root).get().isEmpty)
+        #expect(try source.review(boxRoot: box.root).isEmpty)
         try #require(rename(box.root, box.root + "-moved") == 0)
         #expect(source.rootsMatch(boxRoot: source.boxRoot) == false)
-        guard case .failure(.unreadable) = source.review(boxRoot: box.root) else {
+        let failure = #expect(throws: BoxHomecomingSource.Failure.self) { try source.review(boxRoot: box.root) }
+        guard case .unreadable = failure else {
             Issue.record("a copy that is gone was read")
             return
         }
@@ -70,7 +71,7 @@ struct ProjectCopyReviewTests {
         try box.write("Cargo.toml", "")
         try #require(unlink(box.root + "/gone") == 0 && chmod(box.root + "/mode", 0o755) == 0)
         try #require(symlink("/etc/passwd", box.root + "/out") == 0 && mkfifo(box.root + "/sock", 0o600) == 0)
-        let review = try box.source().review(boxRoot: box.root).get()
+        let review = try box.source().review(boxRoot: box.root)
         #expect(Set(review.items.map(\.id)) == ["Cargo.toml", "a", "gone", "mode", "new/"])
         #expect(review.items.first { $0.id == "a" }?.lines == BoxLineCount(added: 1, removed: 0))
         #expect(review.items.first { $0.id == "gone" }?.kind == .removed)
@@ -112,7 +113,7 @@ struct ProjectCopyReviewTests {
             try #require(unlink(box.fixture.project + "/" + name) == 0)
             try box.fixture.write(name + "/inside", "mine")
         }
-        #expect(try box.source().review(boxRoot: box.root).get().isEmpty)
+        #expect(try box.source().review(boxRoot: box.root).isEmpty)
         try box.write("b", "box")
         #expect(BoxLanding.run(try box.machine()) == .blocked(["b"]))
         #expect(box.fixture.text("a/inside") == "mine" && box.isOpen)
@@ -173,7 +174,7 @@ struct ProjectCopyReviewTests {
         }
         let masked = try #require(box.text(".env"))
         #expect(masked.contains(key) == false)
-        #expect(try box.source().review(boxRoot: box.root).get().isEmpty)
+        #expect(try box.source().review(boxRoot: box.root).isEmpty)
         // Written again with the same text, and with a line more.
         try box.write("sub/.env", masked)
         try box.write(".env", masked + "B=2\n")
@@ -201,7 +202,7 @@ struct ProjectCopyReviewTests {
         try ProjectCopyPublishTests.shake(box.fixture.project, names: names, word: "yours", &random)
         let theirs = ProjectCopyPublishTests.files(box.root)
         let yours = ProjectCopyPublishTests.files(box.fixture.project)
-        let review = try box.source().review(boxRoot: box.root).get()
+        let review = try box.source().review(boxRoot: box.root)
         let outcome = BoxLanding.run(try box.machine())
         let now = ProjectCopyPublishTests.files(box.fixture.project)
         guard review.blocked.isEmpty else {

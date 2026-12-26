@@ -23,14 +23,14 @@ struct MicroVMStalePlaceholderTests {
         let mcp = "\(workspace)/.mcp.json"
         try Data("{}\n".utf8).write(to: URL(fileURLWithPath: mcp))
         let placeholders = MicroVMControlPlaceholders()
-        _ = try placeholders.acquire(workspace: workspace).get()
+        _ = try placeholders.acquire(workspace: workspace)
         #expect(FileManager.default.contents(atPath: mcp) == Data("{\"mcpServers\":{}}\n".utf8))
         placeholders.release(workspace: workspace)
         #expect(FileManager.default.fileExists(atPath: mcp) == false)
 
         let mine = Data("{\"mcpServers\":{\"x\":{\"command\":\"x\"}}}\n".utf8)
         try mine.write(to: URL(fileURLWithPath: mcp))
-        _ = try placeholders.acquire(workspace: workspace).get()
+        _ = try placeholders.acquire(workspace: workspace)
         #expect(FileManager.default.contents(atPath: mcp) == mine)
         placeholders.release(workspace: workspace)
         #expect(FileManager.default.contents(atPath: mcp) == mine)

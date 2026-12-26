@@ -41,8 +41,9 @@
 /// command name, no arguments) and `proc_listpids`. Seeing that a process
 /// exists is the accepted part of R4; its arguments and environment are not.
 ///
-/// Proven from the outside on every PR by `Scripts/box-door-proof.py`
-/// (`breakout-read-host-process-arguments`), and from the inside by
+/// Proven from the outside by `Scripts/box-door-proof.py`
+/// (`breakout-read-host-process-arguments`), on every PR that touches the
+/// box and nightly on main, and from the inside by
 /// `SeatbeltLoopbackTests.containedProcessListSeesHostButCannotSignalIt`.
 enum SeatbeltProcessPrivacy {
     /// Sysctl name prefixes whose values hold another process's argv and

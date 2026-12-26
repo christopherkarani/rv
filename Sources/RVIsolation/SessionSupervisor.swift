@@ -53,20 +53,12 @@ func superviseSeatbelt(
     guard let plannedWorkspace = request.plan.workspace else {
         return .failure(.containedGuaranteesUnsupported)
     }
-    switch existingResolvedWorkspacePath(plannedWorkspace) {
-    case .failure(let error):
-        return .failure(error)
-    case .success(let resolved):
-        guard resolved == workspace else {
-            return .failure(.workspacePathUnresolvable)
-        }
+    let resolved: String
+    do { resolved = try existingResolvedWorkspacePath(plannedWorkspace) } catch { return .failure(error) }
+    guard resolved == workspace else {
+        return .failure(.workspacePathUnresolvable)
     }
-    switch rejectWorkspaceInodeAlias(workspace) {
-    case .failure(let error):
-        return .failure(error)
-    case .success:
-        break
-    }
+    do { try rejectWorkspaceInodeAlias(workspace) } catch { return .failure(error) }
     if blockingWorkIsCancelled() {
         return .failure(.cancelled)
     }
@@ -533,9 +525,7 @@ func spawnSeatbeltProcessBody(
         // No placeholders for a macOS guest (Seatbelt inside) or a box seat
         // (a copy: stubs would fake a `.git`; the way home guards it).
         if guestKind == .linux, seat == nil {
-            if case .failure(let error) = MicroVMControlPlaceholders.shared.acquire(workspace: workspace) {
-                return .failure(error)
-            }
+            do { try MicroVMControlPlaceholders.shared.acquire(workspace: workspace) } catch { return .failure(error) }
             placeholdersHeld = true
         }
         // An agent in the box VM: the box home the cage stages (settings, the
@@ -622,16 +612,15 @@ func spawnSeatbeltProcessBody(
     // must win blind at microsecond precision — and must also win the
     // post-spawn check below to survive.
     let pid: pid_t
-    switch start.run(ifStill: {
-        guard let cwdVerification = spec.cwdVerification else { return true }
-        return verifyLiveCwdIdentity(
-            policyWorkspacePath: cwdVerification.policyWorkspacePath,
-            expected: cwdVerification.expected)
-    }) {
-    case .failure(let error):
+    do {
+        pid = try start.run(ifStill: {
+            guard let cwdVerification = spec.cwdVerification else { return true }
+            return verifyLiveCwdIdentity(
+                policyWorkspacePath: cwdVerification.policyWorkspacePath,
+                expected: cwdVerification.expected)
+        })
+    } catch {
         return .failure(error)
-    case .success(let started):
-        pid = started
     }
     #if os(Linux)
     if case .agentCage(_, let limits) = spec.wall, AgentCageStart.limit(pid, to: limits) == false {

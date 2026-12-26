@@ -18,31 +18,31 @@ struct ProjectCopyReview {
     private let box: ProjectCopyTree
 
     /// `recovery` says where both trees are, and what they held at first.
-    static func review(_ recovery: ProjectCopyRecovery, startedAt: Date) -> Result<BoxReview, Failure> {
+    static func review(_ recovery: ProjectCopyRecovery, startedAt: Date) throws(Failure) -> BoxReview {
         let boxRoot = recovery.copy.path
         guard let copy = recovery.open(ProjectCopyBoundary.copyPrefix), let made = ProjectTree.info(copy.raw) else {
-            return .failure(.unreadable(boxRoot))
+            throw .unreadable(boxRoot)
         }
         guard let folder = recovery.openProject(), let live = ProjectTree.info(folder.raw) else {
-            return .failure(.unreadable(recovery.project))
+            throw .unreadable(recovery.project)
         }
         guard let baseline = recovery.baseline(project: UInt64(live.st_dev), copy: UInt64(made.st_dev)) else {
-            return .failure(.unreadable(recovery.snapshotPath))
+            throw .unreadable(recovery.snapshotPath)
         }
         let tree: ProjectCopyTree
         let leftOut: [ProjectLeftOut]
         switch ProjectTree.read(copy.raw) {
         case .failure(.tooDeep(let name)), .failure(.failed(let name, _)):
-            return .failure(.unreadable(boxRoot + "/" + name))
-        case .failure(.cancelled), .failure(.diskFull): return .failure(.unreadable(boxRoot))
+            throw .unreadable(boxRoot + "/" + name)
+        case .failure(.cancelled), .failure(.diskFull): throw .unreadable(boxRoot)
         case .success(let read): (tree, leftOut) = read
         }
         guard tree.entries.count <= BoxHomecomingScan.maxEntries else {
-            return .failure(.tooLarge(BoxHomecomingScan.maxEntries))
+            throw .tooLarge(BoxHomecomingScan.maxEntries)
         }
         let look = ProjectCopyLook(
             project: LiveProject(folder: folder.raw, device: UInt64(live.st_dev)), box: copy.raw)
-        return ProjectCopyReview(project: recovery.project, boxRoot: boxRoot, look: look, box: tree)
+        return try ProjectCopyReview(project: recovery.project, boxRoot: boxRoot, look: look, box: tree)
             .run(baseline: baseline, leftOut: leftOut, startedAt: startedAt)
     }
 
@@ -64,18 +64,18 @@ struct ProjectCopyReview {
 
     private func run(
         baseline: [String: ProjectBaseline], leftOut: [ProjectLeftOut], startedAt: Date
-    ) -> Result<BoxReview, Failure> {
+    ) throws(Failure) -> BoxReview {
         guard let (plan, refusals) = ProjectCopyPlanner.decide(baseline: baseline, box: box, facts: facts) else {
-            return .failure(.unreadable(project))
+            throw .unreadable(project)
         }
         let replacedBySpecial = Set(leftOut.map(\.relative)).intersection(baseline.keys)
         var changes = landing(plan).filter { replacedBySpecial.contains($0.relative) == false }
         for refusal in refusals {
-            guard let change = refused(refusal) else { return .failure(.unreadable(project + "/" + refusal.relative)) }
+            guard let change = refused(refusal) else { throw .unreadable(project + "/" + refusal.relative) }
             changes.append(change)
         }
         for name in leftOut {
-            guard name.reason == .special else { return .failure(.unreadable(boxRoot + "/" + name.relative)) }
+            guard name.reason == .special else { throw .unreadable(boxRoot + "/" + name.relative) }
             changes.append(BoxPathChange(
                 relative: name.relative,
                 kind: replacedBySpecial.contains(name.relative) ? .kindChanged : .cannotComeHome(.special),
@@ -88,7 +88,7 @@ struct ProjectCopyReview {
         var review = BoxHomecoming.review(changes, names: names, startedAt: startedAt)
         review.buildOutput = box.buildFolders.filter { facts.project($0) == .missing }.sorted()
         review.checkouts = box.otherCheckouts.sorted()
-        return .success(review)
+        return review
     }
 
     // MARK: What lands

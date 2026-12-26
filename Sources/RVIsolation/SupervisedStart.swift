@@ -41,11 +41,11 @@ extension SupervisedStart {
     /// Starts it, stopped, unless `ifStill` says no: that is asked last,
     /// with nothing between it and the spawn. Every parent descriptor stays
     /// the caller's to close.
-    func run(ifStill: () -> Bool) -> Result<pid_t, IsolationApplyError> {
+    func run(ifStill: () -> Bool) throws(IsolationApplyError) -> pid_t {
         var null: OwnedDescriptor?
         if case .discard = io {
             null = Self.nullDevice()
-            guard null != nil else { return .failure(.processSpawnFailed) }
+            guard null != nil else { throw .processSpawnFailed }
         }
         // SETSID is not combined with SETPGROUP. The recorded process group
         // is the session leader's pid. START_SUSPENDED holds the image until
@@ -53,14 +53,14 @@ extension SupervisedStart {
         let group = terminalPath == nil ? POSIX_SPAWN_SETPGROUP : POSIX_SPAWN_SETSID
         var attributes: posix_spawnattr_t?
         guard posix_spawnattr_init(&attributes) == 0 else {
-            return .failure(.lifetimeBoundaryFailed)
+            throw .lifetimeBoundaryFailed
         }
         defer { posix_spawnattr_destroy(&attributes) }
         // Every parent descriptor is close-on-exec unless a file action grants it.
         let flags = Int16(group | POSIX_SPAWN_CLOEXEC_DEFAULT) | Int16(POSIX_SPAWN_START_SUSPENDED)
             | Int16(POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF)
         guard posix_spawnattr_setflags(&attributes, flags) == 0 else {
-            return .failure(.lifetimeBoundaryFailed)
+            throw .lifetimeBoundaryFailed
         }
         // The host thread often has SIGINT blocked or ignored. A terminal child
         // must receive VINTR with the default action, or Ctrl-C never lands.
@@ -74,16 +74,16 @@ extension SupervisedStart {
         guard posix_spawnattr_setsigmask(&attributes, &emptyMask) == 0,
             posix_spawnattr_setsigdefault(&attributes, &defaulted) == 0
         else {
-            return .failure(.lifetimeBoundaryFailed)
+            throw .lifetimeBoundaryFailed
         }
         if terminalPath == nil {
             guard posix_spawnattr_setpgroup(&attributes, 0) == 0 else {
-                return .failure(.lifetimeBoundaryFailed)
+                throw .lifetimeBoundaryFailed
             }
         }
         var actions: posix_spawn_file_actions_t?
         guard posix_spawn_file_actions_init(&actions) == 0 else {
-            return .failure(.processSpawnFailed)
+            throw .processSpawnFailed
         }
         defer { posix_spawn_file_actions_destroy(&actions) }
         let chdirResult = directory.withCString { path in
@@ -99,7 +99,7 @@ extension SupervisedStart {
                 slavePath: terminalPath),
             installAdmissionDescriptors(&actions, pipes: admission)
         else {
-            return .failure(.processSpawnFailed)
+            throw .processSpawnFailed
         }
         let argv = SpawnPointers(arguments)
         let envp = SpawnPointers(environment)
@@ -107,7 +107,7 @@ extension SupervisedStart {
             argv.release()
             envp.release()
         }
-        guard ifStill() else { return .failure(.workspaceInodeBoundaryFailed) }
+        guard ifStill() else { throw .workspaceInodeBoundaryFailed }
         var pid: pid_t = 0
         let spawned = argv.withPointers { argvPointer in
             envp.withPointers { envPointer in
@@ -118,9 +118,9 @@ extension SupervisedStart {
         // explicitly so inner nil fails closed without relying on
         // Optional-promoted ==.
         guard let spawned, let status = spawned, status == 0, pid > 1 else {
-            return .failure(.processSpawnFailed)
+            throw .processSpawnFailed
         }
-        return .success(pid)
+        return pid
     }
 }
 
@@ -221,7 +221,7 @@ private func installAdmissionDescriptors(
 extension SupervisedStart {
     /// Starts it, stopped, unless `ifStill` says no, which is asked last.
     /// Every parent descriptor stays the caller's to close.
-    func run(ifStill: () -> Bool) -> Result<pid_t, IsolationApplyError> {
+    func run(ifStill: () -> Bool) throws(IsolationApplyError) -> pid_t {
         var descriptors: [Int32: Int32] = [
             3: handshake.write,
             RuntimeAdmissionDescriptors.request: admission.requestWrite,
@@ -233,19 +233,22 @@ extension SupervisedStart {
             for number in [STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO] { descriptors[number] = number }
         case .discard:
             null = Self.nullDevice()
-            guard let device = null?.raw else { return .failure(.processSpawnFailed) }
+            guard let device = null?.raw else { throw .processSpawnFailed }
             for number in [STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO] { descriptors[number] = device }
         case .pseudoTerminal:
             // The launcher opens it, as fds 0 to 2.
-            guard terminalPath != nil else { return .failure(.processSpawnFailed) }
+            guard terminalPath != nil else { throw .processSpawnFailed }
         }
-        guard ifStill() else { return .failure(.workspaceInodeBoundaryFailed) }
-        return SecretRunProcess.spawnSuspended(
+        guard ifStill() else { throw .workspaceInodeBoundaryFailed }
+        switch SecretRunProcess.spawnSuspended(
             executable: path, arguments: arguments, environment: environment, descriptors: descriptors,
             terminal: terminalPath, directory: directory
-        ).mapError { refusal in
+        ) {
+        case .success(let pid):
+            return pid
+        case .failure(let refusal):
             StderrWriter.write(Data("rv could not start the agent: \(refusal.message)\n".utf8))
-            return .processSpawnFailed
+            throw .processSpawnFailed
         }
     }
 }

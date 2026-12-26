@@ -1001,13 +1001,8 @@ struct IsolationApplyTests {
         try FileManager.default.linkItem(at: outside, to: blocked.appendingPathComponent("alias"))
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: blocked.path)
         let root = try #require(posixRealpath(tree.workspaceURL.path))
-        switch rejectWorkspaceInodeAlias(root) {
-        case .failure(.workspaceContainsInodeAlias):
-            break
-        case .success:
-            Issue.record("an unreadable directory must refuse the alias scan")
-        case .failure(let error):
-            Issue.record("expected workspaceContainsInodeAlias, got \(error)")
+        #expect(throws: IsolationApplyError.workspaceContainsInodeAlias, "an unreadable directory must refuse the alias scan") {
+            try rejectWorkspaceInodeAlias(root)
         }
         #expect(try String(contentsOf: outside, encoding: .utf8) == "original")
     }
@@ -1029,13 +1024,8 @@ struct IsolationApplyTests {
         try FileManager.default.createDirectory(at: metadata, withIntermediateDirectories: false)
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: metadata.path)
         let root = try #require(posixRealpath(tree.workspaceURL.path))
-        switch rejectWorkspaceInodeAlias(root) {
-        case .failure(.workspaceContainsInodeAlias):
-            break
-        case .success:
-            Issue.record("a user-owned reserved-name directory must not bypass the alias scan")
-        case .failure(let error):
-            Issue.record("expected workspaceContainsInodeAlias, got \(error)")
+        #expect(throws: IsolationApplyError.workspaceContainsInodeAlias, "a user-owned reserved-name directory must not bypass the alias scan") {
+            try rejectWorkspaceInodeAlias(root)
         }
     }
 

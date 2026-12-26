@@ -151,24 +151,20 @@ struct LaunchPayloadParseTests {
         ])
     }
 
-    @Test func launchParseAcceptsMinimalDiscard() {
-        let parsed = LaunchRuntimePayload.parse(
+    @Test func launchParseAcceptsMinimalDiscard() throws {
+        let payload = try LaunchRuntimePayload.parse(
             LaunchFields(executable: "/bin/sh"),
             resourcePolicy: .empty,
             project: "/proj"
         )
-        guard case .success(let payload) = parsed else {
-            Issue.record("minimal launch rejected: \(parsed)")
-            return
-        }
         #expect(payload.command == IsolatedCommand(executable: "/bin/sh", arguments: []))
         #expect(payload.io == .discard)
         #expect(payload.hook == nil)
         #expect(payload.resourceProfile == nil)
     }
 
-    @Test func launchParseResolvesProfileAndHookAndTerminal() {
-        let parsed = LaunchRuntimePayload.parse(
+    @Test func launchParseResolvesProfileAndHookAndTerminal() throws {
+        let payload = try LaunchRuntimePayload.parse(
             LaunchFields(
                 executable: "/bin/sh",
                 arguments: ["-c", "echo hi"],
@@ -181,10 +177,6 @@ struct LaunchPayloadParseTests {
             resourcePolicy: resourcePolicy,
             project: "/proj"
         )
-        guard case .success(let payload) = parsed else {
-            Issue.record("full launch rejected: \(parsed)")
-            return
-        }
         #expect(payload.command.arguments == ["-c", "echo hi"])
         #expect(payload.io == .pseudoTerminal(rows: 24, columns: 80))
         #expect(payload.hook == .codex)
@@ -223,11 +215,9 @@ struct LaunchPayloadParseTests {
             ),
         ]
         for (fields, code, label) in cases {
-            #expect(
-                LaunchRuntimePayload.parse(fields, resourcePolicy: profile, project: "/proj")
-                    == .failure(code),
-                "\(label)"
-            )
+            #expect(throws: code, "\(label)") {
+                try LaunchRuntimePayload.parse(fields, resourcePolicy: profile, project: "/proj")
+            }
         }
     }
 
@@ -235,51 +225,85 @@ struct LaunchPayloadParseTests {
         let profile = resourcePolicy
         // Unknown profile plus malformed hook reports the profile: the
         // lookup precedes hook selection.
-        #expect(LaunchRuntimePayload.parse(
-            LaunchFields(executable: "/bin/sh", resourceProfileID: "nope", hook: "not a tag!"),
-            resourcePolicy: profile,
-            project: "/proj"
-        ) == .failure(.resourceProfileUnavailable))
+        #expect(throws: WorkspaceControlCode.resourceProfileUnavailable) {
+            try LaunchRuntimePayload.parse(
+                LaunchFields(executable: "/bin/sh", resourceProfileID: "nope", hook: "not a tag!"),
+                resourcePolicy: profile,
+                project: "/proj"
+            )
+        }
         // Relative executable plus unknown profile reports invalidRequest:
         // the executable check precedes the lookup.
-        #expect(LaunchRuntimePayload.parse(
-            LaunchFields(executable: "bin/sh", resourceProfileID: "nope"),
-            resourcePolicy: profile,
-            project: "/proj"
-        ) == .failure(.invalidRequest))
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try LaunchRuntimePayload.parse(
+                LaunchFields(executable: "bin/sh", resourceProfileID: "nope"),
+                resourcePolicy: profile,
+                project: "/proj"
+            )
+        }
         // NUL executable plus unknown profile reports the profile: the
         // lookup precedes command construction. A command-first reorder
         // would report invalidRequest instead.
-        #expect(LaunchRuntimePayload.parse(
-            LaunchFields(executable: "/bin/\0sh", resourceProfileID: "nope"),
-            resourcePolicy: profile,
-            project: "/proj"
-        ) == .failure(.resourceProfileUnavailable))
+        #expect(throws: WorkspaceControlCode.resourceProfileUnavailable) {
+            try LaunchRuntimePayload.parse(
+                LaunchFields(executable: "/bin/\0sh", resourceProfileID: "nope"),
+                resourcePolicy: profile,
+                project: "/proj"
+            )
+        }
+    }
+
+    @Test func aProfileTheHostDoesNotKnowIsLookedUpOnceMore() throws {
+        let current = resourcePolicy
+        func parse(
+            id: String?, hook: String? = nil, reload: (@Sendable () -> RuntimeResourcePolicy?)?
+        ) throws(WorkspaceControlCode) -> LaunchRuntimePayload {
+            try LaunchRuntimePayload.parse(
+                LaunchFields(executable: "/bin/sh", resourceProfileID: id, hook: hook),
+                resourcePolicy: .empty, reloading: reload, project: "/proj"
+            )
+        }
+        #expect(try parse(id: "shell", reload: { current }).resourceProfile?.id == "shell")
+        // Nothing to look in, or still unknown: refused as before.
+        #expect(throws: WorkspaceControlCode.resourceProfileUnavailable) { try parse(id: "shell", reload: nil) }
+        #expect(throws: WorkspaceControlCode.resourceProfileUnavailable) { try parse(id: "shell", reload: { nil }) }
+        #expect(throws: WorkspaceControlCode.resourceProfileUnavailable) { try parse(id: "nope", reload: { current }) }
+        // The second look's own refusal is the answer.
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try parse(id: "shell", hook: "not a tag", reload: { current })
+        }
+        // Any other refusal, or no profile asked for, never reads the policy again.
+        let reads = Mutex(0)
+        let counted: @Sendable () -> RuntimeResourcePolicy? = {
+            reads.withLock { $0 += 1 }
+            return current
+        }
+        #expect(throws: WorkspaceControlCode.invalidRequest) { try parse(id: nil, hook: "not a tag", reload: counted) }
+        #expect(try parse(id: nil, reload: counted).resourceProfile == nil)
+        #expect(reads.withLock { $0 } == 0)
     }
 
     @Test func launchParseGatesProfileOnProject() {
-        #expect(LaunchRuntimePayload.parse(
-            LaunchFields(executable: "/bin/sh", resourceProfileID: "shell"),
-            resourcePolicy: resourcePolicy,
-            project: "/other"
-        ) == .failure(.resourceProfileUnavailable))
+        #expect(throws: WorkspaceControlCode.resourceProfileUnavailable) {
+            try LaunchRuntimePayload.parse(
+                LaunchFields(executable: "/bin/sh", resourceProfileID: "shell"),
+                resourcePolicy: resourcePolicy,
+                project: "/other"
+            )
+        }
     }
 
-    @Test func launchParseAcceptsWellFormedNonHostHookAsNil() {
-        let parsed = LaunchRuntimePayload.parse(
+    @Test func launchParseAcceptsWellFormedNonHostHookAsNil() throws {
+        let payload = try LaunchRuntimePayload.parse(
             LaunchFields(executable: "/bin/sh", hook: "agent-A"),
             resourcePolicy: .empty,
             project: "/proj"
         )
-        guard case .success(let payload) = parsed else {
-            Issue.record("tagged launch rejected: \(parsed)")
-            return
-        }
         #expect(payload.hook == nil)
     }
 
-    @Test func ensureParseRequiresTerminal() {
-        let valid = EnsureTerminalRuntimePayload.parse(LaunchFields(
+    @Test func ensureParseRequiresTerminal() throws {
+        let payload = try EnsureTerminalRuntimePayload.parse(LaunchFields(
             executable: "/bin/sh",
             arguments: ["-l"],
             resourceProfileID: "shell",
@@ -288,53 +312,49 @@ struct LaunchPayloadParseTests {
             rows: 24,
             columns: 80
         ))
-        guard case .success(let payload) = valid else {
-            Issue.record("valid ensure rejected: \(valid)")
-            return
-        }
         #expect(payload.command.arguments == ["-l"])
         #expect(payload.io == .pseudoTerminal(rows: 24, columns: 80))
         #expect(payload.hook == .codex)
         #expect(payload.resourceProfileID == "shell")
-        #expect(EnsureTerminalRuntimePayload.parse(
-            LaunchFields(executable: "/bin/sh")
-        ) == .failure(.invalidRequest))
-        #expect(EnsureTerminalRuntimePayload.parse(
-            LaunchFields(executable: "/bin/sh", io: "terminal")
-        ) == .failure(.invalidRequest))
-        #expect(EnsureTerminalRuntimePayload.parse(
-            LaunchFields(hook: "not a tag!", io: "terminal", rows: 24, columns: 80)
-        ) == .failure(.invalidRequest))
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try EnsureTerminalRuntimePayload.parse(
+                LaunchFields(executable: "/bin/sh")
+            )
+        }
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try EnsureTerminalRuntimePayload.parse(
+                LaunchFields(executable: "/bin/sh", io: "terminal")
+            )
+        }
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try EnsureTerminalRuntimePayload.parse(
+                LaunchFields(hook: "not a tag!", io: "terminal", rows: 24, columns: 80)
+            )
+        }
         // A reused runtime keeps its deadline; a new one is not dropped silently.
-        #expect(EnsureTerminalRuntimePayload.parse(LaunchFields(
-            executable: "/bin/sh", io: "terminal", rows: 24, columns: 80, timeoutSeconds: 30
-        )) == .failure(.invalidRequest))
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try EnsureTerminalRuntimePayload.parse(LaunchFields(
+                executable: "/bin/sh", io: "terminal", rows: 24, columns: 80, timeoutSeconds: 30
+            ))
+        }
     }
 
-    @Test func ensureParseDefersProfileLookup() {
+    @Test func ensureParseDefersProfileLookup() throws {
         // An unknown profile parses: the existing-runtime shortcut is
         // profile-agnostic and creation re-adjudicates through launch().
-        let parsed = EnsureTerminalRuntimePayload.parse(LaunchFields(
+        let payload = try EnsureTerminalRuntimePayload.parse(LaunchFields(
             executable: "/bin/sh",
             resourceProfileID: "no-such-profile",
             io: "terminal",
             rows: 24,
             columns: 80
         ))
-        guard case .success(let payload) = parsed else {
-            Issue.record("ensure with unknown profile rejected: \(parsed)")
-            return
-        }
         #expect(payload.resourceProfileID == "no-such-profile")
     }
 
-    @Test func cancelParseRequiresRuntime() {
-        #expect(CancelRuntimePayload.parse(.init()) == .failure(.invalidRequest))
-        let parsed = CancelRuntimePayload.parse(.init(runtime: LaunchParityFixtures.runtime))
-        guard case .success(let payload) = parsed else {
-            Issue.record("cancel rejected: \(parsed)")
-            return
-        }
+    @Test func cancelParseRequiresRuntime() throws {
+        #expect(throws: WorkspaceControlCode.invalidRequest) { try CancelRuntimePayload.parse(.init()) }
+        let payload = try CancelRuntimePayload.parse(.init(runtime: LaunchParityFixtures.runtime))
         #expect(payload.runtime == LaunchParityFixtures.runtime)
     }
 
@@ -406,9 +426,11 @@ struct LaunchPayloadParseTests {
             Issue.record("invalid launch must still yield its payload")
             return
         }
-        #expect(LaunchRuntimePayload.parse(
-            fields, resourcePolicy: .empty, project: "/proj"
-        ) == .failure(.invalidRequest))
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try LaunchRuntimePayload.parse(
+                fields, resourcePolicy: .empty, project: "/proj"
+            )
+        }
         guard case .frame(let driven) = WorkspaceControlCodec.decodeRequest(
             Data("{\"v\":1,\"op\":\"terminalOutput\"}".utf8)
         ) else {
@@ -829,32 +851,19 @@ struct MicroVMLaunchWireTests {
         }
     }
 
-    @Test func launchParseCarriesMicroVMOptions() {
-        let parsed = LaunchRuntimePayload.parse(
+    @Test func launchParseCarriesMicroVMOptions() throws {
+        let payload = try LaunchRuntimePayload.parse(
             .init(executable: "/bin/sh", microvm: options),
             resourcePolicy: .empty,
             project: "/proj"
         )
-        guard case .success(let payload) = parsed else {
-            Issue.record("micro-VM launch rejected: \(parsed)")
-            return
-        }
         #expect(payload.microVM == options)
     }
 
     @Test func ensureTerminalRuntimeRefusesMicroVM() {
-        let parsed = EnsureTerminalRuntimePayload.parse(
-            .init(
-                executable: "/bin/sh",
-                microvm: options,
-                io: "terminal",
-                rows: 24,
-                columns: 80
-            )
-        )
-        guard case .failure(.invalidRequest) = parsed else {
-            Issue.record("ensure must refuse a micro-VM request: \(parsed)")
-            return
+        #expect(throws: WorkspaceControlCode.invalidRequest) {
+            try EnsureTerminalRuntimePayload.parse(
+                .init(executable: "/bin/sh", microvm: options, io: "terminal", rows: 24, columns: 80))
         }
     }
 }

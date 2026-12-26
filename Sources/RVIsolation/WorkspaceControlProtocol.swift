@@ -189,20 +189,20 @@ func workspaceLaunchIO(
     io: String?,
     rows: Int?,
     columns: Int?
-) -> Result<IsolatedIO, WorkspaceControlCode> {
+) throws(WorkspaceControlCode) -> IsolatedIO {
     switch io {
     case nil, "discard":
         guard rows == nil, columns == nil else {
-            return .failure(.invalidRequest)
+            throw .invalidRequest
         }
-        return .success(.discard)
+        return .discard
     case "terminal":
         guard let rows, let columns, TerminalStreamLimits.accepts(rows: rows, columns: columns) else {
-            return .failure(.invalidRequest)
+            throw .invalidRequest
         }
-        return .success(.pseudoTerminal(rows: rows, columns: columns))
+        return .pseudoTerminal(rows: rows, columns: columns)
     default:
-        return .failure(.invalidRequest)
+        throw .invalidRequest
     }
 }
 

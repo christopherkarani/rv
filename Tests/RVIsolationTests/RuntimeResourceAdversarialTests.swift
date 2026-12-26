@@ -289,7 +289,7 @@ import Testing
     )
     let helloBody = try #require(WorkspaceControlCodec.encodeRequest(hello))
     #expect(WorkspaceControlSocket.writeFrame(fd: raw, body: helloBody))
-    _ = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 2).get()
+    _ = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 2)
     let ensure = WorkspaceControlRequestFrame(
         id: UUID(),
         payload: .ensureTerminalRuntime(.init(
@@ -303,7 +303,7 @@ import Testing
     )
     let ensureBody = try #require(WorkspaceControlCodec.encodeRequest(ensure))
     #expect(WorkspaceControlSocket.writeFrame(fd: raw, body: ensureBody))
-    let reply = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 10).get()
+    let reply = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 10)
     guard case .frame(let refused) = WorkspaceControlCodec.decodeResponse(reply) else {
         Issue.record("ensure with an unknown profile must receive a protocol error")
         return
