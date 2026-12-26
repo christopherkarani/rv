@@ -357,14 +357,14 @@
  14:28  Codex    ~/api     wrote src/routes.ts · npm test · git diff --stat · …   7 steps │ 47 quiet steps                    15:48
  14:16  Claude   ~/shop    wrote src/cart.ts, src/store.ts · …                   14 steps │
                                                                                           │ wrote theme/base.css ×11
- Earlier today ────────────────────────────────────────────── 2 stopped · 2 can come back │ wrote 4 more files
- 11:30  Claude   ~/shop  ↶ 8 files came home                                              │ ran   npm run dev ×2
-                           rv kept the 8 files from before                                │ read  26 files
- 11:15                     wrote src/checkout.ts, src/api.ts · …                 41 steps │
- 11:15                   ✕ git reset --hard                                       stopped │ Nothing rv had to stop or keep.
-                           throws away changes you haven't committed                      │
- 11:05                     rg "price" src ×5 · git diff ×6 · read 31 files       42 steps │ Claude · ~/blog · in a box
- 09:41  Pi       ~/blog    npm run build -- --profile ×4 · …                     21 steps │
+ Earlier today ────────────────────────────────────────────── 2 stopped · 2 can come back │ wrote d.css ×2
+ 11:30  Claude   ~/shop  ↶ 8 files came home                                              │ wrote 3 more files
+                           rv kept the 8 files from before                                │ ran   npm run dev ×2
+ 11:15                     wrote src/checkout.ts, src/api.ts · …                 41 steps │ read  26 files
+ 11:15                   ✕ git reset --hard                                       stopped │
+                           throws away changes you haven't committed                      │ Nothing rv had to stop or keep.
+ 11:05                     rg "price" src ×5 · git diff ×6 · read 31 files       42 steps │
+ 09:41  Pi       ~/blog    npm run build -- --profile ×4 · …                     21 steps │ Claude · ~/blog · in a box
  09:12  Claude   ~/api     du -sh node_modules/* ×22                             22 steps │
  09:12                   ↶ rm -rf node_modules/.cache                                     │
                            rv kept 310 files first                                        │
@@ -380,7 +380,7 @@
  17:11                     kubectl get pods ×6 · read 9 files                    15 steps │
  16:02  Claude   ~/blog  ↶ 5 files came home                                              │
                            put back, as it was before                                     │
->15:48  Claude   ~/blog    wrote theme/base.css, 4 more files · …                47 steps │
+>15:48  Claude   ~/blog    wrote theme/base.css, d.css · npm run dev ×2 · …      47 steps │
 
  ↑↓ move   ⏎ open Claude   ←→ filter   / find   ⇥ now   ? keys
 === log-all
@@ -604,9 +604,9 @@
                           │ A box came home  ~/shop                                                      │~/shop
                           │                                                                              │
  Earlier today ───────────│ + 8 files go back to before the box                                          │go back
- 11:30  Claude   ~/shop  ↶│ ▌ You changed src/api.ts after Claude did. That goes too, and rv keeps it.   │as changed after this.
-                          ╰──────────────────────────────────────────────────────────────────────────────╯
- 09:12  Claude   ~/api   ↶ rm -rf node_modules/.cache                                     │ src/checkout.ts                    +118
+ 11:30  Claude   ~/shop  ↶│ ▌ src/api.ts was changed after the box ended. That goes too, and rv keeps    │as changed after this.
+                          │ ▌ it.                                                                        │
+ 09:12  Claude   ~/api   ↶╰──────────────────────────────────────────────────────────────────────────────╯s                    +118
                            rv kept 310 files first                                        │ src/api.ts                       +12 −3
                                                                                           │ src/money.ts                        +34
  Yesterday ────────────────────────────────────────────────────────────────────────────── │ src/routes.ts                     +4 −1

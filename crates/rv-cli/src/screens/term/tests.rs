@@ -3,6 +3,11 @@
 //!
 //! `tests/pictures/term` holds the agreed mockup as text: a picked row begins with `>`
 //! and a filled word stands in brackets.
+//!
+//! Three things in them are not the mockup's, and were agreed on 26 December
+//! 2026: an undo says that a file "was changed after the box ended" and not who
+//! did it, a narrow "New agent" wraps its last sentence, and an old group of
+//! quiet steps names its files one by one.
 
 use std::path::Path;
 
@@ -249,7 +254,7 @@ fn made() -> Made {
     let steps = vec![made.stop(-11_800, "git reset --hard", RESET), made.home(-10_920, 8)];
     let copy = steps[1].back.as_ref().unwrap().copy.clone();
     let since =
-        Since { says: "src/api.ts was changed after".to_owned(), what: "Claude's box".to_owned() };
+        Since { says: "src/api.ts was changed after".to_owned(), what: "the box ended".to_owned() };
     made.world.since.insert(copy, since);
     made.also(steps);
     made.last().files = [

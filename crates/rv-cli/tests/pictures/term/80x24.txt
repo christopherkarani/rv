@@ -270,7 +270,7 @@
  17:11                     kubectl get pods ×6 · read 9 files          15 steps
  16:02  Claude   ~/blog  ↶ 5 files came home
                            put back, as it was before
->15:48  Claude   ~/blog    wrote theme/base.css, 4 more files · …      47 steps
+>15:48  Claude   ~/blog    wrote theme/base.css, d.css · …             47 steps
 
  ↑↓ move   ⏎ more   ←→ filter   / find   a unfold all   ⇥ now   ? keys
 === log-all
@@ -434,9 +434,9 @@
  │ A box came home  ~/shop                                                    │
  │                                                                            │
  │ + 8 files go back to before the box                                        │
- │ ▌ You changed src/api.ts after Claude did. That goes too, and rv keeps it. │
+ │ ▌ src/api.ts was changed after the box ended. That goes too, and rv keeps  │
+ │ ▌ it.                                                                      │
  ╰────────────────────────────────────────────────────────────────────────────╯
- 09:12  Claude   ~/api   ↶ rm -rf node_modules/.cache
                            rv kept 310 files first
 
  Yesterday ────────────────────────────────────────────────────────────────────

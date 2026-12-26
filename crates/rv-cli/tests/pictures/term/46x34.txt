@@ -378,7 +378,7 @@
          OpenCode ~/infra · 15 steps
  16:02 ↶ 5 files came home
          Claude ~/blog · put back
->15:48   wrote theme/base.css · …
+>15:48   wrote theme/base.css, d.css · …
 >        Claude ~/blog · 47 steps
 
 
@@ -604,8 +604,8 @@
  │ A box came home  ~/shop                  │
  │                                          │
  │ + 8 files go back to before the box      │
- │ ▌ You changed src/api.ts after Claude    │
- │ ▌ did. That goes too, and rv keeps it.   │
+ │ ▌ src/api.ts was changed after the box   │
+ │ ▌ ended. That goes too, and rv keeps it. │
  ╰──────────────────────────────────────────╯
          Claude ~/api · rv kept 310 files
 
@@ -644,9 +644,9 @@
  │   Pi                                     │
  │   Antigravity                            │
  │                                          │
- │ It takes this window. rv term is back w… │
+ │ It takes this window. rv term is back    │
+ │ when it ends.                            │
  ╰──────────────────────────────────────────╯
- │ right on your Mac, no box                │
  │   ran   git status                5m ago │
  │   ran   ls dist                   4m ago │
  │   ran   rg "dist/old" -l          4m ago │
