@@ -11,6 +11,7 @@ mod agent_hooks;
 mod care;
 mod commits;
 mod compare;
+mod held;
 mod land;
 mod lines;
 mod place;
@@ -22,6 +23,7 @@ use rv_core::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::ProjectCopy;
+pub use held::{Stands, Waiting, waiting};
 pub use land::{Held, Landed, Landing};
 
 /// What came out of a box, next to what the person did meanwhile.

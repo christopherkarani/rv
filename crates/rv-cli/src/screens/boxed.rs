@@ -238,7 +238,13 @@ pub(super) fn while_away(paths: &Paths) -> Vec<String> {
                 }
                 under(&said);
                 if let Some(held) = end::held_and_why(landed, paths.home()) {
-                    under(&format!("Held {held}."));
+                    let lets_in = landed.held.iter().any(|one| one.runs.is_some());
+                    let then = if lets_in {
+                        format!(" {} shows it, and can let it in.", typed("rv held"))
+                    } else {
+                        String::new()
+                    };
+                    under(&format!("Held {held}.{then}"));
                 }
                 lines.extend(end::news(one.host, landed).iter().map(|line| format!("  {line}")));
             }

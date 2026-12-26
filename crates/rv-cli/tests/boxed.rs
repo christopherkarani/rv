@@ -97,7 +97,7 @@ fn a_box_cannot_keep_rv_busy_with_stops() {
     sh(world.home.path(), "mkfifo fifo");
     world.agent(&format!(
         r#"stop='{{"id":"aaaaaa%s","at":"2026-01-01T00:00:00Z","cwd":"/work","kind":"shell","what":"claude --settings {}"}}'
-        stops=$(for i in 10 11 12 13 14 15 16 17 18 19; do printf "$stop," $i; done)
+        stops=$(for i in $(seq 10 49); do printf "$stop," $i; done)
         echo "{{\"ended\":{{\"stops\":[${{stops%,}}]}}}}" > note
         mv note "$HOME"/../../copies/*/talk/note
         kill -KILL $PPID"#,
@@ -106,14 +106,10 @@ fn a_box_cannot_keep_rv_busy_with_stops() {
     let start = Instant::now();
     let (said, _) = world.run("claude");
     let took = start.elapsed();
-    // A box with nothing to say, on the same computer.
-    world.agent("");
-    let start = Instant::now();
-    world.run("claude");
-    let most = start.elapsed() * 2 + Duration::from_secs(5);
     assert!(said.contains("  Stopped   claude --settings "), "{said}");
-    assert!(said.contains("  and 9 more\n"), "{said}");
-    assert!(took < most, "{took:?}, and at most {most:?}");
+    assert!(said.contains("  and 39 more\n"), "{said}");
+    // One at a time they would take a minute.
+    assert!(took < Duration::from_secs(40), "{took:?}");
 }
 
 #[test]

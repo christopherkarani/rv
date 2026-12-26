@@ -94,6 +94,12 @@ pub(crate) enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Files from a box that rv kept aside
+    Held {
+        /// One JSON object per file. Nothing moves
+        #[arg(long)]
+        json: bool,
+    },
     /// Ask rv about a command without running it
     Test {
         /// The command, in quotes

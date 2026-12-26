@@ -1,6 +1,7 @@
 //! The landing: everything that can fail is done before anything changes.
 
 use std::collections::HashSet;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::commits::{Commits, Plan};
 use super::compare::{Act, Compared, Step, beside};
 use super::place::{Place, Ready};
-use super::{Change, ChangeKind, Fate, Homecoming, Lines};
+use super::{Change, ChangeKind, Fate, Homecoming, Lines, held};
 use crate::ProjectCopy;
 use crate::copy;
 use crate::tree::{self, Take, What};
@@ -63,6 +64,13 @@ pub struct Held {
     pub path: PathBuf,
     /// "would run on this computer at every commit".
     pub why: String,
+    /// When this computer would run it: "at every commit". Only such a file
+    /// can still be let in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs: Option<String>,
+    /// It has a stand-in where a key would be.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_stand_in: bool,
 }
 
 impl Landed {
@@ -95,9 +103,11 @@ impl Homecoming {
         let id = new_id(Timestamp::now());
         let held = landing.held.join(&id);
         let landed = self.land_as(&id, &held, copy, landing);
-        if landed.is_err() {
-            let _ = std::fs::remove_dir_all(&held);
-        }
+        let _ = match &landed {
+            // Without the note the files are still where the screen says.
+            Ok(landed) => held::note(landed, landing.host, &copy.project).is_ok(),
+            Err(_) => std::fs::remove_dir_all(&held).is_ok(),
+        };
         // The copy goes away next, so all of it must be on the disk.
         rustix::fs::sync();
         landed
@@ -190,6 +200,7 @@ impl Homecoming {
 impl Landed {
     /// Counts a change, and saves it when it did not come home.
     fn tell(&mut self, copy: &ProjectCopy, change: &Change, held: &Path) -> Result<()> {
+        let mut runs = None;
         let why = match &change.fate {
             // Git's settings are no file of the project.
             Fate::Lands if change.path.starts_with(".git") => return Ok(()),
@@ -212,14 +223,26 @@ impl Landed {
                 self.stayed.push(change.path.clone());
                 return Ok(());
             }
-            Fate::Runs(when) => format!("would run on this computer {when}"),
+            Fate::Runs(when) => {
+                runs = Some((*when).to_owned());
+                format!("would run on this computer {when}")
+            }
             Fate::Held(why) => (*why).to_owned(),
         };
         if change.kind != ChangeKind::Removed {
-            save(&copy.work.join(&change.path), &held_as(&held.join(&change.path)))?;
+            let to = held_as(&held.join(&change.path));
+            save(&copy.work.join(&change.path), &to)?;
+            // With the project's own keys, as it would have come home.
+            if let [Step { act: Act::File { text: Some(text), mode }, .. }] = &*change.steps {
+                let own = std::fs::Permissions::from_mode(*mode);
+                std::fs::set_permissions(&to, own)
+                    .and_then(|()| std::fs::write(&to, text))
+                    .map_err(Error::file("Writing", &to))?;
+            }
             self.held_in = Some(held.to_owned());
         }
-        self.held.push(Held { path: change.path.clone(), why });
+        let (path, has_stand_in) = (change.path.clone(), change.holds_stand_in);
+        self.held.push(Held { path, why, runs, has_stand_in });
         Ok(())
     }
 
@@ -229,7 +252,8 @@ impl Landed {
         let path = PathBuf::from("commits.git");
         save(&commits.inbox, &held.join(&path))?;
         self.held_in = Some(held.to_owned());
-        self.held.push(Held { path, why: format!("the commits did not come home: {why}") });
+        let why = format!("the commits did not come home: {why}");
+        self.held.push(Held { path, why, runs: None, has_stand_in: false });
         Ok(())
     }
 }
@@ -272,7 +296,7 @@ const REPOSITORY: &str = "repository";
 
 /// The keeper notes the folders on the way to a new file. An empty folder is
 /// named by a file that never comes.
-fn in_folder(path: &Path) -> PathBuf {
+pub(super) fn in_folder(path: &Path) -> PathBuf {
     path.join(".rv-none")
 }
 
@@ -413,12 +437,15 @@ fn first_taken(place: &Place, path: &Path) -> PathBuf {
     taken.last().map_or_else(|| path.to_owned(), Path::to_owned)
 }
 
-/// A repository that waits is none until the person gives it its name back: Git
-/// would run its hooks as soon as somebody looks at it.
-fn held_as(path: &Path) -> PathBuf {
+/// The name of a repository that waits. It is none until a person lets it in:
+/// Git would run its hooks as soon as somebody looks at it.
+pub(super) const GIT_FROM_BOX: &str = ".git-from-box";
+
+/// Where a path of the project waits, below the folder of its landing.
+pub(super) fn held_as(path: &Path) -> PathBuf {
     let is_git = path.file_name().is_some_and(|name| tree::folded(Path::new(name)) == ".git");
     // Of the project's own, only a file or two are here.
-    if is_git { path.with_file_name(".git-from-box") } else { path.to_owned() }
+    if is_git { path.with_file_name(GIT_FROM_BOX) } else { path.to_owned() }
 }
 
 /// Copies a file, a link or a folder to where the person can look at it. rv's

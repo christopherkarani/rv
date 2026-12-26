@@ -93,7 +93,7 @@ impl World {
     pub fn rv(&self, folder: &Path, line: &str) -> Command {
         let mut rv = Command::new(self.home.path().join(".rv2/bin/rv"));
         rv.args(line.split_whitespace()).current_dir(folder);
-        rv.env("RV_TEST_MSB", "1").env("GIT_CONFIG_GLOBAL", "/dev/null");
+        rv.env("RV_TEST_MSB", "1").env("GIT_CONFIG_GLOBAL", "/dev/null").env("NO_COLOR", "1");
         let path = std::env::var("PATH").unwrap();
         rv.env("PATH", format!("{}/bin:{path}", self.home.path().display()));
         // Never the keyring of whoever runs these tests.

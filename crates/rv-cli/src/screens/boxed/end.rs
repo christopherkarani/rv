@@ -284,7 +284,13 @@ impl Told<'_> {
         } else {
             None
         };
-        lines.extend(next.into_iter().flat_map(|next| [String::new(), next]));
+        let is_held = landed.held_in.is_some() && landed.held.iter().any(|one| one.runs.is_some());
+        let held = is_held.then(|| look::way("Let it in after all", "rv held"));
+        let ways: Vec<String> = next.into_iter().chain(held).collect();
+        if !ways.is_empty() {
+            lines.push(String::new());
+            lines.extend(ways);
+        }
         lines
     }
 
@@ -351,8 +357,7 @@ pub(super) fn news(host: Host, landed: &Landed) -> Vec<String> {
         )
     }));
     // The question told about the others.
-    let quiet: Vec<_> =
-        landed.held.iter().filter(|held| !held.why.starts_with("would run")).collect();
+    let quiet: Vec<_> = landed.held.iter().filter(|held| held.runs.is_none()).collect();
     lines.extend(few(&quiet, |held| some(show(&held.path), plain(&held.why))));
     let is_beside = |path: &Path| landed.beside.iter().any(|(of, _)| of == path);
     let stand_ins: Vec<_> = landed.stand_ins.iter().filter(|path| !is_beside(path)).collect();

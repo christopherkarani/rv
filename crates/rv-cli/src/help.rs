@@ -58,7 +58,7 @@ const EVERY_DAY: [Page; 3] = [
     },
 ];
 
-const LOOK_AND_SET_UP: [Page; 9] = [
+const LOOK_AND_SET_UP: [Page; 10] = [
     Page {
         word: "log",
         says: "what agents did",
@@ -70,6 +70,18 @@ const LOOK_AND_SET_UP: [Page; 9] = [
             ("rv log --json", "one JSON object a line, for a script"),
         ],
         notes: &[],
+    },
+    Page {
+        word: "held",
+        says: "files from a box that rv kept aside",
+        ways: &[
+            ("rv held", "read them, let one in or delete it"),
+            ("rv held --json", "one JSON object a file, for a script"),
+        ],
+        notes: &[
+            "Your computer would run these by itself: a Git hook, an editor's task.",
+            "When a box brings one home, rv asks. After a no it waits here.",
+        ],
     },
     Page {
         word: "test",

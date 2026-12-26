@@ -175,6 +175,7 @@ const fn only_shows(command: &Command) -> bool {
     match command {
         Command::Why { .. }
         | Command::Log { .. }
+        | Command::Held { .. }
         | Command::Doctor { .. }
         | Command::Test { .. }
         | Command::Keys { action: None | Some(Keys::List | Keys::One(_)), .. }

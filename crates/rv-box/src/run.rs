@@ -387,7 +387,7 @@ fn open_lock(folder: &Path, name: &str) -> Result<File> {
     file.map_err(Error::file("Locking", &path))
 }
 
-fn write(path: &Path, what: &impl Serialize) -> Result<()> {
+pub(crate) fn write(path: &Path, what: &impl Serialize) -> Result<()> {
     let damaged =
         |why: serde_json::Error| Error::Damaged { path: path.to_owned(), why: why.to_string() };
     let text = serde_json::to_vec(what).map_err(damaged)?;
@@ -400,7 +400,7 @@ fn write(path: &Path, what: &impl Serialize) -> Result<()> {
     written.map_err(Error::file("Writing", path))
 }
 
-fn read<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
+pub(crate) fn read<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 

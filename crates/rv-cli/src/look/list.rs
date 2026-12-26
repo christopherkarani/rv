@@ -187,8 +187,7 @@ impl List {
 pub(crate) fn view(draw: impl FnOnce(), foot: &str, keys: &[Key]) -> Key {
     let Some(mut typed) = Keys::open() else { return Key::Leave };
     typed.mark_pastes();
-    write("\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J");
-    let _back = Back;
+    let _back = Back::later();
     draw();
     super::blank();
     super::say(&format!("  {}", grey(foot)));
@@ -201,8 +200,22 @@ pub(crate) fn view(draw: impl FnOnce(), foot: &str, keys: &[Key]) -> Key {
     }
 }
 
+/// The same for something that waits for keys by itself, such as a list.
+pub(crate) fn apart<T>(show: impl FnOnce() -> T) -> T {
+    let _back = Back::later();
+    show()
+}
+
 /// Gives the window back, however the view ends.
 struct Back;
+
+impl Back {
+    /// Clears the window, and gives it back later.
+    fn later() -> Self {
+        write("\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J");
+        Self
+    }
+}
 
 impl Drop for Back {
     fn drop(&mut self) {

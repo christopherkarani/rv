@@ -34,7 +34,7 @@ use rv_core::paths::COMMAND_NAME;
 
 pub(crate) use ask::{Question, asking, instead, words};
 pub(crate) use error::{error, is_for_a_person, unknown, wrong};
-pub(crate) use list::{List, Row, success, view};
+pub(crate) use list::{List, Row, apart, success, view};
 pub(crate) use paint::{SPINNER, Tone, beside, blue, bold, green, grey, paint, red};
 pub(crate) use stage::{Arrived, Stage, Step, line, lines, long, megabytes, short};
 pub(crate) use tty::Key;
@@ -249,7 +249,27 @@ pub(crate) fn wrapped(text: &str, before: usize) -> Vec<String> {
     fold(text, room)
 }
 
-/// The same for standard error.
+/// The text in pieces that fit when `before` columns come first. Unlike
+/// [`wrapped`] it keeps every space: for what must be read to the letter.
+pub(crate) fn pieces(text: &str, before: usize) -> Vec<String> {
+    let room = columns(&Term::stdout()).saturating_sub(before).max(16);
+    let mut lines = vec![String::new()];
+    let mut taken = 0;
+    for letter in text.chars() {
+        let wide = measure_text_width(letter.encode_utf8(&mut [0; 4]));
+        if taken + wide > room {
+            lines.push(String::new());
+            taken = 0;
+        }
+        taken += wide;
+        if let Some(line) = lines.last_mut() {
+            line.push(letter);
+        }
+    }
+    lines
+}
+
+/// The same as [`wrapped`] for standard error.
 fn wrapped_beside(text: &str, before: usize) -> Vec<String> {
     let room = match surface(&std::io::stderr()) {
         Surface::Pipe => usize::MAX,
