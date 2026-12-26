@@ -1416,7 +1416,9 @@ full, the request holding the most fails, even if its upstream has already
 finished. A failed request's upstream request is cancelled, and its client's
 answer ends cut short, without the chunked terminator. **On Linux an answer
 over 64 MiB from an upstream faster than the gateway forwards it is
-therefore cut off, with no terminator.** On loopback the gateway forwarded
+therefore cut off, with no terminator.** Checking for the secret counts
+toward that pace, and an answer full of near matches (escapes, or the start
+of the secret again and again) is checked more slowly. On loopback the gateway forwarded
 144–373 MB/s to a client reading as fast as it could: a 64 MiB answer from
 an unthrottled upstream arrived whole with 43 MiB waiting, and a 256 MiB
 one was cut off after 32 MiB. From an upstream sending 125 MB/s a client
