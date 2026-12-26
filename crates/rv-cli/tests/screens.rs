@@ -230,7 +230,7 @@ fn undo_typed_again_only_says_what_is_next() {
              \u{20} The last undo is done already. Next would be: echo second > a.txt, just now\n\
              \u{20} Brings back\n\
              \u{20}   a.txt\n\
-             \u{20}   + 1 file comes back   nothing else changes\n\
+             \u{20}   + 1 file comes back   what is there now is kept too\n\
              \n\
              > Undo that too: rv2 undo ID0000\n"
         );
@@ -467,6 +467,10 @@ fn a_word_from_elsewhere_leads_somewhere() {
         ("observe", "rv2 --help"),
         ("unlock", "rv2 --help"),
         ("satus", "rv2"),
+        // The nearest word, not the first that is a little like it.
+        ("undoo", "rv2 undo"),
+        ("docter", "rv2 doctor"),
+        ("hlp", "rv2 --help"),
         ("keys ad", "rv2 keys add"),
     ] {
         let (screen, code) = rv.screen(&here, word);
@@ -493,6 +497,7 @@ fn a_script_gets_the_answers_as_data() {
     assert_eq!(json("undo --json"), copies);
     assert!(!here.join("dist").exists());
     assert_eq!(json("keys --json"), Vec::<serde_json::Value>::new());
+    assert_eq!(json("keys list --json"), Vec::<serde_json::Value>::new());
     let doctor = json("doctor --json");
     assert!(doctor.len() == 1 && doctor[0]["issues"].is_array(), "{doctor:?}");
 }

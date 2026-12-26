@@ -216,13 +216,15 @@ fn what_was_changed_after_the_command_is_told() {
         file.set_modified(soon).unwrap();
     };
     let names = |world: &World, copy: &rv_undo::Copy| {
-        let all = world.keeper.changed_since(copy).into_iter();
+        let all = world.keeper.changed_since(copy).later.into_iter();
         all.map(|one| one.path.strip_prefix(&world.project).unwrap().display().to_string())
             .collect::<Vec<_>>()
     };
     let world = World::new();
     let copy = world.does("rm -rf src && echo gone > a.txt").unwrap();
     assert!(names(&world, &copy).is_empty(), "the command's own work is no news");
+    let in_doubt = world.keeper.changed_since(&copy).in_doubt;
+    assert!(in_doubt.len() == 1 && in_doubt[0].path.ends_with("a.txt"), "{in_doubt:?}");
     world.write("a.txt", "mine\n");
     world.write("src/main.rs", "mine\n");
     // The same as in the copy, and nothing to do with it.

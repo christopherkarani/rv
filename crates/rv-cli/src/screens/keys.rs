@@ -23,9 +23,14 @@ use crate::person;
 /// put on the command line.
 pub(super) fn show(action: Option<Keys>, json: bool, paths: &Paths) -> Result<ExitCode> {
     match action {
-        None | Some(Keys::List) if json => as_json(paths),
-        None | Some(Keys::List) => list(paths),
-        Some(Keys::One(words)) => one(&words, paths),
+        Some(Keys::List { json: true }) => as_json(paths, None),
+        None | Some(Keys::List { .. }) if json => as_json(paths, None),
+        None | Some(Keys::List { .. }) => list(paths),
+        Some(Keys::One(words)) => match &*words {
+            [word, option] if option == "--json" => as_json(paths, Some(word)),
+            [word] if json => as_json(paths, Some(word)),
+            words => one(words, paths),
+        },
         Some(Keys::Add { name, site }) => {
             add(&name, site.as_deref(), &here()?, paths, &AtTheTerminal)
         }
@@ -134,10 +139,15 @@ fn held_in(paths: &Paths) -> &'static str {
 }
 
 /// One object for each key. The value is nowhere in it.
-fn as_json(paths: &Paths) -> Result<ExitCode> {
+fn as_json(paths: &Paths, only: Option<&str>) -> Result<ExitCode> {
     let here = here()?;
     let uses = last_uses(paths);
-    for kept in index::load(&paths.keys())? {
+    let all = index::load(&paths.keys())?;
+    let all = match only {
+        Some(word) => vec![found(word, all).ok_or_else(no_such_key)?],
+        None => all,
+    };
+    for kept in all {
         let used = uses.get(&kept.key.name);
         let sites: Vec<String> = kept.key.sites.iter().map(ToString::to_string).collect();
         let folders: Vec<_> = kept.folders.iter().map(|at| at.display().to_string()).collect();
@@ -154,6 +164,10 @@ fn as_json(paths: &Paths) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn no_such_key() -> Error {
+    Error::NotFound { what: "rv keeps no key by that name.".to_owned(), try_this: Some("rv keys") }
+}
+
 /// `rv keys stripe`: the page of one key.
 fn one(words: &[String], paths: &Paths) -> Result<ExitCode> {
     let kept = match words {
@@ -161,10 +175,7 @@ fn one(words: &[String], paths: &Paths) -> Result<ExitCode> {
         _ => None,
     };
     let Some(kept) = kept else {
-        return Err(Error::NotFound {
-            what: "rv keeps no key by that name.".to_owned(),
-            try_this: Some("rv keys"),
-        });
+        return Err(no_such_key());
     };
     look::header("keys", "");
     page(&kept, &last_uses(paths), paths);
@@ -434,10 +445,7 @@ fn unchanged() -> Result<ExitCode> {
 
 fn remove(name: &str, paths: &Paths, person: &dyn Person) -> Result<ExitCode> {
     let Some(kept) = found(name, index::load(&paths.keys())?) else {
-        return Err(Error::NotFound {
-            what: "rv keeps no key by that name.".to_owned(),
-            try_this: Some("rv keys"),
-        });
+        return Err(no_such_key());
     };
     person.check("remove a key")?;
     look::header("keys remove", "");

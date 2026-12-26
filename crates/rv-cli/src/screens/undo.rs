@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use rv_core::{Paths, Result};
 use rv_log::{Entry, Event, Log, NotKept};
-use rv_undo::{Changed, Copy, Keeper, KeptFile, KeptReference, Kind, PutBack};
+use rv_undo::{Changed, Copy, Keeper, KeptFile, KeptReference, Kind, PutBack, Since};
 use serde_json::json;
 
 use super::{boxed, log};
@@ -92,7 +92,7 @@ fn next_would_be(keeper: &Keeper, copy: &Copy, paths: &Paths) -> ExitCode {
 /// One copy for a script. Nothing changes.
 fn as_json(copy: &Copy, keeper: &Keeper, paths: &Paths) -> serde_json::Value {
     let path = |path: &Path| path.display().to_string();
-    let changed = || keeper.changed_since(copy).iter().map(|one| path(&one.path)).collect();
+    let changed = || keeper.changed_since(copy).later.iter().map(|one| path(&one.path)).collect();
     // What was put back already has nothing left to warn about.
     let changed: Vec<String> = if copy.put_back.is_some() { Vec::new() } else { changed() };
     json!({
@@ -344,7 +344,7 @@ fn row(copy: &Copy, has_id: bool) -> String {
 }
 
 /// What would come back, and what would go.
-fn view(copy: &Copy, changed: &[Changed], all: bool, paths: &Paths) -> Vec<String> {
+fn view(copy: &Copy, since: &Since, all: bool, paths: &Paths) -> Vec<String> {
     let mut lines = Vec::new();
     let names = parts(copy, paths.home());
     let from = copy.project.as_deref().filter(|_| all);
@@ -353,7 +353,7 @@ fn view(copy: &Copy, changed: &[Changed], all: bool, paths: &Paths) -> Vec<Strin
     if let Some(what) = takes(copy, paths.home()).filter(|_| !is_gain) {
         // `Takes away src/legacy again, 12 files`
         lines.push(format!("  {} {what}{}", grey("Takes away"), grey(&from)));
-        lines.extend(newer(copy, changed, paths.home()).map(warning));
+        lines.extend(newer(copy, &since.later, paths.home()).map(warning));
         return lines;
     }
     lines.push(format!("  {}", grey(&format!("Brings back{from}"))));
@@ -379,11 +379,14 @@ fn view(copy: &Copy, changed: &[Changed], all: bool, paths: &Paths) -> Vec<Strin
     if changes.is_empty() && !copy.git.is_empty() {
         changes.push(green("+ the commit and the staged files as they were"));
     }
-    if copy.new_files() == 0 && changed.is_empty() {
-        changes.push(grey("nothing else changes"));
+    if copy.new_files() == 0 && since.later.is_empty() {
+        // Whether the command or a person wrote it, nobody can tell this soon.
+        let is_safe = since.in_doubt.is_empty();
+        let rest = if is_safe { "nothing else changes" } else { "what is there now is kept too" };
+        changes.push(grey(rest));
     }
     lines.push(format!("    {}", changes.join("   ")));
-    lines.extend(newer(copy, changed, paths.home()).map(warning));
+    lines.extend(newer(copy, &since.later, paths.home()).map(warning));
     if !copy.missing.is_empty() {
         lines.push(beside(&format!("    {}", grey(&plain(&copy.missing.join(" ")))), ""));
     }
@@ -605,7 +608,7 @@ fn put_back(keeper: &Keeper, copy: &Copy, paths: &Paths) -> Result<ExitCode> {
         look::detail(IN_CASE);
         return Ok(ExitCode::SUCCESS);
     }
-    let changed = was_changed(copy, &keeper.changed_since(copy), paths.home());
+    let changed = was_changed(copy, &keeper.changed_since(copy).later, paths.home());
     let stage = Stage::new();
     let step = stage.act("", "Putting it back");
     let began = Instant::now();

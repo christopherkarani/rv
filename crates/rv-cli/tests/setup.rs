@@ -248,6 +248,10 @@ fn protect_turns_packs_on_and_only_a_person_turns_them_off() {
     let rv = Installed::with(&[]);
     let stops = |rv: &Installed| rv.rv(&["test", "terraform destroy"]).0 == Some(1);
     assert!(!stops(&rv));
+    let (_, text) = rv.rv(&["test", "terraform destroy"]);
+    assert!(text.contains("rv has rules for Terraform and OpenTofu that stop it."), "{text}");
+    assert!(text.contains("> Turn them on: rv2 protect terraform"), "{text}");
+    assert!(!rv.rv(&["test", "terraform plan"]).1.contains("They are off"));
     // A name from an older or a newer rv.
     fs::write(rv.at(".rv2/config.json"), r#"{"packs":["of.old"]}"#).unwrap();
     assert!(!stops(&rv));

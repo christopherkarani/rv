@@ -155,7 +155,11 @@ pub(crate) enum Keys {
     },
     /// The same as `rv keys`
     #[command(hide = true, alias = "ls")]
-    List,
+    List {
+        /// One JSON object per key, never its value
+        #[arg(long)]
+        json: bool,
+    },
     /// `STRIPE_SECRET_KEY`, or `stripe`: one key's page
     #[command(external_subcommand)]
     One(Vec<String>),

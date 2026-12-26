@@ -324,7 +324,9 @@ pub(crate) fn next(say: &str, command: &str) {
 
 /// The line that [`next`] prints.
 pub(crate) fn way(say: &str, command: &str) -> String {
-    format!("{} {say}: {}", grey(">"), blue(&typed(command)))
+    // `Did you mean log?` ends by itself.
+    let colon = if say.ends_with('?') { "" } else { ":" };
+    format!("{} {say}{colon} {}", grey(">"), blue(&typed(command)))
 }
 
 /// The text, cut to so many columns.

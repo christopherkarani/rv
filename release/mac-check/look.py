@@ -68,7 +68,8 @@ def seed(home, rv, agents):
         call = {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": shop,
                 "tool_name": "Bash", "tool_input": {"command": command}}
         answer = run(f"{home}/.rv2/bin/rv", "hook", "claude", input=json.dumps(call))
-        if not answer.stdout:
+        # A line about kept files is no stop.
+        if '"deny"' not in answer.stdout:
             run("bash", "-c", command)
 
 

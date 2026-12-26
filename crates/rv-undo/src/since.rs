@@ -23,15 +23,25 @@ pub struct Changed {
     pub at: Timestamp,
 }
 
+/// The files that putting a copy back replaces or removes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Since {
+    /// Somebody changed these after the command.
+    pub later: Vec<Changed>,
+    /// These changed so soon after its start that it can have been the command
+    /// or somebody else.
+    pub in_doubt: Vec<Changed>,
+}
+
 impl Keeper {
     /// The files that putting this copy back takes away although they are
-    /// newer than what the command did. [`Self::put_back`] keeps them first.
+    /// newer than the copy. [`Self::put_back`] keeps them first.
     ///
     /// What was kept in case is left out: undo never replaces a file there.
     #[must_use]
-    pub fn changed_since(&self, copy: &Copy) -> Vec<Changed> {
+    pub fn changed_since(&self, copy: &Copy) -> Since {
         let folder = self.folder().join(&copy.id);
-        let Ok(items) = contents::read(&folder) else { return Vec::new() };
+        let Ok(items) = contents::read(&folder) else { return Since::default() };
         // An undo that is undone ended when its files were back.
         let undone = copy.undoes.as_deref().and_then(|id| self.find(id).ok());
         let began = undone.and_then(|undone| undone.put_back).unwrap_or(copy.at).max(copy.at);
@@ -52,14 +62,15 @@ impl Keeper {
                 file.was_at.join(&item.at)
             };
             // The cheap questions come first: a copy can hold thousands.
-            let Some(at) = touched(&path, copy.at).filter(|at| *at > ended) else { continue };
+            let Some(at) = touched(&path, copy.at).filter(|at| *at > copy.at) else { continue };
             if goes(&path, &item.is, &folder.join(FILES)) {
                 all.push(Changed { path, at });
             }
         }
         all.sort_by(|a, b| a.path.cmp(&b.path));
         all.dedup_by(|a, b| a.path == b.path);
-        all
+        let (later, in_doubt) = all.into_iter().partition(|one| one.at > ended);
+        Since { later, in_doubt }
     }
 }
 

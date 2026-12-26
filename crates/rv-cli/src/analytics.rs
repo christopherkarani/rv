@@ -587,7 +587,7 @@ pub(crate) const fn name(command: Option<&args::Command>) -> Option<&'static str
         Rv::Undo { .. } => "undo",
         Rv::Held { .. } => "held",
         Rv::Why { .. } => "why",
-        Rv::Keys { action: None | Some(Keys::List | Keys::One(_)), .. } => "keys",
+        Rv::Keys { action: None | Some(Keys::List { .. } | Keys::One(_)), .. } => "keys",
         Rv::Keys { action: Some(Keys::Add { .. }), .. } => "keys_add",
         Rv::Keys { action: Some(Keys::Remove { .. }), .. } => "keys_remove",
         Rv::Mcp { action: None | Some(Mcp::List) } => "mcp",
