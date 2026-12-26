@@ -165,6 +165,7 @@ import Testing
     #expect(values.contains("http_proxy=http://127.0.0.1:39321"))
     #expect(values.contains("NO_PROXY=localhost,127.0.0.1,::1"))
     #expect(values.contains("no_proxy=localhost,127.0.0.1,::1"))
+    #expect(values.contains("NODE_USE_ENV_PROXY=1"))
     #expect(values.allSatisfy { !$0.hasPrefix("PS1=") })
     for bad in [0, -1, 70_000] {
         let omitted = containedRuntimeEnvironment(

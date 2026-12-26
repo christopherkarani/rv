@@ -188,11 +188,11 @@ struct MicroVMLaunchTests {
         #expect(Set(entries.keys) == [
             "PATH", "HOME", "RV_GUEST_HTTPS_PROXY", "RV_GUEST_HTTP_PROXY", "RV_GUEST_https_proxy",
             "RV_GUEST_http_proxy", "RV_GUEST_NO_PROXY", "RV_GUEST_no_proxy",
-            "RV_GUEST_MODE", "RV_GUEST_REGION", "RV_GUEST_API_TOKEN",
+            "RV_GUEST_MODE", "RV_GUEST_REGION", "RV_GUEST_API_TOKEN", "RV_GUEST_NODE_USE_ENV_PROXY",
         ])
         #expect(Set(built.forwardedNames) == [
             "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NO_PROXY", "no_proxy",
-            "MODE", "REGION", "API_TOKEN",
+            "MODE", "REGION", "API_TOKEN", "NODE_USE_ENV_PROXY",
         ])
         #expect(built.forwardedNames.contains("PATH") == false)
         #expect(built.forwardedNames.contains("HOME") == false)
@@ -231,6 +231,24 @@ struct MicroVMLaunchTests {
         #expect(built(["HOME": "/h", "COLORTERM": "24bit"]).contains("COLORTERM=24bit"))
         #expect(built(["HOME": "/h", "COLORTERM": "yes;rm"]).contains { $0.hasPrefix("COLORTERM=") } == false)
         #expect(built(["HOME": "/h"]).contains { $0.hasPrefix("COLORTERM=") } == false)
+    }
+
+    @Test("the Mac's time zone reaches the box, unless the owner set one or the name is odd")
+    func timeZoneTravels() {
+        func zones(_ name: String?, profile: String? = nil) -> [String] {
+            let resources = profile.map {
+                RuntimeResourceManifest(RuntimeResourceProfile(
+                    id: "zone", projects: [], environment: [.init(name: "TZ", literalValue: $0)]))
+            }
+            return microVMRuntimeEnvironment(
+                hostEnvironment: ["HOME": "/h"], resources: resources, egressProxyPort: nil,
+                egressProxyCredential: nil, keychain: [], timeZone: name
+            ).environment.filter { $0.hasPrefix("RV_GUEST_TZ=") }
+        }
+        #expect(zones("Africa/Nairobi") == ["RV_GUEST_TZ=Africa/Nairobi"])
+        #expect(zones("Africa/Nairobi", profile: "UTC") == ["RV_GUEST_TZ=UTC"])
+        #expect(zones(nil).isEmpty)
+        for odd in ["", ":/etc/passwd", "/etc/localtime", "A B", "A\nB=1"] { #expect(zones(odd).isEmpty, "\(odd)") }
     }
 
     @Test("no proxy port means no proxy variables (fail closed)")

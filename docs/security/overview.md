@@ -1066,7 +1066,7 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C23 | Sources/RVLaya/LayaJudge.swift:115-143 |
 | C24 | Sources/RVSecrets/SecretGatewayPeer.swift:57-65; Sources/RVSecrets/SecretGatewayPeer.swift:145-180; Sources/RVSecrets/SecretGateway.swift:580; Sources/RVSecrets/SecretGateway.swift:837-881 |
 | C25 | Sources/RVEgress/EgressProxy.swift:55-90 |
-| C26 | Sources/RVIsolation/SessionSupervisor.swift:1089-1105 |
+| C26 | Sources/RVIsolation/EgressProxyVariables.swift:24-45 |
 | C27 | Sources/RVCLI/Resources/launchd/dev.rv.mcp-custodian.plist |
 | C28 | Sources/RVCLI/Commands/MCPCustodianCommand.swift:38-39; Sources/RVCLI/Commands/MCPCustodianCommand.swift:80-81; Sources/rv-mcp-custodian-linux/main.swift:98 |
 | C29 | Sources/RVMCP/CustodianSocketWire.swift:61-68; Sources/RVMCP/CustodianSocketService.swift:145-151 |

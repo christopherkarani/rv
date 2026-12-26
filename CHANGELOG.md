@@ -164,6 +164,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Python SDK: `watch_approvals` stops at its deadline instead of up to one poll later; a wrong `RV_RVD` or an `rvd` that reports no version is named instead of "not found on PATH"; an unknown wrapper shape in an analysis no longer ends in a `RecursionError`.
 - Docs: the install guide says the judge's weights are opt-in (`RV_INSTALL_MODELS=1`), and the security pages describe signed releases and the workspace files an agent in a box cannot write.
 - `rv term`'s steps list hides more secrets in an agent's command: JSON (`"password":"…"`), quoted values with spaces, `--password …`, `Authorization: Bearer …` and passwords in URLs.
+- Agent box: a script that downloads with Node's own `fetch` works. It ignored the box's proxy, the only way out, and failed.
+- Agent box: times the agent shows and the commits it makes are in your time zone, not UTC.
 - Agent box: a Codex config with Windows line endings no longer brings its secrets into the box.
 - Agent box: a line the agent adds to a `.env` file with Windows line endings is no longer lost when the box ends.
 - Agent box: a named pipe called `.git` in the project no longer makes ending the box hang.

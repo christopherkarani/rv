@@ -77,6 +77,7 @@ struct LinuxAgentCageTests {
         #expect(environment["HTTPS_PROXY"] == "http://127.0.0.1:41000")
         #expect(environment["https_proxy"] == "http://127.0.0.1:41000")
         #expect(environment["NO_PROXY"] == "localhost,127.0.0.1,::1")
+        #expect(environment["NODE_USE_ENV_PROXY"] == "1")
         #expect(environment["PATH"] == "/usr/bin")
     }
 
