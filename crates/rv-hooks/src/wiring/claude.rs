@@ -8,7 +8,7 @@
 
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Read as _;
+use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -133,8 +133,20 @@ fn said(program: &Path) -> Option<Version> {
     let mut asked = Command::new(program);
     asked.arg("--version").current_dir("/");
     asked.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut child = asked.spawn().ok()?;
     let start = Instant::now();
+    let mut child = loop {
+        match asked.spawn() {
+            Ok(child) => break child,
+            // Somebody is still writing it: an update, or a process that took
+            // the open file along for a moment.
+            Err(error)
+                if error.kind() == ErrorKind::ExecutableFileBusy && start.elapsed() < PATIENCE =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(_) => return None,
+        }
+    };
     let ended = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status.success(),
@@ -275,6 +287,21 @@ mod tests {
         // One on another computer has no app here.
         computer.put(".vscode-server/extensions/anthropic.claude-code-2.0.1/a", "");
         assert_eq!(computer.all(Some(&apps)).len(), 3);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn one_that_is_being_written_is_asked_a_moment_later() {
+        let computer = computer();
+        computer.script("bin/claude", "echo '2.1.358 (Claude Code)'");
+        let program = computer.0.path().join("bin/claude");
+        let writes = fs::File::options().append(true).open(program).unwrap();
+        let done = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(writes);
+        });
+        assert_eq!(computer.asks(), Some(true));
+        done.join().unwrap();
     }
 
     #[test]

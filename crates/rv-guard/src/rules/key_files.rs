@@ -22,6 +22,7 @@ use crate::rules::rv_itself::touch::{How, Look};
 use crate::rules::rv_itself::words;
 use crate::{Around, places, rules};
 use names::Kind;
+use own::Shows;
 
 /// A command that reads, copies, sends or overwrites a key file.
 #[must_use]
@@ -82,9 +83,21 @@ fn judge(
         return None;
     }
     // Changes in rv's folders are `rv/own-files`.
-    if how.opens() && own::is_closed(name, deep) {
-        let harm = "opens a file where rv keeps keys or logins";
-        return Some(with_list(rules::stop("secrets/home-rv-config", harm, part)));
+    match how.opens().then(|| own::shows(name, deep)).flatten() {
+        Some(Shows::Keys) => {
+            let harm = "opens a file where rv keeps keys or logins";
+            return Some(with_list(rules::stop("secrets/home-rv-config", harm, part)));
+        }
+        Some(Shows::Words) => {
+            let harm = "opens rv's log, which holds what you asked your agents";
+            let note = "shows what ran and what stopped, without your messages";
+            return Some(Stop {
+                instead: Some(format!("{COMMAND_NAME} log")),
+                instead_note: Some(note.to_owned()),
+                ..rules::stop("rv/log", harm, part)
+            });
+        }
+        None => {}
     }
     let row = names::find(name)?;
     let file = words::base(shown);
