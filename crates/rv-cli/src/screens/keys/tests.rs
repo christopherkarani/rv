@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
 
@@ -19,18 +20,24 @@ fn openai() -> String {
 }
 
 #[derive(Default)]
-struct Memory(Mutex<HashMap<String, Value>>);
+struct Memory {
+    values: Mutex<HashMap<String, Value>>,
+    /// It says that it kept a value, and did not.
+    is_losing: AtomicBool,
+}
 
 impl Store for Memory {
     fn put(&self, name: &str, value: &Value) -> Result<()> {
-        self.0.lock().unwrap().insert(name.to_owned(), value.clone());
+        if !self.is_losing.load(Ordering::SeqCst) {
+            self.values.lock().unwrap().insert(name.to_owned(), value.clone());
+        }
         Ok(())
     }
     fn get(&self, name: &str) -> Result<Option<Value>> {
-        Ok(self.0.lock().unwrap().get(name).cloned())
+        Ok(self.values.lock().unwrap().get(name).cloned())
     }
     fn forget(&self, name: &str) -> Result<()> {
-        self.0.lock().unwrap().remove(name);
+        self.values.lock().unwrap().remove(name);
         Ok(())
     }
     fn called(&self) -> &'static str {
@@ -365,12 +372,12 @@ fn remove_takes_it_from_here_or_from_everywhere() {
     // From a folder where it does not work.
     assert_eq!(home.remove("stripe", "docs", &[]), ["Remove Stripe from ~/blog?"]);
     home.remove("stripe", "blog", &[0, 1]);
-    assert!(home.kept().is_empty() && home.store.0.lock().unwrap().is_empty());
+    assert!(home.kept().is_empty() && home.store.values.lock().unwrap().is_empty());
 
     home.add_stripe("shop");
     home.add((Some("stripe"), None, "blog"), home.person().answers(&[0])).1.unwrap();
     home.remove("stripe", "shop", &[1, 1]);
-    assert!(home.kept().is_empty() && home.store.0.lock().unwrap().is_empty());
+    assert!(home.kept().is_empty() && home.store.values.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -381,7 +388,7 @@ fn a_removed_copy_leaves_the_other_projects_key() {
     home.add((Some("stripe"), None, "blog"), person).1.unwrap();
     home.remove("stripe", "blog", &[0]);
     assert_eq!((home.value("shop"), home.value("blog")), (Some(stripe()), None));
-    assert_eq!(home.store.0.lock().unwrap().len(), 1);
+    assert_eq!(home.store.values.lock().unwrap().len(), 1);
 }
 
 #[test]
@@ -418,6 +425,39 @@ fn the_keys_of_a_file_move_and_leave_a_note() {
     let missing =
         env::add(&Desk::new(&home.paths, &home.person(), home.at("blog")), Path::new(".env"), None);
     assert_eq!(missing.unwrap_err().exit_code(), 2);
+}
+
+/// The file may have the only copy of a key.
+#[test]
+fn a_file_keeps_what_rv_does_not_have() {
+    let home = Home::new();
+    let file = home.at("shop").join(".env");
+    // The first one is another key, and only the last one counts.
+    let text = format!(
+        "OPENAI_API_KEY={}\nSTRIPE_SECRET_KEY={}\nPORT=3000\nSTRIPE_SECRET_KEY={}\n",
+        openai(),
+        other_stripe(),
+        stripe()
+    );
+    std::fs::write(&file, &text).unwrap();
+    let env = |person: &Scripted| {
+        env::add(&Desk::new(&home.paths, person, home.at("shop")), Path::new(".env"), None)
+    };
+
+    let person = home.person().turns(&[]).answers(&[0]);
+    home.store.is_losing.store(true, Ordering::SeqCst);
+    let refused = env(&person).unwrap_err().to_string();
+    assert!(refused.contains("could not read OPENAI_API_KEY back"), "{refused}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+
+    home.store.is_losing.store(false, Ordering::SeqCst);
+    env(&home.person().turns(&[]).answers(&[0])).unwrap();
+    assert_eq!(home.value("shop"), Some(stripe()));
+    let left = format!(
+        "# OPENAI_API_KEY, STRIPE_SECRET_KEY are in rv\nSTRIPE_SECRET_KEY={}\nPORT=3000\n",
+        other_stripe()
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), left);
 }
 
 #[test]
