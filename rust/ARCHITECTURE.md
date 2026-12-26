@@ -432,14 +432,14 @@ a variable works in a box, where rv controls the certificates, and not under
    from 1024 to 32767. The higher ones, which programs get by chance, and the
    agent's own, with which it may steer itself, are there for one thing: a
    sign-in that comes back in the browser (`/callback?code=…`). So nobody has to
-   paste the address of a page that did not load. That is one request, for a
-   page that the person sees, and no other one follows it. A port that something
-   on this computer has stays with it, also when that one starts later. Only a
-   web browser gets in, known by the name that each of them gives itself
-   (`Mozilla/`). Every other program is told so: a box that listens where a
-   database or a model of this computer usually does must not hear its passwords
-   and texts, nor answer in its place. So `curl` and a phone simulator's app
-   don't reach a server in a box either.
+   paste the address of a page that did not load. That is one request to such an
+   address, for a whole page that the person sees, and no other one follows it.
+   A port that something on this computer has stays with it, also when that one
+   starts later. Only a web browser gets in, known by the name that each of them
+   gives itself (`Mozilla/`). Every other program is told so: a box that listens
+   where a database or a model of this computer usually does must not hear its
+   passwords and texts, nor answer in its place. So `curl` and a phone
+   simulator's app don't reach a server in a box either.
 9. **The agent ends, the box ends, and then the work comes home**, all of it and
    without a question. Undo first keeps what will be replaced, and `rv undo`
    puts the whole landing back. Two kinds wait:

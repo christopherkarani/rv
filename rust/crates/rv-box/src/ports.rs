@@ -516,7 +516,9 @@ fn who(words: &[u8]) -> Option<Who> {
         let host = host.rsplit_once(':').map_or(host, |(host, _)| host);
         ["localhost", "127.0.0.1", "[::1]"].contains(&host)
     });
-    let is_seen = says("sec-fetch-mode").is_none_or(|how| how == "navigate");
+    let is_seen = says("sec-fetch-mode").is_none_or(|how| how == "navigate")
+        && says("sec-fetch-dest").is_none_or(|place| place == "document")
+        && says("upgrade").is_none();
     let signs_in = is_here && is_seen && head.lines().next().is_some_and(signs_in);
     Some(if is_browser { Who::Browser { signs_in } } else { Who::Program })
 }
@@ -534,7 +536,8 @@ fn signs_in(line: &str) -> bool {
         query.split('&').any(|part| part.split_once('=').is_some_and(|(is, _)| is == name))
     };
     let is_back = path.split('/').any(|part| part.contains("callback"));
-    (has("code") || has("error")) && (has("state") || is_back) || path == "/success"
+    let is_answer = has("code") || has("error");
+    is_answer && (is_back || path == "/" && has("state")) || path == "/success"
 }
 
 /// The head of a request, changed so that its answer is the last one. Whoever
@@ -944,17 +947,29 @@ mod tests {
             ("/", "localhost"),
             ("/session?coded=a&stated=d", "localhost"),
             ("/event?code=a", "localhost"),
+            ("/?code=a", "localhost"),
+            ("/session/steer?code=a&state=d", "localhost"),
             ("/callback?code=a&state=d", "evil.example"),
             ("/callback?code=a&state=d", "localhost.evil.example:4096"),
         ] {
             assert!(says(get(to, host)).starts_with("HTTP/1.1 403 "), "{to} {host}");
         }
-        let back = get("/callback?code=a&state=d", "localhost");
-        let seen = back.replace("\r\n\r\n", "\r\nSec-Fetch-Mode: navigate\r\n\r\n");
-        assert!(says(seen.clone()).starts_with("GET /callback"));
-        for hidden in [back.replace("GET", "POST"), seen.replace("navigate", "cors")] {
-            assert!(says(hidden).starts_with("HTTP/1.1 403 "));
+        let with = |more: &str| {
+            let back = get("/callback?code=a&state=d", "localhost");
+            says(back.replace("\r\n\r\n", &format!("\r\n{more}\r\n\r\n")))
+        };
+        let seen = "Sec-Fetch-Mode: navigate\r\nSec-Fetch-Dest:";
+        assert!(with(&format!("{seen} document")).starts_with("GET /callback"));
+        for hidden in [
+            "Sec-Fetch-Mode: cors",
+            &format!("{seen} iframe"),
+            &format!("{seen} object"),
+            "Upgrade: websocket",
+        ] {
+            assert!(with(hidden).starts_with("HTTP/1.1 403 "), "{hidden}");
         }
+        let post = get("/callback?code=a&state=d", "localhost").replace("GET", "POST");
+        assert!(says(post).starts_with("HTTP/1.1 403 "));
     }
 
     #[test]
