@@ -261,7 +261,7 @@ struct GraphQLLexer {
 struct GraphQLDocumentReader {
     let tokens: [GraphQLToken]
     var index = 0
-    /// Inline fragments went past `maximumDepth`: too complex, not a syntax error.
+    /// Inline fragments went past `maximumFragmentDepth`: too complex, not a syntax error.
     private var isTooDeep = false
 
     /// A root selection: a field name, a named spread, or an inline fragment's selections.
@@ -363,9 +363,12 @@ struct GraphQLDocumentReader {
     private var rootFailure: GraphQLRequestSummary.Failure { isTooDeep ? .tooComplex : .syntax }
 
     /// `{ selection* }` at the current token; nil on a syntax error, or
-    /// (with `isTooDeep`) when inline fragments nest past `maximumDepth`.
+    /// (with `isTooDeep`) when inline fragments nest past
+    /// `maximumFragmentDepth`, the most a request may use anyway. This reads
+    /// by calling itself, and 256 levels ran a debug build out of the 512 KB
+    /// stack macOS gives a concurrency thread.
     private mutating func rootSelections(depth: Int = 0) -> [RootSelection]? {
-        guard depth <= GraphQLRequestSummary.maximumDepth else {
+        guard depth <= GraphQLRequestSummary.maximumFragmentDepth else {
             isTooDeep = true
             return nil
         }
