@@ -8,6 +8,7 @@
 //! It only watches. The keys that change something ask rv's own files, never
 //! what a box says.
 
+mod brief;
 mod details;
 mod draw;
 mod facts;

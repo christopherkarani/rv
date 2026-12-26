@@ -14,7 +14,7 @@ use rv_undo::Copy;
 
 use super::super::{log, undo};
 use super::now::came_home;
-use super::world::{self, Back, Changed, Did, Needs, Run, Since, Step, Stopped, World};
+use super::world::{self, Back, Changed, Did, Needs, Run, Said, Since, Step, Stopped, World};
 use crate::hook::project;
 use crate::look::{self, agent, plain};
 
@@ -151,6 +151,7 @@ impl Facts {
             stop: None,
             back: None,
             no_copy: None,
+            said: Said::default(),
         };
         match &entry.event {
             Event::Judged { kind, what, stopped, stop, kept, not_kept, micros, .. } => {
@@ -220,6 +221,7 @@ impl Facts {
             copy: if can { last.id.clone() } else { String::new() },
             much: undo::how_much(own),
             will: undo::comes_back(own, &self.home),
+            names: undo::names(own, &self.home),
             again: takes.map_or(AGAIN.to_owned(), |takes| format!("Takes away {takes}")),
             undone,
             missing: plain(&own.missing.join(" ")),
@@ -327,6 +329,7 @@ fn because(stop: &Stop, micros: u64) -> Stopped {
         note: text(&stop.instead_note),
         rule: stop.rule.as_ref().map(|rule| plain(rule.as_str())).unwrap_or_default(),
         micros,
+        part: plain(&stop.excerpt),
     }
 }
 

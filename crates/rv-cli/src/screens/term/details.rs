@@ -18,13 +18,18 @@ pub(super) fn of_row(term: &Term, row: &Row, w: usize) -> Vec<Line> {
             if step.is_loud() || *times == 1 {
                 return beside(term, run, step, w, false);
             }
-            let says = format!("{} {times} times", title(step.did));
-            let mut out = vec![top(term, Line::new().bold(&says), step, w), Line::new()];
-            out.extend(bold(&step.what, w));
-            out.extend([Line::new(), place(term, run)]);
-            out
+            again(term, run, step, *times, w)
         }
     }
+}
+
+/// About the same quiet step a few times.
+pub(super) fn again(term: &Term, run: &Run, step: &Step, times: usize, w: usize) -> Vec<Line> {
+    let says = format!("{} {times} times", title(step.did));
+    let mut out = vec![top(term, Line::new().bold(&says), step, w), Line::new()];
+    out.extend(bold(&step.what, w));
+    out.extend([Line::new(), place(term, run)]);
+    out
 }
 
 fn of_group(term: &Term, run: &Run, row: &Row, group: &Group, w: usize) -> Vec<Line> {
@@ -149,7 +154,7 @@ fn around(run: &Run, step: &Step, w: usize, is_alone: bool, out: &mut Vec<Line>)
     for one in steps {
         let mark = if is_safer(one) { Mark::Done } else { mark(one) };
         let line = Line::new().mark(mark).plain(" ").grey(&hour(one)).plain(" ");
-        let what = cut(&one.what, w.saturating_sub(9));
+        let what = cut(one.brief(), w.saturating_sub(9));
         out.push(if one.id == step.id {
             line.bold(&what)
         } else if is_safer(one) {

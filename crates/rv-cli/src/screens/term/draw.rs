@@ -90,8 +90,16 @@ impl Term {
         vec![line.beside(says, w + 1), under.frame(&"─".repeat(rest))]
     }
 
-    /// A step in a card or on a page. `is_old` when newer ones follow.
-    pub(super) fn step_line(&self, step: &Step, w: usize, has_hour: bool, is_old: bool) -> Line {
+    /// A step in a card or on a page, so many times. `is_old` when newer ones
+    /// follow.
+    pub(super) fn step_line(
+        &self,
+        step: &Step,
+        times: usize,
+        w: usize,
+        has_hour: bool,
+        is_old: bool,
+    ) -> Line {
         let is_small = w < SMALL;
         let is_slim = step.is_stop() && is_small;
         let back = step.can_come_back();
@@ -120,13 +128,15 @@ impl Term {
             let verb = if step.is_stop() { "" } else { step.did.verb() };
             line = line.grey(&pad(verb, 6));
         }
-        let taken = line.width() + right.width() + 1 + usize::from(right.width() > 0);
-        let what = cut(&step.what, w.saturating_sub(taken));
+        let again = if times > 1 { format!(" ×{times}") } else { String::new() };
+        let taken =
+            line.width() + width(&again) + right.width() + 1 + usize::from(right.width() > 0);
+        let what = cut(step.brief(), w.saturating_sub(taken));
         let since = self.since(step).filter(|since| since.as_millis() < 1500);
         let stands_out = step.is_stop() || back || step.no_copy.is_some();
         let is_quiet = is_old && !stands_out && since.is_none();
         line = if is_quiet { line.grey(&what) } else { line.new_since(since, &what) };
-        line.beside(right, w)
+        line.grey(&again).beside(right, w)
     }
 
     /// `c copy safer`, on a stop with a safer command.

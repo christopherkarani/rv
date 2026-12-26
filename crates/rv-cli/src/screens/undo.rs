@@ -605,6 +605,11 @@ fn parts(copy: &Copy, home: &Path) -> Vec<Part> {
     shown.chain(names_of_git(copy).map(|name| Part { name, files: None })).collect()
 }
 
+/// The names of the things in a copy, without how many files each has.
+pub(super) fn names(copy: &Copy, home: &Path) -> Vec<String> {
+    parts(copy, home).into_iter().map(|part| part.name).collect()
+}
+
 /// The branches, tags and stash entries in a copy.
 fn names_of_git(copy: &Copy) -> impl Iterator<Item = String> {
     copy.references.iter().filter(|r| r.commit.is_some()).map(reference)

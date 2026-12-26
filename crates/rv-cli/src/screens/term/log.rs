@@ -92,7 +92,7 @@ pub(super) fn rows(term: &Term) -> Vec<Row> {
                 && *last_run == at
                 && !step.is_loud()
                 && run.steps.get(*last).is_some_and(|last| {
-                    !last.is_loud() && (last.did, &last.what) == (step.did, &step.what)
+                    !last.is_loud() && (last.did, last.brief()) == (step.did, step.brief())
                 })
             {
                 *times += 1;
@@ -140,9 +140,9 @@ pub(super) fn rows(term: &Term) -> Vec<Row> {
         };
         group.many += 1;
         let items = &mut group.items;
-        match items.iter_mut().find(|one| one.0 == step.did && one.1 == step.what) {
+        match items.iter_mut().find(|one| one.0 == step.did && one.1 == step.brief()) {
             Some((.., times)) => *times += 1,
-            None => items.push((step.did, step.what.clone(), 1)),
+            None => items.push((step.did, step.brief().to_owned(), 1)),
         }
         // By its first step, so that it stays the same line while it grows.
         *key = format!("quiet {}", step.id);
@@ -178,6 +178,22 @@ fn fits(run: &Run, step: &Step, words: &[String]) -> bool {
     }
     let text = text.to_lowercase();
     words.iter().all(|word| text.contains(word))
+}
+
+/// The step in short, or the part of a long command that was looked for.
+fn sought(step: &Step, words: &[String], w: usize) -> String {
+    let short = if step.is_loud() { step.whole() } else { step.brief().to_owned() };
+    let (said, all) = (short.to_lowercase(), step.what.to_lowercase());
+    let missing = words.iter().filter(|word| !said.contains(*word));
+    let Some(at) = missing.filter_map(|word| all.find(word.as_str())).min() else {
+        return cut(&short, w);
+    };
+    // From the word before it.
+    let start = all.get(..at).unwrap_or("").trim_end().rfind(' ').map_or(0, |space| space + 1);
+    match step.what.get(start..).filter(|_| start > 0 && all.len() == step.what.len()) {
+        Some(rest) => cut(&format!("… {rest}"), w),
+        None => cut(&step.what, w),
+    }
 }
 
 /// The text with what was looked for in it marked.
@@ -474,7 +490,7 @@ fn lines(term: &Term, all: &[Row], at: Option<usize>, lw: usize) -> Vec<Shown> {
                 let Some(step) = run.steps.get(*at) else { continue };
                 if row.loud(term).is_none() {
                     let verb = format!("{} ", step.did.verb());
-                    let what = cut(&step.what, room.saturating_sub(width(&verb) + 6));
+                    let what = sought(step, &words, room.saturating_sub(width(&verb) + 6));
                     let line = head(Line::new().plain(" ")).grey(&verb);
                     let line = highlighted(line, &what, &words, false);
                     put(if *times > 1 {
@@ -519,7 +535,7 @@ fn loud(
     is_small: bool,
 ) -> (Line, Line) {
     let what =
-        cut(&step.whole(), room.saturating_sub(if step.is_stop() && !is_small { 9 } else { 0 }));
+        sought(step, words, room.saturating_sub(if step.is_stop() && !is_small { 9 } else { 0 }));
     let since = term.since(step).filter(|since| since.as_millis() < 1500);
     let first = match since {
         Some(_) => Line::new().new_since(since, &what),

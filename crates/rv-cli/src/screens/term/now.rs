@@ -103,7 +103,7 @@ fn says(term: &Term, working: usize, out: &mut Vec<Line>) {
         let who = if is_small { String::new() } else { format!("{} · ", run.who) };
         let line = Line::new().plain(" ").grey("Last stop").plain("  ").mark(Mark::Stopped);
         let right = Line::new().grey(&format!("{who}{}", term.world.age(step.at)));
-        out.push(line.plain(" ").plain(&step.what).beside(right, term.columns.saturating_sub(1)));
+        out.push(line.plain(" ").plain(step.brief()).beside(right, term.columns.saturating_sub(1)));
         out.push(Line::new());
     }
 }
@@ -144,7 +144,7 @@ fn cards(term: &Term, working: &[&Run], at: usize, room: usize, w: usize, out: &
         let right = Line::new().grey(&format!("{is_in}{}", term.world.took(run)));
         let head = Line::new().plain(" ").then(line.grey(&facts).beside(right, w));
         let last =
-            run.steps.last().map(|step| term.step_line(step, w.saturating_sub(2), false, false));
+            run.steps.last().map(|step| term.step_line(step, 1, w.saturating_sub(2), false, false));
         let last = Line::new().plain("   ").then(last.unwrap_or_default());
         for line in [head, last] {
             out.push(if number == at { line.picked(term.columns) } else { line });
@@ -175,10 +175,12 @@ fn card(term: &Term, run: &Run, w: usize, height: usize, is_picked: bool) -> Vec
         format!("right on your {}, no box", term.computer)
     };
     let mut body = vec![Line::new().grey(&cut(&facts, inner))];
-    let from = run.steps.len().saturating_sub(height.saturating_sub(3));
-    let newest = run.steps.len().saturating_sub(1);
-    for (number, step) in run.steps.iter().enumerate().skip(from) {
-        body.push(term.step_line(step, inner, false, number < newest));
+    let turns = run.in_turn();
+    let from = turns.len().saturating_sub(height.saturating_sub(3));
+    let newest = turns.len().saturating_sub(1);
+    for (number, steps) in turns.iter().enumerate().skip(from) {
+        let Some(step) = steps.last() else { continue };
+        body.push(term.step_line(step, steps.len(), inner, false, number < newest));
     }
     body.resize(height.saturating_sub(2), Line::new());
     for line in body {
