@@ -75,8 +75,18 @@ struct ObserveWouldBeParityTests {
         for command in commands {
             // One side of `git -C /tmp grep` ran out of time to look
             // through a busy Mac's `/tmp`, and the other did not.
-            let (enforce, verdict) = await SecretFolderLook.$allowance.withValue(.seconds(60)) {
+            var (enforce, verdict) = await SecretFolderLook.$allowance.withValue(.seconds(60)) {
                 await Self.both(command, door: door, selection: selection, home: home, cwd: cwd, store: store)
+            }
+            // The two sides read a live `/tmp` one after the other. On a Mac
+            // where another program deleted an rv home there between them,
+            // they rightly differed. Asked again of files that stay put,
+            // they must agree.
+            for _ in 0..<2 {
+                guard let wouldBe = verdict.wouldBe, wouldBe.result != enforce else { break }
+                (enforce, verdict) = await SecretFolderLook.$allowance.withValue(.seconds(60)) {
+                    await Self.both(command, door: door, selection: selection, home: home, cwd: cwd, store: store)
+                }
             }
             guard let wouldBe = verdict.wouldBe else {
                 // The observe floor held: the enforce branch decided.

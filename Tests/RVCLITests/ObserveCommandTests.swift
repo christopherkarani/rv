@@ -304,8 +304,8 @@ struct ObserveCommandTests {
         #expect(claude.stderr == HookObserveAll.uncheckedMessage + "\n")
     }
 
-    @Test func noDaemon_runsUnderObserveAll_andStopsWithout() async {
-        let client = ServiceClient(transport: nil)
+    @Test func noDaemon_runsUnderObserveAll_andStopsWithout() async throws {
+        let client = try isolatedClient()
         let observing = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .deny, observesAll: true)
         #expect(observing.exitCode == 0)
         #expect(observing.stdout.isEmpty)

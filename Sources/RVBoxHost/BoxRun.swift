@@ -89,6 +89,7 @@ package struct BoxRunClient {
         defer { forwarder.cancel() }
         let status = await session.run()
         session.restoreTerminal()
+        session.lateNotes.forEach(report)
         if let words = session.failureWords() {
             BoxStartFailureNote.write(words, directory: noteDirectory)
         }
@@ -273,6 +274,8 @@ final class BoxClientSession: Sendable {
         /// the reason a start that never got going gives rv.
         var said: [String] = []
         var gaveUp = false
+        /// What the holder said while the agent ran.
+        var late: [String] = []
     }
 
     private let state = Mutex(State())
@@ -333,6 +336,10 @@ final class BoxClientSession: Sendable {
         state.withLock { $0.started || $0.gaveUp == false ? nil : Array($0.said.suffix(3)) }
     }
 
+    /// What the holder said once the agent had the screen, for after the
+    /// agent's end: work that could not be brought home is one of these.
+    var lateNotes: [String] { state.withLock { $0.late } }
+
     /// Reports `line` and keeps it while the agent has not started.
     private func say(_ line: String) {
         report(line)
@@ -374,12 +381,14 @@ final class BoxClientSession: Sendable {
                         try? FileHandle.standardError.write(contentsOf: Data("\(text)\n".utf8))
                     } else if state.withLock({ $0.started }) == false {
                         say(text)
+                    } else {
+                        // The screen is the agent's now: a note written over
+                        // it lands in its input box (23 Dec 2026).
+                        state.withLock { state in
+                            state.late.append(text)
+                            if state.late.count > 8 { state.late.removeFirst() }
+                        }
                     }
-                    // Once the agent runs, the screen is the agent's: a later
-                    // note (a box port opening, which the Mac's own Allow
-                    // window already announced and the browser opens) is not
-                    // written over it (23 Dec 2026: "rv-microvm: box port
-                    // 4173 is open" landed in OpenCode's input box).
                 case .refused(let line):
                     say(BoxGuestInitOutput.printable(String(decoding: line, as: UTF8.self), keepingNewlines: true))
                     giveUp()
