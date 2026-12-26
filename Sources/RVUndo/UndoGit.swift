@@ -179,7 +179,9 @@ public struct UndoGit: Sendable {
         guard fd >= 0 else { throw .io(outPath, errno: errno) }
         defer { unlink(outPath) }
         let out = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? out.close() }
         var stdin = FileHandle.nullDevice
+        defer { if input != nil { try? stdin.close() } }
         let inPath = outPath + ".in"
         if let input {
             let inFD = open(inPath, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
@@ -222,10 +224,12 @@ public struct UndoGit: Sendable {
         let seconds = max(0, Double(left.components.seconds) + Double(left.components.attoseconds) / 1e18)
         if done.wait(timeout: .now() + seconds) == .timedOut {
             kill(process.processIdentifier, SIGKILL)
-            _ = done.wait(timeout: .now() + 0.1)
+            if done.wait(timeout: .now() + 0.1) == .success { process.waitUntilExit() }
             throw .outOfTime
         }
-        try? out.close()
+        // It has exited. On Linux only this call lets Foundation let go of
+        // the `Process` and its descriptors.
+        process.waitUntilExit()
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: outPath),
             let size = attributes[.size] as? NSNumber, size.intValue <= maxOutput,
             let data = FileManager.default.contents(atPath: outPath)
