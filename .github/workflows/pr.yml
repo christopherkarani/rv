@@ -330,12 +330,13 @@ jobs:
       # Real-binary proofs (VERIFY.md): everyday commands through the real
       # hook against a throwaway rvd, where any stop fails (NEVER-01), then
       # rv secrets (KEYS-01), changes to rv's own rules (GATE-01, 2 seconds),
-      # proposals over rvd's socket (PROP-01, 2 seconds) and MCP approvals
-      # (MCP-02). KEYS-02 and GUARD-01 are more rows of NEVER-01's script.
-      # Under a minute.
-      - name: Proofs (NEVER-01, KEYS-01, KEYS-02, GUARD-01, GATE-01, PROP-01, MCP-02)
+      # proposals over rvd's socket (PROP-01, 2 seconds), MCP approvals
+      # (MCP-02) and what still stops while rv watches (OBSERVE-01, 5
+      # seconds). KEYS-02 and GUARD-01 are more rows of NEVER-01's script.
+      # About a minute.
+      - name: Proofs (NEVER-01, KEYS-01, KEYS-02, GUARD-01, GATE-01, PROP-01, MCP-02, OBSERVE-01)
         if: ${{ matrix.shard == 'cli' || matrix.shard == 'all' }}
-        run: python3 Scripts/verify.py run NEVER-01 KEYS-01 KEYS-02 GUARD-01 GATE-01 PROP-01 MCP-02 --bin .build/debug --out "$RUNNER_TEMP/verify" --summary "$GITHUB_STEP_SUMMARY"
+        run: python3 Scripts/verify.py run NEVER-01 KEYS-01 KEYS-02 GUARD-01 GATE-01 PROP-01 MCP-02 OBSERVE-01 --bin .build/debug --out "$RUNNER_TEMP/verify" --summary "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (matrix.shard == 'cli' || matrix.shard == 'all') }}

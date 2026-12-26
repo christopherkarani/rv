@@ -1,3 +1,5 @@
+import RVDomain
+
 /// The program text a command hands a shell (`sh`/`bash`/`zsh`/`dash`/`ksh`
 /// `-c`) or `eval`, read with POSIX quoting: single quotes, double quotes
 /// with their four escapes, a backslash outside quotes, and `$'…'`. So
@@ -140,18 +142,14 @@ enum ObserveShellPayloads {
                 index = cursor + 1
             case "$" where index + 1 < chars.count && chars[index + 1] == "'":
                 var cursor = index + 2
-                var literal = ""
                 while cursor < chars.count, chars[cursor] != "'" {
-                    if chars[cursor] == "\\", cursor + 1 < chars.count {
-                        let escaped = chars[cursor + 1]
-                        literal.append(escaped == "n" ? "\n" : escaped == "t" ? "\t" : escaped)
-                        cursor += 2
-                        continue
-                    }
-                    literal.append(chars[cursor])
-                    cursor += 1
+                    cursor += chars[cursor] == "\\" ? 2 : 1
                 }
-                add(literal)
+                let quoted = String(chars[index + 2..<min(cursor, chars.count)])
+                // With an escape it cannot read (`\xff`), the others still count.
+                add(ShellSyntax.decodeANSIC(Array(quoted.utf8)) ?? quoted.replacing(#/\\(.)/#.dotMatchesNewlines()) {
+                    $0.output.1 == "n" ? "\n" : $0.output.1 == "t" ? "\t" : String($0.output.1)
+                })
                 index = cursor + 1
             case "$" where index + 1 < chars.count && chars[index + 1] == "(":
                 let end = scanParenthesized(from: index + 1)

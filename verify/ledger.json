@@ -155,6 +155,39 @@
       }
     },
     {
+      "id": "OBSERVE-01",
+      "tier": "T2",
+      "promise": "While rv only watches (observe on one agent, on every agent, or paused) it still stops what destroys a disk, a pool, a volume or an array, rm -rf of ~ and /, and rv's own files, and lets the rest run; rv observe on stops nothing",
+      "artifact": "Maintainability review, fix 2 (Chris chose it, 2026-12-24)",
+      "paths": [
+        "Sources/RVService/DiskRuleClass.swift",
+        "Sources/RVService/ObserveCatastrophe.swift",
+        "Sources/RVService/ObserveFloor.swift",
+        "Sources/RVService/ObserveVolumes.swift",
+        "Sources/RVEngine/ProgramMention.swift",
+        "Sources/RVPacks/Resources/packs/system.disk.json",
+        "Scripts/observe-proof.py",
+        "Scripts/proof_home.py"
+      ],
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/observe-proof.py",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "ci": "pr / swift test (cli)"
+      },
+      "allowed_gaps": [
+        {
+          "check": "the owner's own commands that turn it on",
+          "why": "rv host mode, rv pause and rv observe on ask for the login password, which a test user has not, so the proof writes the setting they write. RVCLITests cover the commands"
+        }
+      ]
+    },
+    {
       "id": "HOOK-01",
       "tier": "T2",
       "promise": "The C hook pipe answers every host with the right wire shape and the default fallback posture",

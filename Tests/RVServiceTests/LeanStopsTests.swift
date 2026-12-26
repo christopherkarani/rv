@@ -36,6 +36,9 @@ struct LeanStopsTests {
             "rm -rf src/old && git push origin feature",
             "echo start && git push origin feature",
             "rsync -a --delete src/ /tmp/rv-lean-mirror/",
+            // A disk command written into a file runs nothing.
+            "rm -rf src/old && cat > teardown.sh <<'EOF'\nzfs destroy -r pool/test\nEOF",
+            "rm -rf src/old && cat >> notes.txt <<'EOF'\nlvremove -f vg0/data\nEOF",
             // A body's cut verdict is cut as the body alone would be.
             "echo \"$(mkdir -p /tmp/rv-lean-dir)\"",
         ]
@@ -112,6 +115,8 @@ struct LeanStopsTests {
             "btrfs check --repair /dev/sdb1",
             "dmsetup remove_all",
             "mdadm --create /dev/md0 --level=1 --raid-devices=2 /dev/sdb /dev/sdc",
+            "rm -rf src/old && sh <<'EOF'\nzfs destroy -r pool/data\nEOF",
+            "rm -rf src/old && cat > x.sh <<'EOF'\nlvremove -f vg0/data\nEOF\nsh x.sh",
         ]
     )
     func coreStops(command: String) async throws {

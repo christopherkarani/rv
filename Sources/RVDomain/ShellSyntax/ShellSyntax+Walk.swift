@@ -18,6 +18,16 @@ extension ShellSyntax.Script {
 }
 
 extension ShellSyntax.Command {
+    /// The scripts one level inside this command: a group's, a loop's, a
+    /// function's, or those of a simple command's substitutions.
+    public var innerScripts: [ShellSyntax.Script] {
+        switch self {
+        case .simple: substitutionBodies
+        case .subshell(let inner, _), .group(let inner, _), .function(_, let inner, _): [inner]
+        case .compound(_, _, let parts, _): parts
+        }
+    }
+
     /// The bodies of the command and process substitutions bash runs for
     /// this command, in order: in words, assignments, redirect targets,
     /// parameter operands, arithmetic and unquoted heredoc bodies, and in

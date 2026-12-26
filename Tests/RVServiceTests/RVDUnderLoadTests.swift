@@ -169,9 +169,11 @@ struct HookCutoffTests {
     @Test("in time, the same check runs as before")
     func inTimeRunsAsBefore() async {
         // A clock that never moves: "in time" must not depend on how loaded
-        // the test machine is (a real 7 s deadline passed under CI load).
+        // the test machine is (a real 7 s deadline passed under CI load). The
+        // pattern search holds the same deadline against the real clock, so it
+        // is an hour away.
         let clock = StepClock()
-        let deadline = HookDeadline(expiresAt: clock.now.advanced(by: .seconds(7)), now: { clock.now })
+        let deadline = HookDeadline(expiresAt: clock.now.advanced(by: .seconds(3600)), now: { clock.now })
         let decided = await Self.decide("rm -rf ~/Documents", mode: .enforce, deadline: deadline) { Self.inputs(.enforce) }
         guard case .deny = decided.result.decision else {
             Issue.record("expected the pack deny, got \(decided.result)")
