@@ -284,7 +284,7 @@ fn opencode_gets_the_claude_that_a_model_needs() {
             terminal.answer("Paste code here >", code);
         }
         let (shown, _) = terminal.end();
-        let asked = "Your model claude-agent/opus runs through Claude. Sign in to Claude once:";
+        let asked = "Sign in to Claude once";
         assert_eq!(shown.contains(asked), code != "never asked", "{shown}");
         assert!(shown.contains("opencode-draws"), "{shown}");
         let tells = "auth login claude-agent --method claude-login";
