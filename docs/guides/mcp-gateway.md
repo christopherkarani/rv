@@ -144,6 +144,12 @@ else). `"network"` defaults to `true` when you leave it out, so
 | `hosts` | Up to 32 exact DNS names, reached on port 443 through rv's allowlist proxy; no scheme, port, wildcard or IP |
 | `writable` | Extra absolute or `~/` paths the server may write |
 
+On Linux, when the environment of `rv mcp serve` names a proxy
+(`HTTPS_PROXY`), rv reaches the listed hosts through it, as most cloud
+platforms for agents need. A key that the platform adds to requests for a
+listed host is then added to this server's requests too: list a host only for
+a server that may use its key.
+
 A caged server can always write its scratch directory
 (`~/.cache/rv-mcp/<name>` on Linux, `~/Library/Caches/rv-mcp/<name>` on
 macOS), the temp directory, `/dev`, `~/.npm` and `~/.cache`. It cannot

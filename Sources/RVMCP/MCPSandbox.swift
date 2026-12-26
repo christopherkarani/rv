@@ -235,7 +235,8 @@ public enum MCPSandbox {
         EgressProxy(
             policy: EgressHostPolicy(allowedHosts: Set(hosts), allowedIPs: allowedIPs, relaysLoopback: false),
             record: { denied(server, $0) }, clientCredential: credential,
-            audit: enforcement == .audit ? EgressAuditMode(record: { audited(server, $0) }) : nil)
+            audit: enforcement == .audit ? EgressAuditMode(record: { audited(server, $0) }) : nil
+        ).leaving(through: EgressOuterProxy.live)
     }
 
     /// 32 random bytes, hex. The proxy requires this as `Proxy-Authorization`.

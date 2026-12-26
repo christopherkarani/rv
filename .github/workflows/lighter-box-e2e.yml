@@ -34,6 +34,7 @@ on:
       - Sources/RVIsolationCore/ProcessGroupRecovery.swift
       - Sources/RVIsolation/SecretPlaceholderLaunch.swift
       - Sources/RVIsolation/SecretRunLauncher.swift
+      - Sources/RVEgress/**
       - Sources/RVMCP/MCPLinuxCage.swift
       - Sources/RVMCP/MCPPlaceholder*.swift
       - Sources/RVMCP/MCPSandbox*.swift

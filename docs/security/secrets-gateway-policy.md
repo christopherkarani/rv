@@ -1184,7 +1184,8 @@ What this does not give:
 - rv's rules bind only programs whose one way out is rv. The platform
   adds its key to every request that leaves for that host. In an
   uncontained `rv run` the command can send one itself, and in a cage so
-  can a program whose `sandbox.hosts` lists the host.
+  can a program whose `sandbox.hosts` lists the host. In a box every program
+  can, because public HTTPS is open to it.
 - A key the upstream repeats in an answer is not scrubbed: rv does not
   know it. (The platform may scrub it.)
 - rv reaches the upstream with the system's proxy settings and CA bundle.

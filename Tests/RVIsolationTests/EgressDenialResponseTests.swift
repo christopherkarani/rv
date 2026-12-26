@@ -52,6 +52,7 @@ struct EgressDenialResponseTests {
             (.dnsFailed, "dial-failed", "destination_unavailable", "rv egress denials"),
             (.addressFiltered, "dial-failed", "destination_unavailable", "rv egress denials"),
             (.dialFailed, "dial-failed", "destination_unavailable", "rv egress denials"),
+            (.outerProxyRefused, "dial-failed", "destination_unavailable", "rv egress denials"),
             (.headerTooLarge, "header-too-large", "http_request_error", nil),
             (.malformed, "malformed", "http_request_error", nil),
             (.deniedCredential, "denied-credential", "http_request_denied", "rv egress denials"),

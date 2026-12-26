@@ -21,6 +21,7 @@ struct AuditReasonCodeTests {
         (.egressDNSFailed, "rv.egress.dns-failed"),
         (.egressAddressFiltered, "rv.egress.address-filtered"),
         (.egressDialFailed, "rv.egress.dial-failed"),
+        (.egressOuterProxyRefused, "rv.egress.outer-proxy-refused"),
         (.egressBinaryMismatch, "rv.egress.binary-mismatch"),
         (.egressUnattributedPeer, "rv.egress.unattributed-peer"),
         (.egressSNIMismatch, "rv.egress.sni-mismatch"),

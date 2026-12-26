@@ -49,6 +49,14 @@ connector outside the cage, before the agent's program starts:
 | Terminals | its own, and those it makes. Never another of yours |
 | Its own rights | no namespace, no setuid, no `bpf`, `io_uring`, `userfaultfd` or kernel keyring |
 
+**Behind a platform's proxy.** Many cloud machines have no KVM and one way out:
+a proxy the platform runs, named in `HTTPS_PROXY`. rv's proxy then asks that
+one, and the box still sees only rv's
+([runtime-boundary.md](runtime-boundary.md), "Outer proxy"). A platform that
+opens TLS to add keys must have its certificate in the system's bundle; the
+box reads that bundle, and rv keeps `NODE_EXTRA_CA_CERTS` and the like out of
+it. A key the platform adds is added to the box's requests too.
+
 **Each run has a home of its own**, `~/.config/rv/cage/<project>-<run>`, which
 rv removes at the end. So an agent's settings and history from an earlier run
 are not there, and `claude --resume` finds nothing. Claude's sign-in is, from

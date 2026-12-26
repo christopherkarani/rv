@@ -19,6 +19,7 @@ firecracker-commands-proof.py does. Same output and exit status.
 """
 
 import argparse
+import base64
 import contextlib
 import ctypes
 import importlib.util
@@ -337,6 +338,71 @@ def internet(proof):
         " getent hosts github.com; echo name-$?" % (page, page))
     lines = ended.out.splitlines()
     expect(("200" in lines, "direct-0" in lines, "here-200" in lines), (True, False, False), ended.out + ended.err)
+    proof.expect_nothing_left()
+
+
+@contextlib.contextmanager
+def outer_proxy(asked):
+    """The proxy that is a cloud platform's one way out, played here: it
+    answers for every host itself, but one, and keeps each head it is sent."""
+
+    def head(stream):
+        got = b""
+        while b"\r\n\r\n" not in got:
+            more = stream.recv(4096)
+            if not more:
+                return ""
+            got += more
+        return got.decode()
+
+    def serve(client):
+        with client, contextlib.suppress(OSError):
+            request = head(client)
+            asked.append(request)
+            if request.startswith("CONNECT refused.example:"):
+                client.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                return
+            if request.startswith("CONNECT "):
+                client.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+                request = "inside " + head(client)
+            body = ("%s\n" % request.split("\r\n")[0]).encode()
+            client.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+
+    def accept():
+        with contextlib.suppress(OSError):
+            while True:
+                threading.Thread(target=serve, args=(listener.accept()[0],), daemon=True).start()
+
+    listener = socket.create_server(("127.0.0.1", 0))
+    threading.Thread(target=accept, daemon=True).start()
+    try:
+        yield listener.getsockname()[1]
+    finally:
+        listener.close()
+
+
+@check("where the one way out is a platform's proxy, the box gets out through it, asked by rv alone")
+def platform(proof):
+    asked = []
+    with outer_proxy(asked) as port:
+        way_out = "http://me:proxy-login@127.0.0.1:%d" % port
+        proof.environment.update(HTTPS_PROXY=way_out, HTTP_PROXY=way_out)
+        try:
+            ended = proof.box(
+                "curl -sS http://plain.example/x; curl -sS --proxytunnel http://tunnel.example/y;"
+                " curl -sS --proxytunnel http://refused.example/ 2>&1; curl -sS http://printer.local/; echo;"
+                " curl -sS --noproxy '*' --max-time 5 http://127.0.0.1:%d/ >/dev/null 2>&1; echo direct-$?;"
+                " echo logins-$(env | grep -c proxy-login)" % port)
+        finally:
+            del proof.environment["HTTPS_PROXY"], proof.environment["HTTP_PROXY"]
+    lines = ended.out.splitlines()
+    expect(("GET http://plain.example/x HTTP/1.1" in lines, "inside GET /y HTTP/1.1" in lines), (True, True), ended.out + ended.err)
+    expect([line for line in lines if line.startswith(("direct-", "logins-"))], ["direct-7", "logins-0"], ended.out)
+    login = "Proxy-Authorization: Basic " + base64.b64encode(b"me:proxy-login").decode()
+    expect([(head.split("\r\n")[0], login in head) for head in asked], [
+        ("GET http://plain.example/x HTTP/1.1", True), ("CONNECT tunnel.example:80 HTTP/1.1", True),
+        ("CONNECT refused.example:80 HTTP/1.1", True)])
+    expect("outer-proxy-refused" in (proof.config / "egress-denials.jsonl").read_text(), True)
     proof.expect_nothing_left()
 
 

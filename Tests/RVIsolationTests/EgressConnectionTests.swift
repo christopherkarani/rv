@@ -301,7 +301,7 @@ import Testing
 }
 
 /// One blocking loopback socket; reads give up after 30 seconds. Closed when released.
-private final class TestSocket: Sendable {
+final class TestSocket: Sendable {
     let fd: Int32
 
     init(_ fd: Int32) {
@@ -411,7 +411,7 @@ private final class TestSocket: Sendable {
 }
 
 /// Accepts loopback connections and hands each to `serve` on its own thread.
-private final class TestUpstream: Sendable {
+final class TestUpstream: Sendable {
     let port: Int
     private let listener: Int32
     private let sent: SentBytes
@@ -462,7 +462,7 @@ private final class TestUpstream: Sendable {
     }
 }
 
-private struct TestPeer: Sendable {
+struct TestPeer: Sendable {
     let socket: TestSocket
     let sent: TestUpstream.SentBytes
 

@@ -564,6 +564,35 @@
       }
     },
     {
+      "id": "MCP-04",
+      "tier": "T2",
+      "promise": "On a Linux machine whose only way out is a proxy, rv's own proxy reaches an allowed host through it, by name and with that proxy's login; a host off the list is refused by rv before that proxy hears of it, the caged MCP server can't reach that proxy itself and never holds its login, and what that proxy refuses is logged as its refusal",
+      "artifact": "rv Linux port, step G4; docs/security/runtime-boundary.md (Outer proxy). The proxy is a stand-in for a platform's; no real platform was tried",
+      "paths": [
+        "Sources/RVEgress/EgressOuterProxy.swift",
+        "Sources/RVEgress/EgressUpstream.swift",
+        "Sources/RVEgress/EgressProxy.swift",
+        "Sources/RVMCP/MCPSandbox*.swift",
+        "Scripts/linux-custodian-e2e.*",
+        "Scripts/mcp-phase7-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/linux-custodian-e2e.sh",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "root": true,
+        "ci": "pr / linux root e2e",
+        "env": {
+          "RV_E2E_PROOFS": "1",
+          "RV_E2E_KEYRING": "1"
+        }
+      }
+    },
+    {
       "id": "INST-01",
       "tier": "T3",
       "promise": "install.sh on a clean machine gives a first stop in under 2 minutes, and uninstall leaves no files, launch agents or hooks",
@@ -922,7 +951,7 @@
     {
       "id": "BOX-14",
       "tier": "T2",
-      "promise": "On Linux without KVM, in a build made with RV_LINUX_BOX=1, rv box and rv claude start a lighter box only after a yes at the terminal or with --lighter, and say each time that it shares the machine's kernel; the program there works on a masked copy and reaches the internet through rv alone; it can't read, change, watch or signal what is the owner's outside its copy, its own home and the tools on the PATH, nor open their other terminals or reach their servers; its changes land when it ends and rv undo takes them back; every program it started ends with it, and where rv can't tell that they did, nothing lands and the work is kept",
+      "promise": "On Linux without KVM, in a build made with RV_LINUX_BOX=1, rv box and rv claude start a lighter box only after a yes at the terminal or with --lighter, and say each time that it shares the machine's kernel; the program there works on a masked copy and reaches the internet through rv alone, also where the machine's one way out is a proxy; it can't read, change, watch or signal what is the owner's outside its copy, its own home and the tools on the PATH, nor open their other terminals or reach their servers; its changes land when it ends and rv undo takes them back; every program it started ends with it, and where rv can't tell that they did, nothing lands and the work is kept",
       "artifact": "Linux port plan, step E1; decision 2026-12-25 (offer a lighter box, and ask each time); docs/security/linux-lighter-box.md",
       "paths": [
         "Sources/rv-isolation-exec/**",
@@ -933,6 +962,7 @@
         "Sources/RVIsolation/landlock_confine.c",
         "Sources/RVIsolation/proxy_connector.c",
         "Sources/RVIsolation/socket_filter.c",
+        "Sources/RVEgress/**",
         "Sources/RVCLI/Commands/BoxLighter.swift",
         "Sources/rv-c/tests/agent_cage_probe.c",
         "Sources/rv-c/tests/agent_cage_test.sh",

@@ -26,7 +26,7 @@ Keychain and asks for Touch ID or the password itself, so the script
 refuses there unless RV_LIVE_KEYCHAIN=1, and you answer each prompt.
 Exit 0 when every step passes.
 """
-import atexit, json, os, pty, re, select, shutil, ssl, stat, subprocess, sys, time
+import atexit, base64, contextlib, json, os, pty, re, select, shutil, socket, ssl, stat, subprocess, sys, time
 
 if len(sys.argv) != 2:
     sys.exit(__doc__)
@@ -769,6 +769,94 @@ for line in sys.stdin:
 
 if KEYRING and HOST_CAGES and CERTIFICATES:
     placeholder_steps()
+
+
+def outer_proxy_steps():
+    """A machine whose one way out is a proxy (HTTPS_PROXY), as on a cloud
+    platform: rv's allowlist proxy asks it, for allowed hosts alone. The
+    proxy is played here and answers for every host itself."""
+    asked = []
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(f"{CERTIFICATES}/server.pem", f"{CERTIFICATES}/server.key")
+
+    def head(stream):
+        got = b""
+        while b"\r\n\r\n" not in got:
+            more = stream.recv(4096)
+            if not more:
+                return ""
+            got += more
+        return got.decode()
+
+    def serve(client):
+        with client, contextlib.suppress(OSError):
+            request = head(client)
+            asked.append(request)
+            if not request.startswith("CONNECT api.example.com:443 "):
+                client.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                return
+            client.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+            with tls.wrap_socket(client, server_side=True) as inner:
+                body = f"for {head(inner).split()[1]}".encode()
+                inner.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+
+    listener = socket.create_server(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+
+    def accept():
+        with contextlib.suppress(OSError):
+            while True:
+                threading.Thread(target=serve, args=(listener.accept()[0],), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    program = f"{ROOT}/fetcher.py"
+    with open(program, "w") as f:
+        f.write('''import json, os, socket, ssl, sys, urllib.request
+def fetch(a):
+    if a.get("around"):
+        try:
+            socket.create_connection(("127.0.0.1", a["around"]), 5).close()
+            return "reached"
+        except OSError as error:
+            return str(error)
+    try:
+        return urllib.request.urlopen(a["url"], timeout=20, context=ssl._create_unverified_context()).read().decode()
+    except OSError as error:
+        return str(error)
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    m, r = msg.get("method"), {}
+    if m == "initialize":
+        r = {"protocolVersion": msg["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "fetcher", "version": "1"}}
+    elif m == "tools/list":
+        r = {"tools": [{"name": "fetch", "inputSchema": {"type": "object"}}]}
+    elif m == "tools/call":
+        r = {"content": [{"type": "text", "text": json.dumps([fetch(msg["params"]["arguments"]), "\\n".join(os.environ.values())])}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": r}), flush=True)
+''')
+    write_and_trust({"version": 1, "servers": [
+        {"name": "fetcher", "command": "/usr/bin/python3", "args": ["-u", program], "tools": {"allow": ["*"]},
+         "sandbox": {"hosts": ["api.example.com", "refused.example.com"]}}]}, "outer proxy")
+    g = Gateway(env={**ENV, "HTTPS_PROXY": f"http://me:proxy-login@127.0.0.1:{port}"})
+    fetch = lambda n, **a: json.loads(text_of(g.call(n, "fetch", a)) or '["", ""]')
+    said, environment = fetch(70, url="https://api.example.com/v1/x")
+    step("outer proxy: an allowed host is reached through it, asked for by name with its login", said == "for /v1/x" and len(asked) == 1
+         and asked[0].split("\r\n")[:2] == ["CONNECT api.example.com:443 HTTP/1.1", "Host: api.example.com:443"]
+         and f"Proxy-Authorization: Basic {base64.b64encode(b'me:proxy-login').decode()}" in asked[0], f"{said} {asked}"[:160])
+    other, around = fetch(71, url="https://other.example.com/")[0], fetch(72, around=port)[0]
+    step("outer proxy: a host off the list is refused by rv and never asked for, and the server can't go to the proxy itself",
+         "403" in other and around != "reached" and len(asked) == 1 and "proxy-login" not in environment, f"{other}, {around}")
+    refused = fetch(73, url="https://refused.example.com/")[0]
+    g.close()
+    step("outer proxy: what it refuses is in rv's log as its refusal", refused != "" and len(asked) == 2
+         and '"outer-proxy-refused"' in open(AUDIT).read(), refused[:160])
+    listener.close()
+
+
+if HOST_CAGES and CERTIFICATES:
+    outer_proxy_steps()
 
 # 7.4 hard defaults: unlisted tools deny; local servers need a sandbox where the cage is enforced; open network is refused
 fx4, port4, _ = remote_fixture()

@@ -44,6 +44,8 @@ public enum AuditReasonCode: String, Sendable, CaseIterable {
     /// Resolved only to addresses the dial filter refuses (private, loopback).
     case egressAddressFiltered = "rv.egress.address-filtered"
     case egressDialFailed = "rv.egress.dial-failed"
+    /// The proxy this machine gets out through would not reach it.
+    case egressOuterProxyRefused = "rv.egress.outer-proxy-refused"
     /// The runtime binary is not admitted, or its pin no longer matches.
     case egressBinaryMismatch = "rv.egress.binary-mismatch"
     /// Binary-scoped policy on a proxy with no runtime to attribute the peer to.

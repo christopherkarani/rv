@@ -11,9 +11,10 @@ import RVDomain
 /// - `binary-mismatch` and `unattributed-peer` go out as `denied-policy`
 ///   without a proposal, byte-identical to a policy denial that minted
 ///   none: binary and pin state stay off the wire (the log keeps them).
-/// - `dns-failed` and `address-filtered` go out as `dial-failed`, the old
-///   catch-all: otherwise the cage could probe which names the host's
-///   resolver knows and which resolve to private addresses.
+/// - `dns-failed`, `address-filtered` and `outer-proxy-refused` go out as
+///   `dial-failed`, the old catch-all: otherwise the cage could probe which
+///   names the host's resolver knows, which resolve to private addresses,
+///   and what the network the host sits in lets out.
 /// - The 407 is one constant shape for missing, malformed, and unknown
 ///   credentials, and is decided before the binary gate runs.
 /// - No binary path, pin, credential, or filesystem path is ever echoed.
@@ -55,7 +56,7 @@ struct EgressDenialResponse: Sendable, Equatable {
         switch recorded {
         case .deniedPolicy, .binaryMismatch, .unattributedPeer, .sniMismatch:
             return .deniedPolicy
-        case .dnsFailed, .addressFiltered, .dialFailed:
+        case .dnsFailed, .addressFiltered, .dialFailed, .outerProxyRefused:
             return .dialFailed
         case .headerTooLarge:
             return .headerTooLarge
@@ -95,7 +96,7 @@ struct EgressDenialResponse: Sendable, Equatable {
         case .tooManyConnections:
             return "HTTP/1.1 503 Service Unavailable"
         case .headerTooLarge, .deniedPolicy, .malformed, .dnsFailed, .addressFiltered, .dialFailed,
-            .binaryMismatch, .unattributedPeer, .sniMismatch, .budgetSpent:
+            .outerProxyRefused, .binaryMismatch, .unattributedPeer, .sniMismatch, .budgetSpent:
             return "HTTP/1.1 403 Forbidden"
         }
     }
@@ -109,7 +110,7 @@ struct EgressDenialResponse: Sendable, Equatable {
             return proposalID == nil
                 ? "rv blocked this connection under the egress policy for this runtime."
                 : "rv blocked this connection under the egress policy and filed a review proposal the user can approve."
-        case .dnsFailed, .addressFiltered, .dialFailed:
+        case .dnsFailed, .addressFiltered, .dialFailed, .outerProxyRefused:
             return "rv's egress proxy could not reach the destination."
         case .headerTooLarge:
             return "rv's egress proxy refused the request because its headers exceed 64 KiB."
@@ -131,7 +132,7 @@ struct EgressDenialResponse: Sendable, Equatable {
         }
         switch reason {
         case .deniedPolicy, .binaryMismatch, .unattributedPeer, .sniMismatch,
-            .dnsFailed, .addressFiltered, .dialFailed, .deniedCredential:
+            .dnsFailed, .addressFiltered, .dialFailed, .outerProxyRefused, .deniedCredential:
             return "rv egress denials"
         case .headerTooLarge, .malformed, .tooManyConnections:
             return nil
@@ -143,7 +144,7 @@ struct EgressDenialResponse: Sendable, Equatable {
     /// RFC 9209 error type for the wire reason.
     var proxyStatusError: String {
         switch reason {
-        case .dnsFailed, .addressFiltered, .dialFailed:
+        case .dnsFailed, .addressFiltered, .dialFailed, .outerProxyRefused:
             return "destination_unavailable"
         case .headerTooLarge, .malformed:
             return "http_request_error"
