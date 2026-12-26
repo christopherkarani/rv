@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
+futures-core.workspace = true
 jiff.workspace = true
 reqwest.workspace = true
 rmcp.workspace = true
@@ -23,6 +24,7 @@ rv-log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+sse-stream.workspace = true
 toml.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 

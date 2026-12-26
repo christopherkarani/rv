@@ -13,13 +13,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use jiff::Timestamp;
-use rmcp::transport::auth::{
-    AuthError, CredentialRefreshGuard, CredentialStore, StoredCredentials,
-};
+use rmcp::transport::auth::{AuthError, CredentialStore, StoredCredentials};
 use rv_core::{Error, Paths, Result};
 use rv_keys::index::{self, Kept};
 use rv_keys::store::{self, Store};
 use rv_keys::{Key, KeyKind, Lending, Loan, Site, Value, known};
+use serde::Deserialize;
 
 use crate::servers::Before;
 use crate::{How, Server, files};
@@ -496,6 +495,7 @@ fn place(how: &How) -> String {
 }
 
 /// One server's sign-in, as the library asks for it.
+#[derive(Clone)]
 pub(crate) struct SignIn {
     vault: Vault,
     server: String,
@@ -515,6 +515,57 @@ impl SignIn {
         let done = done.map_err(|e| AuthError::CredentialStoreError(e.to_string()))?;
         done.map_err(|e| AuthError::CredentialStoreError(e.to_string()))
     }
+
+    /// What goes with a request.
+    pub(crate) async fn token(&self) -> Result<Token, AuthError> {
+        let kept = self.ask(|vault, name, how| vault.get(name, how)).await?;
+        kept.and_then(|kept| Token::read(kept.expose())).ok_or(AuthError::AuthorizationRequired)
+    }
+
+    /// Many servers give a new sign-in for each old one, once. Two apps must
+    /// not both hand in the old one, so only the one that holds this may.
+    pub(crate) async fn turn(&self) -> Result<std::fs::File, AuthError> {
+        let file = lock_file(&self.vault.servers, &self.server);
+        self.ask(move |_, _, _| files::lock(&file)).await
+    }
+}
+
+/// The part of a sign-in that goes with every request.
+pub(crate) struct Token {
+    pub(crate) access_token: String,
+    /// When it has to be renewed, if the service said how long it lasts.
+    until: Option<Timestamp>,
+}
+
+impl Token {
+    /// Renewed this many seconds before the end, or after half of its time if
+    /// that is later.
+    const TO_SPARE: u64 = 30;
+
+    /// Out of what the library keeps.
+    fn read(kept: &str) -> Option<Self> {
+        #[derive(Deserialize)]
+        struct All {
+            token_response: Option<Given>,
+            token_received_at: Option<u64>,
+        }
+        #[derive(Deserialize)]
+        struct Given {
+            access_token: String,
+            expires_in: Option<u64>,
+        }
+        let all: All = serde_json::from_str(kept).ok()?;
+        let given = all.token_response?;
+        let until = given.expires_in.zip(all.token_received_at).and_then(|(lasts, since)| {
+            let until = since.saturating_add(lasts - Self::TO_SPARE.min(lasts / 2));
+            Timestamp::from_second(i64::try_from(until).ok()?).ok()
+        });
+        Some(Self { access_token: given.access_token, until })
+    }
+
+    pub(crate) fn has_run_out(&self, now: Timestamp) -> bool {
+        self.until.is_some_and(|until| until <= now)
+    }
 }
 
 #[async_trait]
@@ -533,14 +584,6 @@ impl CredentialStore for SignIn {
 
     async fn clear(&self) -> Result<(), AuthError> {
         self.ask(|vault, name, _| vault.store()?.forget(name)).await
-    }
-
-    /// Many servers give a new sign-in for each old one, once. Two apps must
-    /// not both hand in the old one.
-    async fn acquire_refresh_guard(&self) -> Result<Option<CredentialRefreshGuard>, AuthError> {
-        let file = lock_file(&self.vault.servers, &self.server);
-        let lock = self.ask(move |_, _, _| files::lock(&file)).await?;
-        Ok(Some(CredentialRefreshGuard::new(lock)))
     }
 }
 
@@ -762,8 +805,27 @@ pub(crate) mod tests {
         assert!(other.load().await.unwrap().is_none());
         let server = Server { signs_in: true, ..Server::new("linear", linear) };
         assert!(vault.is_signed_in(&server).unwrap());
-        assert!(sign_in.acquire_refresh_guard().await.unwrap().is_some());
+        drop(sign_in.turn().await.unwrap());
         vault.forget(&server).unwrap();
         assert!(sign_in.load().await.unwrap().is_none());
+    }
+
+    #[test]
+    fn a_sign_in_is_renewed_before_it_ends() {
+        let at = |second: i64| Timestamp::from_second(second).unwrap();
+        let kept = |lasts: serde_json::Value| {
+            let given = json!({"access_token": "a", "token_type": "bearer", "expires_in": lasts});
+            json!({"client_id": "c", "token_response": given, "token_received_at": 1000})
+        };
+        let token = Token::read(&kept(json!(3600)).to_string()).unwrap();
+        assert_eq!(token.access_token, "a");
+        assert!(!token.has_run_out(at(4569)) && token.has_run_out(at(4570)));
+        // Not at every request when it is short.
+        let short = Token::read(&kept(json!(10)).to_string()).unwrap();
+        assert!(!short.has_run_out(at(1004)) && short.has_run_out(at(1005)));
+        // One that has no end is used until the service refuses it.
+        let endless = Token::read(&kept(json!(null)).to_string()).unwrap();
+        assert!(!endless.has_run_out(at(9_999_999)));
+        assert!(Token::read("{}").is_none() && Token::read("damaged").is_none());
     }
 }

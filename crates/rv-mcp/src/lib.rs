@@ -25,6 +25,7 @@ pub mod offer;
 pub mod open;
 mod reach;
 mod relay;
+mod renew;
 pub mod servers;
 mod sign_in;
 mod trouble;

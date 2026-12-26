@@ -153,8 +153,9 @@ fn a_person_can_stop_waiting() {
     assert!(began.elapsed() < Duration::from_secs(5));
 }
 
-/// The site takes each refresh token once. Two apps that both handed in the
-/// same one would both be signed out.
+/// The site takes each refresh token once, and ends the old sign-in when it
+/// gives a new one. Two apps that both handed in the same one would both be
+/// signed out, and two that each got one of their own would end each other's.
 #[tokio::test(flavor = "multi_thread")]
 async fn two_apps_renew_one_sign_in_in_turn() {
     let world = World::new();
@@ -162,17 +163,25 @@ async fn two_apps_renew_one_sign_in_in_turn() {
     site.book.lock().unwrap().lasts = 1;
     let server = tokio::task::block_in_place(|| signed_in(&world, &site));
     world.add(&server);
-    site.book.lock().unwrap().lasts = 3600;
+    // Signing in looks at the server too, and may have had to renew already.
+    let before = {
+        let mut book = site.book.lock().unwrap();
+        book.lasts = 3600;
+        book.refreshed
+    };
     tokio::time::sleep(Duration::from_millis(1200)).await;
     let (a, b) = (world.open(App::Claude).await, world.open(App::Cursor).await);
-    let (from_a, from_b) =
-        tokio::join!(a.call("acme__headers", json!({})), b.call("acme__headers", json!({})));
-    assert!(from_a.is_ok() && from_b.is_ok(), "{from_a:?} {from_b:?}");
-    let book = {
+    let both_work = async || {
+        let (from_a, from_b) =
+            tokio::join!(a.call("acme__headers", json!({})), b.call("acme__headers", json!({})));
+        assert!(from_a.is_ok() && from_b.is_ok(), "{from_a:?} {from_b:?}");
         let book = site.book.lock().unwrap();
-        (book.refreshed, book.reused)
+        (book.refreshed - before, book.reused)
     };
-    assert!(book.0 > 0 && book.1 == 0, "{book:?}");
+    assert_eq!(both_work().await, (1, 0));
+    // The service ends it before its time, and both apps are refused.
+    site.book.lock().unwrap().access = "ended".into();
+    assert_eq!(both_work().await, (2, 0));
     a.close().await;
     b.close().await;
 }
