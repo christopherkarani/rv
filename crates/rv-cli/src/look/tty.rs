@@ -8,6 +8,7 @@ use rustix::termios::{
     LocalModes, OptionalActions, QueueSelector, SpecialCodeIndex, Termios, tcflush, tcgetattr,
     tcsetattr,
 };
+use rv_box::terminal::Quiet;
 
 /// A key a person pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +133,24 @@ impl Drop for Keys {
             let _ = self.device.write_all(b"\x1b[?2004l");
         }
         let _ = tcsetattr(&self.device, OptionalActions::Now, &self.before);
+    }
+}
+
+/// The cursor, where a person answers in a line. rv has none while it works.
+pub(super) struct Cursor(());
+
+impl Cursor {
+    pub(super) fn show() -> Self {
+        super::list::write("\x1b[?25h");
+        Self(())
+    }
+}
+
+impl Drop for Cursor {
+    fn drop(&mut self) {
+        if Quiet::is_now() {
+            super::list::write("\x1b[?25l");
+        }
     }
 }
 

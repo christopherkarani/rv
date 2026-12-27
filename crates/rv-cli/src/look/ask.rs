@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use console::{Term, measure_text_width};
 
 use super::paint::{MARGIN, Surface, columns, finish, surface};
-use super::tty::{Key, Keys};
+use super::tty::{Cursor, Key, Keys};
 use super::{blue, bold, grey};
 
 /// A question with its answers side by side.
@@ -56,6 +56,7 @@ impl<'a> Question<'a> {
         // An Enter from before the question is no answer to it.
         keys.forget_typed();
         keys.mark_pastes();
+        let _cursor = Cursor::show();
         let mut at = self.usual;
         let mut ask = format!("{}  ", question(self.ask));
         let room = width().saturating_sub(MARGIN.len());
@@ -138,6 +139,7 @@ pub(crate) fn text(ask: &str, hint: &str) -> Option<String> {
     let mut keys = Keys::open()?;
     keys.forget_typed();
     keys.take_pastes();
+    let _cursor = Cursor::show();
     let mut typed = String::new();
     let line = |typed: &str| {
         let end = if typed.is_empty() { grey(hint) } else { bold(&super::plain(typed)) };
@@ -199,6 +201,7 @@ pub(crate) fn paste(
     let mut keys = Keys::open()?;
     keys.forget_typed();
     keys.take_pastes();
+    let _cursor = Cursor::show();
     let line = |text: &str| {
         let end = if text.trim().is_empty() { grey(hint) } else { grey(&shows(text)) };
         format!("{}  {end}", question(ask))

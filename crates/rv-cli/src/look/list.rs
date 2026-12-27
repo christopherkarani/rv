@@ -6,6 +6,8 @@ use std::time::Instant;
 
 use console::{Term, truncate_str};
 
+use rv_box::terminal::Quiet;
+
 use super::paint::{self, SPINNER, Surface, columns, finish, finish_within, picked, surface};
 use super::stage::{BETWEEN_FRAMES, frame};
 use super::tty::{Key, Keys};
@@ -244,7 +246,7 @@ impl Back {
 
 impl Drop for Back {
     fn drop(&mut self) {
-        write("\x1b[?25h\x1b[?1049l");
+        write(if Quiet::is_now() { "\x1b[?1049l" } else { "\x1b[?25h\x1b[?1049l" });
     }
 }
 
@@ -257,7 +259,9 @@ struct Shows;
 
 impl Drop for Shows {
     fn drop(&mut self) {
-        write("\x1b[?25h");
+        if !Quiet::is_now() {
+            write("\x1b[?25h");
+        }
     }
 }
 

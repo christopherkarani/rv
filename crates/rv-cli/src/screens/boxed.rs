@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use rv_box::engine::Engine;
 use rv_box::run::{self, Away, Run};
-use rv_box::terminal::{Interrupt, Terminal};
+use rv_box::terminal::{Interrupt, Quiet, Terminal};
 use rv_core::{Error, Host, Paths, Result};
 
 pub(super) use end::judged_again;
@@ -105,11 +105,15 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
     analytics::tell(&What::Box { host, came_up }, paths);
     stage.rest();
     // From here on the terminal is the agent's.
+    if let Some(terminal) = &terminal {
+        terminal.show_cursor();
+    }
     let _ = started.run.talk().go();
     let status = started.child.wait();
     if let Some(terminal) = &terminal {
         terminal.restore();
     }
+    let _quiet = Quiet::begin();
     let stage = Stage::beside();
     stage.title(&place);
     end::end(started, &stage, paths);

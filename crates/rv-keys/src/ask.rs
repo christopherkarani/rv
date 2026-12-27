@@ -38,7 +38,8 @@ pub fn hidden_or_none(question: &str) -> Result<Option<Value>> {
     let restore = Restore { terminal: &terminal, before };
     // A question that ends in a space brings its own look.
     let colon = if question.ends_with(' ') { "" } else { ": " };
-    let _ = write!(&terminal, "{question}{colon}");
+    // With the cursor, which rv hides while it works.
+    let _ = write!(&terminal, "\x1b[?25h{question}{colon}");
     let typed = read(&terminal, || has_more(&terminal));
     // What a paste brings after its first line is no command for the shell.
     let mut rest = [0_u8; 256];
