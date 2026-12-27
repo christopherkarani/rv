@@ -91,6 +91,22 @@ fn setup_wires_what_is_there_and_doctor_proves_it() {
     assert_eq!(fs::read_dir(log).unwrap().count(), 0);
 }
 
+/// Codex keeps its yes and no by the place of a hook. When one before rv's
+/// goes, rv's can get the place of one that was switched off.
+#[test]
+fn a_hook_switched_off_in_codex_says_what_to_do() {
+    let rv = Installed::with(&[".codex"]);
+    let place = format!("{}:pre_tool_use:0:0", rv.at(".codex/hooks.json").display());
+    let settings = format!("[hooks.state.\"{place}\"]\nenabled = false\n");
+    fs::write(rv.at(".codex/config.toml"), settings).unwrap();
+    let what = "Open Codex, type /hooks and switch it on";
+    let (code, text) = rv.rv(&["setup"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains(what), "{text}");
+    let (_, text) = rv.rv(&["doctor"]);
+    assert!(text.contains(what) && !text.contains("Repair the agents"), "{text}");
+}
+
 /// Some agents set no mark, and a script can take one away: the processes
 /// above still tell. An agent gets the list, and nothing comes in.
 #[test]
