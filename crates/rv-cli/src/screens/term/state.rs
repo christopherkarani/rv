@@ -445,6 +445,9 @@ impl Term {
     fn begin_again(&mut self) {
         self.picked.remove(&View::Log);
         self.from.remove(&View::Log);
+        // News may come before the next drawing. It keeps the line that was
+        // picked, and that one is let go here.
+        self.me = None;
     }
 
     fn act(&mut self, act: Act) -> Option<Deed> {

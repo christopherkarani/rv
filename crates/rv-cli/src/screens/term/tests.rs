@@ -495,6 +495,33 @@ fn the_picked_line_stays_when_others_come() {
 }
 
 #[test]
+fn a_filter_begins_at_its_first_line_also_when_news_comes_at_once() {
+    let mut other = term();
+    press(&mut other, &[Key::Tab, Key::Right]);
+    other.draw(80, 24);
+    let shown = other.keys_of_lines.split_off(1);
+    let first = |news: bool| {
+        let mut term = term();
+        // A line picked on Now, and in the log one that the filter shows too.
+        press(&mut term, &[Key::Down, Key::Tab]);
+        term.draw(80, 24);
+        while !term.me.as_ref().is_some_and(|(key, _)| shown.contains(key)) {
+            press(&mut term, &[Key::Down]);
+            term.draw(80, 24);
+        }
+        press(&mut term, &[Key::Right]);
+        if news {
+            term.learn(day::world());
+        }
+        term.draw(80, 24);
+        (term.me.clone(), term.keys_of_lines.clone())
+    };
+    let (picked, lines) = first(true);
+    assert_eq!(picked.map(|(key, _)| key).as_ref(), lines.first());
+    assert_eq!(first(true), first(false));
+}
+
+#[test]
 fn what_a_person_has_to_do_first_stands_on_top() {
     let mut term = term();
     term.world.needs = Some(codex());

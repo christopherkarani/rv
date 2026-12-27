@@ -45,7 +45,7 @@ QUIT = "CTRL-C ~0.5 CTRL-C $"
 # Claude takes two Ctrl-C only when they come within a second.
 LEAVE = "/exit ENTER $"
 BOXES = [
-    ("box", "box-first", f"?Image ~8 =box-download {CLAUDE} ~2 =box-claude {LEAVE}", "rv claude"),
+    ("box", "box-first", f"?Getting.the.box ~8 =box-download {CLAUDE} ~2 =box-claude {LEAVE}", "rv claude"),
     ("box", "box-second", f"{CLAUDE} ~2 =box-second-claude {LEAVE}", "rv claude"),
     ("box", "STAND-IN", "", ""),
     ("box", "box-end", "?STAND-IN-WAITS ~1 =box-agent ENTER ?Let.it.in ~1 =box-question n $",
@@ -192,6 +192,8 @@ def show(home, keys, command, mark, columns):
             continue
         waiting.pop(0)
     os.write(1, b"\x1b[?25l")
+    # Terminal draws a moment after it has the words.
+    time.sleep(0.8)
     open(mark + ".ready", "w").close()
     while not os.path.exists(mark + ".taken"):
         time.sleep(0.1)
