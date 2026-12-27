@@ -205,3 +205,12 @@ fn what_was_said_stands_between_the_steps() {
     assert_eq!(story[1].words, "Keep them?");
     assert!(story[1].steps.is_empty());
 }
+
+/// A script with a few lines wrote a file. Its lines came onto the screen, and
+/// the row below was gone.
+#[test]
+fn a_file_that_a_script_wrote_is_named_and_not_the_script() {
+    let script = "set -eu\ncd ~/shop\nsed -i '' 's/2.3/2.4/' package.json";
+    assert_eq!(of(&[script]), ["Wrote package.json"]);
+    assert_eq!(says(&ran(&[script]), true), ["Writing package.json"]);
+}

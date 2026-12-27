@@ -39,7 +39,8 @@ pub(super) enum Deed {
     Check,
     Build,
     Test,
-    Write,
+    /// The file, when a command says which.
+    Write(Option<String>),
     Remove,
     /// Stops builds, and whether it starts them again.
     StopBuilds(bool),
@@ -135,7 +136,7 @@ impl Does {
         let deed = match did {
             Did::Ran => return Self::of_command(what),
             Did::Read => Deed::Read(vec![what.to_owned()]),
-            Did::Wrote => Deed::Write,
+            Did::Wrote => Deed::Write(Some(what.to_owned())),
             Did::Removed => Deed::Remove,
             Did::Called => Deed::Other(what.to_owned()),
             Did::Home => Deed::Home,
@@ -258,7 +259,7 @@ fn of_run(run: &Run) -> Option<Deed> {
             }
         }
         "sed" if !has("-i") => Deed::Read(files().split_off(words.len().min(1))),
-        "sed" => Deed::Write,
+        "sed" => Deed::Write(words.last().map(|file| plain(file))),
         "grep" | "rg" | "find" | "fd" | "ag" | "egrep" | "fgrep" => Deed::Search,
         "ls" | "ps" | "stat" | "file" | "which" | "tree" | "lsof" | "env" | "id" | "uname"
         | "whoami" | "command" | "type" | "diff" | "jq" | "awk" | "sort" => Deed::Look,
@@ -399,7 +400,7 @@ impl Sort {
             Deed::Check => Self::Checks,
             Deed::Build => Self::Makes,
             Deed::Test => Self::Tests,
-            Deed::Write => Self::Writes,
+            Deed::Write(_) => Self::Writes,
             Deed::StopBuilds(_) | Deed::StartBuilds => Self::StopsBuilds,
             Deed::Push { .. } => Self::Pushes,
             Deed::Commit { .. } => Self::Commits,
@@ -575,11 +576,19 @@ pub(super) fn times(many: usize) -> String {
     }
 }
 
+/// The file that a step wrote. A command can have many lines, and this is one.
+fn written(step: &Step) -> String {
+    match step.deed() {
+        Deed::Write(Some(file)) if !file.is_empty() => file.clone(),
+        _ => step.brief().to_owned(),
+    }
+}
+
 /// `src/a.ts and src/b.ts`: each once, the ones that changed most first.
 fn names_of(steps: &[&Step]) -> Vec<String> {
     let mut all: Vec<(String, usize)> = Vec::new();
     for step in steps {
-        let single = [world::Changed { path: step.what.clone(), added: 0, removed: 0 }];
+        let single = [world::Changed { path: written(step), added: 0, removed: 0 }];
         let files = if step.changes.is_empty() { &single[..] } else { &step.changes[..] };
         for file in files {
             let lines = file.added + file.removed;
@@ -678,8 +687,8 @@ fn in_words(sort: Sort, steps: &[&Step], is_now: bool) -> (String, String) {
         Sort::Tests => told("running the tests", tests(steps)),
         Sort::Writes => {
             let names = named(&names_of(steps));
-            let doing = steps.last().map_or("", |step| &step.what);
-            let doing = format!("writing {}", brief::tail(doing, 40));
+            let doing = steps.last().map(|step| written(step)).unwrap_or_default();
+            let doing = format!("writing {}", brief::tail(&doing, 40));
             (if is_now { sentence(&doing) } else { format!("Wrote {names}") }, doing)
         }
         Sort::Others => others(steps, is_now),

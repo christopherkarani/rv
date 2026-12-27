@@ -52,8 +52,12 @@ impl Line {
         Self::default()
     }
 
+    /// A line break in a line would write over the next one, and wipe it. So
+    /// nothing that a terminal acts on gets into a line, wherever it came from.
     fn with(mut self, ink: Ink, text: &str) -> Self {
-        if !text.is_empty() {
+        if text.contains(char::is_control) {
+            self.pieces.push((ink, super::plain(text)));
+        } else if !text.is_empty() {
             self.pieces.push((ink, text.to_owned()));
         }
         self
@@ -422,6 +426,14 @@ mod tests {
         assert_eq!(line.clone().part(4, 6).text(), "push -");
         assert_eq!(line.cut(18).text(), "git push --force …");
         assert_eq!(Line::new().plain("日本語").cut(5).width(), 5);
+    }
+
+    #[test]
+    fn a_line_stays_one_line() {
+        let line = Line::new().plain("Wrote set -eu\ncd shop").grey("\u{1b}[2K\r");
+        let text = line.text();
+        assert!(!text.contains(char::is_control), "{text:?}");
+        assert!(text.starts_with("Wrote set -eu ⏎ cd shop"), "{text:?}");
     }
 
     #[test]
