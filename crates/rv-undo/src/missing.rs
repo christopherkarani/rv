@@ -69,6 +69,26 @@ impl Missing {
         self.said.len() + self.groups.iter().map(|g| g.count).sum::<usize>()
     }
 
+    /// What a person would want to know is gone, in a few words: the first of
+    /// it, and how many more. Not what tools make again, and nothing that the
+    /// command only changes or that never held anything.
+    pub(crate) fn lost(&self, project: Option<&Path>) -> Option<String> {
+        let is_lost = |group: &&Group| {
+            matches!(
+                group.why,
+                Why::TooBig | Why::TooMany | Why::TooSlow | Why::Unreadable | Why::DiskFull
+            )
+        };
+        let lost = || self.groups.iter().filter(is_lost);
+        let first = lost().next()?;
+        let name = short(&first.first, project);
+        let name = if first.partly { format!("the rest of {name}") } else { name };
+        Some(match lost().map(|group| group.count).sum::<usize>() {
+            0 | 1 => name,
+            count => format!("{name} and {} more", grouped(count - 1)),
+        })
+    }
+
     /// One sentence for each reason. Names are shown from `project`.
     pub(crate) fn sentences(self, project: Option<&Path>, budget: &crate::Budget) -> Vec<String> {
         let one = |group: &Group| {
@@ -176,6 +196,24 @@ mod tests {
                 "a?[2Jb was not kept: rv may not read it.",
             ]
         );
+    }
+
+    #[test]
+    fn what_is_lost_is_named_in_a_few_words() {
+        let mut missing = Missing::default();
+        let project = Some(Path::new("/p"));
+        missing.add(Path::new("/p/node_modules"), Why::Rebuilt, 0);
+        missing.add(Path::new("/p/.env"), Why::HoldsKeys, 0);
+        missing.add(Path::new("/p/s"), Why::NotAFile, 0);
+        assert_eq!(missing.lost(project), None);
+        missing.add(Path::new("/p/a.bin"), Why::TooBig, 3 << 30);
+        assert_eq!(missing.lost(project).unwrap(), "a.bin");
+        missing.add(Path::new("/p/b.bin"), Why::TooBig, 3 << 30);
+        missing.add(Path::new("/p/c"), Why::Unreadable, 0);
+        assert_eq!(missing.lost(project).unwrap(), "a.bin and 2 more");
+        let mut missing = Missing::default();
+        missing.add_rest(Path::new("/p/many"), Why::TooMany, true);
+        assert_eq!(missing.lost(project).unwrap(), "the rest of many");
     }
 
     #[test]
