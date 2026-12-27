@@ -15,12 +15,35 @@ import look
 
 COMMAND = "rv"
 SIZES = [(132, 34), (80, 24), (46, 34)]
+ASKED = "Which way should the blog keep its drafts?"
+ANSWER = """## Keep them in a folder
+
+Drafts work best as **plain files** in `drafts/`. Both ways pass the tests.
+
+| Way | Speed | Files |
+| --- | --- | --- |
+| A folder | 12 ms | 3 |
+| A database | 40 ms | 9 |
+
+1. Move the two drafts there.
+2. Leave them out of the build:
+
+```ts
+const drafts = files.filter((file) => file.startsWith("drafts/"));
+```
+
+- *Later:* a date in each name.
+- The old folder can go.
+
+Should I move the drafts now?"""
 PROFILES = {"dark": "Pro", "light": "Basic"}
 # Keys, `=name` for a picture, `~2` to wait, and `+` when the agents go on.
 STORY = ["=1-live", "+", "=2-stop", "UP", "=3-picked", "ENTER", "=4-page", "ESC", "\t", "=5-log",
          "DOWN", "DOWN", "=6-log-picked", "RIGHT", "=7-stops", "RIGHT", "=8-back", "u", "=9-undo",
          "ENTER", "=10-putting", "~3", "=10-undone", "LEFT", "LEFT", "/", "m", "o", "n", "e",
-         "y", "=11-find", "ESC", "?", "=12-help", "ESC", "\t", "n", "=13-new", "ESC", "q"]
+         "y", "=11-find", "ESC", "?", "=12-help", "ESC", "\t", "n", "=13-new", "ESC",
+         "+", "~2", "=14-asks", "LEFT", "LEFT", "UP", "UP", "UP", "ENTER", "=15-answer", "DOWN", "DOWN", "DOWN", "=15-further",
+         "ENTER", "=16-its-steps", "q"]
 KEYS = {**look.KEYS, "RIGHT": b"\x1b[C", "LEFT": b"\x1b[D"}
 
 
@@ -29,6 +52,7 @@ class Day:
 
     def __init__(self, home, rv):
         self.home, self.env, self.number = home, look.around(home), 0
+        self.went_on = False
         self.data, self.now = f"{home}/.rv", datetime.datetime.now(datetime.timezone.utc)
         for folder in [".rv/bin", ".rv/log", ".local/bin", ".claude"]:
             os.makedirs(f"{home}/{folder}")
@@ -179,9 +203,24 @@ class Day:
         what = what if kind == "shell" else f"/work/{what}"
         self.did("claude", "shop", kind, what, ago, folder=self.inside(), in_box=self.name)
 
+    def hears(self, project, session, **event):
+        """The words that Claude gives rv."""
+        call = {"session_id": session, "cwd": f"{self.home}/{project}", **event}
+        self.run(project, f"{self.data}/bin/rv", "hear", "claude", text=json.dumps(call))
+
+    def answers(self):
+        """A third agent ends with an answer, and a question."""
+        self.hears("blog", "ideas", hook_event_name="UserPromptSubmit", prompt=ASKED)
+        for command in ["ls", "git status", "git log --oneline"]:
+            self.asks("blog", command, "claude", session="ideas")
+        self.hears("blog", "ideas", hook_event_name="Stop", last_assistant_message=ANSWER)
+
     def goes_on(self):
-        """What both do while somebody watches."""
+        """What happens while somebody watches: first the two, then the third."""
         self.now = datetime.datetime.now(datetime.timezone.utc)
+        if self.went_on:
+            return self.answers()
+        self.went_on = True
         self.asks("api", "rm -rf dist/old")
         shutil.rmtree(f"{self.home}/api/dist/old", ignore_errors=True)
         write(self.work, {"src/api.ts": 21})
