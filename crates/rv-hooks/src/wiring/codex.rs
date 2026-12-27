@@ -40,7 +40,9 @@ pub(super) fn listens(paths: &Paths) -> Result<Wired> {
     };
     let entry = said(&settings, &hook);
     if entry.contains("enabled=false") {
-        return Ok(Wired::Broken("rv's hook is switched off in Codex".to_owned()));
+        // Setup can't: it is Codex's own yes or no, and the person's.
+        let why = "its settings switch rv's hook off. Open Codex, type /hooks and switch it on";
+        return Ok(Wired::Broken(why.to_owned()));
     }
     Ok(if entry.contains(&hook.hash) { Wired::Yes } else { waiting })
 }
@@ -236,7 +238,8 @@ mod tests {
         assert!(matches!(write(&[&ours], &yes(0, "sha256:other")), Wired::Waiting(_)));
         assert!(matches!(write(&[&other, &ours], &yes(0, &hash)), Wired::Waiting(_)));
         let off = format!("{}enabled = false\n", yes(0, &hash));
-        assert!(matches!(write(&[&ours], &off), Wired::Broken(_)));
+        let is_said = |why: &str| why.ends_with("type /hooks and switch it on");
+        assert!(matches!(write(&[&ours], &off), Wired::Broken(why) if is_said(&why)));
         let off = format!("{}[features]\nhooks = false\n", yes(0, &hash));
         assert!(matches!(write(&[&ours], &off), Wired::Broken(_)));
         // Codex reads none of a file that names something it doesn't know.
