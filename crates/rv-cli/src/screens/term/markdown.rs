@@ -387,8 +387,10 @@ fn listed(head: &[String], rows: &[Vec<String>], w: usize) -> Vec<Line> {
             out.push(Line::new());
         }
         out.extend(wrapped(&pieces(cell(row, 0), How::Bold), w));
-        for (at, name) in head.iter().enumerate().skip(1) {
-            let says = pieces(cell(row, at), How::Plain);
+        // An empty cell says nothing, and an answer can have very many of them.
+        let cells = head.iter().zip(row).skip(1).filter(|(_, cell)| !cell.is_empty());
+        for (name, cell) in cells {
+            let says = pieces(cell, How::Plain);
             for (y, line) in wrapped(&says, w.saturating_sub(label + 4)).into_iter().enumerate() {
                 let name = if y == 0 { bare(name) } else { String::new() };
                 let name = Line::new().plain("  ").then(Line::new().grey(&name).fit(label));

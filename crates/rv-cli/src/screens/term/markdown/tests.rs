@@ -115,3 +115,16 @@ fn any_text_fits_and_ends() {
     }
     assert!(begun.elapsed() < std::time::Duration::from_secs(5), "{:?}", begun.elapsed());
 }
+
+#[test]
+fn a_table_of_nothing_takes_no_time() {
+    let begun = std::time::Instant::now();
+    for (columns, rows) in [(8_000, 4_000), (2_500, 3_000), (30, 8_000), (2, 8_000)] {
+        let head = "|".repeat(columns + 1);
+        let text = format!("{head}\n{}|\n{}", "|-".repeat(columns), "|\n".repeat(rows));
+        for w in [40, 100] {
+            assert!(lines(&text, w).len() <= 2 * rows + 2, "{columns} {rows} {w}");
+        }
+    }
+    assert!(begun.elapsed() < std::time::Duration::from_secs(20), "{:?}", begun.elapsed());
+}
