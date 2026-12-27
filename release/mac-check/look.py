@@ -192,6 +192,8 @@ def show(home, keys, command, mark, columns):
             continue
         waiting.pop(0)
     os.write(1, b"\x1b[?25l")
+    # Terminal draws a moment after it has the words.
+    time.sleep(0.8)
     open(mark + ".ready", "w").close()
     while not os.path.exists(mark + ".taken"):
         time.sleep(0.1)
