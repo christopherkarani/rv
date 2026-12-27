@@ -394,11 +394,11 @@ fn the_terminal_is_quiet_while_rv_works_and_as_before_after_it() {
         let is_on = |mode| shown.split([' ', '\n', ';']).any(|word| word == mode);
         (is_on("echo"), is_on("icanon"))
     };
-    let during = "(sleep 0.5; echo during; stty -a; echo that) &";
+    let during = "(sleep 0.5; echo during; stty -a </dev/tty; echo that) &";
     let (shown, _) = open(&format!("{during} rv2 setup; echo after; stty -a")).end();
     let (_, rest) = shown.split_once("during\n").unwrap();
     let (during, rest) = rest.split_once("that\n").unwrap();
-    assert_eq!(modes(during), (false, false), "{shown}");
+    assert!(during.contains("-echo ") && during.contains("-icanon"), "{shown}");
     let (rv, after) = rest.split_once("after\n").unwrap();
     assert!(shown.find(HIDE).is_some() && rv.contains(SHOW) && !after.contains(HIDE), "{shown}");
     assert_eq!(modes(after), (true, true), "{shown}");
