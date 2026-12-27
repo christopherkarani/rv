@@ -16,7 +16,7 @@ use rv_box::ports::{self, Ports};
 use rv_box::run::{self, Record, Run};
 use rv_box::talk::Note;
 use rv_box::terminal::Interrupt;
-use rv_box::{Agent, IMAGE_SIZE, ProjectCopy, Readiness, fetch, readiness};
+use rv_box::{Agent, Far, IMAGE_SIZE, Progress, ProjectCopy, Readiness, fetch, readiness};
 use rv_browser::Browser;
 use rv_core::{App, Error, Host, Paths, Result};
 use rv_hooks::wiring::{self, above_projects};
@@ -300,8 +300,17 @@ impl Start<'_> {
     fn pack(&self, run: &Run) -> Step<Packed> {
         let name = project_name(self.project);
         let step = self.stage.step("Folder", &format!("Copying {name}"));
-        let (copy, in_files) =
-            ProjectCopy::make(self.project, run.folder()).map_err(|why| self.not_copied(&why))?;
+        let progress = Arc::new(Progress::default());
+        let far = Arc::clone(&progress);
+        step.counts(move || match far.now() {
+            Far::Found(0) => String::new(),
+            Far::Found(files) => format!("{} found", look::count(files, "file", "files")),
+            Far::Copied(copied, all) => {
+                format!("{} of {}", look::count(copied, "", ""), look::count(all, "file", "files"))
+            }
+        });
+        let copied = ProjectCopy::make_watched(self.project, run.folder(), &progress);
+        let (copy, in_files) = copied.map_err(|why| self.not_copied(&why))?;
         let mut found = format!("{name} · {}", look::count(copy.files, "file", "files"));
         if let [first, more @ ..] = &*copy.left_out {
             let first = look::plain(&first.display().to_string());

@@ -54,6 +54,35 @@ pub struct ProjectCopy {
     pub(crate) work_is: (u64, u64),
 }
 
+/// How far a copy is, for somebody who waits for it.
+#[derive(Debug, Default)]
+pub struct Progress {
+    found: AtomicUsize,
+    /// 0 until all files are found.
+    all: AtomicUsize,
+    copied: AtomicUsize,
+}
+
+/// What [`Progress`] says at one moment, in files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Far {
+    /// So many so far, and nobody knows how many there are.
+    Found(usize),
+    /// So many of so many.
+    Copied(usize, usize),
+}
+
+impl Progress {
+    /// How far it is at this moment.
+    #[must_use]
+    pub fn now(&self) -> Far {
+        match self.all.load(Ordering::Relaxed) {
+            0 => Far::Found(self.found.load(Ordering::Relaxed)),
+            all => Far::Copied(self.copied.load(Ordering::Relaxed).min(all), all),
+        }
+    }
+}
+
 /// One file on its way into the copy.
 struct Coming {
     from: PathBuf,
@@ -80,6 +109,19 @@ impl ProjectCopy {
     /// When the project itself or its repository cannot be read, a key cannot
     /// be taken out, or the disk is full. What was copied so far stays in `folder`.
     pub fn make(project: &Path, folder: &Path) -> Result<(Self, Vec<Loan>)> {
+        Self::make_watched(project, folder, &Progress::default())
+    }
+
+    /// The same, and `progress` tells how far it is.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::make`].
+    pub fn make_watched(
+        project: &Path,
+        folder: &Path,
+        progress: &Progress,
+    ) -> Result<(Self, Vec<Loan>)> {
         let project = project.canonicalize().map_err(Error::file("Reading", project))?;
         let (before, work) = (folder.join("before"), folder.join("work"));
         for made in [&before, &work] {
@@ -87,7 +129,7 @@ impl ProjectCopy {
         }
         let read_at = clock(folder)?;
         let mut left_out = Vec::new();
-        let (tree, mut unread) = read(&project)?;
+        let (tree, mut unread) = read(&project, progress)?;
         let mut trees = vec![(PathBuf::new(), project.clone(), tree)];
         trees.extend(git_elsewhere(&project)?);
 
@@ -157,7 +199,8 @@ impl ProjectCopy {
             }
         }
         let files: Vec<_> = files.into_iter().collect();
-        let done = all(&files, &hiding, &tracked, &before, &work)?;
+        progress.all.store(files.len(), Ordering::Relaxed);
+        let done = all(&files, &hiding, &tracked, [&before, &work], progress)?;
         let Done { unread: no_files, gone, swept } = done;
         if let Some(history) = history(&project) {
             history.complete(&gone, [&before, &work])?;
@@ -216,16 +259,20 @@ impl ProjectCopy {
 /// out because rv may not read them. A box that found one empty would take it
 /// for empty, so it does not see it. A repository without a part of it is
 /// broken: that is an error.
-fn read(project: &Path) -> Result<(Tree, Vec<PathBuf>)> {
+fn read(project: &Path, progress: &Progress) -> Result<(Tree, Vec<PathBuf>)> {
     let is_elsewhere = git_is_elsewhere(project);
     let take = |path: &Path, seen: &Seen, beside: &HashSet<OsString>| {
-        if path == Path::new(".git") && is_elsewhere {
+        let take = if path == Path::new(".git") && is_elsewhere {
             Take::Nothing
         } else if path.starts_with(".git") {
             in_git(path)
         } else {
             taken(project, path, seen, |name| beside.contains(OsStr::new(name)))
+        };
+        if take != Take::Nothing && seen.what == What::File {
+            progress.found.fetch_add(1, Ordering::Relaxed);
         }
+        take
     };
     let (mut tree, shut) = tree::read_open(project, take, |path| !path.starts_with(".git"))?;
     for folder in &shut {
@@ -423,8 +470,8 @@ fn all(
     files: &[(PathBuf, Coming)],
     hiding: &Hiding,
     tracked: &HashSet<PathBuf>,
-    before: &Path,
-    work: &Path,
+    [before, work]: [&Path; 2],
+    progress: &Progress,
 ) -> Result<Done> {
     let clones = AtomicBool::new(true);
     let next = AtomicUsize::new(0);
@@ -448,6 +495,7 @@ fn all(
                 // Gone, and there again: a program wrote it anew.
                 copied = one(file, hiding, &sides[0], &sides[1], &clones);
             }
+            progress.copied.fetch_add(1, Ordering::Relaxed);
             match copied {
                 Ok(false) => {}
                 Ok(true) => done.swept.push(to.clone()),

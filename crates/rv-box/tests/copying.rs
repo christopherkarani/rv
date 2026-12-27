@@ -15,6 +15,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use rv_box::{Far, Progress, ProjectCopy};
+
 use common::{World, files, git, names, put, read};
 
 const STRIPE: &str = "sk_live_51H8abcdefGHIJKLmnop";
@@ -42,6 +44,19 @@ fn both_copies_are_the_project_without_its_keys() {
     assert!(read(&copy.work, "app/.env.local").contains(&loans[0].stand_in));
     assert!(read(&copy.work, "notes/calls.md").contains(&loans[0].stand_in));
     assert_eq!(read(&world.project, ".env"), format!("STRIPE_SECRET_KEY={STRIPE}\nPORT=3000\n"));
+}
+
+#[test]
+fn who_waits_is_told_how_far_the_copy_is() {
+    let world = World::without_git();
+    for name in ["a.txt", "b/c.txt", "b/d.txt"] {
+        put(&world.project, name, "x");
+    }
+    let progress = Progress::default();
+    assert_eq!(progress.now(), Far::Found(0));
+    let folder = tempfile::tempdir_in(&world.home).unwrap();
+    ProjectCopy::make_watched(&world.project, folder.path(), &progress).unwrap();
+    assert_eq!(progress.now(), Far::Copied(3, 3));
 }
 
 #[test]

@@ -31,7 +31,7 @@ pub mod terminal;
 mod tree;
 
 pub use agents::{Agent, Helpers, Installer, agent};
-pub use copy::ProjectCopy;
+pub use copy::{Far, Progress, ProjectCopy};
 pub use ready::{Readiness, readiness, size};
 
 /// The image every box starts from: Node 24 on Debian, with Git, Python and a
