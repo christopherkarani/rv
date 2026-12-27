@@ -595,9 +595,15 @@ such as `Ran the tests 6 times, the last run passed`. Those come from fixed
 rules over the parsed commands. They are only for reading: the guard never sees
 them, and a command that no rule knows is shown by its own short form. That an
 agent says it is done is one thing, and what rv saw is another, so a job whose
-last tests failed stays on top until the person has seen it. How a command
+last tests failed stays on top until the person has seen it. So does one that
+ended with a question that nobody answered: its window was closed. How a command
 ended is only said when nothing stands behind it that hides it: `npm test |
 tail` always ends well, and then the words of the tests count.
+
+Enter on a job opens its answer, because what came of the work is what a person
+wants first. Agents answer in Markdown, so rv term shows headings, lists, code
+and tables as they are meant, and Enter again shows the steps. The log keeps up
+to 16 KB of an answer, and 4 KB of what was asked.
 
 **A format only grows.** After `rv upgrade --undo` an older rv reads what a newer
 one wrote. So a file here may get new names and never loses one or changes what

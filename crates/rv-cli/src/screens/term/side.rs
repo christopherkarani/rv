@@ -2,17 +2,21 @@
 //! wide window, and under it in a small one.
 
 use super::boxes::{Edge, FRAME, boxed, can_come_back};
-use super::brief;
 use super::draw::{lines_of, wrap};
 use super::list::What;
 use super::state::Term;
 use super::world::{
     Changed, Did, Job, Kind, Moment, Step, files, files_in, much_of, seconds, took,
 };
+use super::{brief, markdown, story};
 use crate::look::{Line, Mark, Tone, clock, count, cut, plain};
 
 const ONLY_THE_BOX_KNOWS: &str = "rv in the box stopped it, and only the box knows why.";
+pub(super) const WAS_CLOSED: &str = "Its window was closed before you answered.";
 pub(super) const ITS_WINDOW: &str = "Answer in its own window.";
+
+/// So much of an answer stands beside the log.
+const BEGINNING: usize = 9;
 
 /// What it is about, when that was, and all there is to say.
 pub(super) struct Side {
@@ -48,7 +52,17 @@ pub(super) fn of(term: &Term, what: &What, w: usize) -> Option<Side> {
         What::Moment(_, key) => of_moment(term, job, job.moment(key)?, w),
         What::End(_) => {
             let mut side = Side::new(Line::new().bold("Done"), &job.ended.map(clock)?);
-            side.lines = texts(&job.outcome(), w);
+            side.lines = if job.answer.is_empty() {
+                texts(&job.outcome(), w)
+            } else {
+                markdown::lines(&job.answer, w)
+            };
+            // All of it is on the page that Esc leads to.
+            let most = term.rows.saturating_sub(15).max(1);
+            if side.lines.len() > most {
+                side.lines.truncate(most);
+                side.lines.push(grey("…"));
+            }
             side
         }
     })
@@ -110,7 +124,7 @@ fn of_job(term: &Term, job: &Job, w: usize) -> Side {
     let mut side = Side::new(verdict, &when);
     let out = &mut side.lines;
     let (label, asked) =
-        if job.more.is_empty() { ("It did", &job.ask) } else { ("You asked", &job.more) };
+        if job.more.is_empty() { ("It did", &job.ask) } else { (job.asker(), &job.more) };
     out.push(grey(label));
     out.extend(plains(&at_most(asked, w, 4)));
     gap(out);
@@ -122,12 +136,20 @@ fn of_job(term: &Term, job: &Job, w: usize) -> Side {
         out.push(grey("Now"));
         out.extend(plains(&at_most(&job.doing(), w, 3)));
     } else {
-        if !job.says.is_empty() {
+        if job.answer.is_empty() {
+            let outcome = job.outcome();
+            if !outcome.is_empty() {
+                out.extend(plains(&at_most(&outcome, w, 5)));
+            }
+        } else {
             out.push(grey("It says"));
-        }
-        let outcome = job.outcome();
-        if !outcome.is_empty() {
-            out.extend(plains(&at_most(&outcome, w, 5)));
+            let mut lines = markdown::lines(&job.answer, w);
+            if lines.len() > BEGINNING {
+                let more = lines.len() - (BEGINNING - 1);
+                lines.truncate(BEGINNING - 1);
+                lines.push(grey(&format!("⏎ {}", count(more, "more line", "more lines"))));
+            }
+            out.extend(lines);
         }
     }
     gap(out);
@@ -153,7 +175,7 @@ pub(super) fn of_file(file: &Changed, w: usize) -> Line {
 }
 
 /// The facts that rv knows by itself, whatever the agent says.
-fn saw(job: &Job, w: usize) -> Vec<Line> {
+pub(super) fn saw(job: &Job, w: usize) -> Vec<Line> {
     let mut out = Vec::new();
     let marked = |mark: Mark, text: &str| Line::new().mark(mark).plain(" ").plain(text);
     match job.tests {
@@ -330,6 +352,7 @@ fn of_moment(term: &Term, job: &Job, moment: &Moment, w: usize) -> Side {
     let says = match (moment.kind, many) {
         (Kind::Asks, _) => "It asks".to_owned(),
         (Kind::Good, 0) => "It asked".to_owned(),
+        (_, 0) if moment.says.starts_with(story::ANOTHER) => "It was told".to_owned(),
         (_, 0) => "You said".to_owned(),
         _ if moment.says.starts_with("Wait") => "Waited".to_owned(),
         (_, many) => count(many, "step", "steps"),
@@ -344,7 +367,9 @@ fn of_moment(term: &Term, job: &Job, moment: &Moment, w: usize) -> Side {
             }),
         );
         if moment.kind == Kind::Asks {
-            out.extend([Line::new(), grey(ITS_WINDOW)]);
+            let how = if job.is_open { WAS_CLOSED } else { ITS_WINDOW };
+            out.push(Line::new());
+            out.extend(wrap(how, w).iter().map(|line| grey(line)));
         }
         return side;
     }

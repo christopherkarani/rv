@@ -146,7 +146,7 @@ fn what_is_said_in_a_box_makes_its_jobs() {
     let world = made.state.facts.world(Timestamp::now());
     let [job] = &*world.jobs else { panic!("{:?}", world.jobs) };
     assert_eq!((&*job.ask, job.works(), job.steps.len()), ("make it blue", false, 1));
-    assert!(job.says.starts_with("It is blue.") && job.says.len() <= LONGEST);
+    assert!(job.says.starts_with("It is blue.") && job.answer.len() <= MOST_ANSWER);
 }
 
 #[test]

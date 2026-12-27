@@ -11,7 +11,7 @@ impl Term {
         (self.columns, self.rows) = (columns, rows);
         let mut out = self.header();
         let (keys, below) = match self.view() {
-            View::Page => page::draw(self, &mut out),
+            View::Page | View::Answer => page::draw(self, &mut out),
             View::Log => log::draw(self, &mut out),
             View::Now => now::draw(self, &mut out),
         };
@@ -24,6 +24,7 @@ impl Term {
                 let line = Line::new().plain(" ").mark(Mark::Done).plain(" ");
                 line.shimmer(toast.at.elapsed(), &toast.says).plain("  ").grey(&toast.note)
             }
+            (Some(toast), _) if toast.is_plain => Line::new().plain(" ").grey(&toast.says),
             (Some(toast), _) => {
                 let line = Line::new().plain(" ").mark(Mark::Partly).plain(" ").plain(&toast.says);
                 line.plain("  ").grey(&toast.note)

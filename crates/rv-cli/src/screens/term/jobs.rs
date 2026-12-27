@@ -64,6 +64,8 @@ struct Draft {
     talk: Vec<(Timestamp, Talk)>,
     /// When it did something last.
     last: Timestamp,
+    /// When it answered last.
+    said: Option<Timestamp>,
     /// When it said that it is done.
     over: Option<Timestamp>,
     /// The person asked for it in words.
@@ -107,7 +109,7 @@ pub(super) fn split(of: &Session, now: Timestamp) -> Vec<Job> {
                 draft.wait(at, spoken(words));
             }
             Item::Answered { words, busy, failed } => {
-                answered(of, &mut all, (at, id), &spoken(words), *busy, *failed);
+                answered(of, &mut all, (at, id), words, *busy, *failed);
             }
         }
     }
@@ -118,7 +120,8 @@ pub(super) fn split(of: &Session, now: Timestamp) -> Vec<Job> {
 
 /// The person's words: more about the job, or another one.
 fn asked(of: &Session, all: &mut Vec<Draft>, at: Timestamp, id: &str, words: &str) {
-    let words = spoken(words);
+    let (words, is_relayed) = meant(words);
+    let words = spoken(&words);
     if let Some(last) = all.last_mut() {
         let gap = seconds(last.last, at);
         let waits = last.job.waits.is_some_and(|since| seconds(since, at) < FORGOTTEN);
@@ -126,7 +129,8 @@ fn asked(of: &Session, all: &mut Vec<Draft>, at: Timestamp, id: &str, words: &st
         let is_bare = !last.is_asked && last.job.steps.is_empty() && last.over.is_none();
         if waits || works || last.is_asked && is_go_on(&words) && gap < APART {
             if !waits {
-                last.talk.push((at, Talk::Said(words)));
+                last.talk
+                    .push((at, if is_relayed { Talk::Told(words) } else { Talk::Said(words) }));
             }
             last.over = None;
             last.job.broke = false;
@@ -136,6 +140,7 @@ fn asked(of: &Session, all: &mut Vec<Draft>, at: Timestamp, id: &str, words: &st
         if is_bare {
             (last.last, last.is_asked) = (at, true);
             (last.job.began, last.job.ask, last.job.more) = (at, title(&words), words);
+            last.job.is_relayed = is_relayed;
             return;
         }
     }
@@ -143,6 +148,7 @@ fn asked(of: &Session, all: &mut Vec<Draft>, at: Timestamp, id: &str, words: &st
     draft.is_asked = !words.is_empty();
     if draft.is_asked {
         (draft.job.ask, draft.job.more) = (title(&words), words);
+        draft.job.is_relayed = is_relayed;
     }
     all.push(draft);
 }
@@ -155,10 +161,11 @@ fn answered(
     busy: bool,
     failed: bool,
 ) {
-    if words.is_empty() && !failed {
+    if words.trim().is_empty() && !failed {
         // The window was closed, or the person stopped it.
         if let Some(last) = all.last_mut().filter(|last| last.over.is_none()) {
-            last.goes_on(at);
+            // What it asked last got no answer by that.
+            last.last = last.last.max(at);
             last.over = Some(at);
         }
         return;
@@ -166,7 +173,9 @@ fn answered(
     let draft = open(of, all, at, id);
     draft.goes_on(at);
     draft.job.broke = failed;
-    words.clone_into(&mut draft.job.says);
+    draft.said = Some(at);
+    words.trim().clone_into(&mut draft.job.answer);
+    draft.job.says = spoken(words);
     if let Some(asks) = question(words).filter(|_| !failed) {
         draft.wait(at, asks);
     } else if !busy {
@@ -199,9 +208,12 @@ impl Draft {
             ask: String::new(),
             more: String::new(),
             also: String::new(),
+            is_relayed: false,
             says: String::new(),
+            answer: String::new(),
             waits: None,
             asks: String::new(),
+            is_open: false,
             broke: false,
             steps: Vec::new(),
             story: Vec::new(),
@@ -211,7 +223,7 @@ impl Draft {
             commits: 0,
             pushes: 0,
         };
-        Self { job, talk: Vec::new(), last: at, over: None, is_asked: false }
+        Self { job, talk: Vec::new(), last: at, said: None, over: None, is_asked: false }
     }
 
     /// It did something, so whatever it waited for is there.
@@ -235,7 +247,7 @@ impl Draft {
     }
 
     fn done(self, of: &Session, hears: bool, is_last: bool, now: Timestamp) -> Job {
-        let Self { mut job, talk, last, over, .. } = self;
+        let Self { mut job, mut talk, last, said, over, .. } = self;
         let pending =
             job.steps.last().is_some_and(|step| step.did == Did::Ran && step.until.is_none());
         let rests = match (hears, pending) {
@@ -252,8 +264,22 @@ impl Draft {
             _ if is_last && (is_open || seconds(last, now) < rests) => None,
             _ => Some(last),
         };
+        let asks = job.waits.is_some();
         if job.ended.is_some() {
             job.waits = None;
+            job.is_open = asks && !job.asks.is_empty();
+        }
+        if job.is_open
+            && let Some((_, last)) = talk.last_mut()
+            && let Talk::Asks(words) = last
+        {
+            *last = Talk::Unanswered(std::mem::take(words));
+        }
+        // It asks in the middle of its work: what it said before that was the
+        // answer to something else.
+        let is_later = |step: &Step| said.is_some_and(|said| seconds(said, step.at) > LATE);
+        if asks && job.steps.last().is_some_and(is_later) {
+            job.answer.clear();
         }
         job.last = last;
         let mut results = job
@@ -388,9 +414,128 @@ fn is_go_on(words: &str) -> bool {
     words.len() <= 5 && (YES.contains(&first.as_str()) || is_number && words.len() == 1)
 }
 
+/// The person's words out of what an agent was told. Another agent puts its
+/// own around them, for the program that carries them, and then it is the one
+/// who asked.
+fn meant(words: &str) -> (String, bool) {
+    const NOTES: [&str; 2] = ["system-reminder", "system-note"];
+    const CARRIES: [&str; 6] =
+        ["relay", "coordinator-relay", "wake", "note", "cited", "cross-session-message"];
+    /// What it is about, the best first.
+    const SAYS: [&str; 3] = ["cited", "note", "message"];
+    let mut rest = words.to_owned();
+    for note in NOTES {
+        while let Some(part) = inside(&rest, note) {
+            rest.replace_range(part.whole, " ");
+        }
+    }
+    let rest = rest.trim();
+    let is_relayed = CARRIES.iter().any(|name| is_tag(rest, name));
+    if !is_relayed {
+        return (rest.to_owned(), false);
+    }
+    let all = |name: &str| {
+        let mut left = rest;
+        let mut found: Vec<&str> = Vec::new();
+        while let Some(part) = inside(left, name) {
+            found.extend(left.get(part.says).map(str::trim).filter(|says| !says.is_empty()));
+            left = left.get(part.whole.end..).unwrap_or_default();
+        }
+        found.join("\n\n")
+    };
+    let says = SAYS.iter().map(|name| all(name)).find(|says| !says.is_empty());
+    (without_tags(&says.unwrap_or_else(|| rest.to_owned())), true)
+}
+
+/// `<note>` or `<note from="…">`, right at the start.
+fn is_tag(text: &str, name: &str) -> bool {
+    let rest = text.strip_prefix('<').and_then(|text| text.strip_prefix(name));
+    rest.is_some_and(|rest| rest.starts_with(['>', ' ', '\n']))
+}
+
+/// Where `<name …>…</name>` stands in a text, and what is inside of it.
+struct Part {
+    whole: std::ops::Range<usize>,
+    says: std::ops::Range<usize>,
+}
+
+/// The first of them. One that nobody closed goes to the end.
+fn inside(text: &str, name: &str) -> Option<Part> {
+    let mut signs = text.match_indices('<').map(|(at, _)| at);
+    let start = signs.find(|at| text.get(*at..).is_some_and(|text| is_tag(text, name)))?;
+    let from = start + text.get(start..)?.find('>')? + 1;
+    let close = format!("</{name}>");
+    let (to, end) = match text.get(from..)?.find(&close) {
+        Some(at) => (from + at, from + at + close.len()),
+        None => (text.len(), text.len()),
+    };
+    Some(Part { whole: start..end, says: from..to })
+}
+
+/// Tags that are left in it carry nothing for a person.
+fn without_tags(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('<') {
+        out.push_str(before);
+        let is_tag = after.starts_with(|c: char| c == '/' || c.is_ascii_alphabetic());
+        match after.split_once('>').filter(|_| is_tag) {
+            Some((_, after)) => rest = after,
+            None => {
+                out.push('<');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_owned()
+}
+
+/// The last thing that an answer in Markdown says: its last paragraph, or the
+/// last point of a list.
+fn last_part(answer: &str) -> &str {
+    let answer = answer.trim_end();
+    let mut from = answer.len();
+    for line in answer.split_inclusive('\n').rev() {
+        let text = line.trim();
+        if text.is_empty() || text.starts_with('#') {
+            break;
+        }
+        from -= line.len();
+        let sign = text.split(' ').next().unwrap_or_default();
+        let digits = sign.strip_suffix(['.', ')']).unwrap_or_default();
+        let is_number = !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit());
+        if is_number || matches!(sign, "-" | "*" | "•" | "+") {
+            break;
+        }
+    }
+    answer.get(from..).unwrap_or(answer)
+}
+
+/// The answer without the question at its end. The question lost the signs of
+/// Markdown, so only its letters are compared.
+pub(super) fn before<'a>(answer: &'a str, asks: &str) -> &'a str {
+    let is_letter = |c: &char| c.is_alphanumeric();
+    let mut asked = asks.chars().rev().filter(is_letter);
+    let mut letters = answer.char_indices().rev().filter(|(_, c)| is_letter(c));
+    let mut from = answer.len();
+    for letter in asked.by_ref() {
+        match letters.next() {
+            Some((at, found)) if found == letter => from = at,
+            _ => return answer,
+        }
+    }
+    let start = answer.get(..from).unwrap_or(answer);
+    // The sign of a list, or of bold words, goes with it.
+    let line = start.rfind('\n').map_or(0, |at| at + 1);
+    let is_bare = start.get(line..).is_some_and(|line| !line.contains(char::is_alphabetic));
+    let start = if is_bare { start.get(..line).unwrap_or(start) } else { start };
+    start.trim_end_matches(['*', '_', '`', '"', '“', '(', '[', ' ', '\n'])
+}
+
 /// What an answer asks at its end, when the agent can't go on without it. An
 /// offer to do more is none.
-fn question(words: &str) -> Option<String> {
+fn question(answer: &str) -> Option<String> {
     const OFFERS: [&str; 14] = [
         "want me to",
         "do you want me to",
@@ -407,6 +552,16 @@ fn question(words: &str) -> Option<String> {
         "does that",
         "how does",
     ];
+    let words = spoken(last_part(answer));
+    // Without the number of the point that it is.
+    let is_number = |sign: &str| {
+        let digits = sign.strip_suffix(['.', ')']).unwrap_or_default();
+        !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit())
+    };
+    let words = match words.split_once(' ') {
+        Some((sign, rest)) if is_number(sign) => rest,
+        _ => &words,
+    };
     let all = sentences(words);
     let last = all.last().filter(|last| last.ends_with('?'))?;
     let low = last.to_lowercase();

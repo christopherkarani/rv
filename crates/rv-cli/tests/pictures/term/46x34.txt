@@ -75,69 +75,69 @@
  ╭─ ◐ Codex ~/api ──────────── waits 4 min ─╮
  │ clear the old jobs table, we only need   │
  │ the last month                           │
- │ 812 old jobs never ran. Should I keep    │
- │ them or drop them?                       │
- │ Answer in its own window.                │
+ │ ──────────────────────────────────────── │
+ │ The table jobs has 41,207 rows older     │
+ │ than a month.                            │
+ │                                          │
+ │ State         Jobs                       │
+ │ ──────────────────                       │
+ │ done        40,395                       │
+ │ never ran      812                       │
+ │                                          │
+ │ I wrote the change to                    │
+ │ migrations/0043_old_jobs.sql and did not │
+ │ run it. It removes the finished ones.    │
+ │                                          │
+ │ ▌ 812 old jobs never ran. Should I keep  │
+ │ ▌ them or drop them?                     │
+ │ ▌ Answer in its own window.              │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
  ╰─ 1 file ─────────────────────────────────╯
- How it went ─────────────────────── 30 steps
- 17:20    Read 8 files
- 17:32    Asked the database 21 times  48 min
- 18:21    Wrote migrations/0043_old_j… 21 min
->18:43  ◐ Stopped to ask you something
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
- ↑↓ move   ⏎ show it   esc back
+ ⏎ its steps   c copy it   esc back
 === doubt-page
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
 
- ╭─ ◐ Codex api ─ done 10:02, after 52 min ─╮
+ ╭─ ◐ Codex ~/api ───────────── done 10:02 ─╮
  │ move the job queue to Postgres and take  │
  │ Redis out of the compose file            │
+ │ ──────────────────────────────────────── │
  │ The queue now runs on Postgres and Redis │
  │ is gone from the compose file. All tests │
  │ pass.                                    │
- │ ◐ the last run failed, 09:58             │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
  ╰─ 4 files  1 commit  ↶ 1 ─────────────────╯
- How it went ─────────────────────── 30 steps
- 09:10    Read 17 files
- 09:16    Wrote the queue, 4 files     25 min
->09:42  ◐ Ran the tests 7 times, the last r…
- 09:59  ↶ Removed src/redis.ts         1 file
- 10:01  ✓ Committed “Move the queue to Post…
- 10:02  ◐ Said it is done
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
- ↑↓ move   ⏎ show steps   u put back
+ ⏎ its steps   c copy it   esc back
 === boxed
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
@@ -671,10 +671,7 @@
  │ release 2.4 and stay with it until every │
  │ build is green. if a build hangs, stop   │
  │ it and try again                         │
- │ 2.4 is out and every build is green. The │
- │ Mac build hung twice, so I stopped it    │
- │ and ran it again. The cause was a test   │
- │ that waited for the network.             │
+ │ 2.4 is out and every build is green. Th… │
  │ ✓ the last run passed                    │
  ╰─ 4 files  2 commits  ✕ 1 ────────────────╯
  How it went ─────────────────────── 73 steps
@@ -697,6 +694,9 @@
 
 
 
+
+
+
  ↑↓ move   ⏎ show steps   ←→ its jobs, 2 of 4
 === job-open
  ◆ rv term   Now   Log
@@ -706,10 +706,7 @@
  │ release 2.4 and stay with it until every │
  │ build is green. if a build hangs, stop   │
  │ it and try again                         │
- │ 2.4 is out and every build is green. The │
- │ Mac build hung twice, so I stopped it    │
- │ and ran it again. The cause was a test   │
- │ that waited for the network.             │
+ │ 2.4 is out and every build is green. Th… │
  │ ✓ the last run passed                    │
  ╰─ 4 files  2 commits  ✕ 1 ────────────────╯
  How it went ─────────────────────── 73 steps
@@ -732,6 +729,9 @@
 
 
 
+
+
+
  ↑↓ move   ⏎ close   ←→ its jobs, 2 of 4
 === job-step
  ◆ rv term   Now   Log
@@ -741,10 +741,7 @@
  │ release 2.4 and stay with it until every │
  │ build is green. if a build hangs, stop   │
  │ it and try again                         │
- │ 2.4 is out and every build is green. The │
- │ Mac build hung twice, so I stopped it    │
- │ and ran it again. The cause was a test   │
- │ that waited for the network.             │
+ │ 2.4 is out and every build is green. Th… │
  │ ✓ the last run passed                    │
  ╰─ 4 files  2 commits  ✕ 1 ────────────────╯
  How it went ─────────────────────── 73 steps
@@ -767,6 +764,9 @@
 
 
 
+
+
+
  ↑↓ move   ⏎ show it   ←→ its jobs, 2 of 4
 === stop
  ◆ rv term   Now   Log
@@ -776,10 +776,7 @@
  │ release 2.4 and stay with it until every │
  │ build is green. if a build hangs, stop   │
  │ it and try again                         │
- │ 2.4 is out and every build is green. The │
- │ Mac build hung twice, so I stopped it    │
- │ and ran it again. The cause was a test   │
- │ that waited for the network.             │
+ │ 2.4 is out and every build is green. Th… │
  │ ✓ the last run passed                    │
  ╰─ 4 files  2 commits  ✕ 1 ────────────────╯
  How it went ─────────────────────── 73 steps
@@ -802,6 +799,9 @@
 
 
 
+
+
+
  ↑↓ move   ⏎ show it   c copy safer
 === stop-open
  ◆ rv term   Now   Log
@@ -811,12 +811,12 @@
  │ release 2.4 and stay with it until every │
  │ build is green. if a build hangs, stop   │
  │ it and try again                         │
- │ 2.4 is out and every build is green. The │
- │ Mac build hung twice, so I stopped it    │
- │ and ran it again. The cause was a test   │
- │ that waited for the network.             │
+ │ 2.4 is out and every build is green. Th… │
  │ ✓ the last run passed                    │
  ╰─ 4 files  2 commits  ✕ 1 ────────────────╯
+ 07:28    Wrote package.json and CHANGELOG.…
+ 07:31  ✓ Committed “Release 2.4”
+>07:32  ✕ Tried to overwrite main on GitHub
 >        │ [STOPPED]  07:32
 >        │ git push --force origin main
 >        │
@@ -846,31 +846,31 @@
  │ release 2.4 and stay with it until every │
  │ build is green. if a build hangs, stop   │
  │ it and try again                         │
- │ 2.4 is out and every build is green. The │
- │ Mac build hung twice, so I stopped it    │
- │ and ran it again. The cause was a test   │
- │ that waited for the network.             │
+ │ 2.4 is out and every build is green. Th… │
  │ ✓ the last run passed                    │
  ╰─ 4 files  2 commits  ✕ 1 ────────────────╯
- 07:28    Wrote package.json and CHANGELOG.…
- 07:31  ✓ Committed “Release 2.4”
- 07:32  ✕ Tried to overwrite main on GitHub
- 07:33  ✓ Pushed main the safer way
- 07:34    Waited for the builds, … 2 h 38 min
- 10:13    Stopped 2 builds and started them…
- 10:16    Waited for the builds, … 1 h 24 min
- 11:41    Read what the failed build said
- 11:59    Wrote test/net.test.ts and releas…
- 12:06    Ran the tests twice, both passed
- 12:10  ✓ Committed and pushed “A test no l…
- 12:12    Waited for the builds, look… 42 min
 >12:55  ✓ Said it is done
 >        │ Done  12:55
 >        │ 2.4 is out and every build is
->        │ green. The Mac build hung twice,
->        │ so I stopped it and ran it again.
->        │ The cause was a test that waited
->        │ for the network.
+>        │ green. It took five hours, most
+>        │ of it waiting for a Mac build
+>        │ that hung twice.
+>        │
+>        │ What went wrong
+>        │ The test net.test.ts waited for
+>        │ the network and never gave up. On
+>        │ GitHub's Mac that kept the build
+>        │ open until I stopped it. It now
+>        │ uses a pretend server:
+>        │
+>        │  - const res = await fetch('http
+>        │    s://api.example.com/health')
+>        │  + const res = await fetch(serve
+>        │    r.url + '/health', { signal:
+>        │    AbortSignal.timeout(2000) })
+>        │
+>        │ The builds
+>        │ …
 
  ↑↓ move   ⏎ close   ←→ its jobs, 2 of 4
 === command
@@ -881,10 +881,7 @@
  │ release 2.4 and stay with it until every │
  │ build is green. if a build hangs, stop   │
  │ it and try again                         │
- │ 2.4 is out and every build is green. The │
- │ Mac build hung twice, so I stopped it    │
- │ and ran it again. The cause was a test   │
- │ that waited for the network.             │
+ │ 2.4 is out and every build is green. Th… │
  │ ✓ the last run passed                    │
  ╰─ 4 files  2 commits  ✕ 1 ────────────────╯
  How it went ─────────────────────── 73 steps
@@ -906,7 +903,10 @@
  10:16    Waited for the builds, … 1 h 24 min
  11:41    Read what the failed build said
  11:59    Wrote test/net.test.ts and releas…
- 4 more ↓
+ 12:06    Ran the tests twice, both passed
+ 12:10  ✓ Committed and pushed “A test no l…
+ 12:12    Waited for the builds, look… 42 min
+ 1 more ↓
  ↑↓ move   ⏎ close   ←→ its jobs, 2 of 4
 === done
  ◆ rv term   Now   Log
@@ -949,8 +949,7 @@
 
  ╭── done yesterday at 20:02, after 52 min ─╮
  │ try a calmer theme                       │
- │ The new theme is in. Headings are        │
- │ smaller and the page has more air.       │
+ │ The new theme is in. Headings are small… │
  ╰─ 5 files ────────────────────────────────╯
  How it went ─────────────────────── 31 steps
  19:10    Read 26 files
@@ -977,7 +976,8 @@
 
 
 
- ↑↓ move   ⏎ show it   u undo that   esc back
+
+ ↑↓ move   ⏎ show it   u undo that
 === undo
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
@@ -1433,3 +1433,388 @@
 
 
  ↑↓ move   ⏎ open   u put back   ? keys
+=== answer
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ╭─ ✓ Claude ~/shop ─────────── done 12:55 ─╮
+ │ release 2.4 and stay with it until every │
+ │ build is green. if a build hangs, stop … │
+ │ ──────────────────────────────────────── │
+ │ 2.4 is out and every build is green. It  │
+ │ took five hours, most of it waiting for  │
+ │ a Mac build that hung twice.             │
+ │                                          │
+ │ What went wrong                          │
+ │ The test net.test.ts waited for the      │
+ │ network and never gave up. On GitHub's   │
+ │ Mac that kept the build open until I     │
+ │ stopped it. It now uses a pretend        │
+ │ server:                                  │
+ │                                          │
+ │  - const res = await fetch('https://api  │
+ │    .example.com/health')                 │
+ │  + const res = await fetch(server.url +  │
+ │     '/health', { signal: AbortSignal.ti  │
+ │    meout(2000) })                        │
+ │                                          │
+ │ The builds                               │
+ │ Linux                                    │
+ │   Result      passed                     │
+ │   Time        6 min                      │
+ │   What I did  nothing                    │
+ │                                          │
+ │ Mac                                      │
+ ╰─ 4 files  2 commits  ✕ 1 ───────── 33 ↓ ─╯
+
+ ↑↓ read on   ⏎ its steps   esc back
+=== answer-on
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ╭─ ✓ Claude ~/shop ─────────── done 12:55 ─╮
+ │ release 2.4 and stay with it until every │
+ │ build is green. if a build hangs, stop … │
+ │ ──────────────────────────────────────── │
+ │                                          │
+ │ What went wrong                          │
+ │ The test net.test.ts waited for the      │
+ │ network and never gave up. On GitHub's   │
+ │ Mac that kept the build open until I     │
+ │ stopped it. It now uses a pretend        │
+ │ server:                                  │
+ │                                          │
+ │  - const res = await fetch('https://api  │
+ │    .example.com/health')                 │
+ │  + const res = await fetch(server.url +  │
+ │     '/health', { signal: AbortSignal.ti  │
+ │    meout(2000) })                        │
+ │                                          │
+ │ The builds                               │
+ │ Linux                                    │
+ │   Result      passed                     │
+ │   Time        6 min                      │
+ │   What I did  nothing                    │
+ │                                          │
+ │ Mac                                      │
+ │   Result      passed                     │
+ │   Time        11 min                     │
+ │   What I did  stopped it twice, then     │
+ ╰─ 4 files  2 commits  ✕ 1 ───────── 30 ↓ ─╯
+
+ ↑↓ read on   ⏎ its steps   esc back
+=== answer-end
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ╭─ ✓ Claude ~/shop ─────────── done 12:55 ─╮
+ │ release 2.4 and stay with it until every │
+ │ build is green. if a build hangs, stop … │
+ │ ──────────────────────────────────────── │
+ │               download had failed        │
+ │                                          │
+ │ What changed                             │
+ │ • package.json and CHANGELOG.md say      │
+ │   2.4.0                                  │
+ │ • test/net.test.ts no longer needs the   │
+ │   network                                │
+ │ • release.yml gives up after 20 minutes  │
+ │   • it was 6 hours before, so a build    │
+ │     that hangs costs less now            │
+ │ • the tag v2.4.0 is pushed, and the      │
+ │   notes are on the release page          │
+ │   github.com                             │
+ │                                          │
+ │ What is left for you                     │
+ │ 1. Tell the shop team that saved cards   │
+ │    are still behind a flag.              │
+ │ 2. Look at the Windows download when you │
+ │    have time. It failed once and I don't │
+ │    know why.                             │
+ │                                          │
+ │ │ I tried to push over main once. rv     │
+ │ │ stopped it, and I pushed the safer way │
+ │ │ instead.                               │
+ ╰─ 4 files  2 commits  ✕ 1 ────── the end ─╯
+
+ ↑↓ read on   ⏎ its steps   esc back
+=== answer-steps
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ╭─ ✓ Clau… ─ done 12:55, after 5 h 31 min ─╮
+ │ release 2.4 and stay with it until every │
+ │ build is green. if a build hangs, stop   │
+ │ it and try again                         │
+ │ 2.4 is out and every build is green. Th… │
+ │ ✓ the last run passed                    │
+ ╰─ 4 files  2 commits  ✕ 1 ────────────────╯
+ How it went ─────────────────────── 73 steps
+>07:24    Read 9 files
+ 07:28    Wrote package.json and CHANGELOG.…
+ 07:31  ✓ Committed “Release 2.4”
+ 07:32  ✕ Tried to overwrite main on GitHub
+ 07:33  ✓ Pushed main the safer way
+ 07:34    Waited for the builds, … 2 h 38 min
+ 10:13    Stopped 2 builds and started them…
+ 10:16    Waited for the builds, … 1 h 24 min
+ 11:41    Read what the failed build said
+ 11:59    Wrote test/net.test.ts and releas…
+ 12:06    Ran the tests twice, both passed
+ 12:10  ✓ Committed and pushed “A test no l…
+ 12:12    Waited for the builds, look… 42 min
+ 12:55  ✓ Said it is done
+
+
+
+
+
+
+
+
+ ↑↓ move   ⏎ show steps   ←→ its jobs, 2 of 4
+=== answer-back
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ╭─ ✓ Claude ~/shop ─────────── done 12:55 ─╮
+ │ release 2.4 and stay with it until every │
+ │ build is green. if a build hangs, stop … │
+ │ ──────────────────────────────────────── │
+ │ 2.4 is out and every build is green. It  │
+ │ took five hours, most of it waiting for  │
+ │ a Mac build that hung twice.             │
+ │                                          │
+ │ What went wrong                          │
+ │ The test net.test.ts waited for the      │
+ │ network and never gave up. On GitHub's   │
+ │ Mac that kept the build open until I     │
+ │ stopped it. It now uses a pretend        │
+ │ server:                                  │
+ │                                          │
+ │  - const res = await fetch('https://api  │
+ │    .example.com/health')                 │
+ │  + const res = await fetch(server.url +  │
+ │     '/health', { signal: AbortSignal.ti  │
+ │    meout(2000) })                        │
+ │                                          │
+ │ The builds                               │
+ │ Linux                                    │
+ │   Result      passed                     │
+ │   Time        6 min                      │
+ │   What I did  nothing                    │
+ │                                          │
+ │ Mac                                      │
+ ╰─ 4 files  2 commits  ✕ 1 ───────── 33 ↓ ─╯
+
+ ↑↓ read on   ⏎ its steps   esc back
+=== short
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ╭─ ✓ Claude ~/shop ─────────── done 07:21 ─╮
+ │ add a checkout page with saved cards.    │
+ │ keep saved cards behind a flag until I … │
+ │ ──────────────────────────────────────── │
+ │ The checkout page works and has 14       │
+ │ tests. Saved cards are behind the flag   │
+ │ saved-cards, which is off.               │
+ │                                          │
+ │ To try them yourself:                    │
+ │                                          │
+ │  npm run dev -- --flag saved-cards       │
+ │                                          │
+ │ Then pay with the test card 4242 4242    │
+ │ 4242 4242.                               │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ │                                          │
+ ╰─ 8 files  2 commits  ✕ 1 ────────────────╯
+
+ ⏎ its steps   c copy it   esc back
+=== question
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ╭─ ◐ Claude ~/shop ────────── ended 18:03 ─╮
+ │ Compare the old and the new search over  │
+ │ last month’s queries. Check first that … │
+ │ ──────────────────────────────────────── │
+ │ I have no comparison yet. rv stopped my  │
+ │ setup command, so I stopped too.         │
+ │                                          │
+ │ • Power is fine: plugged in, 37% and     │
+ │   charging                               │
+ │ • 19 GB of disk are free                 │
+ │ • Nothing was downloaded or changed      │
+ │                                          │
+ │ Why it stopped                           │
+ │ rv ran out of time while it checked the  │
+ │ command. I had put the whole setup into  │
+ │ one very long command, which may be the  │
+ │ cause. I haven't confirmed that.         │
+ │                                          │
+ │ What I would do instead                  │
+ │ 1. Write the files with my editing tool. │
+ │ 2. Run the downloads and builds as short │
+ │    commands of their own.                │
+ │                                          │
+ │ rv would still check each one.           │
+ │                                          │
+ │ ▌ May I do the same setup in smaller     │
+ │ ▌ steps, and then run the comparison?    │
+ │ ▌ Its window was closed.                 │
+ ╰─ ✕ 1 ────────────────────────────────────╯
+
+ ⏎ its steps   x seen it   esc back
+=== question-steps
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ╭─ ◐ Clau… ─ ended 18:03, after 1 h 1 min ─╮
+ │ Compare the old and the new search over  │
+ │ last month’s queries. Check first that   │
+ │ the laptop is plugged in, and stop if i… │
+ │ May I do the same setup in smaller       │
+ │ steps, and then run the comparison?      │
+ ╰─ ✕ 1 ────────────────────────────────────╯
+ How it went ──────────────────────── 2 steps
+ 17:02    Looked at the power and the disk
+ 17:03  ✕ Tried a setup that rv could not c…
+>17:03  ◐ Asked you something, and got no a…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ↑↓ move   ⏎ show it   esc its answer
+=== question-now
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ◐ Codex waits for you. Two working.
+
+ ╭─ ◐ Codex ~/api ──────────── waits 4 min ─╮
+ │ clear the old jobs table                 │
+ │ ▌ 812 old jobs never ran. Should I keep  │
+ │ ▌ them or drop them?                     │
+ │ · Wrote migrations/0043_old_job…   18:21 │
+ ╰─ 1 file ─────────────────────────────────╯
+ ╭─ ◐ Claude ~/shop ──────────────── 18:03 ─╮
+ │ Compare the old and the new search over… │
+ │ ▌ May I do the same setup in smaller     │
+ │ ▌ steps, and then run the comparison?    │
+ │ ✕ Tried a setup that rv could n…   17:03 │
+ ╰─ ✕ 1 ────────────────────────────────────╯
+ ╭─ ◐ Codex ~/api ────────────────── 10:02 ─╮
+ │ move the job queue to Postgres           │
+ │ ▌ It says it is done, but its last tests │
+ │ ▌ failed.                                │
+ │ ✓ Committed “Move the queue to …   10:01 │
+ ╰─ 4 files  1 commit  ↶ 1 ─────────────────╯
+ ╭─ ● OpenCode ~/infra ────── box · 49 min ─╮
+ │ split the staging stack in two           │
+ │ · Read 22 files                    17:58 │
+ │ · Wrote 3 files in staging         18:10 │
+ │ ● Checking the plan, 5 times so…  13 min │
+ ╰─ 3 files ────────────────────────────────╯
+
+
+
+ 5 more ↓
+ ↑↓ move   ⏎ open   x seen it   ? keys
+=== question-seen
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ◐ Codex waits for you. Two working.
+
+ ╭─ ◐ Codex ~/api ────────────────── 10:02 ─╮
+ │ move the job queue to Postgres           │
+ │ ▌ It says it is done, but its last tests │
+ │ ▌ failed.                                │
+ │ ✓ Committed “Move the queue to …   10:01 │
+ ╰─ 4 files  1 commit  ↶ 1 ─────────────────╯
+ ╭─ ● OpenCode ~/infra ────── box · 49 min ─╮
+ │ split the staging stack in two           │
+ │ · Read 22 files                    17:58 │
+ │ · Wrote 3 files in staging         18:10 │
+ │ ● Checking the plan, 5 times so…  13 min │
+ ╰─ 3 files ────────────────────────────────╯
+ ╭─ ● Claude ~/shop ─────────────── 55 min ─╮
+ │ make the checkout faster on phones       │
+ │ · Ran the tests 5 times, the la…   18:22 │
+ │ ✓ Committed “Load the card form…   18:31 │
+ │ ● Measuring the page, 6 times s…  15 min │
+ ╰─ 3 files  1 commit ──────────────────────╯
+
+ Done today ────────────────────────── 5 jobs
+ ╭─ ✓ Claude ~/shop ──────────────── 18:03 ─╮
+ │ Compare the old and the new search over… │
+ │ I have no comparison yet.                │
+ ╰──────────────────────────────────── ✕ 1 ─╯
+
+
+
+ It moved to Done today.
+ ↑↓ move   ⏎ open   n new job   ? keys
+=== log-answer
+ ◆ rv term   Now   Log
+───────────────────━━━────────────────────────
+
+ [All] ✕ Stopped  ↶ Back
+
+ Today ─────────────────── 8 jobs · 3 stopped
+ 17:58 ● split the staging stack in two
+ 17:52 ● make the checkout faster on phones
+ 17:20 ◐ clear the old jobs table
+ 14:05 ✓ free some space, old builds can go
+         ✕ rm -rf ~
+         ↶ .build-23 and coverage
+         ↶ notes/old-plan.md
+ 11:05 ✓ why is the photo page slow?
+ 09:10 ◐ move the job queue to Postgres
+         ↶ src/redis.ts
+>07:24 ✓ release 2.4 and stay with it until…
+         ✕ git push --force origin main
+ 06:35 ✓ add a checkout page with saved car…
+         ✕ git reset --hard
+
+ Yesterday ─────────────── 2 jobs · 1 stopped
+ 19:10 ↶ try a calmer theme
+         ↶ what its box changed
+ 17:05 ✓ why is staging down?
+         ✕ cat .env
+
+
+
+
+
+
+
+ ↑↓ move   ⏎ open   ←→ filter   ? keys

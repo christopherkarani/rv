@@ -173,3 +173,66 @@ fn a_job_is_called_by_its_first_sentence() {
     assert_eq!(title("Hi. Make it blue"), "Hi. Make it blue");
     assert_eq!(title("why is it slow?"), "why is it slow?");
 }
+
+#[test]
+fn a_question_that_nobody_answered_is_no_end() {
+    let asks = "The old jobs are listed below.\n\n- 812 of them\n\n**Keep them, or drop them?**";
+    let items = vec![(0, asked("clear the old jobs table")), (30, answered(asks))];
+    // The window was closed.
+    let closed = [&items[..], &[(60, answered(""))]].concat();
+    let job = &split(&session(closed.clone()), at(70))[0];
+    assert_eq!((job.waits, job.ended, job.is_open), (None, Some(at(60)), true));
+    assert_eq!(job.doubt(), Some(super::super::world::Doubt::Unanswered));
+    assert_eq!(job.asks, "Keep them, or drop them?");
+    assert_eq!(job.findings(), "The old jobs are listed below.\n\n- 812 of them");
+    assert_eq!(job.story.last().unwrap().says, "Asked you something, and got no answer");
+    // So long ago that nobody answers any more.
+    assert!(split(&session(items.clone()), at(30 + FORGOTTEN))[0].is_open);
+    // An answer after all goes to the same job.
+    let after = [&closed[..], &[(90, asked("drop them")), (95, answered("Done."))]].concat();
+    let jobs = split(&session(after), at(100));
+    assert_eq!((jobs.len(), jobs[0].is_open, &*jobs[0].answer), (1, false, "Done."));
+    assert_eq!(jobs[0].story[0].says, "Asked you something, and you answered");
+    // While it works it asks about something else than its last answer.
+    let mut later = vec![(0, asked("make it blue")), (30, answered("It is blue."))];
+    later.extend([(60, asked("yes")), (70, ran("a", 70)), (80, Item::Waits("May it?".into()))]);
+    let jobs = split(&session(later), at(90));
+    assert_eq!((jobs[0].waits, jobs[0].findings()), (Some(at(80)), ""));
+}
+
+#[test]
+fn the_question_is_taken_from_the_end_of_the_answer() {
+    for (answer, asks, rest) in [
+        ("One. Two is `x`. Keep it?", "Two is x. Keep it?", "One."),
+        ("One.\n\n1. Two\n2. **Keep it?**", "Keep it?", "One.\n\n1. Two"),
+        ("## Next\nKeep it?", "Keep it?", "## Next"),
+        ("Keep it?", "Keep it?", ""),
+    ] {
+        assert_eq!((question(answer).as_deref(), before(answer, asks)), (Some(asks), rest));
+    }
+    // What does not stand there takes nothing away.
+    assert_eq!(before("It is done.", "May it do this?"), "It is done.");
+}
+
+#[test]
+fn what_another_agent_asked_is_told_without_its_tags() {
+    let note = "<system-reminder>use the tools</system-reminder>";
+    for (words, says) in [
+        (
+            "<relay from=\"a\"><cited author=\"user\">make it blue</cited><note>now</note></relay>",
+            "make it blue",
+        ),
+        ("<relay from=\"a\">\n<note>compare <b>both</b></note>\n</relay>\nrules", "compare both"),
+        ("<wake at=\"1\"><message id=\"2\">go on with a < b</message></wake>", "go on with a < b"),
+    ] {
+        assert_eq!(meant(words), (says.to_owned(), true));
+        assert_eq!(meant(&format!("{note}\n{words}")), (says.to_owned(), true));
+    }
+    // A person can write about tags, and an agent's program adds notes.
+    for words in ["<div> is too wide", "why is <note> there?", "a <b"] {
+        assert_eq!(meant(&format!("{words}\n{note}")), (words.to_owned(), false));
+    }
+    let relayed = "<relay from=\"a\"><note>compare both</note></relay>";
+    let jobs = split(&session(vec![(0, asked(relayed)), (9, answered("Same."))]), at(20));
+    assert_eq!((&*jobs[0].ask, jobs[0].asker()), ("compare both", "Another Claude asked"));
+}

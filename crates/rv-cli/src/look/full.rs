@@ -27,6 +27,11 @@ enum Ink {
     Pill(Option<Tone>),
     /// What the person looks for.
     Found,
+    Italic,
+    /// Code between words, on a ground of its own.
+    Code,
+    /// A line of a block of code, on a fainter one.
+    Block(Option<Tone>),
     /// It arrived so long ago.
     New(Duration),
     /// It is good news, since so long ago.
@@ -138,6 +143,18 @@ impl Line {
 
     pub(crate) fn found(self, text: &str) -> Self {
         self.with(Ink::Found, text)
+    }
+
+    pub(crate) fn italic(self, text: &str) -> Self {
+        self.with(Ink::Italic, text)
+    }
+
+    pub(crate) fn code(self, text: &str) -> Self {
+        self.with(Ink::Code, text)
+    }
+
+    pub(crate) fn block(self, tone: Option<Tone>, text: &str) -> Self {
+        self.with(Ink::Block(tone), text)
     }
 
     /// Plain text that stands out for a moment when it just arrived.
@@ -286,6 +303,9 @@ fn painted(ink: Ink, text: &str, on_ground: bool, clock: Duration) -> String {
         Ink::Frame => shade(Shade::Frame),
         Ink::Pill(tone) => shade(Shade::Pill(tone)),
         Ink::Found => shade(Shade::Found),
+        Ink::Italic => shade(Shade::Italic),
+        Ink::Code => shade(Shade::Code),
+        Ink::Block(tone) => shade(Shade::Block(tone)),
         Ink::Beats => {
             // Down and up again in 1.8 seconds.
             let at = clock.as_millis() % 1800;

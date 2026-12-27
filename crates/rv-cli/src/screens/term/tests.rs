@@ -45,6 +45,7 @@ fn scene(name: &str) -> (Term, Vec<Key>) {
         term.page = Some(job.to_owned());
         let key = term.world.job(job).unwrap().story[moment].key.clone();
         term.picked.insert(super::state::View::Page, key);
+        term.is_on_steps = true;
     };
     let down = |many: usize| vec![Down; many];
     let log = |keys: &[Key]| [&[Tab], keys].concat();
@@ -96,6 +97,31 @@ fn scene(name: &str) -> (Term, Vec<Key>) {
                 "said" => [down(20), vec![Enter]].concat(),
                 _ => Vec::new(),
             }
+        }
+        "answer" | "answer-on" | "answer-end" | "answer-steps" | "answer-back" | "short" => {
+            term.page = Some(if name == "short" { "pay" } else { "rel" }.to_owned());
+            match name {
+                "answer-on" => down(3),
+                "answer-end" => vec![Key::PageDown; 9],
+                "answer-steps" => vec![Enter],
+                "answer-back" => vec![Enter, Key::Escape],
+                _ => Vec::new(),
+            }
+        }
+        "question" | "question-steps" | "question-now" | "question-seen" => {
+            term.world = day::asked();
+            term.picked.insert(super::state::View::Now, "cmp".to_owned());
+            match name {
+                "question" => vec![Enter],
+                "question-steps" => vec![Enter, Enter],
+                "question-seen" => letters("x"),
+                _ => Vec::new(),
+            }
+        }
+        "log-answer" => {
+            term.tab = super::state::Tab::Log;
+            term.picked.insert(super::state::View::Log, "rel".to_owned());
+            Vec::new()
         }
         "done" => log(&down(30)),
         "put-back-page" => log(&[down(30), vec![Up, Up, Enter]].concat()),
@@ -161,22 +187,22 @@ fn compare(size: &str, columns: usize, rows: usize, many: usize) {
 
 #[test]
 fn a_very_wide_window_looks_as_agreed() {
-    compare("200x46", 200, 46, 9);
+    compare("200x46", 200, 46, 15);
 }
 
 #[test]
 fn a_wide_window_looks_as_agreed() {
-    compare("132x34", 132, 34, 41);
+    compare("132x34", 132, 34, 52);
 }
 
 #[test]
 fn a_usual_window_looks_as_agreed() {
-    compare("80x24", 80, 24, 41);
+    compare("80x24", 80, 24, 52);
 }
 
 #[test]
 fn a_narrow_window_looks_as_agreed() {
-    compare("46x34", 46, 34, 41);
+    compare("46x34", 46, 34, 52);
 }
 
 fn press(term: &mut Term, keys: &[Key]) -> Option<Deed> {
@@ -195,15 +221,16 @@ fn enter_goes_in_and_esc_comes_back() {
     let mut term = term();
     press(&mut term, &[Key::Right, Key::Enter]);
     assert_eq!(term.page.as_deref(), Some("queue"));
-    // It opens where a look is needed, and Enter shows what is in it.
-    press(&mut term, &[Key::Enter, Key::Down]);
+    // The answer comes first. Its steps open where a look is needed, and
+    // Enter shows what is in one.
+    press(&mut term, &[Key::Enter, Key::Enter, Key::Down]);
     assert_eq!(term.open.len(), 1);
     term.draw(80, 24);
     assert!(term.me.as_ref().is_some_and(|(_, what)| what.step().is_some()));
     // Esc from a step closes what it is in.
     press(&mut term, &[Key::Escape]);
     assert!(term.open.is_empty() && term.page.is_some());
-    press(&mut term, &[Key::Escape]);
+    press(&mut term, &[Key::Escape, Key::Escape]);
     term.draw(80, 24);
     assert_eq!(term.page, None);
     assert_eq!(term.me.as_ref().map(|(key, _)| &**key), Some("queue"));
@@ -539,4 +566,53 @@ fn a_long_word_is_wrapped_and_never_lost() {
     assert_eq!(lines.concat(), text);
     assert!(lines.iter().all(|line| crate::look::width(line) <= 7), "{lines:?}");
     assert_eq!(super::draw::wrap("a bb ccc", 4), ["a bb", "ccc"]);
+}
+
+#[test]
+fn the_page_opens_on_the_answer() {
+    let mut term = term();
+    term.picked.insert(super::state::View::Now, "pay".to_owned());
+    press(&mut term, &[Key::Enter]);
+    assert!(seen(&mut term, 80).contains("npm run dev -- --flag saved-cards"));
+    // Enter shows how it went, and Esc brings the answer back.
+    press(&mut term, &[Key::Enter]);
+    let steps = seen(&mut term, 80);
+    assert!(steps.contains("How it went") && steps.contains("esc its answer"), "{steps}");
+    press(&mut term, &[Key::Escape]);
+    let answer = term.world.job("pay").unwrap().answer.clone();
+    assert_eq!(press(&mut term, &letters("c")), Some(Deed::CopyAnswer(answer)));
+    press(&mut term, &[Key::Escape]);
+    assert_eq!(term.page, None);
+}
+
+#[test]
+fn a_long_answer_is_read_on() {
+    let mut term = term();
+    term.page = Some("rel".to_owned());
+    press(&mut term, &[Key::Down, Key::Down, Key::Up]);
+    assert_eq!(term.scroll, 1);
+    press(&mut term, &[Key::Letter(' ')]);
+    assert_eq!(term.scroll, 1 + term.room - 2);
+    press(&mut term, &[Key::PageDown; 9]);
+    assert!(term.scroll == term.most && term.most > 0);
+    assert!(still(&term.draw(80, 24), 80).contains("the end"));
+    // Another job of the session begins at its start.
+    press(&mut term, &[Key::Right, Key::Left]);
+    assert_eq!(term.scroll, 0);
+}
+
+#[test]
+fn an_answer_does_not_take_the_steps_away() {
+    let ends = |keys: &[Key]| {
+        let mut term = term();
+        term.page = Some("fast".to_owned());
+        press(&mut term, keys);
+        let mut later = day::world();
+        let job = later.jobs.iter_mut().find(|job| job.key == "fast").unwrap();
+        (job.ended, job.answer) = (Some(clock(18, 47)), "It takes **one** second.".to_owned());
+        term.learn(later);
+        seen(&mut term, 80).contains("It takes one second.")
+    };
+    assert!(ends(&[]));
+    assert!(!ends(&[Key::Up]));
 }

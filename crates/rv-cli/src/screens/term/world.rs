@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use super::brief;
 use super::story::{Deed, Does};
+use super::{brief, jobs};
 use crate::look::{self, day};
 use jiff::Timestamp;
 
@@ -69,11 +69,17 @@ pub(super) struct Job {
     pub(super) more: String,
     /// The name was made of what it did, and this goes on with it.
     pub(super) also: String,
-    /// The last thing the agent said about it.
+    /// Another agent asked for it, and not the person.
+    pub(super) is_relayed: bool,
+    /// The last thing the agent said about it, on one line.
     pub(super) says: String,
+    /// The same as it wrote it, in Markdown.
+    pub(super) answer: String,
     /// Since when it waits for the person, and for what.
     pub(super) waits: Option<Timestamp>,
     pub(super) asks: String,
+    /// It ended, and nobody answered that.
+    pub(super) is_open: bool,
     /// It ended with an error.
     pub(super) broke: bool,
     /// The oldest first.
@@ -289,6 +295,8 @@ impl Step {
 /// Why a job that is over needs a look all the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Doubt {
+    /// It asked something, and its window was closed.
+    Unanswered,
     TestsFailed,
     Broke,
 }
@@ -361,10 +369,30 @@ impl Job {
     pub(super) fn doubt(&self) -> Option<Doubt> {
         match self.tests {
             _ if self.works() || self.is_undone() => None,
+            _ if self.is_open => Some(Doubt::Unanswered),
             _ if self.broke => Some(Doubt::Broke),
             Some((false, _)) => Some(Doubt::TestsFailed),
             _ => None,
         }
+    }
+
+    /// `You asked`
+    pub(super) const fn asker(&self) -> &'static str {
+        if self.is_relayed { "Another Claude asked" } else { "You asked" }
+    }
+
+    /// Its page opens on what it said, and not on how it went.
+    pub(super) fn has_answer(&self) -> bool {
+        let is_told = self.ended.is_some() && !self.answer.is_empty();
+        !self.more.is_empty() && (is_told || self.is_open || self.waits.is_some())
+    }
+
+    /// The answer without the question at its end, which has its own place.
+    pub(super) fn findings(&self) -> &str {
+        if self.waits.is_none() && !self.is_open {
+            return &self.answer;
+        }
+        jobs::before(&self.answer, &self.asks)
     }
 
     /// What came of it, in a sentence: what the agent said, or how it ended.
