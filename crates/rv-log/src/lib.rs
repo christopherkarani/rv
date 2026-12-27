@@ -90,6 +90,12 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         changes: Vec<Came>,
     },
+    /// An agent used a tool that rv does not know, and it is given what a shell
+    /// or a file tool is given. It ran, and nobody judged it.
+    Unchecked {
+        /// The agent's name for the tool. Never what it was asked.
+        tool: String,
+    },
     /// The person sent the agent a message.
     Asked {
         /// What it says, with keys taken out.

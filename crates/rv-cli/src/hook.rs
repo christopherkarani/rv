@@ -163,6 +163,7 @@ fn judged(
     known: &dyn Fn(Option<&Stop>),
 ) -> Result<Option<String>, Box<Stop>> {
     if matches!(call.kind, CallKind::Other(_)) {
+        let _ = catch_unwind(AssertUnwindSafe(|| unchecked(call, input)));
         return Ok(None);
     }
     // Without its folder rv still guards: every pack that is always on, for a
@@ -203,6 +204,24 @@ fn judged(
             Ok(kept)
         }
     }
+}
+
+/// Writes down that a call ran without a judgement, when rv does not know the
+/// tool and it may be a shell under a new name. `rv doctor` tells the person.
+fn unchecked(call: &ToolCall, input: &[u8]) -> Option<()> {
+    let tool = heard::unknown_tool(input)?;
+    let paths = Paths::installed().ok()?;
+    let now = Timestamp::now();
+    let entry = Entry {
+        id: new_id(now),
+        at: now,
+        host: Some(call.host),
+        session: call.session.clone(),
+        cwd: call.cwd.clone(),
+        in_box: boxed::name_of_this(&paths),
+        event: Event::Unchecked { tool: rv_core::redact::command(&tool) },
+    };
+    Log::at(paths.log()).add(&entry).ok()
 }
 
 /// What the guard needs to know about this computer.

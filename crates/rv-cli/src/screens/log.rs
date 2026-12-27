@@ -164,7 +164,8 @@ const fn is_quiet(entry: &Entry) -> bool {
         Event::KeyUsed { .. } => true,
         Event::Served { failed, .. } => !*failed,
         Event::BroughtHome { .. } => false,
-        Event::BoxEnded { .. }
+        Event::Unchecked { .. }
+        | Event::BoxEnded { .. }
         | Event::Asked { .. }
         | Event::Ended { .. }
         | Event::Waits { .. }
@@ -456,6 +457,7 @@ pub(super) fn says(event: &Event, home: &Path) -> String {
         Event::BroughtHome { files, .. } => {
             format!("{} came home from the box", look::count(*files, "file", "files"))
         }
+        Event::Unchecked { tool } => format!("used {}, which rv doesn't know", plain(tool)),
         Event::BoxEnded { .. } => "the box ended".to_owned(),
         // Never shown with their words here: an agent can read this.
         Event::Asked { .. } => "a message to the agent".to_owned(),
@@ -576,6 +578,13 @@ fn explain(entry: &Entry, is_open: bool, paths: &Paths) {
             look::point(&look::bold(&says));
             look::blank();
             kept_copy(kept.as_deref(), &next, paths);
+        }
+        Event::Unchecked { .. } => {
+            head.verdict(Tone::Amber, "RAN UNCHECKED").print();
+            look::point(&look::bold(&look::sentence(&says)));
+            look::blank();
+            look::told("Why", "Agents rename their tools, and rv goes by the names.", None);
+            next("What to do", "rv doctor");
         }
         Event::BoxEnded { .. }
         | Event::Asked { .. }

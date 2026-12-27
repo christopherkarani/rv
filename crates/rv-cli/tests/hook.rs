@@ -372,3 +372,29 @@ fn a_log_that_hangs_changes_no_answer() {
     let stopped = ask("git reset --hard");
     assert!(stopped.contains("git/discard-changes"), "{stopped}");
 }
+
+/// It runs, because nobody knows that it does harm. But the person hears that
+/// rv does not check it.
+#[test]
+fn a_tool_that_rv_does_not_know_is_logged_and_told() {
+    let rv = Installed::with_project();
+    let here = rv.project();
+    let (before, _) = rv.screen(&here, "doctor");
+    assert!(!before.contains("doesn't know"), "{before}");
+    for tool in ["NewShell", "NewShell", "Skill", "mcp__x__run"] {
+        uses(&rv, "claude", tool, &serde_json::json!({"command": "echo hunter2"}));
+    }
+    let entries = rv.entries();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert!(entries.iter().all(|e| e["event"] == "unchecked" && e["tool"] == "NewShell"));
+    assert!(!rv.log().contains("hunter2"), "{}", rv.log());
+    let (log, _) = rv.screen(&here, "log --all");
+    assert!(log.contains("used NewShell, which rv doesn't know"), "{log}");
+    let id = entries[0]["id"].as_str().unwrap();
+    let (why, code) = rv.screen(&here, &format!("why {id}"));
+    assert!(code == 0 && why.contains("RAN UNCHECKED"), "{why}");
+    let (doctor, _) = rv.screen(&here, "doctor");
+    assert!(doctor.contains("uses a tool that rv doesn't know"), "{doctor}");
+    assert!(doctor.contains("NewShell") && doctor.contains("rv2 upgrade"), "{doctor}");
+    println!("{doctor}\n{why}\n{log}");
+}

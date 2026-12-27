@@ -387,6 +387,7 @@ impl State {
             }
             Event::KeyUsed { .. }
             | Event::Served { .. }
+            | Event::Unchecked { .. }
             | Event::BroughtHome { .. }
             | Event::BoxEnded { .. } => return false,
         };

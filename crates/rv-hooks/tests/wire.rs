@@ -366,3 +366,37 @@ fn a_file_ends_only_where_the_next_one_begins() {
         assert_eq!(replaced, [PathBuf::from("a.md")], "{before}");
     }
 }
+
+/// Agents rename their tools. A new name with a command is told, and nothing
+/// is made of one that is no shell.
+#[test]
+fn tools_that_rv_does_not_know() {
+    let ask = |tool: &str, input: Value| {
+        let sent = json!({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input});
+        rv_hooks::heard::unknown_tool(sent.to_string().as_bytes())
+    };
+    for (tool, input) in [
+        ("NewShell", json!({"command": "ls"})),
+        ("run_things", json!({"cmd": ["ls", "-l"]})),
+        ("put", json!({"path": "a", "content": "x"})),
+    ] {
+        assert_eq!(ask(tool, input).as_deref(), Some(tool));
+        assert!(!rv_hooks::heard::knows_tool(tool));
+    }
+    for (tool, input) in [
+        ("Bash", json!({"command": "ls"})),
+        ("apply_patch", json!({"command": "x"})),
+        ("Glob", json!({"pattern": "*", "path": "a"})),
+        ("WebFetch", json!({"url": "x", "prompt": "y"})),
+        ("Skill", json!({"command": "pdf"})),
+        ("Task", json!({"prompt": "x", "command": "/review"})),
+        ("mcp__shell__start", json!({"command": "ls"})),
+        ("rv_shell__start", json!({"command": "ls"})),
+        ("New", json!({"command": {"a": 1}})),
+    ] {
+        assert_eq!(ask(tool, input), None, "{tool}");
+    }
+    let nested = json!({"toolCall": {"name": "do_it", "args": {"CommandLine": "ls"}}});
+    let nested = rv_hooks::heard::unknown_tool(nested.to_string().as_bytes());
+    assert_eq!(nested.as_deref(), Some("do_it"));
+}

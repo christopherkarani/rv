@@ -1,13 +1,17 @@
 //! `rv doctor`: the answer first, then only what needs the person.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use jiff::Timestamp;
 use rv_box::Readiness;
 use rv_core::paths::COMMAND_NAME;
 use rv_core::{Config, Host, Paths, Result};
+use rv_hooks::heard::knows_tool;
 use rv_hooks::wiring::{self, Wired};
+use rv_log::{Entry, Event, Log};
 use serde_json::json;
 
 use super::boxed::host_command;
@@ -114,6 +118,7 @@ pub(super) fn show(json: bool, paths: &Paths) -> Result<ExitCode> {
     let step = stage.step("", "Checking keys, log and boxes");
     agents_that_are_off_here(paths, &mut found);
     settings_elsewhere(paths, &mut found);
+    unknown_tools(paths, &mut found);
     command(paths, &mut found);
     log(paths, &mut found);
     keys(paths, &mut found);
@@ -322,6 +327,36 @@ fn agents_that_are_off_here(paths: &Paths, found: &mut Found) {
 fn settings_elsewhere(paths: &Paths, found: &mut Found) {
     for (host, why) in off::elsewhere(paths) {
         found.look(format!("{} reads its settings from elsewhere", agent(host)), &why);
+    }
+}
+
+/// Tools that agents used this week and rv does not know, though they may be a
+/// shell under a new name.
+fn unknown_tools(paths: &Paths, found: &mut Found) {
+    const WEEK: i64 = 7 * 24;
+    let Ok(entries) = Log::at(paths.log()).entries() else { return };
+    let now = Timestamp::now();
+    let is_recent = |entry: &Entry| now.duration_since(entry.at).as_hours() < WEEK;
+    let mut used: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for entry in entries.map_while(Result::ok).take_while(is_recent) {
+        if let (Some(host), Event::Unchecked { tool }) = (entry.host, entry.event)
+            // A newer rv may know it by now.
+            && !knows_tool(&tool)
+        {
+            used.entry(agent(host)).or_default().insert(look::plain(&tool));
+        }
+    }
+    for (name, tools) in used {
+        let all = tools.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", ");
+        let (what, it) = match tools.len() {
+            1 => ("a tool", "It"),
+            _ => ("tools", "Each"),
+        };
+        let then = format!(
+            "{all}. {it} may run commands, and rv doesn't check them. A newer rv may know more: \
+             {COMMAND_NAME} upgrade"
+        );
+        found.look(format!("{name} uses {what} that rv doesn't know"), &then);
     }
 }
 

@@ -74,6 +74,39 @@ fn does(tool: &str) -> Option<Does> {
     })
 }
 
+/// Tools whose command is none for a shell: the name of a skill, what a helper
+/// is asked to do.
+const NO_SHELL: [&str; 5] = ["skill", "slashcommand", "task", "agent", "workflow"];
+
+/// Whether rv knows what the tool with this name does, or that it is not rv's
+/// business.
+pub(super) fn knows(tool: &str) -> bool {
+    let name = plain(tool);
+    // `mcp__github__search` is a server's tool, and the person chose it.
+    let is_server = ["mcp", "rv", rv_core::paths::COMMAND_NAME]
+        .iter()
+        .any(|start| tool.strip_prefix(start).is_some_and(|rest| rest.starts_with('_')));
+    is_server || does(&name).is_some() || NO_SHELL.contains(&&*name)
+}
+
+/// The name of a tool that rv does not know, when it is given what a shell or
+/// a file tool is given: a command, or a file and what to put there.
+pub(super) fn unknown(input: &[u8]) -> Option<String> {
+    const COMMANDS: [&str; 7] =
+        ["command", "command_line", "cmd", "commands", "shell_command", "script", "bash"];
+    const TEXTS: [&str; 7] =
+        ["content", "contents", "new_string", "new_text", "new_str", "patch", "diff"];
+    const MOST: usize = 80;
+    let Parsed { sent, event } = parse(input)?;
+    let (tool, input) = tool(&sent, &event);
+    let input = input?;
+    let is_given = |names: &[&str]| {
+        field(&input, names).is_some_and(|value| value.is_string() || value.is_array())
+    };
+    let is_telling = is_given(&COMMANDS) || is_given(&PATHS) && is_given(&TEXTS);
+    (!tool.is_empty() && is_telling && !knows(tool)).then(|| tool.chars().take(MOST).collect())
+}
+
 /// What was sent, and the name of its event without case and punctuation.
 pub(super) struct Parsed {
     pub(super) sent: Fields,

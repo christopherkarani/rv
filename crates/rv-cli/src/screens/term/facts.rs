@@ -290,6 +290,10 @@ impl Facts {
                 let end = if *failed { ", and it failed" } else { "" };
                 step.what = format!("{} in {}{end}", plain(tool), plain(server));
             }
+            Event::Unchecked { tool } => {
+                step.did = Did::Called;
+                step.what = format!("{}, which rv doesn't know", plain(tool));
+            }
             Event::BroughtHome { files: many, kept, changed } => {
                 (step.did, step.what) = (Did::Home, format!("{} came home", files(*many)));
                 (step.back, step.no_copy) = self.back(kept.as_deref(), None);

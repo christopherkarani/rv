@@ -85,3 +85,17 @@ pub struct Written {
 pub fn aside(host: Host, input: &[u8], runs: bool) -> Aside {
     hosts::aside(host, input, runs)
 }
+
+/// The name of the tool a request is for, when rv does not know that tool and
+/// it is given a command, or a file and what to put there. Agents rename their
+/// tools, and the guard goes by the names.
+#[must_use]
+pub fn unknown_tool(input: &[u8]) -> Option<String> {
+    hosts::unknown(input)
+}
+
+/// Whether this rv knows a tool that an older one may not have known.
+#[must_use]
+pub fn knows_tool(name: &str) -> bool {
+    hosts::knows(name)
+}

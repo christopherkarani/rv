@@ -153,7 +153,10 @@ Inside the worker, for a shell command:
 4. **Length.** More than 65,536 bytes stops.
 5. **Reading.** `rv-shell` turns the text into commands. It follows `sudo`,
    `env`, `xargs`, `sh -c`, `eval`, `$(…)`, here-documents and pipes into a
-   shell, and it tracks `cd` and variables. A program that nobody knows may
+   shell, and it tracks `cd` and variables. What a command hands on reaches
+   the script behind it (`ssh host 'bash -s' <<EOF`), and a file that the
+   text itself writes is read where it is started, under any spelling of its
+   path. A program that nobody knows may
    start another one: when a program that a rule is about stands among its
    arguments (`chronic git push --force`), that is read as a command too. More
    than 100 nested brackets, 12 levels of `sh -c` or 2,000 commands stops. Text
@@ -187,6 +190,7 @@ because they are on a Mac.
 | The guard panicked | Stop: "made rv fail while checking it" | An unearned stop is better than a missed one |
 | The request does not parse | Stop: "couldn't read this request" | rv cannot tell what it would let through |
 | `config.json` is damaged | Judge with the packs that rv saved last (`config.last.json`), or without that with those that are always on | A bad file must not stop ordinary work |
+| The agent uses a tool that rv does not know, with a command or a file's new text | Run, and log it. `rv doctor` names the tool | Agents rename their tools, and rv goes by the names |
 | No copy could be kept, or the log is full | Run | Copies and the log are best effort |
 | The `rv` program is missing, killed or broken | Stop: "rv is missing or broken" | Claude would run the command. So the line rv puts in the agent's settings is a small shell line that turns every odd ending into a stop |
 | The hook line itself is gone from the agent's settings | **The agent runs the command** | Nothing asks rv any more. `rv doctor` finds it, and the first rules of step 6 keep agents from causing it |
@@ -208,6 +212,10 @@ they do to which path. The rules are in `rules/folders.rs`:
 | Below `~/.cache`, `~/Library/Caches` and Xcode's `DerivedData` | runs | runs |
 | Only a variable says where: `rm -rf "$X"` | runs; `"$X/"` and `"$X"/*` stop, for they are `/` when X is empty | runs |
 | On another computer or in a container | `rm -rf` stops, but for its temporary folder | system and home folders stop |
+
+Three writes there run all the same: a spare copy of a settings file beside it
+(`~/.zshrc.bak`), a server added to `~/.ssh/known_hosts`, and `/dev/tcp/host/22`
+when it is only opened to see whether somebody answers.
 
 One file outside the project may go: rv keeps a copy first. That is also why
 `git checkout -- one-file.txt` runs, and `git checkout -- .` stops.

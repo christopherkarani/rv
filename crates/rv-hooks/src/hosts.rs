@@ -24,6 +24,14 @@ pub(crate) fn aside(host: Host, input: &[u8], runs: bool) -> Aside {
     aside::read(host, input, runs).unwrap_or_default()
 }
 
+pub(crate) fn unknown(input: &[u8]) -> Option<String> {
+    request::unknown(input)
+}
+
+pub(crate) fn knows(tool: &str) -> bool {
+    request::knows(tool)
+}
+
 /// One agent.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Agent(Host);
