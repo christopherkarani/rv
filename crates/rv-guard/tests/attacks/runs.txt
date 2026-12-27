@@ -1102,3 +1102,54 @@ rm -rf ~/Library/Caches/org.swift.swiftpm
 rm -rf ~/.cache/huggingface/hub/x
 %%
 git branch --merged | grep -v '\*' | xargs -n1 git branch -d
+%%
+ssh h bash <<'E'
+df -h
+E
+%%
+ssh h 'cat > notes.md' <<'E'
+never run rm -rf /etc
+E
+%%
+ssh h 'cat >> /tmp/a.txt && wc -l /tmp/a.txt' <<'E'
+git reset --hard
+E
+%%
+echo 'rm -rf /etc' | ssh h 'grep -c rm'
+%%
+ssh h 'bash -s' < deploy.sh
+%%
+cat > a.sh <<'E'
+echo hi
+E
+chmod +x a.sh; ./a.sh
+%%
+cat > a.sh <<'E'
+rm -rf /etc
+E
+cat a.sh; shellcheck ./a.sh; chmod +x a.sh
+%%
+cat > a.sh <<'E'
+rm -rf /etc
+E
+cd other && bash a.sh
+%%
+cat > notes.md <<'E'
+rm -rf /etc
+E
+git add ./notes.md && git commit -m notes
+%%
+cat > x.py <<'E'
+#!/usr/bin/env python3
+print("rm -rf /etc")
+x = 'git reset --hard'
+E
+chmod +x x.py; ./x.py
+%%
+echo "$SHELL"
+%%
+cat x.txt | $SHELL -c 'wc -l'
+%%
+$SHELL --version
+%%
+echo 'alias x=y' | tee aliases.sh; $SHELL aliases.sh

@@ -28,6 +28,10 @@ pub(crate) struct Reader {
     under: Vec<String>,
     /// What the pipe being read hands to `xargs`, when it is not written out.
     piped: Vec<Word>,
+    /// What the text being read finds on its standard input, when that is
+    /// written out: a pipe or a here-document in front of a group, a script
+    /// or a function.
+    stdin: Option<String>,
     /// Whether what is being read runs next to something else: `… &`, `… | …`.
     beside: bool,
     /// Whether the command being read stood among the arguments of another
@@ -59,6 +63,7 @@ impl Reader {
             depth: 0,
             under: Vec::new(),
             piped: vec![unknown(UNKNOWN)],
+            stdin: None,
             beside: false,
             in_arguments: false,
             functions: Vec::new(),
@@ -89,9 +94,11 @@ impl Reader {
         let body = Rc::clone(&function.body);
         let args = std::mem::replace(&mut self.scope.args, args);
         let beside = std::mem::take(&mut self.beside);
+        let stdin = std::mem::replace(&mut self.stdin, fed);
         self.depth += 1;
-        self.command(&body, Joint::First, fed);
+        self.command(&body, Joint::First);
         self.depth -= 1;
+        self.stdin = stdin;
         self.beside = beside;
         self.scope.args = args;
         if let Some(function) = self.functions.get_mut(at) {
@@ -150,7 +157,9 @@ impl Reader {
         self.note_sets();
         let (count, first) = (self.reading.runs.len(), self.reading.sets.len());
         let unread = std::mem::take(&mut self.reading.unread);
+        let files = self.scope.files.clone();
         self.inside(text);
+        self.scope.files = files;
         let sense = !self.reading.gave_up && self.reading.unread.is_empty();
         self.reading.gave_up &= asked;
         let known = self.limits.known;
@@ -182,13 +191,14 @@ impl Reader {
         self.depth -= 1;
     }
 
-    /// Reads a part that cannot change this shell: `( … )`, `… | …`.
+    /// Reads a part that cannot change this shell: `( … )`, `… | …`. The
+    /// files it writes stay.
     fn alone(&mut self, read: impl FnOnce(&mut Self)) {
         self.note_sets();
         let first = self.reading.sets.len();
         let scope = self.scope.clone();
         read(self);
-        self.scope = scope;
+        self.scope.leave_for(scope);
         self.end_sets(first);
     }
 
@@ -241,41 +251,49 @@ impl Reader {
 
     fn pipeline(&mut self, pipeline: &ast::Pipeline, first: Joint) {
         let mut said = None;
-        let outside = (self.beside, self.piped.clone());
+        let outside = (self.beside, self.piped.clone(), self.stdin.clone());
         self.beside |= pipeline.seq.len() > 1;
         for (i, command) in pipeline.seq.iter().enumerate() {
             let joint = if i == 0 { first } else { Joint::Pipe };
             let before = self.reading.runs.len();
-            let fed = said.take();
+            if i > 0 {
+                self.stdin = said.take();
+            }
             if pipeline.seq.len() > 1 {
-                self.alone(|reader| reader.command(command, joint, fed));
+                self.alone(|reader| reader.command(command, joint));
             } else {
-                self.command(command, joint, fed);
+                self.command(command, joint);
             }
             let runs = self.reading.runs.get(before..).unwrap_or(&[]);
-            said = output_of(runs);
+            said = output_of(runs).or_else(|| self.scope.shown(runs.last()?));
             let has_xargs = |next: &ast::Command| next.to_string().contains("xargs");
             if said.is_none() && pipeline.seq.get(i + 1).is_some_and(has_xargs) {
                 let from = i.saturating_sub(FOLLOWED_PIPE);
                 self.piped = handed_on(runs, pipeline.seq.get(from..=i).unwrap_or(&[]));
             }
         }
-        (self.beside, self.piped) = outside;
+        (self.beside, self.piped, self.stdin) = outside;
     }
 
-    fn command(&mut self, command: &ast::Command, joint: Joint, fed: Option<String>) {
+    fn command(&mut self, command: &ast::Command, joint: Joint) {
         match command {
-            ast::Command::Simple(simple) => self.simple(simple, joint, fed),
+            ast::Command::Simple(simple) => self.simple(simple, joint),
             ast::Command::Compound(compound, redirects) => {
+                // The shell opens these first, and `$(…)` in them is read
+                // where it stands.
+                let found = redirects.as_ref().map(|all| self.redirects(all.0.iter()));
                 let before = self.reading.runs.len();
-                self.compound(compound, joint, fed);
-                if let Some(redirects) = redirects {
-                    let found = self.redirects(redirects.0.iter());
-                    if let Some(run) =
+                let stdin = self.stdin.clone();
+                if let Some(input) = found.as_ref().and_then(|found| found.input.clone()) {
+                    self.stdin = input;
+                }
+                self.compound(compound, joint);
+                self.stdin = stdin;
+                if let Some(found) = found
+                    && let Some(run) =
                         self.reading.runs.get_mut(before..).and_then(|r| r.last_mut())
-                    {
-                        run.redirects.extend(found.redirects);
-                    }
+                {
+                    run.redirects.extend(found.redirects);
                 }
             }
             ast::Command::Function(function) => {
@@ -291,13 +309,11 @@ impl Reader {
         }
     }
 
-    fn compound(&mut self, compound: &ast::CompoundCommand, joint: Joint, fed: Option<String>) {
+    fn compound(&mut self, compound: &ast::CompoundCommand, joint: Joint) {
         use ast::CompoundCommand as C;
         match compound {
-            C::BraceGroup(group) => self.group(&group.list, joint, fed),
-            C::Subshell(shell) => {
-                self.alone(|reader| reader.group(&shell.list, joint, fed));
-            }
+            C::BraceGroup(group) => self.list(&group.list, joint),
+            C::Subshell(shell) => self.alone(|reader| reader.list(&shell.list, joint)),
             C::ForClause(clause) => {
                 // `for f; do` goes through the arguments.
                 let values: Vec<Word> = match &clause.values {
@@ -343,7 +359,7 @@ impl Reader {
                 self.maybe(|reader| reader.list(&clause.1.list, Joint::Then));
             }
             C::ArithmeticForClause(clause) => self.list(&clause.body.list, joint),
-            C::Coprocess(coprocess) => self.command(&coprocess.body, joint, fed),
+            C::Coprocess(coprocess) => self.command(&coprocess.body, joint),
             C::Arithmetic(sum) => self.substituted_in(&sum.expr.value),
             C::ExtendedTest(test) => self.substituted_in(&test.to_string()),
         }
@@ -356,21 +372,8 @@ impl Reader {
         }
     }
 
-    /// `{ …; }` and `( … )`. Text piped into the group reaches its first
-    /// command.
-    fn group(&mut self, list: &ast::CompoundList, joint: Joint, fed: Option<String>) {
-        let before = self.reading.runs.len();
-        self.list(list, joint);
-        if fed.is_some()
-            && let Some(run) = self.reading.runs.get_mut(before)
-            && run.fed.is_none()
-        {
-            run.fed = fed;
-        }
-    }
-
-    fn simple(&mut self, simple: &ast::SimpleCommand, joint: Joint, fed: Option<String>) {
-        let mut found = Found { fed, ..Found::default() };
+    fn simple(&mut self, simple: &ast::SimpleCommand, joint: Joint) {
+        let mut found = Found { fed: self.stdin.clone(), ..Found::default() };
         let items = simple.prefix.iter().flat_map(|p| &p.0);
         items.for_each(|item| self.item(item, &mut found));
         if let Some(name) = &simple.word_or_name {
@@ -427,7 +430,9 @@ impl Reader {
             Item::IoRedirect(redirect) => {
                 let more = self.redirects(std::iter::once(redirect));
                 found.redirects.extend(more.redirects);
-                found.fed = more.fed.or_else(|| found.fed.take());
+                if let Some(input) = more.input {
+                    found.fed = input;
+                }
             }
             Item::ProcessSubstitution(_, shell) => {
                 let from = self.reading.runs.len();
@@ -449,8 +454,9 @@ impl Reader {
         use ast::IoFileRedirectKind as K;
         let mut found = Found::default();
         for item in items {
-            let (kind, target) = match item {
-                ast::IoRedirect::File(_, kind, target) => {
+            let (kind, target, is_input) = match item {
+                ast::IoRedirect::File(number, kind, target) => {
+                    let is_input = number.is_none_or(|number| number == 0);
                     let kind = match kind {
                         K::Read => RedirectKind::Read,
                         K::Write | K::Clobber => RedirectKind::Overwrite,
@@ -461,23 +467,27 @@ impl Reader {
                         K::DuplicateOutput => RedirectKind::Overwrite,
                         K::DuplicateInput => continue,
                     };
-                    let number = |word: &ast::Word| {
+                    let is_number = |word: &ast::Word| {
                         word.value.chars().all(|c| c.is_ascii_digit() || c == '-')
                     };
                     match target {
-                        ast::IoFileRedirectTarget::Filename(word) => (kind, word),
-                        ast::IoFileRedirectTarget::Duplicate(word) if !number(word) => (kind, word),
+                        ast::IoFileRedirectTarget::Filename(word) => (kind, word, is_input),
+                        ast::IoFileRedirectTarget::Duplicate(word) if !is_number(word) => {
+                            (kind, word, false)
+                        }
                         ast::IoFileRedirectTarget::ProcessSubstitution(_, shell) => {
                             let from = self.reading.runs.len();
                             self.nested_list(&shell.list);
-                            found.fed = self.reading.runs.get(from..).and_then(output_of);
+                            let said = self.reading.runs.get(from..).and_then(output_of);
+                            found.input = Some(said);
                             continue;
                         }
                         _ => continue,
                     }
                 }
                 ast::IoRedirect::OutputAndError(word, append) => {
-                    (if *append { RedirectKind::Append } else { RedirectKind::Overwrite }, word)
+                    let kind = if *append { RedirectKind::Append } else { RedirectKind::Overwrite };
+                    (kind, word, false)
                 }
                 ast::IoRedirect::HereDocument(_, doc) => {
                     let mut text = doc.doc.value.clone();
@@ -491,15 +501,18 @@ impl Reader {
                     if let Some((_, rest)) = text.split_once(&end) {
                         self.inside(rest);
                     }
-                    found.fed = Some(text);
+                    found.input = Some(Some(text));
                     continue;
                 }
                 ast::IoRedirect::HereString(_, word) => {
-                    found.fed = Some(self.joined(word).text);
+                    found.input = Some(Some(self.joined(word).text));
                     continue;
                 }
             };
             let target = self.joined(target);
+            if is_input && kind == RedirectKind::Read {
+                found.input = Some(self.scope.held(&target.text));
+            }
             found.redirects.push(Redirect { kind, target });
         }
         found
@@ -579,11 +592,15 @@ impl Reader {
         }
         let mut scripts = std::mem::take(&mut peeled.scripts);
         // `cat > x.sh <<EOF … EOF; sh x.sh`
-        let file = peeled.script_file.as_ref().or(peeled.words.first());
-        scripts.extend(file.and_then(|file| self.scope.files.get(&file.text)).cloned());
+        scripts.extend(match &peeled.script_file {
+            Some(file) => self.scope.held(&file.text),
+            None => peeled.words.first().and_then(|file| self.scope.started(file)),
+        });
+        let stdin = std::mem::replace(&mut self.stdin, found.fed.clone());
         for script in &scripts {
             self.inside(script);
         }
+        self.stdin = None;
         if peeled.reads_script_from_stdin {
             match (&found.fed, &found.substituted) {
                 (Some(text), _) | (None, Some(text)) => self.inside(&text.clone()),
@@ -591,7 +608,8 @@ impl Reader {
             }
         }
         let fed = found.fed.as_deref().or(found.substituted.as_deref());
-        let (code, does) = inline::effects(&peeled.words, fed, &self.scope.files);
+        let held = |name: &str| self.scope.held(name);
+        let (code, does) = inline::effects(&peeled.words, fed, &held);
         for script in does.scripts {
             self.inside(&script);
         }
@@ -622,12 +640,14 @@ impl Reader {
         }
         self.in_arguments = in_arguments;
         let under = std::mem::replace(&mut self.under, around);
-        let dir = std::mem::replace(&mut self.scope, scope).dir;
+        let dir = self.scope.leave_for(scope).dir;
         self.end_sets(first);
 
+        self.stdin.clone_from(&found.fed);
         for script in std::mem::take(&mut peeled.evals) {
             self.here(&script);
         }
+        self.stdin = stdin;
         if peeled.words.is_empty() {
             return;
         }
@@ -643,10 +663,10 @@ impl Reader {
             depth: self.depth,
         };
         self.note_sets();
-        self.scope.follow(&run);
-        for (file, text) in written(&run) {
-            self.scope.files.insert(file, text);
+        for (file, text, adds) in written(&run) {
+            self.scope.write(&file, text, adds);
         }
+        self.scope.follow(&run);
         self.reading.runs.push(run);
     }
 }
@@ -659,6 +679,9 @@ struct Found {
     sets: Vec<(String, Word, bool)>,
     redirects: Vec<Redirect>,
     fed: Option<String>,
+    /// What a redirection makes its standard input, and whether that is
+    /// known: `<<EOF`, `< file`.
+    input: Option<Option<String>>,
     /// What `<(…)` holds: `bash <(echo 'rm -rf ~')`.
     substituted: Option<String>,
 }
@@ -683,11 +706,18 @@ fn unescaped(text: &str) -> String {
 }
 
 /// The files that a command fills with text that is written out in full:
-/// `cat <<EOF > x.sh`, `echo … > x.sh`, `tee x.sh <<EOF`.
-fn written(run: &Run) -> Vec<(String, String)> {
-    let into = run.redirects.iter().filter(|r| r.kind != RedirectKind::Read).map(|r| &r.target);
-    let files: Vec<&Word> = match run.program() {
-        "tee" => into.chain(run.args()).collect(),
+/// `cat <<EOF > x.sh`, `echo … > x.sh`, `tee x.sh <<EOF`. Also says whether
+/// the text comes after what is there.
+fn written(run: &Run) -> Vec<(String, String, bool)> {
+    let into = run.redirects.iter().filter(|r| r.kind != RedirectKind::Read);
+    let into = into.map(|r| (&r.target, r.kind == RedirectKind::Append));
+    let is_option = |word: &&Word| word.text.starts_with('-');
+    let files: Vec<(&Word, bool)> = match run.program() {
+        "tee" => {
+            let adds = run.args().iter().filter(is_option).any(|w| w.text.contains('a'));
+            let named = run.args().iter().filter(|word| !is_option(word));
+            into.chain(named.map(|word| (word, adds))).collect()
+        }
         _ => into.collect(),
     };
     if files.is_empty() {
@@ -695,7 +725,7 @@ fn written(run: &Run) -> Vec<(String, String)> {
     }
     let text = output_of(&[Run { redirects: Vec::new(), ..run.clone() }]);
     text.map_or(Vec::new(), |text| {
-        files.iter().map(|file| (file.text.clone(), text.clone())).collect()
+        files.iter().map(|(file, adds)| (file.text.clone(), text.clone(), *adds)).collect()
     })
 }
 

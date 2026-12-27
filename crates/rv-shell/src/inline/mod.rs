@@ -12,8 +12,6 @@ mod sed;
 mod sql;
 mod tokens;
 
-use std::collections::HashMap;
-
 use tokens::Language;
 
 use crate::{Redirect, RedirectKind, Word};
@@ -137,7 +135,7 @@ enum Source {
 pub(crate) fn effects(
     words: &[Word],
     fed: Option<&str>,
-    files: &HashMap<String, String>,
+    files: &dyn Fn(&str) -> Option<String>,
 ) -> (Option<usize>, Effects) {
     let mut out = Effects::default();
     let Some(program) = words.first().map(|word| base(&word.text)) else { return (None, out) };
@@ -168,7 +166,7 @@ pub(crate) fn effects(
                     return (at.first().copied(), out);
                 }
                 Source::Input => fed.unwrap_or("").to_owned(),
-                Source::File(name) => files.get(&name).cloned().unwrap_or_default(),
+                Source::File(name) => files(&name).unwrap_or_default(),
             };
             calls::effects(&text, language, &mut out);
             return (None, out);
@@ -186,7 +184,7 @@ pub(crate) fn effects(
             (None, out)
         }
         Source::File(name) => {
-            read(files.get(&name).map_or("", String::as_str), &mut out);
+            read(&files(&name).unwrap_or_default(), &mut out);
             (None, out)
         }
     }
@@ -343,7 +341,7 @@ mod tests {
 
     fn seen(words: &[&str], fed: Option<&str>) -> Vec<String> {
         let words: Vec<Word> = words.iter().map(|word| Word::plain(word)).collect();
-        let (_, out) = effects(&words, fed, &HashMap::new());
+        let (_, out) = effects(&words, fed, &|_| None);
         let line =
             |words: &Vec<Word>| words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
         let files = out.files.iter().map(|file| format!("{:?} {}", file.kind, file.target.text));
@@ -435,7 +433,7 @@ mod tests {
     fn finds_the_program_text() {
         let at = |text: &str| {
             let words: Vec<Word> = text.split(' ').map(Word::plain).collect();
-            effects(&words, None, &HashMap::new()).0
+            effects(&words, None, &|_| None).0
         };
         assert_eq!(at("python3.12 -c CODE x"), Some(2));
         assert_eq!(at("python3 -Ic CODE"), Some(2));

@@ -186,6 +186,12 @@ pub(crate) fn peel(words: Vec<Word>, sets: &[(String, Word)], fed: &Fed<'_>) -> 
 }
 
 fn step(peeled: &mut Peeled, sets: &[(String, Word)], fed: &Fed<'_>) -> bool {
+    if let Some(name) = peeled.words.first_mut()
+        && matches!(&*name.text, "$SHELL" | "${SHELL}" | "$BASH" | "${BASH}")
+    {
+        // Which shell it is makes no difference here.
+        *name = Word { source: std::mem::take(&mut name.source), ..Word::plain("sh") };
+    }
     let Some(program) = peeled.words.first().map(|w| w.text.clone()) else { return false };
     let args = peeled.words.get(1..).unwrap_or(&[]);
     let first = args.first().map_or("", |w| w.text.as_str());
