@@ -11,3 +11,5 @@ Each version has a heading with its number alone, such as `## 0.4.0`.
 - After an install, the shell finds `rv` by itself.
 - Several boxes with OpenCode can be open at once. They ended each other's
   program in the background, and mixed up their chats.
+- Several boxes with Codex can be open at once. They damaged Codex's databases,
+  or the second one did not start.

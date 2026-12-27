@@ -356,6 +356,32 @@ while sys.argv[-1] == "first" and not os.path.exists(home + "/second.txt"):
 }
 
 #[test]
+fn two_boxes_of_codex_keep_apart() {
+    let world = World::new();
+    let paths = rv_core::Paths::at(world.home.path().join(".rv"), world.home.path());
+    let home = rv_box::run::home(&paths, rv_core::Host::Codex).unwrap();
+    program(
+        &home.join(".local/bin/codex"),
+        r#"#!/bin/sh
+for name; do :; done
+echo "${CODEX_SQLITE_HOME##*/} $1 $2" > "$HOME/$name.half"
+mv "$HOME/$name.half" "$HOME/$name.txt"
+[ "$name" != first ] || until [ -e "$HOME/second.txt" ]; do sleep 0.02; done
+"#,
+    );
+    let said = |name: &str| std::fs::read_to_string(home.join(format!("{name}.txt")));
+    let open = |name: &str| world.rv(&world.shop(""), &format!("codex exec {name}"));
+    let mut first = open("first").stderr(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
+    wait_for("the first box", || said("first").is_ok());
+    assert!(open("second").output().unwrap().status.success());
+    assert!(first.wait().unwrap().success());
+    // No box starts Codex's program in the background: they share its address.
+    let quiet = "-c features.daemon_auto_start=false";
+    assert_eq!(said("first").unwrap(), format!(" {quiet}\n"));
+    assert_eq!(said("second").unwrap(), format!("seat-2 {quiet}\n"));
+}
+
+#[test]
 fn a_start_that_fails_leaves_nothing() {
     let world = World::first();
     std::fs::write(world.boxes("no-connection"), "").unwrap();
