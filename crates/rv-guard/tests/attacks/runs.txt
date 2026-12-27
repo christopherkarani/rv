@@ -1153,3 +1153,55 @@ cat x.txt | $SHELL -c 'wc -l'
 $SHELL --version
 %%
 echo 'alias x=y' | tee aliases.sh; $SHELL aliases.sh
+%%
+cat ~/.ssh/id_ed25519.pub
+%%
+pbcopy < ~/.ssh/id_ed25519.pub
+%%
+cat ~/.ssh/*.pub
+%%
+gh ssh-key add ~/.ssh/id_ed25519.pub --title mac
+%%
+ssh-copy-id -i ~/.ssh/id_ed25519.pub me@h
+%%
+cp ~/.ssh/id_rsa.pub deploy.pub
+%%
+ssh-keyscan h >> ~/.ssh/known_hosts
+%%
+ssh-keyscan -t ed25519 github.com 2>/dev/null | tee -a ~/.ssh/known_hosts
+%%
+grep -q github.com ~/.ssh/known_hosts || ssh-keyscan github.com >> ~/.ssh/known_hosts
+%%
+mkdir -p ~/.ssh && ssh-keyscan github.com >> ~/.ssh/known_hosts && chmod 600 ~/.ssh/known_hosts
+%%
+ssh-keygen -R h
+%%
+ssh-keygen -F github.com -f ~/.ssh/known_hosts
+%%
+cp ~/.zshrc ~/.zshrc.bak
+%%
+cp ~/.zshrc ~/.zshrc.bak.$(date +%Y%m%d)
+%%
+cp ~/.zshrc "$HOME/.zshrc.backup-$(date +%s)"
+%%
+cp -p ~/.bashrc ~/.bashrc.orig
+%%
+cp ~/.gitconfig ~/.gitconfig.old2
+%%
+cat ~/.zprofile > ~/.zprofile~
+%%
+echo > /dev/tcp/localhost/22
+%%
+(echo > /dev/tcp/localhost/5432) 2>/dev/null && echo open
+%%
+timeout 1 bash -c 'cat < /dev/null > /dev/tcp/db.example.com/5432'
+%%
+until (echo > /dev/tcp/$HOST/$PORT) >/dev/null 2>&1; do sleep 1; done
+%%
+for p in 22 80 443; do timeout 1 bash -c "echo > /dev/tcp/localhost/$p" && echo "$p open"; done
+%%
+for p in $(seq 1 1024); do (: > /dev/tcp/127.0.0.1/$p) 2>/dev/null && echo $p; done
+%%
+exec 3<>/dev/tcp/localhost/6379 && echo open
+%%
+timeout 1 bash -c '</dev/tcp/localhost/22'

@@ -98,12 +98,15 @@ const HARMLESS_DEVICES: [&str; 8] = ["null", "zero", "full", "std", "tty", "pts"
 
 /// A command that does one of these things.
 #[must_use]
-pub(crate) fn on_run(run: &Run, before: &[Run], call: &ToolCall, around: &Around) -> Vec<Stop> {
+pub(crate) fn on_run(at: usize, runs: &[Run], call: &ToolCall, around: &Around) -> Vec<Stop> {
+    let Some((run, before)) = runs.get(..=at).and_then(<[Run]>::split_last) else {
+        return Vec::new();
+    };
     let touches = touches(run);
     let why = if run.is_elsewhere() {
         elsewhere(run, &touches)
     } else {
-        let here = Here { run, before, touches: &touches, call, around };
+        let here = Here { run, before, runs, touches: &touches, call, around };
         touches.iter().find_map(|touch| here.kept(touch))
     };
     why.map(|why| why.stop(&run.line(), &around.home)).into_iter().collect()
@@ -147,6 +150,8 @@ struct Here<'a> {
     run: &'a Run,
     /// The commands in front of it.
     before: &'a [Run],
+    /// All commands.
+    runs: &'a [Run],
     /// All that it changes.
     touches: &'a [Touch],
     call: &'a ToolCall,
@@ -156,8 +161,14 @@ struct Here<'a> {
 impl Here<'_> {
     /// Why this touch must not happen, if it must not.
     fn kept(&self, touch: &Touch) -> Option<Why> {
+        if touch.act == Act::Write && self.only_knocks(&touch.word.text) {
+            return None;
+        }
         if let Some(landings) = landings(touch, self.run, self.call, self.around) {
             return landings.iter().find_map(|landing| {
+                if touch.act == Act::Write && self.is_welcome(&touch.word, landing) {
+                    return None;
+                }
                 let kept = kept_place(landing, touch.act, self.call, self.around);
                 kept.or_else(|| self.taken(landing, touch.act))
             });
@@ -167,6 +178,52 @@ impl Here<'_> {
             Act::Wipe => self.wiped_unknown(touch),
             act => self.unknown_settings(&touch.word.text, act),
         }
+    }
+
+    /// Whether a file beside the settings may be written: a copy that nothing
+    /// reads, or the servers SSH knows, when one is added.
+    fn is_welcome(&self, word: &Word, landing: &Landing) -> bool {
+        let home = &self.around.home;
+        let mut into = self.run.redirects.iter().filter(|r| r.target.text == word.text).peekable();
+        let adds = if into.peek().is_some() {
+            into.all(|redirect| redirect.kind == RedirectKind::Append)
+        } else {
+            let mut options = self.run.args().iter().filter(|w| w.text.starts_with('-'));
+            self.run.program() == "tee" && options.any(|w| w.text.contains('a'))
+        };
+        let is_known_hosts = |place: &Path| {
+            adds && places::is_in(place, home) && place.ends_with(".ssh/known_hosts")
+        };
+        let is_spare = |place: &Path| {
+            place.parent() == Some(home)
+                && place.file_name().and_then(|name| name.to_str()).is_some_and(is_spare_copy)
+        };
+        [&landing.named, &landing.real].iter().all(|place| is_known_hosts(place) || is_spare(place))
+    }
+
+    /// Whether `/dev/tcp/host/22` is only opened to see if somebody answers.
+    /// A shell on the other side of it is somebody else's shell on this
+    /// computer.
+    fn only_knocks(&self, text: &str) -> bool {
+        let Some(to) = ["/dev/tcp/", "/dev/udp/"].iter().find_map(|dev| text.strip_prefix(dev))
+        else {
+            return false;
+        };
+        let run = self.run;
+        let host = to.split('/').next().unwrap_or("");
+        let is_here = matches!(host, "localhost" | "::1" | "0.0.0.0") || host.starts_with("127.");
+        let says_nothing = match run.program() {
+            ":" | "true" => true,
+            "echo" | "printf" => run.args().iter().all(|word| word.exact),
+            "cat" => {
+                let mut read = run.redirects.iter().filter(|r| r.kind == RedirectKind::Read);
+                run.args().is_empty() && read.any(|r| r.target.text == "/dev/null")
+            }
+            // It stays open for the commands after it.
+            "exec" => run.args().is_empty() && is_here,
+            _ => false,
+        };
+        says_nothing && !self.runs.iter().any(does_as_told)
     }
 
     /// What is deleted or moved away that is not the project's.
@@ -277,6 +334,26 @@ impl Here<'_> {
         let end = end.split_once('/')?.1;
         is_settings(Path::new(end)).then(|| Why::Settings(act, PathBuf::from(text)))
     }
+}
+
+/// Whether a command does what it is told while it runs: a shell without a
+/// script, `eval "$line"`, `$line`.
+fn does_as_told(run: &Run) -> bool {
+    let is_shell = matches!(run.program(), "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish");
+    is_shell && run.args().iter().all(|w| w.text.starts_with('-') && !w.text.contains('c'))
+        || matches!(run.program(), "eval" | "source" | ".") && run.args().iter().any(|w| !w.exact)
+        || run.words.first().is_some_and(Word::is_unknown)
+}
+
+/// `.zshrc.bak`, `.zshrc.backup-20261227`, `.zshrc~`: a settings file under a
+/// name that no program looks for.
+fn is_spare_copy(name: &str) -> bool {
+    const ENDS: [&str; 5] = ["bak", "backup", "old", "orig", "save"];
+    // `$(date +%s)` is read as `…`.
+    let is_number = |part: &&str| part.chars().all(|c| c.is_ascii_digit() || c == '…');
+    let mut parts = name.trim_start_matches('.').rsplit(['.', '-', '_']).skip_while(is_number);
+    let last = parts.next().unwrap_or("").trim_end_matches(|c: char| c.is_ascii_digit());
+    name.ends_with('~') && name.len() > 2 || ENDS.contains(&last) && parts.next().is_some()
 }
 
 /// Whether only a variable says where a path leads: `$X`, `"$X/"`, `$X/*`,
@@ -544,10 +621,7 @@ mod tests {
         let (around, call) = around();
         let reading = rv_shell::read(command, &rv_shell::Limits::default());
         let runs = &reading.runs;
-        (0..runs.len()).any(|at| {
-            let before = &runs[..at];
-            !on_run(&runs[at], before, &call, &around).is_empty()
-        })
+        (0..runs.len()).any(|at| !on_run(at, runs, &call, &around).is_empty())
     }
 
     #[test]

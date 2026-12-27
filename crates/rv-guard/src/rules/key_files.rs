@@ -5,7 +5,8 @@
 //! `git rm --cached`), and so is a program that uses a key without showing it
 //! (`ssh -i`, `docker --env-file`). Reading, sending, replacing and deleting
 //! one stops. Making a new `.env` or adding a line to one runs: it shows
-//! nothing and loses nothing.
+//! nothing and loses nothing. So does reading a public key, which is there to
+//! be given away, and adding a server to `known_hosts`.
 
 mod dotenv;
 mod names;
@@ -99,7 +100,7 @@ fn judge(
         }
         None => {}
     }
-    let row = names::find(name)?;
+    let row = names::find(name).filter(|row| !row.is_to_share(name, how))?;
     let file = words::base(shown);
     if how.opens() && row.is_dotenv() {
         let names = place().map(|place| dotenv::names(&place)).unwrap_or_default();

