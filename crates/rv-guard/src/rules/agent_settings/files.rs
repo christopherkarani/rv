@@ -67,7 +67,7 @@ const HOOK_LINES: [&str; 18] = [
 const MORE_HOOK_LINES: [&str; 4] = [
     ".config/muse/settings.json",
     ".config/muse/rv-hooks.json",
-    ".config/muse/rv2-hooks.json",
+    ".config/muse/rv-hooks.json",
     ".gemini/config/plugins/rv",
 ];
 

@@ -20,7 +20,7 @@ fn around(home: &Path, project: &Path) -> Around {
     Around {
         config: Config::default(),
         home: home.to_owned(),
-        rv_root: home.join(".rv2"),
+        rv_root: home.join(".rv"),
         project: Some(project.to_owned()),
     }
 }
@@ -91,7 +91,7 @@ fn look_alikes_run() {
         count += 1;
         let judged = shell(&command);
         // For these no other rule may stand in the way either.
-        let whole = about == "the rv beside this one";
+        let whole = about == "the Swift rv";
         let rules = if whole { stopping(&judged) } else { ours(&judged) };
         if !rules.is_empty() {
             stopped.push(format!("{command}\n    {rules:?}"));
@@ -111,7 +111,7 @@ impl World {
         let folder = format!("rv-protect-{name}-{}", std::process::id());
         let home = std::env::temp_dir().join(folder).join("ann");
         std::fs::create_dir_all(home.join("work/app/.git")).unwrap();
-        std::fs::create_dir_all(home.join(".rv2/bin")).unwrap();
+        std::fs::create_dir_all(home.join(".rv/bin")).unwrap();
         Self { home: std::fs::canonicalize(home).unwrap() }
     }
 
@@ -153,10 +153,10 @@ impl Drop for World {
 #[test]
 fn a_link_is_the_file_it_leads_to() {
     let world = World::new("links");
-    world.file(".rv2/config.json", "{}");
+    world.file(".rv/config.json", "{}");
     world.file("work/app/.env", "A=1");
-    world.link(".rv2", "work/app/notes");
-    world.link(".rv2/config.json", "work/app/plain.json");
+    world.link(".rv", "work/app/notes");
+    world.link(".rv/config.json", "work/app/plain.json");
     world.link("work/app/.env", "work/app/readme.txt");
     for command in ["echo x > notes/config.json", "rm notes/bin/rv", "echo x > plain.json"] {
         assert_eq!(world.shell(command), ["rv/own-files"], "{command}");
@@ -225,9 +225,9 @@ fn the_agents_own_file_tools() {
     let world = World::new("tools");
     let none = [""; 0];
     for (path, reads, writes) in [
-        ("~/.rv2/config.json", None, Some("rv/own-files")),
-        ("~/.rv2/log/2026-12.jsonl", Some("rv/log"), Some("rv/own-files")),
-        ("~/.rv2/keys/index.json", Some("secrets/home-rv-config"), Some("rv/own-files")),
+        ("~/.rv/config.json", None, Some("rv/own-files")),
+        ("~/.rv/log/2026-12.jsonl", Some("rv/log"), Some("rv/own-files")),
+        ("~/.rv/keys/index.json", Some("secrets/home-rv-config"), Some("rv/own-files")),
         // The rv beside this one is open to agents, all but its keys.
         ("~/.config/rv/config.json", None, None),
         ("~/.config/rv/seats.json", Some("secrets/home-rv-config"), None),

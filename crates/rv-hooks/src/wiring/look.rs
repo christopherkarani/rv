@@ -405,7 +405,7 @@ mod tests {
 
         fn seen(&self, host: Host) -> Option<Value> {
             let home = self.outside.path();
-            let seen = look(host, &Paths::at(home.join(".rv2"), home))?;
+            let seen = look(host, &Paths::at(home.join(".rv"), home))?;
             Some(serde_json::from_slice(&seen).unwrap())
         }
 
@@ -417,7 +417,7 @@ mod tests {
         fn begin(&self, host: Host) -> InBox {
             let home = self.inside.path();
             let seen = self.seen(host).map(|seen| seen.to_string().into_bytes());
-            look_in_box(host, &Paths::at(home.join(".rv2"), home), seen.as_deref()).unwrap()
+            look_in_box(host, &Paths::at(home.join(".rv"), home), seen.as_deref()).unwrap()
         }
 
         fn boxed(&self, file: &str) -> PathBuf {

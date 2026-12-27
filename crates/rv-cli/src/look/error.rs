@@ -104,7 +104,7 @@ fn needs_you(command: &str) -> bool {
 
 /// What a command is good for, in the words of the screens.
 fn say(command: &str) -> &'static str {
-    let command = command.strip_prefix("rv2").or_else(|| command.strip_prefix("rv"));
+    let command = command.strip_prefix("rv");
     match command.unwrap_or_default().trim() {
         "protect" => "See what each one stops",
         "log" => "See what agents did",
@@ -171,7 +171,7 @@ mod tests {
                 "message": "rv has no rules for vercel. It knows docker and aws.",
                 "next": [{
                     "say": "See what each one stops",
-                    "command": "rv2 protect",
+                    "command": "rv protect",
                     "needs_you": false,
                 }],
             })
@@ -184,7 +184,7 @@ mod tests {
                 "✕ rv has no rules for vercel.",
                 "  It knows docker and aws.",
                 "",
-                "> See what each one stops: rv2 protect"
+                "> See what each one stops: rv protect"
             ]
         );
     }

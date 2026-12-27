@@ -371,7 +371,7 @@ fn what_is_written_while_one_reads_is_said_first_too() {
     let folder = tempfile::tempdir().unwrap();
     // A Mac's folder for temporary files is reached through a link.
     let home = folder.path().canonicalize().unwrap();
-    let paths = Paths::at(home.join(".rv2"), &home);
+    let paths = Paths::at(home.join(".rv"), &home);
     let file = home.join("plan.md");
     std::fs::write(&file, "old\n").unwrap();
     let gone = vec![Loss::Paths(vec![file.clone()])].into();

@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use rv_core::{Stop, ToolCall};
 use rv_shell::{RedirectKind, Run, Word};
 
-use super::rv_itself::beside;
 use super::stop;
 use crate::touches::{Act, Landing, Touch, landings, touches};
 use crate::{Around, places};
@@ -367,10 +366,6 @@ fn why(place: &Path, act: Act, sweeps: bool, call: &ToolCall, around: &Around) -
     if rest.as_os_str().is_empty() {
         return (act != Act::Write).then(|| Why::Home(act, place.display().to_string()));
     }
-    let own_home = is_in(place, &around.home);
-    if own_home && beside::is_there(&rest) {
-        return None;
-    }
     let hidden = rest.to_str().is_some_and(|rest| rest.starts_with('.'));
     let free = FREE.iter().any(|free| rest != Path::new(free) && is_in(&rest, Path::new(free)));
     let starts = STARTS_THINGS.iter().any(|folder| is_in(&rest, Path::new(folder)));
@@ -527,7 +522,7 @@ mod tests {
         let around = Around {
             config: Config::default(),
             home: "/Users/ann".into(),
-            rv_root: "/Users/ann/.rv2".into(),
+            rv_root: "/Users/ann/.rv".into(),
             project: Some("/Users/ann/work/app".into()),
         };
         let call = ToolCall {
@@ -643,7 +638,7 @@ mod tests {
         std::fs::create_dir(home.path().join(".cache")).unwrap();
         let (mut around, mut call) = around();
         around.home = home.path().to_owned();
-        around.rv_root = home.path().join(".rv2");
+        around.rv_root = home.path().join(".rv");
         let mut says = |command: &str| {
             call.kind = CallKind::Shell(command.to_owned());
             match crate::judge(&call, &around).verdict {

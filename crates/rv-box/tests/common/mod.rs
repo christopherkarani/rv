@@ -46,18 +46,18 @@ impl World {
     }
 
     pub fn try_copy_of(&self, project: &Path) -> rv_core::Result<(ProjectCopy, Vec<Loan>)> {
-        let copies = self.home.join(".rv2/box/copies");
+        let copies = self.home.join(".rv/box/copies");
         std::fs::create_dir_all(&copies).unwrap();
         let folder = tempfile::Builder::new().tempdir_in(copies).unwrap().keep();
         ProjectCopy::make(project, &folder)
     }
 
     pub fn keeper(&self) -> Keeper {
-        Keeper::at(self.home.join(".rv2/undo")).with_home(&self.home).started_in(&self.project)
+        Keeper::at(self.home.join(".rv/undo")).with_home(&self.home).started_in(&self.project)
     }
 
     pub fn held(&self) -> PathBuf {
-        self.home.join(".rv2/box/held")
+        self.home.join(".rv/box/held")
     }
 
     /// Brings everything home, and says yes to these.

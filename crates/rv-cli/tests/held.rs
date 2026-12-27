@@ -23,7 +23,7 @@ fn world() -> World {
          chmod +x .husky/pre-commit; printf 'export A=1\\nexport B=3\\n' > .envrc",
     );
     let (said, _) = world.run("claude");
-    assert!(said.contains("> Let it in after all: rv2 held"), "{said}");
+    assert!(said.contains("> Let it in after all: rv held"), "{said}");
     world
 }
 
@@ -53,7 +53,7 @@ fn a_program_gets_the_rows() {
     assert!(said.starts_with("rv held  2 files\n"), "{said}");
     assert!(said.contains("○ .envrc                  ~/shop · when you cd into the"), "{said}");
     assert!(said.contains("○ .husky/pre-commit       ~/shop · at every commit"), "{said}");
-    assert!(said.contains("Claude · just now\n    ~/.rv2/held/"), "{said}");
+    assert!(said.contains("Claude · just now\n    ~/.rv/held/"), "{said}");
     assert!(said.contains("Only a person can let one in"), "{said}");
     let rows = screen(&world, world.home.path(), "held --json");
     let rows: Vec<serde_json::Value> =

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Puts rv into ~/.rv2, then has it set itself up:
+# Puts rv into ~/.rv, then has it set itself up:
 #   curl -fsSL <address of a release>/install.sh | sh
 #   sh install.sh <folder with the files of a release>
 #
@@ -100,7 +100,12 @@ main() {
     fail Signature "checking it takes ssh-keygen; install openssh-client first"
 
   header "$version · $computer"
-  root=$HOME/.rv2
+  # rv was another program under the same name before, with a daemon. Both
+  # would guard, from the same places.
+  if [ -e "$HOME/.local/bin/rvd" ] || [ -e "$HOME/.local/bin/rv-cli" ]; then
+    fail Command "an older rv is on this computer; take it off first with  rv uninstall"
+  fi
+  root=$HOME/.rv
   umask 077
   mkdir -p "$root/bin" "$root/lib"
   # In the same folder, so that each file takes its place in one step.
@@ -127,7 +132,7 @@ main() {
   runs=$("$new/bin/rv" --version 2> /dev/null) || fail Download "this rv does not run on this computer"
   [ "${runs##* }" = "$version" ] || fail Download "$package holds another version"
 
-  # What is there already stays beside it, for `rv2 upgrade --undo`.
+  # What is there already stays beside it, for `rv upgrade --undo`.
   had=$([ -f "$root/lib/rv-linux" ] && "$root/bin/rv" --version 2> /dev/null) && had=${had##* } || had=
   case "$had" in
     "" | "$version" | *[!0-9A-Za-z.-]*) had= ;;
@@ -142,12 +147,12 @@ main() {
   still
   say ✓ rv "$version${had:+, in place of $had} · signed by rv's release key"
 
-  link=$HOME/.local/bin/rv2
+  link=$HOME/.local/bin/rv
   (umask 022 && mkdir -p "$HOME/.local/bin")
   if [ -L "$link" ] || [ ! -e "$link" ]; then
     ln -sf "$root/bin/rv" "$link"
   else
-    say ◐ Command "another program called rv2 is in ~/.local/bin · it stays; rv is ~/.rv2/bin/rv"
+    say ◐ Command "another program called rv is in ~/.local/bin · it stays; rv is ~/.rv/bin/rv"
   fi
   echo
   "$root/bin/rv" setup --installed

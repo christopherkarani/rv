@@ -714,12 +714,12 @@ fn a_copy_without_its_before_is_refused() {
 #[test]
 fn when_undo_cannot_keep_nothing_lands() {
     let (world, copy) = every_kind();
-    put(&world.home, ".rv2/undo", "a file where the folder should be");
+    put(&world.home, ".rv/undo", "a file where the folder should be");
     let before = files(&world.project);
     let why = world.try_land(&copy, &[]).unwrap_err().to_string();
     assert!(why.contains("undo"), "{why}");
     assert_eq!(files(&world.project), before);
-    std::fs::remove_file(world.home.join(".rv2/undo")).unwrap();
+    std::fs::remove_file(world.home.join(".rv/undo")).unwrap();
     assert_eq!(world.land(&copy, &[]).files, 4);
 }
 

@@ -76,14 +76,14 @@ here() {
     text="${text//\/etc\/rv\/trusted.pem/$trusted}"
     printf '%s' "$text"
 }
-if ! cmp -s "$guard" "$home/.rv2/bin/rv"; then
+if ! cmp -s "$guard" "$home/.rv/bin/rv"; then
     # Another box may be starting it right now.
-    cp "$guard" "$home/.rv2/bin/rv.$$"
-    mv "$home/.rv2/bin/rv.$$" "$home/.rv2/bin/rv"
+    cp "$guard" "$home/.rv/bin/rv.$$"
+    mv "$home/.rv/bin/rv.$$" "$home/.rv/bin/rv"
 fi
 words=()
 for word in "$@"; do words+=("$(here "$word")"); done
 set --
 for variable in "${variables[@]}"; do set -- "$@" "$(here "$variable")"; done
 cd "$work/${start#/work}" || exit 1
-env -i "$@" "$home/.rv2/bin/rv" "${words[@]}"
+env -i "$@" "$home/.rv/bin/rv" "${words[@]}"

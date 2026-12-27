@@ -13,7 +13,7 @@ import tempfile, termios, time, tty
 
 import look
 
-COMMAND = "rv2"
+COMMAND = "rv"
 SIZES = [(132, 34), (80, 24), (46, 34)]
 PROFILES = {"dark": "Pro", "light": "Basic"}
 # Keys, `=name` for a picture, `~2` to wait, and `+` when the agents go on.
@@ -29,8 +29,8 @@ class Day:
 
     def __init__(self, home, rv):
         self.home, self.env, self.number = home, look.around(home), 0
-        self.data, self.now = f"{home}/.rv2", datetime.datetime.now(datetime.timezone.utc)
-        for folder in [".rv2/bin", ".rv2/log", ".local/bin", ".claude"]:
+        self.data, self.now = f"{home}/.rv", datetime.datetime.now(datetime.timezone.utc)
+        for folder in [".rv/bin", ".rv/log", ".local/bin", ".claude"]:
             os.makedirs(f"{home}/{folder}")
         shutil.copy2(rv, f"{self.data}/bin/rv")
         os.symlink(f"{self.data}/bin/rv", f"{home}/.local/bin/{COMMAND}")
@@ -138,7 +138,7 @@ class Day:
                      in_box="boxold")
 
     def inside(self):
-        folder = f"{self.data}/box/home/claude/.rv2"
+        folder = f"{self.data}/box/home/claude/.rv"
         os.makedirs(f"{folder}/log", exist_ok=True)
         return folder
 
@@ -204,7 +204,7 @@ def play(home, columns, rows, picture, goes_on, out=1, given=0):
     if child == 0:
         os.chdir(home + "/shop")
         time.sleep(0.2)
-        os.execve(f"{home}/.rv2/bin/rv", ["rv", "term"], look.around(home))
+        os.execve(f"{home}/.rv/bin/rv", ["rv", "term"], look.around(home))
     fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
     ahead, rest = ["~4", *STORY], 0
     while True:

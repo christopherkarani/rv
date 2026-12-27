@@ -9,13 +9,11 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
 
-/// The folder's name inside the home folder while the Rust rv lives beside
-/// the Swift one. The Swift rv owns `~/.config/rv` and `~/.rv`; this rv never
-/// reads or writes either.
-pub const ROOT_NAME: &str = ".rv2";
+/// The folder's name inside the home folder.
+pub const ROOT_NAME: &str = ".rv";
 
-/// The command's name on `PATH` until the switch-over.
-pub const COMMAND_NAME: &str = "rv2";
+/// The command's name on `PATH`.
+pub const COMMAND_NAME: &str = "rv";
 
 /// Every path rv uses, derived from one root.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,24 +151,23 @@ mod tests {
 
     #[test]
     fn root_comes_from_the_binary() {
-        let paths = Paths::from_binary(Path::new("/Users/ann/.rv2/bin/rv")).unwrap();
+        let paths = Paths::from_binary(Path::new("/Users/ann/.rv/bin/rv")).unwrap();
         assert_eq!(paths.home(), Path::new("/Users/ann"));
-        assert_eq!(paths.config(), Path::new("/Users/ann/.rv2/config.json"));
-        assert_eq!(paths.binary(), Path::new("/Users/ann/.rv2/bin/rv"));
+        assert_eq!(paths.config(), Path::new("/Users/ann/.rv/config.json"));
+        assert_eq!(paths.binary(), Path::new("/Users/ann/.rv/bin/rv"));
     }
 
     #[test]
     fn a_stray_binary_has_no_folder() {
         assert_eq!(Paths::from_binary(Path::new("/tmp/target/release/rv")), None);
-        assert_eq!(Paths::from_binary(Path::new("/Users/ann/.rv2/rv")), None);
+        assert_eq!(Paths::from_binary(Path::new("/Users/ann/.rv/rv")), None);
     }
 
     #[test]
-    fn nothing_lives_in_the_swift_rv_folders() {
-        let paths = Paths::from_binary(Path::new("/Users/ann/.rv2/bin/rv")).unwrap();
+    fn everything_lives_in_the_one_folder() {
+        let paths = Paths::from_binary(Path::new("/Users/ann/.rv/bin/rv")).unwrap();
         for path in [paths.config(), paths.log(), paths.undo(), paths.keys(), paths.boxes()] {
-            assert!(!path.starts_with("/Users/ann/.config/rv"), "{}", path.display());
-            assert!(!path.starts_with("/Users/ann/.rv"), "{}", path.display());
+            assert!(path.starts_with("/Users/ann/.rv"), "{}", path.display());
         }
     }
 }

@@ -52,7 +52,7 @@ fn a_delete_that_matters_is_told() {
         assert!(answer.status.success(), "{answer:?}");
         String::from_utf8(answer.stdout).unwrap().trim().to_owned()
     };
-    let told = |files: &str| format!(r#"{{"systemMessage":"rv kept {files} · rv2 undo"}}"#);
+    let told = |files: &str| format!(r#"{{"systemMessage":"rv kept {files} · rv undo"}}"#);
     assert_eq!(says("rm -r src/old"), told("2 files"));
     assert_eq!(says("rm notes.txt"), told("1 file"));
     assert_eq!(says("rm -r node_modules src/old"), told("3 files"));
@@ -68,7 +68,7 @@ fn a_delete_that_matters_is_told() {
         assert_eq!(says(quiet), "", "{quiet}");
     }
     // What a box brings home comes back as a whole.
-    std::fs::write(rv.home.path().join(".rv2/in-a-box"), "").unwrap();
+    std::fs::write(rv.home.path().join(".rv/in-a-box"), "").unwrap();
     assert_eq!(says("rm notes.txt"), "");
 }
 
@@ -77,13 +77,13 @@ fn a_request_rv_cannot_read_is_stopped() {
     let rv = Installed::new();
     let output = rv.rv(&["hook", "claude"], "{not json");
     assert_eq!(output.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&output.stdout).contains("rv2 doctor"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("rv doctor"));
 }
 
 #[test]
 fn a_log_that_cannot_be_written_changes_nothing() {
     let rv = Installed::new();
-    std::fs::write(rv.home.path().join(".rv2/log"), "a file where the folder goes").unwrap();
+    std::fs::write(rv.home.path().join(".rv/log"), "a file where the folder goes").unwrap();
     let output = rv.ask_claude("git status");
     assert!(output.status.success() && output.stdout.is_empty(), "{output:?}");
     let output = rv.ask_claude("git reset --hard");
@@ -173,7 +173,7 @@ fn no_credential_reaches_the_log_or_a_copy() {
         rv.rv(&["hook", "claude"], &input.to_string());
         assert!(!rv.log().contains(secret), "{}", rv.log());
     }
-    let undo = rv.home.path().join(".rv2/undo");
+    let undo = rv.home.path().join(".rv/undo");
     for copy in std::fs::read_dir(undo).unwrap() {
         let text = std::fs::read_to_string(copy.unwrap().path().join("copy.json"));
         assert!(!text.unwrap_or_default().contains(secret));
@@ -196,7 +196,7 @@ fn a_very_long_command_costs_no_time_and_little_room() {
 #[test]
 fn old_copies_go_once_an_hour() {
     let rv = Installed::with_project();
-    let undo = rv.home.path().join(".rv2/undo");
+    let undo = rv.home.path().join(".rv/undo");
     let marker = undo.join(".swept");
     std::fs::create_dir(&undo).unwrap();
     std::fs::write(&marker, "").unwrap();
@@ -320,7 +320,7 @@ fn claude_takes_up_no_settings_that_leave_rv_out() {
 #[test]
 fn a_copy_that_cannot_be_kept_stops_nothing() {
     let rv = Installed::with_project();
-    std::fs::write(rv.home.path().join(".rv2/undo"), "a file where the folder goes").unwrap();
+    std::fs::write(rv.home.path().join(".rv/undo"), "a file where the folder goes").unwrap();
     assert!(rv.agent_runs("rm a.txt"));
     assert_eq!(rv.entries()[0]["kept"], serde_json::Value::Null);
 }
@@ -346,7 +346,7 @@ fn a_request_without_an_end_is_stopped() {
 fn a_log_that_hangs_changes_no_answer() {
     let rv = Installed::new();
     rv.ask_claude("ls");
-    let log = std::fs::read_dir(rv.home.path().join(".rv2/log")).unwrap().next().unwrap();
+    let log = std::fs::read_dir(rv.home.path().join(".rv/log")).unwrap().next().unwrap();
     let log = log.unwrap().path();
     std::fs::remove_file(&log).unwrap();
     // Who writes into a pipe that nobody reads waits.

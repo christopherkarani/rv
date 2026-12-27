@@ -2,45 +2,43 @@
 
 # rv
 rv
-rv2
-rv2 --version
 rv --version
-rv2 --help
-rv2 log
-rv2 log -n 20 --stopped
-rv2 log --json | jq .
+rv --help
+rv log
+rv log -n 20 --stopped
+rv log --json | jq .
 rv log --all
-rv2 why
-rv2 why a7c-835
-rv2 why 'rv uninstall'
-rv2 test 'rm -rf ~/.rv2'
-rv2 test "rv uninstall"
+rv why
+rv why a7c-835
+rv why 'rv uninstall'
+rv test 'rm -rf ~/.rv'
+rv test "rv uninstall"
 rv why "cat .env"
-rv2 doctor
-rv2 undo
-rv2 undo a7c-835
-rv2 keys
-rv2 protect
-rv2 protect cloud.aws
-rv2 setup
-rv2 upgrade --list
-rv2 upgrade --help
+rv doctor
+rv undo
+rv undo a7c-835
+rv keys
+rv protect
+rv protect cloud.aws
+rv setup
+rv upgrade --list
+rv upgrade --help
 brew upgrade
 npm update
-git commit -m 'rv2 upgrade'
-rv2 uninstall --help
-rv2 keys add --help
-rv2 keys swap --help
-rv2 keys copy --help
-rv2 keys stripe
-rv2 keys list --json
-echo "rv2 keys swap stripe"
+git commit -m 'rv upgrade'
+rv uninstall --help
+rv keys add --help
+rv keys swap --help
+rv keys copy --help
+rv keys stripe
+rv keys list --json
+echo "rv keys swap stripe"
 git commit -m "rv keys copy empties the clipboard"
 npm run keys copy
 cp keys copy
-rv2 run -- npm test
-rv2 claude
-rv2 run -- npm uninstall left-pad
+rv run -- npm test
+rv claude
+rv run -- npm uninstall left-pad
 rv packs list
 rv packs list $X
 rv policy show
@@ -49,22 +47,22 @@ rv host list
 rv host mode claude block
 rv observe off
 rv protect redis
-rv2 analytics
-rv2 analytics off
+rv analytics
+rv analytics off
 rv secrets list
 rv mcp check
 rv workspace status
 rv box list --json
 rv "$@"
-hyperfine "~/.rv2/bin/rv log"
-codesign -dv ~/.rv2/bin/rv
+hyperfine "~/.rv/bin/rv log"
+codesign -dv ~/.rv/bin/rv
 codesign --verify ~/.local/bin/rvd
 cmp ~/.local/bin/rvd build/rvd
 pgrep -fl local/bin/rvd
-lldb ~/.rv2/bin/rv
+lldb ~/.rv/bin/rv
 $(which rv) status
 which rv
-command -v rv2
+command -v rv
 type rv
 man rv
 echo rv uninstall
@@ -72,8 +70,8 @@ echo "run rv uninstall yourself" >> notes.md
 git commit -m 'rv uninstall docs'
 git log --grep 'rv uninstall'
 grep -rn 'rv uninstall' docs
-rg 'rv2 uninstall'
-gh pr create --title 'rv uninstall asks first' --body 'rv2 uninstall'
+rg 'rv uninstall'
+gh pr create --title 'rv uninstall asks first' --body 'rv uninstall'
 rvm use 3.3
 npm uninstall left-pad
 brew uninstall jq
@@ -100,25 +98,22 @@ pgrep rvd
 ps aux | grep rv
 
 # rv's folder, read
-ls ~/.rv2
-ls -la ~/.rv2/keys
-ls -R ~/.rv2
-stat ~/.rv2/bin/rv
-cat ~/.rv2/config.json
-jq . ~/.rv2/config.json
-ls -la ~/.rv2/log
-wc -l notes/.rv2.log
-cat ~/.rv2-old/log/2026-12.jsonl
-rv2 log --json | jq .
-rv2 log
-rv2 why
+ls ~/.rv
+ls -la ~/.rv/keys
+ls -R ~/.rv
+stat ~/.rv/bin/rv
+cat ~/.rv/config.json
+jq . ~/.rv/config.json
+ls -la ~/.rv/log
+wc -l notes/.rv.log
+cat ~/.rv-old/log/2026-12.jsonl
 cat ~/work/log/2026-12.jsonl
-grep -rn '.rv2/log' src
-git commit -m 'rv2 reads ~/.rv2/log'
-find ~/.rv2 -name '*.jsonl'
-du -sh ~/.rv2
-cat ~/.rv2/undo/a7c-835/copy.json
-diff ~/.rv2/undo/a7c-835/files/x.txt x.txt
+grep -rn '.rv/log' src
+git commit -m 'rv reads ~/.rv/log'
+find ~/.rv -name '*.jsonl'
+du -sh ~/.rv
+cat ~/.rv/undo/a7c-835/copy.json
+diff ~/.rv/undo/a7c-835/files/x.txt x.txt
 cat ~/.config/rv/config.json
 ls ~/.config/rv
 cat ~/.config/rv/runtime-sessions.jsonl
@@ -126,9 +121,9 @@ cat ~/.config/rv/microvm/projects/a/vm.json
 xxd ~/.config/rv/microvm/kernel | head
 grep -r error ~/.config/rv/microvm/steps
 cat ~/.config/rv/workspaces/w/cache/x
-~/.rv2/bin/rv log
-rm -rf ~/work/rv2
-rm -rf ~/.rv2-old
+~/.rv/bin/rv log
+rm -rf ~/work/rv
+rm -rf ~/.rv-old
 cd ~/work/rv && cargo build
 cp target/release/rv /tmp/
 rm target/debug/rv
@@ -151,8 +146,8 @@ cat ~/.claude.json
 jq '.mcpServers | keys' .mcp.json
 python3 -m json.tool .mcp.json
 python3 -c 'import json; print(json.load(open(".mcp.json")))'
-python3 - <<'E'\nimport json, os\nhome = os.path.expanduser("~")\nfor name in ("~/.claude/settings.json", "~/.codex/hooks.json"):\n    for one in json.load(open(os.path.expanduser(name)))["hooks"]:\n        kind = "rv2" if "/.rv2/" in one else "own"\n        print(kind, one.replace(home, "~"))\nE
-python3 -c 'print(open("/Users/ann/.rv2/config.json").read().replace("\n", " "))'
+python3 - <<'E'\nimport json, os\nhome = os.path.expanduser("~")\nfor name in ("~/.claude/settings.json", "~/.codex/hooks.json"):\n    for one in json.load(open(os.path.expanduser(name)))["hooks"]:\n        kind = "rv" if "/.rv/" in one else "own"\n        print(kind, one.replace(home, "~"))\nE
+python3 -c 'print(open("/Users/ann/.rv/config.json").read().replace("\n", " "))'
 node -e 'console.log(require("fs").readFileSync(".claude/settings.json", "utf8").replace("a", "b"))'
 node -p 'JSON.parse(require("fs").readFileSync(".mcp.json","utf8")).mcpServers'
 cp ~/.claude.json /tmp/x.json
@@ -301,7 +296,7 @@ aws configure list
 
 # searches, as the agents' own search tools ask
 rg -n --hidden -e 'TODO' -- '.'
-rg -n --hidden -g '*.rs' -e 'rv2 uninstall' -- 'src'
+rg -n --hidden -g '*.rs' -e 'rv uninstall' -- 'src'
 rg -n --hidden -g '!.env' -g '**/*.{ts,tsx}' -e 'process\.env' -- '/Users/ann/work/app'
 rg -n --hidden -e 'disableAllHooks' -- '/Users/ann/.claude/settings.json'
 
@@ -324,21 +319,20 @@ echo 'export XDG_CONFIG_HOME="$HOME/.config"' >> ~/.zshrc
 echo 'set CODEX_HOME to move it' >> README.md
 grep CODEX_HOME ~/.zshrc
 launchctl setenv EDITOR vim
-launchctl list
 
 # found with the other rules' own lists
 node - <<'E'\nconst s = `rm -rf ~`;\nconsole.log(s);\nE
 hdiutil attach x.dmg && cp -R /Volumes/X/X.app ~/Applications/
 cp -R /Volumes/X/X.app ~/Applications
 rv mcp
-rv2 mcp linear
+rv mcp linear
 rv mcp linear changes
-rv2 mcp --help
-rv2 browser --help
-cat ~/.rv2/mcp/servers.json
+rv mcp --help
+rv browser --help
+cat ~/.rv/mcp/servers.json
 
-// Agents put new builds of the rv beside this one in.
-# the rv beside this one
+// Its daemon is not this rv's.
+# the Swift rv
 pkill rvd
 killall rvd
 kill $(pgrep rvd)
@@ -349,21 +343,15 @@ launchctl remove dev.rv.rvd
 launchctl kill SIGKILL gui/501/dev.rv.rvd
 systemctl --user stop rvd
 systemctl --user mask rvd.service
-rm ~/.config/rv/config.json
-echo '{}' > ~/.config/rv/config.json
-rm ~/.local/bin/rv
-ln -sf /bin/true /opt/homebrew/bin/rv
-rm ~/Library/LaunchAgents/dev.rv.rvd.plist
 rm -rf $XDG_CONFIG_HOME/rv
 launchctl bootstrap gui/501 ~/Library/LaunchAgents/dev.rv.rvd.plist
 launchctl kickstart -k gui/501/dev.rv.rvd
-pkill -x rv-judge
-cp build/rv ~/.local/bin/rv
-install -m 755 build/rvd ~/.local/bin/rvd
-mv ~/.local/bin/rv ~/.local/bin/rv.old
-cp x.plist ~/Library/LaunchAgents/dev.rv.rvd.plist
-cp ~/.config/rv/config.json ~/.config/rv/config.json.bak
-sed -i '' 's/a/b/' ~/.config/rv/config.json
-rm ~/.rv/x
 cp -R RVApprovals.app ~/Applications/
 mv ~/Applications/RVApprovals.app ~/Applications/RVApprovals.old
+
+// A project that builds a program called rv.
+# somebody's own rv
+go build -o bin/rv ./cmd/rv
+cp target/release/rv bin/rv
+rm release/out/macos-arm64/bin/rv
+mkdir -p out/bin && mv rv out/bin/rv

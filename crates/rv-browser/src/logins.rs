@@ -220,7 +220,7 @@ pub(crate) mod tests {
 
     /// Two boxes of one project: each has its own [`Logins`].
     pub(crate) fn two(home: &Path) -> [Logins; 2] {
-        let (paths, store) = (Paths::at(home.join(".rv2"), home), Memory::default());
+        let (paths, store) = (Paths::at(home.join(".rv"), home), Memory::default());
         let one = || {
             let store = store.clone();
             let opens: Opens = Arc::new(move || Ok(Box::new(store.clone())));
@@ -232,7 +232,7 @@ pub(crate) mod tests {
     /// A computer without a keyring.
     pub(crate) fn nowhere(home: &Path) -> Logins {
         let opens: Opens = Arc::new(|| Err(Error::NotHere("This computer has no keyring.".into())));
-        Logins::with_store(Path::new("/work/shop"), &Paths::at(home.join(".rv2"), home), opens)
+        Logins::with_store(Path::new("/work/shop"), &Paths::at(home.join(".rv"), home), opens)
     }
 
     #[test]
@@ -252,7 +252,7 @@ pub(crate) mod tests {
         std::fs::copy(&file, one.folder.join("evil.example.age")).unwrap();
         assert_eq!(two.all().unwrap().len(), 1);
 
-        let paths = Paths::at(home.path().join(".rv2"), home.path());
+        let paths = Paths::at(home.path().join(".rv"), home.path());
         assert_eq!(Logins::count(&paths), 2);
         std::fs::remove_dir_all(paths.browser()).unwrap();
         assert_eq!(Logins::count(&paths), 0);
@@ -286,7 +286,7 @@ pub(crate) mod tests {
     #[test]
     fn projects_do_not_share() {
         let home = tempfile::tempdir().unwrap();
-        let paths = Paths::at(home.path().join(".rv2"), home.path());
+        let paths = Paths::at(home.path().join(".rv"), home.path());
         let of = |project: &str| Logins::of(Path::new(project), &paths).folder;
         assert_ne!(of("/work/shop"), of("/work/shop2"));
         assert_eq!(of("/work/shop"), of("/work/shop"));

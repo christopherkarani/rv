@@ -19,8 +19,8 @@ compiler and the tests cannot catch is here.
 - rv never calls the part of Kingfisher that asks a service whether a key works.
   That would send the key away.
 - rv never reads an agent's login.
-- This rv never reads or writes `~/.config/rv`, `~/.rv`, `~/.local/state/rv` or
-  `~/.local/bin/rv`. They are the Swift rv's.
+- rv lives in `~/.rv` and as `~/.local/bin/rv`. It never reads or writes
+  `~/.config/rv` or `~/.local/state/rv`: they were the Swift rv's.
 
 ## Code
 

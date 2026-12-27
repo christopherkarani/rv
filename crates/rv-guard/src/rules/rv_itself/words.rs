@@ -2,11 +2,11 @@
 
 use rv_shell::Word;
 
-/// The command names of this rv and of the Swift rv beside it. The last one is
-/// the build before this one, which `release/put-in.sh` keeps.
-const NAMES: [&str; 4] = ["rv", rv_core::paths::COMMAND_NAME, "rv-cli", "rv.before"];
+/// The command, what `cargo` calls it, and the build before this one, which
+/// `release/put-in.sh` keeps.
+const NAMES: [&str; 3] = [rv_core::paths::COMMAND_NAME, "rv-cli", "rv.before"];
 
-/// Whether a word in the program's place runs rv: `rv`, `~/.rv2/bin/rv`,
+/// Whether a word in the program's place runs rv: `rv`, `~/.rv/bin/rv`,
 /// `r[v]`, `$RV`, `$(which rv)`.
 pub(crate) fn is_rv(word: &Word) -> bool {
     if names_rv(&word.text) {
@@ -177,7 +177,7 @@ mod tests {
             exact: !text.contains('$'),
         };
         for (text, source) in
-            [("RV", "RV"), ("~/.rv2/bin/rv", ""), ("$RV", "${RV}"), ("$(…)", "$(which rv)")]
+            [("RV", "RV"), ("~/.rv/bin/rv", ""), ("$RV", "${RV}"), ("$(…)", "$(which rv)")]
         {
             assert!(is_rv(&word(text, source)), "{source}");
         }

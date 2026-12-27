@@ -478,15 +478,15 @@ mod tests {
     fn wired() -> (tempfile::TempDir, Paths) {
         let home = tempfile::tempdir().unwrap();
         let at = |file: &str| home.path().join(file);
-        fs::create_dir_all(at(".rv2/bin")).unwrap();
-        fs::write(at(".rv2/bin/rv"), "").unwrap();
+        fs::create_dir_all(at(".rv/bin")).unwrap();
+        fs::write(at(".rv/bin/rv"), "").unwrap();
         fs::create_dir_all(at(".local/bin")).unwrap();
-        std::os::unix::fs::symlink(at(".rv2/bin/rv"), at(".local/bin/rv2")).unwrap();
+        std::os::unix::fs::symlink(at(".rv/bin/rv"), at(".local/bin/rv")).unwrap();
         fs::create_dir_all(at(".claude")).unwrap();
         fs::write(at(".claude/settings.json"), "{\"model\": \"x\"}").unwrap();
         fs::create_dir_all(at(".pi")).unwrap();
-        fs::create_dir_all(at(".rv2/undo/one")).unwrap();
-        let paths = Paths::at(at(".rv2"), home.path());
+        fs::create_dir_all(at(".rv/undo/one")).unwrap();
+        let paths = Paths::at(at(".rv"), home.path());
         wiring::install(Host::Claude, &paths).unwrap();
         wiring::install(Host::Pi, &paths).unwrap();
         (home, paths)
@@ -497,7 +497,7 @@ mod tests {
         let (home, paths) = wired();
         take_off(&paths, &rv_mcp::Vault::quiet(&paths)).unwrap();
         assert!(!paths.root().exists());
-        assert!(!home.path().join(".local/bin/rv2").is_symlink());
+        assert!(!home.path().join(".local/bin/rv").is_symlink());
         assert!(!home.path().join(".pi/agent").exists());
         let settings = fs::read_to_string(home.path().join(".claude/settings.json")).unwrap();
         assert_eq!(settings, "{\"model\": \"x\"}");

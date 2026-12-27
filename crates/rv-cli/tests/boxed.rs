@@ -26,7 +26,7 @@ fn work_comes_home_and_undo_takes_it_back() {
     assert_eq!(world.read("words.txt"), "--continue");
     assert!(!world.shop("b.txt").exists());
     assert!(said.contains("Changed   4 files +3 −1  a.txt · b.txt · src/new.txt · …"), "{said}");
-    assert!(said.contains("> Take it all back: rv2 undo"), "{said}");
+    assert!(said.contains("> Take it all back: rv undo"), "{said}");
     assert!(world.runs().is_empty());
 
     let undone = world.rv(&world.shop(""), "undo").output().unwrap();
@@ -51,7 +51,7 @@ fn a_stop_in_the_box_is_told_outside() {
     let world = World::new();
     world.agent(
         r#"call='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push --force origin main"}}'
-        printf '%s' "$call" | "$HOME/.rv2/bin/rv" hook claude"#,
+        printf '%s' "$call" | "$HOME/.rv/bin/rv" hook claude"#,
     );
     let (said, output) = world.run("claude");
     assert!(String::from_utf8_lossy(&output.stdout).contains("deny"), "{output:?}");
@@ -62,7 +62,7 @@ fn a_stop_in_the_box_is_told_outside() {
     );
     assert!(
         said.contains(
-            "  Stopped   git push --force origin main\n\n> See why it was stopped: rv2 why"
+            "  Stopped   git push --force origin main\n\n> See why it was stopped: rv why"
         ),
         "{said}"
     );
@@ -85,7 +85,7 @@ fn rv_stands_above_a_project_in_a_box() {
     assert_eq!(at, "/etc/claude-code/managed-settings.json");
     let settings: serde_json::Value = serde_json::from_str(settings).unwrap();
     let asks = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap();
-    assert!(asks.contains("/home/rv/.rv2/bin/rv"), "{asks}");
+    assert!(asks.contains("/home/rv/.rv/bin/rv"), "{asks}");
 }
 
 /// A box can say that rv stopped any command in there, also ones whose reason
@@ -136,7 +136,7 @@ fn the_box_sees_stand_ins_only() {
 #[test]
 fn a_boxed_agent_has_the_servers_too() {
     let world = World::new();
-    let paths = rv_core::Paths::at(world.home.path().join(".rv2"), world.home.path());
+    let paths = rv_core::Paths::at(world.home.path().join(".rv"), world.home.path());
     let servers = rv_mcp::Servers::at(paths.servers());
     for (name, program) in [("memory", "acme"), ("screen", "open-computer-use")] {
         let how = rv_mcp::How::Program {
@@ -149,7 +149,7 @@ fn a_boxed_agent_has_the_servers_too() {
         let offers = rv_mcp::Catalog::new(rv_mcp::Offer::default());
         rv_mcp::offer::save(servers.folder(), name, &offers).unwrap();
     }
-    world.agent("cat ~/.claude.json; ~/.rv2/bin/rv mcp serve claude < /dev/null; echo \"[$?]\"");
+    world.agent("cat ~/.claude.json; ~/.rv/bin/rv mcp serve claude < /dev/null; echo \"[$?]\"");
     let (said, output) = world.run("claude");
     println!("{said}");
     let row = "✓ Servers   memory · screen stays out, to keep this computer out of reach";
@@ -157,7 +157,7 @@ fn a_boxed_agent_has_the_servers_too() {
     assert!(said.contains("1 MCP server"), "{said}");
     let shown = String::from_utf8_lossy(&output.stdout).into_owned();
     println!("{shown}");
-    assert!(shown.contains("\"rv2\"") && shown.contains("\"serve\""), "{shown}");
+    assert!(shown.contains("\"rv\"") && shown.contains("\"serve\""), "{shown}");
     // Here nobody answers at the name.
     assert!(shown.contains("[1]"), "{shown}");
 }
@@ -181,7 +181,7 @@ fn what_would_run_here_waits_and_both_versions_stay() {
         said.contains("◐ a.txt  you changed it too · yours stays, claude's is beside it"),
         "{said}"
     );
-    assert!(said.contains("  Held      .husky/pre-commit  in ~/.rv2/held/"), "{said}");
+    assert!(said.contains("  Held      .husky/pre-commit  in ~/.rv/held/"), "{said}");
     let held =
         said.split(".husky/pre-commit  in ~/").nth(1).unwrap().split_whitespace().next().unwrap();
     let held = world.home.path().join(held).join(".husky/pre-commit");
@@ -241,7 +241,7 @@ fn the_agent_is_installed_in_the_box() {
 #[test]
 fn opencode_gets_the_claude_that_a_model_needs() {
     let world = World::new();
-    let paths = rv_core::Paths::at(world.home.path().join(".rv2"), world.home.path());
+    let paths = rv_core::Paths::at(world.home.path().join(".rv"), world.home.path());
     let home = rv_box::run::home(&paths, rv_core::Host::Opencode).unwrap();
     let bin = home.join(".local/bin");
     program(
@@ -314,7 +314,7 @@ fn a_start_that_fails_leaves_nothing() {
     assert_eq!(output.status.code(), Some(1));
     assert!(said.contains("✕ Image     stopped at 3 of 1,214 MB · no connection"), "{said}");
     assert!(said.contains("What arrived is kept."), "{said}");
-    assert!(said.contains("> Back online? Pick it up: rv2 claude"), "{said}");
+    assert!(said.contains("> Back online? Pick it up: rv claude"), "{said}");
     std::fs::remove_file(world.boxes("no-connection")).unwrap();
     std::fs::write(world.boxes("does-not-boot"), "").unwrap();
     let (said, output) = world.run("claude");
@@ -370,7 +370,7 @@ fn ctrl_c_during_the_download_keeps_it() {
     let said = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(130), "{said}");
     assert!(said.contains("✕ Stopped   nothing started · 3 of 1,214 MB kept"), "{said}");
-    assert!(said.contains("> Pick it up: rv2 claude"), "{said}");
+    assert!(said.contains("> Pick it up: rv claude"), "{said}");
     assert!(world.runs().is_empty() && !world.shop("ran.txt").exists());
 }
 
@@ -410,8 +410,8 @@ fn work_comes_home_when_rv_is_killed() {
             continue;
         }
         assert!(said.contains("✓ Claude in ~/shop ended when its window closed"), "{said}");
-        assert!(said.contains("Brought home 1 file. rv2 undo there takes it back."), "{said}");
-        assert!(said.contains("Held .envrc in ~/.rv2/held/"), "{said}");
+        assert!(said.contains("Brought home 1 file. rv undo there takes it back."), "{said}");
+        assert!(said.contains("Held .envrc in ~/.rv/held/"), "{said}");
         assert!(!screen().contains("While you were away"));
     }
 }
@@ -423,7 +423,7 @@ fn the_next_start_brings_home_what_a_crash_left() {
     world.agent("echo half > done.txt; touch \"$HOME/works\"; exec sleep 61.73");
     let mut rv = world.start();
     wait_for("the agent", || world.boxes("home/claude/works").exists());
-    let bin = world.home.path().join(".rv2").display().to_string();
+    let bin = world.home.path().join(".rv").display().to_string();
     for all in [&*bin, "sleep 61.73"] {
         assert!(Command::new("pkill").args(["-KILL", "-f", all]).status().unwrap().success());
     }
@@ -523,7 +523,7 @@ fn a_repository_that_rv_cannot_read_is_named_to_its_end() {
     assert!(said.contains(&format!("~/shop/.git/refs/heads/{on}")), "{said}");
     assert!(said.contains("/the-end\n") && !said.contains('…'), "{said}");
     assert!(said.contains("Nothing in shop changed.\n") && !said.contains("doctor"), "{said}");
-    assert!(said.contains("Try again: rv2 claude"), "{said}");
+    assert!(said.contains("Try again: rv claude"), "{said}");
 }
 
 fn in_a_terminal(world: &World, columns: u16) -> (String, Option<i32>) {
@@ -587,7 +587,7 @@ fn the_terminal_is_as_it_was() {
 #[test]
 fn why_nothing_started_is_said_to_the_end() {
     let world = World::new();
-    std::fs::remove_file(world.home.path().join(".rv2/lib/rv-linux")).unwrap();
+    std::fs::remove_file(world.home.path().join(".rv/lib/rv-linux")).unwrap();
     let (said, status) = in_a_terminal(&world, 50);
     assert_eq!(status, Some(1));
     let said = console::strip_ansi_codes(&said).replace('\r', "");

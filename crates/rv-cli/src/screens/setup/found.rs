@@ -1,4 +1,4 @@
-//! Makes the shell find `rv2`: a line in its settings that names
+//! Makes the shell find `rv`: a line in its settings that names
 //! `~/.local/bin`, when nothing does yet. `rv uninstall` takes it out.
 
 use std::fs;
@@ -25,7 +25,7 @@ const FISH: Shell =
     Shell { file: ".config/fish/conf.d/rv.fish", line: "set -gx PATH $HOME/.local/bin $PATH" };
 const ALL: [Shell; 4] = [ZSH, BASH_ON_A_MAC, BASH, FISH];
 
-/// Whether the shell finds `rv2`.
+/// Whether the shell finds `rv`.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Found {
     Already,

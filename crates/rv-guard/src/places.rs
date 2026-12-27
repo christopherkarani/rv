@@ -160,10 +160,10 @@ mod tests {
 
     #[test]
     fn case_does_not_matter_and_names_must_match_whole() {
-        let folder = Path::new("/Users/ann/.rv2");
-        assert!(is_in(Path::new("/Users/ann/.RV2/config.json"), folder));
+        let folder = Path::new("/Users/ann/.rv");
+        assert!(is_in(Path::new("/Users/ann/.RV/config.json"), folder));
         assert!(is_in(folder, folder));
-        assert!(!is_in(Path::new("/Users/ann/.rv2-old/config.json"), folder));
+        assert!(!is_in(Path::new("/Users/ann/.rv-old/config.json"), folder));
         assert!(!is_in(Path::new("/Users/ann"), folder));
     }
 

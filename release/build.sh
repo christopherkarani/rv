@@ -6,7 +6,7 @@
 #
 # Without a name, all that this computer can build. The Linux builds are
 # static and come from anywhere, the Mac's only from a Mac. Each lands in
-# release/out/<name> the way ~/.rv2 holds it: bin/rv, and lib/rv-linux,
+# release/out/<name> the way ~/.rv holds it: bin/rv, and lib/rv-linux,
 # the rv that guards the inside of a box.
 set -euo pipefail
 cd "$(dirname "$0")/.."

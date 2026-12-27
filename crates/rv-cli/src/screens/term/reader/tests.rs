@@ -13,8 +13,8 @@ const BOX: &str = "box111";
 
 fn made() -> Made {
     let home = tempfile::tempdir().unwrap();
-    let paths = Paths::at(home.path().join(".rv2"), home.path());
-    let log = run::home_of(&paths, Host::Claude).join(".rv2/log");
+    let paths = Paths::at(home.path().join(".rv"), home.path());
+    let log = run::home_of(&paths, Host::Claude).join(".rv/log");
     std::fs::create_dir_all(&log).unwrap();
     let mut state = State::new(paths, None);
     state.facts.boxes.insert(BOX.to_owned(), facts_of(Host::Claude));
@@ -168,7 +168,7 @@ fn a_flood_is_cut() {
 
 #[test]
 fn a_repair_is_named_with_what_to_type() {
-    let mut guard = Guard::read(&Paths::at("/nonexistent/.rv2", "/nonexistent"), None);
+    let mut guard = Guard::read(&Paths::at("/nonexistent/.rv", "/nonexistent"), None);
     guard.broken.clear();
     guard.waiting = vec![("Codex".to_owned(), "Open Codex, type /hooks and say yes to rv".into())];
     let needs = needs(&guard).unwrap();

@@ -58,7 +58,7 @@ impl World {
     }
 
     pub fn paths(&self) -> Paths {
-        Paths::at(self.home.path().join(".rv2"), self.home.path())
+        Paths::at(self.home.path().join(".rv"), self.home.path())
     }
 
     pub fn folder(&self) -> PathBuf {

@@ -78,7 +78,7 @@ impl Computer {
     }
 
     fn at(&self, file: &str) -> PathBuf {
-        self.rv.home.path().join(".rv2").join(file)
+        self.rv.home.path().join(".rv").join(file)
     }
 
     fn rv(&self, args: &[&str], input: &str) -> String {
@@ -125,7 +125,7 @@ impl Computer {
     }
 }
 
-const NOTICE: &str = "Anonymized analytics on · opt out: rv2 analytics off";
+const NOTICE: &str = "Anonymized analytics on · opt out: rv analytics off";
 
 #[test]
 fn what_is_sent_is_counts() {
@@ -150,7 +150,7 @@ fn what_is_sent_is_counts() {
     assert_eq!(all, known.split_whitespace().collect::<Vec<_>>());
     assert_eq!(
         (&about["product"], &about["$process_person_profile"]),
-        (&"rv2".into(), &false.into())
+        (&"rv".into(), &false.into())
     );
     assert!(!computer.rv(&["setup"], "").contains(NOTICE));
 
@@ -246,7 +246,7 @@ fn a_no_is_a_no() {
     posthog.hears();
     let page = computer.rv(&["analytics"], "");
     assert!(
-        page.contains("never commands, paths or keys") && page.contains("rv2 analytics off"),
+        page.contains("never commands, paths or keys") && page.contains("rv analytics off"),
         "{page}"
     );
     let off = computer.rv(&["analytics", "off"], "");
@@ -281,7 +281,7 @@ fn a_build_without_a_key_does_nothing() {
     let (setup, _) = rv.screen(&rv.project(), "setup");
     assert!(setup.contains("rv guards 1 agent") && !setup.contains("nalytics"), "{setup}");
     rv.agent_runs("ls");
-    assert!(!rv.home.path().join(".rv2/analytics").exists());
+    assert!(!rv.home.path().join(".rv/analytics").exists());
     let (page, _) = rv.screen(&rv.project(), "analytics");
     assert!(page.contains("this build sends nothing"), "{page}");
 }

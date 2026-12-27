@@ -174,11 +174,11 @@ mod tests {
 
     #[test]
     fn the_longest_home_folder_that_fits() {
-        let boxes = |home: &str| Paths::at(Path::new(home).join(".rv2"), home).boxes();
+        let boxes = |home: &str| Paths::at(Path::new(home).join(".rv"), home).boxes();
         let user = |letters: usize| boxes(&format!("/Users/{}", "n".repeat(letters)));
         // A Mac's limit, wherever this test runs.
         let fits = |letters| user(letters).as_os_str().len() + SOCKET <= 103;
-        assert!(fits(35) && !fits(36));
+        assert!(fits(36) && !fits(37));
         let longest = LONGEST_SOCKET - SOCKET;
         assert_eq!(too_long(Path::new(&"/".repeat(longest))), None);
         assert_eq!(too_long(Path::new(&"/".repeat(longest + 2))), Some(2));
@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn a_missing_file_is_said() {
         let home = tempfile::tempdir().unwrap();
-        let paths = Paths::at(home.path().join(".rv2"), home.path());
+        let paths = Paths::at(home.path().join(".rv"), home.path());
         std::fs::create_dir_all(paths.helpers()).unwrap();
         let Readiness::No(why) = readiness(&paths) else { panic!("ready without its files") };
         assert!(why.ends_with('.') || why.ends_with("$USER"), "{why}");

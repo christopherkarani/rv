@@ -6,7 +6,7 @@
 //!
 //! 1. The first line says where you are: `◆ rv why`, in the state's colour.
 //! 2. The answer comes before the details.
-//! 3. One next step, last, ready to copy: `> See why: rv2 why`.
+//! 3. One next step, last, ready to copy: `> See why: rv why`.
 //! 4. Each colour has one meaning, and a mark or a word beside it.
 //! 5. A bar marks the one thing that matters.
 //! 6. Work shows itself, then folds into one line.
@@ -381,8 +381,8 @@ fn fold(text: &str, room: usize) -> Vec<String> {
     lines
 }
 
-/// A command as it can be typed. The screens say `rv undo`; until the switch
-/// that is another program, and this one's name is [`COMMAND_NAME`].
+/// A command as it can be typed. The screens say `rv undo`, and a build under
+/// another name says that one: [`COMMAND_NAME`].
 pub(crate) fn typed(command: &str) -> String {
     match command.strip_prefix("rv") {
         Some(rest) if rest.is_empty() || rest.starts_with(' ') => format!("{COMMAND_NAME}{rest}"),
@@ -390,7 +390,7 @@ pub(crate) fn typed(command: &str) -> String {
     }
 }
 
-/// `> See why: rv2 why`, the last line of a screen.
+/// `> See why: rv why`, the last line of a screen.
 pub(crate) fn next(say: &str, command: &str) {
     blank();
     self::say(&way(say, command));

@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn calls_are_counted_and_a_change_of_mind_is_written_at_once() {
         let home = tempfile::tempdir().unwrap();
-        let paths = Paths::at(home.path().join(".rv2"), home.path());
+        let paths = Paths::at(home.path().join(".rv"), home.path());
         let recorder =
             Recorder::new(&paths, Some(Host::Claude), Some("/shop".into())).in_box("box111");
         for _ in 0..5 {
@@ -269,7 +269,7 @@ mod tests {
     #[test]
     fn an_answer_about_the_key_before_says_nothing_about_this_one() {
         let home = tempfile::tempdir().unwrap();
-        let paths = Paths::at(home.path().join(".rv2"), home.path());
+        let paths = Paths::at(home.path().join(".rv"), home.path());
         Recorder::new(&paths, None, None).saw(&call(401, "/a"));
         let old = kept(None, "/shop");
         let later = Timestamp::now() + jiff::Span::new().seconds(1);
@@ -282,7 +282,7 @@ mod tests {
     #[test]
     fn each_project_has_its_own_record_of_a_name() {
         let home = tempfile::tempdir().unwrap();
-        let paths = Paths::at(home.path().join(".rv2"), home.path());
+        let paths = Paths::at(home.path().join(".rv"), home.path());
         Recorder::new(&paths, None, Some("/blog".into())).saw(&call(401, "/a"));
         let all = [kept(None, "/shop"), kept(Some("blog"), "/blog")];
         let turned: Vec<bool> = of(&all, &paths).iter().map(Used::is_turned_away).collect();

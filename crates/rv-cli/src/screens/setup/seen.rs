@@ -72,7 +72,7 @@ mod tests {
     #[test]
     fn what_was_offered_is_not_new_again() {
         let home = tempfile::tempdir().unwrap();
-        let paths = Paths::at(home.path().join(".rv2"), home.path());
+        let paths = Paths::at(home.path().join(".rv"), home.path());
         std::fs::create_dir_all(paths.root()).unwrap();
         let mut seen = Seen::read(&paths);
         assert!(!seen.has(Of::Servers, "linear"));

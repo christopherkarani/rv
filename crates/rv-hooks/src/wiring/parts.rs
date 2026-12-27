@@ -16,8 +16,8 @@ const WAIT: u32 = 30;
 /// to be judged.
 const SHORT_WAIT: u32 = 5;
 
-/// The name of rv's plugin in Hermes, OpenClaw and Antigravity. The Swift
-/// rv's is `rv-guard`, so the two do not meet.
+/// The name of rv's plugin in Hermes, OpenClaw and Antigravity. The one
+/// that rv had as a Swift program was `rv-guard`, so the two do not meet.
 const PLUGIN: &str = "rv";
 
 /// Claude's list of hooks for the commands inside skills.
@@ -277,7 +277,7 @@ fn guard(host: Host, paths: &Paths) -> Result<Vec<Part>> {
         Host::Grok => {
             let hook = and(hook(), "failClosed", json!(true));
             let all = json!({"hooks": {"PreToolUse": [{"hooks": [hook]}]}});
-            vec![part(".grok/hooks/rv2.json", json_file(all))]
+            vec![part(".grok/hooks/rv-hook.json", json_file(all))]
         }
         Host::Antigravity => {
             let entry = json!({"PreToolUse": [{"matcher": "*", "hooks": [hook()]}]});
@@ -323,12 +323,12 @@ fn guard(host: Host, paths: &Paths) -> Result<Vec<Part>> {
             let group = json!({"hooks": [hook()]});
             match muse_file(paths)? {
                 // Muse has one place for a hooks file, and somebody has it
-                // already. The Swift rv, most likely. rv goes in beside it.
+                // already. rv goes in beside them.
                 Some(taken) => {
                     vec![Part { file: taken, kind: Kind::Hook(list, group), is_ear: false }]
                 }
                 None => {
-                    let file = ".config/muse/rv2-hooks.json";
+                    let file = ".config/muse/rv-hook.json";
                     let all = json!({"schema_version": 1, "hooks": {"PreToolUse": [group]}});
                     let at = json!(paths.home().join(file).display().to_string());
                     vec![
@@ -360,7 +360,7 @@ fn muse_file(paths: &Paths) -> Result<Option<PathBuf>> {
     let named = root.get(MUSE_KEY).map(json::Node::value);
     let named = named.as_ref().and_then(Value::as_str).map(PathBuf::from);
     Ok(named.filter(|file| {
-        *file != paths.home().join(".config/muse/rv2-hooks.json")
+        *file != paths.home().join(".config/muse/rv-hook.json")
             && file.starts_with(paths.home())
             && file.is_file()
     }))
@@ -567,7 +567,7 @@ mod tests {
 
     #[test]
     fn a_name_that_an_older_claude_does_not_know_goes_in_and_out() {
-        let line = shell_line(Host::Claude, &Paths::at("/home/ann/.rv2", "/home/ann"));
+        let line = shell_line(Host::Claude, &Paths::at("/home/ann/.rv", "/home/ann"));
         let hook = json!({"hooks": [{"type": "command", "command": line}]});
         let names = &["hooks", "PreSkillShellCommand"];
         let part = |knows| Part {

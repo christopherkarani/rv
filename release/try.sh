@@ -23,18 +23,18 @@ esac || { echo "$said"; exit 1; }
 echo "$said"
 is "$version · signed by rv's release key" "$said"
 is "rv guards 1 agent" "$said"
-is "rv2 $version" "$(clean "$home/.local/bin/rv2" --version)"
+is "rv $version" "$(clean "$home/.local/bin/rv" --version)"
 is "added by rv" "$(cat "$home/.zshrc")"
-clean "$home/.local/bin/rv2" doctor > /dev/null || { echo "try: rv2 doctor finds a fault" >&2; exit 1; }
+clean "$home/.local/bin/rv" doctor > /dev/null || { echo "try: rv doctor finds a fault" >&2; exit 1; }
 ask() {
   printf '{"hook_event_name":"PreToolUse","session_id":"try","cwd":"%s","tool_name":"Bash","tool_input":{"command":"%s"}}' "$home" "$1" |
-    clean "$home/.rv2/bin/rv" hook claude
+    clean "$home/.rv/bin/rv" hook claude
 }
 is '"deny"' "$(ask 'git reset --hard')"
 [ -z "$(ask 'git status')" ] || { echo "try: rv stops git status" >&2; exit 1; }
 if [ "$(uname -s)" = Darwin ] && [ "${SIGNED:-}" = 1 ]; then
-  codesign --verify --strict "$home/.rv2/bin/rv"
+  codesign --verify --strict "$home/.rv/bin/rv"
   is "source=Notarized Developer ID" \
-    "$(spctl --assess --type open --context context:primary-signature -vv "$home/.rv2/bin/rv" 2>&1)"
+    "$(spctl --assess --type open --context context:primary-signature -vv "$home/.rv/bin/rv" 2>&1)"
 fi
 echo "try: rv $version installs, answers and stops"

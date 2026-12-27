@@ -21,7 +21,7 @@ const TRUSTED_INSIDE: &str = "/etc/rv/trusted.pem";
 
 /// Where the guard is inside the box: the installed place, so that it finds
 /// its folder the way it does on the outside.
-pub const GUARD_INSIDE: &str = "/home/rv/.rv2/bin/rv";
+pub const GUARD_INSIDE: &str = "/home/rv/.rv/bin/rv";
 
 /// The folder in which the box and rv leave each other notes.
 pub const TALK_INSIDE: &str = "/rv/talk";

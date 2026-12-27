@@ -287,7 +287,7 @@ mod tests {
     impl World {
         fn new() -> Self {
             let home = tempfile::tempdir().unwrap();
-            let paths = Paths::at(home.path().join(".rv2"), home.path());
+            let paths = Paths::at(home.path().join(".rv"), home.path());
             Self { _home: home, paths, asked: Arc::default() }
         }
 

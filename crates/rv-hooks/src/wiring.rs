@@ -254,8 +254,8 @@ fn switched_off(host: Host, paths: &Paths) -> Result<Wired> {
 }
 
 /// Adds rv's hook, by its full path, and leaves every other setting and its
-/// order alone. The Swift rv's hook, when there is one, stays: during the
-/// side-by-side time both may be asked, and either may stop a command.
+/// order alone. Another guard's hook, when there is one, stays: both are
+/// asked, and either may stop a command.
 ///
 /// Shell hooks go into the agent's settings file. OpenCode, Pi, Hermes and
 /// OpenClaw load a small script.
@@ -371,8 +371,8 @@ mod tests {
     /// A folder with a quote in its name, which someone will have.
     fn paths() -> (std::path::PathBuf, Paths) {
         let home = std::env::temp_dir().join(format!("rv ann's {}", std::process::id()));
-        std::fs::create_dir_all(home.join(".rv2/bin")).unwrap();
-        (home.clone(), Paths::at(home.join(".rv2"), home))
+        std::fs::create_dir_all(home.join(".rv/bin")).unwrap();
+        (home.clone(), Paths::at(home.join(".rv"), home))
     }
 
     #[test]

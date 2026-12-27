@@ -32,7 +32,7 @@ const BELOW_HOME: [&[&str]; 13] = [
     &[".local", "share", "keyrings"],
     &[".password-store"],
     &[".config", "gh"],
-    &[".rv2", "keys"],
+    &[".rv", "keys"],
 ];
 
 /// Whether a file is one that holds keys. The names are those of the Swift

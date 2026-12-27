@@ -155,7 +155,7 @@ fn a_command_rv_cannot_finish() {
         rv_hooks::card::for_agent(&stop, None),
         "✕ rv stopped this · is too tangled for rv to read\n  Safer  split it into smaller commands\n\
          Don't retry it as it is. Do that instead, or ask your user to run it, in their own \
-         terminal.\nrv2 why explains it."
+         terminal.\nrv why explains it."
     );
 }
 
@@ -171,7 +171,7 @@ fn a_command_for_nobody_with_a_way_out() {
         rv_hooks::card::for_agent(&stop, None),
         "✕ rv stopped this · deletes .git\n  rm -rf .git\n  nothing brings it back\n  \
          Safer  use a git command\nDon't retry it or reword it. Do the safer thing, or tell your \
-         user what you needed. Don't ask your user to run this.\nrv2 why explains it."
+         user what you needed. Don't ask your user to run this.\nrv why explains it."
     );
 }
 
@@ -184,13 +184,13 @@ fn a_file_is_opened_or_changed_and_not_run() {
     assert_eq!(
         rv_hooks::card::for_person(&open),
         "✕ rv stopped this · opens id_rsa, which holds keys\n  ~/.ssh/id_rsa\n\n  \
-         You    meant it? open it yourself\n  Why    rv2 why"
+         You    meant it? open it yourself\n  Why    rv why"
     );
     assert_eq!(
         rv_hooks::card::for_agent(&open, None),
         "✕ rv stopped this · opens id_rsa, which holds keys\n  ~/.ssh/id_rsa\n\
          Don't retry it or reword it. Tell your user what you needed. Only your user can open \
-         it.\nrv2 why explains it."
+         it.\nrv why explains it."
     );
     let change = file(Deed::Change, "changes id_rsa, which holds keys");
     assert_eq!(rv_hooks::card::next(&change), "meant it? change it yourself");
@@ -205,14 +205,14 @@ fn a_file_with_keys_gives_their_names() {
         rv_hooks::card::for_person(&stop),
         "✕ rv stopped this · .env holds keys\n  \
          It sets STRIPE_SECRET_KEY and PORT. rv doesn't show their values.\n\n  \
-         You    meant it? run it yourself, in your terminal\n  Why    rv2 why"
+         You    meant it? run it yourself, in your terminal\n  Why    rv why"
     );
     assert_eq!(
         rv_hooks::card::for_agent(&stop, None),
         "✕ rv stopped this · .env holds keys\n  \
          It sets STRIPE_SECRET_KEY and PORT. rv doesn't show their values.\n\
          Don't retry it or reword it. Go on with the names. If something needs the values, ask \
-         your user. Only your user can run it, in their own terminal.\nrv2 why explains it."
+         your user. Only your user can run it, in their own terminal.\nrv why explains it."
     );
     stop.names = (0..9).map(|nth| format!("KEY_{nth}")).collect();
     let card = rv_hooks::card::for_person(&stop);
@@ -224,14 +224,14 @@ fn a_file_with_keys_gives_their_names() {
 #[test]
 fn what_rv_kept_is_told_quietly() {
     let line = rv_hooks::card::kept(12);
-    assert_eq!(line, "rv kept 12 files · rv2 undo");
-    assert_eq!(rv_hooks::card::kept(1), "rv kept 1 file · rv2 undo");
+    assert_eq!(line, "rv kept 12 files · rv undo");
+    assert_eq!(rv_hooks::card::kept(1), "rv kept 1 file · rv undo");
     for host in Host::ALL {
         let (told, run) = (codec(host).run_and_tell(&line), codec(host).run());
         assert_eq!(told.exit, 0, "{host}");
         match host {
             Host::Claude | Host::Codex => {
-                assert_eq!(told.stdout, r#"{"systemMessage":"rv kept 12 files · rv2 undo"}"#);
+                assert_eq!(told.stdout, r#"{"systemMessage":"rv kept 12 files · rv undo"}"#);
             }
             Host::Opencode | Host::Pi => {
                 assert_eq!((&told.stdout, &told.stderr), (&run.stdout, &line), "{host}");

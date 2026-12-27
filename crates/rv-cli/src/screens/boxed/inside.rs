@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn only_a_box_makes_it() {
         let home = tempfile::tempdir().unwrap();
-        let paths = Paths::at(home.path().join(".rv2"), home.path());
+        let paths = Paths::at(home.path().join(".rv"), home.path());
         std::fs::create_dir_all(paths.root()).unwrap();
         // A name of its own, because this is the real `/tmp`.
         let folder = tempfile::Builder::new().prefix("claude-").tempdir_in("/tmp").unwrap();
