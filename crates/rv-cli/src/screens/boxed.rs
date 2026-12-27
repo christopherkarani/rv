@@ -66,7 +66,7 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
     if let Some(terminal) = &terminal {
         terminal.hide_typing();
     }
-    stage.tips(tips(host, has_image));
+    stage.in_one_line();
     if !others.left.is_empty() {
         let step = stage.act("Tidied", "Tidying");
         let away = watch::tidy(paths, others.left);
@@ -115,6 +115,7 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
     }
     let _quiet = Quiet::begin();
     let stage = Stage::beside();
+    stage.in_one_line();
     stage.title(&place);
     end::end(started, &stage, paths);
     Ok(ExitCode::from(status.map_or(1, super::run::code)))
@@ -157,19 +158,6 @@ pub(super) const fn host_command(host: Host) -> &'static str {
 /// `rv claude`
 pub(super) fn command(host: Host) -> String {
     format!("rv {}", host_command(host))
-}
-
-/// Facts for a long wait. Each is true at that moment.
-fn tips(host: Host, has_image: bool) -> Vec<String> {
-    let mut tips = vec![
-        format!("The keys rv finds stay on {THIS_COMPUTER}; {} gets stand-ins.", look::agent(host)),
-        format!("{} takes back everything a box brought home.", typed("rv undo")),
-    ];
-    if !has_image {
-        tips.push("Ctrl-C keeps what arrived; the next start picks it up.".to_owned());
-        tips.push("This happens once. Later starts take a few seconds.".to_owned());
-    }
-    tips
 }
 
 /// `✓ Tidied    7 files of Claude's came home to ~/api · rv undo there takes them back`

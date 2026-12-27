@@ -228,7 +228,7 @@ impl Start<'_> {
         let _turn = if let Some(turn) = turn {
             turn
         } else {
-            let step = self.stage.step("Image", "One download for both");
+            let step = self.stage.step("Image", "Another start gets the box, once for both");
             loop {
                 arrived.now(engine.arrived(), IMAGE_SIZE);
                 step.bar(&arrived);
@@ -242,7 +242,7 @@ impl Start<'_> {
             }
         };
         if !matches!(readiness(self.paths), Readiness::Ready { has_engine: true, .. }) {
-            let step = self.stage.step("Engine", "Getting microsandbox");
+            let step = self.stage.step("Engine", "Getting what boxes run on, only this once");
             let mut arrived = Arrived::new();
             let got = fetch::fetch(self.paths, &mut |now, all| {
                 arrived.now(now, all);
@@ -256,7 +256,7 @@ impl Start<'_> {
             ));
         }
         if !engine.has_image() {
-            let step = self.stage.step("Image", "Getting the agent image");
+            let step = self.stage.step("Image", "Getting the box, only this once");
             let got = engine.pull(&mut |now, all| {
                 arrived.now(now, all);
                 step.bar(&arrived);

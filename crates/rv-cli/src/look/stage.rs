@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use console::{Term, truncate_str};
 
 use super::paint::{Surface, TEXT, beside, columns, finish_within, margin, surface};
-use super::{LABEL, Mark, blue, bold, grey, pad};
+use super::{LABEL, Mark, blue, bold, grey, pad, paint::shine};
 
 const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 pub(super) const BETWEEN_FRAMES: Duration = Duration::from_millis(80);
@@ -31,9 +31,6 @@ const WAITS: Duration = Duration::from_secs(2);
 /// In a narrower window a download's bar is short.
 const WIDE: usize = 70;
 const SLOW: Duration = Duration::from_secs(8);
-const BETWEEN_TIPS: Duration = Duration::from_millis(2200);
-/// No tips for a wait that is over at once.
-const BEFORE_TIPS: Duration = Duration::from_millis(1500);
 
 pub(crate) struct Stage {
     state: Arc<Mutex<State>>,
@@ -52,7 +49,12 @@ struct State {
     painted: usize,
     /// Lines above them that [`Stage::fold`] takes away.
     foldable: usize,
-    tips: Vec<String>,
+    /// All steps share one line: what happens now. It becomes the last one.
+    is_one: bool,
+    /// The step that just ended, until another one takes the line.
+    lingers: Option<Row>,
+    /// When the first step began.
+    began: Option<Instant>,
     /// Steps do not show themselves: one row stands for all.
     is_brief: bool,
     /// How long the longest label is, when one is longer than usual.
@@ -67,14 +69,14 @@ struct Row {
     id: usize,
     label: &'static str,
     doing: String,
-    /// A download shows its label and how far it is.
-    bar: String,
-    beside: String,
-    under: String,
+    /// A download shows how far it is.
+    arrived: Option<Arrived>,
+    /// How far it is otherwise, asked for each time the row is drawn.
+    count: Option<Box<dyn Fn() -> String + Send>>,
     /// Lines below it, for as long as it runs.
     more: Vec<String>,
     /// What to say when it takes long.
-    slow: &'static str,
+    slow: String,
     since: Instant,
 }
 
@@ -161,6 +163,13 @@ impl Stage {
         lock(&self.state).is_brief = true;
     }
 
+    /// The steps take turns in one line, which [`Self::fold`] turns into what
+    /// came of them all. A pipe gets each one, as ever.
+    pub(crate) fn in_one_line(&self) {
+        let mut state = lock(&self.state);
+        state.is_one = state.is_live;
+    }
+
     /// Starts a step: `⠋ Copying shop`, and then `✓ Folder    shop · 9 files`.
     pub(crate) fn step(&self, label: &'static str, doing: &str) -> Step {
         let is_shown = !lock(&self.state).is_brief;
@@ -181,6 +190,7 @@ impl Stage {
     fn start(&self, label: &'static str, doing: &str, is_shown: bool) -> Step {
         let mut state = lock(&self.state);
         let since = Instant::now();
+        state.began.get_or_insert(since);
         state.made += 1;
         let id = is_shown.then_some(state.made);
         if let Some(id) = id {
@@ -188,27 +198,24 @@ impl Stage {
                 id,
                 label,
                 doing: doing.to_owned(),
-                bar: String::new(),
-                beside: String::new(),
-                under: String::new(),
+                arrived: None,
+                count: None,
                 more: Vec::new(),
-                slow: "",
+                slow: String::new(),
                 since,
             };
             state.rows.push(row);
+            state.lingers = None;
             state.paint(&[]);
         }
         Step { state: Arc::clone(&self.state), id, label, since }
     }
 
-    /// True things to read during a long wait.
-    pub(crate) fn tips(&self, tips: Vec<String>) {
-        lock(&self.state).tips = tips;
-    }
-
     /// Lines that stay.
     pub(crate) fn print(&self, lines: &[String]) {
-        lock(&self.state).print(lines);
+        let mut state = lock(&self.state);
+        state.lingers = None;
+        state.print(lines);
     }
 
     /// Puts these lines in the place of the finished rows, when there is a
@@ -227,6 +234,7 @@ impl Stage {
             state.painted += state.foldable;
         }
         state.foldable = 0;
+        state.lingers = None;
         state.print(lines);
     }
 
@@ -240,6 +248,7 @@ impl Stage {
     pub(crate) fn hold<T>(&self, lines: usize, ask: impl FnOnce() -> T) -> T {
         let mut state = lock(&self.state);
         let rows = std::mem::take(&mut state.rows);
+        state.lingers = None;
         state.paint(&[]);
         let answer = ask();
         state.rows = rows;
@@ -252,6 +261,7 @@ impl Stage {
         {
             let mut state = lock(&self.state);
             state.rows.clear();
+            state.lingers = None;
             state.paint(&[]);
             state.is_over = true;
         }
@@ -280,8 +290,14 @@ impl Step {
     }
 
     /// A second line for when the step waits on something outside rv.
-    pub(crate) fn when_slow(&self, text: &'static str) {
-        self.change(|row| row.slow = text);
+    pub(crate) fn when_slow(&self, text: &str) {
+        self.change(|row| text.clone_into(&mut row.slow));
+    }
+
+    /// `412 of 1,204 files`, behind what the step does. It is asked for with
+    /// every frame.
+    pub(crate) fn counts(&self, count: impl Fn() -> String + Send + 'static) {
+        self.change(|row| row.count = Some(Box::new(count)));
     }
 
     /// What a person does meanwhile, below the row.
@@ -291,12 +307,7 @@ impl Step {
 
     /// `━━━━━━━━──── 412 of 1,013 MB          1.2 MB/s`
     pub(crate) fn bar(&self, arrived: &Arrived) {
-        let width = if columns(&lock(&self.state).term()) < WIDE { 12 } else { 24 };
-        self.change(|row| {
-            row.bar = format!("{}  {}", bar(arrived.share(), width), grey(&arrived.of()));
-            row.beside = arrived.speed();
-            row.under = arrived.left();
-        });
+        self.change(|row| row.arrived = Some(arrived.clone()));
     }
 
     /// The step is done: `✓ Folder    shop · 412 files                1.2s`
@@ -310,7 +321,11 @@ impl Step {
         let took = self.since.elapsed();
         self.rest();
         let mut state = lock(&self.state);
-        state.rows.retain(|row| row.id != id);
+        state.end(id);
+        if state.is_one && matches!(mark, Mark::Done) {
+            return;
+        }
+        state.lingers = None;
         let line = if state.in_brackets {
             state.told(mark, self.label, found, (took >= WORTH_A_TIME).then_some(took))
         } else {
@@ -345,8 +360,9 @@ impl Step {
 
 impl Drop for Step {
     fn drop(&mut self) {
+        let Some(id) = self.id else { return };
         let mut state = lock(&self.state);
-        state.rows.retain(|row| Some(row.id) != self.id);
+        state.end(id);
         state.paint(&[]);
     }
 }
@@ -361,6 +377,16 @@ impl State {
         let label = pad(label, self.label.max(LABEL));
         let time = took.map(|took| format!("  {}", grey(&format!("[{}]", brief(took)))));
         format!("{mark} {}{TEXT}{text}{}", bold(&label), time.unwrap_or_default())
+    }
+
+    /// The step's row goes. In one line it stays until the next one comes, or
+    /// what stands below would jump.
+    fn end(&mut self, id: usize) {
+        let Some(at) = self.rows.iter().position(|row| row.id == id) else { return };
+        let row = self.rows.remove(at);
+        if self.is_one && self.rows.is_empty() {
+            self.lingers = Some(row);
+        }
     }
 
     fn term(&self) -> Term {
@@ -419,35 +445,72 @@ impl State {
         if !self.is_live {
             return Vec::new();
         }
+        if self.is_one {
+            return self.one_line();
+        }
+        let width = if columns(&self.term()) < WIDE { 12 } else { 24 };
         let mut lines = Vec::new();
         for (at, row) in self.rows.iter().enumerate() {
             let since = row.since.elapsed();
-            let turn = blue(
-                &frame(since + BETWEEN_FRAMES * 3 * u32::try_from(at).unwrap_or(0)).to_string(),
-            );
-            lines.push(if row.bar.is_empty() {
-                let time = if since < WAITS { String::new() } else { short(since) };
-                beside(&format!("{turn} {}", grey(&row.doing)), &grey(&time))
+            let ahead = BETWEEN_FRAMES * 3 * u32::try_from(at).unwrap_or(0);
+            let turn = bold(&frame(since + ahead).to_string());
+            let mut under = String::new();
+            if let Some(arrived) = &row.arrived {
+                let of = grey(&arrived.of());
+                let bar = bar(arrived.share(), width);
+                let left = format!("{turn} {}{bar}  {of}", bold(&labelled(row.label)));
+                lines.push(beside(&left, &grey(&arrived.speed())));
+                under = arrived.left();
             } else {
-                let left = format!("{turn} {}{}", bold(&labelled(row.label)), row.bar);
-                beside(&left, &grey(&row.beside))
-            });
-            let is_slow = !row.slow.is_empty() && row.since.elapsed() > SLOW;
-            let under = if is_slow { row.slow } else { &row.under };
+                let time = if since < WAITS { String::new() } else { short(since) };
+                lines.push(beside(&format!("{turn} {}", row.doing(since)), &grey(&time)));
+            }
+            if let Some(slow) = row.is_slow() {
+                slow.clone_into(&mut under);
+            }
             if !under.is_empty() {
-                lines.push(format!("{:12}{}", "", grey(under)));
+                lines.push(format!("{:12}{}", "", grey(&under)));
             }
             lines.extend(row.more.iter().map(|line| format!("  {}", grey(line))));
         }
-        let waited = self.rows.first().map_or(Duration::ZERO, |row| row.since.elapsed());
-        if let Some(since) = waited.checked_sub(BEFORE_TIPS).filter(|_| !self.tips.is_empty()) {
-            let at = since.as_millis() / BETWEEN_TIPS.as_millis();
-            let at = usize::try_from(at).unwrap_or(0) % self.tips.len();
-            let ahead = if columns(&self.term()) < WIDE { "" } else { "while you wait · " };
-            let tip = self.tips.get(at).map_or("", String::as_str);
-            lines.extend([String::new(), format!("  {}", grey(&format!("{ahead}{tip}")))]);
-        }
         lines
+    }
+
+    /// `⠋ Copying shop  412 of 1,204 files                            2.1s`
+    fn one_line(&self) -> Vec<String> {
+        // What a person must do comes first, and then the longest wait.
+        let rows = || self.rows.iter().rev();
+        let row = rows()
+            .find(|row| row.is_slow().is_some())
+            .or_else(|| rows().find(|row| row.arrived.is_some()))
+            .or_else(|| rows().next())
+            .or(self.lingers.as_ref());
+        let Some(row) = row else { return Vec::new() };
+        let since = self.began.unwrap_or(row.since).elapsed();
+        let time = if since < WAITS { String::new() } else { short(since) };
+        let left = format!("{} {}", bold(&frame(since).to_string()), row.doing(since));
+        let mut lines = vec![beside(&left, &grey(&time))];
+        if let Some(arrived) = &row.arrived {
+            let width = if columns(&self.term()) < WIDE { 16 } else { 40 };
+            let bar = bar(arrived.share(), width);
+            let left = arrived.left();
+            lines.push(format!("  {bar}  {}  {}", grey(&arrived.of()), grey(&left)));
+        }
+        lines.extend(row.is_slow().map(|slow| format!("  {}", grey(slow))));
+        lines
+    }
+}
+
+impl Row {
+    /// What it does, with a light that goes over the words, and how far it is.
+    fn doing(&self, since: Duration) -> String {
+        let count = self.count.as_ref().map(|count| count()).unwrap_or_default();
+        let gap = if count.is_empty() { "" } else { "  " };
+        format!("{}{gap}{}", shine(&self.doing, since), grey(&count))
+    }
+
+    fn is_slow(&self) -> Option<&str> {
+        (!self.slow.is_empty() && self.since.elapsed() > SLOW).then_some(&*self.slow)
     }
 }
 

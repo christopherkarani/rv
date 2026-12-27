@@ -5,6 +5,7 @@
 //! below. [`finish`] turns it into what the reader can use.
 
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use anstyle::{Ansi256Color, AnsiColor, Color, RgbColor, Style};
 use console::{Term, measure_text_width, strip_ansi_codes, truncate_str};
@@ -225,6 +226,47 @@ pub(crate) fn paint(tone: Tone, text: &str) -> String {
 
 pub(crate) fn grey(text: &str) -> String {
     paint(Tone::Grey, text)
+}
+
+/// Grey words with a light that goes over them again and again, from left to
+/// right. With sixteen colours there is no light.
+pub(super) fn shine(text: &str, since: Duration) -> String {
+    const PER_LETTER: u128 = 42;
+    /// How far the light reaches to each side.
+    const REACH: usize = 6;
+    /// The steps from grey to the text's own colour, in 256 colours.
+    const DARK: [u8; 4] = [245, 248, 251, 255];
+    const LIGHT: [u8; 4] = [242, 239, 236, 233];
+    let palette = Palette::now();
+    if palette.depth == Depth::Sixteen {
+        return grey(text);
+    }
+    let all = text.chars().count() + 2 * REACH + 2;
+    let at = usize::try_from(since.as_millis() / PER_LETTER).unwrap_or(0) % all;
+    let near = |letter: usize| REACH.saturating_sub((letter + REACH).abs_diff(at));
+    let colour = |near: usize| {
+        let mix = |from: usize, to: usize| {
+            u8::try_from((from * (REACH - near) + to * near) / REACH).unwrap_or(u8::MAX)
+        };
+        if palette.depth == Depth::Two56 {
+            let steps = if palette.is_light { LIGHT } else { DARK };
+            let step = steps.get(near * 3 / REACH).copied().unwrap_or(steps[0]);
+            return Color::Ansi256(Ansi256Color(step));
+        }
+        let grey = if palette.is_light { mix(107, 17) } else { mix(140, 245) };
+        Color::Rgb(RgbColor(grey, grey, grey))
+    };
+    let mut done = String::new();
+    let mut last = None;
+    for (letter, c) in text.chars().enumerate() {
+        let near = near(letter);
+        if last != Some(near) {
+            done.push_str(&Style::new().fg_color(Some(colour(near))).to_string());
+            last = Some(near);
+        }
+        done.push(c);
+    }
+    format!("{done}{}", anstyle::Reset)
 }
 
 pub(crate) fn blue(text: &str) -> String {
