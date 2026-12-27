@@ -208,8 +208,10 @@ fn not_switched(own: &Version, why: &str) {
 fn settled(hosts: &[Host], paths: &Paths) -> Result<(), String> {
     let mut rv = Command::new(paths.binary());
     rv.args(["upgrade", "settle"]).args(hosts.iter().map(|host| host.word()));
-    let said =
-        rv.stdin(Stdio::null()).output().map_err(|why| format!("It does not start: {why}"))?;
+    let said = rv
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|why| format!("It does not start: {}", rv_core::error::said(&why)))?;
     if said.status.success() {
         return Ok(());
     }

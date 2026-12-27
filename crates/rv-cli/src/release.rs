@@ -127,7 +127,9 @@ impl Source {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|why| failed(format!("could not be started: {why}")))?;
+            .map_err(|why| {
+                failed(format!("could not be started: {}", rv_core::error::said(&why)))
+            })?;
         let status = loop {
             if let Some(status) = curl.try_wait().map_err(|why| failed(why.to_string()))? {
                 break status;
@@ -215,7 +217,9 @@ impl Release {
             .args(FILES)
             .stdin(Stdio::null())
             .output()
-            .map_err(|why| failed(format!("could not be started: {why}")))?;
+            .map_err(|why| {
+                failed(format!("could not be started: {}", rv_core::error::said(&why)))
+            })?;
         if !done.status.success() {
             return Err(failed(format!("could not unpack {}", self.package)));
         }
@@ -245,7 +249,9 @@ impl New {
     fn says_its_version(&self) -> Result<()> {
         let wrong = |why: String| Error::Program { program: format!("rv {}", self.version), why };
         let said = Command::new(self.program()).arg("--version").stdin(Stdio::null()).output();
-        let said = said.map_err(|why| wrong(format!("does not run on this computer: {why}")))?;
+        let said = said.map_err(|why| {
+            wrong(format!("does not run on this computer: {}", rv_core::error::said(&why)))
+        })?;
         let text = String::from_utf8_lossy(&said.stdout);
         match text.split_whitespace().last() {
             Some(version) if said.status.success() && version == self.version.to_string() => Ok(()),
@@ -424,7 +430,9 @@ fn check_signature(text: &str, signature: &Path, signers: &str) -> Result<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|why| failed(format!("is needed to check the signature: {why}")))?;
+        .map_err(|why| {
+            failed(format!("is needed to check the signature: {}", rv_core::error::said(&why)))
+        })?;
     let sent = keygen.stdin.take().map(|mut to| to.write_all(text.as_bytes()));
     let ended = keygen.wait().map_err(|why| failed(why.to_string()))?;
     if ended.success() && matches!(sent, Some(Ok(()))) {

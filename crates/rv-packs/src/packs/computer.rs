@@ -88,7 +88,7 @@ const PKILL: Tool = Tool::new(
             .unless("--group|--parent|--pidfile|--pgroup|--session|--terminal|--cgroup|--env")
             .when(|call| call.words().is_empty())])
         .source("pkill(1) -u, -U: without a pattern, every process of that user")
-        .stops(&["pkill -u $USER", "pkill -9 -u chris", "pkill -KILL -U 501"])
+        .stops(&["pkill -u $USER", "pkill -9 -u sam", "pkill -KILL -U 501"])
         .runs(&["pkill -u $USER node", "pkill -f vite", "pkill -u $USER -t pts/3"])],
 )
 .common_word();
@@ -103,7 +103,7 @@ const KILLALL: Tool = Tool::new(
     &[end_everything()
         .on(&[on("").with("--user").when(|call| call.words().is_empty())])
         .source("killall(1) -u: \"Command names are optional\"")
-        .stops(&["killall -u $USER", "killall -9 -u chris"])
+        .stops(&["killall -u $USER", "killall -9 -u sam"])
         .runs(&["killall node", "killall -u $USER node", "killall -9 Dock"])],
 )
 .common_word();

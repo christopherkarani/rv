@@ -227,8 +227,9 @@ impl Engine {
         let mut pull = self.msb();
         pull.args(["pull", "--quiet", IMAGE]);
         pull.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-        let mut pull =
-            pull.spawn().map_err(|why| failed(format!("could not be started: {why}")))?;
+        let mut pull = pull.spawn().map_err(|why| {
+            failed(format!("could not be started: {}", rv_core::error::said(&why)))
+        })?;
         let mut most = 0;
         loop {
             if let Some(status) = pull.try_wait().map_err(|why| failed(why.to_string()))? {
@@ -277,7 +278,7 @@ impl Engine {
         let output = self.msb().args(["rm", "--force", name]).output();
         let output = output.map_err(|why| Error::Program {
             program: "msb".to_owned(),
-            why: format!("could not be started: {why}"),
+            why: format!("could not be started: {}", rv_core::error::said(&why)),
         })?;
         let said = String::from_utf8_lossy(&output.stderr);
         if output.status.success() || said.contains("not found") {

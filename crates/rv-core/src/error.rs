@@ -65,7 +65,8 @@ pub enum Error {
 }
 
 /// `Permission denied`, without the system's number for it.
-fn said(source: &std::io::Error) -> String {
+#[must_use]
+pub fn said(source: &std::io::Error) -> String {
     let said = source.to_string();
     let number = source.raw_os_error().map(|number| format!(" (os error {number})"));
     number.and_then(|number| said.strip_suffix(&number).map(str::to_owned)).unwrap_or(said)

@@ -169,7 +169,7 @@ fn a_program_runs_as_ever_and_the_key_never_shows() {
     let ran = rv.unlocked("shop", "rv run no-such-program --at all");
     check(ran, 127, &["✕ There is no program called no-such-program."]);
     let ran = rv.unlocked("shop", "rv run ./");
-    check(ran, 126, &["✕ ./ does not start"]);
+    check(ran, 126, &["✕ ./ does not start: Permission denied."]);
 
     // Ctrl-C belongs to the program, and reaches it once.
     let script = "trap \"echo caught\" INT; echo rea\"\"dy; sleep 2; sleep 0.3; echo go\"\"ne";

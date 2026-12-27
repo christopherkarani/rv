@@ -419,7 +419,10 @@ fn log(paths: &Paths, found: &mut Found) {
         Ok(()) => found.works("log"),
         Err(error) => {
             let folder = look::place(&folder, paths.home());
-            found.failed("rv can't write its log", &format!("{folder} can't be written: {error}"));
+            found.failed(
+                "rv can't write its log",
+                &format!("{folder} can't be written: {}", rv_core::error::said(&error)),
+            );
         }
     }
 }

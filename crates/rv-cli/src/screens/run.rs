@@ -119,9 +119,10 @@ pub(super) fn show(program: &[OsString], paths: &Paths) -> Result<ExitCode> {
         Err(Error::File { source, .. }) if source.kind() == ErrorKind::NotFound => {
             stop(&Error::NotHere(format!("There is no program called {name}.")), NO_PROGRAM)
         }
-        Err(Error::File { source, .. }) => {
-            stop(&Error::NotHere(format!("{name} does not start: {source}.")), NOT_STARTED)
-        }
+        Err(Error::File { source, .. }) => stop(
+            &Error::NotHere(format!("{name} does not start: {}.", rv_core::error::said(&source))),
+            NOT_STARTED,
+        ),
         Err(why) => stop(&why, REFUSED),
     })
 }

@@ -174,7 +174,11 @@ impl Guard {
                 Ok(Wired::NoAgent) => {}
                 Ok(Wired::Broken(why)) => guard.broken.push((name, format!("{why}."))),
                 Err(Error::File { path, source, .. }) => {
-                    let why = format!("{} can't be read: {source}.", path.display());
+                    let why = format!(
+                        "{} can't be read: {}.",
+                        path.display(),
+                        rv_core::error::said(&source)
+                    );
                     guard.broken.push((name, why));
                 }
                 Err(e) => guard.broken.push((name, e.to_string())),

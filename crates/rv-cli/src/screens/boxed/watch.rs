@@ -29,7 +29,10 @@ impl Watcher {
         // It learns that this rv ended from the pipe, whichever way it did.
         watcher.stdin(Stdio::piped()).stdout(Stdio::null());
         watcher.spawn().map(Self).map_err(|why| {
-            Error::NotHere(format!("rv could not start its own second half: {why}."))
+            Error::NotHere(format!(
+                "rv could not start its own second half: {}.",
+                rv_core::error::said(&why)
+            ))
         })
     }
 

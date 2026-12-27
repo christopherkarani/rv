@@ -563,7 +563,7 @@ impl Start<'_> {
         let lock = run.box_lock()?;
         let child = command.spawn().map_err(|why| Error::Program {
             program: "msb".to_owned(),
-            why: format!("could not be started: {why}"),
+            why: format!("could not be started: {}", rv_core::error::said(&why)),
         });
         drop(lock);
         Ok((child?, watcher, Doors { ports: None, browser: None, gets, servers, proxy }))

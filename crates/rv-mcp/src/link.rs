@@ -559,7 +559,9 @@ impl Said {
             TokioChildProcess::builder(command).stderr(std::process::Stdio::piped()).spawn();
         let (transport, errors) = started.map_err(|why| match why.kind() {
             std::io::ErrorKind::NotFound => Trouble::NotInstalled(name),
-            _ => Trouble::Other(format!("{name} cannot be started: {why}.")),
+            _ => {
+                Trouble::Other(format!("{name} cannot be started: {}.", rv_core::error::said(&why)))
+            }
         })?;
         if let Some(id) = transport.id().and_then(|id| Pid::from_raw(id.cast_signed())) {
             let _ = self.group.set(id);
