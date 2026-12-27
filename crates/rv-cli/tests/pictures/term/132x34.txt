@@ -920,7 +920,7 @@
  17:20 ◐ clear the old jobs table                                    Codex     ~/api    │ ▌ Opens .env, which holds keys.         │
  14:05 ✓ free some space, old builds can go                          Claude    ~/shop   │                                         │
          ✕ rm -rf ~                                                             stopped │ Safer                                   │
-         ↶ .build-23 and coverage                                             310 files │ rv2 keys                                │
+         ↶ .build-23 and coverage                                             310 files │ rv keys                                 │
          ↶ notes/old-plan.md                                                     1 file │ shows which keys there are, not what is │
  11:05 ✓ why is the photo page slow?                                 Pi        ~/blog   │ in them                                 │
  09:10 ◐ move the job queue to Postgres                              Codex     ~/api    │                                         │
@@ -1270,7 +1270,7 @@
  17:20 ◐ clear the old jobs table                                    Codex     ~/api    │ ▌ Opens .env, which holds keys.         │
  14:05 ✓ free some space, old builds can go                          Claude    ~/shop   │                                         │
          ✕ rm -rf ~                                                             stopped │ Safer                                   │
-         ↶ .build-23 and coverage                                             310 files │ rv2 keys                                │
+         ↶ .build-23 and coverage                                             310 files │ rv keys                                 │
          ↶ notes/old-plan.md                                                     1 file │ shows which keys there are, not what is │
  11:05 ✓ why is the photo page slow?                                 Pi        ~/blog   │ in them                                 │
  09:10 ◐ move the job queue to Postgres                              Codex     ~/api    │                                         │

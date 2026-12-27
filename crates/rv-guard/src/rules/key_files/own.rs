@@ -32,12 +32,12 @@ pub(super) fn shows(name: &Name, deep: bool) -> Option<Shows> {
     ours.iter().any(in_log).then_some(Shows::Words)
 }
 
-/// `~/.rv2`: `keys` and `box` hold keys and the homes of boxed agents.
+/// `~/.rv`: `keys` and `box` hold keys and the homes of boxed agents.
 fn ours_closed(rest: &[String], deep: bool) -> bool {
     let reaches = |part: &str| glob_matches(part, "keys") || glob_matches(part, "box");
     match rest.split_first() {
         None => deep,
-        // Some of the files that `find ~/.rv2 -name …` finds.
+        // Some of the files that `find ~/.rv -name …` finds.
         Some((first, _)) if first == "…" => true,
         Some((first, _)) if has_glob(first) => reaches(first),
         Some((first, below)) if first == "box" => box_closed(below, deep),

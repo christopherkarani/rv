@@ -47,7 +47,7 @@ impl Place {
         let around = Around {
             config: Config::default(),
             home: self.home.clone(),
-            rv_root: self.home.join(".rv2"),
+            rv_root: self.home.join(".rv"),
             project: project.then(|| self.project.clone()),
             far_databases: Vec::new(),
         };

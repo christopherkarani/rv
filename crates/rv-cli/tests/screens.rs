@@ -7,7 +7,7 @@ mod common;
 
 use common::Installed;
 
-/// The id that a screen ends with: `> Undo this undo: rv2 undo x7k2p9`.
+/// The id that a screen ends with: `> Undo this undo: rv undo x7k2p9`.
 fn last_word(screen: &str) -> String {
     screen.split_whitespace().last().unwrap().to_owned()
 }
@@ -49,7 +49,7 @@ fn before_anything_happened() {
     }
     assert_eq!(rv.screen(&here, "log --json"), (String::new(), 0));
     // What is named and not there: exit 2, and the way to find it.
-    for (line, way) in [("why nope", "rv2 log"), ("undo nope", "rv2 undo --list")] {
+    for (line, way) in [("why nope", "rv log"), ("undo nope", "rv undo --list")] {
         let (screen, code) = rv.screen(&here, line);
         assert_eq!(code, 2, "{line}");
         assert!(
@@ -77,7 +77,7 @@ fn the_log_shows_what_stands_out() {
          \u{20} ID0000  HH:MM  Claude  ↶ rm a.txt  1 file kept\n\
          \u{20} ID0000  HH:MM  Claude    git status\n\
          \n\
-         > Why it was stopped: rv2 why ID0000\n"
+         > Why it was stopped: rv why ID0000\n"
     );
     let (screen, _) = rv.screen(&here, "log --stopped");
     assert!(screen.contains("git push") && !screen.contains("rm a.txt"), "{screen}");
@@ -112,7 +112,7 @@ fn why_explains_a_stop_and_a_run() {
          \u{20} Meant it? Run it yourself, in your terminal.\n\
          \u{20} Rule      git/discard-changes\n\
          \n\
-         > Every stop: rv2 log --stopped\n"
+         > Every stop: rv log --stopped\n"
     );
     let id = rv.entries()[0]["id"].as_str().unwrap().to_owned();
     // The end of the id is enough, as `rv log` shows it.
@@ -127,13 +127,13 @@ fn why_explains_a_stop_and_a_run() {
              \u{20} Why       Nothing in it is on the list of what rv stops.\n\
              \u{20} Kept      dist (2 files)\n\
              \n\
-             > Put it back: rv2 undo ID0000\n"
+             > Put it back: rv undo ID0000\n"
         );
     }
     rv.screen(&here, "undo");
     let (screen, _) = rv.screen(&here, &format!("why {id}"));
     assert!(screen.contains("Put back  just now"), "{screen}");
-    std::fs::remove_dir_all(rv.home.path().join(".rv2/undo").join(&id)).unwrap();
+    std::fs::remove_dir_all(rv.home.path().join(".rv/undo").join(&id)).unwrap();
     let (screen, _) = rv.screen(&here, &format!("why {id}"));
     assert!(screen.contains("Kept      Gone. Copies stay for 14 days"), "{screen}");
 }
@@ -178,7 +178,7 @@ fn rv_alone_says_what_matters() {
          \u{20}   git push --force origin main  Claude · just now\n\
          \u{20}   Overwrites commits on the remote that others may have built on.\n\
          \n\
-         > See why: rv2 why\n"
+         > See why: rv why\n"
     );
 }
 
@@ -196,7 +196,7 @@ fn undo_brings_back_and_can_be_undone() {
         "✓ a.txt is back  just now\n\
          \u{20} Undid: echo gone > a.txt · Claude ran it, in ~/shop\n\
          \n\
-         > Undo this undo: rv2 undo ID0000\n"
+         > Undo this undo: rv undo ID0000\n"
     );
     // Typed again it does no damage. What the first one replaced takes its id.
     let (screen, code) = rv.screen(&here, "undo");
@@ -232,7 +232,7 @@ fn undo_typed_again_only_says_what_is_next() {
              \u{20}   a.txt\n\
              \u{20}   + 1 file goes back to how it was   what is there now is kept too\n\
              \n\
-             > Undo that too: rv2 undo ID0000\n"
+             > Undo that too: rv undo ID0000\n"
         );
     }
     let (screen, _) = rv.screen(&here, "undo");
@@ -330,7 +330,7 @@ fn a_delete_without_a_copy_is_told() {
 
     rv.sh("mkdir ../blog");
     assert!(rv.agent_runs(deletes));
-    rv.sh("rm -rf ~/.rv2/undo");
+    rv.sh("rm -rf ~/.rv/undo");
     let (screen, code) = rv.screen(&here, "undo");
     assert!(code == 0 && screen.contains("○ Nothing to undo here"), "{screen}");
     assert!(screen.contains(&format!("has no copy: {deletes}, just now")), "{screen}");
@@ -343,14 +343,14 @@ fn a_delete_without_a_copy_is_told() {
 fn a_copy_that_could_not_be_written_is_told() {
     let rv = Installed::with_project();
     let here = rv.project();
-    rv.sh("rm -rf ~/.rv2/undo && touch ~/.rv2/undo");
+    rv.sh("rm -rf ~/.rv/undo && touch ~/.rv/undo");
     assert!(rv.agent_runs("rm -r dist") && !here.join("dist").exists());
     let (log, _) = rv.screen(&here, "log");
     assert!(log.contains("◐ rm -r dist  no copy"), "{log}");
     let id = rv.entries()[0]["id"].as_str().unwrap().to_owned();
     let (why, _) = rv.screen(&here, &format!("why {id}"));
     assert!(why.contains("Kept      No copy. rv could not write one."), "{why}");
-    assert!(why.ends_with("rv2 doctor\n"), "{why}");
+    assert!(why.ends_with("rv doctor\n"), "{why}");
 }
 
 #[test]
@@ -373,7 +373,7 @@ fn undo_works_from_the_folder_that_was_deleted() {
     let rv = Installed::with_project();
     let dist = rv.project().join("dist");
     // The shell keeps standing in `dist` while an agent deletes it.
-    let binary = rv.home.path().join(".rv2/bin/rv");
+    let binary = rv.home.path().join(".rv/bin/rv");
     let mut shell = std::process::Command::new("sh")
         .args(["-c", "read go; exec \"$0\" undo", binary.to_str().unwrap()])
         .current_dir(&dist)
@@ -404,11 +404,11 @@ fn the_list_shows_every_copy() {
                 \u{20} ↶ ID0000  just now   Claude   rm -r dist  2 files\n\
                 \u{20}                                 dist (2 files)\n\
                 \n\
-                > Put one back: rv2 undo ID0000\n";
+                > Put one back: rv undo ID0000\n";
     assert!(steady.ends_with(rows), "{screen}");
     rv.screen(&here, &format!("undo {}", last_word(&screen)));
     let (screen, _) = rv.screen(&here, "undo --list");
-    assert!(screen.ends_with("> See what agents did: rv2 log\n"), "{screen}");
+    assert!(screen.ends_with("> See what agents did: rv log\n"), "{screen}");
 }
 
 /// A typo ends with what was probably meant, for a program to read.
@@ -427,17 +427,17 @@ fn a_typo_says_what_was_meant() {
             "message": "There is no command called protcet.",
             "next": [{
                 "say": "Did you mean protect?",
-                "command": "rv2 protect terraform",
+                "command": "rv protect terraform",
                 "needs_you": false,
             }],
         })
     );
     // Nothing was turned on.
-    assert!(!rv.home.path().join(".rv2/config.json").exists());
+    assert!(!rv.home.path().join(".rv/config.json").exists());
     for (line, message) in [
         ("frobnicate", "There is no command called frobnicate."),
-        ("keys ad X", "rv2 keys has no ad."),
-        ("undo --lsit", "rv2 undo has no option --lsit."),
+        ("keys ad X", "rv keys has no ad."),
+        ("undo --lsit", "rv undo has no option --lsit."),
         ("packs", "There is no command called packs."),
         ("observe", "There is no command called observe."),
         ("help frobnicate", "There is no command called frobnicate."),
@@ -460,18 +460,18 @@ fn a_word_from_elsewhere_leads_somewhere() {
     assert_eq!(rv.screen(&here, "keys list"), rv.screen(&here, "keys"));
     assert_eq!(rv.screen(&here, "mcp list"), rv.screen(&here, "mcp"));
     for (word, command) in [
-        ("packs", "rv2 protect"),
-        ("secrets", "rv2 keys"),
-        ("box", "rv2 claude"),
+        ("packs", "rv protect"),
+        ("secrets", "rv keys"),
+        ("box", "rv claude"),
         // A guess that is far from what was typed is worse than none.
-        ("observe", "rv2 --help"),
-        ("unlock", "rv2 --help"),
-        ("satus", "rv2"),
+        ("observe", "rv --help"),
+        ("unlock", "rv --help"),
+        ("satus", "rv"),
         // The nearest word, not the first that is a little like it.
-        ("undoo", "rv2 undo"),
-        ("docter", "rv2 doctor"),
-        ("hlp", "rv2 --help"),
-        ("keys ad", "rv2 keys add"),
+        ("undoo", "rv undo"),
+        ("docter", "rv doctor"),
+        ("hlp", "rv --help"),
+        ("keys ad", "rv keys add"),
     ] {
         let (screen, code) = rv.screen(&here, word);
         let said: serde_json::Value = serde_json::from_str(&screen).unwrap();
@@ -532,7 +532,7 @@ fn the_log_goes_by_the_time_of_each_command() {
     assert!(!rv.agent_runs("git reset --hard"));
     let screens = || ["log", "log --stopped", ""].map(|line| rv.screen(&here, line).0);
     let before = screens();
-    let folder = rv.home.path().join(".rv2/log");
+    let folder = rv.home.path().join(".rv/log");
     let file = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
     let text = std::fs::read_to_string(&file).unwrap();
     let (first, rest) = text.split_once('\n').unwrap();
@@ -566,7 +566,7 @@ fn every_word_explains_itself() {
         let (page, code) = rv.screen(&here, &format!("{word} --help"));
         assert_eq!(code, 0, "{word}: {page}");
         assert!(page.starts_with(&format!("rv {word}  ")), "{word}: {page}");
-        assert!(page.contains(&format!("  rv2 {word}")), "{word}: {page}");
+        assert!(page.contains(&format!("  rv {word}")), "{word}: {page}");
         assert!(page.lines().all(|line| line.chars().count() <= 80), "{word}: {page}");
     }
 }

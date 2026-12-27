@@ -386,7 +386,7 @@ mod tests {
 
     fn paths() -> (tempfile::TempDir, Paths) {
         let home = tempfile::tempdir().unwrap();
-        let paths = Paths::at(home.path().join(".rv2"), home.path());
+        let paths = Paths::at(home.path().join(".rv"), home.path());
         std::fs::create_dir_all(paths.helpers()).unwrap();
         (home, paths)
     }

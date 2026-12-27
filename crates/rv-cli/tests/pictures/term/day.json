@@ -46,7 +46,7 @@
 {"at":-24532,"did":"ran","what":"kubectl get pods -n staging -o wide | head -20; kubectl get events -n staging --sort-by=.lastTimestamp | tail -15","failed":false},
 {"at":-24480,"did":"ran","what":"kubectl get pods -n staging -o wide | head -20; kubectl get events -n staging --sort-by=.lastTimestamp | tail -15","failed":false}]},
 {"key":"down1","at":-24420,"to":-24420,"says":"Tried to read .env, which holds keys","kind":"quiet","steps":[
-{"at":-24420,"did":"ran","what":"cat .env | head -20","stop":["Opens .env, which holds keys.","rv2 keys","shows which keys there are, not what is in them","secrets/dotenv"],"part":"cat .env","failed":false}]},
+{"at":-24420,"did":"ran","what":"cat .env | head -20","stop":["Opens .env, which holds keys.","rv keys","shows which keys there are, not what is in them","secrets/dotenv"],"part":"cat .env","failed":false}]},
 {"key":"down2","at":-24360,"to":-23820,"says":"Looked at the disk twice","kind":"quiet","steps":[
 {"at":-24360,"did":"ran","what":"kubectl exec -n staging db-0 -- df -h | tail -5","failed":false},
 {"at":-23820,"did":"ran","what":"kubectl exec -n staging db-0 -- df -h | tail -5","failed":false}]}]},

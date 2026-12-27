@@ -413,7 +413,7 @@ mod tests {
         let page = rest(answer);
         assert!(page.contains("default-src 'none'") && page.contains("<header>"));
         assert!(!page.contains("NONCE") && !page.contains("/* window."), "{page}");
-        assert!(page.contains("Type rv2 browser again"), "{page}");
+        assert!(page.contains("Type rv browser again"), "{page}");
         assert_eq!(get("/", "Host: rebound.example"), 403);
         assert_eq!(get("/", &format!("{host}\r\nHost: rebound.example")), 403);
         assert_eq!(get("/screen", &host), 403);

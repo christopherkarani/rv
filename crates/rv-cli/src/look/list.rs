@@ -92,14 +92,14 @@ impl List {
         const READS: u8 = 5;
         let Some(mut typed) = Keys::open() else { return (self.at, Key::Leave) };
         typed.mark_pastes();
-        let mut reads = 0;
+        let mut reads = 0_u8;
         write("\x1b[?25l");
         let _shows = Shows;
         self.paint(view);
         loop {
             let key = typed.next();
             let mut is_new = false;
-            reads = if key.is_none() { reads + 1 } else { reads };
+            reads = if key.is_none() { reads.saturating_add(1) } else { reads };
             if let Some(now) = now.filter(|_| reads >= READS) {
                 reads = 0;
                 let rows = now();

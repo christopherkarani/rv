@@ -126,7 +126,7 @@ impl Home {
         for project in ["shop", "blog", "docs"] {
             std::fs::create_dir_all(folder.path().join(project).join(".git")).unwrap();
         }
-        let paths = Paths::at(folder.path().join(".rv2"), folder.path());
+        let paths = Paths::at(folder.path().join(".rv"), folder.path());
         Self { folder, paths, store: Arc::default() }
     }
 

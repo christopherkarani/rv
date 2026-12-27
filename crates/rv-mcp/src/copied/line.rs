@@ -38,7 +38,7 @@ pub(super) fn typed(mut words: Vec<String>, any_program: bool) -> Option<Draft> 
     let first = words.first()?.as_str();
     let adds = words.get(1).is_some_and(|word| word == "mcp")
         && words.get(2).is_some_and(|word| ["add", "add-json"].contains(&word.as_str()));
-    if adds && ["claude", "codex", "gemini", "rv", "rv2"].contains(&first) {
+    if adds && ["claude", "codex", "gemini", "rv"].contains(&first) {
         let is_json = words.get(2).is_some_and(|word| word == "add-json");
         words.drain(..3);
         return if is_json { added_json(&words) } else { added(words, set) };

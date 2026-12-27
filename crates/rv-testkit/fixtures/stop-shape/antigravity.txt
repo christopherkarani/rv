@@ -1,14 +1,14 @@
 == reset-hard, ask tier
 exit 0
-stdout {"decision":"deny","reason":"✕ rv stopped this · throws away changes you haven't committed\n  git reset --hard origin/main\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Sam what you needed. Only Sam can run the original, in their own terminal.\nrv2 why explains it."}
+stdout {"decision":"deny","reason":"✕ rv stopped this · throws away changes you haven't committed\n  git reset --hard origin/main\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Sam what you needed. Only Sam can run the original, in their own terminal.\nrv why explains it."}
 
 == rm -rf home, who_acts
 exit 0
-stdout {"decision":"deny","reason":"✕ rv stopped this · deletes your home folder\n  rm -rf ~\n  nothing brings it back\nDon't retry it or reword it. If you meant a folder in the project, name it, like  rm -rf ./build. Don't ask Sam to run this.\nrv2 why explains it."}
+stdout {"decision":"deny","reason":"✕ rv stopped this · deletes your home folder\n  rm -rf ~\n  nothing brings it back\nDon't retry it or reword it. If you meant a folder in the project, name it, like  rm -rf ./build. Don't ask Sam to run this.\nrv why explains it."}
 
 == unresolved invocation
 exit 0
-stdout {"decision":"deny","reason":"✕ rv stopped this · rv couldn't tell what program this runs\n  $TOOL --apply\nDon't retry it or reword it. Only Sam can run it, in their own terminal.\nrv2 why explains it."}
+stdout {"decision":"deny","reason":"✕ rv stopped this · rv couldn't tell what program this runs\n  $TOOL --apply\nDon't retry it or reword it. Only Sam can run it, in their own terminal.\nrv why explains it."}
 
 == no answer in time
 exit 0
@@ -16,16 +16,16 @@ stdout {"decision":"deny","reason":"✕ rv stopped this · rv didn't answer in t
 
 == secret-bearing command 1
 exit 0
-stdout {"decision":"deny","reason":"✕ rv stopped this · throws away changes you haven't committed\n  git clone https://bob:[redacted]@github.com/acme/app.git\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Sam what you needed. Only Sam can run the original, in their own terminal.\nrv2 why explains it."}
+stdout {"decision":"deny","reason":"✕ rv stopped this · throws away changes you haven't committed\n  git clone https://bob:[redacted]@github.com/acme/app.git\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Sam what you needed. Only Sam can run the original, in their own terminal.\nrv why explains it."}
 
 == secret-bearing command 2
 exit 0
-stdout {"decision":"deny","reason":"✕ rv stopped this · throws away changes you haven't committed\n  GITHUB_TOKEN=[redacted] git reset --hard\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Sam what you needed. Only Sam can run the original, in their own terminal.\nrv2 why explains it."}
+stdout {"decision":"deny","reason":"✕ rv stopped this · throws away changes you haven't committed\n  GITHUB_TOKEN=[redacted] git reset --hard\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Sam what you needed. Only Sam can run the original, in their own terminal.\nrv why explains it."}
 
 == secret-bearing command 3
 exit 0
-stdout {"decision":"deny","reason":"✕ rv stopped this · throws away changes you haven't committed\n  curl -H 'Authorization: [redacted] [redacted]' https://api.github.com/user\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Sam what you needed. Only Sam can run the original, in their own terminal.\nrv2 why explains it."}
+stdout {"decision":"deny","reason":"✕ rv stopped this · throws away changes you haven't committed\n  curl -H 'Authorization: [redacted] [redacted]' https://api.github.com/user\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Sam what you needed. Only Sam can run the original, in their own terminal.\nrv why explains it."}
 
 == secret-bearing command 4
 exit 0
-stdout {"decision":"deny","reason":"✕ rv stopped this · throws away changes you haven't committed\n  rm -rf ~ # [redacted]\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Sam what you needed. Only Sam can run the original, in their own terminal.\nrv2 why explains it."}
+stdout {"decision":"deny","reason":"✕ rv stopped this · throws away changes you haven't committed\n  rm -rf ~ # [redacted]\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Sam what you needed. Only Sam can run the original, in their own terminal.\nrv why explains it."}

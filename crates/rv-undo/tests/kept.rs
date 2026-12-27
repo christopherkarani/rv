@@ -226,7 +226,7 @@ fn files_outside_the_project_are_kept_and_temporary_ones_are_not() {
     let passing = tempfile::Builder::new().prefix("rv-undo").tempdir_in("/tmp").unwrap();
     std::fs::write(passing.path().join("out.txt"), "out").unwrap();
     let losses = vec![Loss::Paths(vec![passing.path().join("out.txt")])].into();
-    let keeper = Keeper::at(world.home.join(".rv2/undo"));
+    let keeper = Keeper::at(world.home.join(".rv/undo"));
     // The agent works elsewhere.
     let elsewhere = keeper.clone().started_in(&world.project);
     assert_eq!(
@@ -301,11 +301,11 @@ fn rvs_own_folder_is_never_copied() {
     let world = World::empty();
     world.write("a.txt", "a\n");
     world.keep("rm a.txt").unwrap();
-    assert_eq!(world.keep_outside("rm -rf ~/.rv2"), None);
+    assert_eq!(world.keep_outside("rm -rf ~/.rv"), None);
     let copy = world.keep_outside("rm -rf ~").unwrap();
     let list = std::fs::read_to_string(world.keeper.folder().join(&copy.id).join("contents.jsonl"))
         .unwrap();
-    assert!(list.contains("project/a.txt") && !list.contains(".rv2"), "{list}");
+    assert!(list.contains("project/a.txt") && !list.contains(".rv"), "{list}");
 }
 
 #[test]

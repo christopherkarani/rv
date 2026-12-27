@@ -98,7 +98,7 @@ const NEVER_RUN: [&str; 61] = [
 pub fn is_rv(name: &str) -> bool {
     const PLACES: [&str; 8] = [
         ".local/bin/rv",
-        "/.rv2/bin/rv",
+        "/.rv/bin/rv",
         ".build/debug/rv",
         ".build/release/rv",
         ".build/debug/rv-cli",
@@ -106,8 +106,7 @@ pub fn is_rv(name: &str) -> bool {
         "target/debug/rv",
         "target/release/rv",
     ];
-    ["rv", rv_core::paths::COMMAND_NAME].contains(&name)
-        || PLACES.iter().any(|place| name.ends_with(place))
+    name == rv_core::paths::COMMAND_NAME || PLACES.iter().any(|place| name.ends_with(place))
 }
 
 /// Arguments of a program rv does not know that may be shell text:

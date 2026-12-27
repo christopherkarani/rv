@@ -213,7 +213,7 @@ mod tests {
         fn all(&self, apps: Option<&[PathBuf]>) -> Vec<Found> {
             let home = self.0.path();
             let path = std::env::join_paths([home.join("bin"), home.join("brew/bin")]).unwrap();
-            all(&Paths::at(home.join(".rv2"), home), Some(&path), apps)
+            all(&Paths::at(home.join(".rv"), home), Some(&path), apps)
         }
     }
 

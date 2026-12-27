@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Takes a picture of every rv2 screen in the Mac's own Terminal.
+"""Takes a picture of every rv screen in the Mac's own Terminal.
 
     look.py RV FOLDER            RV is the program, FOLDER gets the pictures
     look.py --boxes RV FOLDER    how boxes start and end; gets about 2 GB
@@ -21,44 +21,44 @@ DAY = ["npm test", "rm -rf dist", "git reset --hard", "sed -i.bak s/one/two/ a.t
 SETUP = "?Download|Get.what ~1 n $"
 # The home, a name, the keys, the command, and how wide the window is.
 SCREENS = [
-    ("many", "setup-many", SETUP, "rv2 setup"), ("many", "home-many", "", "rv2"),
-    ("many", "doctor-many", "", "rv2 doctor"),
-    ("few", "setup", SETUP, "rv2 setup"), ("few", "setup-narrow", SETUP, "rv2 setup", 50), ("few", "home", "", "rv2"), ("few", "why", "", "rv2 why"),
-    ("few", "log", "", "rv2 log"), ("few", "undo", "", "rv2 undo"),
-    ("few", "test-stop", "", "rv2 test 'git push --force'"),
-    ("few", "test-off", "", "rv2 test 'terraform destroy'"),
-    ("few", "test-run", "", "rv2 test 'npm test'"), ("few", "protect", "DOWN SPACE", "rv2 protect"),
-    ("few", "doctor", "", "rv2 doctor"), ("few", "help", "", "rv2 --help"),
-    ("few", "help-undo", "", "rv2 undo --help"), ("few", "typo", "", "rv2 protcet pulumi"),
-    ("few", "error", "", "rv2 protect vercel"), ("few", "keys", "", "rv2 keys"),
-    ("few", "mcp", "", "rv2 mcp"), ("few", "browser", "", "rv2 browser"),
-    ("few", "keys-list", "", "rv2 keys list"), ("few", "held", "", "rv2 held"),
-    ("few", "undo-late", "DOWN", "rv2 undo"), ("few", "log-stop", "ENTER", "rv2 log"),
-    ("few", "guess", "", "rv2 docter"), ("few", "keys-add", "", "rv2 keys add stripe"),
-    ("few", "home-narrow", "", "rv2", 50), ("few", "undo-narrow", "DOWN", "rv2 undo", 50),
-    ("few", "why-narrow", "", "rv2 why", 50), ("few", "help-narrow", "", "rv2 --help", 50),
-    ("few", "undone", "ENTER", "rv2 undo"), ("few", "log-after", "", "rv2 log"),
-    ("few", "uninstall-ask", "", "rv2 uninstall"), ("few", "uninstalled", "y", "rv2 uninstall"),
+    ("many", "setup-many", SETUP, "rv setup"), ("many", "home-many", "", "rv"),
+    ("many", "doctor-many", "", "rv doctor"),
+    ("few", "setup", SETUP, "rv setup"), ("few", "setup-narrow", SETUP, "rv setup", 50), ("few", "home", "", "rv"), ("few", "why", "", "rv why"),
+    ("few", "log", "", "rv log"), ("few", "undo", "", "rv undo"),
+    ("few", "test-stop", "", "rv test 'git push --force'"),
+    ("few", "test-off", "", "rv test 'terraform destroy'"),
+    ("few", "test-run", "", "rv test 'npm test'"), ("few", "protect", "DOWN SPACE", "rv protect"),
+    ("few", "doctor", "", "rv doctor"), ("few", "help", "", "rv --help"),
+    ("few", "help-undo", "", "rv undo --help"), ("few", "typo", "", "rv protcet pulumi"),
+    ("few", "error", "", "rv protect vercel"), ("few", "keys", "", "rv keys"),
+    ("few", "mcp", "", "rv mcp"), ("few", "browser", "", "rv browser"),
+    ("few", "keys-list", "", "rv keys list"), ("few", "held", "", "rv held"),
+    ("few", "undo-late", "DOWN", "rv undo"), ("few", "log-stop", "ENTER", "rv log"),
+    ("few", "guess", "", "rv docter"), ("few", "keys-add", "", "rv keys add stripe"),
+    ("few", "home-narrow", "", "rv", 50), ("few", "undo-narrow", "DOWN", "rv undo", 50),
+    ("few", "why-narrow", "", "rv why", 50), ("few", "help-narrow", "", "rv --help", 50),
+    ("few", "undone", "ENTER", "rv undo"), ("few", "log-after", "", "rv log"),
+    ("few", "uninstall-ask", "", "rv uninstall"), ("few", "uninstalled", "y", "rv uninstall"),
 ]
 CLAUDE = "?Choose.the.text.style|trust.the.files|Let's.get.started|Not.logged.in"
 QUIT = "CTRL-C ~0.5 CTRL-C $"
 # Claude takes two Ctrl-C only when they come within a second.
 LEAVE = "/exit ENTER $"
 BOXES = [
-    ("box", "box-first", f"?Image ~8 =box-download {CLAUDE} ~2 =box-claude {LEAVE}", "rv2 claude"),
-    ("box", "box-second", f"{CLAUDE} ~2 =box-second-claude {LEAVE}", "rv2 claude"),
+    ("box", "box-first", f"?Image ~8 =box-download {CLAUDE} ~2 =box-claude {LEAVE}", "rv claude"),
+    ("box", "box-second", f"{CLAUDE} ~2 =box-second-claude {LEAVE}", "rv claude"),
     ("box", "STAND-IN", "", ""),
     ("box", "box-end", "?STAND-IN-WAITS ~1 =box-agent ENTER ?Let.it.in ~1 =box-question n $",
-     "rv2 claude"),
-    ("box", "held-list", "", "rv2 held"), ("box", "held-read", "ENTER", "rv2 held"),
-    ("box", "held-in", "l ~1 =held-ask y", "rv2 held"), ("box", "box-undo", "", "rv2 undo"),
-    ("box", "box-undone", "ENTER", "rv2 undo"), ("box", "box-log", "", "rv2 log"),
-    ("box", "box-closed", "?STAND-IN-WAITS ~1 HANGUP ~20", "rv2 claude"),
-    ("box", "home-away", "", "rv2"), ("box", "home-after-away", "", "rv2"),
-    ("box", "box-end-narrow", "?STAND-IN-WAITS ~1 ENTER ?Let.it.in ~1 n $", "rv2 claude", 50),
+     "rv claude"),
+    ("box", "held-list", "", "rv held"), ("box", "held-read", "ENTER", "rv held"),
+    ("box", "held-in", "l ~1 =held-ask y", "rv held"), ("box", "box-undo", "", "rv undo"),
+    ("box", "box-undone", "ENTER", "rv undo"), ("box", "box-log", "", "rv log"),
+    ("box", "box-closed", "?STAND-IN-WAITS ~1 HANGUP ~20", "rv claude"),
+    ("box", "home-away", "", "rv"), ("box", "home-after-away", "", "rv"),
+    ("box", "box-end-narrow", "?STAND-IN-WAITS ~1 ENTER ?Let.it.in ~1 n $", "rv claude", 50),
     ("box", "opencode-left", f"?Sign.in.to ~3 =opencode-sign-in CTRL-C ~15 =opencode {QUIT}",
-     "rv2 opencode"),
-    ("box", "doctor-after", "", "rv2 doctor"),
+     "rv opencode"),
+    ("box", "doctor-after", "", "rv doctor"),
 ]
 # Their pictures while they move are numbered.
 FILMED = ["setup-many", "box-second"]
@@ -82,13 +82,13 @@ def around(home):
 
 def seed(home, rv, agents):
     """A home with rv, a project, and a day of an agent's work."""
-    for folder in [".rv2/bin", ".local/bin", "shop/dist", "shop/src/legacy", *agents]:
+    for folder in [".rv/bin", ".local/bin", "shop/dist", "shop/src/legacy", *agents]:
         os.makedirs(f"{home}/{folder}")
-    shutil.copy2(rv, f"{home}/.rv2/bin/rv")
+    shutil.copy2(rv, f"{home}/.rv/bin/rv")
     lib = os.path.join(os.path.dirname(rv), "../lib")
     if os.path.isdir(lib):
-        shutil.copytree(lib, f"{home}/.rv2/lib", symlinks=True)
-    os.symlink(f"{home}/.rv2/bin/rv", f"{home}/.local/bin/rv2")
+        shutil.copytree(lib, f"{home}/.rv/lib", symlinks=True)
+    os.symlink(f"{home}/.rv/bin/rv", f"{home}/.local/bin/rv")
     files = {f"src/legacy/f{n}.ts": f"export const a{n} = 1\n" for n in range(1, 13)}
     files.update({"package.json": '{"name":"shop"}\n', "a.txt": "one\n", ".gitignore": "dist\n",
                   "dist/1.js": "js\n", "dist/2.js": "js\n"})
@@ -104,11 +104,11 @@ def seed(home, rv, agents):
         run("git", *words.split())
     with open(f"{shop}/a.txt", "a") as file:
         file.write("work\n")
-    run(f"{home}/.rv2/bin/rv", "setup")
+    run(f"{home}/.rv/bin/rv", "setup")
     for command in DAY:
         call = {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": shop,
                 "tool_name": "Bash", "tool_input": {"command": command}}
-        answer = run(f"{home}/.rv2/bin/rv", "hook", "claude", input=json.dumps(call))
+        answer = run(f"{home}/.rv/bin/rv", "hook", "claude", input=json.dumps(call))
         # A line about kept files is no stop.
         if '"deny"' not in answer.stdout:
             run("bash", "-c", command)
@@ -116,7 +116,7 @@ def seed(home, rv, agents):
 
 def stand_in(home):
     """An agent that needs no sign-in, in Claude's place."""
-    place = f"{home}/.rv2/box/home/claude/.local/bin/claude"
+    place = f"{home}/.rv/box/home/claude/.local/bin/claude"
     os.makedirs(os.path.dirname(place), exist_ok=True)
     if os.path.lexists(place):
         os.remove(place)
@@ -218,7 +218,7 @@ def shoot(number, file):
 def picture(home, name, keys, command, folder, work, columns=COLUMNS):
     mark = f"{work}/{name}"
     with open(mark + ".command", "w") as file:
-        title = f"rv2 look {name}"
+        title = f"rv look {name}"
         file.write(f"#!/bin/bash\nprintf '\\033]0;{title}\\007\\033[8;{ROWS};{columns}t'\nsleep 0.5\n"
                    f"exec /usr/bin/python3 '{os.path.abspath(__file__)}' --show '{home}' \"{keys.replace('$', chr(92) + '$')}\" "
                    f"\"{command}\" '{mark}' {columns}\n")

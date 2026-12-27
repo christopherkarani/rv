@@ -81,8 +81,8 @@ mod tests {
         static MADE: AtomicU32 = AtomicU32::new(0);
         let nth = MADE.fetch_add(1, Ordering::Relaxed);
         let home = std::env::temp_dir().join(format!("rv-boxed-{}-{nth}", std::process::id()));
-        let paths = Paths::at(home.join(".rv2"), &home);
-        std::fs::create_dir_all(home.join(".rv2/bin")).unwrap();
+        let paths = Paths::at(home.join(".rv"), &home);
+        std::fs::create_dir_all(home.join(".rv/bin")).unwrap();
         std::fs::write(paths.binary(), "").unwrap();
         (home, paths)
     }

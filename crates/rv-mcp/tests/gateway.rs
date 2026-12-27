@@ -98,7 +98,7 @@ async fn a_program_that_ends_says_why_and_starts_again() {
     let app = world.open(App::Claude).await;
     let said = app.call("acme__crash", json!({})).await.unwrap_err();
     assert!(said.contains("acme stopped. It said: Error: out of anvils"), "{said}");
-    assert!(said.contains("rv2 mcp fix acme"), "{said}");
+    assert!(said.contains("rv mcp fix acme"), "{said}");
     assert_eq!(app.call("acme__echo", json!({"text": "up"})).await, Ok("up".to_owned()));
     app.close().await;
 }

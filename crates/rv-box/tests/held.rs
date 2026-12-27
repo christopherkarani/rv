@@ -22,7 +22,7 @@ const HOOK: &str = "#!/bin/sh\nnpx lint-staged\n";
 
 /// The keeper as `rv held` has it: it runs in any folder.
 fn keeper(world: &World) -> Keeper {
-    Keeper::at(world.home.join(".rv2/undo")).with_home(&world.home)
+    Keeper::at(world.home.join(".rv/undo")).with_home(&world.home)
 }
 
 fn paths(all: &[Waiting]) -> Vec<String> {

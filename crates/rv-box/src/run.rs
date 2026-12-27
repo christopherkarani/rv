@@ -346,9 +346,9 @@ pub fn home(paths: &Paths, host: Host) -> Result<PathBuf> {
     if !home.exists() {
         // Made whole before any box can put a link in it.
         let new = home.with_file_name(format!(".{}-{}", host.word(), std::process::id()));
-        private_folder(&new.join(".rv2/bin")).map_err(Error::file("Making", &new))?;
+        private_folder(&new.join(".rv/bin")).map_err(Error::file("Making", &new))?;
         let placed =
-            std::fs::write(new.join(".rv2/bin/rv"), "").and_then(|()| std::fs::rename(&new, &home));
+            std::fs::write(new.join(".rv/bin/rv"), "").and_then(|()| std::fs::rename(&new, &home));
         if placed.is_err() {
             // Another start was first.
             let _ = std::fs::remove_dir_all(&new);
@@ -443,7 +443,7 @@ mod tests {
 
     fn world() -> (tempfile::TempDir, Paths) {
         let home = tempfile::tempdir().unwrap();
-        let paths = Paths::at(home.path().join(".rv2"), home.path());
+        let paths = Paths::at(home.path().join(".rv"), home.path());
         (home, paths)
     }
 
@@ -537,6 +537,6 @@ mod tests {
         let first = home(&paths, Host::Pi).unwrap();
         std::fs::write(first.join("sign-in"), "x").unwrap();
         assert_eq!(home(&paths, Host::Pi).unwrap(), first);
-        assert!(first.join("sign-in").exists() && first.join(".rv2/bin/rv").exists());
+        assert!(first.join("sign-in").exists() && first.join(".rv/bin/rv").exists());
     }
 }

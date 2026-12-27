@@ -30,10 +30,10 @@ impl Home {
     fn new(name: &str) -> Self {
         let at = std::env::temp_dir().join(format!("rv-wiring-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&at);
-        fs::create_dir_all(at.join(".rv2/bin")).unwrap();
-        fs::write(at.join(".rv2/bin/rv"), "#!/bin/sh\n").unwrap();
-        fs::set_permissions(at.join(".rv2/bin/rv"), PermissionsExt::from_mode(0o755)).unwrap();
-        let paths = Paths::at(at.join(".rv2"), &at);
+        fs::create_dir_all(at.join(".rv/bin")).unwrap();
+        fs::write(at.join(".rv/bin/rv"), "#!/bin/sh\n").unwrap();
+        fs::set_permissions(at.join(".rv/bin/rv"), PermissionsExt::from_mode(0o755)).unwrap();
+        let paths = Paths::at(at.join(".rv"), &at);
         Self { at, paths }
     }
 
@@ -55,7 +55,7 @@ impl Home {
             for entry in fs::read_dir(folder).unwrap() {
                 let at = entry.unwrap().path();
                 let what = fs::symlink_metadata(&at).unwrap();
-                if at == self.at.join(".rv2") {
+                if at == self.at.join(".rv") {
                     continue;
                 }
                 let bytes = if what.is_file() { fs::read(&at).unwrap() } else { Vec::new() };
@@ -225,7 +225,7 @@ fn the_record_may_be_lost() {
         }
         let before = home.everything();
         install(host, &home.paths).unwrap();
-        fs::remove_file(home.at.join(".rv2/wired.json")).unwrap();
+        fs::remove_file(home.at.join(".rv/wired.json")).unwrap();
         remove(host, &home.paths).unwrap();
         // Folders stay, because nobody knows whose they are.
         let mut after = home.everything();
@@ -342,7 +342,7 @@ fn muse_gets_the_version_it_needs() {
     install(Host::Muse, &home.paths).unwrap();
     assert_eq!(version(&home), 1);
     // As an older rv left it.
-    let hooks = home.at.join(".config/muse/rv2-hooks.json");
+    let hooks = home.at.join(".config/muse/rv-hook.json");
     home.put(settings, &format!("{{\"managed_hooks_path\": \"{}\"}}", hooks.display()));
     assert!(matches!(check(Host::Muse, &home.paths).unwrap(), Wired::Broken(_)));
     install(Host::Muse, &home.paths).unwrap();
@@ -537,7 +537,7 @@ console.log(said?.block ? said.blockReason : 'runs');
 /// out.
 #[test]
 fn settings_above_those_of_a_project() {
-    let inside = Paths::at("/home/rv/.rv2", "/home/rv");
+    let inside = Paths::at("/home/rv/.rv", "/home/rv");
     let (file, text) = above_projects(Host::Claude, &inside).unwrap();
     assert_eq!(file, "/etc/claude-code/managed-settings.json");
     let settings: serde_json::Value = serde_json::from_str(&text).unwrap();

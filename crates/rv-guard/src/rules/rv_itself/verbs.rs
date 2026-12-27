@@ -1,7 +1,7 @@
 //! Which `rv` commands make rv weaker.
 //!
-//! The table holds this rv's commands and the Swift rv's, because both are on
-//! the computer until the switch. A command that is not here runs: `rv log`,
+//! The table also holds the commands that rv had as a Swift program: agents
+//! learned them, and one may come back. A command that is not here runs: `rv log`,
 //! `rv why`, `rv status`, `rv --version`.
 
 use rv_shell::Run;

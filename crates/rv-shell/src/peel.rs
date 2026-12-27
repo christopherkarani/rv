@@ -136,7 +136,6 @@ const WRAPPERS: &[Wrapper] = &[
     wrapper("kubectl exec", "nc", &["--namespace", "--container"], 1),
     // Programs that set something up first: keys, a tool version, a venv.
     wrapper("rv run", "", &["--key", "--env"], 0),
-    wrapper("rv2 run", "", &["--key", "--env"], 0),
     wrapper("op run", "", &["--env-file", "--account"], 0),
     wrapper("varlock run", "", &[], 0),
     wrapper("doppler run", "pc", &["--project", "--config"], 0),

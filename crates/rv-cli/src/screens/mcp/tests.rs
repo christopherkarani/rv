@@ -143,9 +143,9 @@ done
 impl Home {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let paths = Paths::at(folder.path().join(".rv2"), folder.path());
+        let paths = Paths::at(folder.path().join(".rv"), folder.path());
         let home = Self { folder, paths };
-        home.put(".rv2/bin/rv", "");
+        home.put(".rv/bin/rv", "");
         home.put(".claude.json", "{}");
         home.put(".cursor/other.json", "{}");
         home.put("shop/.git/HEAD", "");
@@ -718,10 +718,10 @@ fn the_open_list() {
         );
         call.to_string()
     };
-    home.put(".rv2/mcp/last/linear.json", &call("linear", "list_issues", "claude", 2));
-    home.put(".rv2/mcp/now/1.json", &call("playwright", "take_screenshot", "codex", 0));
+    home.put(".rv/mcp/last/linear.json", &call("linear", "list_issues", "claude", 2));
+    home.put(".rv/mcp/now/1.json", &call("playwright", "take_screenshot", "codex", 0));
     let why = serde_json::to_string(&Trouble::SignIn).unwrap();
-    home.put(".rv2/mcp/trouble/revenuecat.json", &why);
+    home.put(".rv/mcp/trouble/revenuecat.json", &why);
     list::show(&home.desk(&person), None).unwrap();
 }
 
@@ -731,7 +731,7 @@ fn the_open_list() {
 #[ignore = "downloads servers"]
 fn real_servers() {
     let Some(at) = std::env::var_os("RV_TRY_HOME") else { return };
-    let paths = Paths::at(Path::new(&at).join(".rv2"), &at);
+    let paths = Paths::at(Path::new(&at).join(".rv"), &at);
     let person = Scripted::default();
     let desk = Desk::new(&paths, &person, Path::new(&at).to_owned());
     for what in std::env::var("RV_TRY_ADD").unwrap_or_default().split(',') {

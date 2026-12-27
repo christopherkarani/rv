@@ -262,7 +262,7 @@ pub(in crate::screens) fn judged_again(
     let around = Around {
         config: config.clone(),
         home: home.to_owned(),
-        rv_root: home.join(".rv2"),
+        rv_root: home.join(".rv"),
         project: Some("/work".into()),
         far_databases: Vec::new(),
     };
@@ -413,7 +413,7 @@ fn few<T>(all: &[T], line: impl Fn(&T) -> String) -> Vec<String> {
     lines
 }
 
-/// `.git/hooks/pre-commit`, and `in ~/.rv2/held/38n…`
+/// `.git/hooks/pre-commit`, and `in ~/.rv/held/38n…`
 fn held(landed: &Landed, home: &Path) -> Option<(String, String)> {
     let first = landed.held.first()?;
     let what = match landed.held.len() {

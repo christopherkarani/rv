@@ -32,14 +32,14 @@ fn what_it_cannot_read_is_passed_over() {
     tell(&rv, "nobody", &asked("hello"));
     let output = rv.rv(&["hear"], &asked("hello"));
     assert!(output.status.success() && output.stdout.is_empty() && output.stderr.is_empty());
-    assert!(!rv.home.path().join(".rv2/log").exists());
+    assert!(!rv.home.path().join(".rv/log").exists());
 }
 
 #[test]
 fn a_log_that_cannot_be_written_stops_nothing() {
     let rv = Installed::new();
     // Root may write anywhere, but not into a file as if it was a folder.
-    std::fs::write(rv.home.path().join(".rv2/log"), "").unwrap();
+    std::fs::write(rv.home.path().join(".rv/log"), "").unwrap();
     tell(&rv, "claude", &asked("hello"));
     let output = rv.ask_claude("ls");
     assert!(output.status.success() && output.stdout.is_empty(), "{output:?}");
@@ -72,7 +72,7 @@ fn a_job_is_written_down_from_the_message_to_the_answer() {
     assert_eq!((&events[2]["failed"], &events[2]["tests"]), (&json!(false), &json!(false)));
     assert_eq!(events[3]["words"], "Done. I used [redacted].");
     assert!(!rv.log().contains("aB3dE6"), "{}", rv.log());
-    let folder = rv.home.path().join(".rv2/log");
+    let folder = rv.home.path().join(".rv/log");
     let file = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap();
     assert_eq!(file.metadata().unwrap().permissions().mode() & 0o077, 0);
 }

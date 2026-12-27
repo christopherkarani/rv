@@ -19,7 +19,7 @@ pub struct Installed {
 impl Installed {
     pub fn new() -> Self {
         let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-        let bin = home.path().join(".rv2/bin");
+        let bin = home.path().join(".rv/bin");
         std::fs::create_dir_all(&bin).unwrap();
         // A link, not a copy: a file that is still being written cannot be
         // started, and another test may be starting a process right now.
@@ -57,7 +57,7 @@ impl Installed {
         args: &[&str],
         variables: &[(&str, &str)],
     ) -> std::process::Child {
-        Command::new(self.home.path().join(".rv2/bin/rv"))
+        Command::new(self.home.path().join(".rv/bin/rv"))
             .args(args)
             .envs(variables.iter().copied())
             .current_dir(folder)
@@ -130,7 +130,7 @@ impl Installed {
     }
 
     pub fn log(&self) -> String {
-        let folder = self.home.path().join(".rv2/log");
+        let folder = self.home.path().join(".rv/log");
         let mut text = String::new();
         for file in std::fs::read_dir(folder).unwrap() {
             text += &std::fs::read_to_string(file.unwrap().path()).unwrap();

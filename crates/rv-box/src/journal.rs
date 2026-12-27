@@ -90,7 +90,7 @@ mod tests {
 
     fn world() -> (tempfile::TempDir, PathBuf, Journal) {
         let home = tempfile::tempdir().unwrap();
-        let log = home.path().join(".rv2/log");
+        let log = home.path().join(".rv/log");
         std::fs::create_dir_all(&log).unwrap();
         let journal = Journal::of(home.path());
         (home, log.join("2026-12.jsonl"), journal)

@@ -28,7 +28,7 @@ struct Installed {
 impl Installed {
     fn new() -> Self {
         let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-        let bin = home.path().join(".rv2/bin");
+        let bin = home.path().join(".rv/bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(home.path().join("tmp")).unwrap();
         std::fs::hard_link(env!("CARGO_BIN_EXE_rv"), bin.join("rv")).unwrap();
@@ -46,7 +46,7 @@ impl Installed {
 
     /// What `rv keys add STRIPE_SECRET_KEY` leaves behind.
     fn keep_a_key(&self) {
-        let folder = self.home.path().join(".rv2/keys");
+        let folder = self.home.path().join(".rv/keys");
         let sites = vec![Site::new("api.stripe.com")];
         let key = Key::new("STRIPE_SECRET_KEY", sites, KeyKind::Sent);
         let sealed = store::sealed(&folder, &Value::new(PASSWORD.into())).unwrap();
@@ -72,13 +72,13 @@ impl Installed {
 
     /// Without a terminal, as a script runs it.
     fn piped(&self, project: &str, args: &[&str]) -> Output {
-        let rv = self.home.path().join(".rv2/bin/rv");
+        let rv = self.home.path().join(".rv/bin/rv");
         self.command(rv, project).args(args).stdin(Stdio::null()).output().unwrap()
     }
 
     /// Types this line into a new terminal, which `script` makes.
     fn typed(&self, project: &str, line: &str) -> Terminal {
-        let line = line.replace("rv ", &format!("{}/.rv2/bin/rv ", self.home.path().display()));
+        let line = line.replace("rv ", &format!("{}/.rv/bin/rv ", self.home.path().display()));
         Terminal::open(self.command("script", project), &line)
     }
 
@@ -93,7 +93,7 @@ impl Installed {
     /// Everything rv has written anywhere.
     fn files(&self) -> Vec<(PathBuf, Vec<u8>)> {
         let mut found = Vec::new();
-        let mut folders = vec![self.home.path().join(".rv2"), self.home.path().join("tmp")];
+        let mut folders = vec![self.home.path().join(".rv"), self.home.path().join("tmp")];
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(folder).unwrap() {
                 let path = entry.unwrap().path();
@@ -128,9 +128,9 @@ fn a_program_runs_as_ever_and_the_key_never_shows() {
 
     // Nothing yet.
     let empty = rv.typed("shop", "rv keys").end();
-    check(empty, 0, &["◆ rv keys", "○ No keys yet", "> Add one: rv2 keys add"]);
+    check(empty, 0, &["◆ rv keys", "○ No keys yet", "> Add one: rv keys add"]);
     let empty = rv.typed("shop", "rv run env").end();
-    check(empty, 125, &["✕ rv keeps no key yet", "rv2 keys add"]);
+    check(empty, 125, &["✕ rv keeps no key yet", "rv keys add"]);
 
     rv.keep_a_key();
     let mut list = rv.typed("shop", "rv keys");
@@ -161,7 +161,7 @@ fn a_program_runs_as_ever_and_the_key_never_shows() {
 
     // The processes of this terminal, with their arguments and environment.
     let ran = rv.unlocked("shop", "rv run sh -c 'ps eww'");
-    check(ran, 0, &["PID", ".rv2/bin/rv"]);
+    check(ran, 0, &["PID", ".rv/bin/rv"]);
 
     // How a program ends.
     let ran = rv.unlocked("shop", "rv run sh -c 'echo \"$0 $1\"; exit 3' -- --help");
@@ -198,7 +198,7 @@ fn a_program_runs_as_ever_and_the_key_never_shows() {
     assert_eq!(files.len(), 2, "{files:?}");
     for (path, bytes) in files {
         assert!(!has(&bytes, REAL), "{}", path.display());
-        assert!(path.starts_with(rv.home.path().join(".rv2/keys")), "{}", path.display());
+        assert!(path.starts_with(rv.home.path().join(".rv/keys")), "{}", path.display());
     }
     // Its last four letters are for the person who looks at the list.
     assert!(!everything.contains(REAL) && !everything.contains(&REAL[12..]), "it was shown");
@@ -235,7 +235,7 @@ fn a_key_is_never_taken_from_a_command_line_or_a_script() {
     );
     run(&["keys", "forget", "ACME_API_KEY"], 2, "no key by that name");
     run(&["run", "env"], 125, "rv keeps no key yet");
-    assert!(!rv.home.path().join(".rv2/keys").exists());
+    assert!(!rv.home.path().join(".rv/keys").exists());
 }
 
 /// Esc changes nothing. With an agent above, as when one runs this test, rv
@@ -261,5 +261,5 @@ fn a_key_is_asked_for_at_once_and_esc_gives_up() {
     let refused = code == 1 && shown.contains(refusal);
     assert!(refused || (code == 0 && shown.contains("Nothing changed.")), "[{code}] {shown}");
     assert!(!shown.contains("sk_live"), "{shown}");
-    assert!(!rv.home.path().join(".rv2/keys").exists());
+    assert!(!rv.home.path().join(".rv/keys").exists());
 }

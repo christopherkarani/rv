@@ -99,7 +99,7 @@ fn what_a_person_asked_is_the_name_of_the_job() {
     press(&mut terminal, "q");
     assert_eq!(terminal.end().1, 0);
     // The next look knows when this one was.
-    assert!(world.home.path().join(".rv2/term.json").exists());
+    assert!(world.home.path().join(".rv/term.json").exists());
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn an_agent_in_a_box_is_seen_at_work() {
     world.agent(
         "ask() { printf '{\"session_id\":\"b\",\"cwd\":\"%s\",\"hook_event_name\":\"PreToolUse\",\
          \"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"%s\"}}' \"$PWD\" \"$1\" \
-         | \"$HOME/.rv2/bin/rv\" hook claude > /dev/null; }; \
+         | \"$HOME/.rv/bin/rv\" hook claude > /dev/null; }; \
          ask 'npm run build'; echo new > new.txt; ask 'git reset --hard'; \
          while [ ! -f \"$HOME/go\" ]; do sleep 0.1; done",
     );

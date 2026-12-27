@@ -155,7 +155,7 @@ class World:
     def __init__(self, release):
         # Short, because sockets have to fit below it.
         self.home = pathlib.Path(tempfile.mkdtemp(prefix="rv-", dir="/tmp")).resolve()
-        self.root = self.home / ".rv2"
+        self.root = self.home / ".rv"
         shutil.copytree(release, self.root, symlinks=True)
         self.rv = str(self.root / "bin/rv")
         self.box = self.root / "box"
@@ -223,7 +223,7 @@ class World:
         """Puts the script in Claude's place in the home that boxes share."""
         home = self.box / "home/claude"
         place = home / ".local/bin/claude"
-        for folder in (place.parent, home / ".rv2/bin"):
+        for folder in (place.parent, home / ".rv/bin"):
             folder.mkdir(parents=True, exist_ok=True)
         place.unlink(missing_ok=True)
         shutil.copy(HERE / "agent.sh", place)
@@ -634,8 +634,8 @@ def main():
           else f"\nAll good, in {minutes} min {seconds} s.")
     print("""
 Left for a person, in a project of yours, with an installed rv:
-  rv2 claude   sign in with /login once, end it, start it again: it stays signed in
-               (the same for rv2 codex, opencode and pi; agy takes the API key in the project)
+  rv claude   sign in with /login once, end it, start it again: it stays signed in
+               (the same for rv codex, opencode and pi; agy takes the API key in the project)
   close the lid for a minute while an agent works, open it: it goes on
   switch the network off before the very first start: rv says so and goes on later""")
     sys.exit(1 if failed else 0)

@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn a_yes_counts_for_the_hook_it_was_given_for() {
         let home = std::env::temp_dir().join(format!("rv-codex-{}", std::process::id()));
-        let paths = Paths::at(home.join(".rv2"), &home);
+        let paths = Paths::at(home.join(".rv"), &home);
         std::fs::create_dir_all(home.join(".codex")).unwrap();
         let ours = serde_json::json!({ "hooks": [{ "command": shell_line(Host::Codex, &paths) }] });
         let other = serde_json::json!({ "hooks": [{ "command": "true" }] });

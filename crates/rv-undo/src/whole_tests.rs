@@ -58,7 +58,7 @@ pub(crate) fn pretend(
         }
     }
     let changing = from.join("changing.txt");
-    if changing.exists() && !from.iter().any(|part| part == ".rv2") {
+    if changing.exists() && !from.iter().any(|part| part == ".rv") {
         std::fs::write(changing, "written late\n")?;
         std::fs::write(to.join("stray"), "")?;
     }

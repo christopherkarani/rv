@@ -31,8 +31,8 @@ impl Released {
     fn new(version: &str, extra: &str) -> Self {
         let rv = Installed::new();
         let home = rv.home.path();
-        fs::create_dir_all(home.join(".rv2/lib")).unwrap();
-        fs::write(home.join(".rv2/lib/rv-linux"), "own").unwrap();
+        fs::create_dir_all(home.join(".rv/lib")).unwrap();
+        fs::write(home.join(".rv/lib/rv-linux"), "own").unwrap();
         fs::create_dir(home.join(".claude")).unwrap();
         let folder = home.join("release");
         fs::create_dir(&folder).unwrap();
@@ -52,7 +52,7 @@ impl Released {
         let made = self.rv.home.path().join("made");
         // The real one stands beside the script, or it would not find its folder.
         let script = format!(
-            "#!/bin/bash\n[ \"$1\" != --version ] || exec echo 'rv2 {version}'\n{extra}\n\
+            "#!/bin/bash\n[ \"$1\" != --version ] || exec echo 'rv {version}'\n{extra}\n\
              at=$(dirname \"$0\")\n[ -e \"$at/real\" ] || ln '{}' \"$at/real\"\n\
              exec \"$at/real\" \"$@\"\n",
             env!("CARGO_BIN_EXE_rv")
@@ -82,7 +82,7 @@ impl Released {
     }
 
     fn at(&self, file: &str) -> PathBuf {
-        self.rv.home.path().join(".rv2").join(file)
+        self.rv.home.path().join(".rv").join(file)
     }
 
     fn open(&self, words: &str) -> Terminal {
@@ -131,7 +131,7 @@ fn a_newer_rv_takes_its_place_and_the_old_one_comes_back() {
         "the same answers to your last 3 commands",
         "every hook answers",
         "rv 9.1.0 is guarding Claude",
-        "rv2 upgrade --undo",
+        "rv upgrade --undo",
     ] {
         assert!(said.contains(line), "{line} is not in\n{said}");
     }
@@ -151,7 +151,7 @@ fn undo_puts_both_files_of_the_version_before_in_place() {
     let old = it.at("before/0.0.9");
     fs::create_dir_all(old.join("lib")).unwrap();
     let script = format!(
-        "#!/bin/bash\n[ \"$1\" != --version ] || exec echo 'rv2 0.0.9'\nat=$(dirname \"$0\")\n\
+        "#!/bin/bash\n[ \"$1\" != --version ] || exec echo 'rv 0.0.9'\nat=$(dirname \"$0\")\n\
          [ -e \"$at/real\" ] || ln '{}' \"$at/real\"\nexec \"$at/real\" \"$@\"\n",
         env!("CARGO_BIN_EXE_rv")
     );

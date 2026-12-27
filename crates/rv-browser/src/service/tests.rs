@@ -95,7 +95,7 @@ fn agents_and_people_each_hear_what_is_theirs() {
     other.keep(&site, json!({"cookies": [], "storage": {}}), true).unwrap();
     let browser = Browser::new(logins).unwrap();
     let about = browser.about();
-    assert!(about.contains("signed it in to: shop.com.") && about.contains("rv2 browser share"));
+    assert!(about.contains("signed it in to: shop.com.") && about.contains("rv browser share"));
     let socket = home.path().join(SOCKET);
     // An agent may come before the service is there.
     let early = {
@@ -130,7 +130,7 @@ fn agents_and_people_each_hear_what_is_theirs() {
     // Nobody who watches may speak for an agent, or see what is kept.
     person.say(&json!({"do": "ask", "seat": 1, "say": {}}));
     person.say(&json!({"do": "share", "site": "localhost:3000"}));
-    assert!(person.wait("error").as_str().unwrap().contains("rv2 browser"));
+    assert!(person.wait("error").as_str().unwrap().contains("rv browser"));
     person.say(&json!({"do": "forget", "site": "shop.com"}));
     assert_eq!(person.wait("forgot"), "shop.com");
     assert!(other.sites().is_empty() && browser.sites().is_empty());

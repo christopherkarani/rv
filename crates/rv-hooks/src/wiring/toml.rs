@@ -120,13 +120,13 @@ mod tests {
     #[test]
     fn what_goes_in_comes_out_again() {
         for text in [THEIRS, "", "model = \"x\"", "[mcp_servers]\n", "[a]\nb = 1\n# end\n"] {
-            let with = add(text, "mcp_servers", "rv2", &ours()).unwrap();
+            let with = add(text, "mcp_servers", "rv", &ours()).unwrap();
             let there = list(&with, "mcp_servers").unwrap();
-            assert_eq!(there.iter().find(|(name, _)| name == "rv2").unwrap().1, ours(), "{with}");
+            assert_eq!(there.iter().find(|(name, _)| name == "rv").unwrap().1, ours(), "{with}");
             assert_eq!(there.len(), list(text, "mcp_servers").unwrap().len() + 1);
             // Twice is once.
-            assert_eq!(add(&with, "mcp_servers", "rv2", &ours()).unwrap(), with);
-            let without = cut(&with, "mcp_servers", "rv2").unwrap();
+            assert_eq!(add(&with, "mcp_servers", "rv", &ours()).unwrap(), with);
+            let without = cut(&with, "mcp_servers", "rv").unwrap();
             assert_eq!(without.trim_end(), text.trim_end());
         }
     }
@@ -148,13 +148,13 @@ mod tests {
     #[test]
     fn other_ways_to_write_it() {
         let inline = "mcp_servers = { tasks = { url = \"http://127.0.0.1:3000\" } }\n";
-        let with = add(inline, "mcp_servers", "rv2", &ours()).unwrap();
+        let with = add(inline, "mcp_servers", "rv", &ours()).unwrap();
         assert_eq!(list(&with, "mcp_servers").unwrap().len(), 2, "{with}");
         assert_eq!(
-            list(&cut(&with, "mcp_servers", "rv2").unwrap(), "mcp_servers").unwrap().len(),
+            list(&cut(&with, "mcp_servers", "rv").unwrap(), "mcp_servers").unwrap().len(),
             1
         );
-        assert!(add("mcp_servers = 1", "mcp_servers", "rv2", &ours()).is_err());
+        assert!(add("mcp_servers = 1", "mcp_servers", "rv", &ours()).is_err());
         assert_eq!(list("a = 1\nb =\n", "mcp_servers").unwrap_err(), "line 2 is not TOML");
     }
 }

@@ -28,7 +28,7 @@ pub(crate) fn around(packs: BTreeSet<String>) -> Around {
     Around {
         config: Config { packs, ..Config::default() },
         home: PathBuf::from("/Users/ann"),
-        rv_root: PathBuf::from("/Users/ann/.rv2"),
+        rv_root: PathBuf::from("/Users/ann/.rv"),
         project: Some(PathBuf::from("/Users/ann/work/app")),
         far_databases: Vec::new(),
     }

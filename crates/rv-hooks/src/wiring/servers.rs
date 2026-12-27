@@ -156,7 +156,8 @@ impl List {
     }
 }
 
-/// Whether an entry starts an rv: this one, an older one, or the Swift rv.
+/// Whether an entry starts an rv: this one, or one from before under another
+/// name.
 fn is_an_rv(entry: &Value) -> bool {
     let words = |name: &str| match entry.get(name) {
         Some(Value::String(word)) => vec![word.as_str()],
@@ -234,6 +235,7 @@ pub fn of_project(project: &Path) -> Result<Vec<Theirs>> {
 }
 
 /// Puts rv's entry into an app, and takes those servers out that rv has now.
+/// An entry that rv had under another name goes: it would offer them twice.
 ///
 /// # Errors
 ///
@@ -247,6 +249,13 @@ pub fn install(app: App, paths: &Paths, taken: &[Theirs]) -> Result<()> {
         let mut after = now.clone();
         if !is_there {
             after = Some(list.with(after.as_deref(), COMMAND_NAME, &wanted)?);
+        }
+        let is_older = |(name, entry): &&(String, Value)| name != COMMAND_NAME && is_an_rv(entry);
+        for (name, _) in entries.iter().filter(is_older) {
+            after = match after {
+                Some(text) => list.without(&text, name)?,
+                None => None,
+            };
         }
         for one in taken.iter().filter(|one| one.file == list.file) {
             // Only the one that rv read, not what the person made of it since.
