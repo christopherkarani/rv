@@ -581,6 +581,32 @@ fn a_box_starts_without_what_rv_cannot_read() {
     assert!(shown.contains("The box starts without it."), "{shown}");
 }
 
+/// An agent would look for the file, and its person would not know why.
+#[test]
+fn a_file_that_stays_out_for_its_keys_is_named_below_ready() {
+    let world = World::new();
+    world.agent("ls > seen.txt");
+    let (said, _) = world.run("claude");
+    assert!(!said.contains("stays out"), "{said}");
+    let shown = |columns| {
+        let (said, status) = in_a_terminal(&world, columns);
+        assert_eq!(status, Some(0), "{said}");
+        let words = console::strip_ansi_codes(&said).replace('\r', "");
+        words.split_once("✓ Ready").unwrap().1.to_owned()
+    };
+    sh(&world.shop(""), "printf '\\060\\202\\001\\000' > app.p12");
+    let below = shown(90);
+    assert!(below.contains("\n ◐ Folder    app.p12 stays out, for its keys\n"), "{below}");
+    assert!(!world.read("seen.txt").contains("app.p12"));
+    sh(&world.shop(""), "cp app.p12 more.p12; cp app.p12 other.p12");
+    let below = shown(90);
+    assert!(below.contains("app.p12 and 2 more stay out, for their keys\n"), "{below}");
+    let below = shown(40);
+    assert!(below.contains("for their") && !below.contains('…'), "{below}");
+    let (said, _) = world.run("claude");
+    assert_eq!(said.matches("app.p12").count(), 1, "{said}");
+}
+
 /// The path is there to its end, and nobody is sent to `rv doctor`, which
 /// cannot help.
 #[test]

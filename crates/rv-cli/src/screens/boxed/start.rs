@@ -315,13 +315,7 @@ impl Start<'_> {
         });
         let copied = ProjectCopy::make_watched(self.project, run.folder(), &progress);
         let (copy, in_files) = copied.map_err(|why| self.not_copied(&why))?;
-        let mut found = format!("{name} · {}", look::count(copy.files, "file", "files"));
-        if let [first, more @ ..] = &*copy.left_out {
-            let first = look::plain(&first.display().to_string());
-            let more = if more.is_empty() { String::new() } else { format!(" and {}", more.len()) };
-            found.push_str(&format!(" · left out, for its keys: {first}{more}"));
-        }
-        step.done(&found);
+        step.done(&format!("{name} · {}", look::count(copy.files, "file", "files")));
 
         let step = self.stage.step("Keys", "Finding the keys this project uses");
         step.when_slow("A window is asking to use rv's keys: choose Always Allow.");
@@ -343,6 +337,7 @@ impl Start<'_> {
         let servers = self.servers();
         says.extend(servers.map(|all| look::count(all, "MCP server", "MCP servers")));
         let mut wrong = missing(&copy.unread);
+        wrong.extend(left_out(&copy.left_out));
         let (browser, is_wrong) = self.browser();
         wrong.extend(is_wrong.iter().map(|wrong| browser_line(wrong)));
         Ok(Packed { copy, kept, in_files, browser, seat: None, says, wrong })
@@ -710,6 +705,17 @@ fn missing(unread: &[PathBuf]) -> Vec<String> {
     let text = match more.len() {
         0 => format!("rv can't read {first}. The box starts without it."),
         more => format!("rv can't read {first} and {more} more. The box starts without them."),
+    };
+    look::lines(Mark::Partly, "Folder", &text)
+}
+
+/// `◐ Folder    data/app.db and 2 more stay out, for their keys`
+fn left_out(files: &[PathBuf]) -> Vec<String> {
+    let [first, more @ ..] = files else { return Vec::new() };
+    let first = look::plain(&first.display().to_string());
+    let text = match more.len() {
+        0 => format!("{first} stays out, for its keys"),
+        more => format!("{first} and {more} more stay out, for their keys"),
     };
     look::lines(Mark::Partly, "Folder", &text)
 }
