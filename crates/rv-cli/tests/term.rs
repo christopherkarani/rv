@@ -88,12 +88,16 @@ fn what_a_person_asked_is_the_name_of_the_job() {
     terminal.wait_for("make the page blue");
     asks(&world, "npm test");
     terminal.wait_for("Running the tests");
-    let says = "It is blue. Should the links be blue too, or stay as they are?";
+    let says = "## Done\n\n- Another line of it.\n\nIt is blue. Should the links be blue too, or stay as they are?";
     tells(
         &world,
         &serde_json::json!({ "hook_event_name": "Stop", "last_assistant_message": says }),
     );
     terminal.wait_for("Claude waits for you.");
+    // The answer comes first, with its question, and then how it went.
+    press(&mut terminal, "\r");
+    terminal.wait_for("Another line of it.");
+    terminal.wait_for("Answer in its own window.");
     press(&mut terminal, "\r");
     terminal.wait_for("Stopped to ask you something");
     press(&mut terminal, "q");

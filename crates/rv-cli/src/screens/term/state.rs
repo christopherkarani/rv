@@ -35,7 +35,10 @@ pub(super) enum Tab {
 pub(super) enum View {
     Now,
     Log,
+    /// How a job went.
     Page,
+    /// What it came to.
+    Answer,
 }
 
 /// Which jobs the log shows.
@@ -71,6 +74,8 @@ pub(super) enum Sheet {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Toast {
     pub(super) is_good: bool,
+    /// Neither good nor bad, only something to know.
+    pub(super) is_plain: bool,
     pub(super) says: String,
     pub(super) note: String,
     pub(super) at: Instant,
@@ -86,6 +91,8 @@ pub(super) enum Deed {
     /// Shows the browser of the box with this id.
     Browser(String),
     Copy(String),
+    /// All that an agent answered.
+    CopyAnswer(String),
 }
 
 /// What the keys at the bottom do.
@@ -95,6 +102,8 @@ pub(super) enum Act {
     Arrows,
     /// One step closer to the picked line.
     Enter,
+    /// From the answer to how it went.
+    Steps,
     /// Asks whether these steps of a job go back.
     Ask(String, Vec<String>),
     /// The person saw that this job needs a look.
@@ -118,6 +127,13 @@ pub(super) struct Term {
     pub(super) tab: Tab,
     /// The job whose page is open.
     pub(super) page: Option<String>,
+    /// Its page shows how it went, also when there is an answer.
+    pub(super) is_on_steps: bool,
+    /// How many lines of the answer are above the window, how many can be, and
+    /// how many are in it.
+    pub(super) scroll: usize,
+    pub(super) most: usize,
+    pub(super) room: usize,
     /// The picked line of each list, once the person moved.
     pub(super) picked: HashMap<View, String>,
     /// How many lines of each list are above the window.
@@ -154,6 +170,10 @@ impl Term {
             world,
             tab: Tab::Now,
             page: None,
+            is_on_steps: false,
+            scroll: 0,
+            most: 0,
+            room: 0,
             picked: HashMap::new(),
             from: HashMap::new(),
             keys_of_lines: Vec::new(),
@@ -175,8 +195,10 @@ impl Term {
         }
     }
 
-    pub(super) const fn view(&self) -> View {
-        match (&self.page, self.tab) {
+    pub(super) fn view(&self) -> View {
+        let page = self.page.as_ref().map(|page| self.world.job(page));
+        match (page, self.tab) {
+            (Some(Some(job)), _) if job.has_answer() && !self.is_on_steps => View::Answer,
             (Some(_), _) => View::Page,
             (None, Tab::Log) => View::Log,
             (None, Tab::Now) => View::Now,
@@ -273,7 +295,12 @@ impl Term {
 
     pub(super) fn say(&mut self, is_good: bool, says: &str, note: &str) {
         let (says, note) = (says.to_owned(), note.to_owned());
-        self.toast = Some(Toast { is_good, says, note, at: Instant::now() });
+        self.toast = Some(Toast { is_good, is_plain: false, says, note, at: Instant::now() });
+    }
+
+    fn tell(&mut self, says: &str) {
+        self.say(false, says, "");
+        self.toast.iter_mut().for_each(|toast| toast.is_plain = true);
     }
 
     const fn is_busy(&self) -> bool {
@@ -308,6 +335,7 @@ impl Term {
 
     fn leave_page(&mut self) {
         self.page = None;
+        (self.is_on_steps, self.scroll) = (false, 0);
         self.open.clear();
         self.picked.remove(&View::Page);
         self.from.remove(&View::Page);
@@ -316,6 +344,7 @@ impl Term {
     fn open_page(&mut self, job: String, at: Option<String>) {
         self.leave_page();
         self.page = Some(job);
+        self.is_on_steps = at.is_some();
         self.picked.extend(at.map(|at| (View::Page, at)));
     }
 
@@ -333,7 +362,7 @@ impl Term {
         let name = match key {
             Key::Left | Key::Right => {
                 match (&self.sheet, self.view()) {
-                    (None, View::Page) => self.hop(key == Key::Right),
+                    (None, View::Page | View::Answer) => self.hop(key == Key::Right),
                     (None, View::Log) => self.filter(key == Key::Right),
                     (None, View::Now) => self.step_by(key == Key::Right),
                     _ => {}
@@ -363,6 +392,13 @@ impl Term {
             }
             Key::Down | Key::Letter('j') => {
                 self.step_down(true);
+                return None;
+            }
+            Key::PageUp | Key::PageDown | Key::Letter(' ') => {
+                if self.sheet.is_none() && self.view() == View::Answer {
+                    // Two lines stay, so that one finds the place again.
+                    self.read_on(key != Key::PageUp, self.room.saturating_sub(2).max(1));
+                }
                 return None;
             }
             Key::Enter => "⏎".to_owned(),
@@ -415,10 +451,11 @@ impl Term {
         match act {
             Act::Arrows => {}
             Act::Enter => self.enter(),
+            Act::Steps => self.is_on_steps = true,
             Act::Ask(job, steps) => self.sheet = Some(Sheet::Undo { job, steps, since: None }),
             Act::Seen(job) => {
                 self.seen.extend(self.world.job(&job).map(Self::seen_key));
-                self.say(false, "It moved to Done today.", "");
+                self.tell("It moved to Done today.");
             }
             Act::New => self.ask_for_an_agent(),
             Act::Go(tab) => self.go(tab),
@@ -480,7 +517,7 @@ impl Term {
         let place = of(self.page.as_deref()).or_else(|| self.here.clone()).or_else(|| of(picked));
         match place {
             Some((project, place)) => self.sheet = Some(Sheet::New { at: 0, project, place }),
-            None => self.say(false, "Start rv term in a project, and n starts an agent there.", ""),
+            None => self.tell("Start rv term in a project, and n starts an agent there."),
         }
     }
 
@@ -490,6 +527,7 @@ impl Term {
             return;
         }
         match self.view() {
+            View::Answer => self.leave_page(),
             View::Page => {
                 // Out of what is open first.
                 let inside = self.me.as_ref().and_then(|(key, what)| {
@@ -501,12 +539,33 @@ impl Term {
                         self.open.remove(&outer);
                         self.picked.insert(View::Page, outer);
                     }
+                    None if self.is_on_steps && self.has_answer() => {
+                        self.is_on_steps = false;
+                        self.open.clear();
+                        self.picked.remove(&View::Page);
+                        self.from.remove(&View::Page);
+                    }
                     None => self.leave_page(),
                 }
             }
             View::Log => self.go(Tab::Now),
             View::Now => {}
         }
+    }
+
+    /// Whether there is an answer behind the steps of this page.
+    fn has_answer(&self) -> bool {
+        let page = self.page.as_ref().and_then(|page| self.world.job(page));
+        page.is_some_and(Job::has_answer)
+    }
+
+    /// So many lines further in the answer, or back.
+    fn read_on(&mut self, is_down: bool, many: usize) {
+        self.scroll = if is_down {
+            (self.scroll + many).min(self.most)
+        } else {
+            self.scroll.saturating_sub(many)
+        };
     }
 
     /// One step closer to the picked line.
@@ -538,7 +597,9 @@ impl Term {
             all.get(to).map(|job| job.key.clone())
         });
         if let Some(to) = to {
+            let is_on_steps = self.is_on_steps;
             self.open_page(to, None);
+            self.is_on_steps = is_on_steps;
         }
     }
 
@@ -552,6 +613,9 @@ impl Term {
 
     /// On Now to the box above or below, and in a list one line.
     fn step_down(&mut self, is_down: bool) {
+        if self.sheet.is_none() && self.view() == View::Answer {
+            return self.read_on(is_down, 1);
+        }
         if self.sheet.is_some() || self.view() != View::Now {
             return self.step_by(is_down);
         }
@@ -583,19 +647,24 @@ impl Term {
         let Some((me, _)) = &self.me else { return };
         let at = all.iter().position(|key| key == me).unwrap_or(0);
         let to = if is_down { (at + 1).min(all.len() - 1) } else { at.saturating_sub(1) };
-        if let Some(key) = all.get(to) {
-            self.picked.insert(self.view(), key.clone());
+        if let Some(key) = all.get(to).cloned() {
+            let view = self.view();
+            // The answer of a job that ends does not take these lines away.
+            self.is_on_steps |= view == View::Page;
+            self.picked.insert(view, key);
         }
     }
 
     /// The bottom line: as many keys as fit, and always how to see the rest.
     pub(super) fn key_bar(&self) -> Line {
         let one = |(key, says, _): &Bound| Line::new().bold(key).plain(" ").grey(says);
-        let help = self.keys.iter().find(|(key, ..)| *key == "?").map(one);
+        // Beside a text that takes the whole window, the way back is that key.
+        let stays = if self.page.is_some() && self.view() == View::Answer { "esc" } else { "?" };
+        let help = self.keys.iter().find(|(key, ..)| *key == stays).map(one);
         let end = help.as_ref().map_or(0, |help| help.width() + 3);
         let mut parts: Vec<Line> = Vec::new();
         let mut taken = 1;
-        for bound in self.keys.iter().filter(|(key, ..)| *key != "?") {
+        for bound in self.keys.iter().filter(|(key, ..)| *key != stays) {
             let next = one(bound);
             if taken + next.width() + end >= self.columns {
                 break;

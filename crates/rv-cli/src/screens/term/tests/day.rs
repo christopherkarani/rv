@@ -22,7 +22,10 @@ struct MadeJob {
     ask: String,
     more: String,
     also: String,
+    by_another: bool,
     says: String,
+    answer: String,
+    is_open: bool,
     still: Option<i64>,
     waits: Option<i64>,
     asks: String,
@@ -172,7 +175,10 @@ impl MadeJob {
             ended: self.ended.map(at),
             ask: self.ask,
             more: self.more,
+            is_relayed: self.by_another,
             says: self.says,
+            answer: self.answer,
+            is_open: self.is_open,
             waits: self.waits.map(at),
             asks: self.asks,
             also: self.also,
@@ -195,6 +201,7 @@ impl MadeJob {
 struct Made {
     day: Vec<MadeJob>,
     more: Vec<MadeJob>,
+    open: Vec<MadeJob>,
     rough: Vec<MadeJob>,
 }
 
@@ -211,6 +218,12 @@ pub(in super::super) fn world() -> World {
 pub(in super::super) fn full() -> World {
     let made = made();
     of(made.day.into_iter().chain(made.more).collect(), clock(18, 47))
+}
+
+/// The same with a job whose question nobody answered.
+pub(in super::super) fn asked() -> World {
+    let made = made();
+    of(made.day.into_iter().chain(made.open).collect(), clock(18, 47))
 }
 
 pub(in super::super) fn rough() -> World {

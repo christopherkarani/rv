@@ -22,6 +22,7 @@ use super::super::{boxed, home::Guard, log, undo};
 use super::facts::{BoxFacts, Facts};
 use super::later;
 use super::world::{Changed, Needs, Since, World};
+use crate::hear::MOST_ANSWER;
 use crate::look::{agent, plain, sentence};
 use rv_hooks::wiring::{self, Wired};
 
@@ -383,7 +384,9 @@ impl State {
             Event::Asked { words } => Event::Asked { words: short(words) },
             Event::Waits { words } => Event::Waits { words: short(words) },
             Event::Answered { words, busy, failed } => {
-                Event::Answered { words: short(words), busy, failed }
+                let end = words.floor_char_boundary(MOST_ANSWER);
+                let words = words.get(..end).unwrap_or_default().to_owned();
+                Event::Answered { words, busy, failed }
             }
             Event::KeyUsed { .. }
             | Event::Served { .. }

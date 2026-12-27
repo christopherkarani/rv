@@ -120,15 +120,22 @@ impl Deed {
     }
 }
 
+/// How a line begins that is not the person's.
+pub(super) const ANOTHER: &str = "Another Claude said";
+
 /// Something said between the steps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Talk {
     /// It waits for an answer to this.
     Asks(String),
+    /// Nobody answered this, and it is over.
+    Unanswered(String),
     /// It got one.
     Answered(String),
     /// The person said something more.
     Said(String),
+    /// Another agent did.
+    Told(String),
 }
 
 impl Does {
@@ -614,6 +621,12 @@ fn moment(part: &Part, steps: &[Step], is_now: bool, failed: Option<usize>) -> O
             Talk::Asks(words) => ("Stopped to ask you something".to_owned(), Kind::Asks, words),
             Talk::Answered(words) => {
                 ("Asked you something, and you answered".to_owned(), Kind::Good, words)
+            }
+            Talk::Unanswered(words) => {
+                ("Asked you something, and got no answer".to_owned(), Kind::Asks, words)
+            }
+            Talk::Told(words) => {
+                (format!("{ANOTHER} “{}”", jobs::first(words)), Kind::Quiet, words)
             }
             Talk::Said(words) => (format!("You said “{}”", jobs::first(words)), Kind::Quiet, words),
         };

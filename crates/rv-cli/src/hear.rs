@@ -24,8 +24,10 @@ use crate::screens::boxed;
 
 /// The most that is read. What a command printed comes along, and can be long.
 const MOST_INPUT: u64 = 16 * 1024 * 1024;
-/// How much of a message and of an answer the log keeps, in bytes.
+/// How much of a message the log keeps, in bytes.
 const MOST_WORDS: usize = 4 * 1024;
+/// And how much of an answer: what came of the work is what a person reads.
+pub(crate) const MOST_ANSWER: usize = 16 * 1024;
 /// A larger file is not read to count its lines.
 const MOST_COUNTED: u64 = 1024 * 1024;
 /// How far back rv looks for the same message, in entries.
@@ -39,14 +41,14 @@ pub(crate) fn listen(host: Option<&OsStr>) -> ExitCode {
         let told = heard::hear(&input)?;
         let paths = Paths::installed().ok()?;
         let event = match told.heard {
-            Heard::Asked(words) => Event::Asked { words: self::words(&words) },
+            Heard::Asked(words) => Event::Asked { words: self::words(&words, MOST_WORDS) },
             Heard::Ended { call, command, failed, tests } => {
                 let known = || newest_like(host, told.session.as_deref(), &command?, &paths);
                 Event::Ended { call: call.or_else(known)?, failed, tests }
             }
-            Heard::Waits(words) => Event::Waits { words: self::words(&words) },
+            Heard::Waits(words) => Event::Waits { words: self::words(&words, MOST_WORDS) },
             Heard::Answered { words, busy, failed } => {
-                Event::Answered { words: self::words(&words), busy, failed }
+                Event::Answered { words: self::words(&words, MOST_ANSWER), busy, failed }
             }
         };
         write(host, told.session, told.cwd, event, &paths)
@@ -83,10 +85,10 @@ fn newest_like(host: Host, session: Option<&str>, command: &str, paths: &Paths) 
 
 /// A person's or an agent's words without keys, and without the end when they
 /// are long. Nothing at all when rv can't look through them.
-fn words(text: &str) -> String {
+fn words(text: &str, most: usize) -> String {
     let text = text.trim();
-    let is_long = text.len() > MOST_WORDS;
-    let start = text.get(..text.floor_char_boundary(MOST_WORDS)).unwrap_or_default();
+    let is_long = text.len() > most;
+    let start = text.get(..text.floor_char_boundary(most)).unwrap_or_default();
     // Not in the middle of a word: half a key is one that nothing knows.
     let start = match start.rsplit_once(char::is_whitespace) {
         Some((start, _)) if is_long => start,
@@ -158,7 +160,7 @@ fn lines(old: &str, new: &str) -> (usize, usize) {
 /// Writes down the person's message, for an agent that sends it with every
 /// call and has no moment for it. Once for each message.
 pub(crate) fn asked(aside: &Aside, call: &ToolCall, paths: &Paths) -> Option<()> {
-    let words = words(aside.asked.as_deref()?);
+    let words = words(aside.asked.as_deref()?, MOST_WORDS);
     if words.is_empty() {
         return None;
     }
@@ -189,19 +191,21 @@ mod tests {
             format!("my token is {github}, please push"),
             format!("STRIPE_KEY={key}"),
         ] {
-            let said = words(&text);
+            let said = words(&text, MOST_WORDS);
             assert!(said.contains(PLACEHOLDER), "{said}");
             assert!(!said.contains("4eC39") && !said.contains("aB3dE6"), "{said}");
         }
         let plain = "make the checkout faster on phones, it takes 4 seconds on mine";
-        assert_eq!(words(plain), plain);
+        assert_eq!(words(plain, MOST_WORDS), plain);
     }
 
     #[test]
     fn long_words_are_cut_between_two_of_them() {
-        let said = words(&"word ".repeat(5_000));
+        let said = words(&"word ".repeat(5_000), MOST_WORDS);
         assert!(said.len() <= MOST_WORDS + 8 && said.ends_with("word …"), "{}", said.len());
-        assert_eq!(words(&"x".repeat(50_000)), "");
+        assert_eq!(words(&"x".repeat(50_000), MOST_WORDS), "");
+        let answer = "# Done\n\n- one\n".repeat(1_000);
+        assert_eq!(words(&answer, MOST_ANSWER), answer.trim());
     }
 
     #[test]

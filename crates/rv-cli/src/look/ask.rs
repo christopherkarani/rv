@@ -80,7 +80,7 @@ impl<'a> Question<'a> {
                 Key::Left | Key::Up => at = at.checked_sub(1).unwrap_or(last),
                 Key::Enter => break at,
                 Key::Leave | Key::Escape => break last,
-                Key::Tab | Key::Back => {}
+                Key::Tab | Key::Back | Key::PageUp | Key::PageDown => {}
                 Key::Letter(letter) => {
                     let starts = |answer: &&str| {
                         answer.chars().next().is_some_and(|c| c.eq_ignore_ascii_case(&letter))

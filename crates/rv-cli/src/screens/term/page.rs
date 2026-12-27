@@ -1,5 +1,5 @@
-//! A job's page: the answer first, what rv saw itself, and then how it went,
-//! in lines that a person would tell it in.
+//! A job's page: the answer when there is one, and else, or after Enter, how
+//! it went, in lines that a person would tell it in.
 
 use super::SMALL;
 use super::boxes::{self, Edge, FRAME, boxed};
@@ -23,6 +23,9 @@ pub(super) fn draw(term: &mut Term, out: &mut Vec<Line>) -> (Vec<Bound>, usize) 
     let Some(job) = term.page.as_ref().and_then(|key| term.world.job(key)).cloned() else {
         return (Vec::new(), 0);
     };
+    if job.has_answer() && !term.is_on_steps {
+        return (super::answer::draw(term, &job, out), 0);
+    }
     top(term, &job, out);
     let steps = Line::new().grey(&count(job.own().count(), "step", "steps"));
     let is_small = term.columns < SMALL;
@@ -54,14 +57,15 @@ fn top(term: &Term, job: &Job, out: &mut Vec<Line>) {
         }
     };
     let is_named = !job.more.is_empty();
-    let (name, asked) = if is_named { ("You asked", &job.more) } else { ("It did", &job.ask) };
+    let (name, asked) = match (is_named, job.is_relayed) {
+        (false, _) => ("It did", &job.ask),
+        (true, false) => (job.asker(), &job.more),
+        (true, true) => ("The job", &job.more),
+    };
     put(name, at_most(asked, narrow, 3).iter().map(bold).collect());
-    // The whole of a long answer is beside `Said it is done`.
-    let most = (term.rows / 4).max(4);
-    if job.waits.is_some() {
-        let mut lines: Vec<Line> = at_most(&job.asks, room, most).iter().map(plain).collect();
-        lines.push(Line::new().grey(side::ITS_WINDOW));
-        put("It asks", lines);
+    if job.waits.is_some() || job.is_open {
+        let most = (term.rows / 4).max(4);
+        put("It asks", at_most(&job.asks, room, most).iter().map(plain).collect());
     } else if job.works() {
         put("Now", vec![plain(&cut(&job.doing(), room))]);
     } else {
@@ -71,8 +75,10 @@ fn top(term: &Term, job: &Job, out: &mut Vec<Line>) {
             _ => "It says",
         };
         let outcome = job.outcome();
-        let lines = at_most(&outcome, narrow, most);
-        put(name, lines.iter().filter(|line| !line.is_empty()).map(plain).collect());
+        // Enter came from the whole of it, and Esc goes back there.
+        if !outcome.is_empty() {
+            put(name, vec![plain(&cut(&outcome, room))]);
+        }
     }
     match job.tests {
         Some((false, at)) => {
@@ -85,20 +91,8 @@ fn top(term: &Term, job: &Job, out: &mut Vec<Line>) {
         None => {}
     }
 
-    let time = boxes::time(term, job).unwrap_or_else(|| {
-        let Some(end) = job.ended else { return Line::new() };
-        let when = match &*day(end, term.world.now) {
-            "Today" => clock(end),
-            "Yesterday" => format!("yesterday at {}", clock(end)),
-            day => format!("on {day} at {}", clock(end)),
-        };
-        Line::new().grey(&format!("done {when}, after {}", took(job.began, end)))
-    });
-    let right = if is_small {
-        time
-    } else {
-        Line::new().grey(&format!("{} ·", boxes::place(term, job))).plain(" ").then(time)
-    };
+    let time = time(term, job, true);
+    let right = if is_small { time } else { boxes::where_and(term, job, time) };
     let left = boxes::whose(term, job, w.saturating_sub(9 + right.width()));
     let note = if is_small { Line::new() } else { boxes::untouched(term, job) };
     let edge = if term.needs_person(job) { Edge::Needs } else { Edge::Calm };
@@ -106,6 +100,23 @@ fn top(term: &Term, job: &Job, out: &mut Vec<Line>) {
     let lines = boxed((left, right), body, (boxes::counts(job, is_small), note), size, edge);
     out.push(Line::new());
     out.extend(lines.into_iter().map(|line| Line::new().plain(" ").then(line)));
+}
+
+/// `waits 4 min`, `done 12:55, after 5 h 31 min`
+pub(super) fn time(term: &Term, job: &Job, is_long: bool) -> Line {
+    let over = || {
+        let Some(end) = job.ended else { return Line::new() };
+        let when = match &*day(end, term.world.now) {
+            "Today" => clock(end),
+            "Yesterday" => format!("yesterday at {}", clock(end)),
+            day => format!("on {day} at {}", clock(end)),
+        };
+        let how = if job.is_open || job.broke { "ended" } else { "done" };
+        let after =
+            if is_long { format!(", after {}", took(job.began, end)) } else { String::new() };
+        Line::new().grey(&format!("{how} {when}{after}"))
+    };
+    boxes::time(term, job).unwrap_or_else(over)
 }
 
 fn story(term: &Term, job: &Job, w: usize) -> Vec<Block> {
@@ -126,7 +137,7 @@ fn story(term: &Term, job: &Job, w: usize) -> Vec<Block> {
         }
     }
     let has_landed = job.landing().is_some();
-    if let Some(end) = job.ended.filter(|_| !has_landed && !job.more.is_empty()) {
+    if let Some(end) = job.ended.filter(|_| !has_landed && !job.is_open && !job.more.is_empty()) {
         let (says, is_good) = match (job.broke, &*job.says) {
             (true, _) => ("Stopped with an error", false),
             (_, "") => ("Ended without an answer", false),
@@ -263,11 +274,16 @@ fn keys(term: &Term, job: &Job) -> Vec<Bound> {
         one = Term::undo_key(job, if can.is_empty() { &backs } else { &can }, true);
     }
     keys.extend(one.or_else(|| Term::undo_key(job, &job.backs(), false)));
-    let all = term.world.siblings(job);
-    if all.len() > 1 {
-        let at = all.iter().position(|one| one.key == job.key).unwrap_or(0) + 1;
-        keys.push(("←→", format!("its jobs, {at} of {}", all.len()), Act::Arrows));
-    }
-    keys.push(("esc", "back".to_owned(), Act::Back));
+    keys.extend(its_jobs(term, job));
+    let to = if job.has_answer() { "its answer" } else { "back" };
+    keys.push(("esc", to.to_owned(), Act::Back));
     keys
+}
+
+/// The arrows to the other jobs of its session.
+pub(super) fn its_jobs(term: &Term, job: &Job) -> Option<Bound> {
+    let all = term.world.siblings(job);
+    let at = all.iter().position(|one| one.key == job.key)? + 1;
+    let says = || format!("its jobs, {at} of {}", all.len());
+    (all.len() > 1).then(|| ("←→", says(), Act::Arrows))
 }

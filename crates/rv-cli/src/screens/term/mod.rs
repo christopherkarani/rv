@@ -9,6 +9,7 @@
 //! It only watches. The keys that change something ask rv's own files, never
 //! what a box says.
 
+mod answer;
 mod boxes;
 mod brief;
 mod draw;
@@ -17,6 +18,7 @@ mod jobs;
 mod last;
 mod list;
 mod log;
+mod markdown;
 mod named;
 mod now;
 mod page;
@@ -156,12 +158,9 @@ impl Live<'_> {
                 Some(Deed::Start(host, project)) => return Some((host, project)),
                 Some(Deed::PutBack(copies)) => self.put_back(term, copies),
                 Some(Deed::Browser(id)) => self.open_browser(term, &id),
-                Some(Deed::Copy(text)) => {
-                    if look::copy(&text) {
-                        term.say(true, "Copied", &text);
-                    } else {
-                        term.say(false, "It could not be copied.", &text);
-                    }
+                Some(Deed::Copy(text)) => copy(term, &text, &text),
+                Some(Deed::CopyAnswer(text)) => {
+                    copy(term, &text, "the whole answer, as Markdown");
                 }
             }
         }
@@ -254,8 +253,22 @@ impl Live<'_> {
     }
 }
 
+fn copy(term: &mut Term, text: &str, what: &str) {
+    if look::copy(text) {
+        term.say(true, "Copied", what);
+    } else {
+        term.say(false, "It could not be copied.", what);
+    }
+}
+
 fn toast(is_good: bool, says: &str, note: &str) -> Toast {
-    Toast { is_good, says: says.to_owned(), note: note.to_owned(), at: Instant::now() }
+    Toast {
+        is_good,
+        is_plain: false,
+        says: says.to_owned(),
+        note: note.to_owned(),
+        at: Instant::now(),
+    }
 }
 
 /// What to say when all of it is back.

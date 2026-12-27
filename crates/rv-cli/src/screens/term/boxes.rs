@@ -5,7 +5,7 @@ use super::draw::lines_of;
 use super::side::at_most;
 use super::state::Term;
 use super::world::{Doubt, Job, Kind, Moment, Step, files, much_of, took};
-use super::{SMALL, brief};
+use super::{SMALL, brief, side};
 use crate::look::{Line, Mark, Tone, clock, count, cut};
 
 /// The edges and the spaces beside them.
@@ -106,6 +106,11 @@ pub(super) fn place(term: &Term, job: &Job) -> String {
     if job.in_box { "in a box".to_owned() } else { format!("on your {}", term.computer) }
 }
 
+/// `on your Mac · done 12:55`
+pub(super) fn where_and(term: &Term, job: &Job, time: Line) -> Line {
+    Line::new().grey(&format!("{} ·", place(term, job))).plain(" ").then(time)
+}
+
 /// `your Mac is as it was`, while that is so.
 pub(super) fn untouched(term: &Term, job: &Job) -> Line {
     if job.open_box.is_some() && job.works() {
@@ -204,7 +209,7 @@ pub(super) fn live(
     let right = match (w < NARROW, job.in_box) {
         (true, true) => Line::new().grey("box ·").plain(" "),
         (true, false) => Line::new(),
-        (false, _) => Line::new().grey(&format!("{} ·", place(term, job))).plain(" "),
+        (false, _) => where_and(term, job, Line::new()),
     };
     let right = right.then(time.unwrap_or_default());
     let top = (whose(term, job, w.saturating_sub(9 + right.width())), right);
@@ -233,7 +238,8 @@ pub(super) fn live(
 /// What the person has to know of it, behind a bar.
 fn needs(term: &Term, job: &Job, w: usize, rows: usize, body: &mut Vec<Line>) {
     let (says, how) = match (job.waits, term.doubt(job)) {
-        (Some(_), _) => (&*job.asks, "Answer in its own window."),
+        (Some(_), _) => (&*job.asks, side::ITS_WINDOW),
+        (None, Some(Doubt::Unanswered)) => (&*job.asks, side::WAS_CLOSED),
         (None, Some(Doubt::TestsFailed)) => {
             ("It says it is done, but its last tests failed.", "Enter shows them, x puts it away.")
         }
@@ -245,7 +251,7 @@ fn needs(term: &Term, job: &Job, w: usize, rows: usize, body: &mut Vec<Line>) {
     let bar = || Line::new().bar(Tone::Amber).plain(" ");
     let says = at_most(says, w.saturating_sub(2), 3);
     body.extend(says.iter().map(|line| bar().plain(line)));
-    let least = if job.waits.is_some() { 1 } else { 2 };
+    let least = if job.waits.is_some() || job.is_open { 1 } else { 2 };
     if rows.saturating_sub(body.len()) > least {
         body.push(bar().grey(how));
     }
@@ -313,7 +319,7 @@ fn beside(term: &Term, job: &Job, w: usize, rows: usize) -> Vec<Line> {
     let mut out = vec![Line::new().grey(says)];
     let room = rows.saturating_sub(1 + if is_inside { 2 } else { 0 });
     let most = if job.files.len() > room { room.saturating_sub(1) } else { room };
-    out.extend(job.files.iter().take(most).map(|file| super::side::of_file(file, w)));
+    out.extend(job.files.iter().take(most).map(|file| side::of_file(file, w)));
     if job.files.len() > most {
         out.push(Line::new().grey(&count(job.files.len() - most, "more", "more")));
     }

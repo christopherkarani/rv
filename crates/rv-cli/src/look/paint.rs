@@ -159,6 +159,28 @@ impl Palette {
         Style::new().bg_color(Some(back))
     }
 
+    /// Below a block of code: fainter than below the picked row.
+    const fn block(self) -> Style {
+        let back = match (self.depth, self.is_light) {
+            (Depth::True, false) => Color::Rgb(RgbColor(21, 21, 23)),
+            (Depth::True, true) => Color::Rgb(RgbColor(246, 246, 246)),
+            (Depth::Two56, false) => Color::Ansi256(Ansi256Color(233)),
+            (Depth::Two56, true) => Color::Ansi256(Ansi256Color(255)),
+            // Its indent has to do.
+            (Depth::Sixteen, _) => return Style::new(),
+        };
+        Style::new().bg_color(Some(back))
+    }
+
+    /// Below code between words.
+    const fn code(self) -> Style {
+        match self.depth {
+            // Turned around it would shout.
+            Depth::Sixteen => Style::new().bold(),
+            _ => self.picked(),
+        }
+    }
+
     /// On a filled verdict.
     const fn on_pill(self) -> Color {
         match (self.depth, self.is_light) {
@@ -181,6 +203,9 @@ pub(super) enum Shade {
     Frame,
     Pill(Option<Tone>),
     Found,
+    Italic,
+    Code,
+    Block(Option<Tone>),
 }
 
 /// Looks at the terminal once, before something is drawn in it.
@@ -207,6 +232,9 @@ pub(super) fn shaded(shade: Shade, on_ground: bool, text: &str) -> String {
         }
         // The text's own colour behind it, whichever that is.
         Shade::Pill(None) => Style::new().bold().invert(),
+        Shade::Italic => style.italic(),
+        Shade::Code => palette.code(),
+        Shade::Block(tone) => palette.block().fg_color(tone.and_then(|tone| palette.colour(tone))),
         Shade::Found => style.bold().underline().fg_color(palette.colour(Tone::Amber)),
     };
     format!("{style}{text}{style:#}")

@@ -27,6 +27,8 @@ pub(crate) enum Key {
     Escape,
     Tab,
     Letter(char),
+    PageUp,
+    PageDown,
 }
 
 /// The terminal while rv reads single keys from it.
@@ -220,12 +222,18 @@ fn keys(bytes: &[u8]) -> Vec<Key> {
             '\u{1b}' => match letters.next_if(|c| matches!(c, '[' | 'O')) {
                 None => keys.push(Key::Escape),
                 Some(_) => {
-                    let end = letters.find(|c| c.is_ascii_alphabetic() || *c == '~');
+                    let mut number = String::new();
+                    let end = letters.find(|c| {
+                        number.extend(c.is_ascii_digit().then_some(*c));
+                        c.is_ascii_alphabetic() || *c == '~'
+                    });
                     keys.extend(match end {
                         Some('A') => Some(Key::Up),
                         Some('B') => Some(Key::Down),
                         Some('C') => Some(Key::Right),
                         Some('D') => Some(Key::Left),
+                        Some('~') if number == "5" => Some(Key::PageUp),
+                        Some('~') if number == "6" => Some(Key::PageDown),
                         _ => None,
                     });
                 }
@@ -305,7 +313,8 @@ mod tests {
         assert_eq!(up_down, [Key::Up, Key::Down, Key::Enter]);
         assert_eq!(keys(b"\x1b"), [Key::Escape]);
         assert_eq!(keys(b"\x03"), [Key::Leave]);
-        assert_eq!(keys(b"u \x1b[5~x"), ["u", " ", "x"].map(|k| Key::Letter(k.parse().unwrap())));
+        assert_eq!(keys(b"\x1b[5~\x1b[6~"), [Key::PageUp, Key::PageDown]);
+        assert_eq!(keys(b"u \x1b[3~x"), ["u", " ", "x"].map(|k| Key::Letter(k.parse().unwrap())));
     }
 
     #[test]
