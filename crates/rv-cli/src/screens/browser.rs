@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use rv_box::run::{AtWork, Run};
-use rv_box::terminal::{Interrupt, Terminal};
+use rv_box::terminal::Interrupt;
 use rv_browser::{Event, Logins, SOCKET, Said, Site, Watcher, Window};
 use rv_core::{Error, Paths, Result};
 
@@ -116,19 +116,12 @@ fn watch(site: Option<&Site>, project: &Path, paths: &Paths, opens: Opens<'_>) -
     let command = format!("rv {}", super::boxed::host_command(one.record.host));
 
     let interrupt = Interrupt::listen();
-    let terminal = Terminal::now();
-    if let Some(terminal) = &terminal {
-        terminal.hide_typing();
-    }
     let got = get_for_a_person(paths, &Stage::new(), &|| !interrupt.is_typed());
     let end = match got {
         None => Ok(End::Closed { is_typed: true }),
         Some(Err(why)) => Ok(End::NotHere(why)),
         Some(Ok(())) => session(&one.folder, site, agent, &interrupt, opens),
     };
-    if let Some(terminal) = &terminal {
-        terminal.show_typing();
-    }
     let code = match (end?, site) {
         (End::Closed { .. }, None) => {
             look::result(Mark::Done, "Closed", &format!("{agent} keeps the browser"));

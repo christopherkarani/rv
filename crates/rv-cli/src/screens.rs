@@ -21,6 +21,7 @@ mod upgrade;
 
 use std::process::ExitCode;
 
+use rv_box::terminal::Quiet;
 use rv_core::{Host, Paths, Result};
 
 use crate::args::{Command, Inner};
@@ -35,6 +36,8 @@ pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
         return upgrade::rehearse(root);
     }
     let paths = &Paths::installed()?;
+    let _quiet =
+        command.as_ref().filter(|command| works_here(command)).and_then(|_| Quiet::begin());
     match command {
         None => home::show(paths),
         Some(Command::Claude(agent)) => boxed::show(Host::Claude, &agent.arguments, paths),
@@ -63,4 +66,20 @@ pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
         Some(Command::Upgrade { inner: Some(inner), .. }) => upgrade::inner(&inner, paths),
         Some(Command::Uninstall) => setup::uninstall(paths),
     }
+}
+
+/// Whether rv itself works in the terminal, with rows that move and questions,
+/// and gives it to no other program.
+const fn works_here(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Undo { .. }
+            | Command::Keys { .. }
+            | Command::Mcp { .. }
+            | Command::Browser { .. }
+            | Command::Setup { get_box: false, .. }
+            | Command::Doctor { .. }
+            | Command::Upgrade { inner: None, .. }
+            | Command::Uninstall
+    )
 }

@@ -17,7 +17,7 @@ use console::{Term, measure_text_width, truncate_str};
 
 use super::ask::question;
 use super::paint::{Tone, columns, finish, finish_within, surface};
-use super::tty::{Key, Keys};
+use super::tty::{Cursor, Key, Keys};
 use super::{blue, green, grey, pad, paint, say};
 
 /// More rows than this, and in more than one place, and the list shows the
@@ -118,6 +118,7 @@ pub(crate) fn yes_or_no(ask: &str, usual: bool, how: Answer) -> Option<bool> {
     };
     keys.forget_typed();
     keys.mark_pastes();
+    let cursor = Cursor::show();
     let tail = if usual { "(Y/n)" } else { "(y/N)" };
     // A long question goes on below itself, and its end stays in sight.
     let on = surface(&std::io::stdout());
@@ -133,7 +134,7 @@ pub(crate) fn yes_or_no(ask: &str, usual: bool, how: Answer) -> Option<bool> {
             _ => {}
         }
     };
-    drop(keys);
+    drop((keys, cursor));
     match lines.len() {
         0 | 1 => write("\r\x1b[J"),
         many => write(&format!("\x1b[{}A\r\x1b[J", many - 1)),
