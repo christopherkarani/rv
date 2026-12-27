@@ -223,9 +223,15 @@ fn a_file_with_keys_gives_their_names() {
 /// call runs either way.
 #[test]
 fn what_rv_kept_is_told_quietly() {
-    let line = rv_hooks::card::kept(12);
+    let line = rv_hooks::card::kept(12, None);
     assert_eq!(line, "rv kept 12 files · rv undo");
-    assert_eq!(rv_hooks::card::kept(1), "rv kept 1 file · rv undo");
+    assert_eq!(rv_hooks::card::kept(1, None), "rv kept 1 file · rv undo");
+    let not = Some("db/big.bin and 2 more");
+    assert_eq!(
+        rv_hooks::card::kept(3, not),
+        "rv kept 3 files, but not db/big.bin and 2 more · rv undo"
+    );
+    assert_eq!(rv_hooks::card::kept(0, not), "rv could not keep db/big.bin and 2 more · rv why");
     for host in Host::ALL {
         let (told, run) = (codec(host).run_and_tell(&line), codec(host).run());
         assert_eq!(told.exit, 0, "{host}");

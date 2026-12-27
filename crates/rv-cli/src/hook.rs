@@ -78,8 +78,8 @@ pub(crate) fn answer(host: Option<&OsStr>) -> ExitCode {
             answer.will_be(stop.map_or_else(|| codec.run(), |stop| codec.stop(stop, None)));
         }) {
             Err(stop) => codec.stop(&stop, None),
-            Ok(0) => codec.run(),
-            Ok(kept) => codec.run_and_tell(&card::kept(kept)),
+            Ok(None) => codec.run(),
+            Ok(Some(line)) => codec.run_and_tell(&line),
         },
         Request::Settings(call) => match changed(call, &|stop, file| {
             answer.will_be(stop.map_or_else(|| codec.run(), |stop| codec.keep_out(stop, file)));
@@ -153,13 +153,17 @@ fn no_text() -> Box<Stop> {
     Box::new(Stop { reason: "can't be read by rv".to_owned(), instead: None, ..unreadable() })
 }
 
-/// The stop for a call, or how many files rv kept that are worth a word when
-/// it runs. `input` is what the agent sent. What there is to log and to keep is
+/// The stop for a call, or the line about what rv kept, when that is worth a
+/// word. `input` is what the agent sent. What there is to log and to keep is
 /// in place by then. `known` hears of the stop, or that there is none, before
 /// that.
-fn judged(call: &ToolCall, input: &[u8], known: &dyn Fn(Option<&Stop>)) -> Result<u64, Box<Stop>> {
+fn judged(
+    call: &ToolCall,
+    input: &[u8],
+    known: &dyn Fn(Option<&Stop>),
+) -> Result<Option<String>, Box<Stop>> {
     if matches!(call.kind, CallKind::Other(_)) {
-        return Ok(0);
+        return Ok(None);
     }
     // Without its folder rv still guards: every pack that is always on, for a
     // home folder taken from the binary's own place.
@@ -172,7 +176,7 @@ fn judged(call: &ToolCall, input: &[u8], known: &dyn Fn(Option<&Stop>)) -> Resul
         Verdict::Stop(stop) => Some(stop),
         Verdict::Run => None,
     });
-    let mut kept = 0;
+    let mut kept = None;
     if let Some(paths) = paths.as_ref().filter(|_| !is_proof(call)) {
         // A fault in keeping a copy or writing the log must not lose the
         // answer: without one, the agent runs the command. And what is only for
@@ -185,7 +189,7 @@ fn judged(call: &ToolCall, input: &[u8], known: &dyn Fn(Option<&Stop>)) -> Resul
             catch_unwind(AssertUnwindSafe(|| record(call, &aside, &judgement, micros, paths)));
         // What a box brings home comes back as a whole.
         if !boxed::is_inside(paths) {
-            kept = recorded.unwrap_or(0);
+            kept = recorded.unwrap_or(None);
         }
     }
     match judgement.verdict {
@@ -217,14 +221,14 @@ pub(crate) fn project(from: &Path) -> Option<PathBuf> {
     from.ancestors().find(|folder| folder.join(".git").exists()).map(Path::to_owned)
 }
 
-/// Gives back how many files it kept that are worth a word.
+/// Gives back the line about what it kept, when that is worth a word.
 fn record(
     call: &ToolCall,
     aside: &Aside,
     judgement: &Judgement,
     micros: u64,
     paths: &Paths,
-) -> u64 {
+) -> Option<String> {
     let now = Timestamp::now();
     let id = new_id(now);
     let (kind, what) = match &call.kind {
@@ -240,7 +244,7 @@ fn record(
         CallKind::Settings { path, .. } if judgement.stops() => {
             ("write", shown(&path.display().to_string()))
         }
-        CallKind::Settings { .. } | CallKind::Other(_) => return 0,
+        CallKind::Settings { .. } | CallKind::Other(_) => return None,
     };
     let (Kept { copy, why_not, to_tell }, stop) = match &judgement.verdict {
         Verdict::Run => {
@@ -302,9 +306,9 @@ struct Kept {
     /// Why there is none when the call deletes something, so that nobody
     /// counts on `rv undo` for it.
     why_not: Option<NotKept>,
-    /// How many files to tell the person about: the call deletes them, and no
-    /// tool makes them again.
-    to_tell: u64,
+    /// The line for the person when the call deletes files that no tool makes
+    /// again.
+    to_tell: Option<String>,
 }
 
 /// Keeps a copy of what the call takes away. Its id is the log line's.
@@ -341,8 +345,12 @@ fn keep(call: &ToolCall, id: &str, shown: &str, paths: &Paths) -> Kept {
             let is_unsure = losses.has_unnamed() && copy.is_in_case();
             // One in case says nothing about what the command deletes.
             let tells = !copy.is_in_case() && losses.named.iter().any(Loss::deletes);
+            // A name can hold a key.
+            let lost = copy.lost.as_deref().map(rv_core::redact::command);
+            let files = copy.worth_telling();
             Kept {
-                to_tell: if tells { copy.worth_telling() } else { 0 },
+                to_tell: (tells && (files > 0 || lost.is_some()))
+                    .then(|| card::kept(files, lost.as_deref())),
                 copy: Some(copy.id),
                 why_not: is_unsure.then_some(NotKept::Elsewhere),
             }

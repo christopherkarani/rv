@@ -333,6 +333,9 @@ fn guard(host: Host, paths: &Paths) -> Result<Vec<Part>> {
                     let at = json!(paths.home().join(file).display().to_string());
                     vec![
                         part(file, json_file(all)),
+                        // Muse starts without this file, and not with one
+                        // that has no version.
+                        part(MUSE_SETTINGS, Kind::Entry(&[], "schema_version", json!(1))),
                         part(MUSE_SETTINGS, Kind::Entry(&[], MUSE_KEY, at)),
                     ]
                 }
@@ -348,6 +351,9 @@ description: Asks rv before Hermes runs a command or touches a file.
 provides_hooks:
   - pre_tool_call
 ";
+
+/// How Cursor and Muse name the version of their settings.
+const VERSIONS: [&str; 2] = ["version", "schema_version"];
 
 const MUSE_SETTINGS: &str = ".config/muse/settings.json";
 const MUSE_KEY: &str = "managed_hooks_path";
@@ -398,8 +404,8 @@ impl Part {
                 match parsed()?.at(names).and_then(|node| node.get(name)) {
                     None => State::Missing,
                     Some(value) if value.value() == *wanted => State::There,
-                    // Cursor's version number, which is not rv's.
-                    Some(_) if *name == "version" => State::There,
+                    // The version is the agent's, not rv's.
+                    Some(_) if VERSIONS.contains(name) => State::There,
                     Some(_) => State::Other,
                 }
             }
@@ -464,8 +470,8 @@ impl Part {
             // Somebody else's file under the same name stays.
             Kind::Own(_) => return Ok((!is_rvs(text)).then(|| text.to_owned())),
             Kind::Yaml => return yaml::cut(text, PLUGIN).map(Some).map_err(damaged),
-            // Whoever took rv in, Cursor's version number is not rv's.
-            Kind::Entry(_, "version", _) => return Ok(Some(text.to_owned())),
+            // Whoever took rv in, the version number is not rv's.
+            Kind::Entry(_, name, _) if VERSIONS.contains(name) => return Ok(Some(text.to_owned())),
             Kind::Hook(names, _) | Kind::NoHook(names) | Kind::Perhaps(names, _) => {
                 (names, json::cut(text, names, |_, item| is_ours(item, self.word(), host)))
             }
@@ -495,7 +501,8 @@ impl Part {
             }
             text = json::cut(&text, above, |own, _| own == Some(last)).map_err(damaged)?;
         }
-        let is_left = json::parse(&text).map_err(damaged)?.names().any(|name| name != "version");
+        let root = json::parse(&text).map_err(damaged)?;
+        let is_left = root.names().any(|name| !VERSIONS.contains(&name));
         Ok((is_left || !matches!(before, Some(None))).then_some(text))
     }
 

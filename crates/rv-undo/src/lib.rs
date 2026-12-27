@@ -221,6 +221,10 @@ pub struct Copy {
     /// What is not in the copy, in plain sentences.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<String>,
+    /// The same in a few words, without what tools make again. For the line
+    /// when the command runs; the record has the sentences.
+    #[serde(skip)]
+    pub lost: Option<String>,
     /// The size of the files in it.
     pub bytes: u64,
     /// The copy that `rv undo` was putting back when it made this one.
