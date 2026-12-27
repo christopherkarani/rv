@@ -606,6 +606,7 @@ mod tests {
             home: "/Users/ann".into(),
             rv_root: "/Users/ann/.rv2".into(),
             project: Some("/Users/ann/work/app".into()),
+            far_databases: Vec::new(),
         };
         let call = ToolCall {
             host: Host::Claude,

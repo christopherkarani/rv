@@ -30,6 +30,7 @@ pub(crate) fn around(packs: BTreeSet<String>) -> Around {
         home: PathBuf::from("/Users/ann"),
         rv_root: PathBuf::from("/Users/ann/.rv2"),
         project: Some(PathBuf::from("/Users/ann/work/app")),
+        far_databases: Vec::new(),
     }
 }
 

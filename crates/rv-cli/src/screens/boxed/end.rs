@@ -264,6 +264,7 @@ pub(in crate::screens) fn judged_again(
         home: home.to_owned(),
         rv_root: home.join(".rv2"),
         project: Some("/work".into()),
+        far_databases: Vec::new(),
     };
     let call = ToolCall { host, session: None, cwd: one.cwd, kind, takes: Takes::default() };
     let judgement = match until.saturating_duration_since(Instant::now()) {

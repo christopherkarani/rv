@@ -660,6 +660,7 @@ impl Reader {
             dir,
             under,
             joint,
+            is_function: called.is_some(),
             depth: self.depth,
         };
         self.note_sets();

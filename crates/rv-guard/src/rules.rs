@@ -16,7 +16,7 @@ use rv_core::{Deed, RuleId, Stop, ToolCall};
 use rv_packs::Hit;
 use rv_shell::{Reading, Run};
 
-use crate::Around;
+use crate::{Around, databases};
 
 /// Every rule for one of these commands. The first stop is the one that a
 /// person reads.
@@ -26,8 +26,12 @@ pub(crate) fn on_run(at: usize, reading: &Reading, call: &ToolCall, around: &Aro
     let mut stops = rv_itself::on_run(run, &seen, around);
     stops.extend(key_files::on_run(&seen, call, around));
     stops.extend(agent_settings::on_run(at, reading, &seen, call, around));
-    let hits = rv_packs::hits(run, &|pack| around.config.packs.contains(pack));
-    stops.extend(hits.iter().map(|hit| of_pack(hit, run)));
+    let facts = rv_packs::Facts {
+        on: &|pack| around.config.packs.contains(pack),
+        given: &|name| databases::given(at, reading, name),
+        far: &|name| databases::is_far(run, name, call, around),
+    };
+    stops.extend(rv_packs::hits_with(run, &facts).iter().map(|hit| of_pack(hit, run)));
     let places = folders::on_run(at, &reading.runs, call, around);
     if run.is_elsewhere() {
         // The first one is shown. `ssh host 'rm -rf ~'` is about the home

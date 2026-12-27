@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use jiff::Timestamp;
 use rv_core::{CallKind, Config, Deed, Host, Judgement, Paths, Stop, ToolCall, Verdict};
-use rv_guard::{Around, DEADLINE, judge_in_time, places};
+use rv_guard::{Around, DEADLINE, judge_in_time, places, settings_files};
 use rv_hooks::heard::{self, Aside};
 use rv_hooks::wiring::{commands_in_settings, is_proof};
 use rv_hooks::{Request, card, codec};
@@ -227,12 +227,31 @@ fn unchecked(call: &ToolCall, input: &[u8]) -> Option<()> {
 /// What the guard needs to know about this computer.
 pub(crate) fn around(call: &ToolCall, paths: Option<&Paths>) -> Around {
     let nowhere = PathBuf::from("/nonexistent");
+    let home = paths.map_or_else(|| nowhere.clone(), |p| p.home().to_owned());
     Around {
         config: paths.map(|p| Config::load_or_last(&p.config())).unwrap_or_default(),
-        home: paths.map_or_else(|| nowhere.clone(), |p| p.home().to_owned()),
+        far_databases: far_databases(call, &home),
+        home,
         rv_root: paths.map_or(nowhere, |p| p.root().to_owned()),
         project: call.cwd.as_deref().and_then(project),
     }
+}
+
+/// Where the settings of the folders that this command works in put their
+/// database. Few commands ask, so few files are read.
+fn far_databases(call: &ToolCall, home: &Path) -> Vec<(PathBuf, &'static str)> {
+    // More is no settings file, and a pipe would never end.
+    const MOST: u64 = 1 << 20;
+    let read = |file: &Path| {
+        let about = std::fs::metadata(file).ok()?;
+        let text = (about.is_file() && about.len() <= MOST).then(|| std::fs::read(file))?.ok()?;
+        Some(rv_packs::far_databases(&String::from_utf8_lossy(&text)))
+    };
+    let files = settings_files(call, home).into_iter();
+    files
+        .filter_map(|(folder, file)| Some((folder, read(&file)?)))
+        .flat_map(|(folder, names)| names.into_iter().map(move |name| (folder.clone(), name)))
+        .collect()
 }
 
 /// The nearest folder at or above `from` that holds `.git`.

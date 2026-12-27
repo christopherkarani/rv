@@ -49,6 +49,7 @@ impl Place {
             home: self.home.clone(),
             rv_root: self.home.join(".rv2"),
             project: project.then(|| self.project.clone()),
+            far_databases: Vec::new(),
         };
         let call = ToolCall {
             host: Host::Claude,

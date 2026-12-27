@@ -22,6 +22,7 @@ fn around(home: &Path, project: &Path) -> Around {
         home: home.to_owned(),
         rv_root: home.join(".rv2"),
         project: Some(project.to_owned()),
+        far_databases: Vec::new(),
     }
 }
 

@@ -57,6 +57,7 @@ fn recorded_commands() {
             home: home.clone(),
             // The recording computer's folders are not here to look at.
             project: cwd.clone(),
+            far_databases: Vec::new(),
         };
         let call = ToolCall {
             host: Host::Claude,

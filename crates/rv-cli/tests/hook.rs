@@ -398,3 +398,30 @@ fn a_tool_that_rv_does_not_know_is_logged_and_told() {
     assert!(doctor.contains("NewShell") && doctor.contains("rv2 upgrade"), "{doctor}");
     println!("{doctor}\n{why}\n{log}");
 }
+
+#[test]
+fn a_reset_is_stopped_when_the_project_names_a_far_database() {
+    let rv = Installed::with_project();
+    std::fs::write(rv.home.path().join(".rv2/config.json"), r#"{"packs":["orm"]}"#).unwrap();
+    let points_at = |host: &str| {
+        let line = format!("DATABASE_URL=\"postgres://app:hunter2@{host}/app\"\n");
+        std::fs::write(rv.project().join(".env"), line).unwrap();
+    };
+    // It is asked about, and never run.
+    let runs = |command: &str| {
+        let answer = rv.rv(&["hook", "claude"], &Installed::call(&rv.project(), command));
+        !String::from_utf8_lossy(&answer.stdout).contains("\"deny\"")
+    };
+    let reset = "npx prisma migrate reset --force";
+    assert!(runs(reset));
+    points_at("localhost:5432");
+    assert!(runs(reset));
+    points_at("db.example.com");
+    assert!(!runs(reset));
+    assert!(runs("npx prisma migrate deploy"));
+    let output = rv.start(&rv.project(), &["test", reset]).wait_with_output().unwrap();
+    let card = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert!(card.contains("Deletes everything in a database on another computer"), "{card}");
+    assert!(!rv.log().contains("hunter2") && !card.contains("example.com"), "{card}");
+    println!("{card}");
+}

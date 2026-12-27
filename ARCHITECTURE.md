@@ -222,11 +222,18 @@ One file outside the project may go: rv keeps a copy first. That is also why
 
 ### Packs
 
-Git and disks are always on. `rv protect` turns on the others: Docker,
-Terraform, Pulumi, Kubernetes, AWS, Google Cloud, Azure, databases, GitHub and
-GitLab. A name in `config.json` that no pack has does nothing. How to add a rule
+Git, disks and what ends everything on the computer (`kill -9 -1`,
+`tmux kill-server`, `shutdown`) are always on. `rv protect` turns on the others:
+Docker, Terraform, Pulumi, Kubernetes, AWS, Google Cloud, Azure, databases,
+hosted databases, frameworks that reset a database, GitHub and GitLab. A name in `config.json` that no pack has does nothing. How to add a rule
 stands at the top of `crates/rv-packs/src/lib.rs`. Each rule carries the commands
 it must stop and look-alikes that must run, and the tests try them all.
+
+`prisma migrate reset` and its like run on a database of this computer, and stop
+on one elsewhere. The address in the command decides, then the one in the
+project's `.env`; when neither names one, it runs. The caller reads that file, and
+only for these programs; the guard gets the name of the variable and nothing of
+its value.
 
 Every rule has one name of the form `pack/rule`: `git/discard-changes`,
 `places/delete-home`, `rv/own-files`, `secrets/env`.

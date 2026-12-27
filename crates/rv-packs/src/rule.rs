@@ -29,6 +29,9 @@ pub struct Tool {
     /// Programs that are one of its sub-commands: `docker-compose` is
     /// `docker compose`.
     pub short_for: &'static [(&'static str, &'static str)],
+    /// Whether its name is a word that other programs use for something of
+    /// their own: `shutdown` in `simctl shutdown all`, or `shutdown.sh`.
+    pub is_common_word: bool,
     /// How it reads its words.
     pub grammar: Grammar,
     /// What it must not do.
@@ -43,13 +46,21 @@ impl Tool {
         grammar: Grammar,
         rules: &'static [Rule],
     ) -> Self {
-        Self { names, short_for: &[], grammar, rules }
+        Self { names, short_for: &[], is_common_word: false, grammar, rules }
     }
 
     /// Adds programs that stand for one of its sub-commands.
     #[must_use]
     pub const fn short_for(mut self, names: &'static [(&'static str, &'static str)]) -> Self {
         self.short_for = names;
+        self
+    }
+
+    /// Says that its name counts only where a command starts, and as it
+    /// stands.
+    #[must_use]
+    pub const fn common_word(mut self) -> Self {
+        self.is_common_word = true;
         self
     }
 }
