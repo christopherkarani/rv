@@ -252,6 +252,21 @@ fn a_name_asks_for_the_site_before_the_key() {
 }
 
 #[test]
+fn the_same_key_with_another_site_goes_there_from_now_on() {
+    let home = Home::new();
+    let add = |site| {
+        let person = home.person().pastes(&[BODY]);
+        home.add((Some("TAVILY_API_KEY"), Some(site), "shop"), person).1.unwrap();
+        let kept = home.kept();
+        assert_eq!(kept.len(), 1);
+        places(&kept[0].key.sites)
+    };
+    assert_eq!(add("tavily.com"), "tavily.com");
+    assert_eq!(add("api.tavily.com"), "api.tavily.com");
+    assert_eq!(home.value("shop").as_deref(), Some(BODY));
+}
+
+#[test]
 fn another_services_key_is_not_kept_under_this_name() {
     let home = Home::new();
     home.add_stripe("shop");
