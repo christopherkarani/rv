@@ -130,25 +130,49 @@ const MOST: usize = 1_000_000;
 /// it is shut would read as one whose files are gone.
 pub(crate) fn read(
     root: &Path,
-    mut take: impl FnMut(&Path, &Seen, &HashSet<OsString>) -> Take,
+    take: impl FnMut(&Path, &Seen, &HashSet<OsString>) -> Take,
 ) -> Result<Tree> {
+    read_open(root, take, |_| false).map(|(tree, _)| tree)
+}
+
+/// The same for a tree in which somebody else shut a folder, as a database in
+/// a container does with its data. The folders that `may_be_shut` lets pass
+/// come back beside the tree, which has their names and nothing in them.
+///
+/// # Errors
+///
+/// When any other folder in it cannot be read.
+pub(crate) fn read_open(
+    root: &Path,
+    mut take: impl FnMut(&Path, &Seen, &HashSet<OsString>) -> Take,
+    may_be_shut: impl Fn(&Path) -> bool,
+) -> Result<(Tree, Vec<PathBuf>)> {
     let mut tree = Tree::new();
+    let mut shut = Vec::new();
     let mut folders = vec![PathBuf::new()];
     while let Some(folder) = folders.pop() {
         let place = root.join(&folder);
-        let names = match names(&place) {
-            Ok(names) => names,
+        let is_root = folder.as_os_str().is_empty();
+        let inside = names(&place)
+            .map_err(|why| (place.clone(), why))
+            .and_then(|names| Ok((looks(&place, &names)?, names)));
+        let (seen, names) = match inside {
+            Ok(inside) => inside,
             // Deleted since its name was read, as Git does with `objects/22`.
-            Err(why) if is_absent(&why) && !folder.as_os_str().is_empty() => {
+            Err((_, why)) if is_absent(&why) && !is_root => {
                 tree.remove(&folder);
                 continue;
             }
-            Err(why) => return Err(Error::file("Reading", &place)(why)),
+            Err((_, why)) if is_shut(&why) && !is_root && may_be_shut(&folder) => {
+                shut.push(folder);
+                continue;
+            }
+            Err((path, why)) => return Err(Error::file("Reading", &path)(why)),
         };
-        for name in &names {
+        // A set that nobody changes keeps its order.
+        for (name, seen) in names.iter().zip(seen) {
+            let Some(seen) = seen else { continue };
             let inside = folder.join(name);
-            let path = root.join(&inside);
-            let Some(seen) = look(&path).map_err(Error::file("Reading", &path))? else { continue };
             let taken = take(&inside, &seen, &names);
             if taken == Take::Nothing {
                 continue;
@@ -165,7 +189,30 @@ pub(crate) fn read(
             )));
         }
     }
-    Ok(tree)
+    Ok((tree, shut))
+}
+
+/// What the names in a folder are, one after another. The path that failed
+/// comes with the error: a folder can tell its names and still not let
+/// anybody in.
+fn looks(
+    folder: &Path,
+    names: &HashSet<OsString>,
+) -> std::result::Result<Vec<Option<Seen>>, (PathBuf, io::Error)> {
+    let look_at = |name| {
+        let path = folder.join(name);
+        look(&path).map_err(|why| (path, why))
+    };
+    names.iter().map(look_at).collect()
+}
+
+/// Whether somebody may not read it, or its disk does not answer for it. Too
+/// many open files say nothing about the one that is asked for.
+pub(crate) fn is_shut(why: &io::Error) -> bool {
+    use rustix::io::Errno;
+    let no_answer = [Errno::IO, Errno::STALE, Errno::TIMEDOUT, Errno::DEADLK];
+    why.kind() == io::ErrorKind::PermissionDenied
+        || no_answer.iter().any(|one| why.raw_os_error() == Some(one.raw_os_error()))
 }
 
 /// Lets rv read all of a folder of its own in which a box shut something:

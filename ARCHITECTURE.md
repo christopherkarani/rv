@@ -400,6 +400,13 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    that rv cannot write, stays out, and so does a database or a zip in which rv
    sees a key (`closed.rs`).
 
+   What rv may not read, such as the data of a database that runs in a
+   container, stays out too, and the start says so. What the box then puts in
+   that place is held at homecoming, because rv cannot see what it would
+   replace. A repository without a part of it would be broken, so that is an
+   error. So is a folder that the box has and that is shut when its work comes
+   home: its files would read as deleted.
+
    In a file that Git tracks, the history has the key anyway, and the box must be
    able to commit what it changes there. The history goes along whole, with
    whatever was committed in it, so a private key that Git tracks, as many tests

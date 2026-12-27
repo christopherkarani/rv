@@ -536,7 +536,9 @@ pub(crate) fn line(mark: Mark, label: &str, text: &str, right: &str) -> String {
 /// itself when it is long.
 pub(crate) fn lines(mark: Mark, label: &str, text: &str) -> Vec<String> {
     let under = " ".repeat(2 + console::measure_text_width(&labelled(label)));
-    let parts = super::wrapped_beside(text, under.len());
+    let room = super::room_beside(under.len());
+    let parts = super::fold(text, room);
+    let parts: Vec<_> = parts.iter().flat_map(|part| super::at_folders(part, room)).collect();
     let lines = parts.iter().enumerate().map(|(at, part)| match at {
         0 => line(mark, label, part, ""),
         _ => format!("{under}{}", grey(part)),

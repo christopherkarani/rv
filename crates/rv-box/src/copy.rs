@@ -1,9 +1,9 @@
 //! The project as the box gets it.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, FileTimes, Permissions};
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
@@ -36,9 +36,11 @@ pub struct ProjectCopy {
     pub before: PathBuf,
     /// The box's own, mounted at `/work`.
     pub work: PathBuf,
-    /// Files rv could not read, or that hold keys rv cannot take out. The box
-    /// does not have them.
+    /// Files that hold keys rv cannot take out. The box does not have them.
     pub left_out: Vec<PathBuf>,
+    /// Files and folders rv could not read. The box does not have them.
+    #[serde(default)]
+    pub unread: Vec<PathBuf>,
     /// How many files the box got, without Git's own.
     pub files: usize,
     pub(crate) hidden: Vec<Hidden>,
@@ -70,13 +72,13 @@ impl ProjectCopy {
     /// copied too: without it, a box could only commit that it was deleted.
     ///
     /// Left out are folders that a build fills again, other checkouts of the
-    /// repository inside it, sockets and devices. Links are copied as links
-    /// and never followed.
+    /// repository inside it, sockets and devices, and what rv may not read.
+    /// Links are copied as links and never followed.
     ///
     /// # Errors
     ///
-    /// When the project cannot be read, a key cannot be taken out, or the
-    /// disk is full. What was copied so far stays in `folder`.
+    /// When the project itself or its repository cannot be read, a key cannot
+    /// be taken out, or the disk is full. What was copied so far stays in `folder`.
     pub fn make(project: &Path, folder: &Path) -> Result<(Self, Vec<Loan>)> {
         let project = project.canonicalize().map_err(Error::file("Reading", project))?;
         let (before, work) = (folder.join("before"), folder.join("work"));
@@ -85,7 +87,8 @@ impl ProjectCopy {
         }
         let read_at = clock(folder)?;
         let mut left_out = Vec::new();
-        let mut trees = vec![(PathBuf::new(), project.clone(), read(&project)?)];
+        let (tree, mut unread) = read(&project)?;
+        let mut trees = vec![(PathBuf::new(), project.clone(), tree)];
         trees.extend(git_elsewhere(&project)?);
 
         let mut hiding = Hiding::default();
@@ -154,14 +157,14 @@ impl ProjectCopy {
             }
         }
         let files: Vec<_> = files.into_iter().collect();
-        let Done { unread, gone, swept } = all(&files, &hiding, &tracked, &before, &work)?;
+        let done = all(&files, &hiding, &tracked, &before, &work)?;
+        let Done { unread: no_files, gone, swept } = done;
         if let Some(history) = history(&project) {
             history.complete(&gone, [&before, &work])?;
         }
         let is_there =
-            |to: &PathBuf| !to.starts_with(".git") && !unread.contains(to) && !gone.contains(to);
+            |to: &PathBuf| !to.starts_with(".git") && !no_files.contains(to) && !gone.contains(to);
         let files = files.iter().filter(|(to, _)| is_there(to)).count();
-        left_out.extend(unread);
         for (name, mode) in folders.iter().rev() {
             for side in [&before, &work] {
                 let place = side.join(name);
@@ -178,12 +181,17 @@ impl ProjectCopy {
                 let _ = git.args(["--unset", "core.worktree"]).current_dir("/").output();
             }
         }
-        left_out.sort();
-        let is_ours = hiding.files().chain(&left_out).chain(&swept);
-        let is_ours: BTreeSet<&PathBuf> = is_ours.filter(|name| tracked.contains(*name)).collect();
+        let in_shut =
+            tracked.iter().filter(|name| unread.iter().any(|shut| name.starts_with(shut)));
+        let is_ours = hiding.files().chain(&left_out).chain(&no_files).chain(&swept);
+        let is_ours = is_ours.filter(|name| tracked.contains(*name)).chain(in_shut);
+        let is_ours: BTreeSet<&PathBuf> = is_ours.collect();
         for side in [&before, &work] {
             keep_out_of_commits(side, &is_ours);
         }
+        left_out.sort();
+        unread.extend(no_files);
+        unread.sort();
         let work_is = tree::look(&work)
             .map_err(Error::file("Reading", &work))?
             .map(|seen| seen.inode)
@@ -194,6 +202,7 @@ impl ProjectCopy {
             before,
             work,
             left_out,
+            unread,
             hidden: hiding.hidden,
             read_at,
             made_at: clock(folder)?,
@@ -203,10 +212,13 @@ impl ProjectCopy {
     }
 }
 
-/// The names of a project that go into its copy.
-fn read(project: &Path) -> Result<Tree> {
+/// The names of a project that go into its copy, and the folders that stay
+/// out because rv may not read them. A box that found one empty would take it
+/// for empty, so it does not see it. A repository without a part of it is
+/// broken: that is an error.
+fn read(project: &Path) -> Result<(Tree, Vec<PathBuf>)> {
     let is_elsewhere = git_is_elsewhere(project);
-    tree::read(project, |path, seen, beside| {
+    let take = |path: &Path, seen: &Seen, beside: &HashSet<OsString>| {
         if path == Path::new(".git") && is_elsewhere {
             Take::Nothing
         } else if path.starts_with(".git") {
@@ -214,7 +226,12 @@ fn read(project: &Path) -> Result<Tree> {
         } else {
             taken(project, path, seen, |name| beside.contains(OsStr::new(name)))
         }
-    })
+    };
+    let (mut tree, shut) = tree::read_open(project, take, |path| !path.starts_with(".git"))?;
+    for folder in &shut {
+        tree.remove(folder);
+    }
+    Ok((tree, shut))
 }
 
 /// Whether the project's `.git` is a file that names a folder elsewhere.
@@ -462,11 +479,12 @@ fn all(
 }
 
 fn is_unreadable(why: &io::Error) -> bool {
-    matches!(why.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound)
+    tree::is_shut(why) || why.kind() == io::ErrorKind::NotFound
 }
 
+/// A file that waits in somebody's cloud opens, and then has nothing to read.
 fn is_readable(path: &Path) -> bool {
-    File::open(path).is_ok()
+    File::open(path).and_then(|mut file| file.read(&mut [0])).is_ok()
 }
 
 /// Copies one file twice. `true` when rv took a key's value out of it. `hiding`
