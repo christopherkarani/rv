@@ -14,6 +14,10 @@ use sha2::{Digest as _, Sha256};
 use super::off::turns_codex_hooks_off;
 use super::{Wired, ear_line, json, keep, shell_line};
 
+/// All that Codex takes at the top of `hooks.json`. With anything else in it,
+/// Codex leaves out the whole file.
+const KNOWN: [&str; 2] = ["description", "hooks"];
+
 /// Whether Codex asks rv, when rv's line is in `hooks.json`.
 pub(super) fn listens(paths: &Paths) -> Result<Wired> {
     let settings = keep::read(&paths.home().join(".codex/config.toml"))?.unwrap_or_default();
@@ -21,9 +25,17 @@ pub(super) fn listens(paths: &Paths) -> Result<Wired> {
         return Ok(Wired::Broken("its settings turn all hooks off".to_owned()));
     }
     let hooks = keep::read(&paths.home().join(".codex/hooks.json"))?.unwrap_or_default();
+    let root = json::parse(&hooks).ok();
+    let unknown = root.as_ref().and_then(|root| root.names().find(|name| !KNOWN.contains(name)));
+    if let Some(name) = unknown {
+        return Ok(Wired::Broken(format!(
+            "its settings hold \"{name}\", which Codex doesn't know, so it runs no hook. \
+             Take it out of ~/.codex/hooks.json"
+        )));
+    }
     let line = shell_line(Host::Codex, paths);
     let waiting = Wired::Waiting("open Codex and say yes to rv's hook".to_owned());
-    let Some(hook) = json::parse(&hooks).ok().and_then(|root| find(&root.value(), &line)) else {
+    let Some(hook) = root.and_then(|root| find(&root.value(), &line)) else {
         return Ok(waiting);
     };
     let entry = said(&settings, &hook);
@@ -227,6 +239,15 @@ mod tests {
         assert!(matches!(write(&[&ours], &off), Wired::Broken(_)));
         let off = format!("{}[features]\nhooks = false\n", yes(0, &hash));
         assert!(matches!(write(&[&ours], &off), Wired::Broken(_)));
+        // Codex reads none of a file that names something it doesn't know.
+        let with = |name: &str| {
+            let hooks = serde_json::json!({ name: 1, "hooks": { "PreToolUse": [&ours] } });
+            std::fs::write(home.join(".codex/hooks.json"), hooks.to_string()).unwrap();
+            std::fs::write(home.join(".codex/config.toml"), yes(0, &hash)).unwrap();
+            listens(&paths).unwrap()
+        };
+        assert_eq!(with("description"), Wired::Yes);
+        assert!(matches!(with("version"), Wired::Broken(why) if why.contains("\"version\"")));
         std::fs::remove_dir_all(home).unwrap();
     }
 }

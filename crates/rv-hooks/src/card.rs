@@ -58,11 +58,16 @@ pub fn for_person(stop: &Stop) -> String {
     lines.join("\n")
 }
 
-/// The one quiet line when a command deletes files that rv kept.
+/// The one quiet line when a command deletes files that rv kept, and `not`
+/// what it could not keep.
 #[must_use]
-pub fn kept(files: u64) -> String {
-    let files = if files == 1 { "1 file".to_owned() } else { format!("{files} files") };
-    format!("rv kept {files} · {COMMAND_NAME} undo")
+pub fn kept(files: u64, not: Option<&str>) -> String {
+    let count = if files == 1 { "1 file".to_owned() } else { format!("{files} files") };
+    match not {
+        None => format!("rv kept {count} · {COMMAND_NAME} undo"),
+        Some(not) if files == 0 => format!("rv could not keep {not} · {COMMAND_NAME} why"),
+        Some(not) => format!("rv kept {count}, but not {not} · {COMMAND_NAME} undo"),
+    }
 }
 
 /// What both read when the agent may not take up changed settings.

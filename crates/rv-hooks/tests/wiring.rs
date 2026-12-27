@@ -329,6 +329,31 @@ fn muse_shares_its_hooks_file() {
     assert!(text.contains(SWIFT) && text.contains("bin/rv' hook muse"), "{text}");
 }
 
+/// Muse starts without a settings file, and not with one that has no version.
+#[test]
+fn muse_gets_the_version_it_needs() {
+    let home = Home::new("muse-version");
+    let settings = ".config/muse/settings.json";
+    let version = |home: &Home| {
+        serde_json::from_str::<serde_json::Value>(&home.read(settings)).unwrap()["schema_version"]
+            .clone()
+    };
+    home.put(".config/muse/other", "");
+    install(Host::Muse, &home.paths).unwrap();
+    assert_eq!(version(&home), 1);
+    // As an older rv left it.
+    let hooks = home.at.join(".config/muse/rv2-hooks.json");
+    home.put(settings, &format!("{{\"managed_hooks_path\": \"{}\"}}", hooks.display()));
+    assert!(matches!(check(Host::Muse, &home.paths).unwrap(), Wired::Broken(_)));
+    install(Host::Muse, &home.paths).unwrap();
+    is_wired(Host::Muse, &home);
+    assert_eq!(version(&home), 1);
+    // A version that is there is the person's.
+    home.put(settings, "{\"schema_version\": 2}");
+    install(Host::Muse, &home.paths).unwrap();
+    assert_eq!(version(&home), 2);
+}
+
 #[test]
 fn settings_that_silence_hooks_are_seen() {
     let home = Home::new("silent");

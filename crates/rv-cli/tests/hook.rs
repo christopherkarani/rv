@@ -67,6 +67,14 @@ fn a_delete_that_matters_is_told() {
     ] {
         assert_eq!(says(quiet), "", "{quiet}");
     }
+    // Without clones a large file is not copied, and the line says so.
+    rv.sh("mkdir db; touch db/small; truncate -s 700M db/big.bin");
+    let line = says("rm -r db");
+    let all = line == told("2 files");
+    assert!(all || line == told("1 file, but not db/big.bin"), "{line}");
+    let none = r#"{"systemMessage":"rv could not keep db/big.bin · rv2 why"}"#;
+    let line = says("rm db/big.bin");
+    assert!(if all { line == told("1 file") } else { line == none }, "{line}");
     // What a box brings home comes back as a whole.
     std::fs::write(rv.home.path().join(".rv2/in-a-box"), "").unwrap();
     assert_eq!(says("rm notes.txt"), "");
