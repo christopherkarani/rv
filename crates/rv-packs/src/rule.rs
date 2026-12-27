@@ -29,8 +29,9 @@ pub struct Tool {
     /// Programs that are one of its sub-commands: `docker-compose` is
     /// `docker compose`.
     pub short_for: &'static [(&'static str, &'static str)],
-    /// Whether its name is a word that other programs use for something of
-    /// their own: `shutdown` in `simctl shutdown all`, or `shutdown.sh`.
+    /// Whether its name counts only where a command starts, for elsewhere it
+    /// is mostly something else: `shutdown` in `simctl shutdown all`, or
+    /// `shutdown.sh`.
     pub is_common_word: bool,
     /// How it reads its words.
     pub grammar: Grammar,

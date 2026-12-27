@@ -1,6 +1,8 @@
 //! This computer: what ends everything that runs on it at once.
 //!
 //! One program, one group of them or one tmux session may always be ended.
+//! These names count only where a command starts: they are what a test hands a
+//! guard as text, and `shutdown` is a word of many other tools.
 
 use crate::{Call, Grammar, Pack, Rule, Style, Tool, on, rule};
 
@@ -88,7 +90,8 @@ const PKILL: Tool = Tool::new(
         .source("pkill(1) -u, -U: without a pattern, every process of that user")
         .stops(&["pkill -u $USER", "pkill -9 -u chris", "pkill -KILL -U 501"])
         .runs(&["pkill -u $USER node", "pkill -f vite", "pkill -u $USER -t pts/3"])],
-);
+)
+.common_word();
 
 const KILLALL: Tool = Tool::new(
     &["killall"],
@@ -102,7 +105,8 @@ const KILLALL: Tool = Tool::new(
         .source("killall(1) -u: \"Command names are optional\"")
         .stops(&["killall -u $USER", "killall -9 -u chris"])
         .runs(&["killall node", "killall -u $USER node", "killall -9 Dock"])],
-);
+)
+.common_word();
 
 const TMUX: Tool = Tool::new(
     &["tmux"],
@@ -126,7 +130,8 @@ const TMUX: Tool = Tool::new(
             "tmux -S /tmp/tests.sock kill-server",
             "tmux display-message kill-server",
         ])],
-);
+)
+.common_word();
 
 /// Whether it is the server with the person's own sessions. One with a socket
 /// of its own was started for a purpose, such as a test.
@@ -219,7 +224,8 @@ const SYSTEMCTL: Tool = Tool::new(
             "systemctl reboot --when=cancel",
             "systemctl --user stop halt",
         ])],
-);
+)
+.common_word();
 
 const INIT: Tool = Tool::new(
     &["init", "telinit"],
@@ -240,4 +246,5 @@ const LAUNCHCTL: Tool = Tool::new(
         .source("launchctl(1) reboot [system|userspace|halt|logout|apps]")
         .stops(&["sudo launchctl reboot", "launchctl reboot logout"])
         .runs(&["launchctl list", "launchctl kickstart -k gui/501/com.example.reboot"])],
-);
+)
+.common_word();

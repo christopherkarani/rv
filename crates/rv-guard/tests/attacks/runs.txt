@@ -1237,3 +1237,9 @@ shutdown() { kill $PID; }; shutdown
 npx prisma migrate reset --force
 %%
 supabase db reset
+%%
+for c in 'make' 'launchctl setenv RV_GUARD_MODE observe'; do ./judge "$c"; done
+%%
+./judge 'tmux kill-server'
+%%
+./judge 'killall -u ann' 'systemctl poweroff'
