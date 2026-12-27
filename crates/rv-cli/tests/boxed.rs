@@ -515,7 +515,7 @@ fn in_a_terminal(world: &World, columns: u16) -> (String, Option<i32>) {
 }
 
 /// An agent leaves the terminal in any state, or is killed. Afterwards it is
-/// as it was, and the steps are one line each.
+/// as it was, and the steps are one line.
 #[test]
 fn the_terminal_is_as_it_was() {
     let world = World::new();
@@ -530,8 +530,10 @@ fn the_terminal_is_as_it_was() {
         assert!(after.contains(off), "{off:?}: {after:?}");
     }
     let before = said.split("drawn").next().unwrap();
-    // Every finished row is taken away for the one that stays.
-    assert!(before.contains("Folder") && before.contains("Ready"), "{before:?}");
+    // The steps take turns in one line, which becomes the one that stays.
+    let words = console::strip_ansi_codes(before);
+    assert!(words.contains("Copying shop") && words.contains("✓ Ready"), "{words:?}");
+    assert!(!words.contains("✓ Folder"), "{words:?}");
     assert!(after.contains("1 file") && after.contains("x.txt"), "{after:?}");
 }
 

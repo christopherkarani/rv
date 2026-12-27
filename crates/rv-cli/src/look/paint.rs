@@ -259,10 +259,10 @@ pub(super) fn shine(text: &str, since: Duration) -> String {
     let mut done = String::new();
     let mut last = None;
     for (letter, c) in text.chars().enumerate() {
-        let near = near(letter);
-        if last != Some(near) {
-            done.push_str(&Style::new().fg_color(Some(colour(near))).to_string());
-            last = Some(near);
+        let colour = Some(colour(near(letter)));
+        if last != colour {
+            done.push_str(&Style::new().fg_color(colour).to_string());
+            last = colour;
         }
         done.push(c);
     }
