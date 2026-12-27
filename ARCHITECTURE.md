@@ -462,6 +462,10 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    in one is not in the other, but Claude's is. A project comes back to its seat,
    and so to its chats. A chat that was at work when its box ended waits for the
    person, because the next box may have another project.
+   Codex has seats too, for its databases: two boxes damaged them within a
+   minute. A new seat of Codex begins empty, and Codex finds the older chats from
+   their files. Its program in the background is left out in every box. Claude and
+   Pi write each chat to a file of its own, and need no seats.
 7. **The guard also runs inside**, as the static Linux build of rv, mounted
    read-only. An update of rv leaves the one in an open box as it was. A box protects your computer, but a lent GitHub key can still
    delete a repository, so the stop list still matters there. What it stopped is

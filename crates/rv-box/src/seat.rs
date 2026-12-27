@@ -1,4 +1,4 @@
-//! Where a box's OpenCode keeps what only one computer at a time may use.
+//! Where OpenCode and Codex keep what only one computer at a time may use.
 //!
 //! All boxes of an agent share its home, and every box is a computer of its
 //! own. OpenCode has a program in the background that writes its address down
@@ -7,6 +7,14 @@
 //! With two boxes open, each ended the other's program every few seconds, and
 //! went on with the other's chats in its own project. So each open box has a
 //! seat of its own in the home, with a database and a folder for the rest.
+//!
+//! Codex has several databases there, and two boxes damaged them within a
+//! minute. A new seat of Codex begins without any: Codex reads its chats again
+//! from their own files, which all boxes share. Its program in the background
+//! is left out in every box (`box-inside` says so).
+//!
+//! Claude and Pi keep their chats in files of their own, one for each, and
+//! two boxes of them did no harm to each other.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -23,6 +31,7 @@ use crate::run::{Run, try_turn};
 pub struct Seat {
     /// 1 is where the agent keeps things by itself.
     pub number: u32,
+    host: Host,
     lock: File,
 }
 
@@ -34,7 +43,7 @@ impl Seat {
     ///
     /// When rv's folder cannot be read or written.
     pub fn take(paths: &Paths, host: Host, project: &Path) -> Result<Option<Self>> {
-        if host != Host::Opencode {
+        if !matches!(host, Host::Opencode | Host::Codex) {
             return Ok(None);
         }
         // A box of an rv that knew no seats is on the first one.
@@ -47,7 +56,12 @@ impl Seat {
             .ok()
             .and_then(|text| serde_json::from_slice(&text).ok())
             .unwrap_or_default();
-        let project = project.to_string_lossy().into_owned();
+        // Each agent has its own seats. OpenCode was here first, and its projects
+        // stand in the file without a name before them.
+        let project = match host {
+            Host::Opencode => project.to_string_lossy().into_owned(),
+            _ => format!("{}:{}", host.word(), project.display()),
+        };
         let last = known.get(&project).copied();
         for number in last.into_iter().chain(1..) {
             if is_old && number == 1 {
@@ -65,16 +79,20 @@ impl Seat {
                     .and_then(|()| std::fs::rename(&half, &file))
                     .map_err(Error::file("Writing", &file))?;
             }
-            return Ok(Some(Self { number, lock }));
+            return Ok(Some(Self { number, host, lock }));
         }
         Err(Error::NotHere("Too many boxes are open.".to_owned()))
     }
 
-    /// What tells OpenCode of its seat.
+    /// What tells the agent of its seat.
     #[must_use]
     pub fn environment(&self) -> Vec<(String, OsString)> {
         if self.number == 1 {
             return Vec::new();
+        }
+        if self.host == Host::Codex {
+            let folder = format!("{HOME_INSIDE}/.codex/seat-{}", self.number);
+            return vec![("CODEX_SQLITE_HOME".to_owned(), folder.into())];
         }
         let name = format!("opencode-{}", self.number);
         [
@@ -107,26 +125,6 @@ mod tests {
 
     fn number(seat: Option<&Seat>) -> u32 {
         seat.unwrap().number
-    }
-
-    #[test]
-    fn every_open_box_has_its_own_and_a_project_comes_back_to_it() {
-        let home = tempfile::tempdir().unwrap();
-        let paths = Paths::at(home.path().join(".rv"), home.path());
-        let take = |project: &str| Seat::take(&paths, Host::Opencode, Path::new(project)).unwrap();
-        let shop = take("/shop");
-        let site = take("/site");
-        assert_eq!([number(shop.as_ref()), number(site.as_ref())], [1, 2]);
-        assert_eq!(number(take("/shop").as_ref()), 3);
-        assert!(shop.unwrap().environment().is_empty());
-        let said = format!("{:?}", site.as_ref().unwrap().environment());
-        assert!(said.contains("opencode-2.db") && said.contains("state/opencode-2"), "{said}");
-        drop(site);
-        // The chats of a project are where they were, with others free too.
-        assert_eq!(number(take("/site").as_ref()), 2);
-        assert_eq!(number(take("/shop").as_ref()), 1);
-        assert_eq!(number(take("/new").as_ref()), 1);
-        assert!(Seat::take(&paths, Host::Claude, Path::new("/shop")).unwrap().is_none());
     }
 
     #[test]

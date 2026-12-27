@@ -60,6 +60,13 @@ const PORT: u16 = 7070;
 /// How many stops of one box are told.
 pub(in crate::screens) const MOST_STOPS: usize = 100;
 
+/// Codex shares a program in the background among its windows, and writes down
+/// in its home where that one is. All boxes share the home, and another box is
+/// another computer: a second Codex there did not start. A Codex that does not
+/// know the setting yet passes over it here, but in the computer's settings it
+/// would not start because of it.
+const NO_DAEMON: [&str; 2] = ["-c", "features.daemon_auto_start=false"];
+
 /// `rv box-inside <agent> <folder of notes> -- <the agent's words>`
 pub(crate) fn start(mut words: impl Iterator<Item = OsString>) -> ExitCode {
     let host = words.next().and_then(|word| Host::from_word(&word.to_string_lossy()));
@@ -80,6 +87,9 @@ pub(crate) fn start(mut words: impl Iterator<Item = OsString>) -> ExitCode {
             sign_in(through, &model, &agent, &paths);
         }
         let mut program = Command::new(program(&paths, &agent));
+        if host == Host::Codex {
+            program.args(NO_DAEMON);
+        }
         program.args(&words);
         let status = program.status().map_err(Error::file("Starting", Path::new(agent.program)))?;
         let _ = talk.say(&Note::Ended { stops: stops(&paths, started) });
