@@ -44,6 +44,9 @@ pub struct Record {
     /// The variables of the keys it can use now. Never a value.
     #[serde(default)]
     pub keys: Vec<String>,
+    /// The number of its [`Seat`](crate::seat::Seat), when it has one.
+    #[serde(default)]
+    pub seat: Option<u32>,
 }
 
 impl Record {
@@ -450,7 +453,13 @@ mod tests {
     fn record(run: &Run, project: &Path) -> Record {
         std::fs::create_dir_all(project).unwrap();
         let (copy, _) = ProjectCopy::make(project, run.folder()).unwrap();
-        Record { host: Host::Claude, started_at: Timestamp::now(), copy, keys: Vec::new() }
+        Record {
+            host: Host::Claude,
+            started_at: Timestamp::now(),
+            copy,
+            keys: Vec::new(),
+            seat: None,
+        }
     }
 
     #[test]

@@ -14,6 +14,7 @@ use jiff::Timestamp;
 use rv_box::engine::{self, Boot, Engine, Size, Who};
 use rv_box::ports::{self, Ports};
 use rv_box::run::{self, Record, Run};
+use rv_box::seat::Seat;
 use rv_box::talk::Note;
 use rv_box::terminal::Interrupt;
 use rv_box::{Agent, Far, IMAGE_SIZE, Progress, ProjectCopy, Readiness, fetch, readiness};
@@ -137,6 +138,8 @@ struct Packed {
     /// Those of its `.env` files.
     in_files: Vec<Loan>,
     browser: Browser,
+    /// Until the box holds it.
+    seat: Option<Seat>,
     /// `2 keys`, `1 MCP server`
     says: Vec<String>,
     /// As [`Started::wrong`].
@@ -157,10 +160,11 @@ impl Start<'_> {
         let engine = Engine::installed(self.paths);
         let whole = self.stage.whole("Box", "Starting the box");
         let run = Run::begin(self.paths).map_err(at("Box"))?;
-        let ready = self.prepare(&run, &engine, has_engine).and_then(|packed| {
+        let ready = self.prepare(&run, &engine, has_engine).and_then(|mut packed| {
             let home = run::home(self.paths, self.host).map_err(at("Box"))?;
             // Held until the agent can draw.
             let turn = self.turn_to_start(&home)?;
+            packed.seat = Seat::take(self.paths, self.host, self.project).map_err(at("Box"))?;
             Ok((packed, turn))
         });
         let (packed, _turn) = match ready {
@@ -341,7 +345,7 @@ impl Start<'_> {
         let mut wrong = missing(&copy.unread);
         let (browser, is_wrong) = self.browser();
         wrong.extend(is_wrong.iter().map(|wrong| browser_line(wrong)));
-        Ok(Packed { copy, kept, in_files, browser, says, wrong })
+        Ok(Packed { copy, kept, in_files, browser, seat: None, says, wrong })
     }
 
     /// `rv doctor` knows nothing about a folder.
@@ -403,18 +407,26 @@ impl Start<'_> {
         &self,
         run: Run,
         engine: Engine,
-        packed: Packed,
+        mut packed: Packed,
         size: Size,
         whole: Option<&Row>,
     ) -> Step<(Started, bool)> {
         let keys = names_of(packed.kept.loans().iter().chain(&packed.in_files));
         let copy = packed.copy.clone();
-        let record = Record { host: self.host, started_at: Timestamp::now(), copy, keys };
+        let record = Record {
+            host: self.host,
+            started_at: Timestamp::now(),
+            copy,
+            keys,
+            seat: packed.seat.as_ref().map(|seat| seat.number),
+        };
         let step = self.stage.step("Box", "Starting the micro-VM");
         let recorder = Recorder::new(self.paths, Some(self.host), Some(self.project.to_owned()))
             .in_box(&run.id);
         let calls = Arc::new(Mutex::new(Calls::recorded(recorder)));
         let booted = self.spawn(&run, &engine, &packed, &record, size, &calls);
+        // The box holds it now, and nothing else that rv starts may.
+        packed.seat = None;
         let (child, watcher, doors) = match booted {
             Ok(booted) => booted,
             Err(why) => {
@@ -518,6 +530,7 @@ impl Start<'_> {
         environment.extend(self.environment());
         environment.push((NAME_INSIDE.to_owned(), run.id.clone().into()));
         environment.extend(browser::environment());
+        environment.extend(packed.seat.as_ref().map(Seat::environment).unwrap_or_default());
 
         // The project may tell the agent to leave rv out. Inside a box rv can
         // say that it stays.
@@ -561,6 +574,7 @@ impl Start<'_> {
         run.write(record)?;
         let watcher = Watcher::start(self.paths, &run.id)?;
         let lock = run.box_lock()?;
+        packed.seat.as_ref().map_or(Ok(()), Seat::hand_on)?;
         let child = command.spawn().map_err(|why| Error::Program {
             program: "msb".to_owned(),
             why: format!("could not be started: {}", rv_core::error::said(&why)),

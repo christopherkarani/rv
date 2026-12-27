@@ -18,13 +18,14 @@ use rv_hooks::wiring::{InBox, install_in_box, look_in_box, servers};
 use rv_log::{Entry, Event, Log};
 
 use super::super::log::was_stopped;
+use super::seat;
 use crate::look::{self, Tone};
 
 /// How long the rv outside may take to say that the agent can draw. It is
 /// gone after that, and so is the way out of the box.
 const PATIENCE: Duration = Duration::from_secs(30);
 /// How long an agent's helpers may take: two small files.
-const TO_GET: Duration = Duration::from_secs(20);
+pub(super) const TO_GET: Duration = Duration::from_secs(20);
 /// How long OpenCode may take to find Claude and its sign-in.
 const TO_FIND: Duration = Duration::from_secs(30);
 
@@ -172,7 +173,14 @@ fn prepare(host: Host, agent: &Agent, talk: &Talk, words: &[OsString]) -> Result
         projects.try_for_each(|at| install_in_box(host, &paths, &at.to_string_lossy()))
     };
     guard(host)?;
+    if host == Host::Opencode {
+        seat::settle(&paths);
+        seat::gather_models(&paths);
+    }
     let mut seen = look_in_box(host, &paths, talk.look().as_deref())?;
+    if host == Host::Opencode {
+        seat::hand_out_models(&paths);
+    }
     seen.through = seen.through.filter(|_| agent.starts_session(words));
     if let Some((through, model)) = &seen.through
         && let Some(with) = rv_box::agent(*through)
@@ -254,7 +262,7 @@ fn sign_in(through: Host, model: &str, opencode: &Agent, paths: &Paths) {
 }
 
 /// Runs a program without a word. Whether it did what it was to do.
-fn is_done(command: &mut Command, most: Duration) -> bool {
+pub(super) fn is_done(command: &mut Command, most: Duration) -> bool {
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let Ok(mut runs) = command.spawn() else { return false };
     let start = Instant::now();

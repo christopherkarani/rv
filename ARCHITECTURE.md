@@ -451,6 +451,17 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    model is one of them, OpenCode's box gets that program too, and the person
    signs in to it once, before OpenCode starts. That sign-in stays in
    OpenCode's boxes.
+   Every box is a computer of its own, and OpenCode keeps two things in its home
+   that two computers can't share: its database, and the address of its program
+   in the background. With one of each, two open boxes ended each other's
+   program every few seconds, and one went on with the other's chats in its own
+   project. So each open box has a seat (`seat.rs`). The first one is where
+   OpenCode keeps things by itself. A second box beside it gets its own database,
+   which begins as a copy, with the chats and the sign-ins; rv copies the file
+   and looks at neither. After that the two are apart: a sign-in with `/connect`
+   in one is not in the other, but Claude's is. A project comes back to its seat,
+   and so to its chats. A chat that was at work when its box ended waits for the
+   person, because the next box may have another project.
 7. **The guard also runs inside**, as the static Linux build of rv, mounted
    read-only. An update of rv leaves the one in an open box as it was. A box protects your computer, but a lent GitHub key can still
    delete a repository, so the stop list still matters there. What it stopped is
@@ -553,7 +564,7 @@ One folder, readable only by you.
 | `~/.rv/browser/<project>/` | a file for each website a person signed in to, sealed; their key is in the key store | `rv browser share` |
 | `~/.rv/analytics/` | a random id, and counts that wait to be sent (section 20). Not there when nothing is sent | `rv setup`, and once a day a process beside a hook |
 | `~/.rv/term.json` | when you looked last, and the jobs that need no look any more | `rv term` |
-| `~/.rv/box/` | the image, one home per agent, the copies of running boxes | `rv claude` |
+| `~/.rv/box/` | the image, one home per agent, the copies of running boxes, and which project has which seat | `rv claude` |
 | `~/.rv/held/<id>/` | files from a box that would run by themselves here, and beside them `<id>.json`: whose they are and where they belong | `rv claude`; `rv held` takes them out |
 
 The log is JSON lines, one file a month. Several agents can write at once,

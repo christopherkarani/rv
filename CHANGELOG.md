@@ -9,3 +9,5 @@ Each version has a heading with its number alone, such as `## 0.4.0`.
 - `rv upgrade` gets the newest version, tries it beside the one that guards, and
   only then switches. `rv upgrade --undo` goes back.
 - After an install, the shell finds `rv` by itself.
+- Several boxes with OpenCode can be open at once. They ended each other's
+  program in the background, and mixed up their chats.

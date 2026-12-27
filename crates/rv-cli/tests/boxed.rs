@@ -305,6 +305,56 @@ fn opencode_gets_the_claude_that_a_model_needs() {
     }
 }
 
+/// Two computers can't share its database, nor the address of its program in
+/// the background. The second box begins with a copy, and nothing goes on in it.
+#[test]
+fn two_boxes_of_opencode_keep_apart() {
+    let world = World::new();
+    let paths = rv_core::Paths::at(world.home.path().join(".rv"), world.home.path());
+    let home = rv_box::run::home(&paths, rv_core::Host::Opencode).unwrap();
+    // Its database, with a chat at work. The first box keeps it open, so what
+    // it wrote last is not in the main file yet.
+    program(
+        &home.join(".local/bin/opencode"),
+        r#"#!/usr/bin/python3
+import os, sqlite3, sys, time
+home = os.environ["HOME"]
+path = os.environ.get("OPENCODE_DB", home + "/.local/share/opencode/opencode.db")
+os.makedirs(os.path.dirname(path), exist_ok=True)
+base = sqlite3.connect(path, isolation_level=None)
+base.execute("PRAGMA journal_mode = WAL")
+base.execute("CREATE TABLE IF NOT EXISTS session_v2 (id, time_suspended, resume_attempts, doorbell)")
+base.execute("CREATE TABLE IF NOT EXISTS automation (id)")
+seen = base.execute("SELECT * FROM session_v2").fetchall()
+alarms = base.execute("SELECT * FROM automation").fetchall()
+base.execute("INSERT INTO session_v2 VALUES (?, 5, 1, 1)", (sys.argv[-1],))
+base.execute("INSERT INTO automation VALUES (1)")
+with open(home + "/" + sys.argv[-1] + ".txt", "w") as file:
+    print(os.path.basename(path), os.environ.get("XDG_STATE_HOME", "-").split("/")[-1], file=file)
+    print(seen, len(alarms), file=file)
+while sys.argv[-1] == "first" and not os.path.exists(home + "/second.txt"):
+    time.sleep(0.02)
+"#,
+    );
+    let said = |name: &str| std::fs::read_to_string(home.join(format!("{name}.txt")));
+    let open = |name: &str| world.rv(&world.shop(""), &format!("opencode run {name}"));
+    let mut first = open("first").stderr(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
+    let start = Instant::now();
+    while said("first").map_or(true, |said| said.lines().count() < 2) {
+        assert!(start.elapsed() < Duration::from_secs(30), "the first box does not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(open("second").output().unwrap().status.success());
+    assert!(first.wait().unwrap().success());
+    assert_eq!(said("first").unwrap(), "opencode.db -\n[] 0\n");
+    let quiet = "('first', None, 0, 0)";
+    assert_eq!(said("second").unwrap(), format!("opencode-2.db opencode-2\n[{quiet}] 0\n"));
+    // One after the other needs no second one, and what a box left at work
+    // does not go on in the next.
+    assert!(open("third").output().unwrap().status.success());
+    assert_eq!(said("third").unwrap(), format!("opencode.db -\n[{quiet}] 1\n"));
+}
+
 #[test]
 fn a_start_that_fails_leaves_nothing() {
     let world = World::first();

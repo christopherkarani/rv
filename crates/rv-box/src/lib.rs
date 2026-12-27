@@ -26,6 +26,7 @@ pub mod ports;
 mod private_key;
 mod ready;
 pub mod run;
+pub mod seat;
 pub mod talk;
 pub mod terminal;
 mod tree;

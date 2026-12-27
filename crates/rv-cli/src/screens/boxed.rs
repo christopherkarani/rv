@@ -5,6 +5,7 @@
 mod browser;
 mod end;
 mod inside;
+mod seat;
 mod start;
 mod watch;
 
