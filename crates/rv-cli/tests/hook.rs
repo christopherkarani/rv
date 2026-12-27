@@ -395,14 +395,14 @@ fn a_tool_that_rv_does_not_know_is_logged_and_told() {
     assert!(code == 0 && why.contains("RAN UNCHECKED"), "{why}");
     let (doctor, _) = rv.screen(&here, "doctor");
     assert!(doctor.contains("uses a tool that rv doesn't know"), "{doctor}");
-    assert!(doctor.contains("NewShell") && doctor.contains("rv2 upgrade"), "{doctor}");
+    assert!(doctor.contains("NewShell") && doctor.contains("rv upgrade"), "{doctor}");
     println!("{doctor}\n{why}\n{log}");
 }
 
 #[test]
 fn a_reset_is_stopped_when_the_project_names_a_far_database() {
     let rv = Installed::with_project();
-    std::fs::write(rv.home.path().join(".rv2/config.json"), r#"{"packs":["orm"]}"#).unwrap();
+    std::fs::write(rv.home.path().join(".rv/config.json"), r#"{"packs":["orm"]}"#).unwrap();
     let points_at = |host: &str| {
         let line = format!("DATABASE_URL=\"postgres://app:hunter2@{host}/app\"\n");
         std::fs::write(rv.project().join(".env"), line).unwrap();
