@@ -19,7 +19,7 @@ PROFILES = {"dark": "Pro", "light": "Basic"}
 # Keys, `=name` for a picture, `~2` to wait, and `+` when the agents go on.
 STORY = ["=1-live", "+", "=2-stop", "UP", "=3-picked", "ENTER", "=4-page", "ESC", "\t", "=5-log",
          "DOWN", "DOWN", "=6-log-picked", "RIGHT", "=7-stops", "RIGHT", "=8-back", "u", "=9-undo",
-         "ENTER", "=10-undone", "~3", "LEFT", "LEFT", "/", "m", "o", "n", "e", "y", "=11-find",
+         "ENTER", "=10-putting", "~3", "=10-undone", "LEFT", "LEFT", "/", "m", "o", "n", "e", "y", "=11-find",
          "ESC", "?", "=12-help", "ESC", "\t", "n", "=13-new", "ESC", "q"]
 KEYS = {**look.KEYS, "RIGHT": b"\x1b[C", "LEFT": b"\x1b[D"}
 
