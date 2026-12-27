@@ -62,7 +62,9 @@ pub(super) fn stop(host: Host, stop: &Stop, person: Option<&str>) -> Reply {
             }),
             0,
         ),
-        Host::Grok | Host::Antigravity => say(&denied(&text, stop), 0),
+        Host::Grok => say(&denied(&text, stop), 0),
+        // Only what its manual names. It may throw away an answer with more.
+        Host::Antigravity => say(&json!({ "decision": "deny", "reason": text }), 0),
         // rv's own script in these four reads the answer, and lets a call run
         // only on exit 0 and silence.
         Host::Opencode | Host::Pi | Host::Hermes | Host::Openclaw => say(&denied(&text, stop), 1),

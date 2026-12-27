@@ -219,6 +219,23 @@ fn a_file_with_keys_gives_their_names() {
     assert!(card.contains("It sets KEY_0, KEY_1, KEY_2, KEY_3, KEY_4 and 4 more."), "{card}");
 }
 
+/// Antigravity's manual names these two for a stop. It may throw away an
+/// answer with anything else in it, and the stop with it.
+#[test]
+fn antigravity_reads_nothing_it_does_not_know() {
+    let stops = [
+        stop(Some("git/discard-changes"), "throws away changes", "git reset --hard"),
+        stop(None, "rv couldn't read this request, so nothing ran", ""),
+    ];
+    for stop in &stops {
+        let reply = codec(Host::Antigravity).stop(stop, PERSON);
+        let answer: Value = serde_json::from_str(&reply.stdout).unwrap();
+        let names: Vec<&str> = answer.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!((names, reply.exit), (vec!["decision", "reason"], 0));
+        assert_eq!(answer["decision"], "deny");
+    }
+}
+
 /// Where an agent has a place for a line, the person reads what rv kept. The
 /// call runs either way.
 #[test]
