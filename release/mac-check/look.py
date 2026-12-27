@@ -45,7 +45,7 @@ QUIT = "CTRL-C ~0.5 CTRL-C $"
 # Claude takes two Ctrl-C only when they come within a second.
 LEAVE = "/exit ENTER $"
 BOXES = [
-    ("box", "box-first", f"?Image ~8 =box-download {CLAUDE} ~2 =box-claude {LEAVE}", "rv claude"),
+    ("box", "box-first", f"?Getting.the.box ~8 =box-download {CLAUDE} ~2 =box-claude {LEAVE}", "rv claude"),
     ("box", "box-second", f"{CLAUDE} ~2 =box-second-claude {LEAVE}", "rv claude"),
     ("box", "STAND-IN", "", ""),
     ("box", "box-end", "?STAND-IN-WAITS ~1 =box-agent ENTER ?Let.it.in ~1 =box-question n $",
