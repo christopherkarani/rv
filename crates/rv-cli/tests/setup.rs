@@ -399,6 +399,8 @@ fn the_terminal_is_quiet_while_rv_works_and_as_before_after_it() {
     let (_, rest) = shown.split_once("during\n").unwrap();
     let (during, rest) = rest.split_once("that\n").unwrap();
     assert!(during.contains("-echo ") && during.contains("-icanon"), "{shown}");
+    // Ctrl-Z does nothing, or the shell would be left without a cursor.
+    assert!(during.contains("susp = <undef>"), "{shown}");
     let (rv, after) = rest.split_once("after\n").unwrap();
     assert!(shown.find(HIDE).is_some() && rv.contains(SHOW) && !after.contains(HIDE), "{shown}");
     assert_eq!(modes(after), (true, true), "{shown}");

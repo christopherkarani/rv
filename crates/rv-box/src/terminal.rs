@@ -19,6 +19,9 @@ const AS_BEFORE: &[u8] = b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?100
     \x1b[?1004l\x1b[?2004l\x1b[?2026l\x1b[<9u\x1b[>4;0m\x1b[?1047l\x1b[?1l\x1b>\x1b[?7h\
     \x1b[0m\x1b[?25h\x1b[0 q";
 
+/// What a terminal takes for "no key does this".
+const NO_KEY: u8 = if cfg!(target_os = "macos") { 0xff } else { 0 };
+
 const HIDE_CURSOR: &[u8] = b"\x1b[?25l";
 const SHOW_CURSOR: &[u8] = b"\x1b[?25h";
 
@@ -59,6 +62,8 @@ impl Terminal {
         modes.local_modes -= LocalModes::ECHO | LocalModes::ICANON;
         modes.special_codes[SpecialCodeIndex::VMIN] = 1;
         modes.special_codes[SpecialCodeIndex::VTIME] = 0;
+        // Ctrl-Z would leave the shell without a cursor.
+        modes.special_codes[SpecialCodeIndex::VSUSP] = NO_KEY;
         let _ = tcsetattr(&self.device, OptionalActions::Now, &modes);
         self.write(HIDE_CURSOR);
     }
