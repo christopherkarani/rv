@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::IsTerminal as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -301,7 +301,7 @@ impl Start<'_> {
         let name = project_name(self.project);
         let step = self.stage.step("Folder", &format!("Copying {name}"));
         let (copy, in_files) =
-            ProjectCopy::make(self.project, run.folder()).map_err(at("Folder"))?;
+            ProjectCopy::make(self.project, run.folder()).map_err(|why| self.not_copied(&why))?;
         let mut found = format!("{name} · {}", look::count(copy.files, "file", "files"));
         if let [first, more @ ..] = &*copy.left_out {
             let first = look::plain(&first.display().to_string());
@@ -329,9 +329,18 @@ impl Start<'_> {
             keys.map(|keys| look::count(keys, "key", "keys")).into_iter().collect();
         let servers = self.servers();
         says.extend(servers.map(|all| look::count(all, "MCP server", "MCP servers")));
-        let (browser, wrong) = self.browser();
-        let wrong = wrong.iter().map(|wrong| browser_line(wrong)).collect();
+        let mut wrong = missing(&copy.unread);
+        let (browser, is_wrong) = self.browser();
+        wrong.extend(is_wrong.iter().map(|wrong| browser_line(wrong)));
         Ok(Packed { copy, kept, in_files, browser, says, wrong })
+    }
+
+    /// `rv doctor` knows nothing about a folder.
+    fn not_copied(&self, why: &Error) -> NotStarted {
+        let why = look::plainly(why, self.paths.home());
+        let say = if is_disk_full(&why) { "Free some space, then" } else { "Try again" };
+        let then = format!("Nothing in {} changed.", project_name(self.project));
+        NotStarted::Failed { label: "Folder", why, then: Some((then, say)) }
     }
 
     /// Says which MCP servers the box has. How many, when there are some.
@@ -669,6 +678,17 @@ fn names_of<'a>(loans: impl IntoIterator<Item = &'a Loan>) -> Vec<String> {
         }
     }
     names
+}
+
+/// `◐ Folder    rv can't read data/db and 2 more. The box starts without them.`
+fn missing(unread: &[PathBuf]) -> Vec<String> {
+    let [first, more @ ..] = unread else { return Vec::new() };
+    let first = look::plain(&first.display().to_string());
+    let text = match more.len() {
+        0 => format!("rv can't read {first}. The box starts without it."),
+        more => format!("rv can't read {first} and {more} more. The box starts without them."),
+    };
+    look::lines(Mark::Partly, "Folder", &text)
 }
 
 fn failed(label: &'static str, why: String) -> NotStarted {

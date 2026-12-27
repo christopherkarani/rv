@@ -479,6 +479,53 @@ fn killed_at_each_step() {
 
 /// What `rv claude` shows in a terminal this wide, and its status. Afterwards
 /// the terminal is as it was.
+/// One folder that belongs to somebody else keeps nobody from working in the
+/// others.
+#[test]
+fn a_box_starts_without_what_rv_cannot_read() {
+    if rustix::process::geteuid().is_root() {
+        // Root reads every folder, and so none is missing.
+        return work_comes_home_and_undo_takes_it_back();
+    }
+    let world = World::new();
+    sh(&world.shop(""), "mkdir -p data/db/deep && echo x > data/db/x && chmod 000 data/db");
+    world
+        .agent("printf 'three\\n' >> a.txt; ls data > seen.txt; mkdir data/db; echo y > data/db/x");
+    let (said, output) = world.run("claude");
+    let (shown, _) = in_a_terminal(&world, 90);
+    let status = world.shop("data/db").metadata().unwrap().permissions();
+    sh(&world.shop(""), "chmod 755 data/db");
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains("Folder    rv can't read data/db. The box starts without it."), "{said}");
+    assert!(said.contains("rv can't open the folder it belongs in"), "{said}");
+    assert!(world.read("a.txt").starts_with("one\nthree\n"));
+    assert_eq!((&*world.read("seen.txt"), &*world.read("data/db/x")), ("", "x\n"));
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&status) & 0o777, 0);
+    // It stays above the agent, where the finished rows were.
+    assert!(shown.contains("The box starts without it."), "{shown}");
+}
+
+/// The path is there to its end, and nobody is sent to `rv doctor`, which
+/// cannot help.
+#[test]
+fn a_repository_that_rv_cannot_read_is_named_to_its_end() {
+    if rustix::process::geteuid().is_root() {
+        return why_nothing_started_is_said_to_the_end();
+    }
+    let world = World::new();
+    let deep = ".git/refs/heads/a-long-name-of-somebody/and-one-more-of-them/the-end";
+    sh(&world.shop(""), &format!("mkdir -p {deep} && chmod 000 {deep}"));
+    let (said, status) = in_a_terminal(&world, 50);
+    sh(&world.shop(""), &format!("chmod 755 {deep}"));
+    let said = console::strip_ansi_codes(&said).replace('\r', "");
+    assert_eq!(status, Some(1), "{said}");
+    let on = "\n             ";
+    assert!(said.contains(&format!("~/shop/.git/refs/heads/{on}")), "{said}");
+    assert!(said.contains("/the-end\n") && !said.contains('…'), "{said}");
+    assert!(said.contains("Nothing in shop changed.\n") && !said.contains("doctor"), "{said}");
+    assert!(said.contains("Try again: rv2 claude"), "{said}");
+}
+
 fn in_a_terminal(world: &World, columns: u16) -> (String, Option<i32>) {
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     use rustix::termios::{LocalModes, Winsize, tcgetattr, tcsetwinsize};

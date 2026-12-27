@@ -324,11 +324,32 @@ pub(crate) fn pieces(text: &str, before: usize) -> Vec<String> {
 
 /// The same as [`wrapped`] for standard error.
 fn wrapped_beside(text: &str, before: usize) -> Vec<String> {
-    let room = match surface(&std::io::stderr()) {
+    fold(text, room_beside(before))
+}
+
+fn room_beside(before: usize) -> usize {
+    match surface(&std::io::stderr()) {
         Surface::Pipe => usize::MAX,
         _ => columns(&Term::stderr()).saturating_sub(before).max(16),
-    };
-    fold(text, room)
+    }
+}
+
+/// A path that is wider than the room, folder below folder.
+fn at_folders(word: &str, room: usize) -> Vec<String> {
+    if measure_text_width(word) <= room {
+        return vec![word.to_owned()];
+    }
+    let mut lines = vec![String::new()];
+    for part in word.split_inclusive('/') {
+        let line = lines.last().map_or("", String::as_str);
+        if !line.is_empty() && measure_text_width(line) + measure_text_width(part) > room {
+            lines.push(String::new());
+        }
+        if let Some(line) = lines.last_mut() {
+            line.push_str(part);
+        }
+    }
+    lines
 }
 
 /// A word as a shell needs it.
@@ -567,6 +588,17 @@ mod tests {
     fn a_sentence_leaves_the_name_of_rv_alone() {
         assert_eq!(sentence("rv's own file is missing"), "rv's own file is missing");
         assert_eq!(sentence("open Codex"), "Open Codex");
+    }
+
+    #[test]
+    fn a_long_path_goes_on_below_a_folder() {
+        assert_eq!(at_folders("~/shop/data", 16), ["~/shop/data"]);
+        assert_eq!(at_folders("~/shop/data/of/the/box", 16), ["~/shop/data/of/", "the/box"]);
+        assert_eq!(
+            at_folders("/a-name-of-more-than-16/x", 16),
+            ["/", "a-name-of-more-than-16/", "x"]
+        );
+        assert_eq!(at_folders("~/shop/data/of/the/box", usize::MAX).len(), 1);
     }
 
     #[test]
