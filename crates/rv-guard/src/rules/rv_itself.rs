@@ -13,6 +13,7 @@
 
 mod disk;
 mod inner;
+mod mentions;
 mod programs;
 mod replaces;
 pub(super) mod spots;

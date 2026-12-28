@@ -428,6 +428,30 @@ python3 -c 'import os; os.system("cat .*")'
 python3 -c 'import subprocess; subprocess.run("grep -h KEY .*", shell=True)'
 python3 -c 'from pathlib import Path; print([p.read_text() for p in Path().glob(".e*")])'
 ruby -e 'puts Dir[".*"].map { |f| File.read(f) }'
+python3 -c 'p = ".env"; print(open(p).read())'
+python3 -c 'for p in [".env"]: print(open(p).read())'
+python3 -c 'for a, b in [(".env", 1)]: print(open(a).read())'
+python3 -c 'skip = {".env"}; print([open(f).read() for f in skip])'
+python3 -c 'n = ".env"; m = n; print(open(m).read())'
+python3 -c 'n = ".env"; print(f"{open(n).read()}")'
+python3 -c 'd = {"p": ".env"}; print(open(d["p"]).read())'
+python3 -c 'from pathlib import Path; p = Path(".env"); print(p.exists(), p.read_text())'
+python3 -c 'def f(p): print(open(p).read())\nf(".env")'
+python3 -c 'import os; os.replace(".env", "x")'
+python3 -c 'print(*open(".env"))'
+python3 -c 'a = b = ".env"; print(open(b).read())'
+python3 -c 'print(p := ".env"); print(open(p).read())'
+python3 - <<'E'\nif (p := ".env"):\n    print(open(p).read())\nE
+python3 - <<'E'\nif True: p = ".env"\nprint(open(p).read())\nE
+python3 -c 'p: str = ".env"; print(open(p).read())'
+node -e 'let p; if ((p = ".env")) console.log(require("fs").readFileSync(p, "utf8"))'
+node -e 'const p = ".env"; console.log(require("fs").readFileSync(p, "utf8"))'
+node -e 'for (const p of [".env"]) console.log(require("fs").readFileSync(p, "utf8"))'
+node -e 'console.log(`${require("fs").readFileSync(".env")}`)'
+node -e 'require("fs").writeFileSync("x", require("fs").readFileSync(".env"))'
+grep -c KEY .env; cat .env
+grep -ecat .env
+grep -o KEY .env
 ruby -e 'puts File.read(".env")'
 perl -ne 'print' .env
 python3 show.py .env

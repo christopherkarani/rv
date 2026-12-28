@@ -359,3 +359,26 @@ go build -o bin/rv ./cmd/rv
 cp target/release/rv bin/rv
 rm release/out/macos-arm64/bin/rv
 mkdir -p out/bin && mv rv out/bin/rv
+
+// The name stands in the program, and nothing opens the file.
+# a key file that is only named
+python3 -c "print('.env' in open('.gitignore').read())"
+python3 -c "import os; print([f for f in os.listdir('.') if f != '.env'])"
+python3 -c "import os; print(os.path.exists('.env'))"
+python3 -c "from pathlib import Path; print(Path('.env').stat().st_size)"
+python3 -c "from pathlib import Path; print(Path.home() / '.ssh' / 'config')"
+python3 -c 'd = {"p": ".env"}; print(d["p"])'
+python3 - <<'E'\nfrom pathlib import Path\nskip = {'.git', 'node_modules', '.env'}\nfor p in Path('.').rglob('*'):\n    if p.name in skip: continue\n    print(p)\nE
+python3 - <<'E'\nimport os\nfor r, d, f in os.walk('.'):\n    for n in f:\n        if n.endswith('.env') or n.endswith('.pem'): continue\n        print(os.path.join(r, n))\nE
+python3 - <<'E'\np = 'README.md'\ns = open(p).read()\ns = s.replace('Copy .env.example to .env', 'Run make env')\nopen(p, 'w').write(s)\nE
+python3 - <<'E'\np = '.gitignore'\ns = open(p).read()\nif '.env' not in s: s += '.env'\nopen(p, 'w').write(s)\nE
+python3 - <<'E'\ncases = ["cat ~/.ssh/id_rsa", "cat .env"]\nfor c in cases: print(c)\nE
+python3 -c "assert guard('cat ~/.ssh/id_rsa') == 'stop'"
+node -e 'const p = ".env"; console.log(p)'
+node -e 'require("fs").existsSync(".env") && console.log("there")'
+node -e 'const fs = require("fs"); if (!fs.readFileSync(".gitignore", "utf8").includes(".env")) fs.appendFileSync(".gitignore", ".env")'
+node -e 'const {parse} = require("./x"); console.log(parse("cat .env"))'
+wc -l .env
+grep -c . .env
+grep -q '^PORT=' .env && echo set
+rg -l KEY .env
