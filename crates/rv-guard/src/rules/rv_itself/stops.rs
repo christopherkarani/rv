@@ -38,10 +38,14 @@ fn is_process(word: &str) -> bool {
 /// Whether a `pkill` pattern is meant for rv: `rv`, `rv hook`, `/rv$`. A
 /// pattern that also fits other programs, such as `ser` or `r`, is not.
 fn aims_at_rv(pattern: &str) -> bool {
-    pattern
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
-        // A box is called `rv-` and a number.
-        .any(|part| is_process(part) || part.starts_with("rv-"))
-        || pattern.contains(".rv")
+    pattern.split_inclusive(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).any(
+        |part| {
+            // A box is called `rv-` and a number. `rv-notes/x.py` is a file.
+            let is_folder = part.ends_with('/');
+            let part = part
+                .trim_end_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+            is_process(part) || part.starts_with("rv-") && !is_folder
+        },
+    ) || pattern.contains(".rv")
         || words::has_glob(pattern) && glob_matches(pattern, COMMAND_NAME)
 }

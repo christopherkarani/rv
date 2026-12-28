@@ -1472,3 +1472,7 @@ mv ~/.claude/skills/../settings.json /tmp/x
 git stash && git reset --hard && git stash drop
 %%
 git stash && git reset --hard; git stash clear
+%%
+pkill -f "$(rm -rf ~)"
+%%
+rm -rf ~/.cache/../.[!.]*

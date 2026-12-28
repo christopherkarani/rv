@@ -26,7 +26,6 @@ const ALWAYS: &[&[&str]] = &[
     &["allowlist", "add"],
     &["allowlist", "add-command"],
     &["approve"],
-    &["audit", "forward"],
     &["box", "close"],
     &["box", "done"],
     // The window can do what its person can, also at sites they signed in to.
@@ -88,6 +87,7 @@ const ALWAYS: &[&[&str]] = &[
 /// Commands that weaken rv unless the word after them is one of these. With
 /// nothing after them they only show something.
 const UNLESS: &[(&[&str], &[&str])] = &[
+    (&["audit", "forward"], &["status"]),
     (&["auto"], &["on"]),
     (&["box", "default"], &[]),
     (&["host", "mode", "*"], &["block"]),

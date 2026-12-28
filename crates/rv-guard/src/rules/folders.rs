@@ -261,11 +261,8 @@ impl Here<'_> {
                     let holds_one = self.is_in_project(place) && landing.real.join(".git").is_dir();
                     return holds_one.then(|| Why::Repository(place.clone()));
                 }
-                let in_caches = CACHES
-                    .iter()
-                    .map(|folder| home.join(folder))
-                    .any(|folder| *place != folder && places::is_in(place, &folder));
-                let runs = in_caches && landing.real == *place || self.is_downloaded(landing);
+                let in_caches = is_in_a_cache(place, home) && landing.real == *place;
+                let runs = in_caches || self.is_downloaded(landing);
                 (!runs).then(|| Why::Outside(act, place.clone()))
             }
             Act::Move if !self.is_ours(landing) && !landing.real.is_file() => {
@@ -503,6 +500,12 @@ fn why(place: &Path, act: Act, sweeps: bool, call: &ToolCall, around: &Around) -
         || is_of_a_job(&rest);
     let starts = STARTS_THINGS.iter().any(|folder| is_in(&rest, Path::new(folder)));
     (act != Act::Own && (hidden && !free || starts)).then(|| Why::Settings(act, place.to_owned()))
+}
+
+/// Whether a place is below a folder that programs fill again by themselves.
+pub(super) fn is_in_a_cache(place: &Path, home: &Path) -> bool {
+    let mut folders = CACHES.iter().map(|folder| home.join(folder));
+    folders.any(|folder| *place != folder && places::is_in(place, &folder))
 }
 
 /// `.claude/jobs/3f2a/tmp/x`: what an agent's job keeps while it runs.

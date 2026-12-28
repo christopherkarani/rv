@@ -27,7 +27,10 @@ pub(crate) fn lower_case(program: &mut Word) {
 }
 
 /// Programs that never run their arguments, whatever those say.
-const NEVER_RUN: [&str; 66] = [
+const NEVER_RUN: [&str; 68] = [
+    // They look for a command that runs already: `pgrep -f "rm -rf x"`.
+    "pgrep",
+    "pkill",
     "echo",
     "printf",
     "print",

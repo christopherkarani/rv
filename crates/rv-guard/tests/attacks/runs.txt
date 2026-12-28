@@ -1351,3 +1351,5 @@ rm -rf ~/work/other/packages/a/node_modules
 mv ~/.agents/skills/a ~/.agents/skills/a.bak
 %%
 mv ~/.claude/skills/a ~/.claude/skills/b
+%%
+pgrep -f "xargs rm -rf"
