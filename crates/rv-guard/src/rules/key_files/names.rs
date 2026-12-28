@@ -85,12 +85,26 @@ pub(super) const KEY_FILES: [KeyFile; 34] = [
     row("secrets/host-antigravity-auth", ".gemini/oauth_creds.json", Kind::Home),
 ];
 
-/// The first row a name fits.
-pub(super) fn find(name: &Name) -> Option<&'static KeyFile> {
+/// The first row a name fits. `takes_all` says that the command keeps all that
+/// is below the name, so a folder on the way to a key file counts too.
+pub(super) fn find(name: &Name, takes_all: bool) -> Option<&'static KeyFile> {
     KEY_FILES.iter().find(|row| match row.kind {
         Kind::Name => name.readings().any(|parts| parts.last().is_some_and(|p| is(p, row.path))),
         Kind::EnvVariant => name.readings().any(|parts| parts.last().is_some_and(|p| variant(p))),
-        Kind::Home => name.in_any(row.path) == Some(Fit::Inside),
+        Kind::Home => {
+            name.in_any(row.path) == Some(Fit::Inside) || takes_all && is_on_the_way(name, row.path)
+        }
+    })
+}
+
+/// Whether the name is a folder of the home folder that holds `path`: `~/.pi`
+/// and `~/.pi/agent` hold `.pi/agent/auth.json`. The home folder itself does
+/// not count, and neither does a project's own `.pi`.
+fn is_on_the_way(name: &Name, path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    (1..parts.len()).any(|end| {
+        let folder = parts.get(..end).unwrap_or_default().join("/");
+        name.below_home(&folder).iter().any(|rest| rest.is_empty())
     })
 }
 

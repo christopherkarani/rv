@@ -229,6 +229,10 @@ npx @earendil-works/pi-coding-agent -p x
 brew install claude
 opencode run x
 pi -p x
+pi list
+pi update
+pi update --models
+pi -p "pi install npm:@example/pi-tools"
 pi --session-dir /tmp/s -p x
 pi -p "what does --agent-dir do"
 gemini -p x

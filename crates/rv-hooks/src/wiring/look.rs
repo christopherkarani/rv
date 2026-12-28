@@ -6,6 +6,7 @@
 //! the box stays. What rv put there itself follows the settings outside.
 
 mod opencode;
+mod packages;
 
 use std::path::Path;
 
@@ -155,6 +156,7 @@ pub fn look_in_box(host: Host, paths: &Paths, look: Option<&[u8]>) -> Result<InB
     } else if let Some(settings) = settings(host) {
         inside(host, paths.home(), &settings, &seen, &mut last)?;
         if host == Host::Pi {
+            packages::inside(&paths.home().join(settings.file), &seen, &mut last)?;
             speak_in_pi(paths.home(), &settings, &last)?;
         }
     }
@@ -204,6 +206,9 @@ fn outside(host: Host, home: &Path, settings: &Settings) -> Values {
     }
     if !own.is_empty() {
         seen.insert(SETTINGS.to_owned(), Value::Object(own));
+    }
+    if let Some(packages) = (host == Host::Pi).then(|| packages::outside(&all)).flatten() {
+        seen.insert(packages::PACKAGES.to_owned(), packages);
     }
     seen
 }
@@ -527,7 +532,9 @@ mod tests {
         Homes::write(&homes.outside, ".pi/agent/themes/sea.json", theme);
         homes.start(Host::Pi);
         let now = read(&homes.boxed(FILE), false).unwrap();
-        assert_eq!(now, json!({"theme": "sea", "defaultProvider": "xai", "defaultModel": "grok"}));
+        let own = json!({"theme": "sea", "defaultProvider": "xai", "defaultModel": "grok",
+                         "packages": ["npm:x"]});
+        assert_eq!(now, own);
         let theme: Value = serde_json::from_str(theme).unwrap();
         assert_eq!(read(&homes.boxed(".pi/agent/themes/sea.json"), false).unwrap(), theme);
         let part = || fs::read_to_string(homes.boxed(PART)).unwrap();
@@ -538,6 +545,25 @@ mod tests {
         homes.start(Host::Pi);
         assert!(part().starts_with("const OUTSIDE = {};"));
         assert_eq!(read(&homes.boxed(FILE), false).unwrap()["defaultModel"], "gpt");
+    }
+
+    #[test]
+    fn pi_installs_the_person_s_packages_in_the_box() {
+        const FILE: &str = ".pi/agent/settings.json";
+        let homes = Homes::new();
+        let packages = || read(&homes.boxed(FILE), false).unwrap()["packages"].clone();
+        Homes::write(&homes.outside, FILE, r#"{"packages": ["./mine", "npm:a"]}"#);
+        homes.start(Host::Pi);
+        assert_eq!(packages(), json!(["npm:a"]));
+        // A new one outside follows.
+        Homes::write(&homes.outside, FILE, r#"{"packages": ["npm:a", "npm:b"]}"#);
+        homes.start(Host::Pi);
+        assert_eq!(packages(), json!(["npm:a", "npm:b"]));
+        // Packages chosen in the box stay.
+        Homes::write(&homes.inside, FILE, r#"{"packages": ["npm:c"]}"#);
+        Homes::write(&homes.outside, FILE, r#"{"packages": ["npm:d"]}"#);
+        homes.start(Host::Pi);
+        assert_eq!(packages(), json!(["npm:c"]));
     }
 
     #[test]
