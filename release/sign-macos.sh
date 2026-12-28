@@ -59,6 +59,11 @@ run codesign --verify --strict "$rv"
 
 # A bare program cannot carry Apple's ticket. macOS asks for it online.
 run ditto -c -k "$rv" "$work/rv.zip"
-run xcrun notarytool submit "$work/rv.zip" --wait --timeout 30m \
-  --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID"
+apple=(--key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
+run xcrun notarytool submit "$work/rv.zip" --wait --timeout 30m "${apple[@]}" | tee "$work/answer" || :
+if [ "${1:-}" != --dry-run ] && ! grep -q 'status: Accepted' "$work/answer"; then
+  echo "sign: Apple refused rv, for this reason:" >&2
+  xcrun notarytool log "$(awk '$1 == "id:" { print $2; exit }' "$work/answer")" "${apple[@]}" >&2 || :
+  exit 1
+fi
 run spctl --assess --type open --context context:primary-signature -vv "$rv"

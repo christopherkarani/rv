@@ -18,6 +18,10 @@ on:
         description: "When GitHub has no Mac free for ci: the full commit whose tests passed on a Mac of ours"
         type: string
         default: ""
+      why_refused:
+        description: "Makes no release: prints why Apple refused the submission with this id"
+        type: string
+        default: ""
   pull_request:
     types: [labeled]
 
@@ -33,8 +37,27 @@ env:
   IS_REAL: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
 
 jobs:
+  why:
+    name: why Apple refused
+    if: github.event_name == 'workflow_dispatch' && inputs.why_refused != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          SUBMISSION: ${{ inputs.why_refused }}
+        run: |
+          export NOTARY_KEY_PATH="$RUNNER_TEMP/notary.p8"
+          (umask 077 && printf %s "$NOTARY_KEY_P8" | base64 --decode > "$NOTARY_KEY_PATH")
+          release/notary-log.py "$SUBMISSION"
+
   ready:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'try-release'
+    if: (github.event_name == 'workflow_dispatch' && inputs.why_refused == '') || github.event.label.name == 'try-release'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
