@@ -23,7 +23,7 @@ mod stops;
 mod tools;
 pub(super) mod touch;
 pub(super) mod verbs;
-pub(super) mod words;
+pub(crate) mod words;
 
 use std::path::Path;
 

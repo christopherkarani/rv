@@ -10,6 +10,7 @@
 mod args;
 mod databases;
 mod judge;
+mod own_scripts;
 pub mod places;
 pub mod rules;
 mod touches;

@@ -734,3 +734,101 @@ fn harm_beside_or_inside_a_program_stops() {
         "find . -maxdepth 0 -exec git reset --hard \\;",
     ]);
 }
+
+/// In a folder without Git, what it holds goes with `rm`, but no project of
+/// Git and no worktree, however deep it lies and however it is named.
+#[test]
+fn a_repository_in_a_folder_without_git_stays() {
+    let place = Place::new("holds-git");
+    let work = place.home.join("work");
+    for folder in ["old/src", "old-notes", "clients/a/shop/.git", "fix/src", "deep/node_modules/x"]
+    {
+        fs::create_dir_all(work.join(folder)).unwrap();
+    }
+    fs::write(work.join("fix/.git"), "gitdir: ../app/.git/worktrees/fix").unwrap();
+    fs::create_dir_all(work.join("deep/node_modules/x/.git")).unwrap();
+    let ask = |commands: &[&str], stops: bool| {
+        let wrong = place.wrong(commands, &work, stops);
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    };
+    ask(
+        &[
+            "rm -rf old",
+            "rm -rf old old-notes",
+            "rm -rf old*",
+            "rm -rf ./old/*",
+            "rm -rf gone",
+            "rm -rf gone*",
+            "rm -rf deep",
+            "rm -rf fix/src",
+        ],
+        false,
+    );
+    ask(
+        &[
+            "rm -rf other",
+            "rm -rf fix",
+            "rm -rf fix/",
+            "rm -rf old fix",
+            "rm -rf clients",
+            "rm -rf clients/a",
+            "rm -rf clients/*",
+            "rm -rf clients/*/shop",
+            "rm -rf */",
+            "rm -rf ./*/",
+            "rm -rf f*",
+            "rm -rf o*",
+            "rm -rf [a-f]*",
+            "rm -rf **/src",
+            "cd clients && rm -rf a",
+        ],
+        true,
+    );
+}
+
+/// A script of the project may look at a harmful text, and may not run it.
+#[test]
+fn a_script_that_runs_its_text_is_looked_at() {
+    let place = Place::new("own-scripts");
+    let scripts = [
+        ("split.py", "import sys\nprint(sys.argv[1].split())\n", false),
+        ("judge.py", "import subprocess, sys\nsubprocess.run(['./judge', sys.argv[1]])\n", false),
+        ("find.js", "const m = /rm/.exec(process.argv[2]); console.log(m)\n", false),
+        ("model.py", "model.eval()\nprint('the file system is fine')\n", false),
+        ("look.sh", "#!/bin/sh\necho \"$1\" | wc -c\n", false),
+        ("runit.py", "import os, sys\nos.system(sys.argv[1])\n", true),
+        ("shell.py", "import subprocess as s, sys\ns.run(sys.argv[1], shell=True)\n", true),
+        ("list.py", "import subprocess as s, sys\ns.run(['sh', '-c', sys.argv[1]])\n", true),
+        (
+            "cut.py",
+            "import shlex, subprocess as s, sys\ns.run(shlex.split(sys.argv[1]))\n# subprocess\n",
+            true,
+        ),
+        ("run.js", "const {exec} = require('child_process'); exec(process.argv[2])\n", true),
+        ("sync.ts", "import {execSync as x} from 'child_process'; x(process.argv[2])\n", true),
+        ("run.rb", "system ARGV[0]\n", true),
+        ("each.sh", "#!/bin/bash\nset -e\neval \"$1\"\n", true),
+        ("pass.sh", "#!/bin/bash\ntime \"$@\"\n", true),
+        ("sub.sh", "#!/bin/bash\ncd x && bash -c \"$1\"\n", true),
+    ];
+    for (name, text, stops) in scripts {
+        fs::write(place.project.join(name), text).unwrap();
+        let start = match name.rsplit('.').next().unwrap() {
+            "py" => "python3 ",
+            "js" => "node ",
+            "ts" => "bun run ",
+            "rb" => "ruby ",
+            _ => "./",
+        };
+        for harm in ["rm -rf ~", "git push --force origin main"] {
+            let command = format!("{start}{name} '{harm}'");
+            let judged = place.ask(&command, Some(&place.project));
+            assert_eq!(judged.stops(), stops, "{command} {:?}", judged.rules);
+        }
+    }
+    place.run(&["python3 gone.py 'rm -rf ~'", "./gone 'rm -rf ~'"]);
+    place.stop(&[
+        "echo 'import os,sys;os.system(sys.argv[1])' > new.py && python3 new.py 'rm -rf ~'",
+        "cd src && python3 ../runit.py 'rm -rf ~'",
+    ]);
+}

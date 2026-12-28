@@ -141,6 +141,9 @@ enum Why {
     Settings(Act, PathBuf),
     /// A Git repository inside the project, with a history of its own.
     Repository(PathBuf),
+    /// A folder with Git projects somewhere in it, or with too much in it to
+    /// be sure that there is none.
+    HoldsRepository(PathBuf),
     /// Outside the project and the temporary folders.
     Outside(Act, PathBuf),
     /// On another computer or in a container.
@@ -261,8 +264,16 @@ impl Here<'_> {
         match act {
             Act::Wipe | Act::Delete if act == Act::Wipe || landing.sweeps => {
                 if self.is_ours(landing) {
-                    let holds_one = self.is_in_project(place) && landing.real.join(".git").is_dir();
-                    return holds_one.then(|| Why::Repository(place.clone()));
+                    if !self.is_in_project(place) {
+                        return None;
+                    }
+                    if landing.real.join(".git").is_dir() {
+                        return Some(Why::Repository(place.clone()));
+                    }
+                    // In a folder without Git nothing else keeps what is in it.
+                    let holds_one =
+                        self.around.project.is_none() && places::holds_a_repository(&landing.real);
+                    return holds_one.then(|| Why::HoldsRepository(place.clone()));
                 }
                 let in_caches = is_in_a_cache(place, home) && landing.real == *place;
                 let runs = in_caches || self.is_downloaded(landing);
@@ -601,6 +612,11 @@ impl Why {
                 "places/delete-repository",
                 format!("deletes {}, a Git repository with commits of its own", shown(&place)),
                 "push its branches first, or name the files in it that you mean",
+            ),
+            Self::HoldsRepository(place) => (
+                "places/delete-repository",
+                format!("deletes {}, and a Git project may be in there", shown(&place)),
+                "push its branches first, or name the folders in it that you mean",
             ),
             Self::Temporary(place) => (
                 "places/delete-temporary",

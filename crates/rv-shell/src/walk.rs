@@ -650,7 +650,7 @@ impl Reader {
         let known = known && !self.guessing;
         if known && code.is_none() && called.is_none() {
             self.scope.real_home();
-            for (text, asked) in programs::may_run(&peeled.words) {
+            for (text, asked) in programs::may_run(&peeled.words, !self.limits.own_run_texts) {
                 self.guess(text, asked);
             }
         }

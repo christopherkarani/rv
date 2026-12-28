@@ -3,7 +3,7 @@
 use rv_core::{COMMAND_BYTE_CAP, CallKind, Deed, Judgement, Stop, ToolCall, Verdict};
 use rv_shell::{Limits, Reading, Unread};
 
-use crate::{Around, rules};
+use crate::{Around, own_scripts, rules};
 
 /// The answer for one call.
 ///
@@ -43,8 +43,11 @@ pub fn judge(call: &ToolCall, around: &Around) -> Judgement {
 
 /// What the guard sees in a command.
 pub fn read(text: &str) -> Reading {
-    rv_shell::read(text, &Limits { known: rv_packs::knows, ..Limits::default() })
+    rv_shell::read(text, &LIMITS)
 }
+
+const LIMITS: Limits =
+    Limits { runs: 2_000, depth: 12, nesting: 100, known: rv_packs::knows, own_run_texts: false };
 
 fn shell(text: &str, call: &ToolCall, around: &Around) -> Judgement {
     // 1. Length.
@@ -52,7 +55,10 @@ fn shell(text: &str, call: &ToolCall, around: &Around) -> Judgement {
         return unfinished("is too long for rv to read", "write it to a file and run the file");
     }
     // 2. Reading. Text that does not parse is still read piece by piece.
-    let reading = read(text);
+    let mut reading = read(text);
+    if own_scripts::run_texts(&reading, text, call, around) {
+        reading = rv_shell::read(text, &Limits { own_run_texts: true, ..LIMITS });
+    }
     if reading.gave_up {
         return unfinished("is too tangled for rv to read", "split it into smaller commands");
     }

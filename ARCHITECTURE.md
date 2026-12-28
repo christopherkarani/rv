@@ -207,6 +207,7 @@ they do to which path. The rules are in `rules/folders.rs`:
 | Inside a folder without Git that the agent runs in, but not the home folder or `~/Documents` | runs | runs |
 | The project itself, its `.git`, `/tmp` itself | stops | `.git` stops |
 | Another Git repository inside the project | a delete stops | runs |
+| A folder with a Git project or worktree in it, inside a folder without Git | a delete stops | runs |
 | `/`, the home folder, system folders, disks | stops | system files and disks stop |
 | Settings in the home folder: `~/.zshrc`, `~/.ssh` | stops | stops |
 | Anywhere else outside the project | `rm -rf` stops; a move runs only from one folder in the home folder to another | runs |

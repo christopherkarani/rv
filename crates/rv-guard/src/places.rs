@@ -10,6 +10,7 @@ use rv_core::ToolCall;
 use rv_shell::{Run, START, TEMP, TOP, Word};
 
 use crate::Around;
+use crate::rules::rv_itself::words::{glob_matches, has_glob};
 
 /// Where a command's word points, by its text alone. `None` when the word
 /// starts with something rv does not know, or the command runs in a folder
@@ -124,6 +125,58 @@ fn is_workplace(folder: &Path, home: &Path) -> bool {
             && !names.any(|name| name.starts_with('.'))
     };
     is_one(folder, home) && is_one(&real(folder), &real(home))
+}
+
+/// Whether a Git project lies anywhere in what `rm` would take away here:
+/// `clients` with `clients/shop/.git`, a worktree, whose `.git` is a file, or
+/// what `shop*` matches. Also when there is too much in it to look at all.
+pub(crate) fn holds_a_repository(place: &Path) -> bool {
+    const MOST: usize = 4_000;
+    let mut left = MOST;
+    let is_folder = |place: &Path| place.symlink_metadata().is_ok_and(|it| it.is_dir());
+    let mut inside = |folder: &Path| -> Option<Vec<String>> {
+        let Ok(entries) = std::fs::read_dir(folder) else { return Some(Vec::new()) };
+        let mut names = Vec::new();
+        for entry in entries.flatten() {
+            left = left.checked_sub(1)?;
+            names.push(entry.file_name().to_string_lossy().into_owned());
+        }
+        Some(names)
+    };
+    // What the patterns in the place's name stand for.
+    let mut folders = vec![PathBuf::new()];
+    for part in place {
+        let part = part.to_string_lossy();
+        if !has_glob(&part) {
+            folders.iter_mut().for_each(|folder| folder.push(&*part));
+            continue;
+        }
+        if part.contains("**") {
+            // It may be any folder below, and none.
+            break;
+        }
+        // `shop*(N)`: what stands in the brackets is about the matches.
+        let pattern = part.split('(').next().unwrap_or("");
+        let mut matched = Vec::new();
+        for folder in &folders {
+            let Some(names) = inside(folder) else { return true };
+            let names = names.iter().filter(|n| glob_matches(pattern, n));
+            matched.extend(names.map(|name| folder.join(name)));
+        }
+        folders = matched;
+    }
+    while let Some(folder) = folders.pop() {
+        if !is_folder(&folder) {
+            continue;
+        }
+        let Some(names) = inside(&folder) else { return true };
+        if names.iter().any(|name| name == ".git") {
+            return true;
+        }
+        let names = names.iter().filter(|name| !matches!(&***name, "node_modules" | ".venv"));
+        folders.extend(names.map(|name| folder.join(name)));
+    }
+    false
 }
 
 /// The same place with links followed, as far as it exists on the disk.
