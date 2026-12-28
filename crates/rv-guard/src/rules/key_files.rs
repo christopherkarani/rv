@@ -9,6 +9,7 @@
 //! be given away, and adding a server to `known_hosts`.
 
 mod dotenv;
+mod left_out;
 mod names;
 mod own;
 
@@ -38,6 +39,7 @@ pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Sto
         // A copy of a folder takes the logins in it along: `cp -r ~/.pi/agent`.
         // A search of one only shows the lines it asks for.
         let copies = matches!(run.program(), "cp" | "ditto" | "rsync" | "scp" | "tar" | "zip");
+        let left_out = if copies { left_out::by(run) } else { Vec::new() };
         for touch in touches {
             let place = || places::of_word(&touch.text, run, call, around);
             // `rm -rf ~/.cache/x/.[!.]*` means whatever is there. The whole
@@ -51,13 +53,14 @@ pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Sto
                 continue;
             }
             let takes_all = copies && touch.deep && touch.how.opens();
+            let takes = if takes_all { Takes::AllBut(&left_out) } else { Takes::Named };
             // The list of computers may be read, and not given to one of them.
             let is_sent = matches!(run.program(), "scp" | "sftp" | "rsync" | "curl" | "tar")
                 && touch.text.ends_with(".ssh/config");
             found.extend(judge(
                 &touch.name,
                 if is_sent { How::Unknown } else { touch.how },
-                Depth { deep: touch.deep, takes_all },
+                Depth { deep: touch.deep, takes },
                 place,
                 &touch.text,
                 &run.line(),
@@ -87,23 +90,32 @@ fn file(path: &Path, how: How, call: &ToolCall, around: &Around) -> Vec<Stop> {
     let place = places::of_file(path, call, around);
     let name = Name::of_place(&place, around);
     let shown = path.display().to_string();
-    let depth = Depth { deep: false, takes_all: false };
+    let depth = Depth { deep: false, takes: Takes::Named };
     judge(&name, how, depth, || Some(place.clone()), &shown, &shown).into_iter().collect()
 }
 
 /// How much below a name a command opens.
 #[derive(Clone, Copy)]
-struct Depth {
+struct Depth<'a> {
     /// Everything below it, for rv's own folders.
     deep: bool,
-    /// Everything below it, to keep: a copy or an archive.
-    takes_all: bool,
+    takes: Takes<'a>,
+}
+
+/// What a command keeps of a folder.
+#[derive(Clone, Copy)]
+enum Takes<'a> {
+    /// Only what it names.
+    Named,
+    /// Everything below it, as a copy or an archive, but not what these
+    /// patterns leave out.
+    AllBut(&'a [&'a str]),
 }
 
 fn judge(
     name: &Name,
     how: How,
-    Depth { deep, takes_all }: Depth,
+    Depth { deep, takes }: Depth<'_>,
     place: impl Fn() -> Option<PathBuf>,
     shown: &str,
     part: &str,
@@ -128,7 +140,7 @@ fn judge(
         }
         None => {}
     }
-    let row = names::find(name, takes_all).filter(|row| !row.is_to_share(name, how))?;
+    let row = names::find(name, takes).filter(|row| !row.is_to_share(name, how))?;
     let file = words::base(shown);
     // Neither shows a key, and undo keeps the file that is fetched again.
     if matches!(how, How::Loads | How::Fetches) && row.is_dotenv() {

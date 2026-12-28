@@ -1,5 +1,6 @@
 //! The files that hold keys, by name.
 
+use super::{Takes, left_out};
 use crate::rules::rv_itself::spots::{Fit, Name};
 use crate::rules::rv_itself::touch::How;
 use crate::rules::rv_itself::words::glob_matches;
@@ -87,9 +88,9 @@ pub(super) const KEY_FILES: [KeyFile; 34] = [
     row("secrets/host-antigravity-auth", ".gemini/oauth_creds.json", Kind::Home),
 ];
 
-/// The first row a name fits. `takes_all` says that the command keeps all that
-/// is below the name, so a folder on the way to a key file counts too.
-pub(super) fn find(name: &Name, takes_all: bool) -> Option<&'static KeyFile> {
+/// The first row a name fits. When the command keeps all that is below the
+/// name, a folder on the way to a key file counts too.
+pub(super) fn find(name: &Name, takes: Takes) -> Option<&'static KeyFile> {
     KEY_FILES.iter().find(|row| match row.kind {
         Kind::Name => name.readings().any(|parts| parts.last().is_some_and(|p| is(p, row.path))),
         Kind::EnvVariant => name.readings().any(|parts| parts.last().is_some_and(|p| variant(p))),
@@ -98,7 +99,13 @@ pub(super) fn find(name: &Name, takes_all: bool) -> Option<&'static KeyFile> {
             let is_apples = |parts: &[String]| parts.first().is_some_and(|p| p == "system");
             let is_inside = name.in_any(row.path) == Some(Fit::Inside)
                 && !(row.path == "library/keychains" && name.readings().all(is_apples));
-            is_inside || takes_all && is_on_the_way(name, row.path)
+            let is_taken = || match takes {
+                Takes::Named => false,
+                Takes::AllBut(left_out) => {
+                    is_on_the_way(name, row.path) && !left_out::has(left_out, row.path)
+                }
+            };
+            is_inside || is_taken()
         }
     })
 }

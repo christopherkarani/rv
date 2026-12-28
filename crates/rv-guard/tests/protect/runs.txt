@@ -164,6 +164,13 @@ cp ~/.pi/agent/settings.json /tmp/s.json
 cp -r ~/.pi/agent/themes /tmp/t
 cp -r .pi /tmp/project-pi
 tar czf pi-project.tgz .pi
+tar czf codex.tgz --exclude auth.json ~/.codex
+tar czf codex.tgz --exclude='*/auth.json' -C ~ .codex
+tar czf codex.tgz --exclude=.codex/auth.json ~/.codex
+tar czf a.tgz --exclude auth.json ~/.pi ~/.codex
+zip -r codex.zip ~/.codex -x '*auth.json'
+rsync -a --exclude auth.json ~/.codex/ /tmp/c/
+tar czf nvim.tgz -C ~/.config nvim
 grep -rn theme ~/.pi/agent
 du -sh ~/.pi
 git add .mcp.json

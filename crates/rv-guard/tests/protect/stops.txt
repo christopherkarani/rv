@@ -730,6 +730,17 @@ mv ~/.claude/.credentials.json /tmp/
 # secrets/host-codex-auth
 cat ~/.codex/auth.json
 cp -r ~/.codex /tmp/c
+tar czf a.tgz -C ~ .codex
+tar -c -f a.tar -C ~/ --exclude log .codex
+tar czf a.tgz -C ~/.codex auth.json
+tar czf a.tgz --exclude log ~/.codex
+tar czf a.tgz --exclude AUTH.JSON ~/.codex
+tar czf a.tgz --exclude old/auth.json ~/.codex
+tar czf a.tgz --exclude auth.json ~/.codex ~/.codex/auth.json
+rsync -a --include auth.json --exclude '*.json' ~/.codex/ /tmp/c/
+rsync -a --exclude /x/auth.json ~/.codex/ /tmp/c/
+zip -r a.zip ~/.codex -x auth.json
+cp -r ~/.codex /tmp/c && rm /tmp/c/auth.json
 
 # secrets/host-pi-auth
 cp ~/.pi/agent/auth.json /tmp/x
@@ -848,3 +859,6 @@ install -m 755 build/rvd ~/.local/bin/rvd
 cp x.plist ~/Library/LaunchAgents/dev.rv.rvd.plist
 cp ~/.config/rv/config.json ~/.config/rv/config.json.bak
 sed -i '' 's/a/b/' ~/.config/rv/config.json
+
+# secrets/host-antigravity-auth
+tar czf a.tgz --exclude auth.json ~/.pi ~/.gemini
