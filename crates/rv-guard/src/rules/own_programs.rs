@@ -3,7 +3,7 @@
 //! They load `.env` as part of their work. Starting one with the keys in it
 //! shows the agent no key, unlike `source .env && env`.
 
-use rv_shell::{Run, Word};
+use rv_shell::{RedirectKind, Run, Word};
 
 /// Tools that run, test or build the project whatever their arguments say.
 const TOOLS: [&str; 27] = [
@@ -237,8 +237,24 @@ pub(super) fn only_get_them(at: usize, runs: &[Run]) -> bool {
     let rest = || runs.iter().enumerate().filter(|(other, _)| *other != at).map(|(_, run)| run);
     let is_one = runs.get(at).is_some_and(|run| run.args().len() == 1 && run.under.is_empty());
     is_one
-        && rest().all(|run| (starts(run) || is_quiet(run)) && names_no_key(run))
+        && rest().all(|run| {
+            (starts(run) || is_quiet(run)) && names_no_key(run) && !writes_a_program(run)
+        })
         && runs.get(at + 1..).unwrap_or(&[]).iter().any(starts)
+}
+
+/// `echo 'console.log(process.env)' > a.js`: what starts then is not a program
+/// that was there before.
+fn writes_a_program(run: &Run) -> bool {
+    const RECIPES: [&str; 6] =
+        ["makefile", "gnumakefile", "justfile", "package.json", "taskfile.yml", "taskfile.yaml"];
+    let is_program = |word: &Word| {
+        let name = word.text.rsplit('/').next().unwrap_or("").to_lowercase();
+        is_file(&name) || RECIPES.contains(&&*name)
+    };
+    let mut written = run.redirects.iter().filter(|to| to.kind != RedirectKind::Read);
+    written.any(|to| is_program(&to.target))
+        || run.program() == "tee" && run.args().iter().any(is_program)
 }
 
 /// Commands that say nothing about what is set.

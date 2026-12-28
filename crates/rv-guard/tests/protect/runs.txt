@@ -454,6 +454,10 @@ source .env; node server.js --port $PORT
 npx dotenv -e .env -- npm start
 dotenv -e .env.local -- next dev
 source .env && npm test 2>&1 | tail -20
+source .env && npm start > server.log 2>&1 &
+source .env && npm test 2>&1 | tee test.log
+echo started > run.log; source .env && node server.js
+source .env && npm test > result.json
 cut -d= -f1 .env
 cut -d '=' -f 1 .env
 cat .env | cut -d= -f1

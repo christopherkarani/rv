@@ -607,6 +607,11 @@ source .env && npm start $(env)
 source .env && npm start "$(echo $API_KEY)"
 source .env && npm start `env`
 source .env && echo ~+ $(printenv API_KEY) && npm start
+echo 'console.log(process.env)' > a.js && source .env && node a.js
+echo 'console.log(process.env)' >> lib/a.ts; source .env; npm start
+source .env; echo 'print(e)' | tee a.py; python a.py
+printf 'x:\n\tset\n' > Makefile && source .env && make x
+echo '{}' > package.json; source .env && npm start
 npx dotenv -e .env -- env
 npx dotenv -e .env -- printenv API_KEY
 dotenv -e .env -- node -e 'console.log(process.env)'
