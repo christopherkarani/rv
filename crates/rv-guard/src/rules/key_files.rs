@@ -36,9 +36,12 @@ pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Sto
         }
         for touch in touches {
             let place = || places::of_word(&touch.text, run, call, around);
+            // The list of computers may be read, and not given to one of them.
+            let is_sent = matches!(run.program(), "scp" | "sftp" | "rsync" | "curl" | "tar")
+                && touch.text.ends_with(".ssh/config");
             found.extend(judge(
                 &touch.name,
-                touch.how,
+                if is_sent { How::Unknown } else { touch.how },
                 touch.deep,
                 place,
                 &touch.text,
@@ -102,15 +105,24 @@ fn judge(
     }
     let row = names::find(name).filter(|row| !row.is_to_share(name, how))?;
     let file = words::base(shown);
+    // Neither shows a key, and undo keeps the file that is fetched again.
+    if matches!(how, How::Loads | How::Fetches) && row.is_dotenv() {
+        return None;
+    }
+    if how == How::Names && row.is_dotenv() && place().is_some_and(|at| dotenv::is_plain(&at)) {
+        return None;
+    }
     if how.opens() && row.is_dotenv() {
         let names = place().map(|place| dotenv::names(&place)).unwrap_or_default();
         return Some(Stop { names, ..rules::stop(row.id, &format!("{file} holds keys"), part) });
     }
     let harm = match (how, row.kind) {
-        (How::Reads | How::Unknown, _) => format!("opens {file}, which holds keys"),
+        (How::Names | How::Loads | How::Reads | How::Unknown, _) => {
+            format!("opens {file}, which holds keys")
+        }
         (How::Removes, _) => format!("takes away {file}, which holds keys"),
-        (How::Writes, Kind::Home) => format!("changes {file}, which holds keys"),
-        (How::Writes, _) if place().is_some_and(|place| place.exists()) => {
+        (How::Writes | How::Fetches, Kind::Home) => format!("changes {file}, which holds keys"),
+        (How::Writes | How::Fetches, _) if place().is_some_and(|place| place.exists()) => {
             format!("replaces {file}, which holds keys")
         }
         (How::Adds, Kind::Home) => format!("changes {file}, which holds keys"),

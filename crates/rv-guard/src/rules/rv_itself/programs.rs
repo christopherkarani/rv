@@ -96,6 +96,10 @@ pub(super) fn touches(run: &Run, call: &ToolCall, around: &Around, found: &mut T
             found.all(args.values(&["-F"]), How::Reads);
         }
         "docker" | "podman" | "docker-compose" | "nerdctl" => container(words, found),
+        "vercel" | "vc" if texts().take(2).eq(["env", "pull"]) => {
+            let args = Args::read(words, &["-t", "--token", "-S", "--scope", "--git-branch"]);
+            found.all(Some(args.plain.get(2).copied().unwrap_or(".env.local")), How::Fetches);
+        }
         "codesign" => {
             let signs = texts().any(|w| matches!(w, "-s" | "--sign" | "--remove-signature"));
             let how = if signs { How::Writes } else { How::Reads };

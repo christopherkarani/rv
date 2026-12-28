@@ -1,0 +1,222 @@
+//! Where Git may throw changes away: nothing in there is lost.
+//!
+//! - in a temporary folder;
+//! - in a copy that the same command just made with `git clone` or
+//!   `git worktree add`;
+//! - right after `git stash`, which has put the changes aside.
+
+use std::path::PathBuf;
+
+use rv_core::ToolCall;
+use rv_shell::{Joint, Run};
+
+use crate::{Around, args, places};
+
+/// Rules that are about changes nobody has saved.
+const ABOUT_CHANGES: [&str; 2] = ["git/discard-changes", "git/clean-everything"];
+
+/// Whether this rule minds nothing here, for the Git command at `at`.
+pub(super) fn is_spared(
+    rule: &str,
+    at: usize,
+    runs: &[Run],
+    call: &ToolCall,
+    around: &Around,
+) -> bool {
+    if !ABOUT_CHANGES.contains(&rule) {
+        return false;
+    }
+    let Some((run, before)) = runs.get(..=at).and_then(<[Run]>::split_last) else { return false };
+    // `export GIT_DIR=…`: Git works somewhere else than its folder says.
+    let is_told = |run: &Run| {
+        let mut names =
+            run.assigns.iter().map(|(name, _)| name).chain(run.words.iter().map(|w| &w.text));
+        names.any(|name| name.starts_with("GIT_"))
+    };
+    if before.iter().any(is_told) {
+        return false;
+    }
+    let Some(folder) = folder_of(run, call, around) else { return false };
+    let after = runs.get(at + 1..).unwrap_or(&[]);
+    // `git stash && git reset --hard && git stash drop` leaves nothing.
+    let stays = !after.iter().any(|run| {
+        git(run).is_some_and(|(command, words)| {
+            command == "stash"
+                && words.first().is_some_and(|w| matches!(&*w.text, "drop" | "clear"))
+        })
+    });
+    let place = Place { run, before, folder, call, around };
+    place.is_temporary()
+        || place.is_new()
+        || stays && place.is_stashed(rule == "git/clean-everything")
+}
+
+struct Place<'a> {
+    run: &'a Run,
+    before: &'a [Run],
+    /// The folder that Git works in.
+    folder: PathBuf,
+    call: &'a ToolCall,
+    around: &'a Around,
+}
+
+impl Place<'_> {
+    fn is_temporary(&self) -> bool {
+        let is_one = |place: &PathBuf| {
+            places::depth_in_temp(place).is_some_and(|depth| depth > 0)
+                && !places::is_in(place, &self.around.home)
+        };
+        // Git looks for a repository further up when this is none, and there
+        // may be one above a temporary folder that somebody moved.
+        is_one(&self.folder) && is_one(&places::real(&self.folder)) && self.gets_there()
+    }
+
+    /// `cd /tmp/x; git reset --hard` works on the project when there is no
+    /// `/tmp/x`.
+    fn gets_there(&self) -> bool {
+        let Some(moved) = self.before.iter().rposition(|run| run.program() == "cd") else {
+            return true;
+        };
+        let stops_at_errors = self.before.iter().take(moved).any(|run| {
+            let mut args = run.args().iter();
+            run.program() == "set" && args.any(|w| w.text.starts_with('-') && w.text.contains('e'))
+        });
+        self.folder.is_dir() || stops_at_errors || {
+            let after = self.before.get(moved + 1..).unwrap_or(&[]);
+            let gives_up = after.first().is_some_and(|run| {
+                run.joint == Joint::Or && matches!(run.program(), "exit" | "return")
+            });
+            gives_up || after.iter().chain([self.run]).all(|run| run.joint == Joint::And)
+        }
+    }
+
+    /// `git worktree add ../w && cd ../w && git reset --hard`: Git makes a copy
+    /// in no folder that has something in it.
+    fn is_new(&self) -> bool {
+        let made = self.before.iter().position(|run| {
+            made_by(run)
+                .and_then(|into| places::of_word(&into, run, self.call, self.around))
+                .is_some_and(|into| into == self.folder)
+        });
+        made.is_some_and(|at| self.all_and_since(at))
+    }
+
+    /// `git stash && git reset --hard && git stash pop`
+    fn is_stashed(&self, needs_new_files: bool) -> bool {
+        let stashed =
+            self.before.iter().rposition(|run| git(run).is_some_and(|(c, _)| c == "stash"));
+        stashed.is_some_and(|at| {
+            let saves = self.before.get(at).is_some_and(|run| {
+                saves_all(run, needs_new_files)
+                    && folder_of(run, self.call, self.around).as_ref() == Some(&self.folder)
+            });
+            let between = self.before.get(at + 1..).unwrap_or(&[]);
+            let is_plain = between.iter().all(brings_no_changes);
+            saves && is_plain && self.all_and_since(at)
+        })
+    }
+
+    fn all_and_since(&self, at: usize) -> bool {
+        let depth = self.before.get(at).map(|run| run.depth);
+        let after = self.before.get(at + 1..).unwrap_or(&[]).iter().chain([self.run]);
+        after.clone().all(|run| run.joint == Joint::And && Some(run.depth) == depth)
+    }
+}
+
+/// Whether nothing is unsaved after a command that was not before it. Another
+/// program may write files, and `git stash pop` brings the changes back.
+fn brings_no_changes(run: &Run) -> bool {
+    const PLAIN: [&str; 9] =
+        ["clean", "diff", "fetch", "log", "pull", "reset", "rev-parse", "status", "switch"];
+    let is_plain = match git(run) {
+        Some(("checkout", words)) => !words.iter().any(|word| word.text.contains("stash")),
+        Some((command, _)) => PLAIN.contains(&command),
+        None => matches!(run.program(), "echo" | "cd"),
+    };
+    is_plain && run.redirects.iter().all(|to| to.target.text == "/dev/null")
+}
+
+/// `git stash`, `git stash push -m x`, `git stash -u`: all of the changes, and
+/// with `needs_new_files` also the files Git does not have.
+fn saves_all(run: &Run, needs_new_files: bool) -> bool {
+    let Some((_, words)) = git(run) else { return false };
+    let args = args::split(words, &["m", "message"]);
+    let new_files = args.has(&["u", "include-untracked", "a", "all"]);
+    let is_known = |(name, _): &(&str, _)| {
+        ["m", "message", "u", "include-untracked", "a", "all", "q", "quiet"].contains(name)
+    };
+    args.options.iter().all(is_known)
+        && (args.plain.is_empty()
+            || args.plain.len() == 1 && args.plain.iter().all(|w| w.text == "push"))
+        && (new_files || !needs_new_files)
+}
+
+/// The folder that `git clone` or `git worktree add` makes, as it is written.
+pub(super) fn made_by(run: &Run) -> Option<String> {
+    let (command, words) = git(run)?;
+    if has_place(run) {
+        return None;
+    }
+    let exact = |word: &rv_shell::Word| word.exact.then(|| word.text.clone());
+    if command == "worktree" {
+        let args = args::split(words, &["b", "B", "reason"]);
+        let forced = args.has(&["f", "force"]);
+        let [add, into, ..] = args.plain.as_slice() else { return None };
+        return (add.text == "add" && !forced).then(|| exact(into)).flatten();
+    }
+    let options = ["b", "branch", "depth", "o", "origin", "c", "config", "filter", "u", "j"];
+    let args = args::split(words, &options);
+    match args.plain.as_slice() {
+        _ if command != "clone" => None,
+        [_, into] => exact(into),
+        [from] if from.exact => {
+            let name = from.text.trim_end_matches('/').rsplit(['/', ':']).next()?;
+            Some(name.trim_end_matches(".git").to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// Git's command and what follows it.
+fn git(run: &Run) -> Option<(&str, &[rv_shell::Word])> {
+    let mut at = 0;
+    let args = run.args();
+    while let Some(word) = args.get(at).filter(|_| run.program() == "git") {
+        match word.text.as_str() {
+            "-C" | "-c" => at += 2,
+            text if text.starts_with('-') => at += 1,
+            text => return Some((text, args.get(at + 1..).unwrap_or(&[]))),
+        }
+    }
+    None
+}
+
+/// Whether Git is told to work in another folder.
+fn has_place(run: &Run) -> bool {
+    let (command, _) = git(run).unwrap_or_default();
+    let mut options = run.args().iter().take_while(|word| word.text != command);
+    options.any(|word| word.text == "-C" || is_place(&word.text))
+        || run.assigns.iter().any(|(name, _)| name.starts_with("GIT_"))
+}
+
+fn is_place(option: &str) -> bool {
+    ["--git-dir", "--work-tree", "--bare", "--namespace"].iter().any(|o| option.starts_with(o))
+}
+
+/// Where a Git command works. `None` when more than a folder says so.
+fn folder_of(run: &Run, call: &ToolCall, around: &Around) -> Option<PathBuf> {
+    let (command, _) = git(run)?;
+    let options: Vec<_> = run.args().iter().take_while(|word| word.text != command).collect();
+    let told = options.iter().any(|word| is_place(&word.text))
+        || run.assigns.iter().any(|(name, _)| name.starts_with("GIT_"))
+        || run.is_elsewhere();
+    let mut named = options.windows(2).filter_map(|pair| match pair {
+        [option, folder] if option.text == "-C" => Some(folder),
+        _ => None,
+    });
+    let folder = named.next();
+    if told || named.next().is_some() || folder.is_some_and(|folder| !folder.exact) {
+        return None;
+    }
+    places::of_word(folder.map_or("", |folder| folder.text.as_str()), run, call, around)
+}

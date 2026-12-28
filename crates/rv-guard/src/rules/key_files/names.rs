@@ -35,6 +35,8 @@ impl KeyFile {
         let is_open = |file: &String| {
             file.ends_with(".pub") && how.opens()
                 || file == "known_hosts" && matches!(how, How::Reads | How::Adds)
+                // Which computers there are, and which key opens which.
+                || file == "config" && how == How::Reads
         };
         // Also with links followed: `x.pub` can lead to the private key.
         self.path == ".ssh" && name.readings().all(|parts| parts.last().is_some_and(is_open))

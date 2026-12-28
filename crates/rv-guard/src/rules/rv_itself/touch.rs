@@ -11,6 +11,7 @@ use rv_shell::{RedirectKind, Run, Word};
 use super::spots::Name;
 use super::{inner, programs, tools};
 use crate::Around;
+use crate::rules::{Goes, key_names, own_programs};
 
 /// What happens to a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +20,10 @@ pub(crate) enum How {
     Looks,
     /// Its name is printed when something is in it: `grep -l`.
     Lists,
+    /// Of each line only the start is shown, up to the `=`.
+    Names,
+    /// A program of the project gets what is in it, and nobody sees it.
+    Loads,
     /// Its contents are read, copied or sent.
     Reads,
     /// Its mode, owner or time changes: `chmod`, `touch`.
@@ -27,6 +32,8 @@ pub(crate) enum How {
     Adds,
     /// Its contents are replaced.
     Writes,
+    /// Its keys are fetched again from where they are kept: `vercel env pull`.
+    Fetches,
     /// It is deleted or moved away.
     Removes,
     /// A program rv does not know gets its name.
@@ -37,13 +44,13 @@ impl How {
     /// Whether the file may be different afterwards.
     #[must_use]
     pub(crate) const fn changes(self) -> bool {
-        !matches!(self, Self::Looks | Self::Lists | Self::Reads)
+        !matches!(self, Self::Looks | Self::Lists | Self::Names | Self::Loads | Self::Reads)
     }
 
     /// Whether what is in it may come out.
     #[must_use]
     pub(crate) const fn opens(self) -> bool {
-        matches!(self, Self::Reads | Self::Unknown)
+        matches!(self, Self::Names | Self::Loads | Self::Reads | Self::Unknown)
     }
 }
 
@@ -89,15 +96,14 @@ pub(crate) struct Look {
     pub(crate) touches: Vec<Touch>,
 }
 
-/// The command itself first, then everything it starts. `names_go_on` says
-/// that the names it prints reach a command that may open them.
+/// The command itself first, then everything it starts.
 #[must_use]
-pub(crate) fn look(run: &Run, names_go_on: bool, call: &ToolCall, around: &Around) -> Vec<Look> {
+pub(crate) fn look(run: &Run, goes: Goes, call: &ToolCall, around: &Around) -> Vec<Look> {
     let all = inner::with_inner(run).into_iter();
-    all.map(|run| Look { touches: touches(&run, names_go_on, call, around), run }).collect()
+    all.map(|run| Look { touches: touches(&run, goes, call, around), run }).collect()
 }
 
-fn touches(run: &Run, names_go_on: bool, call: &ToolCall, around: &Around) -> Vec<Touch> {
+fn touches(run: &Run, goes: Goes, call: &ToolCall, around: &Around) -> Vec<Touch> {
     let mut found = Touches::default();
     for redirect in &run.redirects {
         let how = match redirect.kind {
@@ -109,8 +115,20 @@ fn touches(run: &Run, names_go_on: bool, call: &ToolCall, around: &Around) -> Ve
     }
     let from = found.0.len();
     programs::touches(run, call, around, &mut found);
-    for (_, how, _) in found.0.iter_mut().filter(|(_, how, _)| *how == How::Lists) {
-        *how = if names_go_on { How::Reads } else { How::Looks };
+    let told = own_programs::told(run);
+    let loaded = own_programs::loaded(run).unwrap_or_default();
+    let shows_names = key_names::only(run) || goes.only_key_names;
+    let loads = matches!(run.program(), "source" | ".") && goes.only_own_program;
+    for (text, how, _) in found.0.iter_mut().skip(from) {
+        let is_loaded = [&told, &loaded].iter().any(|files| files.contains(&&**text));
+        *how = match how {
+            How::Lists if goes.names_go_on => How::Reads,
+            How::Lists => How::Looks,
+            How::Reads if loads => How::Loads,
+            How::Reads | How::Unknown if is_loaded => How::Loads,
+            How::Reads if shows_names => How::Names,
+            _ => *how,
+        };
     }
     if let CallKind::Shell(text) = &call.kind
         && run.under.iter().any(|wrapper| matches!(&**wrapper, "docker" | "podman"))

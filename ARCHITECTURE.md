@@ -204,12 +204,15 @@ they do to which path. The rules are in `rules/folders.rs`:
 | Where | Delete or move a folder | Write a file |
 |---|---|---|
 | Inside the project, or below a temporary folder | runs | runs |
+| Inside a folder without Git that the agent runs in, but not the home folder or `~/Documents` | runs | runs |
 | The project itself, its `.git`, `/tmp` itself | stops | `.git` stops |
 | Another Git repository inside the project | a delete stops | runs |
 | `/`, the home folder, system folders, disks | stops | system files and disks stop |
 | Settings in the home folder: `~/.zshrc`, `~/.ssh` | stops | stops |
 | Anywhere else outside the project | `rm -rf` stops; a move runs only from one folder in the home folder to another | runs |
 | Below `~/.cache`, `~/Library/Caches` and Xcode's `DerivedData` | runs | runs |
+| `node_modules`, `.venv` and `bower_components` of another project | runs | runs |
+| An agent's skills and the temporary files of its jobs | `rm -rf` stops; a move runs | runs |
 | Only a variable says where: `rm -rf "$X"` | runs; `"$X/"` and `"$X"/*` stop, for they are `/` when X is empty | runs |
 | On another computer or in a container | `rm -rf` stops, but for its temporary folder | system and home folders stop |
 
@@ -219,6 +222,20 @@ when it is only opened to see whether somebody answers.
 
 One file outside the project may go: rv keeps a copy first. That is also why
 `git checkout -- one-file.txt` runs, and `git checkout -- .` stops.
+
+`git reset --hard` and `git clean -fd` run where nothing can be lost
+(`rules/fresh.rs`): right after a `git stash` that took all changes, in a copy
+that the same command made, and in a temporary folder.
+
+### Files of keys
+
+A command that would show a key stops. Three uses of `.env` show none and run:
+
+- `cut -d= -f1 .env` and its like (`rules/key_names.rs`), when every line of the
+  file is a remark or a whole `NAME=value`;
+- `source .env && npm start` (`rules/own_programs.rs`), when the keys go to a
+  program of the project and nothing else in the command can print them;
+- `vercel env pull .env.local`. Undo keeps the file that was there.
 
 ### Packs
 
