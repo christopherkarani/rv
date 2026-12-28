@@ -102,7 +102,8 @@ pub(super) fn when(path: &Path, is_link: bool, runs: &[Run]) -> Option<&'static 
         (_, ".mcp.json" | "opencode.json" | "opencode.jsonc")
         | (".cursor" | ".agents", "mcp.json" | "mcp_config.json" | "hooks.json")
         | (".codex", "config.toml" | "hooks.json")
-        | (".gemini" | ".pi", "settings.json") => Some(AN_AGENT_STARTS),
+        | (".gemini" | ".pi", "settings.json")
+        | (".pi", "mcp.json") => Some(AN_AGENT_STARTS),
         (".vscode", "tasks.json" | "launch.json" | "settings.json" | "mcp.json")
         | (_, ".exrc" | ".nvimrc" | ".nvim.lua") => Some(FROM_YOUR_EDITOR),
         (_, name) if name.ends_with(".code-workspace") => Some(FROM_YOUR_EDITOR),
