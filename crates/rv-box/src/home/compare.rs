@@ -2,8 +2,7 @@
 //! meanwhile.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::ffi::OsStr;
-use std::fs::File;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 
@@ -61,6 +60,19 @@ pub(super) struct NewFolder {
 }
 
 pub(super) fn compare(copy: &ProjectCopy) -> Result<Compared> {
+    is_ours(copy)?;
+    tree::open_up(&copy.work);
+    compared(copy)
+}
+
+/// The same while the box runs: nothing in it is touched, so a folder that it
+/// shut cannot be read.
+pub(super) fn so_far(copy: &ProjectCopy) -> Result<Compared> {
+    is_ours(copy)?;
+    compared(copy)
+}
+
+fn is_ours(copy: &ProjectCopy) -> Result<()> {
     let is_the_same = tree::look(&copy.work)
         .map_err(Error::file("Reading", &copy.work))?
         .is_some_and(|seen| seen.what == What::Folder && seen.inode == copy.work_is);
@@ -70,10 +82,16 @@ pub(super) fn compare(copy: &ProjectCopy) -> Result<Compared> {
             why: "it is not the folder that rv made for the box".to_owned(),
         });
     }
-    tree::open_up(&copy.work);
-    let before = walk(&copy.before, None)?;
-    let work = walk(&copy.work, Some(&before))?;
-    let now = walk(&copy.project, Some(&before))?;
+    Ok(())
+}
+
+fn compared(copy: &ProjectCopy) -> Result<Compared> {
+    let (before, _) = walk(&copy.before, None, |_| false)?;
+    let (work, _) = walk(&copy.work, Some(&before), |_| false)?;
+    // A folder that the box had must open again: what the person did in it
+    // cannot be told otherwise.
+    let is_new = |path: &Path| !path.starts_with(".git") && !before.contains_key(path);
+    let (now, shut) = walk(&copy.project, Some(&before), is_new)?;
     let by_git = settings::runs(&copy.project).into_iter().map(|path| (path, "when git runs it"));
     let by_agents = agent_hooks::runs(&copy.project).into_iter();
     let by_agents = by_agents.map(|path| (path, "as an agent's hook"));
@@ -85,6 +103,7 @@ pub(super) fn compare(copy: &ProjectCopy) -> Result<Compared> {
         before,
         work,
         now,
+        shut,
         runs,
         shifted: BTreeMap::new(),
         given: HashSet::new(),
@@ -97,9 +116,14 @@ pub(super) fn compare(copy: &ProjectCopy) -> Result<Compared> {
 }
 
 /// The names of a tree that count, and of Git's own folder what can matter
-/// besides the commits, which come home another way.
-fn walk(root: &Path, before: Option<&Tree>) -> Result<Tree> {
-    tree::read(root, |path, seen, beside| {
+/// besides the commits, which come home another way. With the folders that
+/// cannot be read, of those that may be shut.
+fn walk(
+    root: &Path,
+    before: Option<&Tree>,
+    may_be_shut: impl Fn(&Path) -> bool,
+) -> Result<(Tree, Vec<PathBuf>)> {
+    let take = |path: &Path, seen: &Seen, beside: &HashSet<OsString>| {
         let mut parts = path.iter().skip(1).map(|part| part.to_str().unwrap_or(""));
         if !path.starts_with(".git") {
             let was_there = |path: &Path| before.is_some_and(|before| before.contains_key(path));
@@ -118,7 +142,8 @@ fn walk(root: &Path, before: Option<&Tree>) -> Result<Tree> {
             Some("lfs") if parts.next().is_none_or(|name| name == "objects") => Take::All,
             _ => Take::Nothing,
         }
-    })
+    };
+    tree::read_open(root, take, may_be_shut)
 }
 
 /// The names Git knows its own folders by, wherever they are.
@@ -131,6 +156,7 @@ fn git_names(work: &Tree) -> BTreeSet<String> {
 }
 
 const LEADS_OUT: &str = "it is a link that leads out of the project";
+const SHUT: &str = "rv can't open the folder it belongs in";
 
 struct Look<'a> {
     copy: &'a ProjectCopy,
@@ -138,6 +164,8 @@ struct Look<'a> {
     before: Tree,
     work: Tree,
     now: Tree,
+    /// Folders of the project that rv may not read, and the box did not have.
+    shut: Vec<PathBuf>,
     runs: Vec<care::Run>,
     git_names: BTreeSet<String>,
     /// Folders whose place is taken here, and the name they get instead.
@@ -242,6 +270,11 @@ impl Look<'_> {
         }) && !path.starts_with(".git")
     }
 
+    /// Whether a path is in a folder of the project that rv may not read.
+    fn is_shut(&self, path: &Path) -> bool {
+        self.shut.iter().any(|shut| path.starts_with(shut) && path != shut)
+    }
+
     fn gone(&mut self, path: &Path) -> Result<()> {
         if path.starts_with(".git") {
             return Ok(());
@@ -281,8 +314,8 @@ impl Look<'_> {
                 self.gone(path)?;
             }
             // Git makes its own.
-            if !path.starts_with(".git") && !self.is_elsewhere(path) && !self.now.contains_key(path)
-            {
+            let has_no_place = self.is_elsewhere(path) || self.is_shut(path);
+            if !path.starts_with(".git") && !has_no_place && !self.now.contains_key(path) {
                 let is_empty = children(&self.work, path).next().is_none();
                 let (path, mode) = (self.place(path), work.mode & 0o755 | 0o700);
                 self.done.folders.push(NewFolder { path, mode, is_empty });
@@ -328,6 +361,8 @@ impl Look<'_> {
         let place = self.place(path);
         let fate = if self.is_elsewhere(path) {
             Fate::Held("it belongs to another checkout")
+        } else if self.is_shut(path) {
+            Fate::Held(SHUT)
         } else if is_both || place != path || (holds_stand_in && is_replacing) {
             steps = vec![step];
             Fate::Beside(if place == path { self.beside(path) } else { place })
@@ -335,7 +370,7 @@ impl Look<'_> {
             let runs = care::when(path, matches!(work.what, What::Link(_)), &self.runs);
             let runs = runs.or_else(|| {
                 path.extension().filter(|end| end.eq_ignore_ascii_case("md"))?;
-                let text = hide::text(&self.copy.work.join(path))?;
+                let text = hide::boxed_text(&self.copy.work.join(path))?;
                 care::brings_hooks(path, &text)
             });
             runs.map_or(Fate::Lands, Fate::Runs)
@@ -448,6 +483,8 @@ impl Look<'_> {
             if is_gone { Fate::Stays } else { Fate::Held("you changed it too") }
         } else if is_gone {
             Fate::Lands
+        } else if self.is_shut(&folder) {
+            Fate::Held(SHUT)
         } else if leads_out {
             Fate::Held(LEADS_OUT)
         } else {
@@ -579,7 +616,7 @@ fn is_empty(folder: &Path) -> bool {
 /// Whether two files hold the same bytes.
 fn same(one: &Path, other: &Path) -> Result<bool> {
     let compare = || {
-        let (one, other) = (File::open(one)?, File::open(other)?);
+        let (one, other) = (tree::open_file(one)?, tree::open_file(other)?);
         if one.metadata()?.len() != other.metadata()?.len() {
             return Ok(false);
         }
@@ -598,4 +635,31 @@ fn same(one: &Path, other: &Path) -> Result<bool> {
         }
     };
     compare().map_err(|why: io::Error| Error::file("Reading", one)(why))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn a_file_that_became_a_pipe_or_a_link_is_not_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = |name: &str| folder.path().join(name);
+        std::fs::write(path("file"), "").unwrap();
+        assert!(same(&path("file"), &path("file")).unwrap());
+        let made = std::process::Command::new("mkfifo").arg(path("pipe")).status().unwrap();
+        assert!(made.success());
+        symlink(path("file"), path("link")).unwrap();
+        for name in ["pipe", "link"] {
+            assert!(same(&path("file"), &path(name)).is_err(), "{name}");
+            assert!(same(&path(name), &path("file")).is_err(), "{name}");
+            assert!(contents(&path(name), LARGEST_TEXT).is_err(), "{name}");
+        }
+        assert_eq!(hide::boxed_text(&path("pipe")), None);
+        assert_eq!(settings::in_file(&path("pipe")), None);
+        // A skill may be a link, and its hooks count then too.
+        assert_eq!(hide::boxed_text(&path("link")).as_deref(), Some(""));
+    }
 }

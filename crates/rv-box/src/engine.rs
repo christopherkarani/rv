@@ -21,7 +21,7 @@ const TRUSTED_INSIDE: &str = "/etc/rv/trusted.pem";
 
 /// Where the guard is inside the box: the installed place, so that it finds
 /// its folder the way it does on the outside.
-pub const GUARD_INSIDE: &str = "/home/rv/.rv2/bin/rv";
+pub const GUARD_INSIDE: &str = "/home/rv/.rv/bin/rv";
 
 /// The folder in which the box and rv leave each other notes.
 pub const TALK_INSIDE: &str = "/rv/talk";
@@ -227,8 +227,9 @@ impl Engine {
         let mut pull = self.msb();
         pull.args(["pull", "--quiet", IMAGE]);
         pull.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-        let mut pull =
-            pull.spawn().map_err(|why| failed(format!("could not be started: {why}")))?;
+        let mut pull = pull.spawn().map_err(|why| {
+            failed(format!("could not be started: {}", rv_core::error::said(&why)))
+        })?;
         let mut most = 0;
         loop {
             if let Some(status) = pull.try_wait().map_err(|why| failed(why.to_string()))? {
@@ -268,7 +269,19 @@ impl Engine {
         self.state.join("image")
     }
 
-    /// Removes a box, running or not. Its project copy and its home stay.
+    /// Ends a box as its power button would: what its programs wrote is on this
+    /// computer's disk by then. `false` when it did not end so in a few
+    /// seconds, and [`Self::remove`] has to do it.
+    #[must_use]
+    pub fn stop(&self, name: &str) -> bool {
+        let mut msb = self.msb();
+        msb.args(["stop", "--quiet", "--timeout", ENDS_WITHIN, name]);
+        msb.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        msb.status().is_ok_and(|status| status.success())
+    }
+
+    /// Removes a box, running or not. A running one is cut off. Its project
+    /// copy and its home stay.
     ///
     /// # Errors
     ///
@@ -277,7 +290,7 @@ impl Engine {
         let output = self.msb().args(["rm", "--force", name]).output();
         let output = output.map_err(|why| Error::Program {
             program: "msb".to_owned(),
-            why: format!("could not be started: {why}"),
+            why: format!("could not be started: {}", rv_core::error::said(&why)),
         })?;
         let said = String::from_utf8_lossy(&output.stderr);
         if output.status.success() || said.contains("not found") {
@@ -289,6 +302,9 @@ impl Engine {
         })
     }
 }
+
+/// How long a box may take to end by itself, in seconds.
+const ENDS_WITHIN: &str = "5";
 
 /// Which addresses a box may use at all. Those that rv makes up are in
 /// `198.18.0.0/15`, which nobody has on the internet; TCP goes to the proxy,
@@ -443,6 +459,7 @@ mod tests {
             }
             engine.remove("rv-test").unwrap();
         }
+        assert!(!engine.stop("rv-never-made"));
         engine.remove("rv-never-made").unwrap();
     }
 }

@@ -15,6 +15,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use rv_box::{Far, Progress, ProjectCopy};
+
 use common::{World, files, git, names, put, read};
 
 const STRIPE: &str = "sk_live_51H8abcdefGHIJKLmnop";
@@ -42,6 +44,19 @@ fn both_copies_are_the_project_without_its_keys() {
     assert!(read(&copy.work, "app/.env.local").contains(&loans[0].stand_in));
     assert!(read(&copy.work, "notes/calls.md").contains(&loans[0].stand_in));
     assert_eq!(read(&world.project, ".env"), format!("STRIPE_SECRET_KEY={STRIPE}\nPORT=3000\n"));
+}
+
+#[test]
+fn who_waits_is_told_how_far_the_copy_is() {
+    let world = World::without_git();
+    for name in ["a.txt", "b/c.txt", "b/d.txt"] {
+        put(&world.project, name, "x");
+    }
+    let progress = Progress::default();
+    assert_eq!(progress.now(), Far::Found(0));
+    let folder = tempfile::tempdir_in(&world.home).unwrap();
+    ProjectCopy::make_watched(&world.project, folder.path(), &progress).unwrap();
+    assert_eq!(progress.now(), Far::Copied(3, 3));
 }
 
 #[test]
@@ -95,6 +110,110 @@ fn a_key_stays_outside_in_any_file_that_git_does_not_track() {
     let (copy, _) = world.copy();
     for (name, text, _) in &files {
         assert_eq!(&read(&copy.work, name), text);
+    }
+}
+
+/// The data of a database in a container belongs to somebody else. The box
+/// starts without it, and commits nothing about it.
+#[test]
+fn what_nobody_lets_rv_read_stays_outside() {
+    if is_root() {
+        // Root reads everything. A copy without a part of it is then the
+        // same as one with keys in it that rv cannot take out.
+        return a_file_with_keys_that_rv_cannot_read_stays_outside();
+    }
+    let world = World::new();
+    for name in ["a.txt", "data/db/one", "data/db/deep/two", "names/three", "four"] {
+        put(&world.project, name, "text\n");
+    }
+    git(&world.project, &["add", "-A"]);
+    git(&world.project, &["commit", "-qm", "all of it"]);
+    let shut = [("data/db", 0o000), ("names", 0o444), ("four", 0o000)];
+    let shut = Shut::these(&world.project, &shut);
+    let (copy, _) = world.copy();
+    assert_eq!(copy.unread, ["data/db", "four", "names"].map(Path::new));
+    assert_eq!((copy.left_out.len(), copy.files), (0, 2));
+    assert!(["data/db", "names", "four"].iter().all(|name| !copy.work.join(name).exists()));
+    assert_eq!(git(&copy.work, &["status", "--porcelain"]), "");
+
+    // What the box puts there waits beside the project.
+    put(&copy.work, "a.txt", "from the box\n");
+    put(&copy.work, "data/db/one", "from the box\n");
+    put(&copy.work, "data/new", "from the box\n");
+    git(&copy.work, &["commit", "-qam", "from the box"]);
+    assert_eq!(git(&copy.work, &["show", "--name-only", "--format="]), "a.txt\n");
+    git(&copy.work, &["init", "-q", "names/other"]);
+    let landed = world.land(&copy, &[]);
+    let held: Vec<_> = landed.held.iter().map(|one| (one.path.as_path(), &*one.why)).collect();
+    let why = "rv can't open the folder it belongs in";
+    assert_eq!(held, [(Path::new("data/db/one"), why), (Path::new("names/other/.git"), why)]);
+    drop(shut);
+    assert_eq!(read(&world.project, "a.txt"), "from the box\n");
+    assert_eq!(read(&world.project, "data/new"), "from the box\n");
+    for name in ["data/db/one", "data/db/deep/two", "names/three", "four"] {
+        assert_eq!(read(&world.project, name), "text\n");
+    }
+    assert!(!world.project.join("names/other").exists());
+}
+
+/// While the box ran, a program outside made a folder that is not for rv.
+#[test]
+fn a_new_folder_that_is_shut_stops_no_landing() {
+    if is_root() {
+        return a_file_with_keys_that_rv_cannot_read_stays_outside();
+    }
+    let world = World::new();
+    put(&world.project, "a.txt", "text\n");
+    let (copy, _) = world.copy();
+    put(&copy.work, "a.txt", "from the box\n");
+    put(&copy.work, "db/one", "from the box\n");
+    put(&world.project, "db/one", "text\n");
+    let shut = Shut::these(&world.project, &[("db", 0o000)]);
+    let landed = world.land(&copy, &[]);
+    drop(shut);
+    assert_eq!((landed.files, landed.held.len()), (1, 1));
+    assert_eq!(read(&world.project, "a.txt"), "from the box\n");
+    assert_eq!(read(&world.project, "db/one"), "text\n");
+}
+
+/// Half a repository would be a broken one.
+#[test]
+fn a_repository_that_rv_cannot_read_is_an_error() {
+    if is_root() {
+        return a_file_with_keys_that_rv_cannot_read_stays_outside();
+    }
+    let world = World::new();
+    put(&world.project, "a.txt", "text\n");
+    git(&world.project, &["add", "-A"]);
+    git(&world.project, &["commit", "-qm", "all of it"]);
+    let _shut = Shut::these(&world.project, &[(".git/refs", 0o000)]);
+    let why = world.try_copy_of(&world.project).unwrap_err().to_string();
+    assert!(why.contains(".git/refs"), "{why}");
+}
+
+fn is_root() -> bool {
+    rustix::process::geteuid().is_root()
+}
+
+/// Opens them again at the end: nobody could delete the folder of the test.
+struct Shut(Vec<std::path::PathBuf>);
+
+impl Shut {
+    fn these(project: &Path, all: &[(&str, u32)]) -> Self {
+        let shut = |(name, mode): &(&str, u32)| {
+            let path = project.join(name);
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(*mode)).unwrap();
+            path
+        };
+        Self(all.iter().map(shut).collect())
+    }
+}
+
+impl Drop for Shut {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755));
+        }
     }
 }
 

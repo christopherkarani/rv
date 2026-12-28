@@ -15,6 +15,7 @@ use std::sync::Arc;
 use keyring_core::CredentialStore;
 use rv_core::{Error, Result};
 
+use crate::index::Looks;
 use crate::sealed::SealedFile;
 use crate::{Key, Loan, Value, index};
 
@@ -43,6 +44,16 @@ pub trait Store: Send + Sync {
 
     /// What to call it on screen: "your Mac's Keychain".
     fn called(&self) -> &'static str;
+
+    /// Reads again what another rv may have changed, for a store that keeps
+    /// what it read.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be opened any more.
+    fn again(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// The name every value is filed under, next to the key's own name.
@@ -156,8 +167,8 @@ pub fn known(folder: &Path) -> Result<Vec<Key>> {
 ///
 /// When the index is damaged.
 pub fn known_in(folder: &Path, start: &Path) -> Result<Vec<Key>> {
-    let all = index::load(folder)?.into_iter();
-    Ok(all.filter(|kept| kept.works_in(start)).map(|kept| kept.key).collect())
+    let all = index::serving(index::load(folder)?, start);
+    Ok(all.into_iter().map(|kept| kept.key).collect())
 }
 
 /// Keeps a value and writes the key's name and sites to the index, in that
@@ -171,21 +182,73 @@ pub fn add(folder: &Path, store: &dyn Store, key: &Key, value: &Value) -> Result
     crate::stand_in::for_value(key.kind, value.expose())?;
     let label = serde_json::to_string(key)
         .map_err(|e| Error::NotHere(format!("This key has no name rv can write down: {e}")))?;
-    store.put(&key.name, &Value::new(format!("{label}\n{}", value.expose())))?;
-    index::put(folder, key)
+    store.put(&key.filed(), &Value::new(format!("{label}\n{}", value.expose())))?;
+    index::put(folder, key, Looks::of(value))
 }
 
-/// Forgets a key: its value, then its line in the index.
+/// Where a new value goes, when rv may have others under its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Spot {
+    /// The first by this name.
+    New,
+    /// In the place of this one, for every project that has it.
+    InPlaceOf(Box<Key>),
+    /// Beside the others, for this project alone. It had this one before.
+    Own(Option<Box<Key>>),
+}
+
+/// Keeps a value and lets the programs of `project` use it. The home folder
+/// as the project is every folder in it. The key comes back as it is filed.
+///
+/// # Errors
+///
+/// As [`add`].
+pub fn put_for(
+    folder: &Path,
+    store: &dyn Store,
+    key: &Key,
+    value: &Value,
+    spot: &Spot,
+    project: &Path,
+) -> Result<Key> {
+    let which = match spot {
+        Spot::New => None,
+        Spot::InPlaceOf(old) => old.which.clone(),
+        Spot::Own(_) => Some(own_word(project, &known(folder)?, &key.name)),
+    };
+    let key = Key { which, ..key.clone() };
+    add(folder, store, &key, value)?;
+    index::allow(folder, &key.filed(), project)?;
+    if let Spot::Own(Some(old)) = spot {
+        index::disallow(folder, &old.filed(), project)?;
+    }
+    Ok(key)
+}
+
+/// A word for the key that only this project has: its folder's name.
+fn own_word(project: &Path, all: &[Key], name: &str) -> String {
+    let folder = project.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+    let letter = |c: char| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' };
+    let word: String = folder.chars().map(letter).take(40).collect();
+    let word = if word.trim_matches('-').is_empty() { "own".to_owned() } else { word };
+    let is_free =
+        |word: &str| all.iter().all(|key| key.name != name || key.which.as_deref() != Some(word));
+    let more = (2..).map(|number| format!("{word}-{number}"));
+    std::iter::once(word.clone()).chain(more).find(|word| is_free(word)).unwrap_or(word)
+}
+
+/// Forgets a key: its value, then its line in the index. `filed` is
+/// [`Key::filed`].
 ///
 /// # Errors
 ///
 /// When rv has no such key, or the store or the index cannot be written.
-pub fn forget(folder: &Path, store: &dyn Store, name: &str) -> Result<()> {
-    if !known(folder)?.iter().any(|key| key.name == name) {
-        return Err(index::unknown(name));
+pub fn forget(folder: &Path, store: &dyn Store, filed: &str) -> Result<()> {
+    if !known(folder)?.iter().any(|key| key.filed() == filed) {
+        return Err(index::unknown(filed));
     }
-    store.forget(name)?;
-    index::remove(folder, name)
+    store.forget(filed)?;
+    index::remove(folder, filed)
 }
 
 /// Takes a key out of the store for one run.
@@ -197,7 +260,7 @@ pub fn forget(folder: &Path, store: &dyn Store, name: &str) -> Result<()> {
 pub fn lend(store: &dyn Store, key: &Key) -> Result<Loan> {
     crate::keep_memory_private();
     let name = &key.name;
-    let Some(kept) = store.get(name)? else {
+    let Some(kept) = store.get(&key.filed())? else {
         return Err(Error::NotHere(format!(
             "{} has no value for {name}. Add it again in your own terminal: {} keys add {name}",
             store.called(),
@@ -208,7 +271,8 @@ pub fn lend(store: &dyn Store, key: &Key) -> Result<Loan> {
     if serde_json::from_str::<Key>(label).ok().as_ref() != Some(key) {
         return Err(Error::NotHere(format!(
             "rv's list of keys was changed: {name} was not added for the site it names now, so \
-             rv keeps it here. If the site is right, add the key again: rv keys add {name}"
+             rv keeps it here. If the site is right, add the key again: {} keys add {name}",
+            rv_core::paths::COMMAND_NAME
         )));
     }
     Loan::new(key.clone(), Value::new(value.to_owned()))
@@ -246,7 +310,30 @@ pub(crate) mod tests {
     const REAL: &str = "sk_live_51H8abcdefGHIJKLmnop";
 
     fn key(host: &str) -> Key {
-        Key { name: "A_KEY".into(), sites: vec![Site::new(host)], kind: KeyKind::Sent }
+        Key::new("A_KEY", vec![Site::new(host)], KeyKind::Sent)
+    }
+
+    #[test]
+    fn a_project_gets_a_key_of_its_own_and_the_others_keep_theirs() {
+        let home = tempfile::tempdir().unwrap();
+        let store = Memory::default();
+        let (shop, blog) = (home.path().join("shop"), home.path().join("My Blog"));
+        let value = |end: &str| Value::new(format!("{}{end}", "a-long-value-".repeat(3)));
+        let put = |end: &str, spot: &Spot, project: &Path| {
+            put_for(home.path(), &store, &key("api.acme.com"), &value(end), spot, project).unwrap()
+        };
+        let lent = |project: &Path| {
+            let key = known_in(home.path(), project).unwrap().pop().unwrap();
+            lend(&store, &key).unwrap().value.expose().to_owned()
+        };
+        let first = put("one", &Spot::New, &shop);
+        let own = put("two", &Spot::Own(None), &blog);
+        assert_eq!((first.which.as_deref(), own.which.as_deref()), (None, Some("my-blog")));
+        assert!(lent(&shop).ends_with("one") && lent(&blog).ends_with("two"));
+
+        // In its place: the same key, with another value.
+        assert_eq!(put("three", &Spot::InPlaceOf(Box::new(own.clone())), &blog), own);
+        assert!(lent(&shop).ends_with("one") && lent(&blog).ends_with("three"));
     }
 
     #[test]

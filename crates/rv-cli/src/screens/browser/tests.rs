@@ -34,7 +34,7 @@ impl World {
         // A short path: sockets have to fit below it.
         let home = tempfile::tempdir_in("/tmp").unwrap();
         let folder = home.path().canonicalize().unwrap();
-        let paths = Paths::at(folder.join(".rv2"), &folder);
+        let paths = Paths::at(folder.join(".rv"), &folder);
         let project = folder.join("shop");
         std::fs::create_dir(&project).unwrap();
         Self { home, paths, project }
@@ -44,7 +44,13 @@ impl World {
         std::fs::create_dir_all(self.paths.root()).unwrap();
         let run = Run::begin(&self.paths).unwrap();
         let (copy, _) = ProjectCopy::make(&self.project, run.folder()).unwrap();
-        let record = Record { host: Host::Claude, started_at: Timestamp::now(), copy };
+        let record = Record {
+            host: Host::Claude,
+            started_at: Timestamp::now(),
+            copy,
+            keys: Vec::new(),
+            seat: None,
+        };
         run.write(&record).unwrap();
         Work { run, browser: None }
     }

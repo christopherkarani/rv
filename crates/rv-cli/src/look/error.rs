@@ -4,7 +4,7 @@
 use rv_core::{Error, redact};
 use serde_json::{Value, json};
 
-use super::{Mark, Surface, bold, grey, note, paint, plain, typed, way};
+use super::{Mark, Surface, bold, grey, note, note_data, paint, plain, typed, way};
 
 /// An error on standard error, with the way out when there is one.
 pub(crate) fn error(error: &Error) {
@@ -13,7 +13,7 @@ pub(crate) fn error(error: &Error) {
             note(&line);
         }
     } else {
-        note(&format!("{:#}", as_json(error)));
+        note_data(&format!("{:#}", as_json(error)));
     }
 }
 
@@ -57,9 +57,13 @@ fn as_json(error: &Error) -> Value {
             "command": this_command(),
             "needs_you": true,
         })),
-        _ => try_this(error).map(
-            |command| json!({ "say": say(command), "command": typed(command), "needs_you": false }),
-        ),
+        _ => try_this(error).map(|command| {
+            json!({
+                "say": say(command),
+                "command": typed(command),
+                "needs_you": needs_you(command),
+            })
+        }),
     };
     let message = plain(&error.to_string().replace('\n', " "));
     let next: Vec<Value> = next.into_iter().collect();
@@ -82,9 +86,25 @@ const fn try_this(error: &Error) -> Option<&'static str> {
     }
 }
 
+/// Whether rv refuses this command to an agent, which then has to ask its
+/// user.
+fn needs_you(command: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().skip(1).collect();
+    match words.as_slice() {
+        [.., "--help"] => false,
+        ["claude" | "codex" | "opencode" | "pi" | "agy" | "uninstall" | "browser", ..]
+        | ["keys", "add" | "swap" | "copy" | "remove", ..]
+        | ["mcp", "add" | "remove" | "fix", ..]
+        | ["analytics", "on"] => true,
+        ["protect", rest @ ..] => rest.iter().any(|word| ["off", "--off"].contains(word)),
+        ["mcp", _, rest @ ..] => rest.iter().any(|word| ["on", "off"].contains(word)),
+        _ => false,
+    }
+}
+
 /// What a command is good for, in the words of the screens.
 fn say(command: &str) -> &'static str {
-    let command = command.strip_prefix("rv2").or_else(|| command.strip_prefix("rv"));
+    let command = command.strip_prefix("rv");
     match command.unwrap_or_default().trim() {
         "protect" => "See what each one stops",
         "log" => "See what agents did",
@@ -111,6 +131,11 @@ pub(crate) fn wrong(message: &str) {
     note(&format!("{} {}", Mark::Stopped, bold(&plain(message))));
 }
 
+/// The same with a second sentence, which is not in bold.
+pub(crate) fn wrong_but(message: &str, more: &str) {
+    note(&format!("{} {} {}", Mark::Stopped, bold(&plain(message)), plain(more)));
+}
+
 /// A command line that rv does not understand, and what to type instead:
 /// some words and the command.
 pub(crate) fn unknown(reason: &str, message: &str, way_out: Option<(&str, &str)>) {
@@ -121,10 +146,11 @@ pub(crate) fn unknown(reason: &str, message: &str, way_out: Option<(&str, &str)>
         note(&way(say, command));
         return;
     }
-    let next = json!([{ "say": say, "command": typed(command), "needs_you": false }]);
+    let needs_you = needs_you(command);
+    let next = json!([{ "say": say, "command": typed(command), "needs_you": needs_you }]);
     let message = plain(message);
     let all = json!({"status": "error", "reason": reason, "message": message, "next": next});
-    note(&format!("{all:#}"));
+    note_data(&format!("{all:#}"));
 }
 
 #[cfg(test)]
@@ -145,7 +171,7 @@ mod tests {
                 "message": "rv has no rules for vercel. It knows docker and aws.",
                 "next": [{
                     "say": "See what each one stops",
-                    "command": "rv2 protect",
+                    "command": "rv protect",
                     "needs_you": false,
                 }],
             })
@@ -158,9 +184,23 @@ mod tests {
                 "✕ rv has no rules for vercel.",
                 "  It knows docker and aws.",
                 "",
-                "> See what each one stops: rv2 protect"
+                "> See what each one stops: rv protect"
             ]
         );
+    }
+
+    #[test]
+    fn an_agent_is_not_sent_where_rv_refuses_it() {
+        for (command, needs) in [
+            ("rv keys add STRIPE_SECRET_KEY", true),
+            ("rv protect terraform off", true),
+            ("rv mcp linear off", true),
+            ("rv mcp linear", false),
+            ("rv keys", false),
+            ("rv undo --list", false),
+        ] {
+            assert_eq!(needs_you(command), needs, "{command}");
+        }
     }
 
     #[test]

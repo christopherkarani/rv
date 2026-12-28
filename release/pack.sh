@@ -2,7 +2,7 @@
 # Makes the files of a release from what build.sh built:
 #   release/pack.sh [address the files will be downloaded from]
 #
-# In release/out/assets then are one rv-<name>.tar.gz per build,
+# In release/out/assets then are one rv-<version>-<name>.tar.gz per build,
 # SHA256SUMS, and an install.sh that knows the address. It publishes nothing.
 # The order of a release:
 #   build.sh, sign-macos.sh, pack.sh, then
@@ -12,8 +12,8 @@ cd "$(dirname "$0")"
 assets=$PWD/out/assets
 address=${1:-}
 
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -1)
 if [ -z "$address" ]; then
-  version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -1)
   repo=$(git remote get-url origin | sed -e 's/\.git$//' -e 's|^git@github.com:|https://github.com/|')
   address=$repo/releases/download/v$version
 fi
@@ -28,9 +28,9 @@ for folder in out/macos-* out/linux-*; do
       { echo "pack: $folder/bin/rv is not signed; run sign-macos.sh first" >&2; exit 1; }
   fi
   # Else a Mac's tar adds a second file for the attributes of each.
-  COPYFILE_DISABLE=1 tar -czf "$assets/rv-${folder#out/}.tar.gz" -C "$folder" NOTICE bin lib
+  COPYFILE_DISABLE=1 tar -czf "$assets/rv-$version-${folder#out/}.tar.gz" -C "$folder" NOTICE bin lib
 done
-sed "s|^from=.*|from=$address|" install.sh > "$assets/install.sh"
+sed -e "s|^from=.*|from=$address|" -e "s|^version=.*|version=$version|" install.sh > "$assets/install.sh"
 cd "$assets"
 if command -v sha256sum > /dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
 $sum ./*.tar.gz | sed 's|\./||' > SHA256SUMS

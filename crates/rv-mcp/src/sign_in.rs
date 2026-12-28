@@ -5,21 +5,41 @@
 //! [`Vault`]. The library checks everything else: whose page it
 //! was, that the answer belongs to this question, and who may give keys out.
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use rmcp::transport::auth::{AuthError, AuthorizationManager, AuthorizationRequest, OAuthState};
+use rmcp::transport::auth::{
+    AuthError, AuthorizationManager, AuthorizationRequest, CredentialStore as _, OAuthState,
+};
 use rv_core::Result;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 
-use crate::{How, Vault};
+use crate::{How, Server, Vault};
+
+/// How long a service may take to hear that somebody signs out.
+const TO_SIGN_OUT: Duration = Duration::from_secs(6);
+
+/// Ends the wait for a person, from another thread.
+#[derive(Debug, Clone, Default)]
+pub struct Stop(Arc<Notify>);
+
+impl Stop {
+    /// Ends it now, or as soon as there is one.
+    pub fn now(&self) {
+        self.0.notify_one();
+    }
+}
 
 /// Why a sign-in did not work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NoSignIn {
-    /// The person said no, or closed the page.
+    /// The person said no on the page.
     Closed,
+    /// The person did not want to wait any longer.
+    Stopped,
     /// Nobody came back in time.
     Waited,
     /// The server lets no new program in by itself: it wants a key.
@@ -31,7 +51,8 @@ pub enum NoSignIn {
 impl std::fmt::Display for NoSignIn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Closed => f.write_str("The sign-in page was closed."),
+            Self::Closed => f.write_str("The sign-in page said no."),
+            Self::Stopped => f.write_str("You stopped the sign-in."),
             Self::Waited => f.write_str("Nobody signed in."),
             Self::NotOffered => f.write_str("This server has no sign-in for rv. It wants a key."),
             Self::Other(why) => write!(f, "The sign-in failed: {why}"),
@@ -40,7 +61,7 @@ impl std::fmt::Display for NoSignIn {
 }
 
 /// Signs in to the server `name` at an address, and keeps the sign-in.
-/// `open` gets the page to show. Waits at most `most`.
+/// `open` gets the page to show. Waits at most `most`, or until `stop`.
 ///
 /// # Errors
 ///
@@ -50,12 +71,85 @@ pub fn sign_in(
     how: &How,
     vault: &Vault,
     most: Duration,
+    stop: &Stop,
     open: impl FnOnce(&str),
 ) -> Result<Result<(), NoSignIn>> {
     crate::link::use_rvs_crypto();
     // Before anybody signs in for nothing, and while there is a terminal.
     vault.store()?;
-    Ok(crate::runtime()?.block_on(go(name, how, vault, most, open)))
+    let done = async {
+        tokio::select! {
+            done = go(name, how, vault, most, open) => done,
+            () = stop.0.notified() => Err(NoSignIn::Stopped),
+        }
+    };
+    Ok(crate::runtime()?.block_on(done))
+}
+
+/// Tells the service that a sign-in is over, so that it is not on the
+/// person's list there any more. Whether the service took it: many do not
+/// offer that. The sign-in here is the [`Vault`]'s to forget.
+#[must_use]
+pub fn sign_out(server: &Server, vault: &Vault) -> bool {
+    crate::link::use_rvs_crypto();
+    // While there is a terminal.
+    if vault.store().is_err() {
+        return false;
+    }
+    let Ok(runtime) = crate::runtime() else { return false };
+    let told = async { tokio::time::timeout(TO_SIGN_OUT, tell(server, vault)).await };
+    matches!(runtime.block_on(told), Ok(Some(())))
+}
+
+async fn tell(server: &Server, vault: &Vault) -> Option<()> {
+    let kept = vault.sign_in(&server.name, &server.how).load().await.ok()??;
+    let manager = AuthorizationManager::new(server.how.url()?).await.ok()?;
+    let service = manager.resolve_metadata().await.ok()?.metadata;
+    // The sign-in goes only to the one that gave it out.
+    let whose = service.issuer.as_ref().unwrap_or(&service.token_endpoint);
+    if kept.issuer.as_ref() != Some(whose) {
+        return None;
+    }
+    let page = service.additional_fields.get("revocation_endpoint")?.as_str()?.to_owned();
+    if !page.starts_with("https://") && !crate::servers::is_here(&page) {
+        return None;
+    }
+    let client = crate::link::client().ok()?;
+    let all = serde_json::to_value(&kept).ok()?;
+    let mut took = None;
+    // The first one ends the whole sign-in where a service follows the rule.
+    for kind in ["refresh_token", "access_token"] {
+        let Some(token) = all.pointer(&format!("/token_response/{kind}")) else { continue };
+        let form = format!(
+            "token={}&token_type_hint={kind}&client_id={}",
+            coded(token.as_str()?),
+            coded(&kept.client_id)
+        );
+        let sent = client
+            .post(&page)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(form)
+            .send()
+            .await;
+        if sent.ok()?.status().is_success() {
+            took = Some(());
+        }
+    }
+    took
+}
+
+/// With percent codes for everything that means something in a form.
+fn coded(text: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
 }
 
 async fn go(
@@ -209,5 +303,8 @@ mod tests {
         );
         assert_eq!(came("code=error&state=x"), None);
         assert_eq!(plain("100%"), "100%");
+        let odd = "a+b/c=d é&x~";
+        assert_eq!(coded(odd), "a%2Bb%2Fc%3Dd%20%C3%A9%26x~");
+        assert_eq!(plain(&coded(odd)), odd);
     }
 }

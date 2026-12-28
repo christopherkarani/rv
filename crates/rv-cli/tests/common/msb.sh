@@ -16,17 +16,18 @@ pull)
     sleep "$(cat "$MSB_HOME/pull-takes" 2>/dev/null || echo 0)"
     exit 0
     ;;
-rm)
+stop | rm)
     name="${*: -1}"
     if [ ! -f "$MSB_HOME/$name.pid" ]; then
         echo "error: sandbox not found: $name" >&2
         exit 1
     fi
     # shellcheck disable=SC2046 # One word per process.
-    kill -9 $(tree "$(cat "$MSB_HOME/$name.pid")") 2>/dev/null
+    [ ! -s "$MSB_HOME/$name.pid" ] || kill -9 $(tree "$(cat "$MSB_HOME/$name.pid")") 2>/dev/null
     # A real box is gone in one go. Here a program may have started just now.
     pkill -KILL -f "copies/${name#rv-}/"
-    rm -f "$MSB_HOME/$name.pid"
+    : > "$MSB_HOME/$name.pid"
+    [ "$1" = stop ] || rm -f "$MSB_HOME/$name.pid"
     exit 0
     ;;
 exec)
@@ -76,14 +77,14 @@ here() {
     text="${text//\/etc\/rv\/trusted.pem/$trusted}"
     printf '%s' "$text"
 }
-if ! cmp -s "$guard" "$home/.rv2/bin/rv"; then
+if ! cmp -s "$guard" "$home/.rv/bin/rv"; then
     # Another box may be starting it right now.
-    cp "$guard" "$home/.rv2/bin/rv.$$"
-    mv "$home/.rv2/bin/rv.$$" "$home/.rv2/bin/rv"
+    cp "$guard" "$home/.rv/bin/rv.$$"
+    mv "$home/.rv/bin/rv.$$" "$home/.rv/bin/rv"
 fi
 words=()
 for word in "$@"; do words+=("$(here "$word")"); done
 set --
 for variable in "${variables[@]}"; do set -- "$@" "$(here "$variable")"; done
 cd "$work/${start#/work}" || exit 1
-env -i "$@" "$home/.rv2/bin/rv" "${words[@]}"
+env -i "$@" "$home/.rv/bin/rv" "${words[@]}"

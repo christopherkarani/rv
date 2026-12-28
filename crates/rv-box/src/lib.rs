@@ -19,18 +19,20 @@ pub mod engine;
 pub mod fetch;
 mod hide;
 pub mod home;
+pub mod journal;
 mod letters;
 mod mask;
 pub mod ports;
 mod private_key;
 mod ready;
 pub mod run;
+pub mod seat;
 pub mod talk;
 pub mod terminal;
 mod tree;
 
 pub use agents::{Agent, Helpers, Installer, agent};
-pub use copy::ProjectCopy;
+pub use copy::{Far, Progress, ProjectCopy};
 pub use ready::{Readiness, readiness, size};
 
 /// The image every box starts from: Node 24 on Debian, with Git, Python and a

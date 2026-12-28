@@ -21,6 +21,8 @@ use crate::talk::Talk;
 
 /// How long a box may take to end.
 const PATIENCE: Duration = Duration::from_secs(15);
+/// How long rv tries again when the engine does not remove a box.
+const ANOTHER_TRY: Duration = Duration::from_secs(2);
 
 /// A run that this process looks after.
 #[derive(Debug)]
@@ -41,6 +43,28 @@ pub struct Record {
     pub started_at: Timestamp,
     /// The two copies.
     pub copy: ProjectCopy,
+    /// The variables of the keys it can use now. Never a value.
+    #[serde(default)]
+    pub keys: Vec<String>,
+    /// The number of its [`Seat`](crate::seat::Seat), when it has one.
+    #[serde(default)]
+    pub seat: Option<u32>,
+}
+
+impl Record {
+    /// Writes down which keys a box can use from now on. `folder` is
+    /// [`Run::folder`]. Nothing when the box is over.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written.
+    pub fn lends(folder: &Path, keys: Vec<String>) -> Result<()> {
+        let path = folder.join(RECORD);
+        match read::<Self>(&path) {
+            Some(record) if record.keys != keys => write(&path, &Self { keys, ..record }),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// A box that somebody else looks after now.
@@ -53,6 +77,11 @@ pub struct AtWork {
 }
 
 const RECORD: &str = "box.json";
+/// That somebody closed a box from outside, and what it was doing then. It
+/// lies in the run's own folder, where the box cannot write.
+const CLOSED: &str = "closed";
+/// The longest that is kept of what a box was doing.
+const MOST_CUT_OFF: usize = 400;
 
 /// The runs of this computer that somebody else made.
 #[derive(Debug, Default)]
@@ -63,6 +92,31 @@ pub struct Others {
     pub count: usize,
     /// Those of them that run: a box that just starts is not among them.
     pub at_work: Vec<AtWork>,
+}
+
+impl AtWork {
+    /// The box's id, as the log names it.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        self.folder.file_name().and_then(std::ffi::OsStr::to_str).unwrap_or_default()
+    }
+
+    /// Closes the box from outside. The rv that looks after it ends it as at
+    /// the agent's end, brings the work home without asking anybody, and
+    /// leaves word of it for [`Away::take`]. `cut_off` is what the agent was
+    /// doing, to be shown there.
+    ///
+    /// # Errors
+    ///
+    /// When the box could not be told, or does not end.
+    pub fn close(&self, engine: &Engine, cut_off: &str) -> Result<()> {
+        let mark = self.folder.join(CLOSED);
+        let cut_off: String = cut_off.chars().take(MOST_CUT_OFF).collect();
+        write(&mark, &cut_off)?;
+        let name = format!("rv-{}", self.id());
+        // The rv that looks after it removes it then.
+        if engine.stop(&name) { Ok(()) } else { engine.remove(&name) }
+    }
 }
 
 impl Run {
@@ -166,6 +220,13 @@ impl Run {
         write(&self.folder.join(RECORD), record)
     }
 
+    /// Whether somebody closed the box from outside, and what it was doing
+    /// then, which may be nothing.
+    #[must_use]
+    pub fn closed(&self) -> Option<String> {
+        read(&self.folder.join(CLOSED))
+    }
+
     /// `None` when the box never started: there is no work.
     #[must_use]
     pub fn record(&self) -> Option<Record> {
@@ -196,9 +257,11 @@ impl Run {
         let start = Instant::now();
         let lock = open_lock(&self.folder, "box.lock")?;
         loop {
-            engine.remove(&self.name())?;
-            if lock.try_lock().is_ok() {
-                return Ok(());
+            match engine.remove(&self.name()) {
+                Ok(()) if lock.try_lock().is_ok() => return Ok(()),
+                // Another rv may be ending the same box right now.
+                Err(why) if start.elapsed() > ANOTHER_TRY => return Err(why),
+                _ => {}
             }
             if start.elapsed() > PATIENCE {
                 return Err(Error::NotHere(
@@ -303,19 +366,25 @@ fn all(paths: &Paths) -> PathBuf {
     paths.boxes().join("copies")
 }
 
+/// Where the home of an agent's boxes is, whether or not it is there.
+#[must_use]
+pub fn home_of(paths: &Paths, host: Host) -> PathBuf {
+    paths.boxes().join("home").join(host.word())
+}
+
 /// The agent's home on this computer: one for every box it gets.
 ///
 /// # Errors
 ///
 /// When it cannot be made.
 pub fn home(paths: &Paths, host: Host) -> Result<PathBuf> {
-    let home = paths.boxes().join("home").join(host.word());
+    let home = home_of(paths, host);
     if !home.exists() {
         // Made whole before any box can put a link in it.
         let new = home.with_file_name(format!(".{}-{}", host.word(), std::process::id()));
-        private_folder(&new.join(".rv2/bin")).map_err(Error::file("Making", &new))?;
+        private_folder(&new.join(".rv/bin")).map_err(Error::file("Making", &new))?;
         let placed =
-            std::fs::write(new.join(".rv2/bin/rv"), "").and_then(|()| std::fs::rename(&new, &home));
+            std::fs::write(new.join(".rv/bin/rv"), "").and_then(|()| std::fs::rename(&new, &home));
         if placed.is_err() {
             // Another start was first.
             let _ = std::fs::remove_dir_all(&new);
@@ -355,6 +424,16 @@ impl Away {
         write(&folder.join(format!("{id}.json")), self)
     }
 
+    /// The word of one run, taken away so that `rv` alone does not tell it
+    /// again. `None` while there is none.
+    #[must_use]
+    pub fn take(paths: &Paths, id: &str) -> Option<Self> {
+        let path = paths.boxes().join("away").join(format!("{id}.json"));
+        let away = read::<Self>(&path)?;
+        let _ = std::fs::remove_file(&path);
+        Some(away)
+    }
+
     /// Everything since the last call, the oldest first.
     #[must_use]
     pub fn read(paths: &Paths) -> Vec<Self> {
@@ -387,7 +466,7 @@ fn open_lock(folder: &Path, name: &str) -> Result<File> {
     file.map_err(Error::file("Locking", &path))
 }
 
-fn write(path: &Path, what: &impl Serialize) -> Result<()> {
+pub(crate) fn write(path: &Path, what: &impl Serialize) -> Result<()> {
     let damaged =
         |why: serde_json::Error| Error::Damaged { path: path.to_owned(), why: why.to_string() };
     let text = serde_json::to_vec(what).map_err(damaged)?;
@@ -400,7 +479,7 @@ fn write(path: &Path, what: &impl Serialize) -> Result<()> {
     written.map_err(Error::file("Writing", path))
 }
 
-fn read<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
+pub(crate) fn read<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
@@ -410,14 +489,20 @@ mod tests {
 
     fn world() -> (tempfile::TempDir, Paths) {
         let home = tempfile::tempdir().unwrap();
-        let paths = Paths::at(home.path().join(".rv2"), home.path());
+        let paths = Paths::at(home.path().join(".rv"), home.path());
         (home, paths)
     }
 
     fn record(run: &Run, project: &Path) -> Record {
         std::fs::create_dir_all(project).unwrap();
         let (copy, _) = ProjectCopy::make(project, run.folder()).unwrap();
-        Record { host: Host::Claude, started_at: Timestamp::now(), copy }
+        Record {
+            host: Host::Claude,
+            started_at: Timestamp::now(),
+            copy,
+            keys: Vec::new(),
+            seat: None,
+        }
     }
 
     #[test]
@@ -504,6 +589,6 @@ mod tests {
         let first = home(&paths, Host::Pi).unwrap();
         std::fs::write(first.join("sign-in"), "x").unwrap();
         assert_eq!(home(&paths, Host::Pi).unwrap(), first);
-        assert!(first.join("sign-in").exists() && first.join(".rv2/bin/rv").exists());
+        assert!(first.join("sign-in").exists() && first.join(".rv/bin/rv").exists());
     }
 }

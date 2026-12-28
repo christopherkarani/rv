@@ -40,18 +40,58 @@ fn an_ordinary_command_runs_in_silence() {
     assert!(!rv.log().contains("abcdef123456"), "{}", rv.log());
 }
 
+/// One line, when a person would miss what goes. Not for what tools make again,
+/// not for what is only changed, and not when nobody knows what goes.
+#[test]
+fn a_delete_that_matters_is_told() {
+    let rv = Installed::with_project();
+    rv.sh("mkdir -p src/old node_modules/x; touch src/old/1.js src/old/2.js notes.txt");
+    rv.sh("touch node_modules/x/1.js app.log; echo src > which");
+    let says = |command: &str| {
+        let answer = rv.rv(&["hook", "claude"], &Installed::call(&rv.project(), command));
+        assert!(answer.status.success(), "{answer:?}");
+        String::from_utf8(answer.stdout).unwrap().trim().to_owned()
+    };
+    let told = |files: &str| format!(r#"{{"systemMessage":"rv kept {files} · rv undo"}}"#);
+    assert_eq!(says("rm -r src/old"), told("2 files"));
+    assert_eq!(says("rm notes.txt"), told("1 file"));
+    assert_eq!(says("rm -r node_modules src/old"), told("3 files"));
+    for quiet in [
+        "rm -r node_modules",
+        "rm -rf dist",
+        "rm -r dist/1.js app.log",
+        "echo x > notes.txt",
+        "rm not-there.txt",
+        "rm -r \"$(cat which)\"",
+        "git status",
+    ] {
+        assert_eq!(says(quiet), "", "{quiet}");
+    }
+    // Without clones a large file is not copied, and the line says so.
+    rv.sh("mkdir db; touch db/small; truncate -s 700M db/big.bin");
+    let line = says("rm -r db");
+    let all = line == told("2 files");
+    assert!(all || line == told("1 file, but not db/big.bin"), "{line}");
+    let none = r#"{"systemMessage":"rv could not keep db/big.bin · rv why"}"#;
+    let line = says("rm db/big.bin");
+    assert!(if all { line == told("1 file") } else { line == none }, "{line}");
+    // What a box brings home comes back as a whole.
+    std::fs::write(rv.home.path().join(".rv/in-a-box"), "").unwrap();
+    assert_eq!(says("rm notes.txt"), "");
+}
+
 #[test]
 fn a_request_rv_cannot_read_is_stopped() {
     let rv = Installed::new();
     let output = rv.rv(&["hook", "claude"], "{not json");
     assert_eq!(output.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&output.stdout).contains("rv2 doctor"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("rv doctor"));
 }
 
 #[test]
 fn a_log_that_cannot_be_written_changes_nothing() {
     let rv = Installed::new();
-    std::fs::write(rv.home.path().join(".rv2/log"), "a file where the folder goes").unwrap();
+    std::fs::write(rv.home.path().join(".rv/log"), "a file where the folder goes").unwrap();
     let output = rv.ask_claude("git status");
     assert!(output.status.success() && output.stdout.is_empty(), "{output:?}");
     let output = rv.ask_claude("git reset --hard");
@@ -65,6 +105,20 @@ fn rv_test_answers_a_person() {
     assert_eq!(stopped.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&stopped.stdout).contains("WOULD STOP"));
     assert!(rv.rv(&["test", "git status"], "").status.success());
+}
+
+/// Someone tries rv before it is set up.
+#[test]
+fn rv_test_answers_from_any_folder() {
+    let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let test = |command: &str| {
+        let mut rv = std::process::Command::new(env!("CARGO_BIN_EXE_rv"));
+        let out = rv.args(["test", command]).env("HOME", home.path()).current_dir("/").output();
+        String::from_utf8(out.unwrap().stdout).unwrap()
+    };
+    assert!(test("touch ~/notes.txt").contains("WOULD RUN"));
+    let words = "Deletes ~/work, which is outside this project.";
+    assert!(test("rm -rf ~/work").contains(words));
 }
 
 #[test]
@@ -127,7 +181,7 @@ fn no_credential_reaches_the_log_or_a_copy() {
         rv.rv(&["hook", "claude"], &input.to_string());
         assert!(!rv.log().contains(secret), "{}", rv.log());
     }
-    let undo = rv.home.path().join(".rv2/undo");
+    let undo = rv.home.path().join(".rv/undo");
     for copy in std::fs::read_dir(undo).unwrap() {
         let text = std::fs::read_to_string(copy.unwrap().path().join("copy.json"));
         assert!(!text.unwrap_or_default().contains(secret));
@@ -150,7 +204,7 @@ fn a_very_long_command_costs_no_time_and_little_room() {
 #[test]
 fn old_copies_go_once_an_hour() {
     let rv = Installed::with_project();
-    let undo = rv.home.path().join(".rv2/undo");
+    let undo = rv.home.path().join(".rv/undo");
     let marker = undo.join(".swept");
     std::fs::create_dir(&undo).unwrap();
     std::fs::write(&marker, "").unwrap();
@@ -257,12 +311,117 @@ fn claude_takes_up_no_settings_that_leave_rv_out() {
     std::fs::write(&settings, b"\xff\xfe").unwrap();
     assert!(ask(&settings).contains("can't be read by rv"));
     assert!(ask(settings.parent().unwrap()).contains("can't be read by rv"));
+    // A pipe that nobody writes into.
+    std::fs::remove_file(&settings).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&settings).status().unwrap().success());
+    let variables = [("RV_TEST_LONGEST", "300")];
+    let mut child = rv.start_with(&rv.project(), &["hook", "claude"], &variables);
+    let sent = serde_json::json!({
+        "hook_event_name": "ConfigChange", "cwd": rv.project(),
+        "source": "project_settings", "file_path": settings,
+    });
+    child.stdin.take().unwrap().write_all(sent.to_string().as_bytes()).unwrap();
+    let answer = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    assert!(answer.contains("\"block\"") && answer.contains("took rv too long"), "{answer}");
 }
 
 #[test]
 fn a_copy_that_cannot_be_kept_stops_nothing() {
     let rv = Installed::with_project();
-    std::fs::write(rv.home.path().join(".rv2/undo"), "a file where the folder goes").unwrap();
+    std::fs::write(rv.home.path().join(".rv/undo"), "a file where the folder goes").unwrap();
     assert!(rv.agent_runs("rm a.txt"));
     assert_eq!(rv.entries()[0]["kept"], serde_json::Value::Null);
+}
+
+/// An agent that waits in vain runs the command. So rv answers in time, also
+/// when the agent never finishes its request.
+#[test]
+fn a_request_without_an_end_is_stopped() {
+    let rv = Installed::new();
+    let mut child =
+        rv.start_with(rv.home.path(), &["hook", "claude"], &[("RV_TEST_LONGEST", "300")]);
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(br#"{"hook_event_name":"PreToolUse","tool_name":"Bash","#).unwrap();
+    let output = child.wait_with_output().unwrap();
+    drop(input);
+    assert_eq!(output.status.code(), Some(0));
+    let answer = String::from_utf8(output.stdout).unwrap();
+    assert!(answer.contains("\"deny\"") && answer.contains("took rv too long"), "{answer}");
+}
+
+/// What rv found out counts, when something after that takes for ever.
+#[test]
+fn a_log_that_hangs_changes_no_answer() {
+    let rv = Installed::new();
+    rv.ask_claude("ls");
+    let log = std::fs::read_dir(rv.home.path().join(".rv/log")).unwrap().next().unwrap();
+    let log = log.unwrap().path();
+    std::fs::remove_file(&log).unwrap();
+    // Who writes into a pipe that nobody reads waits.
+    assert!(std::process::Command::new("mkfifo").arg(&log).status().unwrap().success());
+    let ask = |command: &str| {
+        let mut child =
+            rv.start_with(rv.home.path(), &["hook", "claude"], &[("RV_TEST_LONGEST", "2500")]);
+        let call = Installed::call(rv.home.path(), command);
+        child.stdin.take().unwrap().write_all(call.as_bytes()).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(ask("ls"), "");
+    let stopped = ask("git reset --hard");
+    assert!(stopped.contains("git/discard-changes"), "{stopped}");
+}
+
+/// It runs, because nobody knows that it does harm. But the person hears that
+/// rv does not check it.
+#[test]
+fn a_tool_that_rv_does_not_know_is_logged_and_told() {
+    let rv = Installed::with_project();
+    let here = rv.project();
+    let (before, _) = rv.screen(&here, "doctor");
+    assert!(!before.contains("doesn't know"), "{before}");
+    for tool in ["NewShell", "NewShell", "Skill", "mcp__x__run"] {
+        uses(&rv, "claude", tool, &serde_json::json!({"command": "echo hunter2"}));
+    }
+    let entries = rv.entries();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert!(entries.iter().all(|e| e["event"] == "unchecked" && e["tool"] == "NewShell"));
+    assert!(!rv.log().contains("hunter2"), "{}", rv.log());
+    let (log, _) = rv.screen(&here, "log --all");
+    assert!(log.contains("used NewShell, which rv doesn't know"), "{log}");
+    let id = entries[0]["id"].as_str().unwrap();
+    let (why, code) = rv.screen(&here, &format!("why {id}"));
+    assert!(code == 0 && why.contains("RAN UNCHECKED"), "{why}");
+    let (doctor, _) = rv.screen(&here, "doctor");
+    assert!(doctor.contains("uses a tool that rv doesn't know"), "{doctor}");
+    assert!(doctor.contains("NewShell") && doctor.contains("rv upgrade"), "{doctor}");
+    println!("{doctor}\n{why}\n{log}");
+}
+
+#[test]
+fn a_reset_is_stopped_when_the_project_names_a_far_database() {
+    let rv = Installed::with_project();
+    std::fs::write(rv.home.path().join(".rv/config.json"), r#"{"packs":["orm"]}"#).unwrap();
+    let points_at = |host: &str| {
+        let line = format!("DATABASE_URL=\"postgres://app:hunter2@{host}/app\"\n");
+        std::fs::write(rv.project().join(".env"), line).unwrap();
+    };
+    // It is asked about, and never run.
+    let runs = |command: &str| {
+        let answer = rv.rv(&["hook", "claude"], &Installed::call(&rv.project(), command));
+        !String::from_utf8_lossy(&answer.stdout).contains("\"deny\"")
+    };
+    let reset = "npx prisma migrate reset --force";
+    assert!(runs(reset));
+    points_at("localhost:5432");
+    assert!(runs(reset));
+    points_at("db.example.com");
+    assert!(!runs(reset));
+    assert!(runs("npx prisma migrate deploy"));
+    let output = rv.start(&rv.project(), &["test", reset]).wait_with_output().unwrap();
+    let card = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert!(card.contains("Deletes everything in a database on another computer"), "{card}");
+    assert!(!rv.log().contains("hunter2") && !card.contains("example.com"), "{card}");
+    println!("{card}");
 }

@@ -8,12 +8,12 @@ program without a daemon, for Macs with Apple Silicon and for Linux.
 - **Guard.** Before an agent runs a command or touches a file, rv looks at it.
   What would do harm stops, with the reason and a safer way. Everything else runs.
 - **Undo.** Before something is deleted or written over, rv keeps a copy.
-  `rv2 undo` puts it back.
+  `rv undo` puts it back.
 - **Keys.** An agent works with a stand-in. rv puts the real key in on its way to
   the one service it belongs to, and takes it out of the answer.
-- **Box.** `rv2 claude` runs the agent in a small machine of its own, on a copy of
+- **Box.** `rv claude` runs the agent in a small machine of its own, on a copy of
   the project. The work comes home when the agent ends.
-- **Log.** `rv2 log` and `rv2 why` show what was decided, on this computer alone.
+- **Log.** `rv log` and `rv why` show what was decided, on this computer alone.
 
 It guards Claude Code, Codex, Cursor, OpenCode, Pi, Antigravity, Grok, Hermes,
 OpenClaw and Muse. The first two, OpenCode, Pi and Antigravity can run in a box.
@@ -23,7 +23,7 @@ says how it is built, what it does not protect against
 ([section 12](ARCHITECTURE.md#12-what-it-protects-against-honestly)) and what is
 [not proven yet](ARCHITECTURE.md#what-is-not-proven-yet). The rv to install
 today is at [christopherkarani/rv](https://github.com/christopherkarani/rv).
-This one is called `rv2` and lives in `~/.rv2`, so both can be on one computer.
+Both are called `rv`, so take that one off before you try this one.
 
 ## Build it
 
@@ -32,12 +32,12 @@ right Rust by itself.
 
 ```sh
 release/build.sh                              # into release/out/<this computer>
-sh release/put-in.sh release/out/macos-arm64  # into ~/.rv2, then its setup
-rv2 uninstall                                 # and off again
+sh release/put-in.sh release/out/macos-arm64  # into ~/.rv, then its setup
+rv uninstall                                  # and off again
 ```
 
 A build made this way sends nothing to anyone. One with a PostHog key in it sends
-anonymous counts, after `rv2 setup` said so
+anonymous counts, after `rv setup` said so
 ([section 20](ARCHITECTURE.md#20-what-rv-sends-to-its-makers)).
 
 ## Work on it

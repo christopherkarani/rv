@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 
 use rv_shell::{Run, Word};
 
+use crate::address::Facts;
 use crate::grammar::{Entry, Grammar, Style, Value, one_dash, short};
 
 /// A command as its program reads it: sub-command, options, words.
@@ -11,6 +12,7 @@ pub struct Call<'r> {
     /// The command as it was written.
     pub run: &'r Run,
     grammar: &'r Grammar,
+    facts: &'r Facts<'r>,
     /// The sub-command that the program's own name stands for.
     means: &'static str,
     options: Vec<Given<'r>>,
@@ -31,10 +33,16 @@ struct Given<'r> {
 }
 
 impl<'r> Call<'r> {
-    pub(crate) fn read(run: &'r Run, grammar: &'r Grammar, means: &'static str) -> Self {
+    pub(crate) fn read(
+        run: &'r Run,
+        grammar: &'r Grammar,
+        means: &'static str,
+        facts: &'r Facts<'r>,
+    ) -> Self {
         let mut call = Self {
             run,
             grammar,
+            facts,
             means,
             options: Vec::new(),
             words: Vec::with_capacity(run.words.len()),
@@ -169,17 +177,30 @@ impl<'r> Call<'r> {
         options.split('|').filter(|option| !option.is_empty()).any(|option| {
             match option.split_once('=') {
                 Some((name, value)) => self.values(name).any(|v| v.eq_ignore_ascii_case(value)),
-                None => self.given(option).last().is_some_and(|given| !given.off),
+                None => self.options(option).last().is_some_and(|given| !given.off),
             }
         })
     }
 
     /// The values given for an option.
     pub fn values(&self, name: &str) -> impl Iterator<Item = &'r str> {
-        self.given(name).filter_map(|given| given.value)
+        self.options(name).filter_map(|given| given.value)
     }
 
-    fn given(&self, name: &str) -> impl Iterator<Item = &Given<'r>> {
+    /// What the command sets a variable to.
+    #[must_use]
+    pub fn given(&self, variable: &str) -> Option<String> {
+        (self.facts.given)(variable)
+    }
+
+    /// Whether the project's settings put this variable's database on another
+    /// computer.
+    #[must_use]
+    pub fn is_far(&self, variable: &str) -> bool {
+        (self.facts.far)(variable)
+    }
+
+    fn options(&self, name: &str) -> impl Iterator<Item = &Given<'r>> {
         self.options.iter().filter(move |given| given.entry.is(name))
     }
 }

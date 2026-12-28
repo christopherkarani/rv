@@ -19,7 +19,7 @@ pub struct Installed {
 impl Installed {
     pub fn new() -> Self {
         let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-        let bin = home.path().join(".rv2/bin");
+        let bin = home.path().join(".rv/bin");
         std::fs::create_dir_all(&bin).unwrap();
         // A link, not a copy: a file that is still being written cannot be
         // started, and another test may be starting a process right now.
@@ -47,12 +47,26 @@ impl Installed {
 
     /// Starts rv in `folder`.
     pub fn start(&self, folder: &Path, args: &[&str]) -> std::process::Child {
-        Command::new(self.home.path().join(".rv2/bin/rv"))
+        self.start_with(folder, args, &[])
+    }
+
+    /// The same, with these variables.
+    pub fn start_with(
+        &self,
+        folder: &Path,
+        args: &[&str],
+        variables: &[(&str, &str)],
+    ) -> std::process::Child {
+        Command::new(self.home.path().join(".rv/bin/rv"))
             .args(args)
+            .envs(variables.iter().copied())
             .current_dir(folder)
             // Neither of these may move rv's folder.
             .env("HOME", "/tmp/elsewhere")
             .env("RV_HOME", "/tmp/elsewhere")
+            // An agent may be the one who runs these tests.
+            .env_remove("CLAUDECODE")
+            .env_remove("CLAUDE_CODE_ENTRYPOINT")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -94,7 +108,7 @@ impl Installed {
     pub fn agent_runs(&self, command: &str) -> bool {
         let answer = self.rv(&["hook", "claude"], &Self::call(&self.project(), command));
         assert_eq!(answer.status.code(), Some(0), "{answer:?}");
-        let runs = answer.stdout.is_empty();
+        let runs = !String::from_utf8_lossy(&answer.stdout).contains("\"deny\"");
         if runs {
             self.sh(command);
         }
@@ -116,7 +130,7 @@ impl Installed {
     }
 
     pub fn log(&self) -> String {
-        let folder = self.home.path().join(".rv2/log");
+        let folder = self.home.path().join(".rv/log");
         let mut text = String::new();
         for file in std::fs::read_dir(folder).unwrap() {
             text += &std::fs::read_to_string(file.unwrap().path()).unwrap();

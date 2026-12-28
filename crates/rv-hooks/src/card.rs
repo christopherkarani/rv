@@ -1,12 +1,17 @@
 //! The stop card: what happened, what to do instead. One wording for every
 //! agent; codecs only wrap it.
 //!
-//! The recorded cards in `Tests/RVHooksTests/Fixtures/stop-shape` and
+//! The recorded cards in `rv-testkit/fixtures/stop-shape` and
 //! `self-protection` are the acceptance list; `tests/cards.rs` checks them.
 
 use std::path::Path;
 
-use rv_core::Stop;
+use rv_core::paths::COMMAND_NAME;
+use rv_core::{Deed, Stop};
+
+/// How many names of keys a person reads on a card, and how many an agent.
+const NAMES_FOR_A_PERSON: usize = 5;
+const NAMES_FOR_AN_AGENT: usize = 100;
 
 /// What kind of stop it is, which decides how the card ends.
 enum Shape<'a> {
@@ -38,7 +43,7 @@ fn shape(stop: &Stop) -> Shape<'_> {
 /// The card a person reads in the agent's window.
 #[must_use]
 pub fn for_person(stop: &Stop) -> String {
-    let mut lines = opening(stop);
+    let mut lines = opening(stop, NAMES_FOR_A_PERSON);
     lines.push(String::new());
     if let (Some(instead), false) = (&stop.instead, matches!(shape(stop), Shape::Trouble { .. })) {
         lines.push(format!("  Safer  {instead}"));
@@ -47,7 +52,22 @@ pub fn for_person(stop: &Stop) -> String {
         }
     }
     lines.push(format!("  You    {}", next(stop)));
+    if !matches!(shape(stop), Shape::Trouble { .. }) {
+        lines.push(format!("  Why    {COMMAND_NAME} why"));
+    }
     lines.join("\n")
+}
+
+/// The one quiet line when a command deletes files that rv kept, and `not`
+/// what it could not keep.
+#[must_use]
+pub fn kept(files: u64, not: Option<&str>) -> String {
+    let count = if files == 1 { "1 file".to_owned() } else { format!("{files} files") };
+    match not {
+        None => format!("rv kept {count} · {COMMAND_NAME} undo"),
+        Some(not) if files == 0 => format!("rv could not keep {not} · {COMMAND_NAME} why"),
+        Some(not) => format!("rv kept {count}, but not {not} · {COMMAND_NAME} undo"),
+    }
 }
 
 /// What both read when the agent may not take up changed settings.
@@ -72,9 +92,11 @@ pub fn next(stop: &Stop) -> String {
         Shape::Trouble { fix, note } => format!("{fix}  {note}"),
         Shape::OnRv { command } => format!("run it yourself:  {command}"),
         Shape::Nobody => "nothing to do".to_owned(),
-        Shape::OnRvHidden | Shape::Ordinary => {
-            "meant it? run it yourself, in your terminal".to_owned()
-        }
+        Shape::OnRvHidden | Shape::Ordinary => match stop.deed {
+            Deed::Run => "meant it? run it yourself, in your terminal".to_owned(),
+            Deed::Open => "meant it? open it yourself".to_owned(),
+            Deed::Change => "meant it? change it yourself".to_owned(),
+        },
     }
 }
 
@@ -83,7 +105,7 @@ pub fn next(stop: &Stop) -> String {
 #[must_use]
 pub fn for_agent(stop: &Stop, person: Option<&str>) -> String {
     let who = person.unwrap_or("your user");
-    let mut lines = opening(stop);
+    let mut lines = opening(stop, NAMES_FOR_AN_AGENT);
     let shape = shape(stop);
     if let (Some(instead), false) = (&stop.instead, matches!(shape, Shape::Trouble { .. })) {
         lines.push(match &stop.instead_note {
@@ -92,6 +114,12 @@ pub fn for_agent(stop: &Stop, person: Option<&str>) -> String {
         });
     }
     let again = "Don't retry it or reword it.";
+    let theirs = match stop.deed {
+        Deed::Run => format!("Only {who} can run it, in their own terminal."),
+        Deed::Open => format!("Only {who} can open it."),
+        Deed::Change => format!("Only {who} can change it."),
+    };
+    let is_trouble = matches!(shape, Shape::Trouble { .. });
     lines.push(match shape {
         Shape::Trouble { fix, .. } => format!("Don't retry it yet. Ask {who} to run  {fix}."),
         Shape::OnRv { command } => {
@@ -111,6 +139,9 @@ pub fn for_agent(stop: &Stop, person: Option<&str>) -> String {
         Shape::Nobody => {
             format!("{again} Tell {who} what you needed. Don't ask {who} to run this.")
         }
+        Shape::Ordinary if !stop.names.is_empty() => {
+            format!("{again} Go on with the names. If something needs the values, ask {who}. {theirs}")
+        }
         Shape::Ordinary => match (&stop.rule, &stop.instead) {
             // The command itself is fine, and rv could not finish reading it.
             (None, Some(_)) => {
@@ -123,13 +154,13 @@ pub fn for_agent(stop: &Stop, person: Option<&str>) -> String {
                 "{again} Run the safer command, or tell {who} what you needed. \
                  Only {who} can run the original, in their own terminal."
             ),
-            (Some(_), None) => format!(
-                "{again} Tell {who} what you needed. \
-                 Only {who} can run it, in their own terminal."
-            ),
-            (None, None) => format!("{again} Only {who} can run it, in their own terminal."),
+            (Some(_), None) => format!("{again} Tell {who} what you needed. {theirs}"),
+            (None, None) => format!("{again} {theirs}"),
         },
     });
+    if !is_trouble {
+        lines.push(format!("{COMMAND_NAME} why explains it."));
+    }
     lines.join("\n")
 }
 
@@ -138,9 +169,11 @@ fn deletes(stop: &Stop) -> bool {
     stop.rule.as_ref().is_some_and(|rule| rule.pack() == "places")
 }
 
-fn opening(stop: &Stop) -> Vec<String> {
-    let mut lines = vec![format!("✕ Stopped · {}", stop.reason)];
-    if !stop.excerpt.is_empty() {
+fn opening(stop: &Stop, most_names: usize) -> Vec<String> {
+    let mut lines = vec![format!("✕ rv stopped this · {}", stop.reason)];
+    if let Some(sets) = stop.sets(most_names) {
+        lines.push(format!("  {sets} rv doesn't show their values."));
+    } else if !stop.excerpt.is_empty() {
         lines.push(format!("  {}", stop.excerpt));
     }
     if !stop.yours_to_run && stop.rule.is_some() {

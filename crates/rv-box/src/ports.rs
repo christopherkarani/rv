@@ -754,6 +754,18 @@ mod tests {
         }
     }
 
+    /// On a Mac, a program that another test starts may hold a port for a
+    /// moment: it has all that this one has open, until it begins.
+    fn soon<T>(mut opens: impl FnMut() -> Option<T>) -> Option<T> {
+        let tries = if cfg!(target_os = "macos") { 100 } else { 1 };
+        (0..tries).find_map(|at| {
+            if at > 0 {
+                thread::sleep(Duration::from_millis(20));
+            }
+            opens()
+        })
+    }
+
     /// Both sides, over sockets in place of a box. What is port `.0` of the
     /// box is a server on another one here.
     struct World {
@@ -999,18 +1011,10 @@ mod tests {
         for address in ["0.0.0.0", "::1", "::"] {
             let port = free();
             let pipe = Pipe::new(io::sink());
-            let door = Door::open(port, For::Pages, &pipe, &Arc::default()).unwrap();
+            let door = soon(|| Door::open(port, For::Pages, &pipe, &Arc::default())).unwrap();
             assert!(!has_rival(port), "{address}");
-            // Linux lets nobody else have it, on most addresses. On a Mac, a
-            // program that another test starts may hold it for a moment.
-            let tries = if cfg!(target_os = "macos") { 100 } else { 1 };
-            let own = (0..tries).find_map(|_| {
-                let own = TcpListener::bind((address, port));
-                if own.is_err() {
-                    thread::sleep(Duration::from_millis(20));
-                }
-                own.ok()
-            });
+            // Linux lets nobody else have it, on most addresses.
+            let own = soon(|| TcpListener::bind((address, port)).ok());
             assert!(own.is_some() || cfg!(target_os = "linux"), "{address}");
             assert_eq!(has_rival(port), own.is_some(), "{address}");
             if own.is_some() {

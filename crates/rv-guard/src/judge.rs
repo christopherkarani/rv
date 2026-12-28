@@ -1,6 +1,6 @@
 //! The checks, in order.
 
-use rv_core::{COMMAND_BYTE_CAP, CallKind, Judgement, Stop, ToolCall, Verdict};
+use rv_core::{COMMAND_BYTE_CAP, CallKind, Deed, Judgement, Stop, ToolCall, Verdict};
 use rv_shell::{Limits, Reading, Unread};
 
 use crate::{Around, rules};
@@ -11,7 +11,7 @@ use crate::{Around, rules};
 /// finish reading. This function does not time itself; the hook calls
 /// [`crate::judge_in_time`].
 pub fn judge(call: &ToolCall, around: &Around) -> Judgement {
-    let stops = match &call.kind {
+    let mut stops = match &call.kind {
         CallKind::Shell(text) => return shell(text, call, around),
         CallKind::Read(path) => rules::on_read(path, call, around),
         CallKind::Write(paths) => {
@@ -31,6 +31,13 @@ pub fn judge(call: &ToolCall, around: &Around) -> Judgement {
         }
         CallKind::Other(_) => Vec::new(),
     };
+    let deed = match &call.kind {
+        CallKind::Read(_) => Deed::Open,
+        CallKind::Write(_) | CallKind::WriteText { .. } => Deed::Change,
+        // What settings hold are commands.
+        CallKind::Settings { .. } | CallKind::Shell(_) | CallKind::Other(_) => Deed::Run,
+    };
+    stops.iter_mut().for_each(|stop| stop.deed = deed);
     settle(stops, Vec::new())
 }
 
@@ -78,6 +85,8 @@ pub(crate) fn unfinished(reason: &str, instead: &str) -> Judgement {
         instead_note: None,
         yours_to_run: true,
         excerpt: String::new(),
+        deed: Deed::Run,
+        names: Vec::new(),
     };
     Judgement { verdict: Verdict::Stop(Box::new(stop)), rules: Vec::new(), unread: Vec::new() }
 }

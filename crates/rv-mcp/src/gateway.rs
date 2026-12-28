@@ -27,8 +27,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use crate::link::{Around, Link};
 use crate::relay::Relay;
 use crate::trouble::Trouble;
+use crate::vault::Since;
 use crate::view::{At, Boxed, FIND, Place, Served, Stamp, USE, View};
-use crate::{Servers, activity, offer};
+use crate::{Servers, activity, offer, open};
 
 /// How soon an app hears that a person turned a server on or off.
 const LOOK: Duration = Duration::from_secs(1);
@@ -80,6 +81,12 @@ pub(crate) async fn answer<T, E, A>(
     let served = async {
         // An app that closes before it said hello wanted nothing.
         let Ok(service) = gateway.clone().serve(over).await else { return };
+        let _open = open::begin(
+            gateway.0.servers.folder(),
+            app,
+            gateway.0.cwd.as_deref(),
+            gateway.0.project.is_some(),
+        );
         let watch = tokio::spawn(gateway.clone().watch(service.peer().clone(), hears));
         let _ = service.waiting().await;
         watch.abort();
@@ -105,7 +112,9 @@ fn stops() -> std::io::Result<UnboundedReceiver<()>> {
 
 /// One server's connection, or the place for it. Whoever comes while it is
 /// being made waits for it instead of making another.
-type Seat = Arc<Turn<Option<(Served, Arc<Link>)>>>;
+type Seat = Arc<Turn<Option<Sits>>>;
+/// A server as it was when it was connected to, with the keys it had then.
+type Sits = (Served, Since, Arc<Link>);
 
 #[derive(Clone)]
 struct Gateway(Arc<Inner>);
@@ -204,9 +213,8 @@ impl Gateway {
         for (name, seat) in seats {
             // One that is being made right now is looked at when it is asked.
             let Ok(mut seat) = seat.try_lock() else { continue };
-            let is_wanted = |(was, _): &(Served, Arc<Link>)| {
-                new.server(&name).is_some_and(|now| was.is_same(now))
-            };
+            let is_wanted =
+                |(was, ..): &Sits| new.server(&name).is_some_and(|now| was.is_same(now));
             if !seat.as_ref().is_some_and(is_wanted) {
                 end(seat.take());
             }
@@ -252,10 +260,9 @@ impl Gateway {
         let Some(seat) = seat else { return };
         // What one in a box offers says nothing about the one on this
         // computer.
-        let link =
-            seat.lock().await.as_ref().and_then(|(server, link)| {
-                matches!(server.at, At::Here(_)).then(|| Arc::clone(link))
-            });
+        let link = seat.lock().await.as_ref().and_then(|(server, _, link)| {
+            matches!(server.at, At::Here(_)).then(|| Arc::clone(link))
+        });
         if let Some(link) = link
             && let Ok(offer) = link.offer().await
         {
@@ -275,9 +282,14 @@ impl Gateway {
             Arc::clone(seats.entry(server.name.clone()).or_default())
         };
         let mut seat = seat.lock().await;
-        if let Some((was, link)) = &*seat
+        let since = match &server.at {
+            At::Here(server) => self.0.around.vault.since(server),
+            At::InBox(_) | At::Browser => Since::default(),
+        };
+        if let Some((was, then, link)) = &*seat
             && !link.is_closed()
             && was.is_same(server)
+            && *then == since
         {
             return Ok(Arc::clone(link));
         }
@@ -292,7 +304,7 @@ impl Gateway {
             At::Browser => Link::open_browser(self.0.app, around, relay).await?,
         };
         let link = Arc::new(link);
-        *seat = Some((server.clone(), Arc::clone(&link)));
+        *seat = Some((server.clone(), since, Arc::clone(&link)));
         // It may offer something else than last time.
         let _ = self.0.changed.send(server.name.clone());
         Ok(link)
@@ -405,6 +417,7 @@ impl Gateway {
             host: self.0.app.host(),
             session: None,
             cwd: self.0.cwd.clone(),
+            in_box: None,
             event,
         };
         let _ = self.0.log.add(&entry);
@@ -420,7 +433,7 @@ impl Gateway {
         for seat in seats {
             ends.spawn(async move {
                 let link = seat.lock().await.take();
-                if let Some((_, link)) = link {
+                if let Some((.., link)) = link {
                     link.stop().await;
                 }
             });
@@ -437,8 +450,8 @@ fn read(app: App, project: Option<&Path>, around: &Around, servers: &Servers) ->
 }
 
 /// Ends a connection without waiting for it.
-fn end(link: Option<(Served, Arc<Link>)>) {
-    if let Some((_, link)) = link {
+fn end(link: Option<Sits>) {
+    if let Some((.., link)) = link {
         tokio::spawn(async move { link.stop().await });
     }
 }

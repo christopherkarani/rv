@@ -75,7 +75,7 @@ PY
 mcp() {
   python3 -c '
 import json, os, subprocess, sys
-entry = json.load(open(os.path.expanduser("~/.claude.json")))["mcpServers"]["rv2"]
+entry = json.load(open(os.path.expanduser("~/.claude.json")))["mcpServers"]["rv"]
 rv = subprocess.Popen([entry["command"], *entry["args"]], text=True,
                       stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 def say(**words):

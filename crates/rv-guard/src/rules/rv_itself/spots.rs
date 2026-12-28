@@ -25,8 +25,8 @@ pub(crate) struct Name {
     places: Names,
     /// For each of those that is in the home folder, what comes after it.
     at_home: Vec<Vec<String>>,
-    /// The end of a name whose start rv does not know: `.rv2/config.json`
-    /// for `$X/.rv2/config.json`.
+    /// The end of a name whose start rv does not know: `.rv/config.json`
+    /// for `$X/.rv/config.json`.
     loose: Vec<String>,
     /// Which file that is, when it is there.
     id: Option<Id>,

@@ -10,7 +10,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[non_exhaustive]
 pub enum Error {
     /// Reading or writing a file failed.
-    #[error("{doing} {} failed: {source}", path.display())]
+    #[error("{doing} {} failed: {}", path.display(), said(source))]
     File {
         /// "Reading", "Writing", "Making", "Moving", …
         doing: &'static str,
@@ -64,6 +64,14 @@ pub enum Error {
     },
 }
 
+/// `Permission denied`, without the system's number for it.
+#[must_use]
+pub fn said(source: &std::io::Error) -> String {
+    let said = source.to_string();
+    let number = source.raw_os_error().map(|number| format!(" (os error {number})"));
+    number.and_then(|number| said.strip_suffix(&number).map(str::to_owned)).unwrap_or(said)
+}
+
 impl Error {
     /// Wraps an I/O error with what was being done to which file.
     pub fn file(doing: &'static str, path: &Path) -> impl FnOnce(std::io::Error) -> Self {
@@ -83,5 +91,21 @@ impl Error {
             | Self::NotHere(_)
             | Self::NeedsPerson { .. } => 1,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::*;
+
+    #[test]
+    fn a_person_reads_words_and_no_number() {
+        let fails = |source| Error::file("Reading", Path::new("/a/b"))(source).to_string();
+        // 13 is `EACCES`, on Linux and on a Mac.
+        let shut = io::Error::from_raw_os_error(13);
+        assert_eq!(fails(shut), "Reading /a/b failed: Permission denied");
+        assert_eq!(fails(io::Error::other("it broke")), "Reading /a/b failed: it broke");
     }
 }

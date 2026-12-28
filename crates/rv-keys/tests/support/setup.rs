@@ -45,7 +45,7 @@ pub fn lend(
     root: &CertificateDer<'static>,
     address: SocketAddr,
 ) -> Setup {
-    let key = Key { name: "EXAMPLE_KEY".into(), sites: vec![Site::new(host)], kind };
+    let key = Key { name: "EXAMPLE_KEY".into(), sites: vec![Site::new(host)], kind, which: None };
     let loan = Loan::new(key, Value::new(value.into())).unwrap();
     let uses = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&uses);

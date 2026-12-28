@@ -7,6 +7,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing))]
 
 pub mod card;
+pub mod heard;
 mod hosts;
 pub mod wiring;
 
@@ -55,6 +56,10 @@ pub trait Codec: Sync {
 
     /// The answer that lets a call run. For most agents, silence.
     fn run(&self) -> Reply;
+
+    /// The same, with one line for the person: `rv kept 12 files · rv undo`.
+    /// An agent without a place for that gets [`Codec::run`].
+    fn run_and_tell(&self, line: &str) -> Reply;
 
     /// The answer that stops a call. `person` is the first name on this
     /// computer's account, or `None`.

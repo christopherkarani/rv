@@ -53,9 +53,10 @@ impl History {
             return Ok(());
         }
         let copies = Copies { sides, clones: AtomicBool::new(true) };
-        if gone.iter().any(|name| name.starts_with(".git") && !name.starts_with(to)) {
-            copies.again(&self.common.join("packed-refs"), Path::new(".git/packed-refs"))?;
-        }
+        // Git writes them here before it deletes the files with the names. When it
+        // does that for the first time, this one may not have been there yet, and
+        // the files not any more.
+        copies.again(&self.common.join("packed-refs"), Path::new(".git/packed-refs"))?;
         for objects in &self.objects {
             let single = tree::read(objects, |path, _, _| {
                 if is_pack(path) || path == Path::new("info") { Take::Nothing } else { Take::All }
@@ -174,5 +175,46 @@ pub(super) fn remove(path: &Path) -> io::Result<()> {
     match std::fs::remove_file(path) {
         Err(why) if !tree::is_absent(&why) => Err(why),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use super::*;
+
+    fn git(folder: &Path, words: &[&str]) -> String {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(folder)
+            .args(["-c", "user.name=Sam", "-c", "user.email=sam@example.com"])
+            .args(words)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{words:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    #[test]
+    fn a_branch_that_git_packed_for_the_first_time_meanwhile_is_there() {
+        let folder = tempfile::tempdir().unwrap();
+        let [project, before, work] =
+            ["project", "before", "work"].map(|name| folder.path().join(name));
+        for place in [&project, &before, &work] {
+            std::fs::create_dir(place).unwrap();
+            git(place, &["init", "-q", "-b", "main"]);
+        }
+        git(&project, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        // rv read the project's names when the list was not there yet, and the
+        // folder of the branches when the branch was gone from it.
+        assert!(!project.join(".git/packed-refs").exists());
+        git(&project, &["pack-refs", "--all", "--prune"]);
+        assert!(!project.join(".git/refs/heads/main").exists());
+        History::of(project.join(".git")).complete(&[], [&before, &work]).unwrap();
+        for side in [&before, &work] {
+            assert_eq!(git(side, &["log", "--format=%s", "main"]), "one\n");
+            git(side, &["fsck", "--strict"]);
+        }
     }
 }

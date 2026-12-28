@@ -47,6 +47,59 @@ fn text_inside_text_is_read() {
     }
 }
 
+/// What a script, a group or a function finds on its input is what the
+/// command around it was given.
+#[test]
+fn input_reaches_the_shell_that_reads_it() {
+    for text in [
+        "ssh host bash <<EOF\nrm -rf ~\nEOF",
+        "ssh host 'cd x && sudo bash -s' <<EOF\nrm -rf ~\nEOF",
+        "echo 'rm -rf ~' | ssh host bash",
+        "echo 'rm -rf ~' | { bash; }",
+        "(sh) <<< 'rm -rf ~'",
+        "f() { sh; }; echo 'rm -rf ~' | f",
+        "echo 'rm -rf ~' | $SHELL",
+        "echo 'rm -rf ~' | sudo \"${SHELL}\"",
+    ] {
+        assert!(lines(text).contains(&"rm -rf ~".to_owned()), "{text}: {:?}", lines(text));
+    }
+    for text in [
+        "echo 'rm -rf ~' | ssh host cat",
+        "echo 'rm -rf ~' | ssh host 'bash < x'",
+        "echo 'rm -rf ~' | (echo; ls | sh)",
+        "echo 'rm -rf ~' | wc -l; sh",
+    ] {
+        assert!(!lines(text).contains(&"rm -rf ~".to_owned()), "{text}: {:?}", lines(text));
+    }
+}
+
+/// A file that the text writes is known by where it is, not by its name.
+#[test]
+fn a_file_that_was_just_written_is_read() {
+    for text in [
+        "echo 'rm -rf ~' > a; sh ./a",
+        "echo 'rm -rf ~' > ./x/../a; chmod +x a; ./a",
+        "echo 'rm -rf ~' > /tmp/a; cd /tmp; sh a",
+        "cd x && echo 'rm -rf ~' > a; cd ..; sh x/a",
+        "echo 'rm -rf ~' | tee a; sh a",
+        "echo 'rm -rf ~' > a; echo ls >> a; sh a",
+        "printf '#!/bin/sh\nrm -rf ~\n' > a; ./a",
+        "(echo 'rm -rf ~' > a); sh < a",
+        "echo 'rm -rf ~' > a; cat a | sh",
+        "echo 'rm -rf ~' > \"$X\"; sh \"$X\"",
+    ] {
+        assert!(lines(text).contains(&"rm -rf ~".to_owned()), "{text}: {:?}", lines(text));
+    }
+    for text in [
+        "echo 'rm -rf ~' > a; cat a",
+        "echo 'rm -rf ~' > a; cd x; sh a",
+        "echo 'rm -rf ~' > a; echo ls > a; sh a",
+        "printf '#!/usr/bin/env python3\nrm -rf ~\n' > a; ./a",
+    ] {
+        assert!(!lines(text).contains(&"rm -rf ~".to_owned()), "{text}: {:?}", lines(text));
+    }
+}
+
 #[test]
 fn quoted_text_stays_one_argument() {
     assert_eq!(lines("git commit -m 'rm -rf ~; done'"), ["git commit -m 'rm -rf ~; done'"]);

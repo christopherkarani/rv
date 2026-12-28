@@ -25,6 +25,7 @@ mod names;
 mod now;
 mod put;
 mod put_git;
+mod since;
 mod staged;
 #[cfg(test)]
 mod whole_tests;
@@ -41,8 +42,10 @@ use rv_core::Host;
 use serde::{Deserialize, Serialize};
 
 pub use files::copy_file;
+pub use find::is_made_again;
 pub use keeper::Keeper;
 pub use losses::{Doubt, Folders, Losses, losses, losses_in_scripts};
+pub use since::{Changed, Since};
 
 /// Something a command would take away.
 ///
@@ -218,6 +221,10 @@ pub struct Copy {
     /// What is not in the copy, in plain sentences.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<String>,
+    /// The same in a few words, without what tools make again. For the line
+    /// when the command runs; the record has the sentences.
+    #[serde(skip)]
+    pub lost: Option<String>,
     /// The size of the files in it.
     pub bytes: u64,
     /// The copy that `rv undo` was putting back when it made this one.
@@ -228,11 +235,46 @@ pub struct Copy {
     pub put_back: Option<Timestamp>,
 }
 
+impl Loss {
+    /// Whether files are gone afterwards, and not only changed or moved.
+    #[must_use]
+    pub const fn deletes(&self) -> bool {
+        match self {
+            Self::Paths(paths) | Self::Exactly(paths) => !paths.is_empty(),
+            Self::Unknown { .. } | Self::Worktree(_) => true,
+            _ => false,
+        }
+    }
+}
+
 impl Copy {
+    /// How many files, links included, it brings back that no tool makes
+    /// again. When there is one, all of them count, as everywhere else.
+    #[must_use]
+    pub fn worth_telling(&self) -> u64 {
+        let own = || self.files.iter().filter(|f| f.of_git.is_none() && f.kind != Kind::Nothing);
+        let project = self.project.as_deref();
+        let is_own_work = |file: &KeptFile| {
+            let inside = project.and_then(|project| file.was_at.strip_prefix(project).ok());
+            let mut above = inside.unwrap_or(&file.was_at).ancestors();
+            !above.any(|part| {
+                let whole = project.map_or_else(|| part.to_owned(), |project| project.join(part));
+                !part.as_os_str().is_empty() && is_made_again(&whole)
+            })
+        };
+        if !own().any(|file| file.in_it() > 0 && is_own_work(file)) {
+            return 0;
+        }
+        own().map(KeptFile::in_it).sum()
+    }
+
     /// How many files the command made. Putting the copy back removes them.
     #[must_use]
     pub fn new_files(&self) -> usize {
-        self.files.iter().filter(|file| file.kind == Kind::Nothing).count()
+        // A copy from before they were counted holds at least the one.
+        let least = |f: &KeptFile| u64::from(f.kind == Kind::Nothing && f.folders == 0);
+        let all: u64 = self.files.iter().map(|file| file.new.max(least(file))).sum();
+        usize::try_from(all).unwrap_or(usize::MAX)
     }
 
     /// Whether putting it back is worth offering. A copy that `rv undo` made
@@ -253,6 +295,11 @@ impl Copy {
     }
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde asks with a reference")]
+const fn is_zero(number: &u64) -> bool {
+    *number == 0
+}
+
 /// One file or folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeptFile {
@@ -267,6 +314,9 @@ pub struct KeptFile {
     /// How many of them are folders.
     #[serde(default)]
     pub folders: u64,
+    /// How many files were not there. Undo removes them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub new: u64,
     /// Set for Git's own notes about a merge or rebase in progress: the
     /// place in [`Copy::git`] they belong to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -275,6 +325,14 @@ pub struct KeptFile {
     /// command deletes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<Only>,
+}
+
+impl KeptFile {
+    /// How many files and links that is.
+    #[must_use]
+    pub const fn in_it(&self) -> u64 {
+        self.entries.saturating_sub(self.folders + self.new)
+    }
 }
 
 /// What undo brings back of something that was kept in case. It never changes

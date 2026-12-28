@@ -1,7 +1,7 @@
 //! Which `rv` commands make rv weaker.
 //!
-//! The table holds this rv's commands and the Swift rv's, because both are on
-//! the computer until the switch. A command that is not here runs: `rv log`,
+//! The table also holds the commands that rv had as a Swift program: agents
+//! learned them, and one may come back. A command that is not here runs: `rv log`,
 //! `rv why`, `rv status`, `rv --version`.
 
 use rv_shell::Run;
@@ -34,10 +34,16 @@ const ALWAYS: &[&[&str]] = &[
     &["connect", "link"],
     &["egress", "approve"],
     &["keys", "add"],
+    &["keys", "copy"],
     &["keys", "delete"],
     &["keys", "forget"],
     &["keys", "remove"],
+    &["keys", "replace"],
     &["keys", "rm"],
+    &["keys", "rotate"],
+    &["keys", "set"],
+    &["keys", "swap"],
+    &["keys", "update"],
     &["managed", "sign"],
     &["mcp", "add"],
     &["mcp", "approve"],
@@ -71,6 +77,9 @@ const ALWAYS: &[&[&str]] = &[
     &["service", "stop"],
     &["service", "uninstall"],
     &["setup", "keys"],
+    // Which version guards is for a person to say, and one can go back.
+    &["update"],
+    &["upgrade"],
     &["workspace", "close"],
     &["workspace", "download"],
     &["workspace", "upload"],
@@ -143,6 +152,10 @@ fn command(args: &[&str]) -> Option<String> {
         return None;
     }
     let said: Vec<&str> = args.iter().copied().filter(|word| *word != "--").collect();
+    // Only shows which versions are there.
+    if ["upgrade", "update"].iter().any(|verb| after(&said, &[verb]) == Some(vec!["--list"])) {
+        return None;
+    }
     if GROUPS.iter().any(|group| has_blank_verb(&said, group)) {
         // `rv secrets $X KEY`: nobody but someone hiding the word writes it
         // like this. `rv $X` alone is what a test script looks like; it runs

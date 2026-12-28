@@ -136,7 +136,6 @@ const WRAPPERS: &[Wrapper] = &[
     wrapper("kubectl exec", "nc", &["--namespace", "--container"], 1),
     // Programs that set something up first: keys, a tool version, a venv.
     wrapper("rv run", "", &["--key", "--env"], 0),
-    wrapper("rv2 run", "", &["--key", "--env"], 0),
     wrapper("op run", "", &["--env-file", "--account"], 0),
     wrapper("varlock run", "", &[], 0),
     wrapper("doppler run", "pc", &["--project", "--config"], 0),
@@ -186,6 +185,12 @@ pub(crate) fn peel(words: Vec<Word>, sets: &[(String, Word)], fed: &Fed<'_>) -> 
 }
 
 fn step(peeled: &mut Peeled, sets: &[(String, Word)], fed: &Fed<'_>) -> bool {
+    if let Some(name) = peeled.words.first_mut()
+        && matches!(&*name.text, "$SHELL" | "${SHELL}" | "$BASH" | "${BASH}")
+    {
+        // Which shell it is makes no difference here.
+        *name = Word { source: std::mem::take(&mut name.source), ..Word::plain("sh") };
+    }
     let Some(program) = peeled.words.first().map(|w| w.text.clone()) else { return false };
     let args = peeled.words.get(1..).unwrap_or(&[]);
     let first = args.first().map_or("", |w| w.text.as_str());

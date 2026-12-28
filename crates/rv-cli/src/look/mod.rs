@@ -6,7 +6,7 @@
 //!
 //! 1. The first line says where you are: `◆ rv why`, in the state's colour.
 //! 2. The answer comes before the details.
-//! 3. One next step, last, ready to copy: `> See why: rv2 why`.
+//! 3. One next step, last, ready to copy: `> See why: rv why`.
 //! 4. Each colour has one meaning, and a mark or a word beside it.
 //! 5. A bar marks the one thing that matters.
 //! 6. Work shows itself, then folds into one line.
@@ -18,9 +18,11 @@
 
 mod ask;
 mod error;
+mod full;
 mod list;
 mod paint;
 mod stage;
+mod tick;
 mod tty;
 
 use std::io::{IsTerminal as _, Write as _};
@@ -32,14 +34,18 @@ use jiff::tz::TimeZone;
 use rv_core::Host;
 use rv_core::paths::COMMAND_NAME;
 
-pub(crate) use ask::{Question, asking, instead, words};
-pub(crate) use error::{error, is_for_a_person, unknown, wrong};
-pub(crate) use list::{List, Row, success};
+pub(crate) use ask::{Question, asking, count_down, instead, meanwhile, paste, text, whether};
+pub(crate) use error::{error, is_for_a_person, unknown, wrong, wrong_but};
+#[cfg(test)]
+pub(crate) use full::still;
+pub(crate) use full::{Line, Window, copy};
+pub(crate) use list::{List, Row, apart, success, view};
 pub(crate) use paint::{SPINNER, Tone, beside, blue, bold, green, grey, paint, red};
 pub(crate) use stage::{Arrived, Stage, Step, line, lines, long, megabytes, short};
+pub(crate) use tick::{Answer, Tick, print_ticks, ticks, yes_or_no};
 pub(crate) use tty::Key;
 
-use paint::{Surface, columns, finish, pill, surface};
+use paint::{Surface, TEXT, columns, finish_all, pill, surface};
 
 /// Where the text starts behind a label.
 const LABEL: usize = 10;
@@ -63,33 +69,53 @@ pub(crate) enum Mark {
     Nothing,
 }
 
-impl std::fmt::Display for Mark {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (tone, mark) = match self {
+impl Mark {
+    const fn parts(self) -> Option<(Tone, &'static str)> {
+        Some(match self {
             Self::Done => (Tone::Green, "✓"),
             Self::Stopped => (Tone::Red, "✕"),
             Self::Kept => (Tone::Blue, "↶"),
             Self::Partly => (Tone::Amber, "◐"),
             Self::On => (Tone::Green, "●"),
             Self::Off => (Tone::Grey, "○"),
-            Self::Nothing => return f.write_str(" "),
-        };
-        f.write_str(&paint(tone, mark))
+            Self::Nothing => return None,
+        })
+    }
+
+    /// The sign alone, for a word that has its own colour.
+    pub(crate) fn sign(self) -> &'static str {
+        self.parts().map_or(" ", |(_, sign)| sign)
+    }
+}
+
+impl std::fmt::Display for Mark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.parts() {
+            Some((tone, mark)) => f.write_str(&paint(tone, mark)),
+            None => f.write_str(" "),
+        }
     }
 }
 
 /// Prints a line of a screen.
 pub(crate) fn say(line: &str) {
     let out = std::io::stdout();
-    let line = finish(line, surface(&out), columns(&Term::stdout()));
-    let _ = writeln!(out.lock(), "{line}");
+    for line in finish_all(line, surface(&out), &Term::stdout()) {
+        let _ = writeln!(out.lock(), "{line}");
+    }
 }
 
 /// The same on standard error, beside a program that has the output.
 pub(crate) fn note(line: &str) {
     let out = std::io::stderr();
-    let line = finish(line, surface(&out), columns(&Term::stderr()));
-    let _ = writeln!(out.lock(), "{line}");
+    for line in finish_all(line, surface(&out), &Term::stderr()) {
+        let _ = writeln!(out.lock(), "{line}");
+    }
+}
+
+/// Data for a program on standard error.
+fn note_data(text: &str) {
+    let _ = writeln!(std::io::stderr().lock(), "{text}");
 }
 
 /// Prints data for a program: no colour, no width.
@@ -99,6 +125,11 @@ pub(crate) fn data(line: &str) {
 
 pub(crate) fn blank() {
     say("");
+}
+
+/// Whether keys can be read from the terminal, whatever standard input is.
+pub(crate) fn has_keyboard() -> bool {
+    tty::Keys::open().is_some()
 }
 
 /// Whether rows can move: a terminal that is not a very simple one.
@@ -159,6 +190,30 @@ pub(crate) fn result(mark: Mark, text: &str, note: &str) {
     say(&format!("{mark} {}{note}", bold(text)));
 }
 
+/// The heading of a section of setup, after an empty line.
+pub(crate) fn section(title: &str) {
+    say(&format!("  {}", bold(title)));
+}
+
+/// `> Downloading in the background.`: what goes on, or what to know.
+pub(crate) fn info(text: &str) {
+    say(&info_line(text));
+}
+
+/// The line that [`info`] prints.
+pub(crate) fn info_line(text: &str) -> String {
+    format!("{} {text}", grey(">"))
+}
+
+/// `! Notion is not signed in.` and below it what to type, for what is left
+/// to the person.
+pub(crate) fn left(text: &str, below: &[String]) {
+    say(&format!("{} {text}", paint(Tone::Amber, "!")));
+    for line in below {
+        say(&format!("  {line}"));
+    }
+}
+
 /// A grey line under a result.
 pub(crate) fn detail(text: &str) {
     for line in wrapped(text, 2) {
@@ -179,13 +234,24 @@ pub(crate) fn fact(label: &str, text: &str) {
 
 /// The line that [`fact`] prints.
 pub(crate) fn fact_line(label: &str, text: &str) -> String {
-    format!("  {}{text}", grey(&format!("{label:<LABEL$}")))
+    two_columns(&grey(&format!("{label:<LABEL$}")), text)
+}
+
+/// Two columns: a label or what can be typed, and what it is. In a narrow
+/// window the right one goes on below itself.
+pub(crate) fn two_columns(left: &str, right: &str) -> String {
+    format!("  {left}{TEXT}{right}")
 }
 
 /// `◆ rv  npm test gets a stand-in for STRIPE_SECRET_KEY`: what rv says
 /// beside a program that has the screen.
 pub(crate) fn aside(tone: Tone, text: &str) {
     note(&format!("{} {}  {}", paint(tone, "◆"), bold("rv"), grey(text)));
+}
+
+/// The same for what a person must not miss.
+pub(crate) fn aside_plain(tone: Tone, text: &str) {
+    note(&format!("{} {}  {text}", paint(tone, "◆"), bold("rv")));
 }
 
 /// The same for a sentence, which goes on below itself when it is long.
@@ -236,13 +302,55 @@ pub(crate) fn wrapped(text: &str, before: usize) -> Vec<String> {
     fold(text, room)
 }
 
-/// The same for standard error.
+/// The text in pieces that fit when `before` columns come first. Unlike
+/// [`wrapped`] it keeps every space: for what must be read to the letter.
+pub(crate) fn pieces(text: &str, before: usize) -> Vec<String> {
+    let room = columns(&Term::stdout()).saturating_sub(before).max(16);
+    let mut lines = vec![String::new()];
+    let mut taken = 0;
+    for letter in text.chars() {
+        let wide = measure_text_width(letter.encode_utf8(&mut [0; 4]));
+        if taken + wide > room {
+            lines.push(String::new());
+            taken = 0;
+        }
+        taken += wide;
+        if let Some(line) = lines.last_mut() {
+            line.push(letter);
+        }
+    }
+    lines
+}
+
+/// The same as [`wrapped`] for standard error.
 fn wrapped_beside(text: &str, before: usize) -> Vec<String> {
-    let room = match surface(&std::io::stderr()) {
+    fold(text, room_beside(before))
+}
+
+/// How many columns are left behind so many.
+pub(crate) fn room_beside(before: usize) -> usize {
+    match surface(&std::io::stderr()) {
         Surface::Pipe => usize::MAX,
         _ => columns(&Term::stderr()).saturating_sub(before).max(16),
-    };
-    fold(text, room)
+    }
+}
+
+/// A path that is wider than the room, folder below folder.
+fn at_folders(word: &str, room: usize) -> Vec<String> {
+    if measure_text_width(word) <= room {
+        return vec![word.to_owned()];
+    }
+    let mut lines = vec![String::new()];
+    for part in word.split_inclusive('/') {
+        let line = lines.last().map_or("", String::as_str);
+        if !line.is_empty() && measure_text_width(line) + measure_text_width(part) > room {
+            lines.push(String::new());
+        }
+        if let Some(line) = lines.last_mut() {
+            line.push_str(part);
+        }
+    }
+    lines
 }
 
 /// A word as a shell needs it.
@@ -274,8 +382,8 @@ fn fold(text: &str, room: usize) -> Vec<String> {
     lines
 }
 
-/// A command as it can be typed. The screens say `rv undo`; until the switch
-/// that is another program, and this one's name is [`COMMAND_NAME`].
+/// A command as it can be typed. The screens say `rv undo`, and a build under
+/// another name says that one: [`COMMAND_NAME`].
 pub(crate) fn typed(command: &str) -> String {
     match command.strip_prefix("rv") {
         Some(rest) if rest.is_empty() || rest.starts_with(' ') => format!("{COMMAND_NAME}{rest}"),
@@ -283,7 +391,7 @@ pub(crate) fn typed(command: &str) -> String {
     }
 }
 
-/// `> See why: rv2 why`, the last line of a screen.
+/// `> See why: rv why`, the last line of a screen.
 pub(crate) fn next(say: &str, command: &str) {
     blank();
     self::say(&way(say, command));
@@ -291,12 +399,19 @@ pub(crate) fn next(say: &str, command: &str) {
 
 /// The line that [`next`] prints.
 pub(crate) fn way(say: &str, command: &str) -> String {
-    format!("{} {say}: {}", grey(">"), blue(&typed(command)))
+    // `Did you mean log?` ends by itself.
+    let colon = if say.ends_with('?') { "" } else { ":" };
+    format!("{} {say}{colon} {}", grey(">"), blue(&typed(command)))
 }
 
 /// The text, cut to so many columns.
 pub(crate) fn cut(text: &str, columns: usize) -> String {
     console::truncate_str(text, columns, "…").into_owned()
+}
+
+/// How many columns a text takes.
+pub(crate) fn width(text: &str) -> usize {
+    measure_text_width(text)
 }
 
 /// The text, with spaces up to so many columns.
@@ -345,6 +460,11 @@ pub(crate) fn plainly(error: &rv_core::Error, home: &Path) -> String {
 /// `24 December`
 pub(crate) fn date(at: Timestamp) -> String {
     at.to_zoned_datetime(TimeZone::system()).strftime("%-d %B").to_string()
+}
+
+/// `24 Dec`
+pub(crate) fn short_date(at: Timestamp) -> String {
+    at.to_zoned_datetime(TimeZone::system()).strftime("%-d %b").to_string()
 }
 
 /// `4m ago`. After a month, the date.
@@ -469,6 +589,17 @@ mod tests {
     fn a_sentence_leaves_the_name_of_rv_alone() {
         assert_eq!(sentence("rv's own file is missing"), "rv's own file is missing");
         assert_eq!(sentence("open Codex"), "Open Codex");
+    }
+
+    #[test]
+    fn a_long_path_goes_on_below_a_folder() {
+        assert_eq!(at_folders("~/shop/data", 16), ["~/shop/data"]);
+        assert_eq!(at_folders("~/shop/data/of/the/box", 16), ["~/shop/data/of/", "the/box"]);
+        assert_eq!(
+            at_folders("/a-name-of-more-than-16/x", 16),
+            ["/", "a-name-of-more-than-16/", "x"]
+        );
+        assert_eq!(at_folders("~/shop/data/of/the/box", usize::MAX).len(), 1);
     }
 
     #[test]

@@ -1,8 +1,13 @@
 //! `rv setup` and `rv uninstall`.
 
+mod boxes;
+mod found;
+mod more;
+mod seen;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use rv_box::Readiness;
@@ -13,54 +18,82 @@ use rv_hooks::wiring::{self, Wired};
 use rv_log::Log;
 use rv_undo::Keeper;
 
-use super::{doctor, log};
+use found::Found;
+
+use super::{doctor, log, test};
 use crate::analytics;
-use crate::look::{self, Mark, Question, Stage, agent, line};
+use crate::look::{self, Answer, Mark, Question, Stage, Tone, agent, line};
 use crate::person;
 
-/// Finds the agents on this computer and puts rv's hook into each. It ends on
-/// proof: every hook is asked about a harmful command.
-pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
-    look::header("setup", "");
+/// Finds the agents on this computer and puts rv's hook into each, and
+/// proves it: every hook is asked about a harmful command. Then the servers
+/// of the apps, the keys that agents can read, and the box, each in a
+/// section of its own. A second setup asks only about what is new.
+///
+/// After install.sh it goes on below what that printed, makes the shell find
+/// rv, and shows once what a stop looks like.
+pub(super) fn show(installed: bool, yes: bool, paths: &Paths) -> Result<ExitCode> {
+    let began = Instant::now();
+    if !installed {
+        look::header("setup", "");
+    }
+    look::section("Agents");
     let stage = Stage::new();
+    stage.in_sections();
     let step = stage.step("Found", "Looking for agents");
     let is_here = |host: &Host| !matches!(wiring::check(*host, paths), Ok(Wired::NoAgent));
     let hosts: Vec<Host> = Host::ALL.into_iter().filter(is_here).collect();
     if hosts.is_empty() {
         drop(step);
+        if installed {
+            command_row(&stage, paths);
+        }
+        drop(stage);
         look::result(Mark::Off, "There is no agent on this computer", "");
         look::detail("Install one, such as Claude Code.");
         look::next("Then", "rv setup");
         return Ok(ExitCode::SUCCESS);
     }
     let names: Vec<String> = hosts.iter().map(|host| agent(*host).to_owned()).collect();
-    stage.room_for(hosts.iter().map(|host| agent(*host)));
-    step.done(&look::agents(&names, 12));
+    step.done(&look::agents(&names, 18));
 
+    let step = stage.step("Guarded", "Adding rv to each one");
     let mut guarded = Vec::new();
     let mut waiting = Vec::new();
+    let mut said = Vec::new();
     let mut failed = false;
-    for host in hosts {
-        let name = agent(host);
-        let step = stage.step(name, &format!("Adding rv to {name}"));
-        match set_up(host, paths) {
-            Ok(None) => {
-                step.done("asks rv first");
-                guarded.push((host, name.to_owned()));
-            }
+    for host in &hosts {
+        let name = agent(*host);
+        match set_up(*host, paths) {
+            Ok(None) => guarded.push((*host, name.to_owned())),
             Ok(Some(what)) => {
-                step.became(Mark::Partly, &look::lower(&what));
-                waiting.push(host);
+                said.push((Mark::Partly, name, look::lower(&what)));
+                waiting.push(*host);
             }
             Err(why) => {
-                step.became(Mark::Stopped, &look::plain(&why));
+                said.push((Mark::Stopped, name, look::plain(&why)));
                 failed = true;
             }
         }
     }
+    let asks: Vec<String> = guarded.iter().map(|(_, name)| name.clone()).collect();
+    match asks.len() {
+        0 => drop(step),
+        many if many > 1 && many == hosts.len() => {
+            step.done(&format!("{} ask rv first", all(many)));
+        }
+        _ => step.done(&format!(
+            "{} {}",
+            look::and(&asks),
+            if asks.len() == 1 { "asks rv first" } else { "ask rv first" }
+        )),
+    }
+    for (mark, name, what) in said {
+        stage.tell(mark, name, &what, None);
+    }
     for host in waiting {
         if let Err(why) = wiring::prove(host, paths) {
-            stage.print(&[line(Mark::Stopped, agent(host), &look::plain(&why), "")]);
+            stage.tell(Mark::Stopped, agent(host), &look::plain(&why), None);
             failed = true;
         }
     }
@@ -80,7 +113,8 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
         }
         match broken {
             None => {
-                step.done(&format!("a pretend harmful command was stopped in {slowest:.0?}"));
+                step.shown();
+                stage.tell(Mark::Done, "Test stop", "stopped before it ran", Some(slowest));
             }
             Some(why) => {
                 step.became(Mark::Stopped, &look::plain(&why));
@@ -91,34 +125,138 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     let step = stage.step("Servers", "Giving every agent your servers");
     match super::mcp::put_back(paths) {
         None => drop(step),
-        Some((true, text)) => step.done(&text),
+        // The servers' section says how many every agent has.
+        Some((true, _)) => step.shown(),
         Some((false, why)) => {
             step.became(Mark::Stopped, &look::plain(&why));
             failed = true;
         }
     }
+    let is_later = installed && command_row(&stage, paths);
     drop(stage);
-    look::blank();
-    if !proved.is_empty() {
-        look::success(&format!("rv is guarding {}", look::agents(&proved, 17)), "");
-        look::detail("Restart the agents that are open now.");
-        if let Some((what, then)) = doctor::too_old(Host::Claude, paths) {
-            look::detail(&format!("{what}. {then}."));
-        }
+    if installed && !proved.is_empty() && !failed {
+        look::blank();
+        what_a_stop_is(paths);
     }
     if failed {
         look::next("See what is wrong", "rv doctor");
         return Ok(ExitCode::FAILURE);
     }
+    let asked = if yes { Answer::Suggested } else { Answer::Asked };
+    let brought = if person::can_ask() || (yes && person::is_alone()) {
+        more::bring(paths, asked)?
+    } else {
+        Some(more::only_show(paths))
+    };
+    let Some(brought) = brought else {
+        look::blank();
+        look::detail("Stopped there. What is above is done.");
+        return Ok(ExitCode::SUCCESS);
+    };
+    the_end(paths, &proved, &brought, is_later, began.elapsed());
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `all four`
+fn all(many: usize) -> String {
+    const WORDS: [&str; 9] =
+        ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    match many {
+        2 => "both".to_owned(),
+        _ => format!(
+            "all {}",
+            many.checked_sub(2)
+                .and_then(|at| WORDS.get(at))
+                .map_or_else(|| many.to_string(), |word| (*word).to_owned())
+        ),
+    }
+}
+
+/// `✓ Ready  rv guards 4 agents · 5 servers · 3 keys  [41s]`, what is left
+/// to the person, and the next step.
+fn the_end(
+    paths: &Paths,
+    proved: &[String],
+    brought: &more::Brought,
+    is_later: bool,
+    took: Duration,
+) {
+    let mut parts = vec![look::count(proved.len(), "agent", "agents")];
+    if brought.servers > 0 {
+        parts.push(look::count(brought.servers, "server", "servers"));
+    }
+    if brought.keys > 0 {
+        parts.push(look::count(brought.keys, "key", "keys"));
+    }
+    look::blank();
+    let stage = Stage::new();
+    stage.in_sections();
+    stage.tell(Mark::Done, "Ready", &format!("rv guards {}", parts.join(" · ")), Some(took));
+    drop(stage);
+    for (text, below) in &brought.left {
+        look::blank();
+        look::left(text, below);
+    }
+    look::blank();
+    look::info("Restart the agents that are open now.");
+    if let Some((what, then)) = doctor::too_old(Host::Claude, paths) {
+        look::info(&format!("{what}. {then}."));
+    }
+    // rv's new hooks for the log. The guard has its yes already.
+    let is_guarded = matches!(wiring::check(Host::Codex, paths), Ok(Wired::Yes));
+    if is_guarded && matches!(wiring::hears(Host::Codex, paths), Ok(Wired::Waiting(_))) {
+        look::info("Codex has new hooks of rv. Open it, type /hooks and say yes to them.");
+    }
     if analytics::is_news(paths) && analytics::begin(true, paths).is_ok() {
         let out = look::typed("rv analytics off");
         look::detail(&format!("Anonymized analytics on · opt out: {out}"));
     }
-    match rv_box::readiness(paths) {
-        Readiness::Ready { .. } => look::next("Start Claude in a box", "rv claude"),
-        Readiness::No(_) => look::next("See what agents do", "rv log"),
-    }
+    let (say, command) = match rv_box::readiness(paths) {
+        Readiness::Ready { .. } => ("Start Claude in a box", "rv claude"),
+        Readiness::No(_) => ("See what agents do", "rv log"),
+    };
+    look::next(if is_later { "Open a new terminal, and then" } else { say }, command);
+}
+
+/// `rv setup --get-box`: the box's download, which setup leaves running.
+pub(super) fn get_box(paths: &Paths) -> Result<ExitCode> {
+    boxes::get(paths);
     Ok(ExitCode::SUCCESS)
+}
+
+/// Whether the command `rv` is there only from the next terminal on.
+fn command_row(stage: &Stage, paths: &Paths) -> bool {
+    let step = stage.step("Command", "Making your shell find rv");
+    match found::make_found(paths) {
+        Ok(Found::Already) => {
+            drop(step);
+            false
+        }
+        Ok(Found::Next(file)) => {
+            let file = look::place(&file, paths.home());
+            step.done(&format!("{COMMAND_NAME} works in every new terminal · a line in {file}"));
+            true
+        }
+        Ok(Found::Unknown) => {
+            step.became(Mark::Partly, "add ~/.local/bin to your PATH, so that your shell finds rv");
+            false
+        }
+        Err(why) => {
+            step.became(Mark::Partly, &look::plainly(&why, paths.home()));
+            false
+        }
+    }
+}
+
+/// A stop as an agent would get it, so that the first one is no surprise.
+fn what_a_stop_is(paths: &Paths) {
+    const COMMAND: &str = "rm -rf ~";
+    if let Some(why) = test::why_stopped(COMMAND, paths) {
+        look::point("This is how it looks when an agent tries:");
+        look::blank();
+        look::bar(Tone::Red, COMMAND, "only asked, not run", &why);
+        look::blank();
+    }
 }
 
 /// Wires one agent. What is left for the person to do, if anything.
@@ -297,7 +435,9 @@ fn take_off(paths: &Paths, vault: &rv_mcp::Vault) -> Result<ExitCode> {
     look::blank();
     let this = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
     look::result(Mark::Done, &format!("rv is off {this}"), "");
-    look::detail("Restart the agents that are open now, or they will miss rv.");
+    look::detail(
+        "Restart the agents that are open now. Until then rv's old hook can stop all their commands.",
+    );
     Ok(ExitCode::SUCCESS)
 }
 
@@ -308,6 +448,7 @@ fn take_away(paths: &Paths, kept: &[PathBuf]) -> Result<()> {
     if std::fs::read_link(&link).is_ok_and(|to| to.starts_with(paths.root())) {
         std::fs::remove_file(&link).map_err(Error::file("Deleting", &link))?;
     }
+    found::forget(paths.home())?;
     let root = paths.root();
     let entries = std::fs::read_dir(root).map_err(Error::file("Reading", root))?;
     for entry in entries {
@@ -337,15 +478,15 @@ mod tests {
     fn wired() -> (tempfile::TempDir, Paths) {
         let home = tempfile::tempdir().unwrap();
         let at = |file: &str| home.path().join(file);
-        fs::create_dir_all(at(".rv2/bin")).unwrap();
-        fs::write(at(".rv2/bin/rv"), "").unwrap();
+        fs::create_dir_all(at(".rv/bin")).unwrap();
+        fs::write(at(".rv/bin/rv"), "").unwrap();
         fs::create_dir_all(at(".local/bin")).unwrap();
-        std::os::unix::fs::symlink(at(".rv2/bin/rv"), at(".local/bin/rv2")).unwrap();
+        std::os::unix::fs::symlink(at(".rv/bin/rv"), at(".local/bin/rv")).unwrap();
         fs::create_dir_all(at(".claude")).unwrap();
         fs::write(at(".claude/settings.json"), "{\"model\": \"x\"}").unwrap();
         fs::create_dir_all(at(".pi")).unwrap();
-        fs::create_dir_all(at(".rv2/undo/one")).unwrap();
-        let paths = Paths::at(at(".rv2"), home.path());
+        fs::create_dir_all(at(".rv/undo/one")).unwrap();
+        let paths = Paths::at(at(".rv"), home.path());
         wiring::install(Host::Claude, &paths).unwrap();
         wiring::install(Host::Pi, &paths).unwrap();
         (home, paths)
@@ -356,7 +497,7 @@ mod tests {
         let (home, paths) = wired();
         take_off(&paths, &rv_mcp::Vault::quiet(&paths)).unwrap();
         assert!(!paths.root().exists());
-        assert!(!home.path().join(".local/bin/rv2").is_symlink());
+        assert!(!home.path().join(".local/bin/rv").is_symlink());
         assert!(!home.path().join(".pi/agent").exists());
         let settings = fs::read_to_string(home.path().join(".claude/settings.json")).unwrap();
         assert_eq!(settings, "{\"model\": \"x\"}");

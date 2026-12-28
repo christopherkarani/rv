@@ -58,7 +58,7 @@ impl World {
     }
 
     pub fn paths(&self) -> Paths {
-        Paths::at(self.home.path().join(".rv2"), self.home.path())
+        Paths::at(self.home.path().join(".rv"), self.home.path())
     }
 
     pub fn folder(&self) -> PathBuf {
@@ -78,7 +78,12 @@ impl World {
     }
 
     pub fn key(&self, name: &str, host: &str, value: &str) {
-        let key = Key { name: name.into(), sites: vec![Site::new(host)], kind: KeyKind::Sent };
+        let key = Key {
+            name: name.into(),
+            sites: vec![Site::new(host)],
+            kind: KeyKind::Sent,
+            which: None,
+        };
         store::add(&self.paths().keys(), &*self.store, &key, &Value::new(value.into())).unwrap();
     }
 

@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use rv_box::run::{AtWork, Run};
-use rv_box::terminal::{Interrupt, Terminal};
+use rv_box::terminal::Interrupt;
 use rv_browser::{Event, Logins, SOCKET, Said, Site, Watcher, Window};
 use rv_core::{Error, Paths, Result};
 
@@ -116,19 +116,12 @@ fn watch(site: Option<&Site>, project: &Path, paths: &Paths, opens: Opens<'_>) -
     let command = format!("rv {}", super::boxed::host_command(one.record.host));
 
     let interrupt = Interrupt::listen();
-    let terminal = Terminal::now();
-    if let Some(terminal) = &terminal {
-        terminal.hide_typing();
-    }
     let got = get_for_a_person(paths, &Stage::new(), &|| !interrupt.is_typed());
     let end = match got {
         None => Ok(End::Closed { is_typed: true }),
         Some(Err(why)) => Ok(End::NotHere(why)),
         Some(Ok(())) => session(&one.folder, site, agent, &interrupt, opens),
     };
-    if let Some(terminal) = &terminal {
-        terminal.show_typing();
-    }
     let code = match (end?, site) {
         (End::Closed { .. }, None) => {
             look::result(Mark::Done, "Closed", &format!("{agent} keeps the browser"));
@@ -201,6 +194,40 @@ fn session(
 ) -> Result<End> {
     let stage = Stage::new();
     let step = stage.act("Browser", "Finding the box's browser");
+    shown(folder, site, interrupt, &mut |window| {
+        let has_opened = opens(&window.address());
+        invite(window, has_opened, &stage, &step, site, agent);
+    })
+}
+
+/// The browser of a box in a window, for a screen that has no line for it.
+/// `opened` gets the address when no window could be opened for it. It ends
+/// with the window, with the box or with this process.
+pub(super) fn beside(
+    folder: &Path,
+    paths: &Paths,
+    opened: &dyn Fn(Option<String>),
+) -> std::result::Result<(), String> {
+    get_for_a_person(paths, &Stage::silent(), &|| true).unwrap_or(Ok(()))?;
+    let end = shown(folder, None, &Interrupt::default(), &mut |window| {
+        let address = window.address();
+        opened(if open_page(&address) { None } else { Some(address) });
+    });
+    match end {
+        Ok(End::Gone) => Err("The box stopped, and its browser with it".to_owned()),
+        Ok(End::Silent) => Err("The box's browser didn't answer".to_owned()),
+        Ok(_) => Ok(()),
+        Err(why) => Err(why.to_string()),
+    }
+}
+
+/// `opens` is called once, when there is something to see.
+fn shown(
+    folder: &Path,
+    site: Option<&Site>,
+    interrupt: &Interrupt,
+    opens: &mut dyn FnMut(&Window),
+) -> Result<End> {
     let (happens, happened) = channel();
     let begin = Instant::now();
     let hears = happens.clone();
@@ -249,8 +276,7 @@ fn session(
                 is_signing = signs;
                 if !is_open {
                     is_open = true;
-                    let has_opened = opens(&window.address());
-                    invite(&window, has_opened, &stage, &step, site, agent);
+                    opens(&window);
                 }
             }
             Said::Shared { lost } if site.is_some() => {

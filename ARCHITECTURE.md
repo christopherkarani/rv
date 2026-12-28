@@ -23,10 +23,11 @@ Everything else follows from this list.
 5. **Log.** Every decision is written down on this computer. `rv log`,
    `rv why` and `rv test` read it and explain it.
 
-Not in the core: rv term, the menu bar, the AI judges, the
+Not in the core: the menu bar, the AI judges, the
 enterprise console, Touch ID, policy documents and approvals. Section 11 says
 what that loses. MCP servers behind rv came later, and are in
-[section 18](#18-one-set-of-mcp-servers).
+[section 18](#18-one-set-of-mcp-servers), and `rv term`, which only shows what
+the other parts write down, is in [section 9](#9-files-on-disk).
 
 ## 2. The shape
 
@@ -40,7 +41,7 @@ There is one program, `rv`. It has no daemon.
  │        │ ◀──────────│  the rule packs are inside the program    │
  └────────┘ run / stop └───────┬──────────────┬───────────────────┘
                                ▼              ▼
-                          ~/.rv2/undo    ~/.rv2/log
+                          ~/.rv/undo    ~/.rv/log
 
 
  rv run <program>                               lives as long as the program
@@ -94,8 +95,8 @@ tests that sit there.
 | `rv-box` | Project copy, box, bringing work home | rv-known, microsandbox (`msb`), your own `git` | 11,350 |
 | `rv-browser` | The browser of a box: its tools, website sign-ins, the window to watch it | Chromium in the box, hyper, age | 2,120, and 1,540 of Python and page |
 | `rv-log` | One JSON line per decision | serde_json, jiff | 410 |
-| `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 5,800 |
-| `rv-cli` | The `rv` command and its screens | clap, anstream | 12,620 |
+| `rv-mcp` | One set of MCP servers for every agent, without their keys | rmcp, reqwest | 6,450 |
+| `rv-cli` | The `rv` command and its screens | clap, anstream | 13,750 |
 | `rv-testkit` | Holds the corpora and recordings for the tests. Not shipped | serde_json | 230 |
 
 About 66,000 lines, and 14,000 more of tests.
@@ -152,7 +153,10 @@ Inside the worker, for a shell command:
 4. **Length.** More than 65,536 bytes stops.
 5. **Reading.** `rv-shell` turns the text into commands. It follows `sudo`,
    `env`, `xargs`, `sh -c`, `eval`, `$(…)`, here-documents and pipes into a
-   shell, and it tracks `cd` and variables. A program that nobody knows may
+   shell, and it tracks `cd` and variables. What a command hands on reaches
+   the script behind it (`ssh host 'bash -s' <<EOF`), and a file that the
+   text itself writes is read where it is started, under any spelling of its
+   path. A program that nobody knows may
    start another one: when a program that a rule is about stands among its
    arguments (`chronic git push --force`), that is read as a command too. More
    than 100 nested brackets, 12 levels of `sh -c` or 2,000 commands stops. Text
@@ -182,9 +186,11 @@ because they are on a Mac.
 | rv cannot read part of the command | Run, and log it | Only the stop list stops |
 | Too long, too nested, too many commands | Stop: "split it into smaller commands" | Otherwise padding hides the harmful part |
 | 1.5 seconds passed | Stop | The same |
+| rv is not done 16 seconds after its start, because a disk hangs or the request has no end | What the guard said, or a stop when it had said nothing yet | Agents wait 20 or 30 seconds, and most of them then run the command |
 | The guard panicked | Stop: "made rv fail while checking it" | An unearned stop is better than a missed one |
 | The request does not parse | Stop: "couldn't read this request" | rv cannot tell what it would let through |
 | `config.json` is damaged | Judge with the packs that rv saved last (`config.last.json`), or without that with those that are always on | A bad file must not stop ordinary work |
+| The agent uses a tool that rv does not know, with a command or a file's new text | Run, and log it. `rv doctor` names the tool | Agents rename their tools, and rv goes by the names |
 | No copy could be kept, or the log is full | Run | Copies and the log are best effort |
 | The `rv` program is missing, killed or broken | Stop: "rv is missing or broken" | Claude would run the command. So the line rv puts in the agent's settings is a small shell line that turns every odd ending into a stop |
 | The hook line itself is gone from the agent's settings | **The agent runs the command** | Nothing asks rv any more. `rv doctor` finds it, and the first rules of step 6 keep agents from causing it |
@@ -207,16 +213,27 @@ they do to which path. The rules are in `rules/folders.rs`:
 | Only a variable says where: `rm -rf "$X"` | runs; `"$X/"` and `"$X"/*` stop, for they are `/` when X is empty | runs |
 | On another computer or in a container | `rm -rf` stops, but for its temporary folder | system and home folders stop |
 
+Three writes there run all the same: a spare copy of a settings file beside it
+(`~/.zshrc.bak`), a server added to `~/.ssh/known_hosts`, and `/dev/tcp/host/22`
+when it is only opened to see whether somebody answers.
+
 One file outside the project may go: rv keeps a copy first. That is also why
 `git checkout -- one-file.txt` runs, and `git checkout -- .` stops.
 
 ### Packs
 
-Git and disks are always on. `rv protect` turns on the others: Docker,
-Terraform, Pulumi, Kubernetes, AWS, Google Cloud, Azure, databases, GitHub and
-GitLab. A name in `config.json` that no pack has does nothing. How to add a rule
+Git, disks and what ends everything on the computer (`kill -9 -1`,
+`tmux kill-server`, `shutdown`) are always on. `rv protect` turns on the others:
+Docker, Terraform, Pulumi, Kubernetes, AWS, Google Cloud, Azure, databases,
+hosted databases, frameworks that reset a database, GitHub and GitLab. A name in `config.json` that no pack has does nothing. How to add a rule
 stands at the top of `crates/rv-packs/src/lib.rs`. Each rule carries the commands
 it must stop and look-alikes that must run, and the tests try them all.
+
+`prisma migrate reset` and its like run on a database of this computer, and stop
+on one elsewhere. The address in the command decides, then the one in the
+project's `.env`; when neither names one, it runs. The caller reads that file, and
+only for these programs; the guard gets the name of the variable and nothing of
+its value.
 
 Every rule has one name of the form `pack/rule`: `git/discard-changes`,
 `places/delete-home`, `rv/own-files`, `secrets/env`.
@@ -239,7 +256,7 @@ calling it.
 
 `git reset --hard` in a project, asked by Claude:
 
-1. Claude starts `/Users/you/.rv2/bin/rv hook claude` and writes JSON to it.
+1. Claude starts `/Users/you/.rv/bin/rv hook claude` and writes JSON to it.
 2. `rv-hooks` reads the command, the folder and the session.
 3. `rv-shell` returns one command with three words.
 4. The Git pack's rule `git/discard-changes` matches.
@@ -268,8 +285,10 @@ process end with the log written, took 1.7 ms.
    paths, uncommitted changes, a branch or stash. It never looks at the disk.
    `losses_in_scripts()` does: it reads what a script of the command deletes
    (`./clean.sh`, `npm run clean`, `make clean`, `python3 tools/clean.py`), three
-   scripts deep. Nothing is stopped for what a script says. A move to `/tmp` is
-   a delete too, because nothing stays there.
+   scripts deep. What a script writes over counts too when the script itself is
+   less than an hour old, as one is that an agent wrote for this task. Older ones
+   write the same files on each build. Nothing is stopped for what a script says.
+   A move to `/tmp` is a delete too, because nothing stays there.
    - **A target without a name** (`rm -rf "$DIR"`, `… | xargs rm`, `make clean`),
      or a program that rv cannot read (`cat clean.sh | bash`):
      rv keeps the project around the command *in case*, and outside of it what
@@ -283,7 +302,7 @@ process end with the log written, took 1.7 ms.
      does not put an older copy back in its place unasked.
    - The agents' own file tools count too: a file that is deleted or written
      anew, and an edit that takes out much more than it adds.
-2. The keeper copies those things into `~/.rv2/undo/<id>/`. On APFS, Btrfs and
+2. The keeper copies those things into `~/.rv/undo/<id>/`. On APFS, Btrfs and
    XFS this is a clone, which takes no space and almost no time. Elsewhere it is
    a real copy. On a Mac a folder is cloned whole, in one step (20,000 files in
    0.6 s), and undo moves it back whole. One with something in it that stays out
@@ -302,6 +321,10 @@ process end with the log written, took 1.7 ms.
 6. `rv undo` first keeps what stands there now, then puts the copy back. So an
    undo can be undone. `rv undo` typed twice never writes over what the first
    one brought back; that takes the id.
+7. When a person would miss what a command deletes, the agent shows one line:
+   `rv kept 12 files · rv undo`. Not for what tools make again, not for a file
+   that is only written over, and not in a box, whose work comes back as a whole.
+   OpenCode 2 has no place for such a line.
 
 ## 7. The life of a key
 
@@ -392,6 +415,13 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    that rv cannot write, stays out, and so does a database or a zip in which rv
    sees a key (`closed.rs`).
 
+   What rv may not read, such as the data of a database that runs in a
+   container, stays out too, and the start says so. What the box then puts in
+   that place is held at homecoming, because rv cannot see what it would
+   replace. A repository without a part of it would be broken, so that is an
+   error. So is a folder that the box has and that is shut when its work comes
+   home: its files would read as deleted.
+
    In a file that Git tracks, the history has the key anyway, and the box must be
    able to commit what it changes there. The history goes along whole, with
    whatever was committed in it, so a private key that Git tracks, as many tests
@@ -411,8 +441,31 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    its own `/login`, once: one home per agent is kept for all boxes. Programs
    that it would get at its first start, as Pi does, come before it starts. rv
    never reads the login, and the guard stops agents outside from reading it.
-   How Claude looks (full screen, colours) is taken from this computer, until
-   the person chooses something else in a box.
+   How an agent looks and which model it starts with is taken from this
+   computer, until the person chooses something else in a box: a short list of
+   settings for each agent (`rv-hooks`, `wiring/look.rs`) and the person's own
+   themes. Only plain words go in, never a key, a sign-in, a program or an
+   address. A model that a box cannot reach yet is not chosen, and the agent says
+   what it needs.
+   OpenCode runs Claude's own models through Claude Code. When the person's
+   model is one of them, OpenCode's box gets that program too, and the person
+   signs in to it once, before OpenCode starts. That sign-in stays in
+   OpenCode's boxes.
+   Every box is a computer of its own, and OpenCode keeps two things in its home
+   that two computers can't share: its database, and the address of its program
+   in the background. With one of each, two open boxes ended each other's
+   program every few seconds, and one went on with the other's chats in its own
+   project. So each open box has a seat (`seat.rs`). The first one is where
+   OpenCode keeps things by itself. A second box beside it gets its own database,
+   which begins as a copy, with the chats and the sign-ins; rv copies the file
+   and looks at neither. After that the two are apart: a sign-in with `/connect`
+   in one is not in the other, but Claude's is. A project comes back to its seat,
+   and so to its chats. A chat that was at work when its box ended waits for the
+   person, because the next box may have another project.
+   Codex has seats too, for its databases: two boxes damaged them within a
+   minute. A new seat of Codex begins empty, and Codex finds the older chats from
+   their files. Its program in the background is left out in every box. Claude and
+   Pi write each chat to a file of its own, and need no seats.
 7. **The guard also runs inside**, as the static Linux build of rv, mounted
    read-only. An update of rv leaves the one in an open box as it was. A box protects your computer, but a lent GitHub key can still
    delete a repository, so the stop list still matters there. What it stopped is
@@ -443,8 +496,10 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    - A file that something on this computer would run by itself (Git hooks,
      `.husky`, `.envrc`, `mise.toml`, an editor's settings and tasks, agents'
      settings, and the scripts that their hooks start) is held in
-     `~/.rv2/held`. rv names all of them, asks once on a terminal, and says where
-     they are. So is a Git setting that gives a remote another address: the next
+     `~/.rv/held`. rv names all of them, asks once on a terminal, and says where
+     they are. `rv held` lists them later: a person reads one beside their own
+     version, and lets it in or deletes it. What goes in is kept by undo first,
+     like everything that comes home. So is a Git setting that gives a remote another address: the next
      push would go there.
    Commits come home as objects that your `git` fetches and checks. The box's
    `.git` folder never does, because its hooks and settings can start programs.
@@ -453,6 +508,11 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    it was killed or its window closed, the second ends the box, brings the work
    home and leaves word for the next `rv`. When both are gone, the next start
    does it. Until then the copy stays, and `rv uninstall` refuses.
+11. **A person can close a box from another window.** `rv box close` leaves a
+   mark in the run's own folder, where the box cannot write, and lets the box
+   end by itself. The rv that looks after the box does the rest, as at the
+   agent's end, but asks nobody: what would run here waits in `rv held`. A box
+   that does not end in five seconds is cut off.
 
 ### Why microsandbox, and why as a program
 
@@ -491,7 +551,7 @@ computer gets each from its maker. So there is no source to offer and nothing of
 theirs to sign.
 
 A socket's path may be 104 bytes long on a Mac, and `msb` puts its sockets 52
-below `~/.rv2/box`. That fits every user name of up to 35 letters. With a longer
+below `~/.rv/box`. That fits every user name of up to 36 letters. With a longer
 one rv says so and guards the agent without a box.
 
 ## 9. Files on disk
@@ -500,37 +560,74 @@ One folder, readable only by you.
 
 | Path | What | Who writes it |
 |---|---|---|
-| `~/.rv2/bin/rv` | the program | the installer |
-| `~/.rv2/lib/` | the Linux rv for boxes; `msb` and `libkrunfw`; the browser for boxes | the installer; the first `rv claude` that needs them |
-| `~/.rv2/config.json` | which extra packs are on, and a no to analytics. Nothing else | `rv protect`, `rv analytics` |
-| `~/.rv2/log/2026-12.jsonl` | one line per decision, credentials taken out | every hook |
-| `~/.rv2/undo/<id>/` | one kept copy | every hook |
-| `~/.rv2/keys/index.json` | key names and sites, never values | `rv keys` |
-| `~/.rv2/keys/values.age` | only on Linux without a keyring: values sealed with your password | `rv keys` |
-| `~/.rv2/mcp/` | the MCP servers, what each one offers and what a person said yes to. No values | `rv mcp` |
-| `~/.rv2/browser/<project>/` | a file for each website a person signed in to, sealed; their key is in the key store | `rv browser share` |
-| `~/.rv2/analytics/` | a random id, and counts that wait to be sent (section 20). Not there when nothing is sent | `rv setup`, and once a day a process beside a hook |
-| `~/.rv2/box/` | the image, one home per agent, the copies of running boxes | `rv claude` |
-| `~/.rv2/held/<id>/` | files from a box that would run by themselves here | `rv claude` |
+| `~/.rv/bin/rv` | the program | the installer |
+| `~/.rv/lib/` | the Linux rv for boxes; `msb` and `libkrunfw`; the browser for boxes | the installer; the first `rv claude` that needs them |
+| `~/.rv/before/<version>/` | the last two versions, for `rv upgrade --undo` | the installer; `rv upgrade` |
+| `~/.rv/newest` | the newest version that is out | `rv` alone, once a day |
+| `~/.rv/config.json` | which extra packs are on, and a no to analytics. Nothing else | `rv protect`, `rv analytics` |
+| `~/.rv/log/2026-12.jsonl` | one line per decision, and what you asked an agent, its answer and how its commands ended, credentials taken out | every hook |
+| `~/.rv/undo/<id>/` | one kept copy | every hook |
+| `~/.rv/keys/index.json` | key names and sites, never values | `rv keys` |
+| `~/.rv/keys/values.age` | only on Linux without a keyring: values sealed with your password | `rv keys` |
+| `~/.rv/mcp/` | the MCP servers, what each one offers and what a person said yes to. No values | `rv mcp` |
+| `~/.rv/browser/<project>/` | a file for each website a person signed in to, sealed; their key is in the key store | `rv browser share` |
+| `~/.rv/analytics/` | a random id, and counts that wait to be sent (section 20). Not there when nothing is sent | `rv setup`, and once a day a process beside a hook |
+| `~/.rv/term.json` | when you looked last, and the jobs that need no look any more | `rv term` |
+| `~/.rv/box/` | the image, one home per agent, the copies of running boxes, and which project has which seat | `rv claude` |
+| `~/.rv/held/<id>/` | files from a box that would run by themselves here, and beside them `<id>.json`: whose they are and where they belong | `rv claude`; `rv held` takes them out |
 
 The log is JSON lines, one file a month. Several agents can write at once,
-because one short append is whole on every system we support. `grep` reads it.
+because one short append is whole on every system we support. You can `grep`
+it. An agent can't open it: it holds what you asked the others. Agents have
+`rv log` and `rv why`, which leave those words out.
+A line from a box, or about one, names the box: all boxes of an agent share one
+home, and the rv in there knows its box by the variable `RV_BOX`.
 
-## 10. Beside the Swift rv
+`rv term` shows these files in one window while agents work. There is no
+daemon for it: a thread looks at them four times a second. It also reads the
+log that rv writes inside a box, which lies in that agent's home and which the
+agent can change. So it is read without following a link, never more than 1 MB
+at a time, and only for a box that rv's own files know. Its words are shown and
+nothing else: no id in it leads to a folder or a copy, and why something was
+stopped is worked out again out here.
 
-rv began as a Swift program (github.com/christopherkarani/rv). That one owns
-`~/.config/rv`, `~/.rv`, `~/.local/state/rv` and `~/.local/bin/rv`. This rv
-never reads or writes any of them. It lives in **`~/.rv2`**, and the command is
-**`rv2`** as long as both are around. A test holds it to that.
+Each agent at work has a box of its own: who it is in the upper edge, its
+newest steps inside, and what it changed so far in the lower one. The ones that
+need the person come first. A job that is over is a small box below them.
 
-Both can be wired into the same agent. The agent then asks both, and either may
-stop a command. That is a good way to compare them: `rv2 log --json` and the
-Swift log see the same commands.
+It tells jobs, not commands. A job is what a person asked an agent for and all
+that came of it, up to the answer. An agent that does not tell rv what it was
+asked gets one job for as long as it goes on, named by what came of it: `Committed
+“Release 2.4”`, `Looked around in 12 steps`. An agent that did nothing for ten
+minutes is shown as quiet, not as working. What a job did is told in lines
+such as `Ran the tests 6 times, the last run passed`. Those come from fixed
+rules over the parsed commands. They are only for reading: the guard never sees
+them, and a command that no rule knows is shown by its own short form. That an
+agent says it is done is one thing, and what rv saw is another, so a job whose
+last tests failed stays on top until the person has seen it. So does one that
+ended with a question that nobody answered: its window was closed. How a command
+ended is only said when nothing stands behind it that hides it: `npm test |
+tail` always ends well, and then the words of the tests count.
 
-Agents may change the Swift rv's files, because new builds of it go in every day
-while both are tried out. `rv_itself/beside.rs` lists the places. Its keys stay
-closed, and `rm -rf` of a whole folder outside the project stops there as
-anywhere.
+Enter on a job opens its answer, because what came of the work is what a person
+wants first. Agents answer in Markdown, so rv term shows headings, lists, code
+and tables as they are meant, and Enter again shows the steps. The log keeps up
+to 16 KB of an answer, and 4 KB of what was asked.
+
+**A format only grows.** After `rv upgrade --undo` an older rv reads what a newer
+one wrote. So a file here may get new names and never loses one or changes what
+it means, and rv passes over a name that it does not know.
+
+## 10. The rv before this one
+
+rv began as a Swift program (github.com/christopherkarani/rv), with a daemon,
+`rvd`. It had the same name, `rv` in `~/.local/bin`, and kept its files in
+`~/.config/rv`, `~/.rv` and `~/.local/state/rv`. The two cannot be on one
+computer: `install.sh` stops when it finds the daemon, changes nothing, and says
+to take the old one off first.
+
+This rv takes nothing over from it. The guard still knows its commands and the
+places of its keys, for an agent that finds what is left of it.
 
 ## 11. What we drop
 
@@ -543,7 +640,7 @@ anywhere.
 | Touch ID and the key-holding daemons | Proof that a person is there. Weakening rv now needs a terminal with no agent above it, which is weaker |
 | The commit check | A secret in a commit is no longer caught. It is a separate product; a small Rust hook could bring it back |
 | Policy documents, organisations, audit export | The enterprise story. It needs its own design later |
-| rv term, menu bar, dashboard | Screens. The log format is open, so they can read it |
+| Menu bar, dashboard | Screens. The log format is open, so they can read it |
 | Following links and scripts deeply | The Swift rv opens some scripts and package manifests. This one does not. A script the agent wrote and then runs is not looked into |
 
 ## 12. What it protects against, honestly
@@ -555,13 +652,13 @@ does, unless it is in the box.
 **The guard cannot see:**
 
 - what a script does, when the agent writes it to a file and then runs it. rv
-  reads it for undo only, and does not see what it writes over;
+  reads it for undo only;
 - what a program does by itself, such as `npm install` or a compiled binary;
 - a command whose dangerous part comes from a variable, a download or an
   encoding. Those run and are logged as "could not read".
 
 **Turning rv off.** Agents may not run rv commands that weaken it, write or
-delete in `~/.rv2`, edit the hook line in their own settings, or read key files.
+delete in `~/.rv`, edit the hook line in their own settings, or read key files.
 That is checked for shell commands and for file tools, with the same limit for
 scripts as above. So `rv uninstall`, `rv protect --off` and `rv keys add` also
 refuse to run without a terminal, or when an agent is among the programs that
@@ -589,7 +686,8 @@ you will run. A page of the box that you open is `http://localhost` to your
 browser, so it is sent the cookies that other pages there have set.
 
 **The log** can be edited by anyone who can write your files. It is a record,
-not evidence.
+not evidence. The guard stops an agent that opens it by its name. A script that
+an agent writes and runs can still read it, like any other file of yours.
 
 ## 13. The open source we stand on
 
@@ -763,10 +861,10 @@ computer has it, and no agent sees its key.
              started by the app
 ```
 
-1. **One entry.** Each app gets a single server in its settings, `rv2`, which
-   starts `~/.rv2/bin/rv mcp serve <app>`. There is no daemon: the app starts
+1. **One entry.** Each app gets a single server in its settings, `rv`, which
+   starts `~/.rv/bin/rv mcp serve <app>`. There is no daemon: the app starts
    it and ends it. A server that is added later needs no change in any app and
-   no restart, because a running one looks at `~/.rv2/mcp` every second and tells
+   no restart, because a running one looks at `~/.rv/mcp` every second and tells
    its app that the list changed.
 2. **What the agent sees** comes from the copy that rv kept when the server was
    added, so an app starts without waiting. The server itself starts when an
@@ -776,20 +874,25 @@ computer has it, and no agent sees its key.
    the person accepts the new one. A new tool waits as well.
 4. **Many tools.** Above 40, apps that cannot search tools themselves get two
    instead, `find_tool` and `use_tool`. Claude and Codex always get them all.
-5. **Keys.** A key with a known place gets a stand-in, as in section 7. A server
-   on a website gets its key from rv, on the way out. The person signs in to a
-   server in the browser, and rv keeps that sign-in in the key store. A value
-   whose place nobody can know is given to its own server as it is, and to nothing else.
-   Values are taken out of every answer.
+5. **Keys.** A server's key is one of `rv keys`, in one place. When it is swapped
+   or removed there, an open agent's next call goes by that. A program gets a
+   stand-in, as in section 7. A server on a website gets the key from rv, on the
+   way out, and only when it is one of the key's sites or the person let it have
+   the key. The person signs in to a server in the browser, and rv keeps that
+   sign-in in the key store, and signs out at the service when the server is
+   removed, where the service offers that. A program's value whose place nobody
+   can know is given to that program as it is, and to nothing else. Values are
+   taken out of every answer.
 6. **What was there before.** An app's own servers move over when rv has the very
-   same one, and rv remembers them. `rv uninstall` puts them back as they were.
+   same one, and rv remembers them. `rv uninstall` puts them back as they were,
+   but for a key that was removed since. A project's `.mcp.json` is only read, and
+   nothing in it starts before a person said yes.
 7. **Only a person** adds, removes, repairs or switches servers. The guard
    stops an agent that tries, and rv itself asks for a terminal with no agent
    above it.
 8. **When a server fails**, the agent gets one sentence with the reason and the
    command that helps, and `rv mcp` and `rv doctor` show the same one. When rv
    ends, nothing that a server started is left running.
-
 9. **In a box.** The agent's one entry is there too, and `rv mcp serve` inside is
    only a pipe. It connects to `servers.rv.internal`, a name that `rv claude`
    outside answers itself, over the way that all of the box's traffic takes. So
@@ -878,7 +981,7 @@ with the command that ends it: `rv analytics off`. `DO_NOT_TRACK=1` and
 | `uninstall` | before rv's folder goes | how many days after the install |
 
 Each has a random id, rv's version, the system and its version, and
-`product: rv2`. The events and their names are those of the Swift rv.
+`product: rv`. The events and their names are those of the Swift rv.
 
 - **Never** a command, a path, a name, a key, or a word that a person typed. Every
   text is one of rv's own, and is cut down to letters, digits and `. _ : -`.
@@ -894,3 +997,42 @@ Each has a random id, rv's version, the system and its version, and
 PostHog sees the address that a request comes from. Whether it keeps it is a
 setting of the project there: Settings, Project, General, "IP data capture
 configuration".
+
+## 21. How a new version gets here
+
+**What goes out.** `.github/workflows/release.yml` builds, signs and notarises on
+GitHub's computers, installs the result on five of them, and leaves a draft. A
+person publishes it. In a release are one package for each kind of computer,
+`install.sh`, and `SHA256SUMS` with a signature of rv's release key. The name of a
+package has the version in it, so the signature covers that too.
+
+**The first time.** `install.sh` checks the signature against the key it carries,
+then the package against the signed list, and then `rv setup` goes on in the same
+screen. When no folder on the `PATH` has rv, setup writes one line into the
+settings of the person's shell. `rv uninstall` takes it out.
+
+**Every later time.** `rv upgrade` does the same with a key that is part of the
+program, so whoever holds the download page cannot replace rv. Before the new
+one guards anything, in this order:
+
+1. Its version is newer. An old release, signed as it is, changes nothing.
+2. It stops five commands that every rv must stop, and lets one run.
+3. It says about the commands of the last seven days what this rv says. Where it
+   does not, the person sees which and decides. Only the log is asked; nothing
+   runs. 2,000 commands take about 0.2 s.
+4. Both files, the program and the Linux rv for boxes, take their place in one step
+   each, never one without the other for longer than that.
+5. The new rv writes its hooks for the agents that were guarded, and each hook has to
+   answer. When one does not, the old pair comes back.
+
+A box that is open goes on with the rv it began with. `rv upgrade --undo` goes
+back to the version before, without a connection.
+
+**Who may.** Only a person: rv stops an agent that types it, and asks for a
+terminal without an agent above it. `rv upgrade --list` is free.
+
+**What it asks the internet.** `rv` alone, typed by a person, looks at the release
+page on GitHub at most once a day and beside the screen, and says on the next one
+that a newer version is out. It sends nothing about this computer, and gets nothing
+but the signed list. `RV_NO_UPDATE_CHECK=1` ends that. No hook does it, and rv
+never upgrades by itself.

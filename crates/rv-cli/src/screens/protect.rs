@@ -10,11 +10,17 @@ use crate::person;
 
 /// Turns tools on or off. What is always on stays on.
 pub(super) fn show(names: &[String], off: bool, paths: &Paths) -> Result<ExitCode> {
+    // `rv protect terraform off`, in the order of `rv mcp linear off`.
+    let (names, off) = match names {
+        [names @ .., last] if last == "off" => (names, true),
+        [names @ .., last] if last == "on" && !names.is_empty() => (names, off),
+        _ => (names, off),
+    };
     if names.is_empty() {
         if off {
             return Err(Error::Usage {
                 what: "Say which tool to turn off.".to_owned(),
-                try_this: Some("rv protect --off terraform"),
+                try_this: Some("rv protect terraform off"),
             });
         }
         return list(paths);
@@ -55,6 +61,11 @@ fn choices() -> impl Iterator<Item = &'static Pack> {
     PACKS.iter().filter(|pack| !pack.always_on)
 }
 
+/// `Docker and Podman` are two.
+fn either<'a>(pack: &Pack, one: &'a str, many: &'a str) -> &'a str {
+    if pack.title.contains(" and ") { many } else { one }
+}
+
 /// `terraform destroy · terraform state rm aws_instance.web`: a command for
 /// each of its first rules.
 fn examples(pack: &Pack) -> Vec<&'static str> {
@@ -86,9 +97,11 @@ fn turn_on(chosen: &[&Pack], config: &mut Config, paths: &Paths) -> Result<ExitC
     }
     for pack in chosen {
         if new.iter().any(|new| new.id == pack.id) {
-            look::success(&format!("{} is on", pack.title), "from the next command");
+            let is = format!("{} {} on", pack.title, either(pack, "is", "are"));
+            look::success(&is, "from the next command");
         } else {
-            look::result(Mark::On, &format!("{} was on already", pack.title), "");
+            let was = format!("{} {} on already", pack.title, either(pack, "was", "were"));
+            look::result(Mark::On, &was, "");
         }
         look::detail(&format!("Stops {}", said(pack)));
     }
@@ -101,14 +114,19 @@ fn turn_on(chosen: &[&Pack], config: &mut Config, paths: &Paths) -> Result<ExitC
 
 fn turn_off(chosen: &[&Pack], config: &mut Config, paths: &Paths) -> Result<ExitCode> {
     if let Some(pack) = chosen.iter().find(|pack| pack.always_on) {
-        return Err(Error::NotHere(format!("{} is always on.", pack.title)));
+        return Err(Error::NotHere(format!(
+            "{} {} always on.",
+            pack.title,
+            either(pack, "is", "are")
+        )));
     }
     let on: Vec<&Pack> =
         chosen.iter().filter(|pack| config.packs.contains(pack.id)).copied().collect();
     let titles: Vec<String> = on.iter().map(|pack| pack.title.to_owned()).collect();
     if on.is_empty() {
         for pack in chosen {
-            look::result(Mark::Off, &format!("{} was off already", pack.title), "");
+            let was = format!("{} {} off already", pack.title, either(pack, "was", "were"));
+            look::result(Mark::Off, &was, "");
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -120,7 +138,8 @@ fn turn_off(chosen: &[&Pack], config: &mut Config, paths: &Paths) -> Result<Exit
     config.packs.retain(|id| !on.iter().any(|pack| pack.id == id));
     config.save(&paths.config())?;
     for pack in &on {
-        look::result(Mark::Done, &format!("{} is off", pack.title), "from the next command");
+        let is = format!("{} {} off", pack.title, either(pack, "is", "are"));
+        look::result(Mark::Done, &is, "from the next command");
     }
     let ids: Vec<&str> = on.iter().map(|pack| pack.id).collect();
     look::next("Turn it on again", &format!("rv protect {}", ids.join(" ")));

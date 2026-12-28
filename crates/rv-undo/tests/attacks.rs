@@ -345,7 +345,7 @@ fn an_undo_that_was_killed_is_finished_by_the_next() {
 #[ignore = "run by an_undo_that_was_killed_is_finished_by_the_next"]
 fn undoes_in_another_process() {
     let Some(home) = std::env::var_os("RV_TEST_HOME") else { return };
-    let keeper = rv_undo::Keeper::at(Path::new(&home).join(".rv2/undo"));
+    let keeper = rv_undo::Keeper::at(Path::new(&home).join(".rv/undo"));
     keeper.put_back(&std::env::var("RV_TEST_ID").unwrap()).unwrap();
 }
 
@@ -354,7 +354,7 @@ fn undoes_in_another_process() {
 fn keeps_in_another_process() {
     let Some(home) = std::env::var_os("RV_TEST_HOME") else { return };
     let home = Path::new(&home);
-    let keeper = rv_undo::Keeper::at(home.join(".rv2/undo"));
+    let keeper = rv_undo::Keeper::at(home.join(".rv/undo"));
     let losses = vec![Loss::Paths(vec![home.join("project/many")])].into();
     let id = rv_core::new_id(jiff::Timestamp::now());
     keeper.keep(&id, Host::Claude, "rm -rf many", &losses, Budget::default()).unwrap();
@@ -363,7 +363,7 @@ fn keeps_in_another_process() {
 #[test]
 fn a_full_disk_leaves_a_note_and_the_command_runs() {
     let world = World::empty();
-    let store = world.home.join(".rv2/undo");
+    let store = world.home.join(".rv/undo");
     std::fs::create_dir_all(&store).unwrap();
     let mounted =
         Command::new("mount").args(["-t", "tmpfs", "-o", "size=4m", "tmpfs"]).arg(&store).output();

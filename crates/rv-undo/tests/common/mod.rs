@@ -46,7 +46,7 @@ impl World {
         let home = folder.path().canonicalize().unwrap().join("home");
         let project = home.join("project");
         std::fs::create_dir_all(&project).unwrap();
-        let keeper = Keeper::at(home.join(".rv2/undo")).with_home(&home);
+        let keeper = Keeper::at(home.join(".rv/undo")).with_home(&home);
         Self { folder, home, project, keeper }
     }
 

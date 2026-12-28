@@ -5,6 +5,7 @@
 mod browser;
 mod end;
 mod inside;
+mod seat;
 mod start;
 mod watch;
 
@@ -17,16 +18,20 @@ use std::time::Instant;
 
 use rv_box::engine::Engine;
 use rv_box::run::{self, Away, Run};
-use rv_box::terminal::{Interrupt, Terminal};
+use rv_box::terminal::{Interrupt, Quiet, Terminal};
 use rv_core::{Error, Host, Paths, Result};
 
+pub(super) use end::judged_again;
 pub(super) use inside::servers as servers_outside;
-pub(crate) use inside::{is_inside, make_scratch, start as start_inside};
+pub(super) use inside::{MOST_STOPS, is_id};
+pub(crate) use inside::{is_inside, make_scratch, name_of_this, start as start_inside};
+pub(super) use watch::end_alone;
 pub(crate) use watch::watch;
 
 use super::keys::here;
 use crate::analytics::{self, What};
 use crate::look::{self, Header, Mark, Stage, Tone, bold, grey, line, plain, typed};
+use crate::person;
 use start::{NotStarted, Start};
 
 /// What rv calls itself with inside a box, and to wait next to one. Nobody
@@ -63,7 +68,7 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
     if let Some(terminal) = &terminal {
         terminal.hide_typing();
     }
-    stage.tips(tips(host, has_image));
+    stage.in_one_line();
     if !others.left.is_empty() {
         let step = stage.act("Tidied", "Tidying");
         let away = watch::tidy(paths, others.left);
@@ -102,12 +107,17 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
     analytics::tell(&What::Box { host, came_up }, paths);
     stage.rest();
     // From here on the terminal is the agent's.
+    if let Some(terminal) = &terminal {
+        terminal.show_cursor();
+    }
     let _ = started.run.talk().go();
     let status = started.child.wait();
     if let Some(terminal) = &terminal {
         terminal.restore();
     }
+    let _quiet = Quiet::begin();
     let stage = Stage::beside();
+    stage.in_one_line();
     stage.title(&place);
     end::end(started, &stage, paths);
     Ok(ExitCode::from(status.map_or(1, super::run::code)))
@@ -148,21 +158,8 @@ pub(super) const fn host_command(host: Host) -> &'static str {
 }
 
 /// `rv claude`
-fn command(host: Host) -> String {
+pub(super) fn command(host: Host) -> String {
     format!("rv {}", host_command(host))
-}
-
-/// Facts for a long wait. Each is true at that moment.
-fn tips(host: Host, has_image: bool) -> Vec<String> {
-    let mut tips = vec![
-        format!("The keys rv finds stay on {THIS_COMPUTER}; {} gets stand-ins.", look::agent(host)),
-        format!("{} takes back everything a box brought home.", typed("rv undo")),
-    ];
-    if !has_image {
-        tips.push("Ctrl-C keeps what arrived; the next start picks it up.".to_owned());
-        tips.push("This happens once. Later starts take a few seconds.".to_owned());
-    }
-    tips
 }
 
 /// `✓ Tidied    7 files of Claude's came home to ~/api · rv undo there takes them back`
@@ -199,22 +196,36 @@ fn told(away: &Away, paths: &Paths) -> (Mark, String) {
     }
 }
 
-fn landed_files(landed: &rv_box::home::Landed) -> String {
+pub(super) fn landed_files(landed: &rv_box::home::Landed) -> String {
     match (landed.files, landed.commits) {
         (0, commits) if commits > 0 => look::count(commits, "commit", "commits"),
         (files, _) => look::count(files, "file", "files"),
     }
 }
 
-/// What bare `rv` says once about boxes that ended with nobody there.
+/// What bare `rv` says once about boxes that ended with nobody there. It waits
+/// for a person: an agent that types `rv` must not use it up.
 pub(super) fn while_away(paths: &Paths) -> Vec<String> {
-    let away = Away::read(paths);
+    if person::check("").is_err() {
+        return Vec::new();
+    }
+    // A box that changed nothing is no news to who closed its window.
+    let has_news = |one: &Away| match &one.landed {
+        Ok(landed) => {
+            !landed.is_nothing()
+                || !landed.held.is_empty()
+                || !end::news(one.host, landed).is_empty()
+        }
+        Err(_) => true,
+    };
+    let mut away = Away::read(paths);
+    away.retain(has_news);
     if away.is_empty() {
         return Vec::new();
     }
     let mut lines = vec![format!("  {}", bold("While you were away"))];
     for one in away {
-        let (name, place) = (host_command(one.host), look::place(&one.project, paths.home()));
+        let (name, place) = (look::agent(one.host), look::place(&one.project, paths.home()));
         let at = look::ago(one.at, jiff::Timestamp::now());
         let head = format!("{name} in {place} ended when its window closed");
         let mark = if one.landed.is_ok() { Mark::Done } else { Mark::Partly };
@@ -233,7 +244,13 @@ pub(super) fn while_away(paths: &Paths) -> Vec<String> {
                 }
                 under(&said);
                 if let Some(held) = end::held_and_why(landed, paths.home()) {
-                    under(&format!("Held {held}."));
+                    let lets_in = landed.held.iter().any(|one| one.runs.is_some());
+                    let then = if lets_in {
+                        format!(" {} shows it, and can let it in.", typed("rv held"))
+                    } else {
+                        String::new()
+                    };
+                    under(&format!("Held {held}.{then}"));
                 }
                 lines.extend(end::news(one.host, landed).iter().map(|line| format!("  {line}")));
             }

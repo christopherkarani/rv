@@ -8,6 +8,8 @@ use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+use crate::tree;
+
 /// One setting: `core.hookspath`, `branch.fix/#12.remote`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Setting {
@@ -17,11 +19,12 @@ pub(crate) struct Setting {
 }
 
 /// The settings in one file, without those it includes. `None` when Git
-/// refuses the file.
+/// refuses the file. It gets the open file and not the name: a box could put a pipe
+/// there, and Git would wait for it.
 pub(crate) fn in_file(file: &Path) -> Option<Vec<Setting>> {
     let output = Command::new("git")
-        .args(["config", "--no-includes", "--list", "-z", "--file"])
-        .arg(file)
+        .args(["config", "--no-includes", "--list", "-z", "--file", "-"])
+        .stdin(tree::open_linked(file).ok()?)
         .current_dir("/")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

@@ -21,7 +21,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::proxy::{OnUse, Outside, Proxy};
 use crate::scrub::Scrubber;
-use crate::{KeyKind, Loan, known};
+use crate::{KeyKind, Lending, Loan, known};
 
 /// The variables that tell programs which certificates to trust. Each names
 /// the same file: the system's certificates plus this run's own.
@@ -95,7 +95,7 @@ impl Session {
     /// # Errors
     ///
     /// When the proxy cannot start or the file cannot be written.
-    pub fn start(loans: Vec<Loan>, folder: &Path, on_use: OnUse) -> Result<Self> {
+    pub fn start(loans: impl Into<Lending>, folder: &Path, on_use: OnUse) -> Result<Self> {
         Self::start_in(loans, folder, on_use, Outside::default())
     }
 
@@ -106,12 +106,14 @@ impl Session {
     /// As [`Session::start`].
     #[doc(hidden)]
     pub fn start_in(
-        loans: Vec<Loan>,
+        loans: impl Into<Lending>,
         folder: &Path,
         on_use: OnUse,
         world: Outside,
     ) -> Result<Self> {
-        let proxy = Proxy::start(loans.clone(), on_use, world)?;
+        let lending = loans.into();
+        let loans = lending.loans().to_vec();
+        let proxy = Proxy::start(lending, on_use, world)?;
         let write = || {
             // Readable by this person only, under a name nobody can guess.
             let mut file =
@@ -285,7 +287,12 @@ mod tests {
     const REAL: &str = "sk_live_51H8abcdefGHIJKLmnop";
 
     fn loan(name: &str, value: &str, host: &str) -> Loan {
-        let key = Key { name: name.into(), sites: vec![Site::new(host)], kind: known::kind(name) };
+        let key = Key {
+            name: name.into(),
+            sites: vec![Site::new(host)],
+            kind: known::kind(name),
+            which: None,
+        };
         Loan::new(key, Value::new(value.into())).unwrap()
     }
 

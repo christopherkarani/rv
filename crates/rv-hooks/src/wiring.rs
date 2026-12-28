@@ -5,6 +5,7 @@ mod claude;
 mod codex;
 mod json;
 mod keep;
+mod look;
 mod off;
 mod parts;
 mod prove;
@@ -17,8 +18,9 @@ use std::path::{Path, PathBuf};
 
 use rv_core::{Host, Paths, Result};
 
-pub use boxed::{install_in_box, look, look_in_box};
+pub use boxed::install_in_box;
 use keep::Kept;
+pub use look::{InBox, look, look_in_box};
 pub use off::{commands_in_settings, leaves_out_opencode_plugin, turns_codex_hooks_off};
 pub use parts::above_projects;
 use parts::{Part, State};
@@ -49,6 +51,15 @@ pub fn shell_line(host: Host, paths: &Paths) -> String {
     )
 }
 
+/// The line for what an agent tells beside its calls. It prints nothing and
+/// ends well, also when rv is gone: Claude and Codex would keep a message from
+/// the agent, or the agent from ending, for anything else.
+#[must_use]
+pub fn ear_line(host: Host, paths: &Paths) -> String {
+    let rv = paths.binary().display().to_string().replace('\'', r"'\''");
+    format!("'{rv}' hear {host} >/dev/null 2>&1 || :")
+}
+
 /// Whether an agent calls rv.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wired {
@@ -66,13 +77,14 @@ pub enum Wired {
     NoAgent,
 }
 
-/// Looks at an agent's settings.
+/// Looks at an agent's settings, for the guard alone. [`hears`] is for the
+/// rest.
 ///
 /// # Errors
 ///
 /// When the settings exist and cannot be read or understood.
 pub fn check(host: Host, paths: &Paths) -> Result<Wired> {
-    let parts = parts::of(host, paths)?;
+    let parts = guard(host, paths)?;
     let mut states = Vec::new();
     for part in &parts {
         states.push(part.state(keep::read(&part.file)?.as_deref(), host)?);
@@ -96,6 +108,54 @@ pub fn check(host: Host, paths: &Paths) -> Result<Wired> {
         return Ok(Wired::Broken(format!("{} is not there", paths.binary().display())));
     }
     switched_off(host, paths)
+}
+
+/// The parts that the guard needs.
+fn guard(host: Host, paths: &Paths) -> Result<Vec<Part>> {
+    let mut parts = parts::of(host, paths)?;
+    parts.retain(|part| !part.is_ear);
+    Ok(parts)
+}
+
+/// Whether an agent that rv guards also tells it what the person asked and
+/// how that ended. `NoAgent` for one that can't. An agent that was set up by
+/// an older rv does not, and its guard is whole.
+///
+/// # Errors
+///
+/// When the settings exist and cannot be read or understood.
+pub fn hears(host: Host, paths: &Paths) -> Result<Wired> {
+    let mut parts = parts::of(host, paths)?;
+    parts.retain(|part| part.is_ear);
+    if parts.is_empty() {
+        return Ok(Wired::NoAgent);
+    }
+    for part in &parts {
+        if part.state(keep::read(&part.file)?.as_deref(), host)? != State::There {
+            return Ok(Wired::No);
+        }
+    }
+    if host == Host::Codex { codex::tells(paths) } else { Ok(Wired::Yes) }
+}
+
+/// Whether rv's hook in Claude misses nothing but the lists that only a newer
+/// Claude knows. Then rv guards every command Claude runs, but not the ones
+/// inside its skills.
+///
+/// # Errors
+///
+/// When the settings exist and cannot be read or understood.
+pub fn misses_only_skills(paths: &Paths) -> Result<bool> {
+    let mut misses = false;
+    for part in guard(Host::Claude, paths)? {
+        match part.state(keep::read(&part.file)?.as_deref(), Host::Claude)? {
+            State::There => {}
+            State::Missing if part.is_for_newer() => misses |= part.is_for_skills(),
+            _ => return Ok(false),
+        }
+    }
+    let listens = || Ok(switched_off(Host::Claude, paths)? == Wired::Yes);
+    Ok(misses && paths.binary().is_file() && listens()?)
 }
 
 /// The first Claude here that runs the commands in its skills without asking a
@@ -129,7 +189,7 @@ pub fn check_project(here: &Path, paths: &Paths) -> Result<Wired> {
             }
             let parts = match &mut parts {
                 Some(parts) => parts,
-                None => parts.insert(parts::of(Host::Claude, paths)?),
+                None => parts.insert(guard(Host::Claude, paths)?),
             };
             if !parts.iter().any(|part| part.is_in(&text, Host::Claude)) {
                 continue;
@@ -194,8 +254,8 @@ fn switched_off(host: Host, paths: &Paths) -> Result<Wired> {
 }
 
 /// Adds rv's hook, by its full path, and leaves every other setting and its
-/// order alone. The Swift rv's hook, when there is one, stays: during the
-/// side-by-side time both may be asked, and either may stop a command.
+/// order alone. Another guard's hook, when there is one, stays: both are
+/// asked, and either may stop a command.
 ///
 /// Shell hooks go into the agent's settings file. OpenCode, Pi, Hermes and
 /// OpenClaw load a small script.
@@ -208,6 +268,22 @@ pub fn install(host: Host, paths: &Paths) -> Result<()> {
     for (file, parts) in by_file(host, paths)? {
         let now = keep::read(&file)?;
         let mut after = now.clone();
+        // From the first line of an older rv on they go out and come back in,
+        // so that they stand in one order. What stands before keeps its place:
+        // Codex's yes to the guard is for a place.
+        let mut is_old = false;
+        let mut old = Vec::new();
+        for part in &parts {
+            is_old = is_old || part.state(now.as_deref(), host)? == State::Other;
+            old.extend((is_old && !part.stays_as_found()).then_some(part));
+        }
+        let before = kept.before(&file);
+        for part in old.into_iter().rev() {
+            after = match after {
+                Some(text) => part.take_out(&text, before, host)?,
+                None => None,
+            };
+        }
         for part in &parts {
             after = part.put_in(after.as_deref(), host)?;
         }
@@ -295,8 +371,8 @@ mod tests {
     /// A folder with a quote in its name, which someone will have.
     fn paths() -> (std::path::PathBuf, Paths) {
         let home = std::env::temp_dir().join(format!("rv ann's {}", std::process::id()));
-        std::fs::create_dir_all(home.join(".rv2/bin")).unwrap();
-        (home.clone(), Paths::at(home.join(".rv2"), home))
+        std::fs::create_dir_all(home.join(".rv/bin")).unwrap();
+        (home.clone(), Paths::at(home.join(".rv"), home))
     }
 
     #[test]

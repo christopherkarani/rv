@@ -29,7 +29,10 @@ impl Watcher {
         // It learns that this rv ended from the pipe, whichever way it did.
         watcher.stdin(Stdio::piped()).stdout(Stdio::null());
         watcher.spawn().map(Self).map_err(|why| {
-            Error::NotHere(format!("rv could not start its own second half: {why}."))
+            Error::NotHere(format!(
+                "rv could not start its own second half: {}.",
+                rv_core::error::said(&why)
+            ))
         })
     }
 
@@ -67,7 +70,7 @@ pub(crate) fn watch(id: Option<&OsStr>) -> ExitCode {
 }
 
 /// Ends a run without anybody to ask. `None` when no box had started.
-fn end_alone(paths: &Paths, run: Run) -> Option<(String, Away)> {
+pub(in crate::screens) fn end_alone(paths: &Paths, run: Run) -> Option<(String, Away)> {
     let Some(record) = run.record() else {
         let _ = run.done();
         return None;
@@ -75,6 +78,7 @@ fn end_alone(paths: &Paths, run: Run) -> Option<(String, Away)> {
     let id = run.id.clone();
     let landed = bring_home(paths, &run, &record);
     if landed.is_ok() {
+        end::log_end(paths, &run.id, &record);
         let _ = run.done();
     }
     let (host, project) = (record.host, record.copy.project);
@@ -83,11 +87,14 @@ fn end_alone(paths: &Paths, run: Run) -> Option<(String, Away)> {
 }
 
 fn bring_home(paths: &Paths, run: &Run, record: &Record) -> Result<Landed> {
-    run.end_box(&Engine::installed(paths))?;
+    let engine = Engine::installed(paths);
+    // Its agent may be in the middle of something.
+    let _ = engine.stop(&run.name());
+    run.end_box(&engine)?;
     let _turn = run::turn(paths, "landing")?;
     let work = Homecoming::look(&record.copy)?;
     end::log_stops(paths, run, record);
-    end::land(paths, record, work)
+    end::land(paths, &run.id, record, work)
 }
 
 /// What crashes left behind, brought in order at the next start.

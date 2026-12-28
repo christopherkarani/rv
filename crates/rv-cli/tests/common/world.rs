@@ -16,10 +16,17 @@ pub fn sh(folder: &Path, line: &str) {
     assert!(output.status.success(), "{line}: {output:?}");
 }
 
+/// A script that can be started. Another process writes it: a program that
+/// another test starts at this moment would hold a file that this one has open,
+/// and Linux starts no file that somebody still writes.
 pub fn program(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-    std::fs::set_permissions(path, PermissionsExt::from_mode(0o755)).unwrap();
+    let written = path.with_extension("text");
+    std::fs::write(&written, text).unwrap();
+    let mut install = Command::new("install");
+    let made = install.args(["-m", "755"]).args([&written, path]).status().unwrap();
+    assert!(made.success());
+    std::fs::remove_file(written).unwrap();
 }
 
 impl World {
@@ -33,7 +40,7 @@ impl World {
     pub fn first() -> Self {
         // A short path: sockets have to fit below it.
         let home = tempfile::tempdir_in("/tmp").unwrap();
-        let root = home.path().join(".rv2");
+        let root = home.path().join(".rv");
         std::fs::create_dir_all(root.join("bin")).unwrap();
         std::fs::create_dir_all(root.join("box")).unwrap();
         // By another program: a file that this one has open for writing
@@ -64,7 +71,7 @@ impl World {
     }
 
     pub fn boxes(&self, name: &str) -> PathBuf {
-        self.home.path().join(".rv2/box").join(name)
+        self.home.path().join(".rv/box").join(name)
     }
 
     pub fn curl(&self) -> PathBuf {
@@ -76,14 +83,14 @@ impl World {
     pub fn with_browser(self) -> Self {
         let service = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/browser.py");
         std::fs::copy(service, self.boxes("browser.py")).unwrap();
-        let paths = rv_core::Paths::at(self.home.path().join(".rv2"), self.home.path());
+        let paths = rv_core::Paths::at(self.home.path().join(".rv"), self.home.path());
         program(&rv_box::fetch::browser(&paths).join("bin/chromium"), "");
         self
     }
 
     /// What the agent does in the box: lines for a shell.
     pub fn agent(&self, script: &str) {
-        let paths = rv_core::Paths::at(self.home.path().join(".rv2"), self.home.path());
+        let paths = rv_core::Paths::at(self.home.path().join(".rv"), self.home.path());
         let home = rv_box::run::home(&paths, rv_core::Host::Claude).unwrap();
         // rv asks which Claude it is before it writes Claude's settings.
         let version = "[ \"$1\" != --version ] || exec echo '2.1.358 (Claude Code)'";
@@ -91,9 +98,9 @@ impl World {
     }
 
     pub fn rv(&self, folder: &Path, line: &str) -> Command {
-        let mut rv = Command::new(self.home.path().join(".rv2/bin/rv"));
+        let mut rv = Command::new(self.home.path().join(".rv/bin/rv"));
         rv.args(line.split_whitespace()).current_dir(folder);
-        rv.env("RV_TEST_MSB", "1").env("GIT_CONFIG_GLOBAL", "/dev/null");
+        rv.env("RV_TEST_MSB", "1").env("GIT_CONFIG_GLOBAL", "/dev/null").env("NO_COLOR", "1");
         let path = std::env::var("PATH").unwrap();
         rv.env("PATH", format!("{}/bin:{path}", self.home.path().display()));
         // Never the keyring of whoever runs these tests.

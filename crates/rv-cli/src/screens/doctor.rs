@@ -1,15 +1,21 @@
 //! `rv doctor`: the answer first, then only what needs the person.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use jiff::Timestamp;
 use rv_box::Readiness;
 use rv_core::paths::COMMAND_NAME;
 use rv_core::{Config, Host, Paths, Result};
+use rv_hooks::heard::knows_tool;
 use rv_hooks::wiring::{self, Wired};
+use rv_log::{Entry, Event, Log};
+use serde_json::json;
 
-use super::off;
+use super::boxed::host_command;
+use super::{log, off};
 use crate::look::{self, Mark, Stage, Tone, agent, sentence};
 
 /// Something that is not right.
@@ -37,7 +43,24 @@ struct Found {
     setup_helps: bool,
 }
 
+/// Claude knows two kinds of hooks, and rv is only in one.
+const NOT_IN_SKILLS: &str = "Claude is guarded, but not inside skills";
+/// What that means, and what to do.
+pub(super) const SKILLS: &str =
+    "A command inside a skill runs without asking rv. Setup adds the part that is missing.";
+
 impl Found {
+    fn as_json(&self) -> serde_json::Value {
+        let issue = |issue: &Issue| json!({"failed": issue.failed, "what": issue.what, "then": look::plain(&issue.then)});
+        let agents = |(name, took): &(String, Duration)| json!({"agent": name, "micros": u64::try_from(took.as_micros()).unwrap_or(u64::MAX)});
+        json!({
+            "works": self.issues.is_empty(),
+            "issues": self.issues.iter().map(issue).collect::<Vec<_>>(),
+            "answering": self.answering.iter().map(agents).collect::<Vec<_>>(),
+            "working": self.working,
+        })
+    }
+
     fn working(&self) -> Vec<String> {
         let each = |(name, took): &(String, Duration)| format!("{name} (answers in {took:.0?})");
         let mut all: Vec<String> = self.answering.iter().map(each).collect();
@@ -71,10 +94,12 @@ impl Found {
 
 /// Each agent's hook, a real call through it, the log folder, the key store
 /// and whether boxes can run, with the one command that fixes each problem.
-pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
-    look::header("doctor", "");
+pub(super) fn show(json: bool, paths: &Paths) -> Result<ExitCode> {
+    if !json {
+        look::header("doctor", "");
+    }
     let mut found = Found::default();
-    let stage = Stage::new();
+    let stage = if json { Stage::silent() } else { Stage::new() };
     let mut any = false;
     if is_not_set_up(paths) {
         any = true;
@@ -93,6 +118,7 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     let step = stage.step("", "Checking keys, log and boxes");
     agents_that_are_off_here(paths, &mut found);
     settings_elsewhere(paths, &mut found);
+    unknown_tools(paths, &mut found);
     command(paths, &mut found);
     log(paths, &mut found);
     keys(paths, &mut found);
@@ -105,12 +131,43 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     }
     match rv_box::readiness(paths) {
         Readiness::Ready { .. } => found.works("boxes"),
-        Readiness::No(why) => found.look("Boxes can't start here", &why),
+        Readiness::No(why) => {
+            // The start of a box said the same. New is what still works.
+            let is_plain = |(name, _): &&(String, Duration)| name == agent(Host::Claude);
+            let plain = found.answering.iter().find(is_plain).or(found.answering.first());
+            let host =
+                plain.and_then(|(name, _)| Host::ALL.into_iter().find(|host| agent(*host) == name));
+            let end = if why.ends_with(['.', '!', '?']) { "" } else { "." };
+            let still = host.map(|host| {
+                format!("{end} Plain {} is still guarded, without a box", host_command(host))
+            });
+            found.look("Boxes can't start here", &format!("{why}{}", still.unwrap_or_default()));
+        }
     }
     tools(paths, &mut found);
     step.shown();
     drop(stage);
+    if json {
+        look::data(&log::escaped(&found.as_json()));
+        let has_failed = found.issues.iter().any(|issue| issue.failed);
+        return Ok(if has_failed { ExitCode::FAILURE } else { ExitCode::SUCCESS });
+    }
     Ok(report(&found))
+}
+
+/// Above the problems, how many there are of each kind.
+fn verdict(failed: usize, looks: usize) -> String {
+    let things = |many| if many == 1 { "thing" } else { "things" };
+    let not = match failed {
+        1 => "One thing doesn't work".to_owned(),
+        many => format!("{} things don't work", look::number(many)),
+    };
+    let needs = if looks == 1 { "needs" } else { "need" };
+    match (failed, looks) {
+        (0, _) => format!("{} {} {needs} you", look::number(looks), things(looks)),
+        (_, 0) => not,
+        _ => format!("{not}, and {} {needs} you", look::lower(&look::number(looks))),
+    }
 }
 
 fn report(found: &Found) -> ExitCode {
@@ -121,15 +178,8 @@ fn report(found: &Found) -> ExitCode {
         format!("{} checks", found.answering.len() + found.working.len() + found.issues.len());
     match (failed.len(), looks.len()) {
         (0, 0) => look::success("Everything works", &checks),
-        (0, 1) => look::result(Mark::Partly, "One thing needs you", &checks),
-        (0, many) => {
-            look::result(Mark::Partly, &format!("{} things need you", look::number(many)), &checks);
-        }
-        (1, _) => look::result(Mark::Stopped, "One thing doesn't work", &checks),
-        (many, _) => {
-            let text = format!("{} things don't work", look::number(many));
-            look::result(Mark::Stopped, &text, &checks);
-        }
+        (0, looks) => look::result(Mark::Partly, &verdict(0, looks), &checks),
+        (failed, looks) => look::result(Mark::Stopped, &verdict(failed, looks), &checks),
     }
     for issue in failed.iter().chain(&looks) {
         look::blank();
@@ -141,7 +191,9 @@ fn report(found: &Found) -> ExitCode {
         look::blank();
         look::detail(&format!("Working: {}", working.join(" · ")));
     }
-    if found.setup_helps {
+    if found.setup_helps && found.issues.iter().all(|issue| issue.what == NOT_IN_SKILLS) {
+        look::next("Guard them too", "rv setup");
+    } else if found.setup_helps {
         look::next("Repair the agents", "rv setup");
     } else if found.issues.is_empty() {
         look::next("See what agents did", "rv log");
@@ -190,7 +242,16 @@ fn not_set_up(paths: &Paths, stage: &Stage, found: &mut Found) {
 fn check(host: Host, paths: &Paths, stage: &Stage, found: &mut Found) -> bool {
     let name = agent(host);
     let not_guarded = format!("{name} is not guarded");
+    let is_partly = host == Host::Claude && wiring::misses_only_skills(paths).unwrap_or(false);
     let wired = match wiring::check(host, paths) {
+        Ok(Wired::Broken(_)) if is_partly => {
+            found.setup_helps = true;
+            found.look(NOT_IN_SKILLS, SKILLS);
+            Ok(Wired::Yes)
+        }
+        wired => wired,
+    };
+    let wired = match wired {
         Ok(wired) => wired,
         Err(error) => {
             found.failed(not_guarded, &look::plainly(&error, paths.home()));
@@ -269,6 +330,36 @@ fn settings_elsewhere(paths: &Paths, found: &mut Found) {
     }
 }
 
+/// Tools that agents used this week and rv does not know, though they may be a
+/// shell under a new name.
+fn unknown_tools(paths: &Paths, found: &mut Found) {
+    const WEEK: i64 = 7 * 24;
+    let Ok(entries) = Log::at(paths.log()).entries() else { return };
+    let now = Timestamp::now();
+    let is_recent = |entry: &Entry| now.duration_since(entry.at).as_hours() < WEEK;
+    let mut used: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for entry in entries.map_while(Result::ok).take_while(is_recent) {
+        if let (Some(host), Event::Unchecked { tool }) = (entry.host, entry.event)
+            // A newer rv may know it by now.
+            && !knows_tool(&tool)
+        {
+            used.entry(agent(host)).or_default().insert(look::plain(&tool));
+        }
+    }
+    for (name, tools) in used {
+        let all = tools.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", ");
+        let (what, it) = match tools.len() {
+            1 => ("a tool", "It"),
+            _ => ("tools", "Each"),
+        };
+        let then = format!(
+            "{all}. {it} may run commands, and rv doesn't check them. A newer rv may know more: \
+             {COMMAND_NAME} upgrade"
+        );
+        found.look(format!("{name} uses {what} that rv doesn't know"), &then);
+    }
+}
+
 /// Whether the command can be typed.
 fn command(paths: &Paths, found: &mut Found) {
     let on_path = std::env::var_os("PATH").is_some_and(|path| {
@@ -328,7 +419,10 @@ fn log(paths: &Paths, found: &mut Found) {
         Ok(()) => found.works("log"),
         Err(error) => {
             let folder = look::place(&folder, paths.home());
-            found.failed("rv can't write its log", &format!("{folder} can't be written: {error}"));
+            found.failed(
+                "rv can't write its log",
+                &format!("{folder} can't be written: {}", rv_core::error::said(&error)),
+            );
         }
     }
 }

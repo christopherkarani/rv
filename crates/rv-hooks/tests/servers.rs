@@ -6,7 +6,7 @@ use std::fs;
 
 use rv_core::{App, Paths};
 use rv_hooks::wiring::Wired;
-use rv_hooks::wiring::servers::{Theirs, check, install, is_here, remove, theirs};
+use rv_hooks::wiring::servers::{Theirs, check, install, is_here, of_project, remove, theirs};
 use serde_json::{Value, json};
 
 struct Home {
@@ -17,9 +17,9 @@ struct Home {
 impl Home {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let paths = Paths::at(folder.path().join(".rv2"), folder.path());
+        let paths = Paths::at(folder.path().join(".rv"), folder.path());
         let home = Self { folder, paths };
-        home.put(".rv2/bin/rv", "");
+        home.put(".rv/bin/rv", "");
         home
     }
 
@@ -101,10 +101,10 @@ fn every_app_starts_rv_and_loses_nothing() {
         assert_eq!(check(app, &home.paths).unwrap(), Wired::Yes, "{app}: {with}");
         assert!(with.contains("mine") == theirs.contains("mine"));
         let plain = with.replace("  // mine\n", "");
-        let entry = parsed(app, &plain).pointer(&format!("{under}/rv2")).unwrap().clone();
+        let entry = parsed(app, &plain).pointer(&format!("{under}/rv")).unwrap().clone();
         let words =
             [entry["command"].clone(), entry["args"].clone()].map(|v| v.to_string()).join(" ");
-        for word in [".rv2/bin/rv", "\"mcp\"", "\"serve\"", &format!("\"{app}\"")] {
+        for word in [".rv/bin/rv", "\"mcp\"", "\"serve\"", &format!("\"{app}\"")] {
             assert!(words.contains(word), "{app}: {words}");
         }
         install(app, &home.paths, &[]).unwrap();
@@ -182,14 +182,14 @@ fn another_rv_is_not_a_server() {
     let home = Home::new();
     home.put(
         ".cursor/mcp.json",
-        r#"{"mcpServers": {"rv": {"command": "/Users/ann/.local/bin/rv", "args": ["mcp", "serve", "--host", "cursor"]}}}"#,
+        r#"{"mcpServers": {"rv2": {"command": "/Users/ann/.rv2/bin/rv", "args": ["mcp", "serve", "cursor"]}, "rv": {"command": "/Users/ann/.local/bin/rv", "args": ["mcp", "serve", "--host", "cursor"]}}}"#,
     );
     assert!(theirs(App::Cursor, &home.paths).unwrap().is_empty());
     install(App::Cursor, &home.paths, &[]).unwrap();
     let text = home.read(".cursor/mcp.json").unwrap();
-    assert!(text.contains("--host") && text.contains("rv2"));
+    assert!(!text.contains("--host") && !text.contains("rv2"), "{text}");
     // One from an rv that moved is put right.
-    home.put(".cursor/mcp.json", &text.replace(".rv2/bin/rv", "old/bin/rv"));
+    home.put(".cursor/mcp.json", &text.replace(".rv/bin/rv", "old/bin/rv"));
     assert!(matches!(check(App::Cursor, &home.paths).unwrap(), Wired::Broken(_)));
     install(App::Cursor, &home.paths, &[]).unwrap();
     assert_eq!(check(App::Cursor, &home.paths).unwrap(), Wired::Yes);
@@ -206,4 +206,19 @@ fn a_broken_file_is_left_alone() {
         assert!(check(app, &home.paths).is_err() && theirs(app, &home.paths).is_err());
         assert_eq!(home.read(file(app).0).unwrap(), text);
     }
+}
+
+#[test]
+fn a_projects_own_file_is_read() {
+    let home = Home::new();
+    let project = home.paths.home().join("shop");
+    assert!(of_project(&project).unwrap().is_empty());
+    let entry = json!({"command": "npx", "args": ["-y", "acme-mcp"]});
+    let rv = json!({"command": "/x/.rv/bin/rv", "args": ["mcp", "serve", "claude"]});
+    let all = json!({"mcpServers": {"acme": entry, "rv": rv}});
+    home.put("shop/.mcp.json", &all.to_string());
+    let found = of_project(&project).unwrap();
+    assert_eq!((found.len(), found[0].name.as_str(), &found[0].entry), (1, "acme", &entry));
+    home.put("shop/.mcp.json", "{");
+    assert!(of_project(&project).is_err());
 }

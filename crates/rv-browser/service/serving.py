@@ -416,9 +416,11 @@ def lend_libraries():
     with open("/etc/ld.so.conf.d/rv-browser.conf", "w") as f:
         f.write(folder + "\n")
     subprocess.run(["/sbin/ldconfig"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, check=True)
-    if not os.path.lexists("/etc/fonts/fonts.conf"):
-        os.makedirs("/etc/fonts", exist_ok=True)
-        os.symlink(MOUNT + "/fonts.conf", "/etc/fonts/fonts.conf")
+    # Beside the image's own fonts, which have no emoji and no Chinese.
+    own = os.path.lexists("/etc/fonts/fonts.conf")
+    fonts = "/etc/fonts/conf.d/60-rv-browser.conf" if own else "/etc/fonts/fonts.conf"
+    os.makedirs(os.path.dirname(fonts), exist_ok=True)
+    quietly(os.symlink, MOUNT + "/fonts.conf", fonts)
 
 os.makedirs(HOME, exist_ok=True)
 os.chmod(HOME, 0o755)

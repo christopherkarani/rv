@@ -206,3 +206,55 @@ fn a_second_working_folder_comes_back() {
     let status = world.try_run_in(&second, "git status --porcelain");
     assert_eq!(String::from_utf8_lossy(&status.stdout), " M a.txt\n M b.txt\n");
 }
+
+/// Undo takes these along, so a person is told first.
+#[test]
+fn what_was_changed_after_the_command_is_told() {
+    let late = |world: &World, name: &str| {
+        let file = std::fs::File::options().write(true).open(world.project.join(name)).unwrap();
+        let soon = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        file.set_modified(soon).unwrap();
+    };
+    let names = |world: &World, copy: &rv_undo::Copy| {
+        let all = world.keeper.changed_since(copy).later.into_iter();
+        all.map(|one| one.path.strip_prefix(&world.project).unwrap().display().to_string())
+            .collect::<Vec<_>>()
+    };
+    let world = World::new();
+    let copy = world.does("rm -rf src && echo gone > a.txt").unwrap();
+    assert!(names(&world, &copy).is_empty(), "the command's own work is no news");
+    let in_doubt = world.keeper.changed_since(&copy).in_doubt;
+    assert!(in_doubt.len() == 1 && in_doubt[0].path.ends_with("a.txt"), "{in_doubt:?}");
+    // The disk's clock can be a little behind the one that rv asks.
+    let tick = std::time::Duration::from_millis(9);
+    let ahead = rv_undo::Copy { at: in_doubt[0].at + tick, ..copy.clone() };
+    assert_eq!(world.keeper.changed_since(&ahead).in_doubt, in_doubt);
+    world.write("a.txt", "mine\n");
+    world.write("src/main.rs", "mine\n");
+    // The same as in the copy, and nothing to do with it.
+    world.write("src/deep/x.txt", "x\n");
+    world.write("src/more.rs", "mine\n");
+    for name in ["a.txt", "src/main.rs", "src/deep/x.txt", "src/more.rs"] {
+        late(&world, name);
+    }
+    assert_eq!(names(&world, &copy), ["a.txt", "src/main.rs"]);
+
+    // The undo keeps them, and brings them back when it is undone.
+    let back = world.undo(&copy);
+    let again = world.keeper.find(&back.replaced.unwrap()).unwrap();
+    assert!(names(&world, &again).is_empty(), "{again:?}");
+    world.undo(&again);
+    assert_eq!(world.read("src/main.rs"), "mine\n");
+}
+
+#[test]
+fn an_undo_that_takes_files_away_again_counts_them() {
+    let world = World::new();
+    world.run("mkdir -p old/in && touch old/1 old/2 old/in/3");
+    let copy = world.does("rm -rf old").unwrap();
+    assert_eq!(copy.new_files(), 0);
+    let again = world.keeper.find(&world.undo(&copy).replaced.unwrap()).unwrap();
+    assert_eq!((again.new_files(), again.brings_back()), (3, false));
+    let copy = world.keep("mkdir -p fresh/in && cp a.txt fresh/in/b.txt");
+    assert!(copy.is_none_or(|copy| copy.new_files() == 1));
+}

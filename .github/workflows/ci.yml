@@ -41,7 +41,11 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     steps:
+      # A build is named by its commit, and a pull request's own is not the
+      # merge that GitHub makes of it.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/cache@v4
         with:
           path: |
@@ -59,7 +63,7 @@ jobs:
           shasum -a 256 release/out/rv-macos-arm64.tar.gz release/out/macos-arm64/bin/rv
       - uses: actions/upload-artifact@v4
         with:
-          name: rv2-macos-arm64
+          name: rv-macos-arm64
           path: release/out/rv-macos-arm64.tar.gz
           retention-days: 7
       - name: Test

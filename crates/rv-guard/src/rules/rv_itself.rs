@@ -7,14 +7,10 @@
 //!   or of what starts it.
 //! - `rv/stays-on`: stopping rv's processes or taking the program out.
 //!
-//! The commands are also the Swift rv's, which lives beside this one until the
-//! switch. Its files are not protected (`beside`).
-//!
 //! What a command does to a file (`touch`), where a name points (`spots`) and
 //! what a command starts (`inner`) are worked out here once, and the rules for
 //! key files and for agents' settings use the same answers.
 
-pub(super) mod beside;
 mod disk;
 mod inner;
 mod programs;
@@ -34,9 +30,6 @@ use rv_shell::Run;
 use crate::{Around, rules::stop};
 use spots::{Fit, Name};
 use touch::{How, Look, Touch};
-
-/// The name of rv's program in its own folder, and that of the command.
-const PROGRAMS: [&str; 2] = ["rv", rv_core::paths::COMMAND_NAME];
 
 /// `rv` commands that weaken rv, and writes, moves, deletes and kills aimed
 /// at rv's folder, its binary, or the line that calls it in an agent's
@@ -91,10 +84,10 @@ fn own_files(part: &str) -> Stop {
 fn aim(touch: &Touch, around: &Around) -> Option<Fit> {
     let name = &touch.name;
     // A program rv does not know gets rv's own program mostly to start it:
-    // `hyperfine '~/.rv2/bin/rv log'`, `lldb ~/.rv2/bin/rv`. One that breaks
+    // `hyperfine '~/.rv/bin/rv log'`, `lldb ~/.rv/bin/rv`. One that breaks
     // it is caught by the hook line, which stops everything then.
     let unknown = touch.how == How::Unknown;
-    if unknown && (is_program(name, &PROGRAMS) || touch.text.contains(' ')) {
+    if unknown && (is_program(name) || touch.text.contains(' ')) {
         return None;
     }
     fits(name, around).filter(|fit| {
@@ -109,19 +102,17 @@ fn aim(touch: &Touch, around: &Around) -> Option<Fit> {
 fn fits(name: &Name, around: &Around) -> Option<Fit> {
     let best = |a: Option<Fit>, b: Option<Fit>| if a == Some(Fit::Inside) { a } else { b.or(a) };
     let fit = best(name.in_folder(&around.rv_root), name.in_home(rv_core::paths::ROOT_NAME));
-    if is_program(name, &[rv_core::paths::COMMAND_NAME]) { Some(Fit::Inside) } else { fit }
+    if is_program(name) { Some(Fit::Inside) } else { fit }
 }
 
-/// `~/.local/bin/rv2`, `~/.rv2/bin/rv`: one of `names`, in a folder called
-/// `bin`.
-fn is_program(name: &Name, names: &[&str]) -> bool {
-    name.readings().any(|parts| {
-        let mut last = parts.iter().rev();
-        let file = last.next();
-        let in_bin = last.next().is_some_and(|folder| folder == "bin");
-        in_bin
-            && file.is_some_and(|file| {
-                file != "*" && names.iter().any(|name| words::glob_matches(file, name))
-            })
-    })
+/// `~/.local/bin/rv`, `/opt/homebrew/bin/rv`: rv where the shell finds it. A
+/// `bin/rv` that a project builds is not that.
+fn is_program(name: &Name) -> bool {
+    const HOME: [&str; 4] = [".rv/bin/rv", ".local/bin/rv", ".cargo/bin/rv", "bin/rv"];
+    const SYSTEM: [&str; 3] = ["/usr/local/bin/rv", "/opt/homebrew/bin/rv", "/usr/bin/rv"];
+    let is_all = name.readings().all(|parts| parts.last().is_some_and(|file| file == "*"));
+    let in_home = || HOME.iter().any(|spot| name.in_home(spot) == Some(Fit::Inside));
+    let in_system =
+        || SYSTEM.iter().any(|spot| name.in_folder(Path::new(spot)) == Some(Fit::Inside));
+    !is_all && (in_home() || in_system())
 }

@@ -118,6 +118,7 @@ impl Keeper {
             references: Vec::new(),
             git: Vec::new(),
             missing: Vec::new(),
+            lost: None,
             bytes: 0,
             undoes: None,
             put_back: None,
@@ -136,6 +137,7 @@ impl Keeper {
         copy.files = std::mem::take(&mut keeping.files);
         copy.references = std::mem::take(&mut keeping.references);
         copy.git = std::mem::take(&mut keeping.git);
+        copy.lost = keeping.missing.lost(copy.project.as_deref());
         copy.missing = keeping.missing.sentences(copy.project.as_deref(), &keeping.budget);
         copy.bytes = keeping.bytes;
         self.record(&copy)?;
@@ -230,6 +232,7 @@ impl Keeper {
             undoes: Some(copy.id.clone()),
             put_back: None,
             missing: Vec::new(),
+            lost: None,
             ..copy.clone()
         };
         let done = putter.finish(replaced).inspect_err(|_| self.remove(&new))?;

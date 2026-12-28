@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use rv_core::{CallKind, Host, RuleId, Stop, Takes, ToolCall};
+use rv_core::{CallKind, Deed, Host, RuleId, Stop, Takes, ToolCall};
 use rv_hooks::{Request, codec};
 use serde_json::{Value, json};
 
@@ -73,6 +73,8 @@ fn recorded_answers_are_given() {
         instead_note: None,
         yours_to_run: true,
         excerpt: "git reset --hard".into(),
+        deed: Deed::Run,
+        names: Vec::new(),
     };
     for host in Host::ALL {
         for case in rv_testkit::wire_cases(host) {
@@ -327,4 +329,74 @@ fn unreadable() {
     let after = json!({"hook_event_name": "PostToolUse", "tool_name": "Bash",
                        "tool_input": {"command": "ls"}});
     assert_eq!(codec(Host::Claude).read(after.to_string().as_bytes()), Request::NotForUs);
+}
+
+/// The agent waits for rv, and not for ever.
+#[test]
+fn a_patch_with_many_files_is_read_in_time() {
+    let files = (0..50_000).map(|file| format!("*** Update File: src/{file}.ts\n-a\n+b\n"));
+    let patch = format!("*** Begin Patch\n{}*** End Patch", files.collect::<String>());
+    let sent = json!({"tool_name": "apply_patch", "tool_input": {"command": patch}});
+    let start = std::time::Instant::now();
+    let call = call(Host::Codex, &sent);
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    assert_eq!(call.takes, Takes::default());
+}
+
+#[test]
+fn each_part_of_a_patch_counts_for_its_own_file() {
+    let gone = "-one\n-two\n-three\n-four\n-five\n-six\n";
+    let patch = format!(
+        "*** Begin Patch\n*** Update File: a.ts\n*** Update File: b.ts\n@@\n{gone}\
+         *** Update File: c.ts\n@@\n-x\n+y\n*** Update File: c.ts\n@@\n{gone}*** End Patch"
+    );
+    let sent = json!({"tool_name": "apply_patch", "tool_input": {"command": patch}});
+    let replaced = call(Host::Codex, &sent).takes.replaced;
+    assert_eq!(replaced, [PathBuf::from("b.ts"), PathBuf::from("c.ts")]);
+}
+
+#[test]
+fn a_file_ends_only_where_the_next_one_begins() {
+    let gone = "-one\n-two\n-three\n-four\n-five\n-six\n";
+    for before in [" ***bold***\n", " one\n-a\n+b\n*** End of File\n@@\n"] {
+        let patch =
+            format!("*** Begin Patch\n*** Update File: a.md\n@@\n{before}{gone}*** End Patch");
+        let sent = json!({"tool_name": "apply_patch", "tool_input": {"command": patch}});
+        let replaced = call(Host::Codex, &sent).takes.replaced;
+        assert_eq!(replaced, [PathBuf::from("a.md")], "{before}");
+    }
+}
+
+/// Agents rename their tools. A new name with a command is told, and nothing
+/// is made of one that is no shell.
+#[test]
+fn tools_that_rv_does_not_know() {
+    let ask = |tool: &str, input: Value| {
+        let sent = json!({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input});
+        rv_hooks::heard::unknown_tool(sent.to_string().as_bytes())
+    };
+    for (tool, input) in [
+        ("NewShell", json!({"command": "ls"})),
+        ("run_things", json!({"cmd": ["ls", "-l"]})),
+        ("put", json!({"path": "a", "content": "x"})),
+    ] {
+        assert_eq!(ask(tool, input).as_deref(), Some(tool));
+        assert!(!rv_hooks::heard::knows_tool(tool));
+    }
+    for (tool, input) in [
+        ("Bash", json!({"command": "ls"})),
+        ("apply_patch", json!({"command": "x"})),
+        ("Glob", json!({"pattern": "*", "path": "a"})),
+        ("WebFetch", json!({"url": "x", "prompt": "y"})),
+        ("Skill", json!({"command": "pdf"})),
+        ("Task", json!({"prompt": "x", "command": "/review"})),
+        ("mcp__shell__start", json!({"command": "ls"})),
+        ("rv_shell__start", json!({"command": "ls"})),
+        ("New", json!({"command": {"a": 1}})),
+    ] {
+        assert_eq!(ask(tool, input), None, "{tool}");
+    }
+    let nested = json!({"toolCall": {"name": "do_it", "args": {"CommandLine": "ls"}}});
+    let nested = rv_hooks::heard::unknown_tool(nested.to_string().as_bytes());
+    assert_eq!(nested.as_deref(), Some("do_it"));
 }

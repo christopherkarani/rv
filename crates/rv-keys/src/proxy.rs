@@ -26,7 +26,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::oneshot;
 
 use crate::authority::Authority;
-use crate::{Loan, Site, trust};
+use crate::follow::Lent;
+use crate::{Lending, Site, trust};
 
 mod connect;
 mod names;
@@ -91,7 +92,7 @@ pub struct Proxy {
 
 /// What the connections share.
 struct Shared {
-    loans: Vec<Loan>,
+    lent: Lent,
     authority: Authority,
     outside: Arc<rustls::ClientConfig>,
     addresses: HashMap<String, SocketAddr>,
@@ -112,8 +113,8 @@ impl Proxy {
     ///
     /// When the port, the random password or the run's certificate cannot be
     /// made.
-    pub fn start(loans: Vec<Loan>, on_use: OnUse, world: Outside) -> Result<Self> {
-        Self::begin(loans, on_use, world, None)
+    pub fn start(loans: impl Into<Lending>, on_use: OnUse, world: Outside) -> Result<Self> {
+        Self::begin(loans.into(), on_use, world, None)
     }
 
     /// The same for a box. It also answers the box's questions for names, at
@@ -124,16 +125,16 @@ impl Proxy {
     ///
     /// As [`Proxy::start`].
     pub fn start_for_box(
-        loans: Vec<Loan>,
+        loans: impl Into<Lending>,
         on_use: OnUse,
         world: Outside,
         rooms: HashMap<String, Room>,
     ) -> Result<Self> {
-        Self::begin(loans, on_use, world, Some(rooms))
+        Self::begin(loans.into(), on_use, world, Some(rooms))
     }
 
     fn begin(
-        loans: Vec<Loan>,
+        lending: Lending,
         on_use: OnUse,
         world: Outside,
         rooms: Option<HashMap<String, Room>>,
@@ -141,6 +142,7 @@ impl Proxy {
         let failed = |what: &str, why: &dyn std::fmt::Display| {
             Error::NotHere(format!("rv could not {what}: {why}"))
         };
+        let loans = lending.loans();
         let lends = !loans.is_empty();
         let hosts = loans.iter().flat_map(|l| &l.key.sites).map(|s| s.host.clone());
         let authority =
@@ -157,7 +159,7 @@ impl Proxy {
         let asked = asked.map_err(|e| failed("open a port for names", &e))?;
         let names = asked.as_ref().and_then(|(udp, _)| udp.local_addr().ok());
         let shared = Arc::new(Shared {
-            loans,
+            lent: lending.into(),
             authority,
             outside,
             addresses: world.addresses,

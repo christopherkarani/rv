@@ -8,6 +8,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing))]
 
 mod args;
+mod databases;
 mod judge;
 pub mod places;
 pub mod rules;
@@ -18,6 +19,7 @@ use std::path::PathBuf;
 
 use rv_core::Config;
 
+pub use databases::settings_files;
 pub use judge::{judge, read};
 pub use watch::{DEADLINE, judge_in_time};
 
@@ -33,4 +35,7 @@ pub struct Around {
     pub rv_root: PathBuf,
     /// The Git project the call starts in, when there is one.
     pub project: Option<PathBuf>,
+    /// A folder, and a variable that its settings point at a database on
+    /// another computer. Only for the commands that [`settings_files`] names.
+    pub far_databases: Vec<(PathBuf, &'static str)>,
 }

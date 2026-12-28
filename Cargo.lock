@@ -2914,6 +2914,7 @@ dependencies = [
  "rv-guard",
  "rv-hooks",
  "rv-keys",
+ "rv-known",
  "rv-log",
  "rv-mcp",
  "rv-packs",
@@ -2921,7 +2922,7 @@ dependencies = [
  "rv-undo",
  "serde",
  "serde_json",
- "strsim",
+ "sha2 0.11.3",
  "tempfile",
 ]
 
@@ -2945,6 +2946,7 @@ dependencies = [
  "rv-testkit",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2975,6 +2977,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "jiff",
  "keyring-core",
  "rcgen",
  "rustix",
@@ -3018,6 +3021,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "futures-core",
  "jiff",
  "reqwest",
  "rmcp",
@@ -3030,6 +3034,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sse-stream",
  "tempfile",
  "tokio",
  "toml 1.2.3+spec-1.1.0",

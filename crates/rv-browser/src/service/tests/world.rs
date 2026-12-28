@@ -103,6 +103,7 @@ impl World {
             name: "SHOP_KEY".to_owned(),
             sites: vec![rv_keys::Site::new(SITE)],
             kind: KeyKind::Sent,
+            which: None,
         };
         let value = rv_keys::Value::new("shop_live_51H8abcdefGHIJKL".to_owned());
         let outside = Outside {

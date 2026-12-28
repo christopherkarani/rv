@@ -93,6 +93,9 @@ pub struct Run {
     pub joint: Joint,
     /// Which word is a program in another language, if one is.
     pub code: Option<usize>,
+    /// Whether its name is that of a function which the text itself wrote:
+    /// `shutdown() { …; }; shutdown`.
+    pub is_function: bool,
     /// 0 for the text itself, 1 for text inside a `$(…)`, `sh -c` and so on.
     pub depth: u8,
 }

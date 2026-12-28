@@ -26,6 +26,7 @@ const EVERY_DAY: [Page; 3] = [
             ("rv undo", "pick a moment and see what comes back"),
             ("rv undo dx8jzr", "that one, at once"),
             ("rv undo --list", "every folder's"),
+            ("rv undo --list --json", "the same for a script"),
         ],
         notes: &[
             "rv can't take back pushes, uploads or calls to other services.",
@@ -35,7 +36,11 @@ const EVERY_DAY: [Page; 3] = [
     Page {
         word: "why",
         says: "why a command was stopped",
-        ways: &[("rv why", "the last stop"), ("rv why dx8jzr", "that command, also when it ran")],
+        ways: &[
+            ("rv why", "the last stop"),
+            ("rv why dx8jzr", "that command, also when it ran"),
+            ("rv why --json", "the answer for a script"),
+        ],
         notes: &["Each line of the log has an id. Enter opens it there."],
     },
     Page {
@@ -43,15 +48,29 @@ const EVERY_DAY: [Page; 3] = [
         says: "keys your agents use and never see",
         ways: &[
             ("rv keys", "your keys, and who used them last"),
-            ("rv keys add STRIPE_SECRET_KEY", "rv asks for the key, and it stays hidden"),
+            ("rv keys add", "paste one, and rv sees whose it is"),
+            ("rv keys add .env", "move the ones of this project"),
             ("rv keys add ACME_KEY --for api.acme.com", "say which site it may go to"),
-            ("rv keys remove STRIPE_SECRET_KEY", "take one off this computer"),
+            ("rv keys stripe", "where one goes, and who used it"),
+            ("rv keys swap stripe", "put a new one in its place"),
+            ("rv keys copy stripe", "on your clipboard, for a minute"),
+            ("rv keys remove stripe", "from this project, or everywhere"),
+            ("rv keys --json", "one JSON object a key, without its value"),
         ],
         notes: &["A key works in the project where you added it, and only at its own site."],
     },
 ];
 
-const LOOK_AND_SET_UP: [Page; 9] = [
+const LOOK_AND_SET_UP: [Page; 13] = [
+    Page {
+        word: "term",
+        says: "watch every agent in one window",
+        ways: &[("rv term", "who works now, and what they did this week")],
+        notes: &[
+            "The key ? shows every key in it. u puts something back, after a preview.",
+            "n starts an agent there, and rv term is back when it ends.",
+        ],
+    },
     Page {
         word: "log",
         says: "what agents did",
@@ -63,6 +82,33 @@ const LOOK_AND_SET_UP: [Page; 9] = [
             ("rv log --json", "one JSON object a line, for a script"),
         ],
         notes: &[],
+    },
+    Page {
+        word: "box",
+        says: "every open box, and closing them",
+        ways: &[
+            ("rv box", "each box, what it does now, and x to close one"),
+            ("rv box close", "the box of this folder"),
+            ("rv box close ~/shop", "the box of that folder"),
+            ("rv box close --all", "every open box, after one question"),
+            ("rv box --json", "one JSON object a box, for a script"),
+        ],
+        notes: &[
+            "Closing cuts off the step its agent is on. What it changed comes home, and rv undo takes it back.",
+            "Only a person can close a box.",
+        ],
+    },
+    Page {
+        word: "held",
+        says: "files from a box that rv kept aside",
+        ways: &[
+            ("rv held", "read them, let one in or delete it"),
+            ("rv held --json", "one JSON object a file, for a script"),
+        ],
+        notes: &[
+            "Your computer would run these by itself: a Git hook, an editor's task.",
+            "When a box brings one home, rv asks. After a no it waits here.",
+        ],
     },
     Page {
         word: "test",
@@ -88,7 +134,7 @@ const LOOK_AND_SET_UP: [Page; 9] = [
         ways: &[
             ("rv protect", "the tools, to switch with the space bar"),
             ("rv protect terraform", "turn one on"),
-            ("rv protect --off terraform", "turn one off, which asks you"),
+            ("rv protect terraform off", "turn one off, which asks you"),
         ],
         notes: &["Folders, Git work, disks, your keys and rv itself are always on."],
     },
@@ -97,9 +143,13 @@ const LOOK_AND_SET_UP: [Page; 9] = [
         says: "servers every agent shares",
         ways: &[
             ("rv mcp", "what each one did last"),
-            ("rv mcp add linear", "every agent gets it, and rv signs in once"),
+            ("rv mcp add", "pick from a list, with those your apps have"),
+            ("rv mcp add linear notion", "every agent gets them, and rv signs in once"),
             ("rv mcp add https://mcp.acme.com/mcp", "one that rv does not know"),
+            ("rv mcp add acme npx -y acme-mcp", "one that is a program, with its name first"),
             ("rv mcp linear", "what it can touch, and who has it"),
+            ("rv mcp linear tools", "what it can change, and what it only reads"),
+            ("rv mcp linear agents", "who has it, to switch with the space bar"),
             ("rv mcp linear off", "turn it off, for every agent"),
             ("rv mcp linear off codex", "only for one of them"),
             ("rv mcp linear off box", "only for the box in this folder"),
@@ -107,7 +157,7 @@ const LOOK_AND_SET_UP: [Page; 9] = [
             ("rv mcp remove linear", "every agent loses it"),
         ],
         notes: &[
-            "No agent sees a server's key or sign-in.",
+            "No agent sees a server's key or sign-in. Its key is in rv keys too.",
             "One that can use your files or screen stays out of boxes until you say so.",
         ],
     },
@@ -127,14 +177,36 @@ const LOOK_AND_SET_UP: [Page; 9] = [
     Page {
         word: "doctor",
         says: "check that everything works",
-        ways: &[("rv doctor", "asks every hook, and says what to do about a fault")],
+        ways: &[
+            ("rv doctor", "asks every hook, and says what to do about a fault"),
+            ("rv doctor --json", "the answer for a script"),
+        ],
         notes: &["It ends with 1 when something doesn't work."],
     },
     Page {
         word: "setup",
         says: "set rv up, or repair it",
-        ways: &[("rv setup", "finds your agents and puts rv before their commands")],
-        notes: &["It is safe to run again. Your own settings stay as they are."],
+        ways: &[
+            ("rv setup", "guards your agents, and offers your apps' servers and your keys"),
+            ("rv setup --yes", "takes what rv suggests, and asks nothing"),
+        ],
+        notes: &[
+            "It is safe to run again, and then asks only about what is new.",
+            "Keys are copied. A file changes only after a yes.",
+        ],
+    },
+    Page {
+        word: "upgrade",
+        says: "get the newest rv",
+        ways: &[
+            ("rv upgrade", "checks it beside this one, and then switches"),
+            ("rv upgrade --undo", "back to the version before"),
+            ("rv upgrade --list", "the versions on this computer"),
+        ],
+        notes: &[
+            "rv takes only what its makers signed.",
+            "Your keys, your log and what you can undo stay.",
+        ],
     },
     Page {
         word: "uninstall",
@@ -198,7 +270,7 @@ fn front() {
     for (title, pages) in [("Every day", &EVERY_DAY[..]), ("Look and set up", &LOOK_AND_SET_UP)] {
         group(title);
         for page in pages {
-            look::say(&format!("  {}{}", bold(&pad(page.word, 12)), grey(page.says)));
+            look::say(&look::two_columns(&bold(&pad(page.word, 12)), &grey(page.says)));
         }
     }
     look::next("One word's page", "rv undo --help");
@@ -217,8 +289,9 @@ fn agent(word: &str) {
         all.push((&more, "what follows goes to the agent"));
     }
     ways(&all);
+    let undo = typed("rv undo");
     notes(&[
-        "Its work comes home when it ends. rv2 undo takes all of it back.",
+        &format!("Its work comes home when it ends. {undo} takes all of it back."),
         "The keys rv finds stay outside: the box gets stand-ins.",
     ]);
 }
@@ -237,7 +310,7 @@ fn ways(all: &[(&str, &str)]) {
             look::say(&format!("  {}", grey(says)));
         } else {
             let command = pad(&typed(command), wide.max(LEAST) + 2);
-            look::say(&format!("  {}{says}", blue(&command)));
+            look::say(&look::two_columns(&blue(&command), says));
         }
     }
 }

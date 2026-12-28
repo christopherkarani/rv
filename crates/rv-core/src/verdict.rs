@@ -65,6 +65,49 @@ pub struct Stop {
     pub yours_to_run: bool,
     /// The part of the command that matched, already redacted, one line.
     pub excerpt: String,
+    /// How a person would do it themselves.
+    #[serde(default, skip_serializing_if = "Deed::is_run")]
+    pub deed: Deed,
+    /// What a file with keys calls them: `STRIPE_SECRET_KEY`. Never a value.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+}
+
+/// What an agent wanted to do, as a person would do it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Deed {
+    /// Run a command.
+    #[default]
+    Run,
+    /// Open a file.
+    Open,
+    /// Change a file, or take it away.
+    Change,
+}
+
+impl Deed {
+    /// Whether it is a command, as most stops are.
+    #[must_use]
+    pub const fn is_run(&self) -> bool {
+        matches!(self, Self::Run)
+    }
+}
+
+impl Stop {
+    /// `It sets STRIPE_SECRET_KEY and PORT.`, with `most` names at the most.
+    #[must_use]
+    pub fn sets(&self, most: usize) -> Option<String> {
+        let shown = self.names.get(..most).unwrap_or(&self.names);
+        let more = self.names.len() - shown.len();
+        let words = match (shown, more) {
+            ([], _) => return None,
+            (_, 1..) => format!("{} and {more} more", shown.join(", ")),
+            ([one], 0) => one.clone(),
+            ([first @ .., last], 0) => format!("{} and {last}", first.join(", ")),
+        };
+        Some(format!("It sets {words}."))
+    }
 }
 
 /// The answer the hook acts on. Two cases, on purpose: there is no "ask" and
@@ -107,6 +150,29 @@ impl Judgement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_make_a_sentence() {
+        let sets = |names: &[&str], most| {
+            let names = names.iter().map(|&name| name.to_owned()).collect();
+            let stop = Stop {
+                rule: None,
+                reason: String::new(),
+                instead: None,
+                instead_note: None,
+                yours_to_run: true,
+                excerpt: String::new(),
+                deed: Deed::Run,
+                names,
+            };
+            stop.sets(most)
+        };
+        assert_eq!(sets(&[], 6), None);
+        assert_eq!(sets(&["A"], 6).as_deref(), Some("It sets A."));
+        assert_eq!(sets(&["A", "B"], 6).as_deref(), Some("It sets A and B."));
+        assert_eq!(sets(&["A", "B", "C"], 3).as_deref(), Some("It sets A, B and C."));
+        assert_eq!(sets(&["A", "B", "C", "D"], 2).as_deref(), Some("It sets A, B and 2 more."));
+    }
 
     #[test]
     fn a_rule_names_its_pack() {

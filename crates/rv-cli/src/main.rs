@@ -5,10 +5,12 @@
 
 mod analytics;
 mod args;
+mod hear;
 mod help;
 mod hook;
 mod look;
 mod person;
+mod release;
 mod screens;
 mod typo;
 
@@ -23,6 +25,7 @@ fn main() -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
     match arguments.next() {
         Some(first) if first == "hook" => return hook::answer(arguments.next().as_deref()),
+        Some(first) if first == "hear" => return hear::listen(arguments.next().as_deref()),
         Some(first) if first == boxed::INSIDE => return boxed::start_inside(arguments),
         Some(first) if first == ports::WORD => {
             ports::inside();

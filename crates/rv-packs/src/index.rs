@@ -15,11 +15,14 @@ pub(crate) struct Entry {
 }
 
 /// The rules for a program. `mkfs.ext4` and `git.exe` fall back to `mkfs` and
-/// `git`.
+/// `git`, and `prisma@latest` to `prisma`, but `shutdown.sh` is no `shutdown`.
 pub(crate) fn find(program: &str) -> &'static [Entry] {
     let exact = named(program);
-    match program.split_once('.') {
-        Some((name, _)) if exact.is_empty() => named(name),
+    match program.split_once(['.', '@']) {
+        Some((name, _)) if exact.is_empty() => {
+            let entries = named(name);
+            if entries.iter().any(|entry| entry.tool.is_common_word) { &[] } else { entries }
+        }
         _ => exact,
     }
 }

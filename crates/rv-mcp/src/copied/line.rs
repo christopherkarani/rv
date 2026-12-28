@@ -38,7 +38,7 @@ pub(super) fn typed(mut words: Vec<String>, any_program: bool) -> Option<Draft> 
     let first = words.first()?.as_str();
     let adds = words.get(1).is_some_and(|word| word == "mcp")
         && words.get(2).is_some_and(|word| ["add", "add-json"].contains(&word.as_str()));
-    if adds && ["claude", "codex", "gemini", "rv", "rv2"].contains(&first) {
+    if adds && ["claude", "codex", "gemini", "rv"].contains(&first) {
         let is_json = words.get(2).is_some_and(|word| word == "add-json");
         words.drain(..3);
         return if is_json { added_json(&words) } else { added(words, set) };
@@ -53,7 +53,27 @@ pub(super) fn typed(mut words: Vec<String>, any_program: bool) -> Option<Draft> 
         words.insert(0, Draft::new(None, how).called()?);
         return added(words, set).map(|draft| Draft { name: None, ..draft });
     }
+    if any_program && starts_with_its_name(&words) {
+        return added(words, set);
+    }
     (any_program || STARTERS.contains(&first)).then(|| program(None, words, set))?
+}
+
+/// `acme https://…`, `acme -- ./server` and `acme python3 server.py`, as
+/// people type it to other programs. The first word of `acme-mcp serve` is
+/// the program itself.
+fn starts_with_its_name(words: &[String]) -> bool {
+    let [name, next, ..] = words else { return false };
+    let is_name = crate::servers::tidy_name(name).as_deref() == Some(&name.to_lowercase());
+    let goes_on = next == "--"
+        || ["https://", "http://", "/", "./", "../"].iter().any(|start| next.starts_with(start))
+        || STARTERS.contains(&next.as_str());
+    is_name && goes_on && !STARTERS.contains(&name.as_str()) && !is_installed(name)
+}
+
+fn is_installed(program: &str) -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).any(|folder| folder.join(program).is_file())
 }
 
 fn assignment(word: &str) -> Option<(&str, &str)> {

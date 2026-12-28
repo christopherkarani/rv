@@ -18,6 +18,17 @@ pub(super) fn run(host: Host) -> Reply {
     Reply { stdout: stdout.to_owned(), ..Reply::default() }
 }
 
+/// The answer that lets a call run and shows the person a line.
+pub(super) fn run_and_tell(host: Host, line: &str) -> Reply {
+    match host {
+        Host::Claude | Host::Codex => say(&json!({ "systemMessage": line }), 0),
+        // On standard output, rv's scripts take every word for a stop, and
+        // older ones close standard error.
+        Host::Opencode | Host::Pi => Reply { stderr: line.to_owned(), ..run(host) },
+        _ => run(host),
+    }
+}
+
 /// The answer that stops a call.
 pub(super) fn stop(host: Host, stop: &Stop, person: Option<&str>) -> Reply {
     let text = card::for_agent(stop, person);
@@ -51,7 +62,9 @@ pub(super) fn stop(host: Host, stop: &Stop, person: Option<&str>) -> Reply {
             }),
             0,
         ),
-        Host::Grok | Host::Antigravity => say(&denied(&text, stop), 0),
+        Host::Grok => say(&denied(&text, stop), 0),
+        // Only what its manual names. It may throw away an answer with more.
+        Host::Antigravity => say(&json!({ "decision": "deny", "reason": text }), 0),
         // rv's own script in these four reads the answer, and lets a call run
         // only on exit 0 and silence.
         Host::Opencode | Host::Pi | Host::Hermes | Host::Openclaw => say(&denied(&text, stop), 1),

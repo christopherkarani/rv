@@ -1,26 +1,44 @@
 //! What agents may read in rv's own folders.
 //!
-//! The settings, the log and kept copies are open: an agent that can read why
-//! something stopped does better work. Files with keys and logins in them are
-//! not. The same goes for `~/.config/rv`, the Swift rv's folder.
+//! The settings and kept copies are open. Files with keys and logins in them
+//! are not, and neither is the log: it holds what the person asked their other
+//! agents. `rv log` and `rv why` say why something stopped, without that. The
+//! same goes for the keys in `~/.config/rv`, the Swift rv's folder.
 
 use rv_core::paths::ROOT_NAME;
 
 use crate::rules::rv_itself::spots::Name;
 use crate::rules::rv_itself::words::{glob_matches, has_glob};
 
-/// Whether reading this would show a key or a login that rv keeps. `deep`
-/// says that everything below is read too.
-pub(super) fn is_closed(name: &Name, deep: bool) -> bool {
-    name.below_home(ROOT_NAME).iter().any(|rest| ours_closed(rest, deep))
-        || name.below_home(".config/rv").iter().any(|rest| swift_closed(rest, deep))
+/// What reading a file of rv's would show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Shows {
+    /// A key or a login that rv keeps.
+    Keys,
+    /// What the person asked their agents, and what those answered.
+    Words,
 }
 
-/// `~/.rv2`: `keys` and `box` hold keys and the homes of boxed agents.
+/// What an agent would see here that it may not. `deep` says that everything
+/// below is read too.
+pub(super) fn shows(name: &Name, deep: bool) -> Option<Shows> {
+    let ours = name.below_home(ROOT_NAME);
+    if ours.iter().any(|rest| ours_closed(rest, deep))
+        || name.below_home(".config/rv").iter().any(|rest| swift_closed(rest, deep))
+    {
+        return Some(Shows::Keys);
+    }
+    let in_log = |rest: &&[String]| rest.first().is_some_and(|first| glob_matches(first, "log"));
+    ours.iter().any(in_log).then_some(Shows::Words)
+}
+
+/// `~/.rv`: `keys` and `box` hold keys and the homes of boxed agents.
 fn ours_closed(rest: &[String], deep: bool) -> bool {
     let reaches = |part: &str| glob_matches(part, "keys") || glob_matches(part, "box");
     match rest.split_first() {
         None => deep,
+        // Some of the files that `find ~/.rv -name …` finds.
+        Some((first, _)) if first == "…" => true,
         Some((first, _)) if has_glob(first) => reaches(first),
         Some((first, below)) if first == "box" => box_closed(below, deep),
         Some((first, _)) => first == "keys",

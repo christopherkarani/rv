@@ -14,8 +14,9 @@ pub struct Agent {
     /// What it would get for itself at its first start, while it takes no key.
     pub helpers: Option<Helpers>,
     /// The file it keeps its own sign-in in, below its home. rv looks at
-    /// whether it is there, and never into it.
-    pub sign_in: &'static str,
+    /// whether it is there, and never into it. `None` for one that keeps it
+    /// together with everything else.
+    pub sign_in: Option<&'static str>,
     /// What tells it not to ask before each command. The box is the wall, and
     /// rv's hook still judges.
     starts_with: &'static [&'static str],
@@ -44,6 +45,9 @@ pub enum Installer {
     Script(&'static str),
 }
 
+/// What every agent answers without a session.
+const ABOUT: [&str; 5] = ["--help", "-h", "--version", "-v", "-V"];
+
 /// What rv knows about an agent in a box. `None` for one it does not start.
 #[must_use]
 pub const fn agent(host: Host) -> Option<Agent> {
@@ -52,7 +56,7 @@ pub const fn agent(host: Host) -> Option<Agent> {
             program: "claude",
             installer: Installer::Npm("@anthropic-ai/claude-code"),
             helpers: None,
-            sign_in: ".claude/.credentials.json",
+            sign_in: Some(".claude/.credentials.json"),
             starts_with: &[],
             asks: &[],
             chores: &[],
@@ -61,7 +65,7 @@ pub const fn agent(host: Host) -> Option<Agent> {
             program: "codex",
             installer: Installer::Npm("@openai/codex"),
             helpers: None,
-            sign_in: ".codex/auth.json",
+            sign_in: Some(".codex/auth.json"),
             starts_with: &["--dangerously-bypass-approvals-and-sandbox"],
             asks: &[
                 "--dangerously-bypass-approvals-and-sandbox",
@@ -99,7 +103,7 @@ pub const fn agent(host: Host) -> Option<Agent> {
             program: "opencode",
             installer: Installer::Npm("@opencode/cli"),
             helpers: None,
-            sign_in: ".local/share/opencode/auth.json",
+            sign_in: None,
             starts_with: &["--auto"],
             asks: &["--auto", "--yolo", "--dangerously-skip-permissions"],
             chores: &[
@@ -133,7 +137,7 @@ pub const fn agent(host: Host) -> Option<Agent> {
                 get: "const its = await import(`${process.argv[1]}/dist/utils/tools-manager.js`);\
                       await Promise.all(['fd', 'rg'].map((tool) => its.ensureTool(tool)));",
             }),
-            sign_in: ".pi/agent/auth.json",
+            sign_in: Some(".pi/agent/auth.json"),
             starts_with: &[],
             asks: &[],
             chores: &[],
@@ -142,7 +146,7 @@ pub const fn agent(host: Host) -> Option<Agent> {
             program: "agy",
             installer: Installer::Script("https://antigravity.google/cli/install.sh"),
             helpers: None,
-            sign_in: ".gemini/antigravity-cli/credentials.json",
+            sign_in: Some(".gemini/antigravity-cli/credentials.json"),
             starts_with: &["--dangerously-skip-permissions"],
             asks: &["--dangerously-skip-permissions", "--mode"],
             chores: &[
@@ -173,9 +177,8 @@ impl Agent {
     pub fn words(&self, typed: &[OsString]) -> Vec<OsString> {
         let options = typed.iter().take_while(|word| *word != "--");
         let is_free = options.into_iter().all(|word| !self.is_chosen(word));
-        let is_chore = typed.first().is_some_and(|word| self.chores.iter().any(|c| word == c));
         let mut words = typed.to_vec();
-        if is_free && !is_chore {
+        if is_free && self.starts_session(typed) {
             // OpenCode knows it only behind the word that starts a run.
             let at = usize::from(self.program == "opencode" && typed.first().is_some_and(is_run));
             words.splice(at..at, self.starts_with.iter().map(Into::into));
@@ -183,10 +186,18 @@ impl Agent {
         words
     }
 
+    /// Whether these words start a session, and not one of its chores.
+    #[must_use]
+    pub fn starts_session(&self, words: &[OsString]) -> bool {
+        let is_about = |word: &OsString| ABOUT.iter().any(|about| word == about);
+        !words.first().is_some_and(|word| self.chores.iter().any(|chore| word == chore))
+            && !words.iter().take_while(|word| *word != "--").any(is_about)
+    }
+
     fn is_chosen(&self, word: &OsStr) -> bool {
         let word = word.to_string_lossy();
         let name = word.split('=').next().unwrap_or(&word);
-        ["--help", "-h", "--version", "-v", "-V"].contains(&name) || self.asks.contains(&name)
+        ABOUT.contains(&name) || self.asks.contains(&name)
     }
 }
 

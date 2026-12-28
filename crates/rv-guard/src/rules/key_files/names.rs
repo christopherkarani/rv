@@ -1,6 +1,7 @@
 //! The files that hold keys, by name.
 
 use crate::rules::rv_itself::spots::{Fit, Name};
+use crate::rules::rv_itself::touch::How;
 use crate::rules::rv_itself::words::glob_matches;
 
 /// Where a file must be to count.
@@ -20,6 +21,24 @@ pub(super) struct KeyFile {
     pub(super) id: &'static str,
     pub(super) path: &'static str,
     pub(super) kind: Kind,
+}
+
+impl KeyFile {
+    /// Whether it is lines of `NAME=value`.
+    pub(super) fn is_dotenv(&self) -> bool {
+        self.path == ".env" || self.kind == Kind::EnvVariant
+    }
+
+    /// Whether this happens to a file beside the keys that is no secret: a
+    /// public key that is read, a server that is added to those SSH knows.
+    pub(super) fn is_to_share(&self, name: &Name, how: How) -> bool {
+        let is_open = |file: &String| {
+            file.ends_with(".pub") && how.opens()
+                || file == "known_hosts" && matches!(how, How::Reads | How::Adds)
+        };
+        // Also with links followed: `x.pub` can lead to the private key.
+        self.path == ".ssh" && name.readings().all(|parts| parts.last().is_some_and(is_open))
+    }
 }
 
 const fn row(id: &'static str, path: &'static str, kind: Kind) -> KeyFile {

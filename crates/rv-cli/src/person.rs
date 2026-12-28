@@ -67,10 +67,22 @@ pub(crate) fn check(deed: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether a person can be asked on the terminal, also where standard input
+/// is a script, as under `curl … | sh`: questions read the terminal itself.
+pub(crate) fn can_ask() -> bool {
+    look::is_live() && look::has_keyboard() && agent_above().is_none()
+}
+
 /// Whether a list can stay open here: a person looks at it, and no agent
 /// waits for it to end.
 pub(crate) fn is_here() -> bool {
     look::is_live() && check("").is_ok()
+}
+
+/// Whether no agent runs this, by its mark or by the processes above. Some
+/// agents set no mark, and a script can take one away.
+pub(crate) fn is_alone() -> bool {
+    agent_above().is_none()
 }
 
 /// The agent whose mark is in the environment.

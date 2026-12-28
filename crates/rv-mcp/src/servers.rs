@@ -71,6 +71,41 @@ impl How {
             _ => false,
         }
     }
+
+    /// Both as one, with the settings of both. `None` when they are different
+    /// servers, or when one setting has two values: `PROFILE=work` in one app
+    /// and `PROFILE=home` in another are two.
+    #[must_use]
+    pub fn joined(&self, other: &Self) -> Option<Self> {
+        if !self.is_same(other) {
+            return None;
+        }
+        let mut both = self.clone();
+        match (&mut both, other) {
+            (Self::Address { headers, .. }, Self::Address { headers: more, .. }) => {
+                take_all(headers, more)?;
+            }
+            (
+                Self::Program { variables, folder, .. },
+                Self::Program { variables: more, folder: other, .. },
+            ) => {
+                take_all(variables, more)?;
+                if folder != other {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        Some(both)
+    }
+}
+
+/// Adds what is missing. `None` when a name has another value.
+fn take_all(ours: &mut BTreeMap<String, String>, more: &BTreeMap<String, String>) -> Option<()> {
+    more.iter().try_for_each(|(name, value)| {
+        let kept = ours.entry(name.clone()).or_insert_with(|| value.clone());
+        (kept == value).then_some(())
+    })
 }
 
 /// The host and port in an address.
@@ -129,6 +164,9 @@ pub struct Server {
     /// [`reach`](crate::reach) decides.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub boxes: BTreeMap<PathBuf, bool>,
+    /// Their word on it for every other box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_boxes: Option<bool>,
     /// Keys from `rv keys` that it uses, by their variable. A program gets a
     /// stand-in, and a header the key itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -140,6 +178,9 @@ pub struct Server {
     /// Whether a person signs in to it in the browser.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signs_in: bool,
+    /// When they did so last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_in: Option<Timestamp>,
     /// Where programs were found when it was added. An app started from the
     /// Dock knows fewer places than a terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -165,9 +206,11 @@ impl Server {
             on: true,
             not_in: Vec::new(),
             boxes: BTreeMap::new(),
+            other_boxes: None,
             keys: Vec::new(),
             own: Vec::new(),
             signs_in: false,
+            signed_in: None,
             path: None,
             before: Vec::new(),
             added: Timestamp::now(),
@@ -183,7 +226,13 @@ impl Server {
     /// Whether the boxes of a project have it, when it is on.
     #[must_use]
     pub fn is_in_boxes_of(&self, project: &Path, reach: Reach) -> bool {
-        self.boxes.get(project).copied().unwrap_or(reach == Reach::Itself)
+        self.said_for(project).unwrap_or(reach == Reach::Itself)
+    }
+
+    /// What the person said about the boxes of a project, if they did.
+    #[must_use]
+    pub fn said_for(&self, project: &Path) -> Option<bool> {
+        self.boxes.get(project).copied().or(self.other_boxes)
     }
 }
 
@@ -356,6 +405,35 @@ mod tests {
 
     fn address(url: &str) -> How {
         How::Address { url: url.into(), headers: BTreeMap::new() }
+    }
+
+    #[test]
+    fn one_server_in_two_apps_has_the_settings_of_both() {
+        let notes = |of: &[(&str, &str)], folder: Option<&str>| How::Program {
+            program: "notes".into(),
+            arguments: vec!["serve".into()],
+            variables: of.iter().map(|(name, value)| ((*name).into(), (*value).into())).collect(),
+            folder: folder.map(PathBuf::from),
+        };
+        let bare = notes(&[], None);
+        let loud = notes(&[("LOG", "debug")], None);
+        assert_eq!(bare.joined(&loud), Some(loud.clone()));
+        assert_eq!(loud.joined(&bare), Some(loud.clone()));
+        let work = notes(&[("LOG", "debug"), ("PROFILE", "work")], None);
+        assert_eq!(notes(&[("PROFILE", "work")], None).joined(&loud), Some(work.clone()));
+        // Each does something else.
+        assert_eq!(work.joined(&notes(&[("PROFILE", "home")], None)), None);
+        assert_eq!(bare.joined(&notes(&[], Some("/tmp"))), None);
+        let at = |headers: &[(&str, &str)]| How::Address {
+            url: "https://mcp.example.com/mcp".into(),
+            headers: headers.iter().map(|(a, b)| ((*a).into(), (*b).into())).collect(),
+        };
+        assert_eq!(
+            address("https://mcp.example.com/mcp/").joined(&at(&[])).unwrap().url().unwrap(),
+            "https://mcp.example.com/mcp/"
+        );
+        assert_eq!(at(&[("Team", "a")]).joined(&at(&[("Team", "b")])), None);
+        assert_eq!(bare.joined(&at(&[])), None);
     }
 
     #[test]

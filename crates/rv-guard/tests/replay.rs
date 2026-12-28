@@ -53,10 +53,11 @@ fn recorded_commands() {
         });
         let around = Around {
             config: Config::default(),
-            rv_root: home.join(".rv2"),
+            rv_root: home.join(".rv"),
             home: home.clone(),
             // The recording computer's folders are not here to look at.
             project: cwd.clone(),
+            far_databases: Vec::new(),
         };
         let call = ToolCall {
             host: Host::Claude,

@@ -245,7 +245,8 @@ pub fn fetch_browser(paths: &Paths, tick: &mut dyn FnMut(u64, u64) -> bool) -> R
     // Others than this user read it in the box, so the modes matter.
     let done = Command::new("tar").arg("-xpzf").arg(&half).arg("-C").arg(&new).output();
     let failed = |why: String| Error::Program { program: "tar".to_owned(), why };
-    let done = done.map_err(|why| failed(format!("could not be started: {why}")))?;
+    let done = done
+        .map_err(|why| failed(format!("could not be started: {}", rv_core::error::said(&why))))?;
     if !done.status.success() {
         let _ = std::fs::remove_dir_all(&new);
         let said = String::from_utf8_lossy(&done.stderr).lines().next().unwrap_or("").to_owned();
@@ -360,7 +361,7 @@ fn download(
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|why| failed(format!("could not be started: {why}")))?;
+        .map_err(|why| failed(format!("could not be started: {}", rv_core::error::said(&why))))?;
     loop {
         if let Some(status) = curl.try_wait().map_err(|why| failed(why.to_string()))? {
             if status.success() {
@@ -386,7 +387,7 @@ mod tests {
 
     fn paths() -> (tempfile::TempDir, Paths) {
         let home = tempfile::tempdir().unwrap();
-        let paths = Paths::at(home.path().join(".rv2"), home.path());
+        let paths = Paths::at(home.path().join(".rv"), home.path());
         std::fs::create_dir_all(paths.helpers()).unwrap();
         (home, paths)
     }

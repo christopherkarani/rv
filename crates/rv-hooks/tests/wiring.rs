@@ -10,8 +10,8 @@ use std::process::Command;
 
 use rv_core::{Host, Paths};
 use rv_hooks::wiring::{
-    Wired, above_projects, check, install, leaves_out_opencode_plugin, remove, shell_line,
-    turns_codex_hooks_off,
+    Wired, above_projects, check, ear_line, hears, install, leaves_out_opencode_plugin, remove,
+    shell_line, turns_codex_hooks_off,
 };
 
 /// A home folder that goes away.
@@ -30,10 +30,10 @@ impl Home {
     fn new(name: &str) -> Self {
         let at = std::env::temp_dir().join(format!("rv-wiring-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&at);
-        fs::create_dir_all(at.join(".rv2/bin")).unwrap();
-        fs::write(at.join(".rv2/bin/rv"), "#!/bin/sh\n").unwrap();
-        fs::set_permissions(at.join(".rv2/bin/rv"), PermissionsExt::from_mode(0o755)).unwrap();
-        let paths = Paths::at(at.join(".rv2"), &at);
+        fs::create_dir_all(at.join(".rv/bin")).unwrap();
+        fs::write(at.join(".rv/bin/rv"), "#!/bin/sh\n").unwrap();
+        fs::set_permissions(at.join(".rv/bin/rv"), PermissionsExt::from_mode(0o755)).unwrap();
+        let paths = Paths::at(at.join(".rv"), &at);
         Self { at, paths }
     }
 
@@ -55,7 +55,7 @@ impl Home {
             for entry in fs::read_dir(folder).unwrap() {
                 let at = entry.unwrap().path();
                 let what = fs::symlink_metadata(&at).unwrap();
-                if at == self.at.join(".rv2") {
+                if at == self.at.join(".rv") {
                     continue;
                 }
                 let bytes = if what.is_file() { fs::read(&at).unwrap() } else { Vec::new() };
@@ -225,7 +225,7 @@ fn the_record_may_be_lost() {
         }
         let before = home.everything();
         install(host, &home.paths).unwrap();
-        fs::remove_file(home.at.join(".rv2/wired.json")).unwrap();
+        fs::remove_file(home.at.join(".rv/wired.json")).unwrap();
         remove(host, &home.paths).unwrap();
         // Folders stay, because nobody knows whose they are.
         let mut after = home.everything();
@@ -329,6 +329,31 @@ fn muse_shares_its_hooks_file() {
     assert!(text.contains(SWIFT) && text.contains("bin/rv' hook muse"), "{text}");
 }
 
+/// Muse starts without a settings file, and not with one that has no version.
+#[test]
+fn muse_gets_the_version_it_needs() {
+    let home = Home::new("muse-version");
+    let settings = ".config/muse/settings.json";
+    let version = |home: &Home| {
+        serde_json::from_str::<serde_json::Value>(&home.read(settings)).unwrap()["schema_version"]
+            .clone()
+    };
+    home.put(".config/muse/other", "");
+    install(Host::Muse, &home.paths).unwrap();
+    assert_eq!(version(&home), 1);
+    // As an older rv left it.
+    let hooks = home.at.join(".config/muse/rv-hook.json");
+    home.put(settings, &format!("{{\"managed_hooks_path\": \"{}\"}}", hooks.display()));
+    assert!(matches!(check(Host::Muse, &home.paths).unwrap(), Wired::Broken(_)));
+    install(Host::Muse, &home.paths).unwrap();
+    is_wired(Host::Muse, &home);
+    assert_eq!(version(&home), 1);
+    // A version that is there is the person's.
+    home.put(settings, "{\"schema_version\": 2}");
+    install(Host::Muse, &home.paths).unwrap();
+    assert_eq!(version(&home), 2);
+}
+
 #[test]
 fn settings_that_silence_hooks_are_seen() {
     let home = Home::new("silent");
@@ -427,6 +452,49 @@ said = ctx.hook(tool_name='terminal', args={'command': 'ls'}, task_id='t', sessi
 print('runs' if said is None else said['message'])
 ";
 
+/// What tells rv something can't stop an agent, and a guard without it is
+/// whole.
+#[test]
+fn a_guard_from_an_older_rv_is_whole() {
+    for host in [Host::Claude, Host::Codex, Host::Opencode, Host::Pi] {
+        let home = Home::new(&format!("deaf-{host}"));
+        for (file, text) in found(host) {
+            home.put(file, &text);
+        }
+        assert_eq!(hears(host, &home.paths).unwrap(), Wired::No, "{host}");
+        install(host, &home.paths).unwrap();
+        let hearing = home.everything();
+        let state = hears(host, &home.paths).unwrap();
+        assert!(matches!(state, Wired::Yes | Wired::Waiting(_)), "{host}: {state:?}");
+        // As an older rv left it.
+        let line = ear_line(host, &home.paths);
+        match host {
+            Host::Claude | Host::Codex => {
+                let file = if host == Host::Claude {
+                    ".claude/settings.json"
+                } else {
+                    ".codex/hooks.json"
+                };
+                let mut all: serde_json::Value = serde_json::from_str(&home.read(file)).unwrap();
+                for groups in all["hooks"].as_object_mut().unwrap().values_mut() {
+                    let is_ear = |group: &serde_json::Value| group["hooks"][0]["command"] == line;
+                    groups.as_array_mut().unwrap().retain(|group| !is_ear(group));
+                }
+                home.put(file, &all.to_string());
+            }
+            Host::Opencode => {
+                fs::remove_file(home.at.join(".config/opencode/plugins/rv-hear.js")).unwrap()
+            }
+            _ => fs::remove_file(home.at.join(".pi/agent/extensions/rv-hear.js")).unwrap(),
+        }
+        is_wired(host, &home);
+        assert_eq!(hears(host, &home.paths).unwrap(), Wired::No, "{host}");
+        install(host, &home.paths).unwrap();
+        assert_eq!(home.everything().len(), hearing.len(), "{host}");
+        assert_ne!(hears(host, &home.paths).unwrap(), Wired::No, "{host}");
+    }
+}
+
 /// Calls the script the way the agent does.
 fn node(host: Host) -> String {
     match host {
@@ -469,7 +537,7 @@ console.log(said?.block ? said.blockReason : 'runs');
 /// out.
 #[test]
 fn settings_above_those_of_a_project() {
-    let inside = Paths::at("/home/rv/.rv2", "/home/rv");
+    let inside = Paths::at("/home/rv/.rv", "/home/rv");
     let (file, text) = above_projects(Host::Claude, &inside).unwrap();
     assert_eq!(file, "/etc/claude-code/managed-settings.json");
     let settings: serde_json::Value = serde_json::from_str(&text).unwrap();

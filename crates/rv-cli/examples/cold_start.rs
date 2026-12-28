@@ -16,7 +16,7 @@ const RUNS: usize = 1_000;
 fn main() {
     let rv = std::env::args().nth(1).expect("the path of a release build of rv");
     let home = std::env::temp_dir().join(format!("rv-cold-start-{}", std::process::id()));
-    let installed = home.join(".rv2/bin/rv");
+    let installed = home.join(".rv/bin/rv");
     std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
     std::fs::copy(rv, &installed).unwrap();
 
