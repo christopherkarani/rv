@@ -195,7 +195,13 @@ pub(super) fn code(program: &str, code: &str, found: &mut Touches) {
     const SHELLS: [&str; 6] = ["$`", "execa", "zx", "shell", "Popen", "run("];
     let writes = may_write(program, code);
     let at_home = HOMES.iter().any(|word| code.contains(word));
-    let strings: Vec<String> = mentions::used(program, code)
+    // Only what goes to a shell, or to something like it, is a command line.
+    let is_command = !matches!(
+        program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'),
+        "python" | "node" | "bun" | "deno"
+    ) || !called(program, code).is_empty()
+        || SHELLS.iter().any(|word| code.contains(word));
+    let strings: Vec<String> = mentions::used(program, code, is_command)
         .unwrap_or_else(|| strings(code))
         .into_iter()
         .filter(|text| text.contains(['.', '/', '~']) && text.len() < 400)
@@ -203,12 +209,6 @@ pub(super) fn code(program: &str, code: &str, found: &mut Touches) {
     let parts: Vec<&str> =
         strings.iter().map(|text| text.trim_matches('/')).filter(|t| !t.contains(' ')).collect();
     let joined = parts.join("/");
-    // Only what goes to a shell, or to something like it, is a command line.
-    let is_command = !matches!(
-        program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'),
-        "python" | "node" | "bun" | "deno"
-    ) || !called(program, code).is_empty()
-        || SHELLS.iter().any(|word| code.contains(word));
     let lists = ["glob", "Glob", "Dir["].iter().any(|word| code.contains(word));
     // `"cat .env"` is no path, unlike `"My Files/.env"`.
     let is_said = |text: &str| {

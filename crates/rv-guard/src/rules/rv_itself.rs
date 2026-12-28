@@ -13,7 +13,9 @@
 
 mod disk;
 mod inner;
+mod meanings;
 mod mentions;
+mod parts;
 mod programs;
 mod replaces;
 pub(super) mod spots;

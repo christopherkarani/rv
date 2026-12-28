@@ -47,6 +47,9 @@ pub enum Piece {
     /// A string that is filled in when the program runs, as it is written:
     /// `{home}/x`.
     Filled(String),
+    /// A string that runs as a shell command, as it is written: Ruby's
+    /// backticks, and a string behind a name in JavaScript.
+    Shell(String),
     /// Anything else, one character. A line break counts, and a pattern such
     /// as `/a.b/` is its first mark.
     Mark(char),
@@ -59,13 +62,22 @@ pub fn pieces(program: &str, code: &str) -> Option<Vec<Piece>> {
     let language = super::language(program)?;
     let Cutter { found, filled, .. } = cut(code, language);
     let mut filled = filled.into_iter();
-    let piece = |token| match token {
-        Token::Name(name) => Piece::Name(name.to_owned()),
-        Token::Text(Some(text)) | Token::Shell(Some(text)) => Piece::Text(text),
-        Token::Text(None) | Token::Shell(None) => Piece::Filled(filled.next().unwrap_or_default()),
-        Token::Mark(mark) => Piece::Mark(mark),
-    };
-    Some(found.into_iter().map(piece).collect())
+    let mut pieces: Vec<Piece> = Vec::with_capacity(found.len());
+    for token in found {
+        // `$`cat ${name}``: the name says what the string is for.
+        let is_tagged = language == Language::Node && matches!(pieces.last(), Some(Piece::Name(_)));
+        pieces.push(match token {
+            Token::Name(name) => Piece::Name(name.to_owned()),
+            Token::Text(Some(text)) => Piece::Text(text),
+            Token::Text(None) if !is_tagged => Piece::Filled(filled.next().unwrap_or_default()),
+            Token::Text(None) | Token::Shell(None) => {
+                Piece::Shell(filled.next().unwrap_or_default())
+            }
+            Token::Shell(Some(text)) => Piece::Shell(text),
+            Token::Mark(mark) => Piece::Mark(mark),
+        });
+    }
+    Some(pieces)
 }
 
 struct Cutter<'c> {

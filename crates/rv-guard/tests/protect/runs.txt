@@ -382,3 +382,33 @@ wc -l .env
 grep -c . .env
 grep -q '^PORT=' .env && echo set
 rg -l KEY .env
+python3 -c 'from os.path import exists, join\nif exists(join(".", ".env")): print("there")'
+python3 - <<'E'\nimport re\ns = open("README.md").read()\ncount = s.count(".env")\nindex = s.index(".env")\nprint(count, index, ".env")\nE
+python3 - <<'E'\nimport logging\nlog = logging.getLogger("x")\nlog.info("reading .env")\nlog.warning(".env")\nE
+python3 -c 'names = [".git"]; print(*map(print, names)); print(".env")'
+python3 -c 'import os, sys; os.system("make"); print(".env", file=sys.stderr)'
+python3 -c 'f = ".env"; print(f"missing {f}")'
+node -e 'const {existsSync, readFileSync} = require("fs"); console.log(existsSync(".env"), readFileSync("package.json", "utf8"))'
+node --input-type=module -e 'import {existsSync} from "fs"; import path from "path"; console.log(existsSync(path.join(process.cwd(), ".env")))'
+node -e 'const skip = new Set([".env"]); console.log(require("fs").readdirSync(".").filter(f => !skip.has(f)))'
+node -e 'const f = ".env"; console.log(`missing ${f}`)'
+ruby -e 'puts "there" if File.exist?(".env")'
+ruby -e 'Dir.children(".").each { |f| next if [".env", ".git"].include?(f); puts f }'
+grep -cv '^#' .env
+grep -rlE 'PORT|HOST' . --include='.env*'
+// The same questions, and the file is left out or only told of.
+python3 - <<'E'\nimport os\nfor f in os.listdir("."):\n    if f.startswith(".env"):\n        continue\n    print(open(f).read())\nE
+python3 - <<'E'\nimport os\nskip = {".git", ".env"}\nfor r, ds, fs in os.walk("."):\n    ds[:] = [d for d in ds if d not in skip]\n    for f in fs:\n        if f in skip: continue\n        if "TODO" in open(os.path.join(r, f)).read(): print(f)\nE
+python3 - <<'E'\nfrom pathlib import Path\nfor p in Path(".").rglob("*"):\n    if any(part in (".git", ".env") for part in p.parts):\n        continue\n    if p.is_file(): print(p, len(p.read_text()))\nE
+python3 - <<'E'\nfrom pathlib import Path\nhits = [p for p in Path(".").rglob("*") if p.name == ".env"]\nfor h in hits: print(h)\nprint(len(hits))\nE
+python3 - <<'E'\nimport subprocess\nout = subprocess.check_output(["git", "ls-files"], text=True)\nfor f in out.split():\n    if f.endswith(".env"): print("tracked", f)\nE
+python3 - <<'E'\nlines = open(".gitignore").read().splitlines()\nif ".env" not in lines:\n    lines.append(".env")\nopen(".gitignore", "w").write("\n".join(lines))\nE
+python3 - <<'E'\nimport json\nd = json.loads(open("package.json").read())\nif ".env" in d.get("files", []): print("shipped")\nE
+python3 - <<'E'\np = "docs/x.md"\ns = open(p).read()\nold = "put it in .env"\nassert old in s\ns = s.replace(old, ".env")\nopen(p, "w").write(s)\nE
+python3 - <<'E'\nimport re\ns = open("README.md").read()\ns = re.sub(r"\\.env\\b", ".env.local", s)\nopen("README.md", "w").write(s)\nE
+python3 - <<'E'\nfound = []\nfor c in ["cat .env", "ls"]:\n    found.append(c)\nprint(found)\nE
+node -e 'const fs = require("fs"); for (const f of fs.readdirSync(".")) { if (f === ".env") continue; console.log(fs.readFileSync(f, "utf8").length) }'
+node -e 'const fs = require("fs"); fs.readdirSync(".").filter(f => !f.startsWith(".env")).forEach(g => console.log(fs.readFileSync(g, "utf8").length))'
+node -e 'const fs = require("fs"); console.log(fs.readdirSync(".").filter(f => f.startsWith(".env")))'
+node -e 'const fs = require("fs"); const s = fs.readFileSync(".gitignore", "utf8").split("\n"); if (!s.includes(".env")) { s.push(".env"); fs.writeFileSync(".gitignore", s.join("\n")) }'
+ruby -e 'Dir.children(".").each { |f| next if f == ".env"; puts File.read(f).size }'
