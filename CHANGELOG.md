@@ -3,13 +3,31 @@
 Each version has a heading with its number alone, such as `## 0.4.0`.
 `release/notes.sh` takes the text below it for the page of the release.
 
-## Not out yet
+## 0.4.0
 
-- The first release of the rv that is written in Rust.
-- `rv upgrade` gets the newest version, tries it beside the one that guards, and
-  only then switches. `rv upgrade --undo` goes back.
-- After an install, the shell finds `rv` by itself.
-- Several boxes with OpenCode can be open at once. They ended each other's
-  program in the background, and mixed up their chats.
-- Several boxes with Codex can be open at once. They damaged Codex's databases,
-  or the second one did not start.
+rv is new from the ground up. It is written in Rust now: one small program, with
+nothing that runs in the background.
+
+- **A box for your agent.** `rv claude`, `rv codex`, `rv opencode`, `rv pi` and
+  `rv agy` start the agent in a small virtual machine, on a copy of your project.
+  The work comes home when the agent ends. `rv box` lists the open ones.
+- **A guard for ten agents.** Harmful commands stop, with the reason and a safer
+  way. Everything else runs, and rv never asks.
+- **`rv undo`** puts back what an agent deleted or wrote over.
+- **Keys that agents use and never see.** They work with a stand-in, and rv puts
+  the real key in on its way to the one service it belongs to.
+- **MCP servers for every agent.** `rv mcp add linear` signs in once.
+- **`rv term`** shows all your agents in one window.
+- **`rv upgrade`** gets the newest version, tries it first, and only then
+  switches. `rv upgrade --undo` goes back.
+
+Get it with `curl -fsSL https://rykanv.com/install | sh`. If you have 0.3.3 or
+older, take it off with `rv uninstall` first. Your old settings are not carried
+over.
+
+Good to know:
+
+- It needs a Mac with Apple Silicon and macOS 14, or Linux. A box on Linux needs
+  KVM, and we have only tried boxes on Macs so far.
+- A released rv sends anonymous counts, never commands, names or paths.
+  `rv analytics off` ends that.
