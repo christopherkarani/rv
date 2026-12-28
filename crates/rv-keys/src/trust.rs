@@ -31,13 +31,30 @@ pub(crate) fn by_this_computer() -> Vec<CertificateDer<'static>> {
 #[cfg(target_os = "macos")]
 pub(crate) fn by_this_computer() -> Vec<CertificateDer<'static>> {
     use std::collections::HashMap;
+    use std::time::Duration;
 
     use security_framework::trust_settings::{Domain, TrustSettings, TrustSettingsForCertificate};
+
+    /// `errSecNoTrustSettings`.
+    const NO_SETTINGS: i32 = -25263;
+    const ASK_AGAIN: u32 = 5;
+    const MOMENT: Duration = Duration::from_millis(100);
 
     let mut all: HashMap<Vec<u8>, bool> = HashMap::new();
     for domain in [Domain::User, Domain::Admin, Domain::System] {
         let settings = TrustSettings::new(domain);
-        let Ok(certificates) = settings.iter() else { continue };
+        // A busy Mac refuses now and then, and answers a moment later. Only a
+        // person and an administrator may have no settings at all.
+        let mut asked = 1;
+        let certificates = loop {
+            match settings.iter() {
+                Ok(certificates) => break Some(certificates),
+                Err(why) if why.code() == NO_SETTINGS || asked == ASK_AGAIN => break None,
+                Err(_) => std::thread::sleep(MOMENT * asked),
+            }
+            asked += 1;
+        };
+        let Some(certificates) = certificates else { continue };
         for certificate in certificates {
             // No setting at all means that it is trusted.
             let trusted = match settings.tls_trust_settings_for_certificate(&certificate) {
