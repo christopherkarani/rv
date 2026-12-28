@@ -396,6 +396,14 @@ wc -l .env
 grep -c . .env
 grep -q '^PORT=' .env && echo set
 rg -l KEY .env
+grep -l KEY .env
+grep -l KEY .env 2>/dev/null
+grep -l KEY .env | head -1
+grep -l KEY .env | sort | wc -l
+grep -rl PRIVATE ~/.ssh | head
+grep -l KEY .env && echo set
+n=$(grep -c KEY .env); echo $n
+if grep -q KEY .env; then echo set; fi
 python3 -c 'from os.path import exists, join\nif exists(join(".", ".env")): print("there")'
 python3 - <<'E'\nimport re\ns = open("README.md").read()\ncount = s.count(".env")\nindex = s.index(".env")\nprint(count, index, ".env")\nE
 python3 - <<'E'\nimport logging\nlog = logging.getLogger("x")\nlog.info("reading .env")\nlog.warning(".env")\nE

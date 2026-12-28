@@ -98,7 +98,8 @@ pub(super) fn on_agent(
             files::is_or_holds(&touch.name, settings, touch.deep || brings)
         })
     };
-    let is_changed = others.flat_map(|run| touch::look(run, call, around)).any(|it| changes(&it));
+    let is_changed =
+        others.flat_map(|run| touch::look(run, false, call, around)).any(|it| changes(&it));
     is_changed
         .then(|| cannot("its settings change just before", "start it in a command of its own"))
         .flatten()

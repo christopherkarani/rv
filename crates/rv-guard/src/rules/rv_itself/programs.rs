@@ -232,9 +232,14 @@ fn search(program: &str, words: &[Word], found: &mut Touches) {
                 given.contains(['c', 'q', 'l']) && given.chars().all(|c| letters.contains(c))
             })
     }) && !args.has(&["--json"]);
-    let how = match (runs, counts) {
-        (true, _) => How::Unknown,
-        (_, true) => How::Looks,
+    // `grep -l KEY .env | xargs cat` opens what it names.
+    let lists = args.bare.iter().any(|word| {
+        *word == "--files-with-matches" || !word.starts_with("--") && word.contains('l')
+    });
+    let how = match (runs, counts, counts && lists) {
+        (true, ..) => How::Unknown,
+        (_, _, true) => How::Lists,
+        (_, true, _) => How::Looks,
         _ => How::Reads,
     };
     found.all(args.values(&["-f", "--file", "--exclude-from"]), How::Reads);

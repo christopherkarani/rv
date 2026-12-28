@@ -8,6 +8,7 @@ pub mod agent_settings;
 pub(crate) mod downloads;
 pub mod folders;
 pub mod key_files;
+mod names;
 pub mod rv_itself;
 
 use std::path::Path;
@@ -22,7 +23,7 @@ use crate::{Around, databases};
 /// person reads.
 pub(crate) fn on_run(at: usize, reading: &Reading, call: &ToolCall, around: &Around) -> Vec<Stop> {
     let Some(run) = reading.runs.get(at) else { return Vec::new() };
-    let seen = rv_itself::touch::look(run, call, around);
+    let seen = rv_itself::touch::look(run, names::go_on(at, &reading.runs), call, around);
     let mut stops = rv_itself::on_run(run, &seen, around);
     stops.extend(key_files::on_run(&seen, call, around));
     stops.extend(agent_settings::on_run(at, reading, &seen, call, around));

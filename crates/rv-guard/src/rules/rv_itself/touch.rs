@@ -17,6 +17,8 @@ use crate::Around;
 pub(crate) enum How {
     /// Only its name, size or existence is used: `ls`, `test -f`.
     Looks,
+    /// Its name is printed when something is in it: `grep -l`.
+    Lists,
     /// Its contents are read, copied or sent.
     Reads,
     /// Its mode, owner or time changes: `chmod`, `touch`.
@@ -35,7 +37,7 @@ impl How {
     /// Whether the file may be different afterwards.
     #[must_use]
     pub(crate) const fn changes(self) -> bool {
-        !matches!(self, Self::Looks | Self::Reads)
+        !matches!(self, Self::Looks | Self::Lists | Self::Reads)
     }
 
     /// Whether what is in it may come out.
@@ -87,14 +89,15 @@ pub(crate) struct Look {
     pub(crate) touches: Vec<Touch>,
 }
 
-/// The command itself first, then everything it starts.
+/// The command itself first, then everything it starts. `names_go_on` says
+/// that the names it prints reach a command that may open them.
 #[must_use]
-pub(crate) fn look(run: &Run, call: &ToolCall, around: &Around) -> Vec<Look> {
+pub(crate) fn look(run: &Run, names_go_on: bool, call: &ToolCall, around: &Around) -> Vec<Look> {
     let all = inner::with_inner(run).into_iter();
-    all.map(|run| Look { touches: touches(&run, call, around), run }).collect()
+    all.map(|run| Look { touches: touches(&run, names_go_on, call, around), run }).collect()
 }
 
-fn touches(run: &Run, call: &ToolCall, around: &Around) -> Vec<Touch> {
+fn touches(run: &Run, names_go_on: bool, call: &ToolCall, around: &Around) -> Vec<Touch> {
     let mut found = Touches::default();
     for redirect in &run.redirects {
         let how = match redirect.kind {
@@ -106,6 +109,9 @@ fn touches(run: &Run, call: &ToolCall, around: &Around) -> Vec<Touch> {
     }
     let from = found.0.len();
     programs::touches(run, call, around, &mut found);
+    for (_, how, _) in found.0.iter_mut().filter(|(_, how, _)| *how == How::Lists) {
+        *how = if names_go_on { How::Reads } else { How::Looks };
+    }
     if let CallKind::Shell(text) = &call.kind
         && run.under.iter().any(|wrapper| matches!(&**wrapper, "docker" | "podman"))
     {
