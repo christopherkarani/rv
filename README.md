@@ -90,7 +90,7 @@ before it runs. Most run. These stop:
 The agent gets the reason and a safer way:
 
 ```text
-✕ Stopped · throws away changes you haven't committed
+✕ rv stopped this · throws away changes you haven't committed
   git reset --hard origin/main
   Safer  git stash  (sets them aside; git stash pop brings them back)
 ```
@@ -140,8 +140,9 @@ week, and shows you where it would answer differently.
 rv decides everything on your computer. Commands, paths, names and keys never leave
 it.
 
-A released rv sends anonymous counts: that it was installed or taken off, that a box
-started, and once a day how many commands ran and were stopped.
+A released rv sends anonymous counts: that an install started and at which step it
+ended, that rv was taken off, that a box started, and once a day how many commands ran
+and were stopped.
 [Section 20](ARCHITECTURE.md#20-what-rv-sends-to-its-makers) lists each of them.
 `rv analytics off` ends it, and so does `DO_NOT_TRACK=1`. `rv` also asks GitHub
 once a day whether there is a newer version; `RV_NO_UPDATE_CHECK=1` ends that.

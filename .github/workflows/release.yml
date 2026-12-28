@@ -131,6 +131,7 @@ jobs:
       - name: Pack, and sign the list of files
         env:
           RV_RELEASE_SSH_SIGNING_KEY: ${{ secrets.RV_RELEASE_SSH_SIGNING_KEY }}
+          RV_POSTHOG_API_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.RV_POSTHOG_API_KEY || '' }}
         run: |
           mkdir -p release/out
           for build in builds/*/build.tar; do tar -xf "$build" -C release/out; done

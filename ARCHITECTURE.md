@@ -990,10 +990,13 @@ box; the channel `chrome` works.
 
 Anonymous counts, to PostHog, unless a person says no. `rv setup` says so once,
 with the command that ends it: `rv analytics off`. `DO_NOT_TRACK=1` and
-`RV_ANALYTICS=0` end it too. All of it is made in `rv-cli/src/analytics.rs`.
+`RV_ANALYTICS=0` end it too. All of it is made in `rv-cli/src/analytics.rs`, and
+the first two events, from before rv is there, in `release/install.sh`.
 
 | Event | When | What is in it |
 |---|---|---|
+| `install_started` | `install.sh` starts, and has said so | nothing more |
+| `install_failed` | it, or the setup it ends with, does not end well | the step, the exit code, and whether a person ended it |
 | `install` | the first `rv setup` that ends well | nothing more |
 | `daily_active` | once a day that rv is used | how many calls ran and were stopped, the packs and agents that are on, how often each of rv's commands was typed |
 | `first_stop` | once | the rule, and how many minutes after the install |
@@ -1006,7 +1009,8 @@ Each has a random id, rv's version, the system and its version, and
 - **Never** a command, a path, a name, a key, or a word that a person typed. Every
   text is one of rv's own, and is cut down to letters, digits and `. _ : -`.
 - **Nothing before the person knows.** The id is made when `rv setup` has said its
-  line. Until then nothing is written or sent.
+  line, or `install.sh` its own, which names `DO_NOT_TRACK=1`. Setup goes on with
+  the installer's id. Until then nothing is written or sent.
 - **Nobody waits.** At most once an hour a hook starts a process of its own, which
   counts from rv's log and sends with the system's `curl`. What could not be sent
   waits, and each event has an id, so that it counts once.

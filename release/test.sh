@@ -75,6 +75,55 @@ is "rv 0.0.9" "$("$work/home/.rv/before/0.0.9/bin/rv")"
 is older "$(cat "$work/home/.rv/before/0.0.9/lib/rv-linux")"
 is "rv $version" "$("$work/home/.rv/bin/rv" --version)"
 
+# Its counts, to a stand-in for PostHog.
+cat > "$work/posthog.py" <<'EOF'
+import http.server, sys
+class Door(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        said = self.rfile.read(int(self.headers["Content-Length"]))
+        with open(sys.argv[1], "ab") as to: to.write(said + b"\n")
+        self.send_response(200); self.end_headers()
+    def log_message(self, *_): pass
+door = http.server.HTTPServer(("127.0.0.1", 0), Door)
+print(door.server_port, flush=True)
+door.serve_forever()
+EOF
+heard=$work/heard && : > "$heard"
+python3 "$work/posthog.py" "$heard" > "$work/port" & posthog=$!
+trap 'kill "$posthog" 2> /dev/null || :; rm -rf "$work"' EXIT
+until [ -s "$work/port" ]; do sleep 0.1; done
+counted() { env -i HOME="$work/counted" PATH=/usr/bin:/bin NO_PROXY=127.0.0.1 "RV_POSTHOG_HOST=http://127.0.0.1:$(cat "$work/port")" "$@" sh out/assets/install.sh "$PWD/out/assets" 2>&1; }
+hears() { # how many events there are, once nothing more is on its way
+  for _ in $(seq 50); do [ "$(wc -l < "$heard")" -lt "$1" ] || break; sleep 0.1; done
+  [ "$(wc -l < "$heard")" -eq "$1" ] || { echo "expected $1 events:" >&2; cat "$heard" >&2; exit 1; }
+}
+mkdir "$work/counted" && RV_POSTHOG_API_KEY=phc_test release
+is 'opt out: DO_NOT_TRACK=1' "$(counted)" && hears 1
+is '"event":"install_started"' "$(cat "$heard")"
+python3 - "$heard" <<'EOF'
+import json, re, sys
+[line] = open(sys.argv[1])
+said = json.loads(line)
+[event] = said["batch"]
+about = event["properties"]
+assert said["api_key"] == "phc_test" and about["product"] == "rv", said
+assert re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", about["distinct_id"]), said
+assert about["os"] in ("linux", "macos") and about["arch"] in ("aarch64", "x86_64"), said
+EOF
+for no in DO_NOT_TRACK=1 RV_ANALYTICS=0 RV_ANALYTICS=Off CI=true; do
+  case "$(counted "$no")" in *nalytics*) echo "$no is not heard" >&2; exit 1 ;; esac
+done
+echo '{"analytics": {"enabled": false}}' > "$work/counted/.rv/config.json"
+is 'asked: setup' "$(counted)" && sleep 0.5 && hears 1
+rm "$work/counted/.rv/config.json" && rm out/assets/SHA256SUMS.sig
+is 'did not come from' "$(counted || :)" && hears 3
+is '"step":"download","exit_code":1,"result":"failed"' "$(cat "$heard")"
+# One that nobody answers changes nothing.
+kill "$posthog" && RV_POSTHOG_API_KEY=phc_test release
+is 'asked: setup' "$(counted)"
+! RV_POSTHOG_API_KEY='phc_|x' ./pack.sh > /dev/null 2>&1
+release
+
 # The signing plan needs no key, no Mac and no secret.
 mkdir -p out/macos-arm64/bin && touch out/macos-arm64/bin/rv
 is 'codesign --force --options runtime --timestamp' "$(./sign-macos.sh --dry-run)"

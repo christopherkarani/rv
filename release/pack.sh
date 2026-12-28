@@ -30,7 +30,15 @@ for folder in out/macos-* out/linux-*; do
   # Else a Mac's tar adds a second file for the attributes of each.
   COPYFILE_DISABLE=1 tar -czf "$assets/rv-$version-${folder#out/}.tar.gz" -C "$folder" LICENSE NOTICE bin lib
 done
-sed -e "s|^from=.*|from=$address|" -e "s|^version=.*|version=$version|" install.sh > "$assets/install.sh"
+key=${RV_POSTHOG_API_KEY:-}
+case "$key" in
+  "") ;;
+  *[!A-Za-z0-9_-]*) echo "pack: RV_POSTHOG_API_KEY is not a project key of PostHog" >&2; exit 1 ;;
+  phc_*) ;;
+  *) echo "pack: RV_POSTHOG_API_KEY is not a project key of PostHog" >&2; exit 1 ;;
+esac
+sed -e "s|^from=.*|from=$address|" -e "s|^version=.*|version=$version|" -e "s|^posthog_key=.*|posthog_key=$key|" \
+  install.sh > "$assets/install.sh"
 cd "$assets"
 if command -v sha256sum > /dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
 $sum ./*.tar.gz | sed 's|\./||' > SHA256SUMS
