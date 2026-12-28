@@ -18,6 +18,10 @@ on:
         description: "When GitHub has no Mac free for ci: the full commit whose tests passed on a Mac of ours"
         type: string
         default: ""
+      without_apple:
+        description: "Go on when Apple refuses the account that signs, not the program. The Mac's rv is then signed, but not notarised"
+        type: boolean
+        default: false
       why_refused:
         description: "Makes no release: prints why Apple refused the submission with this id"
         type: string
@@ -35,6 +39,7 @@ concurrency:
 
 env:
   IS_REAL: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+  WITHOUT_APPLE: ${{ inputs.without_apple && '1' || '' }}
 
 jobs:
   why:
@@ -83,10 +88,11 @@ jobs:
           [ "$GITHUB_REF" = refs/heads/main ] || fail "A release is made from main."
           tested=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success" --jq .total_count)
           if [ "$tested" = 0 ] && [ -n "$MAC_TESTED" ]; then
-            # Linux passed here, and on that Mac the same program did.
+            # Linux passed here, and on that Mac the same program did. The
+            # scripts in release/ are tested by this very run.
             [[ $MAC_TESTED =~ ^[0-9a-f]{40}$ ]] || fail "mac_tested is not the full name of a commit."
             git merge-base --is-ancestor "$MAC_TESTED" "$GITHUB_SHA" || fail "mac_tested is not on main."
-            git diff --quiet "$MAC_TESTED" "$GITHUB_SHA" -- . ':!.github' ':!*.md' ||
+            git diff --quiet "$MAC_TESTED" "$GITHUB_SHA" -- . ':!.github' ':!release' ':!*.md' ||
               fail "The program changed after $MAC_TESTED."
             tested=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=linux" \
               --jq '[.check_runs[] | select(.conclusion == "success" and .app.slug == "github-actions")] | length')

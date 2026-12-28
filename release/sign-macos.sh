@@ -10,6 +10,8 @@
 #   MACOS_CERT_P12, MACOS_CERT_PASSWORD   the certificate with its key, in
 #                      base64, and its password. They go into a keychain that
 #                      is deleted at the end
+# WITHOUT_APPLE=1 goes on when Apple refuses the account, never when it refuses
+# the program.
 # --dry-run prints the commands, needs none of these and runs anywhere.
 set -euo pipefail
 cd "$(dirname "$0")/out"
@@ -63,7 +65,12 @@ apple=(--key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSU
 run xcrun notarytool submit "$work/rv.zip" --wait --timeout 30m "${apple[@]}" | tee "$work/answer" || :
 if [ "${1:-}" != --dry-run ] && ! grep -q 'status: Accepted' "$work/answer"; then
   echo "sign: Apple refused rv, for this reason:" >&2
-  xcrun notarytool log "$(awk '$1 == "id:" { print $2; exit }' "$work/answer")" "${apple[@]}" >&2 || :
-  exit 1
+  xcrun notarytool log "$(awk '$1 == "id:" { print $2; exit }' "$work/answer")" "${apple[@]}" > "$work/why" || :
+  cat "$work/why" >&2
+  # 7000: the account may not have anything notarised. It says nothing of rv.
+  # The same file can be sent again later, and then counts as notarised.
+  [ "${WITHOUT_APPLE:-}" = 1 ] && grep -q '"statusCode": 7000,' "$work/why" || exit 1
+  echo "sign: rv is signed, but not notarised" >&2
+  exit 0
 fi
 run spctl --assess --type open --context context:primary-signature -vv "$rv"

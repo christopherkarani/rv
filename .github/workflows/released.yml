@@ -22,4 +22,5 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           signed=$([ "$RUNNER_OS" = macOS ] && echo 1 || echo)
-          SIGNED=$signed release/try.sh "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG"
+          # Whether a Mac's rv may go out signed only was settled in release.yml.
+          SIGNED=$signed WITHOUT_APPLE=1 release/try.sh "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG"

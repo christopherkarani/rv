@@ -40,7 +40,9 @@ if [ "${SIGNED:-}" = 1 ]; then
 fi
 if [ "$(uname -s)" = Darwin ] && [ "${SIGNED:-}" = 1 ]; then
   codesign --verify --strict "$home/.rv/bin/rv"
-  is "source=Notarized Developer ID" \
+  source="source=Notarized Developer ID"
+  [ "${WITHOUT_APPLE:-}" != 1 ] || source="otarized Developer ID" # Either.
+  is "$source" \
     "$(spctl --assess --type open --context context:primary-signature -vv "$home/.rv/bin/rv" 2>&1)"
 fi
 echo "try: rv $version installs, answers and stops"
