@@ -158,7 +158,11 @@ impl Builder<'_> {
                 self.push("");
                 self.pieces(inner, true);
             }
-            WordPiece::TildeExpansion(TildeExpr::Home) => self.push("~"),
+            WordPiece::TildeExpansion(TildeExpr::Home) => {
+                // `export HOME=/tmp/h; touch ~/.zshrc`
+                let home = (self.lookup)("HOME").filter(|home| home.starts_with(['/', '$']));
+                self.push(home.as_deref().unwrap_or("~"));
+            }
             WordPiece::TildeExpansion(TildeExpr::UserHome(user)) => self.push(&format!("~{user}")),
             WordPiece::TildeExpansion(TildeExpr::WorkingDir) => self.named("PWD", None, quoted),
             WordPiece::TildeExpansion(TildeExpr::OldWorkingDir) => {

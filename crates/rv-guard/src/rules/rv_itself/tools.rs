@@ -1,20 +1,20 @@
 //! What is known about single programs.
 
 use super::touch::{How, Touches};
-use super::{replaces, words};
+use super::{mentions, replaces, words};
 
 /// Programs that only use the name, or show the file to the person and not
 /// to the agent.
-pub(super) const LOOKS: [&str; 48] = [
+pub(super) const LOOKS: [&str; 49] = [
     ":", "[", "basename", "cd", "code", "command", "cursor", "df", "dirname", "du", "echo", "exa",
     "export", "eza", "file", "idea", "la", "ll", "ls", "lsd", "lsof", "man", "mdfind", "mdls",
     "mkdir", "nano", "open", "pgrep", "pico", "pidof", "popd", "printf", "ps", "pushd", "pwd",
     "readlink", "realpath", "ssh-add", "stat", "subl", "test", "tree", "true", "type", "unset",
-    "whereis", "which", "xdg-open",
+    "wc", "whereis", "which", "xdg-open",
 ];
 
 /// Programs that read every file they are given and change none.
-pub(super) const READS: [&str; 73] = [
+pub(super) const READS: [&str; 72] = [
     ".",
     "ajv",
     "cat",
@@ -56,7 +56,6 @@ pub(super) const READS: [&str; 73] = [
     "tail",
     "tokei",
     "tr",
-    "wc",
     "xmllint",
     "zcat",
     "zless",
@@ -188,13 +187,22 @@ fn without_pattern(text: &str) -> &str {
 /// What a program in another language does with the paths written in it.
 ///
 /// rv does not understand the language. It takes every string that could be
-/// a path, and the strings put together. A program that writes counts as
-/// reading and writing each of them.
+/// a path, and the strings put together, but for those that the program only
+/// compares or shows. A program that writes counts as reading and writing
+/// each of them.
 pub(super) fn code(program: &str, code: &str, found: &mut Touches) {
     const HOMES: [&str; 6] = ["HOME", "expanduser", "homedir", "Path.home", "Dir.home", "userInfo"];
+    const SHELLS: [&str; 6] = ["$`", "execa", "zx", "shell", "Popen", "run("];
     let writes = may_write(program, code);
     let at_home = HOMES.iter().any(|word| code.contains(word));
-    let strings: Vec<String> = strings(code)
+    // Only what goes to a shell, or to something like it, is a command line.
+    let is_command = !matches!(
+        program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'),
+        "python" | "node" | "bun" | "deno"
+    ) || !called(program, code).is_empty()
+        || SHELLS.iter().any(|word| code.contains(word));
+    let strings: Vec<String> = mentions::used(program, code, is_command)
+        .unwrap_or_else(|| strings(code))
         .into_iter()
         .filter(|text| text.contains(['.', '/', '~']) && text.len() < 400)
         .collect();
@@ -202,7 +210,17 @@ pub(super) fn code(program: &str, code: &str, found: &mut Touches) {
         strings.iter().map(|text| text.trim_matches('/')).filter(|t| !t.contains(' ')).collect();
     let joined = parts.join("/");
     let lists = ["glob", "Glob", "Dir["].iter().any(|word| code.contains(word));
+    // `"cat .env"` is no path, unlike `"My Files/.env"`.
+    let is_said = |text: &str| {
+        let (first, second) = text.split_once(' ').unwrap_or((text, ""));
+        !is_command
+            && first.chars().all(|c| c.is_alphanumeric() || c == '-')
+            && second.starts_with(['.', '/', '~', '$', '-'])
+    };
     let mut add = |text: &str| {
+        if is_said(text) {
+            return;
+        }
         let text = if lists { text } else { without_pattern(text) };
         found.add(text, How::Reads, false);
         if writes {
@@ -216,7 +234,8 @@ pub(super) fn code(program: &str, code: &str, found: &mut Touches) {
             add(&format!("~/{}", text.trim_start_matches(['~', '/'])));
         }
         // Words inside a longer string: `"cat .env"`, `getline < ".env"`.
-        for word in text.split([' ', ',', ';', '(', ')', '=']).filter(|w| w.len() < text.len()) {
+        let words = text.split([' ', ',', ';', '(', ')', '=']).filter(|_| is_command);
+        for word in words.filter(|word| word.len() < text.len()) {
             if word.contains(['.', '/']) {
                 add(word);
             }

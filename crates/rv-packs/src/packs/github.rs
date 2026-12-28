@@ -66,6 +66,7 @@ const RULES: &[Rule] = &[
         ])
         .runs(&[
             "gh repo view me/app",
+            "gh repo delete me/app -h",
             "gh repo archive me/app",
             "gh repo clone me/delete",
             "gh api repos/me/app",

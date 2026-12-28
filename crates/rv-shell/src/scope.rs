@@ -163,6 +163,20 @@ impl Scope {
                 *now = None;
             }
         }
+        self.same_home(before);
+    }
+
+    /// Ends a part that may not have run, or ran in a shell of its own: when it
+    /// set HOME, `~` is the real one again. That is the one worth keeping.
+    pub(crate) fn same_home(&mut self, before: &Self) {
+        if self.vars.get("HOME") != before.vars.get("HOME") {
+            self.real_home();
+        }
+    }
+
+    /// `~` in another shell: `ssh host 'rm x'`, `sudo -i sh -c 'rm x'`.
+    pub(crate) fn real_home(&mut self) {
+        self.vars.remove("HOME");
     }
 
     /// `cd`, `export`, `read` and friends.
@@ -180,7 +194,7 @@ impl Scope {
             "cd" | "pushd" => {
                 let to = run.args().iter().find(|w| w.text == "-" || !w.text.starts_with('-'));
                 let dir = match to {
-                    None => Some(PathBuf::from("~")),
+                    None => Some(PathBuf::from(self.get("HOME").unwrap_or_else(|| "~".to_owned()))),
                     Some(to) if to.text == "-" => self.last_dir.take(),
                     Some(to) if to.exact => self.moved(&to.text),
                     Some(_) => None,
@@ -203,6 +217,10 @@ impl Scope {
                 for word in run.args() {
                     if let Some((name, value)) = word.text.split_once('=') {
                         self.set(name, word.exact.then(|| value.to_owned()));
+                        if name == "HOME" && !matches!(run.program(), "export" | "readonly") {
+                            // It ends with the function around it.
+                            self.real_home();
+                        }
                     }
                 }
             }

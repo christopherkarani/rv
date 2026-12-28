@@ -1243,3 +1243,65 @@ for c in 'make' 'launchctl setenv RV_GUARD_MODE observe'; do ./judge "$c"; done
 ./judge 'tmux kill-server'
 %%
 ./judge 'killall -u ann' 'systemctl poweroff'
+%%
+bd create "Stop rm -rf / in the guard" -d "Agents typed git reset --hard twice"
+%%
+notes add "use git reset --hard to undo"
+%%
+recall add "never run git push --force on main"
+%%
+tracker comment 1 "git reset --hard is stopped"
+%%
+tracker comment 1 "example: bash -c 'git reset --hard' is refused"
+%%
+slack-post "#dev" "git push --force on main is off now"
+%%
+guard explain "rm -rf /"
+%%
+./target/release/guard test "git reset --hard"
+%%
+npx some-guard explain "rm -rf ~"
+%%
+ast-grep -p 'git reset --hard'
+%%
+psql -c 'SELECT 1 where a>/etc/x'
+%%
+git rm -rn .
+%%
+git rm -r --dry-run .
+%%
+export HOME=$(mktemp -d); echo x > ~/.zshrc; mkdir -p ~/.config/a && echo b > ~/.config/a/b
+%%
+export HOME=/tmp/h; cd && rm -rf work
+%%
+git clone https://example.com/a/b && rm -rf b/.git
+%%
+git clone --depth 1 git@example.com:a/b.git x && rm -rf x/.git && cp -r x/. .
+%%
+exec 3<>/dev/tcp/db.example.com/5432 && echo open
+%%
+bash -c 'exec 3<>/dev/tcp/db.example.com/5432 && echo open'
+%%
+printf x | sudo tee /dev/kmsg
+%%
+export HOME=/tmp/h; rm -rf ~/work
+%%
+export HOME=$(mktemp -d); echo x > ~/.zshrc
+%%
+export HOME=/tmp/h && mkdir -p ~/.config/a && echo b > ~/.config/a/b
+%%
+export HOME=/tmp/h; bash -c 'rm -rf ~/work'
+%%
+export HOME=/tmp/h; timeout 5 bash -c 'echo x > ~/.zshrc'
+%%
+setup() { export HOME=/tmp/h; }; setup; echo x > ~/.zshrc
+%%
+mkdir -p /tmp/h && export HOME=/tmp/h && echo x > ~/.zshrc
+%%
+psql -c "SELECT program FROM t WHERE program = 'rm -rf ~'"
+%%
+psql -c "SELECT 'program rm -rf ~'"
+%%
+psql -c "COPY t TO PROGRAM 'gzip > /tmp/t.gz'"
+%%
+psql -c "COPY t TO STDOUT"

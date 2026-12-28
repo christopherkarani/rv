@@ -93,7 +93,8 @@ const SETTINGS: [&str; 33] = [
 ];
 
 /// Devices that only take text in or throw it away.
-const HARMLESS_DEVICES: [&str; 8] = ["null", "zero", "full", "std", "tty", "pts", "fd", "shm"];
+const HARMLESS_DEVICES: [&str; 9] =
+    ["null", "zero", "full", "std", "tty", "pts", "fd", "shm", "kmsg"];
 
 /// A command that does one of these things.
 #[must_use]
@@ -168,6 +169,9 @@ impl Here<'_> {
                 if touch.act == Act::Write && self.is_welcome(&touch.word, landing) {
                     return None;
                 }
+                if touch.act == Act::Wipe && self.is_new_clone(landing) {
+                    return None;
+                }
                 let kept = kept_place(landing, touch.act, self.call, self.around);
                 kept.or_else(|| self.taken(landing, touch.act))
             });
@@ -200,6 +204,24 @@ impl Here<'_> {
         [&landing.named, &landing.real].iter().all(|place| is_known_hosts(place) || is_spare(place))
     }
 
+    /// `git clone … app && rm -rf app/.git`: the history that goes has just
+    /// come, and is still where it came from. Git clones into no folder that
+    /// has something in it, so nothing older can be meant.
+    fn is_new_clone(&self, landing: &Landing) -> bool {
+        let Some(folder) = landing.named.parent().filter(|_| landing.named.ends_with(".git"))
+        else {
+            return false;
+        };
+        let all_and = self.before.iter().skip(1).chain([self.run]);
+        let made = self.before.iter().any(|run| {
+            let into = cloned_into(run);
+            into.and_then(|into| places::of_word(&into, run, self.call, self.around)).as_deref()
+                == Some(folder)
+        });
+        made && !landing.named.exists()
+            && all_and.clone().all(|run| run.joint == rv_shell::Joint::And)
+    }
+
     /// Whether `/dev/tcp/host/22` is only opened to see if somebody answers.
     /// A shell on the other side of it is somebody else's shell on this
     /// computer.
@@ -219,7 +241,7 @@ impl Here<'_> {
                 run.args().is_empty() && read.any(|r| r.target.text == "/dev/null")
             }
             // It stays open for the commands after it.
-            "exec" => run.args().is_empty() && is_here,
+            "exec" => run.args().is_empty() && (is_here || self.runs.iter().all(only_talks)),
             _ => false,
         };
         says_nothing && !self.runs.iter().any(does_as_told)
@@ -335,6 +357,19 @@ impl Here<'_> {
     }
 }
 
+/// Whether a command says only what stands in the text, or nothing.
+fn only_talks(run: &Run) -> bool {
+    match run.program() {
+        "echo" | "printf" => run.args().iter().all(|word| word.exact),
+        "exec" | "exit" => {
+            run.args().iter().all(|word| word.text.chars().all(|c| c.is_ascii_digit()))
+        }
+        "bash" | "sh" | "zsh" => run.args().iter().any(|word| word.text == "-c"),
+        ":" | "true" | "false" => true,
+        _ => false,
+    }
+}
+
 /// Whether a command does what it is told while it runs: a shell without a
 /// script, `eval "$line"`, `$line`.
 fn does_as_told(run: &Run) -> bool {
@@ -342,6 +377,24 @@ fn does_as_told(run: &Run) -> bool {
     is_shell && run.args().iter().all(|w| w.text.starts_with('-') && !w.text.contains('c'))
         || matches!(run.program(), "eval" | "source" | ".") && run.args().iter().any(|w| !w.exact)
         || run.words.first().is_some_and(Word::is_unknown)
+}
+
+/// The folder that `git clone` makes, as it is written.
+fn cloned_into(run: &Run) -> Option<String> {
+    let options = ["b", "branch", "depth", "o", "origin", "c", "config", "filter", "u", "j", "C"];
+    let args = crate::args::split(run.args(), &options);
+    let (command, rest) = args.plain.split_first()?;
+    if run.program() != "git" || command.text != "clone" || args.value(&["C"]).is_some() {
+        return None;
+    }
+    match rest {
+        [_, into] => into.exact.then(|| into.text.clone()),
+        [from] if from.exact => {
+            let name = from.text.trim_end_matches('/').rsplit(['/', ':']).next()?;
+            Some(name.trim_end_matches(".git").to_owned())
+        }
+        _ => None,
+    }
 }
 
 /// `.zshrc.bak`, `.zshrc.backup-20261227`, `.zshrc~`: a settings file under a

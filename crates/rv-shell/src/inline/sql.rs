@@ -1,5 +1,6 @@
 //! Shell commands inside the input of a database client: `.shell` in
-//! sqlite3, `\!` in psql, `system` in mysql, `!!` in sqlcmd.
+//! sqlite3, `\!` and `COPY … PROGRAM` in psql, `system` in mysql, `!!` in
+//! sqlcmd.
 
 use super::Effects;
 use crate::RedirectKind;
@@ -29,6 +30,7 @@ impl Client {
 pub(super) fn effects(text: &str, client: Client, out: &mut Effects) {
     let mut rest = text;
     let mut starts_line = true;
+    let mut before = ' ';
     while let Some(c) = rest.chars().next() {
         let line = || rest.split('\n').next().unwrap_or("");
         if starts_line && !c.is_whitespace() {
@@ -39,6 +41,12 @@ pub(super) fn effects(text: &str, client: Client, out: &mut Effects) {
             }
         }
         starts_line |= c == '\n';
+        if client == Client::Psql
+            && let Some(command) = copy_program(before, rest)
+        {
+            out.scripts.push(command);
+        }
+        before = c;
         let used = match c {
             '\\' if client == Client::Psql
                 || rest.starts_with("\\!")
@@ -55,6 +63,30 @@ pub(super) fn effects(text: &str, client: Client, out: &mut Effects) {
         };
         rest = rest.get(used..).unwrap_or("");
     }
+}
+
+/// `COPY t TO PROGRAM 'gzip > x'` runs that on the database's computer.
+fn copy_program(before: char, rest: &str) -> Option<String> {
+    let word = rest.get(..7).filter(|word| word.eq_ignore_ascii_case("program"))?;
+    let after = rest.get(word.len()..)?.trim_start();
+    let quote = after.trim_start_matches(['e', 'E']);
+    let is_word = !before.is_alphanumeric() && !matches!(before, '_' | '.');
+    (is_word && quote.starts_with(['\'', '$'])).then_some(())?;
+    if quote.starts_with('$') {
+        let tag = dollar_quoted(quote);
+        let inner = quote.get(..tag)?.trim_matches('$');
+        return Some(inner.to_owned());
+    }
+    // Two quotes in a string are one.
+    let mut command = String::new();
+    let mut chars = quote.get(1..)?.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\'' && chars.next_if_eq(&'\'').is_none() {
+            break;
+        }
+        command.push(c);
+    }
+    Some(command)
 }
 
 /// Commands that must stand first on a line. `None` when there is none.

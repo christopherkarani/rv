@@ -26,17 +26,66 @@ pub(super) enum Token<'c> {
 }
 
 pub(super) fn tokens(code: &str, language: Language) -> Vec<Token<'_>> {
-    let mut cutter = Cutter { code, at: 0, language, found: Vec::new() };
+    cut(code, language).found
+}
+
+fn cut(code: &str, language: Language) -> Cutter<'_> {
+    let mut cutter = Cutter { code, at: 0, language, filled: Vec::new(), found: Vec::new() };
     while let Some(c) = cutter.rest().chars().next() {
         cutter.step(c);
     }
-    cutter.found
+    cutter
+}
+
+/// A part of a program in another language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece {
+    /// A word or a number.
+    Name(String),
+    /// What a string says.
+    Text(String),
+    /// A string that is filled in when the program runs, as it is written:
+    /// `{home}/x`.
+    Filled(String),
+    /// A string that runs as a shell command, as it is written: Ruby's
+    /// backticks, and a string behind a name in JavaScript.
+    Shell(String),
+    /// Anything else, one character. A line break counts, and a pattern such
+    /// as `/a.b/` is its first mark.
+    Mark(char),
+}
+
+/// Cuts a program into its parts, without its comments. `None` for a language
+/// that rv does not know.
+#[must_use]
+pub fn pieces(program: &str, code: &str) -> Option<Vec<Piece>> {
+    let language = super::language(program)?;
+    let Cutter { found, filled, .. } = cut(code, language);
+    let mut filled = filled.into_iter();
+    let mut pieces: Vec<Piece> = Vec::with_capacity(found.len());
+    for token in found {
+        // `$`cat ${name}``: the name says what the string is for.
+        let is_tagged = language == Language::Node && matches!(pieces.last(), Some(Piece::Name(_)));
+        pieces.push(match token {
+            Token::Name(name) => Piece::Name(name.to_owned()),
+            Token::Text(Some(text)) => Piece::Text(text),
+            Token::Text(None) if !is_tagged => Piece::Filled(filled.next().unwrap_or_default()),
+            Token::Text(None) | Token::Shell(None) => {
+                Piece::Shell(filled.next().unwrap_or_default())
+            }
+            Token::Shell(Some(text)) => Piece::Shell(text),
+            Token::Mark(mark) => Piece::Mark(mark),
+        });
+    }
+    Some(pieces)
 }
 
 struct Cutter<'c> {
     code: &'c str,
     at: usize,
     language: Language,
+    /// What the strings say that are filled in when the program runs.
+    filled: Vec<String>,
     found: Vec<Token<'c>>,
 }
 
@@ -212,7 +261,12 @@ impl<'c> Cutter<'c> {
     }
 
     fn push(&mut self, text: String, known: bool, runs: bool) {
-        let text = known.then_some(text);
+        let text = if known {
+            Some(text)
+        } else {
+            self.filled.push(text);
+            None
+        };
         self.found.push(if runs { Token::Shell(text) } else { Token::Text(text) });
     }
 

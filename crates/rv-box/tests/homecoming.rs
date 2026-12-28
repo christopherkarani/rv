@@ -476,6 +476,22 @@ fn what_would_run_by_itself_waits_for_a_yes() {
 }
 
 #[test]
+fn what_pi_starts_by_itself_waits_too() {
+    let world = world(&[("a.txt", "one\n")]);
+    let (copy, _) = world.copy();
+    let boxed = [
+        (".pi/settings.json", Some("{}\n")),
+        (".pi/mcp.json", Some("{}\n")),
+        (".pi/extensions/x.js", Some("x\n")),
+        (".pi/sessions/s.jsonl", Some("{}\n")),
+    ];
+    World::boxed(&copy, &boxed);
+    let home = Homecoming::look(&copy).unwrap();
+    let asked: Vec<_> = home.questions().map(|(c, _)| c.path.to_str().unwrap()).collect();
+    assert_eq!(asked, [".pi/extensions/x.js", ".pi/mcp.json", ".pi/settings.json"]);
+}
+
+#[test]
 fn a_file_that_ran_by_itself_can_be_taken_away() {
     let world = world(&[(".envrc", "x\n")]);
     let (copy, _) = world.copy();

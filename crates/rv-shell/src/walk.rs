@@ -37,6 +37,8 @@ pub(crate) struct Reader {
     /// Whether the command being read stood among the arguments of another
     /// one. Its own arguments are not searched again.
     in_arguments: bool,
+    /// Whether the text being read may just as well be a sentence.
+    guessing: bool,
     functions: Vec<Function>,
 }
 
@@ -66,6 +68,7 @@ impl Reader {
             stdin: None,
             beside: false,
             in_arguments: false,
+            guessing: false,
             functions: Vec::new(),
         }
     }
@@ -158,7 +161,9 @@ impl Reader {
         let (count, first) = (self.reading.runs.len(), self.reading.sets.len());
         let unread = std::mem::take(&mut self.reading.unread);
         let files = self.scope.files.clone();
+        let guessing = std::mem::replace(&mut self.guessing, !asked);
         self.inside(text);
+        self.guessing = guessing;
         self.scope.files = files;
         let sense = !self.reading.gave_up && self.reading.unread.is_empty();
         self.reading.gave_up &= asked;
@@ -167,7 +172,9 @@ impl Reader {
         let mut gone = Vec::new();
         self.reading.runs.retain(|run| {
             at += 1;
-            let stays = at <= count || sense && (asked || programs::makes_sense(run, known));
+            let stays = at <= count
+                || sense
+                    && (asked || programs::makes_sense(run, known) && !programs::is_prose(run));
             if !stays {
                 gone.push(at - 1);
             }
@@ -229,6 +236,7 @@ impl Reader {
         let mut joint = first;
         for ast::CompoundListItem(and_or, separator) in &list.0 {
             let beside = self.beside;
+            let before = self.scope.clone();
             self.beside |= matches!(separator, ast::SeparatorOperator::Async);
             self.pipeline(&and_or.first, joint);
             if !and_or.additional.is_empty() {
@@ -236,14 +244,21 @@ impl Reader {
                     for more in &and_or.additional {
                         match more {
                             ast::AndOr::And(p) => reader.pipeline(p, Joint::And),
-                            ast::AndOr::Or(p) => reader.pipeline(p, Joint::Or),
+                            ast::AndOr::Or(p) => {
+                                // What stands in front of `||` may have ended early.
+                                reader.scope.same_home(&before);
+                                reader.pipeline(p, Joint::Or);
+                            }
                         }
                     }
                 });
             }
             self.beside = beside;
             joint = match separator {
-                ast::SeparatorOperator::Async => Joint::Background,
+                ast::SeparatorOperator::Async => {
+                    self.scope.same_home(&before);
+                    Joint::Background
+                }
                 ast::SeparatorOperator::Sequence => Joint::Then,
             };
         }
@@ -329,8 +344,10 @@ impl Reader {
                         self.list(&clause.body.list, joint);
                     }
                 } else {
+                    let before = self.scope.clone();
                     self.scope.set(&clause.variable_name, None);
                     self.list(&clause.body.list, joint);
+                    self.scope.same_home(&before);
                 }
             }
             C::CaseClause(clause) => {
@@ -358,7 +375,11 @@ impl Reader {
                 self.list(&clause.0, joint);
                 self.maybe(|reader| reader.list(&clause.1.list, Joint::Then));
             }
-            C::ArithmeticForClause(clause) => self.list(&clause.body.list, joint),
+            C::ArithmeticForClause(clause) => {
+                let before = self.scope.clone();
+                self.list(&clause.body.list, joint);
+                self.scope.same_home(&before);
+            }
             C::Coprocess(coprocess) => self.command(&coprocess.body, joint),
             C::Arithmetic(sum) => self.substituted_in(&sum.expr.value),
             C::ExtendedTest(test) => self.substituted_in(&test.to_string()),
@@ -413,6 +434,12 @@ impl Reader {
                 // argument that happens to hold `=` (`dd of=…`).
                 if found.words.is_empty() {
                     let value = match &assignment.value {
+                        // `HOME=~` means to put the real one back.
+                        ast::AssignmentValue::Scalar(value)
+                            if value.value == "~" && assignment.name.to_string() == "HOME" =>
+                        {
+                            Word::plain("~")
+                        }
                         ast::AssignmentValue::Scalar(value) => self.joined(value),
                         ast::AssignmentValue::Array(items) => {
                             let words: Vec<Word> =
@@ -573,6 +600,7 @@ impl Reader {
         peeled.assigns.splice(0..0, assigns);
         peeled.scripts.extend(self.scope.git_alias(&peeled.words));
         let under = [self.under.as_slice(), &peeled.under].concat();
+        let own_home = programs::keeps_home(&peeled.words, &peeled.under);
         if peeled.words.first().is_some_and(|w| !w.exact && w.text.contains('$')) {
             self.unread(Unread::ProgramName);
         }
@@ -584,6 +612,9 @@ impl Reader {
         let first = self.reading.sets.len();
         let scope = self.scope.clone();
         self.scope.news.clone_from(&peeled.assigns);
+        if !own_home {
+            self.scope.real_home();
+        }
         if let Some(dir) = &peeled.dir {
             self.scope.dir = dir.exact.then(|| self.scope.moved(&dir.text)).flatten();
         }
@@ -614,12 +645,16 @@ impl Reader {
             self.inside(&script);
         }
         let known = peeled.also.is_empty() && peeled.evals.is_empty() && scripts.is_empty();
+        // In a text that is only guessed to be a command, one more guess is
+        // one too many: `never run git push --force` is a sentence.
+        let known = known && !self.guessing;
         if known && code.is_none() && called.is_none() {
+            self.scope.real_home();
             for (text, asked) in programs::may_run(&peeled.words) {
                 self.guess(text, asked);
             }
         }
-        let search = code.is_none() && called.is_none() && !self.in_arguments;
+        let search = code.is_none() && called.is_none() && !self.in_arguments && !self.guessing;
         let started =
             search.then(|| programs::may_start(&peeled.words, self.limits.known)).flatten();
         let in_arguments = std::mem::replace(&mut self.in_arguments, started.is_some());

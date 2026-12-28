@@ -29,8 +29,14 @@ pub(super) fn touches(run: &Run, call: &ToolCall, around: &Around, found: &mut T
             let files = args.plain.iter().chain(args.valued.iter().map(|(_, value)| value));
             files.for_each(|word| found.add(word, How::Marks, deep));
         }
+        "wc" | "du" => {
+            // It says the lines of this file as names that it did not find.
+            let args = Args::read(words, &["--files0-from"]);
+            found.all(args.values(&["--files0-from"]), How::Reads);
+            found.all(texts(), How::Looks);
+        }
         _ if LOOKS.contains(&program) => found.all(texts(), How::Looks),
-        _ if SEARCHES.contains(&program) => search(words, found),
+        _ if SEARCHES.contains(&program) => search(program, words, found),
         _ if READS.contains(&program) => reader(program, words, found),
         "jq" | "yq" => jq(words, found),
         "sed" => sed(words, found),
@@ -176,7 +182,7 @@ fn reader(program: &str, words: &[Word], found: &mut Touches) {
     }
 }
 
-fn search(words: &[Word], found: &mut Touches) {
+fn search(program: &str, words: &[Word], found: &mut Touches) {
     const TAKES: [&str; 32] = [
         "-e",
         "--regexp",
@@ -216,16 +222,35 @@ fn search(words: &[Word], found: &mut Touches) {
     let takes: Vec<&'static str> = TAKES.into_iter().filter(|name| *name != "-r").collect();
     let args = Args::read(words, &takes);
     let runs = args.values(&["--pager", "--pre"]).any(|value| !tools::prints_only(value));
-    let how = if runs { How::Unknown } else { How::Reads };
+    // `grep -c`, `rg -q`: a number, a yes or no, or a file's name. But in
+    // `rg -rl`, the `l` is what the lines are shown with.
+    let letters =
+        if matches!(program, "rg" | "ripgrep") { "cqlLiFPsvwxnaoHh" } else { "cqlLiFEPsvwxnaorHh" };
+    let counts = args.bare.iter().any(|word| {
+        matches!(*word, "--count" | "--quiet" | "--silent" | "--files-with-matches")
+            || word.strip_prefix('-').is_some_and(|given| {
+                given.contains(['c', 'q', 'l']) && given.chars().all(|c| letters.contains(c))
+            })
+    }) && !args.has(&["--json"]);
+    // `grep -l KEY .env | xargs cat` opens what it names.
+    let lists = args.bare.iter().any(|word| {
+        *word == "--files-with-matches" || !word.starts_with("--") && word.contains('l')
+    });
+    let how = match (runs, counts, counts && lists) {
+        (true, ..) => How::Unknown,
+        (_, _, true) => How::Lists,
+        (_, true, _) => How::Looks,
+        _ => How::Reads,
+    };
     found.all(args.values(&["-f", "--file", "--exclude-from"]), How::Reads);
     let picks = args.values(&["-g", "--glob", "--iglob", "--include"]);
-    found.all(picks.filter(|glob| !glob.starts_with('!')), How::Reads);
+    found.all(picks.filter(|glob| !glob.starts_with('!')), how);
     let has_pattern =
         args.values(&["-e", "--regexp", "-f", "--file"]).next().is_some() || args.has(&["--files"]);
     let files = args.plain.into_iter().skip(usize::from(!has_pattern));
     found.deep(files, how);
     for word in args.bare.iter().filter_map(|word| word.split_once('=')) {
-        found.add(word.1, How::Reads, false);
+        found.add(word.1, how, false);
     }
 }
 

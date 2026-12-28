@@ -150,6 +150,7 @@ const RULES: &[Rule] = &[
             "git reset --soft HEAD~1",
             "git reset --keep HEAD~1",
             "git reset --hard --help",
+            "git reset --hard -h",
             "git reset -- --hard",
             "git log --grep='reset --hard'",
             "git commit -m 'git reset --hard'",
