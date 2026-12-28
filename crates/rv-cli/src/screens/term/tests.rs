@@ -723,3 +723,22 @@ fn a_box_that_ended_meanwhile_is_not_closed() {
     assert!(drawn.contains("That box is closed already."), "{drawn}");
     assert!(press(&mut term, &[Key::Enter]).is_none());
 }
+
+#[test]
+fn many_open_boxes_still_say_what_closing_cuts_off() {
+    let mut term = term();
+    let pay = term.world.job("pay").unwrap().clone();
+    for number in 0..25 {
+        let mut one = pay.clone();
+        one.key = format!("box {number}");
+        one.place = format!("~/project-{number}");
+        one.open_box = Some(one.key.clone());
+        term.world.jobs.push(one);
+    }
+    term.picked.insert(super::state::View::Now, "stage".to_owned());
+    press(&mut term, &[Key::Back, Key::Letter('a')]);
+    let drawn = still(&term.draw(80, 24), 80);
+    assert!(drawn.contains("is cut off"), "{drawn}");
+    assert!(drawn.contains("takes it back."), "{drawn}");
+    assert!(drawn.contains("more boxes"), "{drawn}");
+}
