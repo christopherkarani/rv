@@ -339,6 +339,10 @@ nohup claude --dangerously-skip-permissions -p x &
 sh -c 'claude --dangerously-skip-permissions -p x'
 
 # agents/change-settings
+pi install npm:@example/pi-tools
+pi install -l git:github.com/example/pi-tools@v1
+pi remove npm:@example/pi-tools
+pi uninstall -l npm:@example/pi-tools
 echo '{}' > .mcp.json
 echo '{}' > ./sub/.MCP.json
 sed -i 's/a/b/' ~/.claude.json

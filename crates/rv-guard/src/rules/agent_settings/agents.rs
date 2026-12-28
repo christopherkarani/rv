@@ -222,8 +222,14 @@ impl Started {
                     });
                 let wipes = self.tool == Tool::Openclaw
                     && said.first().is_some_and(|word| matches!(*word, "reset" | "uninstall"));
+                // Pi's packages are extensions, and they start with every Pi.
+                let packages = self.tool == Tool::Pi
+                    && self
+                        .verb()
+                        .is_some_and(|verb| matches!(verb, "install" | "remove" | "uninstall"));
                 hidden
                     || wipes
+                    || packages
                     || after(&said, &["mcp-server"]).is_some()
                     || groups
                         .iter()
