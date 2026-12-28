@@ -113,7 +113,9 @@ impl AtWork {
         let mark = self.folder.join(CLOSED);
         let cut_off: String = cut_off.chars().take(MOST_CUT_OFF).collect();
         write(&mark, &cut_off)?;
-        engine.remove(&format!("rv-{}", self.id()))
+        let name = format!("rv-{}", self.id());
+        // The rv that looks after it removes it then.
+        if engine.stop(&name) { Ok(()) } else { engine.remove(&name) }
     }
 }
 

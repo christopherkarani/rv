@@ -77,6 +77,11 @@ fn a_box_is_closed_from_another_window() {
     assert!(window.contains("/resume in the next"), "{window}");
     assert_eq!(world.read("done.txt"), "half\n");
     assert!(world.runs().is_empty());
+    // It ended by itself, and only its own rv took it away.
+    let asked = std::fs::read_to_string(world.boxes("asked")).unwrap();
+    let ends: Vec<_> = asked.lines().rev().take(2).collect();
+    assert!(ends[0].starts_with("rm --force rv-"), "{asked}");
+    assert!(ends[1].starts_with("stop --quiet --timeout 5 rv-"), "{asked}");
     // The closing window took the word: bare `rv` does not tell it again.
     assert_eq!(world.boxes("away").read_dir().map_or(0, Iterator::count), 0);
     assert_eq!(screen(&world, &world.shop(""), "box --json").0, "");
