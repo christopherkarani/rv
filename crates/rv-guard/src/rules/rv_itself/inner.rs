@@ -178,6 +178,8 @@ fn tail(program: &str, args: &[Word]) -> Option<String> {
         ["sh", "bash", "zsh", "dash", "ksh", "env", "sudo", "xargs", "find", "script"];
     let starts = words::names_rv(program) && args.iter().any(|w| w.text == "run")
         || words::starts_others(program);
+    // `vercel env pull` is about variables and starts no `env`.
+    let starts = starts && !matches!(program, "vercel" | "vc");
     let at = args
         .iter()
         .position(|w| FOUND_BY.contains(&words::base(&w.text)))

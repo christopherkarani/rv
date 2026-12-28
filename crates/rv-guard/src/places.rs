@@ -84,6 +84,48 @@ pub fn of_file(path: &Path, call: &ToolCall, around: &Around) -> PathBuf {
     tidy(&known.unwrap_or_else(|| from.join(path)))
 }
 
+/// Folders right in the home folder with what a person collects there. No
+/// program makes that again.
+const COLLECTED: [&str; 14] = [
+    "applications",
+    "desktop",
+    "documents",
+    "downloads",
+    "dropbox",
+    "google drive",
+    "library",
+    "movies",
+    "music",
+    "onedrive",
+    "pictures",
+    "public",
+    "templates",
+    "videos",
+];
+
+/// The project, or without Git the folder that the agent runs in.
+pub(crate) fn workplace<'a>(call: &'a ToolCall, around: &'a Around) -> Option<&'a Path> {
+    let here = call.cwd.as_deref().filter(|here| is_workplace(here, &around.home));
+    around.project.as_deref().or(here)
+}
+
+/// Whether an agent that runs in this folder works on what is in it, although
+/// there is no Git project: `~/shop`, but not the home folder, `~/Documents`
+/// or `~/.config/app`.
+fn is_workplace(folder: &Path, home: &Path) -> bool {
+    let is_one = |folder: &Path, home: &Path| {
+        let rest = folder.strip_prefix(home).ok().and_then(Path::to_str);
+        let Some(rest) = rest.filter(|_| is_in(folder, home)) else { return false };
+        let rest = rest.to_lowercase();
+        let mut names = rest.split('/');
+        !rest.is_empty()
+            && !COLLECTED.contains(&&*rest)
+            && !rest.starts_with("library/")
+            && !names.any(|name| name.starts_with('.'))
+    };
+    is_one(folder, home) && is_one(&real(folder), &real(home))
+}
+
 /// The same place with links followed, as far as it exists on the disk.
 /// Rules that protect rv and key files check both names.
 #[must_use]

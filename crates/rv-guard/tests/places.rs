@@ -438,8 +438,11 @@ fn outside_a_project_writes_run_and_forced_deletes_stop() {
             "kill $(cat /tmp/rv-read-x/workers.pids); sleep 0",
         ];
         assert_eq!(place.wrong(&runs, cwd, false), [""; 0]);
+        // rv keeps a copy of a folder in the project. Home is no project.
+        assert_eq!(place.wrong(&["rm -rf old"], cwd, *cwd == place.home), [""; 0]);
         let stops = [
-            "rm -rf old",
+            "rm -rf .",
+            "rm -rf ../plain",
             "rm -rf ~/proj",
             "touch ~/.ssh/config",
             "cd ~/.ssh && echo key > authorized_keys",
@@ -447,6 +450,56 @@ fn outside_a_project_writes_run_and_forced_deletes_stop() {
         ];
         assert_eq!(place.wrong(&stops, cwd, true), [""; 0]);
     }
+}
+
+/// Packages that were downloaded into another project, and nothing beside them.
+#[test]
+fn downloaded_packages_elsewhere_may_go() {
+    let place = Place::new("packages");
+    let other = place.home.join("work/other");
+    for folder in ["node_modules/a", "src/node_modules", "build", "dist"] {
+        fs::create_dir_all(other.join(folder)).unwrap();
+    }
+    symlink(other.join("src"), other.join(".venv")).unwrap();
+    place.run(&[
+        "rm -rf ~/work/other/node_modules",
+        "rm -rf ../other/node_modules/",
+        "rm -rf ../other/src/node_modules",
+    ]);
+    place.stop(&[
+        "rm -rf ~/work/other/build",
+        "rm -rf ~/work/other/dist",
+        "rm -rf ~/work/other/node_modules ~/work/other/src",
+        "rm -rf ~/work/other/node_modules/../src",
+        "rm -rf ~/work/other/.venv/",
+        "rm -rf ~/node_modules",
+    ]);
+}
+
+/// Git may throw changes away in a temporary folder, once it surely is there.
+#[test]
+fn a_reset_in_a_temporary_folder_runs() {
+    let place = Place::new("reset");
+    let folder = tempfile::Builder::new().prefix("rv-reset").tempdir_in("/tmp").unwrap();
+    let there = folder.path().display();
+    let link = folder.path().join("link");
+    symlink(&place.project, &link).unwrap();
+    place.run(&[
+        &format!("cd {there}; git reset --hard"),
+        &format!("cd {there} && git clean -fdx"),
+        &format!("git -C {there} reset --hard"),
+        "cd /tmp/rv-none && git reset --hard",
+        "set -e; cd /tmp/rv-none; git reset --hard",
+        "cd /tmp/rv-none || exit 1; git reset --hard",
+    ]);
+    place.stop(&[
+        &format!("cd {there}; cd -; git reset --hard"),
+        &format!("cd {there}/link && git reset --hard"),
+        &format!("git -C {there}/link reset --hard"),
+        "cd /tmp/rv-none; git reset --hard",
+        "cd /tmp/rv-none || true; git reset --hard",
+        "cd /tmp && git reset --hard",
+    ]);
 }
 
 #[test]

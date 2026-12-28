@@ -20,6 +20,16 @@ pub(super) fn names(place: &Path) -> Vec<String> {
     read(place).and_then(|text| names_in(&text)).unwrap_or_default()
 }
 
+/// Whether a command that shows each line up to its `=` shows no key: every
+/// line is a remark or one name with its whole value. A key of several lines
+/// has lines without a `=`. A file that is not there yet shows nothing.
+pub(super) fn is_plain(place: &Path) -> bool {
+    let is_one =
+        place.to_str().is_some_and(|place| !place.contains(['*', '?', '[', '{', '$', '…']));
+    let is_line = |line: &str| names_in(line).is_some();
+    is_one && (!place.exists() || read(place).is_some_and(|text| text.lines().all(is_line)))
+}
+
 fn read(place: &Path) -> Option<String> {
     // Asked before it is opened: opening a pipe would wait for its writer.
     if !place.metadata().is_ok_and(|it| it.is_file() && it.len() <= MOST_BYTES) {

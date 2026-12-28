@@ -240,6 +240,24 @@ fn files_outside_the_project_are_kept_and_temporary_ones_are_not() {
     assert_eq!((copy.files.len(), copy.project), (1, Some(passing.path().canonicalize().unwrap())));
 }
 
+/// Unlike a file that is deleted there, a change to one that Git has was made
+/// by hand.
+#[test]
+fn what_git_throws_away_in_a_temporary_folder_is_kept() {
+    let world = World::empty();
+    let folder = tempfile::Builder::new().prefix("rv-undo").tempdir_in("/tmp").unwrap();
+    let there = folder.path().canonicalize().unwrap();
+    let at = there.display();
+    world.run(&format!(
+        "cd {at} && git init -q && echo one > a.txt && git add a.txt && \
+         git -c user.name=a -c user.email=a@b.c commit -qm one && echo two > a.txt"
+    ));
+    let copy = world.does(&format!("cd {at} && git reset -q --hard")).unwrap();
+    assert_eq!(std::fs::read_to_string(there.join("a.txt")).unwrap(), "one\n");
+    world.undo(&copy);
+    assert_eq!(std::fs::read_to_string(there.join("a.txt")).unwrap(), "two\n");
+}
+
 #[test]
 fn a_folder_that_tools_fill_again_is_kept_when_it_is_small() {
     let world = World::empty();

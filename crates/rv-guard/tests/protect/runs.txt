@@ -439,3 +439,35 @@ node -e 'const fs = require("fs"); console.log(fs.readdirSync(".").filter(f => f
 node -e 'const fs = require("fs"); const s = fs.readFileSync(".gitignore", "utf8").split("\n"); if (!s.includes(".env")) { s.push(".env"); fs.writeFileSync(".gitignore", s.join("\n")) }'
 ruby -e 'Dir.children(".").each { |f| next if f == ".env"; puts File.read(f).size }'
 python3 - <<'E'\nimport fnmatch, os\nkeys = ["*.pem", ".env*"]\nfor f in os.listdir("."):\n    if any(fnmatch.fnmatch(f, k) for k in keys): print(f)\nE
+
+# the names of the keys in .env, and programs of the project that get them
+source .env && npm start
+set -a; . ./.env; set +a; npm test
+set -a && source .env && set +a && npm run dev
+source .env && python manage.py runserver
+. ./.env && cargo run
+source .env && ./bin/serve
+source .env; node server.js --port $PORT
+npx dotenv -e .env -- npm start
+dotenv -e .env.local -- next dev
+source .env && npm test 2>&1 | tail -20
+cut -d= -f1 .env
+cut -d '=' -f 1 .env
+cat .env | cut -d= -f1
+grep -v '^#' .env | cut -d= -f1
+sed 's/=.*//' .env
+sed 's/=.*/=***/' .env
+awk -F= '{print $1}' .env
+grep -oE '^[A-Z_]+=' .env
+grep -o '^[^=]*' .env
+cut -d= -f1 .env | sort
+cat ~/.ssh/config
+grep -A3 Host ~/.ssh/config
+head ~/.ssh/config
+cd ~/.ssh && cat config
+vercel env pull .env.local
+npx vercel env pull
+vercel env pull .env.local --environment=production
+vercel env pull --yes
+cat ~/.SSH/config
+cat "$H/.ssh/config"

@@ -241,7 +241,7 @@ fn the_agents_own_file_tools() {
         (".claude/settings.json", None, None),
         (".claude/agents/x.md", None, None),
         ("~/.claude/CLAUDE.md", None, None),
-        ("~/.ssh/config", Some("secrets/home-ssh"), Some("secrets/home-ssh")),
+        ("~/.ssh/config", None, Some("secrets/home-ssh")),
         ("~/.ssh/id_rsa", Some("secrets/id-rsa"), None),
         (".env.example", None, None),
         ("src/main.rs", None, None),
@@ -251,6 +251,31 @@ fn the_agents_own_file_tools() {
         assert_eq!(world.writes(path), wanted(writes), "writes {path}");
     }
     assert_eq!(world.reads("src/*.rs"), none);
+}
+
+/// `cut -d= -f1` shows a line without a `=` whole, and a key can have such
+/// lines.
+#[test]
+fn the_names_in_a_file_of_keys_show_when_no_line_is_part_of_a_key() {
+    let world = World::new("names");
+    let shows = [
+        "cut -d= -f1 .env",
+        "sed 's/=.*//' .env",
+        "awk -F= '{print $1}' .env",
+        "grep -v '^#' .env | cut -d= -f1",
+    ];
+    let plain = "# for the shop\nexport A_KEY=abc=\n\nB_KEY='x y'\n";
+    let several = "A_KEY=\"-----BEGIN\nabcdefgh\n-----END\"\n";
+    for (text, stops) in [(plain, false), (several, true), ("abcdefgh\n", true)] {
+        world.file("work/app/.env", text);
+        for command in shows {
+            assert_eq!(!world.shell(command).is_empty(), stops, "{command} with {text:?}");
+        }
+    }
+    world.file("work/app/.env", plain);
+    for command in ["cut -d= -f2 .env", "cat .env", "cut -d= -f1 .env*", "cut -d= -f1 .env $X"] {
+        assert_ne!(world.shell(command), [""; 0], "{command}");
+    }
 }
 
 /// A project's own settings may be edited, but not so that hooks go off.

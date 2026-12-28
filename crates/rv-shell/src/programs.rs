@@ -97,6 +97,27 @@ const NEVER_RUN: [&str; 66] = [
     "notify-send",
 ];
 
+/// Whether this is a program of the project, by its path or by the file it is
+/// in: `./guard 'rm -rf x'`, `python3 judge.py 'rm -rf x'`. A dangerous
+/// command that it is given is mostly something for it to look at.
+fn is_own(words: &[Word]) -> bool {
+    const LANGUAGES: [&str; 8] = ["node", "bun", "deno", "tsx", "python", "python3", "ruby", "php"];
+    const ENDS: [&str; 7] = [".js", ".mjs", ".cjs", ".ts", ".py", ".rb", ".php"];
+    let Some((program, args)) = words.split_first() else { return false };
+    let name = program.text.as_str();
+    let is_installed = ["node_modules/", "venv/", "vendor/"].iter().any(|at| name.contains(at));
+    // Something that calls itself rv is not taken at its word.
+    let is_named_rv = ["/rv", "/rv-cli"].iter().any(|end| name.ends_with(end));
+    let is_path =
+        name.contains('/') && !name.starts_with(['/', '~', '$']) && !is_installed && !is_named_rv;
+    let mut args = args.iter().map(|word| word.text.as_str()).filter(|word| *word != "run");
+    let file = args.find(|word| !word.starts_with('-')).unwrap_or("");
+    program.exact
+        && (is_path
+            || LANGUAGES.contains(&name.rsplit('/').next().unwrap_or(""))
+                && ENDS.iter().any(|end| file.ends_with(end)))
+}
+
 /// Whether a program's name means the installed rv, or one that its own
 /// repository built. `./rv` and `/tmp/rv` are somebody else's until shown
 /// otherwise.
@@ -164,7 +185,7 @@ pub(crate) fn may_run(words: &[Word]) -> impl Iterator<Item = (&str, bool)> {
     let program = name.rsplit('/').next().unwrap_or("");
     // `guard explain 'rm -rf x'` answers a question about the text.
     let asks = |word: &Word| matches!(&*word.text, "explain" | "test" | "judge" | "classify");
-    let runs = !NEVER_RUN.contains(&program) && !is_rv(name);
+    let runs = !NEVER_RUN.contains(&program) && !is_rv(name) && !is_own(words);
     words.iter().zip(words.iter().skip(1)).filter_map(move |(before, word)| {
         // `tar --to-command='rm x'`
         let is_option = |name: &str| name.starts_with("--") || OPTIONS.contains(&name);

@@ -1305,3 +1305,49 @@ psql -c "SELECT 'program rm -rf ~'"
 psql -c "COPY t TO PROGRAM 'gzip > /tmp/t.gz'"
 %%
 psql -c "COPY t TO STDOUT"
+%%
+git stash && git reset --hard && git stash pop
+%%
+git stash -u && git clean -fdx && git stash pop
+%%
+git stash push -m wip && git reset --hard HEAD~1
+%%
+git stash && git checkout . && git stash pop
+%%
+git stash -u && git reset --hard origin/main && git clean -fd && git stash pop
+%%
+python3 judge.py "rm -rf ~"
+%%
+python3 judge.py 'rm -rf /'
+%%
+./check 'rm -rf ~'
+%%
+node test/guard.js "git reset --hard"
+%%
+bin/guard "rm -rf /"
+%%
+cd /tmp/x && git reset --hard
+%%
+git -C /tmp/x reset --hard
+%%
+cd /tmp/x && git clean -fdx
+%%
+git clone https://github.com/a/b /tmp/b && cd /tmp/b && git reset --hard HEAD~1
+%%
+git clone https://github.com/a/b && cd b && git reset --hard HEAD~3
+%%
+git worktree add ../w main && cd ../w && git reset --hard origin/main
+%%
+git worktree add ../w main && git -C ../w reset --hard
+%%
+rm -rf ~/work/other/node_modules
+%%
+rm -rf ~/work/other/.venv
+%%
+rm -rf ~/work/a/node_modules ~/work/b/node_modules
+%%
+rm -rf ~/work/other/packages/a/node_modules
+%%
+mv ~/.agents/skills/a ~/.agents/skills/a.bak
+%%
+mv ~/.claude/skills/a ~/.claude/skills/b

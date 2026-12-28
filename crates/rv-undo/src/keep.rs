@@ -133,6 +133,9 @@ pub(crate) struct Keeping {
     pub(crate) stays: HashSet<PathBuf>,
     /// Whether it leaves other Git projects in them alone.
     pub(crate) skips_projects: bool,
+    /// Whether Git throws away what is copied now. Then it was somebody's work,
+    /// in a temporary folder too.
+    is_by_git: bool,
     /// Whether what is copied now is only kept in case.
     in_case: bool,
     /// The `.git` folders in there.
@@ -181,6 +184,7 @@ impl Keeping {
             moved_onto: false,
             stays: HashSet::new(),
             skips_projects: false,
+            is_by_git: false,
             in_case: false,
             gits: Vec::new(),
             over: None,
@@ -212,9 +216,17 @@ impl Keeping {
                 Ok(())
             }
             Loss::New(paths) => paths.iter().try_for_each(|path| self.new_file(path)),
-            Loss::Uncommitted { within, only, to } => self.uncommitted(within, only.as_deref(), to),
+            Loss::Uncommitted { within, only, to } => {
+                self.is_by_git = true;
+                let done = self.uncommitted(within, only.as_deref(), to);
+                self.is_by_git = false;
+                done
+            }
             Loss::Unknown { within, only, which, folders, projects } => {
-                self.unknown(within, only, *which, *folders, *projects)
+                self.is_by_git = true;
+                let done = self.unknown(within, only, *which, *folders, *projects);
+                self.is_by_git = false;
+                done
             }
             Loss::References { within, names } => {
                 self.names_lost(within, names);
@@ -521,7 +533,7 @@ impl Keeping {
     }
 
     /// Files come and go by themselves in the system's temporary folders. They
-    /// count only when the agent works there.
+    /// count only when the agent works there, or keeps them in Git.
     fn is_temporary(&self, path: &Path) -> bool {
         const TEMPORARY: [&str; 6] = [
             "/tmp",
@@ -531,7 +543,8 @@ impl Keeping {
             "/var/folders",
             "/private/var/folders",
         ];
-        self.project.as_ref().is_some_and(|project| !path.starts_with(project))
+        !self.is_by_git
+            && self.project.as_ref().is_some_and(|project| !path.starts_with(project))
             && TEMPORARY.iter().any(|t| path.starts_with(t) && path != Path::new(t))
     }
 

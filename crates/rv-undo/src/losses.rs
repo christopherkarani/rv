@@ -422,6 +422,19 @@ impl Finder<'_, '_> {
             }
             "curl" | "wget" => self.download(name, words),
             "tar" | "bsdtar" => self.tar(words),
+            // The keys that a person put into the old file are in no other
+            // place, as after a delete.
+            "vercel" | "vc" => {
+                let args = parse(words, "tS", &["--token", "--scope", "--git-branch"]);
+                if let [env, pull, rest @ ..] = args.plain.as_slice()
+                    && env.text == "env"
+                    && pull.text == "pull"
+                {
+                    let own = Word::plain(".env.local");
+                    let paths = self.here.all([rest.first().copied().unwrap_or(&own)]);
+                    self.deleted(paths);
+                }
+            }
             "unzip" => {
                 let args = parse(words, "dPxI", &[]);
                 // Without `-o` it asks first, and nobody is there to answer.

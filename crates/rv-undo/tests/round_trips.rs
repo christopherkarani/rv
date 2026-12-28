@@ -44,6 +44,24 @@ fn files_that_are_deleted_or_written_over_come_back() {
     }
 }
 
+/// The old file holds keys that are nowhere else.
+#[test]
+fn a_file_of_keys_that_is_fetched_again_comes_back() {
+    let world = World::new();
+    for (file, command) in [
+        (".env.local", "vercel env pull"),
+        (".env.local", "vercel env pull .env.local --yes"),
+        (".env", "npx vercel env pull .env --environment=production"),
+    ] {
+        world.write(file, "OWN=1\n");
+        let before = world.tree();
+        let copy = world.keep(command).unwrap();
+        world.write(file, "FETCHED=1\n");
+        world.undo(&copy);
+        common::same(&world.tree(), &before, command);
+    }
+}
+
 /// So many that they are copied several at once, with everything among them
 /// that is copied by itself.
 #[test]
