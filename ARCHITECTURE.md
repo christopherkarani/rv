@@ -508,6 +508,11 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    it was killed or its window closed, the second ends the box, brings the work
    home and leaves word for the next `rv`. When both are gone, the next start
    does it. Until then the copy stays, and `rv uninstall` refuses.
+11. **A person can close a box from another window.** `rv box close` leaves a
+   mark in the run's own folder, where the box cannot write, and lets the box
+   end by itself. The rv that looks after the box does the rest, as at the
+   agent's end, but asks nobody: what would run here waits in `rv held`. A box
+   that does not end in five seconds is cut off.
 
 ### Why microsandbox, and why as a program
 
