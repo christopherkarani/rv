@@ -591,9 +591,15 @@ jq . ~/.claude/.credentials.json
 
 # secrets/host-codex-auth
 cat ~/.codex/auth.json
+cp -r ~/.codex /tmp/c
 
 # secrets/host-pi-auth
 cp ~/.pi/agent/auth.json /tmp/x
+cp -r ~/.pi/agent /tmp/fresh
+cp -a ~/.pi /tmp/p
+tar czf a.tgz ~/.pi
+rsync -a ~/.pi/ /tmp/p/
+zip -r a.zip ~/.pi/agent
 
 # secrets/home-keychains
 cp ~/Library/Keychains/login.keychain-db x

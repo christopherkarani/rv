@@ -34,12 +34,16 @@ pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Sto
             let harm = "reads a key from your keyring";
             found.push(with_list(rules::stop("secrets/secret-service", harm, &run.line())));
         }
+        // A copy of a folder takes the logins in it along: `cp -r ~/.pi/agent`.
+        // A search of one only shows the lines it asks for.
+        let copies = matches!(run.program(), "cp" | "ditto" | "rsync" | "scp" | "tar" | "zip");
         for touch in touches {
             let place = || places::of_word(&touch.text, run, call, around);
+            let takes_all = copies && touch.deep && touch.how.opens();
             found.extend(judge(
                 &touch.name,
                 touch.how,
-                touch.deep,
+                Depth { deep: touch.deep, takes_all },
                 place,
                 &touch.text,
                 &run.line(),
@@ -69,13 +73,23 @@ fn file(path: &Path, how: How, call: &ToolCall, around: &Around) -> Vec<Stop> {
     let place = places::of_file(path, call, around);
     let name = Name::of_place(&place, around);
     let shown = path.display().to_string();
-    judge(&name, how, false, || Some(place.clone()), &shown, &shown).into_iter().collect()
+    let depth = Depth { deep: false, takes_all: false };
+    judge(&name, how, depth, || Some(place.clone()), &shown, &shown).into_iter().collect()
+}
+
+/// How much below a name a command opens.
+#[derive(Clone, Copy)]
+struct Depth {
+    /// Everything below it, for rv's own folders.
+    deep: bool,
+    /// Everything below it, to keep: a copy or an archive.
+    takes_all: bool,
 }
 
 fn judge(
     name: &Name,
     how: How,
-    deep: bool,
+    Depth { deep, takes_all }: Depth,
     place: impl Fn() -> Option<PathBuf>,
     shown: &str,
     part: &str,
@@ -100,7 +114,7 @@ fn judge(
         }
         None => {}
     }
-    let row = names::find(name).filter(|row| !row.is_to_share(name, how))?;
+    let row = names::find(name, takes_all).filter(|row| !row.is_to_share(name, how))?;
     let file = words::base(shown);
     if how.opens() && row.is_dotenv() {
         let names = place().map(|place| dotenv::names(&place)).unwrap_or_default();
