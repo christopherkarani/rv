@@ -2,7 +2,7 @@
 //! screen. In a pipe the same rows print once.
 
 use std::io::Write as _;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use console::{Term, truncate_str};
 
@@ -16,6 +16,9 @@ use super::{Header, Tone, grey};
 /// One line of a list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Row {
+    /// Whose line it is, when lines come and go by themselves. The picked one
+    /// stays picked wherever it moves.
+    pub(crate) id: String,
     /// A grey line above it, such as `Elsewhere`.
     pub(crate) top: String,
     /// Whether an empty line goes before that heading.
@@ -43,7 +46,13 @@ pub(crate) struct List {
     first: usize,
     painted: usize,
     began: Instant,
+    /// When the picked line went away by itself and another took its place.
+    slid: Option<Instant>,
 }
+
+/// How long the keys that act wait after that. Whoever presses one just then
+/// means the line that was there.
+const AFTER_SLIDE: Duration = Duration::from_millis(900);
 
 /// What stands below the rows for the one that is picked.
 pub(crate) type View<'a> = &'a dyn Fn(usize) -> Vec<String>;
@@ -58,11 +67,19 @@ impl List {
             first: 0,
             painted: 0,
             began: Instant::now(),
+            slid: None,
         }
     }
 
     pub(crate) fn change(&mut self, rows: Vec<Row>) {
+        let was = self.rows.get(self.at).map(|row| row.id.clone()).filter(|id| !id.is_empty());
         self.rows = rows;
+        if let Some(was) = was {
+            match self.rows.iter().position(|row| row.id == was) {
+                Some(at) => self.at = at,
+                None => self.slid = Some(Instant::now()),
+            }
+        }
         self.at = self.at.min(self.rows.len().saturating_sub(1));
     }
 
@@ -118,7 +135,11 @@ impl List {
                     self.at = self.at.checked_sub(1).unwrap_or(last)
                 }
                 Some(Key::Leave | Key::Letter('q')) => return (self.at, Key::Leave),
-                Some(key) if keys.contains(&key) => return (self.at, key),
+                Some(key) if keys.contains(&key) => {
+                    if self.slid.is_none_or(|at| at.elapsed() > AFTER_SLIDE) {
+                        return (self.at, key);
+                    }
+                }
                 Some(_) => {}
             }
             self.paint(view);
@@ -309,6 +330,26 @@ fn measure(line: &str) -> usize {
 mod tests {
     use super::super::beside;
     use super::*;
+
+    #[test]
+    fn the_picked_line_stays_picked_when_others_come_and_go() {
+        let rows = |ids: &str| -> Vec<Row> {
+            let row = |id: char| Row { id: id.to_string(), ..Row::new(format!("  {id}")) };
+            ids.chars().map(row).collect()
+        };
+        let mut list = List::new(rows("abc"), "x close");
+        list.pick(1);
+        list.change(rows("bc"));
+        assert_eq!((list.at, list.slid), (0, None));
+        list.change(rows("zabc"));
+        assert_eq!((list.at, list.slid), (2, None));
+        // It went away itself: another is picked, and keys wait a moment.
+        list.change(rows("zac"));
+        assert_eq!(list.at, 2);
+        assert!(list.slid.is_some());
+        list.change(rows(""));
+        assert_eq!(list.at, 0);
+    }
 
     #[test]
     fn a_list_shows_its_picked_row_and_a_window_of_the_rest() {
